@@ -2084,6 +2084,112 @@ pub fn delete_profile(settings_dir: &Path, id: &str) -> io::Result<bool> {
     Ok(removed)
 }
 
+const BASELINE_FILE_NAME: &str = "_baseline.json";
+
+/// Local pre-override personal setting values captured when an active Play
+/// Profile temporarily overrides them.
+///
+/// Stored separately in `<settings_dir>/PlayProfiles/_baseline.json` (never
+/// listed as a player profile or exported in share codes) so switching profiles
+/// never pollutes outgoing profiles and leaving an override always restores the
+/// player's original value.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ProfileBaseline {
+    pub settings: BTreeMap<String, SettingValue>,
+    pub superweapon_limits: Option<BTreeMap<String, u8>>,
+}
+
+impl ProfileBaseline {
+    pub fn is_empty(&self) -> bool {
+        self.settings.is_empty() && self.superweapon_limits.is_none()
+    }
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct WireBaseline {
+    #[serde(default)]
+    settings: BTreeMap<String, serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    superweapon_limits: Option<BTreeMap<String, i64>>,
+}
+
+/// Path to the local pre-override baseline store under `settings_dir/PlayProfiles/`.
+pub fn baseline_file_path(settings_dir: &Path) -> PathBuf {
+    profiles_dir(settings_dir).join(BASELINE_FILE_NAME)
+}
+
+/// Load the local pre-override baseline (returns empty on missing or invalid file).
+pub fn load_baseline(settings_dir: &Path) -> ProfileBaseline {
+    let path = baseline_file_path(settings_dir);
+    let Ok(Some(bytes)) = read_bounded_bytes(&path, MAX_PROFILE_BYTES) else {
+        return ProfileBaseline::default();
+    };
+    let Ok(wire) = serde_json::from_slice::<WireBaseline>(&bytes) else {
+        return ProfileBaseline::default();
+    };
+    let mut settings = BTreeMap::new();
+    for (raw_key, raw_value) in &wire.settings {
+        if let Some(spec) = setting_spec(raw_key)
+            && let Some(normalized) = normalize_setting_value(spec, raw_value)
+        {
+            settings.insert(spec.key.to_owned(), normalized);
+        }
+    }
+    let superweapon_limits = wire.superweapon_limits.map(|raw_map| {
+        let mut out = BTreeMap::new();
+        for (raw_key, raw_val) in raw_map {
+            if out.len() >= MAX_SUPERWEAPON_LIMIT_ENTRIES {
+                break;
+            }
+            if let Some(key) = sanitize_superweapon_key(&raw_key) {
+                let clamped = raw_val.clamp(0, i64::from(MAX_SUPERWEAPON_LIMIT_VALUE)) as u8;
+                out.insert(key, clamped);
+            }
+        }
+        out
+    });
+    ProfileBaseline {
+        settings,
+        superweapon_limits,
+    }
+}
+
+/// Persist the local pre-override baseline, removing `_baseline.json` when empty.
+pub fn save_baseline(settings_dir: &Path, baseline: &ProfileBaseline) -> io::Result<()> {
+    let path = baseline_file_path(settings_dir);
+    if baseline.is_empty() {
+        return match crate::util::file_system::remove_file(&path) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(error),
+        };
+    }
+    let mut settings = BTreeMap::new();
+    for (key, value) in &baseline.settings {
+        if let Some(spec) = setting_spec(key) {
+            settings.insert(spec.key.to_owned(), setting_to_json(value));
+        }
+    }
+    let superweapon_limits = baseline.superweapon_limits.as_ref().map(|map| {
+        map.iter()
+            .filter_map(|(k, &v)| {
+                sanitize_superweapon_key(k)
+                    .map(|clean| (clean, i64::from(v.min(MAX_SUPERWEAPON_LIMIT_VALUE))))
+            })
+            .take(MAX_SUPERWEAPON_LIMIT_ENTRIES)
+            .collect()
+    });
+    let wire = WireBaseline {
+        settings,
+        superweapon_limits,
+    };
+    let json = serde_json::to_string_pretty(&wire)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error.to_string()))?;
+    let dir = profiles_dir(settings_dir);
+    crate::util::file_system::create_dir_all(&dir)?;
+    crate::util::file_system::write(&path, json.as_bytes())
+}
+
 #[cfg(all(test, tests_util))]
 mod tests {
     use super::*;
@@ -2291,6 +2397,20 @@ mod tests {
 
         assert!(delete_profile(&dir, "my-chaos-setup").unwrap());
         assert_eq!(list_profiles(&dir).len(), 3);
+
+        // Local baseline round-trips cleanly, is invisible to list_profiles, and cleans up when empty.
+        let mut baseline = ProfileBaseline::default();
+        baseline.settings.insert(
+            "ColorVisionMode".to_owned(),
+            SettingValue::Choice("Deuteranopia".to_owned()),
+        );
+        baseline.superweapon_limits = Some(BTreeMap::from([("NukeSpecial".to_owned(), 4)]));
+        save_baseline(&dir, &baseline).unwrap();
+        assert!(baseline_file_path(&dir).exists());
+        assert_eq!(list_profiles(&dir).len(), 3);
+        assert_eq!(load_baseline(&dir), baseline);
+        save_baseline(&dir, &ProfileBaseline::default()).unwrap();
+        assert!(!baseline_file_path(&dir).exists());
 
         let _ = std::fs::remove_dir_all(&dir);
     }

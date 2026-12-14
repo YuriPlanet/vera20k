@@ -2827,7 +2827,7 @@ impl App {
                 &mut frontend.main_menu,
                 strings,
             );
-            crate::app::persistence::options::persist_options_profile(config, settings);
+            crate::app::persistence::options::persist_options_profile_mut(config, settings);
         }
     }
 

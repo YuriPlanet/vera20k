@@ -585,6 +585,8 @@ pub fn close_skirmish_game_options(
     if dialogs.top_id() == Some(crate::ui::skirmish_shell::game_options::DIALOG) {
         dialogs.pop();
     }
+    let before_settings = settings.clone();
+    let before_session = *skirmish_shell.session();
     let rules = open.rules;
     skirmish_shell.set_session(rules.session);
     skirmish_shell.set_short_game(rules.short_game);
@@ -637,23 +639,30 @@ pub fn close_skirmish_game_options(
             changed = true;
         }
     }
-    let profile_forked = config
+    let forked_name = config
         .game_config()
         .map(|cfg| cfg.paths.settings_dir())
-        .is_some_and(|settings_dir| {
+        .and_then(|settings_dir| {
             crate::app::persistence::play_profiles::sync_skirmish_game_options_into_active_profile(
                 settings_dir,
+                &before_settings,
+                &before_session,
                 settings,
                 &rules.session,
             )
         });
-    if (changed || profile_forked)
+    if (changed || forked_name.is_some())
         && let Some(cfg) = config.game_config()
         && let Err(error) = settings.commit_settings(cfg.paths.settings_dir())
     {
         log::warn!("Failed to persist Skirmish Game Options to VERA.INI: {error}");
     }
-    skirmish_shell.statics_mut().hover("", Instant::now());
+    if let Some(name) = forked_name {
+        let notice = crate::i18n::tr_fill("VERA:ProfileNoticeCloned", &[("name", &name)]);
+        skirmish_shell.statics_mut().hover(&notice, Instant::now());
+    } else {
+        skirmish_shell.statics_mut().hover("", Instant::now());
+    }
     platform.window.request_redraw();
 }
 

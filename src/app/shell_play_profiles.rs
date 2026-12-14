@@ -37,10 +37,22 @@ use crate::ui::shell::in_game_options_state::OPTIONS_DETAIL_MAX;
 use crate::ui::skirmish_shell::SkirmishShellState;
 use crate::util::config::GameConfig;
 use crate::util::play_profiles::{
-    DEFAULT_PROFILE_ID, MAX_NAME_CHARS, PlayProfile, ProfileError, SettingSpec,
-    cycle_setting_value, cycle_setting_value_backward, is_reserved_id, sanitize_line, save_profile,
-    unique_copy_name, unique_custom_id,
+    CLASSIC_YR_PROFILE_ID, DEFAULT_PROFILE_ID, MAX_NAME_CHARS, PlayProfile, ProfileError,
+    SKIRMISH_SANDBOX_PROFILE_ID, SettingSpec, cycle_setting_value, cycle_setting_value_backward,
+    is_reserved_id, sanitize_line, save_profile, unique_copy_name, unique_custom_id,
 };
+
+fn localized_profile_name(profile: &PlayProfile) -> String {
+    if profile.id.eq_ignore_ascii_case(DEFAULT_PROFILE_ID) {
+        tr("VERA:ProfileNameDefault")
+    } else if profile.id.eq_ignore_ascii_case(CLASSIC_YR_PROFILE_ID) {
+        tr("VERA:ProfileNameClassicYr")
+    } else if profile.id.eq_ignore_ascii_case(SKIRMISH_SANDBOX_PROFILE_ID) {
+        tr("VERA:ProfileNameSandbox")
+    } else {
+        profile.name.clone()
+    }
+}
 
 /// Whether clipboard import/export is available on this target.
 const CLIPBOARD_SUPPORTED: bool = cfg!(not(any(target_arch = "wasm32", target_os = "android")));
@@ -1450,9 +1462,10 @@ fn activate_selected(
                 settings,
                 skirmish_shell.session(),
             );
+            let display_name = localized_profile_name(&target);
             play_profiles.set_status_notice(Some(tr_fill(
                 "VERA:ProfileNoticeActivated",
-                &[("name", &target.name)],
+                &[("name", &display_name)],
             )));
             true
         }
@@ -1480,13 +1493,19 @@ fn copy_selected(
     let Some(dir) = settings_dir_of(config.game_config()) else {
         return;
     };
+    let active_id = active_profile_id_in(play_profiles, settings);
+    let source_is_active_default = source.id.eq_ignore_ascii_case(DEFAULT_PROFILE_ID)
+        && active_id.eq_ignore_ascii_case(DEFAULT_PROFILE_ID);
     let new_name = unique_copy_name(
         play_profiles.profiles().iter().map(|p| p.name.as_str()),
         &source.name,
         "Copy",
     );
     let new_id = unique_custom_id(dir, &new_name);
-    let copy = source.duplicate_as(&new_name, new_id.clone());
+    let mut copy = source.duplicate_as(&new_name, new_id.clone());
+    if source_is_active_default {
+        persist::snapshot_live_overrides_into_copy(&mut copy, settings, skirmish_shell.session());
+    }
     match save_profile(dir, &copy) {
         Ok(_) => {
             play_profiles.reload(Some(dir), settings, skirmish_shell.session());
@@ -1596,14 +1615,18 @@ fn confirm_or_delete_selected(
     if picked.built_in_preset {
         return;
     }
+    let now_ms = dialogs.now();
     if !play_profiles.is_confirming_delete(&picked.id) {
-        play_profiles.arm_confirm_delete(picked.id.clone());
+        play_profiles.arm_confirm_delete(picked.id.clone(), now_ms);
         let notice = if picked.id.eq_ignore_ascii_case(DEFAULT_PROFILE_ID) {
             tr("VERA:ProfileNoticeConfirmReset")
         } else {
             tr_fill("VERA:ProfileNoticeConfirmDelete", &[("name", &picked.name)])
         };
         play_profiles.set_status_notice(Some(notice));
+        return;
+    }
+    if !play_profiles.confirm_delete_ready(&picked.id, now_ms) {
         return;
     }
     play_profiles.clear_confirm_delete();
@@ -1841,6 +1864,7 @@ fn commit_editing_change(
     dialogs: &mut DialogController,
     process_assets: &mut ProcessAssets,
     settings: &mut RetailOptionsProfile,
+    change: persist::EditChange,
     extra_notice: Option<String>,
 ) {
     let Some(dir) = settings_dir_of(config.game_config()) else {
@@ -1851,7 +1875,7 @@ fn commit_editing_change(
         return;
     };
     let mut session = *skirmish_shell.session();
-    match persist::save_edited_profile(dir, editing, was_active, settings, &mut session) {
+    match persist::save_edited_profile(dir, editing, was_active, change, settings, &mut session) {
         Ok(outcome) => {
             let cloned_name = outcome.cloned.then(|| editing.name.clone());
             // Keep the loaded profile list synchronized right away when a clone is created
@@ -1972,7 +1996,7 @@ fn step_selected_value(
     };
     let is_active = play_profiles.editing_is_active();
     let live_session = *skirmish_shell.session();
-    let Some(editing) = play_profiles.editing_mut() else {
+    let Some(editing) = play_profiles.editing() else {
         return false;
     };
     let current = persist::displayed_setting_value(editing, is_active, spec, settings, &live_session);
@@ -1981,7 +2005,6 @@ fn step_selected_value(
     } else {
         cycle_setting_value_backward(spec, &current)
     };
-    editing.set_setting(spec.key, next);
     commit_editing_change(
         platform,
         config,
@@ -1995,6 +2018,10 @@ fn step_selected_value(
         dialogs,
         process_assets,
         settings,
+        persist::EditChange::SetSetting {
+            key: spec.key,
+            value: next,
+        },
         None,
     );
     true
@@ -2024,14 +2051,16 @@ fn reset_selected_setting_to_default(
     let default_val = spec.default.to_value();
     let is_active = play_profiles.editing_is_active();
     let live_session = *skirmish_shell.session();
-    let Some(editing) = play_profiles.editing_mut() else {
+    let Some(editing) = play_profiles.editing() else {
         return false;
     };
-    let current = persist::displayed_setting_value(editing, is_active, spec, settings, &live_session);
-    if current == default_val && !editing.settings.contains_key(spec.key) {
+    let has_override = editing.settings.contains_key(spec.key);
+    let live_differs = is_active
+        && persist::displayed_setting_value(editing, true, spec, settings, &live_session)
+            != default_val;
+    if !has_override && !live_differs {
         return false;
     }
-    editing.set_setting(spec.key, default_val);
     commit_editing_change(
         platform,
         config,
@@ -2045,6 +2074,7 @@ fn reset_selected_setting_to_default(
         dialogs,
         process_assets,
         settings,
+        persist::EditChange::UnsetSetting { key: spec.key },
         None,
     );
     true
@@ -2091,6 +2121,7 @@ fn toggle_selected_pin(
         dialogs,
         process_assets,
         settings,
+        persist::EditChange::VisibilityOnly,
         None,
     );
     true

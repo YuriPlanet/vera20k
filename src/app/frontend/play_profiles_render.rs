@@ -45,7 +45,7 @@ use crate::ui::shell::menu_page;
 use crate::ui::shell::slide::ShellFrameWave;
 use crate::util::play_profiles::{
     CLASSIC_YR_PROFILE_ID, DEFAULT_PROFILE_ID, PlayProfile, SKIRMISH_SANDBOX_PROFILE_ID,
-    SettingKind, SettingScope, SettingSpec, SettingValue, is_modified_from_default,
+    SettingKind, SettingScope, SettingSpec, SettingValue,
 };
 use vera20k_gui::{Prop, Value};
 
@@ -94,6 +94,18 @@ fn format_setting_value(spec: &SettingSpec, value: &SettingValue) -> (String, [f
     }
 }
 
+fn localized_profile_name(profile: &PlayProfile) -> String {
+    if profile.id.eq_ignore_ascii_case(DEFAULT_PROFILE_ID) {
+        tr("VERA:ProfileNameDefault")
+    } else if profile.id.eq_ignore_ascii_case(CLASSIC_YR_PROFILE_ID) {
+        tr("VERA:ProfileNameClassicYr")
+    } else if profile.id.eq_ignore_ascii_case(SKIRMISH_SANDBOX_PROFILE_ID) {
+        tr("VERA:ProfileNameSandbox")
+    } else {
+        profile.name.clone()
+    }
+}
+
 fn localized_profile_description(profile: &PlayProfile) -> String {
     if profile.id.eq_ignore_ascii_case(DEFAULT_PROFILE_ID) {
         tr("VERA:ProfileDescDefault")
@@ -138,7 +150,7 @@ fn list_detail_lines(
         format!("{status} · {summary}")
     };
     [
-        profile.name.clone(),
+        localized_profile_name(profile),
         localized_profile_description(profile),
         footer,
     ]
@@ -151,15 +163,15 @@ fn customize_detail_lines(
 ) -> [String; 3] {
     let profile_name = play_profiles
         .editing()
-        .map(|p| p.name.as_str())
-        .unwrap_or("Default");
+        .map(localized_profile_name)
+        .unwrap_or_else(|| tr("VERA:ProfileNameDefault"));
     let editing_line = tr_fill("VERA:ProfileEditing", &[("name", &profile_name)]);
     let Some(spec) = spec else {
         let footer = play_profiles
             .status_notice()
             .map(str::to_owned)
             .unwrap_or(editing_line);
-        return [profile_name.to_owned(), String::new(), footer];
+        return [profile_name, String::new(), footer];
     };
     let title = resolve_text(strings, spec.label_key);
     let help = resolve_text(strings, spec.help_key);
@@ -370,6 +382,7 @@ pub fn render_play_profiles_page(
         let preset_tag = tr("VERA:ProfilePresetTag");
         let shown_tag = tr("VERA:ProfileShown");
         let hidden_tag = tr("VERA:ProfileHidden");
+        let unchanged_tag = tr("VERA:ProfileUnchanged");
         let editing_is_active = play_profiles.editing_is_active();
 
         let rows: Vec<CellRow> = match play_profiles.mode() {
@@ -386,6 +399,7 @@ pub fn render_play_profiles_page(
                         return row;
                     }
                     let is_active = profile.id.eq_ignore_ascii_case(active_id);
+                    let display_name = localized_profile_name(profile);
                     let tag = if is_active {
                         Some((active_tag.as_str(), ACCENT_RGB))
                     } else if profile.built_in_preset {
@@ -398,7 +412,7 @@ pub fn render_play_profiles_page(
                         row.text(
                             ROW_TEXT_INSET,
                             name_w,
-                            &profile.name,
+                            &display_name,
                             ShellAlign::NONE,
                             SHELL_TEXT_RGB_ENABLED,
                         );
@@ -413,7 +427,7 @@ pub fn render_play_profiles_page(
                         row.text(
                             ROW_TEXT_INSET,
                             text_w,
-                            &profile.name,
+                            &display_name,
                             ShellAlign::NONE,
                             SHELL_TEXT_RGB_ENABLED,
                         );
@@ -463,31 +477,46 @@ pub fn render_play_profiles_page(
                         }
                         CustomizeTab::Settings => {
                             let name_w = (text_w * 72) / 100;
-                            let value = play_profiles
+                            let is_override = play_profiles
                                 .editing()
-                                .map(|p| {
-                                    displayed_setting_value(
-                                        p,
-                                        editing_is_active,
-                                        spec,
-                                        settings,
-                                        skirmish_session,
-                                    )
-                                })
-                                .unwrap_or_else(|| spec.default.to_value());
-                            let modified = is_modified_from_default(spec, &value);
-                            let label = if modified {
+                                .is_some_and(|p| p.settings.contains_key(spec.key));
+                            let label = if is_override {
                                 format!("* {name}")
                             } else {
                                 name
                             };
-                            let (value_text, value_rgb) = format_setting_value(spec, &value);
+                            let (value_text, value_rgb) = if !is_override && !editing_is_active {
+                                (unchanged_tag.clone(), MUTED_RGB)
+                            } else {
+                                let value = play_profiles
+                                    .editing()
+                                    .map(|p| {
+                                        displayed_setting_value(
+                                            p,
+                                            editing_is_active,
+                                            spec,
+                                            settings,
+                                            skirmish_session,
+                                        )
+                                    })
+                                    .unwrap_or_else(|| spec.default.to_value());
+                                let (text, rgb) = format_setting_value(spec, &value);
+                                if is_override {
+                                    (text, rgb)
+                                } else {
+                                    (text, MUTED_RGB)
+                                }
+                            };
                             row.text(
                                 ROW_TEXT_INSET,
                                 name_w,
                                 &label,
                                 ShellAlign::NONE,
-                                SHELL_TEXT_RGB_ENABLED,
+                                if is_override {
+                                    SHELL_TEXT_RGB_ENABLED
+                                } else {
+                                    MUTED_RGB
+                                },
                             );
                             row.text(
                                 ROW_TEXT_INSET + name_w,

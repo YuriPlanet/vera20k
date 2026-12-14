@@ -19,11 +19,14 @@ Profiles.
 
 Three starter profiles are always available:
 
-- **Default** (`default`): matches VERA20k's normal settings with a streamlined
+- **Default** (`default`): your normal `VERA.INI` base layer with a streamlined
   11-control Skirmish Game Options box (keeping **Tech Level**, **Superweapon Limit**,
   and the per-superweapon **Superweapons** page tucked away unless enabled or modified).
-  It is writable; changes you make while it is active are saved into it, and clicking
-  **Reset Default** twice restores its original values.
+  Ordinary changes you make in Options or Skirmish stay in `VERA.INI`; you can
+  customize its Skirmish menu or add explicit overrides in **Customize**, click **Copy
+  Profile** while it is active to snapshot your current non-default settings into a new
+  custom profile, or click **Reset Default** twice to restore standard Skirmish and
+  Default settings.
 - **Classic YR** (`classic-yr`): a read-only preset tuned for original Red Alert 2:
   Yuri's Revenge gameplay (original pathfinding, original AI, no extra upgrade crates
   or terrain deformation) with a compact 5-control Skirmish Game Options box.
@@ -33,20 +36,23 @@ Three starter profiles are always available:
   16 Skirmish Game Options controls pinned).
 
 Editing a read-only built-in profile in **Customize** — or changing a Skirmish Game
-Option while a built-in preset is active — automatically forks it into a uniquely named
-writable copy so the built-in preset stays intact. Customizing an inactive preset
+Option or an Options setting owned by the active preset — automatically forks it into a
+uniquely named writable copy so the built-in preset stays intact. Closing Game Options
+without changing anything never creates a copy, and customizing an inactive preset
 creates that copy without switching away from your currently active profile. You can
 also click **Copy Profile** at any time to duplicate any profile, rename custom
 profiles directly from the list, and confirm **Delete** / **Reset Default** with a
-second click.
+deliberate second click.
 
 ## Sparse switching and safety rules
 
-- **Personal settings stay intact:** a profile only applies the keys it explicitly
-  includes. Switching to **Classic YR**, **Skirmish Sandbox**, or a sparse shared
-  profile never wipes unrelated personal preferences such as Color Vision, Right-Click
-  Orders, Mouse Wheel Zoom, or Sidebar layout. When leaving a profile, overrides it set
-  that the new profile leaves unspecified revert cleanly to Default.
+- **Personal settings stay intact and profiles stay clean:** every profile is a pure
+  sparse overlay backed by a local pre-override baseline (`_baseline.json`). Switching
+  profiles never copies unrelated personal settings into outgoing profiles (so **Share**
+  only exports keys explicitly in that profile). Whenever an active profile overrides a
+  setting, your previous personal value is stored locally and automatically restored
+  when you switch to a profile that does not override it (or delete / unset that
+  override).
 - **Active rules are never hidden silently:** if a Skirmish Game Option (or any
   per-superweapon limit) has a non-default live value, Skirmish **Game Options**
   automatically surfaces that control even when the profile hides it, so non-standard
@@ -63,16 +69,18 @@ Choose **Customize** on any profile to open two simple, single-click views:
   with its dedicated final **Superweapons** page), Game Options paginates automatically
   with **Previous** / **Next**, the **Left** / **Right** / **Page Up** / **Page Down**
   keys, and the mouse wheel.
-- **Settings:** lists portable gameplay, HUD, visual, and control settings. Values that
-  differ from stock defaults are marked with `*`, and the footer notes whether each
-  setting affects your local screen/controls or Skirmish & hosted rooms. Type in the
-  search bar or click **Filter: All** to filter by group (**Skirmish**, **HUD**,
-  **Visuals**, **Controls**). Click (or press **Enter** / **Space** / **Right Arrow**)
-  to step forward, right-click (or press **Left Arrow**) to step backward, and press
-  **Backspace** or **Delete** on a selected row to reset it to its stock default.
-  Up/Down and Page Up/Down move through the list even while typing; press **Tab** to
-  switch focus between the search bar and the list, and press **Esc** to clear an
-  active search before leaving Customize.
+- **Settings:** lists portable gameplay, HUD, visual, and control settings. Settings
+  explicitly set by this profile are highlighted with `*`, while settings the profile
+  leaves untouched appear muted (**Unchanged** on inactive profiles, or your current
+  live value on the active profile). The footer notes whether each setting affects your
+  local screen/controls or Skirmish & hosted rooms. Type in the search bar or click
+  **Filter: All** to filter by group (**Skirmish**, **HUD**, **Visuals**,
+  **Controls**). Click (or press **Enter** / **Space** / **Right Arrow**) to step
+  forward, right-click (or press **Left Arrow**) to step backward, and press
+  **Backspace** or **Delete** on a selected row to remove an override from the profile
+  (restoring your pre-override value if active). Up/Down and Page Up/Down move through
+  the list even while typing; press **Tab** to switch focus between the search bar and
+  the list, and press **Esc** to clear an active search before leaving Customize.
 
 ## Portable vs. global settings
 

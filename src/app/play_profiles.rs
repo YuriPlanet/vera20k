@@ -82,8 +82,8 @@ pub struct PlayProfiles {
     search: String,
     renaming_id: Option<String>,
     rename_draft: String,
-    /// Pending two-click confirmation for Delete or Reset Default (stores profile id).
-    confirm_delete_id: Option<String>,
+    /// Pending two-click confirmation for Delete or Reset Default: `(profile_id, armed_at_ms)`.
+    confirm_delete: Option<(String, u64)>,
     status_notice: Option<String>,
     last_selected_row: Option<usize>,
     last_click_row: Option<usize>,
@@ -107,7 +107,7 @@ impl PlayProfiles {
         self.search.clear();
         self.renaming_id = None;
         self.rename_draft.clear();
-        self.confirm_delete_id = None;
+        self.confirm_delete = None;
         self.status_notice = None;
         self.last_selected_row = None;
         self.last_click_row = None;
@@ -123,7 +123,7 @@ impl PlayProfiles {
         self.editing_is_active = false;
         self.renaming_id = None;
         self.rename_draft.clear();
-        self.confirm_delete_id = None;
+        self.confirm_delete = None;
         self.search.clear();
         self.status_notice = None;
         self.last_selected_row = None;
@@ -178,7 +178,7 @@ impl PlayProfiles {
         self.search.clear();
         self.renaming_id = None;
         self.rename_draft.clear();
-        self.confirm_delete_id = None;
+        self.confirm_delete = None;
         self.status_notice = None;
         self.last_click_row = None;
         true
@@ -190,7 +190,7 @@ impl PlayProfiles {
         self.editing_is_active = false;
         self.mode = PlayProfilesMode::List;
         self.search.clear();
-        self.confirm_delete_id = None;
+        self.confirm_delete = None;
         self.status_notice = None;
         self.last_click_row = None;
         edited_id
@@ -255,7 +255,7 @@ impl PlayProfiles {
         }
         self.renaming_id = Some(profile.id.clone());
         self.rename_draft = profile.name.clone();
-        self.confirm_delete_id = None;
+        self.confirm_delete = None;
         self.status_notice = None;
         true
     }
@@ -266,17 +266,26 @@ impl PlayProfiles {
     }
 
     pub fn is_confirming_delete(&self, id: &str) -> bool {
-        self.confirm_delete_id
-            .as_deref()
-            .is_some_and(|pending| pending.eq_ignore_ascii_case(id))
+        self.confirm_delete
+            .as_ref()
+            .is_some_and(|(pending, _)| pending.eq_ignore_ascii_case(id))
     }
 
-    pub fn arm_confirm_delete(&mut self, id: String) {
-        self.confirm_delete_id = Some(id);
+    /// True when the second click arrives after the brief accidental-double-click
+    /// guard (`350 ms`) for the armed profile `id`.
+    pub fn confirm_delete_ready(&self, id: &str, now_ms: u64) -> bool {
+        const CONFIRM_DELAY_MS: u64 = 350;
+        self.confirm_delete.as_ref().is_some_and(|(pending, armed)| {
+            pending.eq_ignore_ascii_case(id) && now_ms.saturating_sub(*armed) >= CONFIRM_DELAY_MS
+        })
+    }
+
+    pub fn arm_confirm_delete(&mut self, id: String, now_ms: u64) {
+        self.confirm_delete = Some((id, now_ms));
     }
 
     pub fn clear_confirm_delete(&mut self) {
-        self.confirm_delete_id = None;
+        self.confirm_delete = None;
     }
 
     pub fn status_notice(&self) -> Option<&str> {
@@ -291,7 +300,7 @@ impl PlayProfiles {
     pub fn note_selected_row(&mut self, selected: Option<usize>) {
         if self.last_selected_row != selected {
             self.last_selected_row = selected;
-            self.confirm_delete_id = None;
+            self.confirm_delete = None;
             if self.mode == PlayProfilesMode::List {
                 self.status_notice = None;
             }
@@ -401,9 +410,11 @@ mod tests {
         assert!(state.renaming_id().is_none());
 
         state.note_selected_row(Some(0));
-        state.arm_confirm_delete("default".to_owned());
+        state.arm_confirm_delete("default".to_owned(), 1_000);
         state.set_status_notice(Some("Click again".to_owned()));
         assert!(state.is_confirming_delete("default"));
+        assert!(!state.confirm_delete_ready("default", 1_100));
+        assert!(state.confirm_delete_ready("default", 1_400));
         state.note_selected_row(Some(1));
         assert!(!state.is_confirming_delete("default"));
         assert!(state.status_notice().is_none());

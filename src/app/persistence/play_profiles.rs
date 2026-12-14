@@ -2,12 +2,17 @@
 //! live settings (`RetailOptionsProfile`, Skirmish `[Skirmish]` session options,
 //! and `ProcessAssets` personal rules).
 //!
-//! Profiles are **sparse overlays**: activating a profile only changes the
-//! keys explicitly present in that profile (plus its `superweapon_limits` when
-//! specified), reverting keys that an outgoing profile had explicitly
-//! overridden. Unrelated personal preferences (accessibility, controls, HUD,
-//! visuals) and machine-local settings (`VERA.INI` paths, hardware picks,
-//! credentials, language, mods, hotkeys) stay untouched.
+//! Profiles are **pure sparse overlays** backed by a local pre-override
+//! baseline (`<settings_dir>/PlayProfiles/_baseline.json`):
+//! - Activating a profile only changes keys explicitly present in that profile
+//!   (plus `superweapon_limits` when specified) and captures the player's
+//!   pre-override live values into `_baseline.json` — never mutating or
+//!   polluting outgoing profiles.
+//! - Leaving a profile restores every overridden key that the new profile omits
+//!   back from `_baseline.json` (falling back to stock defaults), so unrelated
+//!   personal preferences (accessibility, controls, HUD, visuals) and global
+//!   machine-local settings (`VERA.INI` paths, hardware picks, credentials,
+//!   language, mods, hotkeys) are never lost or leaked on Share.
 
 use std::collections::BTreeMap;
 use std::io;
@@ -28,19 +33,34 @@ use crate::util::ini_writer::set_ini_values;
 use crate::util::play_profiles::{
     CLASSIC_YR_PROFILE_ID, DEFAULT_PROFILE_ID, PlayProfile, SETTING_SPECS,
     SKIRMISH_SANDBOX_PROFILE_ID, SettingSpec, SettingValue, SkirmishControlKey, delete_profile,
-    is_built_in_preset_id, is_modified_from_default, list_profiles, load_exact_profile,
-    load_profile, profile_exists_on_disk, save_profile, setting_spec, unique_copy_name,
-    unique_custom_id,
+    is_built_in_preset_id, is_modified_from_default, list_profiles, load_baseline,
+    load_exact_profile, load_profile, profile_exists_on_disk, save_baseline, save_profile,
+    setting_spec, unique_copy_name, unique_custom_id,
 };
 
 const SKIRMISH_SECTION: &str = "Skirmish";
+
+/// Specific mutation performed in the Customize view so saving only updates
+/// the affected live key and local baseline without re-applying unrelated keys.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EditChange {
+    /// Skirmish Menu visibility changed; live settings do not need re-applying.
+    VisibilityOnly,
+    /// A single setting key was explicitly set to `value` on this profile.
+    SetSetting {
+        key: &'static str,
+        value: SettingValue,
+    },
+    /// A single setting key was unset (removed from this profile's overrides).
+    UnsetSetting { key: &'static str },
+}
 
 /// Result of saving edits from the Customize view.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EditSaveOutcome {
     /// True when editing a read-only built-in preset cloned it into a new custom copy.
     pub cloned: bool,
-    /// True when the saved changes were also applied to the active live configuration.
+    /// True when the saved change updated active live settings.
     pub applied_live: bool,
 }
 
@@ -122,8 +142,8 @@ pub fn visible_skirmish_controls(
 }
 
 /// Read the value shown for `spec` on `profile` in the Customize → Settings view:
-/// explicit profile setting if present, otherwise the live value when editing the
-/// currently active profile, otherwise the stock default.
+/// live value when editing the currently active profile, explicit profile value
+/// when inspecting an inactive profile, otherwise the stock default.
 pub fn displayed_setting_value(
     profile: &PlayProfile,
     is_active: bool,
@@ -131,15 +151,36 @@ pub fn displayed_setting_value(
     options: &RetailOptionsProfile,
     skirmish: &SessionOptions,
 ) -> SettingValue {
-    if let Some(explicit) = profile.settings.get(spec.key) {
-        return explicit.clone();
-    }
     if is_active
         && let Some(live) = read_live_setting(spec.key, options, skirmish)
     {
         return live;
     }
+    if let Some(explicit) = profile.settings.get(spec.key) {
+        return explicit.clone();
+    }
     spec.default.to_value()
+}
+
+/// Snapshot current live non-default portable settings (and any per-superweapon
+/// limits) into `copy`. Used when copying the active `Default` profile so "Copy
+/// Profile" on Default captures the player's current setup rather than an empty
+/// overlay.
+pub fn snapshot_live_overrides_into_copy(
+    copy: &mut PlayProfile,
+    options: &RetailOptionsProfile,
+    skirmish: &SessionOptions,
+) {
+    for spec in SETTING_SPECS {
+        if let Some(live) = read_live_setting(spec.key, options, skirmish)
+            && is_modified_from_default(spec, &live)
+        {
+            copy.settings.insert(spec.key.to_owned(), live);
+        }
+    }
+    if !options.superweapon_limits().is_empty() {
+        copy.superweapon_limits = Some(options.superweapon_limits().clone());
+    }
 }
 
 /// Apply ONLY the settings explicitly carried by `profile` (sparse overlay)
@@ -186,16 +227,16 @@ pub fn commit_options_and_skirmish(
     })
 }
 
-/// Switch the active Play Profile to `target` using sparse overlay semantics:
+/// Switch the active Play Profile to `target` using pure sparse overlay
+/// semantics backed by `<settings_dir>/PlayProfiles/_baseline.json`:
 ///
 /// 1. Looks up the outgoing profile strictly by exact id (never clobbering
-///    `Default` if a deleted custom profile id was left in `VERA.INI`).
-/// 2. If the outgoing profile is writable, updates its tracked keys from live
-///    values and snapshots the pre-switch live values of any keys `target` is
-///    about to change (so switching back restores them without dragging in 40+
-///    unrelated personal settings).
-/// 3. Reverts keys that the outgoing profile explicitly set but `target` does
-///    not set back to `Default`'s baseline (or stock defaults).
+///    `Default` or mutating/polluting the outgoing profile file).
+/// 2. For every key `target` is about to override that `previous` did NOT
+///    override, captures the player's current live value into `_baseline.json`.
+/// 3. For every key `previous` explicitly overrode that `target` does NOT
+///    override, restores the player's pre-override value from `_baseline.json`
+///    (falling back to stock defaults).
 /// 4. Applies ONLY `target`'s explicit keys (and `superweapon_limits` when set)
 ///    and commits `VERA.INI`.
 pub fn switch_active_profile(
@@ -210,55 +251,62 @@ pub fn switch_active_profile(
         .is_none_or(|prev| !prev.id.eq_ignore_ascii_case(&target.id));
 
     if switching_ids {
-        // 1. Preserve outgoing writable profile (strictly sparse: its own keys +
-        //    pre-switch values of keys `target` is about to overwrite).
-        if let Some(prev) = previous.as_ref()
-            && !prev.built_in_preset
-        {
-            let mut preserved = prev.clone();
-            let keys_to_capture: Vec<String> = preserved
-                .settings
-                .keys()
-                .cloned()
-                .chain(target.settings.keys().cloned())
-                .collect();
-            for key in keys_to_capture {
-                if let Some(live) = read_live_setting(&key, options, skirmish) {
-                    preserved.settings.insert(key, live);
-                }
-            }
-            if preserved.superweapon_limits.is_some()
-                || target.superweapon_limits.is_some()
-                || !options.superweapon_limits().is_empty()
+        let mut baseline = load_baseline(settings_dir);
+        let mut baseline_dirty = false;
+
+        // 1. Capture pre-override live values into `_baseline.json` for any key
+        //    `target` is about to override that `previous` does not already own.
+        for key in target.settings.keys() {
+            let prev_owned = previous
+                .as_ref()
+                .is_some_and(|prev| prev.settings.contains_key(key));
+            if !prev_owned
+                && let Some(live) = read_live_setting(key, options, skirmish)
             {
-                preserved.superweapon_limits = Some(options.superweapon_limits().clone());
+                baseline.settings.insert(key.clone(), live);
+                baseline_dirty = true;
             }
-            save_profile(settings_dir, &preserved)?;
+        }
+        let prev_owned_limits = previous
+            .as_ref()
+            .is_some_and(|prev| prev.superweapon_limits.is_some());
+        if target.superweapon_limits.is_some() && !prev_owned_limits {
+            baseline.superweapon_limits = Some(options.superweapon_limits().clone());
+            baseline_dirty = true;
         }
 
-        // 2. Revert keys that `previous` explicitly overrode but `target` does not set.
+        // 2. Revert keys that `previous` explicitly overrode but `target` omits,
+        //    restoring the player's exact pre-override baseline value.
         if let Some(prev) = previous.as_ref() {
-            let default_baseline = load_exact_profile(settings_dir, DEFAULT_PROFILE_ID)
-                .unwrap_or_else(PlayProfile::default_profile);
             for key in prev.settings.keys() {
                 if target.settings.contains_key(key) {
                     continue;
                 }
                 if let Some(spec) = setting_spec(key) {
-                    let restored = default_baseline
-                        .settings
-                        .get(spec.key)
-                        .cloned()
-                        .unwrap_or_else(|| spec.default.to_value());
+                    let restored = match baseline.settings.remove(spec.key) {
+                        Some(saved) => {
+                            baseline_dirty = true;
+                            saved
+                        }
+                        None => spec.default.to_value(),
+                    };
                     write_live_setting(spec.key, &restored, options, skirmish);
                 }
             }
             if prev.superweapon_limits.is_some() && target.superweapon_limits.is_none() {
-                let restored = default_baseline
-                    .superweapon_limits
-                    .unwrap_or_default();
+                let restored = match baseline.superweapon_limits.take() {
+                    Some(saved) => {
+                        baseline_dirty = true;
+                        saved
+                    }
+                    None => BTreeMap::new(),
+                };
                 options.set_superweapon_limits(restored);
             }
+        }
+
+        if baseline_dirty {
+            save_baseline(settings_dir, &baseline)?;
         }
     }
 
@@ -268,48 +316,124 @@ pub fn switch_active_profile(
     commit_options_and_skirmish(settings_dir, options, skirmish)
 }
 
-/// Save edits made in the Customize view for `profile`.
+/// Apply and save a single edit made in the Customize view for `profile`.
 ///
 /// - If `profile` is a read-only built-in preset, it is cloned into a uniquely
 ///   named custom copy (`"<Name> (Custom)"`, `"<Name> (Custom 2)"`, …).
 /// - Live settings and `ActiveProfile` are ONLY updated when the profile being
-///   edited was ALREADY active (`was_active == true`). Customizing an inactive
-///   profile or preset saves a copy without hijacking your active setup.
+///   edited was ALREADY active (`was_active == true`), and ONLY the specific
+///   edited key is applied or reverted (never re-applying unrelated preset keys).
 pub fn save_edited_profile(
     settings_dir: &Path,
     profile: &mut PlayProfile,
     was_active: bool,
+    change: EditChange,
     options: &mut RetailOptionsProfile,
     skirmish: &mut SessionOptions,
 ) -> io::Result<EditSaveOutcome> {
-    let mut cloned = false;
-    if profile.built_in_preset {
-        let existing = list_profiles(settings_dir);
-        let desired_name = unique_copy_name(
-            existing.iter().map(|p| p.name.as_str()),
-            &profile.name,
-            "Custom",
-        );
-        let id = unique_custom_id(settings_dir, &desired_name);
-        *profile = profile.duplicate_as(&desired_name, id);
-        cloned = true;
+    match change {
+        EditChange::VisibilityOnly => {
+            let cloned = clone_preset_if_needed(settings_dir, profile);
+            save_profile(settings_dir, profile)?;
+            if was_active && cloned {
+                options.set_active_profile_id(&profile.id);
+                commit_options_and_skirmish(settings_dir, options, skirmish)?;
+            }
+            Ok(EditSaveOutcome {
+                cloned,
+                applied_live: false,
+            })
+        }
+        EditChange::SetSetting { key, value } => {
+            let had_key = profile.settings.contains_key(key);
+            profile.set_setting(key, value.clone());
+            let cloned = clone_preset_if_needed(settings_dir, profile);
+            save_profile(settings_dir, profile)?;
+            if was_active {
+                if !had_key
+                    && let Some(live) = read_live_setting(key, options, skirmish)
+                {
+                    let mut baseline = load_baseline(settings_dir);
+                    baseline.settings.insert(key.to_owned(), live);
+                    save_baseline(settings_dir, &baseline)?;
+                }
+                write_live_setting(key, &value, options, skirmish);
+                options.set_active_profile_id(&profile.id);
+                commit_options_and_skirmish(settings_dir, options, skirmish)?;
+                Ok(EditSaveOutcome {
+                    cloned,
+                    applied_live: true,
+                })
+            } else {
+                Ok(EditSaveOutcome {
+                    cloned,
+                    applied_live: false,
+                })
+            }
+        }
+        EditChange::UnsetSetting { key } => {
+            let removed = profile.settings.remove(key).is_some();
+            if !removed {
+                if was_active
+                    && let Some(spec) = setting_spec(key)
+                    && let Some(live) = read_live_setting(spec.key, options, skirmish)
+                    && is_modified_from_default(spec, &live)
+                {
+                    write_live_setting(spec.key, &spec.default.to_value(), options, skirmish);
+                    commit_options_and_skirmish(settings_dir, options, skirmish)?;
+                    return Ok(EditSaveOutcome {
+                        cloned: false,
+                        applied_live: true,
+                    });
+                }
+                return Ok(EditSaveOutcome {
+                    cloned: false,
+                    applied_live: false,
+                });
+            }
+            let cloned = clone_preset_if_needed(settings_dir, profile);
+            save_profile(settings_dir, profile)?;
+            if was_active {
+                let mut baseline = load_baseline(settings_dir);
+                let restored = match baseline.settings.remove(key) {
+                    Some(saved) => {
+                        save_baseline(settings_dir, &baseline)?;
+                        Some(saved)
+                    }
+                    None => setting_spec(key).map(|spec| spec.default.to_value()),
+                };
+                if let Some(val) = restored {
+                    write_live_setting(key, &val, options, skirmish);
+                }
+                options.set_active_profile_id(&profile.id);
+                commit_options_and_skirmish(settings_dir, options, skirmish)?;
+                Ok(EditSaveOutcome {
+                    cloned,
+                    applied_live: true,
+                })
+            } else {
+                Ok(EditSaveOutcome {
+                    cloned,
+                    applied_live: false,
+                })
+            }
+        }
     }
-    save_profile(settings_dir, profile)?;
+}
 
-    if was_active {
-        apply_portable_settings(profile, options, skirmish);
-        options.set_active_profile_id(&profile.id);
-        commit_options_and_skirmish(settings_dir, options, skirmish)?;
-        Ok(EditSaveOutcome {
-            cloned,
-            applied_live: true,
-        })
-    } else {
-        Ok(EditSaveOutcome {
-            cloned,
-            applied_live: false,
-        })
+fn clone_preset_if_needed(settings_dir: &Path, profile: &mut PlayProfile) -> bool {
+    if !profile.built_in_preset {
+        return false;
     }
+    let existing = list_profiles(settings_dir);
+    let desired_name = unique_copy_name(
+        existing.iter().map(|p| p.name.as_str()),
+        &profile.name,
+        "Custom",
+    );
+    let id = unique_custom_id(settings_dir, &desired_name);
+    *profile = profile.duplicate_as(&desired_name, id);
+    true
 }
 
 /// Reset the built-in writable `Default` profile back to stock defaults.
@@ -327,20 +451,34 @@ pub fn reset_default_profile(
     let was_active = resolved_active_profile_id(Some(settings_dir), options)
         .eq_ignore_ascii_case(DEFAULT_PROFILE_ID);
     if was_active {
-        // Revert every key `Default` previously tracked (plus all Skirmish rules
+        let mut baseline = load_baseline(settings_dir);
+        let mut baseline_dirty = false;
+        // Revert every key `Default` explicitly carried (plus all Skirmish rules
         // and per-superweapon overrides) back to stock defaults while preserving
-        // unrelated global/machine-local settings.
+        // unrelated personal/global settings.
         for key in previous.settings.keys() {
             if let Some(spec) = setting_spec(key) {
                 write_live_setting(spec.key, &spec.default.to_value(), options, skirmish);
+                if baseline.settings.remove(spec.key).is_some() {
+                    baseline_dirty = true;
+                }
             }
         }
         for spec in SETTING_SPECS {
             if spec.skirmish_control.is_some() {
                 write_live_setting(spec.key, &spec.default.to_value(), options, skirmish);
+                if baseline.settings.remove(spec.key).is_some() {
+                    baseline_dirty = true;
+                }
             }
         }
         options.set_superweapon_limits(BTreeMap::new());
+        if baseline.superweapon_limits.take().is_some() {
+            baseline_dirty = true;
+        }
+        if baseline_dirty {
+            save_baseline(settings_dir, &baseline)?;
+        }
         options.set_active_profile_id(DEFAULT_PROFILE_ID);
         commit_options_and_skirmish(settings_dir, options, skirmish)?;
     }
@@ -348,8 +486,9 @@ pub fn reset_default_profile(
 }
 
 /// Delete a custom profile and, if it was active, switch cleanly back to
-/// `Default` (reverting only the deleted profile's overrides and never touching
-/// `veraui.ini`). Returns `Ok((deleted, switched_live))`.
+/// `Default` through [`switch_active_profile`] so the player's local baseline
+/// values are restored before removing the file.
+/// Returns `Ok((deleted, switched_live))`.
 pub fn delete_profile_and_switch_if_active(
     settings_dir: &Path,
     picked: &PlayProfile,
@@ -361,68 +500,78 @@ pub fn delete_profile_and_switch_if_active(
     if was_active {
         let fallback = load_exact_profile(settings_dir, DEFAULT_PROFILE_ID)
             .unwrap_or_else(PlayProfile::default_profile);
-        // Revert keys `picked` explicitly overrode back to Default/stock before deleting.
-        for key in picked.settings.keys() {
-            if fallback.settings.contains_key(key) {
-                continue;
-            }
-            if let Some(spec) = setting_spec(key) {
-                write_live_setting(spec.key, &spec.default.to_value(), options, skirmish);
-            }
-        }
-        if picked.superweapon_limits.is_some() && fallback.superweapon_limits.is_none() {
-            options.set_superweapon_limits(BTreeMap::new());
-        }
-        apply_portable_settings(&fallback, options, skirmish);
-        options.set_active_profile_id(&fallback.id);
-        commit_options_and_skirmish(settings_dir, options, skirmish)?;
+        switch_active_profile(settings_dir, &fallback, options, skirmish)?;
     }
     let deleted = delete_profile(settings_dir, &picked.id)?;
     Ok((deleted, deleted && was_active))
 }
 
-/// Sync Skirmish Game Options edits (including per-superweapon limits) into the
-/// active profile cleanly in ONE pass.
+/// Sync ONLY Skirmish Game Options keys that actually changed while the popup
+/// was open (`before_*` vs current) into the active profile cleanly in one pass.
 ///
+/// - When nothing changed in the popup, returns `None` immediately without
+///   forking presets or touching disk.
 /// - If a read-only built-in preset (`Classic YR` / `Skirmish Sandbox`) is
-///   active and the player changed a Skirmish rule or superweapon override,
-///   forks the preset into a uniquely-named writable custom profile and updates
-///   `options.active_profile_id()` so the edit is never silently lost on the
-///   next profile switch.
-/// - If `ActiveProfile` names a deleted/missing custom profile, leaves `Default`
-///   untouched rather than clobbering it.
-/// - Returns `true` when `ActiveProfile` changed (caller should persist `VERA.INI`).
+///   active and the player changed a Skirmish rule or superweapon limit, forks
+///   the preset into a uniquely-named writable custom copy, records pre-edit
+///   baselines for any newly-added keys, updates `ActiveProfile`, and returns
+///   `Some(forked_name)`.
+/// - If `Default` is active, only updates keys `Default` already explicitly
+///   tracks (ordinary live edits stay in `VERA.INI` as the base layer).
 pub fn sync_skirmish_game_options_into_active_profile(
     settings_dir: &Path,
+    before_options: &RetailOptionsProfile,
+    before_skirmish: &SessionOptions,
     options: &mut RetailOptionsProfile,
     skirmish: &SessionOptions,
-) -> bool {
+) -> Option<String> {
+    let mut changed_keys = Vec::new();
+    for spec in SETTING_SPECS {
+        if spec.skirmish_control.is_none() {
+            continue;
+        }
+        let before = read_live_setting(spec.key, before_options, before_skirmish);
+        let after = read_live_setting(spec.key, options, skirmish);
+        if before != after
+            && let Some(val) = after
+        {
+            changed_keys.push((spec.key, before, val));
+        }
+    }
+    let limits_changed = before_options.superweapon_limits() != options.superweapon_limits();
+    if changed_keys.is_empty() && !limits_changed {
+        return None;
+    }
+
     let id = options.active_profile_id().to_owned();
-    let Some(mut current) = load_exact_profile(settings_dir, &id) else {
-        return false;
-    };
+    let mut current = load_exact_profile(settings_dir, &id)?;
+
+    // `Default` is the base layer in `VERA.INI`: only keep keys it already
+    // explicitly carries in sync without accumulating every live Skirmish click.
+    if current.id.eq_ignore_ascii_case(DEFAULT_PROFILE_ID) {
+        let mut default_dirty = false;
+        for (key, _, after) in &changed_keys {
+            if current.settings.contains_key(*key)
+                && current.settings.get(*key) != Some(after)
+            {
+                current.settings.insert((*key).to_owned(), after.clone());
+                default_dirty = true;
+            }
+        }
+        if limits_changed && current.superweapon_limits.is_some() {
+            current.superweapon_limits = Some(options.superweapon_limits().clone());
+            default_dirty = true;
+        }
+        if default_dirty && let Err(error) = save_profile(settings_dir, &current) {
+            log::warn!("Could not sync Play Profile {}: {error}", current.id);
+        }
+        return None;
+    }
+
+    let mut baseline = load_baseline(settings_dir);
+    let mut baseline_dirty = false;
 
     if current.built_in_preset {
-        let mut differs = false;
-        for spec in SETTING_SPECS {
-            if spec.skirmish_control.is_none() {
-                continue;
-            }
-            if let Some(live) = read_live_setting(spec.key, options, skirmish)
-                && current.effective_value(spec) != live
-            {
-                differs = true;
-                break;
-            }
-        }
-        let preset_limits = current.superweapon_limits.clone().unwrap_or_default();
-        if *options.superweapon_limits() != preset_limits {
-            differs = true;
-        }
-        if !differs {
-            return false;
-        }
-
         let existing = list_profiles(settings_dir);
         let desired_name = unique_copy_name(
             existing.iter().map(|p| p.name.as_str()),
@@ -431,17 +580,107 @@ pub fn sync_skirmish_game_options_into_active_profile(
         );
         let new_id = unique_custom_id(settings_dir, &desired_name);
         let mut forked = current.duplicate_as(&desired_name, new_id);
-        for spec in SETTING_SPECS {
-            if spec.skirmish_control.is_none() {
-                continue;
-            }
-            if let Some(live) = read_live_setting(spec.key, options, skirmish)
-                && (forked.settings.contains_key(spec.key) || is_modified_from_default(spec, &live))
+        for (key, before, after) in changed_keys {
+            if !forked.settings.contains_key(key)
+                && let Some(prev_val) = before
             {
-                forked.settings.insert(spec.key.to_owned(), live);
+                baseline.settings.insert(key.to_owned(), prev_val);
+                baseline_dirty = true;
             }
+            forked.settings.insert(key.to_owned(), after);
         }
-        forked.superweapon_limits = Some(options.superweapon_limits().clone());
+        if limits_changed {
+            if forked.superweapon_limits.is_none() {
+                baseline.superweapon_limits = Some(before_options.superweapon_limits().clone());
+                baseline_dirty = true;
+            }
+            forked.superweapon_limits = Some(options.superweapon_limits().clone());
+        }
+        if baseline_dirty && let Err(error) = save_baseline(settings_dir, &baseline) {
+            log::warn!("Could not save Play Profile baseline: {error}");
+        }
+        return match save_profile(settings_dir, &forked) {
+            Ok(_) => {
+                options.set_active_profile_id(&forked.id);
+                Some(forked.name)
+            }
+            Err(error) => {
+                log::warn!("Could not fork Play Profile {}: {error}", current.id);
+                None
+            }
+        };
+    }
+
+    // Writable custom profile: record only keys actually edited in this popup.
+    for (key, before, after) in changed_keys {
+        if !current.settings.contains_key(key)
+            && let Some(prev_val) = before
+        {
+            baseline.settings.insert(key.to_owned(), prev_val);
+            baseline_dirty = true;
+        }
+        current.settings.insert(key.to_owned(), after);
+    }
+    if limits_changed {
+        if current.superweapon_limits.is_none() {
+            baseline.superweapon_limits = Some(before_options.superweapon_limits().clone());
+            baseline_dirty = true;
+        }
+        current.superweapon_limits = Some(options.superweapon_limits().clone());
+    }
+    if baseline_dirty && let Err(error) = save_baseline(settings_dir, &baseline) {
+        log::warn!("Could not save Play Profile baseline: {error}");
+    }
+    if let Err(error) = save_profile(settings_dir, &current) {
+        log::warn!("Could not sync Play Profile {}: {error}", current.id);
+    }
+    None
+}
+
+/// Sync Options / hotkey edits into the active profile when one of the keys
+/// explicitly owned by that profile changed.
+///
+/// - If a read-only built-in preset is active and the player changed one of its
+///   owned Options keys (e.g. `HealthBars` or `AutoRepair`), forks the preset
+///   into a uniquely-named writable custom profile and updates `ActiveProfile`
+///   so the edit persists cleanly across profile switches (returns `true`).
+/// - Changing keys the active profile does NOT own leaves the preset intact.
+pub fn sync_options_edits_into_active_profile_mut(
+    settings_dir: &Path,
+    options: &mut RetailOptionsProfile,
+) -> bool {
+    let id = options.active_profile_id().to_owned();
+    let Some(mut current) = load_exact_profile(settings_dir, &id) else {
+        return false;
+    };
+    let dummy_skirmish = SessionOptions::default();
+    let mut diffs = Vec::new();
+    for spec in SETTING_SPECS {
+        if is_skirmish_session_key(spec.key) || !current.settings.contains_key(spec.key) {
+            continue;
+        }
+        if let Some(live_value) = read_live_setting(spec.key, options, &dummy_skirmish)
+            && current.settings.get(spec.key) != Some(&live_value)
+        {
+            diffs.push((spec.key, live_value));
+        }
+    }
+    if diffs.is_empty() {
+        return false;
+    }
+
+    if current.built_in_preset {
+        let existing = list_profiles(settings_dir);
+        let desired_name = unique_copy_name(
+            existing.iter().map(|p| p.name.as_str()),
+            &current.name,
+            "Custom",
+        );
+        let new_id = unique_custom_id(settings_dir, &desired_name);
+        let mut forked = current.duplicate_as(&desired_name, new_id);
+        for (key, value) in diffs {
+            forked.settings.insert(key.to_owned(), value);
+        }
         match save_profile(settings_dir, &forked) {
             Ok(_) => {
                 options.set_active_profile_id(&forked.id);
@@ -454,48 +693,17 @@ pub fn sync_skirmish_game_options_into_active_profile(
         }
     }
 
-    // Writable profile (`Default` or custom): update ONLY Skirmish keys that are
-    // already tracked by the profile or differ from stock defaults.
-    let mut changed = false;
-    for spec in SETTING_SPECS {
-        if spec.skirmish_control.is_none() {
-            continue;
-        }
-        let Some(live) = read_live_setting(spec.key, options, skirmish) else {
-            continue;
-        };
-        if current.settings.contains_key(spec.key) || is_modified_from_default(spec, &live) {
-            if current.settings.get(spec.key) != Some(&live) {
-                current.settings.insert(spec.key.to_owned(), live);
-                changed = true;
-            }
-        }
+    for (key, value) in diffs {
+        current.settings.insert(key.to_owned(), value);
     }
-    let live_limits = options.superweapon_limits();
-    if (!live_limits.is_empty() || current.superweapon_limits.is_some())
-        && current.superweapon_limits.as_ref() != Some(live_limits)
-    {
-        current.superweapon_limits = Some(live_limits.clone());
-        changed = true;
-    }
-
-    let should_save = changed
-        && (!current.id.eq_ignore_ascii_case(DEFAULT_PROFILE_ID)
-            || profile_exists_on_disk(settings_dir, DEFAULT_PROFILE_ID)
-            || !current.settings.is_empty()
-            || current
-                .superweapon_limits
-                .as_ref()
-                .is_some_and(|m| !m.is_empty()));
-    if should_save && let Err(error) = save_profile(settings_dir, &current) {
-        log::warn!("Could not sync Play Profile {}: {error}", current.id);
+    if let Err(error) = save_profile(settings_dir, &current) {
+        log::warn!("Could not sync Options edits into Play Profile {}: {error}", current.id);
     }
     false
 }
 
-/// When the player persists Options (`VERA.INI`) while a saved writable profile
-/// is active, keep keys that profile already explicitly tracks synchronized
-/// without adding unrelated global preferences or scanning the whole directory.
+/// Read-only variant for immutable callers (e.g. quit persistence): keeps keys
+/// already tracked by a saved writable profile in sync.
 pub fn sync_options_edits_into_active_profile(
     settings_dir: &Path,
     options: &RetailOptionsProfile,
@@ -1047,9 +1255,18 @@ mod tests {
 
         // Editing an INACTIVE preset creates a custom copy without hijacking Default!
         let mut classic = PlayProfile::classic_yr_preset();
-        classic.set_setting("AutoRepair", SettingValue::Bool(true));
-        let outcome =
-            save_edited_profile(&dir, &mut classic, false, &mut options, &mut skirmish).unwrap();
+        let outcome = save_edited_profile(
+            &dir,
+            &mut classic,
+            false,
+            EditChange::SetSetting {
+                key: "AutoRepair",
+                value: SettingValue::Bool(true),
+            },
+            &mut options,
+            &mut skirmish,
+        )
+        .unwrap();
         assert!(outcome.cloned);
         assert!(!outcome.applied_live);
         assert_eq!(classic.name, "Classic YR (Custom)");
@@ -1059,25 +1276,139 @@ mod tests {
 
         // Repeat clone of Classic YR gets a unique display name ("Classic YR (Custom 2)").
         let mut classic2 = PlayProfile::classic_yr_preset();
-        let outcome2 =
-            save_edited_profile(&dir, &mut classic2, false, &mut options, &mut skirmish).unwrap();
+        let outcome2 = save_edited_profile(
+            &dir,
+            &mut classic2,
+            false,
+            EditChange::VisibilityOnly,
+            &mut options,
+            &mut skirmish,
+        )
+        .unwrap();
         assert!(outcome2.cloned);
         assert_eq!(classic2.name, "Classic YR (Custom 2)");
 
-        // Activate Classic YR, then change a Skirmish Game Option: must fork into a
-        // writable custom copy so the edit is preserved across profile switches!
+        // Activate Classic YR with an unrelated non-default Skirmish option (MultiEngineer):
+        // closing Game Options with NO changes must NOT fork Classic YR!
+        skirmish.multi_engineer = true;
         let preset = PlayProfile::classic_yr_preset();
         switch_active_profile(&dir, &preset, &mut options, &mut skirmish).unwrap();
         assert_eq!(options.active_profile_id(), CLASSIC_YR_PROFILE_ID);
+        assert!(skirmish.multi_engineer);
+        let before_opt = options.clone();
+        let before_sk = skirmish;
+        assert_eq!(
+            sync_skirmish_game_options_into_active_profile(
+                &dir,
+                &before_opt,
+                &before_sk,
+                &mut options,
+                &skirmish
+            ),
+            None
+        );
+        assert_eq!(options.active_profile_id(), CLASSIC_YR_PROFILE_ID);
+
+        // Now actually change FogOfWar in Game Options: must fork into a writable custom copy
+        // carrying FogOfWar without sucking in untouched MultiEngineer!
         skirmish.fog_of_war = true;
-        assert!(sync_skirmish_game_options_into_active_profile(
+        let forked_name = sync_skirmish_game_options_into_active_profile(
             &dir,
+            &before_opt,
+            &before_sk,
             &mut options,
-            &skirmish
-        ));
+            &skirmish,
+        );
+        assert!(forked_name.is_some());
         assert_ne!(options.active_profile_id(), CLASSIC_YR_PROFILE_ID);
         let forked = load_exact_profile(&dir, options.active_profile_id()).unwrap();
         assert_eq!(forked.settings.get("FogOfWar"), Some(&SettingValue::Bool(true)));
+        assert!(!forked.settings.contains_key("MultiEngineer"));
+
+        // Changing an Options key explicitly owned by Classic YR forks Classic YR cleanly,
+        // while changing an unowned personal key leaves Classic YR intact.
+        switch_active_profile(&dir, &preset, &mut options, &mut skirmish).unwrap();
+        assert_eq!(options.active_profile_id(), CLASSIC_YR_PROFILE_ID);
+        options.choose_color_vision(ColorVisionMode::Deuteranopia);
+        assert!(!sync_options_edits_into_active_profile_mut(&dir, &mut options));
+        assert_eq!(options.active_profile_id(), CLASSIC_YR_PROFILE_ID);
+        options.choose_health_bars(HealthBarMode::Always);
+        assert!(sync_options_edits_into_active_profile_mut(&dir, &mut options));
+        assert_ne!(options.active_profile_id(), CLASSIC_YR_PROFILE_ID);
+        let forked_opt = load_exact_profile(&dir, options.active_profile_id()).unwrap();
+        assert_eq!(
+            forked_opt.settings.get("HealthBars"),
+            Some(&SettingValue::Choice("AllUnits".to_owned()))
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn baseline_preserves_personal_values_across_preset_and_custom_chains_without_polluting_profiles()
+    {
+        let dir = temp_dir("baseline-no-pollution");
+        let mut options = RetailOptionsProfile::default();
+        let mut skirmish = SessionOptions::default();
+
+        // Player's personal ColorVision = Deuteranopia.
+        options.choose_color_vision(ColorVisionMode::Deuteranopia);
+
+        // Two small custom profiles: A sets only AutoRepair; B overrides ColorVision=Protanopia.
+        let mut prof_a = PlayProfile::default_profile().duplicate_as("A", "prof-a".to_owned());
+        prof_a.set_setting("AutoRepair", SettingValue::Bool(true));
+        save_profile(&dir, &prof_a).unwrap();
+
+        let mut prof_b = PlayProfile::default_profile().duplicate_as("B", "prof-b".to_owned());
+        prof_b.set_setting(
+            "ColorVisionMode",
+            SettingValue::Choice("Protanopia".to_owned()),
+        );
+        save_profile(&dir, &prof_b).unwrap();
+
+        // Repro A: Classic YR (read-only) -> B (overrides ColorVision) -> Classic YR:
+        // Deuteranopia MUST be restored!
+        let classic = PlayProfile::classic_yr_preset();
+        switch_active_profile(&dir, &classic, &mut options, &mut skirmish).unwrap();
+        assert_eq!(options.color_vision(), ColorVisionMode::Deuteranopia);
+        switch_active_profile(&dir, &prof_b, &mut options, &mut skirmish).unwrap();
+        assert_eq!(options.color_vision(), ColorVisionMode::Protanopia);
+        switch_active_profile(&dir, &classic, &mut options, &mut skirmish).unwrap();
+        assert_eq!(options.color_vision(), ColorVisionMode::Deuteranopia);
+
+        // Repro B: Default -> A -> B -> Default:
+        // A MUST NOT absorb ColorVisionMode, Default MUST NOT be polluted, and Deuteranopia survives!
+        let default = load_profile(&dir, DEFAULT_PROFILE_ID);
+        switch_active_profile(&dir, &default, &mut options, &mut skirmish).unwrap();
+        switch_active_profile(&dir, &prof_a, &mut options, &mut skirmish).unwrap();
+        switch_active_profile(&dir, &prof_b, &mut options, &mut skirmish).unwrap();
+        assert_eq!(options.color_vision(), ColorVisionMode::Protanopia);
+        switch_active_profile(&dir, &default, &mut options, &mut skirmish).unwrap();
+        assert_eq!(options.color_vision(), ColorVisionMode::Deuteranopia);
+
+        let a_on_disk = load_exact_profile(&dir, "prof-a").unwrap();
+        assert_eq!(a_on_disk.settings.len(), 1);
+        assert!(a_on_disk.settings.contains_key("AutoRepair"));
+        assert!(!a_on_disk.settings.contains_key("ColorVisionMode"));
+
+        // Unsetting ColorVisionMode on active B via Customize removes the key AND restores Deuteranopia!
+        switch_active_profile(&dir, &prof_b, &mut options, &mut skirmish).unwrap();
+        assert_eq!(options.color_vision(), ColorVisionMode::Protanopia);
+        let mut editing_b = load_exact_profile(&dir, "prof-b").unwrap();
+        let outcome = save_edited_profile(
+            &dir,
+            &mut editing_b,
+            true,
+            EditChange::UnsetSetting {
+                key: "ColorVisionMode",
+            },
+            &mut options,
+            &mut skirmish,
+        )
+        .unwrap();
+        assert!(outcome.applied_live);
+        assert!(!editing_b.settings.contains_key("ColorVisionMode"));
+        assert_eq!(options.color_vision(), ColorVisionMode::Deuteranopia);
 
         let _ = std::fs::remove_dir_all(&dir);
     }
