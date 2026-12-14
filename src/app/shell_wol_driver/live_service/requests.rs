@@ -768,7 +768,14 @@ pub(super) fn request_setup(
             "chat",
             json!({"text":String::from_utf16_lossy(&text),"to":[],"action":true}),
         ),
-        NetworkSetupRequest::RequestAcceptance | NetworkSetupRequest::ObserverSlot { .. } => {}
+        // VERA: the host's Start while someone has not accepted; a lobby
+        // without `start_prompt` has no way to carry it.
+        NetworkSetupRequest::RequestAcceptance => {
+            if crate::app::shell_wol::lobby_start_prompt(state.frontend.wol.as_ref()) {
+                service.command("start_prompt", json!({}));
+            }
+        }
+        NetworkSetupRequest::ObserverSlot { .. } => {}
         _ => notice(
             &mut state.frontend,
             &mut state.dialogs,

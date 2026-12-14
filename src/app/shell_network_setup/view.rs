@@ -1194,14 +1194,15 @@ pub fn view(
             session,
             process_assets,
         ),
-        // VERA's room keeps Start pressable on LAN: a press while anyone is
-        // not ready asks them to Accept (gamemd's start prompt, which also
-        // calls a player in another window) and names them to the host.
-        // Online it greys Start until then, as the lobby does not carry the
-        // prompt yet. A running countdown keeps it pressable, so the host
-        // can cancel.
+        // VERA's room keeps Start pressable on LAN and to a lobby that
+        // carries `start_prompt`: a press while anyone is not ready asks them
+        // to Accept (gamemd's start prompt, which also calls a player in
+        // another window) and names them to the host. Other lobbies grey
+        // Start until then. A running countdown keeps it pressable, so the
+        // host can cancel.
         players_ready: !dialog.modern
             || !dialog.wol()
+            || crate::app::shell_wol::lobby_start_prompt(ctx.wol)
             || (0..launch.humans.len()).all(|index| session.network_player_ready(index))
             || ctx
                 .multiplayer_setup
