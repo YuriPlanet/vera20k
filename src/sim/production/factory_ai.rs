@@ -456,13 +456,7 @@ fn start_factory(
             object,
         );
         if producer.is_none() {
-            clear_rejected_choice(
-                &mut sim.houses,
-                owner,
-                object,
-                rules.npatch(),
-                rules.general.building_production_queue,
-            );
+            clear_rejected_choice(&mut sim.houses, owner, object, rules.npatch());
         } else if producer == Some(building)
             && let Some(selection) = ProductionSelection::for_type(rules, object)
         {
@@ -491,6 +485,7 @@ fn start_factory(
             } else {
                 let node = ai_base_building::find_node(
                     &sim.substrate,
+                    &sim.interner,
                     &sim.session,
                     &mut sim.houses,
                     sim.map.overlay_grid.as_ref(),
@@ -500,10 +495,7 @@ fn start_factory(
                     Some(rules.overlay_registry()),
                 );
                 if let Some(house) = sim.houses.get_mut(&owner) {
-                    house.prune_ai_building_queue();
-                    house
-                        .ai_production_mut()
-                        .advance_building_choice(rules.general.building_production_queue);
+                    house.ai_production_mut().clear_building_choice();
                     if let Some(index) = node {
                         house.base_plan_mut().move_to_end(index);
                     }
@@ -514,16 +506,15 @@ fn start_factory(
     }
     // A legacy building-owned factory can start a retained choice without
     // calling CanBuild again.
-    if super::can_build::brutal_vera_bans_civilian(&sim.houses, owner, object)
+    if super::can_build::brutal_vera_bans_civilian(
+        &sim.houses,
+        sim.session.rule_policy(),
+        owner,
+        object,
+    )
         || npatch_ai_limit_reached(&sim.interner, &sim.houses, rules, owner, object)
     {
-        clear_rejected_choice(
-            &mut sim.houses,
-            owner,
-            object,
-            rules.npatch(),
-            rules.general.building_production_queue,
-        );
+        clear_rejected_choice(&mut sim.houses, owner, object, rules.npatch());
         return;
     }
     // NPSE 2.0 Factory_AI C2F07C..C2F11F reserves the fetched type's
@@ -746,22 +737,15 @@ fn clear_rejected_choice(
     owner: InternedId,
     object: &ObjectType,
     npatch: bool,
-    building_queue: bool,
 ) {
     let Some(house) = houses.get_mut(&owner) else {
         return;
     };
     match UnitChoiceKind::of(object.category, object.naval, npatch) {
         Some(kind) => house.ai_unit_choices_mut().clear(kind),
-        // A refused building start consumes the head. With the structure
-        // queue on, keep the planner moving through the tail instead of
-        // discarding every queued type at once.
-        None => {
-            house.prune_ai_building_queue();
-            house
-                .ai_production_mut()
-                .advance_building_choice(building_queue);
-        }
+        // A refused building start clears the choice and tail so
+        // `choose_building` re-evaluates plan order, prerequisites, and power.
+        None => house.ai_production_mut().clear_building_choice(),
     }
 }
 

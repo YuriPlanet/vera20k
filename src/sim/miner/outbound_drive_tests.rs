@@ -37,7 +37,7 @@ const RATE_EPILOGUE_JITTER_MAX: u32 = 2;
 struct OutboundContractOracle {
     rules: RuleSet,
     overlays: OverlayTypeRegistry,
-    tib01: u8,
+    tib01: crate::rules::overlay_types::OverlayId,
     clear_speed_costs: SpeedCostProfile,
     tiberium_speed_costs: SpeedCostProfile,
 }
@@ -681,7 +681,12 @@ fn check_far_return(oracle: &OutboundContractOracle) {
     );
     // Corridor A* starts north, already aligned. The original route starts
     // northwest and spends the issuing tick turning before it can accelerate.
-    let rotating = sim.substrate.entities.body_facing(entity_id).unwrap().is_rotating(sim.session.binary_frame());
+    let rotating = sim
+        .substrate
+        .entities
+        .body_facing(entity_id)
+        .unwrap()
+        .is_rotating(sim.session.binary_frame());
     if oracle.rules.general.astar_corridor {
         assert_eq!(drive.head_to(), Some(DriveCoord::cell(32, 31, 0)));
         assert!(!rotating);

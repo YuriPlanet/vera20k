@@ -36,7 +36,7 @@ enum CellRasterPiece {
 struct Probe {
     gpu: Gpu,
     batches: Vec<ProbeBatch>,
-    names: BTreeMap<u8, String>,
+    names: BTreeMap<crate::rules::overlay_types::OverlayId, String>,
     size: [u32; 2],
     lighting: crate::app::presentation::lighting::MatchLighting,
     live_a: Option<(ShroudBuffer, crate::sim::intern::InternedId, u8)>,
@@ -1126,7 +1126,7 @@ fn retail_flat_ore_rows_match_original_color_and_depth() {
                     0
                 )
                 .unwrap(),
-            Some(control["display_overlay_id"].as_u64().unwrap() as u8),
+            Some(control["display_overlay_id"].as_u64().unwrap() as u16),
             "original signed selector {control}"
         );
     }
@@ -1223,7 +1223,7 @@ fn retail_sloped_ore_rows_match_original_with_zero_tail_boundary() {
         let id = registry
             .id_for_name(input["type"].as_str().unwrap())
             .unwrap();
-        let display = row["display_overlay_id"].as_u64().unwrap() as u8;
+        let display = row["display_overlay_id"].as_u64().unwrap() as u16;
         let key = crate::render::overlay_atlas::tiberium_image_key(
             registry.name(display).unwrap(),
             i32::from(input["state"].as_u64().unwrap() as u8),

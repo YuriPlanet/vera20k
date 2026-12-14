@@ -738,12 +738,24 @@ pub fn service_event(
                 .local_player_index;
             let ready = session.network_player_ready(index);
             let protocol = protocol.as_mut().expect("setup owns protocol");
+            if dialog.host
+                || protocol.locked
+                || protocol.quick_match
+                || protocol.external
+                || protocol.start_phase.in_progress()
+            {
+                return Ok(SetupServiceOutcome::None);
+            }
             protocol.start_requested = true;
-            // WOL 7A2750 also enables Accept before flashing it.
-            if dialog.wol() {
+            // WOL 7A2750 also enables Accept before flashing it; VERA's modern
+            // online room keeps refuse_local_acceptance in charge of eligibility.
+            if dialog.wol() && !dialog.modern {
                 protocol.accept_eligible = true;
             }
             if !ready {
+                // VERA: the host waits for this player's Accept; one in
+                // another window would not see it flash.
+                platform.request_attention(true);
                 let text = strings.label("GUI:HostGameStartJoiner", "GUI:HostGameStartJoiner");
                 let mut targets = ChatTargets {
                     route,
@@ -1548,8 +1560,9 @@ fn finish_go(
         .network_start_seed()
         .ok_or_else(|| anyhow::anyhow!("GO has no admitted seed"))?;
     // VERA: a guest's match starts without a click. Call back a player in
-    // another window now: a hidden window's slide waits for its frames.
-    platform.request_attention(true);
+    // another window now, restored and in front: a hidden window's slide
+    // waits for its frames.
+    platform.bring_to_front();
     let external = super::external(protocol.as_ref());
     let dialog = super::dialog(wol, shell_layout, session, session_mode);
     Ok(SetupServiceOutcome::FinishGo {
@@ -1572,6 +1585,7 @@ pub fn invalidate_network_agreement(
     if let Some(protocol) = protocol.as_mut() {
         protocol.start_requested = false;
         protocol.accept_eligible = local_map == Some(1) && protocol.transfer_progress.is_none();
+        protocol.ready.rearm_accept_call();
         protocol
             .requests
             .retain(|request| !matches!(request, NetworkSetupRequest::Ready(_)));
@@ -1593,6 +1607,8 @@ fn invalidate_local_acceptance(
     }
     let protocol = protocol.as_mut().expect("setup owns protocol");
     protocol.start_requested = false;
+    // VERA: a guest in another window is called again for these settings.
+    protocol.ready.rearm_accept_call();
     if ready {
         protocol.requests.push(NetworkSetupRequest::Ready(false));
     }
@@ -1644,6 +1660,7 @@ fn choices_material(a: &SkirmishLocalSlot, b: &SkirmishLocalSlot) -> bool {
 }
 
 pub fn poll(
+    platform: &mut PlatformState,
     config: &crate::app::config::Config,
     renderer: &RendererState,
     route: ShellRoute,
@@ -1678,6 +1695,14 @@ pub fn poll(
         rules,
         process_assets,
         strings,
+    );
+    call_for_accept(
+        platform,
+        wol.as_ref(),
+        protocol,
+        shell_layout,
+        session,
+        session_mode,
     );
     tell_ready_mode(
         renderer,
@@ -1777,6 +1802,25 @@ fn auto_accept(
         strings,
     ) {
         log::warn!("automatic Accept refused: {error:#}");
+    }
+}
+
+/// VERA: a guest in another window hears nothing when the room begins to
+/// wait for its Accept (Auto-ready off), so it flashes the taskbar button,
+/// bounces the Dock icon or marks the window urgent until the player is
+/// back ([`PlatformState::request_attention`]).
+fn call_for_accept(
+    platform: &mut PlatformState,
+    wol: Option<&WolVisit>,
+    protocol: &mut Option<NetworkSetupProtocol>,
+    shell_layout: &ShellLayout,
+    session: &MatchSession,
+    session_mode: SessionMode,
+) {
+    let dialog = super::dialog(wol, shell_layout, session, session_mode);
+    let window_active = platform.focus.window_active();
+    if super::ready_policy::accept_awaited(wol, protocol, session, dialog, window_active) {
+        platform.request_attention(true);
     }
 }
 

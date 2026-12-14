@@ -830,8 +830,8 @@ fn a_script_veto_advances_the_commander_to_a_permitted_order() {
                 },
                 raise_event: |_, _, _, _| {},
                 apply_offer: |_, _, _, _, _, _| {},
-                take_due_orders: |_, _, _, _, _, _, _| Vec::new(),
-                raise_command_outcome: |_, _, _, _, _| {},
+                take_due_orders: |_, _, _, _, _, _, _, _| Vec::new(),
+                raise_command_outcome: |_, _, _, _, _, _| {},
                 receive_message: |_, _, _, _, _, _| Ok(()),
                 restore: |_, _, _, _| Ok(()),
             };

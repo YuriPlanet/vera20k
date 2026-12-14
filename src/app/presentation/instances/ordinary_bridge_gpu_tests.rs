@@ -73,7 +73,7 @@ impl Fixture {
         }
     }
 
-    fn overlay(self, phase: &str, row: u16) -> u8 {
+    fn overlay(self, phase: &str, row: u16) -> crate::rules::overlay_types::OverlayId {
         // Original controller/repair stores, including native MapGen outputs.
         match (self, phase) {
             (Self::AnytownConcrete, "loaded") => 216,
@@ -115,7 +115,10 @@ impl Fixture {
 /// native_inputs.overlays; the authored INI key numbers are not these ordinals.
 /// Both fully collapsed center identities have six empty frames, while the
 /// wooden 90/91 boundary rows retain their end stubs.
-fn physical_frame_bounds(id: u8, name: &str) -> (u16, u16, u16, u16) {
+fn physical_frame_bounds(
+    id: crate::rules::overlay_types::OverlayId,
+    name: &str,
+) -> (u16, u16, u16, u16) {
     let (expected_name, bounds) = match id {
         83 => ("LOBRDG10", (31, 19, 119, 70)),
         84 => ("LOBRDG11", (32, 19, 119, 70)),
@@ -149,7 +152,7 @@ struct Probe {
     palette: Palette,
     terrain: ResolvedTerrainGrid,
     entries: Vec<OverlayEntry>,
-    names: BTreeMap<u8, String>,
+    names: BTreeMap<crate::rules::overlay_types::OverlayId, String>,
     lighting: MatchLighting,
     camera: [f32; 2],
     physical_inputs: Value,
@@ -884,11 +887,13 @@ impl Probe {
 #[ignore = "requires physical Anytown, retail assets and an offscreen GPU"]
 fn retail_concrete_bridge_publication_reaches_gpu_pixels() {
     let mut probe = None;
-    crate::headless_scenario::bridge_test_evidence::visit_anytown_concrete_stages(|phase, scene| {
-        probe
-            .get_or_insert_with(|| Probe::new(scene, Fixture::AnytownConcrete))
-            .observe(phase, scene);
-    });
+    crate::headless_scenario::bridge_test_evidence::visit_anytown_concrete_stages(
+        |phase, scene| {
+            probe
+                .get_or_insert_with(|| Probe::new(scene, Fixture::AnytownConcrete))
+                .observe(phase, scene);
+        },
+    );
     probe.expect("all four physical stages executed").finish();
 }
 

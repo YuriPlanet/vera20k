@@ -1412,6 +1412,7 @@ export const RU_LOCALE: ExtraLocaleBundle = {
     "90 FPS Fast": "90 FPS Быстро",
     "MCV Repacks": "Сборка МСЦ",
     "Password Required": "Нужен пароль",
+    "In Progress": "В игре",
     "Watching Off": "Просмотр выкл.",
     "Mod: Mental Omega 3.3.6": "Мод: Mental Omega 3.3.6",
     "Ares On": "Ares вкл.",

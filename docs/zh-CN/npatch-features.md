@@ -81,7 +81,7 @@ OverlayWalls=2,26,243,250,6
 PlayableCountries=9
 ```
 
-`OverlayWalls` 按索引为各阵营指定墙体覆盖物。每项填写 0 到 255 的十进制整数。任一项为空或无效时，游戏会忽略整条设置，保留原有映射。有效列表末尾未列出的阵营沿用原版的 GAWALL、NAWALL、尤里墙和第四墙默认值。同一列表也回答普通墙体查询与火花碰撞。`SideGateOne/Two` 是按 Side 索引的门列表：空的逗号位保留索引，因此 `SideGateOne=,,YAGATE,FGATE,XGATE` 把 `YAGATE` 放在 Side 2、`FGATE` 放在 Side 3、`XGATE` 放在 Side 4。门的覆盖物等于该 Side 的 `OverlayWalls` 项时，门才能站在自己房屋的墙上；对应覆盖物的受损墙可以重建。`PlayableCountries` 是 Random 抽取可到达的最高 Country 索引；缺省保留原版 `9`。它同时限制原版抽取和 NPatch 开启时的 Ares 加权抽取。这些键只属于 NPatch，出现即开启 NPatch；上面的额外阵营 Ares 键不会。
+`OverlayWalls` 按索引为各阵营指定墙体覆盖物。每项填写 0 到 65534 的十进制整数，即运行中的游戏可注册的覆盖物编号；`65535` 是无覆盖物哨兵值，和无效项一样会使整条设置被忽略。任一项为空或无效时，游戏会忽略整条设置，保留原有映射。有效列表末尾未列出的阵营沿用原版的 GAWALL、NAWALL、尤里墙和第四墙默认值。同一列表也回答普通墙体查询与火花碰撞。`SideGateOne/Two` 是按 Side 索引的门列表：空的逗号位保留索引，因此 `SideGateOne=,,YAGATE,FGATE,XGATE` 把 `YAGATE` 放在 Side 2、`FGATE` 放在 Side 3、`XGATE` 放在 Side 4。门的覆盖物等于该 Side 的 `OverlayWalls` 项时，门才能站在自己房屋的墙上；对应覆盖物的受损墙可以重建。`PlayableCountries` 是 Random 抽取可到达的最高 Country 索引；缺省保留原版 `9`。它同时限制原版抽取和 NPatch 开启时的 Ares 加权抽取。这些键只属于 NPatch，出现即开启 NPatch；上面的额外阵营 Ares 键不会。
 
 没有 Ares 时，AIMD 的 `AITriggerTypes` 阵营标记沿用同一套 Ares 映射：标记 `N` 只接纳阵营索引 `N-1`，因此第四个标记接纳阵营 3；原版仍把 1-3 之外的标记视为不受限。存档会保留每个房屋的阵营索引；把第四及之后阵营的存档载入到分配阵营更少的规则时，会在房屋恢复前被拒绝，而不是越过重建的注册表去索引。
 

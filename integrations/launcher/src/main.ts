@@ -643,7 +643,7 @@ const authModals = createAuthAndPlayerModals({
   performSignOut: () => onlineCtrl.performSignOut(),
   toggleChatDrawer: (force) => toggleChatDrawer(force),
   triggerRealSkirmishLaunch: () => engineCtrl.triggerRealSkirmishLaunch(),
-  triggerRealWatchMatch: (matchId) => onlineCtrl.triggerRealWatchMatch(matchId),
+  triggerRealWatchMatch: (matchId, password) => onlineCtrl.triggerRealWatchMatch(matchId, password),
 });
 
 const mapModals = createMapModals({

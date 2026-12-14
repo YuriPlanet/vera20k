@@ -95,6 +95,65 @@ fn spawns_tiberium_extension_defaults_and_phobos_reads() {
 }
 
 #[test]
+fn terrain_animation_and_destroy_extensions_read_from_phobos_keys() {
+    use crate::rules::native_processing::RulesLayerStack;
+    use crate::rules::ruleset::RuleSet;
+    use crate::rules::sound_ini::SoundRegistry;
+
+    let source = IniFile::from_str(
+        "[Animations]\n0=DUST\n\
+         [TerrainTypes]\n0=TREE_ANIM\n\
+         [TREE_ANIM]\nIsAnimated=yes\nAnimationRate=3\nAnimationProbability=.5\n\
+         AnimationLength=17\nHasDamagedFrames=yes\nDestroyAnim=DUST,MISSING\n\
+         DestroySound=TERRDIE\n",
+    );
+    let sounds = SoundRegistry::from_ini(&IniFile::from_str(
+        "[SoundList]\n0=TERRDIE\n[TERRDIE]\nSounds=\n",
+    ));
+    let processed = RulesLayerStack::new(source)
+        .process_with_fixed_art_and_sounds(&IniFile::empty(), &sounds)
+        .expect("Phobos terrain rules");
+    let rules = RuleSet::from_processed_rules(&processed).expect("Phobos terrain ruleset");
+    assert!(
+        rules.phobos(),
+        "AnimationLength is a Phobos read and opens the per-game switch"
+    );
+    let ext = &rules
+        .terrain_object_type_case_insensitive("TREE_ANIM")
+        .expect("animated terrain type")
+        .phobos_terrain_ext;
+    assert_eq!(ext.animation_length, Some(17));
+    assert!(ext.has_damaged_frames);
+    assert_eq!(
+        ext.destroy_anim,
+        vec!["DUST".to_string()],
+        "the list resolves only registered AnimTypes"
+    );
+    assert_eq!(
+        ext.destroy_sound.as_deref(),
+        Some("TERRDIE"),
+        "DestroySound resolves through the live Voc registry"
+    );
+
+    let stock = IniFile::from_str(
+        "[Animations]\n0=DUST\n\
+         [TerrainTypes]\n0=TREE_ANIM\n\
+         [TREE_ANIM]\nIsAnimated=yes\n",
+    );
+    let stock_rules = RuleSet::from_rules_layers(&RulesLayerStack::new(stock))
+        .expect("stock animated terrain rules");
+    assert!(!stock_rules.phobos());
+    assert_eq!(
+        stock_rules
+            .terrain_object_type_case_insensitive("TREE_ANIM")
+            .expect("stock animated terrain type")
+            .phobos_terrain_ext,
+        PhobosTerrainExt::ctor(),
+        "absent keys keep the extension's constructor defaults"
+    );
+}
+
+#[test]
 fn spawns_tiberium_retained_process_state_changes_compatibility_hash() {
     use crate::rules::native_processing::RulesLayerStack;
     use crate::rules::ruleset::RuleSet;

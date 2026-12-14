@@ -26,7 +26,10 @@
 //! (`[AudioVisual] FlyNoWobbles` and an AircraftType's `FlyNoWobbles`), the
 //! aircraft attack scatter switch (`[General] AircraftFiringForceScatter` and
 //! an AircraftType's `FiringForceScatter`), an AircraftType's
-//! `CurleyShuffle` or `IsALoaner`, the
+//! `CurleyShuffle` or `IsALoaner`, the chrono teleport keys (`[General]
+//! ChronoSparkleDisplayDelay`, `ChronoSparkleBuildingDisplayPositions` and
+//! `ChronoSpherePreDelay`/`ChronoSphereDelay`, and a TechnoType's warp
+//! animation lists with its `Chrono*` delay overrides), the
 //! sinking rules (`[General] Sinkable`/`SinkSpeed`/`Sinkable.SquidGrab` and a
 //! VehicleType's same keys), the image swap (`[General] ArtImageSwap`), the
 //! airstrike flare colours
@@ -61,7 +64,10 @@
 //! (`[AudioVisual] PoseDir.Production`/`PoseDir.Field`), the target-selection
 //! over-optimisation switch (`[General] DisableOveroptimizationInTargeting`), the repair step
 //! cost precision (`[General] FixRepairStepCost`), the ready-to-next-mission
-//! moving check (`[General] ReadyToNextMission.MovingCheck`), the unit
+//! moving check (`[General] ReadyToNextMission.MovingCheck`), building
+//! waypoints (`[General] BuildingWaypoints`), cloning power
+//! (a BuildingType's `Cloning.Powered`) and the building burst charge
+//! (a BuildingType ART's `IsAnimDelayedBurst`), the unit
 //! destroy-animation pick (`[General] DestroyAnim.Random` and a TechnoType's
 //! `DestroyAnim.Random`), the optional
 //! superweapon sidebar (`[GlobalControls]` and `[AudioVisual]` sidebar keys and
@@ -75,7 +81,12 @@
 //! and `InsigniaType`/`InsigniaType.WeaponN`/`InsigniaType.PassengersN`; the
 //! Ares-compatible base `Insignia`/`InsigniaFrame` keys and
 //! `Insignia.ShowEnemy` turn neither switch on), the custom ore spawners (a
-//! TerrainType's `SpawnsTiberium.*` keys), the custom harvester gather
+//! TerrainType's `SpawnsTiberium.*` keys), `IsAnimated` terrains that do not
+//! spawn Tiberium and their `AnimationLength`/`HasDamagedFrames`, a
+//! TerrainType's `DestroyAnim`/`DestroySound`, the terrain passability,
+//! buildability and crumbling keys (a TerrainType's `IsPassable`,
+//! `CanBeBuiltOn`, `HasCrumblingFrames` and `CrumblingSound`, `[General]`
+//! `Tibtree.*`/`Terrain.*` and `[AudioVisual] ConditionYellow.Terrain`), the custom harvester gather
 //! animations (a VehicleType's `OreGathering.Anims`, `OreGathering.Tiberiums`
 //! and `OreGathering.FramesPerDir`), the custom paradrop missions (`[General]`
 //! `ParadropMission`/`AIParadropMission` and a TechnoType's nullable
@@ -109,9 +120,13 @@
 //! `WeaponGroupAsN`), custom landing directions (a BuildingType's
 //! `AircraftDockingDir`/`AircraftDockingDirN`, an AircraftType's `LandingDir`,
 //! and `[AudioVisual] AircraftDockingDir.DefaultToPoseDir`, with a BuildingType
-//! ART override of that default), a BuildingType's `DisableDamageSound`,
-//! custom barracks exit
-//! cells (a BuildingType's `BarracksExitCell`), and the power plant
+//! ART override of that default), a BuildingType's `DisableDamageSound`, the
+//! SHP building turret animation frame blocks (a BuildingType's
+//! `TurretAnim.IdleFrames`, `LowPowerIdleFrames`, `FiringFrames`,
+//! `LowPowerFiringFrames`, `IdleRate` and `FiringRate`), custom barracks exit
+//! cells (a BuildingType's `BarracksExitCell`), building radio-link owner sync
+//! (`[General] BuildingRadioLink.SyncOwner` and a BuildingType's same key), and
+//! the power plant
 //! enhancers (a BuildingType's `PowerPlantEnhancer.*` keys and
 //! `PowerPlant.DamageFactor`,
 //! and `[AudioVisual] ShowPowerPlantEnhancerRange`), and the grinder
@@ -145,7 +160,12 @@
 //! (`[General] AllowBeaconHotKeyInSinglePlayer`/`AutoRemoveEarliestBeacon`),
 //! and the custom overpower thresholds (a BuildingType's
 //! `Overpower.KeepOnline`/`Overpower.ChargeWeapon` and a WarheadType's
-//! `ElectricAssaultLevel`). `AllowParallelAIQueues`, which Ares reads too, turns
+//! `ElectricAssaultLevel`), the Iron Curtain / Force Shield organic
+//! outcomes, extra tint and deploy carry (`[CombatDamage]` and `[AudioVisual]`
+//! curtain keys and a TechnoType's `IronCurtain.*`/`ForceShield.*`
+//! overrides), and the custom unit-repair buildings (a BuildingType's
+//! `Units.RepairRate`/`Units.RepairStep`/`Units.RepairPercent`/
+//! `Units.UseRepairCost`). `AllowParallelAIQueues`, which Ares reads too, turns
 //! neither switch on.
 //! A semantic `Locomotor=` alias is a Phobos input value rather than an INI
 //! key: the shared locomotor resolver notes `[Locomotor] Alias` when it selects
@@ -242,6 +262,22 @@ impl PhobosInputs {
         Self { keys, setting }
     }
 
+    /// [`Self::from_passes`] plus the Phobos key in the fixed ART file.
+    /// `ArtRegistry` is bound after the Rules projection, so its `phobos_read`
+    /// calls are not in the projection's [`KeyReads`]. Scan the ART file here
+    /// so a BuildingType's `IsAnimDelayedBurst` alone still selects Phobos.
+    pub fn from_passes_with_art(
+        reads: &KeyReads,
+        setting: PhobosSetting,
+        art: &crate::rules::ini_parser::IniFile,
+    ) -> Self {
+        let mut inputs = Self::from_passes(reads, setting);
+        if let Some(key) = art_burst_input(art) {
+            inputs.keys.insert(key);
+        }
+        inputs
+    }
+
     /// Whether these layers were processed after the master switches existed.
     /// A save from before them has no marker and keeps its old answer.
     pub(crate) fn saved_with_switches(&self) -> bool {
@@ -304,4 +340,18 @@ impl PhobosInputs {
             },
         }
     }
+}
+
+/// The first ART section that declares a BuildingType's
+/// `IsAnimDelayedBurst`, as the `(section, key)` pair the switch records.
+fn art_burst_input(art: &crate::rules::ini_parser::IniFile) -> Option<(String, String)> {
+    art.section_names().into_iter().find_map(|name| {
+        art.section(name)
+            .and_then(|section| {
+                section
+                    .keys()
+                    .find(|key| key.eq_ignore_ascii_case("IsAnimDelayedBurst"))
+            })
+            .map(|key| (name.to_owned(), key.to_owned()))
+    })
 }

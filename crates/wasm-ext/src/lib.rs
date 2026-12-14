@@ -6,7 +6,7 @@
 //!
 //! A simulation module (`rules.wasm`) is checked, compiled and called under
 //! an operation budget, and reaches the game only through [`SimHost`]. It
-//! covers `frame`, `random`, `log`, `has_kind`, `lookup`, `name_of`, `get`,
+//! covers `frame`, `budget_left`, `random`, `log`, `has_kind`, `lookup`, `name_of`, `get`,
 //! `get_many`, `set`, `modify`, `unmodify`, `var_get`, `var_set`, `find`,
 //! `action`, the four `trigger_*` imports, `rules_get`, `rules_set` and
 //! `order`, `ini_register` and `send_notify`, calls `on_rules`, delivers
@@ -22,8 +22,8 @@
 //! takes a trailing `out` pointer for the value and returns the status. Stable
 //! Rust lowers a returned pair to a hidden result pointer and AssemblyScript
 //! has no multi-value imports, so neither official SDK language could import
-//! the RFC's `(value, status)` signatures. `frame` cannot fail and returns its
-//! value directly. See [`IMPORTS`].
+//! the RFC's `(value, status)` signatures. `frame` and `budget_left` cannot
+//! fail and return their values directly. See [`IMPORTS`].
 
 mod client_host;
 mod client_module;
@@ -52,8 +52,8 @@ pub use vera20k_wasm_ext_abi::{
     SCOPE_OBJECTS, SCOPE_SUPER_WEAPONS, SCOPE_TYPES, SCOPES, SIM_IMPORT_MODULE, SKIPS_PER_OP,
     STOCK_ACTIONS, STOCK_EVENTS, SimHost, Source, Status, TABLE_ACTION, TABLE_NAME_KIND,
     TABLE_PROPERTY, TABLE_SCOPE, TriggerDef, VarDecl, VarScope, Visibility, action_kind_id,
-    action_kind_name, client, decide, event_kind_id, ini_name_valid, notify_id, property_id,
-    property_name, refuse_reason, triggers,
+    action_kind_name, client, command_issuer, decide, event_kind_id, ini_name_valid, notify_id,
+    property_id, property_name, refuse_reason, routine_kind, triggers,
 };
 
 pub use client_module::ClientModuleOn;

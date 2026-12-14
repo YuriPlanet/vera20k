@@ -397,6 +397,23 @@ pub(super) const AI_BUILDING_QUEUE_FIELDS: (&str, &[&str]) = (
 // refund accumulator on every building. Every earlier writer lacks the field,
 // so a converted building starts with both at zero.
 const PHOBOS_GRINDING_EXTRAS: u32 = 0xDB84_1A32;
+// The terrain-animation writer stores Phobos' TerrainType extension in the
+// retained read state and each live animation's explicit length and damaged-frame
+// flag. Every earlier writer lacks both: a converted type keeps the constructor
+// (no custom destroy animation/sound, no explicit length, no damaged frames),
+// and a converted animation keeps the image-derived defaults.
+const PHOBOS_TERRAIN_ANIMATION: u32 = 0xC3DE_F3C1;
+/// The chrono-teleport writer stores each object's Phobos `LastWarpInDelay`
+/// warp-in freeze countdown (`FootExt::LastWarpInDelay`, `Seldom`). Every
+/// earlier writer lacked the field, so a converted object resumes unfrozen, the
+/// state those matches played for a warp that had already landed.
+const PHOBOS_CHRONO_TELEPORT: u32 = 0xCC17_05D7;
+pub(super) const WARP_IN_EXTRA_DELAY_FIELD: (&str, &[&str]) = ("Seldom", &["warp_in_extra_delay"]);
+const TERRAIN_EXTENSION_FIELDS: (&str, &[&str]) = ("TerrainTypeReadState", &["phobos_terrain_ext"]);
+const TERRAIN_ANIMATION_STATE_FIELDS: (&str, &[&str]) = (
+    "TerrainAnimationState",
+    &["animation_length", "has_damaged_frames"],
+);
 pub(super) const GRINDING_WEAPON_FIELD: (&str, &[&str]) = ("BuildingPart", &["grinding_weapon"]);
 /// `GrindingWeaponState::default()` as the codec writes it: i64 0, i32 0.
 const GRINDING_WEAPON_ZERO: &[u8] = &[0; 12];
@@ -407,8 +424,87 @@ const ADAPTIVE_PROFILE: (&str, &str) = ("AiProfile", "Adaptive");
 const CLASSIFIED_CAMEOS: u32 = 0xDAF7_AA05;
 const CAMEO_CLASS: (&str, &str) = ("SavedCameoId", "ClassifiedObject");
 const SCOPED_CAMEO: (&str, &str) = ("Command", "CameoAtFactory");
-const BEFORE_CLASSIFIED_CAMEOS: &[(&str, &str)] = &[CAMEO_CLASS, SCOPED_CAMEO];
-const BEFORE_ADAPTIVE: &[(&str, &str)] = &[ADAPTIVE_PROFILE, CAMEO_CLASS, SCOPED_CAMEO];
+// A Wasm module's Planning Mode house orders append four variants to the
+// order queue's command. All prior tags keep their payloads and wire values.
+const PLAN_ORDERS: u32 = 0xDFF4_DA15;
+const PLAN_WAYPOINT: (&str, &str) = ("OrderCommand", "PlanWaypoint");
+const PLAN_CONNECT_CELL: (&str, &str) = ("OrderCommand", "PlanConnectCell");
+const PLAN_CONNECT_OBJECT: (&str, &str) = ("OrderCommand", "PlanConnectObject");
+const PLAN_COMMIT: (&str, &str) = ("OrderCommand", "PlanCommit");
+const BEFORE_PLAN_ORDERS: &[(&str, &str)] = &[
+    PLAN_WAYPOINT,
+    PLAN_CONNECT_CELL,
+    PLAN_CONNECT_OBJECT,
+    PLAN_COMMIT,
+];
+// The terrain-objects writer stores the rest of Phobos' TerrainType extension:
+// `IsPassable`, `CanBeBuiltOn`, `HasCrumblingFrames` and `CrumblingSound` on
+// the processed type and its retained read state, plus each live object's
+// collapse timer and passability flag. Every earlier writer lacks them, and
+// zero bytes already read as the constructor answer: no key, not crumbling, no
+// sound, a blocking cell and no collapse in progress.
+const PHOBOS_TERRAIN_OBJECTS: u32 = 0xA82C_EA1A;
+const TERRAIN_OBJECT_TYPE_KEYS: (&str, &[&str]) = (
+    "TerrainObjectType",
+    &[
+        "is_passable",
+        "can_be_built_on",
+        "has_crumbling_frames",
+        "crumbling_sound",
+    ],
+);
+const TERRAIN_READ_KEYS: (&str, &[&str]) = (
+    "TerrainTypeReadState",
+    &["is_passable", "can_be_built_on", "has_crumbling_frames"],
+);
+const TERRAIN_OBJECT_CRUMBLING: (&str, &[&str]) =
+    ("TerrainObjectState", &["crumbling", "passable"]);
+/// The factory-restriction writer stores `ExcludeFromMultipleFactoryBonus=` on
+/// each structure's tracking facts, the per-slot `Num*_NonMFB` counters that
+/// the MultipleFactory bonus subtracts, and the `FactoryPlant` restriction each
+/// base reservation keeps. Every earlier writer lacked all four fields, so a
+/// converted house excludes no building from the MultipleFactory bonus, reserves
+/// no restricted plant, and its bonus matches the raw counters, as those matches
+/// ran.
+const PHOBOS_FACTORY_RESTRICTIONS: u32 = 0x954F_3458;
+pub(super) const EXCLUDE_FROM_MULTIPLE_FACTORY_BONUS_FIELD: (&str, &[&str]) =
+    ("TrackingFacts", &["exclude_from_multiple_factory_bonus"]);
+pub(super) const NON_MFB_FACTORIES_FIELD: (&str, &[&str]) =
+    ("HouseTracking", &["non_mfb_factories"]);
+pub(super) const PLANT_RESTRICTIONS_FIELD: (&str, &[&str]) =
+    ("RegisteredBuilding", &["plant_restrictions"]);
+pub(super) const RESTRICTED_PLANTS_FIELD: (&str, &[&str]) =
+    ("HouseBaseState", &["restricted_plants"]);
+/// The overlay-id writer stores `[OverlayTypes]` ids above 254: a cell keeps
+/// the byte every older writer stored as the id's low byte and adds a high
+/// byte beside it. A stored byte is 0..=254 and never needs one, so every
+/// earlier writer converts with a zero high byte and its walls, ore and crates
+/// keep the id they were saved with.
+const OVERLAY_IDS_ABOVE_A_BYTE: u32 = 0x8552_7908;
+pub(super) const OVERLAY_HIGH_FIELD: (&str, &[&str]) = ("OverlayCell", &["overlay_id_high"]);
+// The attach-routines writer stores engine-side micro routines attached by
+// `AttachRoutine` (1043) in `ActionHeld::routines`. Every earlier writer
+// lacked the map, and zero bytes decode as an empty `BTreeMap`.
+const MODULE_ATTACH_ROUTINES: u32 = 0xA335_AD26;
+pub(super) const HELD_ROUTINES: (&str, &[&str]) = ("ActionHeld", &["routines"]);
+
+const BEFORE_CLASSIFIED_CAMEOS: &[(&str, &str)] = &[
+    CAMEO_CLASS,
+    SCOPED_CAMEO,
+    PLAN_WAYPOINT,
+    PLAN_CONNECT_CELL,
+    PLAN_CONNECT_OBJECT,
+    PLAN_COMMIT,
+];
+const BEFORE_ADAPTIVE: &[(&str, &str)] = &[
+    ADAPTIVE_PROFILE,
+    CAMEO_CLASS,
+    SCOPED_CAMEO,
+    PLAN_WAYPOINT,
+    PLAN_CONNECT_CELL,
+    PLAN_CONNECT_OBJECT,
+    PLAN_COMMIT,
+];
 const PATH_BATCH_ORDERS: (&str, &[&str]) = ("PathBatch", &["arrivals", "paced", "files"]);
 const PROCESSED_TYPE_DEPLOY_DIRECTION: (&str, &[&str]) = (
     "TechnoTypeReferences",
@@ -513,7 +609,7 @@ pub fn supports(header: &GameSnapshotHeader) -> bool {
         && previous_layout(header.layout).is_some()
         && header.compatibility().matches_build()
         && SNAPSHOT_ENVELOPE_VERSION == MIGRATION_ENVELOPE_VERSION
-        && snapshot_layout() == PHOBOS_GRINDING_EXTRAS
+        && snapshot_layout() == MODULE_ATTACH_ROUTINES
 }
 
 pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
@@ -2537,7 +2633,14 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
         | MOVE_TOGETHER
         | ADAPTIVE_COMMANDER
         | AI_BUILDING_QUEUE
-        | CLASSIFIED_CAMEOS => &[],
+        | CLASSIFIED_CAMEOS
+        | PHOBOS_GRINDING_EXTRAS
+        | PHOBOS_TERRAIN_ANIMATION
+        | PHOBOS_CHRONO_TELEPORT
+        | PLAN_ORDERS
+        | PHOBOS_TERRAIN_OBJECTS
+        | PHOBOS_FACTORY_RESTRICTIONS
+        | OVERLAY_IDS_ABOVE_A_BYTE => &[],
         _ => return None,
     };
     // The PipScale writer already has the spawner and weed-storage fields;
@@ -2725,7 +2828,16 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
         ]
     } else if matches!(
         source,
-        ADAPTIVE_COMMANDER | AI_BUILDING_QUEUE | CLASSIFIED_CAMEOS
+        ADAPTIVE_COMMANDER
+            | AI_BUILDING_QUEUE
+            | CLASSIFIED_CAMEOS
+            | PHOBOS_GRINDING_EXTRAS
+            | PHOBOS_TERRAIN_ANIMATION
+            | PHOBOS_CHRONO_TELEPORT
+            | PLAN_ORDERS
+            | PHOBOS_TERRAIN_OBJECTS
+            | PHOBOS_FACTORY_RESTRICTIONS
+            | OVERLAY_IDS_ABOVE_A_BYTE
     ) {
         &[]
     } else {
@@ -2742,10 +2854,92 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
         ]
     };
     let always_absent_fields: &'static [(&'static str, &'static [&'static str])] =
-        if matches!(source, AI_BUILDING_QUEUE | CLASSIFIED_CAMEOS) {
-            &[GRINDING_WEAPON_FIELD]
+        if source == OVERLAY_IDS_ABOVE_A_BYTE {
+            &[HELD_ROUTINES]
+        } else if source == PHOBOS_FACTORY_RESTRICTIONS {
+            &[OVERLAY_HIGH_FIELD, HELD_ROUTINES]
+        } else if source == PHOBOS_TERRAIN_OBJECTS {
+            &[
+                EXCLUDE_FROM_MULTIPLE_FACTORY_BONUS_FIELD,
+                NON_MFB_FACTORIES_FIELD,
+                PLANT_RESTRICTIONS_FIELD,
+                RESTRICTED_PLANTS_FIELD,
+                OVERLAY_HIGH_FIELD,
+                HELD_ROUTINES,
+            ]
+        } else if matches!(source, PLAN_ORDERS | PHOBOS_CHRONO_TELEPORT) {
+            &[
+                EXCLUDE_FROM_MULTIPLE_FACTORY_BONUS_FIELD,
+                NON_MFB_FACTORIES_FIELD,
+                PLANT_RESTRICTIONS_FIELD,
+                RESTRICTED_PLANTS_FIELD,
+                TERRAIN_OBJECT_TYPE_KEYS,
+                TERRAIN_READ_KEYS,
+                TERRAIN_OBJECT_CRUMBLING,
+                OVERLAY_HIGH_FIELD,
+                HELD_ROUTINES,
+            ]
+        } else if source == PHOBOS_TERRAIN_ANIMATION {
+            &[
+                EXCLUDE_FROM_MULTIPLE_FACTORY_BONUS_FIELD,
+                NON_MFB_FACTORIES_FIELD,
+                PLANT_RESTRICTIONS_FIELD,
+                RESTRICTED_PLANTS_FIELD,
+                WARP_IN_EXTRA_DELAY_FIELD,
+                TERRAIN_OBJECT_TYPE_KEYS,
+                TERRAIN_READ_KEYS,
+                TERRAIN_OBJECT_CRUMBLING,
+                OVERLAY_HIGH_FIELD,
+                HELD_ROUTINES,
+            ]
+        } else if source == PHOBOS_GRINDING_EXTRAS {
+            &[
+                EXCLUDE_FROM_MULTIPLE_FACTORY_BONUS_FIELD,
+                NON_MFB_FACTORIES_FIELD,
+                PLANT_RESTRICTIONS_FIELD,
+                RESTRICTED_PLANTS_FIELD,
+                WARP_IN_EXTRA_DELAY_FIELD,
+                TERRAIN_EXTENSION_FIELDS,
+                TERRAIN_ANIMATION_STATE_FIELDS,
+                TERRAIN_OBJECT_TYPE_KEYS,
+                TERRAIN_READ_KEYS,
+                TERRAIN_OBJECT_CRUMBLING,
+                OVERLAY_HIGH_FIELD,
+                HELD_ROUTINES,
+            ]
+        } else if matches!(source, AI_BUILDING_QUEUE | CLASSIFIED_CAMEOS) {
+            &[
+                EXCLUDE_FROM_MULTIPLE_FACTORY_BONUS_FIELD,
+                NON_MFB_FACTORIES_FIELD,
+                PLANT_RESTRICTIONS_FIELD,
+                RESTRICTED_PLANTS_FIELD,
+                WARP_IN_EXTRA_DELAY_FIELD,
+                GRINDING_WEAPON_FIELD,
+                TERRAIN_EXTENSION_FIELDS,
+                TERRAIN_ANIMATION_STATE_FIELDS,
+                TERRAIN_OBJECT_TYPE_KEYS,
+                TERRAIN_READ_KEYS,
+                TERRAIN_OBJECT_CRUMBLING,
+                OVERLAY_HIGH_FIELD,
+                HELD_ROUTINES,
+            ]
         } else {
-            &[AI_BUILDING_QUEUE_FIELDS, GRINDING_WEAPON_FIELD]
+            &[
+                EXCLUDE_FROM_MULTIPLE_FACTORY_BONUS_FIELD,
+                NON_MFB_FACTORIES_FIELD,
+                PLANT_RESTRICTIONS_FIELD,
+                RESTRICTED_PLANTS_FIELD,
+                WARP_IN_EXTRA_DELAY_FIELD,
+                AI_BUILDING_QUEUE_FIELDS,
+                GRINDING_WEAPON_FIELD,
+                TERRAIN_EXTENSION_FIELDS,
+                TERRAIN_ANIMATION_STATE_FIELDS,
+                TERRAIN_OBJECT_TYPE_KEYS,
+                TERRAIN_READ_KEYS,
+                TERRAIN_OBJECT_CRUMBLING,
+                OVERLAY_HIGH_FIELD,
+                HELD_ROUTINES,
+            ]
         };
     Some(save_codec::PreviousLayout {
         absent_fields,
@@ -2843,7 +3037,14 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             | MOVE_TOGETHER
             | ADAPTIVE_COMMANDER
             | AI_BUILDING_QUEUE
-            | CLASSIFIED_CAMEOS => &[],
+            | CLASSIFIED_CAMEOS
+            | PHOBOS_GRINDING_EXTRAS
+            | PHOBOS_TERRAIN_ANIMATION
+            | PHOBOS_CHRONO_TELEPORT
+            | PLAN_ORDERS
+            | PHOBOS_TERRAIN_OBJECTS
+            | PHOBOS_FACTORY_RESTRICTIONS
+            | OVERLAY_IDS_ABOVE_A_BYTE => &[],
             _ => &[(
                 "GameEntity",
                 &[
@@ -2864,6 +3065,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 ADAPTIVE_PROFILE,
                 CAMEO_CLASS,
                 SCOPED_CAMEO,
+                PLAN_WAYPOINT,
+                PLAN_CONNECT_CELL,
+                PLAN_CONNECT_OBJECT,
+                PLAN_COMMIT,
             ],
             BUNKER_AIR
             | VERA_AI_COMMANDER
@@ -2909,12 +3114,23 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             | ASTAR_CORRIDOR
             | MOVE_TOGETHER => BEFORE_ADAPTIVE,
             ADAPTIVE_COMMANDER | AI_BUILDING_QUEUE => BEFORE_CLASSIFIED_CAMEOS,
-            CLASSIFIED_CAMEOS => &[],
+            CLASSIFIED_CAMEOS
+            | PHOBOS_GRINDING_EXTRAS
+            | PHOBOS_TERRAIN_ANIMATION
+            | PHOBOS_CHRONO_TELEPORT => BEFORE_PLAN_ORDERS,
+            PLAN_ORDERS
+            | PHOBOS_TERRAIN_OBJECTS
+            | PHOBOS_FACTORY_RESTRICTIONS
+            | OVERLAY_IDS_ABOVE_A_BYTE => &[],
             _ => &[
                 ("WeaponSlot", "BunkerAir"),
                 ADAPTIVE_PROFILE,
                 CAMEO_CLASS,
                 SCOPED_CAMEO,
+                PLAN_WAYPOINT,
+                PLAN_CONNECT_CELL,
+                PLAN_CONNECT_OBJECT,
+                PLAN_COMMIT,
             ],
         },
     })
@@ -2939,7 +3155,9 @@ pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
     crate::sim::game_entity::clear_legacy_miner_decode();
     crate::sim::game_entity::clear_legacy_slave_manager_decode();
     let target = snapshot_layout();
-    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || target != PHOBOS_GRINDING_EXTRAS {
+    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
+        || target != MODULE_ATTACH_ROUTINES
+    {
         return Err(MigrationError::UnsupportedTarget(target));
     }
 
@@ -3076,7 +3294,7 @@ pub fn migrate_named(mut bytes: Vec<u8>, description: &str) -> Result<Vec<u8>, M
         let preamble = GameSnapshot::read_preamble(&bytes)?;
         GameSnapshot::validate_version(preamble.envelope_version)?;
         if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-            || snapshot_layout() != PHOBOS_GRINDING_EXTRAS
+            || snapshot_layout() != MODULE_ATTACH_ROUTINES
         {
             return Err(MigrationError::UnsupportedTarget(snapshot_layout()));
         }
@@ -3145,6 +3363,38 @@ mod tests {
         &["self_healing_wh_modifier", "respawn_wh_modifier"],
     );
 
+    /// `fields` followed by the key groups the terrain-objects writer added, so
+    /// a test names only the fields the writer under test itself missed.
+    fn then_factory_restrictions(
+        fields: &[(&'static str, &'static [&'static str])],
+    ) -> Vec<(&'static str, &'static [&'static str])> {
+        [
+            EXCLUDE_FROM_MULTIPLE_FACTORY_BONUS_FIELD,
+            NON_MFB_FACTORIES_FIELD,
+            PLANT_RESTRICTIONS_FIELD,
+            RESTRICTED_PLANTS_FIELD,
+        ]
+        .into_iter()
+        .chain(then_terrain_objects(fields))
+        .collect()
+    }
+
+    fn then_terrain_objects(
+        fields: &[(&'static str, &'static [&'static str])],
+    ) -> Vec<(&'static str, &'static [&'static str])> {
+        fields
+            .iter()
+            .copied()
+            .chain([
+                TERRAIN_OBJECT_TYPE_KEYS,
+                TERRAIN_READ_KEYS,
+                TERRAIN_OBJECT_CRUMBLING,
+                OVERLAY_HIGH_FIELD,
+                HELD_ROUTINES,
+            ])
+            .collect()
+    }
+
     #[test]
     fn old_tunnel_cursor_may_wait_at_the_exit_but_not_pass_it() {
         use crate::map::resolved_terrain::{ResolvedTerrainGrid, test_loader_clear_cell};
@@ -3181,7 +3431,230 @@ mod tests {
 
     #[test]
     fn the_current_writer_layout_is_the_audited_migration_target() {
-        assert_eq!(snapshot_layout(), PHOBOS_GRINDING_EXTRAS);
+        assert_eq!(snapshot_layout(), MODULE_ATTACH_ROUTINES);
+        let previous = previous_layout(PHOBOS_GRINDING_EXTRAS).expect("the grinder-extras writer");
+        assert_eq!(
+            previous.always_absent_fields,
+            then_factory_restrictions(&[
+                WARP_IN_EXTRA_DELAY_FIELD,
+                TERRAIN_EXTENSION_FIELDS,
+                TERRAIN_ANIMATION_STATE_FIELDS,
+            ])
+        );
+        let landed =
+            previous_layout(PHOBOS_TERRAIN_ANIMATION).expect("the terrain-animation writer");
+        assert!(landed.absent_fields.is_empty());
+        assert!(landed.common_absent_fields.is_empty());
+        assert_eq!(
+            landed.always_absent_fields,
+            then_factory_restrictions(&[WARP_IN_EXTRA_DELAY_FIELD])
+        );
+        assert!(landed.removed_fields.is_empty());
+        assert_eq!(landed.absent_variants, BEFORE_PLAN_ORDERS);
+        let terrain_objects =
+            previous_layout(PHOBOS_TERRAIN_OBJECTS).expect("the terrain-objects writer");
+        assert_eq!(
+            terrain_objects.always_absent_fields,
+            [
+                EXCLUDE_FROM_MULTIPLE_FACTORY_BONUS_FIELD,
+                NON_MFB_FACTORIES_FIELD,
+                PLANT_RESTRICTIONS_FIELD,
+                RESTRICTED_PLANTS_FIELD,
+                OVERLAY_HIGH_FIELD,
+                HELD_ROUTINES,
+            ]
+        );
+        assert!(terrain_objects.removed_fields.is_empty());
+        let orders = previous_layout(PLAN_ORDERS).expect("the plan-orders writer");
+        assert!(orders.absent_fields.is_empty());
+        assert!(orders.common_absent_fields.is_empty());
+        assert_eq!(orders.always_absent_fields, then_factory_restrictions(&[]));
+        assert!(orders.removed_fields.is_empty());
+        assert!(orders.absent_variants.is_empty());
+        let restrictions =
+            previous_layout(PHOBOS_FACTORY_RESTRICTIONS).expect("the factory-restrictions writer");
+        assert!(restrictions.absent_fields.is_empty());
+        assert!(restrictions.common_absent_fields.is_empty());
+        assert_eq!(
+            restrictions.always_absent_fields,
+            &[OVERLAY_HIGH_FIELD, HELD_ROUTINES]
+        );
+        assert!(restrictions.removed_fields.is_empty());
+        assert!(restrictions.absent_variants.is_empty());
+        let wide_overlays =
+            previous_layout(OVERLAY_IDS_ABOVE_A_BYTE).expect("the overlay-id writer");
+        assert!(wide_overlays.absent_fields.is_empty());
+        assert!(wide_overlays.common_absent_fields.is_empty());
+        assert_eq!(wide_overlays.always_absent_fields, &[HELD_ROUTINES]);
+        assert!(wide_overlays.removed_fields.is_empty());
+        assert!(wide_overlays.absent_variants.is_empty());
+    }
+
+    #[test]
+    fn saved_cells_keep_overlay_ids_above_a_byte() {
+        use crate::sim::intern::InternedId;
+        use crate::sim::overlay_grid::OverlayCell;
+
+        let one_byte = previous_layout(PHOBOS_FACTORY_RESTRICTIONS).unwrap();
+        let cell = |id| OverlayCell {
+            overlay_id: id,
+            overlay_data: 7,
+            wall_owner: Some(InternedId::default()),
+            rubble_building_type: None,
+        };
+
+        for id in [None, Some(0), Some(254), Some(255), Some(300), Some(0xFFFE)] {
+            let saved = save_codec::serialize(&cell(id)).unwrap();
+            assert_eq!(
+                save_codec::deserialize::<OverlayCell>(&saved).unwrap(),
+                cell(id),
+                "id {id:?} round trip"
+            );
+        }
+        assert!(
+            save_codec::serialize(&cell(Some(crate::rules::overlay_types::NO_OVERLAY_ID))).is_err(),
+            "the no-overlay sentinel is not a stored id"
+        );
+
+        // A writer that stored one byte converts by gaining one zero high byte:
+        // its ids are 0..=254, so the high byte is always the same.
+        for id in [None, Some(0), Some(254)] {
+            let old = save_codec::serialize_previous(&cell(id), &one_byte).unwrap();
+            let current = save_codec::serialize(&cell(id)).unwrap();
+            assert_eq!(current.len(), old.len() + 1, "one high byte for {id:?}");
+            let mut missing = Vec::new();
+            let (decoded, rest) =
+                save_codec::deserialize_previous::<OverlayCell>(&old, one_byte, &mut missing)
+                    .unwrap();
+            assert!(rest.is_empty());
+            assert_eq!(decoded, cell(id), "converted id {id:?}");
+            assert_eq!(missing.len(), 1, "the high byte reads as zero for {id:?}");
+        }
+    }
+
+    #[test]
+    fn chrono_teleport_saves_keep_their_orders_and_cannot_claim_plan_orders() {
+        use crate::sim::ext_state::order_types::{OrderCommand, PendingOrder, WaypointCommand};
+
+        let previous = previous_layout(PHOBOS_CHRONO_TELEPORT).expect("the chrono-teleport writer");
+        assert!(previous.absent_fields.is_empty());
+        assert!(previous.common_absent_fields.is_empty());
+        assert_eq!(
+            previous.always_absent_fields,
+            then_factory_restrictions(&[])
+        );
+        assert!(previous.removed_fields.is_empty());
+        assert_eq!(previous.absent_variants, BEFORE_PLAN_ORDERS);
+        let order = |command| PendingOrder {
+            house: 1,
+            frame: 30,
+            command,
+            units: vec![7],
+        };
+        // The last tag that writer had still reads with its payload.
+        let taken = order(OrderCommand::TakeProduct(3));
+        let bytes = save_codec::serialize(&taken).unwrap();
+        let (read, tail) =
+            save_codec::deserialize_previous::<PendingOrder>(&bytes, previous, &mut Vec::new())
+                .unwrap();
+        assert_eq!(read, taken);
+        assert!(tail.is_empty());
+        for command in [
+            OrderCommand::PlanWaypoint(WaypointCommand::Move(4, 5)),
+            OrderCommand::PlanConnectCell(4, 5),
+            OrderCommand::PlanConnectObject(9),
+            OrderCommand::PlanCommit,
+        ] {
+            let bytes = save_codec::serialize(&order(command)).unwrap();
+            assert!(
+                save_codec::deserialize_previous::<PendingOrder>(&bytes, previous, &mut Vec::new())
+                    .is_err()
+            );
+        }
+        crate::test_fixture::on_game_stack(|| {
+            let mut bytes = crate::test_fixture::bytes(
+                "tools/save_compatibility/fixtures/phobos-chrono-teleport.sav",
+            )
+            .to_vec();
+            let original = bytes.clone();
+            migrate(&mut bytes).unwrap();
+            assert_eq!(
+                GameSnapshot::read_header(&bytes).unwrap().layout,
+                MODULE_ATTACH_ROUTINES
+            );
+            // This writer's fields sit inside the converted world, so the
+            // body grows by their bytes; every other byte the chrono save played
+            // stays where it was, and the conversion still restores its world.
+            assert!(bytes.len() > original.len());
+            GameSnapshot::load_with_resources(&bytes).unwrap();
+        });
+    }
+
+    #[test]
+    fn wide_overlay_ids_converts_with_empty_held_routines_and_round_trips() {
+        use crate::sim::ext_state::ModuleSource;
+        use crate::sim::ext_state::held::ActionHeld;
+        use crate::sim::ext_state::routines::{
+            HeldRoutine, RoutineKind, RoutineLastGoal, RoutineParams, RoutinePhase, RoutineStage,
+        };
+
+        let previous = previous_layout(OVERLAY_IDS_ABOVE_A_BYTE).expect("the overlay-id writer");
+        let empty = ActionHeld::default();
+        let old = save_codec::serialize_previous(&empty, &previous).unwrap();
+        let current = save_codec::serialize(&empty).unwrap();
+        assert_eq!(current.len(), old.len() + EMPTY_MAP.len());
+        let mut missing = Vec::new();
+        let (restored, rest): (ActionHeld, _) =
+            save_codec::deserialize_previous(&old, previous, &mut missing).unwrap();
+        assert!(rest.is_empty());
+        assert_eq!(missing.len(), 1);
+        assert_eq!(missing[0].1, EMPTY_MAP);
+        assert_eq!(restored, empty);
+
+        // Non-empty attached routine survives full current-layout round-trip.
+        let mut with_routine = ActionHeld::default();
+        let mut routine = HeldRoutine::new(
+            RoutineKind::Kite,
+            ModuleSource::Bot(1),
+            2,
+            RoutineParams {
+                health_floor: 300,
+                standoff_cells: 4,
+                radius_cells: 10,
+                hold_frames: 15,
+            },
+            RoutinePhase {
+                stage: RoutineStage::Reload,
+                wait: 7,
+                target: Some(99),
+                post: Some((12, 14)),
+                wave: 3,
+                last_goal: Some(RoutineLastGoal::Attack(99)),
+                last_cell: Some((10, 10)),
+                stalls: 2,
+                last_ammo: 4,
+            },
+        );
+        routine.refusals = 1;
+        assert!(with_routine.attach_routine(42, routine));
+        let encoded = save_codec::serialize(&with_routine).unwrap();
+        let decoded: ActionHeld = save_codec::deserialize(&encoded).unwrap();
+        assert_eq!(decoded, with_routine);
+
+        crate::test_fixture::on_game_stack(|| {
+            let mut bytes = crate::test_fixture::bytes(
+                "tools/save_compatibility/fixtures/wide-overlay-ids.sav",
+            )
+            .to_vec();
+            let original_len = bytes.len();
+            migrate(&mut bytes).unwrap();
+            assert_eq!(
+                GameSnapshot::read_header(&bytes).unwrap().layout,
+                MODULE_ATTACH_ROUTINES
+            );
+            assert_eq!(bytes.len(), original_len + EMPTY_MAP.len());
+            GameSnapshot::load_with_resources(&bytes).unwrap();
+        });
     }
 
     #[test]
@@ -3189,9 +3662,17 @@ mod tests {
         let previous = previous_layout(CLASSIFIED_CAMEOS).expect("the classified-cameos writer");
         assert!(previous.absent_fields.is_empty());
         assert!(previous.common_absent_fields.is_empty());
-        assert_eq!(previous.always_absent_fields, &[GRINDING_WEAPON_FIELD]);
+        assert_eq!(
+            previous.always_absent_fields,
+            then_factory_restrictions(&[
+                WARP_IN_EXTRA_DELAY_FIELD,
+                GRINDING_WEAPON_FIELD,
+                TERRAIN_EXTENSION_FIELDS,
+                TERRAIN_ANIMATION_STATE_FIELDS,
+            ])
+        );
         assert!(previous.removed_fields.is_empty());
-        assert!(previous.absent_variants.is_empty());
+        assert_eq!(previous.absent_variants, BEFORE_PLAN_ORDERS);
 
         let source =
             crate::test_fixture::bytes("tools/save_compatibility/fixtures/classified-cameos.sav")
@@ -3199,7 +3680,7 @@ mod tests {
         let converted = migrate_named(source, "converted").unwrap();
         assert_eq!(
             GameSnapshot::read_header(&converted).unwrap().layout,
-            PHOBOS_GRINDING_EXTRAS
+            MODULE_ATTACH_ROUTINES
         );
     }
 
@@ -3209,7 +3690,13 @@ mod tests {
         assert_eq!(previous.absent_fields, &[]);
         assert_eq!(
             previous.always_absent_fields,
-            &[AI_BUILDING_QUEUE_FIELDS, GRINDING_WEAPON_FIELD]
+            then_factory_restrictions(&[
+                WARP_IN_EXTRA_DELAY_FIELD,
+                AI_BUILDING_QUEUE_FIELDS,
+                GRINDING_WEAPON_FIELD,
+                TERRAIN_EXTENSION_FIELDS,
+                TERRAIN_ANIMATION_STATE_FIELDS,
+            ])
         );
         assert!(previous.removed_fields.is_empty());
         assert_eq!(previous.absent_variants, BEFORE_CLASSIFIED_CAMEOS);
@@ -3227,7 +3714,12 @@ mod tests {
         assert!(previous.removed_fields.is_empty());
         assert_eq!(
             previous.always_absent_fields,
-            &[GRINDING_WEAPON_FIELD]
+            then_factory_restrictions(&[
+                WARP_IN_EXTRA_DELAY_FIELD,
+                GRINDING_WEAPON_FIELD,
+                TERRAIN_EXTENSION_FIELDS,
+                TERRAIN_ANIMATION_STATE_FIELDS,
+            ])
         );
         assert_eq!(previous.absent_variants, BEFORE_CLASSIFIED_CAMEOS);
         let id = crate::sim::intern::InternedId::default();
@@ -3263,14 +3755,9 @@ mod tests {
                 "tools/save_compatibility/fixtures/ai-building-queue.sav",
             )
             .to_vec();
-            let original = bytes.clone();
             migrate(&mut bytes).unwrap();
             let header = GameSnapshot::read_header(&bytes).unwrap();
-            assert_eq!(header.layout, PHOBOS_GRINDING_EXTRAS);
-            // Only the envelope layout changes on the immediately prior writer.
-            let preamble = GameSnapshot::read_preamble(&bytes).unwrap();
-            let start = save_codec::serialize(&preamble).unwrap().len();
-            assert_eq!(bytes[start..], original[start..]);
+            assert_eq!(header.layout, MODULE_ATTACH_ROUTINES);
             GameSnapshot::load_with_resources(&bytes).unwrap();
         });
     }
@@ -3290,7 +3777,15 @@ mod tests {
         let previous = previous_layout(AI_BUILDING_QUEUE).expect("the AI-queue writer");
         assert_eq!(previous.absent_fields, &[]);
         assert_eq!(previous.common_absent_fields, &[]);
-        assert_eq!(previous.always_absent_fields, &[GRINDING_WEAPON_FIELD]);
+        assert_eq!(
+            previous.always_absent_fields,
+            then_factory_restrictions(&[
+                WARP_IN_EXTRA_DELAY_FIELD,
+                GRINDING_WEAPON_FIELD,
+                TERRAIN_EXTENSION_FIELDS,
+                TERRAIN_ANIMATION_STATE_FIELDS,
+            ])
+        );
         assert_eq!(
             save_codec::serialize(&GrindingWeaponStateProbe::default()).unwrap(),
             GRINDING_WEAPON_ZERO
@@ -3365,7 +3860,7 @@ mod tests {
             migrate(&mut current).unwrap();
             assert_eq!(
                 GameSnapshot::read_preamble(&current).unwrap().layout,
-                PHOBOS_GRINDING_EXTRAS
+                MODULE_ATTACH_ROUTINES
             );
             let _: GameSnapshot = save_codec::deserialize(&current).unwrap();
             GameSnapshot::load_with_resources(&current).unwrap();
@@ -3709,8 +4204,18 @@ mod tests {
         let (_decoded, rest): (crate::rules::terrain_object_type::TerrainTypeReadState, _) =
             save_codec::deserialize_previous(&old, previous, &mut missing).unwrap();
         assert!(rest.is_empty());
-        assert_eq!(missing.len(), 1, "only the appended extension is absent");
+        assert_eq!(
+            missing.len(),
+            5,
+            "the two earlier extensions and the three terrain-object keys are absent"
+        );
         assert_eq!(missing[0].1, PHOBOS_SPAWNER_CTOR);
+        assert!(missing[1].1.iter().all(|&byte| byte == 0));
+        assert!(
+            missing[2..]
+                .iter()
+                .all(|(_, fill)| fill.iter().all(|&byte| byte == 0))
+        );
     }
 
     #[test]
@@ -4731,7 +5236,7 @@ mod tests {
             let mut updated = original.to_vec();
             migrate(&mut updated).unwrap();
             let migrated = GameSnapshot::read_preamble(&updated).unwrap();
-            assert_eq!(migrated.layout, PHOBOS_GRINDING_EXTRAS);
+            assert_eq!(migrated.layout, MODULE_ATTACH_ROUTINES);
             GameSnapshot::load_with_resources(&updated).unwrap();
         });
     }
@@ -4823,7 +5328,7 @@ mod tests {
         let error = migrate(&mut bytes).unwrap_err();
         assert_eq!(bytes, original);
         if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-            || snapshot_layout() != PHOBOS_GRINDING_EXTRAS
+            || snapshot_layout() != MODULE_ATTACH_ROUTINES
         {
             assert!(matches!(error, MigrationError::UnsupportedTarget(_)));
             return;
@@ -4993,9 +5498,10 @@ mod tests {
         )
         .unwrap();
         // The AI profile, then the commander and the bench handicap, sit
-        // before the policy; the House's two 32-byte stores follow, then VERA's
-        // 16-byte AI building tail and its length byte, its limbo counters and
-        // the two Phobos force fields.
+        // before the policy; the House's limbo counters and the MultipleFactory
+        // slot counters follow in its tracking, then the plants its base
+        // restricts, its two 32-byte stores, VERA's 16-byte AI building tail and
+        // its length byte, and the two Phobos force fields.
         let widths: Vec<(usize, usize)> = added
             .iter()
             .map(|&(offset, fill)| (offset, fill.len()))
@@ -5006,6 +5512,8 @@ mod tests {
             (_, 3),
             (policy_offset, 4),
             (_, 32),
+            (_, 20),
+            (_, 8),
             (_, 32),
             (_, 16),
             (_, 1),
@@ -5014,7 +5522,7 @@ mod tests {
         ] = widths.as_slice()
         else {
             panic!(
-                "the old house lacks its AI profile, commander, bench handicap, four neutral policy bytes, two stores, the AI building tail, limbo counters and the two Phobos force fields: {widths:?}"
+                "the old house lacks its AI profile, commander, bench handicap, four neutral policy bytes, limbo counters, MultipleFactory slot counters, restricted plants, two stores, the AI building tail and the two Phobos force fields: {widths:?}"
             );
         };
         // The preceding byte was the external controller's ownership flag.

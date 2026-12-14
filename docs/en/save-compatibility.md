@@ -218,6 +218,17 @@ older save lack it; conversion reads `-1`, so those jumpjets keep the stock
 spin. New saves preserve the weed store, the insignia and the crash rotation
 across load.
 
+Layout `0x85527908` stores [OverlayTypes](map-format.md) ids above 254: each
+`OverlayCell` keeps the byte every older writer stored as the id's low byte and
+adds `overlay_id_high` beside it. A stored byte is 0..=254 and never needs a
+high byte, so the factory-restrictions writer `0x954F3458` and every older
+layout convert with a zero high byte and their walls, ore and crates keep the
+id they were saved with.
+
+Layout `0xA335AD26` adds `ActionHeld::routines` to store engine-side Wasm micro
+routines attached by `AttachRoutine` (1043, RFC 0001 version 0.6.5). Every
+earlier layout converts with an empty routine map.
+
 [Fix Original Gameplay Bugs](original-bug-fixes.md) now decides three
 corrections VERA used to play in every game: a War Factory captured while it
 lets a vehicle out (#3593), a `Crashable=` transport destroyed on the ground

@@ -8,7 +8,7 @@
 
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::object_type::ObjectType;
-use crate::rules::overlay_types::OverlayTypeRegistry;
+use crate::rules::overlay_types::{OverlayId, OverlayTypeRegistry};
 use crate::rules::ruleset::RuleSet;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::entity_store::EntityStore;
@@ -30,7 +30,7 @@ const CARDINAL_DIRECTIONS: [(i32, i32); 4] = [(0, -1), (1, 0), (0, 1), (-1, 0)];
 pub(crate) fn linked_overlay_id(
     object_type: &ObjectType,
     registry: &OverlayTypeRegistry,
-) -> Option<u8> {
+) -> Option<OverlayId> {
     let overlay_id = registry.id_for_name(object_type.to_overlay.as_deref()?)?;
     registry
         .flags(overlay_id)
@@ -65,7 +65,7 @@ fn scan_autofill_direction(
     object_type: &ObjectType,
     origin: (u16, u16),
     owner: InternedId,
-    overlay_id: u8,
+    overlay_id: OverlayId,
     direction: (i32, i32),
     native_cells: Option<&crate::map::resolved_terrain::NativeCellQuery<'_>>,
 ) -> Vec<(u16, u16)> {
@@ -147,7 +147,7 @@ pub(super) fn autofill_cells(
     object_type: &ObjectType,
     origin: (u16, u16),
     owner: InternedId,
-    overlay_id: u8,
+    overlay_id: OverlayId,
     native_cells: Option<&crate::map::resolved_terrain::NativeCellQuery<'_>>,
 ) -> Vec<(u16, u16)> {
     let mut cells = Vec::new();
@@ -208,6 +208,67 @@ fn offset_cell(origin: (u16, u16), dx: i32, dy: i32) -> Option<(u16, u16)> {
         u16::try_from(i32::from(origin.0) + dx).ok()?,
         u16::try_from(i32::from(origin.1) + dy).ok()?,
     ))
+}
+
+/// The cells [`autofill_walls`] would fill if wall `object_type` went up at
+/// `origin` for `owner` now, in its order, with its `AINodeWallsOnly=` gate.
+/// Each direction's fillers stand off every other direction's line, so a
+/// later direction's scan reads the same cells it would after the earlier
+/// fillers went up.
+pub(crate) fn autofill_preview(
+    playfield_bounds: Option<PlayfieldBounds>,
+    object_placement_scope_depth: u32,
+    substrate: &crate::sim::world::ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    houses: &Houses,
+    map: &crate::sim::world::WorldMap,
+    rules: &RuleSet,
+    registry: &OverlayTypeRegistry,
+    object_type: &ObjectType,
+    origin: (u16, u16),
+    owner: InternedId,
+) -> Vec<(u16, u16)> {
+    let Some(overlay_id) = linked_overlay_id(object_type, registry) else {
+        return Vec::new();
+    };
+    let node_gate = rules.phobos()
+        && rules.general.ai_node_walls_only
+        && !crate::sim::world::owner_is_human(session, houses, owner);
+    let mut cells = Vec::new();
+    for (dx, dy) in CARDINAL_DIRECTIONS {
+        if node_gate
+            && !offset_cell(origin, dx, dy)
+                .is_some_and(|cell| wall_cell_is_base_node(houses, rules, owner, object_type, cell))
+        {
+            continue;
+        }
+        cells.extend(scan_autofill_direction(
+            playfield_bounds,
+            object_placement_scope_depth,
+            &substrate.occupancy,
+            &substrate.raw_cell_occupation,
+            &substrate.entities,
+            interner,
+            terrain_objects,
+            session,
+            debug_tools,
+            houses,
+            map.resolved_terrain.as_ref(),
+            map.overlay_grid.as_ref(),
+            rules,
+            registry,
+            object_type,
+            origin,
+            owner,
+            overlay_id,
+            (dx, dy),
+            None,
+        ));
+    }
+    cells
 }
 
 /// `MapClass588750`: after successful origin Unlimbo, construct every filler

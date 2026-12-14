@@ -115,6 +115,7 @@ use crate::sim::world::gated::ReceiverFixture;
 use crate::sim::world::gated::WarheadAnimRuntime;
 use crate::sim::world::house_is_human_player;
 use crate::sim::world::lifecycle::ObjectPlacementScope;
+use crate::sim::world::lifecycle::logic_objects::begin_terrain_crumbling;
 use crate::sim::world::remove_exploding_overlay;
 use crate::sim::world::roll_terrain_deformation;
 use crate::sim::world::submit_under_attack_warning;
@@ -166,6 +167,7 @@ impl Simulation {
             &self.map,
             &self.power_states,
             &mut self.trigger_runtime,
+            &self.ext_modules,
             rules,
             site,
             victim_id,
@@ -196,6 +198,7 @@ fn respond_to_base_attack(
     map: &WorldMap,
     power_states: &PowerStates,
     triggers: &mut TriggerRuntime,
+    ext_modules: &crate::sim::ext_modules::ExtModules,
     rules: &RuleSet,
     _site: BaseDefenseResponseCallSite,
     victim_id: u64,
@@ -245,6 +248,7 @@ fn respond_to_base_attack(
         map,
         power_states,
         triggers,
+        ext_modules,
         rules,
         victim_id,
         attacker_id,
@@ -1194,6 +1198,31 @@ pub(crate) fn commit_terrain(
         }
     }
 
+    // Phobos `TerrainClass_TakeDamage_NowDead_Add` (0x71BB2C): with
+    // `IsCrumbling` and `HasCrumblingFrames`, the object stays represented,
+    // joins Logic and plays its collapse instead of the ordinary UnInit tail.
+    if lethal.crumbles {
+        // A failed admission (an object already disappearing, or a full Logic
+        // slot) must not strand the zero-health receiver in its cell. Fall back
+        // to the stock finalizer when the collapse cannot be represented.
+        if begin_terrain_crumbling(
+            &world.session,
+            &world.interner,
+            &mut world.terrain_objects,
+            &mut world.substrate,
+            &mut world.lifecycle_test_events,
+            &mut world.projectiles,
+            &mut world.waves,
+            world.map.smudge_grid.as_ref(),
+            &mut world.sound_events,
+            rules,
+            lethal.stable_id,
+        ) {
+            run.finalizing_terrain.remove(&lethal.stable_id);
+            return (effects, caller_damage.read(&world.voxel_type_damage, rules));
+        }
+    }
+
     world.terrain_lethal_uninit(
         lethal,
         &mut run.finalizing_terrain,
@@ -1964,7 +1993,8 @@ fn commit_entity(
         // Uncloak70281D, smoke and retaliation, not at app sound publication.
         // Original executed controls: input_oracle/unit_voice_playback.
         if receive_state == damage::DamageState::Yellow
-            && let Some((target, target_status)) = world.substrate.entities.get_with_status(target_id)
+            && let Some((target, target_status)) =
+                world.substrate.entities.get_with_status(target_id)
             && let Some(object) = world.interner.object_type(target.type_ref(), rules)
             && !object.voice_feedback.is_empty()
             && world.main_rng.next_range_i32_inclusive(0, 99) < 0x1E
@@ -3192,7 +3222,8 @@ pub(crate) fn area_routes_to_wall(
                 grid.cell(rx as u16, ry as u16).overlay_id
             }
             crate::map::cell_index::NativeCellIdentity::Dummy => {
-                u8::try_from(query.dummy_overlay_identity()).ok()
+                crate::rules::overlay_types::OverlayId::try_from(query.dummy_overlay_identity())
+                    .ok()
             }
         }
     } else {

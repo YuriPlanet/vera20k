@@ -125,7 +125,11 @@ impl crate::sim::world::Simulation {
 /// turn: the ordinary warp's departure and arrival (`0x00719442`,
 /// `0x00719791`) and the Chronosphere's states 2 and 5 (`0x00719873`,
 /// `0x00719B7C`).
-pub(crate) fn teleport_warp_out(
+///
+/// `arrival` selects Phobos' `WarpIn`/`Chronoshift.WarpIn` lists and global
+/// `[General] WarpIn=`; departure reads `WarpOut`/`Chronoshift.WarpOut`.
+/// `chronoshift` is true only for a Chronosphere superweapon warp.
+pub(crate) fn teleport_warp_anim(
     object_placement_scope_depth: u32,
     substrate: &mut ObjectSubstrate,
     interner: &mut StringInterner,
@@ -146,6 +150,8 @@ pub(crate) fn teleport_warp_out(
     dirty_cells: &mut DirtyCells,
     alpha_shapes: &mut AlphaShapes,
     id: u64,
+    arrival: bool,
+    chronoshift: bool,
     rules: &crate::rules::ruleset::RuleSet,
 ) {
     let Some((entity, status)) = substrate.entities.get_with_status(id) else {
@@ -159,7 +165,31 @@ pub(crate) fn teleport_warp_out(
         z: location.z,
     };
     let (rx, ry, sub_x, sub_y, z) = world.to_cell_sub_z();
-    let type_id = interner.intern(&rules.general.warp_out.name);
+    // Phobos `AnimExt::CreateRandomAnim`: a nonempty type list is used, and a
+    // one-entry list draws no random number because its bounds are equal. An
+    // empty or absent list keeps the global animation and draws nothing, as
+    // native does.
+    let anim_name = interner
+        .object_type(entity.type_ref(), rules)
+        .and_then(|object| {
+            if arrival {
+                object.warp_in_anims(rules, chronoshift)
+            } else {
+                object.warp_out_anims(rules, chronoshift)
+            }
+        })
+        .map(|list| {
+            let index = rng.next_range_u32_inclusive(0, list.len() as u32 - 1) as usize;
+            list[index].clone()
+        })
+        .unwrap_or_else(|| {
+            if arrival && rules.phobos() {
+                rules.general.warp_in.name.clone()
+            } else {
+                rules.general.warp_out.name.clone()
+            }
+        });
+    let type_id = interner.intern(&anim_name);
     let descriptor = AnimClassSpawnDescriptor {
         delay: 0,
         loop_count: 1,
@@ -194,15 +224,12 @@ pub(crate) fn teleport_warp_out(
     ) {
         // An art type that never bound draws nothing natively either; see
         // `spawn_combat_explosion_anim`.
-        log::debug!(
-            "teleport warp [{}] did not construct: {error}",
-            rules.general.warp_out.name
-        );
+        log::debug!("teleport warp [{anim_name}] did not construct: {error}");
     }
 }
 
 pub use vera20k_sim_world::sim::movement::teleport_state::{
-    ChronoWarp, ChronoWarpDelay, TeleportPhase, TeleportRuntime, TeleportState,
+    ChronoWarp, ChronoWarpDelay, TeleportPhase, TeleportRuntime, TeleportState, WarpInExtraDelay,
 };
 
 impl crate::sim::game_entity::GameEntity {
@@ -280,28 +307,62 @@ impl crate::sim::game_entity::GameEntity {
     }
 }
 
-/// Compute the chrono warp delay in native gameplay frames from distance.
-///
-/// When `ChronoTrigger=yes`, delay scales linearly with distance in leptons,
-/// divided by `ChronoDistanceFactor` (default 48), clamped to at least
-/// `ChronoMinimumDelay` (default 16). Short distances below `ChronoRangeMinimum`
-/// are forced to the minimum.
-pub fn compute_chrono_delay(rules: &GeneralRules, distance_leptons: i32) -> u32 {
-    if !rules.chrono_trigger {
-        return rules.chrono_minimum_delay.max(0) as u32;
+/// The four chrono-delay inputs (`ChronoTrigger`, `ChronoDistanceFactor`,
+/// `ChronoMinimumDelay`, `ChronoRangeMinimum`), taken from `[General]` or from
+/// a Phobos type override.
+#[derive(Clone, Copy, Debug)]
+pub struct ChronoDelay {
+    trigger: bool,
+    distance_factor: i32,
+    minimum_delay: i32,
+    range_minimum: i32,
+}
+
+impl ChronoDelay {
+    pub fn general(general: &GeneralRules) -> Self {
+        Self {
+            trigger: general.chrono_trigger,
+            distance_factor: general.chrono_distance_factor,
+            minimum_delay: general.chrono_minimum_delay,
+            range_minimum: general.chrono_range_minimum,
+        }
     }
-    let mut delay = if rules.chrono_distance_factor > 0 {
-        distance_leptons / rules.chrono_distance_factor
-    } else {
-        0
-    };
-    if delay < rules.chrono_minimum_delay {
-        delay = rules.chrono_minimum_delay;
+
+    pub fn for_object(
+        object: &crate::rules::object_type::ObjectType,
+        rules: &crate::rules::ruleset::RuleSet,
+    ) -> Self {
+        Self {
+            trigger: object.chrono_trigger(rules),
+            distance_factor: object.chrono_distance_factor(rules),
+            minimum_delay: object.chrono_minimum_delay(rules),
+            range_minimum: object.chrono_range_minimum(rules),
+        }
     }
-    if distance_leptons < rules.chrono_range_minimum {
-        delay = rules.chrono_minimum_delay;
+
+    /// Compute the chrono warp delay in native gameplay frames from distance.
+    ///
+    /// When `ChronoTrigger=yes`, delay scales linearly with distance in
+    /// leptons, divided by `ChronoDistanceFactor` (default 48), clamped to at
+    /// least `ChronoMinimumDelay` (default 16). Short distances below
+    /// `ChronoRangeMinimum` are forced to the minimum.
+    pub fn ticks(self, distance_leptons: i32) -> u32 {
+        if !self.trigger {
+            return self.minimum_delay.max(0) as u32;
+        }
+        let mut delay = if self.distance_factor > 0 {
+            distance_leptons / self.distance_factor
+        } else {
+            0
+        };
+        if delay < self.minimum_delay {
+            delay = self.minimum_delay;
+        }
+        if distance_leptons < self.range_minimum {
+            delay = self.minimum_delay;
+        }
+        delay.max(0) as u32
     }
-    delay.max(0) as u32
 }
 
 /// `TeleportLocomotionClass::Move_To @ 0x00718100`, reached by the
@@ -636,43 +697,46 @@ pub(crate) fn teleport_move_to(
         // placement into their live object target. Pure Cell NavCom
         // has no RTTI receiver and keeps priority0. Original executed
         // object controls: infantry_teleport_destination transport_rows.
-        let priority = substrate.entities.get_with_hot(id).is_some_and(|(actor, hot)| {
-            if !matches!(
-                hot.mission().effective().known(),
-                Some(
-                    crate::sim::mission::MissionType::Enter
-                        | crate::sim::mission::MissionType::Eaten
-                        | crate::sim::mission::MissionType::Capture
-                        | crate::sim::mission::MissionType::Patrol
-                )
-            ) {
-                return false;
-            }
-            let Some(reference) = actor.navigation.nav_com() else {
-                return false;
-            };
-            let target_id = match reference {
-                crate::sim::components::NavTargetRef::Object { id } => id,
-                crate::sim::components::NavTargetRef::Cell { .. } => return false,
-            };
-            let Some(target) = substrate.entities.get(target_id) else {
-                return false;
-            };
-            let cell = ((requested.x / 256) as u16, (requested.y / 256) as u16);
-            match target.category() {
-                EntityCategory::Unit | EntityCategory::Aircraft => {
-                    (target.position.rx(), target.position.ry()) == cell
+        let priority = substrate
+            .entities
+            .get_with_hot(id)
+            .is_some_and(|(actor, hot)| {
+                if !matches!(
+                    hot.mission().effective().known(),
+                    Some(
+                        crate::sim::mission::MissionType::Enter
+                            | crate::sim::mission::MissionType::Eaten
+                            | crate::sim::mission::MissionType::Capture
+                            | crate::sim::mission::MissionType::Patrol
+                    )
+                ) {
+                    return false;
                 }
-                EntityCategory::Structure => {
-                    substrate.occupancy.first_building_on_layer(
-                        cell.0,
-                        cell.1,
-                        MovementLayer::Ground,
-                    ) == Some(target_id)
+                let Some(reference) = actor.navigation.nav_com() else {
+                    return false;
+                };
+                let target_id = match reference {
+                    crate::sim::components::NavTargetRef::Object { id } => id,
+                    crate::sim::components::NavTargetRef::Cell { .. } => return false,
+                };
+                let Some(target) = substrate.entities.get(target_id) else {
+                    return false;
+                };
+                let cell = ((requested.x / 256) as u16, (requested.y / 256) as u16);
+                match target.category() {
+                    EntityCategory::Unit | EntityCategory::Aircraft => {
+                        (target.position.rx(), target.position.ry()) == cell
+                    }
+                    EntityCategory::Structure => {
+                        substrate.occupancy.first_building_on_layer(
+                            cell.0,
+                            cell.1,
+                            MovementLayer::Ground,
+                        ) == Some(target_id)
+                    }
+                    EntityCategory::Infantry => false,
                 }
-                EntityCategory::Infantry => false,
-            }
-        });
+            });
         let resolved = teleport_place_infantry(
             &substrate.occupancy,
             &substrate.raw_cell_occupation,
@@ -820,6 +884,13 @@ pub(crate) fn teleport_move_to(
         true,
         rules.ares_form(),
     );
+    // Phobos per-type chrono settings; stock uses `[General]`.
+    let chrono = substrate
+        .entities
+        .get(id)
+        .and_then(|entity| interner.object_type(entity.type_ref(), rules))
+        .map(|object| ChronoDelay::for_object(object, rules))
+        .unwrap_or_else(|| ChronoDelay::general(&rules.general));
     let (entity, status) = substrate.entities.get_mut_with_status(id).unwrap();
     let on_bridge = status.on_bridge();
     Ok(arm_teleport(
@@ -827,7 +898,7 @@ pub(crate) fn teleport_move_to(
         on_bridge,
         resolved,
         resolved_terrain.as_ref(),
-        &rules.general,
+        chrono,
         is_harvester,
     ))
 }
@@ -1289,10 +1360,14 @@ impl crate::sim::world::Simulation {
         id: u64,
         ares: bool,
     ) {
-        let Some(coord) = substrate.entities.get_with_status(id).and_then(|(entity, status)| {
-            (!status.in_limbo() && teleport_process_active(entity))
-                .then(|| super::ground_pose::position_world_coord(&entity.position))
-        }) else {
+        let Some(coord) = substrate
+            .entities
+            .get_with_status(id)
+            .and_then(|(entity, status)| {
+                (!status.in_limbo() && teleport_process_active(entity))
+                    .then(|| super::ground_pose::position_world_coord(&entity.position))
+            })
+        else {
             return;
         };
         Self::object_raw_receiver_at(
@@ -1339,7 +1414,7 @@ fn arm_teleport(
     on_bridge: bool,
     destination: DriveCoord,
     terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
-    rules: &GeneralRules,
+    chrono: ChronoDelay,
     is_harvester: bool,
 ) -> bool {
     let owner = super::ground_pose::object_get_coords(entity, on_bridge, terrain);
@@ -1351,7 +1426,7 @@ fn arm_teleport(
     let chrono_ticks = if is_harvester {
         0
     } else {
-        compute_chrono_delay(rules, distance_leptons)
+        chrono.ticks(distance_leptons)
     };
 
     // Attach the teleport state machine — starts in Relocate (instant).
@@ -1621,6 +1696,151 @@ mod tests {
         GeneralRules::default()
     }
 
+    #[test]
+    fn phobos_extra_warp_in_delay_freezes_then_releases() {
+        let rules = crate::rules::ruleset::RuleSet::from_ini(
+            &crate::rules::ini_parser::IniFile::from_str("[General]\nPhobos=yes\n"),
+        )
+        .unwrap();
+        let mut sim = crate::sim::world::Simulation::new();
+        let mut actor = teleport_owner(1, "CLEG", 5, 5);
+        actor.seldom.warp_in_extra_delay.keep_until(2);
+        sim.substrate.entities.insert(actor);
+        let mut ctx = crate::sim::world::ObjectAiCtx::default();
+        let mut changed = false;
+        // `LastWarpInDelay` freezes the frame whose AI runs before its tail
+        // takes the count, so two frames hold and the third resumes.
+        assert!(sim.temporal_ai_prologue(1, &rules, &mut ctx, &mut changed));
+        assert_eq!(
+            sim.substrate
+                .entities
+                .get(1)
+                .unwrap()
+                .seldom
+                .warp_in_extra_delay
+                .get(),
+            1
+        );
+        // A second latch never shortens the delay the first one left running,
+        // so three more frames hold before the object resumes.
+        sim.substrate
+            .entities
+            .get_mut(1)
+            .unwrap()
+            .seldom
+            .warp_in_extra_delay
+            .keep_until(3);
+        assert!(sim.temporal_ai_prologue(1, &rules, &mut ctx, &mut changed));
+        assert!(sim.temporal_ai_prologue(1, &rules, &mut ctx, &mut changed));
+        assert!(sim.temporal_ai_prologue(1, &rules, &mut ctx, &mut changed));
+        assert!(!sim.temporal_ai_prologue(1, &rules, &mut ctx, &mut changed));
+        assert_eq!(
+            sim.substrate
+                .entities
+                .get(1)
+                .unwrap()
+                .seldom
+                .warp_in_extra_delay
+                .get(),
+            0
+        );
+    }
+
+    #[test]
+    fn phobos_type_chrono_keys_override_general() {
+        let rules =
+            crate::rules::ruleset::RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str(
+                "[General]\n\
+                 Phobos=yes\n\
+                 ChronoTrigger=yes\n\
+                 ChronoDistanceFactor=48\n\
+                 ChronoMinimumDelay=16\n\
+                 ChronoRangeMinimum=8\n\
+                 ChronoSpherePreDelay=25\n\
+                 ChronoSphereDelay=7\n\
+                 [InfantryTypes]\n0=CLEG\n\
+                 [CLEG]\nStrength=100\n\
+                 ChronoTrigger=no\n\
+                 ChronoDistanceFactor=10\n\
+                 ChronoMinimumDelay=4\n\
+                 ChronoRangeMinimum=2\n\
+                 ChronoSpherePreDelay=12\n\
+                 ChronoSphereDelay=3\n",
+            ))
+            .unwrap();
+        assert!(rules.phobos());
+        assert_eq!(rules.general.phobos_chrono_sphere_pre_delay, 25);
+        assert_eq!(rules.general.phobos_chrono_sphere_delay, 7);
+        let object = rules.object("CLEG").expect("CLEG");
+        assert_eq!(object.chrono_sphere_pre_delay(&rules), 12);
+        assert_eq!(object.chrono_sphere_delay(&rules), 3);
+        assert!(!object.chrono_trigger(&rules));
+        assert_eq!(object.chrono_distance_factor(&rules), 10);
+        assert_eq!(object.chrono_minimum_delay(&rules), 4);
+        assert_eq!(object.chrono_range_minimum(&rules), 2);
+        // ChronoTrigger=no uses the minimum regardless of distance.
+        assert_eq!(ChronoDelay::for_object(object, &rules).ticks(1000), 4);
+        // State 7's latch: the type value wins, a reinforcement gets none, and
+        // a missing type falls back to the global.
+        let post_delay = crate::sim::movement::teleport_chrono::chrono_sphere_post_delay;
+        assert_eq!(post_delay(Some(object), &rules, false), 3);
+        assert_eq!(post_delay(Some(object), &rules, true), 0);
+        assert_eq!(post_delay(None, &rules, false), 7);
+    }
+
+    #[test]
+    fn phobos_warp_animation_lists_and_chrono_sparkle_positions() {
+        let rules =
+            crate::rules::ruleset::RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str(
+                "[General]\n\
+                 Phobos=yes\n\
+                 ChronoSparkleDisplayDelay=0\n\
+                 ChronoSparkleBuildingDisplayPositions=building,occupants\n\
+                 [VehicleTypes]\n0=HTNK\n\
+                 [HTNK]\nStrength=100\n\
+                 WarpOut=WOUT1,WOUT2\n\
+                 WarpIn=WIN1\n\
+                 Chronoshift.WarpOut=COUT\n\
+                 Chronoshift.WarpIn=CIN\n\
+                 WarpAway=AWAY\n",
+            ))
+            .unwrap();
+        assert_eq!(rules.general.phobos_chrono_sparkle_display_delay, 0);
+        assert_eq!(
+            rules
+                .general
+                .phobos_chrono_sparkle_building_display_positions,
+            0x3
+        );
+        let object = rules.object("HTNK").expect("HTNK");
+        assert_eq!(
+            object.warp_out_anims(&rules, false).expect("WarpOut list"),
+            &["WOUT1".to_string(), "WOUT2".to_string()][..]
+        );
+        assert_eq!(
+            object
+                .warp_in_anims(&rules, true)
+                .expect("Chronoshift.WarpIn"),
+            &["CIN".to_string()][..]
+        );
+        assert_eq!(
+            object.warp_away_anims(&rules).expect("WarpAway"),
+            &["AWAY".to_string()][..]
+        );
+    }
+
+    #[test]
+    fn nonpositive_chrono_sparkle_delay_is_one_frame() {
+        let rules =
+            crate::rules::ruleset::RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str(
+                "[General]\nPhobos=yes\nChronoSparkleDisplayDelay=-1\n",
+            ))
+            .unwrap();
+        assert_eq!(rules.general.phobos_chrono_sparkle_display_delay, -1);
+        // `sparkle_period` clamps it; -1 and 0 both draw every frame.
+        assert_eq!(crate::sim::temporal::sparkle_period_for_test(&rules), 1);
+    }
+
     /// Process as the object turn runs it: a ChronoDelay warp's TimerCheck
     /// follows.
     fn process(sim: &mut crate::sim::world::Simulation, id: u64) {
@@ -1718,13 +1938,17 @@ mod tests {
             .entities
             .insert(teleport_owner(1, "CLEG", 5, 5));
         let rules = default_rules();
-        let (owner, status) = sim.substrate.entities.get_mut_with_status_for_test(1).unwrap();
+        let (owner, status) = sim
+            .substrate
+            .entities
+            .get_mut_with_status_for_test(1)
+            .unwrap();
         assert!(arm_teleport(
             owner,
             status.on_bridge(),
             DriveCoord::cell(20, 20, 0),
             None,
-            &rules,
+            ChronoDelay::general(&rules),
             false
         ));
         teleport_stop_moving(owner);
@@ -1735,7 +1959,7 @@ mod tests {
             status.on_bridge(),
             DriveCoord::cell(20, 20, 0),
             None,
-            &rules,
+            ChronoDelay::general(&rules),
             false
         ));
         process(&mut sim, 1);
@@ -1772,7 +1996,7 @@ mod tests {
                 false,
                 DriveCoord { x, y, z },
                 None,
-                &rules,
+                ChronoDelay::general(&rules),
                 false
             ));
             assert_eq!(
@@ -1795,13 +2019,17 @@ mod tests {
             .insert(teleport_owner(1, "CMIN", 5, 5));
         let rules = default_rules();
 
-        let (entity, status) = sim.substrate.entities.get_mut_with_status_for_test(1).unwrap();
+        let (entity, status) = sim
+            .substrate
+            .entities
+            .get_mut_with_status_for_test(1)
+            .unwrap();
         assert!(arm_teleport(
             entity,
             status.on_bridge(),
             DriveCoord::cell(20, 20, 0),
             None,
-            &rules,
+            ChronoDelay::general(&rules),
             true
         ));
 
@@ -1840,13 +2068,17 @@ mod tests {
         sim.substrate
             .entities
             .insert(teleport_owner(1, "CMIN", 20, 20));
-        let (entity, status) = sim.substrate.entities.get_mut_with_status_for_test(1).unwrap();
+        let (entity, status) = sim
+            .substrate
+            .entities
+            .get_mut_with_status_for_test(1)
+            .unwrap();
         assert!(arm_teleport(
             entity,
             status.on_bridge(),
             DriveCoord::cell(10, 9, 0),
             None,
-            &default_rules(),
+            ChronoDelay::general(&default_rules()),
             true
         ));
 
@@ -1867,13 +2099,17 @@ mod tests {
         sim.substrate.entities.insert(e);
         let rules = default_rules();
 
-        let (entity, status) = sim.substrate.entities.get_mut_with_status_for_test(1).unwrap();
+        let (entity, status) = sim
+            .substrate
+            .entities
+            .get_mut_with_status_for_test(1)
+            .unwrap();
         assert!(arm_teleport(
             entity,
             status.on_bridge(),
             DriveCoord::cell(20, 20, 0),
             None,
-            &rules,
+            ChronoDelay::general(&rules),
             false
         ));
         let initial_ticks = sim

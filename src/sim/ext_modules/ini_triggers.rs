@@ -763,7 +763,7 @@ fn action_params(kind: i32) -> Option<&'static [Param]> {
             "SetFacing" => &[Value],
             "CreateTeamUnlimited" => &[Id(TeamType)],
             "RaiseEvent" => &[Id(ModuleEvent), Value, Value2],
-            "CreateProjectile" | "Module" => return None,
+            "CreateProjectile" | "Module" | "AttachRoutine" | "DetachRoutine" => return None,
             _ => &[],
         });
     }

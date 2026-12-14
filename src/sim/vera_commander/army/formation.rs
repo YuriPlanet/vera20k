@@ -15,6 +15,7 @@ pub(super) fn gather(
     tuning: &BrainTuning,
     state: &mut ArmyState,
     orders: &mut Orders<'_>,
+    land_open: bool,
     main: &[&Own],
     bands: &[Band<'_>],
     fliers: &[&Own],
@@ -224,7 +225,7 @@ pub(super) fn gather(
             // The nominal gathering time alone says little about the
             // reinforcements a wave can expect. Check that the home front
             // still has a land route, recent receipts and a vehicle factory.
-            let supplied = state.land_reach != Some(false)
+            let supplied = land_open
                 && frame.saturating_sub(state.strategy.last_receipt) < 1500
                 && view.own.iter().any(|u| {
                     u.kind.building()
@@ -447,7 +448,7 @@ pub(super) fn gather(
                     .count()
                     >= 3)
                 .then_some(site)
-        } else if state.land_reach == Some(false) {
+        } else if !land_open {
             None
         } else {
             search_cell(sim, view, memory, profiles, searchers, center)

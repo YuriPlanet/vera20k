@@ -288,7 +288,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     }).sort((a, b) => a.priority - b.priority || a.source_order - b.source_order);
 
     const openCount = Math.max(0, r.maxUsers - occupiedCount - Math.max(0, r.closedSeats));
-    const observersAllowed = r.allowSpectators && mode.observers_allowed;
+    const observersAllowed = mode.observers_allowed;
     const vacancies = Array.from({ length: 30 }, (_, idx) => {
       if (idx < occupiedCount) return 'closed';
       if (idx < occupiedCount + openCount) return 'open';
@@ -426,12 +426,8 @@ export function createOnlineController(deps: OnlineControllerDeps) {
       observer_row: observersAllowed ? 29 : null,
       seed: rm.seed || 4242,
       vacancies,
+      watching: 'live',
     };
-    if (rm.isQuickMatch) {
-      payload.watching = 'live';
-    } else {
-      payload.watching = observersAllowed ? 'live' : 'off';
-    }
     if (rm.randomMapMeta && !rm.isQuickMatch) {
       payload.random_map = rm.randomMapMeta;
     }
@@ -958,12 +954,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
       hostOptions.observer_row === undefined
         ? resolvedMode.observers_allowed
         : hostOptions.observer_row !== null;
-    r.watching =
-      hostOptions.watching === 'off'
-        ? 'off'
-        : r.allowSpectators
-          ? 'live'
-          : 'off';
+    r.watching = 'live';
     const myNick = (state.online.nickname || state.user.name).toLowerCase();
     const rawQueue = Array.isArray(opts.queue) ? (opts.queue as unknown[]) : [];
 
@@ -3050,7 +3041,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     if (live) void refreshOnlinePublicData();
   }
 
-  async function triggerRealWatchMatch(matchId: string): Promise<void> {
+  async function triggerRealWatchMatch(matchId: string, password?: string): Promise<void> {
     if (!isTauriRuntime()) {
       showToast(
         L(
@@ -3111,7 +3102,8 @@ export function createOnlineController(deps: OnlineControllerDeps) {
         state.engine.veraBin,
         state.engine.ra2Dir,
         matchId,
-        state.user.activeMod
+        state.user.activeMod,
+        password || null
       );
       showToast(
         L(

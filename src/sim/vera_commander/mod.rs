@@ -30,11 +30,14 @@
 mod army;
 mod crew_plan;
 mod groups;
+mod harvester_route;
 pub(crate) mod model;
 pub(crate) mod paradrop;
 mod production;
 mod route;
 mod view;
+
+use std::collections::BTreeMap;
 
 use crate::rules::ruleset::RuleSet;
 use crate::rules::vera_ai::BrainTuning;
@@ -83,9 +86,21 @@ impl Dice {
 /// names no further object; a weapon's or an anim's name interned during
 /// play keeps it. Never saved or hashed. A copy of the world starts without
 /// one.
+///
+/// It also holds what each commander keeps between thinks for its
+/// harvesters' trips (`HarvesterRoute=`, [`harvester_route::Routes`]), which
+/// a loaded game rebuilds from the match.
 #[derive(Default)]
 pub struct ProfilesCache {
     kept: Option<KeptProfiles>,
+    routes: BTreeMap<InternedId, harvester_route::Routes>,
+    /// Shared raw ore scan across all VERA AI commanders, refreshed at most
+    /// once every `FIELD_FRAMES`.
+    raw_ore: Option<(u32, Vec<harvester_route::RawOre>)>,
+    /// What each commander keeps of its land reach between thinks
+    /// (`ReachRefresh=`, [`army::reach::Memo`]); a loaded game starts
+    /// without it.
+    reach: BTreeMap<InternedId, army::reach::Memo>,
     #[cfg(test)]
     builds: usize,
 }
@@ -204,6 +219,7 @@ pub fn run_vera_commanders(
     );
     let mut profiles = cache.take(sim.interner(), rules);
     let mut spawned = false;
+    let mut broken_ends: Option<Vec<army::reach::Fallen>> = None;
     for (owner, forces, production) in due {
         let (tuning, reopen_naval) = {
             let Some(house) = sim.houses().get(&owner) else {
@@ -236,7 +252,19 @@ pub fn run_vera_commanders(
         let mut state = std::mem::take(saved);
         // One draw of the match's RNG for the think's choices.
         let dice = Dice::new(sim.draw_commander_dice_seed());
-        let groups = think(
+        let cached_ends = if forces && tuning.repairable_reach {
+            let map_size = (sim.session().map_width(), sim.session().map_height());
+            Some(
+                broken_ends
+                    .get_or_insert_with(|| army::reach::broken_ends(sim, map_size))
+                    .as_slice(),
+            )
+        } else {
+            None
+        };
+        let memo = cache.reach.entry(owner).or_default();
+        let routes = cache.routes.entry(owner).or_default();
+        let groups = think_with_cache(
             sim,
             rules,
             &profiles.table,
@@ -245,6 +273,10 @@ pub fn run_vera_commanders(
             &mut state,
             dice,
             forces,
+            memo,
+            cached_ends,
+            routes,
+            &mut cache.raw_ore,
         );
         state.next_think = frame.saturating_add(tuning.think_frames.max(1) as u32);
         let wanted = state.wanted_building;
@@ -263,6 +295,9 @@ pub fn run_vera_commanders(
         }
         if !groups.is_empty() {
             spawned |= sim.apply_house_order_groups(groups, rules, effects);
+            // Invalidate the local broken-bridge scan if any order executed on
+            // this frame in case it mutated bridge or overlay state.
+            broken_ends = None;
         }
     }
     cache.keep(profiles);
@@ -394,8 +429,105 @@ fn move_building_ahead(sim: &mut Simulation, rules: &RuleSet, owner: InternedId,
     sim.bring_base_building_forward(owner, wanted);
 }
 
-/// One think of `owner`'s commander: reads, remembers, plans and orders.
+/// [`think_with`] with nothing kept from an earlier think.
+#[cfg(test)]
 fn think(
+    sim: &Simulation,
+    rules: &RuleSet,
+    profiles: &model::Profiles,
+    tuning: &BrainTuning,
+    owner: InternedId,
+    state: &mut CommanderState,
+    dice: Dice,
+    controls_forces: bool,
+) -> Vec<Vec<CommandEnvelope>> {
+    think_with(
+        sim,
+        rules,
+        profiles,
+        tuning,
+        owner,
+        state,
+        dice,
+        controls_forces,
+        &mut army::reach::Memo::default(),
+    )
+}
+
+/// One think of `owner`'s commander: reads, remembers, plans and orders;
+/// `memo` is what it keeps of its land reach from its last think, never
+/// saved.
+#[cfg(test)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the think's inputs, kept explicit"
+)]
+fn think_with(
+    sim: &Simulation,
+    rules: &RuleSet,
+    profiles: &model::Profiles,
+    tuning: &BrainTuning,
+    owner: InternedId,
+    state: &mut CommanderState,
+    dice: Dice,
+    controls_forces: bool,
+    memo: &mut army::reach::Memo,
+) -> Vec<Vec<CommandEnvelope>> {
+    think_with_cache(
+        sim,
+        rules,
+        profiles,
+        tuning,
+        owner,
+        state,
+        dice,
+        controls_forces,
+        memo,
+        None,
+        &mut harvester_route::Routes::default(),
+        &mut None,
+    )
+}
+
+/// One think: its orders, and its plans in `state`; `routes` is what it
+/// keeps for its harvesters' trips, never saved.
+#[cfg(test)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the think's inputs, kept explicit"
+)]
+fn think_and_route(
+    sim: &Simulation,
+    rules: &RuleSet,
+    profiles: &model::Profiles,
+    tuning: &BrainTuning,
+    owner: InternedId,
+    state: &mut CommanderState,
+    dice: Dice,
+    controls_forces: bool,
+    routes: &mut harvester_route::Routes,
+) -> Vec<Vec<CommandEnvelope>> {
+    think_with_cache(
+        sim,
+        rules,
+        profiles,
+        tuning,
+        owner,
+        state,
+        dice,
+        controls_forces,
+        &mut army::reach::Memo::default(),
+        None,
+        routes,
+        &mut None,
+    )
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the think's inputs, kept explicit"
+)]
+fn think_with_cache(
     sim: &Simulation,
     rules: &RuleSet,
     profiles: &model::Profiles,
@@ -404,6 +536,10 @@ fn think(
     state: &mut CommanderState,
     mut dice: Dice,
     controls_forces: bool,
+    memo: &mut army::reach::Memo,
+    broken_ends: Option<&[army::reach::Fallen]>,
+    routes: &mut harvester_route::Routes,
+    raw_ore: &mut Option<(u32, Vec<harvester_route::RawOre>)>,
 ) -> Vec<Vec<CommandEnvelope>> {
     let Some(mut view) = view::View::read_with_memory(
         sim,
@@ -542,8 +678,9 @@ fn think(
         report(sim, owner, frame, log);
         return orders.groups;
     }
+    let mut outlook = army::reach::Outlook::default();
     if controls_forces {
-        army::think(
+        outlook = army::think_keeping(
             sim,
             rules,
             &view,
@@ -554,6 +691,8 @@ fn think(
             &mut orders,
             &destroyed_at,
             &mut dice,
+            memo,
+            broken_ends,
             &mut log,
         );
         army::spy_watch::post(
@@ -580,7 +719,23 @@ fn think(
             );
         }
     }
-    let orders = orders.without_structure_avoidance();
+    let mut orders = orders.without_structure_avoidance();
+    // Where its harvesters mine, weighed for each trip (`HarvesterRoute=`).
+    // Nothing commits it yet to open a way it cannot drive.
+    if controls_forces && tuning.harvester_route {
+        harvester_route::route(
+            sim,
+            rules,
+            &view,
+            &state.memory,
+            profiles,
+            routes,
+            raw_ore,
+            &|_, _| false,
+            &mut orders.groups,
+            &mut log,
+        );
+    }
     if state.army.explore_again {
         state.army.explore_again = false;
         state.army.explore_frame = frame;
@@ -637,9 +792,14 @@ fn think(
                 model::distance_sq(tech.1, view.base_center) <= 45 * 45 && reachable_tech(tech)
             })
     };
+    // A bridge that joins its home to ore, or one on the way to the enemy
+    // whose hut it has yet to find, wants an engineer too (`MendRoutes=`).
+    let mends = &outlook.mends;
     let wants_engineer = wants_tech_engineer
         || (!has_engineer
             && (state.army.land_reach == Some(false) && !view.huts.is_empty()
+                || (tuning.mend_bridges && !mends.ore.is_empty())
+                || !mends.look.is_empty()
                 || tuning.mend_bridges
                     && view.huts.iter().any(|&(id, cell)| {
                         !army::blew(&state.army, cell)
@@ -650,7 +810,11 @@ fn think(
                                         <= MEND_WAY_CELLS * MEND_WAY_CELLS
                                 }))
                     })));
-    let land_reach = state.army.land_reach.unwrap_or(true);
+    // A way it mends or breaks open counts as open (`RepairableReach=`).
+    let land_reach = outlook
+        .land
+        .as_ref()
+        .map_or(state.army.land_reach.unwrap_or(true), army::reach::LandReach::open);
     let ferries = |object: &&view::Own| {
         object.kind == model::Kind::Transport
             && !object.in_team
@@ -670,6 +834,8 @@ fn think(
         .sum();
     let home_radius =
         model::isqrt(model::distance_sq(state.army.rally, view.base_center)) + tuning.base_radius;
+    // With `FerryWalkers=`, a unit that crosses the water by itself (a Robot
+    // Tank, a Navy SEAL) waits for no transport.
     let waiting: i32 = view
         .army()
         .filter(|object| matches!(object.kind, model::Kind::Infantry | model::Kind::Vehicle))
@@ -677,6 +843,7 @@ fn think(
             model::distance_sq(object.cell, view.base_center) <= home_radius * home_radius
         })
         .filter_map(|object| profiles.get(object.type_id))
+        .filter(|profile| production::waits_for_ferry(profile, tuning.ferry_walkers))
         .map(|profile| profile.size)
         .sum();
     let planned = production::planning_enemy(&state.memory, profiles, tuning, sim);
@@ -884,6 +1051,9 @@ fn think(
             .short()
             .then(|| army::spy_watch::detector(sim, rules, profiles, owner))
             .flatten(),
+        hold_jets: tuning.air_lessons
+            && army::air_marks(&state.army, frame).count() >= army::AIR_LESSON_HOLD,
+        stranded_army: stranded_army(tuning, land_reach, factories.naval_yards, has_yard, has_mcv),
     };
     // More refineries as the match goes on, what an island base needs, and
     // a radar, battle lab and economy multipliers once the base has its
@@ -1031,7 +1201,19 @@ fn think(
     } else {
         REFINERIES_FIRST
     };
-    state.wanted_building = first_war_factory().or_else(|| {
+    // While the enemy aircraft it remembers near its base outweigh its
+    // anti-aircraft defenses, one more goes ahead of the rest
+    // (`AirDefense=`).
+    let air_defense = || {
+        if !tuning.air_defense || tuning.turtle {
+            return None;
+        }
+        let raid = army::air_raid(&view, &state.memory, profiles, tuning);
+        (raid.value > anti_air_defenses(&view, profiles))
+            .then(|| anti_air_defense(sim, rules, &view, profiles))
+            .flatten()
+    };
+    state.wanted_building = first_war_factory().or_else(air_defense).or_else(|| {
         if refineries >= first_refineries && (tuning.smart_macro || money >= TECH_FIRST_CREDITS) {
             tech().or_else(refinery)
         } else {
@@ -1225,6 +1407,24 @@ fn think(
     orders.groups
 }
 
+/// With no way over the water for its land units (`StrandedArmy=`): its land
+/// army reaches no enemy, and it has no naval yard to build transports, no
+/// construction yard to build one and no vehicle that deploys into one. What
+/// its army may then be worth before it stops building land units, else 0.
+fn stranded_army(
+    tuning: &BrainTuning,
+    land_reach: bool,
+    naval_yards: i32,
+    has_yard: bool,
+    has_mcv: bool,
+) -> i64 {
+    if tuning.stranded_army > 0 && !land_reach && naval_yards == 0 && !has_yard && !has_mcv {
+        i64::from(tuning.stranded_army)
+    } else {
+        0
+    }
+}
+
 fn report(sim: &Simulation, owner: InternedId, frame: u32, log: Vec<String>) {
     if log::log_enabled!(target: "vera_ai", log::Level::Info) {
         let name = sim.interner().resolve(owner);
@@ -1303,6 +1503,52 @@ fn is_offensive_superweapon_building(
                     | crate::rules::superweapon_type::SuperWeaponKind::LightningStorm
             )
         })
+}
+
+/// What its standing anti-aircraft defenses cost (`AirDefense=`).
+fn anti_air_defenses(view: &view::View, profiles: &model::Profiles) -> i64 {
+    view.own
+        .iter()
+        .filter(|object| object.kind == model::Kind::Defense)
+        .filter_map(|object| profiles.get(object.type_id))
+        .filter(|profile| profile.hits_air())
+        .map(|profile| i64::from(profile.cost))
+        .sum()
+}
+
+/// The cheapest anti-aircraft defense it may build now, as a BuildingType
+/// index (`AirDefense=`): a base defense that hits aircraft, of a kind
+/// whose site has not failed twice.
+fn anti_air_defense(
+    sim: &Simulation,
+    rules: &RuleSet,
+    view: &view::View,
+    profiles: &model::Profiles,
+) -> Option<i32> {
+    use crate::rules::object_type::ObjectCategory;
+    let house = sim.houses().get(&view.owner)?;
+    rules
+        .type_array_ids(ObjectCategory::Building)
+        .iter()
+        .filter_map(|id| rules.object_in_category(ObjectCategory::Building, id))
+        .filter(|building| building.is_base_defense && !building.wall && !building.gate)
+        .filter(|building| {
+            sim.interner()
+                .get(&building.id)
+                .and_then(|type_id| profiles.get(type_id))
+                .is_some_and(|profile| profile.hits_air())
+        })
+        .filter(|building| {
+            let index = building.base_plan_type_index;
+            !house
+                .base_plan()
+                .nodes()
+                .iter()
+                .any(|node| node.type_or_control == index && node.retry_count >= FAILED_SITES)
+        })
+        .filter(|building| production::buildable(sim, rules, view.owner, building))
+        .min_by_key(|building| (building.cost, building.base_plan_type_index))
+        .map(|building| building.base_plan_type_index)
 }
 
 /// The next of a naval yard (where `naval`), a radar and a battle lab
@@ -1524,3 +1770,11 @@ pub(crate) fn mix(sim: &Simulation, force: &model::Force, most: usize) -> String
 
 #[cfg(all(test, tests_sim_commander))]
 mod tests;
+
+#[cfg(all(test, tests_sim_commander))]
+#[path = "air_tests.rs"]
+mod air_tests;
+
+#[cfg(all(test, tests_sim_commander))]
+#[path = "island_tests.rs"]
+mod island_tests;

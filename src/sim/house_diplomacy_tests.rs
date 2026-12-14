@@ -206,6 +206,7 @@ fn ra2_a_computer_on_the_humans_team_stays_its_ally() {
         commander: None,
         ai_profile: crate::rules::vera_ai::AiProfile::Vera,
         previous_vera: false,
+        bot_seat: false,
     };
     let mut sim = Simulation::with_seed(9);
     sim.session
@@ -263,6 +264,7 @@ fn computer_paranoid_needs_allies_allowed_and_no_computer_team() {
         commander: None,
         ai_profile: crate::rules::vera_ai::AiProfile::Vera,
         previous_vera: false,
+        bot_seat: false,
     };
     for (human_team, computer_team, paranoid_runs) in [
         (LaunchTeam::Team(0), LaunchTeam::None, true),

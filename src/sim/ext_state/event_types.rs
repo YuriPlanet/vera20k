@@ -203,6 +203,28 @@ pub(crate) fn raise_module_line_events(
     }
 }
 
+/// Event 31 (`BridgeDestroyed`) at `cell`, where a collapse raised the
+/// cell's Tag (the span walk 575EE0): every trigger bound to that cell, with
+/// the cell as holder and the offer it makes. The caller holds the world
+/// and offers each at once, after the map's own Tag.
+pub(crate) fn module_bridge_offers(
+    triggers: &TriggerRuntime,
+    cell: (u16, u16),
+) -> Vec<(u64, u64, ModuleOffer)> {
+    if !triggers.module_listens(EVENT_BRIDGE_DESTROYED) {
+        return Vec::new();
+    }
+    triggers
+        .module_triggers()
+        .cell_bound(EVENT_BRIDGE_DESTROYED, |bound| bound == cell)
+        .into_iter()
+        .map(|(handle, (x, y))| (handle, cell_ref(x, y) as u64, ModuleOffer::Bridge { cell }))
+        .collect()
+}
+
+/// Stock event 31, a bridge cell's collapse (appendix 4.1).
+pub(crate) const EVENT_BRIDGE_DESTROYED: i32 = 31;
+
 impl ModuleEvent {
     /// `Birth` for `product`, after its RecordLastBuilt; `producer` is the
     /// factory or yard where the site knows it. Each `Birth` site of the
@@ -446,6 +468,11 @@ pub enum ModuleOffer {
     },
     /// Event 25 or 26 for `actor` (`raise_module_line_events`).
     Line { kind: i32, actor: u64 },
+    /// Event 31 on a bound cell of the span a collapse walked
+    /// (`module_bridge_offers`): the record's `cell`. Applied at once by
+    /// `Simulation::dispatch_bridge_cell_tag_event`, not left as a
+    /// follow-up.
+    Bridge { cell: (u16, u16) },
     /// `SuperWeaponLaunched`
     /// (`raise_module_super_weapon_launched`).
     SuperWeaponLaunched {
@@ -466,6 +493,10 @@ impl ModuleOffer {
             Self::Line { kind, actor } => ModuleEvent {
                 other: actor,
                 ..ModuleEvent::new(kind, 0)
+            },
+            Self::Bridge { cell } => ModuleEvent {
+                cell: Some(cell),
+                ..ModuleEvent::new(EVENT_BRIDGE_DESTROYED, 0)
             },
             Self::SuperWeaponLaunched { id, cell, house } => ModuleEvent {
                 id,

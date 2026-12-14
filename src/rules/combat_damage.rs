@@ -44,6 +44,12 @@ pub struct CombatDamageDefaults {
     /// Signed, unclamped destroyable-cliff chance compared against one
     /// Scenario RandomRanged(0,99) draw. Native constructor default is 100.
     pub collapse_chance: i32,
+    /// Phobos `[CombatDamage] AdjacentWallDamage=` (`Valueable<int>`, default
+    /// 200): the damage `CellClass::DamageWall` passes to each cardinal wall
+    /// neighbour at the penultimate damage level. Defined at
+    /// `Ext/Rules/Body.h:357`, read at `Ext/Rules/Body.cpp:448`; the native
+    /// `push 200` at `0x480EA8` is replaced by the Phobos hook.
+    pub adjacent_wall_damage: i32,
     /// VERA's `TerrainDeformation=`: warheads with `Deform=` may lower the
     /// ground they explode on (see `docs/en/terrain-deformation.md`). gamemd
     /// still reads `Deform=` and `DeformThreshhold=` but nothing uses them,
@@ -232,6 +238,9 @@ impl CombatDamageDefaults {
             tiberium_explosion_damage: 100,
             max_damage: section.read_int("MaxDamage", 1000),
             collapse_chance: section.read_int("CollapseChance", 100),
+            adjacent_wall_damage: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_int("AdjacentWallDamage", 200)
+            }),
             terrain_deformation: section.read_bool("TerrainDeformation", false),
             deform_lowest_level: section
                 .read_int("DeformLowestLevel", DEFORM_LOWEST_LEVEL)
@@ -242,10 +251,9 @@ impl CombatDamageDefaults {
             auto_death_technos_exist_allow_limboed: crate::rules::phobos_switch::phobos_read(
                 || section.read_bool("AutoDeath.TechnosExist.AllowLimboed", false),
             ),
-            auto_death_technos_dont_exist_allow_limboed:
-                crate::rules::phobos_switch::phobos_read(|| {
-                    section.read_bool("AutoDeath.TechnosDontExist.AllowLimboed", false)
-                }),
+            auto_death_technos_dont_exist_allow_limboed: crate::rules::phobos_switch::phobos_read(
+                || section.read_bool("AutoDeath.TechnosDontExist.AllowLimboed", false),
+            ),
             auto_death_on_owner_change_ignore_revert_on_exit:
                 crate::rules::phobos_switch::phobos_read(|| {
                     section.read_bool("AutoDeath.OnOwnerChange.IgnoreRevertOnExit", false)
@@ -306,6 +314,7 @@ impl Default for CombatDamageDefaults {
             tiberium_explosion_damage: 100,
             max_damage: 1000,
             collapse_chance: 100,
+            adjacent_wall_damage: 200,
             terrain_deformation: false,
             deform_lowest_level: DEFORM_LOWEST_LEVEL,
             auto_death_allow_limboed: true,

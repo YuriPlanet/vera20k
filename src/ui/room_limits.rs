@@ -1,26 +1,24 @@
-//! VERA's Create Game choices for its own rooms, which the online and LAN
+//! VERA's Create Game choice for its own rooms, which the online and LAN
 //! Create Game boxes both offer: the most people a room holds, players and
-//! spectators together, on a Max players trackbar like Generate Map's, and
-//! whether later arrivals may watch. The map decides the player seats.
+//! spectators together, on a Max players trackbar like Generate Map's. The map
+//! decides the player seats, and spectators are always allowed.
 
 use crate::skirmish_launch::NETWORK_PLAYER_SLOT_COUNT;
 use crate::ui::shell::geom::RectPx;
 use vera20k_gui::shell::trackbar::TrackbarRange;
 use vera20k_gui::{NodeKind, NodeSpec, Prop, Value};
 
-/// What the host of VERA's room chose at Create Game: the most people it
-/// holds, and whether later arrivals may watch once its seats are taken.
+/// What the host of VERA's room chose at Create Game: the most people it holds
+/// (players and spectators together).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RoomLimits {
     pub players: u8,
-    pub spectators: bool,
 }
 
 impl Default for RoomLimits {
     fn default() -> Self {
         Self {
             players: NETWORK_PLAYER_SLOT_COUNT as u8,
-            spectators: true,
         }
     }
 }
@@ -28,39 +26,27 @@ impl Default for RoomLimits {
 /// The Max players trackbar: two up to every row a room has.
 pub const PLAYERS: TrackbarRange = TrackbarRange::new(2, NETWORK_PLAYER_SLOT_COUNT as i32, 1);
 
-/// Where a Create Game box puts the two choices.
+/// Where a Create Game box puts the Max players choice.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RoomLimitsLayout {
     /// The Players caption, right aligned.
     pub players_label: RectPx,
     /// The Max players trackbar, including its value plaque.
     pub players: RectPx,
-    /// The Allow spectators checkbox.
-    pub spectators: RectPx,
 }
 
 vera20k_gui::scaled_rects!(RoomLimitsLayout {
     players_label,
-    players,
-    spectators
+    players
 });
 
-/// The two choices as a box's widgets, with control ids `players` and
-/// `spectators`: the Max players trackbar takes the pointer as every shell
-/// trackbar does, and the Allow spectators box toggles on a press on its
-/// icon (`0x006163A0`).
-pub fn widgets(limits: RoomLimits, players: u16, spectators: u16) -> [NodeSpec; 2] {
-    [
-        NodeSpec::new(NodeKind::Trackbar)
-            .id(players.into())
-            .with(Prop::Min, Value::Int(PLAYERS.min))
-            .with(Prop::Max, Value::Int(PLAYERS.max))
-            .with(Prop::Pos, Value::Int(limits.players.into())),
-        NodeSpec::new(NodeKind::Checkbox)
-            .id(spectators.into())
-            .with(Prop::Checked, Value::Bool(limits.spectators))
-            .label("VERA:AllowSpectators"),
-    ]
+/// The Max players trackbar as a box's widget with control id `players`.
+pub fn widgets(limits: RoomLimits, players: u16) -> [NodeSpec; 1] {
+    [NodeSpec::new(NodeKind::Trackbar)
+        .id(players.into())
+        .with(Prop::Min, Value::Int(PLAYERS.min))
+        .with(Prop::Max, Value::Int(PLAYERS.max))
+        .with(Prop::Pos, Value::Int(limits.players.into()))]
 }
 
 #[cfg(all(test, tests_ui))]
@@ -72,20 +58,18 @@ mod tests {
     const LAYOUT: RoomLimitsLayout = RoomLimitsLayout {
         players_label: RectPx::new(0, 0, 100, 20),
         players: RectPx::new(200, 100, 129, 22),
-        spectators: RectPx::new(200, 130, 210, 24),
     };
 
-    /// The choices' widgets in a box at [`LAYOUT`], as Create Game shows them.
+    /// The choice's widget in a box at [`LAYOUT`], as Create Game shows it.
     fn picker() -> (Gui, NodeId) {
         let mut gui = Gui::new(8);
         let root = gui.create(NodeKind::Dialog, None).unwrap();
         gui.push_dialog(root, DialogKind::Modal).unwrap();
         page::ensure_built(&mut gui, root, || {
-            NodeSpec::new(NodeKind::Dialog).children(widgets(RoomLimits::default(), 1, 2))
+            NodeSpec::new(NodeKind::Dialog).children(widgets(RoomLimits::default(), 1))
         });
         page::sync_rects(&mut gui, root, |id| match id {
             1 => Some(LAYOUT.players),
-            2 => Some(LAYOUT.spectators),
             _ => None,
         });
         (gui, root)
@@ -121,7 +105,6 @@ mod tests {
     fn limits(gui: &Gui, root: NodeId) -> RoomLimits {
         RoomLimits {
             players: page::int(gui, root, 1, Prop::Pos).unwrap() as u8,
-            spectators: page::checked(gui, root, 2),
         }
     }
 
@@ -144,24 +127,5 @@ mod tests {
         release(&mut gui, 400, 110);
         drag(&mut gui, 210);
         assert_eq!(limits(&gui, root).players, 30);
-    }
-
-    #[test]
-    fn allow_spectators_toggles_on_its_icon_only() {
-        let (mut gui, root) = picker();
-        press(&mut gui, 205, 135);
-        release(&mut gui, 205, 135);
-        assert!(!limits(&gui, root).spectators);
-        press(&mut gui, 300, 135);
-        // A missed press holds nothing for a drag.
-        drag(&mut gui, 320);
-        release(&mut gui, 320, 135);
-        assert_eq!(
-            limits(&gui, root),
-            RoomLimits {
-                players: 30,
-                spectators: false
-            }
-        );
     }
 }

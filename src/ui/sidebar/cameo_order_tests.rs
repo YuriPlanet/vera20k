@@ -100,6 +100,7 @@ impl Fixture {
                 factory_plant: context
                     .get("plant")
                     .map_or([NativeF32Bits::ONE; 5], factor_bits),
+                restricted_factory_plant: NativeF32Bits::ONE,
             },
         }
     }

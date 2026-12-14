@@ -137,12 +137,20 @@ pub struct SkirmishShellState {
     validation_modal: Option<crate::ui::shell::modal::ShellBox>,
     /// VERA's Game Options box, open over the page.
     game_options: Option<super::game_options::GameOptionsBox>,
-    /// VERA's Superweapons page, open over Game Options.
-    superweapons: Option<super::superweapons::SuperweaponBox>,
     /// The kind-1 statics; the status line holds the hover help.
     statics: SkirmishStatics,
     /// VERA: the bot modules a computer row may pick.
     bots: BotChoices,
+    /// VERA: available Play Profiles shown in the Skirmish Profile switcher dropdown.
+    profile_choices: Vec<SkirmishProfileChoice>,
+}
+
+/// One Play Profile entry presented in the Skirmish setup Profile dropdown.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkirmishProfileChoice {
+    pub id: String,
+    pub label: String,
+    pub active: bool,
 }
 
 impl SkirmishShellState {
@@ -446,6 +454,22 @@ impl SkirmishShellState {
         self.menu_pick.take()
     }
 
+    pub fn profile_choices(&self) -> &[SkirmishProfileChoice] {
+        &self.profile_choices
+    }
+
+    pub fn set_profile_choices(&mut self, choices: Vec<SkirmishProfileChoice>) {
+        self.profile_choices = choices;
+    }
+
+    pub fn active_profile_label(&self) -> Option<&str> {
+        self.profile_choices
+            .iter()
+            .find(|choice| choice.active)
+            .or_else(|| self.profile_choices.first())
+            .map(|choice| choice.label.as_str())
+    }
+
     pub fn validation_modal(&self) -> Option<&crate::ui::shell::modal::ShellBox> {
         self.validation_modal.as_ref()
     }
@@ -474,24 +498,6 @@ impl SkirmishShellState {
 
     pub fn set_game_options(&mut self, dialog: Option<super::game_options::GameOptionsBox>) {
         self.game_options = dialog;
-    }
-
-    pub fn superweapons(&self) -> Option<&super::superweapons::SuperweaponBox> {
-        self.superweapons.as_ref()
-    }
-
-    pub fn superweapons_mut(&mut self) -> Option<&mut super::superweapons::SuperweaponBox> {
-        self.superweapons.as_mut()
-    }
-
-    pub fn superweapons_slot_mut(
-        &mut self,
-    ) -> &mut Option<super::superweapons::SuperweaponBox> {
-        &mut self.superweapons
-    }
-
-    pub fn set_superweapons(&mut self, dialog: Option<super::superweapons::SuperweaponBox>) {
-        self.superweapons = dialog;
     }
 
     pub fn statics(&self) -> &SkirmishStatics {
@@ -591,6 +597,8 @@ pub enum SkirmishComboId {
     TeamMenu,
     /// VERA's Bulk Seat Actions beside it.
     SeatMenu,
+    /// VERA's Play Profile quick switcher dropdown.
+    ProfileMenu,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -623,6 +631,10 @@ pub enum SkirmishComboItem {
         action: crate::ui::team_tools::SeatAction,
         enabled: bool,
     },
+    /// One Play Profile entry in the Skirmish Profile switcher (`index` into `profile_choices`).
+    ProfileChoice(usize),
+    /// Shortcut item at the end of the Skirmish Profile switcher to open Options → Profiles.
+    CustomizeProfiles,
 }
 
 impl SkirmishComboItem {

@@ -1,7 +1,7 @@
 //! Native retained Terrain coordinates through static and animated DrawIt.
 //! The corpus stops at the shape sink; this compares instance inputs, not pixels.
 
-use super::{native_terrain_instance, terrain_draw_frame};
+use super::{native_terrain_instance, terrain_draw_frame, terrain_draw_frame_with_phobos};
 use crate::render::native_z::ZGradient;
 use crate::render::overlay_atlas::OverlaySpriteEntry;
 use crate::render::terrain_draw::TerrainPiece;
@@ -16,6 +16,36 @@ fn terrain_draw_frame_follows_health_and_stage() {
     // TerrainAI71C7DD and DrawIt71C208 retain the full Stage. A 514-frame
     // animated spawner reaches256 before its midpoint257 resets the stage.
     assert_eq!(terrain_draw_frame(Some(256), 1), 256);
+}
+
+#[test]
+fn phobos_damaged_frames_use_condition_yellow_terrain() {
+    // 100 HP, ConditionYellow.Terrain=0.5: 51 draws frame 0, 50 draws
+    // the damaged frame 1 (`0x71C1FE` GetHealthPercentage <= threshold).
+    assert_eq!(
+        terrain_draw_frame_with_phobos(None, 51, 100, false, 10, None, true, None, 0.5),
+        0
+    );
+    assert_eq!(
+        terrain_draw_frame_with_phobos(None, 50, 100, false, 10, None, true, None, 0.5,),
+        1
+    );
+}
+
+#[test]
+fn phobos_crumbling_frames_follow_regular_and_damaged_frames() {
+    // Static HasDamagedFrames=true: regular 0, damaged 1, crumble 1+Stage.
+    // Phobos `0x71C1FE`'s static arm draws `1 + Animation.Value`.
+    assert_eq!(
+        terrain_draw_frame_with_phobos(None, 0, 100, false, 12, Some(2), true, None, 0.5),
+        3
+    );
+    // Animated with four frames, HasDamagedFrames=false: AnimationLength
+    // defaults to Frames/2=2, so crumble base is 2*(0+1)+1=3.
+    assert_eq!(
+        terrain_draw_frame_with_phobos(Some(1), 0, 100, true, 4, Some(0), false, None, 0.5),
+        3
+    );
 }
 
 #[test]

@@ -87,7 +87,7 @@ impl<'a> CurrentRadarCellAuthority<'a> {
         rx: u16,
         ry: u16,
         structural_bridge_color: [u8; 3],
-        overlay_radar_colors: &HashMap<(u8, u8), [u8; 3]>,
+        overlay_radar_colors: &HashMap<(crate::rules::overlay_types::OverlayId, u8), [u8; 3]>,
     ) -> Option<([u8; 3], OverlayClassification)> {
         let terrain_object_present = self
             .resolved_terrain

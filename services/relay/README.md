@@ -104,13 +104,17 @@ the `relay-compat-break` label.
 Install the executable as `/usr/local/bin/vera20k-relay`, create the unprivileged
 `vera20k-relay` user, and install `vera20k-relay.service`. Allow UDP port 5000 in
 the cloud firewall. Limit administrative SSH access to the management network.
+[hosting.md](hosting.md) goes through these steps, the key and updates, one at a
+time, for a relay that a lobby admin adds on the dashboard.
 
 Generate a 32-byte cryptographic random key outside the repository and encode it
 as 64 hexadecimal digits. Store it in root-owned mode-0600
 `/etc/vera20k/relay-ticket-key`; the unit supplies it through systemd credentials.
-Set the identical key as the Cloudflare Worker's `RELAY_TICKET_KEY` secret. Never
-place it in a command argument, source, test result, or client configuration.
-Rotate the key during maintenance after existing matches have ended.
+Set the identical key as the Cloudflare Worker's `RELAY_TICKET_KEY` secret. A
+relay added on the lobby's admin dashboard instead takes the key the lobby makes
+for it, which the dashboard shows once. Never place it in a command argument,
+source, test result, or client configuration. Rotate the key during maintenance
+after existing matches have ended.
 
 Set the Worker's public `RELAY_ADDRESS` to the server's IPv4 address and port.
 Clients obtain individual signed tickets and packet keys over authenticated HTTPS;

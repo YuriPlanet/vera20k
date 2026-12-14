@@ -1576,8 +1576,30 @@ impl Simulation {
                     .status(id)
                     .is_some_and(|status| status.on_bridge() != before)
             });
-        self.raise_module_command_outcome(rules, frame_effects, cmd, outcome);
+        self.raise_module_command_outcome(rules, frame_effects, sender, cmd, outcome);
         (applied, spawned_entity)
+    }
+
+    /// Applies one command emitted by an attached module micro routine
+    /// (`sim::ext_state::routines`) through the house-order command receiver.
+    pub(crate) fn apply_routine_command(
+        &mut self,
+        owner: InternedId,
+        payload: Command,
+        rules: &RuleSet,
+        overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+        frame_effects: &mut FrameEffects<'_>,
+    ) -> bool {
+        let envelope = CommandEnvelope::new(owner, self.session.tick(), payload);
+        self.ext_modules.begin_command_group();
+        self.apply_one_due_command(
+            CommandSender::HouseOrder,
+            &envelope,
+            rules,
+            overlay_registry,
+            frame_effects,
+        )
+        .0
     }
 }
 
@@ -2362,6 +2384,22 @@ impl Simulation {
                 None,
             );
             self.ext_modules.begin_command_group();
+            match self.house_connect_group(&order) {
+                Some(Ok(widened)) => order = widened,
+                Some(Err(())) => {
+                    for command in &order {
+                        self.raise_module_command_outcome(
+                            rules,
+                            frame_effects,
+                            CommandSender::HouseOrder,
+                            command,
+                            Err(crate::sim::command::CommandRefusal::Other),
+                        );
+                    }
+                    continue;
+                }
+                None => {}
+            }
             for command in &order {
                 spawned |= self
                     .apply_one_due_command(
@@ -2609,6 +2647,22 @@ impl DoListHost<QueuedCommand> for WorldCommandHost<'_, '_, '_> {
                 .houses
                 .get(&house.owner)
                 .is_some_and(|state| state.event_dispatch_eligible())
+    }
+
+    fn may_admit_ineligible(&self, house: CommandDispatchHouse) -> bool {
+        !self.sim.ext_modules.is_empty()
+            && self.sim.dispatch_reserved_slots.for_house(house.house_id) > 0
+    }
+
+    /// The plan dispatches (planning flag 2) of a computer House's paths,
+    /// which only a Wasm module's house orders give it (RFC 0001 6g).
+    /// They are generated on every machine, never received
+    /// (`admit_received`), so no peer can send one for a computer House.
+    fn admits_ineligible(&self, _house: CommandDispatchHouse, entry: &QueuedCommand) -> bool {
+        !self.sim.ext_modules.is_empty()
+            && entry
+                .record()
+                .is_some_and(super::planning::planning_dispatch_record)
     }
 
     fn late_entry(&mut self, _house: CommandDispatchHouse, _entry: &QueuedCommand) {}

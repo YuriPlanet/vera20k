@@ -4,7 +4,7 @@ import http from 'node:http';
 import dgram from 'node:dgram';
 import { once } from 'node:events';
 import WebSocket, { WebSocketServer } from 'ws';
-import { createGateway, gatewayOptionsFromEnv, LIMITS, RELAY_RETIRED_MS } from './server.mjs';
+import { createGateway, gatewayOptionsFromEnv, LIMITS, LOBBY_RELAYS_PATH, LOBBY_TRUSTS_MS, publicRelayEndpoint, RELAY_RETIRED_MS } from './server.mjs';
 
 const origin = 'https://game.example';
 const listen = server => new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -18,11 +18,14 @@ const until = (udp, done, ms) => new Promise(resolve => {
   check();
 });
 
-async function fixture(t, { otherRelays = [], ...extra } = {}) {
+// `lobbyRelays(body)` answers the gateway's own reads of the lobby's relays,
+// kept in `reads`: { status, relays }, or 'hold' to leave the read unanswered.
+async function fixture(t, { otherRelays = [], lobbyRelays = () => ({ status: 404 }), ...extra } = {}) {
   const udp = dgram.createSocket('udp4');
   udp.bind(0, '127.0.0.1');
   await once(udp, 'listening');
   const requests = [];
+  const reads = [];
   // Responses to /v1/hold wait here until the test ends them.
   const held = [];
   const upstream = http.createServer((req, res) => {
@@ -30,6 +33,15 @@ async function fixture(t, { otherRelays = [], ...extra } = {}) {
     req.on('data', bytes => chunks.push(bytes));
     req.on('end', () => {
       if (req.url === '/v1/hold') { held.push(res); return; }
+      if (req.url === LOBBY_RELAYS_PATH) {
+        const body = JSON.parse(Buffer.concat(chunks));
+        reads.push({ method: req.method, key: req.headers['vera-gateway-key'], address: req.headers['vera-client-address'], body });
+        const answer = lobbyRelays(body);
+        if (answer === 'hold') { held.push(res); return; }
+        res.writeHead(answer.status, { 'content-type': 'application/json' });
+        res.end(answer.text ?? JSON.stringify(answer.status === 200 ? { relays: answer.relays } : { error: { code: 'not_found' } }));
+        return;
+      }
       requests.push({ path: req.url, method: req.method, auth: req.headers.authorization,
         build: req.headers['vera-build'], cookie: req.headers.cookie, address: req.headers['vera-client-address'],
         key: req.headers['vera-gateway-key'], body: Buffer.concat(chunks) });
@@ -66,7 +78,7 @@ async function fixture(t, { otherRelays = [], ...extra } = {}) {
     await once(ws, 'open');
     return ws;
   };
-  return { udp, relay, options, gateway, requests, held, base, connect, socket, serverSockets };
+  return { udp, relay, options, gateway, requests, reads, held, base, connect, socket, serverSockets };
 }
 
 test('lobby HTTP remains byte-for-byte, bounded and restricted to its configured upstream', { timeout: 10000 }, async t => {
@@ -86,7 +98,7 @@ test('lobby HTTP remains byte-for-byte, bounded and restricted to its configured
   assert.deepEqual(requests[0], { path: '/v1/commands?after=2', method: 'POST', auth: 'Bearer test-token',
     build: '0.3.6:ab:0000', cookie: undefined, address: undefined, key: undefined, body: Buffer.from(body) });
   // What a browser game's sign-in sends (sign_in_headers in the game).
-  const signIn = 'Content-Type, Vera-Version, Vera-Build, Vera-Quick-Match, Vera-Host-Handover, Vera-Watch-AI, Vera-All-Games, Vera-Language';
+  const signIn = 'Content-Type, Vera-Version, Vera-Build, Vera-Quick-Match, Vera-Host-Handover, Vera-Watch-AI, Vera-All-Games, Vera-Password-Watch, Vera-Language';
   const preflight = await fetch(`${base}/v1/sessions`, { method: 'OPTIONS', headers: {
     origin, 'access-control-request-method': 'POST', 'access-control-request-headers': signIn,
   } });
@@ -297,6 +309,145 @@ test('hostname refresh coalesces overlapping lookups, supports hostname-only lis
   const ws = new WebSocket(`ws://127.0.0.1:${gateway.server.address().port}/game/primary/127.0.0.1:${port}`, { origin });
   await once(ws, 'open');
   ws.close();
+});
+
+test('with the lobby key, the gateway reads the relays the lobby names and forwards to them', { timeout: 10000 }, async t => {
+  const other = dgram.createSocket('udp4');
+  other.bind(0, '127.0.0.1');
+  await once(other, 'listening');
+  t.after(() => other.close());
+  const added = `127.0.0.1:${other.address().port}`;
+  const lobbyKey = 'k'.repeat(32);
+  let clock = 1_000_000;
+  let answer = { status: 404 };
+  const { relay, base, gateway, connect, reads, requests, held } = await fixture(t, {
+    lobbyKey, now: () => clock, lobbyRelays: () => answer, retryMs: 60_000,
+  });
+  // The first read finds no endpoint, as with a lobby from before it gave the relays: nothing changes.
+  await gateway.ready;
+  assert.deepEqual(reads, [{ method: 'POST', key: lobbyKey, address: undefined, body: { relays: [relay] } }]);
+  await refused(connect(`/game/primary/${added}`));
+
+  // The lobby names every relay it knows. The gateway admits the public ones (and, from a loopback
+  // lobby, loopback ones) and says so at once.
+  answer = { status: 200, relays: [relay, added, '10.0.0.1:5000', '198.51.100.7:5000', 'relay.example.test:5000', '0.0.0.0:5000', 7] };
+  reads.length = 0;
+  await gateway.refreshRelays();
+  assert.deepEqual(reads.map(read => read.body.relays), [[relay], [relay, added, '198.51.100.7:5000']]);
+  const seen = [];
+  other.on('message', data => seen.push(data[0]));
+  const ws = connect(`/game/alternate/${added}`);
+  await once(ws, 'open');
+  ws.send(Buffer.from([9]));
+  await until(other, () => seen.length === 1, 2000);
+  assert.deepEqual(seen, [9]);
+  for (const path of ['/game/primary/10.0.0.1:5000', '/game/primary/relay.example.test:5000', '/game/primary/0.0.0.0:5000']) {
+    await refused(connect(path));
+  }
+  // An answer that admits nothing new is not told back.
+  reads.length = 0;
+  await gateway.refreshRelays();
+  assert.equal(reads.length, 1);
+
+  // A failed read changes nothing.
+  const stray = '198.51.100.99:5000';
+  for (const failed of [{ status: 503 }, { status: 500, text: JSON.stringify({ relays: [stray] }) }, { status: 200, text: 'not json' },
+    { status: 200, text: '{"relays":"x"}' }, { status: 200, text: JSON.stringify({ relays: Array(5000).fill(stray) }) }]) {
+    answer = failed;
+    await gateway.refreshRelays();
+    await once(connect(`/game/primary/${added}`), 'open');
+    await refused(connect(`/game/primary/${stray}`));
+  }
+  // A relay the lobby no longer names stays admitted for RELAY_RETIRED_MS, so its matches can reconnect.
+  answer = { status: 200, relays: [relay] };
+  await gateway.refreshRelays();
+  await once(connect(`/game/primary/${added}`), 'open');
+  clock += RELAY_RETIRED_MS - LOBBY_TRUSTS_MS;
+  reads.length = 0;
+  await gateway.refreshRelays();
+  assert.deepEqual(reads.map(read => read.body.relays), [[relay, added, '198.51.100.7:5000']]);
+  // Once it would drop one before the lobby stops going by a read, it no longer names it.
+  clock += 1;
+  reads.length = 0;
+  await gateway.refreshRelays();
+  assert.deepEqual(reads.map(read => read.body.relays), [[relay]]);
+  await once(connect(`/game/primary/${added}`), 'open');
+  clock += LOBBY_TRUSTS_MS;
+  await refused(connect(`/game/primary/${added}`));
+
+  // It names at most 64 addresses, those it forwards to without end before those it retired.
+  answer = { status: 200, relays: [relay, '203.0.113.9:5000'] };
+  await gateway.refreshRelays();
+  answer = { status: 200, relays: [...Array(70).keys()].map(index => `198.51.100.${index + 1}:5000`) };
+  reads.length = 0;
+  await gateway.refreshRelays();
+  assert.equal(reads.length, 2);
+  assert.deepEqual(reads[0].body.relays, [relay, '203.0.113.9:5000']);
+  assert.deepEqual(reads[1].body.relays, [relay, ...answer.relays.slice(0, 63)]);
+
+  // Browsers cannot send the gateway's read, however they spell its path. The path goes
+  // out as written, as fetch would not send it.
+  for (const path of [LOBBY_RELAYS_PATH, '/v1/x/../gateway/relays', '/v1/./gateway/relays', '/v1/gateway/other']) {
+    const status = await new Promise((resolve, reject) => {
+      const request = http.request(`${base}/`, { path, method: 'POST', headers: { origin, 'content-type': 'application/json' } },
+        response => { response.resume(); resolve(response.statusCode); });
+      request.on('error', reject);
+      request.end('{"relays":[]}');
+    });
+    assert.equal(status, 404, path);
+  }
+  assert.deepEqual([requests.length, reads.length], [0, 2]);
+
+  // Closing ends a read the lobby has not answered.
+  answer = 'hold';
+  const pending = gateway.refreshRelays();
+  for (let wait = 0; wait < 200 && held.length === 0; wait++) await sleep(10);
+  assert.equal(held.length, 1);
+  await gateway.close();
+  assert.equal(await Promise.race([pending.then(() => 'ended'), sleep(1000).then(() => 'still reading')]), 'ended');
+});
+
+test('a failed read of the lobby\'s relays is tried again soon, four times', { timeout: 10000 }, async t => {
+  const lobbyKey = 'k'.repeat(32);
+  const added = '198.51.100.7:5000';
+  let failures = 2;
+  const { relay, gateway, reads } = await fixture(t, { lobbyKey, retryMs: 10,
+    lobbyRelays: () => (failures-- > 0 ? { status: 429 } : { status: 200, relays: [relay, added] }) });
+  await gateway.ready;
+  for (let wait = 0; wait < 200 && reads.length < 4; wait++) await sleep(10);
+  // Two refused, the third answered, the fourth names what it brought.
+  assert.deepEqual(reads.map(read => read.body.relays), [[relay], [relay], [relay], [relay, added]]);
+  // An answer starts the count again: a later failure gets four more tries.
+  failures = 10;
+  reads.length = 0;
+  await gateway.refreshRelays();
+  for (let wait = 0; wait < 200 && reads.length < 5; wait++) await sleep(10);
+  // A fifth try would come 160 ms after the fourth.
+  await sleep(400);
+  assert.equal(reads.length, 5);
+
+  // Each try waits twice as long as the one before: 50, 100, 200 and 400 ms here.
+  const down = await fixture(t, { lobbyKey, retryMs: 50, lobbyRelays: () => ({ status: 503 }) });
+  await down.gateway.ready;
+  await sleep(250);
+  assert.ok(down.reads.length <= 4, `${down.reads.length} reads after 250 ms`);
+  for (let wait = 0; wait < 300 && down.reads.length < 5; wait++) await sleep(10);
+  await sleep(100);
+  assert.equal(down.reads.length, 5, 'the first read and four more');
+});
+
+test('the lobby can name only public relays, and loopback ones only from a local lobby', () => {
+  for (const address of ['8.8.8.8:5000', '172.15.0.1:5000', '172.32.0.1:5000', '100.63.0.1:5000', '100.128.0.1:5000',
+    '192.0.2.1:5000', '192.0.1.1:5000', '198.17.0.1:5000', '198.20.0.1:5000', '169.253.0.1:5000', '223.255.255.255:5000']) {
+    assert.ok(publicRelayEndpoint(address), address);
+  }
+  for (const address of ['127.0.0.1:5000', '10.1.2.3:5000', '172.16.0.1:5000', '172.31.255.255:5000', '192.168.1.1:5000',
+    '100.64.0.1:5000', '100.127.255.255:5000', '169.254.169.254:80', '192.0.0.1:5000', '198.18.0.1:5000', '198.19.255.255:5000',
+    '0.1.2.3:5000', '224.0.0.1:5000', '255.255.255.255:5000', '8.8.8.8:0', '08.8.8.8:5000', 'relay.example.test:5000', 5000, null]) {
+    assert.equal(publicRelayEndpoint(address), null, String(address));
+  }
+  assert.deepEqual(publicRelayEndpoint('127.0.0.1:5000', true), { host: '127.0.0.1', port: 5000 });
+  assert.equal(publicRelayEndpoint('10.0.0.1:5000', true), null);
 });
 
 test('a named legacy relay takes the bare channel paths of an older bundle', { timeout: 10000 }, async t => {

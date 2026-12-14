@@ -44,6 +44,9 @@ pub struct SidebarCameoAtlas {
     alt_entries: HashMap<String, SidebarCameoEntry>,
     /// Per-SuperWeaponType icons, independent of object IDs and filenames.
     superweapon_entries: HashMap<String, SidebarCameoEntry>,
+    /// The skirmish screen's country flags (`usai.pcx` ...), by country id,
+    /// for the observer statistics.
+    flag_entries: HashMap<String, SidebarCameoEntry>,
     /// The atlas image and its cameos, kept for VERA's smooth sidebar
     /// (`render::sidebar_smoothing`).
     smooth_source: SmoothSource,
@@ -51,7 +54,27 @@ pub struct SidebarCameoAtlas {
     smooth: Option<SmoothCopy>,
 }
 
+/// Country id -> the skirmish flag PCX, in the stock country order (the
+/// skirmish shell's flag list).
+const COUNTRY_FLAGS: [(&str, &str); 10] = [
+    ("AMERICANS", "usai.pcx"),
+    ("ALLIANCE", "japi.pcx"),
+    ("FRENCH", "frai.pcx"),
+    ("GERMANS", "geri.pcx"),
+    ("BRITISH", "gbri.pcx"),
+    ("AFRICANS", "djbi.pcx"),
+    ("ARABS", "arbi.pcx"),
+    ("CONFEDERATION", "lati.pcx"),
+    ("RUSSIANS", "rusi.pcx"),
+    ("YURICOUNTRY", "yrii.pcx"),
+];
+
 impl SidebarCameoAtlas {
+    /// A country's flag, if it has one.
+    pub fn flag(&self, country: &str) -> Option<&SidebarCameoEntry> {
+        self.flag_entries.get(&country.to_ascii_uppercase())
+    }
+
     /// Follow the smooth sidebar's scale; None draws the atlas's own pixels.
     /// `hd_art` is whether HD art is on (`sidebar_smoothing::follow_scale`).
     pub fn set_smooth_scale(
@@ -114,6 +137,7 @@ enum CameoKind {
     Ordinary,
     Promoted,
     SuperWeapon,
+    Flag,
 }
 
 struct RenderedCameo {
@@ -180,6 +204,22 @@ fn collect_sidebar_cameos(
     for sw in rules.super_weapons.values() {
         if let Some(cameo) = render_superweapon_cameo(sw, asset_manager, palette, rules) {
             rendered.push(cameo);
+        }
+    }
+    for (country, file) in COUNTRY_FLAGS {
+        if let Some(flag) = crate::render::chrome_atlas::pcx_piece(asset_manager, file, true) {
+            rendered.push(RenderedCameo {
+                type_id: country.to_owned(),
+                kind: CameoKind::Flag,
+                width: flag.width,
+                height: flag.height,
+                canvas_width: flag.width,
+                canvas_height: flag.height,
+                crop_x: 0,
+                crop_y: 0,
+                rgba: flag.rgba,
+                sharp: Vec::new(),
+            });
         }
     }
     rendered
@@ -1089,6 +1129,7 @@ fn pack_cameos(
     let mut entries = HashMap::with_capacity(cameos.len());
     let mut alt_entries = HashMap::new();
     let mut superweapon_entries = HashMap::new();
+    let mut flag_entries = HashMap::new();
     let aw = atlas_width as f32;
     let ah = atlas_height as f32;
 
@@ -1115,6 +1156,7 @@ fn pack_cameos(
             CameoKind::Ordinary => &mut entries,
             CameoKind::Promoted => &mut alt_entries,
             CameoKind::SuperWeapon => &mut superweapon_entries,
+            CameoKind::Flag => &mut flag_entries,
         };
         target.insert(
             cameo.type_id.clone(),
@@ -1133,6 +1175,7 @@ fn pack_cameos(
         entries,
         alt_entries,
         superweapon_entries,
+        flag_entries,
         smooth_source: SmoothSource::new(rgba, [atlas_width, atlas_height], pieces)
             .with_sharp_pixels(sharp),
         smooth: None,

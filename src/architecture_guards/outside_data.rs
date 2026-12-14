@@ -112,6 +112,7 @@ const OUTSIDE_DATA_FILES: &[&str] = &[
     "util/lcw.rs",
     "util/lzo.rs",
     "util/mod_package.rs",
+    "util/play_profiles.rs",
     "util/read_helpers.rs",
     "util/save_codec.rs",
     "util/save_codec/layout.rs",
@@ -352,8 +353,8 @@ const PANIC_PINS: &[(&str, &str, usize, &str)] = &[
     (
         "map/overlay.rs",
         "index",
-        2,
-        "coordinates checked against the grid side; the identity has one byte per cell",
+        1,
+        "the data pack writes one byte per cell inside the grid side it checked",
     ),
     (
         "map/preview.rs",

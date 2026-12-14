@@ -265,8 +265,13 @@ impl ClientHost for FrameHost<'_, '_> {
 
     fn send_order(&mut self, order: &Order) -> Result<Status, Invalid> {
         let automation_allowed = self.automation_allowed();
-        self.local
-            .send_order(self.effects, self.view, automation_allowed, order)
+        self.local.send_order(
+            self.effects,
+            self.view,
+            self.source,
+            automation_allowed,
+            order,
+        )
     }
 
     fn send_message(&mut self, data: &[u8]) -> Result<Status, Invalid> {

@@ -498,7 +498,7 @@ these actions". `Trigger` builds one in module memory; `done()` creates it.
 | `.value(v)`, `.id(id)` | The latest event's arguments (a stock event's house index or amount, a type ID) |
 | `.where(prop, op, value)`, `.whereOther(...)`, `.whereHouse(...)` | Filter clauses on the latest event: on the subject, the other object, the trigger's house |
 | `.whereVar(target: VarTarget, v: Var, op, value)` | A clause on a variable of `VarTarget.Global`, `Subject`, `Other` or `House` |
-| `.bind(reference)` | An object, a TechnoType (every object of the type, including later ones), a weapon, warhead or projectile type (for `Fire`), or a cell (stock events 25 and 26) |
+| `.bind(reference)` | An object, a TechnoType (every object of the type, including later ones), a weapon, warhead or projectile type (for `Fire`), or a cell (stock events 25, 26 and 31) |
 | `.house(house)` | The trigger's house, instead of the subject's owner |
 | `.difficulty(mask)` | Only on these difficulties: bit 0 easy, 1 normal, 2 hard |
 | `.once()` | Fires once per instance |
@@ -572,7 +572,7 @@ the object or cell whose tag holds the trigger), `subject`, `other`, `house`,
 | `Promoted` | `PromotedEvent`: `object`, `rank` (1 veteran, 2 elite) | v1 |
 | `ExperienceGained` | `ExperienceGainedEvent`: `object`, `victim`, `gain` | v1 |
 | `Cloaked`, `Decloaked` | `CloakEvent`: `object` | v1 |
-| `Commanded` | `EventRecord`: `value` the `Command`, `other` and `cell` the target, `value2` a serial per order | v1 |
+| `Commanded` | `EventRecord`: `value` the `Command`, `other` and `cell` the target, `value2` a serial per order, `id` the `CommandIssuer` (0 `Player`, 1 `ClientModule` on local `SimEvent`, 2 `SimModule`) | v1 |
 | `OrderRefused` | `EventRecord`: `subject` (0 for a house-wide order), `house`, `value` the `Command`, `value2` the reason (appendix 8.3 `RefuseReason`) | v1 |
 | `ModuleEvent` | `ModuleEventRecord` ([INI registration](#ini-registration)) | v1 |
 | `PropertyPoll`, `HousePowerPoll`, `ModifierCountPoll`, `DistancePoll`, `VariablePoll` | `PollEvent`: `subject`, `reading` | v1 |
@@ -772,7 +772,7 @@ TypeScript functions are `get`, `set`, `Find`, `House.order`, `Trigger`, `Action
 | `set` | `ControlDomains`, `IgnorePrerequisites` and `InstantProduction` on its own house, `Mission` on its own units, `Enabled` on its own triggers | Every other property and object |
 | `trigger_create` | Triggers whose actions are all `Module` deliveries, with no decision | Any other action, or a decision (`decide_key`) |
 | `trigger_remove`, `trigger_bind`, `trigger_unbind` | Its own triggers | Another module's triggers |
-| `action` | `AddMoney` on its own house | Every other action |
+| `action` | `AddMoney` on its own house; `AttachRoutine` and `DetachRoutine` on its own units (up to 512 per seat) | Every other action |
 | `modify`, `unmodify`, `var_set`, `rules_set`, `ini_register`, `send_notify` | | Always |
 
 The mod's and the map's modules cannot order, set missions on or claim a bot's house.

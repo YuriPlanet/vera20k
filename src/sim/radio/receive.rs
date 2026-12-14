@@ -1792,9 +1792,11 @@ fn unit_docking(
     };
     let moving = crate::sim::movement::motion_query::is_moving(transport) == Some(true);
     if (moving || transport.navigation.nav_com().is_some())
-        && sim.substrate.entities.mission(unit).is_some_and(|mission| {
-            mission.current() == MissionId::from_known(MissionType::Move)
-        })
+        && sim
+            .substrate
+            .entities
+            .mission(unit)
+            .is_some_and(|mission| mission.current() == MissionId::from_known(MissionType::Move))
     {
         return RadioResponse::Negatory;
     }
@@ -3197,7 +3199,7 @@ fn techno_receive(
     techno: u64,
     sender: Option<u64>,
     msg: RadioMessage,
-    _payload: RadioPayload,
+    payload: RadioPayload,
     rules: &RuleSet,
     effects: &mut FrameEffects<'_>,
 ) -> RadioResponse {
@@ -3219,6 +3221,8 @@ fn techno_receive(
             power_states,
             triggers,
             techno,
+            sender,
+            payload.is_separate_repair(),
             rules,
             effects,
         ),
@@ -3308,13 +3312,16 @@ fn techno_object_arms(
         }
         // Object5F5339..5382: inherited health query used by depot DOCKING.
         RadioMessage::IsRepairing => {
-            let Some((core, object)) = substrate.entities.get_with_core(techno).and_then(
-                |(entity, core)| {
-                    interner
-                        .object_type(entity.type_ref(), rules)
-                        .map(|object| (core, object))
-                },
-            ) else {
+            let Some((core, object)) =
+                substrate
+                    .entities
+                    .get_with_core(techno)
+                    .and_then(|(entity, core)| {
+                        interner
+                            .object_type(entity.type_ref(), rules)
+                            .map(|object| (core, object))
+                    })
+            else {
                 return RadioResponse::None;
             };
             if core.health().is_full(object.strength) {
@@ -3493,6 +3500,8 @@ fn techno_repair_tick(
     power_states: &mut PowerStates,
     triggers: &TriggerRuntime,
     techno: u64,
+    sender: Option<u64>,
+    separate_repair: bool,
     rules: &RuleSet,
     effects: &mut FrameEffects<'_>,
 ) -> RadioResponse {
@@ -3531,17 +3540,26 @@ fn techno_repair_tick(
         return RadioResponse::Negatory;
     }
     let strength = object.strength;
+    let infantry = entity.category() == EntityCategory::Infantry;
+    let sender_object = if rules.phobos() {
+        sender
+            .and_then(|sender| substrate.entities.get(sender))
+            .filter(|entity| entity.category() == EntityCategory::Structure)
+            .and_then(|entity| interner.object_type(entity.type_ref(), rules))
+    } else {
+        None
+    };
+    let repair = unit_repair_terms(rules, sender_object, infantry, object, separate_repair);
+    // Phobos TechnoClass_ReceiveCommand_Repair 0x6F4D1A: a UnitReload
+    // building with Units.RepairRate set skips the effects of an ordinary
+    // REPAIR_TICK; only its periodic arm's SeparateRepair sends pay and heal.
+    if repair.suppressed {
+        return RadioResponse::Roger;
+    }
     // InfantryType5247A0/524790 override the shared Techno6F4CD7 getters:
     // zero cost and signed Rules+16D8 IRepairStep. Techno6F4D1C clamps the
     // virtual heal result to at least1 for every category.
-    let (cost, heal) = if entity.category() == EntityCategory::Infantry {
-        (0, rules.general.infantry_repair_step)
-    } else {
-        (
-            crate::sim::production::repair_step_cost(rules, object),
-            rules.general.repair_step,
-        )
-    };
+    let (cost, heal) = (repair.cost, repair.heal);
     let heal = heal.max(1);
     let owner = entity.owner();
     if crate::sim::credit_income::available_money(&*houses, owner) < cost {
@@ -3590,6 +3608,64 @@ fn techno_repair_tick(
         RadioResponse::RepairComplete
     } else {
         RadioResponse::Roger
+    }
+}
+
+/// The heal and payment terms of one REPAIR_TICK, after
+/// `TechnoClass_ReceiveCommand_Repair @ 0x006F4D1A` with Phobos 0x6F4D1A.
+struct UnitRepairTerms {
+    heal: i32,
+    cost: i32,
+    suppressed: bool,
+}
+
+fn unit_repair_terms(
+    rules: &RuleSet,
+    building: Option<&crate::rules::object_type::ObjectType>,
+    infantry: bool,
+    recipient: &crate::rules::object_type::ObjectType,
+    separate_repair: bool,
+) -> UnitRepairTerms {
+    let building = building.filter(|_| rules.phobos());
+    let custom_step = building.and_then(|building| building.phobos_units_repair_step);
+    let custom_percent = building.and_then(|building| building.phobos_units_repair_percent);
+    let custom_use_cost = building.and_then(|building| building.phobos_units_use_repair_cost);
+    if building
+        .is_some_and(|building| building.unit_reload && building.phobos_units_repair_rate.is_some())
+        && !separate_repair
+    {
+        return UnitRepairTerms {
+            heal: 1,
+            cost: 0,
+            suppressed: true,
+        };
+    }
+    let step = custom_step.unwrap_or(if infantry {
+        rules.general.infantry_repair_step
+    } else {
+        rules.general.repair_step
+    });
+    let use_repair_cost = custom_use_cost.unwrap_or(!infantry);
+    let cost = if !use_repair_cost {
+        0
+    } else if building.is_some() {
+        let percent = custom_percent.unwrap_or(rules.general.repair_percent);
+        // Phobos' 0x6F4D1A computes `Cost / (Strength / (double)step)` under
+        // binary64 and multiplies by RepairPercent, then truncates; it clamps
+        // the result to at least one. A zero step makes the divisor infinite
+        // and the one-credit floor still applies.
+        let steps = f64::from(recipient.strength) / f64::from(step);
+        let share = f64::from(rules.type_cost(recipient)) / steps;
+        ((share * percent) as i32).max(1)
+    } else if infantry {
+        0
+    } else {
+        crate::sim::production::repair_step_cost(rules, recipient)
+    };
+    UnitRepairTerms {
+        heal: step.max(1),
+        cost,
+        suppressed: false,
     }
 }
 

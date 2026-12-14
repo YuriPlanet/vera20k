@@ -194,6 +194,11 @@ pub struct TrackingFacts {
     /// `Naval=`.
     #[serde(default)]
     factory: Option<FactorySlot>,
+    /// Phobos `ExcludeFromMultipleFactoryBonus=`: a `Factory=` building whose
+    /// count is removed from `GetFactoryCount` for the MultipleFactory bonus,
+    /// while the raw House counters keep it.
+    #[serde(default)]
+    exclude_from_multiple_factory_bonus: bool,
     /// Live BuildingType+800 (`Storage=`); other classes' cargo capacity
     /// does not join House+310. Production types are immutable for this object;
     /// deploy/undeploy constructs a replacement with its own type facts.
@@ -220,6 +225,9 @@ impl std::hash::Hash for TrackingFacts {
         self.war_factory.hash(state);
         self.force_value.hash(state);
         self.factory.hash(state);
+        if self.exclude_from_multiple_factory_bonus {
+            b"phobos-exclude-from-multiple-factory-bonus-v1".hash(state);
+        }
         self.storage_capacity.hash(state);
         if self.keep_alive {
             b"ares-keep-alive-fact-v1".hash(state);
@@ -266,6 +274,9 @@ impl TrackingFacts {
                         .map(|factory| FactorySlot::of(factory, ty.naval))
                 })
                 .flatten(),
+            exclude_from_multiple_factory_bonus: category == EntityCategory::Structure
+                && rules.phobos()
+                && ty.exclude_from_multiple_factory_bonus(),
             storage_capacity: if category == EntityCategory::Structure {
                 ty.storage
             } else {
@@ -586,6 +597,11 @@ pub struct HouseTracking {
     /// `HouseClass+0x5378..+0x5388`, in [`FactorySlot`] order.
     #[serde(default)]
     factories: [i32; 5],
+    /// Phobos `Num*_NonMFB`: the same counters restricted to buildings whose
+    /// `ExcludeFromMultipleFactoryBonus=` is set. `GetFactoryCount` subtracts
+    /// them before the MultipleFactory loop.
+    #[serde(default)]
+    non_mfb_factories: [i32; 5],
     /// House+310, zeroed by4F58DE. Retained event total, independent of
     /// filtered active-building counts and the separate raw amount stores.
     #[serde(default)]
@@ -839,12 +855,25 @@ impl HouseTracking {
         if let Some(slot) = entity.tracking_facts().factory {
             let count = &mut self.factories[slot as usize];
             *count = count.wrapping_add(delta);
+            if entity.tracking_facts().exclude_from_multiple_factory_bonus {
+                let count = &mut self.non_mfb_factories[slot as usize];
+                *count = count.wrapping_add(delta);
+            }
         }
     }
 
-    /// `HouseClass::GetFactoryCount @ 0x00500910`: one factory counter.
+    /// `HouseClass::GetFactoryCount @ 0x00500910`: one raw factory counter.
+    /// Production reads [`Self::factory_count_for_multiple_factory`] instead.
+    #[cfg(test)]
     pub(crate) const fn factory_count(&self, slot: FactorySlot) -> i32 {
         self.factories[slot as usize]
+    }
+
+    /// Phobos `HouseExt::GetFactoryCountWithoutNonMFB`.
+    pub(crate) fn factory_count_for_multiple_factory(&self, slot: FactorySlot) -> i32 {
+        self.factories[slot as usize]
+            .wrapping_sub(self.non_mfb_factories[slot as usize])
+            .max(0)
     }
 
     /// The EVA funds nag's factory sum (`0x004F8B74..0x004F8B92`): infantry,

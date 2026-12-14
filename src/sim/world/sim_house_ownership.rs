@@ -1891,6 +1891,10 @@ impl Simulation {
     /// A refinery's dock coordinate is the cell beside its pad
     /// ([`crate::sim::movement::navcom::building_dock_cell`]), so a miner
     /// unloading on the pad is sent off.
+    ///
+    /// Phobos `BuildingRadioLink.SyncOwner=no` (`0x004485DB`, skip
+    /// `0x004486C8`): after a ROGER the native hook jumps to the loop tail,
+    /// leaving that contact in place and continuing with the next contact.
     fn take_docked_along_on_owner_change(
         &mut self,
         building: u64,
@@ -1901,12 +1905,16 @@ impl Simulation {
     ) -> Vec<(u64, bool)> {
         use crate::sim::radio::{RadioMessage, RadioPayload, RadioResponse, transmit};
         let mut taken = Vec::new();
-        let Some((capacity, weapons_factory)) =
-            self.substrate.entities.get(building).map(|entity| {
+        let Some((capacity, weapons_factory, sync_owner)) = self
+            .substrate
+            .entities
+            .get(building)
+            .map(|entity| {
+                let object = self.object_type(entity.type_ref(), rules);
                 (
                     entity.seldom.radio_contacts.capacity(),
-                    self.object_type(entity.type_ref(), rules)
-                        .is_some_and(|object| object.weapons_factory),
+                    object.is_some_and(|object| object.weapons_factory),
+                    object.map_or(true, |object| object.building_radio_link_sync_owner(rules)),
                 )
             })
         else {
@@ -1944,6 +1952,13 @@ impl Simulation {
                 rules,
                 effects,
             ) == RadioResponse::Roger;
+            // Phobos `BuildingRadioLink.SyncOwner=no` (`0x4485DB`, skip
+            // `0x4486C8`): the hook is after this ROGER answer and jumps to
+            // the loop tail. The contact is neither taken along nor sent away;
+            // the next contact is still read.
+            if roger && !sync_owner {
+                continue;
+            }
             if roger
                 && (weapons_factory
                     || docked_at_dock_coord(

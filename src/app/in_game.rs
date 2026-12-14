@@ -487,6 +487,7 @@ impl App {
             presentation,
         );
         if !hidden {
+            platform.window_shown();
             platform.window.request_redraw();
         }
     }
@@ -1270,7 +1271,7 @@ impl App {
     /// earned do not depend on how it ended, and the games this mode follows
     /// (RA3, SC2, AoE2) show their result page after a resign. A mission, a
     /// network match and a co-op round keep their own destinations: the first
-    /// owns its result dialogs, the second reports through cncnet, the third
+    /// owns its result dialogs, the second reports through spawn_launch, the third
     /// has `CooperativeResult`.
     fn aborted_score_destination(
         match_state: &mut crate::app::match_runtime::state::MatchState,

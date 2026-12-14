@@ -76,11 +76,7 @@ impl Simulation {
 /// The live CellClass level of a cell in the terrain the simulation owns,
 /// or `None` without terrain or off the map. Bridge-body and cliff writes
 /// update it, so readers never see a load-time copy.
-pub fn terrain_cell_level(
-    terrain: Option<&ResolvedTerrainGrid>,
-    rx: u16,
-    ry: u16,
-) -> Option<u8> {
+pub fn terrain_cell_level(terrain: Option<&ResolvedTerrainGrid>, rx: u16, ry: u16) -> Option<u8> {
     Some(terrain?.cell(rx, ry)?.level)
 }
 
@@ -583,7 +579,11 @@ pub(super) fn prepare_fired_wave(
                 terrain,
                 shared_cell_dummy,
                 rules,
-                crate::sim::combat::target_projectile_target(event.target, terrain_objects, terrain),
+                crate::sim::combat::target_projectile_target(
+                    event.target,
+                    terrain_objects,
+                    terrain,
+                ),
             )?
         }
         crate::sim::combat::TargetKind::Cell(rx, ry) => {
@@ -960,8 +960,7 @@ impl Simulation {
                         .and_then(|wave| wave.owner_id());
                     let receiver = match receiver_object {
                         CellObject::Entity(id)
-                            if Some(id) != firer
-                                && self.substrate.entities.is_live_on_map(id) =>
+                            if Some(id) != firer && self.substrate.entities.is_live_on_map(id) =>
                         {
                             let event = crate::sim::combat::EntityDamageEvent::direct_receiver(
                                 id,
@@ -1083,6 +1082,7 @@ impl Simulation {
                                 self.map.resolved_terrain.as_mut(),
                                 crate::sim::overlay_grid::WallPointerTarget::Real(rx, ry),
                                 raw_ambient_damage,
+                                rules.adjacent_wall_damage(),
                                 &mut self.scenario_rng,
                                 Some(&mut host),
                                 rules.general.collapse_isolated_fences,
@@ -1764,31 +1764,31 @@ impl Simulation {
                 status.is_object_alive()
                     && !status.in_limbo()
                     && sim.object_type(firer.type_ref(), rules).is_some_and(|obj| {
-                    FireSubject {
-                        occupancy: &sim.substrate.occupancy,
-                        entities: &sim.substrate.entities,
-                        bombs: &sim.bombs,
-                        voxel_anims: &sim.substrate.voxel_anims,
-                        interner: &sim.interner,
-                        terrain_objects: &sim.terrain_objects,
-                        session: &sim.session,
-                        alliances: &sim.house_alliances,
-                        active_wave_links: &sim.active_wave_links,
-                        houses: &sim.houses,
-                        terrain: sim.map.resolved_terrain.as_ref(),
-                        overlays: sim.map.overlay_grid.as_ref(),
-                        power_states: &sim.power_states,
-                        rules,
-                        fog: None,
-                        firer,
-                        obj,
-                        target: Some(target),
-                        weapon_index,
-                    }
-                    .fire_error(true)
-                        == FireError::Ok
-                })
-        });
+                        FireSubject {
+                            occupancy: &sim.substrate.occupancy,
+                            entities: &sim.substrate.entities,
+                            bombs: &sim.bombs,
+                            voxel_anims: &sim.substrate.voxel_anims,
+                            interner: &sim.interner,
+                            terrain_objects: &sim.terrain_objects,
+                            session: &sim.session,
+                            alliances: &sim.house_alliances,
+                            active_wave_links: &sim.active_wave_links,
+                            houses: &sim.houses,
+                            terrain: sim.map.resolved_terrain.as_ref(),
+                            overlays: sim.map.overlay_grid.as_ref(),
+                            power_states: &sim.power_states,
+                            rules,
+                            fog: None,
+                            firer,
+                            obj,
+                            target: Some(target),
+                            weapon_index,
+                        }
+                        .fire_error(true)
+                            == FireError::Ok
+                    })
+            });
         if !ready {
             return false;
         }

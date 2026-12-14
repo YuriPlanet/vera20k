@@ -24,7 +24,7 @@
 //! modules only. Never on render/, ui/, audio/, net/.
 
 use crate::rules::crate_rules::CrateRules;
-use crate::rules::overlay_types::OverlayTypeRegistry;
+use crate::rules::overlay_types::{OverlayId, OverlayTypeRegistry};
 use crate::rules::rule_policy::AuthoredCratePolicy;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::overlay_mark_host::RuntimeOverlayError;
@@ -213,7 +213,11 @@ pub(super) fn remove_pickup_crate(
 /// OverlayType ids those three `RulesClass` image pointers resolve to. A rules
 /// image that names no live OverlayType is a null pointer natively and can
 /// never match a live cell identity.
-fn is_live_crate_image(rules: &CrateRules, registry: &OverlayTypeRegistry, overlay_id: u8) -> bool {
+fn is_live_crate_image(
+    rules: &CrateRules,
+    registry: &OverlayTypeRegistry,
+    overlay_id: OverlayId,
+) -> bool {
     [
         rules.wood_crate_img.as_deref(),
         rules.crate_img.as_deref(),

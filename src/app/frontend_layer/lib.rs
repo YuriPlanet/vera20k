@@ -52,7 +52,8 @@ pub mod app {
     // Lower client layers re-exported at their exact `crate::app::...` paths.
     pub use vera20k_app_leaf::app::{
         PlatformState, app_bundle, audio_runtime, config, diagnostics, map_library, map_picture,
-        maps, mod_files, mods, movie_playback, process_assets, process_exit, process_random,
+        maps, mod_files, mods, movie_playback, play_profiles, process_assets, process_exit,
+        process_random,
         recent_replays, renderer_state, restart, rmg_prep, saved_games_page, scenario_catalog,
         shell_route, shell_rules, startup, state, strings, types, ui_sound, web_link, worker,
     };
@@ -90,6 +91,7 @@ pub mod app {
         pub mod menu_page_render;
         pub mod mods_render;
         pub mod movies_credits_render;
+        pub mod play_profiles_render;
         pub mod preview_zoom;
         pub mod score_shell_render;
         pub mod shell_chrome;
@@ -123,6 +125,7 @@ pub mod app {
     pub mod shell_mod_import;
     pub mod shell_mods;
     pub mod shell_movies_credits;
+    pub mod shell_play_profiles;
     pub mod shell_random_map;
     pub mod shell_saved_seeds;
     pub mod shell_skirmish;

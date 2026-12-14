@@ -10,11 +10,15 @@ use serde_json::Value;
 
 use super::*;
 use crate::sim::combat::combat_weapon;
+use crate::sim::combat::receiver_fixture::with_building_fire_stub;
+use crate::sim::combat::BuildingShot;
 use crate::sim::world::techno_ai::building_missions::*;
 use crate::map::resolved_terrain::test_flat_ground_grid;
 use crate::sim::combat::TargetKind;
 use crate::sim::command::{Command, CommandEnvelope};
+use crate::rules::ini_parser::IniFile;
 use crate::sim::game_entity::GameEntity;
+use crate::sim::combat::burst::WeaponBurst;
 use crate::sim::mission::MissionDispatchTimer;
 use crate::sim::mission::state::MissionTestFixture;
 use crate::sim::rng::SimRng;
@@ -743,6 +747,75 @@ fn building_dispatch_cadence_matches_the_original() {
     // Three shots each at ROF 20 and 21, eight at ROF 1, one before the
     // target is lost and one on the player's order.
     assert_eq!(shots_compared, 3 + 3 + 8 + 1 + 1);
+}
+
+/// Phobos `IsAnimDelayedBurst=false` (`BuildingClass::Mission_Attack_AnimDelayedFire`
+/// hook `0x0044B630`): a later shot of a burst skips the SpecialAnim charge
+/// and reaches `FireAt` (`0x0044B6C4`) in the same frame. With the stock
+/// default true the same frame only arms the charge, so no shot is produced.
+#[test]
+fn anim_delayed_burst_skips_the_charge_after_the_first_shot() {
+    let rules_for = |instant: bool, phobos: bool| {
+        let rules_ini = crate::sim::arena_fixture::clear_ground_ini(&format!(
+            "[General]\nPhobos={}\n[BuildingTypes]\n0=DEF\n1=SHED\n\
+             [DEF]\nStrength=1000\nArmor=concrete\nFoundation=1x1\nPrimary=Gun\n\
+             Image=DEFART\nCanPassiveAquire=no\n\
+             [SHED]\nStrength=1000\nArmor=wood\nFoundation=1x1\n\
+             [Gun]\nDamage=10\nROF=20\nRange=6\nBurst=2\nProjectile=Shell\nWarhead=AP\n\
+             [Shell]\nAG=yes\n\
+             [AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+            if phobos { "yes" } else { "no" }
+        ));
+        let art = IniFile::from_str(&format!(
+            "[DEFART]\nIsAnimDelayedFire=yes\nDelayedFireDelay=1\n\
+             IsAnimDelayedBurst={}\n",
+            if instant { "no" } else { "yes" }
+        ));
+        let mut rules = RuleSet::from_ini_with_fixed_art_for_test(
+            &rules_ini,
+            &IniFile::empty(),
+        )
+        .unwrap();
+        rules.install_art_data(crate::rules::art_data::ArtRegistry::from_ini(&art));
+        rules
+    };
+    for (instant, phobos, expected_shots) in
+        [(true, true, 1), (false, true, 0), (false, false, 0)]
+    {
+        let rules = rules_for(instant, phobos);
+        assert_eq!(rules.phobos(), phobos);
+        let object = rules.object("DEF").unwrap();
+        let art = rules
+            .art()
+            .resolve_metadata_entry(&object.id, &object.image)
+            .expect("DEFART resolves");
+        assert!(art.is_anim_delayed_fire, "DEFART charges");
+        assert_eq!(art.is_anim_delayed_burst, !instant);
+        let (mut sim, building, target) = fixture(&rules, "DEF", (8, 5));
+        aim_at(&mut sim, building, target);
+        set_mission(&mut sim, building, mission_of("attack"), 0);
+        sim.test_parts_mut()
+            .substrate
+            .entities
+            .get_mut_for_test(building)
+            .unwrap()
+            .set_weapon_burst_for_test(WeaponBurst::from_raw_for_test(1, 0));
+        let (_, calls) = with_building_fire_stub(None, || {
+            sim.advance_tick(&[], Some(&rules), None, None, 67);
+        });
+        let shots = calls
+            .iter()
+            .filter(|(id, shot, _)| {
+                *id == building && matches!(shot, BuildingShot::Mission { .. })
+            })
+            .count();
+        assert_eq!(
+            shots, expected_shots,
+            "IsAnimDelayedBurst={} with Phobos={} on a later burst shot",
+            if instant { "no" } else { "yes" },
+            if phobos { "yes" } else { "no" }
+        );
+    }
 }
 
 /// The retail inputs the handlers read, through the production reader:
