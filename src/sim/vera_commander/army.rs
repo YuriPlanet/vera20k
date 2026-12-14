@@ -2793,30 +2793,6 @@ pub(crate) fn think(
             i64::from(tuning.attack_percent) * (100 + state.doubt) / 100,
             trusted
         ));
-        // An attack that ended without seeing its target, a building it has
-        // not seen for longer than it remembers units, leaves that building
-        // be a while (`RecheckTargets=`): it may be long gone, broken out
-        // of its sight, and the next attack and drops go elsewhere.
-        if tuning.recheck_targets
-            && !recalled_for_raid
-            && let Some(id) = never_saw(view, memory, tuning, state)
-        {
-            log.push(format!(
-                "the attack never saw its target at {:?}, unseen for {} frames; leaving it be",
-                state.target_cell,
-                memory
-                    .objects
-                    .get(&id)
-                    .map_or(0, |object| frame.saturating_sub(object.seen))
-            ));
-            let unseen = memory
-                .objects
-                .get(&id)
-                .map_or(0, |object| frame.saturating_sub(object.seen));
-            state
-                .avoid
-                .push((id, frame.saturating_add(leave_be_frames(unseen))));
-        }
     }
 
     if !tuning.turtle {
@@ -2940,20 +2916,6 @@ pub(crate) fn trust_after(trust: i64, record: &AttackRecord, lost: i64, destroye
             .clamp(500, 1250)
     };
     (trust * factor / 1000).min(100)
-}
-
-/// The attack's target when the attack ended without seeing it: an enemy
-/// building out of sight, not seen for longer than `MemoryFrames=`, and not
-/// left be already (`RecheckTargets=`).
-fn never_saw(view: &View, memory: &Memory, tuning: &BrainTuning, state: &ArmyState) -> Option<u64> {
-    let id = state.target?;
-    let object = memory.objects.get(&id)?;
-    let unseen = view.frame.saturating_sub(object.seen);
-    (object.building
-        && view.contact(id).is_none()
-        && unseen > tuning.memory_frames.max(0) as u32
-        && !state.avoid.iter().any(|&(avoided, _)| avoided == id))
-    .then_some(id)
 }
 
 fn set_mode(state: &mut ArmyState, mode: Mode, frame: u32) {

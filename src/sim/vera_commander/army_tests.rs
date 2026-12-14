@@ -5182,56 +5182,6 @@ fn a_building_long_unseen_is_left_be_longer() {
     assert_eq!(leave_be_frames(90000), RECHECK_AVOID_MOST);
 }
 
-/// The attack's target when it ended unseen: a building it has not seen for
-/// longer than `MemoryFrames=`, out of sight now, not left be already.
-#[test]
-fn an_attack_that_never_saw_its_long_unseen_target_names_it() {
-    let tuning = BrainTuning::default();
-    let mut memory = Memory::default();
-    let remembered = |building| super::super::view::Remembered {
-        owner: InternedId::default(),
-        type_id: InternedId::default(),
-        cell: (40, 40),
-        hp: 500,
-        seen: 100,
-        building,
-        lost: false,
-        cargo: Vec::new(),
-    };
-    memory.objects.insert(7, remembered(true));
-    memory.objects.insert(8, remembered(false));
-    let mut state = ArmyState {
-        target: Some(7),
-        ..ArmyState::default()
-    };
-    let at = |frame| huts_view(frame, Vec::new(), Vec::new());
-    // Seen within MemoryFrames: not yet.
-    assert_eq!(never_saw(&at(5500), &memory, &tuning, &state), None);
-    assert_eq!(never_saw(&at(5501), &memory, &tuning, &state), Some(7));
-    // In sight now.
-    let mut view = at(9000);
-    view.seen.push(Seen {
-        id: 7,
-        owner: InternedId::default(),
-        type_id: InternedId::default(),
-        kind: Kind::Building,
-        cell: (40, 40),
-        hp: 500,
-        on_bridge: false,
-        cargo: Vec::new(),
-        invulnerable: false,
-    });
-    assert_eq!(never_saw(&view, &memory, &tuning, &state), None);
-    // Not a building, no target, or left be already.
-    state.target = Some(8);
-    assert_eq!(never_saw(&at(9000), &memory, &tuning, &state), None);
-    state.target = None;
-    assert_eq!(never_saw(&at(9000), &memory, &tuning, &state), None);
-    state.target = Some(7);
-    state.avoid.push((7, 9500));
-    assert_eq!(never_saw(&at(9000), &memory, &tuning, &state), None);
-}
-
 /// A fleet on a strip of water (x 24..40) east of which enemy buildings
 /// stand on land.
 struct NavyField {

@@ -201,9 +201,9 @@ pub struct BrainTuning {
     pub finish_crossings: bool,
     /// Its ships go for a target out of sight only from water where they
     /// see it again, and leave a while a target their ships have in sight
-    /// range, or have gathered off, yet do not see, or that an attack never
-    /// saw before it ended (`RecheckTargets=`). Its transports and drops leave those be too,
-    /// while out of sight.
+    /// range, or have gathered off, yet do not see (`RecheckTargets=`). Its
+    /// land attacks leave those be too, and its transports and drops while
+    /// out of sight.
     /// Off in the stable profile; on for the selectable VERA AI.
     pub recheck_targets: bool,
     /// Infantry boards its carriers that fire with it aboard (a Battle

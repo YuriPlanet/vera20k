@@ -313,10 +313,9 @@ fall between two of those think together on the next one.
   them, still land and unload, `FinishCrossings=`), sends its ships
   against what they can reach (VERA AI's ships go for a building out of
   sight only from water where they would see it again; a building its
-  ships have in sight range, or have gathered off, yet do not see, or one an
-  attack never saw, unseen for long, may have been broken out of sight: its
-  attacks leave it be a while, and its ships, transports and drops while
-  they do not see it, `RecheckTargets=`), strikes with
+  ships have in sight range, or have gathered off, yet do not see may have
+  been broken out of sight: its attacks leave it be a while, and its ships,
+  transports and drops while they do not see it, `RecheckTargets=`), strikes with
   Harriers and Black Eagles where their bombs do the most and anti-aircraft
   fire is weak, and sends Terror Drones after enemy vehicles and miners. It
   counts the defenses that stop when it breaks the power plants feeding
