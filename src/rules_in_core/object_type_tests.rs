@@ -58,7 +58,15 @@ fn guard_retry_delay_reads_a_buildings_single_or_range() {
             .unwrap()
             .guard_retry_delay(),
         None,
-        "a blank value clears the key"
+        "a blank value leaves an unset key unset"
+    );
+    assert_eq!(
+        read("GuardRetryDelay=none\n")
+            .object("DEF")
+            .unwrap()
+            .guard_retry_delay(),
+        None,
+        "none clears back to the inherited value"
     );
     assert_eq!(
         read("GuardRetryDelay=<default>\n")

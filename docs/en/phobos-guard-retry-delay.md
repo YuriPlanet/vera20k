@@ -22,9 +22,10 @@ branch runs when the building has a weapon, is not an EMP cannon, is not an
 empty garrison, and its `Mission_Guard` has no target to hand to
 `Mission_Attack`. A type key wins over the global key. A one-token value
 answers the retry directly and draws no random number; a two-token range draws
-one inclusive Scenario RNG value between the two frames. A blank value or
-`<default>` clears the key back to its inherited value; any other spelling
-that does not parse keeps the previous value. The key is BuildingType-only.
+one inclusive Scenario RNG value between the two frames. `<default>`, `none`,
+or `<none>` clears the key back to its inherited value; a blank value or any
+other spelling that does not parse keeps the previous value. The key is
+BuildingType-only.
 
 `Phobos=no` leaves both keys dormant: the stock armed branch keeps `AARate`
 and its `Random(0, 2)` draw. With Phobos on and neither key set, the stock
