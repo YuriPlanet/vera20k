@@ -1741,6 +1741,42 @@ impl PlayProfile {
         Self::from_json_bytes(&json)
     }
 
+    /// Deterministic 64-bit hex fingerprint of the portable settings and
+    /// `superweapon_limits` carried by this profile (used to tell whether a
+    /// mod's `veraprofile.json` actually changed between launches without
+    /// clobbering external `VERA.INI` edits).
+    pub fn overlay_fingerprint(&self) -> String {
+        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+        let feed = |h: &mut u64, bytes: &[u8]| {
+            for &b in bytes {
+                *h ^= u64::from(b);
+                *h = h.wrapping_mul(0x0000_0100_0000_01b3);
+            }
+            *h ^= 0xff;
+            *h = h.wrapping_mul(0x0000_0100_0000_01b3);
+        };
+        for (key, value) in &self.settings {
+            feed(&mut hash, b"s");
+            feed(&mut hash, key.as_bytes());
+            match value {
+                SettingValue::Bool(v) => feed(&mut hash, if *v { b"b1" } else { b"b0" }),
+                SettingValue::Int(n) => feed(&mut hash, &n.to_le_bytes()),
+                SettingValue::Choice(choice) => {
+                    feed(&mut hash, b"c");
+                    feed(&mut hash, choice.as_bytes());
+                }
+            }
+        }
+        if let Some(limits) = &self.superweapon_limits {
+            feed(&mut hash, b"sw");
+            for (key, &count) in limits {
+                feed(&mut hash, key.as_bytes());
+                feed(&mut hash, &[count]);
+            }
+        }
+        format!("{hash:016x}")
+    }
+
     fn to_wire(&self) -> Result<WireProfile, ProfileError> {
         if let Some(layout) = &self.hud_layout
             && layout.len() > MAX_HUD_LAYOUT_BYTES
@@ -2223,6 +2259,9 @@ pub struct ProfileBaseline {
     pub applied_keys: BTreeSet<String>,
     /// Whether the currently active overlay explicitly applied `superweapon_limits`.
     pub applied_superweapon_limits: bool,
+    /// Fingerprint of the last applied mod-shipped `veraprofile.json` while
+    /// [`MOD_PROFILE_ID`] is active (`None` otherwise).
+    pub applied_mod_fingerprint: Option<String>,
     /// Last active mod folder (normalized lowercase), or `None` for vanilla.
     pub last_mod: Option<String>,
     /// Remembered Play Profile id for vanilla (never [`MOD_PROFILE_ID`]).
@@ -2237,6 +2276,7 @@ impl ProfileBaseline {
             && self.superweapon_limits.is_none()
             && self.applied_keys.is_empty()
             && !self.applied_superweapon_limits
+            && self.applied_mod_fingerprint.is_none()
             && self.last_mod.is_none()
             && self.vanilla_profile.is_none()
             && self.mod_profiles.is_empty()
@@ -2258,11 +2298,19 @@ struct WireBaseline {
     #[serde(default, skip_serializing_if = "is_false")]
     applied_superweapon_limits: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    applied_mod_fingerprint: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     last_mod: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     vanilla_profile: Option<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     mod_profiles: BTreeMap<String, String>,
+}
+
+fn sanitize_fingerprint(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    (trimmed.len() == 16 && trimmed.bytes().all(|b| b.is_ascii_hexdigit()))
+        .then(|| trimmed.to_ascii_lowercase())
 }
 
 fn sanitize_remembered_profile_id(raw: &str, allow_mod_id: bool) -> Option<String> {
@@ -2341,11 +2389,16 @@ pub fn load_baseline(settings_dir: &Path) -> ProfileBaseline {
             mod_profiles.insert(folder, id);
         }
     }
+    let applied_mod_fingerprint = wire
+        .applied_mod_fingerprint
+        .as_deref()
+        .and_then(sanitize_fingerprint);
     ProfileBaseline {
         settings,
         superweapon_limits,
         applied_keys,
         applied_superweapon_limits: wire.applied_superweapon_limits,
+        applied_mod_fingerprint,
         last_mod,
         vanilla_profile,
         mod_profiles,
@@ -2402,11 +2455,16 @@ pub fn save_baseline(settings_dir: &Path, baseline: &ProfileBaseline) -> io::Res
         })
         .take(MAX_REMEMBERED_MOD_PROFILES)
         .collect();
+    let applied_mod_fingerprint = baseline
+        .applied_mod_fingerprint
+        .as_deref()
+        .and_then(sanitize_fingerprint);
     let wire = WireBaseline {
         settings,
         superweapon_limits,
         applied_keys,
         applied_superweapon_limits: baseline.applied_superweapon_limits,
+        applied_mod_fingerprint,
         last_mod,
         vanilla_profile,
         mod_profiles,
@@ -2788,12 +2846,33 @@ mod tests {
             None
         );
 
-        // Malformed JSON logs and returns None gracefully.
+        // Malformed JSON, unsupported version, oversized file, and symlinks are
+        // all refused cleanly without crashing.
         std::fs::write(mod_dir.join("VERAPROFILE.JSON"), b"{not valid json").unwrap();
         assert!(load_mod_profile(&mod_dir, "Mental Omega").is_none());
+        std::fs::write(
+            mod_dir.join("VERAPROFILE.JSON"),
+            br#"{"version":99,"name":"Future"}"#,
+        )
+        .unwrap();
+        assert!(load_mod_profile(&mod_dir, "Mental Omega").is_none());
+        let oversized = format!(
+            "{{\"version\":1,\"name\":\"Big\",\"description\":\"{}\"}}",
+            "x".repeat(MAX_PROFILE_BYTES + 64)
+        );
+        std::fs::write(mod_dir.join("VERAPROFILE.JSON"), oversized.as_bytes()).unwrap();
+        assert!(load_mod_profile(&mod_dir, "Mental Omega").is_none());
+        #[cfg(unix)]
+        {
+            let target = settings_dir.join("outside.json");
+            std::fs::write(&target, br#"{"version":1,"name":"Link"}"#).unwrap();
+            let _ = std::fs::remove_file(mod_dir.join("VERAPROFILE.JSON"));
+            std::os::unix::fs::symlink(&target, mod_dir.join("veraprofile.json")).unwrap();
+            assert!(load_mod_profile(&mod_dir, "Mental Omega").is_none());
+        }
 
-        // Extended baseline persists applied_keys + per-mod context cleanly and
-        // rejects MOD_PROFILE_ID inside vanilla_profile.
+        // Extended baseline persists applied_keys + applied_mod_fingerprint + per-mod
+        // context cleanly and rejects MOD_PROFILE_ID inside vanilla_profile.
         let mut baseline = ProfileBaseline {
             settings: [(
                 "HealthBars".to_owned(),
@@ -2806,6 +2885,7 @@ mod tests {
                 .into_iter()
                 .collect(),
             applied_superweapon_limits: true,
+            applied_mod_fingerprint: Some(shipped.overlay_fingerprint()),
             last_mod: Some("MentalOmega".to_owned()),
             vanilla_profile: Some(MOD_PROFILE_ID.to_owned()),
             mod_profiles: [
@@ -2821,6 +2901,10 @@ mod tests {
         assert_eq!(reloaded.superweapon_limits, baseline.superweapon_limits);
         assert_eq!(reloaded.applied_keys, baseline.applied_keys);
         assert!(reloaded.applied_superweapon_limits);
+        assert_eq!(
+            reloaded.applied_mod_fingerprint.as_deref(),
+            Some(shipped.overlay_fingerprint().as_str())
+        );
         assert_eq!(reloaded.last_mod.as_deref(), Some("mentalomega"));
         assert_eq!(reloaded.vanilla_profile, None);
         assert_eq!(

@@ -347,12 +347,139 @@ fn capture_vanilla_before_entering_mod(
     }
 }
 
+/// Selective Skirmish Game Option overrides produced by startup Play Profile
+/// reconciliation so untouched keys keep a mod's `[MultiplayerDialogSettings]`
+/// defaults while touched keys stay in sync across `VERA.INI` and `SkirmishSetups.ini`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ReconciledSkirmishPatch {
+    pub tech_level: Option<i32>,
+    pub bases: Option<bool>,
+    pub fog_of_war: Option<bool>,
+    pub multi_engineer: Option<bool>,
+    pub harvester_truce: Option<bool>,
+    pub no_harvester_auto_attack: Option<bool>,
+    pub upgrade_crate_limit: Option<u16>,
+    pub extra_upgrade_crates: Option<bool>,
+}
+
+impl ReconciledSkirmishPatch {
+    fn from_touched_keys(keys: &BTreeSet<String>, session: &SessionOptions) -> Self {
+        Self {
+            tech_level: keys
+                .contains("TechLevel")
+                .then_some(session.tech_level.clamp(1, 10)),
+            bases: keys.contains("Bases").then_some(session.bases),
+            fog_of_war: keys.contains("FogOfWar").then_some(session.fog_of_war),
+            multi_engineer: keys
+                .contains("MultiEngineer")
+                .then_some(session.multi_engineer),
+            harvester_truce: keys
+                .contains("HarvesterTruce")
+                .then_some(session.harvester_truce),
+            no_harvester_auto_attack: keys
+                .contains("NoHarvesterAutoAttack")
+                .then_some(session.no_harvester_auto_attack),
+            upgrade_crate_limit: keys
+                .contains("UpgradeCrateLimit")
+                .then_some(session.upgrade_crate_limit),
+            extra_upgrade_crates: keys
+                .contains("ExtraUpgradeCrates")
+                .then_some(session.extra_upgrade_crates),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.tech_level.is_none()
+            && self.bases.is_none()
+            && self.fog_of_war.is_none()
+            && self.multi_engineer.is_none()
+            && self.harvester_truce.is_none()
+            && self.no_harvester_auto_attack.is_none()
+            && self.upgrade_crate_limit.is_none()
+            && self.extra_upgrade_crates.is_none()
+    }
+
+    pub fn clears_short_game(&self) -> bool {
+        self.bases == Some(false)
+    }
+
+    pub fn apply_to(&self, session: &mut SessionOptions) {
+        if let Some(v) = self.tech_level {
+            session.tech_level = v.clamp(1, 10);
+        }
+        if let Some(v) = self.bases {
+            session.bases = v;
+        }
+        if let Some(v) = self.fog_of_war {
+            session.fog_of_war = v;
+        }
+        if let Some(v) = self.multi_engineer {
+            session.multi_engineer = v;
+        }
+        if let Some(v) = self.harvester_truce {
+            session.harvester_truce = v;
+        }
+        if let Some(v) = self.no_harvester_auto_attack {
+            session.no_harvester_auto_attack = v;
+        }
+        if let Some(v) = self.upgrade_crate_limit {
+            session.upgrade_crate_limit = v;
+        }
+        if let Some(v) = self.extra_upgrade_crates {
+            session.extra_upgrade_crates = v;
+        }
+    }
+
+    /// Update only the touched `[Skirmish]` keys in `VERA.INI` bytes, leaving
+    /// absent keys untouched so `[MultiplayerDialogSettings]` defaults remain intact.
+    pub fn apply_to_ini(&self, content: &[u8]) -> Vec<u8> {
+        if self.is_empty() {
+            return content.to_vec();
+        }
+        let yes_no = |v: bool| if v { "yes" } else { "no" };
+        let tech_level = self.tech_level.map(|v| v.clamp(1, 10).to_string());
+        let crate_limit = self.upgrade_crate_limit.map(|v| v.to_string());
+        let mut pairs: Vec<(&str, &str)> = Vec::new();
+        if let Some(ref v) = tech_level {
+            pairs.push(("TechLevel", v.as_str()));
+        }
+        if let Some(v) = self.bases {
+            pairs.push(("Bases", yes_no(v)));
+            if !v {
+                pairs.push(("ShortGame", "no"));
+            }
+        }
+        if let Some(v) = self.fog_of_war {
+            pairs.push(("FogOfWar", yes_no(v)));
+        }
+        if let Some(v) = self.multi_engineer {
+            pairs.push(("MultiEngineer", yes_no(v)));
+        }
+        if let Some(v) = self.harvester_truce {
+            pairs.push(("HarvesterTruce", yes_no(v)));
+        }
+        if let Some(v) = self.no_harvester_auto_attack {
+            pairs.push(("NoHarvesterAutoAttack", yes_no(v)));
+        }
+        if let Some(ref v) = crate_limit {
+            pairs.push(("UpgradeCrateLimit", v.as_str()));
+        }
+        if let Some(v) = self.extra_upgrade_crates {
+            pairs.push(("ExtraUpgradeCrates", yes_no(v)));
+        }
+        set_ini_values(content, SKIRMISH_SECTION, &pairs)
+    }
+}
+
 fn remember_context_profile(
     baseline: &mut ProfileBaseline,
     mod_ctx: Option<&ActiveModProfile>,
     active_id: &str,
     force_record_mod: bool,
 ) {
+    if !active_id.eq_ignore_ascii_case(MOD_PROFILE_ID) {
+        baseline.applied_mod_fingerprint = None;
+    }
     match mod_ctx.filter(|ctx| !ctx.mod_folder.is_empty()) {
         Some(ctx) => {
             baseline.last_mod = Some(ctx.mod_folder.clone());
@@ -420,6 +547,10 @@ fn apply_sparse_overlay_transition(
     apply_portable_settings(target, options, skirmish);
     baseline.applied_keys = target.settings.keys().cloned().collect();
     baseline.applied_superweapon_limits = target.superweapon_limits.is_some();
+    baseline.applied_mod_fingerprint = target
+        .id
+        .eq_ignore_ascii_case(MOD_PROFILE_ID)
+        .then(|| target.overlay_fingerprint());
     options.set_active_profile_id(&target.id);
 }
 
@@ -427,14 +558,14 @@ fn apply_sparse_overlay_transition(
 /// and a mod, launching a mod that ships `veraprofile.json`, or loading an
 /// updated/removed `veraprofile.json`.
 ///
-/// Returns `Ok(Some(session))` when Skirmish Game Options changed so startup
-/// also syncs `SkirmishSetups.ini` (`[Last Setup]`) once `MultiplayerShellRuntime`
-/// initializes; returns `Ok(None)` when no Skirmish session keys changed.
+/// Returns `Ok(Some(patch))` when any Skirmish Game Option key was touched so
+/// startup applies ONLY those keys to `MultiplayerShellRuntime` (preserving
+/// untouched `[MultiplayerDialogSettings]` defaults and syncing `[Last Setup]`).
 pub fn reconcile_startup_profile(
     settings_dir: &Path,
     mod_ctx: Option<&ActiveModProfile>,
     options: &mut RetailOptionsProfile,
-) -> io::Result<Option<SessionOptions>> {
+) -> io::Result<Option<ReconciledSkirmishPatch>> {
     let mut baseline = load_baseline(settings_dir);
     let current_mod = mod_ctx
         .map(|ctx| ctx.mod_folder.as_str())
@@ -448,6 +579,17 @@ pub fn reconcile_startup_profile(
         .is_some_and(|folder| shipped.is_some() && !baseline.mod_profiles.contains_key(folder));
 
     if !context_changed && !on_mod_profile && !newly_shipped_for_mod {
+        return Ok(None);
+    }
+
+    // Same mod relaunch with an unchanged `veraprofile.json`: do not re-apply
+    // over manual or Desktop Launcher edits to `VERA.INI`.
+    if !context_changed
+        && on_mod_profile
+        && let Some(mod_preset) = shipped
+        && baseline.applied_mod_fingerprint.as_deref()
+            == Some(mod_preset.overlay_fingerprint().as_str())
+    {
         return Ok(None);
     }
 
@@ -473,18 +615,14 @@ pub fn reconcile_startup_profile(
     };
 
     let mut skirmish = read_saved_skirmish_session(settings_dir);
-    let before_skirmish = skirmish;
 
     let mut prev_owned_keys = baseline.applied_keys.clone();
     let mut prev_owned_limits = baseline.applied_superweapon_limits;
-    // Union with the outgoing profile's own keys when it is unambiguously the
-    // same profile (e.g., upgrading from a baseline written before `applied_keys`).
-    // Never substitute the *incoming* mod's `veraprofile.json` as the outgoing
-    // profile when switching away from another mod's `mod-default`.
-    let outgoing_mod_profile = (!context_changed).then_some(shipped).flatten();
-    if let Some(prev) =
-        load_exact_profile_with_mod(settings_dir, outgoing_mod_profile, &current_active_id)
-    {
+    // Union with the outgoing profile's own keys ONLY for non-mod profiles
+    // (e.g., upgrading from a baseline written before `applied_keys`).
+    // Never pass the newly loaded `shipped` mod profile here: `baseline.applied_keys`
+    // is always the exact ground truth for what the previous `mod-default` applied.
+    if let Some(prev) = load_exact_profile(settings_dir, &current_active_id) {
         prev_owned_keys.extend(prev.settings.keys().cloned());
         prev_owned_limits |= prev.superweapon_limits.is_some();
     }
@@ -499,14 +637,27 @@ pub fn reconcile_startup_profile(
         .superweapon_limits
         .as_ref()
         .is_some_and(|wanted| wanted != options.superweapon_limits());
+    let target_fingerprint = target
+        .id
+        .eq_ignore_ascii_case(MOD_PROFILE_ID)
+        .then(|| target.overlay_fingerprint());
+    let fingerprint_changed = baseline.applied_mod_fingerprint != target_fingerprint;
 
     if !id_changed && !keys_changed && !values_differ {
+        baseline.applied_mod_fingerprint = target_fingerprint;
         remember_context_profile(&mut baseline, mod_ctx, &target.id, false);
         if baseline != original_baseline {
             save_baseline(settings_dir, &baseline)?;
         }
         return Ok(None);
     }
+
+    let touched_skirmish_keys: BTreeSet<String> = prev_owned_keys
+        .iter()
+        .chain(target.settings.keys())
+        .filter(|key| is_skirmish_session_key(key))
+        .cloned()
+        .collect();
 
     apply_sparse_overlay_transition(
         &mut baseline,
@@ -517,11 +668,17 @@ pub fn reconcile_startup_profile(
         &mut skirmish,
     );
     remember_context_profile(&mut baseline, mod_ctx, &target.id, false);
-    save_baseline(settings_dir, &baseline)?;
+    if fingerprint_changed || baseline != original_baseline {
+        save_baseline(settings_dir, &baseline)?;
+    }
 
-    if skirmish != before_skirmish {
-        commit_options_and_skirmish(settings_dir, options, &skirmish)?;
-        Ok(Some(skirmish))
+    let patch = ReconciledSkirmishPatch::from_touched_keys(&touched_skirmish_keys, &skirmish);
+    if !patch.is_empty() {
+        profile_file::update(settings_dir, |input| {
+            let output = options.transform_settings(input);
+            patch.apply_to_ini(&output)
+        })?;
+        Ok(Some(patch))
     } else {
         options.commit_settings(settings_dir)?;
         Ok(None)
@@ -1868,7 +2025,9 @@ mod tests {
         assert_eq!(options.health_bars(), HealthBarMode::Vanilla);
         assert_eq!(options.superweapon_limit(), 2);
         assert_eq!(options.color_vision(), ColorVisionMode::Deuteranopia);
-        assert!(updated_skirmish.is_some_and(|s| s.fog_of_war));
+        assert!(updated_skirmish.is_some_and(|patch| patch.fog_of_war == Some(true)
+            && patch.tech_level.is_none()
+            && patch.bases.is_none()));
 
         // Second launch of Mod A (unchanged v1) is an idempotent no-op.
         assert_eq!(
@@ -1898,7 +2057,8 @@ mod tests {
         assert_eq!(options.active_profile_id(), MOD_PROFILE_ID);
         assert_eq!(options.health_bars(), HealthBarMode::AlwaysExceptFull);
         assert!(options.auto_repair());
-        assert!(reverted_skirmish.is_some_and(|s| !s.fog_of_war));
+        assert!(reverted_skirmish.is_some_and(|patch| patch.fog_of_war == Some(false)
+            && patch.tech_level.is_none()));
 
         // Switch directly from Mod A -> Mod B (different veraprofile.json):
         // Mod A's AutoRepair & SuperweaponLimit revert; Mod B's BuildingProductionQueue applies.
@@ -1990,6 +2150,179 @@ mod tests {
         assert_eq!(options.active_profile_id(), DEFAULT_PROFILE_ID);
         assert!(!options.auto_repair());
         assert_eq!(options.health_bars(), HealthBarMode::Always);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn mod_profile_update_preserves_non_default_personal_baseline_and_external_edits() {
+        let dir = temp_dir("mod-update-baseline-and-fingerprint");
+        let mut options = RetailOptionsProfile::default();
+        // Non-default personal settings NOT in Mod A v1:
+        options.tick_box(C::RightClickOrders, true);
+        options.set_superweapon_limits([("NukeSpecial".to_owned(), 0u8)].into_iter().collect());
+        options.commit_settings(&dir).unwrap();
+
+        // Launch Mod A v1 (overrides only HealthBars): personal RightClickOrders & NukeSpecial stay untouched.
+        let mod_a_v1 = PlayProfile::from_mod_json_bytes(
+            br#"{"version":1,"name":"Mod A","settings":{"HealthBars":"Original"}}"#,
+            "Mod A",
+        )
+        .unwrap();
+        let ctx_v1 = ActiveModProfile::new("ModA", Some(mod_a_v1));
+        reconcile_startup_profile(&dir, Some(&ctx_v1), &mut options).unwrap();
+        assert_eq!(options.active_profile_id(), MOD_PROFILE_ID);
+        assert!(options.right_click_orders());
+        assert_eq!(options.superweapon_limits().get("NukeSpecial"), Some(&0));
+
+        // External VERA.INI edit while veraprofile.json is UNCHANGED is NOT clobbered on relaunch.
+        options.choose_health_bars(HealthBarMode::Always);
+        options.commit_settings(&dir).unwrap();
+        assert_eq!(
+            reconcile_startup_profile(&dir, Some(&ctx_v1), &mut options).unwrap(),
+            None
+        );
+        assert_eq!(options.health_bars(), HealthBarMode::Always);
+
+        // Mod A updates to v2, newly overriding RightClickOrders=false and superweapon_limits={}:
+        // player's pre-override RightClickOrders=true and NukeSpecial=0 MUST be captured into baseline!
+        let mod_a_v2 = PlayProfile::from_mod_json_bytes(
+            br#"{
+                "version": 1,
+                "name": "Mod A",
+                "settings": {
+                    "HealthBars": "Original",
+                    "RightClickOrders": false
+                },
+                "superweapon_limits": {}
+            }"#,
+            "Mod A",
+        )
+        .unwrap();
+        let ctx_v2 = ActiveModProfile::new("ModA", Some(mod_a_v2));
+        reconcile_startup_profile(&dir, Some(&ctx_v2), &mut options).unwrap();
+        assert_eq!(options.active_profile_id(), MOD_PROFILE_ID);
+        assert!(!options.right_click_orders());
+        assert!(options.superweapon_limits().is_empty());
+
+        // Returning to Vanilla MUST restore BOTH RightClickOrders=true AND NukeSpecial=0!
+        reconcile_startup_profile(&dir, None, &mut options).unwrap();
+        assert_eq!(options.active_profile_id(), DEFAULT_PROFILE_ID);
+        assert!(options.right_click_orders());
+        assert_eq!(options.superweapon_limits().get("NukeSpecial"), Some(&0));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn mod_profile_skirmish_patch_preserves_untouched_keys_and_handles_no_profile_mods() {
+        let dir = temp_dir("mod-skirmish-patch-and-no-profile");
+        let mut options = RetailOptionsProfile::default();
+        options.commit_settings(&dir).unwrap();
+
+        // Fresh VERA.INI (no [Skirmish] section): Mod A sets ONLY FogOfWar=true.
+        // Untouched Skirmish keys (TechLevel, Bases, ...) MUST stay absent in VERA.INI
+        // and unchanged when applying the patch over a mod's [MultiplayerDialogSettings]!
+        let mod_a = PlayProfile::from_mod_json_bytes(
+            br#"{"version":1,"name":"Mod A","settings":{"FogOfWar":true}}"#,
+            "Mod A",
+        )
+        .unwrap();
+        let ctx_a = ActiveModProfile::new("ModA", Some(mod_a));
+        let patch = reconcile_startup_profile(&dir, Some(&ctx_a), &mut options)
+            .unwrap()
+            .expect("FogOfWar patch expected");
+        assert_eq!(patch.fog_of_war, Some(true));
+        assert_eq!(patch.tech_level, None);
+        assert_eq!(patch.bases, None);
+
+        let ini_text = std::fs::read_to_string(profile_file::path(&dir)).unwrap();
+        assert!(ini_text.contains("FogOfWar=yes"));
+        assert!(!ini_text.contains("TechLevel="));
+        assert!(!ini_text.contains("Bases="));
+
+        // Applying patch over mod's [MultiplayerDialogSettings] (TechLevel=5, Bases=false)
+        // preserves TechLevel=5 and Bases=false while applying FogOfWar=true!
+        let mut mod_dialog_session = SessionOptions {
+            tech_level: 5,
+            bases: false,
+            fog_of_war: false,
+            ..SessionOptions::default()
+        };
+        patch.apply_to(&mut mod_dialog_session);
+        assert_eq!(mod_dialog_session.tech_level, 5);
+        assert!(!mod_dialog_session.bases);
+        assert!(mod_dialog_session.fog_of_war);
+
+        // Simulate crash fallback where SkirmishSetups.ini still had FogOfWar=no while
+        // VERA.INI [Skirmish] had FogOfWar=yes: returning to Vanilla MUST still write
+        // FogOfWar=no into VERA.INI [Skirmish] so the two files stay in sync!
+        std::fs::write(
+            dir.join(SKIRMISH_SETUPS_FILE_NAME),
+            b"[Last Setup]\nMap=test.yrm\nPlayer=0,0,-2,-2\nFogOfWar=no\n",
+        )
+        .unwrap();
+        let revert_patch = reconcile_startup_profile(&dir, None, &mut options)
+            .unwrap()
+            .expect("FogOfWar revert patch expected");
+        assert_eq!(revert_patch.fog_of_war, Some(false));
+        let ini_after_vanilla = std::fs::read_to_string(profile_file::path(&dir)).unwrap();
+        assert!(ini_after_vanilla.contains("FogOfWar=no"));
+
+        // Vanilla (Classic YR) -> Mod C (no veraprofile.json) -> Vanilla keeps Classic YR;
+        // then when Mod C later ships veraprofile.json, it auto-activates mod-default!
+        let mut live_skirmish = SessionOptions::default();
+        let classic = PlayProfile::classic_yr_preset();
+        switch_active_profile(&dir, None, &classic, &mut options, &mut live_skirmish).unwrap();
+        let ctx_c_none = ActiveModProfile::new("ModC", None);
+        assert_eq!(
+            reconcile_startup_profile(&dir, Some(&ctx_c_none), &mut options).unwrap(),
+            None
+        );
+        assert_eq!(options.active_profile_id(), CLASSIC_YR_PROFILE_ID);
+
+        let mod_c_shipped = PlayProfile::from_mod_json_bytes(
+            br#"{"version":1,"name":"Mod C","settings":{"AutoRepair":true}}"#,
+            "Mod C",
+        )
+        .unwrap();
+        let ctx_c_with_profile = ActiveModProfile::new("ModC", Some(mod_c_shipped));
+        reconcile_startup_profile(&dir, Some(&ctx_c_with_profile), &mut options).unwrap();
+        assert_eq!(options.active_profile_id(), MOD_PROFILE_ID);
+        assert!(options.auto_repair());
+
+        // Customize VisibilityOnly on active mod-default forks into a custom copy and
+        // remembers it for Mod C; deleting that custom copy while in Vanilla cleans up
+        // the dangling mod_profiles entry so Mod C re-activates mod-default on next launch.
+        let mut editing = ctx_c_with_profile.shipped_profile.clone().unwrap();
+        let outcome = save_edited_profile(
+            &dir,
+            Some(&ctx_c_with_profile),
+            &mut editing,
+            true,
+            EditChange::VisibilityOnly,
+            &mut options,
+            &mut live_skirmish,
+        )
+        .unwrap();
+        assert!(outcome.cloned);
+        assert_eq!(options.active_profile_id(), editing.id);
+
+        reconcile_startup_profile(&dir, None, &mut options).unwrap();
+        assert_eq!(options.active_profile_id(), CLASSIC_YR_PROFILE_ID);
+        let (deleted, switched) = delete_profile_and_switch_if_active(
+            &dir,
+            None,
+            &editing,
+            &mut options,
+            &mut live_skirmish,
+        )
+        .unwrap();
+        assert!(deleted && !switched);
+        assert!(!load_baseline(&dir).mod_profiles.contains_key("modc"));
+
+        reconcile_startup_profile(&dir, Some(&ctx_c_with_profile), &mut options).unwrap();
+        assert_eq!(options.active_profile_id(), MOD_PROFILE_ID);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

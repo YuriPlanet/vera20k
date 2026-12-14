@@ -1673,6 +1673,32 @@ impl MultiplayerShellRuntime {
         }
     }
 
+    /// Apply only the specific Skirmish Game Option keys touched by startup
+    /// Play Profile reconciliation, preserving any untouched defaults loaded
+    /// from the mod's `[MultiplayerDialogSettings]` or existing `[Last Setup]`.
+    pub fn apply_skirmish_session_overrides(
+        &mut self,
+        overrides: &crate::app::persistence::play_profiles::ReconciledSkirmishPatch,
+    ) {
+        if overrides.is_empty() {
+            return;
+        }
+        if let Some(session) = self.snapshot.session.as_mut() {
+            overrides.apply_to(session);
+            if overrides.clears_short_game() {
+                self.snapshot.short_game = false;
+            }
+        }
+        if let Some(last) = self.last_setup.as_mut() {
+            overrides.apply_to(&mut last.setup.session);
+            if overrides.clears_short_game() {
+                last.setup.short_game = false;
+            }
+            let updated = last.clone();
+            self.update_setups_file(|file| saved_setups::write_last_setup(file, &updated));
+        }
+    }
+
     /// Apply all snapshot keys to one in-memory buffer and perform one write.
     /// Failure is intentionally nonfatal, matching the native caller. VERA's
     /// last setup then goes to `SkirmishSetups.ini`.

@@ -507,18 +507,27 @@ impl App {
         crate::map::source::set_mod_dir(mods.dir().map(std::path::Path::to_owned));
         // Load an active mod's optional `veraprofile.json` and reconcile the
         // player's per-mod / vanilla Play Profile before reading personal rules
-        // or shell visuals. Captures, `-SPAWN`, and `-REPLAY` runs never mutate
-        // saved profile settings.
-        let active_mod_profile = capture_dimensions.is_none().then(|| {
-            mods.active().map(|active| {
-                let shipped =
-                    crate::util::play_profiles::load_mod_profile(active.dir.path(), &active.title);
-                crate::util::play_profiles::ActiveModProfile::new(&active.folder, shipped)
-            })
-        }).flatten();
-        let reconciled_skirmish_session = if capture_dimensions.is_none()
+        // or shell visuals. Captures, `-SPAWN`, `-REPLAY`, and launches before a
+        // valid game folder is configured stay untouched so saved profile state
+        // and one-time legacy `RA2MD.INI` imports are never disturbed.
+        let interactive_with_game_data = capture_dimensions.is_none()
             && !external_launch
             && replay_retail_directory.is_none()
+            && game_config.as_ref().is_some_and(|config| {
+                crate::assets::asset_manager::holds_master_archives(&config.paths.ra2_dir)
+            });
+        let active_mod_profile = interactive_with_game_data
+            .then(|| {
+                mods.active().map(|active| {
+                    let shipped = crate::util::play_profiles::load_mod_profile(
+                        active.dir.path(),
+                        &active.title,
+                    );
+                    crate::util::play_profiles::ActiveModProfile::new(&active.folder, shipped)
+                })
+            })
+            .flatten();
+        let reconciled_skirmish_patch = if interactive_with_game_data
             && let Some(config) = game_config.as_ref()
         {
             match crate::app::persistence::play_profiles::reconcile_startup_profile(
@@ -526,7 +535,7 @@ impl App {
                 active_mod_profile.as_ref(),
                 &mut options_profile,
             ) {
-                Ok(session) => session,
+                Ok(patch) => patch,
                 Err(error) => {
                     log::warn!("Could not reconcile startup Play Profile: {error}");
                     None
@@ -777,7 +786,7 @@ impl App {
                 main_menu_shell_error,
                 startup_files,
                 active_mod_profile,
-                reconciled_skirmish_session,
+                reconciled_skirmish_patch,
                 mods,
                 options_profile,
                 launcher_sign_in,
@@ -813,7 +822,9 @@ impl App {
         mut main_menu_shell_error: Option<String>,
         startup_files: StartupFiles,
         active_mod_profile: Option<crate::util::play_profiles::ActiveModProfile>,
-        reconciled_skirmish_session: Option<crate::skirmish_launch::SessionOptions>,
+        reconciled_skirmish_patch: Option<
+            crate::app::persistence::play_profiles::ReconciledSkirmishPatch,
+        >,
         mods: crate::app::mods::Mods,
         options_profile: RetailOptionsProfile,
         launcher_sign_in: crate::app::shell_wol::LauncherSignIn,
@@ -1128,8 +1139,8 @@ impl App {
                         startup_rules.as_ref(),
                         skirmish_defaults,
                     );
-                if let Some(session) = reconciled_skirmish_session {
-                    multiplayer_shell_runtime.sync_skirmish_session_options(session);
+                if let Some(patch) = reconciled_skirmish_patch.as_ref() {
+                    multiplayer_shell_runtime.apply_skirmish_session_overrides(patch);
                 }
                 multiplayer_shell_runtime.hydrate_shell(
                     &mut skirmish_shell_state,
