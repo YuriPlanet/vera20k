@@ -362,7 +362,15 @@ fall between two of those think together on the next one.
   much as them, at most a third of its army, by the building nearest where
   it last saw one, and takes none from an attack under way: a Harrier or
   Black Eagle flies home before anyone sent after it arrives, so they meet
-  the next strike there (`AirGuardPercent=`). Where a broken bridge cuts its
+  the next strike there (`AirGuardPercent=`). VERA AI also keeps ships that
+  hit aircraft (Aegis cruisers, Sea Scorpions), worth that share of the
+  aircraft it last saw within 40 cells of its buildings and at most a third
+  of its navy, on the water by the building nearest where it last saw one,
+  out of its navy's attacks; and a navy with nothing to attack waits on the
+  side of the base towards those aircraft, else towards the nearest enemy
+  building (`AirGuardShips=`). While those within 20 cells outweigh its
+  anti-aircraft defenses, its base plan builds its cheapest anti-aircraft
+  defense next (`AirDefense=`). Where a broken bridge cuts its
   army off and the enemy guards the bridge's repair hut, the army clears the
   ground there for its engineer first. Each raid is answered apart, by the
   nearest units that beat it by `DefendPercent=`; only the raiders at its
@@ -439,7 +447,13 @@ fall between two of those think together on the next one.
   combat infantry (GIs, Guardian GIs, SEALs, Tanya — no engineers), randomly
   deciding per phase whether to commit, flying together around known AA fire to
   spaced rear-base landings and unloading simultaneously; `DropLessons=` shuns
-  landings where a drop failed.
+  landings where a drop failed. VERA AI's airfield aircraft weigh a target's
+  anti-aircraft cover by each weapon's reach, not a fixed 10 cells, and
+  strike nothing whose splash would reach its own buildings; a strike that
+  loses an aircraft while its target stands marks the place as a failed drop
+  does. While it holds such marks its strikes keep 8 cells from them, go only
+  with every aircraft ready and need better odds, and with two or more its
+  airfields build no new aircraft (`AirLessons=`).
 - **Coordinates multi-tactic play (`MultiTactics=`).** During large advances it
   splits a fast 3–6 unit flanking wing onto an outer secondary target away from
   the main front and varies main-army flanking routes even with `Routes=yes`;

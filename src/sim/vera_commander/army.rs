@@ -34,16 +34,18 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 mod transports;
-use transports::{air_drops, ferry};
+use transports::{DROP_FAIL_CELLS, DROP_FAIL_FRAMES, air_drops, ferry};
 mod strikes;
-use strikes::{hold_drones, hunt_with_drones, lead_navy, strike_air};
+pub(crate) use strikes::{AIR_LESSON_HOLD, air_marks};
+use strikes::{hold_drones, hunt_with_drones, lead_navy, note_strike_losses, strike_air};
 mod bridges;
 mod cooperation;
 mod formation;
 use formation::{choose_target, gather};
 pub(crate) mod expand;
 mod home_guard;
-use home_guard::post_air_guard;
+pub(crate) use home_guard::air_raid;
+use home_guard::{post_air_guard, post_air_guard_ships};
 pub(super) mod last_stand;
 mod liquidation;
 pub(super) mod strategy;
@@ -1674,6 +1676,8 @@ pub(crate) fn think(
         state.distrust = (state.distrust - DISTRUST_STEP).max(0);
         state.doubt_frame = frame;
     }
+    // Strike aircraft lost since the last think mark where (`AirLessons=`).
+    note_strike_losses(view, memory, tuning, state, log);
     state
         .orders
         .retain(|id, _| view.own.iter().any(|object| object.id == *id));
@@ -2799,6 +2803,16 @@ pub(crate) fn think(
         strike_air(
             sim, rules, view, memory, profiles, tuning, state, orders, &strike, &intruders, log,
         );
+        // Ships that hit aircraft keep to the water by the base while it
+        // remembers enemy aircraft (`AirGuardShips=`); the navy goes on
+        // without them.
+        let ship_guard = post_air_guard_ships(
+            sim, view, memory, profiles, tuning, state, orders, &naval, log,
+        );
+        let naval: Vec<&Own> = naval
+            .into_iter()
+            .filter(|ship| !ship_guard.contains(&ship.id))
+            .collect();
         lead_navy(
             sim,
             rules,

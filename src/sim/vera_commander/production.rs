@@ -159,6 +159,9 @@ pub(crate) struct Situation {
     /// The unit that sees through disguises it wants one more of at home
     /// (`SpyWatch=`, [`super::army::spy_watch`]).
     pub detector: Option<InternedId>,
+    /// Its fliers were lost lately at `AIR_LESSON_HOLD` places or more
+    /// (`AirLessons=`): its airfields build no new aircraft.
+    pub hold_jets: bool,
 }
 
 /// Whether a factory keeps a choice worth `worth` beside the best, worth
@@ -833,7 +836,7 @@ pub(crate) fn plan(
             {
                 continue;
             }
-            if profile.airport_bound && airport_bound >= factories.docks {
+            if profile.airport_bound && (airport_bound >= factories.docks || situation.hold_jets) {
                 continue;
             }
             if !buildable(sim, rules, owner, object) {

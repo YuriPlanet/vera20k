@@ -31,24 +31,51 @@ pub(super) fn strike_air(
     } else {
         ready.len() * 2 < strike.len()
     };
-    if min_ready || ready.is_empty() {
+    // Where its fliers were lost lately (`AirLessons=`): its strikes keep
+    // away, go only all together, and need better odds by a step a mark.
+    let marks: Vec<(u16, u16)> = if tuning.air_lessons {
+        air_marks(state, view.frame).collect()
+    } else {
+        Vec::new()
+    };
+    if min_ready || ready.is_empty() || (!marks.is_empty() && ready.len() < strike.len()) {
         return;
     }
     let air = force_of(&ready, profiles);
     // A new airstrike needs a current contact. Remembered anti-air cover
-    // still informs the risk of flying there.
+    // still informs the risk of flying there: within 10 cells, or with
+    // `AirLessons=` within each weapon's reach, if farther.
     const COVER_RADIUS: u16 = 10;
+    let cover_reach = |profile: &Profile| {
+        if tuning.air_lessons {
+            u16::try_from(profile.range.saturating_add(1))
+                .unwrap_or(u16::MAX)
+                .max(COVER_RADIUS)
+        } else {
+            COVER_RADIUS
+        }
+    };
     let mut anti_air_by_cell = BTreeMap::<(u16, u16), Vec<_>>::new();
+    let mut widest = COVER_RADIUS;
     for other in memory.objects.values() {
         if let Some(profile) = profiles.get(other.type_id)
             && profile.hits_air()
         {
+            widest = widest.max(cover_reach(profile));
             anti_air_by_cell
                 .entry(other.cell)
                 .or_default()
                 .push((other, profile));
         }
     }
+    // How near its own buildings its strikes' splash may fall.
+    let splash = ready
+        .iter()
+        .filter_map(|unit| profiles.get(unit.type_id))
+        .map(|profile| profile.splash)
+        .max()
+        .unwrap_or(0)
+        + SPLASH_MARGIN;
     let mut best: Option<(i64, &Seen)> = None;
     for object in &view.seen {
         let id = object.id;
@@ -58,17 +85,17 @@ pub(super) fn strike_air(
         if matches!(profile.kind, Kind::Other) {
             continue;
         }
+        if tuning.air_lessons && strike_spared(view, object.cell, splash, &marks) {
+            continue;
+        }
         // Its anti-aircraft cover.
         let mut cover = Force::default();
         let (x, y) = object.cell;
-        let (top, bottom) = (
-            y.saturating_sub(COVER_RADIUS),
-            y.saturating_add(COVER_RADIUS),
-        );
-        for column in x.saturating_sub(COVER_RADIUS)..=x.saturating_add(COVER_RADIUS) {
+        let (top, bottom) = (y.saturating_sub(widest), y.saturating_add(widest));
+        for column in x.saturating_sub(widest)..=x.saturating_add(widest) {
             for (&cell, defenders) in anti_air_by_cell.range((column, top)..=(column, bottom)) {
-                if distance_sq(cell, object.cell) <= i32::from(COVER_RADIUS).pow(2) {
-                    for &(other, profile) in defenders {
+                for &(other, profile) in defenders {
+                    if distance_sq(cell, object.cell) <= i32::from(cover_reach(profile)).pow(2) {
                         cover.add(other.type_id, profile, other.hp);
                     }
                 }
@@ -77,7 +104,8 @@ pub(super) fn strike_air(
         let anti_air = cover.anti_air_vs(&air, profiles);
         // Strike when the cover's anti-air fire is small next to the strike.
         let odds = ratio(&air, &cover, profiles);
-        if anti_air > 0 && odds * i64::from(tuning.air_percent) < 10000 {
+        let needed = 10000 * (1 + marks.len() as i64);
+        if anti_air > 0 && odds * i64::from(tuning.air_percent) < needed {
             continue;
         }
         let raider = intruders.iter().any(|enemy| enemy.id == id);
@@ -126,6 +154,98 @@ pub(super) fn strike_air(
         state.strike_target = Some(id);
         orders.attack(state, &ready, target);
     }
+}
+
+/// Cells past its strikes' splash (`CellSpread=`) that a target keeps from
+/// its own buildings (`AirLessons=`): a building's middle cell stands up to
+/// two cells from its edge.
+const SPLASH_MARGIN: i32 = 2;
+/// Frames after its order to strike within which a strike aircraft lost
+/// counts as lost on that strike (`AirLessons=`).
+const STRIKE_LOSS_FRAMES: u32 = 1800;
+/// Marks of fliers lost lately from which its airfields build no new
+/// aircraft (`AirLessons=`).
+pub(crate) const AIR_LESSON_HOLD: usize = 2;
+
+/// The places its fliers were lost lately: where its drops failed
+/// (`DropLessons=`) and, with `AirLessons=`, its strikes lost aircraft.
+pub(crate) fn air_marks(state: &ArmyState, frame: u32) -> impl Iterator<Item = (u16, u16)> + '_ {
+    state
+        .drop_fails
+        .iter()
+        .filter(move |&&(_, at)| frame.saturating_sub(at) < DROP_FAIL_FRAMES)
+        .map(|&(cell, _)| cell)
+}
+
+/// Whether its strikes leave the target at `cell` be (`AirLessons=`): one
+/// of its own buildings stands within `splash` cells, or its fliers were
+/// lost within `DROP_FAIL_CELLS` of it lately.
+fn strike_spared(view: &View, cell: (u16, u16), splash: i32, marks: &[(u16, u16)]) -> bool {
+    view.own
+        .iter()
+        .any(|own| own.kind.building() && distance_sq(own.cell, cell) <= splash * splash)
+        || marks
+            .iter()
+            .any(|&mark| distance_sq(mark, cell) <= DROP_FAIL_CELLS * DROP_FAIL_CELLS)
+}
+
+/// With `AirLessons=`, a strike aircraft lost since the last think, ordered
+/// to strike within `STRIKE_LOSS_FRAMES`, while its target still stands
+/// away from its base, marks the target's place as a failed drop does
+/// (`drop_fails`), one mark an aircraft. Runs before the orders of units
+/// that are gone are forgotten.
+pub(super) fn note_strike_losses(
+    view: &View,
+    memory: &Memory,
+    tuning: &BrainTuning,
+    state: &mut ArmyState,
+    log: &mut Vec<String>,
+) {
+    if !tuning.air_lessons {
+        return;
+    }
+    let frame = view.frame;
+    state
+        .drop_fails
+        .retain(|&(_, at)| frame.saturating_sub(at) < DROP_FAIL_FRAMES);
+    let Some(target) = state.strike_target else {
+        return;
+    };
+    // A target it destroyed paid for what it cost.
+    let Some(object) = memory.objects.get(&target) else {
+        return;
+    };
+    let home = tuning.rally_distance + tuning.base_radius;
+    if distance_sq(object.cell, view.base_center) <= home * home {
+        return;
+    }
+    let lost = state
+        .orders
+        .iter()
+        .filter(|&(id, order)| {
+            order.kind == ATTACK
+                && order.target == target
+                && frame.saturating_sub(order.frame) < STRIKE_LOSS_FRAMES
+                && !view.own.iter().any(|own| own.id == *id)
+                && !state.wave.contains(id)
+                && !state.relief.contains(id)
+                && !state.raiders.contains_key(id)
+                && !state
+                    .hunt
+                    .as_ref()
+                    .is_some_and(|hunt| hunt.units.contains(id))
+        })
+        .count();
+    if lost == 0 {
+        return;
+    }
+    for _ in 0..lost {
+        state.drop_fails.push((object.cell, frame));
+    }
+    log.push(format!(
+        "air strike lost {} aircraft over {:?}; its strikes keep away a while",
+        lost, object.cell
+    ));
 }
 
 /// Cells behind the middle of the army that terror drones keep, and how far
@@ -698,8 +818,19 @@ pub(super) fn lead_navy(
         }
         _ => {
             state.naval_target = None;
-            // Guard the water near the base.
-            let home = reachable_near(sim, MovementZone::Water, from, view.base_center, 14)
+            // Guard the water near the base: with `AirGuardShips=`, on its
+            // side towards the enemy aircraft it remembers, else towards the
+            // nearest enemy building.
+            let toward_threat = tuning
+                .air_guard_ships
+                .then(|| home_guard::threat_from(view, memory, profiles, tuning, buildings))
+                .flatten()
+                .and_then(|threat| {
+                    let side = toward(view.base_center, threat, tuning.base_radius);
+                    reachable_near(sim, MovementZone::Water, from, side, 14)
+                });
+            let home = toward_threat
+                .or_else(|| reachable_near(sim, MovementZone::Water, from, view.base_center, 14))
                 .unwrap_or(from);
             let away: Vec<&Own> = naval
                 .iter()
@@ -781,3 +912,7 @@ mod shore_tests {
         assert!(!gathered_by((10, 10), (10, 10), None));
     }
 }
+
+#[cfg(all(test, tests_sim_commander))]
+#[path = "air_lessons_tests.rs"]
+mod air_lessons_tests;

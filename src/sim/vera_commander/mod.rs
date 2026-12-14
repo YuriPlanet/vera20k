@@ -886,6 +886,8 @@ fn think(
             .short()
             .then(|| army::spy_watch::detector(sim, rules, profiles, owner))
             .flatten(),
+        hold_jets: tuning.air_lessons
+            && army::air_marks(&state.army, frame).count() >= army::AIR_LESSON_HOLD,
     };
     // More refineries as the match goes on, what an island base needs, and
     // a radar, battle lab and economy multipliers once the base has its
@@ -1033,7 +1035,19 @@ fn think(
     } else {
         REFINERIES_FIRST
     };
-    state.wanted_building = first_war_factory().or_else(|| {
+    // While the enemy aircraft it remembers near its base outweigh its
+    // anti-aircraft defenses, one more goes ahead of the rest
+    // (`AirDefense=`).
+    let air_defense = || {
+        if !tuning.air_defense || tuning.turtle {
+            return None;
+        }
+        let raid = army::air_raid(&view, &state.memory, profiles, tuning);
+        (raid.value > anti_air_defenses(&view, profiles))
+            .then(|| anti_air_defense(sim, rules, &view, profiles))
+            .flatten()
+    };
+    state.wanted_building = first_war_factory().or_else(air_defense).or_else(|| {
         if refineries >= first_refineries && (tuning.smart_macro || money >= TECH_FIRST_CREDITS) {
             tech().or_else(refinery)
         } else {
@@ -1315,6 +1329,52 @@ fn is_offensive_superweapon_building(
     clippy::too_many_arguments,
     reason = "base tech priority inputs, kept explicit"
 )]
+/// What its standing anti-aircraft defenses cost (`AirDefense=`).
+fn anti_air_defenses(view: &view::View, profiles: &model::Profiles) -> i64 {
+    view.own
+        .iter()
+        .filter(|object| object.kind == model::Kind::Defense)
+        .filter_map(|object| profiles.get(object.type_id))
+        .filter(|profile| profile.hits_air())
+        .map(|profile| i64::from(profile.cost))
+        .sum()
+}
+
+/// The cheapest anti-aircraft defense it may build now, as a BuildingType
+/// index (`AirDefense=`): a base defense that hits aircraft, of a kind
+/// whose site has not failed twice.
+fn anti_air_defense(
+    sim: &Simulation,
+    rules: &RuleSet,
+    view: &view::View,
+    profiles: &model::Profiles,
+) -> Option<i32> {
+    use crate::rules::object_type::ObjectCategory;
+    let house = sim.houses().get(&view.owner)?;
+    rules
+        .type_array_ids(ObjectCategory::Building)
+        .iter()
+        .filter_map(|id| rules.object_in_category(ObjectCategory::Building, id))
+        .filter(|building| building.is_base_defense && !building.wall && !building.gate)
+        .filter(|building| {
+            sim.interner()
+                .get(&building.id)
+                .and_then(|type_id| profiles.get(type_id))
+                .is_some_and(|profile| profile.hits_air())
+        })
+        .filter(|building| {
+            let index = building.base_plan_type_index;
+            !house
+                .base_plan()
+                .nodes()
+                .iter()
+                .any(|node| node.type_or_control == index && node.retry_count >= FAILED_SITES)
+        })
+        .filter(|building| production::buildable(sim, rules, view.owner, building))
+        .min_by_key(|building| (building.cost, building.base_plan_type_index))
+        .map(|building| building.base_plan_type_index)
+}
+
 fn wanted_building(
     sim: &Simulation,
     rules: &RuleSet,
@@ -1525,3 +1585,7 @@ pub(crate) fn mix(sim: &Simulation, force: &model::Force, most: usize) -> String
 
 #[cfg(all(test, tests_sim_commander))]
 mod tests;
+
+#[cfg(all(test, tests_sim_commander))]
+#[path = "air_tests.rs"]
+mod air_tests;

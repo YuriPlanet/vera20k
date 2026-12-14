@@ -171,6 +171,19 @@ pub struct BrainTuning {
     /// its army and none taken from an attack under way. 0: none. Off in
     /// the stable profile; on for the selectable VERA AI.
     pub air_guard_percent: i32,
+    /// With `air_guard_percent`, while it remembers enemy aircraft near its
+    /// base, it keeps ships that hit them on the water by the building
+    /// nearest where it last saw one, out of its navy's attacks; and a navy
+    /// with nothing to attack waits on the water on the side of its base
+    /// towards those aircraft, else towards the nearest enemy building, not
+    /// at the water nearest its base's middle. Off in the stable profile; on
+    /// for the selectable VERA AI (`vera_ai_adaptive.ini`).
+    pub air_guard_ships: bool,
+    /// While enemy aircraft it remembers near its base outweigh its
+    /// anti-aircraft defenses, it wants one more of them: its base plan
+    /// builds its cheapest anti-aircraft defense next. Off in the stable
+    /// profile; on for the selectable VERA AI.
+    pub air_defense: bool,
     /// While an enemy that may build a spy could have one, the most units
     /// that see through disguises (`DetectDisguise=`: attack dogs, Yuri
     /// Clones) it keeps home, apart from its army, covering its key
@@ -233,6 +246,15 @@ pub struct BrainTuning {
     /// A drop's lift follows its way turn by turn, and the commander shuns
     /// for a while a landing where a drop failed or its lift was lost.
     pub drop_lessons: bool,
+    /// Its airfield aircraft weigh a target's anti-aircraft cover by the
+    /// reach of each weapon that covers it, strike nothing whose splash
+    /// would reach its own buildings, and learn from strikes that lost
+    /// aircraft: such a loss over a target that still stands marks the
+    /// place as `drop_lessons` marks a failed drop; while it holds marks its
+    /// strikes shun them, wait for every aircraft, and need better odds,
+    /// and with two or more its airfields build no new aircraft. Off in the
+    /// stable profile; on for the selectable VERA AI.
+    pub air_lessons: bool,
     /// The enemy army it has not seen is counted from units alone: the
     /// army each enemy started with and `EnemySpendPercent=` of what the
     /// house spent other than on buildings, less the enemy units it knows of
@@ -379,6 +401,8 @@ impl Default for BrainTuning {
             guard_percent: 100,
             home_guard_percent: 0,
             air_guard_percent: 0,
+            air_guard_ships: false,
+            air_defense: false,
             spy_watch: 0,
             spy_watch_percent: 25,
             spy_watch_frames: 5400,
@@ -393,6 +417,7 @@ impl Default for BrainTuning {
             fill_carriers: true,
             air_drops: false,
             drop_lessons: true,
+            air_lessons: false,
             hidden_army: false,
             rate_garrisons: true,
             air_front: true,
@@ -467,6 +492,8 @@ impl BrainTuning {
             guard_percent: int("GuardPercent", default.guard_percent).max(0),
             home_guard_percent: int("HomeGuardPercent", default.home_guard_percent).max(0),
             air_guard_percent: int("AirGuardPercent", default.air_guard_percent).max(0),
+            air_guard_ships: section.read_bool("AirGuardShips", default.air_guard_ships),
+            air_defense: section.read_bool("AirDefense", default.air_defense),
             spy_watch: int("SpyWatch", default.spy_watch).max(0),
             spy_watch_percent: int("SpyWatchPercent", default.spy_watch_percent).max(0),
             spy_watch_frames: int("SpyWatchFrames", default.spy_watch_frames).max(0),
@@ -481,6 +508,7 @@ impl BrainTuning {
             fill_carriers: section.read_bool("FillCarriers", default.fill_carriers),
             air_drops: section.read_bool("AirDrops", default.air_drops),
             drop_lessons: section.read_bool("DropLessons", default.drop_lessons),
+            air_lessons: section.read_bool("AirLessons", default.air_lessons),
             hidden_army: section.read_bool("HiddenArmy", default.hidden_army),
             rate_garrisons: section.read_bool("RateGarrisons", default.rate_garrisons),
             air_front: section.read_bool("AirFront", default.air_front),
@@ -980,6 +1008,33 @@ mod tests {
         assert_eq!(out_of_range.brain_tuning().save_for_best, 100);
         let negative = VeraAiRules::from_text("[VeraAIBrain]\nSaveForBest=-3\n");
         assert_eq!(negative.brain_tuning().save_for_best, 0);
+    }
+
+    /// The anti-aircraft ships, the wanted anti-aircraft defense and the
+    /// air strikes' lessons are VERA AI's: the historical commanders keep
+    /// playing without them, so their replays and saves stay as they were.
+    #[test]
+    fn air_defense_lessons_are_on_for_vera_ai_only() {
+        let keys = |tuning: &BrainTuning| {
+            (
+                tuning.air_guard_ships,
+                tuning.air_defense,
+                tuning.air_lessons,
+            )
+        };
+        assert_eq!(keys(&BrainTuning::default()), (false, false, false));
+        assert_eq!(
+            keys(VeraAiRules::built_in().brain_tuning()),
+            (false, false, false)
+        );
+        assert_eq!(
+            keys(VeraAiRules::adaptive_settings(None).brain_tuning()),
+            (true, true, true)
+        );
+        let on = VeraAiRules::from_text(
+            "[VeraAIBrain]\nAirGuardShips=yes\nAirDefense=yes\nAirLessons=yes\n",
+        );
+        assert_eq!(keys(on.brain_tuning()), (true, true, true));
     }
 
     #[test]

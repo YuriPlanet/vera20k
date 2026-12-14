@@ -545,8 +545,8 @@ const LIFT_CHECK_FRAMES: u32 = 300;
 /// `VIRUS`=12) and dogs (`ADOG`=0) while keeping GIs, GGIs, SEALs, Tanya,
 /// Chrono Legionnaires, Flak Troopers, Initiates, and Brutes.
 pub(crate) const DROP_MIN_BUILDING_RATE: i64 = 50;
-const DROP_FAIL_FRAMES: u32 = 5400;
-const DROP_FAIL_CELLS: i32 = 8;
+pub(super) const DROP_FAIL_FRAMES: u32 = 5400;
+pub(super) const DROP_FAIL_CELLS: i32 = 8;
 
 /// Deterministic per-window roll in `0..100` deciding whether the commander
 /// initiates a Nighthawk combat drop in this window.
@@ -1291,7 +1291,7 @@ pub(super) fn air_drops(
     state
         .drop_fails
         .retain(|&(_, at)| frame.saturating_sub(at) < DROP_FAIL_FRAMES);
-    if !tuning.drop_lessons {
+    if !tuning.drop_lessons && !tuning.air_lessons {
         state.drop_fails.clear();
     }
     let mut shot_down = Vec::new();
