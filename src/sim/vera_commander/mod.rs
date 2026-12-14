@@ -28,6 +28,7 @@
 //! [`HouseState::plays_commander`]: crate::sim::house_state::HouseState::plays_commander
 
 mod army;
+mod crew_plan;
 mod groups;
 mod harvester_route;
 pub(crate) mod model;
@@ -1753,6 +1754,10 @@ pub(crate) fn mix(sim: &Simulation, force: &model::Force, most: usize) -> String
                     sim.interner().resolve(rider),
                     sim.interner().resolve(carrier)
                 ),
+                model::Part::Hull(carrier) => format!("{}(hull)", sim.interner().resolve(carrier)),
+                model::Part::AirHull(carrier) => {
+                    format!("{}(air-hull)", sim.interner().resolve(carrier))
+                }
             };
             (count, name)
         })

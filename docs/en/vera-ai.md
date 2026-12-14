@@ -505,7 +505,14 @@ fall between two of those think together on the next one.
   does, and stays with its army (`Garrison=`). Infantry boards its Battle
   Fortresses and IFVs where it adds more to the army from inside, picked
   for the enemy it knows, and engineers ride in IFVs behind the tanks to
-  mend them (`FillCarriers=`). Its Terror Drones wait behind the army, out
+  mend them (`FillCarriers=`). VERA AI (`CrewPlan=yes` in
+  `vera_ai_adaptive.ini`; the historical commanders keep it off) weighs a
+  seat in an IFV against walking beside it as though the IFV fired nothing,
+  and walking infantry by its speed's share of the carrier's: what an IFV's
+  missiles give up to its gunner is for its anti-aircraft and unit mix to
+  answer, so a Sniper or a GI boards its IFV against tanks and aircraft too,
+  and the factories pair a carrier only with infantry that would board it.
+  Its Terror Drones wait behind the army, out
   of reach of the defenses it knows, and go for the vehicles that come near
   (`HoldDrones=`). Two to six of its fast vehicles hunt enemy miners,
   refineries and small groups out of the defenses' reach and far from the
@@ -889,6 +896,9 @@ All eight undecided games against the previous VERA AI were played as Yuri.
   `mod.rs` runs each think and keeps its `CommanderState` in the house, so a
   save keeps it. The thinks share one table of every type's profile
   (`ProfilesCache`), kept until the rules or the interned types change. `BrainTuning` in `vera_ai.rs` reads `[VeraAIBrain]`.
+- `src/sim/vera_commander/crew_plan.rs`: what infantry adds aboard a carrier
+  it fires from, weighed alike where it boards (`army.rs`, `fill_carriers`)
+  and where the factories plan a crew (`CrewPlan=`).
 - `src/sim/vera_commander/paradrop.rs`: where VERA AI drops its paratroopers
   (`ParaDrops=`); `commander_bridge::commander_drops_paradrops` keeps the
   House AI from dropping them too.

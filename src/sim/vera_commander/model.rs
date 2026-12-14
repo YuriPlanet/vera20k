@@ -805,6 +805,42 @@ impl Profile {
                 .is_some()
     }
 
+    /// The same unit firing nothing: its armor, health, cost and speed
+    /// alone, and the infantry it runs over.
+    pub(crate) fn hull(&self) -> Self {
+        let mut hull = self.clone();
+        hull.vs_ground = [0; ARMORS];
+        hull.vs_plain = [0; ARMORS];
+        hull.vs_air = [0; ARMORS];
+        hull.sortie = [0; ARMORS];
+        hull.repair = [0; ARMORS];
+        hull.deployed_vs = [0; ARMORS];
+        hull.deployed_vs_air = [0; ARMORS];
+        hull.walking_vs = [0; ARMORS];
+        hull.walking_vs_air = [0; ARMORS];
+        hull.range = 0;
+        hull.ground_range = 0;
+        hull.air_range = 0;
+        hull.deployed_range = 0;
+        hull.repair_range = 0;
+        hull.splash = 0;
+        hull.siege_range = 0;
+        hull.bridge_blow = 0;
+        hull.parasite = false;
+        hull.drains_buildings = false;
+        hull
+    }
+
+    /// The same unit firing only at aircraft: its armor, health, cost, speed,
+    /// and anti-aircraft fire alone (`CrewPlan=`, `crew_plan`).
+    pub(crate) fn air_hull(&self) -> Self {
+        let mut hull = self.hull();
+        hull.vs_air = self.vs_air;
+        hull.air_range = self.air_range;
+        hull.range = self.air_range;
+        hull
+    }
+
     pub(crate) fn hits_ground(&self) -> bool {
         self.vs_ground.iter().any(|&value| value > 0)
     }
@@ -887,6 +923,11 @@ pub(crate) struct Profiles {
     /// fires out of each `OpenTopped=` carrier ([`Profile::riding`]).
     gunners: BTreeMap<(InternedId, InternedId), Profile>,
     riders: BTreeMap<(InternedId, InternedId), Profile>,
+    /// Each `Gunner=` carrier's profile as a hull that fires nothing
+    /// ([`Part::Hull`]), and for one that hits aircraft, firing only at
+    /// aircraft ([`Part::AirHull`]).
+    hulls: BTreeMap<InternedId, Profile>,
+    air_hulls: BTreeMap<InternedId, Profile>,
     // Estimate enemy occupants from the pip a player sees. Types with the
     // same pip are indistinguishable, so use one representative for each.
     pub(crate) occupant_by_pip: BTreeMap<u32, InternedId>,
@@ -918,7 +959,16 @@ impl Profiles {
             .collect();
         let mut gunners = BTreeMap::new();
         let mut riders = BTreeMap::new();
+        let mut hulls = BTreeMap::new();
+        let mut air_hulls = BTreeMap::new();
         for &(carrier_id, carrier) in objects.iter().filter(|(_, object)| object.passengers > 0) {
+            if carrier.gunner {
+                let profile = Profile::of(carrier, rules);
+                if profile.hits_air() {
+                    air_hulls.insert(carrier_id, profile.air_hull());
+                }
+                hulls.insert(carrier_id, profile.hull());
+            }
             for &(member_id, member) in &infantry {
                 if carrier.gunner
                     && let Some(profile) = Profile::with_gunner(carrier, member, rules)
@@ -956,6 +1006,8 @@ impl Profiles {
             by_type,
             gunners,
             riders,
+            hulls,
+            air_hulls,
             occupant_by_pip,
             focus_fire: true,
             own_fire: 100,
@@ -1000,6 +1052,8 @@ impl Profiles {
             Part::Plain(type_id) => self.by_type.get(&type_id),
             Part::Gunner(carrier, gunner) => self.gunners.get(&(carrier, gunner)),
             Part::Rider(carrier, rider) => self.riders.get(&(carrier, rider)),
+            Part::Hull(carrier) => self.hulls.get(&carrier),
+            Part::AirHull(carrier) => self.air_hulls.get(&carrier),
         }
     }
 }
@@ -1019,6 +1073,15 @@ pub(crate) enum Part {
     /// its health: its health counts as long as the carrier's does, behind
     /// the carrier's armor.
     Rider(InternedId, InternedId),
+    /// A `Gunner=` carrier as a hull that fires nothing ([`Profile::hull`]):
+    /// where a gunner's place is weighed, the carrier counts for its armor
+    /// and health alone (`CrewPlan=`, `crew_plan`).
+    Hull(InternedId),
+    /// A `Gunner=` anti-aircraft carrier firing only at aircraft
+    /// ([`Profile::air_hull`]): kept beside a ground-only gunner so boarding
+    /// does not disarm an anti-aircraft carrier when the army needs its
+    /// anti-aircraft fire (`CrewPlan=`, `crew_plan`).
+    AirHull(InternedId),
 }
 
 /// What a force holds of one part: objects in hundredths, their health, and
@@ -1148,6 +1211,18 @@ impl Force {
 
     pub(crate) fn is_empty(&self) -> bool {
         self.hp <= 0
+    }
+
+    /// Whether `attacker` deals positive damage to at least one living part
+    /// of this force.
+    pub(crate) fn hit_by(&self, attacker: &Profile, profiles: &Profiles) -> bool {
+        self.parts.iter().any(|(&part, share)| {
+            share.count > 0
+                && share.hp > 0
+                && profiles
+                    .part(part)
+                    .is_some_and(|their| attacker.rate_vs(their) > 0)
+        })
     }
 
     /// The parts of it that take part in a fight with `other`: those that
