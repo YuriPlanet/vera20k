@@ -1423,6 +1423,13 @@ impl SkirmishCapture {
         };
         let panel_map = {
             let owners = host.owners_mut();
+            owners
+                .settings
+                .set_menu_level(crate::util::play_profiles::MenuLevel::Full);
+            owners
+                .frontend
+                .skirmish_shell_state
+                .set_menu_plan(crate::util::play_profiles::MenuPlan::full());
             let panel_map = owners.frontend.skirmish_shell_state.panel_map();
             let button = crate::app::frontend::shell_layout::skirmish_layout(
                 owners.renderer,
@@ -2629,6 +2636,9 @@ impl SkirmishCapture {
                 "settings visible on the opening pause menu"
             );
             if target != Target::Menu {
+                host.owners_mut()
+                    .settings
+                    .set_menu_level(crate::util::play_profiles::MenuLevel::Full);
                 let rect = layout
                     .button(PauseMenuButton::GameControls)
                     .context("missing Game Controls")?;

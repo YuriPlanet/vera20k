@@ -527,6 +527,9 @@ impl RestartCapture {
         use crate::ui::shell::pause_menu::PauseMenuButton;
         let menu = abort_return::current_pause_layout(host).context("campaign pause menu")?;
         ensure!(menu.page_column().is_empty(), "opening menu shows tabs");
+        host.owners_mut()
+            .settings
+            .set_menu_level(crate::util::play_profiles::MenuLevel::Full);
         let rect = menu
             .button(PauseMenuButton::GameControls)
             .context("Game Controls")?;

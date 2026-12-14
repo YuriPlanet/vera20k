@@ -42,7 +42,7 @@ pub const ROW_TEXT_INSET: i32 = 4;
 pub const TITLE_KEY: &str = "VERA:Profiles";
 pub const BUTTON_HELP_KEY: &str = "VERA:ProfilesHelp";
 pub const LIST_PROMPT_KEY: &str = "VERA:ProfilesPrompt";
-pub const CUSTOMIZE_SKIRMISH_PROMPT_KEY: &str = "VERA:ProfilesCustomizeSkirmishPrompt";
+pub const CUSTOMIZE_MENUS_PROMPT_KEY: &str = "VERA:ProfilesCustomizeMenusPrompt";
 pub const CUSTOMIZE_SETTINGS_PROMPT_KEY: &str = "VERA:ProfilesCustomizeSettingsPrompt";
 
 /// Right-column stacked actions (up to 7 slots) plus Back.

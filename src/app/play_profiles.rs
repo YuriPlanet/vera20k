@@ -6,10 +6,13 @@
 use std::path::Path;
 
 use crate::app::persistence::options_profile::RetailOptionsProfile;
-use crate::app::persistence::play_profiles::list_profiles_with_live;
+use crate::app::persistence::play_profiles::{
+    displayed_setting_value, list_profiles_with_live,
+};
 use crate::skirmish_launch::SessionOptions;
 use crate::util::play_profiles::{
-    ActiveModProfile, PlayProfile, SETTING_SPECS, SettingCategory, SettingSpec,
+    ActiveModProfile, DEFAULT_PROFILE_ID, FeatureGroup, MenuPlan, OptionsControlKey, PlayProfile,
+    SETTING_SPECS, SettingCategory, SettingSpec, UiElement, is_modified_from_default,
 };
 
 /// Where closing the Play Profiles page returns the player.
@@ -33,11 +36,48 @@ pub enum PlayProfilesMode {
 /// Active sub-view inside Customize mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum CustomizeTab {
-    /// Simple 1-click Show / Hide checklist for Skirmish Game Options.
+    /// Simple 1-click Show / Hide checklist for menu feature groups and individual controls.
     #[default]
-    SkirmishMenu,
+    Menus,
     /// Searchable 1-click On / Off / choice list for portable settings.
     Settings,
+}
+
+/// One row shown in the Customize → Menus checklist.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MenuRow {
+    Group(FeatureGroup),
+    Element(UiElement),
+}
+
+impl MenuRow {
+    pub const fn label_key(self) -> &'static str {
+        match self {
+            Self::Group(group) => group.label_key(),
+            Self::Element(element) => element.label_key(),
+        }
+    }
+
+    pub const fn help_key(self) -> &'static str {
+        match self {
+            Self::Group(group) => group.help_key(),
+            Self::Element(element) => element.help_key(),
+        }
+    }
+
+    pub const fn is_group(self) -> bool {
+        matches!(self, Self::Group(_))
+    }
+}
+
+/// Ordered list of all Customize → Menus rows: 9 coarse feature groups followed
+/// by every individual control pin.
+pub fn menu_rows() -> Vec<MenuRow> {
+    FeatureGroup::ALL
+        .into_iter()
+        .map(MenuRow::Group)
+        .chain(UiElement::ALL.into_iter().map(MenuRow::Element))
+        .collect()
 }
 
 /// Category filter active in Customize → Settings mode.
@@ -45,14 +85,16 @@ pub enum CustomizeTab {
 pub enum CategoryFilter {
     #[default]
     All,
+    Changed,
     Only(SettingCategory),
 }
 
 impl CategoryFilter {
-    /// Cycle `All -> SkirmishRules -> HudAndWidgets -> Visuals -> Controls -> All`.
+    /// Cycle `All -> Changed -> SkirmishRules -> HudAndWidgets -> Visuals -> Controls -> All`.
     pub const fn next(self) -> Self {
         match self {
-            Self::All => Self::Only(SettingCategory::SkirmishRules),
+            Self::All => Self::Changed,
+            Self::Changed => Self::Only(SettingCategory::SkirmishRules),
             Self::Only(SettingCategory::SkirmishRules) => Self::Only(SettingCategory::HudAndWidgets),
             Self::Only(SettingCategory::HudAndWidgets) => Self::Only(SettingCategory::Visuals),
             Self::Only(SettingCategory::Visuals) => Self::Only(SettingCategory::Controls),
@@ -63,13 +105,14 @@ impl CategoryFilter {
     pub const fn label_key(self) -> &'static str {
         match self {
             Self::All => "VERA:ProfileCategoryAll",
+            Self::Changed => "VERA:ProfileCategoryChanged",
             Self::Only(category) => category.label_key(),
         }
     }
 
-    pub fn matches(self, category: SettingCategory) -> bool {
+    pub fn matches_category(self, category: SettingCategory) -> bool {
         match self {
-            Self::All => true,
+            Self::All | Self::Changed => true,
             Self::Only(wanted) => wanted == category,
         }
     }
@@ -112,7 +155,7 @@ impl PlayProfiles {
         self.open = true;
         self.return_to = return_to;
         self.mode = PlayProfilesMode::List;
-        self.customize_tab = CustomizeTab::SkirmishMenu;
+        self.customize_tab = CustomizeTab::Menus;
         self.editing = None;
         self.editing_is_active = false;
         self.category = CategoryFilter::All;
@@ -190,7 +233,7 @@ impl PlayProfiles {
         self.editing = Some(profile);
         self.editing_is_active = is_active;
         self.mode = PlayProfilesMode::Customize;
-        self.customize_tab = CustomizeTab::SkirmishMenu;
+        self.customize_tab = CustomizeTab::Menus;
         self.category = CategoryFilter::All;
         self.search.clear();
         self.renaming_id = None;
@@ -338,14 +381,98 @@ impl PlayProfiles {
         double
     }
 
-    /// Return the filtered list of [`SettingSpec`] rows for the active Customize tab.
-    pub fn filtered_specs(&self, label_of: impl Fn(&'static str) -> String) -> Vec<&'static SettingSpec> {
+    /// Base [`MenuPlan`] underneath `profile_id`'s overlay (`MenuLevel` alone
+    /// for `Default`, or `MenuLevel` + `Default`'s overlay for any other profile).
+    pub fn base_menu_plan_for(
+        &self,
+        profile_id: &str,
+        options: &RetailOptionsProfile,
+    ) -> MenuPlan {
+        if profile_id.eq_ignore_ascii_case(DEFAULT_PROFILE_ID) {
+            return MenuPlan::from_level(options.menu_level());
+        }
+        match self
+            .profiles
+            .iter()
+            .find(|p| p.id.eq_ignore_ascii_case(DEFAULT_PROFILE_ID))
+        {
+            Some(default_profile) => {
+                MenuPlan::resolve(options.menu_level(), &[&default_profile.visible])
+            }
+            None => MenuPlan::from_level(options.menu_level()),
+        }
+    }
+
+    /// Preview [`MenuPlan`] if `profile` were active at the current [`MenuLevel`].
+    pub fn preview_menu_plan_for(
+        &self,
+        profile: &PlayProfile,
+        options: &RetailOptionsProfile,
+    ) -> MenuPlan {
+        let mut plan = if profile.id.eq_ignore_ascii_case(DEFAULT_PROFILE_ID) {
+            MenuPlan::resolve(options.menu_level(), &[&profile.visible])
+        } else {
+            match self
+                .profiles
+                .iter()
+                .find(|p| p.id.eq_ignore_ascii_case(DEFAULT_PROFILE_ID))
+            {
+                Some(default_profile) => MenuPlan::resolve(
+                    options.menu_level(),
+                    &[&default_profile.visible, &profile.visible],
+                ),
+                None => MenuPlan::resolve(options.menu_level(), &[&profile.visible]),
+            }
+        };
+        if cfg!(target_os = "android") {
+            plan.surface_element(UiElement::Options(OptionsControlKey::ExtensionsPage));
+        }
+        plan
+    }
+
+    /// Base [`MenuPlan`] underneath the currently edited profile.
+    pub fn editing_base_menu_plan(&self, options: &RetailOptionsProfile) -> MenuPlan {
+        match self.editing.as_ref() {
+            Some(editing) => self.base_menu_plan_for(&editing.id, options),
+            None => MenuPlan::from_level(options.menu_level()),
+        }
+    }
+
+    /// Live preview [`MenuPlan`] for the currently edited profile.
+    pub fn editing_preview_menu_plan(&self, options: &RetailOptionsProfile) -> MenuPlan {
+        match self.editing.as_ref() {
+            Some(editing) => self.preview_menu_plan_for(editing, options),
+            None => MenuPlan::from_level(options.menu_level()),
+        }
+    }
+
+    /// Return the filtered list of [`SettingSpec`] rows for Customize → Settings.
+    pub fn filtered_specs(
+        &self,
+        options: &RetailOptionsProfile,
+        skirmish: &SessionOptions,
+        label_of: impl Fn(&'static str) -> String,
+    ) -> Vec<&'static SettingSpec> {
+        if self.customize_tab != CustomizeTab::Settings {
+            return Vec::new();
+        }
         let query = self.search.trim().to_ascii_lowercase();
+        let editing = self.editing.as_ref();
+        let editing_is_active = self.editing_is_active;
         SETTING_SPECS
             .iter()
-            .filter(|spec| match self.customize_tab {
-                CustomizeTab::SkirmishMenu => spec.skirmish_control.is_some(),
-                CustomizeTab::Settings => self.category.matches(spec.category),
+            .filter(|spec| match self.category {
+                CategoryFilter::Changed => {
+                    let has_override =
+                        editing.is_some_and(|profile| profile.settings.contains_key(spec.key));
+                    let live_modified = editing_is_active
+                        && editing.is_some_and(|profile| {
+                            let val = displayed_setting_value(profile, true, spec, options, skirmish);
+                            is_modified_from_default(spec, &val)
+                        });
+                    has_override || live_modified
+                }
+                other => other.matches_category(spec.category),
             })
             .filter(|spec| {
                 if query.is_empty() {
@@ -368,47 +495,56 @@ mod tests {
     use super::*;
 
     #[test]
-    fn customize_filtering_matches_category_and_search_query() {
+    fn customize_filtering_matches_changed_category_and_search_query() {
         let mut state = PlayProfiles::default();
-        let options = RetailOptionsProfile::default();
+        let mut options = RetailOptionsProfile::default();
         let skirmish = SessionOptions::default();
+        options.tick_box(
+            crate::ui::main_menu_dialogs::options::LauncherCheckboxId::RightClickOrders,
+            true,
+        );
         state.open(None, None, &options, &skirmish, PlayProfilesReturn::Options);
         assert!(state.is_open());
         assert_eq!(state.profiles().len(), 3);
         assert!(state.enter_customize(0, true));
         assert_eq!(state.mode(), PlayProfilesMode::Customize);
         assert!(state.editing_is_active());
-        assert_eq!(state.customize_tab(), CustomizeTab::SkirmishMenu);
+        assert_eq!(state.customize_tab(), CustomizeTab::Menus);
         assert!(!state.shows_edit_box());
-
-        let skirmish_menu = state.filtered_specs(|k| k.to_owned());
         assert_eq!(
-            skirmish_menu.len(),
-            crate::util::play_profiles::SkirmishControlKey::ALL.len()
+            menu_rows().len(),
+            FeatureGroup::ALL.len() + UiElement::TOTAL_COUNT
         );
-        assert!(skirmish_menu.iter().all(|s| s.skirmish_control.is_some()));
 
         state.set_customize_tab(CustomizeTab::Settings);
         assert!(state.shows_edit_box());
-        let all = state.filtered_specs(|k| k.to_owned());
+        let all = state.filtered_specs(&options, &skirmish, |k| k.to_owned());
         assert_eq!(all.len(), SETTING_SPECS.len());
 
+        // First cycle lands on Changed, showing only live/profile non-default settings.
+        state.cycle_category();
+        assert_eq!(state.category(), CategoryFilter::Changed);
+        let changed = state.filtered_specs(&options, &skirmish, |k| k.to_owned());
+        assert_eq!(changed.len(), 1);
+        assert_eq!(changed[0].key, "RightClickOrders");
+
+        // Next cycle lands on SkirmishRules.
         state.cycle_category();
         assert_eq!(
             state.category(),
             CategoryFilter::Only(SettingCategory::SkirmishRules)
         );
-        let skirmish = state.filtered_specs(|k| k.to_owned());
-        assert!(skirmish
+        let skirmish_specs = state.filtered_specs(&options, &skirmish, |k| k.to_owned());
+        assert!(skirmish_specs
             .iter()
             .all(|s| s.category == SettingCategory::SkirmishRules));
-        assert!(!skirmish.is_empty());
+        assert!(!skirmish_specs.is_empty());
 
         state.set_search("crate".to_owned());
-        let crates = state.filtered_specs(|k| k.to_owned());
+        let crates = state.filtered_specs(&options, &skirmish, |k| k.to_owned());
         assert!(crates.iter().any(|s| s.key == "UpgradeCrateLimit"));
         assert!(crates.iter().any(|s| s.key == "ExtraUpgradeCrates"));
-        assert!(crates.len() < skirmish.len());
+        assert!(crates.len() < skirmish_specs.len());
 
         assert_eq!(state.leave_customize().as_deref(), Some("default"));
         assert_eq!(state.mode(), PlayProfilesMode::List);
@@ -456,5 +592,7 @@ mod tests {
             Some(crate::util::play_profiles::MOD_PROFILE_ID)
         );
         assert!(!state.begin_rename(0));
+        assert!(state.enter_customize(0, true));
+        assert_eq!(state.customize_tab(), CustomizeTab::Menus);
     }
 }

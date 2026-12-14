@@ -1545,6 +1545,7 @@ impl App {
                 );
                 super::shell_main_menu::open_launcher_options_dialog(
                     &state.platform,
+                    &state.config,
                     &state.renderer,
                     &mut state.shell_art,
                     &mut state.frontend.chrome,
@@ -1808,6 +1809,7 @@ impl App {
             ))
             || Self::shell_menu_key(
                 &state.platform,
+                &state.config,
                 &state.renderer,
                 &mut state.shell_art,
                 &mut state.frontend,
@@ -2047,6 +2049,14 @@ impl App {
                             code,
                             text,
                         );
+                        if state.frontend.skirmish_shell_state.setups_browser().is_none() {
+                            crate::app::persistence::play_profiles::refresh_skirmish_profile_choices(
+                                state.config.game_config().map(|cfg| cfg.paths.settings_dir()),
+                                state.config.active_mod_profile(),
+                                &mut state.frontend.skirmish_shell_state,
+                                &state.settings,
+                            );
+                        }
                         play_ui_sounds(
                             crate::app::shell_rules::active_rules(
                                 crate::app::shell_rules::RulesSource::of(
@@ -2533,6 +2543,8 @@ impl App {
                         state.frontend.chrome.screen(),
                         &state.settings,
                         dialog.category(),
+                        dialog.menu_plan(),
+                        dialog.has_installed_mods(),
                     );
                     dialog.shell_mouse_wheel(lines, x, y, &layout);
                     Self::dispatch_launcher_options_output(state, dialog);

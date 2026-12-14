@@ -708,13 +708,13 @@ pub fn close_skirmish_game_options(
     {
         log::warn!("Failed to persist Skirmish Game Options to VERA.INI: {error}");
     }
+    crate::app::persistence::play_profiles::refresh_skirmish_profile_choices(
+        config.game_config().map(|cfg| cfg.paths.settings_dir()),
+        config.active_mod_profile(),
+        skirmish_shell,
+        settings,
+    );
     if let Some(name) = forked_name {
-        crate::app::persistence::play_profiles::refresh_skirmish_profile_choices(
-            config.game_config().map(|cfg| cfg.paths.settings_dir()),
-            config.active_mod_profile(),
-            skirmish_shell,
-            settings,
-        );
         let notice = crate::i18n::tr_fill("VERA:ProfileNoticeCloned", &[("name", &name)]);
         skirmish_shell.statics_mut().hover(&notice, Instant::now());
     } else {
@@ -1934,6 +1934,25 @@ pub fn blur_player_name(controller: &mut DialogController) {
     controller.focus_control(page, None);
 }
 
+fn profile_choice_hover_help(
+    target: Option<crate::ui::skirmish_shell::SkirmishHoverTarget>,
+    skirmish_shell: &SkirmishShellState,
+) -> Option<String> {
+    use crate::ui::skirmish_shell::{SkirmishComboId, SkirmishComboItem, SkirmishHoverTarget};
+    match target {
+        Some(SkirmishHoverTarget::ComboItem {
+            id: SkirmishComboId::ProfileMenu,
+            item: SkirmishComboItem::ProfileChoice(index),
+        }) => skirmish_shell
+            .profile_choices()
+            .get(index)
+            .map(|choice| choice.description.trim())
+            .filter(|desc| !desc.is_empty())
+            .map(str::to_owned),
+        _ => None,
+    }
+}
+
 pub fn update_skirmish_shell_status_help(
     window: &crate::app::state::PlatformWindow,
     shell_art: &ShellArt,
@@ -1952,14 +1971,16 @@ pub fn update_skirmish_shell_status_help(
     let entries = maps.catalog().shell_maps();
     let root = dialogs.root_in(page::DIALOG);
     let target = page::hover_target(gui, root, skirmish_shell, entries, x, y);
-    let key = target.and_then(|target| {
-        crate::ui::skirmish_shell::status_help_key_for_hover_with_catalog(
-            target,
-            Some(&skirmish_shell.country_catalog()),
-        )
+    let text = profile_choice_hover_help(target, skirmish_shell).unwrap_or_else(|| {
+        let key = target.and_then(|target| {
+            crate::ui::skirmish_shell::status_help_key_for_hover_with_catalog(
+                target,
+                Some(&skirmish_shell.country_catalog()),
+            )
+        });
+        let preview = target == Some(SkirmishHoverTarget::MapPreview0x468);
+        status_help(shell_art, strings, key, preview)
     });
-    let preview = target == Some(SkirmishHoverTarget::MapPreview0x468);
-    let text = status_help(shell_art, strings, key, preview);
     if skirmish_shell.statics_mut().hover(&text, Instant::now()) {
         window.request_redraw();
     }
@@ -2157,6 +2178,7 @@ pub fn skirmish_page_pointer(
         strings,
     );
     let (x, y) = input.cursor_px();
+    let before_bases = skirmish_shell.session().bases;
     let (cues, action) = crate::ui::skirmish_shell::page::pointer(
         dialogs,
         skirmish_shell,
@@ -2167,6 +2189,14 @@ pub fn skirmish_page_pointer(
         x,
         y,
     );
+    if skirmish_shell.session().bases != before_bases {
+        crate::app::persistence::play_profiles::refresh_skirmish_profile_choices(
+            config.game_config().map(|cfg| cfg.paths.settings_dir()),
+            config.active_mod_profile(),
+            skirmish_shell,
+            options_profile,
+        );
+    }
     sounds.extend(cues.into_iter().map(UiSound::from));
     match skirmish_shell.menu_pick() {
         Some(crate::ui::skirmish_shell::MenuPick::Profile(index)) => {
@@ -2587,6 +2617,60 @@ mod tests {
         assert!(
             !should_rescan_skirmish_catalog(&client_assets),
             "ClientInstall catalogs stay static so downloaded Online maps survive Choose Map reopen"
+        );
+    }
+
+    #[test]
+    fn profile_choice_hover_help_uses_description_and_falls_back_when_empty() {
+        use crate::ui::skirmish_shell::{
+            SkirmishComboId, SkirmishComboItem, SkirmishHoverTarget, SkirmishProfileChoice,
+        };
+        let mut state = SkirmishShellState::default();
+        state.set_profile_choices(vec![
+            SkirmishProfileChoice {
+                id: "default".into(),
+                label: "Default".into(),
+                description: "  Standard settings.  ".into(),
+                description_key: Some("VERA:ProfileDescDefault"),
+                active: true,
+            },
+            SkirmishProfileChoice {
+                id: "custom-blank".into(),
+                label: "Custom".into(),
+                description: "   ".into(),
+                description_key: None,
+                active: false,
+            },
+        ]);
+        assert_eq!(
+            profile_choice_hover_help(
+                Some(SkirmishHoverTarget::ComboItem {
+                    id: SkirmishComboId::ProfileMenu,
+                    item: SkirmishComboItem::ProfileChoice(0),
+                }),
+                &state,
+            ),
+            Some("Standard settings.".into())
+        );
+        assert_eq!(
+            profile_choice_hover_help(
+                Some(SkirmishHoverTarget::ComboItem {
+                    id: SkirmishComboId::ProfileMenu,
+                    item: SkirmishComboItem::ProfileChoice(1),
+                }),
+                &state,
+            ),
+            None
+        );
+        assert_eq!(
+            profile_choice_hover_help(
+                Some(SkirmishHoverTarget::ComboItem {
+                    id: SkirmishComboId::ProfileMenu,
+                    item: SkirmishComboItem::CustomizeProfiles,
+                }),
+                &state,
+            ),
+            None
         );
     }
 }

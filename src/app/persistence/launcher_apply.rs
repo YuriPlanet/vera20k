@@ -243,6 +243,17 @@ fn apply_box(
         C::ExperimentalMaster | C::PerFactoryQueues => {
             process_assets.set_per_factory_queues(settings.effective_per_factory_queues());
         }
+        // Persist `[VERA] MenuLevel=` right away so quitting or returning to
+        // Skirmish keeps the player's Simple/Full toggle immediately.
+        C::ShowAllVeraOptions => {
+            crate::app::persistence::options::persist_options_profile(config, settings);
+            crate::app::persistence::play_profiles::refresh_skirmish_profile_choices(
+                config.game_config().map(|cfg| cfg.paths.settings_dir()),
+                config.active_mod_profile(),
+                &mut frontend.skirmish_shell_state,
+                settings,
+            );
+        }
         _ => {}
     }
 }
@@ -384,6 +395,12 @@ pub(crate) fn dispatch_launcher_parent_result(
     match result {
         LauncherParentResult::Back | LauncherParentResult::Terminal => {
             persist_options_profile_mut(config, settings);
+            crate::app::persistence::play_profiles::refresh_skirmish_profile_choices(
+                config.game_config().map(|cfg| cfg.paths.settings_dir()),
+                config.active_mod_profile(),
+                &mut frontend.skirmish_shell_state,
+                settings,
+            );
         }
         LauncherParentResult::Keyboard => {
             use crate::ui::shell::keyboard::KeyboardParent;
@@ -410,6 +427,7 @@ pub(crate) fn dispatch_launcher_parent_result(
             if frontend.main_menu.keyboard_dialog().is_none() {
                 crate::app::shell_main_menu::open_launcher_options_dialog(
                     platform,
+                    config,
                     renderer,
                     shell_art,
                     &mut frontend.chrome,

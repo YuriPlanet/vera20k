@@ -235,16 +235,22 @@ pub fn render_launcher_options(
     destination: &wgpu::Texture,
 ) -> anyhow::Result<()> {
     let now = Instant::now();
-    let category = main_menu
-        .options_dialog()
-        .expect("launcher active")
-        .category();
+    let (category, plan, has_mods) = {
+        let dialog = main_menu.options_dialog().expect("launcher active");
+        (
+            dialog.category(),
+            dialog.menu_plan(),
+            dialog.has_installed_mods(),
+        )
+    };
     let layout = crate::app::frontend::shell_layout::launcher_options_layout(
         platform,
         renderer,
         chrome.screen(),
         settings,
         category,
+        plan,
+        has_mods,
     );
     if let Some(dialog) = main_menu.options_dialog_mut() {
         dialog.shell_sync(&layout);

@@ -165,6 +165,9 @@ pub(crate) fn refresh_string_key_labels(
         frontend.main_menu.keyboard_dialog_slot_mut(),
         strings,
     );
+    crate::app::persistence::play_profiles::relocalize_skirmish_profile_choices(
+        &mut frontend.skirmish_shell_state,
+    );
     if let Some(visit) = frontend.wol.as_mut()
         && let crate::app::shell_wol::WolPage::Login(login) = visit.page_mut()
     {
@@ -738,14 +741,18 @@ impl App {
             return;
         }
         if dialog.category() != Category::LauncherMain {
+            let plan = dialog.menu_plan();
+            let has_mods = dialog.has_installed_mods();
             Self::dispatch_launcher_options_output(state, dialog);
-            Self::leave_shell_dialog(state, ShellSlideKind::Options, |state| {
+            Self::leave_shell_dialog(state, ShellSlideKind::Options, move |state| {
                 let layout = crate::app::frontend::shell_layout::launcher_options_layout(
                     &state.platform,
                     &state.renderer,
                     state.frontend.chrome.screen(),
                     &state.settings,
                     Category::LauncherMain,
+                    plan,
+                    has_mods,
                 );
                 {
                     let Some(dialog) = state.frontend.main_menu.options_dialog_mut() else {
@@ -771,6 +778,15 @@ impl App {
         mut dialog: crate::ui::main_menu_dialogs::OptionsDialogState,
     ) {
         let output = dialog.drain_output();
+        let menu_level_toggled = output.events.iter().any(|event| {
+            matches!(
+                event,
+                crate::ui::main_menu_dialogs::options::LauncherOptionsEvent::Toggled(
+                    crate::ui::main_menu_dialogs::options::LauncherCheckboxId::ShowAllVeraOptions,
+                    _
+                )
+            )
+        });
         let rules_source = crate::app::shell_rules::RulesSource::of(
             state.frontend.chrome.shell_route(),
             state.frontend.chrome.screen(),
@@ -797,6 +813,22 @@ impl App {
                 &state.strings,
             ));
             dialog.set_languages(crate::i18n::choices(), crate::i18n::selected_language());
+        }
+        if menu_level_toggled {
+            let plan = crate::app::persistence::play_profiles::menu_plan(
+                state.config.game_config().map(|cfg| cfg.paths.settings_dir()),
+                state.config.active_mod_profile(),
+                &state.settings,
+            );
+            dialog.set_menu_plan(plan);
+            if !crate::ui::main_menu_dialogs::options::shell::launcher_category_visible(
+                dialog.category(),
+                plan,
+            ) {
+                dialog.select_category(crate::ui::main_menu_dialogs::options::Category::LauncherMain);
+            }
+            dialog.shell_close_list();
+            state.platform.window.request_redraw();
         }
         match output.result {
             Some(
@@ -1012,6 +1044,8 @@ impl App {
             state.frontend.chrome.screen(),
             &state.settings,
             dialog.category(),
+            dialog.menu_plan(),
+            dialog.has_installed_mods(),
         );
         match down {
             Some(true) => dialog.shell_mouse_down(x, y, &layout),
@@ -1568,6 +1602,7 @@ impl App {
         {
             super::shell_main_menu::open_launcher_options_dialog(
                 &state.platform,
+                &state.config,
                 &state.renderer,
                 &mut state.shell_art,
                 &mut state.frontend.chrome,
@@ -2020,6 +2055,7 @@ impl App {
             ),
             Action::Options => super::shell_main_menu::open_launcher_options_dialog(
                 &state.platform,
+                &state.config,
                 &state.renderer,
                 &mut state.shell_art,
                 &mut state.frontend.chrome,
@@ -2584,6 +2620,7 @@ impl App {
 
     pub(super) fn shell_menu_key<R>(
         platform: &PlatformState,
+        config: &crate::app::config::Config,
         renderer: &RendererState,
         shell_art: &mut ShellArt,
         frontend: &mut FrontendState,
@@ -2646,6 +2683,7 @@ impl App {
         controller.discard_cancelled();
         super::shell_menu::open_shell_menu(
             platform,
+            config,
             renderer,
             shell_art,
             &frontend.chrome,
@@ -2848,6 +2886,7 @@ impl App {
                     Self::leave_shell_dialog(state, kind, |state| {
                         super::shell_main_menu::open_launcher_options_dialog(
                             &state.platform,
+                            &state.config,
                             &state.renderer,
                             &mut state.shell_art,
                             &mut state.frontend.chrome,
@@ -2862,6 +2901,7 @@ impl App {
                 }
                 None => super::shell_main_menu::open_launcher_options_dialog(
                     &state.platform,
+                    &state.config,
                     &state.renderer,
                     &mut state.shell_art,
                     &mut state.frontend.chrome,
@@ -2917,6 +2957,7 @@ impl App {
         {
             super::shell_main_menu::open_launcher_options_dialog(
                 &state.platform,
+                &state.config,
                 &state.renderer,
                 &mut state.shell_art,
                 &mut state.frontend.chrome,
@@ -3089,6 +3130,7 @@ impl App {
                 );
                 super::shell_main_menu::open_launcher_options_dialog(
                     &state.platform,
+                    &state.config,
                     &state.renderer,
                     &mut state.shell_art,
                     &mut state.frontend.chrome,
@@ -3717,6 +3759,14 @@ impl App {
                         &mut sounds,
                         Some(down),
                     );
+                    if state.frontend.skirmish_shell_state.setups_browser().is_none() {
+                        crate::app::persistence::play_profiles::refresh_skirmish_profile_choices(
+                            state.config.game_config().map(|cfg| cfg.paths.settings_dir()),
+                            state.config.active_mod_profile(),
+                            &mut state.frontend.skirmish_shell_state,
+                            &state.settings,
+                        );
+                    }
                     play_ui_sounds(
                         crate::app::shell_rules::active_rules(
                             crate::app::shell_rules::RulesSource::of(

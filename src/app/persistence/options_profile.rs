@@ -549,6 +549,8 @@ pub struct RetailOptionsProfile {
     /// `[VERA] ActiveProfile=`: slug identifier of the currently active Play
     /// Profile (empty means the built-in `"default"` profile).
     active_profile: String,
+    /// `[VERA] MenuLevel=`: player-controlled menu complexity (`Simple` or `Full`).
+    menu_level: crate::util::play_profiles::MenuLevel,
 }
 
 /// The two process-start products obtained from one physical `VERA.INI`
@@ -689,6 +691,7 @@ impl Default for RetailOptionsProfile {
             build_perimeter: true,
             upgrade_symbols: true,
             active_profile: String::new(),
+            menu_level: crate::util::play_profiles::MenuLevel::Simple,
         }
     }
 }
@@ -706,7 +709,7 @@ pub struct FormattedProfileSections {
     pub network: [(&'static str, String); 4],
     /// VERA's own section, written after the native ones.
     /// Android also stores the gesture choice and the two targeting offsets.
-    pub vera: [(&'static str, String); 80 + 3 * cfg!(target_os = "android") as usize],
+    pub vera: [(&'static str, String); 81 + 3 * cfg!(target_os = "android") as usize],
 }
 
 impl RetailOptionsLoad {
@@ -1075,6 +1078,9 @@ impl RetailOptionsProfile {
             self.upgrade_symbols = vera.read_bool("UpgradeSymbols", self.upgrade_symbols);
             let active_profile = vera.read_string("ActiveProfile", &self.active_profile, 64);
             self.set_active_profile_id(&active_profile);
+            if let Some(level) = vera.read_name("MenuLevel", 16) {
+                self.menu_level = crate::util::play_profiles::MenuLevel::from_ini_value(level);
+            }
             // Absent keeps the current value; a value this build does not know
             // reads as the native rule instead of hiding the original strip.
             self.health_bars = crate::ui::main_menu_dialogs::options::HealthBarMode::from_ini_value(
@@ -1446,6 +1452,7 @@ impl RetailOptionsProfile {
                 ("HdArt", format_bool(self.hd_art_on).to_string()),
                 ("Font", self.font.ini_value().to_owned()),
                 ("ActiveProfile", self.active_profile.clone()),
+                ("MenuLevel", self.menu_level.ini_value().to_owned()),
             ],
         }
     }
@@ -2006,6 +2013,16 @@ impl RetailOptionsProfile {
         }
     }
 
+    /// Player-controlled menu complexity (`Simple` or `Full`).
+    pub fn menu_level(&self) -> crate::util::play_profiles::MenuLevel {
+        self.menu_level
+    }
+
+    /// Update `[VERA] MenuLevel=`.
+    pub fn set_menu_level(&mut self, level: crate::util::play_profiles::MenuLevel) {
+        self.menu_level = level;
+    }
+
     /// Update the extra skirmish rule toggles exposed in Skirmish Game Options.
     pub fn set_skirmish_rule_switches(
         &mut self,
@@ -2021,6 +2038,9 @@ impl RetailOptionsProfile {
     /// Whether an Options page box shows ticked from the profile: false for
     /// Full Screen and the FPS readout, which it does not store.
     pub fn box_ticked(&self, id: LauncherCheckboxId) -> bool {
+        if id == LauncherCheckboxId::ShowAllVeraOptions {
+            return self.menu_level.is_full();
+        }
         self.stored_box(id).is_some_and(|on| *on)
     }
 
@@ -2083,7 +2103,7 @@ macro_rules! stored_box {
     ($profile:expr, $id:expr, $($borrow:tt)+) => {{
         use LauncherCheckboxId as C;
         Some(match $id {
-            C::FullScreen | C::PerformanceStats => return None,
+            C::FullScreen | C::PerformanceStats | C::ShowAllVeraOptions => return None,
             C::Tooltips => $($borrow)+ $profile.tooltips,
             C::TargetLines => $($borrow)+ $profile.unit_action_lines,
             C::ShowHidden => $($borrow)+ $profile.show_hidden,
@@ -2155,6 +2175,14 @@ impl RetailOptionsProfile {
     /// An Options page box ticked or unticked, which the profile keeps at
     /// once; Full Screen and the FPS readout keep nothing here.
     pub fn tick_box(&mut self, id: LauncherCheckboxId, on: bool) {
+        if id == LauncherCheckboxId::ShowAllVeraOptions {
+            self.menu_level = if on {
+                crate::util::play_profiles::MenuLevel::Full
+            } else {
+                crate::util::play_profiles::MenuLevel::Simple
+            };
+            return;
+        }
         if let Some(stored) = self.stored_box_mut(id) {
             *stored = on;
         }
@@ -3906,6 +3934,30 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
         assert_eq!(
             read(&profile.transform_settings(b"")).active_profile_id(),
             "default"
+        );
+    }
+
+    #[test]
+    fn menu_level_defaults_to_simple_and_round_trips() {
+        use crate::util::play_profiles::MenuLevel;
+
+        let startup = RetailStartupOptions::default();
+        let read = |bytes: &[u8]| load_snapshot(&startup, bytes).retained_profile;
+        assert_eq!(read(b"").menu_level(), MenuLevel::Simple);
+        assert_eq!(
+            read(b"[VERA]\nMenuLevel=unexpected\n").menu_level(),
+            MenuLevel::Simple
+        );
+        let mut profile = read(b"[VERA]\nMenuLevel=Full\n");
+        assert_eq!(profile.menu_level(), MenuLevel::Full);
+        assert_eq!(
+            read(&profile.transform_settings(b"")).menu_level(),
+            MenuLevel::Full
+        );
+        profile.set_menu_level(MenuLevel::Simple);
+        assert_eq!(
+            read(&profile.transform_settings(b"")).menu_level(),
+            MenuLevel::Simple
         );
     }
 }

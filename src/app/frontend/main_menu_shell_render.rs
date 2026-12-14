@@ -1083,12 +1083,16 @@ fn sync_shell_menu_settings(
     let Some(shell_message_box) = shell_message_box else {
         return;
     };
-    if shell_message_box.menu_settings().is_none() {
+    let Some(plan) = shell_message_box
+        .menu_settings()
+        .map(crate::ui::main_menu_dialogs::OptionsDialogState::menu_plan)
+    else {
         return;
-    }
+    };
     let controls = shell_layout::shell_menu_settings_layout(
         shell_layout::shell_screen_size(&renderer.gpu),
         &renderer.bit_font,
+        plan,
     );
     if let Some(settings) = shell_message_box.menu_settings_mut() {
         settings.shell_sync(&controls);
@@ -1148,6 +1152,7 @@ fn build_shell_message_box_overlay(
         let controls = shell_layout::shell_menu_settings_layout(
             shell_layout::shell_screen_size(&renderer.gpu),
             &renderer.bit_font,
+            settings.menu_plan(),
         );
         (settings, controls)
     });

@@ -689,8 +689,10 @@ pub fn enter_native_skirmish_from_single_player(
 
 /// Construct a fresh launcher Options dialog from current profile, window,
 /// string table, and audio availability.
+#[allow(clippy::too_many_arguments)]
 pub fn open_launcher_options_dialog(
     platform: &PlatformState,
+    config: &crate::app::config::Config,
     renderer: &RendererState,
     shell_art: &mut ShellArt,
     chrome: &mut ShellChromeOwner,
@@ -721,9 +723,27 @@ pub fn open_launcher_options_dialog(
         audio.launcher_audio_available(),
         options_profile,
     );
+    let plan = crate::app::persistence::play_profiles::menu_plan(
+        config.game_config().map(|cfg| cfg.paths.settings_dir()),
+        config.active_mod_profile(),
+        options_profile,
+    );
+    let has_mods = crate::ui::main_menu_dialogs::options::HAS_MODS
+        && (config.active_mod_profile().is_some()
+            || config
+                .game_config()
+                .is_some_and(|cfg| !crate::app::mods::installed(&cfg.paths).is_empty()));
+    dialog.set_menu_plan(plan);
+    dialog.set_has_installed_mods(has_mods);
     dialog.select_category(
         main_menu
             .take_options_reopen_at()
+            .filter(|category| {
+                crate::ui::main_menu_dialogs::options::shell::launcher_category_visible(
+                    *category,
+                    plan,
+                )
+            })
             .unwrap_or(crate::ui::main_menu_dialogs::options::Category::LauncherMain),
     );
     main_menu.set_options_dialog(Some(dialog));

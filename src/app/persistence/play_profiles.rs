@@ -33,12 +33,13 @@ use crate::ui::main_menu_dialogs::options::{
 use crate::ui::skirmish_shell::{SkirmishProfileChoice, SkirmishShellState};
 use crate::util::ini_writer::set_ini_values;
 use crate::util::play_profiles::{
-    ActiveModProfile, CLASSIC_YR_PROFILE_ID, DEFAULT_PROFILE_ID, MOD_PROFILE_ID, PlayProfile,
-    ProfileBaseline, SETTING_SPECS, SKIRMISH_SANDBOX_PROFILE_ID, SettingSpec, SettingValue,
-    SkirmishControlKey, delete_profile, is_built_in_preset_id, is_modified_from_default,
-    list_profiles_with_mod, load_baseline, load_exact_profile, load_exact_profile_with_mod,
-    load_profile, load_profile_with_mod, profile_exists_on_disk, save_baseline, save_profile,
-    setting_spec, unique_copy_name, unique_custom_id,
+    ActiveModProfile, CLASSIC_YR_PROFILE_ID, DEFAULT_PROFILE_ID, MOD_PROFILE_ID, MenuPlan,
+    OptionsControlKey, PlayProfile, ProfileBaseline, SETTING_SPECS, SKIRMISH_SANDBOX_PROFILE_ID,
+    SettingSpec, SettingValue, SkirmishControlKey, UiElement, delete_profile,
+    is_built_in_preset_id, is_modified_from_default, list_profiles_with_mod, load_baseline,
+    load_exact_profile, load_exact_profile_with_mod, load_profile, load_profile_with_mod,
+    profile_exists_on_disk, save_baseline, save_profile, setting_spec, unique_copy_name,
+    unique_custom_id,
 };
 
 const SKIRMISH_SECTION: &str = "Skirmish";
@@ -49,7 +50,7 @@ const LAST_SETUP_SECTION: &str = "Last Setup";
 /// the affected live key and local baseline without re-applying unrelated keys.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EditChange {
-    /// Skirmish Menu visibility changed; live settings do not need re-applying.
+    /// Skirmish Menu or Options Menu visibility changed; live settings do not need re-applying.
     VisibilityOnly,
     /// A single setting key was explicitly set to `value` on this profile.
     SetSetting {
@@ -109,17 +110,47 @@ pub fn resolved_active_profile_id(
     active_profile(settings_dir, mod_ctx, options).id
 }
 
+fn built_in_profile_name_key(id: &str) -> Option<&'static str> {
+    if id.eq_ignore_ascii_case(DEFAULT_PROFILE_ID) {
+        Some("VERA:ProfileNameDefault")
+    } else if id.eq_ignore_ascii_case(CLASSIC_YR_PROFILE_ID) {
+        Some("VERA:ProfileNameClassicYr")
+    } else if id.eq_ignore_ascii_case(SKIRMISH_SANDBOX_PROFILE_ID) {
+        Some("VERA:ProfileNameSandbox")
+    } else {
+        None
+    }
+}
+
+fn localized_profile_description_key(profile: &PlayProfile) -> Option<&'static str> {
+    if profile.id.eq_ignore_ascii_case(DEFAULT_PROFILE_ID) {
+        Some("VERA:ProfileDescDefault")
+    } else if profile.id.eq_ignore_ascii_case(CLASSIC_YR_PROFILE_ID) {
+        Some("VERA:ProfileDescClassicYr")
+    } else if profile.id.eq_ignore_ascii_case(SKIRMISH_SANDBOX_PROFILE_ID) {
+        Some("VERA:ProfileDescSandbox")
+    } else if profile.id.eq_ignore_ascii_case(MOD_PROFILE_ID) && profile.description.is_empty() {
+        Some("VERA:ProfileDescMod")
+    } else {
+        None
+    }
+}
+
 /// Localized display name for a Play Profile (translating the three built-in
 /// entries while preserving mod and custom names as written).
 pub fn localized_profile_name(profile: &PlayProfile) -> String {
-    if profile.id.eq_ignore_ascii_case(DEFAULT_PROFILE_ID) {
-        crate::i18n::tr("VERA:ProfileNameDefault")
-    } else if profile.id.eq_ignore_ascii_case(CLASSIC_YR_PROFILE_ID) {
-        crate::i18n::tr("VERA:ProfileNameClassicYr")
-    } else if profile.id.eq_ignore_ascii_case(SKIRMISH_SANDBOX_PROFILE_ID) {
-        crate::i18n::tr("VERA:ProfileNameSandbox")
-    } else {
-        profile.name.clone()
+    match built_in_profile_name_key(&profile.id) {
+        Some(key) => crate::i18n::tr(key),
+        None => profile.name.clone(),
+    }
+}
+
+/// Localized short description for a Play Profile (translating the built-in
+/// entries and empty mod profile descriptions while preserving custom text).
+pub fn localized_profile_description(profile: &PlayProfile) -> String {
+    match localized_profile_description_key(profile) {
+        Some(key) => crate::i18n::tr(key),
+        None => profile.description.clone(),
     }
 }
 
@@ -138,10 +169,37 @@ pub fn refresh_skirmish_profile_choices(
         .map(|profile| SkirmishProfileChoice {
             id: profile.id.clone(),
             label: localized_profile_name(profile),
+            description: localized_profile_description(profile),
+            description_key: localized_profile_description_key(profile),
             active: profile.id.eq_ignore_ascii_case(&active_id),
         })
         .collect();
     skirmish_shell.set_profile_choices(choices);
+    let plan = skirmish_menu_plan(settings_dir, mod_ctx, options, skirmish_shell.session());
+    skirmish_shell.set_menu_plan(plan);
+}
+
+/// Re-translate already-loaded Skirmish Profile dropdown labels and built-in/mod
+/// fallback descriptions after a live language or string-keys toggle.
+pub fn relocalize_skirmish_profile_choices(skirmish_shell: &mut SkirmishShellState) {
+    if skirmish_shell.profile_choices().is_empty() {
+        return;
+    }
+    let updated = skirmish_shell
+        .profile_choices()
+        .iter()
+        .cloned()
+        .map(|mut choice| {
+            if let Some(name_key) = built_in_profile_name_key(&choice.id) {
+                choice.label = crate::i18n::tr(name_key);
+            }
+            if let Some(desc_key) = choice.description_key {
+                choice.description = crate::i18n::tr(desc_key);
+            }
+            choice
+        })
+        .collect();
+    skirmish_shell.set_profile_choices(updated);
 }
 
 /// List all available profiles cleanly from disk (or built-ins if no settings dir).
@@ -167,37 +225,136 @@ pub fn list_profiles_with_live(
     }
 }
 
-/// Ordered Skirmish Game Options controls visible under the active Play Profile.
+/// Resolve the active [`MenuPlan`] from `[VERA] MenuLevel=` plus `Default`'s
+/// menu overlay ("your menus") and — when another profile is active — that
+/// profile's overlay on top.
 ///
-/// Safety safeguard ("hidden never means silently active"): any Skirmish Game
-/// Options rule whose current live value differs from its stock default (or any
-/// active per-superweapon limit override) is automatically surfaced so a player
-/// never plays under a hidden rule with no control to inspect or turn it off.
+/// Personal preferences never auto-surface hidden Options pages onto Simple
+/// menus; only Android keeps `Extensions` accessible for touch controls.
+pub fn menu_plan(
+    settings_dir: Option<&Path>,
+    mod_ctx: Option<&ActiveModProfile>,
+    options: &RetailOptionsProfile,
+) -> MenuPlan {
+    let default_profile = match settings_dir {
+        Some(dir) => load_profile(dir, DEFAULT_PROFILE_ID),
+        None => PlayProfile::default_profile(),
+    };
+    let active = active_profile(settings_dir, mod_ctx, options);
+    let mut plan = if active.id.eq_ignore_ascii_case(DEFAULT_PROFILE_ID) {
+        MenuPlan::resolve(options.menu_level(), &[&default_profile.visible])
+    } else {
+        MenuPlan::resolve(
+            options.menu_level(),
+            &[&default_profile.visible, &active.visible],
+        )
+    };
+    if cfg!(target_os = "android") {
+        plan.surface_element(UiElement::Options(OptionsControlKey::ExtensionsPage));
+    }
+    plan
+}
+
+/// The base [`MenuPlan`] underneath `profile_id`'s own `visible` overlay
+/// (used by Profiles → Customize → Menus so toggling records minimal diffs).
+pub fn base_menu_plan_for_profile(
+    settings_dir: Option<&Path>,
+    profile_id: &str,
+    options: &RetailOptionsProfile,
+) -> MenuPlan {
+    if profile_id.eq_ignore_ascii_case(DEFAULT_PROFILE_ID) {
+        MenuPlan::from_level(options.menu_level())
+    } else {
+        let default_profile = match settings_dir {
+            Some(dir) => load_profile(dir, DEFAULT_PROFILE_ID),
+            None => PlayProfile::default_profile(),
+        };
+        MenuPlan::resolve(options.menu_level(), &[&default_profile.visible])
+    }
+}
+
+/// Preview [`MenuPlan`] if `profile` were active at the current `MenuLevel`.
+pub fn preview_menu_plan_for_profile(
+    settings_dir: Option<&Path>,
+    profile: &PlayProfile,
+    options: &RetailOptionsProfile,
+) -> MenuPlan {
+    let mut plan = if profile.id.eq_ignore_ascii_case(DEFAULT_PROFILE_ID) {
+        MenuPlan::resolve(options.menu_level(), &[&profile.visible])
+    } else {
+        let default_profile = match settings_dir {
+            Some(dir) => load_profile(dir, DEFAULT_PROFILE_ID),
+            None => PlayProfile::default_profile(),
+        };
+        MenuPlan::resolve(
+            options.menu_level(),
+            &[&default_profile.visible, &profile.visible],
+        )
+    };
+    if cfg!(target_os = "android") {
+        plan.surface_element(UiElement::Options(OptionsControlKey::ExtensionsPage));
+    }
+    plan
+}
+
+/// Whether `spec`'s live value differs from its reference under `active`:
+/// if `active` explicitly sets `spec.key`, that value is the reference (so a
+/// preset such as `Classic YR` setting `OriginalAI=true` does not surface an
+/// extra control on Simple); otherwise the stock default is the reference.
+fn skirmish_rule_differs_from_reference(
+    spec: &SettingSpec,
+    active: &PlayProfile,
+    options: &RetailOptionsProfile,
+    skirmish: &SessionOptions,
+) -> bool {
+    let Some(live) = read_live_setting(spec.key, options, skirmish) else {
+        return false;
+    };
+    if let Some(expected) = active.settings.get(spec.key) {
+        live != *expected
+    } else {
+        is_modified_from_default(spec, &live)
+    }
+}
+
+/// Resolve the [`MenuPlan`] for Skirmish Setup and Skirmish Game Options,
+/// automatically surfacing any live match rule whose value differs from its
+/// reference so active non-standard match rules are never silently hidden.
+pub fn skirmish_menu_plan(
+    settings_dir: Option<&Path>,
+    mod_ctx: Option<&ActiveModProfile>,
+    options: &RetailOptionsProfile,
+    skirmish: &SessionOptions,
+) -> MenuPlan {
+    let mut plan = menu_plan(settings_dir, mod_ctx, options);
+    let active = active_profile(settings_dir, mod_ctx, options);
+    for spec in SETTING_SPECS {
+        let Some(control) = spec.skirmish_control else {
+            continue;
+        };
+        if skirmish_rule_differs_from_reference(spec, &active, options, skirmish) {
+            plan.surface_rule(control);
+        }
+    }
+    let sw_overrides_differ = match &active.superweapon_limits {
+        Some(expected) => options.superweapon_limits() != expected,
+        None => !options.superweapon_limits().is_empty(),
+    };
+    if sw_overrides_differ {
+        plan.surface_rule(SkirmishControlKey::SuperweaponLimit);
+    }
+    plan
+}
+
+/// Ordered Skirmish Game Options controls visible under the active Play Profile
+/// and [`MenuLevel`], surfacing any modified match rule automatically.
 pub fn visible_skirmish_controls(
     settings_dir: Option<&Path>,
     mod_ctx: Option<&ActiveModProfile>,
     options: &RetailOptionsProfile,
     skirmish: &SessionOptions,
 ) -> Vec<SkirmishControlKey> {
-    let mut visible = active_profile(settings_dir, mod_ctx, options)
-        .visible
-        .effective_skirmish_game_options();
-    for spec in SETTING_SPECS {
-        let Some(control) = spec.skirmish_control else {
-            continue;
-        };
-        if visible.contains(&control) {
-            continue;
-        }
-        let non_default = read_live_setting(spec.key, options, skirmish)
-            .is_some_and(|live| is_modified_from_default(spec, &live));
-        let has_sw_overrides = control == SkirmishControlKey::SuperweaponLimit
-            && !options.superweapon_limits().is_empty();
-        if non_default || has_sw_overrides {
-            visible.push(control);
-        }
-    }
-    visible
+    skirmish_menu_plan(settings_dir, mod_ctx, options, skirmish).skirmish_rules()
 }
 
 /// Read the value shown for `spec` on `profile` in the Customize → Settings view:
@@ -1821,11 +1978,33 @@ mod tests {
         let mut options = RetailOptionsProfile::default();
         let mut skirmish = SessionOptions::default();
 
-        // Player already has TechLevel=5 and NukeSpecial=0 on Default:
-        // visible_skirmish_controls must surface both TechLevel and SuperweaponLimit!
+        // Clean Default on Simple shows no extra Game Options rules at all.
+        assert!(visible_skirmish_controls(Some(&dir), None, &options, &skirmish).is_empty());
+
+        // Switching to Full shows all 16 Skirmish Game Options controls.
+        options.set_menu_level(crate::util::play_profiles::MenuLevel::Full);
+        assert_eq!(
+            visible_skirmish_controls(Some(&dir), None, &options, &skirmish),
+            SkirmishControlKey::ALL.to_vec()
+        );
+        options.set_menu_level(crate::util::play_profiles::MenuLevel::Simple);
+
+        // Newly hidden controls automatically surface when their live values differ
+        // from stock defaults, so active rules are never hidden silently.
+        write_live_setting(
+            "TerrainDeformation",
+            &SettingValue::Bool(true),
+            &mut options,
+            &mut skirmish,
+        );
+        options.tick_box(C::AllowCheats, true);
+        skirmish.upgrade_crate_limit = 8;
         skirmish.tech_level = 5;
         options.set_superweapon_limits([("NukeSpecial".to_owned(), 0u8)].into_iter().collect());
         let visible = visible_skirmish_controls(Some(&dir), None, &options, &skirmish);
+        assert!(visible.contains(&SkirmishControlKey::TerrainDeformation));
+        assert!(visible.contains(&SkirmishControlKey::SkirmishCheats));
+        assert!(visible.contains(&SkirmishControlKey::UpgradeCrateLimit));
         assert!(visible.contains(&SkirmishControlKey::TechLevel));
         assert!(visible.contains(&SkirmishControlKey::SuperweaponLimit));
 
@@ -2532,6 +2711,206 @@ mod tests {
         ));
         assert_eq!(after_vanilla_with_b.active_profile_id(), CLASSIC_YR_PROFILE_ID);
         assert!(!load_baseline(&dir).mod_profiles.contains_key("modb"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn refresh_skirmish_profile_choices_populates_localized_and_custom_descriptions() {
+        let dir = temp_dir("profile-choice-descriptions");
+        let options = RetailOptionsProfile::default();
+        let mut skirmish_shell = SkirmishShellState::default();
+
+        let mut custom = PlayProfile::default_profile();
+        custom.id = "custom-desc".to_owned();
+        custom.name = "My Custom".to_owned();
+        custom.description = "Custom hover note.".to_owned();
+        save_profile(&dir, &custom).unwrap();
+
+        let mod_no_desc = PlayProfile::from_mod_json_bytes(
+            br#"{"version":1,"name":"Mod No Desc","settings":{"AutoRepair":true}}"#,
+            "Mod No Desc",
+        )
+        .unwrap();
+        let ctx = ActiveModProfile::new("ModNoDesc", Some(mod_no_desc));
+
+        refresh_skirmish_profile_choices(Some(&dir), Some(&ctx), &mut skirmish_shell, &options);
+        let choices = skirmish_shell.profile_choices();
+        let by_id = |id: &str| choices.iter().find(|c| c.id == id).unwrap();
+
+        assert_eq!(
+            by_id(MOD_PROFILE_ID).description,
+            crate::i18n::tr("VERA:ProfileDescMod")
+        );
+        assert_eq!(
+            by_id(DEFAULT_PROFILE_ID).description,
+            crate::i18n::tr("VERA:ProfileDescDefault")
+        );
+        assert_eq!(
+            by_id(CLASSIC_YR_PROFILE_ID).description,
+            crate::i18n::tr("VERA:ProfileDescClassicYr")
+        );
+        assert_eq!(
+            by_id(SKIRMISH_SANDBOX_PROFILE_ID).description,
+            crate::i18n::tr("VERA:ProfileDescSandbox")
+        );
+        assert_eq!(by_id("custom-desc").description, "Custom hover note.");
+        assert_eq!(by_id("custom-desc").description_key, None);
+        assert_eq!(by_id(MOD_PROFILE_ID).description_key, Some("VERA:ProfileDescMod"));
+
+        // Relocalize refreshes built-in & mod-fallback strings while leaving custom text intact.
+        let mut stale = skirmish_shell.profile_choices().to_vec();
+        for choice in &mut stale {
+            if choice.id == DEFAULT_PROFILE_ID || choice.id == MOD_PROFILE_ID {
+                choice.label = "stale-label".to_owned();
+                choice.description = "stale-desc".to_owned();
+            }
+        }
+        skirmish_shell.set_profile_choices(stale);
+        relocalize_skirmish_profile_choices(&mut skirmish_shell);
+        let refreshed = skirmish_shell.profile_choices();
+        let find = |id: &str| refreshed.iter().find(|c| c.id == id).unwrap();
+        assert_eq!(
+            find(DEFAULT_PROFILE_ID).label,
+            crate::i18n::tr("VERA:ProfileNameDefault")
+        );
+        assert_eq!(
+            find(DEFAULT_PROFILE_ID).description,
+            crate::i18n::tr("VERA:ProfileDescDefault")
+        );
+        assert_eq!(find(MOD_PROFILE_ID).label, "stale-label");
+        assert_eq!(
+            find(MOD_PROFILE_ID).description,
+            crate::i18n::tr("VERA:ProfileDescMod")
+        );
+        assert_eq!(find("custom-desc").description, "Custom hover note.");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn menu_plan_keeps_simple_clean_ignores_preferences_and_layers_overlays() {
+        use crate::util::play_profiles::{FeatureGroup, MenuLevel};
+
+        let dir = temp_dir("menu-plan-simple-full");
+        let mut options = RetailOptionsProfile::default();
+        let mut skirmish = SessionOptions::default();
+
+        // Clean Default on Simple matches pure Simple (plus Android Extensions).
+        let expected_clean = if cfg!(target_os = "android") {
+            MenuPlan::simple().with_element(UiElement::Options(OptionsControlKey::ExtensionsPage))
+        } else {
+            MenuPlan::simple()
+        };
+        assert_eq!(menu_plan(Some(&dir), None, &options), expected_clean);
+
+        // Toggling local preferences (portable or non-portable) NEVER auto-surfaces
+        // extra Options pages or controls onto Simple menus.
+        options.tick_box(C::RightClickOrders, true);
+        options.tick_box(C::ExperimentalMaster, true);
+        options.tick_box(C::ShiftQueue, true);
+        options.tick_box(C::ShowStringKeys, true);
+        options.tick_box(C::SkipIntro, true);
+        options.tick_box(C::VeraIcon, !RetailOptionsProfile::default().vera_icon());
+        options.tick_box(C::MixEditionPlaylists, true);
+        options.tick_box(C::HighRefreshRateInBattle, true);
+        options.choose_font(crate::ui::main_menu_dialogs::options::ClientFont::Noto);
+        options.show_hd_art(true);
+        options.choose_ares(crate::util::ares_launch::AresSetting::On);
+        options.choose_kratos(crate::util::kratos_launch::KratosSetting::On);
+        options.choose_npatch(crate::util::npatch_launch::NpatchSetting::On);
+        options.choose_phobos(crate::util::phobos_launch::PhobosSetting::On);
+        assert_eq!(menu_plan(Some(&dir), None, &options), expected_clean);
+
+        // Ticking ShowAllVeraOptions switches MenuLevel to Full and reveals everything.
+        options.tick_box(C::ShowAllVeraOptions, true);
+        assert_eq!(options.menu_level(), MenuLevel::Full);
+        assert_eq!(menu_plan(Some(&dir), None, &options), MenuPlan::full());
+        options.tick_box(C::ShowAllVeraOptions, false);
+        assert_eq!(options.menu_level(), MenuLevel::Simple);
+        assert_eq!(menu_plan(Some(&dir), None, &options), expected_clean);
+
+        // Switching to Classic YR on Simple keeps menus pure Simple AND does NOT
+        // surface Classic YR's own OriginalAI=true or VeraPathfinding=false rules!
+        let mut classic_options = RetailOptionsProfile::default();
+        let classic = PlayProfile::classic_yr_preset();
+        switch_active_profile(&dir, None, &classic, &mut classic_options, &mut skirmish).unwrap();
+        assert_eq!(menu_plan(Some(&dir), None, &classic_options), expected_clean);
+        assert!(
+            visible_skirmish_controls(Some(&dir), None, &classic_options, &skirmish).is_empty(),
+            "Classic YR's own rules should not auto-surface on Simple"
+        );
+        // Manually toggling a rule away from Classic YR's reference surfaces that rule!
+        skirmish.fog_of_war = true;
+        assert_eq!(
+            visible_skirmish_controls(Some(&dir), None, &classic_options, &skirmish),
+            vec![SkirmishControlKey::FogOfWar]
+        );
+        skirmish.fog_of_war = false;
+
+        // Editing menu visibility on a read-only active preset auto-forks it cleanly.
+        let mut editing_classic = PlayProfile::classic_yr_preset();
+        let base = base_menu_plan_for_profile(Some(&dir), &editing_classic.id, &classic_options);
+        editing_classic.visible.set_element_visible(
+            UiElement::Options(OptionsControlKey::EnhancementsPage),
+            base,
+            true,
+        );
+        let fork_outcome = save_edited_profile(
+            &dir,
+            None,
+            &mut editing_classic,
+            true,
+            EditChange::VisibilityOnly,
+            &mut classic_options,
+            &mut skirmish,
+        )
+        .unwrap();
+        assert!(fork_outcome.cloned);
+        assert_eq!(classic_options.active_profile_id(), editing_classic.id);
+        assert!(
+            menu_plan(Some(&dir), None, &classic_options)
+                .shows_option(OptionsControlKey::EnhancementsPage)
+        );
+
+        // Switching to Skirmish Sandbox exposes all 16 Skirmish rules on Simple
+        // while keeping Main Menu Options uncluttered.
+        let sandbox = PlayProfile::skirmish_sandbox_preset();
+        switch_active_profile(&dir, None, &sandbox, &mut classic_options, &mut skirmish).unwrap();
+        let sandbox_plan = menu_plan(Some(&dir), None, &classic_options);
+        assert_eq!(sandbox_plan.skirmish_rules(), SkirmishControlKey::ALL.to_vec());
+        assert!(!sandbox_plan.shows_option(OptionsControlKey::EnhancementsPage));
+        assert!(!sandbox_plan.shows_general_page());
+
+        // Default's overlay applies underneath every profile ("your menus") and Reset Default clears it.
+        let mut default_opts = RetailOptionsProfile::default();
+        let mut default_profile = load_profile(&dir, DEFAULT_PROFILE_ID);
+        default_profile.visible.set_group_visible(
+            FeatureGroup::Experimental,
+            MenuPlan::simple(),
+            true,
+        );
+        save_edited_profile(
+            &dir,
+            None,
+            &mut default_profile,
+            true,
+            EditChange::VisibilityOnly,
+            &mut default_opts,
+            &mut skirmish,
+        )
+        .unwrap();
+        assert!(
+            menu_plan(Some(&dir), None, &default_opts)
+                .shows_option(OptionsControlKey::ExperimentalPage)
+        );
+        // Active Classic YR inherits Default's menu overlay too!
+        assert!(
+            menu_plan(Some(&dir), None, &classic_options)
+                .shows_option(OptionsControlKey::ExperimentalPage)
+        );
+        reset_default_profile(&dir, None, &mut default_opts, &mut skirmish).unwrap();
+        assert_eq!(menu_plan(Some(&dir), None, &default_opts), expected_clean);
 
         let _ = std::fs::remove_dir_all(&dir);
     }
