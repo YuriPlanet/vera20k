@@ -483,7 +483,8 @@ impl Profile {
             occupy_fire: object.category == ObjectCategory::Building
                 && object.can_be_occupied
                 && object.occupants_fire()
-                && object.max_number_occupants > 0,
+                && object.max_number_occupants > 0
+                && (!rules.ra2() || Self::ra2_garrison_gun_usable(object, rules)),
             occupants_most: i32::try_from(object.max_number_occupants).unwrap_or(0),
             zone: object.movement_zone,
             factory: object.factory_type(),
@@ -542,7 +543,9 @@ impl Profile {
         let stage = usize::from(
             object.is_gattling && object.weapon_list.get(2).is_some_and(Option::is_some),
         ) * 2;
-        // A single weapon counts as no deployed one.
+        // A single weapon counts as no deployed one. An occupiable building's
+        // own weapon slots are its RA2 garrison guns, fired only per occupant
+        // (`Profile::occupying`) and never while empty.
         let arms: Vec<(usize, &Option<String>)> = match only {
             Some(index) => object
                 .weapon_list
@@ -550,6 +553,9 @@ impl Profile {
                 .map(|weapon| (usize::MAX, weapon))
                 .into_iter()
                 .collect(),
+            None if object.category == ObjectCategory::Building && object.can_be_occupied => {
+                Vec::new()
+            }
             None => object
                 .weapon_list
                 .iter()
@@ -763,6 +769,27 @@ impl Profile {
             ObjectCategory::Vehicle => Kind::Vehicle,
         };
         profile
+    }
+
+    /// In RA2 Mode, an occupiable building fires its own Primary weapon once
+    /// per occupant; without a usable Primary weapon it cannot fire when
+    /// occupied.
+    fn ra2_garrison_gun_usable(object: &ObjectType, rules: &RuleSet) -> bool {
+        let Some(weapon) = object
+            .weapon_list
+            .first()
+            .and_then(|name| name.as_deref())
+            .and_then(|name| rules.weapon(name))
+        else {
+            return false;
+        };
+        !weapon.never_use
+            && weapon.damage > 0
+            && weapon
+                .warhead
+                .as_deref()
+                .and_then(|name| rules.warhead(name))
+                .is_some()
     }
 
     pub(crate) fn hits_ground(&self) -> bool {

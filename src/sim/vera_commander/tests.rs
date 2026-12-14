@@ -1464,11 +1464,27 @@ fn ra2_garrison_riders_fire_the_buildings_own_gun() {
         let id = |name: &str| interner.get(name).unwrap();
         let target = profiles.get(id("NAPOWR")).unwrap();
         let farm = profiles.get(id("CAFRMA")).unwrap();
+        let bunker = profiles.get(id("CABNK")).unwrap();
         assert_eq!(farm.occupy_fire, ra2, "ra2={ra2}");
+        assert_eq!(bunker.occupy_fire, !ra2, "ra2={ra2}");
+        // An empty occupiable building never fires its garrison gun on its own.
+        assert_eq!(farm.rate_vs(target), 0, "ra2={ra2}");
+        assert_eq!(farm.range, 0, "ra2={ra2}");
         let gi = profiles.part(Part::Rider(id("CAFRMA"), id("E1")));
         let conscript = profiles.part(Part::Rider(id("CAFRMA"), id("E2")));
+        let mut empty = model::Force::default();
+        empty.add_loaded(&profiles, id("CAFRMA"), farm.hp, &[]);
         let mut held = model::Force::default();
         held.add_loaded(&profiles, id("CAFRMA"), farm.hp, &[id("E2"); 5]);
+        let total_rate = |force: &model::Force| -> i64 {
+            force
+                .parts()
+                .map(|(part, count, _)| {
+                    profiles.part(part).unwrap().rate_vs(target) * count / 100
+                })
+                .sum()
+        };
+        assert_eq!(total_rate(&empty), 0, "ra2={ra2}");
         if ra2 {
             // AlliedOccupyW: 30 every 15 frames, whoever pulls the trigger,
             // without the damage multiplier but twice as often, 7 cells out.
@@ -1478,8 +1494,9 @@ fn ra2_garrison_riders_fire_the_buildings_own_gun() {
                 assert_eq!(rider.armor, farm.armor);
                 assert_eq!(rider.kind, model::Kind::Infantry);
             }
-            // A held farm counts its five guns.
+            // A held farm counts its five guns and no extra empty-shell gun.
             assert_eq!(held.hp, i64::from(farm.hp) + 5 * 125);
+            assert_eq!(total_rate(&held), 5 * (30 * 1000 / 15 * 2));
             assert!(
                 held.parts()
                     .any(|(part, _, _)| part == Part::Rider(id("CAFRMA"), id("E2")))
@@ -1487,6 +1504,7 @@ fn ra2_garrison_riders_fire_the_buildings_own_gun() {
         } else {
             assert!(gi.is_none() && conscript.is_none());
             assert_eq!(held.hp, i64::from(farm.hp));
+            assert_eq!(total_rate(&held), 0);
         }
         // A Yuri's Revenge garrison: the GI's UCM60, 20 every 10 frames,
         // 1.5 times as hard and twice as often, five cells past half a 1x1
