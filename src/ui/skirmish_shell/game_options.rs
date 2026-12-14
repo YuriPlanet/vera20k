@@ -672,69 +672,9 @@ pub fn sync(
     let paginated = open.page_count() > 1;
     let current_page = open.page();
     let total_pages = open.page_count();
+    let show_prev = paginated && current_page > 0;
+    let show_next = paginated && current_page + 1 < total_pages;
 
-    for slider in GameOptionsSlider::ALL {
-        let shown = placement.slider_rect(slider).is_some();
-        page::set(
-            gui,
-            root,
-            slider_label_id(slider) as u16,
-            Prop::Visible,
-            Value::Bool(shown),
-        );
-        page::set(
-            gui,
-            root,
-            GameOptionsControl::Slider(slider).id() as u16,
-            Prop::Visible,
-            Value::Bool(shown),
-        );
-    }
-    for control in GameOptionsControl::ALL_CHECKBOXES {
-        let shown = placement.checkbox_rect(control).is_some();
-        page::set(
-            gui,
-            root,
-            control.id() as u16,
-            Prop::Visible,
-            Value::Bool(shown),
-        );
-    }
-    page::set(
-        gui,
-        root,
-        GameOptionsControl::PrevPage.id() as u16,
-        Prop::Visible,
-        Value::Bool(paginated),
-    );
-    page::set(
-        gui,
-        root,
-        GameOptionsControl::PrevPage.id() as u16,
-        Prop::Enabled,
-        Value::Bool(current_page > 0),
-    );
-    page::set(
-        gui,
-        root,
-        GameOptionsControl::NextPage.id() as u16,
-        Prop::Visible,
-        Value::Bool(paginated),
-    );
-    page::set(
-        gui,
-        root,
-        GameOptionsControl::NextPage.id() as u16,
-        Prop::Enabled,
-        Value::Bool(current_page + 1 < total_pages),
-    );
-    page::set(
-        gui,
-        root,
-        PAGE_INDICATOR_ID as u16,
-        Prop::Visible,
-        Value::Bool(paginated),
-    );
     if paginated {
         let page_text = crate::i18n::tr_fill(
             "VERA:PageOf",
@@ -755,7 +695,7 @@ pub fn sync(
     page::sync_rects(gui, root, |id| {
         let id = i32::from(id);
         if id == PAGE_INDICATOR_ID {
-            return Some(layout.page_text);
+            return paginated.then_some(layout.page_text);
         }
         if let Some(slider) = GameOptionsSlider::ALL
             .into_iter()
@@ -768,8 +708,8 @@ pub fn sync(
             GameOptionsControl::Ok => Some(layout.ok),
             GameOptionsControl::Superweapons => Some(layout.superweapons),
             GameOptionsControl::Profiles => Some(layout.profiles),
-            GameOptionsControl::PrevPage => Some(layout.prev_page),
-            GameOptionsControl::NextPage => Some(layout.next_page),
+            GameOptionsControl::PrevPage => show_prev.then_some(layout.prev_page),
+            GameOptionsControl::NextPage => show_next.then_some(layout.next_page),
             control => placement.checkbox_rect(control),
         }
     });
@@ -1018,8 +958,8 @@ impl GameOptionsLayout {
                 right(4),
             ],
             prev_page: popup(24, 252, 92, 22),
-            page_text: popup(124, 255, 152, 17),
-            next_page: popup(284, 252, 92, 22),
+            page_text: popup(124, 255, 176, 17),
+            next_page: popup(308, 252, 92, 22),
             ok: popup(276, 292, 124, 24),
             superweapons: popup(24, 292, 134, 24),
             profiles: popup(166, 292, 102, 24),
@@ -1342,6 +1282,18 @@ mod tests {
         open.mouse_down(check.x + 2, check.y + 2);
         open.mouse_up(check.x + 2, check.y + 2);
         assert!(!open.rules().terrain_deformation);
+
+        // Single-page layouts must hide Previous, Next, and the Page X / Y label completely.
+        let root = open.0.root_in(DIALOG).unwrap();
+        let gui = open.0.gui();
+        for hidden_id in [
+            GameOptionsControl::PrevPage.id(),
+            GameOptionsControl::NextPage.id(),
+            PAGE_INDICATOR_ID,
+        ] {
+            let node = gui.find_id(root, hidden_id).unwrap();
+            assert_eq!(gui.get(node, Prop::Visible).unwrap(), Some(&Value::Bool(false)));
+        }
     }
 
     #[test]
@@ -1356,10 +1308,24 @@ mod tests {
         assert_eq!(open.1.game_options().unwrap().page_count(), 2);
         assert_eq!(open.1.game_options().unwrap().page(), 0);
 
+        // On page 1 of 2, Previous is hidden and Next is visible (no greyed-out button clutter).
+        let root = sync(&mut open.0, open.1.game_options().unwrap(), &layout).unwrap();
+        let prev_node = open.0.gui().find_id(root, GameOptionsControl::PrevPage.id()).unwrap();
+        let next_node = open.0.gui().find_id(root, GameOptionsControl::NextPage.id()).unwrap();
+        assert_eq!(open.0.gui().get(prev_node, Prop::Visible).unwrap(), Some(&Value::Bool(false)));
+        assert_eq!(open.0.gui().get(next_node, Prop::Visible).unwrap(), Some(&Value::Bool(true)));
+
         // Click Next to reach page 2 (OriginalAi, BuildingProductionQueue, AutoRepair).
         open.mouse_down(layout.next_page.x + 5, layout.next_page.y + 5);
         open.mouse_up(layout.next_page.x + 5, layout.next_page.y + 5);
         assert_eq!(open.1.game_options().unwrap().page(), 1);
+
+        // On page 2 of 2, Previous is visible and Next is hidden.
+        let root = sync(&mut open.0, open.1.game_options().unwrap(), &layout).unwrap();
+        let prev_node = open.0.gui().find_id(root, GameOptionsControl::PrevPage.id()).unwrap();
+        let next_node = open.0.gui().find_id(root, GameOptionsControl::NextPage.id()).unwrap();
+        assert_eq!(open.0.gui().get(prev_node, Prop::Visible).unwrap(), Some(&Value::Bool(true)));
+        assert_eq!(open.0.gui().get(next_node, Prop::Visible).unwrap(), Some(&Value::Bool(false)));
 
         let placement = layout.placement_for(open.1.game_options().unwrap());
         for control in [

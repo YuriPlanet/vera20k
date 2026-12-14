@@ -244,7 +244,7 @@ fn status_help_key(
     }
     let hovered = menu_page::hovered_id(dialogs, PAGE.dialog)?;
     if let Some(&(_, _, help_key, _)) = buttons.iter().find(|&&(id, _, _, _)| id == hovered) {
-        return Some(help_key);
+        return (!help_key.is_empty()).then_some(help_key);
     }
     PAGE.button(hovered).map(|b| b.tooltip_key)
 }
@@ -283,7 +283,8 @@ pub fn render_play_profiles_page(
     let active_id = active_profile_id_in(play_profiles, settings);
     let buttons = button_states(play_profiles, settings, strings, selected);
     let enabled: [(u16, bool); 8] = buttons.map(|(id, _, _, on)| (id, on));
-    let rect_of = |id| layout.rect_of(id);
+    let customize = play_profiles.mode() == PlayProfilesMode::Customize;
+    let rect_of = |id| layout.rect_of(id, with_edit, customize);
     let tree = page_tree(dialogs, dialog, play_profiles_shell::nodes, rect_of, &enabled);
 
     let specs = if play_profiles.mode() == PlayProfilesMode::Customize {

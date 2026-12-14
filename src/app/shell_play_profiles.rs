@@ -347,24 +347,9 @@ pub fn button_states(
                     "VERA:ProfileClearHudHelp",
                     has_hud,
                 ),
-                (
-                    BTN_COPY_CODE,
-                    "VERA:ProfileCopyCode",
-                    "VERA:ProfileCopyCodeHelp",
-                    CLIPBOARD_SUPPORTED && play_profiles.editing().is_some(),
-                ),
-                (
-                    BTN_OPEN_FOLDER,
-                    "VERA:ProfileDone",
-                    "VERA:ProfileDoneHelp",
-                    true,
-                ),
-                (
-                    BTN_DELETE,
-                    "VERA:ProfileOpenFolder",
-                    "VERA:ProfileOpenFolderHelp",
-                    OPEN_FOLDER_SUPPORTED,
-                ),
+                (BTN_COPY_CODE, "", "", false),
+                (BTN_OPEN_FOLDER, "", "", false),
+                (BTN_DELETE, "", "", false),
             ]
         }
     }
@@ -674,7 +659,9 @@ pub fn handle_play_profiles_mouse(
     let selected = selected_row(dialogs);
     let buttons = button_states(play_profiles, settings, strings, selected);
     let enabled: [(u16, bool); 8] = buttons.map(|(id, _, _, on)| (id, on));
-    let rect_of = |id| layout.rect_of(id);
+    let show_edit = play_profiles.shows_edit_box();
+    let customize = play_profiles.mode() == PlayProfilesMode::Customize;
+    let rect_of = |id| layout.rect_of(id, show_edit, customize);
     let mut sounds = UiSounds::default();
     let pressed = super::shell_main_menu::screen_page_pointer(
         chrome,
@@ -1286,25 +1273,6 @@ fn dispatch_button(
                         process_assets,
                         settings,
                     );
-                }
-                BTN_COPY_CODE if CLIPBOARD_SUPPORTED => {
-                    if let Some(profile) = play_profiles.editing().cloned() {
-                        copy_share_code(platform, play_profiles, &profile);
-                    }
-                }
-                BTN_OPEN_FOLDER => {
-                    leave_customize_view(
-                        config,
-                        &renderer.gpu,
-                        shell_layout,
-                        skirmish_shell,
-                        play_profiles,
-                        dialogs,
-                        settings,
-                    );
-                }
-                BTN_DELETE if OPEN_FOLDER_SUPPORTED => {
-                    open_profiles_folder(config, play_profiles);
                 }
                 _ => {}
             }

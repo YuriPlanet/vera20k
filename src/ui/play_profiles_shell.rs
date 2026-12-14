@@ -194,13 +194,19 @@ impl PlayProfilesLayout {
     }
 
     /// Control `id`'s rectangle for widget synchronization.
-    pub fn rect_of(&self, id: u16) -> Option<RectPx> {
+    ///
+    /// Returns `None` for the inline edit bar when hidden and for unused right-rail
+    /// slots in Customize mode so `page::sync_rects` keeps them invisible.
+    pub fn rect_of(&self, id: u16, show_edit: bool, customize: bool) -> Option<RectPx> {
         if let Some(index) = DETAIL_TEXTS.iter().position(|each| *each == id) {
             return Some(self.lines[index]);
         }
+        if customize && matches!(id, BTN_COPY_CODE | BTN_OPEN_FOLDER | BTN_DELETE) {
+            return None;
+        }
         match id {
             PROMPT_TEXT => Some(self.prompt),
-            EDIT_ID => Some(self.edit),
+            EDIT_ID => show_edit.then_some(self.edit),
             _ => self.page.button_rect(id),
         }
     }
@@ -311,5 +317,13 @@ mod tests {
         assert_eq!(name_w + val_w + pin_w, row.w - 2 * ROW_TEXT_INSET);
         assert_eq!(pin_start_x, row.x + ROW_TEXT_INSET + name_w + val_w);
         assert!(pin_start_x < row.x + row.w);
+
+        let layout = compute_layout(800, 600);
+        assert!(layout.rect_of(EDIT_ID, false, false).is_none());
+        assert!(layout.rect_of(EDIT_ID, true, true).is_some());
+        for hidden in [BTN_COPY_CODE, BTN_OPEN_FOLDER, BTN_DELETE] {
+            assert!(layout.rect_of(hidden, false, false).is_some());
+            assert!(layout.rect_of(hidden, true, true).is_none());
+        }
     }
 }
