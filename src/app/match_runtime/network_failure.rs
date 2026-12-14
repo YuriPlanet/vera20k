@@ -124,7 +124,7 @@ fn start_mismatch_text(
     external_launch: bool,
 ) -> String {
     use crate::app::shell_network_setup::agreement::{
-        match_keeps_ares_off, match_picture_files, start_changes_text,
+        match_keeps_ares_off, match_picture_files, match_theater, start_changes_text,
     };
     let mut text = crate::i18n::tr("VERA:MatchStartMismatch");
     text.push_str("\n\n");
@@ -136,6 +136,7 @@ fn start_mismatch_text(
         && !process_assets.match_reads_folder_terrain()
         && !match_keeps_ares_off(sim_runtime)
         && match_picture_files(sim_runtime, process_assets).is_empty()
+        && !process_assets.shipped_art_differs(match_theater(sim_runtime))
     {
         text.push('\n');
         text.push_str(&crate::i18n::tr("VERA:LauncherShowsMismatch"));
@@ -480,5 +481,25 @@ mod tests {
             modal.input(&mut controller, InputEvent::Key(key), ok);
             assert!(modal.acknowledged);
         }
+    }
+
+    #[test]
+    fn start_mismatch_text_names_edited_original_art_without_launcher_fallback() {
+        let mods = Mods::default();
+        let sim_runtime = SimHost::without_drivers_for_test();
+        let mut process_assets = ProcessAssets::new(
+            vera20k_rules::assets::asset_manager::MediaArchiveMode::STOCK_DIGITAL,
+            false,
+        );
+        let clean = start_mismatch_text(&mods, &sim_runtime, &process_assets, true);
+        assert!(clean.contains(&crate::i18n::tr("VERA:RulesDifferOriginal")));
+        assert!(clean.contains(&crate::i18n::tr("VERA:LauncherShowsMismatch")));
+
+        process_assets.set_shipped_art_differs_for_test(Some(true));
+        let edited = start_mismatch_text(&mods, &sim_runtime, &process_assets, true);
+        assert!(edited.contains(&crate::i18n::tr("VERA:RulesChangeEditedArt")));
+        assert!(edited.contains(&crate::i18n::tr("VERA:RulesFixEditedFiles")));
+        assert!(!edited.contains(&crate::i18n::tr("VERA:RulesDifferOriginal")));
+        assert!(!edited.contains(&crate::i18n::tr("VERA:LauncherShowsMismatch")));
     }
 }

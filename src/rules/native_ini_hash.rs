@@ -134,6 +134,10 @@ impl NativeIniCrcs {
         }
     }
 
+    pub(crate) fn original_rules_and_art_crcs() -> (u32, u32) {
+        (ORIGINAL.rules_root, ORIGINAL.art)
+    }
+
     /// VERA: the INIs whose CRC is not the original game's, in the order
     /// the hashes read them. A game with any has another join hash than the
     /// original game, so neither can join the other's rooms.
