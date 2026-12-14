@@ -1,0 +1,844 @@
+//! VERA improvement (docs/en/vera-ai.md, `TechSiting=`, `TechWalls=`): where a
+//! house VERA AI's commander plays puts a tech building, and the walls it
+//! rings it with.
+//!
+//! A tech building ([`is_tech_building`]) neither makes units nor defends,
+//! nor gathers, nor serves units: radar, battle lab, ore purifier, industrial
+//! plant, spy satellite, cloning vats, superweapons, and a power plant that
+//! explodes when it dies (the Nuclear Reactor). Losing one costs a tech tree
+//! or a multiplier, and a reactor's blast hurts what stands round it, so it
+//! goes where it is safest from what the house knows ([`Scene`], [`score`]):
+//! - away from the enemy: farther than the base's middle from each enemy
+//!   base it has seen (the middle of the buildings it remembers of that
+//!   house) and from each start place it has not seen, the way land armies
+//!   and fliers come;
+//! - out of reach of enemy ships from the water, where enemy ships can come
+//!   (its navy reaches the enemy, its army does not, or it has seen an enemy
+//!   ship or naval yard): `SHIP_RANGE` cells, or the longest that the enemy
+//!   ships it has seen fire on land, at most `SHIP_RANGE_MOST`;
+//! - `CORE_GAP` cells clear of its construction yards, factories and
+//!   refineries, and half its death weapon's spread clear of them, and of its
+//!   other tech buildings, for one that explodes ([`blast_gap`]);
+//! - away from the enemy units it saw near its base lately;
+//! - near its defenses, and not far from its base's middle.
+//!
+//! The site is the best of those within `SITE_REACH` cells of the base's
+//! middle that [`OpenSiteTest`] admits (a site its player could build on,
+//! with a cell free round it); with none, the base's own search places it.
+//!
+//! Once it stands, [`plan_tech_walls`] rings it with the side's wall: wall
+//! nodes at the end of the base plan, so the yard builds them when nothing
+//! else waits, each at its own cell ([`ring_wall_site`]).
+
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+
+use crate::map::entities::EntityCategory;
+use crate::rules::object_type::{ObjectCategory, ObjectType};
+use crate::rules::ruleset::RuleSet;
+use crate::rules::terrain_rules::LandType;
+use crate::sim::ai_base_building::OpenSiteTest;
+use crate::sim::ai_base_site::foundation_size;
+use crate::sim::base_plan::{BasePlanNode, pack_base_plan_cell, unpack_base_plan_cell};
+use crate::sim::houses::Houses;
+use crate::sim::intern::InternedId;
+use crate::sim::movement::locomotor::MovementLayer;
+use crate::sim::world::Simulation;
+
+/// How far from the base's middle, in cells across and down, a tech
+/// building's middle may go.
+pub(crate) const SITE_REACH: i32 = 20;
+/// Cells kept clear between a tech building and a construction yard,
+/// factory or refinery: room for the walls and a way round them.
+pub(crate) const CORE_GAP: i32 = 3;
+/// What an enemy ship is taken to reach from the water, in cells, before it
+/// has seen one that reaches farther (a Destroyer's gun).
+pub(crate) const SHIP_RANGE: i32 = 8;
+/// The most it keeps away from the water for a ship that reaches farther.
+pub(crate) const SHIP_RANGE_MOST: i32 = 14;
+/// Credits it keeps beside a wall ring's cost.
+pub(crate) const WALL_SPARE: i32 = 2000;
+/// The best sites tried for room to build, at most.
+const MOST_TRIES: usize = 600;
+/// A start place this near the middle of an enemy base it knows is that
+/// base's.
+const START_NEAR: i32 = 20;
+/// Enemy units seen within this of the base's middle, within `RAID_FRAMES`,
+/// show the way it is raided.
+const RAID_NEAR: i32 = 25;
+const RAID_FRAMES: u32 = 2700;
+/// A site within this of such a unit is marked down, more the nearer.
+const RAID_REACH: i32 = 10;
+/// A defense within this of a site's middle covers it.
+const DEFENSE_NEAR: i32 = 8;
+
+// The weights of [`score`], in points: per cell farther than the base's
+// middle from the nearest threat (to `AWAY_MOST` cells either way); per cell
+// within a ship's reach; per cell short of a gap; per defense near (at most
+// `DEFENSES_MOST`); for room to wall it in; per cell past `SPREAD_FREE` from
+// the base's middle; per cell within `RAID_REACH` of a raider (at most
+// `RAID_MOST`).
+const AWAY_POINTS: i64 = 10;
+const AWAY_MOST: i32 = 10;
+const SHORE_POINTS: i64 = 25;
+const GAP_POINTS: i64 = 60;
+const DEFENSE_POINTS: i64 = 20;
+const DEFENSES_MOST: usize = 3;
+const ROOM_POINTS: i64 = 40;
+const SPREAD_POINTS: i64 = 5;
+const SPREAD_FREE: i32 = 8;
+const RAID_POINTS: i64 = 4;
+const RAID_MOST: i64 = 100;
+
+/// Whether `ty` is a tech building: a building that neither makes units
+/// (`Factory=`, a construction yard) nor defends (a weapon,
+/// `IsBaseDefense=`, a gap or cloak generator), nor gathers (a refinery),
+/// nor serves units (repair, reload, grinder, hospital, garrison, bunker),
+/// not a wall, gate or naval building, and drains power, or makes it and
+/// explodes when it dies (a death weapon), as the Nuclear Reactor does.
+pub(crate) fn is_tech_building(ty: &ObjectType) -> bool {
+    ty.category == ObjectCategory::Building
+        && !ty.wall
+        && !ty.gate
+        && !ty.insignificant
+        && !ty.naval
+        && ty.factory_type().is_none()
+        && !ty.construction_yard
+        && ty.undeploys_into.is_none()
+        && !ty.refinery
+        && !ty.resource_destination
+        && !ty.is_base_defense
+        && ty.primary().is_none()
+        && ty
+            .weapon_at(crate::rules::object_type::WEAPON_SLOT_SECONDARY)
+            .is_none()
+        && !ty.gap_generator
+        && !ty.cloak_generator
+        && !ty.unit_repair
+        && !ty.unit_reload
+        && !ty.grinding
+        && !ty.hospital
+        && !ty.can_be_occupied
+        && !ty.bunker
+        && (ty.power <= 0 || explodes(ty))
+}
+
+/// Whether `ty` fires a death weapon when it dies (`Explodes=` with a
+/// `DeathWeapon=`).
+pub(crate) fn explodes(ty: &ObjectType) -> bool {
+    ty.explodes && ty.death_weapon.is_some()
+}
+
+/// The cells kept clear round `ty`: half its death weapon's spread, at least
+/// `CORE_GAP`, for one that explodes; `CORE_GAP` otherwise.
+pub(crate) fn blast_gap(rules: &RuleSet, ty: &ObjectType) -> i32 {
+    if !explodes(ty) {
+        return CORE_GAP;
+    }
+    let spread = ty
+        .death_weapon
+        .as_deref()
+        .and_then(|weapon| rules.weapon(weapon))
+        .and_then(|weapon| weapon.warhead.as_deref())
+        .and_then(|warhead| rules.warhead(warhead))
+        .map_or(0.0, |warhead| warhead.cell_spread_f64.clamp(0.0, 30.0));
+    ((spread / 2.0).ceil() as i32).max(CORE_GAP)
+}
+
+/// A building a site keeps `gap` cells clear of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Keep {
+    /// Its top-left cell.
+    pub at: (i32, i32),
+    pub size: (i32, i32),
+    pub gap: i32,
+}
+
+/// The steps (eight ways) from each cell of a window to the nearest water
+/// enemy ships may sail, and how far those ships reach.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Shore {
+    pub origin: (i32, i32),
+    pub size: (i32, i32),
+    steps: Vec<u16>,
+    pub range: i32,
+}
+
+impl Shore {
+    /// The steps in the window from `origin` of `size` to the nearest cell
+    /// `water` holds; cells with no water in the window are far.
+    pub(crate) fn read(
+        origin: (i32, i32),
+        size: (i32, i32),
+        range: i32,
+        water: impl Fn(i32, i32) -> bool,
+    ) -> Self {
+        let (width, height) = (size.0.max(0), size.1.max(0));
+        let mut steps = vec![u16::MAX; (width * height) as usize];
+        let mut queue = VecDeque::new();
+        for y in 0..height {
+            for x in 0..width {
+                if water(origin.0 + x, origin.1 + y) {
+                    steps[(y * width + x) as usize] = 0;
+                    queue.push_back((x, y));
+                }
+            }
+        }
+        while let Some((x, y)) = queue.pop_front() {
+            let next = steps[(y * width + x) as usize].saturating_add(1);
+            for (dx, dy) in crate::util::direction::DIRECTION_DELTAS {
+                let (nx, ny) = (x + dx, y + dy);
+                if nx < 0 || ny < 0 || nx >= width || ny >= height {
+                    continue;
+                }
+                let cell = &mut steps[(ny * width + nx) as usize];
+                if *cell > next {
+                    *cell = next;
+                    queue.push_back((nx, ny));
+                }
+            }
+        }
+        Self {
+            origin,
+            size: (width, height),
+            steps,
+            range,
+        }
+    }
+
+    /// The steps from cell (x, y) to the water; `u16::MAX` outside the
+    /// window or with no water in it.
+    pub(crate) fn steps(&self, x: i32, y: i32) -> i32 {
+        let (x, y) = (x - self.origin.0, y - self.origin.1);
+        if x < 0 || y < 0 || x >= self.size.0 || y >= self.size.1 {
+            return i32::from(u16::MAX);
+        }
+        i32::from(self.steps[(y * self.size.0 + x) as usize])
+    }
+}
+
+/// What a house knows when it sites a tech building.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Scene {
+    /// The base's middle.
+    pub center: (i32, i32),
+    /// Where the enemy comes from: the middles of the enemy bases it knows
+    /// and the start places it has not seen.
+    pub threats: Vec<(i32, i32)>,
+    /// Enemy units it saw near its base lately.
+    pub raids: Vec<(i32, i32)>,
+    /// Its buildings to keep clear of.
+    pub keep: Vec<Keep>,
+    /// The middles of its defenses.
+    pub defenses: Vec<(i32, i32)>,
+    /// Where enemy ships can come, the water and their reach.
+    pub shore: Option<Shore>,
+}
+
+/// The distance in whole cells between `a` and `b`.
+fn distance(a: (i32, i32), b: (i32, i32)) -> i32 {
+    let (dx, dy) = (i64::from(a.0 - b.0), i64::from(a.1 - b.1));
+    i32::try_from((dx * dx + dy * dy).isqrt()).unwrap_or(i32::MAX)
+}
+
+/// The cells free between two foundations, across or down, whichever is
+/// more; negative where they overlap.
+pub(crate) fn gap_between(at: (i32, i32), size: (i32, i32), other: &Keep) -> i32 {
+    let across = (other.at.0 - (at.0 + size.0)).max(at.0 - (other.at.0 + other.size.0));
+    let down = (other.at.1 - (at.1 + size.1)).max(at.1 - (other.at.1 + other.size.1));
+    across.max(down)
+}
+
+/// The worth of a site at top-left `at` for a foundation of `size` in
+/// `scene`, the higher the safer; `room`: the two rings round it are free
+/// for a wall and a way round it.
+pub(crate) fn score(scene: &Scene, at: (i32, i32), size: (i32, i32), room: bool) -> i64 {
+    let middle = (at.0 + size.0 / 2, at.1 + size.1 / 2);
+    let mut points = 0_i64;
+    if let Some(away) = scene
+        .threats
+        .iter()
+        .map(|&threat| distance(middle, threat) - distance(scene.center, threat))
+        .min()
+    {
+        points += AWAY_POINTS * i64::from(away.clamp(-AWAY_MOST, AWAY_MOST));
+    }
+    if let Some(shore) = &scene.shore {
+        let steps = (at.1..at.1 + size.1)
+            .flat_map(|y| (at.0..at.0 + size.0).map(move |x| (x, y)))
+            .map(|(x, y)| shore.steps(x, y))
+            .min()
+            .unwrap_or(i32::from(u16::MAX));
+        points -= SHORE_POINTS * i64::from((shore.range + 1 - steps).max(0));
+    }
+    for keep in &scene.keep {
+        let short = keep.gap - gap_between(at, size, keep).max(0);
+        if short > 0 {
+            points -= GAP_POINTS * i64::from(short);
+        }
+    }
+    let covered = scene
+        .defenses
+        .iter()
+        .filter(|&&defense| distance(middle, defense) <= DEFENSE_NEAR)
+        .count()
+        .min(DEFENSES_MOST);
+    points += DEFENSE_POINTS * covered as i64;
+    if room {
+        points += ROOM_POINTS;
+    }
+    points -= SPREAD_POINTS * i64::from((distance(middle, scene.center) - SPREAD_FREE).max(0));
+    let raided: i64 = scene
+        .raids
+        .iter()
+        .map(|&raid| i64::from((RAID_REACH - distance(middle, raid)).max(0)))
+        .sum();
+    points - (RAID_POINTS * raided).min(RAID_MOST)
+}
+
+/// `owner`'s commander tuning, when a commander plays it.
+fn tuning<'r>(
+    houses: &Houses,
+    rules: &'r RuleSet,
+    owner: InternedId,
+) -> Option<&'r crate::rules::vera_ai::BrainTuning> {
+    let house = houses.get(&owner)?;
+    if !house.plays_commander() {
+        return None;
+    }
+    house.ai_rules(rules).vera_brain_tuning()
+}
+
+/// The middle of `owner`'s base: its plan centre, else its base origin.
+fn base_middle(houses: &Houses, owner: InternedId) -> Option<(i32, i32)> {
+    let house = houses.get(&owner)?;
+    let center = match house.base_plan_center() {
+        (0, 0) => house.base_origin(),
+        center => center,
+    };
+    (center != (0, 0)).then_some((i32::from(center.0), i32::from(center.1)))
+}
+
+/// The start places other than `owner`'s that may hold an enemy, as its
+/// commander reads them (`vera_commander::view::start_places`), without the
+/// one nearest `center` (its own).
+fn enemy_starts(
+    sim: &Simulation,
+    owner: InternedId,
+    center: (i32, i32),
+    coordinated: bool,
+) -> Vec<(i32, i32)> {
+    let session = &sim.session;
+    let mut starts: Vec<(i32, i32)> = if coordinated && !session.mp_start_waypoints().is_empty() {
+        session
+            .mp_start_waypoints()
+            .iter()
+            .filter_map(|(slot, &cell)| {
+                let friendly = session.start_slot_houses().get(slot).is_some_and(|&other| {
+                    other != owner
+                        && sim.house_alliances.is_allied(&sim.interner, owner, other)
+                        && sim.house_alliances.is_allied(&sim.interner, other, owner)
+                });
+                (!friendly && cell.0 != 0 && cell.1 != 0)
+                    .then_some((i32::from(cell.0), i32::from(cell.1)))
+            })
+            .collect()
+    } else {
+        (0..8)
+            .filter_map(|index| session.waypoint_cell(index))
+            .filter(|&(x, y)| x > 0 && y > 0)
+            .map(|(x, y)| (i32::from(x), i32::from(y)))
+            .collect()
+    };
+    if let Some(own) = (0..starts.len()).min_by_key(|&index| {
+        let (x, y) = starts[index];
+        (
+            i64::from(x - center.0).pow(2) + i64::from(y - center.1).pow(2),
+            index,
+        )
+    }) {
+        starts.remove(own);
+    }
+    starts
+}
+
+/// The longest a ship of type `ty` fires on land, in cells; 0 for none.
+fn ship_reach(rules: &RuleSet, ty: &ObjectType) -> i32 {
+    [
+        ty.primary(),
+        ty.weapon_at(crate::rules::object_type::WEAPON_SLOT_SECONDARY),
+    ]
+    .into_iter()
+    .flatten()
+    .filter_map(|weapon| rules.weapon(weapon))
+    .filter(|weapon| {
+        weapon
+            .projectile
+            .as_deref()
+            .and_then(|projectile| rules.projectile(projectile))
+            .is_none_or(|projectile| projectile.ag)
+    })
+    .map(|weapon| weapon.range_leptons.max(0) / 256)
+    .max()
+    .unwrap_or(0)
+}
+
+/// What `owner` knows when it sites tech building `ty` ([`Scene`]); `None`
+/// without a base middle.
+pub(crate) fn read_scene(
+    sim: &Simulation,
+    rules: &RuleSet,
+    owner: InternedId,
+    ty: &ObjectType,
+) -> Option<Scene> {
+    let center = base_middle(&sim.houses, owner)?;
+    let house = sim.houses.get(&owner)?;
+    let own_gap = blast_gap(rules, ty);
+    let explosive = explodes(ty);
+    let mut scene = Scene {
+        center,
+        ..Scene::default()
+    };
+    for (id, entity) in sim.substrate.entities.iter_sorted() {
+        if entity.owner() != owner || entity.category() != EntityCategory::Structure {
+            continue;
+        }
+        let Some(status) = sim.substrate.entities.status(id) else {
+            continue;
+        };
+        if status.in_limbo() || status.is_dying() {
+            continue;
+        }
+        let Some(other) = sim.interner.object_type(entity.type_ref(), rules) else {
+            continue;
+        };
+        if other.wall {
+            continue;
+        }
+        let at = (
+            i32::from(entity.position.rx()),
+            i32::from(entity.position.ry()),
+        );
+        let size = foundation_size(other);
+        let core = other.construction_yard || other.factory_type().is_some() || other.refinery;
+        let gap = if core {
+            Some(own_gap)
+        } else if is_tech_building(other) && explodes(other) {
+            Some(blast_gap(rules, other))
+        } else if explosive && is_tech_building(other) {
+            Some(own_gap)
+        } else {
+            None
+        };
+        if let Some(gap) = gap {
+            scene.keep.push(Keep { at, size, gap });
+        }
+        if other.is_base_defense {
+            scene.defenses.push((at.0 + size.0 / 2, at.1 + size.1 / 2));
+        }
+    }
+    let state = house.vera_commander();
+    let frame = sim.session.binary_frame();
+    let mut bases: BTreeMap<InternedId, (i64, i64, i64)> = BTreeMap::new();
+    let mut ships = false;
+    let mut reach = SHIP_RANGE;
+    if let Some(state) = state {
+        for remembered in state.memory.objects.values() {
+            if sim
+                .house_alliances
+                .is_allied(&sim.interner, owner, remembered.owner)
+            {
+                continue;
+            }
+            let cell = (i32::from(remembered.cell.0), i32::from(remembered.cell.1));
+            let kind = sim.interner.object_type(remembered.type_id, rules);
+            if kind.is_some_and(|kind| kind.naval) {
+                ships = true;
+                if !remembered.building
+                    && let Some(kind) = kind
+                {
+                    reach = reach.max(ship_reach(rules, kind));
+                }
+            }
+            if remembered.building {
+                let base = bases.entry(remembered.owner).or_default();
+                *base = (
+                    base.0 + i64::from(cell.0),
+                    base.1 + i64::from(cell.1),
+                    base.2 + 1,
+                );
+            } else if !remembered.lost
+                && frame.saturating_sub(remembered.seen) <= RAID_FRAMES
+                && distance(cell, center) <= RAID_NEAR
+            {
+                scene.raids.push(cell);
+            }
+        }
+    }
+    let known: Vec<(i32, i32)> = bases
+        .values()
+        .map(|&(x, y, n)| ((x / n) as i32, (y / n) as i32))
+        .collect();
+    scene.threats.extend(known.iter().copied());
+    let coordinated = house
+        .ai_rules(rules)
+        .vera_brain_tuning()
+        .is_some_and(|tuning| tuning.next_gen);
+    for start in enemy_starts(sim, owner, center, coordinated) {
+        let seen =
+            state.is_some_and(|state| state.memory.start_seen((start.0 as u16, start.1 as u16)));
+        if !seen && known.iter().all(|&base| distance(base, start) > START_NEAR) {
+            scene.threats.push(start);
+        }
+    }
+    let naval = state.is_some_and(|state| {
+        state.army.naval_reach == Some(true) || state.army.land_reach == Some(false)
+    }) || ships;
+    if naval && let Some(terrain) = sim.map.resolved_terrain.as_ref() {
+        let range = reach.min(SHIP_RANGE_MOST);
+        let margin = SITE_REACH + 4 + range + 1;
+        let water = LandType::Water.as_index();
+        scene.shore = Some(Shore::read(
+            (center.0 - margin, center.1 - margin),
+            (2 * margin + 1, 2 * margin + 1),
+            range,
+            |x, y| {
+                let (Ok(x), Ok(y)) = (u16::try_from(x), u16::try_from(y)) else {
+                    return false;
+                };
+                terrain
+                    .cell(x, y)
+                    .is_some_and(|cell| cell.land_type == water)
+            },
+        ));
+    }
+    Some(scene)
+}
+
+/// Whether the two rings round the foundation at `at` of `size` hold no
+/// building and no terrain object: a wall's ring and a way round it.
+fn room_round(sim: &Simulation, at: (i32, i32), size: (i32, i32)) -> bool {
+    (at.1 - 2..at.1 + size.1 + 2).all(|y| {
+        (at.0 - 2..at.0 + size.0 + 2).all(|x| {
+            let inside = (at.0..at.0 + size.0).contains(&x) && (at.1..at.1 + size.1).contains(&y);
+            if inside {
+                return true;
+            }
+            let (Ok(x), Ok(y)) = (u16::try_from(x), u16::try_from(y)) else {
+                return false;
+            };
+            sim.substrate
+                .occupancy
+                .first_building_on_layer(x, y, MovementLayer::Ground)
+                .is_none()
+                && !sim.terrain_objects.cell_index().contains_key(&(x, y))
+        })
+    })
+}
+
+/// VERA improvement (`TechSiting=`): the site of tech building `ty` a house
+/// VERA AI's commander plays builds ([`read_scene`], [`score`]), the best
+/// that [`OpenSiteTest`] admits within `SITE_REACH` of its base's middle;
+/// `None` for any other building or house, or with no such site.
+pub(crate) fn tech_site(
+    sim: &Simulation,
+    rules: &RuleSet,
+    owner: InternedId,
+    ty: &ObjectType,
+) -> Option<(i16, i16)> {
+    if !is_tech_building(ty) {
+        return None;
+    }
+    let tuning = tuning(&sim.houses, rules, owner)?;
+    if !tuning.tech_siting {
+        return None;
+    }
+    let walls = tuning.tech_walls;
+    let scene = read_scene(sim, rules, owner, ty)?;
+    let test = OpenSiteTest {
+        bounds: sim.playfield_bounds(),
+        placement_depth: sim.object_placement_scope_depth(),
+        substrate: &sim.substrate,
+        interner: &sim.interner,
+        terrain_objects: &sim.terrain_objects,
+        session: &sim.session,
+        debug_tools: &sim.debug_tools,
+        alliances: &sim.house_alliances,
+        houses: &sim.houses,
+        map: &sim.map,
+        terrain: sim.map.resolved_terrain.as_ref()?,
+        rules,
+        owner,
+        ty,
+    };
+    let size = foundation_size(ty);
+    let center = scene.center;
+    let center_level = test.level(center.0, center.1);
+    let mut sites = Vec::new();
+    for reach in 0..=SITE_REACH {
+        for dy in -reach..=reach {
+            for dx in -reach..=reach {
+                if dx.abs().max(dy.abs()) != reach {
+                    continue;
+                }
+                let at = (center.0 + dx - size.0 / 2, center.1 + dy - size.1 / 2);
+                let room = walls && room_round(sim, at, size);
+                sites.push((score(&scene, at, size, room), sites.len(), at));
+            }
+        }
+    }
+    sites.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+    sites
+        .into_iter()
+        .take(MOST_TRIES)
+        .find_map(|(_, _, at)| test.admits(at.0, at.1, center_level))
+}
+
+/// The cells round the foundation at `at` of `size`, `ring` cells out.
+pub(crate) fn ring_cells(at: (i32, i32), size: (i32, i32), ring: i32) -> Vec<(i32, i32)> {
+    let (left, top, right, bottom) = (
+        at.0 - ring,
+        at.1 - ring,
+        at.0 + size.0 - 1 + ring,
+        at.1 + size.1 - 1 + ring,
+    );
+    let mut cells = Vec::new();
+    for x in left..=right {
+        cells.push((x, top));
+        cells.push((x, bottom));
+    }
+    for y in top + 1..bottom {
+        cells.push((left, y));
+        cells.push((right, y));
+    }
+    cells
+}
+
+/// VERA improvement (`TechWalls=`): the cell of a wall node of a house VERA
+/// AI's commander plays with `TechWalls=` on: the wall goes there or
+/// nowhere, never where the base's search would put a building.
+pub(crate) fn ring_wall_site(
+    houses: &Houses,
+    rules: &RuleSet,
+    owner: InternedId,
+    ty: &ObjectType,
+    node: Option<usize>,
+) -> Option<(i16, i16)> {
+    if !ty.wall || !tuning(houses, rules, owner).is_some_and(|tuning| tuning.tech_walls) {
+        return None;
+    }
+    let packed = houses
+        .get(&owner)?
+        .base_plan()
+        .nodes()
+        .get(node?)?
+        .packed_cell;
+    (packed != 0).then(|| unpack_base_plan_cell(packed))
+}
+
+/// VERA improvement (`TechWalls=`): a wall a house VERA AI's commander plays
+/// with `TechWalls=` on finished with no wall node left open (another wall's
+/// fill took its cell): the yard abandons it, where the base's search would
+/// put a stray wall in the base.
+pub(crate) fn unplanned_wall(
+    houses: &Houses,
+    rules: &RuleSet,
+    owner: InternedId,
+    ty: &ObjectType,
+    node: Option<usize>,
+) -> bool {
+    ty.wall
+        && node.is_none()
+        && tuning(houses, rules, owner).is_some_and(|tuning| tuning.tech_walls)
+}
+
+/// VERA improvement (`TechWalls=`): rings tech building `ty`, just placed at
+/// `site` by `owner`, with the side's wall (`[AI] ConcreteWalls=`): wall
+/// nodes at the end of its base plan for each cell round it that holds none
+/// yet. Only where every such cell takes a wall, the next ring holds no
+/// building (a way round), no construction yard, factory or refinery lies
+/// within `CORE_GAP` cells (their doors and docks), no wall of its own lies
+/// in line within the wall's fill reach (`GuardRange=`, which would join
+/// it), and it has the ring's cost and `WALL_SPARE` to spare. The walls it
+/// planned, as a count.
+pub(crate) fn plan_tech_walls(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    owner: InternedId,
+    ty: &ObjectType,
+    site: (i16, i16),
+    registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+) -> usize {
+    if !is_tech_building(ty)
+        || !tuning(&sim.houses, rules, owner).is_some_and(|tuning| tuning.tech_walls)
+    {
+        return 0;
+    }
+    let Some(house) = sim.houses.get(&owner) else {
+        return 0;
+    };
+    let wall = crate::sim::ai_base_building::wall_type(rules, house.side_index());
+    let Some(wall_ty) = rules.building_type_at(wall) else {
+        return 0;
+    };
+    let registry = registry.unwrap_or(rules.overlay_registry());
+    let Some(overlay) = wall_ty
+        .to_overlay
+        .as_deref()
+        .and_then(|name| registry.id_for_name(name))
+    else {
+        return 0;
+    };
+    let at = (i32::from(site.0), i32::from(site.1));
+    let size = foundation_size(ty);
+    let ring = ring_cells(at, size, 1);
+    let overlays = sim.map.overlay_grid.as_ref();
+    let walled = |x: i32, y: i32| {
+        let (Ok(x), Ok(y)) = (u16::try_from(x), u16::try_from(y)) else {
+            return false;
+        };
+        overlays.is_some_and(|grid| {
+            x < grid.width() && y < grid.height() && {
+                let cell = grid.cell(x, y);
+                cell.overlay_id == Some(overlay) && cell.wall_owner == Some(owner)
+            }
+        })
+    };
+    let building = |x: i32, y: i32| {
+        let (Ok(x), Ok(y)) = (u16::try_from(x), u16::try_from(y)) else {
+            return None;
+        };
+        sim.substrate
+            .occupancy
+            .first_building_on_layer(x, y, MovementLayer::Ground)
+    };
+    let needed: Vec<(i32, i32)> = ring
+        .iter()
+        .copied()
+        .filter(|&(x, y)| !walled(x, y))
+        .collect();
+    if needed.is_empty() {
+        return 0;
+    }
+    let cost = wall_ty.cost.max(0).saturating_mul(needed.len() as i32);
+    if house.economy().available_money() < cost.saturating_add(WALL_SPARE) {
+        return 0;
+    }
+    // A way round the walls.
+    if ring_cells(at, size, 2)
+        .into_iter()
+        .any(|(x, y)| building(x, y).is_some())
+    {
+        return 0;
+    }
+    // No construction yard, factory or refinery whose doors or docks the
+    // walls would crowd.
+    let crowds = (3..=CORE_GAP)
+        .flat_map(|ring| ring_cells(at, size, ring))
+        .any(|(x, y)| {
+            building(x, y)
+                .and_then(|id| sim.substrate.entities.get(id))
+                .and_then(|entity| sim.interner.object_type(entity.type_ref(), rules))
+                .is_some_and(|other| {
+                    other.construction_yard || other.factory_type().is_some() || other.refinery
+                })
+        });
+    if crowds {
+        return 0;
+    }
+    let terrain = sim.map.resolved_terrain.as_ref();
+    let takes_wall = |(x, y): (i32, i32)| {
+        let (Ok(sx), Ok(sy)) = (i16::try_from(x), i16::try_from(y)) else {
+            return false;
+        };
+        crate::sim::build_site::can_place_building_at(
+            sim.playfield_bounds(),
+            sim.object_placement_scope_depth(),
+            &sim.substrate.occupancy,
+            &sim.substrate.raw_cell_occupation,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.houses,
+            terrain,
+            overlays,
+            rules,
+            Some(registry),
+            wall_ty,
+            (sx, sy),
+            Some(owner),
+            None,
+            None,
+        )
+    };
+    if !needed.iter().copied().all(takes_wall) {
+        return 0;
+    }
+    // A wall of its own in line within the fill reach would join the ring
+    // to it across the base; so would a wall it plans.
+    let planned: BTreeSet<(i32, i32)> = house
+        .base_plan()
+        .nodes()
+        .iter()
+        .filter(|node| node.type_or_control == wall && node.packed_cell != 0)
+        .map(|node| {
+            let (x, y) = unpack_base_plan_cell(node.packed_cell);
+            (i32::from(x), i32::from(y))
+        })
+        .collect();
+    let ring_set: BTreeSet<(i32, i32)> = ring.iter().copied().collect();
+    let reach = wall_ty
+        .guard_range
+        .map_or(0, |range| range.to_num::<i32>())
+        .max(0)
+        + 1;
+    let joins = needed.iter().any(|&(x, y)| {
+        [(0, -1), (1, 0), (0, 1), (-1, 0)]
+            .into_iter()
+            .any(|(dx, dy)| {
+                for step in 1..=reach {
+                    let cell = (x + dx * step, y + dy * step);
+                    if ring_set.contains(&cell) || building(cell.0, cell.1).is_some() {
+                        return false;
+                    }
+                    if walled(cell.0, cell.1) || planned.contains(&cell) {
+                        return true;
+                    }
+                }
+                false
+            })
+    });
+    if joins {
+        return 0;
+    }
+    let Some(house) = sim.houses.get_mut(&owner) else {
+        return 0;
+    };
+    let plan = house.base_plan_mut();
+    for &(x, y) in &needed {
+        let end = plan.nodes().len();
+        plan.insert(
+            end,
+            BasePlanNode {
+                type_or_control: wall,
+                packed_cell: pack_base_plan_cell(x, y),
+                filled: false,
+                retry_count: 0,
+            },
+        );
+    }
+    log::info!(
+        "{} walls in {} at ({}, {}): {} walls",
+        sim.interner.resolve(owner),
+        ty.id,
+        site.0,
+        site.1,
+        needed.len()
+    );
+    needed.len()
+}
+
+#[cfg(all(test, tests_sim_a_b))]
+#[path = "ai_tech_sites_tests.rs"]
+mod tests;

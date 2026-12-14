@@ -290,6 +290,21 @@ pub struct BrainTuning {
     /// puts it. Off in the stable profile; on for the selectable VERA AI
     /// (`vera_ai_adaptive.ini`).
     pub refinery_at_ore: bool,
+    /// A tech building it builds (one that neither makes units nor
+    /// defends, nor gathers, nor serves units: radar, battle lab, ore
+    /// purifier, industrial plant, spy satellite, superweapons, a reactor
+    /// that explodes) goes where it is safest from what it knows: away from
+    /// the side its enemies come from, out of reach of enemy ships from the
+    /// water, clear of its construction yards, factories and refineries
+    /// (farther for a building that explodes when it dies), near its
+    /// defenses (`sim::ai_tech_sites`). Off in the stable profile; on for the
+    /// selectable VERA AI (`vera_ai_adaptive.ini`).
+    pub tech_siting: bool,
+    /// It walls such a building in once it stands, where it can build
+    /// walls, has the money and the ring round it is open and leaves a way
+    /// round it, away from its factories' and refineries' doors. Off in the
+    /// stable profile; on for the selectable VERA AI.
+    pub tech_walls: bool,
     /// Coordinates multi-prong flank wings, adaptive siege production and
     /// standoff (including Siege Chopper deployment and Floating Disc power
     /// drain), commander Iron Curtain / Chronosphere launches, Allied Spy
@@ -387,6 +402,8 @@ impl Default for BrainTuning {
             smart_macro: true,
             expand_bases: true,
             refinery_at_ore: false,
+            tech_siting: false,
+            tech_walls: false,
             multi_tactics: false,
             virtual_purifiers: 0,
             para_drops: false,
@@ -472,6 +489,8 @@ impl BrainTuning {
             smart_macro: section.read_bool("SmartMacro", default.smart_macro),
             expand_bases: section.read_bool("ExpandBases", default.expand_bases),
             refinery_at_ore: section.read_bool("RefineryAtOre", default.refinery_at_ore),
+            tech_siting: section.read_bool("TechSiting", default.tech_siting),
+            tech_walls: section.read_bool("TechWalls", default.tech_walls),
             multi_tactics: section.read_bool("MultiTactics", default.multi_tactics),
             virtual_purifiers: int("VirtualPurifiers", default.virtual_purifiers).max(0),
             para_drops: section.read_bool("ParaDrops", default.para_drops),
@@ -859,6 +878,19 @@ mod tests {
                 .brain_tuning()
                 .refinery_at_ore
         );
+    }
+
+    /// Safe tech sites and their walls are VERA AI's: the historical
+    /// commanders keep placing their buildings as before, so their replays
+    /// and saves stay as they were.
+    #[test]
+    fn tech_siting_and_walls_are_on_for_vera_ai_only() {
+        let default = BrainTuning::default();
+        assert!(!default.tech_siting && !default.tech_walls);
+        let stable = VeraAiRules::built_in().brain_tuning().clone();
+        assert!(!stable.tech_siting && !stable.tech_walls);
+        let adaptive = VeraAiRules::adaptive_settings(None).brain_tuning().clone();
+        assert!(adaptive.tech_siting && adaptive.tech_walls);
     }
 
     /// Paradrops are VERA AI's: the historical commanders keep playing

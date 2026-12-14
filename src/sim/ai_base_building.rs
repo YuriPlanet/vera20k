@@ -1770,6 +1770,11 @@ pub(crate) fn exit_building(
         }
         return BuildingExit::Failed;
     }
+    // VERA improvement (docs/en/vera-ai.md, `TechWalls=`): a wall whose node
+    // another wall's fill already took is abandoned, not put elsewhere.
+    if crate::sim::ai_tech_sites::unplanned_wall(&sim.houses, rules, owner, ty, node) {
+        return BuildingExit::Failed;
+    }
     // VERA improvement (docs/en/vera-ai.md, `RefineryAtOre=`): a house VERA
     // AI's commander plays puts a refinery by the ore no refinery of it
     // serves yet ([`refinery_ore_site`]).
@@ -1788,7 +1793,12 @@ pub(crate) fn exit_building(
         owner,
         ty,
     );
-    if let Some(open) = ore_site
+    // VERA improvement (docs/en/vera-ai.md, `TechSiting=`): a house VERA
+    // AI's commander plays puts a tech building where it is safest from what
+    // it knows (`sim::ai_tech_sites`).
+    let vera_site =
+        ore_site.or_else(|| crate::sim::ai_tech_sites::tech_site(sim, rules, owner, ty));
+    if let Some(open) = vera_site
         && let Some(index) = node
         && let Some(house) = sim.houses.get_mut(&owner)
     {
@@ -1797,7 +1807,11 @@ pub(crate) fn exit_building(
             pack_base_plan_cell(i32::from(open.0), i32::from(open.1)),
         );
     }
-    let site = ore_site.unwrap_or_else(|| {
+    // VERA improvement (`TechWalls=`): its wall node's wall goes at the
+    // node's cell or nowhere.
+    let vera_site = vera_site
+        .or_else(|| crate::sim::ai_tech_sites::ring_wall_site(&sim.houses, rules, owner, ty, node));
+    let site = vera_site.unwrap_or_else(|| {
         building_site(
             sim.playfield_bounds(),
             sim.playfield_size_height(),
@@ -1827,7 +1841,7 @@ pub(crate) fn exit_building(
     let house = &sim.houses[&owner];
     let commander = house.plays_commander();
     let player_rules = house.commander_uses_player_rules(policy);
-    let needs_open_site = ore_site.is_none()
+    let needs_open_site = vera_site.is_none()
         && (site == (0, 0)
             || player_rules && !sim.player_build_area_admits(rules, owner, ty, site));
     let site = if commander && needs_open_site {
@@ -1924,6 +1938,8 @@ pub(crate) fn exit_building(
                 return BuildingExit::Failed;
             }
             carry_wall_tower_site(&mut sim.houses, rules, owner, ty, node, site);
+            // VERA improvement (docs/en/vera-ai.md, `TechWalls=`).
+            crate::sim::ai_tech_sites::plan_tech_walls(sim, rules, owner, ty, site, registry);
             log::info!(
                 "{} placed {} at ({}, {})",
                 sim.interner.resolve(owner),
@@ -2946,7 +2962,7 @@ fn build_walls(
 /// `0x0050C346..0x0050C39D`: the first `[AI] ConcreteWalls=` type planned
 /// for the side, as its array index; -1 without one, which then inserts `-1`
 /// nodes as native does.
-fn wall_type(rules: &RuleSet, side_index: i32) -> i32 {
+pub(crate) fn wall_type(rules: &RuleSet, side_index: i32) -> i32 {
     rules
         .concrete_wall_types
         .iter()

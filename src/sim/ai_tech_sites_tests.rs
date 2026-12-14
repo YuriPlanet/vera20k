@@ -1,0 +1,511 @@
+//! `TechSiting=`, `TechWalls=`: VERA AI puts a tech building where it is
+//! safest from what it knows, and walls it in; every other house, the
+//! historical commanders included, places it as before.
+
+use super::*;
+use crate::rules::ini_parser::IniFile;
+use crate::rules::vera_ai::AiProfile;
+use crate::sim::ai_base_building::{BuildingExit, exit_building};
+use crate::sim::commander_state::Remembered;
+use crate::sim::house_state::HouseDifficulty;
+
+fn tech_rules() -> RuleSet {
+    let text = "[AI]\nBuildConst=YARD\nBuildRefinery=REFN\nBuildWeapons=WEAP\nBuildTech=LAB\n\
+         ConcreteWalls=WALL\nAIBaseSpacing=1\n\
+         [Countries]\n0=Americans\n1=Russians\n\
+         [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
+         [InfantryTypes]\n[AircraftTypes]\n[VehicleTypes]\n\
+         [BuildingTypes]\n0=YARD\n1=REFN\n2=WEAP\n3=LAB\n4=REACTOR\n5=POWR\n6=PILL\n7=DEPOT\n8=WALL\n\
+         [YARD]\nStrength=1000\nCost=3000\nOwner=Americans,Russians\nConstructionYard=yes\nFactory=BuildingType\nTechLevel=1\n\
+         [REFN]\nStrength=1000\nCost=2000\nOwner=Americans,Russians\nRefinery=yes\nTechLevel=1\n\
+         [WEAP]\nStrength=1000\nCost=2000\nOwner=Americans,Russians\nFactory=UnitType\nTechLevel=1\n\
+         [LAB]\nStrength=500\nCost=2000\nPower=-100\nOwner=Americans,Russians\nAIBuildThis=yes\nTechLevel=1\n\
+         [REACTOR]\nStrength=1000\nCost=1000\nPower=2000\nExplodes=yes\nDeathWeapon=NUKEDEATH\nOwner=Americans,Russians\nTechLevel=1\n\
+         [POWR]\nStrength=750\nCost=800\nPower=200\nOwner=Americans,Russians\nTechLevel=1\n\
+         [PILL]\nStrength=400\nCost=500\nPower=-10\nIsBaseDefense=yes\nPrimary=GUN\nOwner=Americans,Russians\nTechLevel=1\n\
+         [DEPOT]\nStrength=1200\nCost=800\nPower=-25\nUnitRepair=yes\nOwner=Americans,Russians\nTechLevel=1\n\
+         [WALL]\nStrength=300\nCost=100\nWall=yes\nGuardRange=5\nInsignificant=yes\nBaseNormal=no\nOwner=Americans,Russians\nTechLevel=1\n\
+         [NUKEDEATH]\nDamage=600\nRange=1\nWarhead=NUKE\n[NUKE]\nCellSpread=10\n\
+         [GUN]\nDamage=10\nRange=5\nWarhead=AP\n[AP]\nCellSpread=0\n";
+    RuleSet::from_ini_with_fixed_art_for_test(
+        &crate::sim::arena_fixture::clear_ground_ini(text),
+        &IniFile::from_str(
+            "[YARD]\nFoundation=3x3\n[REFN]\nFoundation=3x3\n[WEAP]\nFoundation=3x3\n\
+             [LAB]\nFoundation=3x3\n[REACTOR]\nFoundation=4x4\n[POWR]\nFoundation=2x2\n\
+             [PILL]\nFoundation=1x1\n[DEPOT]\nFoundation=3x3\n[WALL]\nFoundation=1x1\nToOverlay=WALL\n",
+        ),
+    )
+    .unwrap()
+}
+
+fn wall_registry() -> crate::rules::overlay_types::OverlayTypeRegistry {
+    crate::rules::overlay_types::OverlayTypeRegistry::from_ini(
+        &IniFile::from_str("[General]\n[OverlayTypes]\n0=WALL\n[WALL]\nWall=yes\nStrength=300\n"),
+        None,
+    )
+}
+
+/// A 64-cell arena where the Russians, playing `profile` at Hard with
+/// `credits`, hold a yard at (30, 30) and a war factory at (26, 30).
+fn tech_arena(rules: &RuleSet, profile: AiProfile, credits: i32) -> (Simulation, InternedId) {
+    let mut sim = crate::sim::arena_fixture::rival_arena_with_size(rules, 3, 64);
+    sim.intern_rule_type_ids(rules);
+    sim.resolve_type_handles(rules);
+    let owner = sim.interner.get("Russians").unwrap();
+    {
+        let house = sim.houses.get_mut(&owner).unwrap();
+        house.set_country_for_test(Some(owner));
+        house.set_difficulty_for_test(HouseDifficulty::Hard);
+        house.play_ai_profile(profile, rules, 0, 0);
+        house.set_base_center_for_test(Some((31, 31)));
+        house.anchor_base_plan((31, 31));
+        house.economy_mut_for_test().set_credits_for_test(credits);
+    }
+    sim.spawn_object("YARD", "Russians", 30, 30, 0, rules)
+        .unwrap();
+    sim.spawn_object("WEAP", "Russians", 26, 30, 0, rules)
+        .unwrap();
+    sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(64, 64));
+    (sim, owner)
+}
+
+/// The house remembers an enemy building at `cell`.
+fn remember_enemy_base(sim: &mut Simulation, owner: InternedId, cell: (u16, u16)) {
+    let enemy = sim.interner.get("Americans").unwrap();
+    let yard = sim.interner.get("YARD").unwrap();
+    let state = sim
+        .houses
+        .get_mut(&owner)
+        .unwrap()
+        .vera_commander_mut()
+        .expect("a commander");
+    state.memory.objects.insert(
+        900_001,
+        Remembered {
+            owner: enemy,
+            type_id: yard,
+            cell,
+            hp: 1000,
+            seen: 0,
+            building: true,
+            lost: false,
+            cargo: Vec::new(),
+        },
+    );
+}
+
+/// Rows `0..rows` of the arena are water enemy ships can sail, and the
+/// house's navy reaches the enemy.
+fn water_north(sim: &mut Simulation, owner: InternedId, rows: u16) {
+    for y in 0..rows {
+        for x in 0..64 {
+            let cell = sim
+                .map
+                .resolved_terrain
+                .as_mut()
+                .unwrap()
+                .cell_mut_for_test(x, y)
+                .unwrap();
+            cell.land_type = LandType::Water.as_index();
+            cell.base_land_type = LandType::Water.as_index();
+            cell.zone_type = crate::map::resolved_terrain::zone_class::WATER;
+            cell.ground_walk_blocked = true;
+            cell.base_ground_walk_blocked = true;
+        }
+    }
+    sim.houses
+        .get_mut(&owner)
+        .unwrap()
+        .vera_commander_mut()
+        .unwrap()
+        .army
+        .naval_reach = Some(true);
+}
+
+/// The yard finishes a `name` and the building exit places it; its top-left
+/// cell.
+fn build(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    name: &str,
+    registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+) -> Option<(i32, i32)> {
+    let yard = sim
+        .substrate
+        .entities
+        .iter_sorted()
+        .find(|(_, entity)| sim.interner.resolve(entity.type_ref()) == "YARD")
+        .map(|(id, _)| id)
+        .unwrap();
+    let product = sim
+        .construct_object_limbo_at_height(
+            name,
+            "Russians",
+            0,
+            0,
+            0,
+            0,
+            rules,
+            &mut crate::sim::world::FrameEffects::default(),
+        )
+        .unwrap();
+    let exit = exit_building(
+        sim,
+        rules,
+        yard,
+        product,
+        registry,
+        &mut crate::sim::world::FrameEffects::default(),
+    );
+    if exit != BuildingExit::Placed {
+        return None;
+    }
+    let placed = sim.substrate.entities.get(product)?;
+    Some((
+        i32::from(placed.position.rx()),
+        i32::from(placed.position.ry()),
+    ))
+}
+
+fn keep(at: (i32, i32), size: (i32, i32)) -> Keep {
+    Keep { at, size, gap: 0 }
+}
+
+// ---------------------------------------------------------------- scenarios
+
+#[test]
+fn vera_ai_puts_its_battle_lab_on_the_far_side_of_its_base_from_the_enemy() {
+    let rules = tech_rules();
+    let (mut sim, owner) = tech_arena(&rules, AiProfile::Adaptive, 0);
+    assert!(sim.houses[&owner].plays_commander());
+    remember_enemy_base(&mut sim, owner, (58, 31));
+    let at = build(&mut sim, &rules, "LAB", None).expect("the lab stands");
+    let middle = (at.0 + 1, at.1 + 1);
+    assert!(
+        middle.0 < 31,
+        "the lab {middle:?} stands west of the base's middle, away from the enemy in the east"
+    );
+    for (name, other) in [("yard", (30, 30)), ("war factory", (26, 30))] {
+        let gap = gap_between(at, (3, 3), &keep(other, (3, 3)));
+        assert!(gap >= CORE_GAP, "{gap} cells clear of the {name}");
+    }
+}
+
+#[test]
+fn vera_ai_keeps_its_battle_lab_out_of_reach_of_ships_from_the_water() {
+    let rules = tech_rules();
+    let (mut sim, owner) = tech_arena(&rules, AiProfile::Adaptive, 0);
+    water_north(&mut sim, owner, 24);
+    let at = build(&mut sim, &rules, "LAB", None).expect("the lab stands");
+    assert!(
+        at.1 - 23 > SHIP_RANGE,
+        "the lab's top row {} lies more than {SHIP_RANGE} cells from the water at row 23",
+        at.1
+    );
+}
+
+#[test]
+fn vera_ai_keeps_its_reactor_half_its_blast_from_its_yard_and_factory() {
+    let rules = tech_rules();
+    let (mut sim, _) = tech_arena(&rules, AiProfile::Adaptive, 0);
+    // Power plants east of the yard give it room to build farther out.
+    sim.spawn_object("POWR", "Russians", 36, 30, 0, &rules)
+        .unwrap();
+    sim.spawn_object("POWR", "Russians", 40, 30, 0, &rules)
+        .unwrap();
+    let at = build(&mut sim, &rules, "REACTOR", None).expect("the reactor stands");
+    for (name, other) in [("yard", (30, 30)), ("war factory", (26, 30))] {
+        let gap = gap_between(at, (4, 4), &keep(other, (3, 3)));
+        assert!(
+            gap >= 5,
+            "the reactor stands {gap} cells clear of the {name}"
+        );
+    }
+}
+
+#[test]
+fn other_houses_and_buildings_keep_the_bases_own_search() {
+    let rules = tech_rules();
+    for profile in [AiProfile::Vera, AiProfile::Original] {
+        let (mut sim, owner) = tech_arena(&rules, profile, 10_000);
+        remember_enemy_base_if_commander(&mut sim, owner);
+        assert_eq!(
+            tech_site(&sim, &rules, owner, rules.object("LAB").unwrap()),
+            None,
+            "{profile:?} places its lab as before"
+        );
+        let at = build(&mut sim, &rules, "LAB", Some(&wall_registry())).unwrap();
+        assert_eq!(
+            plan_tech_walls(
+                &mut sim,
+                &rules,
+                owner,
+                rules.object("LAB").unwrap(),
+                (at.0 as i16, at.1 as i16),
+                Some(&wall_registry()),
+            ),
+            0,
+            "{profile:?} walls nothing in"
+        );
+    }
+    let (sim, owner) = tech_arena(&rules, AiProfile::Adaptive, 0);
+    for name in ["POWR", "WEAP", "REFN", "PILL", "DEPOT"] {
+        assert_eq!(
+            tech_site(&sim, &rules, owner, rules.object(name).unwrap()),
+            None,
+            "VERA AI's {name} is no tech building"
+        );
+    }
+}
+
+fn remember_enemy_base_if_commander(sim: &mut Simulation, owner: InternedId) {
+    if sim.houses[&owner].vera_commander().is_some() {
+        remember_enemy_base(sim, owner, (58, 31));
+    }
+}
+
+#[test]
+fn vera_ai_walls_its_battle_lab_in_and_the_walls_go_where_it_planned_them() {
+    let rules = tech_rules();
+    let registry = wall_registry();
+    let (mut sim, owner) = tech_arena(&rules, AiProfile::Adaptive, 10_000);
+    let before = sim.houses[&owner].base_plan().nodes().len();
+    let at = build(&mut sim, &rules, "LAB", Some(&registry)).expect("the lab stands");
+    let wall = rules.building_type_index("WALL").unwrap();
+    let ring = ring_cells(at, (3, 3), 1);
+    let planned: BTreeSet<(i32, i32)> = sim.houses[&owner].base_plan().nodes()[before..]
+        .iter()
+        .filter(|node| node.type_or_control == wall)
+        .map(|node| {
+            let (x, y) = unpack_base_plan_cell(node.packed_cell);
+            (i32::from(x), i32::from(y))
+        })
+        .collect();
+    assert_eq!(
+        planned,
+        ring.iter().copied().collect(),
+        "a wall node for each cell round the lab, at the end of the plan"
+    );
+    let wall_overlay = registry.id_for_name("WALL").unwrap();
+    let open = |sim: &Simulation| {
+        ring.iter()
+            .filter(|&&(x, y)| {
+                sim.map
+                    .overlay_grid
+                    .as_ref()
+                    .unwrap()
+                    .cell(x as u16, y as u16)
+                    .overlay_id
+                    != Some(wall_overlay)
+            })
+            .count()
+    };
+    let mut built = 0;
+    while open(&sim) > 0 {
+        build(&mut sim, &rules, "WALL", Some(&registry)).expect("each wall goes up");
+        built += 1;
+        assert!(built <= ring.len(), "no wall goes anywhere else");
+    }
+    // A wall finished after the ring closed is abandoned, not put elsewhere.
+    assert_eq!(build(&mut sim, &rules, "WALL", Some(&registry)), None);
+    let grid = sim.map.overlay_grid.as_ref().unwrap();
+    for (x, y) in ring {
+        let cell = grid.cell(x as u16, y as u16);
+        assert_eq!(
+            (cell.overlay_id, cell.wall_owner),
+            (Some(wall_overlay), Some(owner)),
+            "a wall of its own at ({x}, {y})"
+        );
+    }
+}
+
+#[test]
+fn vera_ai_walls_nothing_in_without_the_money_for_the_ring_and_its_spare() {
+    let rules = tech_rules();
+    let registry = wall_registry();
+    // 16 walls at 100 each and 2000 spare: 3599 is short of it.
+    let (mut sim, owner) = tech_arena(&rules, AiProfile::Adaptive, 3_599);
+    let before = sim.houses[&owner].base_plan().nodes().len();
+    build(&mut sim, &rules, "LAB", Some(&registry)).expect("the lab stands");
+    assert_eq!(sim.houses[&owner].base_plan().nodes().len(), before);
+    let (mut sim, owner) = tech_arena(&rules, AiProfile::Adaptive, 3_600);
+    build(&mut sim, &rules, "LAB", Some(&registry)).expect("the lab stands");
+    assert_eq!(sim.houses[&owner].base_plan().nodes().len(), before + 16);
+}
+
+// ---------------------------------------------------------------- branches
+
+#[test]
+fn tech_buildings_neither_make_units_defend_gather_nor_serve_units() {
+    let rules = tech_rules();
+    let tech = |name: &str| is_tech_building(rules.object(name).unwrap());
+    assert!(tech("LAB"), "a battle lab is");
+    assert!(tech("REACTOR"), "a reactor that explodes is");
+    assert!(!tech("POWR"), "a power plant that does not explode is not");
+    assert!(!tech("YARD") && !tech("WEAP"), "factories are not");
+    assert!(!tech("REFN"), "a refinery is not");
+    assert!(!tech("PILL"), "a defense is not");
+    assert!(!tech("DEPOT"), "a repair depot is not");
+    assert!(!tech("WALL"), "a wall is not");
+}
+
+#[test]
+fn a_reactor_keeps_half_its_blast_clear_and_others_the_core_gap() {
+    let rules = tech_rules();
+    assert_eq!(blast_gap(&rules, rules.object("REACTOR").unwrap()), 5);
+    assert_eq!(blast_gap(&rules, rules.object("LAB").unwrap()), CORE_GAP);
+}
+
+fn plain_scene() -> Scene {
+    Scene {
+        center: (30, 30),
+        ..Scene::default()
+    }
+}
+
+#[test]
+fn a_site_farther_than_the_middle_from_the_enemy_scores_higher() {
+    let scene = Scene {
+        threats: vec![(60, 30)],
+        ..plain_scene()
+    };
+    let behind = score(&scene, (23, 29), (3, 3), false);
+    let ahead = score(&scene, (35, 29), (3, 3), false);
+    assert!(behind > ahead, "behind {behind} > ahead {ahead}");
+    // With a second enemy behind, the nearer one counts: neither side is safe.
+    let both = Scene {
+        threats: vec![(60, 30), (0, 30)],
+        ..plain_scene()
+    };
+    assert!(score(&both, (29, 22), (3, 3), false) > score(&both, (23, 29), (3, 3), false));
+}
+
+#[test]
+fn a_site_in_a_ships_reach_from_the_water_scores_lower() {
+    let scene = Scene {
+        center: (30, 16),
+        shore: Some(Shore::read((0, 0), (64, 64), SHIP_RANGE, |_, y| y < 10)),
+        ..Scene::default()
+    };
+    assert_eq!(scene.shore.as_ref().unwrap().steps(30, 18), 9);
+    let near = score(&scene, (29, 12), (3, 3), false);
+    let far = score(&scene, (29, 19), (3, 3), false);
+    assert_eq!(
+        far - near,
+        SHORE_POINTS * i64::from(SHIP_RANGE + 1 - 3),
+        "the near site, 3 steps from the water, loses points for each step short"
+    );
+}
+
+#[test]
+fn a_site_short_of_its_gap_scores_lower_by_the_cells_it_lacks() {
+    let scene = Scene {
+        keep: vec![Keep {
+            at: (30, 30),
+            size: (3, 3),
+            gap: 3,
+        }],
+        ..plain_scene()
+    };
+    // One cell free between them: two short.
+    let close = score(&scene, (34, 30), (3, 3), false);
+    let clear = score(&scene, (36, 30), (3, 3), false);
+    assert_eq!(gap_between((34, 30), (3, 3), &scene.keep[0]), 1);
+    assert_eq!(clear - close, 2 * GAP_POINTS);
+}
+
+#[test]
+fn defenses_near_and_room_for_walls_score_higher_and_raiders_lower() {
+    let scene = Scene {
+        defenses: vec![(31, 25)],
+        raids: vec![(31, 37)],
+        ..plain_scene()
+    };
+    let north = score(&scene, (30, 24), (3, 3), false);
+    let south = score(&scene, (30, 34), (3, 3), false);
+    assert_eq!(
+        north - south,
+        DEFENSE_POINTS + RAID_POINTS * i64::from(RAID_REACH - 2)
+    );
+    assert_eq!(
+        score(&plain_scene(), (30, 24), (3, 3), true)
+            - score(&plain_scene(), (30, 24), (3, 3), false),
+        ROOM_POINTS
+    );
+}
+
+#[test]
+fn walls_need_a_way_round_and_must_not_join_another_wall() {
+    let rules = tech_rules();
+    let registry = wall_registry();
+    let lab = rules.object("LAB").unwrap();
+    // A power plant on the second ring: no way round the walls.
+    let (mut sim, owner) = tech_arena(&rules, AiProfile::Adaptive, 10_000);
+    sim.spawn_object("LAB", "Russians", 30, 40, 0, &rules)
+        .unwrap();
+    sim.spawn_object("POWR", "Russians", 34, 40, 0, &rules)
+        .unwrap();
+    assert_eq!(
+        plan_tech_walls(&mut sim, &rules, owner, lab, (30, 40), Some(&registry)),
+        0
+    );
+    // A wall node of its own in line, within the fill reach: it would join.
+    let (mut sim, owner) = tech_arena(&rules, AiProfile::Adaptive, 10_000);
+    sim.spawn_object("LAB", "Russians", 30, 40, 0, &rules)
+        .unwrap();
+    let wall = rules.building_type_index("WALL").unwrap();
+    {
+        let plan = sim.houses.get_mut(&owner).unwrap().base_plan_mut();
+        let end = plan.nodes().len();
+        plan.insert(
+            end,
+            BasePlanNode {
+                type_or_control: wall,
+                packed_cell: pack_base_plan_cell(38, 41),
+                filled: false,
+                retry_count: 0,
+            },
+        );
+    }
+    assert_eq!(
+        plan_tech_walls(&mut sim, &rules, owner, lab, (30, 40), Some(&registry)),
+        0
+    );
+    // Out of line, it walls the lab in.
+    let (mut sim, owner) = tech_arena(&rules, AiProfile::Adaptive, 10_000);
+    sim.spawn_object("LAB", "Russians", 30, 40, 0, &rules)
+        .unwrap();
+    assert_eq!(
+        plan_tech_walls(&mut sim, &rules, owner, lab, (30, 40), Some(&registry)),
+        16
+    );
+}
+
+#[test]
+fn a_wall_node_of_vera_ai_goes_at_its_cell_or_nowhere() {
+    let rules = tech_rules();
+    let wall = rules.object("WALL").unwrap();
+    let (mut sim, owner) = tech_arena(&rules, AiProfile::Adaptive, 0);
+    let index = rules.building_type_index("WALL").unwrap();
+    let plan = sim.houses.get_mut(&owner).unwrap().base_plan_mut();
+    let end = plan.nodes().len();
+    plan.insert(
+        end,
+        BasePlanNode {
+            type_or_control: index,
+            packed_cell: pack_base_plan_cell(12, 13),
+            filled: false,
+            retry_count: 0,
+        },
+    );
+    assert_eq!(
+        ring_wall_site(&sim.houses, &rules, owner, wall, Some(end)),
+        Some((12, 13))
+    );
+    assert_eq!(ring_wall_site(&sim.houses, &rules, owner, wall, None), None);
+    let (sim, owner) = tech_arena(&rules, AiProfile::Vera, 0);
+    assert_eq!(
+        ring_wall_site(&sim.houses, &rules, owner, wall, Some(0)),
+        None
+    );
+}
