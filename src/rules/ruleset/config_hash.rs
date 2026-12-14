@@ -20,19 +20,22 @@ impl RuleSet {
     /// [`StateHasher`](crate::util::state_hasher::StateHasher).
     pub fn simulation_config_hash(&self) -> u64 {
         self.config_hash_with_pathfinder(
-            self.general.astar_corridor.then_some(b"astar-corridor-v19"),
+            self.general.astar_corridor.then_some(b"astar-corridor-v20"),
         )
     }
 
-    /// The preceding save writer used the original routes unless the saved
-    /// rules explicitly enabled the corridor. Validate the entire old digest
+    /// The preceding save writer hashed the corridor's earlier routes. The
+    /// one before it used the original routes unless the saved rules
+    /// explicitly enabled the corridor. Validate the entire old digest
     /// before upgrading a player save. Live matches and replays use the current one.
     pub fn matches_previous_pathfinder_save(&self, ini: &super::IniFile, saved: u64) -> bool {
         let enabled = ini
             .section_or_empty("General")
             .read_bool("AStarCorridor", false);
         self.general.astar_corridor
-            && self.config_hash_with_pathfinder(enabled.then_some(b"astar-corridor-v18")) == saved
+            && (self.config_hash_with_pathfinder(Some(b"astar-corridor-v19")) == saved
+                || self.config_hash_with_pathfinder(enabled.then_some(b"astar-corridor-v18"))
+                    == saved)
     }
 
     fn config_hash_with_pathfinder(&self, pathfinder: Option<&[u8]>) -> u64 {
@@ -3455,5 +3458,27 @@ impl RuleSet {
             })
             .collect::<BTreeMap<_, _>>()
             .hash(hasher);
+    }
+}
+
+#[cfg(all(test, tests_rules_o_z))]
+mod tests {
+    use super::super::{IniFile, RuleSet};
+
+    #[test]
+    fn a_save_from_the_previous_pathfinder_still_loads() {
+        let ini = IniFile::from_str("[General]\n");
+        let rules = RuleSet::from_ini(&ini).unwrap();
+        assert!(rules.general.astar_corridor);
+        let saved = rules.config_hash_with_pathfinder(Some(b"astar-corridor-v19"));
+        assert_ne!(saved, rules.simulation_config_hash());
+        assert!(rules.matches_previous_pathfinder_save(&ini, saved));
+        assert!(!rules.matches_previous_pathfinder_save(&ini, saved ^ 1));
+        // With the corridor off no version is hashed, so there is no
+        // previous digest to upgrade from.
+        let off = IniFile::from_str("[General]\nAStarCorridor=no\n");
+        let original = RuleSet::from_ini(&off).unwrap();
+        let unused = original.config_hash_with_pathfinder(Some(b"astar-corridor-v19"));
+        assert!(!original.matches_previous_pathfinder_save(&off, unused));
     }
 }
