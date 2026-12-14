@@ -86,6 +86,7 @@ impl HeadlessScenario {
             commander: None,
             ai_profile: crate::rules::vera_ai::AiProfile::Vera,
             previous_vera: false,
+            bot_seat: false,
         };
         let runtime = &mut self.runtime;
         crate::sim::scenario_bootstrap::populate_launch_houses(

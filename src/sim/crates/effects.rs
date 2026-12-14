@@ -1302,7 +1302,7 @@ pub(super) fn choose_unit_crate_type<'r>(
     if chosen.is_some() {
         return chosen;
     }
-    let player_rules = house.uses_player_rules(session.rule_policy());
+    let player_rules = house.uses_player_economy_or_combat_rules(session.rule_policy());
     let bases = session.game_options().bases;
     let ids = rules.type_array_ids(ObjectCategory::Vehicle);
     let eligible = |candidate: &crate::rules::object_type::ObjectType| {

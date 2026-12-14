@@ -46,7 +46,8 @@ computer seat, and it plays that seat's house as a player would.
 - **What it cannot do.** It cannot change the game directly (no damage, no creating
   units) and cannot touch any other house. It may only help its own house: give it money,
   finish its builds at once and skip its prerequisites (section 14). Two bots fight with
-  the same rules.
+  the same rules: a bot's house plays by a player's economy, whatever difficulty its seat
+  has, and gets none of the computer's extra money or harvest.
 - **Bots against each other.** Each computer seat can hold a different bot. With the
   player watching (Observer), bots written by different people play each other.
 - **The same on every machine.** Online, every player runs the same bot bytes in step:
@@ -519,7 +520,9 @@ balance can go below zero),
 once (each step still paid; bit 0 `Building` … bit 5 `Aircraft`) and
 `set(me, Prop::IgnorePrerequisites, 1)` lets it build what its tech would not allow yet.
 The game does not announce any of it, so agree on it before a match, as with the fair-play
-rules of section 10.
+rules of section 10. These calls are a bot's only bonuses: its house plays by a player's
+economy at every difficulty, without the computer's opening money, virtual purifiers or
+full sale refund.
 
 ## 15. The complete code
 

@@ -1009,7 +1009,9 @@ impl<'a> ScanWorld<'a> {
         ScannerStanding {
             house,
             human: house.is_none_or(|house| house.is_controlled_by_human(policy)),
-            player_disguise_rules: house.is_none_or(|house| house.uses_player_rules(policy)),
+            player_disguise_rules: house
+                .is_none_or(|house| house.uses_player_economy_or_combat_rules(policy)),
+            bot_player_economy: house.is_some_and(|house| house.bot_uses_player_economy(policy)),
             requires_player_discovery: campaign_discovery
                 && !self.session.execution_topology().is_lockstep(),
             respects_passive_houses: !campaign_discovery,
@@ -1499,8 +1501,11 @@ struct ScannerStanding<'a> {
     house: Option<&'a crate::sim::house_state::HouseState>,
     /// `HouseClass::IsControlledByHuman @ 0x0050B730` of the owner.
     human: bool,
-    /// Whose units use the player's disguise detection, including Brutal VERA.
+    /// Whose units use the player's disguise detection, including Brutal VERA
+    /// and bot seats on player economy rules.
     player_disguise_rules: bool,
+    /// Whether a bot seat's house takes the player's `[Normal]` combat row.
+    bot_player_economy: bool,
     /// The local player's discovery bytes may filter acquisition.
     requires_player_discovery: bool,
     /// Native passive-owner restrictions and their building exception.
@@ -1519,6 +1524,7 @@ impl<'a> ScannerStanding<'a> {
                 house: None,
                 human: true,
                 player_disguise_rules: true,
+                bot_player_economy: false,
                 requires_player_discovery: false,
                 respects_passive_houses: true,
                 team: None,
@@ -2092,7 +2098,7 @@ pub(crate) fn greatest_threat(
         && ctx
             .standing
             .house
-            .filter(|_| !ctx.standing.human)
+            .filter(|_| !ctx.standing.human && !ctx.standing.bot_player_economy)
             .is_some_and(|house| {
                 ctx.rules.general.difficulty_rows[house.difficulty().table_index()].destroy_walls
             })
@@ -3062,7 +3068,11 @@ fn phobos_target_matches(
 ///
 /// [`can_fire_at_target`]: crate::sim::combat::can_fire_at_target
 fn wall_threat_score(ctx: &ScanContext<'_>, state: &mut ScanState, cell: (i16, i16)) -> i32 {
-    let Some(house) = ctx.standing.house.filter(|_| !ctx.standing.human) else {
+    let Some(house) = ctx
+        .standing
+        .house
+        .filter(|_| !ctx.standing.human && !ctx.standing.bot_player_economy)
+    else {
         return 0;
     };
     if !ctx.rules.general.difficulty_rows[house.difficulty().table_index()].destroy_walls {

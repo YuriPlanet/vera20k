@@ -7,6 +7,7 @@ use vera20k_wasm_ext::{DOMAIN_ALL, Status};
 use super::tests::{ext_hash, install, mem_i32, mem_i64, prop, saved_and_loaded, vars_section};
 use super::{ACTION_ADD_MONEY, BotHelp, ModuleSource, PreparedExtModules, house_ref};
 use crate::headless_scenario::HeadlessScenario;
+use crate::sim::scenario_bootstrap::MatchLaunchDescriptor;
 use crate::skirmish_launch::{AiDifficulty, BotSeat, LaunchCountry};
 
 const MAP: &str = "XMP03T4.MAP";
@@ -122,6 +123,19 @@ fn battle_of_bots(bots: &[(&str, Vec<u8>, AiDifficulty)]) -> Option<HeadlessScen
         LaunchCountry::Cuba,
         LaunchCountry::Libya,
     ];
+    battle_of_bots_and_computers(bots, &[], &COUNTRIES, |launch| launch)
+}
+
+/// [`battle_of_bots`], then a native computer of each `computers` difficulty
+/// on the seats after the bots'; seat `n` plays `countries[n]`. `launch`
+/// edits the resolved launch.
+fn battle_of_bots_and_computers(
+    bots: &[(&str, Vec<u8>, AiDifficulty)],
+    computers: &[AiDifficulty],
+    countries: &[LaunchCountry],
+    launch: impl FnOnce(MatchLaunchDescriptor) -> MatchLaunchDescriptor,
+) -> Option<HeadlessScenario> {
+    let edit = launch;
     let (retail, _) = crate::rules::retail_ini_fixture::retail_assets()?;
     let _folder = BOTS_FOLDER
         .lock()
@@ -140,14 +154,17 @@ fn battle_of_bots(bots: &[(&str, Vec<u8>, AiDifficulty)]) -> Option<HeadlessScen
     crate::bot_files::set_bots_dir(Some(dir.clone()));
     let opponents: Vec<_> = bots
         .iter()
-        .zip(COUNTRIES)
-        .map(|((_, _, difficulty), country)| (country, *difficulty))
+        .map(|(_, _, difficulty)| *difficulty)
+        .chain(computers.iter().copied())
+        .zip(countries.iter().copied())
+        .map(|(difficulty, country)| (country, difficulty))
         .collect();
     let mut launch = crate::headless_scenario::battle_session(MAP, &opponents);
     launch.humans[0].set_observer(true);
     launch.humans[0].slot.color_index = crate::rules::skirmish_colors::OBSERVER_PRIORITY;
     launch.set_bot_seats(seats).expect("bot seats");
-    let scene = crate::headless_scenario::load_session(&retail, MAP, SEED, launch)
+    let launch = edit(MatchLaunchDescriptor::from_resolved(launch).expect("the launch resolves"));
+    let scene = crate::headless_scenario::load_with_launch(&retail, MAP, SEED, launch)
         .expect("the bot battle loads");
     crate::bot_files::set_bots_dir(None);
     let _ = std::fs::remove_dir_all(dir);
@@ -538,4 +555,143 @@ fn the_native_ai_takes_over_a_stopped_bots_house() {
             .is_some_and(|c| c.next_think > stopped_at),
         "the commander thinks again"
     );
+}
+
+/// A bot that does nothing: its seat's economy is the engine's alone.
+fn idle_bot() -> Vec<u8> {
+    wat::parse_str(r#"(module (memory (export "memory") 1))"#).expect("test bot parses")
+}
+
+/// Gives house `name` a finished `building` a few cells from its MCV.
+fn spawn_near_mcv(scene: &mut HeadlessScenario, name: &str, building: &str) -> u64 {
+    let crate::sim::runtime::SimRuntime {
+        simulation: sim,
+        resources,
+    } = &mut scene.runtime;
+    let rules = &resources.rules;
+    let owner = sim.interner().get(name).expect("the house");
+    let (x, y) = sim
+        .entities()
+        .iter_sorted()
+        .find(|(_, entity)| entity.owner() == owner)
+        .map(|(_, entity)| (entity.position.rx(), entity.position.ry()))
+        .expect("the house's MCV");
+    (-8..=8_i32)
+        .flat_map(|dy| (-8..=8_i32).map(move |dx| (dx, dy)))
+        .filter(|(dx, dy)| dx.abs().max(dy.abs()) >= 4)
+        .find_map(|(dx, dy)| {
+            let at = |c: u16, d: i32| u16::try_from(i32::from(c) + d).ok();
+            sim.spawn_object(building, name, at(x, dx)?, at(y, dy)?, 0, rules)
+        })
+        .unwrap_or_else(|| panic!("room for {name}'s {building}"))
+}
+
+fn money(scene: &HeadlessScenario, name: &str) -> i32 {
+    let sim = scene.sim();
+    sim.houses()[&sim.interner().get(name).expect("the house")]
+        .economy()
+        .available_money()
+}
+
+/// What house `name` is paid for a 20-bale load of ore (retail Value=25)
+/// unloaded at a refinery of its own, and for selling a power plant (a
+/// refinery's `Soylent=` sets its refund for every house).
+fn ore_load_and_sale(scene: &mut HeadlessScenario, name: &str) -> (i32, i32) {
+    let resources = std::sync::Arc::clone(&scene.runtime.resources);
+    let sold = spawn_near_mcv(scene, name, "NAPOWR");
+    let before = money(scene, name);
+    assert!(
+        crate::sim::production::sell_building_now_for_test(
+            &mut scene.runtime.simulation,
+            &resources.rules,
+            sold,
+        ),
+        "{name} sells its power plant"
+    );
+    let refund = money(scene, name) - before;
+    let refinery = spawn_near_mcv(scene, name, "NAREFN");
+    let before = money(scene, name);
+    scene
+        .runtime
+        .simulation
+        .pay_refinery_owner_for_test(&resources.rules, refinery, 0, 20);
+    (money(scene, name) - before, refund)
+}
+
+/// A bot seat plays the player's economy (RFC 0001 6j) on the retail
+/// Battle: a bot on a Normal seat and one on a Brutal seat (as a launcher's
+/// `spawn.ini` may seat it) take no `MultiplayerAICM=` opening grant, no
+/// `AIVirtualPurifiers=` on an ore load and the player's 50%
+/// `RefundPercent=` on a sale, and play the player's `[Normal]` row. A
+/// Normal and a Brutal computer in the same match keep the computer's rules.
+/// A save keeps the bots' economy; a launch recorded without the rule (an
+/// older replay) keeps the computer's for its bots.
+#[test]
+#[ignore = "slow; CI runs it"]
+fn bot_seats_play_the_players_economy() {
+    const RUSSIA: [LaunchCountry; 4] = [LaunchCountry::Russia; 4];
+    let bots = [
+        ("idle.wasm", idle_bot(), AiDifficulty::Normal),
+        ("idle.wasm", idle_bot(), AiDifficulty::Hard),
+    ];
+    let computers = [AiDifficulty::Normal, AiDifficulty::Hard];
+    let Some(scene) = battle_of_bots_and_computers(&bots, &computers, &RUSSIA, |launch| launch)
+    else {
+        return;
+    };
+    let names = ["Computer1", "Computer2", "Computer3", "Computer4"];
+    {
+        let sim = scene.sim();
+        assert!(sim.session().rule_policy().bot_seat_player_economy());
+        assert!(sim.session().has_stock_rule_policy());
+        let house = |name| &sim.houses()[&sim.interner().get(name).expect("the house")];
+        let bot_seats = names.map(|name| house(name).bot_seat());
+        assert_eq!(bot_seats, [true, true, false, false]);
+        let difficulties = names.map(|name| house(name).difficulty());
+        use crate::sim::house_state::HouseDifficulty::{Hard, Normal};
+        assert_eq!(difficulties, [Normal, Hard, Normal, Hard]);
+        // The observer's house plays a human's row; so do both bots.
+        let human = house("Player").scalar_difficulty_biases();
+        assert_eq!(house("Computer1").scalar_difficulty_biases(), human);
+        assert_eq!(house("Computer2").scalar_difficulty_biases(), human);
+        assert_ne!(house("Computer4").scalar_difficulty_biases(), human);
+    }
+    // The opening grant: `MultiplayerAICM=400,0,0` gives Brutal 5x.
+    let start = money(&scene, "Computer3");
+    assert_eq!(
+        names.map(|name| money(&scene, name)),
+        [start, start, start, start * 5],
+    );
+
+    // A save keeps it: the loaded houses are the bots' by their claims.
+    let mut loaded = saved_and_loaded(&scene);
+    assert_eq!(ext_hash(&loaded), ext_hash(&scene));
+    {
+        let sim = loaded.sim();
+        let bot_seats = names
+            .map(|name| sim.houses()[&sim.interner().get(name).expect("the house")].bot_seat());
+        assert_eq!(bot_seats, [true, true, false, false]);
+    }
+    let paid = names.map(|name| ore_load_and_sale(&mut loaded, name));
+    // 20 bales of ore at 25 is 500; each virtual purifier adds 25%.
+    // NAPOWR costs 600.
+    assert_eq!(paid, [(500, 300), (500, 300), (750, 600), (1000, 600)]);
+
+    // A launch recorded before the rule keeps the computer's economy.
+    let Some(mut legacy) = battle_of_bots_and_computers(&bots, &computers, &RUSSIA, |launch| {
+        let class = launch.session().mode.class;
+        let policy = crate::sim::scenario_session::ScenarioGameMode::Skirmish
+            .stock_rule_policy(Some(class))
+            .with_bot_seat_player_economy(false);
+        launch.with_rule_policy(policy)
+    }) else {
+        return;
+    };
+    assert!(legacy.sim().session().has_stock_rule_policy());
+    assert_eq!(
+        names.map(|name| money(&legacy, name)),
+        [start, start * 5, start, start * 5],
+    );
+    let paid = names.map(|name| ore_load_and_sale(&mut legacy, name));
+    assert_eq!(paid, [(750, 600), (1000, 600), (750, 600), (1000, 600)]);
 }
