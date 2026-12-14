@@ -1,0 +1,84 @@
+# In-match chat box
+
+An experimental VERA feature. In the original game, chat and system messages
+share the message area at the top left of the battlefield, and you type into a
+single line there.
+
+To turn it on, open **Options → General → Experimental** and tick **New chat
+box**. That puts a chat panel at the bottom left of the battlefield in every
+match. It is off by default, applies only on your own screen, and is saved with
+your other options:
+
+```ini
+[VERA]
+ExperimentalMaster=yes
+ChatBox=yes
+ChatBoxTopLeft=system   ; system (default), classic or hidden
+```
+
+## Looks
+
+The box has four states:
+
+- **Closed.** The lines of the last 20 seconds sit above the **Chat** button,
+  drawn without a backing. Beside the button, a prompt shows where Enter will
+  send: `[All] (press Enter to chat)`.
+- **Idle.** Once no line has been on show for 6 more seconds, the box fades out
+  and draws nothing. Battlefield clicks pass straight through it.
+- **Open.** Hovering over the box, clicking **Chat** to pin it, or typing
+  opens it. Open, it shows framed tabs above a history panel:
+  **All**, **Allies**, **PM** and **System**. The selected tab is gold. Any
+  other tab with unread lines gets a small gold dot.
+- **Typing.** The input gets a gold border. A label in front of it shows where
+  the line goes: a green `[All]` or `[Allies]`, or a violet `[name]` for a PM.
+
+Each line starts with your local time (`00:51`). Player names are in their
+player colour, and clicking one starts a PM to that player. Allied lines carry
+a green `[Allies]` tag. PMs are violet, `(name) text` for a received PM and
+`(to name) text` for a sent one. System lines are gold.
+
+The box can take typing only in a network match (LAN or online). In a skirmish
+or campaign it only shows lines, and its button reads **Messages**. There,
+Enter still opens the original top-left chat line.
+
+## Tabs and where a line goes
+
+| Tab | Shows | Enter sends to |
+| --- | --- | --- |
+| All | every line | everyone |
+| Allies | allied chat | your allies |
+| PM | private messages | the player you last messaged, or else the last one who messaged you |
+| System | game and chat box notices | nothing: the tab is read-only |
+
+## Commands
+
+- `/w name text`, `/pm name text` or `/page name text`: a PM to `name`. The
+  label switches to `[name]` as soon as the name is typed.
+- `/r text`: a reply to the last player who sent you a PM.
+- `/pause` and `/resume` (as the whole line, to everyone) work as before.
+
+If a line can't be sent, it stays in the input and a notice explains why: no
+such player, no name after `/w`, nobody to reply to, a PM to yourself, or two
+players with the same name.
+
+## PMs outside the match
+
+In an online match, `/w name text` to a name that is not in the match is sent
+as a page through the online service, as the Page dialog sends one. A page that
+arrives during a match lands on the PM tab, where you can answer it with `/r` or
+by typing on that tab.
+
+On a LAN there is no such service, so a name that is not in the match gets the
+"No player named …" notice.
+
+## The top-left message area
+
+**Top-left messages** (`ChatBoxTopLeft=`) decides what the original area still
+shows while the box is on:
+
+- **System only** (default): game messages and the chat box's own notices,
+  while chat goes only to the box.
+- **Classic (everything)**: chat as well, as without the box.
+- **Hidden**: nothing. The box carries every message.
+
+The box's System tab keeps every system message, whichever you choose.

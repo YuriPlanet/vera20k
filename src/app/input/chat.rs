@@ -1487,7 +1487,7 @@ fn box_input(
                     }
                 }
                 Err(error) => {
-                    box_error(ctx, &error);
+                    box_error(ctx, &mut effects.sounds, &error);
                     // The typed line stays: the edit opens again with it.
                     let tab = Some(ctx.messages.chat_box().tab());
                     open_box(ctx, session, strings, tab, effects);
@@ -1572,12 +1572,12 @@ fn send_box(
                     pages.push((to.clone(), line.text.clone()));
                 }
                 [] => {
-                    box_error(ctx, &ChatBoxError::UnknownPlayer(to.clone()));
+                    box_error(ctx, sounds, &ChatBoxError::UnknownPlayer(to.clone()));
                     return;
                 }
                 _ => {
                     let text = crate::i18n::tr("VERA:ChatBoxSameName").replace("{name}", to);
-                    box_system_line(ctx, text);
+                    box_system_line(ctx, sounds, &text);
                     return;
                 }
             }
@@ -1609,7 +1609,7 @@ fn send_box(
 }
 
 /// A chat box command's error, as a line on its System tab only.
-fn box_error(ctx: &mut MessageCtx<'_>, error: &ChatBoxError) {
+fn box_error(ctx: &mut MessageCtx<'_>, sounds: &mut UiSounds, error: &ChatBoxError) {
     let text = match error {
         ChatBoxError::UnknownPlayer(name) => {
             crate::i18n::tr("VERA:ChatBoxUnknownPlayer").replace("{name}", name)
@@ -1621,23 +1621,13 @@ fn box_error(ctx: &mut MessageCtx<'_>, error: &ChatBoxError) {
         ChatBoxError::ReadOnly => crate::i18n::tr("VERA:ChatBoxReadOnly"),
         ChatBoxError::Empty => return,
     };
-    box_system_line(ctx, text);
+    box_system_line(ctx, sounds, &text);
 }
 
-/// A line on the chat box's System tab.
-fn box_system_line(ctx: &mut MessageCtx<'_>, text: String) {
-    let clock_min = crate::app::input::messages::local_clock_min();
-    let now_ms = ctx.now_ms;
-    ctx.messages.chat_box_mut().push(
-        crate::ui::chat_box::ChatLine {
-            kind: ChatLineKind::System,
-            sender: None,
-            text,
-            rgb: crate::ui::chat_box::ChatTab::System.accent(),
-            clock_min,
-        },
-        now_ms,
-    );
+/// A notice on the chat box's System tab, and in the top-left area as
+/// system messages are there.
+fn box_system_line(ctx: &mut MessageCtx<'_>, sounds: &mut UiSounds, text: &str) {
+    crate::app::input::messages::post_chat_box_notice(ctx, sounds, text);
 }
 
 fn local_house(sim_runtime: &SimHost) -> Option<InternedId> {

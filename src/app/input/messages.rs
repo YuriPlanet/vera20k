@@ -1482,6 +1482,13 @@ fn post_grey_row(
 /// A change to the relay's shared timeline (`network_match`): a speed
 /// change, or another player's shared pause or resume. gamemd has no such
 /// lines, so `text` is VERA's own, not a CSF key.
+/// VERA: the chat box's own notice (a `/w` to no one, a PM to yourself).
+/// It goes where system messages go: the box's System tab, and the
+/// top-left area unless its setting hides system messages there.
+pub fn post_chat_box_notice(ctx: &mut MessageCtx<'_>, sounds: &mut UiSounds, text: &str) {
+    post_grey_row(ctx, None, sounds, text, true);
+}
+
 pub fn post_relay_notice(ctx: &mut MessageCtx<'_>, sounds: &mut UiSounds, text: &str) {
     post_grey_row(ctx, None, sounds, text, false);
 }
