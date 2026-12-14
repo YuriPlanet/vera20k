@@ -41,18 +41,10 @@ in a unit or infantry section is inert and does not select Phobos.
 
 - `rules/ruleset/general.rs` — the `[AudioVisual]` global, default false.
 - `rules/object_type` — the building-only `Nullable<bool>` override.
-- `sim/world/alpha_shape.rs` — the draw filter; during the Construction
-  mission and with the type/global answer on, the AlphaShape is skipped. The
-  test also requires `RuleSet::phobos()`.
-- `sim/world/no_alpha_buildup_tests.rs` — hiding during buildup, returning on
-  Guard, a false type override and `Phobos=no` keeping the draw.
-
-## Residual differences
-
-- VERA drops the shape at draw time but keeps the shape record; Phobos deletes
-  the AlphaShape while inactive. After the buildup ends VERA's **first frame**
-  reuses the existing shape, while Phobos recreates it on the next
-  UpdateAlphaShape pass. The result the player sees is the same; resource and
-  dirty-rectangle registration differ.
-- Only draw visibility is implemented; the initial `Place` creation still
-  happens, so resource lifetime differs slightly from the native hook.
+- `sim/world/alpha_shape.rs` — `alpha_shape_withheld` returns withheld during
+  Construction with the type/global answer on, so `update_alpha_shape` deletes
+  the existing shape and creates none that frame; `unlimbo_alpha_shape` skips
+  the initial creation at placement. The test also requires `RuleSet::phobos()`.
+- `sim/world/no_alpha_buildup_tests.rs` — placement skip, deletion during
+  buildup, recreation on Guard, a false type override and `Phobos=no` keeping
+  the shape.

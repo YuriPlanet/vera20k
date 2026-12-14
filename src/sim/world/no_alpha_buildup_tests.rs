@@ -1,17 +1,19 @@
 use super::Simulation;
-use super::alpha_shape_draws;
 use crate::rules::alpha_image_assets::AlphaImage;
 use crate::rules::ini_parser::IniFile;
 use crate::rules::ruleset::RuleSet;
 
-/// Phobos `NoAlphaImageOnBuildup`: a building whose mission is
-/// `Construction` draws no AlphaImage; every other mission draws it, the
-/// BuildingType key overrides the global and `[General] Phobos=no` keeps
-/// the key out.
+/// Phobos `NoAlphaImageOnBuildup`: `ObjectClass::Place` skips the initial
+/// AlphaShape, and `UpdateAlphaShape` withholds one only while the building's
+/// mission is `Construction`; every other mission restores it on the next
+/// update. The BuildingType key overrides the global and `[General] Phobos=no`
+/// keeps both hooks out.
 #[test]
 fn no_alpha_image_hides_only_the_buildup_glow() {
     let construction =
         crate::sim::mission::MissionId::from_known(crate::sim::mission::MissionType::Construction);
+    let guard =
+        crate::sim::mission::MissionId::from_known(crate::sim::mission::MissionType::Guard);
     for (global, techno, general, phobos, hidden) in [
         ("NoAlphaImageOnBuildup=yes\n", "", "", true, true),
         (
@@ -36,43 +38,41 @@ fn no_alpha_image_hides_only_the_buildup_glow() {
             phobos,
             "global {global:?} techno {techno:?}"
         );
+        sim.session.set_binary_frame_for_test(1);
         if hidden {
-            set_mission_for_test(&mut sim, lamp, construction);
             assert!(
-                glows(&sim, &rules).is_empty(),
-                "global {global:?} techno {techno:?}: no glow while Construction"
+                sim.alpha_shape_slots_for_test().is_empty(),
+                "global {global:?} techno {techno:?}: Place skips the initial glow"
             );
         } else {
-            set_mission_for_test(&mut sim, lamp, construction);
             assert_eq!(
-                glows(&sim, &rules).len(),
+                sim.alpha_shape_slots_for_test().len(),
                 1,
-                "global {global:?} techno {techno:?}: the glow stays drawn"
+                "global {global:?} techno {techno:?}: Place keeps the initial glow"
             );
         }
-        set_mission_for_test(
-            &mut sim,
-            lamp,
-            crate::sim::mission::MissionId::from_known(crate::sim::mission::MissionType::Guard),
-        );
+        set_mission_for_test(&mut sim, lamp, construction);
+        sim.update_alpha_shape(lamp, crate::sim::world::ObjectKind::Entity, &rules);
+        if hidden {
+            assert!(
+                sim.alpha_shape_slots_for_test().is_empty(),
+                "global {global:?} techno {techno:?}: Construction withholds the glow"
+            );
+        } else {
+            assert_eq!(
+                sim.alpha_shape_slots_for_test().len(),
+                1,
+                "global {global:?} techno {techno:?}: the glow stays"
+            );
+        }
+        set_mission_for_test(&mut sim, lamp, guard);
+        sim.update_alpha_shape(lamp, crate::sim::world::ObjectKind::Entity, &rules);
         assert_eq!(
-            glows(&sim, &rules).len(),
+            sim.alpha_shape_slots_for_test().len(),
             1,
-            "global {global:?} techno {techno:?}: Guard draws the glow"
+            "global {global:?} techno {techno:?}: Guard restores the glow"
         );
     }
-}
-
-fn glows<'a>(sim: &'a Simulation, rules: &'a RuleSet) -> Vec<([i32; 2], &'a str)> {
-    alpha_shape_draws(
-        &sim.substrate.entities,
-        &sim.interner,
-        &sim.alpha_shapes,
-        sim.session.binary_frame(),
-        rules,
-    )
-    .map(|draw| (draw.origin, draw.image))
-    .collect()
 }
 
 fn set_mission_for_test(sim: &mut Simulation, id: u64, mission: crate::sim::mission::MissionId) {

@@ -38,9 +38,11 @@ passenger and GapGenerator arms:
 4. `OK` plus a successful `Fire` with a `FireOnce=` weapon also runs
    `ForceMission(Guard)` (a Turret building's Unload cannot be cancelled
    reliably);
-5. Every other answer uses `DeployFireDelay` (unset:
-   `ScenarioClass::Random.RandomRanged(0, 2) + 14`) as this Unload's next-frame
-   interval and queues Guard.
+5. Every other answer returns `DeployFireDelay` (unset:
+   `ScenarioClass::Random.RandomRanged(0, 2) + 14`) to the dispatch epilogue as
+   the next-frame interval; the hook's `SkipGameCode` (`0x44E37F`) is the
+   function epilogue, so stock's `Queue_Mission(Guard)` is skipped and the
+   mission stays `Unload`.
 
 The `DeployCommandClass_Execute` hook `0x730B09` also lets the Deploy key send
 the selected building to `Unload`; it requires the current player's building to
@@ -61,9 +63,11 @@ turns the feature off.
   command; the hover cursor reuses the same self-click answer.
 - `sim/world/world_commands.rs` — `DeployMcv` sends a Structure to `Unload`.
 - `sim/world/techno_ai/building_missions.rs` — the `Mission_Unload` DeployFire
-  arm, `GetFireError`/`Fire`/`FireOnce` handling and the Guard queue.
+  arm, `GetFireError`/`Fire`/`FireOnce` handling and the `ForceMission(Guard)`
+  exits.
 - `sim/scenario_tests/world/techno_ai/building_missions_tests.rs` — the firing,
-  `DeployFireDelay` retry and `Phobos=no` stock-behavior scenario tests.
+  `DeployFireDelay` retry, `ILLEGAL`/`FireOnce` Guard and `Phobos=no`
+  stock-behavior scenario tests.
 
 ## Residual differences
 

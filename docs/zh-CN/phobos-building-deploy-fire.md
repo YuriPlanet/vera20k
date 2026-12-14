@@ -38,8 +38,9 @@ GapGenerator 的原生分支之后运行：
 4. 错误为 `OK` 且 `Fire` 成功、武器带 `FireOnce=` 时也
    `ForceMission(Guard)`（Turret 建筑的 Unload 不能可靠取消）；
 5. 其余情况把 `DeployFireDelay` 的值（未写时
-   `ScenarioClass::Random.RandomRanged(0, 2) + 14`）作为本次 `Unload`
-   的下一帧间隔，并 Queue Guard。
+   `ScenarioClass::Random.RandomRanged(0, 2) + 14`）返回给调度尾声，作为
+   下一次 `Unload` 派发的间隔；钩子的 `SkipGameCode`（`0x44E37F`）正是函数
+   尾声，因此原版的 `Queue_Mission(Guard)` 被跳过，任务保持 `Unload`。
 
 `DeployCommandClass_Execute` 的钩子 `0x730B09` 还允许玩家用部署键对选中的
 建筑发 `Unload`；它要求建筑属于当前玩家、处于在线状态，并排除 Factory 与
@@ -59,9 +60,11 @@ Phobos；只写原版的 `DeployFire=yes` 不会开启 Phobos，需同时设置
   光标复用同一个自点击判定。
 - `sim/world/world_commands.rs` — `DeployMcv` 对结构体转入 `Unload`。
 - `sim/world/techno_ai/building_missions.rs` — `Mission_Unload` 的
-  DeployFire 分支、`GetFireError`/`Fire`/`FireOnce` 处理与 Guard 排队。
+  DeployFire 分支、`GetFireError`/`Fire`/`FireOnce` 处理与
+  `ForceMission(Guard)` 出口。
 - `sim/scenario_tests/world/techno_ai/building_missions_tests.rs` — 开火、
-  `DeployFireDelay` 重试与 `Phobos=no` 保持原版的场景测试。
+  `DeployFireDelay` 重试、`ILLEGAL`/`FireOnce` 强制 Guard 与 `Phobos=no`
+  保持原版的场景测试。
 
 ## 残留差异
 

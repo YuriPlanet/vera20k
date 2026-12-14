@@ -769,8 +769,9 @@ fn mission_unload(
 /// its `DeployFireWeapon` (or `SelectWeapon` when the type leaves it at -1) at
 /// its own cell. `ILLEGAL` and a successful `FireOnce` shot force Guard;
 /// every other fire error retries after `DeployFireDelay` or the native
-/// `RandomRanged(0, 2) + 14`. The hook queues Guard without Commence, so this
-/// returns the retry delay to the dispatch epilogue.
+/// `RandomRanged(0, 2) + 14`. The hook's `SkipGameCode` (`0x44E37F`) is the
+/// function epilogue, so it skips stock's Queue_Mission(Guard); the mission
+/// stays Unload and this returns the delay to the dispatch epilogue.
 fn mission_building_deploy_fire(
     sim: &mut Simulation,
     id: u64,
@@ -784,14 +785,14 @@ fn mission_building_deploy_fire(
         .and_then(|entity| sim.object_type(entity.type_ref(), rules))
         .map(|object| (object.deploy_fire_weapon, object.deploy_fire_delay()))
     else {
-        force_building_guard(sim, id, rules);
+        force_building_guard(sim, id);
         return 1;
     };
     let Some((rx, ry)) = sim.substrate.entities.get(id).and_then(|entity| {
         let [x, y] = crate::sim::movement::ground_pose::position_world_xy(&entity.position);
         crate::sim::deploy::packed_map_cell(sim.map.resolved_terrain.as_ref(), x, y)
     }) else {
-        force_building_guard(sim, id, rules);
+        force_building_guard(sim, id);
         return 1;
     };
     let target = TargetKind::Cell(rx, ry);
@@ -836,7 +837,7 @@ fn mission_building_deploy_fire(
         true,
     );
     if code == FireError::Illegal {
-        force_building_guard(sim, id, rules);
+        force_building_guard(sim, id);
         return 1;
     }
     let fire_once = code == FireError::Ok
@@ -865,44 +866,24 @@ fn mission_building_deploy_fire(
         false
     };
     if fire_once && fired {
-        let _ = sim.assign_target_represented(id, None, rules, &mut ctx.effects);
-        force_building_guard(sim, id, rules);
+        force_building_guard(sim, id);
         return 1;
     }
+    // Phobos returns the delay to the caller, which schedules the next
+    // dispatch, instead of stock's epilogue that queues Guard.
     let delay = deploy_fire_delay
         .unwrap_or_else(|| sim.scenario_rng.next_range_u32_inclusive(0, 2) as i32 + 14);
-    queue_building_guard(sim, id, rules, 0);
     delay
 }
 
 /// `ForceMission(Mission::Guard)` for the ILLEGAL and FireOnce exits: unlike
 /// Queue it replaces the current mission without asking Ready_To_Commence.
-fn force_building_guard(sim: &mut Simulation, id: u64, _rules: &RuleSet) {
+fn force_building_guard(sim: &mut Simulation, id: u64) {
     let _ = sim.mission_assign_exact(
         id,
         MissionId::from_known(MissionType::Guard),
         sim.session.binary_frame(),
     );
-}
-
-fn queue_building_guard(sim: &mut Simulation, id: u64, rules: &RuleSet, commence_now: i32) {
-    let now = sim.session.binary_frame();
-    let readiness = LiveReadyInputProvider { rules };
-    let _ = sim.mission_queue_exact(
-        id,
-        MissionId::from_known(MissionType::Guard),
-        commence_now,
-        now,
-        &readiness,
-    );
-    // `0x44E37F..0x44E38A` clears Building `+0x6DD` before the hook's
-    // Queue_Mission. Without it the after-AI ready check promotes the queued
-    // Guard on the same frame and discards the returned delay.
-    if commence_now as u8 == 0
-        && let Some(entity) = sim.substrate.entities.get_mut(id)
-    {
-        entity.mission_leaf.set_building_ready_latch(0);
-    }
 }
 
 ///WeaponsFactory arm44DCB9..44E293 of the sole Building44D880 receiver.

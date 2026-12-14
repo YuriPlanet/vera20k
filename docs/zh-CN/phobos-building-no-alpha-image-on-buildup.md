@@ -38,16 +38,9 @@ Ares 时没有该叠加层可隐藏。与 Phobos 的 `BuildingTypeExt` 一样，
 
 - `rules/ruleset/general.rs` — `[AudioVisual]` 全局键，默认 false。
 - `rules/object_type` — BuildingType 的 `Nullable<bool>` 覆盖，只在建筑节读取。
-- `sim/world/alpha_shape.rs` — 绘制筛选；当前任务为 Construction 且按类型/
-  全局开启时跳过该 AlphaShape。判定同时要求 `RuleSet::phobos()`。
-- `sim/world/no_alpha_buildup_tests.rs` — 建造期隐藏、Guard 后恢复、类型覆盖
-  false 与 `Phobos=no` 保持绘制的测试。
-
-## 残留差异
-
-- VERA 只在绘制阶段丢弃该形状，不删除形状记录；Phobos 会在 inactive 时删除
-  AlphaShape。因此建造结束后的**第一帧** VERA 直接复用已有形状，Phobos 会在
-  下一次 UpdateAlphaShape 重建。两者对玩家的可见结果相同，构建资源与脏矩形
-  注册不同。
-- 只实现绘制可见性；`Place` 时的初始创建仍发生，资源生命周期与原生钩子略有
-  差异。
+- `sim/world/alpha_shape.rs` — `alpha_shape_withheld` 在任务为 Construction 且按
+  类型/全局开启时返回 withheld，`update_alpha_shape` 随即删除已有形状并在本帧
+  不创建；`unlimbo_alpha_shape` 在放置时跳过初始创建。判定同时要求
+  `RuleSet::phobos()`。
+- `sim/world/no_alpha_buildup_tests.rs` — 放置跳过、建造期删除、Guard 后重建、
+  类型覆盖 false 与 `Phobos=no` 保持形状的测试。

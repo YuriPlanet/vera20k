@@ -39,9 +39,11 @@ Factory, Passagiere und GapGenerator:
 4. `OK` und ein erfolgreiches `Fire` mit einer `FireOnce=`-Waffe führen
    ebenfalls zu `ForceMission(Guard)` (das Unload eines Turret-Gebäudes lässt
    sich nicht zuverlässig abbrechen);
-5. Jede andere Antwort verwendet `DeployFireDelay` (ohne Wert:
-   `ScenarioClass::Random.RandomRanged(0, 2) + 14`) als Intervall bis zum
-   nächsten Frame dieses Unload und stellt Guard in die Warteschlange.
+5. Jede andere Antwort gibt `DeployFireDelay` (ohne Wert:
+   `ScenarioClass::Random.RandomRanged(0, 2) + 14`) an das Dispatch-Epilog
+   zurück, als Intervall bis zum nächsten Frame; das `SkipGameCode` des Hooks
+   (`0x44E37F`) ist das Funktionsende, sodass das originale
+   `Queue_Mission(Guard)` übersprungen wird und die Mission `Unload` bleibt.
 
 Der Hook `0x730B09` in `DeployCommandClass_Execute` erlaubt außerdem der
 Deploy-Taste, das ausgewählte Gebäude nach `Unload` zu schicken; er verlangt ein
@@ -64,9 +66,11 @@ allein öffnet Phobos nicht. Setze zusätzlich `DeployFireDelay` oder
 - `sim/world/world_commands.rs` — `DeployMcv` schickt ein Structure nach
   `Unload`.
 - `sim/world/techno_ai/building_missions.rs` — der DeployFire-Zweig von
-  `Mission_Unload`, `GetFireError`/`Fire`/`FireOnce` und die Guard-Warteschlange.
+  `Mission_Unload`, `GetFireError`/`Fire`/`FireOnce` und die
+  `ForceMission(Guard)`-Ausgänge.
 - `sim/scenario_tests/world/techno_ai/building_missions_tests.rs` — Szenariotests
-  für Schuss, `DeployFireDelay`-Wiederholung und Originalverhalten bei `Phobos=no`.
+  für Schuss, `DeployFireDelay`-Wiederholung, `ILLEGAL`/`FireOnce`-Guard und
+  Originalverhalten bei `Phobos=no`.
 
 ## Restabweichungen
 

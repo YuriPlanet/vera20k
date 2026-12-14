@@ -45,20 +45,11 @@ Phobos nicht.
 
 - `rules/ruleset/general.rs` — der globale `[AudioVisual]`-Wert, Standard false.
 - `rules/object_type` — der nur für Gebäude gelesene `Nullable<bool>`-Override.
-- `sim/world/alpha_shape.rs` — der Zeichenfilter; während der
-  Construction-Mission und bei aktivem Typ-/Globalwert wird die AlphaShape
-  übersprungen. Die Prüfung verlangt außerdem `RuleSet::phobos()`.
-- `sim/world/no_alpha_buildup_tests.rs` — Tests für Ausblenden im Aufbau,
-  Rückkehr bei Guard, einen falschen Typ-Override und `Phobos=no`, das das
-  Zeichnen behält.
-
-## Restabweichungen
-
-- VERA verwirft die Form beim Zeichnen, behält aber den Formdatensatz; Phobos
-  löscht die AlphaShape im inaktiven Zustand. Nach dem Aufbau verwendet VERA im
-  **ersten Frame** die vorhandene Form wieder, während Phobos sie im nächsten
-  UpdateAlphaShape-Durchlauf neu erzeugt. Das sichtbare Ergebnis ist gleich;
-  Ressourcen- und Dirty-Rectangle-Registrierung unterscheiden sich.
-- Nur die Zeichensichtbarkeit ist umgesetzt; die ursprüngliche `Place`-Erzeugung
-  findet weiterhin statt, daher weicht die Ressourcenlebensdauer leicht vom
-  nativen Hook ab.
+- `sim/world/alpha_shape.rs` — `alpha_shape_withheld` liefert während der
+  Construction bei aktivem Typ-/Globalwert withheld, sodass
+  `update_alpha_shape` die vorhandene Form löscht und in diesem Frame keine
+  erzeugt; `unlimbo_alpha_shape` überspringt die Erzeugung beim Platzieren.
+  Die Prüfung verlangt außerdem `RuleSet::phobos()`.
+- `sim/world/no_alpha_buildup_tests.rs` — Tests für das Überspringen beim
+  Platzieren, Löschen im Aufbau, Neuerzeugen bei Guard, einen falschen
+  Typ-Override und `Phobos=no`, das die Form behält.

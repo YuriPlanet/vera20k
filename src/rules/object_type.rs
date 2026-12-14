@@ -3111,7 +3111,7 @@ pub struct ObjectType {
 
     /// Phobos `NoAlphaImageOnBuildup=` (`BuildingTypeExt`, nullable): override
     /// the global `[AudioVisual]` answer for this building. `None` inherits it.
-    pub no_alpha_image_on_buildup: Option<bool>,
+    no_alpha_image_on_buildup: Option<bool>,
 
     // -- Naval flags --
     /// Building requires water placement (WaterBound=yes in INI).
