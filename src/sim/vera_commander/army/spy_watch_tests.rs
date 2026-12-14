@@ -1138,3 +1138,91 @@ fn unreachable_detector_active_wave_and_initial_positioning_work() {
         "unposted watcher 5 cells away moves onto its post: {sent:?}"
     );
 }
+
+/// An enemy whose country builds no spy still gets one from a barracks and
+/// battle lab it captured: the watch is on while the house remembers a spy
+/// of its, and a battle lab of its alone starts nothing.
+#[test]
+fn a_spy_seen_of_any_enemy_starts_the_watch() {
+    let rules = rules("Russians");
+    let (sim, owner) = arena(&rules);
+    let americans = sim.interner().get("Americans").unwrap();
+    let remembered = |seen: &str| {
+        let mut memory = Memory::default();
+        memory.objects.insert(
+            7,
+            Remembered {
+                owner: americans,
+                type_id: sim.interner().get(seen).unwrap(),
+                cell: (40, 40),
+                hp: 100,
+                seen: 0,
+                building: seen == "NATECH",
+                lost: false,
+                cargo: Vec::new(),
+            },
+        );
+        memory
+    };
+    let watch_for = |memory: &Memory| {
+        watch_seen(
+            &sim,
+            &rules,
+            owner,
+            &tuning(3),
+            &ArmyState::default(),
+            memory,
+        )
+        .0
+    };
+    assert_eq!(watch_for(&Memory::default()), Watch::default());
+    assert_eq!(watch_for(&remembered("NATECH")), Watch::default());
+    assert!(watch_for(&remembered("SPY")).short(), "an enemy spy seen");
+}
+
+/// In the middle of a raid on the base the watch asks for no new watcher:
+/// what the house builds then defends it. The watchers it has keep their
+/// posts, and the posts want theirs again once the alarm clears.
+#[test]
+fn a_raid_on_the_base_holds_back_new_watchers() {
+    let rules = rules("Americans");
+    let (mut sim, owner) = arena(&rules);
+    let raid = |worth: i64| ArmyState {
+        raid: worth,
+        raid_frame: 0,
+        ..ArmyState::default()
+    };
+    let (calm, _) = watch_with(&sim, &rules, owner, &tuning(3), &raid(999));
+    assert!(calm.short(), "a raid too small to count");
+    let (raided, _) = watch_with(&sim, &rules, owner, &tuning(3), &raid(1000));
+    assert_eq!(raided, Watch::default(), "no watcher wanted during a raid");
+    assert!(super::raided(&raid(1000), 449));
+    assert!(!super::raided(&raid(1000), 450), "the alarm clears");
+    assert!(!super::raided(&ArmyState::default(), 0));
+
+    let dog = sim
+        .spawn_object("DOG", "Russians", 10, 14, 0, &rules)
+        .unwrap();
+    let (raided, _) = watch_with(&sim, &rules, owner, &tuning(3), &raid(1000));
+    assert_eq!(raided.watchers, vec![dog], "a watcher it has stays posted");
+    assert!(!raided.short());
+}
+
+/// A watcher's cover follows the scan its Area Guard really makes: twice
+/// its `GuardRange=` where it has one, and never past 16 cells.
+#[test]
+fn the_cover_follows_guard_range_and_the_scan_cap() {
+    let rules = rules("Americans");
+    let spy = rules.object("SPY").unwrap().speed;
+    let dog = rules.object("DOG").unwrap();
+    let plain = cover_cells(&rules, dog, 1, spy);
+    let with = |cells: i32| {
+        let mut dog = dog.clone();
+        dog.guard_range = Some(vera20k_util::util::fixed_math::SimFixed::from_num(cells));
+        cover_cells(&rules, &dog, 1, spy)
+    };
+    assert_eq!(with(5), plain, "the scanner's own 5 cells");
+    assert!(with(2) < plain, "a short GuardRange= narrows the scan");
+    assert!(with(7) > plain, "a long one widens it");
+    assert_eq!(with(8), with(20), "the scan stops at 16 cells");
+}
