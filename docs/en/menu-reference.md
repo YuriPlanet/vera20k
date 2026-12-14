@@ -49,8 +49,9 @@ Launch
     │   │   │     Allow cheat codes【[VERA] SkirmishCheats】, Fix Original Gameplay Bugs【[VERA] FixOriginalBugs】,
     │   │   │     VERA20K Pathfinding【[VERA] RetailPathfinding, inverted】, plus optional profile controls
     │   │   │     (Tech Level (1–10)【[Skirmish] TechLevel】, Superweapon Limit (Off, 2–20)【[VERA] SuperweaponLimit】 with a dedicated final **Superweapons** page for per-weapon limits,
-    │   │   │     Original AI【[VERA] OriginalAI】, Building Production Queue【[VERA] BuildingProductionQueue】, Auto Repair【[VERA] AutoRepair】);
-    │   │   │     Previous / Next page (only when multiple pages are active); click outside or press Esc/Enter to save and close
+    │   │   │     Original AI【[VERA] OriginalAI】, Building Production Queue【[VERA] BuildingProductionQueue】, Auto Repair【[VERA] AutoRepair】;
+    │   │   │     any control with a non-default live value is also surfaced automatically);
+    │   │   │     Previous / Next page (or Left/Right/PageUp/PageDown/mouse wheel when multiple pages are active); click outside or press Esc/Enter to save and close
     │   │   └─ Choose Map
     │   │       ├─ Game type list (incl. Favorites and Online Maps on native builds), map list, search field, Add/Remove Favorite【MapFavorites.txt】
     │   │       ├─ Use Map / Cancel
@@ -107,8 +108,8 @@ Launch
     │   ├─ Mods (not in the web build): mod list, Use This Mod【VERA.INI [Paths] Mod; restarts】,
     │   │   Open Mods Folder, Check Files, New Mod
     │   ├─ Profiles ([Play Profiles](play-profiles.md)): profile list (Default, Classic YR, Skirmish Sandbox, custom),
-    │   │   Use Profile【[VERA] ActiveProfile】, Customize (Skirmish Menu 1-click Shown/Hidden + Settings searchable 1-click toggles with Filter),
-    │   │   Share / Import (clipboard share code or JSON, desktop), Delete / Reset Default, Rename (custom profiles)【PlayProfiles/*.veraprofile.json】
+    │   │   Use Profile【[VERA] ActiveProfile】, Customize (Skirmish Menu 1-click Shown/Hidden + Settings searchable 1-click toggles with right-click/Left-Right step, Backspace/Del reset, and Filter),
+    │   │   Copy Profile, Share / Import (clipboard share code or JSON, desktop), Delete / Reset Default (2-click confirm), Rename (custom profiles)【PlayProfiles/*.veraprofile.json】
     │   ├─ Check for Updates → updater dialogs (checking / up to date / new version: Update, Skip Version, Later / download progress)
     │   └─ Main Menu (saves and returns)
     │

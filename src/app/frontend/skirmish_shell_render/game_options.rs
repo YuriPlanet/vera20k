@@ -1,7 +1,6 @@
 //! VERA's Game Options box over the skirmish page
-//! (`ui::skirmish_shell::game_options`), drawn as the room draws its own
-//! (`multiplayer_setup.rs`): the online lobby's box art, its type-3 OK,
-//! then its sliders and checkboxes.
+//! (`ui::skirmish_shell::game_options`), drawn with the online lobby's box art,
+//! profile-driven sliders and checkboxes, pager, and inline Superweapons page.
 
 use super::SkirmishShellChromeAtlas;
 use super::chrome::type3_button_frames;
@@ -22,7 +21,7 @@ use crate::ui::skirmish_shell::game_options::{
 
 /// The open box's art and controls, then its text, over the page: the
 /// box's widgets ([`crate::ui::skirmish_shell::game_options::sync`]) through
-/// the shared painter, its OK first.
+/// the shared painter.
 pub(super) fn push_game_options_box(
     sprites: &mut Vec<SpriteInstance>,
     texts: &mut Vec<ShellTextDraw>,
@@ -36,12 +35,6 @@ pub(super) fn push_game_options_box(
     atlas: &SkirmishShellChromeAtlas,
     layout: &GameOptionsLayout,
 ) {
-    // The Superweapons page is the top dialog while it is open. Syncing Game
-    // Options under it would push Game Options over the page, and the page's
-    // own sync would push the page again, on every redraw.
-    if shell.superweapons().is_some() {
-        return;
-    }
     let Some(open) = shell.game_options() else {
         return;
     };

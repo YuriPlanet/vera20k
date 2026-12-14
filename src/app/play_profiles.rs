@@ -15,7 +15,7 @@ use crate::util::play_profiles::{
 /// Active view inside the Play Profiles page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum PlayProfilesMode {
-    /// Browse, switch, share, import, rename, or delete profiles.
+    /// Browse, switch, copy, share, import, rename, or delete profiles.
     #[default]
     List,
     /// Customize Skirmish Game Options visibility or profile settings.
@@ -32,15 +32,7 @@ pub enum CustomizeTab {
     Settings,
 }
 
-/// Which shell screen Back returns to once Play Profiles closes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum PlayProfilesReturn {
-    #[default]
-    Options,
-    Skirmish,
-}
-
-/// Category filter active in Customize mode.
+/// Category filter active in Customize → Settings mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum CategoryFilter {
     #[default]
@@ -82,37 +74,42 @@ pub struct PlayProfiles {
     profiles: Vec<PlayProfile>,
     mode: PlayProfilesMode,
     customize_tab: CustomizeTab,
-    return_to: PlayProfilesReturn,
     editing: Option<PlayProfile>,
+    /// Whether the profile being edited in Customize is the live active profile
+    /// (persists across auto-cloning an active preset so edits 2..n stay live).
+    editing_is_active: bool,
     category: CategoryFilter,
     search: String,
     renaming_id: Option<String>,
     rename_draft: String,
+    /// Pending two-click confirmation for Delete or Reset Default (stores profile id).
+    confirm_delete_id: Option<String>,
     status_notice: Option<String>,
+    last_selected_row: Option<usize>,
     last_click_row: Option<usize>,
     last_click_ms: u64,
 }
 
 impl PlayProfiles {
-    /// Open the Play Profiles page, loading all built-in and saved profiles
-    /// (seeding an unsaved `Default` profile from live `options` + `skirmish`).
+    /// Open the Play Profiles page, loading all built-in and saved profiles.
     pub fn open(
         &mut self,
         settings_dir: Option<&Path>,
         options: &RetailOptionsProfile,
         skirmish: &SessionOptions,
-        return_to: PlayProfilesReturn,
     ) {
         self.open = true;
         self.mode = PlayProfilesMode::List;
         self.customize_tab = CustomizeTab::SkirmishMenu;
-        self.return_to = return_to;
         self.editing = None;
+        self.editing_is_active = false;
         self.category = CategoryFilter::All;
         self.search.clear();
         self.renaming_id = None;
         self.rename_draft.clear();
+        self.confirm_delete_id = None;
         self.status_notice = None;
+        self.last_selected_row = None;
         self.last_click_row = None;
         self.last_click_ms = 0;
         self.reload(settings_dir, options, skirmish);
@@ -123,10 +120,13 @@ impl PlayProfiles {
         self.open = false;
         self.profiles.clear();
         self.editing = None;
+        self.editing_is_active = false;
         self.renaming_id = None;
         self.rename_draft.clear();
+        self.confirm_delete_id = None;
         self.search.clear();
         self.status_notice = None;
+        self.last_selected_row = None;
         self.last_click_row = None;
     }
 
@@ -138,15 +138,11 @@ impl PlayProfiles {
         self.mode
     }
 
-    pub fn return_to(&self) -> PlayProfilesReturn {
-        self.return_to
-    }
-
     pub fn profiles(&self) -> &[PlayProfile] {
         &self.profiles
     }
 
-    /// Reload profile list from disk, seeding an unsaved `Default` from live settings.
+    /// Reload profile list from disk.
     pub fn reload(
         &mut self,
         settings_dir: Option<&Path>,
@@ -164,18 +160,25 @@ impl PlayProfiles {
         self.editing.as_mut()
     }
 
-    /// Enter Customize mode for the profile at `index`.
-    pub fn enter_customize(&mut self, index: usize) -> bool {
+    pub fn editing_is_active(&self) -> bool {
+        self.editing_is_active
+    }
+
+    /// Enter Customize mode for the profile at `index`, recording whether it is
+    /// currently active so edits apply live only when editing the active profile.
+    pub fn enter_customize(&mut self, index: usize, is_active: bool) -> bool {
         let Some(profile) = self.profiles.get(index).cloned() else {
             return false;
         };
         self.editing = Some(profile);
+        self.editing_is_active = is_active;
         self.mode = PlayProfilesMode::Customize;
         self.customize_tab = CustomizeTab::SkirmishMenu;
         self.category = CategoryFilter::All;
         self.search.clear();
         self.renaming_id = None;
         self.rename_draft.clear();
+        self.confirm_delete_id = None;
         self.status_notice = None;
         self.last_click_row = None;
         true
@@ -184,8 +187,11 @@ impl PlayProfiles {
     /// Return from Customize mode to the Profiles list.
     pub fn leave_customize(&mut self) -> Option<String> {
         let edited_id = self.editing.take().map(|p| p.id);
+        self.editing_is_active = false;
         self.mode = PlayProfilesMode::List;
         self.search.clear();
+        self.confirm_delete_id = None;
+        self.status_notice = None;
         self.last_click_row = None;
         edited_id
     }
@@ -249,6 +255,7 @@ impl PlayProfiles {
         }
         self.renaming_id = Some(profile.id.clone());
         self.rename_draft = profile.name.clone();
+        self.confirm_delete_id = None;
         self.status_notice = None;
         true
     }
@@ -258,12 +265,37 @@ impl PlayProfiles {
         self.rename_draft.clear();
     }
 
+    pub fn is_confirming_delete(&self, id: &str) -> bool {
+        self.confirm_delete_id
+            .as_deref()
+            .is_some_and(|pending| pending.eq_ignore_ascii_case(id))
+    }
+
+    pub fn arm_confirm_delete(&mut self, id: String) {
+        self.confirm_delete_id = Some(id);
+    }
+
+    pub fn clear_confirm_delete(&mut self) {
+        self.confirm_delete_id = None;
+    }
+
     pub fn status_notice(&self) -> Option<&str> {
         self.status_notice.as_deref()
     }
 
     pub fn set_status_notice(&mut self, notice: Option<String>) {
         self.status_notice = notice;
+    }
+
+    /// Clear transient notices and pending delete confirmation when selection moves.
+    pub fn note_selected_row(&mut self, selected: Option<usize>) {
+        if self.last_selected_row != selected {
+            self.last_selected_row = selected;
+            self.confirm_delete_id = None;
+            if self.mode == PlayProfilesMode::List {
+                self.status_notice = None;
+            }
+        }
     }
 
     /// Record a click on list row `row` at `now_ms`; returns true if it forms a double-click.
@@ -314,16 +346,20 @@ mod tests {
         let mut state = PlayProfiles::default();
         let options = RetailOptionsProfile::default();
         let skirmish = SessionOptions::default();
-        state.open(None, &options, &skirmish, PlayProfilesReturn::Options);
+        state.open(None, &options, &skirmish);
         assert!(state.is_open());
         assert_eq!(state.profiles().len(), 3);
-        assert!(state.enter_customize(0));
+        assert!(state.enter_customize(0, true));
         assert_eq!(state.mode(), PlayProfilesMode::Customize);
+        assert!(state.editing_is_active());
         assert_eq!(state.customize_tab(), CustomizeTab::SkirmishMenu);
         assert!(!state.shows_edit_box());
 
         let skirmish_menu = state.filtered_specs(|k| k.to_owned());
-        assert_eq!(skirmish_menu.len(), crate::util::play_profiles::SkirmishControlKey::ALL.len());
+        assert_eq!(
+            skirmish_menu.len(),
+            crate::util::play_profiles::SkirmishControlKey::ALL.len()
+        );
         assert!(skirmish_menu.iter().all(|s| s.skirmish_control.is_some()));
 
         state.set_customize_tab(CustomizeTab::Settings);
@@ -350,17 +386,26 @@ mod tests {
 
         assert_eq!(state.leave_customize().as_deref(), Some("default"));
         assert_eq!(state.mode(), PlayProfilesMode::List);
+        assert!(!state.editing_is_active());
     }
 
     #[test]
-    fn built_in_profiles_refuse_inline_rename() {
+    fn built_in_profiles_refuse_inline_rename_and_selection_clears_delete_confirm() {
         let mut state = PlayProfiles::default();
         let options = RetailOptionsProfile::default();
         let skirmish = SessionOptions::default();
-        state.open(None, &options, &skirmish, PlayProfilesReturn::Skirmish);
+        state.open(None, &options, &skirmish);
         assert!(!state.begin_rename(0));
         assert!(!state.begin_rename(1));
         assert!(!state.begin_rename(2));
         assert!(state.renaming_id().is_none());
+
+        state.note_selected_row(Some(0));
+        state.arm_confirm_delete("default".to_owned());
+        state.set_status_notice(Some("Click again".to_owned()));
+        assert!(state.is_confirming_delete("default"));
+        state.note_selected_row(Some(1));
+        assert!(!state.is_confirming_delete("default"));
+        assert!(state.status_notice().is_none());
     }
 }

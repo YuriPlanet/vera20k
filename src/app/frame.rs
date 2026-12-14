@@ -2890,6 +2890,7 @@ impl App {
                             &mut state.shell_art,
                             &mut state.frontend.chrome,
                             &state.frontend.play_profiles,
+                            state.frontend.skirmish_shell_state.session(),
                             exit_wave.as_ref(),
                             &mut state.dialogs,
                             &state.shell_layout,

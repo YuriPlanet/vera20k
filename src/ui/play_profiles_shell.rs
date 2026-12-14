@@ -16,10 +16,11 @@ pub const DIALOG: DialogResourceId = DialogResourceId(0x7E04);
 /// Right-hand column button ids (labels and visibility adapt to List vs Customize mode).
 pub const BTN_PRIMARY: u16 = 0x7E71;
 pub const BTN_CUSTOMIZE: u16 = 0x7E72;
-pub const BTN_SHARE: u16 = 0x7E73;
-pub const BTN_IMPORT: u16 = 0x7E74;
-pub const BTN_DELETE: u16 = 0x7E75;
-pub const BTN_RENAME: u16 = 0x7E76;
+pub const BTN_COPY: u16 = 0x7E73;
+pub const BTN_SHARE: u16 = 0x7E74;
+pub const BTN_IMPORT: u16 = 0x7E75;
+pub const BTN_DELETE: u16 = 0x7E76;
+pub const BTN_RENAME: u16 = 0x7E77;
 pub const BACK: u16 = 0x7E79;
 
 /// Family list host id (outside the 16-bit button id range).
@@ -44,7 +45,7 @@ pub const LIST_PROMPT_KEY: &str = "VERA:ProfilesPrompt";
 pub const CUSTOMIZE_SKIRMISH_PROMPT_KEY: &str = "VERA:ProfilesCustomizeSkirmishPrompt";
 pub const CUSTOMIZE_SETTINGS_PROMPT_KEY: &str = "VERA:ProfilesCustomizeSettingsPrompt";
 
-/// Right-column stacked actions (up to 6 slots) plus Back.
+/// Right-column stacked actions (up to 7 slots) plus Back.
 pub const ACTIONS: &[MenuPageButtonSpec] = &[
     MenuPageButtonSpec::new(BTN_PRIMARY, 122, "VERA:ProfileUse", "VERA:ProfileUseHelp"),
     MenuPageButtonSpec::new(
@@ -53,10 +54,11 @@ pub const ACTIONS: &[MenuPageButtonSpec] = &[
         "VERA:ProfileCustomize",
         "VERA:ProfileCustomizeHelp",
     ),
-    MenuPageButtonSpec::new(BTN_SHARE, 176, "VERA:ProfileShare", "VERA:ProfileShareHelp"),
-    MenuPageButtonSpec::new(BTN_IMPORT, 203, "VERA:ProfileImport", "VERA:ProfileImportHelp"),
-    MenuPageButtonSpec::new(BTN_DELETE, 230, "VERA:ProfileDelete", "VERA:ProfileDeleteHelp"),
-    MenuPageButtonSpec::new(BTN_RENAME, 257, "VERA:ProfileRename", "VERA:ProfileRenameHelp"),
+    MenuPageButtonSpec::new(BTN_COPY, 176, "VERA:ProfileCopy", "VERA:ProfileCopyHelp"),
+    MenuPageButtonSpec::new(BTN_SHARE, 203, "VERA:ProfileShare", "VERA:ProfileShareHelp"),
+    MenuPageButtonSpec::new(BTN_IMPORT, 230, "VERA:ProfileImport", "VERA:ProfileImportHelp"),
+    MenuPageButtonSpec::new(BTN_DELETE, 257, "VERA:ProfileDelete", "VERA:ProfileDeleteHelp"),
+    MenuPageButtonSpec::new(BTN_RENAME, 284, "VERA:ProfileRename", "VERA:ProfileRenameHelp"),
 ];
 
 pub const PAGE: MenuPageSpec = MenuPageSpec {

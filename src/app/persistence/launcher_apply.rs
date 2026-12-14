@@ -447,7 +447,6 @@ pub(crate) fn dispatch_launcher_parent_result(
                 dialogs,
                 shell_layout,
                 settings,
-                crate::app::play_profiles::PlayProfilesReturn::Options,
             );
         }
     }

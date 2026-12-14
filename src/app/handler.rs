@@ -545,6 +545,36 @@ impl App {
                     );
                 }
             }
+            ScreenPage::PlayProfiles
+                if matches!(edge, Some((MouseButton::Right, ElementState::Pressed))) =>
+            {
+                let rules = crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.chrome.shell_route(),
+                        state.frontend.chrome.screen(),
+                    ),
+                    &state.shell_rules,
+                    state.match_state.sim_runtime.rules(),
+                );
+                super::shell_play_profiles::handle_play_profiles_right_click(
+                    &mut state.platform,
+                    &state.config,
+                    &mut state.renderer,
+                    &mut state.shell_art,
+                    &mut state.frontend.skirmish_shell_state,
+                    &mut state.frontend.multiplayer_shell_runtime,
+                    &mut state.match_state.match_presentation,
+                    &mut state.frontend.play_profiles,
+                    &mut state.dialogs,
+                    &mut state.shell_layout,
+                    &state.match_state.input,
+                    rules,
+                    &mut state.process_assets,
+                    &state.strings,
+                    &mut state.audio.sfx_player,
+                    &mut state.settings,
+                );
+            }
             ScreenPage::Replays if left => Self::handle_replays_mouse(state, down),
             ScreenPage::Campaign if left => match down {
                 None => {
@@ -1229,19 +1259,6 @@ impl App {
                 state.process_assets.audio_catalog(),
                 &mut state.audio.sfx_player,
                 sounds,
-            );
-            return true;
-        }
-        // The Superweapons page lies over Game Options, so BACK leaves it
-        // first, as its Back button does.
-        if state.frontend.skirmish_shell_state.superweapons().is_some() {
-            super::shell_skirmish::close_skirmish_superweapons(
-                &state.platform,
-                &state.config,
-                &mut state.frontend.skirmish_shell_state,
-                &mut state.dialogs,
-                &mut state.process_assets,
-                &mut state.settings,
             );
             return true;
         }
@@ -2042,14 +2059,18 @@ impl App {
                 }
                 return;
             }
-            // VERA's Game Options box takes the keys over the page; its
-            // OK takes Escape and Enter, as the room's does.
+            // VERA's Game Options box takes Escape/Enter (save & close) and
+            // Left/Right/PageUp/PageDown (turn pages when paginated).
             if game_options {
                 let key = match event.physical_key {
                     PhysicalKey::Code(KeyCode::Escape) => Some(vera20k_gui::Key::Escape),
                     PhysicalKey::Code(KeyCode::Enter | KeyCode::NumpadEnter) => {
                         Some(vera20k_gui::Key::Enter)
                     }
+                    PhysicalKey::Code(KeyCode::ArrowLeft) => Some(vera20k_gui::Key::Left),
+                    PhysicalKey::Code(KeyCode::ArrowRight) => Some(vera20k_gui::Key::Right),
+                    PhysicalKey::Code(KeyCode::PageUp) => Some(vera20k_gui::Key::PageUp),
+                    PhysicalKey::Code(KeyCode::PageDown) => Some(vera20k_gui::Key::PageDown),
                     _ => None,
                 };
                 if let Some(key) = key.filter(|_| fresh_press) {
@@ -2445,7 +2466,7 @@ impl App {
                     &state.shell_rules,
                     state.match_state.sim_runtime.rules(),
                 );
-                super::shell_skirmish::handle_skirmish_shell_mouse_wheel(
+                if super::shell_skirmish::handle_skirmish_shell_mouse_wheel(
                     &state.renderer,
                     &state.frontend.chrome,
                     &mut state.frontend.skirmish_shell_state,
@@ -2455,7 +2476,9 @@ impl App {
                     &state.strings,
                     state.match_state.input.cursor_px(),
                     lines,
-                );
+                ) {
+                    state.platform.window.request_redraw();
+                }
             }
             ScreenPage::InGameShell(_)
                 if state

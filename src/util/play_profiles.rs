@@ -52,6 +52,15 @@ pub const MAX_PROFILE_BYTES: usize = 128 * 1024;
 /// Maximum accepted embedded `veraui.ini` HUD layout size.
 pub const MAX_HUD_LAYOUT_BYTES: usize = 64 * 1024;
 
+/// Maximum number of per-superweapon limit overrides accepted in one profile.
+pub const MAX_SUPERWEAPON_LIMIT_ENTRIES: usize = 64;
+
+/// Maximum per-superweapon build limit value (`rules::personal_rules::SUPERWEAPON_LIMIT_MAX`).
+pub const MAX_SUPERWEAPON_LIMIT_VALUE: u8 = 20;
+
+/// Maximum superweapon INI section name length in ASCII bytes.
+const MAX_SUPERWEAPON_KEY_CHARS: usize = 32;
+
 /// Maximum accepted share-code string length in bytes.
 pub const MAX_SHARE_CODE_CHARS: usize = 16 * 1024;
 
@@ -908,7 +917,8 @@ impl VisibleControls {
         }
     }
 
-    /// Toggle whether `control` is shown in Skirmish Game Options.
+    /// Toggle whether `control` is shown in Skirmish Game Options, preserving
+    /// any custom ordering already stored on this profile.
     pub fn set_skirmish_control_visible(&mut self, control: SkirmishControlKey, visible: bool) {
         let list = self
             .skirmish_game_options
@@ -916,13 +926,6 @@ impl VisibleControls {
         if visible {
             if !list.contains(&control) {
                 list.push(control);
-                // Keep canonical control order so the dialog stays predictable.
-                list.sort_by_key(|item| {
-                    SkirmishControlKey::ALL
-                        .iter()
-                        .position(|each| each == item)
-                        .unwrap_or(usize::MAX)
-                });
             }
         } else {
             list.retain(|each| *each != control);
@@ -944,11 +947,16 @@ pub struct PlayProfile {
     /// True for read-only built-in starter presets (`classic-yr`, `skirmish-sandbox`).
     /// `default` is built-in in discovery but writable like VS Code's Default profile.
     pub built_in_preset: bool,
-    /// Allowlisted portable setting overrides. Omitted keys stay at defaults.
+    /// Sparse allowlisted portable settings explicitly configured by this profile.
+    /// Omitted keys are left untouched when activating this profile.
     pub settings: BTreeMap<String, SettingValue>,
+    /// Optional per-superweapon build limit overrides (`[VERA] SuperweaponLimits`).
+    /// `None` leaves existing overrides untouched; `Some(map)` applies `map` (`{}` clears).
+    pub superweapon_limits: Option<BTreeMap<String, u8>>,
     /// Visible/pinned controls configuration.
     pub visible: VisibleControls,
-    /// Optional embedded `veraui.ini` layout text.
+    /// Preserved on JSON round-trip for forward compatibility; v1 does not
+    /// silently overwrite `<settings_dir>/veraui.ini`.
     pub hud_layout: Option<String>,
 }
 
@@ -965,6 +973,8 @@ pub enum ProfileError {
     UnsupportedVersion(u32),
     #[error("profile JSON is invalid: {0}")]
     InvalidJson(String),
+    #[error("profile contains no name or recognized settings")]
+    EmptyProfile,
     #[error("share code must start with {SHARE_CODE_PREFIX}")]
     InvalidShareCodePrefix,
     #[error("share code is corrupt or truncated")]
@@ -984,6 +994,8 @@ struct WireProfile {
     author: String,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     settings: BTreeMap<String, serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    superweapon_limits: Option<BTreeMap<String, i64>>,
     #[serde(default, skip_serializing_if = "WireVisible::is_empty")]
     visible: WireVisible,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1013,15 +1025,65 @@ pub fn is_reserved_id(id: &str) -> bool {
     id.eq_ignore_ascii_case(DEFAULT_PROFILE_ID) || is_built_in_preset_id(id)
 }
 
-/// Truncate and strip control characters from a single-line profile text field.
+fn is_bidi_format_char(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'
+    )
+}
+
+/// Truncate and strip control and bidirectional format characters from a single-line field.
 pub fn sanitize_line(text: &str, max_chars: usize) -> String {
     text.chars()
-        .filter(|c| !c.is_control())
+        .filter(|c| !c.is_control() && !is_bidi_format_char(*c))
         .collect::<String>()
         .trim()
         .chars()
         .take(max_chars)
         .collect()
+}
+
+fn sanitize_superweapon_key(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.len() > MAX_SUPERWEAPON_KEY_CHARS
+        || !trimmed
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    {
+        return None;
+    }
+    Some(trimmed.to_owned())
+}
+
+/// Pick a unique human-readable copy name such as `"Classic YR (Custom)"`,
+/// `"Classic YR (Custom 2)"`, etc., respecting [`MAX_NAME_CHARS`].
+pub fn unique_copy_name<'a>(
+    existing_names: impl IntoIterator<Item = &'a str>,
+    base_name: &str,
+    tag: &str,
+) -> String {
+    let existing: Vec<String> = existing_names
+        .into_iter()
+        .map(|s| s.trim().to_ascii_lowercase())
+        .collect();
+    let base = sanitize_line(base_name, MAX_NAME_CHARS);
+    let make = |suffix: &str| {
+        let max_prefix = MAX_NAME_CHARS.saturating_sub(suffix.len());
+        let prefix: String = base.chars().take(max_prefix).collect();
+        format!("{}{}", prefix.trim_end(), suffix)
+    };
+    let first = make(&format!(" ({tag})"));
+    if !existing.iter().any(|n| *n == first.to_ascii_lowercase()) {
+        return first;
+    }
+    for n in 2_u32..10_000 {
+        let candidate = make(&format!(" ({tag} {n})"));
+        if !existing.iter().any(|e| *e == candidate.to_ascii_lowercase()) {
+            return candidate;
+        }
+    }
+    first
 }
 
 /// Maximum filename slug length in ASCII bytes.
@@ -1227,6 +1289,59 @@ pub fn cycle_setting_value(spec: &SettingSpec, current: &SettingValue) -> Settin
     }
 }
 
+/// Step a setting backward to its previous discrete value (used by right-click / Left arrow).
+pub fn cycle_setting_value_backward(spec: &SettingSpec, current: &SettingValue) -> SettingValue {
+    match spec.kind {
+        SettingKind::Bool => SettingValue::Bool(!current.as_bool().unwrap_or(false)),
+        SettingKind::Int { min, max } => {
+            let now = current.as_int().unwrap_or(min);
+            let prev = if now <= min { max } else { now - 1 };
+            SettingValue::Int(prev)
+        }
+        SettingKind::OffOrRange { min, max } => {
+            let now = current.as_int().unwrap_or(0);
+            let prev = if now < min {
+                max
+            } else if now == min {
+                0
+            } else {
+                now - 1
+            };
+            SettingValue::Int(prev)
+        }
+        SettingKind::Pow2OrOff { max_exp } => {
+            let now = current.as_int().unwrap_or(0);
+            let max = 1_i32 << max_exp;
+            let prev = if now <= 1 {
+                max
+            } else if now <= 2 {
+                0
+            } else {
+                let mut p = 2_i32;
+                while (p << 1) < now && (p << 1) <= max {
+                    p <<= 1;
+                }
+                p
+            };
+            SettingValue::Int(prev)
+        }
+        SettingKind::Choice { options } => {
+            let now = current.as_choice().unwrap_or("");
+            let len = options.len().max(1);
+            let index = options
+                .iter()
+                .position(|opt| opt.eq_ignore_ascii_case(now))
+                .map_or(len - 1, |i| (i + len - 1) % len);
+            SettingValue::Choice(options.get(index).copied().unwrap_or_default().to_owned())
+        }
+    }
+}
+
+/// Whether `value` differs from `spec`'s stock default.
+pub fn is_modified_from_default(spec: &SettingSpec, value: &SettingValue) -> bool {
+    *value != spec.default.to_value()
+}
+
 impl PlayProfile {
     /// Built-in writable Default profile: empty override map (keeps standard defaults
     /// and standard Skirmish Game Options visibility).
@@ -1238,6 +1353,7 @@ impl PlayProfile {
             author: String::from("VERA20k"),
             built_in_preset: false,
             settings: BTreeMap::new(),
+            superweapon_limits: None,
             visible: VisibleControls::default(),
             hud_layout: None,
         }
@@ -1274,6 +1390,7 @@ impl PlayProfile {
             author: String::from("VERA20k"),
             built_in_preset: true,
             settings,
+            superweapon_limits: Some(BTreeMap::new()),
             visible: VisibleControls {
                 skirmish_game_options: Some(SkirmishControlKey::CLASSIC_VISIBLE.to_vec()),
             },
@@ -1310,6 +1427,7 @@ impl PlayProfile {
             author: String::from("VERA20k"),
             built_in_preset: true,
             settings,
+            superweapon_limits: Some(BTreeMap::new()),
             visible: VisibleControls {
                 skirmish_game_options: Some(SkirmishControlKey::ALL.to_vec()),
             },
@@ -1346,6 +1464,9 @@ impl PlayProfile {
         if copy.name.is_empty() {
             copy.name = String::from("Custom Profile");
         }
+        if copy.author.eq_ignore_ascii_case("VERA20k") {
+            copy.author.clear();
+        }
         copy.built_in_preset = false;
         copy
     }
@@ -1366,6 +1487,16 @@ impl PlayProfile {
     /// Unknown or machine-local setting keys are dropped; valid keys are clamped
     /// to their allowlisted domain.
     pub fn from_json_bytes(bytes: &[u8]) -> Result<Self, ProfileError> {
+        Self::parse_json_bytes(bytes, false)
+    }
+
+    /// Strict parser for clipboard JSON imports: refuses bare `{"version":1}`
+    /// objects that carry neither a profile name nor any recognized settings.
+    pub fn from_clipboard_json_bytes(bytes: &[u8]) -> Result<Self, ProfileError> {
+        Self::parse_json_bytes(bytes, true)
+    }
+
+    fn parse_json_bytes(bytes: &[u8], require_payload: bool) -> Result<Self, ProfileError> {
         if bytes.len() > MAX_PROFILE_BYTES {
             return Err(ProfileError::TooLarge);
         }
@@ -1374,10 +1505,7 @@ impl PlayProfile {
         if wire.version != FORMAT_VERSION {
             return Err(ProfileError::UnsupportedVersion(wire.version));
         }
-        let mut name = sanitize_line(&wire.name, MAX_NAME_CHARS);
-        if name.is_empty() {
-            name = String::from("Imported Profile");
-        }
+        let raw_name = sanitize_line(&wire.name, MAX_NAME_CHARS);
         let description = sanitize_line(&wire.description, MAX_DESCRIPTION_CHARS);
         let author = sanitize_line(&wire.author, MAX_AUTHOR_CHARS);
 
@@ -1389,6 +1517,20 @@ impl PlayProfile {
                 settings.insert(spec.key.to_owned(), normalized);
             }
         }
+
+        let superweapon_limits = wire.superweapon_limits.map(|raw_map| {
+            let mut out = BTreeMap::new();
+            for (raw_key, raw_val) in raw_map {
+                if out.len() >= MAX_SUPERWEAPON_LIMIT_ENTRIES {
+                    break;
+                }
+                if let Some(key) = sanitize_superweapon_key(&raw_key) {
+                    let clamped = raw_val.clamp(0, i64::from(MAX_SUPERWEAPON_LIMIT_VALUE)) as u8;
+                    out.insert(key, clamped);
+                }
+            }
+            out
+        });
 
         let skirmish_game_options = wire.visible.skirmish_game_options.map(|tokens| {
             let mut out = Vec::new();
@@ -1413,6 +1555,21 @@ impl PlayProfile {
             None => None,
         };
 
+        if require_payload
+            && raw_name.is_empty()
+            && settings.is_empty()
+            && superweapon_limits.is_none()
+            && skirmish_game_options.is_none()
+        {
+            return Err(ProfileError::EmptyProfile);
+        }
+
+        let name = if raw_name.is_empty() {
+            String::from("Imported Profile")
+        } else {
+            raw_name
+        };
+
         let id = slugify_id(&name);
         Ok(Self {
             id,
@@ -1421,6 +1578,7 @@ impl PlayProfile {
             author,
             built_in_preset: false,
             settings,
+            superweapon_limits,
             visible: VisibleControls {
                 skirmish_game_options,
             },
@@ -1484,6 +1642,19 @@ impl PlayProfile {
             return Err(ProfileError::InvalidShareCodePayload);
         }
         if rem > 0 {
+            let last_sextet = match standard.as_bytes().last().copied() {
+                Some(byte @ b'A'..=b'Z') => Some(byte - b'A'),
+                Some(byte @ b'a'..=b'z') => Some(byte - b'a' + 26),
+                Some(byte @ b'0'..=b'9') => Some(byte - b'0' + 52),
+                Some(b'+') => Some(62),
+                Some(b'/') => Some(63),
+                _ => None,
+            }
+            .ok_or(ProfileError::InvalidShareCodePayload)?;
+            let unused_mask = if rem == 2 { 0x0f } else { 0x03 };
+            if (last_sextet & unused_mask) != 0 {
+                return Err(ProfileError::InvalidShareCodePayload);
+            }
             for _ in 0..(4 - rem) {
                 standard.push('=');
             }
@@ -1522,6 +1693,15 @@ impl PlayProfile {
                 settings.insert(spec.key.to_owned(), setting_to_json(value));
             }
         }
+        let superweapon_limits = self.superweapon_limits.as_ref().map(|map| {
+            map.iter()
+                .filter_map(|(k, &v)| {
+                    sanitize_superweapon_key(k)
+                        .map(|clean| (clean, i64::from(v.min(MAX_SUPERWEAPON_LIMIT_VALUE))))
+                })
+                .take(MAX_SUPERWEAPON_LIMIT_ENTRIES)
+                .collect()
+        });
         let skirmish_game_options = self
             .visible
             .skirmish_game_options
@@ -1533,6 +1713,7 @@ impl PlayProfile {
             description: sanitize_line(&self.description, MAX_DESCRIPTION_CHARS),
             author: sanitize_line(&self.author, MAX_AUTHOR_CHARS),
             settings,
+            superweapon_limits,
             visible: WireVisible {
                 skirmish_game_options,
             },
@@ -1740,20 +1921,78 @@ pub fn list_profiles(settings_dir: &Path) -> Vec<PlayProfile> {
     out
 }
 
-/// Find profile `id` (falling back to `Default` if empty or missing).
-pub fn load_profile(settings_dir: &Path, id: &str) -> PlayProfile {
+/// Load one profile directly by exact `id` without scanning the whole folder.
+/// Returns `None` when a custom `id` does not exist on disk or is unreadable
+/// (so callers never mistake a dangling deleted id for `Default`).
+pub fn load_exact_profile(settings_dir: &Path, id: &str) -> Option<PlayProfile> {
     let wanted = id.trim();
-    let profiles = list_profiles(settings_dir);
-    let mut fallback = None;
-    for profile in profiles {
-        if !wanted.is_empty() && profile.id.eq_ignore_ascii_case(wanted) {
-            return profile;
+    if wanted.is_empty() || wanted.eq_ignore_ascii_case(DEFAULT_PROFILE_ID) {
+        let default_path = profile_file_path(settings_dir, DEFAULT_PROFILE_ID);
+        if let Ok(Some(bytes)) = read_bounded_bytes(&default_path, MAX_PROFILE_BYTES)
+            && let Ok(mut loaded) = PlayProfile::from_json_bytes(&bytes)
+        {
+            loaded.id = DEFAULT_PROFILE_ID.to_owned();
+            loaded.name = String::from("Default");
+            loaded.built_in_preset = false;
+            return Some(loaded);
         }
-        if fallback.is_none() && profile.id == DEFAULT_PROFILE_ID {
-            fallback = Some(profile);
+        return Some(PlayProfile::default_profile());
+    }
+    if wanted.eq_ignore_ascii_case(CLASSIC_YR_PROFILE_ID) {
+        return Some(PlayProfile::classic_yr_preset());
+    }
+    if wanted.eq_ignore_ascii_case(SKIRMISH_SANDBOX_PROFILE_ID) {
+        return Some(PlayProfile::skirmish_sandbox_preset());
+    }
+
+    let canonical = slugify_id(wanted);
+    if is_reserved_id(&canonical) {
+        return None;
+    }
+    // Fast O(1) path: read the canonical file directly.
+    let direct = profile_file_path(settings_dir, &canonical);
+    if let Ok(Some(bytes)) = read_bounded_bytes(&direct, MAX_PROFILE_BYTES)
+        && let Ok(mut profile) = PlayProfile::from_json_bytes(&bytes)
+    {
+        profile.id = canonical;
+        profile.built_in_preset = false;
+        return Some(profile);
+    }
+
+    // Fallback for hand-dropped non-canonical filenames (e.g. `My Profile.veraprofile.json`).
+    let dir = profiles_dir(settings_dir);
+    let Ok(entries) = crate::util::file_system::read_dir(&dir) else {
+        return None;
+    };
+    let mut paths: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+    paths.sort();
+    for path in paths {
+        let Some(file_name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        let lower = file_name.to_ascii_lowercase();
+        let Some(stem) = lower.strip_suffix(FILE_EXTENSION) else {
+            continue;
+        };
+        if slugify_id(stem) != canonical {
+            continue;
+        }
+        if let Ok(Some(bytes)) = read_bounded_bytes(&path, MAX_PROFILE_BYTES)
+            && let Ok(mut profile) = PlayProfile::from_json_bytes(&bytes)
+        {
+            profile.id = canonical;
+            profile.built_in_preset = false;
+            return Some(profile);
         }
     }
-    fallback.unwrap_or_else(PlayProfile::default_profile)
+    None
+}
+
+/// Find profile `id` (falling back to `Default` if empty or missing).
+pub fn load_profile(settings_dir: &Path, id: &str) -> PlayProfile {
+    load_exact_profile(settings_dir, id)
+        .or_else(|| load_exact_profile(settings_dir, DEFAULT_PROFILE_ID))
+        .unwrap_or_else(PlayProfile::default_profile)
 }
 
 /// Persist a custom profile (or `"default"`'s overrides) to `<settings_dir>/PlayProfiles/`.
@@ -1855,7 +2094,14 @@ mod tests {
             "Map Snipers",
             "map-snipers".to_owned(),
         );
+        // Cloning a built-in preset clears "VERA20k" author rather than copying it.
+        assert!(profile.author.is_empty());
         profile.author = "Halvor".to_owned();
+        profile.superweapon_limits = Some(
+            [("NukeSpecial".to_owned(), 0), ("ChronoSphereSpecial".to_owned(), 3)]
+                .into_iter()
+                .collect(),
+        );
         profile.hud_layout = Some("[Layouts]\nDefault=GDI\n".to_owned());
 
         let json = profile.to_json_pretty().unwrap();
@@ -1863,6 +2109,7 @@ mod tests {
         assert_eq!(from_json.name, "Map Snipers");
         assert_eq!(from_json.author, "Halvor");
         assert_eq!(from_json.settings, profile.settings);
+        assert_eq!(from_json.superweapon_limits, profile.superweapon_limits);
         assert_eq!(from_json.visible, profile.visible);
         assert_eq!(from_json.hud_layout, profile.hud_layout);
 
@@ -1870,8 +2117,44 @@ mod tests {
         assert!(code.starts_with(SHARE_CODE_PREFIX));
         let from_code = PlayProfile::from_share_code(&format!("  {code}\n")).unwrap();
         assert_eq!(from_code.settings, profile.settings);
+        assert_eq!(from_code.superweapon_limits, profile.superweapon_limits);
         assert_eq!(from_code.visible, profile.visible);
         assert_eq!(from_code.hud_layout, profile.hud_layout);
+    }
+
+    #[test]
+    fn sanitize_strips_bidi_and_backward_cycling_inverts_forward() {
+        assert_eq!(sanitize_line("Safe\u{202E}Evil\u{2066}Name", 48), "SafeEvilName");
+        assert_eq!(
+            PlayProfile::from_clipboard_json_bytes(br#"{"version":1}"#),
+            Err(ProfileError::EmptyProfile)
+        );
+        for spec in SETTING_SPECS {
+            let start = spec.default.to_value();
+            let fwd = cycle_setting_value(spec, &start);
+            let back = cycle_setting_value_backward(spec, &fwd);
+            assert_eq!(back, start, "backward cycle mismatch for {}", spec.key);
+        }
+        assert_eq!(
+            unique_copy_name(["Classic YR (Custom)", "Classic YR (Custom 2)"], "Classic YR", "Custom"),
+            "Classic YR (Custom 3)"
+        );
+        // Preserving imported control order when adding another control.
+        let mut vis = VisibleControls {
+            skirmish_game_options: Some(vec![
+                SkirmishControlKey::Pathfinding,
+                SkirmishControlKey::Bases,
+            ]),
+        };
+        vis.set_skirmish_control_visible(SkirmishControlKey::FogOfWar, true);
+        assert_eq!(
+            vis.skirmish_game_options,
+            Some(vec![
+                SkirmishControlKey::Pathfinding,
+                SkirmishControlKey::Bases,
+                SkirmishControlKey::FogOfWar,
+            ])
+        );
     }
 
     #[test]
@@ -1940,11 +2223,29 @@ mod tests {
             Err(ProfileError::InvalidShareCodePrefix)
         );
         let valid = PlayProfile::classic_yr_preset().to_share_code().unwrap();
-        let mut tampered = valid.into_bytes();
-        let last = tampered.len() - 1;
-        tampered[last] = if tampered[last] == b'A' { b'B' } else { b'A' };
-        let tampered = String::from_utf8(tampered).unwrap();
-        assert!(PlayProfile::from_share_code(&tampered).is_err());
+        // Tampering the middle of the compressed payload is refused.
+        let mut tampered_body = valid.as_bytes().to_vec();
+        let mid = tampered_body.len() / 2;
+        tampered_body[mid] = if tampered_body[mid] == b'A' { b'B' } else { b'A' };
+        let tampered_body = String::from_utf8(tampered_body).unwrap();
+        assert!(PlayProfile::from_share_code(&tampered_body).is_err());
+
+        // Truncating the share code is refused.
+        assert!(PlayProfile::from_share_code(&valid[..valid.len() - 4]).is_err());
+
+        // Tampering the checksum header triggers ShareCodeChecksumMismatch.
+        let mut tampered_header = valid.into_bytes();
+        tampered_header[SHARE_CODE_PREFIX.len()] =
+            if tampered_header[SHARE_CODE_PREFIX.len()] == b'A' {
+                b'B'
+            } else {
+                b'A'
+            };
+        let tampered_header = String::from_utf8(tampered_header).unwrap();
+        assert_eq!(
+            PlayProfile::from_share_code(&tampered_header),
+            Err(ProfileError::ShareCodeChecksumMismatch)
+        );
 
         let huge = vec![b' '; MAX_PROFILE_BYTES + 1];
         assert_eq!(PlayProfile::from_json_bytes(&huge), Err(ProfileError::TooLarge));

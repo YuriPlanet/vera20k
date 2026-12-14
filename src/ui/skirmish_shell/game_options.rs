@@ -1,11 +1,12 @@
-//! VERA's Game Options box on the skirmish page (`0x102`). OK, Enter or Esc
-//! closes the box: VERA's own settings go under `[VERA]`, and the session
-//! options gamemd keeps but YR's page never shows (Tech Level, Bases, Fog of
-//! War, Multi-Engineer and Harvester Truce), with VERA's No Harvester
-//! Auto-Attack and Upgrade Crate Limit, back to the page, which keeps them
-//! with its other options.
-//! Superweapon Limit, Terrain Deformation and Fix Original Gameplay Bugs also
-//! seed a host's network room.
+//! VERA's Game Options box on the skirmish page (`0x102`). Clicking outside
+//! the popup, Enter, or Esc saves and closes the box; Left/Right, PageUp/PageDown,
+//! or the mouse wheel turns pages when pinned controls span multiple pages.
+//! VERA's own settings go under `[VERA]`, and the session options gamemd keeps
+//! but YR's page never shows (Tech Level, Bases, Fog of War, Multi-Engineer and
+//! Harvester Truce), with VERA's No Harvester Auto-Attack and Upgrade Crate
+//! Limit, save back to the page.
+//! Superweapon Limit, Terrain Deformation, Building Production Queue and Fix
+//! Original Gameplay Bugs also seed a host's network room.
 //! Allow cheat codes applies only to typed commands during offline skirmish.
 
 use vera20k_gui::{NodeId, NodeKind, NodeSpec, Prop, Value};
@@ -76,6 +77,8 @@ pub const PAGE_NAV_HELP: &str = "VERA:ProfilesPageHelp";
 pub const PAGE_INDICATOR_ID: i32 = 25;
 /// Title static for the inline per-superweapon overrides page.
 pub const SUPERWEAPONS_TITLE_ID: i32 = 30;
+/// Fallback hint shown when a custom profile hides every control and all rules are default.
+pub const EMPTY_HINT_ID: i32 = 32;
 
 /// Widget id for per-superweapon row `index`'s caption.
 const fn superweapon_label_id(index: usize) -> i32 {
@@ -750,11 +753,17 @@ pub fn sync(
                     .with(Prop::Visible, Value::Bool(false)),
             );
         }
+        let empty_hint = NodeSpec::new(NodeKind::Text)
+            .id(EMPTY_HINT_ID)
+            .with(Prop::Align, Value::Int(ShellAlign::H_CENTER.0.into()))
+            .with(Prop::Text, Value::Text(crate::i18n::tr("VERA:GameOptionsEmpty")))
+            .with(Prop::Visible, Value::Bool(false));
         NodeSpec::new(NodeKind::Dialog)
             .children(labels)
             .children(controls)
             .child(page_indicator)
             .child(superweapons_title)
+            .child(empty_hint)
             .children(superweapon_rows)
     });
     let placement = layout.placement_for(open);
@@ -762,6 +771,9 @@ pub fn sync(
     let current_page = open.page();
     let total_pages = open.page_count();
     let on_superweapons = open.on_superweapons_page();
+    let show_empty = !on_superweapons
+        && placement.sliders.is_empty()
+        && placement.checkboxes.is_empty();
     let superweapon_row_count = if on_superweapons {
         open.superweapons()
             .map_or(0, |sw| sw.rows().len().min(superweapons::MAX_ROWS))
@@ -792,6 +804,9 @@ pub fn sync(
         let id = i32::from(id);
         if id == PAGE_INDICATOR_ID {
             return paginated.then_some(layout.page_text);
+        }
+        if id == EMPTY_HINT_ID {
+            return show_empty.then_some(layout.empty_hint);
         }
         if id == SUPERWEAPONS_TITLE_ID {
             return on_superweapons.then_some(layout.superweapons_title);
@@ -939,20 +954,33 @@ pub fn pointer(
     (cues, false)
 }
 
-/// A key over the open box: Enter or Escape closes and saves the box.
+/// A key over the open box: Left/Right/PageUp/PageDown turn pages when
+/// paginated; Enter or Escape closes and saves the box.
 pub fn key(
     controller: &mut DialogController,
     state: &mut super::SkirmishShellState,
     layout: &GameOptionsLayout,
     key: vera20k_gui::Key,
 ) -> bool {
-    let Some(open) = state.game_options() else {
+    let Some(open) = state.game_options_mut() else {
         return false;
     };
-    if sync(controller, open, layout).is_none() {
-        return false;
+    match key {
+        vera20k_gui::Key::Left | vera20k_gui::Key::PageUp => {
+            open.prev_page();
+            let _ = sync(controller, open, layout);
+            false
+        }
+        vera20k_gui::Key::Right | vera20k_gui::Key::PageDown => {
+            open.next_page();
+            let _ = sync(controller, open, layout);
+            false
+        }
+        vera20k_gui::Key::Escape | vera20k_gui::Key::Enter => {
+            sync(controller, open, layout).is_some()
+        }
+        _ => false,
     }
-    matches!(key, vera20k_gui::Key::Escape | vera20k_gui::Key::Enter)
 }
 
 /// The box's control under the pointer, for its status help.
@@ -970,17 +998,27 @@ pub struct GameOptionsLayout {
     pub tech_level: RectPx,
     pub upgrade_crate_limit_label: RectPx,
     pub upgrade_crate_limit: RectPx,
-    /// [`GameOptionsControl::CHECKBOXES`]' canonical default rects, in that order.
+    /// [`GameOptionsControl::CHECKBOXES`]' canonical default rects below 2 sliders.
     pub checkboxes: [RectPx; GameOptionsControl::CHECKBOXES.len()],
-    /// Wide single-column checkbox rects used when a page with sliders shows 5 or fewer checkboxes.
+    /// Canonical default checkboxes tightened directly below 1 top slider (e.g. Default profile).
+    one_slider_canonical_checkboxes: [RectPx; GameOptionsControl::CHECKBOXES.len()],
+    /// Wide single-column checkbox rects used when a page with 2+ sliders shows 5 or fewer checkboxes.
     single_column_checkboxes: [RectPx; 5],
-    /// Two-column checkbox grid (`left(0..5)`, `right(0..5)`) below sliders.
+    /// Two-column checkbox grid (`left(0..5)`, `right(0..5)`) below 2+ sliders.
     two_column_checkboxes: [RectPx; CHECKBOXES_PER_PAGE],
-    /// Top-aligned single-column checkbox rects for sliderless pages (e.g. Page 2).
+    /// Wide single-column checkbox rects directly below 1 top slider.
+    one_slider_single_column_checkboxes: [RectPx; 5],
+    /// Two-column checkbox grid directly below 1 top slider.
+    one_slider_two_column_checkboxes: [RectPx; CHECKBOXES_PER_PAGE],
+    /// Top-aligned single-column checkbox rects for sliderless pages (e.g. Classic YR / Page 2).
     top_single_column_checkboxes: [RectPx; 5],
     /// Top-aligned two-column checkbox rects for sliderless pages.
     top_two_column_checkboxes: [RectPx; CHECKBOXES_PER_PAGE],
-    /// Inline Superweapons page title, row labels, row sliders, and Reset button.
+    /// Canonical checkboxes top-aligned when all 10 default checkboxes appear with 0 sliders.
+    top_canonical_checkboxes: [RectPx; GameOptionsControl::CHECKBOXES.len()],
+    /// Centered message shown when a profile hides every control.
+    pub empty_hint: RectPx,
+    /// Inline Superweapons page title, row labels, row sliders, and top-right Reset button.
     pub superweapons_title: RectPx,
     pub superweapon_labels: [RectPx; superweapons::MAX_ROWS],
     pub superweapon_sliders: [RectPx; superweapons::MAX_ROWS],
@@ -1030,10 +1068,9 @@ impl GameOptionsLayout {
     /// Game Options (`MultiplayerSetupLayout::move_options_into_popup`): the
     /// shell's 451x326 menu box on the page's content, the sliders' labels
     /// and sliders in the room's two columns, gamemd's session checkboxes
-    /// on the left with Pathfinding below, and the rest on the right (No Harvester
-    /// Auto-Attack first, in the wider column its label needs, and Fix
-    /// Original Gameplay Bugs last), the Upgrade Crate Limit slider below
-    /// both columns, and OK in the room's place.
+    /// on the left with Pathfinding below, the rest on the right, the Upgrade
+    /// Crate Limit slider below both columns when all 3 sliders are shown, and
+    /// a clean bottom pager bar when multiple pages are active.
     pub fn over(page: &SkirmishShellLayout) -> Self {
         let scale = page.content_scale();
         // The retail page sits in its own window; a fitted one is the
@@ -1050,6 +1087,9 @@ impl GameOptionsLayout {
         let left = |row: i32| popup(24, 92 + 22 * row, 185, 17);
         let right = |row: i32| popup(215, 92 + 22 * row, 226, 17);
         let wide = |row: i32| popup(24, 92 + 22 * row, 403, 17);
+        let mid_left = |row: i32| popup(24, 66 + 22 * row, 185, 17);
+        let mid_right = |row: i32| popup(215, 66 + 22 * row, 226, 17);
+        let mid_wide = |row: i32| popup(24, 66 + 22 * row, 403, 17);
         let top_left = |row: i32| popup(24, 32 + 22 * row, 185, 17);
         let top_right = |row: i32| popup(215, 32 + 22 * row, 226, 17);
         let top_wide = |row: i32| popup(24, 32 + 22 * row, 403, 17);
@@ -1080,6 +1120,18 @@ impl GameOptionsLayout {
                 right(4),
                 left(4),
             ],
+            one_slider_canonical_checkboxes: [
+                mid_left(0),
+                mid_left(1),
+                mid_left(2),
+                mid_left(3),
+                mid_right(0),
+                mid_right(1),
+                mid_right(2),
+                mid_right(3),
+                mid_right(4),
+                mid_left(4),
+            ],
             single_column_checkboxes: [wide(0), wide(1), wide(2), wide(3), wide(4)],
             two_column_checkboxes: [
                 left(0),
@@ -1092,6 +1144,25 @@ impl GameOptionsLayout {
                 right(2),
                 right(3),
                 right(4),
+            ],
+            one_slider_single_column_checkboxes: [
+                mid_wide(0),
+                mid_wide(1),
+                mid_wide(2),
+                mid_wide(3),
+                mid_wide(4),
+            ],
+            one_slider_two_column_checkboxes: [
+                mid_left(0),
+                mid_left(1),
+                mid_left(2),
+                mid_left(3),
+                mid_left(4),
+                mid_right(0),
+                mid_right(1),
+                mid_right(2),
+                mid_right(3),
+                mid_right(4),
             ],
             top_single_column_checkboxes: [
                 top_wide(0),
@@ -1112,10 +1183,25 @@ impl GameOptionsLayout {
                 top_right(3),
                 top_right(4),
             ],
-            superweapons_title: popup(24, 20, 300, 20),
+            top_canonical_checkboxes: [
+                top_left(0),
+                top_left(1),
+                top_left(2),
+                top_left(3),
+                top_right(0),
+                top_right(1),
+                top_right(2),
+                top_right(3),
+                top_right(4),
+                top_left(4),
+            ],
+            empty_hint: popup(24, 146, 403, 36),
+            superweapons_title: popup(24, 20, 260, 20),
             superweapon_labels,
             superweapon_sliders,
-            superweapons_reset: popup(299, 288, 128, 24),
+            // Top-right beside the Superweapons heading so it never shares the
+            // Next button's bottom-right rect (prevents accidental double-click resets).
+            superweapons_reset: popup(299, 16, 128, 24),
             prev_page: popup(24, 288, 128, 24),
             page_text: popup(156, 292, 139, 17),
             next_page: popup(299, 288, 128, 24),
@@ -1135,7 +1221,7 @@ impl GameOptionsLayout {
             (self.upgrade_crate_limit, self.upgrade_crate_limit_label),
         ];
         let sliders = open.page_sliders();
-        let has_sliders = !sliders.is_empty();
+        let slider_count = sliders.len();
         for (index, slider) in sliders.into_iter().enumerate() {
             if let Some(&(track, label)) = slider_slots.get(index) {
                 out.sliders.push((slider, track, label));
@@ -1143,21 +1229,28 @@ impl GameOptionsLayout {
         }
         let checkboxes = open.page_checkboxes();
         if open.page() == 0 && checkboxes.as_slice() == GameOptionsControl::CHECKBOXES {
-            out.checkboxes.extend(self.checkboxes());
+            let slots = match slider_count {
+                0 => &self.top_canonical_checkboxes,
+                1 => &self.one_slider_canonical_checkboxes,
+                _ => &self.checkboxes,
+            };
+            for (control, &rect) in GameOptionsControl::CHECKBOXES.into_iter().zip(slots.iter()) {
+                out.checkboxes.push((control, rect));
+            }
         } else if checkboxes.len() <= self.single_column_checkboxes.len() {
-            let slots = if has_sliders {
-                &self.single_column_checkboxes
-            } else {
-                &self.top_single_column_checkboxes
+            let slots = match slider_count {
+                0 => &self.top_single_column_checkboxes,
+                1 => &self.one_slider_single_column_checkboxes,
+                _ => &self.single_column_checkboxes,
             };
             for (control, &rect) in checkboxes.into_iter().zip(slots.iter()) {
                 out.checkboxes.push((control, rect));
             }
         } else {
-            let slots = if has_sliders {
-                &self.two_column_checkboxes
-            } else {
-                &self.top_two_column_checkboxes
+            let slots = match slider_count {
+                0 => &self.top_two_column_checkboxes,
+                1 => &self.one_slider_two_column_checkboxes,
+                _ => &self.two_column_checkboxes,
             };
             for (control, &rect) in checkboxes.into_iter().zip(slots.iter()) {
                 out.checkboxes.push((control, rect));
@@ -1231,9 +1324,9 @@ mod tests {
     fn pathfinder_checkbox_starts_checked_and_toggles_from_its_lamp_or_label() {
         let mut open = Open::new(MatchRules::default());
         let control = GameOptionsControl::Pathfinding;
-        let (_, rect) = layout()
-            .checkboxes()
-            .find(|&(key, _)| key == control)
+        let rect = layout()
+            .placement_for(open.1.game_options().unwrap())
+            .checkbox_rect(control)
             .unwrap();
         assert!(open.rules().checked(control));
         for (dx, dy, enabled) in [
@@ -1618,12 +1711,34 @@ mod tests {
             open.1.game_options().unwrap().superweapons().unwrap().values().is_empty()
         );
 
-        // Click Previous twice to return to page 1.
-        open.mouse_down(layout.prev_page.x + 5, layout.prev_page.y + 5);
-        open.mouse_up(layout.prev_page.x + 5, layout.prev_page.y + 5);
+        // Superweapons Reset does not overlap Next (prevents accidental double-click resets).
+        assert_ne!(layout.superweapons_reset, layout.next_page);
+
+        // Keyboard paging turns pages cleanly without closing the box (currently on page 2).
+        assert!(!key(&mut open.0, &mut open.1, &layout, vera20k_gui::Key::Left));
         assert_eq!(open.1.game_options().unwrap().page(), 1);
-        open.mouse_down(layout.prev_page.x + 5, layout.prev_page.y + 5);
-        open.mouse_up(layout.prev_page.x + 5, layout.prev_page.y + 5);
+        assert!(!key(&mut open.0, &mut open.1, &layout, vera20k_gui::Key::PageUp));
         assert_eq!(open.1.game_options().unwrap().page(), 0);
+        assert!(!key(&mut open.0, &mut open.1, &layout, vera20k_gui::Key::Right));
+        assert_eq!(open.1.game_options().unwrap().page(), 1);
+        assert!(!key(&mut open.0, &mut open.1, &layout, vera20k_gui::Key::PageDown));
+        assert_eq!(open.1.game_options().unwrap().page(), 2);
+    }
+
+    #[test]
+    fn empty_visibility_shows_fallback_hint_instead_of_blank_box() {
+        let mut state = SkirmishShellState::default();
+        state.set_game_options(Some(GameOptionsBox::with_visible(
+            MatchRules::default(),
+            Vec::new(),
+        )));
+        let mut controller = DialogController::default();
+        let layout = layout();
+        let root = sync(&mut controller, state.game_options().unwrap(), &layout).unwrap();
+        let node = controller.gui().find_id(root, EMPTY_HINT_ID).unwrap();
+        assert_eq!(
+            controller.gui().get(node, Prop::Visible).unwrap(),
+            Some(&Value::Bool(true))
+        );
     }
 }

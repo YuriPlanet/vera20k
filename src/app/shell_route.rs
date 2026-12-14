@@ -19,7 +19,7 @@ pub enum ShellRoute {
     Replays,
     /// VERA's Mods page (`ui::mods_shell`), reached from the main menu.
     Mods,
-    /// VERA's Play Profiles page (`ui::play_profiles_shell`), reached from Options or Skirmish.
+    /// VERA's Play Profiles page (`ui::play_profiles_shell`), reached from Options → Profiles.
     PlayProfiles,
     /// Campaign selection `0x94`, reached from Single Player.
     Campaign,

@@ -137,8 +137,6 @@ pub struct SkirmishShellState {
     validation_modal: Option<crate::ui::shell::modal::ShellBox>,
     /// VERA's Game Options box, open over the page.
     game_options: Option<super::game_options::GameOptionsBox>,
-    /// VERA's Superweapons page, open over Game Options.
-    superweapons: Option<super::superweapons::SuperweaponBox>,
     /// The kind-1 statics; the status line holds the hover help.
     statics: SkirmishStatics,
     /// VERA: the bot modules a computer row may pick.
@@ -474,24 +472,6 @@ impl SkirmishShellState {
 
     pub fn set_game_options(&mut self, dialog: Option<super::game_options::GameOptionsBox>) {
         self.game_options = dialog;
-    }
-
-    pub fn superweapons(&self) -> Option<&super::superweapons::SuperweaponBox> {
-        self.superweapons.as_ref()
-    }
-
-    pub fn superweapons_mut(&mut self) -> Option<&mut super::superweapons::SuperweaponBox> {
-        self.superweapons.as_mut()
-    }
-
-    pub fn superweapons_slot_mut(
-        &mut self,
-    ) -> &mut Option<super::superweapons::SuperweaponBox> {
-        &mut self.superweapons
-    }
-
-    pub fn set_superweapons(&mut self, dialog: Option<super::superweapons::SuperweaponBox>) {
-        self.superweapons = dialog;
     }
 
     pub fn statics(&self) -> &SkirmishStatics {

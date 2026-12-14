@@ -1,8 +1,9 @@
 //! Renderer for VERA's Play Profiles family page (`ui::play_profiles_shell`).
 //!
 //! Draws both the Profiles List view and the two-view Customize page
-//! (`Skirmish Menu` 1-click Show/Hide and `Settings` 1-click value toggle)
-//! using the shared `FamilyFrame` and `CellRow` list painting used by `Mods`.
+//! (`Skirmish Menu` 1-click Show/Hide and `Settings` 1-click forward /
+//! right-click backward value stepping) using the shared `FamilyFrame` and
+//! `CellRow` list painting used by `Mods`.
 
 use anyhow::Result;
 
@@ -20,6 +21,7 @@ use crate::app::frontend::skirmish_shell_render::gui_paint::{
 };
 use crate::app::input::state::MatchInputState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
+use crate::app::persistence::play_profiles::displayed_setting_value;
 use crate::app::play_profiles::{CustomizeTab, PlayProfiles, PlayProfilesMode};
 use crate::app::presentation::state::MatchPresentationState;
 use crate::app::process_assets::ProcessAssets;
@@ -34,6 +36,7 @@ use crate::i18n::{tr, tr_fill};
 use crate::render::hud_paint::Material;
 use crate::render::movie_backdrop::WidePage;
 use crate::render::shell_paint::SHELL_TEXT_RGB_ENABLED;
+use crate::skirmish_launch::SessionOptions;
 use crate::ui::movies_credits_shell::{family_list_node, family_list_selected, find_family_list};
 use crate::ui::play_profiles_shell::{self, PAGE, ROW_TEXT_INSET};
 use crate::ui::shell::controller::DialogController;
@@ -41,7 +44,8 @@ use crate::ui::shell::geom::ShellAlign;
 use crate::ui::shell::menu_page;
 use crate::ui::shell::slide::ShellFrameWave;
 use crate::util::play_profiles::{
-    DEFAULT_PROFILE_ID, PlayProfile, SettingKind, SettingSpec, SettingValue,
+    CLASSIC_YR_PROFILE_ID, DEFAULT_PROFILE_ID, PlayProfile, SKIRMISH_SANDBOX_PROFILE_ID,
+    SettingKind, SettingScope, SettingSpec, SettingValue, is_modified_from_default,
 };
 use vera20k_gui::{Prop, Value};
 
@@ -90,6 +94,18 @@ fn format_setting_value(spec: &SettingSpec, value: &SettingValue) -> (String, [f
     }
 }
 
+fn localized_profile_description(profile: &PlayProfile) -> String {
+    if profile.id.eq_ignore_ascii_case(DEFAULT_PROFILE_ID) {
+        tr("VERA:ProfileDescDefault")
+    } else if profile.id.eq_ignore_ascii_case(CLASSIC_YR_PROFILE_ID) {
+        tr("VERA:ProfileDescClassicYr")
+    } else if profile.id.eq_ignore_ascii_case(SKIRMISH_SANDBOX_PROFILE_ID) {
+        tr("VERA:ProfileDescSandbox")
+    } else {
+        profile.description.clone()
+    }
+}
+
 fn prompt_key_for(play_profiles: &PlayProfiles) -> &'static str {
     match play_profiles.mode() {
         PlayProfilesMode::List => play_profiles_shell::LIST_PROMPT_KEY,
@@ -121,7 +137,11 @@ fn list_detail_lines(
         let summary = tr_fill("VERA:ProfileSummary", &[("shown", &shown.to_string())]);
         format!("{status} · {summary}")
     };
-    [profile.name.clone(), profile.description.clone(), footer]
+    [
+        profile.name.clone(),
+        localized_profile_description(profile),
+        footer,
+    ]
 }
 
 fn customize_detail_lines(
@@ -133,22 +153,34 @@ fn customize_detail_lines(
         .editing()
         .map(|p| p.name.as_str())
         .unwrap_or("Default");
-    let footer = play_profiles
-        .status_notice()
-        .map(str::to_owned)
-        .unwrap_or_else(|| tr_fill("VERA:ProfileEditing", &[("name", &profile_name)]));
+    let editing_line = tr_fill("VERA:ProfileEditing", &[("name", &profile_name)]);
     let Some(spec) = spec else {
+        let footer = play_profiles
+            .status_notice()
+            .map(str::to_owned)
+            .unwrap_or(editing_line);
         return [profile_name.to_owned(), String::new(), footer];
     };
     let title = resolve_text(strings, spec.label_key);
     let help = resolve_text(strings, spec.help_key);
+    let footer = if let Some(notice) = play_profiles.status_notice() {
+        notice.to_owned()
+    } else if play_profiles.customize_tab() == CustomizeTab::Settings {
+        let scope = match spec.scope {
+            SettingScope::Local => tr("VERA:ProfileScopeLocal"),
+            SettingScope::Skirmish => tr("VERA:ProfileScopeSkirmish"),
+        };
+        format!("{editing_line} · {scope}")
+    } else {
+        editing_line
+    };
     [title, help, footer]
 }
 
 fn sync_dynamic_controls(
     play_profiles: &PlayProfiles,
     dialogs: &mut DialogController,
-    buttons: &[ProfileButtonState; 6],
+    buttons: &[ProfileButtonState; 7],
     detail: &[String; 3],
 ) {
     let Some(root) = dialogs.root_in(PAGE.dialog) else {
@@ -203,7 +235,7 @@ fn sync_dynamic_controls(
 fn status_help_key(
     play_profiles: &PlayProfiles,
     dialogs: &DialogController,
-    buttons: &[ProfileButtonState; 6],
+    buttons: &[ProfileButtonState; 7],
 ) -> Option<&'static str> {
     if dialogs.top_id() != Some(PAGE.dialog) {
         return None;
@@ -219,12 +251,14 @@ fn status_help_key(
 }
 
 /// Paint the Play Profiles page. Returns `false` when shell chrome is unavailable.
+#[allow(clippy::too_many_arguments)]
 pub fn render_play_profiles_page(
     platform: &mut PlatformState,
     renderer: &RendererState,
     shell_art: &mut ShellArt,
     chrome: &mut ShellChromeOwner,
     play_profiles: &PlayProfiles,
+    skirmish_session: &SessionOptions,
     exit_wave: Option<&ShellFrameWave>,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
@@ -251,7 +285,7 @@ pub fn render_play_profiles_page(
     let selected = family_list_selected(dialogs, dialog);
     let active_id = active_profile_id_in(play_profiles, settings);
     let buttons = button_states(play_profiles, settings, selected);
-    let enabled: [(u16, bool); 6] = buttons.map(|b| (b.id, b.enabled));
+    let enabled: [(u16, bool); 7] = buttons.map(|b| (b.id, b.enabled));
     let show_button = |id| buttons.iter().any(|b| b.id == id && b.visible);
     let rect_of = |id| layout.rect_of(id, with_edit, show_button);
     let tree = page_tree(dialogs, dialog, play_profiles_shell::nodes, rect_of, &enabled);
@@ -265,8 +299,6 @@ pub fn render_play_profiles_page(
         PlayProfilesMode::List => play_profiles.profiles().len(),
         PlayProfilesMode::Customize => specs.len(),
     };
-    // Always keep the List widget rect and Edit visibility in sync with the
-    // current layout (handles window resize, WideMainMenu toggle, and tab switches).
     dialogs.set_scale(scale);
     if let Some(root) = dialogs.root_in(dialog) {
         crate::ui::shell::page::set(
@@ -338,6 +370,7 @@ pub fn render_play_profiles_page(
         let preset_tag = tr("VERA:ProfilePresetTag");
         let shown_tag = tr("VERA:ProfileShown");
         let hidden_tag = tr("VERA:ProfileHidden");
+        let editing_is_active = play_profiles.editing_is_active();
 
         let rows: Vec<CellRow> = match play_profiles.mode() {
             PlayProfilesMode::List => play_profiles
@@ -430,14 +463,29 @@ pub fn render_play_profiles_page(
                         }
                         CustomizeTab::Settings => {
                             let name_w = (text_w * 72) / 100;
-                            let (value_text, value_rgb) = play_profiles
+                            let value = play_profiles
                                 .editing()
-                                .map(|p| format_setting_value(spec, &p.effective_value(spec)))
-                                .unwrap_or_else(|| (String::new(), SHELL_TEXT_RGB_ENABLED));
+                                .map(|p| {
+                                    displayed_setting_value(
+                                        p,
+                                        editing_is_active,
+                                        spec,
+                                        settings,
+                                        skirmish_session,
+                                    )
+                                })
+                                .unwrap_or_else(|| spec.default.to_value());
+                            let modified = is_modified_from_default(spec, &value);
+                            let label = if modified {
+                                format!("* {name}")
+                            } else {
+                                name
+                            };
+                            let (value_text, value_rgb) = format_setting_value(spec, &value);
                             row.text(
                                 ROW_TEXT_INSET,
                                 name_w,
-                                &name,
+                                &label,
                                 ShellAlign::NONE,
                                 SHELL_TEXT_RGB_ENABLED,
                             );

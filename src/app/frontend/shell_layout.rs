@@ -512,7 +512,7 @@ pub fn mods_layout(gpu: &GpuContext, wide: bool) -> crate::ui::mods_shell::ModsL
     pick_wide(gpu, wide, compute_wide_layout, compute_layout)
 }
 
-/// VERA's Play Profiles page, opened from Options or Skirmish Game Options.
+/// VERA's Play Profiles page, opened from Options → Profiles.
 pub fn play_profiles_layout(
     gpu: &GpuContext,
     wide: bool,
