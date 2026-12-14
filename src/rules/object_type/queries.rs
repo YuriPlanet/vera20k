@@ -2,6 +2,7 @@
 //! render and UI read from a parsed type (weapons, voices and sounds, pips,
 //! factory roles, extension keys), plus the projections `RuleSet` stamps in.
 
+use crate::rules::ini_parser::ini_value::PartialIntPair;
 use crate::rules::ini_parser::{IniSection, is_native_none_type_name};
 use crate::rules::locomotor_type::LocomotorKind;
 use crate::rules::sound_ini::SoundRegistry;
@@ -1202,6 +1203,17 @@ impl ObjectType {
     /// Phobos `StartFacing.Random=`; `None` inherits the rules global.
     pub fn start_facing_random(&self) -> Option<bool> {
         self.start_facing_random
+    }
+
+    /// Phobos `GuardRetryDelay=`; `None` inherits
+    /// `[General] BuildingGuardRetryDelay=`, then the stock AARate delay.
+    pub const fn guard_retry_delay(&self) -> Option<PartialIntPair> {
+        self.guard_retry_delay
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_guard_retry_delay_for_test(&mut self, delay: Option<PartialIntPair>) {
+        self.guard_retry_delay = delay;
     }
 
     /// Native fixed-ART ShadowIndex, retained by the ordered Type reader.

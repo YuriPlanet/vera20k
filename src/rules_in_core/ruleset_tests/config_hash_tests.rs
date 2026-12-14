@@ -1704,6 +1704,56 @@ fn simulation_config_hash_covers_phobos_grinding_extras() {
 }
 
 #[test]
+fn simulation_config_hash_covers_guard_retry_delay_only_when_phobos_plays() {
+    let make = |global: &str, type_key: &str| {
+        RuleSet::from_ini(&IniFile::from_str(&format!(
+            "[General]\n{global}[BuildingTypes]\n0=DEF\n\
+             [DEF]\nStrength=100\n{type_key}"
+        )))
+        .expect("guard retry rules")
+    };
+    let base = make("", "");
+    let type_key = make("", "GuardRetryDelay=7\n");
+    let global_key = make("BuildingGuardRetryDelay=5\n", "");
+    assert_ne!(
+        base.simulation_config_hash(),
+        type_key.simulation_config_hash(),
+        "a type GuardRetryDelay changes the Phobos identity"
+    );
+    assert_ne!(
+        base.simulation_config_hash(),
+        global_key.simulation_config_hash(),
+        "a global BuildingGuardRetryDelay changes the Phobos identity"
+    );
+
+    let mut off_base = base.clone();
+    off_base.set_phobos_for_test(false);
+    let mut off_type = base.clone();
+    off_type.set_phobos_for_test(false);
+    off_type
+        .object_mut_for_test("DEF")
+        .expect("DEF")
+        .set_guard_retry_delay_for_test(Some(
+            crate::rules::ini_parser::ini_value::PartialIntPair::single(7),
+        ));
+    let mut off_global = base.clone();
+    off_global.set_phobos_for_test(false);
+    off_global.phobos_globals.building_guard_retry_delay = Some(
+        crate::rules::ini_parser::ini_value::PartialIntPair::single(5),
+    );
+    assert_eq!(
+        off_base.simulation_config_hash(),
+        off_type.simulation_config_hash(),
+        "with Phobos off a type key stays out of the stock digest"
+    );
+    assert_eq!(
+        off_base.simulation_config_hash(),
+        off_global.simulation_config_hash(),
+        "with Phobos off a global key stays out of the stock digest"
+    );
+}
+
+#[test]
 fn simulation_config_hash_names_the_refinery_that_uses_normal_active_anims() {
     let make = |art: &str| {
         let ini = IniFile::from_str(

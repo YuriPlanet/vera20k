@@ -1375,6 +1375,25 @@ pub fn mission_guard(
             );
             return GuardVisit::Done(1);
         }
+        // Phobos hook 0x4496FB (`Ext/Building/Hooks.cpp:1278..1312`): the
+        // armed return reads the type's `GuardRetryDelay=` (a
+        // `Nullable<PartialVector2D<int>>`), falls back to
+        // `[General] BuildingGuardRetryDelay=`, and only when neither is set
+        // runs the stock `AARate * 900 + Random(0, 2)`. A single value draws
+        // nothing; a range draws the Scenario RNG.
+        let custom_retry = if rules.phobos() {
+            obj.guard_retry_delay()
+                .or(rules.phobos_globals.building_guard_retry_delay)
+        } else {
+            None
+        };
+        if let Some(range) = custom_retry {
+            return GuardVisit::Done(if range.is_single() {
+                range.low
+            } else {
+                rng.next_range_i32_inclusive(range.low, range.high)
+            });
+        }
         // `0x004497AF..0x004497DA`: the AARate delay.
         let frames = rules.mission_control.aa_rate_frames(current);
         return GuardVisit::Done(rate_delay(&mut *rng, frames, 1));
