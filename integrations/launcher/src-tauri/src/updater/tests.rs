@@ -357,13 +357,13 @@ fn verify_engine_manifest_handles_manual_and_malformed_fields() {
 fn pick_legacy_launcher_asset_prefers_arm64_and_universal_on_macos() {
     let assets = vec![
         GitHubAssetDoc {
-            name: "VERA 20000 LAUNCHER_0.2.0_x86_64.dmg".to_string(),
+            name: "VERA20K Launcher_0.2.0_x86_64.dmg".to_string(),
             browser_download_url: "https://github.com/YuriPlanet/vera20k/releases/download/launcher-v0.2.0/x86_64.dmg".to_string(),
             size: None,
             digest: None,
         },
         GitHubAssetDoc {
-            name: "VERA 20000 LAUNCHER_0.2.0_aarch64.dmg".to_string(),
+            name: "VERA20K Launcher_0.2.0_aarch64.dmg".to_string(),
             browser_download_url: "https://github.com/YuriPlanet/vera20k/releases/download/launcher-v0.2.0/aarch64.dmg".to_string(),
             size: None,
             digest: None,
@@ -371,11 +371,11 @@ fn pick_legacy_launcher_asset_prefers_arm64_and_universal_on_macos() {
     ];
     assert_eq!(
         pick_legacy_launcher_asset(&assets, "macos").map(|a| a.name.as_str()),
-        Some("VERA 20000 LAUNCHER_0.2.0_aarch64.dmg")
+        Some("VERA20K Launcher_0.2.0_aarch64.dmg")
     );
     assert_eq!(
         pick_legacy_launcher_asset(&assets, "macos-x64").map(|a| a.name.as_str()),
-        Some("VERA 20000 LAUNCHER_0.2.0_x86_64.dmg")
+        Some("VERA20K Launcher_0.2.0_x86_64.dmg")
     );
 }
 

@@ -18,12 +18,15 @@ use super::{
     SkirmishAiRowType, SkirmishComboId, SkirmishComboItem, SkirmishShellState, selected_player_rows,
 };
 
-/// The item picked from one of the two menus, which the app carries out:
-/// Team Starts reads the map and Team Colors the rules.
+/// The item picked from one of VERA's Skirmish menus, which the app carries out:
+/// Team Starts reads the map, Team Colors reads the rules, and Profile choices
+/// switch the active Play Profile or open the Profiles page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MenuPick {
     Team(TeamTool),
     Seats(SeatAction),
+    Profile(usize),
+    CustomizeProfiles,
 }
 
 /// How Balance weighs a seat in Skirmish, which has one person and no

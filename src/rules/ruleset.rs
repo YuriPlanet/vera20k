@@ -1129,7 +1129,6 @@ pub struct RuleSet {
     /// VeteranCritChance`.
     pub crit_globals: crate::rules::phobos_crit::CritGlobals,
     /// Phobos Iron Curtain / Force Shield organics, tint and deploy settings.
-    #[cfg(feature = "phobos")]
     pub invulnerability_globals: crate::rules::invulnerability_rules::InvulnerabilityGlobals,
     /// Phobos `[General]` warhead animation defaults.
     pub phobos_warhead_anim: crate::rules::phobos_warhead_anim::PhobosWarheadAnimGlobals,
@@ -1148,8 +1147,7 @@ pub struct RuleSet {
     /// [`Self::phobos`] is on.
     pub placement_preview_globals: crate::rules::phobos_placement_preview::PlacementPreviewGlobals,
     /// The player-colour conversion every launcher and loading-screen consumer
-    /// reads, and the colours a lobby lists: `[SkirmishColors]` and Phobos
-    /// `[General] SkirmishUnlimitedColors=`.
+    /// reads, and the colours a lobby lists (`[SkirmishColors]`).
     pub(crate) skirmish_color_mode: crate::rules::skirmish_colors::SkirmishColorMode,
     /// Radar event visual parameters (ping rectangles on minimap).
     pub radar_event_config: RadarEventConfig,

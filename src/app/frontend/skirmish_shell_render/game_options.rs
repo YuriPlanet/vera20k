@@ -1,12 +1,10 @@
 //! VERA's Game Options box over the skirmish page
-//! (`ui::skirmish_shell::game_options`), drawn as the room draws its own
-//! (`multiplayer_setup.rs`): the online lobby's box art, its type-3 OK,
-//! then its sliders and checkboxes.
+//! (`ui::skirmish_shell::game_options`), drawn with the online lobby's box art,
+//! profile-driven sliders and checkboxes, pager, and inline Superweapons page.
 
 use super::SkirmishShellChromeAtlas;
 use super::chrome::type3_button_frames;
 use super::gui_paint::{ButtonArt, GuiStyle, POPUP_DEPTHS, paint_gui_with};
-use super::text::button_label_color_for_disabled;
 use crate::app::frontend::shell_art::ShellArt;
 use crate::app::types::ImeState;
 use crate::app::strings::Strings;
@@ -17,11 +15,13 @@ use crate::render::shell_paint;
 use crate::render::shell_text::ShellTextDraw;
 use crate::ui::shell::controller::DialogController;
 use crate::ui::skirmish_shell::SkirmishShellState;
-use crate::ui::skirmish_shell::game_options::{GameOptionsControl, GameOptionsLayout, sync};
+use crate::ui::skirmish_shell::game_options::{
+    GameOptionsControl, GameOptionsLayout, superweapon_row_of_label, sync,
+};
 
 /// The open box's art and controls, then its text, over the page: the
 /// box's widgets ([`crate::ui::skirmish_shell::game_options::sync`]) through
-/// the shared painter, its OK first.
+/// the shared painter.
 pub(super) fn push_game_options_box(
     sprites: &mut Vec<SpriteInstance>,
     texts: &mut Vec<ShellTextDraw>,
@@ -35,12 +35,6 @@ pub(super) fn push_game_options_box(
     atlas: &SkirmishShellChromeAtlas,
     layout: &GameOptionsLayout,
 ) {
-    // The Superweapons page is the top dialog while it is open. Syncing Game
-    // Options under it would push Game Options over the page, and the page's
-    // own sync would push the page again, on every redraw.
-    if shell.superweapons().is_some() {
-        return;
-    }
     let Some(open) = shell.game_options() else {
         return;
     };
@@ -48,10 +42,6 @@ pub(super) fn push_game_options_box(
         return;
     };
     let gui = dialogs.gui();
-    let ok_id = GameOptionsControl::Ok.id();
-    let ok = gui.find_id(root, ok_id);
-    // OK shows pushed while its press holds it.
-    let ok_pressed = ok.is_some_and(|ok| gui.pressed() == Some(ok));
     let scale = layout.scale;
     sprites.extend(shell_paint::paint_modal_sprites(
         atlas
@@ -63,33 +53,35 @@ pub(super) fn push_game_options_box(
         scale,
         POPUP_DEPTHS,
     ));
-    let text_of = |id: i32| (id == ok_id).then(|| strings.label("GUI:OK", "OK"));
-    let pressed_of = |id: i32| (id == ok_id).then_some(ok_pressed);
-    let ok_style = GuiStyle {
-        buttons: ButtonArt::Modal,
-        text_of: Some(&text_of),
-        pressed_of: Some(&pressed_of),
-        rgb: button_label_color_for_disabled(false),
-        ..Default::default()
+    let reset_id = GameOptionsControl::SuperweaponsReset.id();
+    let prev_id = GameOptionsControl::PrevPage.id();
+    let next_id = GameOptionsControl::NextPage.id();
+    let art_of = |id: i32| {
+        if id == reset_id || id == prev_id || id == next_id {
+            Some(ButtonArt::ModalSliced)
+        } else {
+            None
+        }
     };
-    if let Some(ok) = ok {
-        let ok = paint_gui_with(
-            ime,
-            bit_font,
-            shell_art,
-            dialogs,
-            rules,
-            strings,
-            atlas,
-            gui,
-            ok,
-            scale,
-            &[],
-            ok_style,
-        );
-        sprites.extend(ok.lane(Material::Controls).copied());
-        texts.extend(ok.texts);
-    }
+    let superweapon_captions: Vec<String> = open
+        .superweapons()
+        .map(|sw| {
+            sw.rows()
+                .iter()
+                .map(|row| {
+                    strings
+                        .table()
+                        .and_then(|csf| csf.get(&row.label))
+                        .map(str::to_owned)
+                        .unwrap_or_else(|| row.name.clone())
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let text_of = |id: i32| {
+        let index = superweapon_row_of_label(id)?;
+        superweapon_captions.get(index).cloned()
+    };
     let widgets = paint_gui_with(
         ime,
         bit_font,
@@ -102,7 +94,12 @@ pub(super) fn push_game_options_box(
         root,
         scale,
         &[],
-        Default::default(),
+        GuiStyle {
+            art_of: Some(&art_of),
+            text_of: Some(&text_of),
+            grey_disabled_sliced_buttons: true,
+            ..Default::default()
+        },
     );
     sprites.extend(widgets.lane(Material::Controls).copied());
     texts.extend(widgets.texts);

@@ -154,6 +154,7 @@ pub(crate) use phobos::phobos_tracking_before_unlimbo;
 pub(crate) use phobos::phobos_tracking_begin_uninit;
 pub(crate) use phobos::phobos_tracking_change_owner;
 pub(crate) use phobos::phobos_tracking_end_uninit;
+pub(crate) use phobos::settle_phobos_limbo_control;
 pub(crate) use phobos::{PhobosLimboControl, PhobosPlacement};
 
 /// House counts and the infantry latches that gate them are written together.

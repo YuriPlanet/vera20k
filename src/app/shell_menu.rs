@@ -92,6 +92,28 @@ pub fn shell_menu_pointer_output(
     (list_open && pressed == Some(true), Some(output))
 }
 
+/// Route a mouse-wheel event over an open drop-down inside the Esc shell menu.
+pub fn shell_menu_wheel(
+    gpu: &GpuContext,
+    bit_font: &BitFont,
+    main_menu: &mut MainMenuOwner,
+    input: &MatchInputState,
+    lines: f32,
+) -> bool {
+    let size = shell_layout::shell_screen_size(gpu);
+    let Some(dialog) = main_menu
+        .shell_message_box_mut()
+        .and_then(ShellMessageBox::menu_settings_mut)
+    else {
+        return false;
+    };
+    let layout = shell_layout::shell_menu_settings_layout(size, bit_font);
+    let (x, y) = input.cursor_px();
+    let handled = dialog.shell_mouse_wheel(lines, x, y, &layout);
+    let _ = dialog.drain_output();
+    handled
+}
+
 /// Close an open dropdown inside the Esc menu, returning its drained output if
 /// a list was open.
 pub fn close_shell_menu_list_output(

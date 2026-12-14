@@ -155,14 +155,30 @@ impl Maps {
         )
     }
 
-    /// VeraX map hot reload: a fresh scan's records replace the catalog,
+    /// Skirmish map hot reload: a fresh scan's records replace the catalog,
+    /// preserving any active generated random-map sentinel row (`RandMap.Sed`),
     /// and the library's rows join them again
     /// ([`Self::append_online_records`]).
-    #[cfg(feature = "verax")]
     pub fn replace_catalog(
         &mut self,
-        records: Vec<crate::map::skirmish_scenarios::SkirmishScenarioRecord>,
+        mut records: Vec<crate::map::skirmish_scenarios::SkirmishScenarioRecord>,
     ) {
+        use crate::map::skirmish_scenarios::SkirmishScenarioKind;
+
+        let has_sentinel = records
+            .iter()
+            .any(|record| record.kind == SkirmishScenarioKind::RandomMapSentinel);
+        if !has_sentinel
+            && let Some(mut sentinel) = self
+                .catalog
+                .records()
+                .iter()
+                .find(|record| record.kind == SkirmishScenarioKind::RandomMapSentinel)
+                .cloned()
+        {
+            sentinel.source_ordinal = records.len();
+            records.push(sentinel);
+        }
         self.catalog = ScenarioCatalog::from_records(records);
     }
 
@@ -178,11 +194,10 @@ impl Maps {
             .poll_reads(&mut self.catalog, config, assets, online)
     }
 
-    /// VeraX map hot reload: adds the library's missing rows to the rebuilt
+    /// Skirmish map hot reload: adds the library's missing rows to the rebuilt
     /// catalog and presents maps already on disk under their playable local
     /// names; true when a star moved to a local row. A library poll does the
     /// same when the library's catalog arrives ([`Self::poll_library`]).
-    #[cfg(feature = "verax")]
     pub fn append_online_records(
         &mut self,
         config: &crate::app::config::Config,

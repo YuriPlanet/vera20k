@@ -650,6 +650,7 @@ pub fn current_shell_slide_target(
         ShellRoute::MovieList => ShellSlideKind::MovieList,
         ShellRoute::Replays => ShellSlideKind::Replays,
         ShellRoute::Mods => ShellSlideKind::Mods,
+        ShellRoute::PlayProfiles => ShellSlideKind::PlayProfiles,
         ShellRoute::Campaign => ShellSlideKind::Campaign,
         ShellRoute::LoadSavedGame => ShellSlideKind::LoadSavedGame,
         ShellRoute::Wol => match wol_page? {
@@ -865,6 +866,14 @@ mod tests {
             top_and_bottom(ShellSlideKind::Mods),
             (
                 crate::ui::mods_shell::PAGE.stacked.len() as u32,
+                true,
+                false
+            )
+        );
+        assert_eq!(
+            top_and_bottom(ShellSlideKind::PlayProfiles),
+            (
+                crate::ui::play_profiles_shell::PAGE.stacked.len() as u32,
                 true,
                 false
             )

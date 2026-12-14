@@ -24,12 +24,6 @@ lang: zh-CN
 
 存档和回放会保留处理后的规则。联机时，各方通过 `settings.phobos` 和约定的 INI 保持设置一致，详见[联机说明](Networking.md)。Phobos 可以独立使用，也可以和 [Ares](ares.md)、[NPatch](npatch.md#cross-extension-compatibility) 一起使用。
 
-启用 Phobos 后，战术画面右上角会显示以下黑底红字。
-
-```
-Phobos v0.5.0.0-alpha1. Please test the build before shipping.
-```
-
 ### 自动模式可识别的扩展示例
 
 - [Parallel AI queue limits](phobos-parallel-ai-queues.md)
@@ -38,6 +32,7 @@ Phobos v0.5.0.0-alpha1. Please test the build before shipping.
 - [单位耗电](phobos-unit-power.md)
 - [Target zone scan](phobos-target-zone.md)
 - [目标扫描与警戒范围](phobos-guard-range.md)
+- [武装建筑警戒重试延迟](phobos-guard-retry-delay.md)（`[General] BuildingGuardRetryDelay` 与 BuildingType 的 `GuardRetryDelay`）
 - [小队成员视为其他类型](phobos-team-member-considered-as.md)
 - [矿车控制](phobos-harvester.md)（`Harvester.CanGuardArea`、`HarvesterDumpAmount`、`HarvesterDumpRate`、`HarvesterLoadRate`、`HarvesterScanAfterUnload`）
 - [全局默认值](phobos-global-defaults.md)（`[CombatDamage] Warhead.PreventScatter`、`[AudioVisual] LeptonMindControlOffset` 与 `MindControlRingOffset`）
@@ -74,6 +69,8 @@ Phobos v0.5.0.0-alpha1. Please test the build before shipping.
 - [Custom radiation types](phobos-custom-radiation.md)
 - [Shields](phobos-shields.md)（伤害吸收、护盾条、护盾色调、破坏、重生和自我修复）
 - [Custom ore spawners](phobos-ore-spawners.md)
+- [地形动画扩展与地形摧毁特效](phobos-terrain-animation.md)（非生成器的 `IsAnimated`、`AnimationLength`、`DestroyAnim` 与 `DestroySound`）
+- [地形对象的损伤帧、倒塌动画与可通行/可建造](phobos-terrain-objects.md)
 - [Custom gather animations](phobos-harvester-gather-animations.md)
 - [自定义空降任务](phobos-paradrop-missions.md)（步兵与载具的 `ParadropMission`、`AIParadropMission`）
 - [空投投放间隔](phobos-paradrop-delays.md)（空投飞机两次投放之间的 `ParadropDelay`、`ParadropEndDelay`）
@@ -81,6 +78,8 @@ Phobos v0.5.0.0-alpha1. Please test the build before shipping.
 - [矿场多运行动画](phobos-refinery-active-anims.md)（`Refinery.UseNormalActiveAnim` 改用普通建筑的动画槽）
 - [部队回收站扩展](phobos-grinder-extras.md)（准入、音效、累计退款武器与 Build #36 移除的退款显示）
 - [建筑建造中的 ZShapePointMove](phobos-zshape-point-move-buildup.md)（`ZShapePointMove.OnBuildup` 让建筑在建造或出售时保留 Z 形偏移）
+- [建筑部署开火](phobos-building-deploy-fire.md)（`DeployFire`、`DeployFireWeapon` 与 `DeployFireDelay` 让建筑在 `Unload` 对自身格开火）
+- [建造期间禁用 AlphaImage](phobos-building-no-alpha-image-on-buildup.md)（全局与建筑类型 `NoAlphaImageOnBuildup` 在建造动画期间隐藏 AlphaImage）
 - [自定义出售建造动画长度](phobos-sell-buildup-length.md)（`SellBuildupLength` 改变被出售的 `UndeploysInto=` 建筑播放多少帧建造动画）
 - [泰伯利亚藤蔓与藤蔓洞](phobos-veins-weeds.md)（`Weeder=` 采集与储存、侧边栏藤蔓总量、`UseWeeds` 超武，以及 TS 藤蔓洞的生长、收缩、嘴部状态、喷气与攻击动画）
 - [RevealToAll 半径](phobos-reveal-to-all-radius.md)（`RevealToAll.Radius` 指定揭示的半径）
@@ -107,16 +106,20 @@ Phobos v0.5.0.0-alpha1. Please test the build before shipping.
 - [单位耗电](phobos-unit-power.md)（`UnitPowerDrain`让在场的步兵、载具和飞机用各自的`Power=`参与所属玩家的电力）
 - [Target zone scan](phobos-target-zone.md)（`TargetZoneScanType`让狩猎单位和 Phobos 攻击脚本动作在其移动区域外挑选目标）
 - [目标扫描与警戒范围](phobos-guard-range.md)（`AreaGuardRange` 在区域警戒时替换 `GuardRange`，`MaxGuardRange` 为加倍后的扫描范围封顶）
+- [武装建筑警戒重试延迟](phobos-guard-retry-delay.md)（`BuildingGuardRetryDelay` 全局与 `GuardRetryDelay` 按建筑类型替换武装 `Mission_Guard` 的 AARate 等待）
 - [小队成员视为其他类型](phobos-team-member-considered-as.md)（`TeamMember.ConsideredAs` 让地图上已有的单位在 AI 与“创建作战小队”招募时顶替列表类型的 TaskForce 条目）
 - [矿车控制](phobos-harvester.md)（`Harvester.CanGuardArea`、`HarvesterDumpAmount`、`HarvesterDumpRate`、`HarvesterLoadRate`、`HarvesterScanAfterUnload` 控制矿车的警戒、卸矿与采矿）
 - [部署方向与动画](phobos-deploy-direction.md)（`DeployDir`、`DeployingAnims`、`DeployingAnim.*` 与 `IsSimpleDeployer.*` 控制载具部署）
-- [自定义着陆朝向](phobos-landing-direction.md)（每架飞机的 `LandingDir` 与每个停靠位的 `AircraftDockingDirN`，默认使用 `PoseDir` / `PoseDir.Field`）
+- [自定义着陆朝向](phobos-landing-direction.md)（每架飞机的 `LandingDir`、每个停靠位的 `AircraftDockingDirN`，以及用 `AircraftDockingDir.DefaultToPoseDir` 控制回落到建筑朝向）
+- [超时空传送与移动](phobos-chrono-teleport.md)（`ChronoSparkleDisplayDelay`、建筑闪光位置、前后硬直、单位级传送动画列表与 Teleport 延迟键）
 - [自定义兵营出兵格](phobos-barracks-exit-cell.md)（建筑的 `BarracksExitCell` 替换原版首选格偏移，并把 `ExitCoord` 应用到实际选中的停靠格）
+- [建筑变更所属时同步相链接单位](phobos-building-radio-link-sync-owner.md)（`BuildingRadioLink.SyncOwner` 的全局与按建筑开关，控制建筑换主时是否带走停靠或链接的单位）
 - [飞机是否为运输机](phobos-is-a-loaner.md)（每架飞机的 `IsALoaner` 直接指定 UnLimbo 时的标志，未设置则沿用原版判定）
 - [子机断电与导弹落点](phobos-spawner-controls.md)（`Powered.KillSpawns` 清空并击毁断电建筑的子机，`MissileSpawnAttackCell` 让子机导弹瞄准目标所在格子）
 - [部分原版与 Ares 语句的全局默认值](phobos-global-defaults.md)（`[CombatDamage] Warhead.PreventScatter=` 与 `[AudioVisual] LeptonMindControlOffset=` / `MindControlRingOffset=` 作为每类型键的默认值）
 - [钻地移动高度与速度](phobos-subterranean.md)（全局与每类型 `SubterraneanHeight`、`SubterraneanSpeed`）
 - [炮塔与炮管后坐抑制](phobos-turret-recoil.md)（`TurretRecoil.Suppress` 让开火的武器不进入原生后坐臂；后坐键本身是原生的）
+- [铁幕与力场护盾：有机单位、染色与部署继承](phobos-invulnerability.md)（`[CombatDamage]`、`[AudioVisual]` 与 TechnoType 的 `IronCurtain.*` / `ForceShield.*`）
 - [Superweapon sidebar](phobos-superweapon-sidebar.md)（左边缘超级武器图标、切换和位置热键）
 - [Prone movement speed](phobos-prone-speed.md)（`ProneSpeed` 用于爬行和非爬行俯卧步兵）
 - [仅陆地副武器开火序列](phobos-wet-secondary-fire.md)（`SecondaryFireSequenceLandOnly` 让水上步兵不再播放 `SecondaryFire`／`SecondaryProne`）
@@ -127,6 +130,8 @@ Phobos v0.5.0.0-alpha1. Please test the build before shipping.
 - [Power plant enhancers](phobos-power-plant-enhancer.md)（`PowerPlantEnhancer.*`输出增强、`PowerPlant.DamageFactor`和放置范围环）
 - [建筑受损音效开关](phobos-disable-damage-sound.md)（`BuildingType` 的 `DisableDamageSound` 关闭自身与全局受损提示音）
 - [自定义建筑过载充能逻辑](phobos-custom-overpower.md)（`Overpower.KeepOnline`、`Overpower.ChargeWeapon` 与 `ElectricAssaultLevel` 设置磁暴线圈充能阈值）
+- [坦克碉堡增强](phobos-tank-bunker-improvements.md)（奇数占地使用占地中心、`BunkerStateUpdateDelay` 更新间隔与 `BunkerableAnyway` 准入放宽）
+- [自定义维修厂](phobos-custom-unit-repair.md)（`Units.RepairRate`、`Units.RepairStep`、`Units.RepairPercent` 与 `Units.UseRepairCost` 调整维修厂、医院、装弹建筑与军械库的服务）
 - [Warhead self-damage](phobos-allow-damage-on-self.md)（`AllowDamageOnSelf`每个弹头和全球，以及机载`DamageSelf`修复）
 - [Projectile gravity](phobos-projectile-gravity.md)（`[Projectiles]` 条目中的 `Gravity=`）
 - [自定义殉爆](phobos-explodes-customization.md)（`Explodes.KillPassengers` 与 `Explodes.DuringBuildup`，支持全局和每类型）
@@ -156,7 +161,6 @@ Phobos v0.5.0.0-alpha1. Please test the build before shipping.
 
 - [Superweapon techno gates](phobos-superweapon-technos.md)
 - [Sidebar positions](phobos-sidebar-gdi.md)（每侧 GDI/NOD 侧边栏坐标）
-- [Unlimited skirmish colours](phobos-skirmish-unlimited-colors.md)（使用 `[Colors]` 中的更多玩家颜色）
 - [Selection flash](phobos-selection-flash.md)（`[AudioVisual] SelectionFlashDuration`在`[Phobos] ShowFlashOnSelecting`后面）
 
 ## 原始项目和作者
@@ -200,7 +204,6 @@ Phobos 由 **Belonit** (Gluk-v48) 和 **Kerbiter** (Metadorius) 于 2020 年创�
 - 小队成员视为其他类型（`TeamMember.ConsideredAs`）- **NetsuNegi**。
 - 矿车控制（`Harvester.CanGuardArea`、`HarvesterDumpAmount`、`HarvesterDumpRate`、`HarvesterLoadRate`、`HarvesterScanAfterUnload`）- **Noble Fish**。
 - `PreventScatter`、`LeptonMindControlOffset` 与 `MindControlRingOffset` 的全局默认值 - **Noble_Fish**。
-- 无限的遭遇战颜色 - **莫顿**。
 - 超级武器侧边栏 - **NetsuNegi**、**CrimRecya**。
 - 俯卧速度定制 - **TaranDahl**。
 - 仅陆地副武器开火序列 - **TaranDahl**。
@@ -220,9 +223,8 @@ Phobos 由 **Belonit** (Gluk-v48) 和 **Kerbiter** (Metadorius) 于 2020 年创�
 
 Rust 移植是个人 VERA20K 的贡献； GitHub 用户名命名承载每个链的合并拉取请求：
 
-- **1372704087** — 此处命名的Phobos链：护盾、自定义辐射类型、三个矿石链、超级武器技术门、数字显示、放置预览、侧边栏 GDI/NOD 位置、步兵自动部署、`FlyNoWobbles`、居中暂停菜单背景、建筑生产队列、小规模冲突 AI 解硬编码、并行 AI 队列禁止、无限小规模冲突颜色、超级武器侧边栏、俯卧速度、建筑物的类型选择、计时器闪烁颜色、缺少图标、发电厂增强器、语义运动别名、选择闪光、`AllowDamageOnSelf`、`DecloakDamagedTargets`、射弹重力、自定义殉爆、空袭照明弹颜色、带有暴击链的 AttachEffect、建筑提供的自愈链、小队成员视为其他类型链、全局默认值链、目标扫描与警戒范围链、`DisableOveroptimizationInTargeting` 开关以及 `$Include`/`$Inherits` 原生钩子。
+- **1372704087** — 此处命名的Phobos链：护盾、自定义辐射类型、三个矿石链、超级武器技术门、数字显示、放置预览、侧边栏 GDI/NOD 位置、步兵自动部署、`FlyNoWobbles`、居中暂停菜单背景、建筑生产队列、小规模冲突 AI 解硬编码、并行 AI 队列禁止、超级武器侧边栏、俯卧速度、建筑物的类型选择、计时器闪烁颜色、缺少图标、发电厂增强器、语义运动别名、选择闪光、`AllowDamageOnSelf`、`DecloakDamagedTargets`、射弹重力、自定义殉爆、空袭照明弹颜色、带有暴击链的 AttachEffect、建筑提供的自愈链、小队成员视为其他类型链、全局默认值链、目标扫描与警戒范围链、`DisableOveroptimizationInTargeting` 开关以及 `$Include`/`$Inherits` 原生钩子。
 - **Krisztiaan** — 护盾伤害/恢复钩子排序修复。
-- **CCDawn** — Phobos构建描述绘制在战术视图的右上角。
 
 该项目的完整贡献者列表位于[Phobos CREDITS.md](https://github.com/Phobos-developers/Phobos/blob/develop/CREDITS.md)。 VERA的包含和继承遍历也适应了ra2-mono的`IniFile`；参见[INI directives](ini-directives.md#source-mapping)。
 

@@ -115,6 +115,7 @@ use crate::sim::world::gated::ReceiverFixture;
 use crate::sim::world::gated::WarheadAnimRuntime;
 use crate::sim::world::house_is_human_player;
 use crate::sim::world::lifecycle::ObjectPlacementScope;
+use crate::sim::world::lifecycle::logic_objects::begin_terrain_crumbling;
 use crate::sim::world::remove_exploding_overlay;
 use crate::sim::world::roll_terrain_deformation;
 use crate::sim::world::submit_under_attack_warning;
@@ -166,6 +167,7 @@ impl Simulation {
             &self.map,
             &self.power_states,
             &mut self.trigger_runtime,
+            &self.ext_modules,
             rules,
             site,
             victim_id,
@@ -196,6 +198,7 @@ fn respond_to_base_attack(
     map: &WorldMap,
     power_states: &PowerStates,
     triggers: &mut TriggerRuntime,
+    ext_modules: &crate::sim::ext_modules::ExtModules,
     rules: &RuleSet,
     _site: BaseDefenseResponseCallSite,
     victim_id: u64,
@@ -245,6 +248,7 @@ fn respond_to_base_attack(
         map,
         power_states,
         triggers,
+        ext_modules,
         rules,
         victim_id,
         attacker_id,
@@ -432,6 +436,21 @@ pub(crate) fn collect_area(
                 .result
                 .cell_target_detaches
                 .extend(_receipt.cell_detaches);
+        }
+        // Fix Original Gameplay Bugs: the walls this cell's damage removed
+        // beyond it (cardinal chain, isolated cleanup) owe the same sweep,
+        // which DestroyOverlay and PostDestructionWallCleanup never make
+        // (Phobos 0x480EF6, 0x4808A9).
+        if rules.detaches_destroyed_wall_targets() {
+            for (rx, ry) in spread_cell.destroyed_walls_beyond(detached_cell) {
+                let _receipt =
+                    world.stop_all_targeting_target(TargetKind::Cell(rx, ry), rules, effects);
+                #[cfg(any(test, feature = "test-support"))]
+                collector
+                    .result
+                    .cell_target_detaches
+                    .extend(_receipt.cell_detaches);
+            }
         }
         collector.capture_cell(
             &spread_cell,
@@ -1179,6 +1198,31 @@ pub(crate) fn commit_terrain(
         }
     }
 
+    // Phobos `TerrainClass_TakeDamage_NowDead_Add` (0x71BB2C): with
+    // `IsCrumbling` and `HasCrumblingFrames`, the object stays represented,
+    // joins Logic and plays its collapse instead of the ordinary UnInit tail.
+    if lethal.crumbles {
+        // A failed admission (an object already disappearing, or a full Logic
+        // slot) must not strand the zero-health receiver in its cell. Fall back
+        // to the stock finalizer when the collapse cannot be represented.
+        if begin_terrain_crumbling(
+            &world.session,
+            &world.interner,
+            &mut world.terrain_objects,
+            &mut world.substrate,
+            &mut world.lifecycle_test_events,
+            &mut world.projectiles,
+            &mut world.waves,
+            world.map.smudge_grid.as_ref(),
+            &mut world.sound_events,
+            rules,
+            lethal.stable_id,
+        ) {
+            run.finalizing_terrain.remove(&lethal.stable_id);
+            return (effects, caller_damage.read(&world.voxel_type_damage, rules));
+        }
+    }
+
     world.terrain_lethal_uninit(
         lethal,
         &mut run.finalizing_terrain,
@@ -1296,6 +1340,7 @@ fn commit_entity(
             &world.substrate.entities,
             rules,
             &world.interner,
+            &world.house_alliances,
             &mut world.houses,
             current_tick,
         ) {

@@ -6,8 +6,8 @@ use super::auth::{
 use super::maps::{build_online_map_preview_url, find_installed_catalog_map_path};
 use super::rooms::{
     create_room_payload, launch_room_json, map_digest_entry, probed_max_start_waypoints,
-    probed_room_agreement, resolve_probed_map_digest, room_probe_error, GAME_WITHOUT_ROOMS,
-    MAP_WITHOUT_DIGEST,
+    probed_room_agreement, resolve_probed_map_digest, room_probe_error, should_stop_watch_renewal,
+    GAME_WITHOUT_ROOMS, MAP_WITHOUT_DIGEST,
 };
 use super::spawn_ini::{is_bare_logical_map_name, official_scenario_override};
 use super::ws::{find_watch_started_payload, record_watch_started_events, update_session_from_events};
@@ -592,6 +592,7 @@ fn encodes_vera_changes_header_strictly_and_normalizes_signin_version_headers() 
     assert_eq!(hdrs.get(USER_AGENT).unwrap(), "VERA20k/0.4.6 multiplayer-client");
     assert_eq!(hdrs.get("vera-build").unwrap(), "0.4.6:deadbeef1234");
     assert_eq!(hdrs.get("vera-changes").unwrap(), "%7B%7D");
+    assert_eq!(hdrs.get("vera-all-games").unwrap(), "1");
 }
 
 #[test]
@@ -609,6 +610,29 @@ fn signin_names_no_game_version_it_does_not_know() {
     });
     assert!(hdrs.get("vera-version").is_none());
     assert_eq!(hdrs.get(USER_AGENT).unwrap(), "VERA20k-desktop-launcher");
+    assert_eq!(hdrs.get("vera-all-games").unwrap(), "1");
+}
+
+#[test]
+fn watch_renewal_stops_only_on_terminal_auth_and_kick_errors() {
+    for err in [
+        "unknown_match: No matching active game.",
+        "unauthorized",
+        "watch_kicked: The host kicked you from watching this game.",
+        "watch_banned: The host banned you from watching their games.",
+        "HTTP 401 Unauthorized",
+        "HTTP 403 Forbidden",
+    ] {
+        assert!(should_stop_watch_renewal(err), "expected stop on: {err}");
+    }
+    for err in [
+        "HTTP 502 Bad Gateway",
+        "HTTP 503 Service Unavailable",
+        "connection reset by peer",
+        "request timed out",
+    ] {
+        assert!(!should_stop_watch_renewal(err), "expected retry on: {err}");
+    }
 }
 
 fn two_player_match(seed: u64) -> (Value, Value) {

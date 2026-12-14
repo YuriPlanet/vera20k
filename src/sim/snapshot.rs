@@ -1018,10 +1018,6 @@ impl GameSnapshotHeader {
 mod tests;
 
 // These files were written by the stock desktop release configurations.
-#[cfg(all(
-    test,
-    tests_release_save_tests,
-    not(any(feature = "phobos", feature = "verax"))
-))]
+#[cfg(all(test, tests_release_save_tests, not(feature = "phobos")))]
 #[path = "snapshot/release_save_tests.rs"]
 mod release_save_tests;

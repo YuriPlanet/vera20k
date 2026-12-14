@@ -370,15 +370,15 @@ pub fn scaled_ai_deposit_bales(
     let Some(house) = houses.get(&owner) else {
         return bales;
     };
-    // A house that is not a computer (a human, a passive neutral, or the Brutal
-    // commander playing with player rules) keeps the retail payment, matching
-    // the other AI-economy rules in the simulation.
+    // A house that is not a computer (a human, a passive neutral, the Brutal
+    // commander playing with player rules or a bot seat's house) keeps the
+    // retail payment, matching the other AI-economy rules in the simulation.
     if bales <= 0
         || percent == 100
         || debug_tools.context != DebugSessionContext::Offline
         || house.is_controlled_by_human(policy)
         || house.multiplay_passive()
-        || house.commander_uses_player_rules(policy)
+        || house.computer_uses_player_economy(policy)
     {
         return bales;
     }

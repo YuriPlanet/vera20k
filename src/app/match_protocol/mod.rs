@@ -7,4 +7,5 @@ pub mod house_ui;
 pub mod lan;
 pub mod maps;
 pub mod network_setup;
+pub mod room_policy;
 pub mod wol;

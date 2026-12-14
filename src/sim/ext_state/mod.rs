@@ -57,7 +57,8 @@ pub(crate) use decide::{
 pub use decide::{DecideAsk, Decided};
 pub use event_types::{ModuleEvent, ModuleOffer};
 pub(crate) use event_types::{
-    raise_module_global_stock_event, raise_module_line_events, raise_module_super_weapon_launched,
+    module_bridge_offers, raise_module_global_stock_event, raise_module_line_events,
+    raise_module_super_weapon_launched,
 };
 pub use held::{ext_module_door, ext_module_image, ext_module_images};
 pub(crate) use held::{ext_module_forbids, ext_module_ignores_prerequisites};
@@ -204,6 +205,23 @@ impl ModuleSource {
             Self::Bot(_) => None,
         }
     }
+}
+
+/// How often a bot helped its own house (RFC 0001 6j) with the calls that
+/// change its economy or production rules, for headless evaluations
+/// (`sim-bench --bot`) to show what a result rests on. Only calls that
+/// returned `Ok` count, and of the writes only those of a non-zero value. Neither saved nor hashed: a loaded game counts
+/// from its load.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct BotHelp {
+    /// `AddMoney` actions on its house.
+    pub add_money: u64,
+    /// The credits those actions asked for, a negative amount subtracting.
+    pub add_money_credits: i64,
+    /// `set` of `IgnorePrerequisites` to 1 on its house.
+    pub ignore_prerequisites: u64,
+    /// `set` of `InstantProduction` to a non-zero mask on its house.
+    pub instant_production: u64,
 }
 
 /// One module as a save holds it.
@@ -429,6 +447,9 @@ pub trait ExtRuntimeBackend: Send + Sync {
     fn is_empty(&self) -> bool;
     fn status(&self) -> Vec<(ModuleSource, Option<String>)>;
     fn last_frame_ops(&self) -> Vec<u64>;
+    /// Each bot's [`BotHelp`] so far, in slot order; bots that never
+    /// helped their house are left out.
+    fn bot_help(&self) -> Vec<(ModuleSource, BotHelp)>;
     fn snapshot_slots(&self) -> Vec<SavedSlot>;
     fn slot_checksum_digests(&self) -> Vec<u32>;
     fn hash_slots(&self, hasher: &mut dyn Hasher);
@@ -497,6 +518,7 @@ impl ExtRuntimeSlot {
 pub type TakeDueOrdersFn = fn(
     &EntityStore,
     &StringInterner,
+    &ScenarioSession,
     &mut Houses,
     &mut ExtModules,
     u32,
@@ -876,6 +898,14 @@ impl ExtModules {
             .map_or_else(Vec::new, ExtRuntimeBackend::last_frame_ops)
     }
 
+    /// Each bot's [`BotHelp`] so far, in slot order; bots that never
+    /// helped their house are left out.
+    pub fn bot_help(&self) -> Vec<(ModuleSource, BotHelp)> {
+        self.runtime
+            .get()
+            .map_or_else(Vec::new, ExtRuntimeBackend::bot_help)
+    }
+
     #[cfg(any(test, feature = "test-support"))]
     pub fn set_rules_ini_for_test(&mut self, rules_ini: Option<IniFile>) {
         self.rules_ini = rules_ini;
@@ -1247,6 +1277,7 @@ impl Simulation {
             Some(vtable) => (vtable.take_due_orders)(
                 &self.substrate.entities,
                 &self.interner,
+                &self.session,
                 &mut self.houses,
                 &mut self.ext_modules,
                 binary_frame,

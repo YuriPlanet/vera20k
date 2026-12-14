@@ -32,7 +32,7 @@ Both print the probe's `version` and `build_identity` (below) and nothing else, 
 folder, retail files or rules:
 
 ```json
-{"version":"0.3.9:<network build>","build_identity":{"package_version":"0.3.9","network_build":"<sha-256>","phobos":true,"npatch":true,"verax":true,"target":"macos","commit":"00f524cc8…"}}
+{"version":"0.3.9:<network build>","build_identity":{"package_version":"0.3.9","network_build":"<sha-256>","phobos":false,"npatch":true,"target":"macos","commit":"00f524cc8…"}}
 ```
 
 `package_version` is `Cargo.toml`'s, which a release raises right after it is made, so a
@@ -368,7 +368,9 @@ Multi3=5bcd353ba5c6d65a8f5d31705c642f820c346e943f69894705144ba68994273d
 - When the match loads, the game reads each file from its Bots folder and checks its digest. A
   missing file, a different digest or a module that cannot be a bot fails the launch and says
   which seat and file. `spawn_result.json` reports it as a failed launch.
-- A bot seat keeps its `[HouseHandicaps]` difficulty and its country, colour, start and team.
+- A bot seat keeps its `[HouseHandicaps]` difficulty and its country, colour, start and team. Its
+  house plays by a player's economy at any difficulty: a Brutal bot seat gets no extra starting
+  money, harvest or sale refund ([RFC 0001 section 6j](rfcs/0001-wasm-extension-modules.md#6j-bot-seats)).
 - In a network launch every player's `spawn.ini` names the same bots and digests, and every player
   needs the files in their Bots folder. The game downloads no bot. Games that seat different bots,
   or a build without bot seats, do not start together: the start compares each world's state,

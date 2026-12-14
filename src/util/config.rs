@@ -365,8 +365,14 @@ pub const fn default_input_delay_ticks() -> u32 {
 }
 
 impl GameConfig {
-    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
     pub fn load() -> Result<Self> {
+        Self::load_with_game(None)
+    }
+
+    /// [`Self::load`] for a start that names its game folder (a replay's
+    /// `--ra2-dir`).
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    pub fn load_with_game(game: Option<&Path>) -> Result<Self> {
         // The browser mounts one imported game and keeps the selected mod
         // in memory. Desktop paths in an imported profile have no meaning here.
         let directory = default_settings_dir()?;
@@ -375,22 +381,26 @@ impl GameConfig {
         let mut ini = StartupIni::new(&bytes);
         ini.ignore_paths();
         let mut config = ini
-            .config(&directory, Path::new("/retail"))
+            .config(&directory, game.unwrap_or(Path::new("/retail")))
             .context(ConfigFileError { path, parse: true })?;
         config.paths.mod_name = web_mod();
         Ok(config)
     }
 
+    /// [`Self::load`] for a start that names its game folder (a replay's
+    /// `--ra2-dir`), which wins over `VERA20K_GAME_DIR`.
     #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
-    pub fn load() -> Result<Self> {
+    pub fn load_with_game(game: Option<&Path>) -> Result<Self> {
         let working = std::env::current_dir()?;
         let exe = std::env::current_exe()?;
-        let mut config = Self::load_from(&working, &exe)?;
         // The launcher sets these only in the game child's environment.
         // Never patch the player's saved profile for one match.
-        if let Some(game) = std::env::var_os("VERA20K_GAME_DIR").filter(|p| !p.is_empty()) {
-            config = config.with_retail_directory(working.join(game))?;
-        }
+        let game = game.map(Path::to_path_buf).or_else(|| {
+            std::env::var_os("VERA20K_GAME_DIR")
+                .filter(|p| !p.is_empty())
+                .map(|game| working.join(game))
+        });
+        let mut config = Self::load_from_with_game(&working, &exe, game)?;
         if let Ok(name) = std::env::var("VERA20K_PLAYER_NAME") {
             config.profile.name = Some(name);
         }
@@ -422,19 +432,6 @@ impl GameConfig {
         Ok(config)
     }
 
-    /// Explicit launch-local assets override; writable settings retain their
-    /// existing owner and must still remain outside the selected retail root.
-    pub fn with_retail_directory(mut self, directory: PathBuf) -> Result<Self> {
-        // The implicit legacy import source follows the installation. Keep
-        // an independently configured profile directory as the first source.
-        if self.paths.legacy_settings_dir == self.paths.ra2_dir {
-            self.paths.legacy_settings_dir = directory.clone();
-        }
-        self.paths.ra2_dir = directory;
-        self.paths.separate_settings_from_assets()?;
-        Ok(self)
-    }
-
     pub fn path() -> Option<PathBuf> {
         #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
         return Some(profile_path(&default_settings_dir().ok()?));
@@ -452,6 +449,18 @@ impl GameConfig {
     }
 
     pub fn load_from(working: &Path, executable: &Path) -> Result<Self> {
+        Self::load_from_with_game(working, executable, None)
+    }
+
+    /// A game folder the start names replaces the profile's or the fallback
+    /// before the settings check, which then judges only the folder this
+    /// launch plays. The Windows launcher installs the engine in its settings
+    /// folder, so checking the program's folder first would fail the start.
+    pub fn load_from_with_game(
+        working: &Path,
+        executable: &Path,
+        game: Option<PathBuf>,
+    ) -> Result<Self> {
         let source = ProfileSource::locate(working, executable)?;
         #[cfg(target_os = "android")]
         let fallback = android_unconfigured_asset_root()?;
@@ -463,6 +472,14 @@ impl GameConfig {
             &source.portable,
             default_settings_dir().ok().as_deref(),
         )?;
+        if let Some(game) = game {
+            // The implicit legacy import source follows the installation. Keep
+            // an independently configured profile directory as the first source.
+            if config.paths.legacy_settings_dir == config.paths.ra2_dir {
+                config.paths.legacy_settings_dir = game.clone();
+            }
+            config.paths.ra2_dir = game;
+        }
         config.paths.separate_settings_from_assets()?;
         Ok(config)
     }
@@ -1478,6 +1495,66 @@ mod tests {
         run(false, true);
         std::fs::write(launch.join(FILENAME), "[Paths]\nSettingsDir=elsewhere\n").unwrap();
         run(false, false);
+    }
+
+    #[test]
+    fn a_named_game_folder_replaces_a_program_folder_that_holds_the_settings() {
+        // The Windows launcher installs the engine in %LOCALAPPDATA%\VERA20K,
+        // which is the settings folder VERA20k, and names the game folder.
+        const CHILD: &str = "VERA20K_TEST_NAMED_GAME";
+        if let Some(root) = std::env::var_os(CHILD).map(PathBuf::from) {
+            let app = root.join("app");
+            let game = root.join("game");
+            let load = |game: Option<&Path>| {
+                GameConfig::load_from_with_game(
+                    &root.join("launch"),
+                    &app.join("vera20k"),
+                    game.map(Path::to_path_buf),
+                )
+            };
+            let refused = |config: Result<GameConfig>| {
+                config.is_err_and(|error| error.to_string().contains("outside the game folder"))
+            };
+            assert!(refused(load(None)));
+            let config = load(Some(game.as_path())).unwrap();
+            assert_eq!(config.paths.ra2_dir, game);
+            assert_eq!(config.paths.settings_dir(), app);
+            assert_eq!(config.gameplay.input_delay_ticks, 2);
+            // A named game folder still may not hold the settings.
+            assert!(refused(load(Some(app.as_path()))));
+            assert!(refused(load(Some(root.as_path()))));
+            println!("{CHILD}=done");
+            return;
+        }
+        let fixture = ConfigFixture::new();
+        let app = fixture.0.join("app");
+        std::fs::write(app.join(FILENAME), "[VERA]\nInputDelayTicks=2\n").unwrap();
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+        child.args([
+            "--exact",
+            "util::config::tests::a_named_game_folder_replaces_a_program_folder_that_holds_the_settings",
+            "--nocapture",
+        ]);
+        for (key, _) in std::env::vars_os() {
+            if key.to_string_lossy().starts_with("VERA20K_") {
+                child.env_remove(key);
+            }
+        }
+        // The platform settings folder lies in the program folder too, so
+        // the settings cannot move out of the fallback game folder.
+        for key in ["HOME", "XDG_DATA_HOME", "LOCALAPPDATA"] {
+            child.env(key, &app);
+        }
+        let output = child
+            .env(CHILD, &fixture.0)
+            .env("VERA20K_SETTINGS_DIR", &app)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stdout).contains(&format!("{CHILD}=done")),
+            "{output:?}"
+        );
     }
 
     #[test]

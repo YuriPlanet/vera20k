@@ -284,10 +284,178 @@ pub fn page_events(gui: &Gui, events: Vec<UiEvent>) -> Vec<PageEvent> {
     out
 }
 
+/// Rows the wheel moves a shell list, `lines` up positive: three a notch,
+/// at least one for any movement (trackpads send fractions), at most 30.
+pub fn wheel_rows(lines: f32) -> i32 {
+    if !lines.is_finite() || lines == 0.0 {
+        return 0;
+    }
+    match ((lines * 3.0).round() as i32).clamp(-30, 30) {
+        0 => lines.signum() as i32,
+        rows => rows,
+    }
+}
+
+/// The wheel for the top dialog's open drop-down list: it scrolls
+/// [`wheel_rows`] rows when the pointer at `x`, `y` is over it. True when a
+/// list is open, which then owns the wheel even off the list or at its
+/// ends, so the page under it does not move; a closed combo takes none.
+pub fn wheel_popup(gui: &mut Gui, lines: f32, x: i32, y: i32, now: u64) -> bool {
+    gui.wheel_popup(-wheel_rows(lines), x, y, now)
+}
+
+/// The wheel for the top dialog's list under the pointer, for a page with
+/// no wheel route of its own whose lists keep their first row in the
+/// widget: [`wheel_rows`] rows, kept to its rows. Whether it scrolled.
+pub fn wheel_hovered_list(gui: &mut Gui, lines: f32, now: u64) -> bool {
+    let rows = wheel_rows(lines);
+    if rows == 0 || gui.pressed().is_some() {
+        return false;
+    }
+    let Some(node) = gui.hovered() else {
+        return false;
+    };
+    // Only a list takes it (`Gui::wheel_list`), one row a step.
+    let _ = gui.set(node, Prop::WheelStep, Value::Int(1));
+    let scrolled = gui.wheel_list(node, rows, now);
+    gui.drain_events();
+    scrolled
+}
+
 #[cfg(all(test, tests_ui))]
 mod tests {
     use super::*;
     use vera20k_gui::{DialogKind, InputEvent, MouseButton};
+
+    #[test]
+    fn wheel_rows_are_three_a_notch_at_least_one_and_at_most_thirty() {
+        assert_eq!(wheel_rows(1.0), 3);
+        assert_eq!(wheel_rows(-2.0), -6);
+        assert_eq!(wheel_rows(0.1), 1, "a trackpad fraction still moves");
+        assert_eq!(wheel_rows(-0.1), -1);
+        assert_eq!(wheel_rows(0.5), 2);
+        assert_eq!(wheel_rows(100.0), 30);
+        assert_eq!(wheel_rows(-100.0), -30);
+        assert_eq!(wheel_rows(0.0), 0);
+        assert_eq!(wheel_rows(f32::NAN), 0);
+    }
+
+    /// A page with one combo of `rows` rows at the top left, eight shown.
+    fn combo_page(rows: i32) -> (Gui, NodeId) {
+        let mut gui = Gui::new(16);
+        let root = gui.create(NodeKind::Dialog, None).unwrap();
+        gui.push_dialog(root, DialogKind::Page).unwrap();
+        ensure_built(&mut gui, root, || {
+            NodeSpec::new(NodeKind::Dialog).child(NodeSpec::new(NodeKind::Combo).id(7))
+        });
+        sync_rects(&mut gui, root, |_| Some(RectPx::new(0, 0, 100, 20)));
+        let combo = gui.find_id(root, 7).unwrap();
+        gui.set(combo, Prop::RowCount, Value::Int(rows)).unwrap();
+        gui.set(combo, Prop::Selected, Value::Int(0)).unwrap();
+        gui.set(combo, Prop::VisibleRows, Value::Int(8)).unwrap();
+        (gui, combo)
+    }
+
+    fn first_row(gui: &Gui, combo: NodeId) -> usize {
+        gui.combo_drop_down(combo).map_or(0, |d| d.popup.first)
+    }
+
+    /// The colour, side, start and team lists: the wheel over the open list
+    /// scrolls it three rows a notch within its rows and never picks; off
+    /// it, the open list still owns the wheel; a closed combo takes none.
+    #[test]
+    fn the_wheel_scrolls_an_open_drop_down_and_leaves_a_closed_one_alone() {
+        let (mut gui, combo) = combo_page(20);
+        assert!(!wheel_popup(&mut gui, -1.0, 5, 5, 0), "closed: not taken");
+        assert_eq!(
+            gui.get(combo, Prop::Selected).unwrap(),
+            Some(&Value::Int(0))
+        );
+        gui.open_popup(combo, 0).unwrap();
+        let list = gui.combo_drop_down(combo).unwrap().popup.rect;
+        let (x, y) = (list.x + 5, list.y + 5);
+        assert!(wheel_popup(&mut gui, -1.0, x, y, 0));
+        assert_eq!(first_row(&gui, combo), 3);
+        assert!(wheel_popup(&mut gui, -10.0, x, y, 0));
+        assert_eq!(first_row(&gui, combo), 12, "kept to the last eight rows");
+        assert!(wheel_popup(&mut gui, 0.2, x, y, 0));
+        assert_eq!(first_row(&gui, combo), 11);
+        assert!(
+            wheel_popup(&mut gui, 1.0, -50, -50, 0),
+            "owned off the list"
+        );
+        assert_eq!(first_row(&gui, combo), 11, "but it does not move");
+        assert!(wheel_popup(&mut gui, 10.0, x, y, 0));
+        assert_eq!(first_row(&gui, combo), 0);
+        assert!(gui.popup().is_some(), "the list stays open");
+        assert_eq!(
+            gui.get(combo, Prop::Selected).unwrap(),
+            Some(&Value::Int(0))
+        );
+    }
+
+    /// The LAN lobby's lists: the wheel scrolls the list under the pointer
+    /// three rows a notch, a fraction one row, within its rows; elsewhere
+    /// nothing moves.
+    #[test]
+    fn the_wheel_scrolls_the_hovered_list_only() {
+        let mut gui = Gui::new(16);
+        let root = gui.create(NodeKind::Dialog, None).unwrap();
+        gui.push_dialog(root, DialogKind::Page).unwrap();
+        ensure_built(&mut gui, root, || {
+            NodeSpec::new(NodeKind::Dialog)
+                .child(NodeSpec::new(NodeKind::List).id(1))
+                .child(NodeSpec::new(NodeKind::Button).id(2))
+        });
+        sync_rects(&mut gui, root, |id| match id {
+            1 => Some(RectPx::new(0, 0, 200, 100)),
+            _ => Some(RectPx::new(0, 200, 50, 20)),
+        });
+        let list = gui.find_id(root, 1).unwrap();
+        gui.set(list, Prop::RowCount, Value::Int(40)).unwrap();
+        let top = |gui: &Gui| int(gui, root, 1, Prop::Top).unwrap_or(0);
+        gui.input(InputEvent::PointerMove { x: 5, y: 205 }, 0);
+        assert!(!wheel_hovered_list(&mut gui, -1.0, 0), "over the button");
+        assert_eq!(top(&gui), 0);
+        gui.input(InputEvent::PointerMove { x: 5, y: 5 }, 0);
+        assert!(wheel_hovered_list(&mut gui, -1.0, 0));
+        assert_eq!(top(&gui), 3);
+        assert!(
+            wheel_hovered_list(&mut gui, -0.1, 0),
+            "a trackpad fraction moves a row"
+        );
+        assert_eq!(top(&gui), 4);
+        assert!(wheel_hovered_list(&mut gui, 0.4, 0));
+        assert_eq!(top(&gui), 3);
+        assert!(!wheel_hovered_list(&mut gui, 0.0, 0));
+        assert_eq!(top(&gui), 3);
+        assert!(wheel_hovered_list(&mut gui, -100.0, 0));
+        let far = top(&gui);
+        while wheel_hovered_list(&mut gui, -100.0, 0) {}
+        let max = top(&gui);
+        assert!(max > 4 && max < 40, "kept to the rows");
+        assert_eq!(far, max.min(33), "at most 30 rows at once");
+        assert!(!wheel_hovered_list(&mut gui, -1.0, 0), "already at the end");
+        assert!(!wheel_hovered_list(&mut gui, f32::NAN, 0));
+        assert!(gui.drain_events().is_empty(), "wheel_hovered_list drains scroll events");
+        // Pressing the scrollbar holds a capture; wheeling mid-drag does nothing.
+        gui.input(InputEvent::PointerMove { x: 195, y: 50 }, 0);
+        gui.input(
+            InputEvent::PointerDown {
+                x: 195,
+                y: 50,
+                button: MouseButton::Left,
+            },
+            0,
+        );
+        assert!(gui.pressed().is_some(), "scrollbar press holds capture");
+        let held_top = top(&gui);
+        assert!(
+            !wheel_hovered_list(&mut gui, 1.0, 0),
+            "no wheel scroll while a press is held"
+        );
+        assert_eq!(top(&gui), held_top);
+    }
 
     #[test]
     fn a_checkbox_click_cues_before_it_reports_and_rects_follow_the_layout() {

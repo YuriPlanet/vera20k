@@ -188,6 +188,8 @@ pub enum ButtonArt {
 /// The native columns MNBTTN keeps at its left and right when a Join button
 /// is 3-sliced to its word.
 const JOIN_BUTTON_CAPS: (i32, i32) = (12, 12);
+/// VERA's roster: the local guest's ready star still to click shows faint.
+const PENDING_STAR_ALPHA: f32 = 0.35;
 
 impl ButtonArt {
     /// The button that shows pushed: the Modal and Side buttons' only while
@@ -347,7 +349,8 @@ pub enum Picture {
     Badge(&'static str),
     /// The LAN host or accepted icon (host first), clipped and centred;
     /// neither shows none.
-    Status { host: bool, accepted: bool },
+    /// `pending`: the local guest's star still to click, faint.
+    Status { host: bool, accepted: bool, pending: bool },
     /// The amber hourglass of a busy player, frame `frame` of four, at whole
     /// pixel scale clipped and centred in the node (VERA's room roster).
     Hourglass(usize),
@@ -2231,9 +2234,19 @@ fn push_picture(
 ) {
     use super::chrome::{push_entry_fitted, push_entry_sized, push_flag_entry_clipped_centered};
     match picture {
-        Picture::Status { host, accepted } => {
-            if let Some(entry) = atlas.lan_player_status(host, accepted) {
+        Picture::Status {
+            host,
+            accepted,
+            pending,
+        } => {
+            if let Some(entry) = atlas.lan_player_status(host, accepted || pending) {
+                let first = out.len();
                 push_flag_entry_clipped_centered(out, entry, rect, scale, SHELL_CONTROL_DEPTH);
+                if pending {
+                    for sprite in &mut out[first..] {
+                        sprite.alpha *= PENDING_STAR_ALPHA;
+                    }
+                }
             }
         }
         Picture::Badge(file) => {

@@ -647,10 +647,10 @@ pub fn can_start_spawn() -> bool {
 
 fn read_spawn(
     spawn_ini: String,
-) -> Result<crate::app::frontend::cncnet_spawn::SpawnRequest, JsValue> {
+) -> Result<crate::app::frontend::spawn_ini::SpawnRequest, JsValue> {
     let path = format!("{SPAWN_DIRECTORY}/spawn.ini");
     crate::util::file_system::import_file(&path, spawn_ini.into_bytes());
-    crate::app::frontend::cncnet_spawn::SpawnRequest::read(std::path::Path::new(&path))
+    crate::app::frontend::spawn_ini::SpawnRequest::read(std::path::Path::new(&path))
         .map_err(|error| JsValue::from_str(&format!("{error:#}")))
 }
 
@@ -719,7 +719,7 @@ pub fn probe_start(spawn_name: String) -> Result<String, JsValue> {
         )));
     }
     let request =
-        crate::app::frontend::cncnet_spawn::SpawnRequest::read_preview(std::path::Path::new(&path))
+        crate::app::frontend::spawn_ini::SpawnRequest::read_preview(std::path::Path::new(&path))
             .map_err(error)?;
     let config = crate::util::config::GameConfig::load().map_err(error)?;
     let profile = crate::app::spawn_probe::existing_profile(config.paths.settings_dir());

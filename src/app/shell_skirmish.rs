@@ -57,6 +57,10 @@ pub enum SkirmishLeave {
     ChooseMap,
     /// Immediately toggle the wide Skirmish preview layout.
     SwitchLayout,
+    /// Switch the active Play Profile live from the Skirmish Profile dropdown.
+    SwitchProfile(String),
+    /// Open the Play Profiles page directly (returning to Skirmish on Back).
+    OpenPlayProfiles,
 }
 
 /// Ensure the Skirmish shell chrome texture atlas matches the active profile.
@@ -434,7 +438,6 @@ pub fn teardown_skirmish_shell(
     skirmish_shell.set_choose_map_modal(None);
     skirmish_shell.set_validation_modal(None);
     skirmish_shell.set_game_options(None);
-    skirmish_shell.set_superweapons(None);
     skirmish_shell.set_random_map_setup_modal(None);
     skirmish_shell.set_setups_browser(None);
     blur_player_name(dialogs);
@@ -445,6 +448,7 @@ pub fn teardown_skirmish_shell(
 #[must_use]
 pub fn handle_skirmish_shell_action(
     window: &crate::app::state::PlatformWindow,
+    config: &crate::app::config::Config,
     renderer: &RendererState,
     chrome: &ShellChromeOwner,
     skirmish_shell: &mut SkirmishShellState,
@@ -452,6 +456,7 @@ pub fn handle_skirmish_shell_action(
     dialogs: &mut DialogController,
     maps: &Maps,
     shell_rules: &crate::app::shell_rules::ShellRules,
+    process_assets: &ProcessAssets,
     strings: &Strings,
     options_profile: &RetailOptionsProfile,
     action: SkirmishShellAction,
@@ -474,7 +479,13 @@ pub fn handle_skirmish_shell_action(
         }
         SkirmishShellAction::ChooseMap => Some(SkirmishLeave::ChooseMap),
         SkirmishShellAction::GameOptions => {
-            open_skirmish_game_options(window, skirmish_shell, options_profile);
+            open_skirmish_game_options(
+                window,
+                config,
+                skirmish_shell,
+                process_assets,
+                options_profile,
+            );
             None
         }
         SkirmishShellAction::Setups => {
@@ -520,20 +531,46 @@ pub fn switch_skirmish_layout(
 /// Open VERA's Game Options box over Skirmish.
 fn open_skirmish_game_options(
     window: &crate::app::state::PlatformWindow,
+    config: &crate::app::config::Config,
     skirmish_shell: &mut SkirmishShellState,
+    process_assets: &ProcessAssets,
     options_profile: &RetailOptionsProfile,
 ) {
     use crate::ui::skirmish_shell::game_options::{GameOptionsBox, MatchRules};
+    use crate::ui::skirmish_shell::superweapons::SuperweaponPage;
     let rules = MatchRules {
         superweapon_limit: options_profile.superweapon_limit(),
         terrain_deformation: options_profile.terrain_deformation(),
         fix_original_bugs: options_profile.fix_original_bugs(),
         retail_pathfinding: options_profile.retail_pathfinding(),
         skirmish_cheats: options_profile.skirmish_cheats(),
+        original_ai: options_profile.original_ai(),
+        building_production_queue: options_profile.building_production_queue(),
+        auto_repair: options_profile.auto_repair(),
         session: *skirmish_shell.session(),
         short_game: skirmish_shell.short_game(),
     };
-    skirmish_shell.set_game_options(Some(GameOptionsBox::new(rules)));
+    let settings_dir = config
+        .game_config()
+        .map(|cfg| cfg.paths.settings_dir());
+    let visible = crate::app::persistence::play_profiles::visible_skirmish_controls(
+        settings_dir,
+        options_profile,
+        skirmish_shell.session(),
+    );
+    let entries = process_assets.superweapon_entries();
+    let superweapons = (!entries.is_empty()).then(|| {
+        SuperweaponPage::new(
+            &entries,
+            options_profile.superweapon_limits(),
+            rules.superweapon_limit,
+        )
+    });
+    skirmish_shell.set_game_options(Some(GameOptionsBox::with_visible_and_superweapons(
+        rules,
+        visible,
+        superweapons,
+    )));
     window.request_redraw();
 }
 
@@ -552,6 +589,8 @@ pub fn close_skirmish_game_options(
     if dialogs.top_id() == Some(crate::ui::skirmish_shell::game_options::DIALOG) {
         dialogs.pop();
     }
+    let before_settings = settings.clone();
+    let before_session = *skirmish_shell.session();
     let rules = open.rules;
     skirmish_shell.set_session(rules.session);
     skirmish_shell.set_short_game(rules.short_game);
@@ -560,13 +599,19 @@ pub fn close_skirmish_game_options(
         settings.terrain_deformation(),
         settings.fix_original_bugs(),
         settings.retail_pathfinding(),
+        settings.original_ai(),
+        settings.building_production_queue(),
     ) != (
         rules.superweapon_limit,
         rules.terrain_deformation,
         rules.fix_original_bugs,
         rules.retail_pathfinding,
+        rules.original_ai,
+        rules.building_production_queue,
     );
-    let changed = shared_rules_changed || settings.skirmish_cheats() != rules.skirmish_cheats;
+    let mut changed = shared_rules_changed
+        || settings.skirmish_cheats() != rules.skirmish_cheats
+        || settings.auto_repair() != rules.auto_repair;
     settings.keep_skirmish_rules(
         rules.superweapon_limit,
         rules.terrain_deformation,
@@ -574,20 +619,68 @@ pub fn close_skirmish_game_options(
         rules.retail_pathfinding,
         rules.skirmish_cheats,
     );
+    settings.set_skirmish_rule_switches(
+        rules.original_ai,
+        rules.building_production_queue,
+        rules.auto_repair,
+    );
     if shared_rules_changed {
         process_assets.set_superweapon_limit(i32::from(rules.superweapon_limit));
         process_assets.set_terrain_deformation(rules.terrain_deformation);
         process_assets.set_fix_original_bugs(rules.fix_original_bugs);
         process_assets.set_retail_pathfinding(rules.retail_pathfinding);
+        process_assets.set_original_ai(rules.original_ai);
+        process_assets.set_building_production_queue(rules.building_production_queue);
     }
-    if changed {
-        crate::app::persistence::options::persist_options_profile(config, settings);
+    if let Some(superweapons) = open.superweapons()
+        && superweapons.is_dirty()
+    {
+        let mut merged = settings.superweapon_limits().clone();
+        superweapons.apply_to(&mut merged);
+        if *settings.superweapon_limits() != merged {
+            settings.set_superweapon_limits(merged.clone());
+            process_assets.set_superweapon_limits(&merged);
+            changed = true;
+        }
     }
-    skirmish_shell.statics_mut().hover("", Instant::now());
+    let forked_name = config
+        .game_config()
+        .map(|cfg| cfg.paths.settings_dir())
+        .and_then(|settings_dir| {
+            crate::app::persistence::play_profiles::sync_skirmish_game_options_into_active_profile(
+                settings_dir,
+                &before_settings,
+                &before_session,
+                settings,
+                &rules.session,
+            )
+        });
+    let session_changed = rules.session != before_session;
+    if (changed || session_changed || forked_name.is_some())
+        && let Some(cfg) = config.game_config()
+        && let Err(error) = crate::app::persistence::play_profiles::commit_options_and_skirmish(
+            cfg.paths.settings_dir(),
+            settings,
+            &rules.session,
+        )
+    {
+        log::warn!("Failed to persist Skirmish Game Options to VERA.INI: {error}");
+    }
+    if let Some(name) = forked_name {
+        crate::app::persistence::play_profiles::refresh_skirmish_profile_choices(
+            config.game_config().map(|cfg| cfg.paths.settings_dir()),
+            skirmish_shell,
+            settings,
+        );
+        let notice = crate::i18n::tr_fill("VERA:ProfileNoticeCloned", &[("name", &name)]);
+        skirmish_shell.statics_mut().hover(&notice, Instant::now());
+    } else {
+        skirmish_shell.statics_mut().hover("", Instant::now());
+    }
     platform.window.request_redraw();
 }
 
-/// Handle a fresh Enter or Escape over the Game Options or Superweapons box.
+/// Handle a fresh Enter, Escape, or page-turn key over the Game Options box.
 pub fn skirmish_game_options_key(
     platform: &PlatformState,
     config: &crate::app::config::Config,
@@ -600,27 +693,8 @@ pub fn skirmish_game_options_key(
     settings: &mut RetailOptionsProfile,
     key: vera20k_gui::Key,
 ) {
-    use crate::ui::skirmish_shell::{game_options, superweapons};
+    use crate::ui::skirmish_shell::game_options;
     let page = skirmish_layout(renderer, chrome.screen(), skirmish_shell, maps);
-    if skirmish_shell.superweapons().is_some() {
-        let close = superweapons::key(
-            dialogs,
-            skirmish_shell,
-            &superweapons::SuperweaponLayout::over(&page),
-            key,
-        );
-        if close {
-            close_skirmish_superweapons(
-                platform,
-                config,
-                skirmish_shell,
-                dialogs,
-                process_assets,
-                settings,
-            );
-        }
-        return;
-    }
     let close = game_options::key(
         dialogs,
         skirmish_shell,
@@ -636,51 +710,9 @@ pub fn skirmish_game_options_key(
             process_assets,
             settings,
         );
+    } else {
+        platform.window.request_redraw();
     }
-}
-
-fn open_skirmish_superweapons(
-    skirmish_shell: &mut SkirmishShellState,
-    process_assets: &ProcessAssets,
-    options_profile: &RetailOptionsProfile,
-) {
-    use crate::ui::skirmish_shell::superweapons::{SuperweaponBox, SuperweaponPage};
-    let Some(open) = skirmish_shell.game_options_mut() else {
-        return;
-    };
-    open.open_superweapons = false;
-    let followed = open.rules.superweapon_limit;
-    let entries = process_assets.superweapon_entries();
-    if entries.is_empty() {
-        return;
-    }
-    let page = SuperweaponPage::new(&entries, options_profile.superweapon_limits(), followed);
-    skirmish_shell.set_superweapons(Some(SuperweaponBox::new(page)));
-}
-
-/// Close the Superweapons page and persist its limits.
-pub fn close_skirmish_superweapons(
-    platform: &PlatformState,
-    config: &crate::app::config::Config,
-    skirmish_shell: &mut SkirmishShellState,
-    dialogs: &mut DialogController,
-    process_assets: &mut ProcessAssets,
-    options_profile: &mut RetailOptionsProfile,
-) {
-    use crate::ui::skirmish_shell::superweapons;
-    let Some(open) = skirmish_shell.superweapons_slot_mut().take() else {
-        return;
-    };
-    if dialogs.top_id() == Some(superweapons::DIALOG) {
-        dialogs.pop();
-    }
-    let values = open.page().values();
-    if *options_profile.superweapon_limits() != values {
-        options_profile.set_superweapon_limits(values.clone());
-        process_assets.set_superweapon_limits(&values);
-        crate::app::persistence::options::persist_options_profile(config, options_profile);
-    }
-    platform.window.request_redraw();
 }
 
 pub fn route_game_options_mouse(
@@ -699,47 +731,12 @@ pub fn route_game_options_mouse(
     settings: &mut RetailOptionsProfile,
     at: Pointer,
 ) -> bool {
-    use crate::ui::skirmish_shell::{game_options, superweapons};
-    let page = skirmish_layout(renderer, chrome.screen(), skirmish_shell, maps);
-    let (x, y) = input.cursor_px();
-    if skirmish_shell.superweapons().is_some() {
-        let (cues, close) = superweapons::pointer(
-            dialogs,
-            skirmish_shell,
-            &superweapons::SuperweaponLayout::over(&page),
-            at,
-            x,
-            y,
-        );
-        sounds.extend(cues.into_iter().map(UiSound::from));
-        if close {
-            close_skirmish_superweapons(
-                platform,
-                config,
-                skirmish_shell,
-                dialogs,
-                process_assets,
-                settings,
-            );
-        }
-        platform.window.request_redraw();
-        if at != Pointer::Down {
-            update_skirmish_shell_status_help(
-                &platform.window,
-                shell_art,
-                skirmish_shell,
-                dialogs,
-                maps,
-                strings,
-                x,
-                y,
-            );
-        }
-        return true;
-    }
+    use crate::ui::skirmish_shell::game_options;
     if skirmish_shell.game_options().is_none() {
         return false;
     }
+    let page = skirmish_layout(renderer, chrome.screen(), skirmish_shell, maps);
+    let (x, y) = input.cursor_px();
     let (cues, close) = game_options::pointer(
         dialogs,
         skirmish_shell,
@@ -758,12 +755,6 @@ pub fn route_game_options_mouse(
             process_assets,
             settings,
         );
-    } else if skirmish_shell
-        .game_options()
-        .as_ref()
-        .is_some_and(|open| open.open_superweapons)
-    {
-        open_skirmish_superweapons(skirmish_shell, process_assets, settings);
     }
     platform.window.request_redraw();
     if at != Pointer::Down {
@@ -863,6 +854,7 @@ fn show_skirmish_validation_box(
 pub fn open_choose_map_from_skirmish(
     config: &crate::app::config::Config,
     renderer: &RendererState,
+    shell_art: &mut ShellArt,
     chrome: &ShellChromeOwner,
     skirmish_shell: &mut SkirmishShellState,
     runtime: &mut MultiplayerShellRuntime,
@@ -879,6 +871,7 @@ pub fn open_choose_map_from_skirmish(
     open_choose_map_modal(
         config,
         renderer,
+        Some(shell_art),
         chrome,
         skirmish_shell,
         runtime,
@@ -907,10 +900,10 @@ fn map_view_path(
 }
 
 /// Opens the shared chooser on the caller's current mode and map.
-#[cfg_attr(not(feature = "verax"), allow(unused_variables, reason = "process_assets is only used for VeraX map rescan"))]
 pub fn open_choose_map_modal(
     config: &crate::app::config::Config,
     renderer: &RendererState,
+    shell_art: Option<&mut ShellArt>,
     chrome: &ShellChromeOwner,
     skirmish_shell: &mut SkirmishShellState,
     runtime: &mut MultiplayerShellRuntime,
@@ -926,13 +919,14 @@ pub fn open_choose_map_modal(
 ) {
     skirmish_shell.statics_mut().hover("", Instant::now());
     crate::ui::skirmish_shell::choose_map_page::close(dialogs);
-    #[cfg(feature = "verax")]
     let current_record_index = if chrome.shell_route() == ShellRoute::NetworkSetup {
         current_record_index
     } else {
         reload_skirmish_catalog(
             config,
+            shell_art,
             skirmish_shell,
+            runtime,
             maps,
             process_assets,
             strings,
@@ -1010,10 +1004,18 @@ pub fn refresh_saved_random_maps(
     }
 }
 
-#[cfg(feature = "verax")]
+fn should_rescan_skirmish_catalog(assets: &crate::assets::asset_manager::AssetManager) -> bool {
+    // A ClientInstall mod's map list is static for the run and cannot pick up
+    // new loose disk entries; rescanning it would drop kept Online map rows
+    // and re-parse every client map INI on the UI thread.
+    !(assets.client_install().is_some() && assets.mod_dir().is_some())
+}
+
 fn reload_skirmish_catalog(
     config: &crate::app::config::Config,
+    shell_art: Option<&mut ShellArt>,
     skirmish_shell: &mut SkirmishShellState,
+    runtime: &mut MultiplayerShellRuntime,
     maps: &mut Maps,
     process_assets: &mut ProcessAssets,
     strings: &Strings,
@@ -1026,19 +1028,71 @@ fn reload_skirmish_catalog(
     let selected_file = current_record_index
         .and_then(|index| maps.catalog().records().get(index))
         .map(|record| record.file_name.clone());
+    let skirmish_file = maps
+        .catalog()
+        .shell_maps()
+        .get(skirmish_shell.selected_map_idx())
+        .map(|entry| entry.file_name.clone());
+    let runtime_file = maps
+        .catalog()
+        .records()
+        .get(runtime.scenario_index())
+        .map(|record| record.file_name.clone());
     let Some(assets) = process_assets.scenario_rescan_manager() else {
         return current_record_index;
     };
+    if !should_rescan_skirmish_catalog(assets) {
+        return current_record_index;
+    }
     let Some(records) = scan_skirmish_records(&ra2_dir, assets, strings.table()) else {
         return current_record_index;
     };
-    let remapped = remap_record_index(selected_file.as_deref(), current_record_index, &records);
     maps.replace_catalog(records);
     crate::app::shell_maps::append_online_records(config, skirmish_shell, maps, process_assets);
-    remapped
+    remap_reloaded_catalog_selections(
+        shell_art,
+        skirmish_shell,
+        runtime,
+        maps.catalog(),
+        skirmish_file.as_deref(),
+        runtime_file.as_deref(),
+        selected_file.as_deref(),
+        current_record_index,
+    )
 }
 
-#[cfg(feature = "verax")]
+fn remap_reloaded_catalog_selections(
+    shell_art: Option<&mut ShellArt>,
+    skirmish_shell: &mut SkirmishShellState,
+    runtime: &mut MultiplayerShellRuntime,
+    catalog: &ScenarioCatalog,
+    skirmish_file: Option<&str>,
+    runtime_file: Option<&str>,
+    selected_file: Option<&str>,
+    current_record_index: Option<usize>,
+) -> Option<usize> {
+    if let Some(shell_art) = shell_art {
+        // Catalog slots may have shifted or map files changed in place; clear
+        // the index-keyed preview/briefing cache so Skirmish and Choose Map
+        // redraw fresh metadata.
+        shell_art.clear_map_preview();
+    }
+    let records = catalog.records();
+    if let Some(new_idx) = remap_record_index(
+        skirmish_file,
+        Some(skirmish_shell.selected_map_idx()),
+        records,
+    ) {
+        skirmish_shell.set_selected_map_idx(new_idx);
+        crate::ui::skirmish_shell::fit_rows_to_selected_map(skirmish_shell, catalog.shell_maps());
+    }
+    if let Some(new_idx) = remap_record_index(runtime_file, Some(runtime.scenario_index()), records)
+    {
+        runtime.set_scenario_index(new_idx);
+    }
+    remap_record_index(selected_file, current_record_index, records)
+}
+
 fn scan_skirmish_records(
     ra2_dir: &std::path::Path,
     assets: &mut crate::assets::asset_manager::AssetManager,
@@ -1049,32 +1103,38 @@ fn scan_skirmish_records(
     ) {
         Ok(records) if !records.is_empty() => Some(records),
         Ok(_) => {
-            log::warn!("VeraX map reload found no Skirmish scenarios; keeping the launch list");
+            log::warn!("Skirmish map reload found no Skirmish scenarios; keeping the launch list");
             None
         }
         Err(error) => {
-            log::warn!("VeraX map reload could not scan the game directory: {error:#}");
+            log::warn!("Skirmish map reload could not scan the game directory: {error:#}");
             None
         }
     }
 }
 
-#[cfg(feature = "verax")]
 fn remap_record_index(
     selected_file: Option<&str>,
     previous: Option<usize>,
     records: &[crate::map::skirmish_scenarios::SkirmishScenarioRecord],
 ) -> Option<usize> {
-    if records.is_empty() {
-        return None;
-    }
     selected_file
         .and_then(|name| {
+            records.iter().position(|record| {
+                !record.is_online() && record.file_name.eq_ignore_ascii_case(name)
+            })
+        })
+        .or_else(|| {
+            let previous = previous?;
             records
                 .iter()
-                .position(|record| record.file_name.eq_ignore_ascii_case(name))
+                .enumerate()
+                .filter(|(_, record)| !record.is_online())
+                .map(|(index, _)| index)
+                .rev()
+                .find(|&index| index <= previous)
+                .or_else(|| records.iter().position(|record| !record.is_online()))
         })
-        .or_else(|| previous.map(|index| index.min(records.len() - 1)))
 }
 
 fn list_cooperative_campaigns(
@@ -1296,7 +1356,20 @@ pub fn choose_map_pointer(
     )
 }
 
-/// The wheel on Choose Map's lists; whether a list moved.
+/// The wheel on an open saved random maps' or Setups' list, which sits
+/// over every other page: whether it moved; none while neither is open.
+fn saved_browser_wheel(skirmish_shell: &mut SkirmishShellState, lines: f32) -> Option<bool> {
+    use crate::ui::shell::saved_file_input::wheel;
+    if let Some(browser) = skirmish_shell.saved_seed_browser_mut() {
+        return Some(wheel(browser, lines));
+    }
+    skirmish_shell
+        .setups_browser_mut()
+        .map(|browser| wheel(browser, lines))
+}
+
+/// The wheel on Choose Map's lists, or a saved random maps' list over
+/// them; whether a list moved.
 pub fn handle_choose_map_wheel(
     renderer: &RendererState,
     chrome: &ShellChromeOwner,
@@ -1305,6 +1378,9 @@ pub fn handle_choose_map_wheel(
     cursor: (i32, i32),
     lines: f32,
 ) -> bool {
+    if let Some(moved) = saved_browser_wheel(skirmish_shell, lines) {
+        return moved;
+    }
     let layout = choose_map_layout(renderer, chrome.screen(), chrome.shell_route(), skirmish_shell);
     let Some(modal) = skirmish_shell.choose_map_modal_mut() else {
         return false;
@@ -1977,6 +2053,26 @@ pub fn skirmish_page_pointer(
         y,
     );
     sounds.extend(cues.into_iter().map(UiSound::from));
+    match skirmish_shell.menu_pick() {
+        Some(crate::ui::skirmish_shell::MenuPick::Profile(index)) => {
+            let _ = skirmish_shell.take_menu_pick();
+            platform.window.request_redraw();
+            if let Some(id) = skirmish_shell
+                .profile_choices()
+                .get(index)
+                .map(|choice| choice.id.clone())
+            {
+                return Some(SkirmishLeave::SwitchProfile(id));
+            }
+            return None;
+        }
+        Some(crate::ui::skirmish_shell::MenuPick::CustomizeProfiles) => {
+            let _ = skirmish_shell.take_menu_pick();
+            platform.window.request_redraw();
+            return Some(SkirmishLeave::OpenPlayProfiles);
+        }
+        _ => {}
+    }
     super::shell_skirmish_team_menus::run_skirmish_menu_pick(
         platform,
         config,
@@ -1990,6 +2086,7 @@ pub fn skirmish_page_pointer(
     let action = action?;
     handle_skirmish_shell_action(
         &platform.window,
+        config,
         renderer,
         chrome,
         skirmish_shell,
@@ -1997,6 +2094,7 @@ pub fn skirmish_page_pointer(
         dialogs,
         maps,
         shell_rules,
+        process_assets,
         strings,
         options_profile,
         action,
@@ -2025,14 +2123,23 @@ pub fn handle_skirmish_shell_mouse_wheel(
     cursor: (i32, i32),
     lines: f32,
 ) -> bool {
+    if let Some(moved) = saved_browser_wheel(skirmish_shell, lines) {
+        return moved;
+    }
     if skirmish_shell.choose_map_modal().is_some() {
         return handle_choose_map_wheel(renderer, chrome, skirmish_shell, dialogs, cursor, lines);
     }
-    if skirmish_shell.saved_seed_browser().is_some()
-        || skirmish_shell.setups_browser().is_some()
-        || skirmish_shell.validation_modal().is_some()
-        || skirmish_shell.game_options().is_some()
-    {
+    if let Some(open) = skirmish_shell.game_options_mut() {
+        if open.page_count() > 1 {
+            if lines < 0.0 {
+                open.next_page();
+            } else if lines > 0.0 {
+                open.prev_page();
+            }
+        }
+        return true;
+    }
+    if skirmish_shell.validation_modal().is_some() {
         return true;
     }
     let layout = skirmish_layout(renderer, chrome.screen(), skirmish_shell, maps);
@@ -2054,10 +2161,8 @@ pub fn handle_skirmish_shell_mouse_wheel(
 
 #[cfg(all(test, tests_app_frontend_pages))]
 mod tests {
-    #[cfg(feature = "verax")]
     use super::*;
 
-    #[cfg(feature = "verax")]
     fn write_loose_map(dir: &std::path::Path, file_name: &str, display_name: &str) {
         std::fs::write(
             dir.join(file_name),
@@ -2066,7 +2171,6 @@ mod tests {
         .expect("write loose map");
     }
 
-    #[cfg(feature = "verax")]
     fn synthetic_record(file_name: &str) -> crate::map::skirmish_scenarios::SkirmishScenarioRecord {
         let ini =
             crate::rules::ini_parser::IniFile::from_str(&format!("[Basic]\nName={file_name}\n"));
@@ -2078,13 +2182,12 @@ mod tests {
         )
     }
 
-    #[cfg(feature = "verax")]
     #[test]
     fn rescan_lists_a_map_copied_after_launch_without_duplicating_rows() {
         use crate::assets::asset_manager::test_support::audio_test_install;
         use crate::assets::asset_manager::{AssetManager, MediaArchiveMode};
 
-        let install = audio_test_install("verax-map-reload");
+        let install = audio_test_install("skirmish-map-reload");
         write_loose_map(install.path(), "ALPHA.YRM", "Alpha");
         let mut assets = AssetManager::new(install.path(), MediaArchiveMode::STOCK_DIGITAL)
             .expect("synthetic install");
@@ -2120,7 +2223,6 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "verax")]
     #[test]
     fn selection_follows_the_file_not_the_stale_index() {
         let records = [
@@ -2143,6 +2245,233 @@ mod tests {
         assert_eq!(
             remap_record_index(Some("BRAVO.YRM"), Some(0), &[]),
             None
+        );
+    }
+
+    #[test]
+    fn replace_catalog_preserves_active_random_map_sentinel() {
+        use crate::map::skirmish_scenarios::{SkirmishScenarioKind, SkirmishScenarioRecord};
+
+        let initial = vec![
+            synthetic_record("ALPHA.YRM"),
+            SkirmishScenarioRecord::random_map_sentinel(1, "Random Map", 4),
+        ];
+        let mut maps = Maps::new(ScenarioCatalog::from_records(initial), Vec::new());
+
+        maps.replace_catalog(vec![
+            synthetic_record("ALPHA.YRM"),
+            synthetic_record("BRAVO.YRM"),
+        ]);
+
+        let records = maps.catalog().records();
+        assert_eq!(records.len(), 3);
+        assert_eq!(records[2].kind, SkirmishScenarioKind::RandomMapSentinel);
+        assert_eq!(records[2].source_ordinal, 2);
+        assert!(records[2].file_name.eq_ignore_ascii_case("RandMap.Sed"));
+        assert_eq!(
+            remap_record_index(Some("RandMap.Sed"), Some(1), records),
+            Some(2)
+        );
+    }
+
+    #[test]
+    fn reload_remaps_skirmish_and_runtime_indices_for_cancel() {
+        let mut shell_art = ShellArt::default();
+        let preview = crate::app::frontend::shell_art::EmptyMapPreview {
+            map: 1,
+            hd_setting: false,
+            preview_box: (200, 150),
+            menus_draw: false,
+        };
+        shell_art.show_empty_map_preview(preview);
+        assert!(shell_art.shows_empty_map_preview(preview));
+
+        let mut shell = SkirmishShellState::default();
+        shell.set_selected_map_idx(1);
+        let mut runtime = MultiplayerShellRuntime::initialize(
+            0x0412_0003,
+            &mut ProcessAssets::new(
+                crate::assets::asset_manager::MediaArchiveMode::STOCK_DIGITAL,
+                false,
+            ),
+            None,
+            None,
+            None,
+            crate::app::frontend::skirmish_session::skirmish_global_defaults(&shell),
+        );
+        runtime.set_scenario_index(1);
+
+        let catalog = ScenarioCatalog::from_records(vec![
+            synthetic_record("AARDVARK.YRM"),
+            synthetic_record("ALPHA.YRM"),
+            synthetic_record("BRAVO.YRM"),
+        ]);
+        let chooser_index = remap_reloaded_catalog_selections(
+            Some(&mut shell_art),
+            &mut shell,
+            &mut runtime,
+            &catalog,
+            Some("BRAVO.YRM"),
+            Some("BRAVO.YRM"),
+            Some("BRAVO.YRM"),
+            Some(1),
+        );
+
+        assert_eq!(chooser_index, Some(2));
+        assert_eq!(shell.selected_map_idx(), 2);
+        assert_eq!(runtime.scenario_index(), 2);
+        assert!(
+            !shell_art.shows_empty_map_preview(preview),
+            "reloading the catalog must clear the index-keyed preview cache"
+        );
+    }
+
+    #[test]
+    fn remap_never_lands_on_online_rows_on_tail_clamp_or_filename_collision() {
+        let mut online_tail = synthetic_record("ONLINE_EXTRA.MAP");
+        online_tail.source =
+            crate::map::skirmish_scenarios::SkirmishScenarioSource::Online("aaaa".to_string());
+        let mut online_same_name = synthetic_record("DELETED_LOCAL.YRM");
+        online_same_name.source =
+            crate::map::skirmish_scenarios::SkirmishScenarioSource::Online("bbbb".to_string());
+
+        let records = [
+            synthetic_record("ALPHA.YRM"),
+            synthetic_record("BRAVO.YRM"),
+            online_tail,
+            online_same_name,
+        ];
+
+        // Tail clamp: deleted local map previously at index 2 must clamp back
+        // to local index 1, never onto the appended Online row at index 2.
+        assert_eq!(
+            remap_record_index(Some("GONE.YRM"), Some(2), &records),
+            Some(1)
+        );
+        // Filename collision: deleted local copy whose library entry re-joined
+        // as Online must not match the un-downloaded Online row at index 3.
+        assert_eq!(
+            remap_record_index(Some("DELETED_LOCAL.YRM"), Some(2), &records),
+            Some(1)
+        );
+        // Only Online rows present: returns None rather than selecting Online.
+        assert_eq!(
+            remap_record_index(Some("DELETED_LOCAL.YRM"), Some(0), &records[2..]),
+            None
+        );
+    }
+
+    #[test]
+    fn reload_fits_ai_rows_when_fallback_map_has_lower_capacity() {
+        let mut four_player = synthetic_record("BIG.YRM");
+        four_player.player_capacity = 4;
+        let mut two_player = synthetic_record("SMALL.YRM");
+        two_player.player_capacity = 2;
+
+        let initial_catalog = ScenarioCatalog::from_records(vec![two_player.clone(), four_player]);
+        let mut shell = SkirmishShellState::default();
+        shell.set_selected_map_idx(1);
+        crate::ui::skirmish_shell::initialize_rows_for_selected_map(
+            &mut shell,
+            initial_catalog.shell_maps(),
+        );
+        // Occupy 3 AI opponents (4 total players) on BIG.YRM.
+        for slot in 0..3 {
+            shell.opponents_mut()[slot].enabled = true;
+            shell.opponents_mut()[slot].row_type =
+                crate::ui::skirmish_shell::SkirmishAiRowType::Easy;
+        }
+        assert!(crate::ui::skirmish_shell::ai_rows_beyond_limit_occupied(
+            shell.opponents(),
+            2
+        ));
+
+        let mut runtime = MultiplayerShellRuntime::initialize(
+            0x0412_0003,
+            &mut ProcessAssets::new(
+                crate::assets::asset_manager::MediaArchiveMode::STOCK_DIGITAL,
+                false,
+            ),
+            None,
+            None,
+            None,
+            crate::app::frontend::skirmish_session::skirmish_global_defaults(&shell),
+        );
+        runtime.set_scenario_index(1);
+
+        // BIG.YRM is deleted; reload falls back to 2-player SMALL.YRM at index 0.
+        let reloaded_catalog = ScenarioCatalog::from_records(vec![two_player]);
+        remap_reloaded_catalog_selections(
+            None,
+            &mut shell,
+            &mut runtime,
+            &reloaded_catalog,
+            Some("BIG.YRM"),
+            Some("BIG.YRM"),
+            Some("BIG.YRM"),
+            Some(1),
+        );
+
+        assert_eq!(shell.selected_map_idx(), 0);
+        assert!(
+            !crate::ui::skirmish_shell::ai_rows_beyond_limit_occupied(shell.opponents(), 2),
+            "hidden AI rows beyond the fallback map's capacity must be cleared"
+        );
+    }
+
+    #[test]
+    fn client_install_catalog_skips_rescan_to_keep_downloaded_maps() {
+        use crate::assets::asset_manager::test_support::audio_test_install;
+        use crate::assets::asset_manager::{AssetManager, MediaArchiveMode};
+        use crate::map::source::test_support::TestDirectory;
+
+        let install = audio_test_install("skirmish-rescan-policy");
+        let regular = AssetManager::new(install.path(), MediaArchiveMode::STOCK_DIGITAL)
+            .expect("regular install");
+        assert!(should_rescan_skirmish_catalog(&regular));
+
+        let mod_dir = TestDirectory::new("skirmish-rescan-client-mod");
+        for dir in ["Resources", "INI", "Maps/Standard"] {
+            std::fs::create_dir_all(mod_dir.path().join(dir)).expect("create client mod dir");
+        }
+        mod_dir.write(
+            "Resources/ClientDefinitions.ini",
+            b"[Settings]\nMPMapsPath=INI\\MPMaps.ini\n",
+        );
+        mod_dir.write(
+            "INI/MPMaps.ini",
+            b"[GameModes]\n0=Standard\n[MultiMaps]\n0=Maps\\Standard\\alpha\n\
+              [Maps\\Standard\\alpha]\nDescription=Alpha\nMaxPlayers=2\nGameModes=Standard\n",
+        );
+        mod_dir.write(
+            "Maps/Standard/alpha.map",
+            b"[Waypoints]\n0=10005\n1=20015\n",
+        );
+        mod_dir.write(
+            "MPModesMD.ini",
+            b"[Battle]\n1=GUI:Battle,STT:ModeBattle,MPBattleMD.ini,standard,true\n",
+        );
+        let folder = crate::util::mod_package::ModFolder::open(mod_dir.path(), None)
+            .expect("open mod folder");
+        let definition =
+            crate::assets::mod_definition::ModDefinition::read(&folder).expect("read mod");
+        let resources = crate::assets::asset_manager::mod_resources(
+            &folder,
+            &definition,
+            &crate::util::ini_roots::IniRootConfig::default(),
+        )
+        .expect("mod resources");
+        let client_assets = AssetManager::with_mod(
+            install.path(),
+            Some(mod_dir.path()),
+            MediaArchiveMode::STOCK_DIGITAL,
+        )
+        .expect("open mod assets")
+        .with_mod_sources(&resources);
+        assert!(client_assets.client_install().is_some());
+        assert!(
+            !should_rescan_skirmish_catalog(&client_assets),
+            "ClientInstall catalogs stay static so downloaded Online maps survive Choose Map reopen"
         );
     }
 }

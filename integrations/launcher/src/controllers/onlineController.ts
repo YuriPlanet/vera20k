@@ -110,6 +110,8 @@ export interface LiveTickDirtyFlags {
   qmLiveDirty?: boolean;
   ladderRatingsDirty?: boolean;
   chatDirty?: boolean;
+  membersDirty?: boolean;
+  snapshotDirty?: boolean;
 }
 
 export interface OnlineControllerDeps {
@@ -426,9 +428,9 @@ export function createOnlineController(deps: OnlineControllerDeps) {
       vacancies,
     };
     if (rm.isQuickMatch) {
-      payload.watching = 'delayed';
-    } else if (r.watching === 'live' || r.watching === 'delayed') {
-      payload.watching = r.watching;
+      payload.watching = 'live';
+    } else {
+      payload.watching = observersAllowed ? 'live' : 'off';
     }
     if (rm.randomMapMeta && !rm.isQuickMatch) {
       payload.random_map = rm.randomMapMeta;
@@ -957,9 +959,11 @@ export function createOnlineController(deps: OnlineControllerDeps) {
         ? resolvedMode.observers_allowed
         : hostOptions.observer_row !== null;
     r.watching =
-      hostOptions.watching === 'live' || hostOptions.watching === 'delayed'
-        ? String(hostOptions.watching)
-        : 'off';
+      hostOptions.watching === 'off'
+        ? 'off'
+        : r.allowSpectators
+          ? 'live'
+          : 'off';
     const myNick = (state.online.nickname || state.user.name).toLowerCase();
     const rawQueue = Array.isArray(opts.queue) ? (opts.queue as unknown[]) : [];
 
@@ -1414,7 +1418,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     r.mode = 'Battle';
     r.teamsCount = 0;
     r.maxUsers = 2;
-    r.watching = 'delayed';
+    r.watching = 'live';
     r.options.speed = '60 FPS (Fast)';
     r.options.credits = 10000;
     r.options.unitCount = 10;
@@ -1576,6 +1580,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     let qmLiveDirty = false;
     let ladderRatingsDirty = false;
     let chatDirty = false;
+    let membersDirty = false;
     const namesToFetch: string[] = [];
 
     for (const ev of payload.events) {
@@ -1619,10 +1624,11 @@ export function createOnlineController(deps: OnlineControllerDeps) {
             } else {
               state.online.room.visitingLobby = true;
             }
+            membersDirty = true;
           } else {
             leaveQuickMatchQueueIfActive(false);
+            structuralDirty = true;
           }
-          structuralDirty = true;
         } else if (chName === 'Lob_40_0') {
           state.online.qm.inQueue = true;
           ensureQuickMatchSearchTimerStarted();
@@ -1765,6 +1771,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
             const idx = state.online.members.findIndex((x) => x.name === entry.name);
             if (idx >= 0) state.online.members[idx] = entry;
             else state.online.members.push(entry);
+            membersDirty = true;
           } else {
             const rm = state.online.room;
             const idx = rm.members.findIndex((x) => x.name.toLowerCase() === entry.name.toLowerCase());
@@ -1866,14 +1873,15 @@ export function createOnlineController(deps: OnlineControllerDeps) {
                 void publishHostOptions(false);
               }
             }
+            structuralDirty = true;
           }
-          structuralDirty = true;
         }
       } else if (ev.kind === 'member_left') {
         const name = String(p.name || '');
         if (name) {
           if (p.visit === true || !state.online.room.inRoom) {
             state.online.members = state.online.members.filter((x) => x.name !== name);
+            membersDirty = true;
           } else {
             const rm = state.online.room;
             rm.members = rm.members.filter((x) => x.name.toLowerCase() !== name.toLowerCase());
@@ -1891,8 +1899,8 @@ export function createOnlineController(deps: OnlineControllerDeps) {
               if (wasSeated) promoteRoomQueue();
               void publishHostOptions(false);
             }
+            structuralDirty = true;
           }
-          structuralDirty = true;
         }
       } else if (ev.kind === 'host_changed') {
         const m = (p.member || {}) as Record<string, unknown>;
@@ -1989,6 +1997,34 @@ export function createOnlineController(deps: OnlineControllerDeps) {
             .then((r) => applyLobbyEvents(r))
             .catch(() => {});
         }
+        structuralDirty = true;
+      } else if (ev.kind === 'watch_kicked') {
+        const banned = Boolean(p.banned);
+        const by = String(p.by || 'Host');
+        const kickedMatchId = String(p.match_id || '');
+        if (kickedMatchId) {
+          state.online.liveMatches = state.online.liveMatches.filter(
+            (m) => m.match_id !== kickedMatchId
+          );
+        }
+        showToast(
+          banned
+            ? L(
+                `Banned from watching ${by}'s games`,
+                `您已被 ${by} 禁止观看其对局`,
+                `Vom Zuschauen bei ${by}s Spielen ausgeschlossen`,
+                `คุณถูก ${by} แบนจากการชมเกม`,
+                `Bạn đã bị ${by} cấm xem trận`
+              )
+            : L(
+                `Removed from watching by ${by}`,
+                `您已被 ${by} 移出观战`,
+                `Von ${by} aus dem Zuschauermodus entfernt`,
+                `คุณถูก ${by} นำออกจากการชมเกม`,
+                `Bạn đã bị ${by} mời khỏi chế độ xem`
+              ),
+          'warning'
+        );
         structuralDirty = true;
       } else if (ev.kind === 'options') {
         const rev = Number(p.revision ?? 0);
@@ -2277,7 +2313,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
       } else if (ev.kind === 'buddies') {
         if (Array.isArray(p.names)) {
           state.online.buddies = new Set((p.names as unknown[]).map((n) => String(n)));
-          structuralDirty = true;
+          membersDirty = true;
         }
       } else if (ev.kind === 'ladder') {
         if ('season' in p) {
@@ -2504,12 +2540,13 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     if (namesToFetch.length) requestLadderForNames(namesToFetch);
     if (structuralDirty) {
       renderAll();
-    } else if (roomLiveDirty || qmLiveDirty || ladderRatingsDirty || chatDirty) {
+    } else if (roomLiveDirty || qmLiveDirty || ladderRatingsDirty || chatDirty || membersDirty) {
       applyLiveTickDomPatches({
         roomLiveDirty,
         qmLiveDirty,
         ladderRatingsDirty,
         chatDirty,
+        membersDirty,
       });
     }
   }
@@ -2602,13 +2639,18 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     const prevAccount = state.online.account;
     const prevConnected = state.online.connected;
     const prevPlayerId = state.online.playerId;
+    const prevMotd = state.online.motd;
+    const prevError = state.online.error;
+    const prevFeaturesSig = state.online.features.join(',');
+    const nextFeatures = status.features || [];
+    const nextFeaturesSig = nextFeatures.join(',');
     state.online.connected = status.connected;
     state.online.streamMode = status.streamMode || (status.connected ? 'ws' : 'offline');
     if (status.lobbyUrl) state.online.lobbyUrl = status.lobbyUrl;
     state.online.playerId = status.playerId;
     state.online.nickname = status.nickname;
     state.online.account = status.account;
-    state.online.features = status.features || [];
+    state.online.features = nextFeatures;
     state.online.motd = status.motd;
     state.online.error = status.error;
 
@@ -2673,7 +2715,20 @@ export function createOnlineController(deps: OnlineControllerDeps) {
       state.online.liveRunning = [];
       state.online.resumableMatch = null;
     }
-    renderAll();
+    const onlyStreamModeChanged =
+      prevConnected === status.connected &&
+      prevPlayerId === status.playerId &&
+      prevNick === status.nickname &&
+      prevUrl === state.online.lobbyUrl &&
+      prevAccount === status.account &&
+      prevMotd === status.motd &&
+      prevError === status.error &&
+      prevFeaturesSig === nextFeaturesSig;
+    if (onlyStreamModeChanged && state.subTab !== 'profile') {
+      applyLiveTickDomPatches({});
+    } else {
+      renderAll();
+    }
   }
 
   function applyLobbySnapshot(snap: LobbySnapshotEvent): void {
@@ -2697,6 +2752,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
 
     if (state.online.connected && !state.online.room.inRoom && state.queuedRunningIds.size > 0) {
       for (const ch of state.online.liveChannels) {
+        if (ch.other_version) continue;
         const matchedKey = state.queuedRunningIds.has(ch.id)
           ? ch.id
           : state.queuedRunningIds.has(ch.name)
@@ -2726,7 +2782,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
         }
       }
     }
-    renderAll();
+    applyLiveTickDomPatches({ snapshotDirty: true });
   }
 
   // Keep the season selector and its rows together, even if an earlier
@@ -2779,6 +2835,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     }
     const requestedUrl = state.online.lobbyUrl;
     state.online.catalogLoading = true;
+    let fetchedCatalog = false;
     if (!silent) renderAll();
     try {
       const cat = await fetchOnlineMapCatalog(requestedUrl, state.engine.veraBin);
@@ -2786,6 +2843,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
       if (cat) {
         state.online.catalog = cat;
         state.online.catalogLastFailedMs = 0;
+        fetchedCatalog = true;
       } else {
         state.online.catalogLastFailedMs = Date.now();
       }
@@ -2807,7 +2865,14 @@ export function createOnlineController(deps: OnlineControllerDeps) {
       }
     } finally {
       state.online.catalogLoading = false;
-      renderAll();
+      const stageUsesCatalog =
+        state.subTab === 'maps' ||
+        state.subTab === 'lobbies' ||
+        state.subTab === 'watch' ||
+        state.subTab === 'replays';
+      if (!silent || state.subTab === 'maps' || (fetchedCatalog && stageUsesCatalog)) {
+        renderAll();
+      }
     }
   }
 

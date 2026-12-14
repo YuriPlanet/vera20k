@@ -1894,10 +1894,10 @@ impl App {
         // A slow PC's planned picture cost is paid every pass, drawn or not: a
         // hidden spawn window's passes seldom draw, and a slow GPU never
         // skips. The fixed switch's is paid by drawn pictures only.
-        let slow = crate::app::cncnet::SpawnSlowPc::of(&state.external_launch);
-        crate::app::cncnet::SpawnSlowPc::spend(slow.draw);
+        let slow = crate::app::spawn_launch::SpawnSlowPc::of(&state.external_launch);
+        crate::app::spawn_launch::SpawnSlowPc::spend(slow.draw);
         if matches!(pass, FramePass::Draw) {
-            crate::app::cncnet::SpawnSlowPc::spend(slow.drawn);
+            crate::app::spawn_launch::SpawnSlowPc::spend(slow.drawn);
         }
         #[cfg(feature = "telemetry-dashboard")]
         crate::app::telemetry_capture::synchronize_observer(
@@ -2783,7 +2783,7 @@ impl App {
             GameScreen::MainMenu => {
                 use crate::app::frontend::{
                     campaign_shell_render, load_saved_game_render, main_menu_shell_render,
-                    menu_page_render, mods_render, movies_credits_render,
+                    menu_page_render, mods_render, movies_credits_render, play_profiles_render,
                     shell_chrome::ShellSlideKind, shell_transition,
                     skirmish_shell_render as skirmish, wol_welcome_render,
                 };
@@ -2877,6 +2877,34 @@ impl App {
                             texture,
                         )?
                         .then_some(PresentedShell::Mods)
+                    }
+                    ScreenPage::PlayProfiles => {
+                        let exit_wave = shell_transition::shell_exit_wave(
+                            &state.frontend.shell_exit,
+                            ShellSlideKind::PlayProfiles,
+                        )
+                        .cloned();
+                        play_profiles_render::render_play_profiles_page(
+                            &mut state.platform,
+                            &state.renderer,
+                            &mut state.shell_art,
+                            &mut state.frontend.chrome,
+                            &state.frontend.play_profiles,
+                            state.frontend.skirmish_shell_state.session(),
+                            exit_wave.as_ref(),
+                            &mut state.dialogs,
+                            &state.shell_layout,
+                            &mut state.match_state.input,
+                            &state.match_state.match_presentation,
+                            cursor_ctx,
+                            rules,
+                            &state.process_assets,
+                            &state.strings,
+                            &state.settings,
+                            encoder,
+                            texture,
+                        )?
+                        .then_some(PresentedShell::Other)
                     }
                     ScreenPage::Campaign => {
                         let exit_wave = shell_transition::shell_exit_wave(

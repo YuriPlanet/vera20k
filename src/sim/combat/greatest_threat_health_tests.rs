@@ -46,16 +46,32 @@ fn native_health_term_spills_and_retaliation_predicates_preserve_nonfinite_value
     }
     let comparisons = corpus["retaliation_comparisons"].as_array().unwrap();
     assert_eq!(comparisons.len(), 49);
+    let mut equal = 0;
     for row in comparisons {
+        let (current, attacker) = (
+            ScoreX87::load_f64(bits(row, "current_bits")),
+            ScoreX87::load_f64(bits(row, "attacker_bits")),
+        );
+        let refuse = row["refuse"].as_bool().unwrap();
         assert_eq!(
-            super::super::combat_targeting::retaliation_score_refuses(
-                ScoreX87::load_f64(bits(row, "current_bits")),
-                ScoreX87::load_f64(bits(row, "attacker_bits"))
-            ),
-            row["refuse"].as_bool().unwrap(),
+            super::super::combat_targeting::retaliation_score_refuses(current, attacker, false),
+            refuse,
+            "{row}"
+        );
+        // Fix Original Gameplay Bugs refuses an equal score too and changes
+        // nothing else.
+        let is_equal = ScoreX87::compare(
+            attacker,
+            ScoreX87::load_f64(ScoreX87::store_f64_masked_chop(current)),
+        ) == MaskedX87Ordering::Equal;
+        equal += usize::from(is_equal);
+        assert_eq!(
+            super::super::combat_targeting::retaliation_score_refuses(current, attacker, true),
+            refuse || is_equal,
             "{row}"
         );
     }
+    assert!(equal > 0, "the corpus compares equal scores");
 }
 
 #[test]

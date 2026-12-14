@@ -301,6 +301,7 @@ impl GameEntity {
     #[inline]
     pub fn ai_frozen(&self, status: crate::sim::entity_store::HotStatus) -> bool {
         status.is_warped_out()
+            || self.seldom.warp_in_extra_delay.get() > 0
             || (matches!(
                 self.category(),
                 EntityCategory::Unit | EntityCategory::Aircraft
@@ -312,7 +313,10 @@ impl GameEntity {
     /// turn may skip this prologue only when it has no warp work at all.
     #[inline]
     pub(crate) fn needs_warp_ai(&self, status: crate::sim::entity_store::HotStatus) -> bool {
-        self.temporal.chain_head().is_some() || status.is_warped_out() || self.is_warping_in()
+        self.temporal.chain_head().is_some()
+            || status.is_warped_out()
+            || self.seldom.warp_in_extra_delay.get() > 0
+            || self.is_warping_in()
     }
 
     /// `TechnoClass+0x271` (vtable `+0x1D8`, `0x0070C5C0`): the teleport's
@@ -1080,12 +1084,31 @@ impl Simulation {
         } else {
             None
         };
-        let warp_away = match warp_combat {
-            Some(combat) => combat.temporal_warp_away(&rules.general.warp_away.name),
-            None => Some(rules.general.warp_away.name.as_str()),
+        // Phobos `TechnoTypeExt::WarpAway` overrides Ares' warhead anim.
+        let type_warp_away = self
+            .substrate
+            .entities
+            .get(target)
+            .and_then(|entity| self.interner.object_type(entity.type_ref(), rules))
+            .and_then(|object| object.warp_away_anims(rules))
+            .map(|list| {
+                let index = self
+                    .scenario_rng
+                    .next_range_u32_inclusive(0, list.len() as u32 - 1)
+                    as usize;
+                list[index].clone()
+            });
+        let warp_away = match type_warp_away {
+            Some(name) => Some(name),
+            None => match warp_combat {
+                Some(combat) => combat
+                    .temporal_warp_away(&rules.general.warp_away.name)
+                    .map(str::to_owned),
+                None => Some(rules.general.warp_away.name.clone()),
+            },
         };
         if let Some(entity) = self.substrate.entities.get(target)
-            && let Some(warp_away) = warp_away
+            && let Some(warp_away) = warp_away.as_deref()
         {
             let location = location_coord(entity);
             spawn_once_anim(
@@ -1196,6 +1219,7 @@ impl Simulation {
                 &self.map.resolved_terrain,
                 &self.map.shared_cell_dummy,
                 self.map.overlay_grid.as_ref(),
+                self.map.zone_grid.as_ref(),
                 &self.ares_tunnels,
                 self.session.binary_frame(),
                 target,
@@ -1430,9 +1454,7 @@ fn ares_health_factor_warp(
     else {
         return warp;
     };
-    let health = entities
-        .health(target)
-        .map_or(0, |health| health.current());
+    let health = entities.health(target).map_or(0, |health| health.current());
     let one = || X87::load_f64(NativeF64Bits::ONE);
     let factor = X87::mul(
         X87::sub(
@@ -2030,11 +2052,21 @@ impl Simulation {
                 return true;
             }
         }
-        if !self
+        // Phobos `FootExt::UpdateWarpInDelay` runs from `FootClass_AI`'s tail
+        // (`0x004DA54E`), after the object's AI. A live `LastWarpInDelay`
+        // therefore freezes that frame and the tail then takes one, so the
+        // object resumes on the frame after the count reaches zero.
+        let extra_frozen = self
             .substrate
             .entities
-            .get_with_status(id)
-            .is_some_and(|(entity, status)| entity.ai_frozen(status))
+            .get_mut(id)
+            .is_some_and(|entity| entity.seldom.warp_in_extra_delay.take_frame());
+        if !extra_frozen
+            && !self
+                .substrate
+                .entities
+                .get_with_status(id)
+                .is_some_and(|(entity, status)| entity.ai_frozen(status))
         {
             return false;
         }
@@ -2151,7 +2183,7 @@ fn warp_foot_sparkle(
         return;
     };
     if !(status.is_warped_out() || entity.is_warping_in())
-        || !sparkle_frame(session.binary_frame(), 0)
+        || !sparkle_frame(session.binary_frame(), 0, sparkle_period(rules))
     {
         return;
     }
@@ -2228,72 +2260,104 @@ fn temporal_building_sparkle(
         return;
     };
     let frame = session.binary_frame();
+    let period = sparkle_period(rules);
     let location = location_coord(entity);
     let name = &rules.general.chrono_sparkle1.name;
-    let ports = object.max_number_occupants;
-    if ports == 0 {
-        if sparkle_frame(frame, 0) {
-            spawn_once_anim(
-                object_placement_scope_depth,
-                substrate,
-                interner,
-                terrain_objects,
-                ore_growth_config,
-                ore_growth_state,
-                session,
-                rng,
-                native_unique_ids_slot,
-                lifecycle_test_events,
-                sounds,
-                projectiles,
-                waves,
-                resolved_terrain,
-                shared_cell_dummy,
-                overlay_grid,
-                smudge_grid_slot,
-                dirty_cells,
-                alpha_shapes,
-                name,
-                location,
-                None,
-                rules,
-            );
+    // Phobos `ChronoSparkleBuildingDisplayPositions`; stock shows every port of
+    // a building with `MaxNumberOccupants > 0`, which is the `occupantslots`
+    // default, and only the building itself otherwise.
+    let positions = if rules.phobos() {
+        rules
+            .general
+            .phobos_chrono_sparkle_building_display_positions
+    } else {
+        0x4
+    };
+    let display_on_building = positions & 0x1 != 0;
+    let display_on_occupants = positions & 0x2 != 0;
+    let display_on_slots = positions & 0x4 != 0;
+    let max_ports = crate::rules::art_data::MUZZLE_FLASH_SLOTS as u32;
+    let occupant_count = if display_on_slots {
+        object.max_number_occupants.min(max_ports)
+    } else {
+        (entity.passenger_role().occupants().count() as u32).min(max_ports)
+    };
+    let show_occupy = occupant_count > 0 && (display_on_occupants || display_on_slots);
+    // Phobos draws the building's sparkle at `GetCenterCoords`, the
+    // foundation centre; stock uses the Object Location (its north-west
+    // cell's centre). Read it before any spawn borrows the substrate again.
+    let building_coord = if rules.phobos() {
+        let [x, y] = crate::sim::movement::ground_pose::object_center_xy(entity);
+        AnimWorldCoord {
+            x,
+            y,
+            z: location.z,
         }
-        return;
+    } else {
+        location
+    };
+    if show_occupy {
+        for port in 0..occupant_count as usize {
+            if !sparkle_frame(frame, port as u32, period) {
+                continue;
+            }
+            if let Some(coord) =
+                occupant_port_coord(&substrate.entities, &*interner, id, port, rules)
+            {
+                spawn_once_anim(
+                    object_placement_scope_depth,
+                    substrate,
+                    interner,
+                    terrain_objects,
+                    ore_growth_config,
+                    ore_growth_state,
+                    session,
+                    rng,
+                    native_unique_ids_slot,
+                    lifecycle_test_events,
+                    sounds,
+                    projectiles,
+                    waves,
+                    resolved_terrain,
+                    shared_cell_dummy,
+                    overlay_grid,
+                    smudge_grid_slot,
+                    dirty_cells,
+                    alpha_shapes,
+                    name,
+                    coord,
+                    Some(PORT_ANIM_Z_ADJUST),
+                    rules,
+                );
+            }
+        }
     }
-    for port in 0..ports {
-        if !sparkle_frame(frame, port) {
-            continue;
-        }
-        if let Some(coord) =
-            occupant_port_coord(&substrate.entities, &*interner, id, port as usize, rules)
-        {
-            spawn_once_anim(
-                object_placement_scope_depth,
-                substrate,
-                interner,
-                terrain_objects,
-                ore_growth_config,
-                ore_growth_state,
-                session,
-                rng,
-                native_unique_ids_slot,
-                lifecycle_test_events,
-                sounds,
-                projectiles,
-                waves,
-                resolved_terrain,
-                shared_cell_dummy,
-                overlay_grid,
-                smudge_grid_slot,
-                dirty_cells,
-                alpha_shapes,
-                name,
-                coord,
-                Some(PORT_ANIM_Z_ADJUST),
-                rules,
-            );
-        }
+    if (!show_occupy || display_on_building) && sparkle_frame(frame, 0, period) {
+        spawn_once_anim(
+            object_placement_scope_depth,
+            substrate,
+            interner,
+            terrain_objects,
+            ore_growth_config,
+            ore_growth_state,
+            session,
+            rng,
+            native_unique_ids_slot,
+            lifecycle_test_events,
+            sounds,
+            projectiles,
+            waves,
+            resolved_terrain,
+            shared_cell_dummy,
+            overlay_grid,
+            smudge_grid_slot,
+            dirty_cells,
+            alpha_shapes,
+            name,
+            building_coord,
+            None,
+            rules,
+        );
     }
 }
 
@@ -2426,9 +2490,29 @@ fn take_idle_trace() -> Vec<u64> {
     IDLE_TRACE.with(|trace| std::mem::take(&mut *trace.borrow_mut()))
 }
 
-/// `(frame + phase) % 24 == 0` under the native signed IDIV.
-fn sparkle_frame(frame: u32, phase: u32) -> bool {
-    (frame as i32).wrapping_add(phase as i32) % SPARKLE_PERIOD_FRAMES == 0
+/// Phobos `ChronoSparkleDisplayDelay` with the stock 24-frame cadence when the
+/// extension is off; a non-positive authored value is refused so the modulo
+/// cannot divide by zero.
+fn sparkle_period(rules: &RuleSet) -> i32 {
+    if rules.phobos() {
+        rules.general.phobos_chrono_sparkle_display_delay.max(1)
+    } else {
+        SPARKLE_PERIOD_FRAMES
+    }
+}
+
+/// Test hook for the clamped Phobos sparkle cadence.
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) fn sparkle_period_for_test(rules: &RuleSet) -> i32 {
+    sparkle_period(rules)
+}
+
+/// `(frame + phase) % period == 0` under the native signed IDIV.
+fn sparkle_frame(frame: u32, phase: u32, period: i32) -> bool {
+    (frame as i32)
+        .wrapping_add(phase as i32)
+        .wrapping_rem(period.max(1))
+        == 0
 }
 
 /// `ObjectClass+0x9C` Location, the coordinate WarpAway and the sparkle use.

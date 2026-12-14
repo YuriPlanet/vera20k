@@ -131,6 +131,12 @@ impl BunkerLinks {
 /// a parasite (`+0x694`, `0x0070FBAF..0x0070FBC3`). For a Foot the weapon
 /// test is [`crate::sim::combat::combat_weapon::is_armed`]'s.
 ///
+/// Phobos `0x70FB73 FootClass_IsBunkerableNow_Dehardcode` runs instead while
+/// Phobos plays: after `Bunkerable=` and the parasite gate, the type's
+/// `Locomotor=` must be Drive/Walk/Tunnel/Teleport/Jumpjet, and a
+/// `BunkerableAnyway=` Vehicle skips the turret, weapon and non-Hover
+/// `SpeedType` checks above.
+///
 /// Native callers: the bunker's radio receiver (`0x0043C512`, CAN_LOAD's
 /// Bunker arm in [`crate::sim::radio::receive::can_load`]; `0x0043C86A`)
 /// and `FootClass::EnterTankBunker` (`0x004DFF4F`,
@@ -148,11 +154,29 @@ pub fn can_auto_deploy_here(
     let Some(obj) = interner.object_type(unit.type_ref(), rules) else {
         return false;
     };
-    obj.bunkerable
-        && obj.has_turret
+    if !obj.bunkerable || unit.parasite.eater().is_some() {
+        return false;
+    }
+    if rules.phobos() {
+        // Phobos checks the type's primary Locomotor CLSID, not the active
+        // locomotor a temporary override may have installed.
+        if !matches!(
+            obj.locomotor,
+            crate::rules::locomotor_type::LocomotorKind::Drive
+                | crate::rules::locomotor_type::LocomotorKind::Walk
+                | crate::rules::locomotor_type::LocomotorKind::Tunnel
+                | crate::rules::locomotor_type::LocomotorKind::Teleport
+                | crate::rules::locomotor_type::LocomotorKind::Jumpjet
+        ) {
+            return false;
+        }
+        if obj.bunkerable_anyway {
+            return true;
+        }
+    }
+    obj.has_turret
         && crate::sim::combat::combat_weapon::is_armed(unit, obj, entities, rules, interner)
         && obj.speed_type != crate::rules::locomotor_type::SpeedType::Hover
-        && unit.parasite.eater().is_none()
 }
 
 impl Simulation {
@@ -472,21 +496,44 @@ pub(crate) fn release_normal(
     }
     #[cfg(test)]
     release_tests::record(&sim.substrate.entities, building_id, unit_id, "unit-link");
-    power_and_force_release(
-        sim.playfield_bounds(),
-        sim.playfield_size_height(),
-        &mut sim.substrate,
-        &sim.map.path_grid,
-        &sim.map.resolved_terrain,
-        &sim.map.shared_cell_dummy,
-        sim.map.overlay_grid.as_ref(),
-        building_id,
-        unit_id,
+    // Phobos 0x4596EC: a discrete centre cell ejects the unit without Power_On
+    // or the Force_Track toward the building centre, then skips to 0x45980D.
+    // The destination and Move order below stay the native release tail.
+    let odd_foundation = crate::sim::docking::bunker_install::has_odd_foundation(
+        &sim.substrate.entities,
+        &sim.interner,
         rules,
+        building_id,
     );
+    if !odd_foundation {
+        power_and_force_release(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &mut sim.substrate,
+            &sim.map.path_grid,
+            &sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
+            sim.map.overlay_grid.as_ref(),
+            building_id,
+            unit_id,
+            rules,
+        );
+    }
     sim.apply_call_follow_ups(rules, effects);
     //4597FA: the class setter (vt+0x480) with its queue flag set, so the Foot
     //setter's tail runs too.
+    let movement_zone = if odd_foundation {
+        sim.substrate
+            .entities
+            .get(unit_id)
+            .and_then(|unit| sim.interner.object_type(unit.type_ref(), rules))
+            .map_or(
+                crate::rules::locomotor_type::MovementZone::Normal,
+                |object| object.movement_zone,
+            )
+    } else {
+        crate::rules::locomotor_type::MovementZone::Normal
+    };
     if let Some(cell) = bunker_exit_cell(
         sim.playfield_bounds(),
         sim.playfield_size_height(),
@@ -502,7 +549,9 @@ pub(crate) fn release_normal(
         sim.session.binary_frame(),
         building_id,
         unit_id,
+        movement_zone,
         rules,
+        odd_foundation,
     ) {
         sim.set_unit_destination(
             unit_id,
@@ -588,6 +637,7 @@ impl Simulation {
             &self.map.resolved_terrain,
             &self.map.shared_cell_dummy,
             self.map.overlay_grid.as_ref(),
+            self.map.zone_grid.as_ref(),
             &self.ares_tunnels,
             self.session.binary_frame(),
             building_id,
@@ -599,7 +649,10 @@ impl Simulation {
 /// Sell/death/Temporal release4593A0. The caller's reciprocal bunker link
 /// gates Power_On, building-center(-128,+128,Z) Force_Track71, owner speed1,
 /// unit-link clear, building-link clear, then BREAK to radio slot0, in that
-/// order. It does not change coordinates/facing, queue Move, or reveal a unit.
+/// order. A stock bunker does not change coordinates/facing, queue Move, or
+/// reveal a unit. Phobos 0x4593C7 instead ejects an occupant of an odd-width
+/// bunker to the nearby passable cell of EmptyBunker's seed and queues Move,
+/// skipping Power_On and Force_Track; both links and the BREAK still follow.
 /// Evidence: `.local/track-release-native.md` and bunker-release-native.txt.
 pub(crate) fn release_sell_destroy(
     playfield_bounds: Option<PlayfieldBounds>,
@@ -614,6 +667,7 @@ pub(crate) fn release_sell_destroy(
     resolved_terrain: &Option<crate::map::resolved_terrain::ResolvedTerrainGrid>,
     shared_cell_dummy: &SharedCellDummy,
     overlays: Option<&OverlayGrid>,
+    zone_grid: Option<&ZoneGrid>,
     ares_tunnels: &AresTunnels,
     binary_frame: u32,
     building_id: u64,
@@ -629,18 +683,47 @@ pub(crate) fn release_sell_destroy(
     if !is_release_unit(&substrate.entities, unit_id) {
         return;
     }
-    power_and_force_release(
-        playfield_bounds,
-        playfield_size_height,
-        substrate,
-        path_grid_slot,
-        resolved_terrain,
-        shared_cell_dummy,
-        overlays,
-        building_id,
-        unit_id,
+    // Phobos 0x4593C7: an odd foundation ejects the unit to a nearby cell and
+    // queues Move, skipping Power_On and Force_Track to the building centre;
+    // the hook resumes at 0x459450, which still clears both links and breaks
+    // the radio contact.
+    let odd_foundation = crate::sim::docking::bunker_install::has_odd_foundation(
+        &substrate.entities,
+        interner,
         rules,
+        building_id,
     );
+    if odd_foundation {
+        queue_odd_foundation_eject(
+            playfield_bounds,
+            playfield_size_height,
+            substrate,
+            interner,
+            terrain_objects,
+            houses,
+            path_grid_slot,
+            resolved_terrain,
+            overlays,
+            zone_grid,
+            binary_frame,
+            building_id,
+            unit_id,
+            rules,
+        );
+    } else {
+        power_and_force_release(
+            playfield_bounds,
+            playfield_size_height,
+            substrate,
+            path_grid_slot,
+            resolved_terrain,
+            shared_cell_dummy,
+            overlays,
+            building_id,
+            unit_id,
+            rules,
+        );
+    }
     if let Some(u) = substrate.entities.get_mut(unit_id) {
         u.bunker.link = BunkerLink::None;
     }
@@ -672,6 +755,96 @@ fn is_release_unit(entities: &EntityStore, unit_id: u64) -> bool {
     entities
         .get(unit_id)
         .is_some_and(|unit| unit.category() == EntityCategory::Unit)
+}
+
+/// Phobos `EjectBunkeredUnit`: seed `GetMapCoords() + (-1, +1)`, find the
+/// nearest cell passable for the unit's `SpeedType=`, publish it as the unit's
+/// destination and queue Move. The caller has already decided this bunker has
+/// a discrete centre cell and must not Force_Track the unit.
+#[allow(clippy::too_many_arguments)]
+fn queue_odd_foundation_eject(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    houses: &Houses,
+    path_grid_slot: &Option<std::sync::Arc<PathGrid>>,
+    resolved_terrain: &Option<crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    zone_grid: Option<&ZoneGrid>,
+    binary_frame: u32,
+    building_id: u64,
+    unit_id: u64,
+    rules: &RuleSet,
+) {
+    let movement_zone = substrate
+        .entities
+        .get(unit_id)
+        .and_then(|unit| interner.object_type(unit.type_ref(), rules))
+        .map_or(
+            crate::rules::locomotor_type::MovementZone::Normal,
+            |object| object.movement_zone,
+        );
+    let Some(cell) = bunker_exit_cell(
+        playfield_bounds,
+        playfield_size_height,
+        &substrate.occupancy,
+        &substrate.raw_cell_occupation,
+        &substrate.entities,
+        interner,
+        terrain_objects,
+        zone_grid,
+        path_grid_slot.as_deref(),
+        resolved_terrain.as_ref(),
+        overlays,
+        binary_frame,
+        building_id,
+        unit_id,
+        movement_zone,
+        rules,
+        true,
+    ) else {
+        return;
+    };
+    let unit_death_counter = substrate
+        .entities
+        .unit_death_counter(unit_id)
+        .unwrap_or_default();
+    let coord = crate::sim::movement::navcom::target_cell_coord(
+        cell.0,
+        cell.1,
+        resolved_terrain
+            .as_ref()
+            .map(crate::map::resolved_terrain::NativeCellQuery::canonical)
+            .as_ref(),
+    );
+    let Some((unit, status)) = substrate.entities.get_mut_with_status(unit_id) else {
+        return;
+    };
+    crate::sim::movement::navcom::set_destination_internal_coord(
+        unit,
+        *status,
+        unit_death_counter,
+        crate::sim::components::NavTargetRef::cell(cell.0, cell.1),
+        coord,
+        resolved_terrain.as_ref(),
+        binary_frame,
+    );
+    let _ = mission_queue_exact(
+        &substrate.occupancy,
+        &mut substrate.entities,
+        &substrate.miners,
+        interner,
+        houses,
+        resolved_terrain.as_ref(),
+        binary_frame,
+        unit_id,
+        MissionId::from_known(MissionType::Move),
+        0,
+        binary_frame,
+        &LiveReadyInputProvider { rules },
+    );
 }
 
 /// The forced head commits to the bunker's exit cell; `Force_Track`'s crate
@@ -1158,7 +1331,9 @@ pub(super) fn reset_bunker_idle(substrate: &mut ObjectSubstrate, building_id: u6
 /// `0x0045979D..0x004597DD` are the plain shape: the occupant's `Type+0x67C`
 /// SpeedType, zone -1, MovementZone Normal, 1x1, bridges allowed and a
 /// zeroed target. A failed search is the zero cell, which the caller still
-/// takes as the destination (`0x004597E8..0x004597FA`).
+/// takes as the destination (`0x004597E8..0x004597FA`). Phobos' odd-foundation
+/// eject reuses this seed and search with the unit type's MovementZone and
+/// keeps the seed target when no cell passes.
 fn bunker_exit_cell(
     playfield_bounds: Option<PlayfieldBounds>,
     playfield_size_height: Option<i32>,
@@ -1174,9 +1349,10 @@ fn bunker_exit_cell(
     binary_frame: u32,
     building_id: u64,
     unit_id: u64,
+    movement_zone: crate::rules::locomotor_type::MovementZone,
     rules: &RuleSet,
+    fallback_to_seed: bool,
 ) -> Option<(u16, u16)> {
-    use crate::rules::locomotor_type::MovementZone;
     use crate::sim::find_nearby_cell::{NearbyArgs, NearbyFootprint, PassabilityArgs};
     let building = entities.get(building_id)?;
     let unit = entities.get(unit_id)?;
@@ -1185,6 +1361,20 @@ fn bunker_exit_cell(
         i32::from((building.position.rx() as i16).wrapping_sub(1)),
         i32::from((building.position.ry() as i16).wrapping_add(1)),
     );
+    let mut args = NearbyArgs::plain(
+        PassabilityArgs {
+            speed_type,
+            required_zone_id: None,
+            movement_zone,
+            bridge_aware_zone: false,
+        },
+        NearbyFootprint::SINGLE,
+    );
+    if fallback_to_seed {
+        // Phobos' EjectBunkeredUnit passes the same `cell` as NearByLocation's
+        // target; the nearest-to-target pick replaces native's frame-modulo pick.
+        args.target_cell = Some(seed);
+    }
     Some(
         nearby_passable_cell(
             playfield_bounds,
@@ -1199,17 +1389,16 @@ fn bunker_exit_cell(
             overlays,
             binary_frame,
             seed,
-            NearbyArgs::plain(
-                PassabilityArgs {
-                    speed_type,
-                    required_zone_id: None,
-                    movement_zone: MovementZone::Normal,
-                    bridge_aware_zone: false,
-                },
-                NearbyFootprint::SINGLE,
-            ),
+            args,
         )
-        .unwrap_or((0, 0)),
+        .unwrap_or(if fallback_to_seed {
+            (
+                u16::try_from(seed.0).unwrap_or(0),
+                u16::try_from(seed.1).unwrap_or(0),
+            )
+        } else {
+            (0, 0)
+        }),
     )
 }
 
@@ -1326,7 +1515,7 @@ mod tests {
         rules_with_general("", extra)
     }
 
-    fn rules_with_general(general: &str, extra: &str) -> RuleSet {
+    pub(super) fn rules_with_general(general: &str, extra: &str) -> RuleSet {
         RuleSet::from_ini(&IniFile::from_str(&format!(
             "[General]\n{general}\
              [VehicleTypes]\n0=TANK\n1=NOGUN\n2=NOTURRET\n3=HOVER\n4=NOBUNKER\n\n\
@@ -1531,6 +1720,65 @@ mod tests {
             7,
             &rules
         ));
+    }
+
+    /// Phobos `0x70FB73`: a Vehicle with `Bunkerable=` and
+    /// `BunkerableAnyway=yes` skips the stock turret, weapon and SpeedType
+    /// checks, but its type Locomotor must still be one of the five the hook
+    /// allows and a parasite still refuses it.
+    #[cfg(tests_sim_c_g)]
+    #[test]
+    fn bunkerable_anyway_bypasses_only_the_static_admission_checks() {
+        let rules = RuleSet::from_ini(&IniFile::from_str(
+            "[General]\n\
+             [VehicleTypes]\n0=ANYWAY\n1=ANYWAY_HOVERLOCO\n2=ANYWAY_NOBUNK\n3=NOANY\n\n\
+             [InfantryTypes]\n\n[AircraftTypes]\n\n\
+             [BuildingTypes]\n0=NATBNK\n\n\
+             [ANYWAY]\nStrength=400\nArmor=heavy\nSpeed=6\nTurret=no\nPrimary=120mm\n\
+             SpeedType=Hover\nBunkerableAnyway=yes\n\n\
+             [ANYWAY_HOVERLOCO]\nStrength=400\nArmor=heavy\nSpeed=6\nTurret=no\nPrimary=120mm\n\
+             SpeedType=Hover\nBunkerableAnyway=yes\n\
+             Locomotor={4A582742-9839-11D1-B709-00A024DDAFD1}\n\n\
+             [ANYWAY_NOBUNK]\nStrength=400\nArmor=heavy\nSpeed=6\nTurret=no\nPrimary=120mm\n\
+             Bunkerable=no\nBunkerableAnyway=yes\n\n\
+             [NOANY]\nStrength=400\nArmor=heavy\nSpeed=6\nTurret=no\nPrimary=120mm\n\n\
+             [NATBNK]\nStrength=1000\nArmor=heavy\nBunker=yes",
+        ))
+        .expect("rules parse");
+        assert!(
+            rules.phobos(),
+            "BunkerableAnyway= switches the Phobos path on"
+        );
+        let mut sim = Simulation::new();
+        for (id, type_name, admitted) in [
+            (1, "ANYWAY", true),
+            (2, "ANYWAY_HOVERLOCO", false),
+            (3, "ANYWAY_NOBUNK", false),
+            (4, "NOANY", false),
+        ] {
+            spawn_tank(
+                &mut sim.substrate.entities,
+                &mut sim.interner,
+                id,
+                "Americans",
+                type_name,
+            );
+            assert_eq!(
+                can_auto_deploy_here(&sim.substrate.entities, &sim.interner, id, &rules),
+                admitted,
+                "{type_name}"
+            );
+        }
+        sim.substrate
+            .entities
+            .get_mut(1)
+            .unwrap()
+            .parasite
+            .set_eater_for_test(Some(99));
+        assert!(
+            !can_auto_deploy_here(&sim.substrate.entities, &sim.interner, 1, &rules),
+            "a parasite still refuses BunkerableAnyway="
+        );
     }
 
     #[cfg(tests_sim_c_g)]
@@ -2364,6 +2612,7 @@ mod tests {
             &sim.map.resolved_terrain,
             &sim.map.shared_cell_dummy,
             sim.map.overlay_grid.as_ref(),
+            sim.map.zone_grid.as_ref(),
             &sim.ares_tunnels,
             sim.session.binary_frame(),
             2,
@@ -2373,6 +2622,60 @@ mod tests {
             sim.bunker_wall_events.is_empty(),
             "sell/destroy teardown emits no wall anim (UndockUnit)"
         );
+    }
+
+    /// A Magnetron's beam that lands on a tank in a Tank Bunker. Assign_Target
+    /// turns an IsLocomotor weapon's bunkered target into its bunker
+    /// (`0x006FCE4B..0x006FCEB5`), but the detonation's locomotor arm refuses
+    /// only a unit still in its war factory (`0x0046953E..0x004695E6`), so a
+    /// tank that entered the bunker while a Magnetron aimed at it is lifted
+    /// out with its bunker link kept. Under Fix Original
+    /// Gameplay Bugs (`RuleSet::refuses_lift_from_bunker`) the arm refuses a
+    /// bunkered unit as it does one in its factory, as Phobos's fix (hook
+    /// `0x46954C`).
+    #[test]
+    fn fix_original_bugs_keeps_a_bunkered_tank_from_a_magnetron_lift() {
+        use crate::sim::locomotor_lift::LocomotorShotTarget;
+        for fix in [false, true] {
+            let mut sim = installed_sim();
+            let mut rules = rules();
+            rules.general.fix_original_bugs = fix;
+            spawn_tank(
+                &mut sim.substrate.entities,
+                &mut sim.interner,
+                4,
+                "Russians",
+                "TANK",
+            );
+            sim.locomotor_detonation(
+                4,
+                LocomotorShotTarget::Object(1),
+                1000,
+                crate::rules::locomotor_type::LocomotorKind::Jumpjet,
+                &crate::rules::jumpjet_params::JumpjetOverride::default(),
+                &rules,
+                None,
+                &mut FrameEffects::default(),
+            );
+            let held = sim.substrate.entities.get(4).unwrap().lift.target();
+            if fix {
+                assert_eq!(held, None, "on: the bunkered tank is not lifted");
+                assert_eq!(
+                    sim.substrate.entities.get(1).unwrap().bunker.link(),
+                    BunkerLink::Installed(2)
+                );
+                assert_eq!(
+                    sim.substrate.entities.get(2).unwrap().bunker.occupant(),
+                    Some(1)
+                );
+            } else {
+                assert_eq!(
+                    held,
+                    Some(1),
+                    "off: the original lifts it out of its bunker"
+                );
+            }
+        }
     }
 }
 

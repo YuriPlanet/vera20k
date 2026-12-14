@@ -136,6 +136,7 @@ pub mod app {
         pub mod options;
         pub mod options_profile;
         pub mod phobos_settings;
+        pub mod play_profiles;
         pub mod profile_file;
         pub mod rules_profile;
         #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
@@ -144,7 +145,7 @@ pub mod app {
         pub mod wol_profile;
     }
 
-    pub mod phobos_version;
+    pub mod play_profiles;
 
     pub mod presentation {
         pub mod sidebar_surface;

@@ -958,18 +958,19 @@ fn curtain_extra_tint(
     rules: Option<&RuleSet>,
     kind: Option<crate::sim::superweapon::invulnerability::InvulnKind>,
 ) -> i32 {
-    #[cfg(feature = "phobos")]
     if let (Some(rules), Some(kind)) = (rules, kind) {
-        let globals = rules.invulnerability_globals();
-        let extra = match kind {
-            crate::sim::superweapon::invulnerability::InvulnKind::IronCurtain => {
-                globals.iron_curtain_extra_tint
-            }
-            crate::sim::superweapon::invulnerability::InvulnKind::ForceShield => {
-                globals.force_shield_extra_tint
-            }
-        };
-        return (extra * 1000.0) as i32;
+        if rules.phobos() {
+            let globals = rules.invulnerability_globals();
+            let extra = match kind {
+                crate::sim::superweapon::invulnerability::InvulnKind::IronCurtain => {
+                    globals.iron_curtain_extra_tint
+                }
+                crate::sim::superweapon::invulnerability::InvulnKind::ForceShield => {
+                    globals.force_shield_extra_tint
+                }
+            };
+            return (extra * 1000.0) as i32;
+        }
     }
     let _ = (rules, kind);
     0
@@ -1019,11 +1020,20 @@ fn effect_light(
     let curtained =
         crate::sim::superweapon::invulnerability::is_invulnerable(state.curtain, state.frame);
     let tinted = if curtained || state.airstrike_active {
-        let iron = state.curtain.map_or(flashed, |curtain| {
-            curtain
-                .effect_tint_intensity(flashed, state.frame as i32)
-                .wrapping_add(state.curtain_extra)
-        });
+        let curtain_tint = curtained || (state.building && state.airstrike_active);
+        let iron = if curtain_tint {
+            state.curtain.map_or(flashed, |curtain| {
+                curtain
+                    .effect_tint_intensity(flashed, state.frame as i32)
+                    .wrapping_add(state.curtain_extra)
+            })
+        } else {
+            // A spent curtain keeps its `InvulnerabilityState` only until the
+            // next cleanup. A building's draw still reads its curtain phase
+            // with an airstrike tint (`draw_curtain_arm`), but a unit's and
+            // aircraft's arms do not, so those must not inherit the extra.
+            flashed
+        };
         state
             .airstrike
             .effect_tint_intensity(iron, state.frame as i32)

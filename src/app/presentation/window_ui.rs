@@ -223,8 +223,6 @@ pub fn draw_battlefield(
             (white, "tooltip_fill"),
             (white, "tooltip_border"),
             (Some(atlas), "tooltip_text"),
-            (white, "build_text_fill"),
-            (Some(atlas), "build_text_text"),
         ] {
             layer(&mut pass, texture, key, frame);
         }

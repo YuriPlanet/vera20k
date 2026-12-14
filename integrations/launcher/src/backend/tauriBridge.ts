@@ -275,7 +275,6 @@ export interface BuildIdentity {
   network_build: string;
   phobos: boolean;
   npatch: boolean;
-  verax: boolean;
   target: string;
   commit?: string | null;
 }
@@ -889,6 +888,8 @@ export interface LobbyChannelSummary {
   ping: number;
   name: string;
   ex_info: string;
+  other_version?: boolean;
+  version?: string | null;
   room_summary?: {
     map?: string;
     teams?: number[];
@@ -913,6 +914,8 @@ export interface LobbyMatchSummary {
   max_watchers?: number;
   delay_seconds?: number;
   keyed?: boolean;
+  other_version?: boolean;
+  version?: string | null;
   room_summary?: {
     map?: string;
     teams?: number[];

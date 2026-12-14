@@ -2002,6 +2002,21 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
         }
         return;
     }
+    let handled_watcher_offer = pressed
+        && !state.platform.capture.map_picture()
+        && !state.platform.capture.running()
+        && handle_watcher_offer_pointer(
+            &state.platform,
+            &state.renderer,
+            &state.diag,
+            &mut state.frontend,
+            &mut state.match_state,
+            &state.shell_rules,
+            &state.process_assets,
+            &mut state.audio,
+            &state.settings,
+            button,
+        );
     let left_sw_rules_source = crate::app::shell_rules::RulesSource::of(
         state.frontend.chrome.shell_route(),
         state.frontend.chrome.screen(),
@@ -2009,22 +2024,23 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
     let left_sw_frontend = state
         .frontend
         .presentation_view(state.match_state.session_mode());
-    let handled_left_sw = pressed
-        && handle_left_sw_bar_pointer(
-            &state.platform,
-            &state.renderer,
-            &state.diag,
-            left_sw_frontend,
-            &mut state.match_state.presentation_mut(),
-            left_sw_rules_source,
-            &state.shell_rules,
-            &state.process_assets,
-            &state.strings,
-            &mut state.audio.sfx_player,
-            &state.settings,
-            button,
-            pressed,
-        );
+    let handled_left_sw = handled_watcher_offer
+        || (pressed
+            && handle_left_sw_bar_pointer(
+                &state.platform,
+                &state.renderer,
+                &state.diag,
+                left_sw_frontend,
+                &mut state.match_state.presentation_mut(),
+                left_sw_rules_source,
+                &state.shell_rules,
+                &state.process_assets,
+                &state.strings,
+                &mut state.audio.sfx_player,
+                &state.settings,
+                button,
+                pressed,
+            ));
     if !handled_left_sw {
         match chrome_mouse_button(
             &mut state.platform,
@@ -2050,27 +2066,38 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
                 // On pointer release, chrome/minimap captures already ran above;
                 // swallow non-drag releases over the left bar while letting
                 // active tactical/minimap drags release cleanly.
-                let swallow_left_sw_release = !pressed
+                let swallow_overlay_release = !pressed
                     && !state.platform.capture.map_picture()
                     && !state.platform.capture.running()
-                    && state.settings.effective_left_sw_bar()
-                    && state
-                        .match_state
-                        .match_presentation
-                        .sidebar().projection()
-                        .view()
-                        .is_some()
                     && state.match_state.input.captured_cursor().is_none()
                     && !state.match_state.input.minimap_press_active()
-                    && state
+                    && (state
                         .match_state
                         .match_presentation
-                        .sidebar_mut().left_sw_bar_mut()
+                        .sidebar()
+                        .watcher_offer()
                         .contains_point(
                             state.match_state.input.cursor_x(),
                             state.match_state.input.cursor_y(),
-                        );
-                if swallow_left_sw_release {
+                        )
+                        || (state.settings.effective_left_sw_bar()
+                            && state
+                                .match_state
+                                .match_presentation
+                                .sidebar()
+                                .projection()
+                                .view()
+                                .is_some()
+                            && state
+                                .match_state
+                                .match_presentation
+                                .sidebar_mut()
+                                .left_sw_bar_mut()
+                                .contains_point(
+                                    state.match_state.input.cursor_x(),
+                                    state.match_state.input.cursor_y(),
+                                )));
+                if swallow_overlay_release {
                     return;
                 }
                 let mut sounds = UiSounds::default();
@@ -2668,6 +2695,120 @@ pub(crate) fn begin_replay_observer_view(
     ) {
         apply_watch_view_switched(platform, match_state, sfx_player, switched);
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn handle_watcher_offer_pointer(
+    platform: &crate::app::PlatformState,
+    renderer: &crate::app::renderer_state::RendererState,
+    diag: &crate::app::diagnostics::state::DiagnosticsState,
+    frontend: &mut crate::app::frontend::state::FrontendState,
+    match_state: &mut crate::app::match_runtime::state::MatchState,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    process_assets: &crate::app::process_assets::ProcessAssets,
+    audio: &mut crate::app::audio_runtime::AppAudioRuntime,
+    settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
+    button: MouseButton,
+) -> bool {
+    use crate::ui::watcher_offer::WatcherOfferHit;
+    let x = match_state.input.cursor_x();
+    let y = match_state.input.cursor_y();
+    let hit = match_state
+        .match_presentation
+        .sidebar()
+        .watcher_offer()
+        .hit_test(x, y);
+    let Some(hit) = hit else {
+        return false;
+    };
+    if button != MouseButton::Left {
+        return true;
+    }
+    let match_id = match_state
+        .match_presentation
+        .sidebar()
+        .watcher_offer()
+        .match_id()
+        .map(str::to_owned);
+    let mut sounds = UiSounds::default();
+    let mut notice_text = None;
+    match hit {
+        WatcherOfferHit::ToggleBadge => {
+            match_state
+                .match_presentation
+                .sidebar_mut()
+                .watcher_offer_mut()
+                .toggle_panel();
+            sounds.push(crate::app::ui_sound::UiSound::GenericClick);
+        }
+        WatcherOfferHit::Allow { name } => {
+            match_state
+                .match_presentation
+                .sidebar_mut()
+                .watcher_offer_mut()
+                .dismiss_watcher(&name);
+            sounds.push(crate::app::ui_sound::UiSound::GenericClick);
+        }
+        WatcherOfferHit::Kick { name } => {
+            match_state
+                .match_presentation
+                .sidebar_mut()
+                .watcher_offer_mut()
+                .remove_watcher(&name);
+            if let Some(match_id) = match_id.as_deref() {
+                crate::app::shell_wol::kick_watcher(frontend.wol.as_mut(), match_id, &name, false);
+            }
+            notice_text = Some(crate::i18n::tr_fill(
+                "VERA:WatcherKickedHostLine",
+                &[("name", &name)],
+            ));
+            sounds.push(crate::app::ui_sound::UiSound::GenericClick);
+        }
+        WatcherOfferHit::Ban { name } => {
+            match_state
+                .match_presentation
+                .sidebar_mut()
+                .watcher_offer_mut()
+                .remove_watcher(&name);
+            if let Some(match_id) = match_id.as_deref() {
+                crate::app::shell_wol::kick_watcher(frontend.wol.as_mut(), match_id, &name, true);
+            }
+            notice_text = Some(crate::i18n::tr_fill(
+                "VERA:WatcherBannedHostLine",
+                &[("name", &name)],
+            ));
+            sounds.push(crate::app::ui_sound::UiSound::GenericClick);
+        }
+        WatcherOfferHit::PanelBackground => {}
+    }
+    let rules_source = crate::app::shell_rules::RulesSource::of(
+        frontend.chrome.shell_route(),
+        frontend.chrome.screen(),
+    );
+    if let Some(text) = notice_text {
+        let mut ctx = match_state.message_ctx(
+            platform,
+            renderer,
+            diag,
+            frontend,
+            rules_source,
+            shell_rules,
+            settings,
+        );
+        crate::app::input::messages::post_relay_notice(&mut ctx, &mut sounds, &text);
+    }
+    play_ui_sounds(
+        crate::app::shell_rules::active_rules(
+            rules_source,
+            shell_rules,
+            match_state.sim_runtime.rules(),
+        ),
+        process_assets.audio_catalog(),
+        &mut audio.sfx_player,
+        sounds,
+    );
+    platform.window.request_redraw();
+    true
 }
 
 #[cfg(all(test, tests_app_input_d_z))]

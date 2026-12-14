@@ -87,7 +87,7 @@ fn dispatch_deep_link(app: &AppHandle, action: DeepLinkAction) {
     vera_cli::restore_main_window(app);
 }
 
-/// Apply the bundled 20K launcher icon to the macOS Dock and Cmd+Tab switcher
+/// Apply the bundled launcher icon to the macOS Dock and Cmd+Tab switcher
 /// at startup so unbundled `tauri dev` runs also display the launcher logo.
 #[cfg(target_os = "macos")]
 fn set_macos_dock_icon() {
@@ -283,7 +283,7 @@ pub fn run() {
             commands::lobby::lobby_resume_online_match,
         ])
         .build(tauri::generate_context!())
-        .expect("error while building VERA 20000 LAUNCHER")
+        .expect("error while building VERA20K Launcher")
         .run(|app_handle, event| {
             #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Reopen { .. } = event {

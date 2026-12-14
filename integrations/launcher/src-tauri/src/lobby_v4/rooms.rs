@@ -492,11 +492,7 @@ impl LobbyManager {
                     {
                         Ok(_) => last_renew = Instant::now(),
                         Err(e) => {
-                            let low = e.to_ascii_lowercase();
-                            if low.contains("unknown_match")
-                                || low.contains("unauthorized")
-                                || low.contains("http 401")
-                            {
+                            if should_stop_watch_renewal(&e) {
                                 break;
                             }
                             // Transient network/5xx error: retry on next 10s tick
@@ -625,6 +621,9 @@ impl LobbyManager {
                     if let Ok(body) = res.json::<Value>().await {
                         if let Some(chans) = body.get("channels").and_then(|v| v.as_array()) {
                             for ch in chans {
+                                if ch.get("other_version").and_then(Value::as_bool) == Some(true) {
+                                    continue;
+                                }
                                 if let Some(cname) = ch.get("name").and_then(|v| v.as_str()) {
                                     if cname.to_ascii_lowercase() == needle {
                                         return self.join_room(app, cname, "").await;
@@ -1039,4 +1038,14 @@ impl LobbyManager {
             &label,
         )
     }
+}
+
+pub(super) fn should_stop_watch_renewal(err: &str) -> bool {
+    let low = err.to_ascii_lowercase();
+    low.contains("unknown_match")
+        || low.contains("unauthorized")
+        || low.contains("watch_kicked")
+        || low.contains("watch_banned")
+        || low.contains("http 401")
+        || low.contains("http 403")
 }

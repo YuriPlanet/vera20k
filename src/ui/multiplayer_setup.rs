@@ -49,10 +49,14 @@ pub const SEAT_MENU: u16 = 0x7F0F;
 /// VERA-only, the host's, in the team bar: Room size, the most people the
 /// room holds, spectators too.
 pub const ROOM_SIZE: u16 = 0x7F10;
-/// VERA-only, the host's, in the team bar: Auto-ready, shown checked and
-/// disabled. Every VERA guest accepts by itself today; the switch that
-/// lets the host turn it off is a planned room option.
+/// VERA-only, the host's, in the team bar: Auto-ready, whether the room's
+/// guests accept by themselves (docs/en/lobby-protocol.md "Auto-ready").
+/// Checked and greyed in an online room whose lobby cannot carry it: then
+/// every guest accepts by itself, as before.
 pub const AUTO_READY: u16 = 0x7F1E;
+/// VERA-only: over the local guest's own ready star, in a room whose guests
+/// do not accept by themselves; a click accepts or takes the ready back.
+pub const READY_STAR: u16 = 0x7F1F;
 /// VERA-only, in an online room: Lobby, to the public lobby while the room
 /// goes on hidden (docs/en/lobby-protocol.md "Visiting the lobby").
 pub const LOBBY: u16 = 0x7F16;
@@ -708,8 +712,9 @@ pub enum SetupFlavor {
 pub struct SetupDialog {
     pub host: bool,
     pub flavor: SetupFlavor,
-    /// VERA's game room: a guest's game accepts the host's settings by
-    /// itself, so BD and C9 have no Accept button, and C2 and C9 have no
+    /// VERA's game room: a guest's Accept stands where the host's Start
+    /// does and reads Ready once accepted; in a room whose guests accept by
+    /// themselves it only shows that. C2 and C9 have no
     /// Page (chat's `TXT_PAGE_COMMAND` still pages). Speed, credits, units
     /// and the checkboxes move into a Game Options popup, and the roster
     /// lists its players as small plain rows in two columns
@@ -795,9 +800,10 @@ pub const WOL_GUEST_PAGE: MenuPageSpec = MenuPageSpec {
     ],
     back: WOL_BACK,
 };
-/// VERA's game room ([`SetupDialog::modern`]): Game Options takes a guest's
-/// Accept place; a host keeps Choose Map under Start Game, and Game Options
-/// takes the place under it, C2's Page place on WOL.
+/// VERA's game room ([`SetupDialog::modern`]): a guest's Accept takes the
+/// host's Start place and Game Options the host's Choose Map place; a host
+/// keeps Choose Map under Start Game, and Game Options takes the place under
+/// it, C2's Page place on WOL.
 const GAME_OPTIONS_BUTTON: MenuPageButtonSpec =
     MenuPageButtonSpec::new(GAME_OPTIONS, 0, "GUI:GameOptions", "");
 const MODERN_HOST_PAGE: MenuPageSpec = MenuPageSpec {
@@ -809,15 +815,20 @@ const MODERN_HOST_PAGE: MenuPageSpec = MenuPageSpec {
     ..HOST_PAGE
 };
 const MODERN_GUEST_PAGE: MenuPageSpec = MenuPageSpec {
-    stacked: &[GAME_OPTIONS_BUTTON.at(GUEST_PAGE.stacked[0].dlu_top)],
+    stacked: &[
+        GUEST_PAGE.stacked[0].at(HOST_PAGE.stacked[0].dlu_top),
+        GAME_OPTIONS_BUTTON.at(HOST_PAGE.stacked[1].dlu_top),
+    ],
     ..GUEST_PAGE
 };
 const LOBBY_BUTTON: MenuPageButtonSpec = MenuPageButtonSpec::new(LOBBY, 0, "VERA:Lobby", "");
-/// VERA's online room adds Lobby under its other buttons.
+/// VERA's online room adds Lobby under its other buttons; a guest's Accept
+/// keeps C9's place, which is C2's Start place.
 const MODERN_WOL_GUEST_PAGE: MenuPageSpec = MenuPageSpec {
     stacked: &[
-        GAME_OPTIONS_BUTTON.at(WOL_GUEST_PAGE.stacked[0].dlu_top),
-        LOBBY_BUTTON.at(WOL_GUEST_PAGE.stacked[1].dlu_top),
+        WOL_GUEST_PAGE.stacked[0],
+        GAME_OPTIONS_BUTTON.at(WOL_GUEST_PAGE.stacked[1].dlu_top),
+        LOBBY_BUTTON.at(WOL_HOST_PAGE.stacked[2].dlu_top),
     ],
     ..WOL_GUEST_PAGE
 };
@@ -957,6 +968,36 @@ pub struct SetupRowIcon {
     pub locale: Option<i32>,
     /// The local player's own row, which VERA's roster marks.
     pub local: bool,
+}
+
+/// The host's Auto-ready in VERA's team bar ([`AUTO_READY`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct AutoReadyView {
+    /// The room's guests accept by themselves.
+    pub checked: bool,
+    /// The host may switch it.
+    pub switchable: bool,
+}
+
+/// VERA's guest Accept as it reads: `GUI:Accept`, or Ready (pressed) once
+/// the guest accepted; `None` keeps gamemd's dialogs' own Accept.
+pub fn accept_button(view: &SetupView) -> Option<(String, bool)> {
+    if !view.dialog.modern || view.dialog.host {
+        return None;
+    }
+    Some(match view.ready_label.as_ref().filter(|_| view.local_ready) {
+        Some(ready) => (ready.clone(), true),
+        None => ("GUI:Accept".to_owned(), false),
+    })
+}
+
+/// The ready star on a row, as VERA's roster paints it: the host's icon, the
+/// accepted star, or the local guest's star still to click (`pending`),
+/// faint.
+pub fn row_status(view: &SetupView, row: usize) -> Option<(bool, bool, bool)> {
+    let icon = view.row_icons.get(row)?.as_ref()?;
+    let pending = view.ready_star == Some(row) && !icon.host && !icon.accepted;
+    Some((icon.host, icon.accepted, pending))
 }
 
 /// Why a room member is not in the room, as the server reports it.
@@ -1188,6 +1229,19 @@ pub struct SetupView {
     /// while its countdown runs.
     pub start_label: Option<String>,
     pub start_requested: bool,
+    /// The host's Auto-ready ([`AUTO_READY`]).
+    pub auto_ready: AutoReadyView,
+    /// The page row of the local guest's ready star ([`READY_STAR`]), in a
+    /// room whose guests do not accept by themselves.
+    pub ready_star: Option<usize>,
+    /// VERA's room: the local guest's ready is theirs to toggle (a manual or
+    /// delayed room), whether or not its row is on the page.
+    pub ready_toggle: bool,
+    /// VERA's room: the local guest has accepted the current options, so
+    /// its Accept reads Ready, pressed ([`accept_button`]).
+    pub local_ready: bool,
+    /// VERA's room: the guest's Accept caption for "Ready".
+    pub ready_label: Option<String>,
     pub combos: Vec<SetupCombo>,
     pub trackbars: Vec<SetupTrackbar>,
     pub checks: [bool; 5],
@@ -1269,7 +1323,21 @@ impl SetupView {
             PAGE => self.dialog.wol(),
             PREVIOUS_ROWS => self.first_row > 0,
             NEXT_ROWS => self.first_row + self.page_len < self.row_count,
+            // VERA's room: the Accept button is the ready toggle the star
+            // is, and only shows the guest's state where the game accepts.
+            ACCEPT if self.dialog.modern => {
+                !self.dialog.host
+                    && self.ready_toggle
+                    && (self.accept_enabled || self.local_ready)
+            }
             ACCEPT => !self.dialog.host && self.accept_enabled,
+            AUTO_READY => self.dialog.host && self.auto_ready.switchable,
+            // Ready again takes what Accept takes; the ready star is always
+            // the player's own to take back.
+            READY_STAR => self.ready_star.is_some_and(|row| {
+                self.accept_enabled
+                    || self.row_icons[row].as_ref().is_some_and(|icon| icon.accepted)
+            }),
             0x54E | BASES if self.short_game_locked => false,
             id if CHECKBOXES.contains(&id)
                 || id == VERA_PATHFINDING
@@ -1297,6 +1365,9 @@ impl SetupView {
 pub enum SetupAction {
     Start,
     Accept,
+    /// The local guest's ready star ([`READY_STAR`]): Accept, or Not ready
+    /// once accepted.
+    ToggleReady,
     Back,
     ChooseMap,
     Select {
@@ -1562,13 +1633,8 @@ impl MultiplayerSetupState {
             return false;
         }
         // Three places a notch of fractional lines, at least one, at most 30.
-        let step = ((lines * 3.0).round() as i32).clamp(-30, 30);
-        let step = if step == 0 {
-            lines.signum() as i32
-        } else {
-            step
-        };
-        if gui.wheel_popup(-step, x, y, now) {
+        let step = crate::ui::shell::page::wheel_rows(lines);
+        if crate::ui::shell::page::wheel_popup(gui, lines, x, y, now) {
             return true;
         }
         // The expanded chat overlays the roster, so it must take wheel input
@@ -2635,6 +2701,8 @@ fn page_spec(dialog: SetupDialog) -> NodeSpec {
         }))
         .children(option_spec(native(&CHECKBOXES), trackbars))
         .child(node(NodeKind::Checkbox, AUTO_READY).label("VERA:AutoReady").with(Prop::DisabledColor, Value::Rgba(vera20k_gui::Rgba(0x99, 0x99, 0, 0xFF))))
+        // Over the ready star, which paints under it with the row's icons.
+        .child(node(NodeKind::Button, READY_STAR))
         .children(buttons.map(button))
         .child(node(NodeKind::Edit, CHAT).tooltip(&help))
         .child(list(ROSTER_SCROLL))
@@ -2873,7 +2941,12 @@ fn painted_rect(
                 // the hourglass, else the host's or the accepted icon.
                 if layout.roster {
                     icon(row)
-                        .filter(|icon| icon.busy.is_some() || icon.host || icon.accepted)
+                        .filter(|icon| {
+                            icon.busy.is_some()
+                                || icon.host
+                                || icon.accepted
+                                || view.ready_star == Some(row)
+                        })
                         .and_then(|_| layout.status_rect(row))
                 } else {
                     icon(row).map(|_| layout.acceptance[row])
@@ -2985,6 +3058,7 @@ fn control_rect(view: &SetupView, layout: &MultiplayerSetupLayout, id: u16) -> O
             return layout.group_boxes[usize::from(id - GROUP_BOX)];
         }
         MAP_PREVIEW => return Some(layout.map_preview),
+        READY_STAR => return view.ready_star.and_then(|row| layout.status_rect(row)),
         PREVIOUS_ROWS | NEXT_ROWS => view.pages.len() > 1 && view.enabled(id),
         id if team_join_row(id).is_some() => view.header_button(id).is_some(),
         id if view.combo(id).is_some() => view.combo(id).is_some_and(|combo| combo.visible),
@@ -3284,8 +3358,7 @@ fn props(
             ]);
         }
     } else if id == AUTO_READY {
-        // Always on, until the room option that lets the host turn it off.
-        props.push((Prop::Checked, Value::Bool(true)));
+        props.push((Prop::Checked, Value::Bool(view.auto_ready.checked)));
     } else if id == VERA_PATHFINDING {
         props.push((Prop::Checked, Value::Bool(view.vera_pathfinding)));
         if let Some(popup) = layout.game_options {
@@ -3322,6 +3395,10 @@ fn props(
         && let Some(label) = &view.start_label
     {
         props.push((Prop::Label, Value::Text(label.clone())));
+    } else if id == ACCEPT
+        && let Some((label, _)) = accept_button(view)
+    {
+        props.push((Prop::Label, Value::Text(label)));
     } else if id == GAME_OPTIONS_PAGE {
         let label = ui.game_options_page.page_button_label();
         props.push((Prop::Label, Value::Text(label.into())));
@@ -3485,7 +3562,9 @@ pub fn action(view: &SetupView, page: RoomBox, event: PageEvent) -> Option<Setup
     Some(match event {
         PageEvent::Activated(control) => match control {
             START => SetupAction::Start,
+            ACCEPT if view.dialog.modern => SetupAction::ToggleReady,
             ACCEPT => SetupAction::Accept,
+            READY_STAR => SetupAction::ToggleReady,
             BACK => SetupAction::Back,
             CHOOSE_MAP => SetupAction::ChooseMap,
             EMOTE => SetupAction::Emote,
@@ -3524,6 +3603,22 @@ pub fn action(view: &SetupView, page: RoomBox, event: PageEvent) -> Option<Setup
     })
 }
 
+/// The room's status help for `control` as it stands: [`tooltip_key`], but
+/// VERA's guest Accept says whether it is the player's to press.
+pub fn room_help_key(view: &SetupView, control: u16) -> Option<String> {
+    if control == ACCEPT && view.dialog.modern && !view.dialog.host {
+        return Some(
+            if view.ready_toggle {
+                "VERA:ReadyStarHelp"
+            } else {
+                "VERA:AcceptAutoHelp"
+            }
+            .into(),
+        );
+    }
+    tooltip_key(view.dialog, control)
+}
+
 /// OwnerDraw__GetTooltipStringLabel6040B0 BC/BD and C2/C9 branches. Guest
 /// controls retain their own help even while disabled; no invented fallback.
 pub fn tooltip_key(dialog: SetupDialog, control: u16) -> Option<String> {
@@ -3540,6 +3635,9 @@ pub fn tooltip_key(dialog: SetupDialog, control: u16) -> Option<String> {
     let host = dialog.host;
     if control == AUTO_READY {
         return Some("VERA:AutoReadyHelp".into());
+    }
+    if control == READY_STAR {
+        return Some("VERA:ReadyStarHelp".into());
     }
     if dialog.wol() {
         match control {

@@ -151,7 +151,7 @@ export const SV_LOCALE: ExtraLocaleBundle = {
       inQueue: 'Spelare i kö',
       searchingCount: (n) => `${n} söker`,
       streamDelay: 'Åskådarfördröjning',
-      delayRanked: '120 s (Rankad)',
+      delayRanked: 'Live (0 s)',
     },
     watch: {
       title: 'TITTA PÅ LIVEMATCHER',

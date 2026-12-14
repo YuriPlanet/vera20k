@@ -36,6 +36,22 @@ function emptyLeaderboard(board: LobbyLeaderboardResponse | null | undefined, re
   </div>`;
 }
 
+function formatLeaderboardStatsSummary(): string {
+  const ou = tr().onlineUi;
+  if (state.online.connected && !state.user.isGuest && state.user.rank > 0) {
+    return `OS ${state.user.os.toFixed(2)} · ${state.user.wins}–${state.user.losses}`;
+  }
+  if (state.online.stats) {
+    return `${ou.games24h(state.online.stats.games24h)} · ${state.online.stats.gamesTotal.toLocaleString()} ${L('total', '总计', 'gesamt', 'รวม', 'tổng')}`;
+  }
+  return lobbyHostLabel();
+}
+
+export function patchLeaderboardStatsDom(stage: HTMLElement): void {
+  const el = stage.querySelector<HTMLElement>('[data-lb-stats-summary]');
+  if (el) el.textContent = formatLeaderboardStatsSummary();
+}
+
 export function renderLeaderboard(stage: HTMLElement, ctx: LeaderboardViewContext): void {
   const t = tr().leaderboard;
   const ou = tr().onlineUi;
@@ -122,14 +138,8 @@ export function renderLeaderboard(stage: HTMLElement, ctx: LeaderboardViewContex
                     : ou.offlineLabel
                 )}</span>
               </div>
-              <div class="text-xs font-mono text-[#84c2f8] mt-0.5">
-                ${
-                  state.online.connected && !state.user.isGuest && state.user.rank > 0
-                    ? `OS ${state.user.os.toFixed(2)} · ${state.user.wins}–${state.user.losses}`
-                    : state.online.stats
-                      ? `${ou.games24h(state.online.stats.games24h)} · ${state.online.stats.gamesTotal.toLocaleString()} ${L('total', '总计', 'gesamt', 'รวม', 'tổng')}`
-                      : esc(lobbyHostLabel())
-                }
+              <div data-lb-stats-summary class="text-xs font-mono text-[#84c2f8] mt-0.5">
+                ${esc(formatLeaderboardStatsSummary())}
               </div>
             </div>
           </div>

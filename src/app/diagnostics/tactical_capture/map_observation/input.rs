@@ -553,7 +553,8 @@ fn control_center(rect: [f32; 4], disabled: bool, extent: [u32; 2]) -> Result<[u
 
 pub(super) fn command_bar_index(command: &str) -> Result<usize> {
     if command == "Thumb" {
-        return Ok(11);
+        // After VERA's own commands.
+        return Ok(crate::ui::sidebar::command_bar::COMMAND_NAMES.len());
     }
     crate::ui::sidebar::command_bar::COMMAND_NAMES
         .iter()
@@ -776,11 +777,14 @@ impl MapCommandBarGestureReceipt {
         command: &str,
         layout: crate::ui::sidebar::command_bar::CommandBarLayout,
         slots: &[Option<usize>],
-        (gui, bar): (&vera20k_gui::Gui, [vera20k_gui::NodeId; 12]),
+        (gui, bar): (
+            &vera20k_gui::Gui,
+            [vera20k_gui::NodeId; crate::ui::sidebar::command_bar::BAR_BUTTONS],
+        ),
         extent: [u32; 2],
     ) -> Result<(Self, vera20k_gui::NodeId)> {
         let command_index = command_bar_index(command)?;
-        let slot = if command_index == 11 {
+        let slot = if command_index == crate::ui::sidebar::command_bar::COMMAND_NAMES.len() {
             None
         } else {
             Some(

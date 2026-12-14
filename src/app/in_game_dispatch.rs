@@ -46,7 +46,6 @@ use crate::app::presentation::sidebar_actions::{press_super_weapon, sidebar_came
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::strings::Strings;
-use crate::app::types::OrderMode;
 use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 use crate::sim::selection::SelectAction;
 use crate::ui::shell::controller::DialogController;
@@ -877,7 +876,7 @@ fn tactical_left_up(
             && !shift
             && !is_ctrl_held(&match_state.input)
             && !is_alt_held(&match_state.input)
-            && match_state.input.queued_order_mode() == OrderMode::Move;
+            && !match_state.input.attack_move_chord();
         let window_point = renderer
             .tactical_zoom(frontend.chrome.screen())
             .map_or((sx, sy), |zoom| zoom.source_to_window(sx, sy));

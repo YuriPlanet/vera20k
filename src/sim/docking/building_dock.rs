@@ -1584,12 +1584,16 @@ fn idle_service_art(
     depot: u64,
     clear_first: bool,
 ) {
-    let damaged = substrate.entities.get_with_core(depot).and_then(|(e, core)| {
-        interner.object_type(e.type_ref(), rules).map(|o| {
-            core.health()
-                .compare_ratio(o.strength, rules.general.condition_yellow)
+    let damaged = substrate
+        .entities
+        .get_with_core(depot)
+        .and_then(|(e, core)| {
+            interner.object_type(e.type_ref(), rules).map(|o| {
+                core.health()
+                    .compare_ratio(o.strength, rules.general.condition_yellow)
+            })
         })
-    }) != Some(crate::util::native_x87::MaskedX87Ordering::Greater);
+        != Some(crate::util::native_x87::MaskedX87Ordering::Greater);
     if clear_first {
         clear_building_anim_slot(
             &mut *substrate,
@@ -1966,6 +1970,16 @@ pub(crate) fn mission_repair(
     };
     let building = sim.substrate.entities.get(depot)?;
     let object = sim.object_type(building.type_ref(), rules)?;
+    // Phobos 0x44BD38/0x44B8F1/0x44BAFA replace the stock Rules loads for
+    // UnitRepair, Hospital and Armory. Keep the value before mutable visits
+    // begin, because the type table lives behind the simulation borrow.
+    let unit_repair_service_rate = if rules.phobos() {
+        object
+            .phobos_units_repair_rate
+            .unwrap_or(rules.general.unit_repair_rate)
+    } else {
+        rules.general.unit_repair_rate
+    };
     // 0x0044B791..0x0044B7A3: a Bunker= type steps its install first.
     if object.bunker {
         super::bunker_install::update_bunker(sim, rules, registry, depot, frame_effects);
@@ -2014,12 +2028,19 @@ pub(crate) fn mission_repair(
     // The Armory shares MissionRepairAndProduce's dispatch with Hospital and
     // the depots, but promotes its trainee instead of healing or refuelling.
     if object.armory() {
+        let armory_repair_rate = if rules.phobos() {
+            object
+                .phobos_units_repair_rate
+                .unwrap_or(rules.general.infantry_repair_rate)
+        } else {
+            rules.general.infantry_repair_rate
+        };
         let delay = super::armory::mission_repair(
             &mut sim.substrate.entities,
             &mut sim.substrate.call_follow_ups,
             sim.session.binary_frame(),
-            rules,
             depot,
+            armory_repair_rate,
         );
         sim.apply_call_follow_ups(rules, frame_effects);
         return Some(delay);
@@ -2036,7 +2057,29 @@ pub(crate) fn mission_repair(
         }
         // 0x0044C836 -> 0x0044C970: a type in none of the five families.
         let plain = !(object.unit_reload || object.hospital || object.armory());
-        return plain.then_some(PLAIN_REPAIR_DELAY_FRAMES);
+        // Phobos 0x44C976 replaces the plain 15 with the bunker's update delay
+        // while its install state is past Idle and before Bunkered.
+        let bunker_delay = if object.bunker && rules.phobos() {
+            building
+                .building
+                .bunker_runtime
+                .map(|runtime| runtime.state())
+                .filter(|state| {
+                    !matches!(
+                        *state,
+                        crate::sim::docking::bunker_install::BunkerState::Idle
+                            | crate::sim::docking::bunker_install::BunkerState::Occupied
+                    )
+                })
+                .map(|_| {
+                    object
+                        .bunker_state_update_delay
+                        .unwrap_or(rules.general.bunker_state_update_delay)
+                })
+        } else {
+            None
+        };
+        return plain.then_some(bunker_delay.unwrap_or(PLAIN_REPAIR_DELAY_FRAMES));
     }
     let depot_mission = sim.substrate.entities.mission(depot)?;
     let status = depot_mission.handler_state();
@@ -2371,9 +2414,7 @@ pub(crate) fn mission_repair(
             .mission_leaf
             .advance_building_repair_progress(now as i32);
         let threshold = X87::mul(
-            X87::load_f64(NativeF64Bits::from_bits(
-                rules.general.unit_repair_rate.to_bits(),
-            )),
+            X87::load_f64(NativeF64Bits::from_bits(unit_repair_service_rate.to_bits())),
             X87::load_i32(900),
         );
         // FC0/C2/C3 test includes unordered, as the original FCOMPP.
@@ -2809,11 +2850,7 @@ mod tests {
         sim.substrate
             .mission_assign_exact(DEPOT, MissionId::from_known(MissionType::Repair), 0)
             .unwrap();
-        let (building, mission) = sim
-            .substrate
-            .entities
-            .get_mut_with_mission(DEPOT)
-            .unwrap();
+        let (building, mission) = sim.substrate.entities.get_mut_with_mission(DEPOT).unwrap();
         mission.set_handler_state(2);
         building.mission_leaf.start_building_repair_progress(0);
         assert_eq!(

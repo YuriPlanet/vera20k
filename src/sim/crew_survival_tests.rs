@@ -892,3 +892,177 @@ fn ares_fatal_vehicle_returns_saved_captor_pilot_and_existing_passenger() {
         );
     }
 }
+
+/// What `id` holds and queues: (current, queued).
+fn missions(sim: &Simulation, id: u64) -> (MissionId, MissionId) {
+    let mission = sim.entities().mission(id).expect("a live object");
+    (mission.current(), mission.queued())
+}
+
+/// Whether `id` was given `mission`: it queues it, or already holds it with
+/// nothing queued (queueing the current mission changes nothing), and it
+/// neither holds nor queues Hunt unless that was given.
+fn given(sim: &Simulation, id: u64, mission: MissionType) -> bool {
+    let (current, queued) = missions(sim, id);
+    let mission = MissionId::from_known(mission);
+    let hunt = MissionId::from_known(MissionType::Hunt);
+    (queued == mission || (current == mission && queued == MissionId::NONE))
+        && (mission == hunt || (current != hunt && queued != hunt))
+}
+
+/// A computer house whose `Forces` a Wasm module claims (RFC 0001 6i), as a
+/// bot seat's are, places its units by order, so its survivors take a human
+/// house's arm instead of the computer's Hunt: a building's survivor Moves
+/// (`0x00443141..0x00443288`), a vehicle's crewman Guards
+/// (`0x007381BC..0x0073838A`), and a dying transport's passenger
+/// (`0x00738143..0x0073816E`) and a destroyed Bio Reactor's
+/// (`0x00442EDE..0x00442FFC`) get nothing. The native AI's house, and one
+/// whose module claims only the other domains, still send them hunting.
+#[test]
+fn a_module_driven_houses_survivors_take_the_human_arm() {
+    use crate::sim::passenger::{BoardingArm, board_passenger};
+    use vera20k_wasm_ext_abi::{DOMAIN_ALL, DOMAIN_FORCES, Status};
+
+    const HUNT: MissionId = MissionId::from_known(MissionType::Hunt);
+    let rules = rules();
+    for (claim, forces) in [
+        (0, false),
+        (DOMAIN_ALL & !DOMAIN_FORCES, false),
+        (DOMAIN_FORCES, true),
+        (DOMAIN_ALL, true),
+    ] {
+        // A dying unit's passenger needs the arena's cells; buildings stand
+        // on the mapless fixture.
+        let world = |seed: u64, arena: bool| {
+            let mut sim = if arena {
+                sim_on_arena(seed, &rules)
+            } else {
+                sim_with_houses(seed)
+            };
+            if claim != 0 {
+                assert_eq!(
+                    sim.claim_for_test("Russians", claim as u8, &rules),
+                    Status::Ok
+                );
+            }
+            sim
+        };
+        let mut seen = [0; 2];
+        for seed in 1..=16 {
+            for (kind, at, human) in [
+                ("GAPOWR", 0, MissionType::Move),
+                ("AMCV", 1, MissionType::Guard),
+            ] {
+                let mut sim = world(seed, false);
+                let dying = spawn(&mut sim, &rules, kind, "Russians", 10, 10);
+                let before = sim.substrate.entities.keys_sorted();
+                kill(&mut sim, &rules, dying, ORDINARY);
+                for id in new_ids(&sim, &before) {
+                    let expected = if forces { human } else { MissionType::Hunt };
+                    assert!(
+                        given(&sim, id, expected),
+                        "claim {claim:#b}: {kind}: {:?}",
+                        missions(&sim, id)
+                    );
+                    seen[at] += 1;
+                }
+            }
+        }
+        assert!(seen.iter().all(|&n| n > 0), "claim {claim:#b}: {seen:?}");
+
+        for (carrier, arena, arm, name) in [
+            ("APC", true, BoardingArm::InfantryTransport, "transport"),
+            ("YAPOWR", false, BoardingArm::InfantryBuilding, "reactor"),
+        ] {
+            let mut sim = world(5, arena);
+            let carrier = spawn(&mut sim, &rules, carrier, "Russians", 10, 10);
+            let id = spawn(&mut sim, &rules, "E2", "Russians", 13, 10);
+            assert!(board_passenger(
+                &mut sim,
+                &rules,
+                id,
+                carrier,
+                arm,
+                None,
+                &mut FrameEffects::default()
+            ));
+            kill(&mut sim, &rules, carrier, ORDINARY);
+            assert!(
+                sim.entities().is_object_alive(id) && !sim.entities().in_limbo(id),
+                "claim {claim:#b}: the {name} passenger escapes"
+            );
+            let (current, queued) = missions(&sim, id);
+            assert!(
+                if forces {
+                    queued == MissionId::NONE && current != HUNT
+                } else {
+                    queued == HUNT
+                },
+                "claim {claim:#b}: the {name} passenger: {:?}",
+                (current, queued)
+            );
+        }
+    }
+}
+
+/// Installed Ares survivors (`100464C0`): a module-driven house's pilot
+/// Guards, as a human house's does, instead of the computer's Hunt; the
+/// native AI's house, and one whose module claims only the other domains,
+/// still send it hunting.
+#[test]
+fn a_module_driven_houses_ares_pilot_guards() {
+    use vera20k_wasm_ext_abi::{DOMAIN_ALL, DOMAIN_FORCES, Status};
+
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    for (claim, mission) in [
+        (0, MissionType::Hunt),
+        (DOMAIN_ALL & !DOMAIN_FORCES, MissionType::Hunt),
+        (DOMAIN_FORCES, MissionType::Guard),
+        (DOMAIN_ALL, MissionType::Guard),
+    ] {
+        let (mut sim, rules, overlays) = crate::sim::world::entry_test_fixture::fixture_with_rules(
+            "[Countries]\n0=Americans\n1=Russians\n\
+             [Sides]\nGDI=Americans\nNod=Russians\n\
+             [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
+             [General]\nAlliedCrew=CREW\nSovietCrew=CREW\nTechnician=TECH\n\
+             [InfantryTypes]\n3=CREW\n4=TECH\n\
+             [VehicleTypes]\n0=HULL\n\
+             [CREW]\nStrength=100\nSpeedType=Foot\nLocomotor={4A582744-9839-11d1-B709-00A024DDAFD1}\n\
+             [TECH]\nStrength=60\n\
+             [HULL]\nStrength=300\nCrewed=yes\n\
+             Survivor.Pilots=1\nSurvivor.PilotChance=100\nSurvivor.ElitePilotChance=100\n\
+             [Warheads]\n0=ESCAPEWH\n[ESCAPEWH]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+        );
+        for (name, side) in [("Americans", 0), ("Russians", 1)] {
+            let owner = sim.interner.intern(name);
+            sim.houses
+                .register(HouseState::new(owner, side, None, false, 0, 10));
+        }
+        if claim != 0 {
+            assert_eq!(
+                sim.claim_for_test("Russians", claim as u8, &rules),
+                Status::Ok
+            );
+        }
+        let hull = spawn(&mut sim, &rules, "HULL", "Russians", 16, 15);
+        let before = sim.substrate.entities.keys_sorted();
+        let warhead = sim.interner.intern("ESCAPEWH");
+        let hit = EntityDamageEvent::direct_receiver(
+            hull,
+            100_000,
+            0,
+            RAD_NO_ATTACKER,
+            None,
+            warhead,
+            ORDINARY,
+        );
+        sim.commit_noncombat_aoe_hits(&rules, Some(&overlays), &[hit], &mut Default::default());
+        let escaped = new_ids(&sim, &before);
+        assert_eq!(escaped.len(), 1, "claim {claim:#b}: one pilot");
+        assert!(
+            given(&sim, escaped[0], mission),
+            "claim {claim:#b}: {:?}",
+            missions(&sim, escaped[0])
+        );
+    }
+}

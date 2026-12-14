@@ -225,7 +225,7 @@ This product includes software developed by the [Kratos Authors](../en/kratos.md
 - [Bản xem trước WebAssembly](../en/wasm.md): bản build một người chơi tùy chọn, chạy trong trình duyệt.
 - [Hướng dẫn modding](../en/modding.md): mod làm được và không làm được gì, và VERA20K khác trò chơi gốc ra sao.
 - [Hồ sơ INI](../en/ini-roots.md): chọn các tệp rules, art và AI.
-- [Ares](../en/ares.md), [Phobos](../en/phobos.md), [Kratos](../en/kratos.md), [NPatch](../en/npatch.md) và [VeraX](../en/verax.md): hỗ trợ phần mở rộng và các giới hạn.
+- [Ares](../en/ares.md), [Phobos](../en/phobos.md), [Kratos](../en/kratos.md) và [NPatch](../en/npatch.md): hỗ trợ phần mở rộng và các giới hạn.
 - [Tổng quan engine](../en/index.md): bố cục mã và cách các phần của engine kết hợp với nhau.
 - [Công cụ cho nhà phát triển](../../tools/README.md): build, kiểm thử và xem tài nguyên.
 - [Kiểm thử bản đồ](../../tools/map_observation.md): kịch bản dựng sẵn, ảnh chụp màn hình và quan sát trận đấu.

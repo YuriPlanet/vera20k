@@ -615,6 +615,25 @@ impl IniSection {
         })
     }
 
+    /// Phobos `ValueableIdx<Lookuper>::Read`: a found index replaces the
+    /// reference, `none` / `<none>` clears it, and an empty, absent or unknown
+    /// nonblank name retains it. `find` performs the case-insensitive lookup.
+    pub fn read_phobos_index_reference(
+        &self,
+        key: &str,
+        current: Option<String>,
+        mut find: impl FnMut(&str) -> Option<String>,
+    ) -> Option<String> {
+        self.fold_rules_values(key, current, |previous, raw| {
+            let value = strtrim_ascii(truncate_native_bytes(raw, 2047));
+            if is_native_none_type_name(value) {
+                None
+            } else {
+                find(value).or(previous)
+            }
+        })
+    }
+
     /// Ares/Phobos `PartialVector2D<int>` (`Utilities/TemplateDef.h`'s
     /// `read<PartialVector2D<int>>` over `MultiParser<int>::Parse(value, out, 2)`):
     /// ReadString(2048), then at most two comma-separated [`parse_ares_int`]
@@ -828,6 +847,16 @@ impl IniSection {
         self.fold_rules_values(key, default, parse_read_bool)
     }
 
+    /// Phobos `Valueable<bool>` (`INI_EX::ReadBool`): ReadString(2048), then
+    /// the same first-byte verdict as [`Self::read_bool`]. Absent, empty and
+    /// invalid text keep the current value. The caller opens the Phobos read
+    /// scope, as for the other `read_phobos_*` readers.
+    pub fn read_phobos_bool(&self, key: &str, current: bool) -> bool {
+        self.read_string_with(key, 2048, current, |current, raw| {
+            read_bool_decision(raw).unwrap_or(current)
+        })
+    }
+
     /// Ares Valueable<bool>: ReadString(2048), then the same first-byte
     /// verdict as ReadBool. The string reader trims the copied buffer;
     /// absent, empty and invalid values retain the current field.
@@ -900,6 +929,37 @@ impl IniSection {
             let mut fields = current.unwrap_or_default();
             let values = scan_partial_int_fields(raw, &mut fields);
             (values == 2 || current.is_some()).then_some(fields)
+        })
+    }
+
+    /// Phobos `Nullable<PartialVector2D<int>>` with its default
+    /// `allowNone=false`: `<default>`, `none`, and `<none>` clear; absent,
+    /// empty, and rejected reads keep `current`; the in-place
+    /// `ReadMultipleIntegers` scan stores one or two values, keeping the last
+    /// scan's count so a one-token read stays a single value.
+    pub(crate) fn read_phobos_nullable_partial_int_pair(
+        &self,
+        key: &str,
+        current: Option<PartialIntPair>,
+    ) -> Option<PartialIntPair> {
+        self.read_string_with(key, 2048, current, |current, raw| {
+            if raw.eq_ignore_ascii_case("<default>") || is_native_none_type_name(raw) {
+                return None;
+            }
+            let mut pair = current.unwrap_or(PartialIntPair {
+                low: 0,
+                high: 0,
+                values: 0,
+            });
+            let mut fields = [pair.low, pair.high];
+            let values = scan_partial_int_fields(raw, &mut fields);
+            if values == 0 {
+                return current;
+            }
+            pair.low = fields[0];
+            pair.high = fields[1];
+            pair.values = values;
+            Some(pair)
         })
     }
 
@@ -2372,6 +2432,66 @@ mod tests {
         assert_eq!(section.read_edge("Edge", -1), 4);
     }
 
+    /// Phobos `Nullable<PartialVector2D<int>>` with `allowNone=false`:
+    /// `<default>`, `none`, and `<none>` clear; blank and unparsable text keep
+    /// the current value; one token is single and two are a range.
+    #[test]
+    fn read_phobos_nullable_partial_int_pair_matches_nullable_semantics() {
+        use super::PartialIntPair;
+
+        let mut section = IniSection::new("S".to_owned());
+        section.set("Default", "<default>");
+        section.set("Blank", " ");
+        section.set("None", "none");
+        section.set("AngleNone", "<none>");
+        section.set("Broken", "x");
+        section.set("Single", "7");
+        section.set("Range", "10,20");
+        section.set("Partial", "7,<default>");
+
+        let current = Some(PartialIntPair::single(5));
+        assert_eq!(
+            section.read_phobos_nullable_partial_int_pair("Default", current),
+            None
+        );
+        assert_eq!(
+            section.read_phobos_nullable_partial_int_pair("None", current),
+            None,
+            "none clears under allowNone=false"
+        );
+        assert_eq!(
+            section.read_phobos_nullable_partial_int_pair("AngleNone", current),
+            None,
+            "<none> clears under allowNone=false"
+        );
+        assert_eq!(
+            section.read_phobos_nullable_partial_int_pair("Blank", current),
+            current,
+            "an empty value does not pass ReadString and keeps the prior value"
+        );
+        assert_eq!(
+            section.read_phobos_nullable_partial_int_pair("Broken", current),
+            current
+        );
+        assert_eq!(
+            section.read_phobos_nullable_partial_int_pair("Single", None),
+            Some(PartialIntPair::single(7))
+        );
+        assert_eq!(
+            section.read_phobos_nullable_partial_int_pair("Range", None),
+            Some(PartialIntPair {
+                low: 10,
+                high: 20,
+                values: 2,
+            })
+        );
+        assert_eq!(
+            section.read_phobos_nullable_partial_int_pair("Partial", None),
+            Some(PartialIntPair::single(7)),
+            "one parsed token keeps a single value"
+        );
+    }
+
     /// Phobos `Nullable<Leptons>`: `<default>`, `none` and `<none>` clear the
     /// value, a number replaces it in leptons, and text `ReadDouble` rejects
     /// leaves the value already there.
@@ -2383,8 +2503,14 @@ mod tests {
             section.read_phobos_nullable_leptons("Default", Some(768)),
             None
         );
-        assert_eq!(section.read_phobos_nullable_leptons("Number", None), Some(768));
-        assert_eq!(section.read_phobos_nullable_leptons("None", Some(768)), None);
+        assert_eq!(
+            section.read_phobos_nullable_leptons("Number", None),
+            Some(768)
+        );
+        assert_eq!(
+            section.read_phobos_nullable_leptons("None", Some(768)),
+            None
+        );
         assert_eq!(
             section.read_phobos_nullable_leptons("Angle", Some(768)),
             None

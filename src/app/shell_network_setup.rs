@@ -13,6 +13,9 @@ pub use cooperative::resume as resume_cooperative;
 pub mod maps;
 #[cfg(all(test, tests_app_online))]
 mod network_build;
+mod ready_policy;
+pub use ready_policy::{hand_ready_room, published_auto_ready};
+pub(crate) use ready_policy::room_policy;
 mod service;
 pub use service::{
     HOST_LEFT_LABEL, HostOptions, NetworkSetupEvent, SetupServiceOutcome,
@@ -62,7 +65,6 @@ use crate::ui::multiplayer_setup::{MultiplayerSetupState, SetupDialog, SetupFlav
 use crate::ui::shell::controller::DialogController;
 use crate::ui::skirmish_shell::SkirmishShellState;
 use crate::ui::wol_chat::WolChatLine;
-use crate::ui::wol_lobby::RoomWatching;
 use crate::util::config::GameConfig;
 use crate::util::time::Instant;
 
@@ -127,10 +129,14 @@ pub struct NetworkSetupProtocol {
     /// guest first hears from everyone already there, and an online host's
     /// room seats the players back from a match again as joiners.
     quiet_joins_until: Option<Instant>,
-    /// VERA's online room: its host's Watching from Create Game, which its
-    /// options carry until the online lobby refuses it. Off in every other
-    /// setup, whose options leave it out.
-    watching: RoomWatching,
+    /// VERA's online room: whether spectators may watch live, driven by the
+    /// single Allow spectators setting (`Some(true)` -> `"live"`,
+    /// `Some(false)` -> `"off"`). `None` in Quick Match, LAN, guest rooms, or
+    /// once a legacy lobby without `/v1/matches` refuses it.
+    watching: Option<bool>,
+    /// VERA's rooms: what the room policy keeps for the local player
+    /// (`ready_policy`).
+    ready: ready_policy::ReadyState,
     requests: Vec<NetworkSetupRequest>,
 }
 
@@ -326,7 +332,8 @@ impl NetworkSetupProtocol {
             asked_place: None,
             queue_place: None,
             quiet_joins_until: (!dialog.wol() && !host).then(|| Instant::now() + QUIET_JOINS),
-            watching: RoomWatching::Off,
+            watching: None,
+            ready: ready_policy::ReadyState::default(),
             requests: if wol_host {
                 // C2 0x497: the advertisement 78F000.
                 vec![
@@ -377,6 +384,18 @@ impl NetworkSetupProtocol {
     /// Whether the lobby's `start` waits for the countdown.
     pub fn start_held(&self) -> bool {
         self.start_held
+    }
+
+    /// The room's Auto-ready: the host's switch, which its options carry to
+    /// the guests ([`Self::set_auto_ready`]).
+    pub fn auto_ready(&self) -> bool {
+        self.ready.auto_ready
+    }
+
+    /// A guest takes its host's Auto-ready from each options revision
+    /// (missing is on).
+    pub fn set_auto_ready(&mut self, on: bool) {
+        self.ready.auto_ready = on;
     }
 
     /// The host's StartGame with every channel user (C2's `0x790BB9`, Quick
@@ -435,28 +454,22 @@ impl NetworkSetupProtocol {
         ]);
     }
 
-    /// The room's Watching as its options carry it (docs/en/lobby-protocol.md
-    /// "Watching"): `delayed` or `live`, and nothing while it is off, which
-    /// the lobby reads as off. `lobby_watches` is what the online lobby's
-    /// list of matches to watch answered: a lobby from before watching
-    /// (`Some(false)`) is never sent it.
+    /// The room's spectators watching mode as its options carry it
+    /// (docs/en/lobby-protocol.md "Watching"): `live` when spectators are on,
+    /// `off` when turned off, and omitted for Quick Match, LAN, guests, or a
+    /// legacy lobby that does not support `/v1/matches` (`Some(false)`).
     pub fn published_watching(&self, lobby_watches: Option<bool>) -> Option<&'static str> {
         if lobby_watches == Some(false) {
             return None;
         }
-        match self.watching {
-            RoomWatching::Delayed => Some("delayed"),
-            RoomWatching::Live => Some("live"),
-            RoomWatching::Off => None,
-        }
+        self.watching.map(|allow| if allow { "live" } else { "off" })
     }
 
     /// A lobby confirmed to lack the match list cannot share Watching.
     pub fn stop_legacy_watching(&mut self) -> bool {
-        if self.watching == RoomWatching::Off {
+        if self.watching.take().is_none() {
             return false;
         }
-        self.watching = RoomWatching::Off;
         self.requests.push(NetworkSetupRequest::PublishOptions);
         true
     }
@@ -761,7 +774,7 @@ pub fn dialog(
 }
 
 /// The setup dialog this process presents. Only native diagnostics keep the
-/// guest's Accept and the WOL Page buttons (`SetupDialog::modern`).
+/// WOL Page buttons; VERA's guest Accept stands in the host's Start place (`SetupDialog::modern`).
 pub fn setup_dialog(
     wol: Option<&WolVisit>,
     shell_layout: &ShellLayout,
@@ -1107,10 +1120,19 @@ fn install_setup(
     {
         protocol.campaign_catalog = campaign_room::discover(config.game_config(), process_assets);
     }
-    // VERA's online room publishes its host's Watching from Create Game,
-    // also when it comes back after a match; Quick Match's lobby decides.
-    if dialog.host && dialog.modern && dialog.wol() && !quick_match {
-        protocol.watching = room_prefs.wol_room_watching();
+    // VERA's online room publishes live watching whenever Allow spectators is
+    // on (and defaults to on for legacy online rooms too); Quick Match leaves
+    // watching omitted so the lobby makes it live-watchable.
+    if dialog.host && dialog.wol() && !quick_match {
+        protocol.watching = Some(if dialog.modern {
+            room_prefs.room_limits().spectators
+        } else {
+            true
+        });
+    }
+    // A host's room starts with its host's last Auto-ready.
+    if dialog.host && dialog.modern && !quick_match {
+        protocol.ready.auto_ready = room_prefs.auto_ready().unwrap_or(true);
     }
     *protocol_slot = Some(protocol);
     if !quick_match && session.host() {
@@ -1641,9 +1663,9 @@ mod tests {
         assert_eq!(host.start_phase, StartPhase::Preparing);
     }
 
-    /// A VERA room's options carry its host's Watching, and leave it out
-    /// while it is off. A lobby from before watching drops it once: the
-    /// room publishes again without it, and a later refusal moves on.
+    /// A VERA room's options carry its host's spectators setting (`live` or
+    /// `off`). A lobby from before watching drops it once: the room publishes
+    /// again without it, and a later refusal moves on.
     #[test]
     fn a_lobby_from_before_watching_drops_it_once() {
         let mut room = NetworkSetupProtocol::new(
@@ -1656,10 +1678,10 @@ mod tests {
         );
         room.take_service_requests();
         assert_eq!(room.published_watching(None), None);
-        room.watching = RoomWatching::Live;
+        room.watching = Some(false);
+        assert_eq!(room.published_watching(None), Some("off"));
+        room.watching = Some(true);
         assert_eq!(room.published_watching(None), Some("live"));
-        room.watching = RoomWatching::Delayed;
-        assert_eq!(room.published_watching(None), Some("delayed"));
         assert!(room.stop_legacy_watching());
         assert_eq!(
             room.take_service_requests(),
@@ -1684,7 +1706,7 @@ mod tests {
             false,
         );
         room.take_service_requests();
-        room.watching = RoomWatching::Live;
+        room.watching = Some(true);
         assert_eq!(room.published_watching(Some(false)), None);
         assert_eq!(room.published_watching(Some(true)), Some("live"));
         assert!(room.take_service_requests().is_empty());

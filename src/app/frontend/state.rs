@@ -73,6 +73,8 @@ pub(crate) struct FrontendState {
     pub(crate) login_info: crate::app::shell_wol::login_info::LoginInfo,
     /// The mod this run reads on top of the game folder (`app::mods`).
     pub(crate) mods: crate::app::mods::Mods,
+    /// In-game Play Profiles & Customize page state (`app::play_profiles`).
+    pub(crate) play_profiles: crate::app::play_profiles::PlayProfiles,
     /// The release check, its main-menu offer and the download (desktop only).
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     pub(crate) updater: crate::app::updater::Updater,

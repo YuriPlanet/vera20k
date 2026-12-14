@@ -500,7 +500,8 @@ pub struct ObjectSubstrate {
     /// entity carries no copy; a load rebuilds this table.
     #[serde(skip)]
     pub(crate) miners: crate::sim::miner::MinerStore,
-    /// Synchronous Phobos limbo hook controls; stable saves restore enabled/idle.
+    /// Synchronous Phobos limbo hook controls. Not saved: between frames they
+    /// are on exactly when the game plays Phobos, and a load settles them so.
     #[serde(skip)]
     pub(crate) phobos_limbo_control: crate::sim::world::gated::PhobosLimboControl,
     /// Separate AnimClass registry sharing the global object ID namespace and

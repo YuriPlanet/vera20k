@@ -243,6 +243,12 @@ pub fn art_native_crc(art: &IniFile) -> u32 {
     art.native_crc_without(VERA_ART_KEYS)
 }
 
+/// Phobos `OccupierMuzzleFlashes` grows with a building's
+/// `MaxNumberOccupants`. The stock art type holds ten; VERA reads this many so
+/// a Phobos building can address its higher slots. An authored count above
+/// this keeps the last readable slot set.
+pub const MUZZLE_FLASH_SLOTS: usize = 64;
+
 /// Per-object art configuration parsed from an art.ini section.
 #[derive(Debug, Clone)]
 pub struct ArtEntry {
@@ -354,6 +360,11 @@ pub struct ArtEntry {
     /// `BuildingTypeExt::LoadFromINIFile`; consumed by the hooks at
     /// `0x445FE4` and `0x450DAA` (`src/Ext/Building/Hooks.Refinery.cpp`).
     pub refinery_use_normal_active_anim: bool,
+    /// Phobos `AircraftDockingDir.DefaultToPoseDir=` (BuildingType ART): an
+    /// optional per-building override of the global `[AudioVisual]` switch.
+    /// `None` inherits the rules INI value; `Some(false)` makes an aircraft
+    /// with no explicit docking direction use the building's current facing.
+    pub phobos_aircraft_docking_dir_default_to_pose_dir: Option<bool>,
     /// Phobos `ZShapePointMove.OnBuildup=` (BuildingType ART, default false):
     /// keep the `ZShapePointMove` origin during the Construction and Selling
     /// buildups, which the original skips at `0x0043D712` after the mission
@@ -1182,8 +1193,7 @@ fn parse_anim_runtime_config(section: &IniSection) -> AnimTypeRuntimeConfig {
                 });
             (
                 create_unit,
-                create_unit.is_some()
-                    && section.read_ares_bool("CreateUnit.InheritFacings", false),
+                create_unit.is_some() && section.read_ares_bool("CreateUnit.InheritFacings", false),
                 create_unit.is_some()
                     && section.read_ares_bool("CreateUnit.InheritTurretFacings", false),
             )
@@ -1880,9 +1890,11 @@ impl ArtRegistry {
             // `MuzzleFlash%d=` is ReadMinMax (`0x0046033F`) for every index
             // below MaxNumberOccupants (`0x00460285..0x00460382`): it reads
             // past a missing index, and (0xFFFF, 0xFFFF), the default, becomes
-            // (0, 0). The type holds ten. Residual: a MaxNumberOccupants above
-            // ten overruns that array natively; no retail type sets one.
-            let muzzle_flash_positions: Vec<(i32, i32)> = (0..10)
+            // (0, 0). The stock type holds ten; Phobos' OccupierMuzzleFlashes
+            // grows with MaxNumberOccupants. Read 64 slots for that extension;
+            // an authored count above 64 keeps stock's ten-slot tail. No
+            // retail type sets one above ten.
+            let muzzle_flash_positions: Vec<(i32, i32)> = (0..MUZZLE_FLASH_SLOTS)
                 .map(
                     |i| match section.read_minmax(&format!("MuzzleFlash{i}"), [0xFFFF, 0xFFFF]) {
                         [0xFFFF, 0xFFFF] => (0, 0),
@@ -1959,6 +1971,8 @@ impl ArtRegistry {
                     silo_damage: section.read_bool("SiloDamage", false),
                     refinery_use_normal_active_anim: section
                         .read_bool("Refinery.UseNormalActiveAnim", false),
+                    phobos_aircraft_docking_dir_default_to_pose_dir: section
+                        .read_phobos_nullable_bool("AircraftDockingDir.DefaultToPoseDir", None),
                     z_shape_point_move_on_buildup: section
                         .read_bool("ZShapePointMove.OnBuildup", false),
                     delayed_fire_delay,
@@ -4362,5 +4376,23 @@ mod anim_runtime_metadata_tests {
         assert_eq!(resolve_loaded_bounds(64, true, None, None), (32, 32),);
         assert_eq!(resolve_loaded_bounds(64, true, Some(7), None), (7, 32),);
         assert_eq!(resolve_loaded_bounds(64, true, Some(0), Some(-1)), (0, -1),);
+    }
+}
+
+#[cfg(all(test, tests_rules_a_n))]
+mod tests {
+    use super::*;
+    use crate::rules::ini_parser::IniFile;
+
+    #[test]
+    fn muzzle_flash_positions_read_past_the_stock_ten_slots() {
+        let ini = IniFile::from_str(
+            "[TEST]\nMuzzleFlash9=9,9\nMuzzleFlash10=11,12\nMuzzleFlash63=63,64\n",
+        );
+        let art = ArtRegistry::from_ini(&ini);
+        let positions = &art.get("TEST").expect("TEST art").muzzle_flash_positions;
+        assert_eq!(positions[9], (9, 9));
+        assert_eq!(positions[10], (11, 12));
+        assert_eq!(positions[63], (63, 64));
     }
 }

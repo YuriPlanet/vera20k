@@ -3372,7 +3372,6 @@ impl Simulation {
 /// object when the source type's `KeptOnDeploy` (else its global) allows
 /// it. The copied state keeps the timer, kind and tint stage;
 /// `IronTintTimer` restarts, as Phobos copies only those fields.
-#[cfg(feature = "phobos")]
 fn curtain_to_carry(
     entities: &EntityStore,
     interner: &StringInterner,
@@ -3381,6 +3380,9 @@ fn curtain_to_carry(
     rules: &RuleSet,
 ) -> Option<crate::sim::superweapon::invulnerability::InvulnerabilityState> {
     use crate::sim::superweapon::invulnerability::InvulnKind;
+    if !rules.phobos() {
+        return None;
+    }
     let source = entities.get(from)?;
     let frame = binary_frame as i32;
     let state = source
@@ -3943,18 +3945,19 @@ impl Simulation {
 
         // Native73992B..953 scales actual HP by live source/destination type
         // Strength and resets Object+70; signed storage retains the full result.
-        let Some(converted_health) = self
-            .substrate
-            .entities
-            .get_with_core(stable_id)
-            .and_then(|(source, core)| {
-                Some(crate::sim::conversion_health::ConversionHealth::capture(
-                    core.health(),
-                    self.object_type(source.type_ref(), rules)?,
-                    rules.object(&yard_type)?,
-                    crate::sim::conversion_health::ConversionKind::Unit,
-                ))
-            })
+        let Some(converted_health) =
+            self.substrate
+                .entities
+                .get_with_core(stable_id)
+                .and_then(|(source, core)| {
+                    Some(crate::sim::conversion_health::ConversionHealth::capture(
+                        core.health(),
+                        self.object_type(source.type_ref(), rules)?,
+                        rules.object(&yard_type)?,
+                        crate::sim::conversion_health::ConversionKind::Unit,
+                        rules.rounds_deploy_health(),
+                    ))
+                })
         else {
             if let Some(entity) = self.substrate.entities.get_mut(stable_id) {
                 entity.seldom.mcv_deploy_pending.clear();
@@ -4052,16 +4055,13 @@ impl Simulation {
         if let Some(source) = self.substrate.entities.get(stable_id) {
             crate::sim::limpet::carry(source, &mut destination);
         }
-        #[cfg(feature = "phobos")]
-        {
-            destination.invulnerability = curtain_to_carry(
-                &self.substrate.entities,
-                &self.interner,
-                self.session.binary_frame(),
-                stable_id,
-                rules,
-            );
-        }
+        destination.invulnerability = curtain_to_carry(
+            &self.substrate.entities,
+            &self.interner,
+            self.session.binary_frame(),
+            stable_id,
+            rules,
+        );
         // RESIDUAL: native Selects the placed building (vt+0x14C,
         // `0x007399D4`) after its Unlimbo with the voice latch cleared
         // (`0x007399BD`) and before the MCV's tag moves over (`0x007399F8`),
@@ -4476,6 +4476,7 @@ impl Simulation {
                     self.object_type(building.type_ref(), rules)?,
                     self.interner.object_type(unit_type_id, rules)?,
                     crate::sim::conversion_health::ConversionKind::Building,
+                    rules.rounds_deploy_health(),
                 );
                 Some((
                     health,
@@ -4511,19 +4512,14 @@ impl Simulation {
             );
             return;
         };
-        #[cfg(feature = "phobos")]
-        let unit = {
-            let mut unit = unit;
-            unit.invulnerability = curtain_to_carry(
-                &self.substrate.entities,
-                &self.interner,
-                self.session.binary_frame(),
-                sid,
-                rules,
-            );
-            unit
-        };
         let mut unit = unit;
+        unit.invulnerability = curtain_to_carry(
+            &self.substrate.entities,
+            &self.interner,
+            self.session.binary_frame(),
+            sid,
+            rules,
+        );
         if let Some(building) = self.substrate.entities.get(sid) {
             crate::sim::limpet::carry(building, &mut unit);
         }

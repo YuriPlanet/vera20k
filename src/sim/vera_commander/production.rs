@@ -156,6 +156,9 @@ pub(crate) struct Situation {
     pub siege_pressure: bool,
     /// Commander wants one Allied Spy to infiltrate an enemy building (`MultiTactics=`).
     pub wants_spy: bool,
+    /// The unit that sees through disguises it wants one more of at home
+    /// (`SpyWatch=`, [`super::army::spy_watch`]).
+    pub detector: Option<InternedId>,
 }
 
 /// The enemy the factories plan against.
@@ -676,7 +679,14 @@ pub(crate) fn plan(
             && !situation.wants_engineer
             && !situation.repair_engineer
             && !situation.wants_spy;
-        if infantry_waits && !seats && situation.lift_seats == 0 {
+        // A waiting barracks still builds the watch's infantry detector, and
+        // only it (and the seats): the list below keeps nothing else.
+        let detector_waits = infantry_waits
+            && situation
+                .detector
+                .and_then(|detector| profiles.get(detector))
+                .is_some_and(|profile| profile.kind == Kind::Infantry);
+        if infantry_waits && !seats && situation.lift_seats == 0 && !detector_waits {
             continue;
         }
         let category = kind.category();
@@ -686,6 +696,7 @@ pub(crate) fn plan(
         let mut engineer = None;
         let mut scout = None;
         let mut spy = None;
+        let mut detector = None;
         let mut repairer = None;
         let mut transport = None;
         let mut lift = None;
@@ -717,6 +728,13 @@ pub(crate) fn plan(
             if tuning.multi_tactics && profile.spy {
                 if situation.wants_spy && spy.is_none() && buildable(sim, rules, owner, object) {
                     spy = Some(index as i32);
+                }
+                continue;
+            }
+            // A unit that sees through disguises, for the watch at home.
+            if situation.detector == Some(type_id) {
+                if detector.is_none() && buildable(sim, rules, owner, object) {
+                    detector = Some(index as i32);
                 }
                 continue;
             }
@@ -927,6 +945,7 @@ pub(crate) fn plan(
             .into_iter()
             .chain(engineer)
             .chain(spy)
+            .chain(detector)
             .chain(scout)
             .chain(repairer)
             .chain(transport)
@@ -955,6 +974,16 @@ pub(crate) fn plan(
             3
         };
         list.extend(scored.iter().take(limit).map(|entry| entry.1));
+        if let Some(index) = detector {
+            notes.push(format!(
+                "{:?}:{}(spy watch)",
+                kind,
+                rules
+                    .type_array_ids(category)
+                    .get(index as usize)
+                    .map_or("?", String::as_str)
+            ));
+        }
         if let Some(index) = transport {
             notes.push(format!(
                 "{:?}:{}(transport)",

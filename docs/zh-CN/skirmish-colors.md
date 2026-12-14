@@ -92,16 +92,15 @@ VeraTeal=120,255,200
 - `ui/skirmish_shell/state/combos.rs`：每个颜色框显示的列表（`available_color_choices`）。
 - `app/frontend/skirmish_shell_render/controls.rs`：色块（`house_color_tint`）与团队名字的颜色（`team_caption_tint`）。
 - `ui/team_tools.rs`：团队颜色的分段（`colors_by_team`），遭遇战与游戏房间都用它。
-- `app/frontend/cncnet_spawn.rs`：`spawn.ini` 可以命名的颜色（`color`）；`app/spawn_probe.rs` 是 `--probe` 报告的列表（`color_names`）。
+- `app/frontend/spawn_ini.rs`：`spawn.ini` 可以命名的颜色（`color`）；`app/spawn_probe.rs` 是 `--probe` 报告的列表（`color_names`）。
 
 ## 残留
 
 - 新颜色在大厅下方的状态栏里没有名字；八种仍沿用 gamemd 的（`STT:PlayerColor*`）。
 - 快速比赛仍用原版八种。保存的新颜色在那里按随机处理。
-- 从 `spawn.ini` 开始的比赛采用 0 到 7 与 9 到 30，与房间一致；8 属于观战者，会被拒绝。`--probe` 会列出规则持有的额外颜色。`phobos` 构建的 `spawn.ini` 接受任意数字，此时 9 到 30 表示本列表，除非 `SkirmishUnlimitedColors` 打开。启动器只应把 9 到 30 发给此版本或更高版本：旧游戏会拒绝该 `spawn.ini`。
+- 从 `spawn.ini` 开始的比赛采用 0 到 7 与 9 到 30，与房间一致；8 属于观战者，会被拒绝。`--probe` 会列出规则持有的额外颜色。启动器只应把 9 到 30 发给此版本或更高版本：旧游戏会拒绝该 `spawn.ini`。
 - 规则列表里没有的 9 到 30 的 `spawn.ini` 颜色（mod 自己更短的 `[SkirmishColors]`）不会被拒绝：它会走 gamemd 的转换，可能看起来像另一位玩家持有的八种之一。原版规则列出了全部 22 种。
 - 加载界面用的是地图加载之前的规则来选择每位玩家的颜色。地图或模式 INI 若追加自己的 `[Colors]` 条目，可能让某个新颜色在那里显示成另一种；进入对局后是对的。
 - 主机尚未把大厅未列出、由改动过的游戏发来的色号转成随机。它会像本列表之前那样，画成灰色或其他阵营颜色。
-- 打开 Phobos 的 [`SkirmishUnlimitedColors`](phobos-skirmish-unlimited-colors.md) 时，大厅只列原版八种：那个钩子让每个色号都有自己的含义。
 - 地图若用自己的规则改动 `[SkirmishColors]`，那场比赛里选中的颜色含义就会变；大厅显示的是地图加载前规则里的列表。
 - Ares 的 `uimd.ini` 颜色槽仍未读取（[R2](ares-sidebar-ui-hooks.md)）。

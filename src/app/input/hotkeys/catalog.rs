@@ -49,7 +49,7 @@ pub fn registered_commands() -> &'static [CommandMetadata] {
 }
 
 /// Original gamemd registration only; the keyboard-page fixture compares it
-/// row for row, so VeraX's own commands stay outside it.
+/// row for row, so VERA's own commands stay outside it.
 #[cfg(any(test, feature = "test-support"))]
 pub fn retail_commands() -> &'static [CommandMetadata] {
     &RETAIL_COMMANDS

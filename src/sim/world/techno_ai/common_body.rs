@@ -1005,6 +1005,7 @@ pub(super) fn techno_common_steps(
         &sim.session,
         &sim.house_alliances,
         &sim.houses,
+        &sim.ext_modules,
         sim.map.resolved_terrain.as_ref(),
         sim.map.overlay_grid.as_ref(),
         id,
@@ -1254,6 +1255,9 @@ pub(super) fn techno_common_steps(
 /// ([`CallFollowUp::Target`](crate::sim::world::CallFollowUp::Target),
 /// [`CallFollowUp::QueueMission`](crate::sim::world::CallFollowUp::QueueMission)).
 /// No draws. The Psychedelic arm (`combat::receiver_health`) sets the state.
+/// VERA: a house whose `Forces` a Wasm module claims (RFC 0001 6i) places its
+/// units by order, so its calmed object queues Guard as a player's does
+/// instead of being sent hunting.
 pub(super) fn berserk_step(
     entities: &mut EntityStore,
     call_follow_ups: &mut CallFollowUps,
@@ -1263,6 +1267,7 @@ pub(super) fn berserk_step(
     session: &ScenarioSession,
     alliances: &HouseAlliances,
     houses: &Houses,
+    ext_modules: &crate::sim::ext_modules::ExtModules,
     terrain: Option<&ResolvedTerrainGrid>,
     overlays: Option<&OverlayGrid>,
     id: u64,
@@ -1291,7 +1296,13 @@ pub(super) fn berserk_step(
         rules,
         false,
     );
-    let mission = if houses.get(&owner).is_some_and(|house| house.is_human()) {
+    let mission = if houses.get(&owner).is_some_and(|house| house.is_human())
+        || crate::sim::ext_modules::module_claims(
+            houses,
+            ext_modules,
+            owner,
+            vera20k_wasm_ext_abi::DOMAIN_FORCES,
+        ) {
         MissionType::Guard
     } else {
         MissionType::Hunt

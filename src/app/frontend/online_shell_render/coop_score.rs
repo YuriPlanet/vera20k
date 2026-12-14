@@ -233,6 +233,7 @@ pub fn render_coop_score(
         Some(super::gui_paint::Picture::Status {
             host: row == 0 && ready,
             accepted: row == 1 && ready,
+            pending: false,
         })
     };
     // 0x0046DCC0 disables the other human's combos; the name combo has no
