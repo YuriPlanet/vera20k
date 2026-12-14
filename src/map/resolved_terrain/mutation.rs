@@ -152,16 +152,15 @@ impl ResolvedTerrainGrid {
     pub fn set_terrain_object_occupation(&mut self, cell: (u16, u16), occupation: Option<i32>) {
         // Terrain's packed Location may name a fixed512 alias. PlaceDown/
         // PickUp568471/5688A1 admit only allocated CellClass identities.
-        let Some(index) = self.native_fixed_cell_index(cell.0 as i16, cell.1 as i16) else {
-            return;
-        };
-        let (x, y) =
-            self.native_cell_coord(crate::map::cell_index::NativeCellIdentity::Real(index));
-        let Some(terrain_cell) = self.cell_mut(x as u16, y as u16) else {
+        let Some(terrain_cell) = self.native_terrain_cell_mut(cell) else {
             return;
         };
         let blocked = occupation.is_some_and(|occupation| occupation & 0x07 != 0);
         terrain_cell.terrain_object_occupation = occupation;
+        if occupation.is_none() {
+            // The radar color belongs to the occupying terrain object.
+            terrain_cell.terrain_object_minimap_color = None;
+        }
         terrain_cell.terrain_object_blocks = blocked;
         terrain_cell.ground_walk_blocked =
             terrain_cell.base_ground_walk_blocked || terrain_cell.overlay_blocks || blocked;
@@ -172,6 +171,28 @@ impl ResolvedTerrainGrid {
             terrain_cell.speed_costs.wheel,
             terrain_cell.terrain_object_occupation,
         );
+    }
+
+    /// Phobos terrain `MinimapColor=`: the first Terrain's radar color, or
+    /// `None` for the stock terrain-object color. Kept apart from the
+    /// occupation writer so a recalc that re-writes occupation keeps it.
+    pub fn set_terrain_object_minimap_color(&mut self, cell: (u16, u16), color: Option<[u8; 3]>) {
+        let Some(terrain_cell) = self.native_terrain_cell_mut(cell) else {
+            return;
+        };
+        terrain_cell.terrain_object_minimap_color = color;
+    }
+
+    /// The allocated cell a Terrain's packed location names, as both
+    /// occupation writers admit it.
+    fn native_terrain_cell_mut(
+        &mut self,
+        cell: (u16, u16),
+    ) -> Option<&mut crate::map::resolved_terrain::ResolvedTerrainCell> {
+        let index = self.native_fixed_cell_index(cell.0 as i16, cell.1 as i16)?;
+        let (x, y) =
+            self.native_cell_coord(crate::map::cell_index::NativeCellIdentity::Real(index));
+        self.cell_mut(x as u16, y as u16)
     }
 }
 

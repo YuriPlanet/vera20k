@@ -162,7 +162,8 @@ pub use self::production_queue::exit_produced_object;
 pub use crate::sim::ai_base_building::BuildingExit;
 pub(crate) use self::production_tech::factory_category_for_building;
 pub(crate) use self::wall_placement::{
-    autofill_walls, linked_overlay_id as linked_wall_overlay_id,
+    autofill_preview as wall_autofill_preview, autofill_walls,
+    linked_overlay_id as linked_wall_overlay_id,
 };
 #[cfg(test)]
 pub(crate) use self::wall_placement::wall_cell_is_base_node;

@@ -415,7 +415,7 @@ describe('Independent mode preferences', () => {
     const access = document.getElementById('cr-private')!;
     expect(password.disabled && password.hidden).toBe(true);
     expect(select('cr-max').value).toBe('30');
-    expect(document.querySelector<HTMLInputElement>('#cr-allow-spec')!.checked).toBe(true);
+    expect(document.querySelector('#cr-allow-spec')).toBeNull();
     expect(document.querySelector<HTMLInputElement>('#cr-ranked')!.checked).toBe(true);
     access.click();
     expect(password.required).toBe(true);

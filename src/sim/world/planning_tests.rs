@@ -1384,7 +1384,7 @@ fn planning_append_rejects_exact_sixteen_and_any_loop() {
     assert!(!apply_planning_record(
         &sim.substrate.occupancy,
         &mut sim.substrate.entities,
-            &sim.substrate.miners,
+        &sim.substrate.miners,
         &sim.substrate.voxel_anims,
         &sim.interner,
         &sim.terrain_objects,
@@ -1439,7 +1439,7 @@ fn planning_append_rejects_exact_sixteen_and_any_loop() {
     assert!(!apply_planning_record(
         &sim.substrate.occupancy,
         &mut sim.substrate.entities,
-            &sim.substrate.miners,
+        &sim.substrate.miners,
         &sim.substrate.voxel_anims,
         &sim.interner,
         &sim.terrain_objects,
@@ -1734,11 +1734,7 @@ fn planned_force_attack_preserves_admitted_friendly_target_through_native_dispat
         "native Attack event retains the Ctrl-admitted friendly target"
     );
     assert_eq!(
-        sim.substrate
-            .entities
-            .attack_target(1)
-            .unwrap()
-            .target(),
+        sim.substrate.entities.attack_target(1).unwrap().target(),
         Some(crate::sim::combat::TargetKind::Entity(2))
     );
     assert_eq!(
@@ -2021,7 +2017,7 @@ fn overlapping_connect_consumption_preserves_occurrences_and_loop_first_record()
             assert!(planning_start_actor(
                 &sim.substrate.occupancy,
                 &mut sim.substrate.entities,
-            &sim.substrate.miners,
+                &sim.substrate.miners,
                 &sim.interner,
                 &sim.session,
                 &sim.houses,
@@ -3343,4 +3339,280 @@ fn a_full_queue_retains_the_generated_leg_until_it_can_be_published() {
         })
         .collect();
     assert_eq!(sent, [1, 2]);
+}
+
+#[test]
+fn house_planning_capacity_ignores_local_current_house() {
+    let (mut sim, _rules, local_player) = fixture();
+    let computer = sim.intern("Soviets");
+    sim.houses
+        .register(crate::sim::house_state::HouseState::new(
+            computer, 1, None, false, 0, 10,
+        ));
+    sim.change_owner(2, computer);
+    assert_eq!(sim.session.current_house(), Some(local_player));
+
+    // Filling the local player's pool must never refuse the computer house's
+    // lockstep planning check.
+    sim.planning.house_charges[0] = 20_000;
+    sim.planning.house_charges[1] = 0;
+    assert!(sim.planning_house_has_capacity(computer, &[2]));
+
+    // Filling the computer house's own pool refuses it even when the local
+    // player's pool is empty.
+    sim.planning.house_charges[0] = 0;
+    sim.planning.house_charges[1] = 20_000;
+    assert!(!sim.planning_house_has_capacity(computer, &[2]));
+}
+
+#[test]
+fn house_planning_source_rejects_shared_house_with_multiple_sources() {
+    let (mut sim, _rules, house0) = fixture();
+    let house1 = sim.intern("Soviets");
+    sim.houses
+        .register(crate::sim::house_state::HouseState::new(
+            house1, 1, None, false, 0, 10,
+        ));
+    sim.session
+        .install_shared_house_sources(vec![0, 0, 1], Some(0));
+    assert_eq!(
+        super::house_planning_source(&sim.session, &sim.houses, house0),
+        None
+    );
+    assert_eq!(
+        super::house_planning_source(&sim.session, &sim.houses, house1),
+        Some(2)
+    );
+}
+
+#[test]
+fn planned_harvest_for_two_units_keeps_one_shared_waypoint_after_group_spread() {
+    use crate::sim::combat::TargetKind;
+    use crate::sim::command::{Command, CommandEnvelope, CommandSender};
+    use crate::sim::mission::MissionType;
+    use crate::sim::world::command_schedule::adjust_staged_megamission_destinations;
+
+    let (mut sim, rules, owner) = fixture();
+    let mut group: Vec<CommandEnvelope> = [1u64, 2]
+        .into_iter()
+        .map(|actor| {
+            let cmd =
+                Command::clicked_mission(actor, MissionType::Harvest, TargetKind::Cell(12, 15));
+            let record = super::encode_house_planning_record(
+                &sim.substrate.entities,
+                &sim.session,
+                &sim.houses,
+                owner,
+                &super::HousePlanningEdit::Waypoint(cmd),
+            )
+            .expect("planned harvest record");
+            CommandEnvelope::new(owner, 0, Command::PlanningRecord { record })
+        })
+        .collect();
+    adjust_staged_megamission_destinations(
+        sim.playfield_bounds(),
+        sim.object_placement_scope_depth(),
+        &sim.substrate.occupancy,
+        &sim.substrate.raw_cell_occupation,
+        &sim.substrate.entities,
+        &sim.substrate.slave_managers,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.debug_tools,
+        &sim.fog,
+        &sim.house_alliances,
+        &*sim.team_script_vm,
+        &sim.houses,
+        sim.map.zone_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        &sim.ares_firestorm,
+        &mut group,
+        &rules,
+        None,
+    );
+    for command in &group {
+        assert_eq!(
+            sim.apply_command_with_overlays(
+                CommandSender::HouseOrder,
+                owner,
+                &command.payload,
+                &rules,
+                None,
+                &mut crate::sim::world::FrameEffects::default(),
+            ),
+            Ok(())
+        );
+    }
+    assert_eq!(
+        sim.planning.nodes.len(),
+        1,
+        "spread destinations must still share one planned harvest waypoint via NavComAux"
+    );
+    assert_eq!(
+        sim.planning_selection_check(&[1, 2]),
+        super::PlanningSelectionCheck::Admit
+    );
+}
+
+fn building_waypoints_refuse_non_attack_planning_orders() {
+    let enabled = RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str(
+        "[General]\nPhobos=yes\nBuildingWaypoints=yes\n",
+    ))
+    .unwrap();
+    let (mut sim, _rules, owner) = fixture();
+    assert_eq!(sim.substrate.allocate_stable_id(), 4);
+    crate::sim::world::lifecycle_tests::insert_entity(
+        &mut sim,
+        4,
+        crate::map::entities::EntityCategory::Structure,
+    );
+    let record = encode_planning_order_record(
+        &sim.substrate.entities,
+        &sim.session,
+        &sim.houses,
+        owner,
+        &Command::Move {
+            entity_id: 4,
+            target_rx: 12,
+            target_ry: 15,
+        },
+        None,
+    )
+    .unwrap();
+    let envelope = decode_native_command_record(
+        &sim.substrate.entities,
+        &sim.session,
+        &sim.houses,
+        &record,
+        sim.session.tick(),
+    )
+    .unwrap();
+    assert!(
+        !sim.apply_command("Americans", &envelope.payload, Some(&enabled)),
+        "a building planning record with a Move order is refused"
+    );
+    assert!(
+        sim.planning.paths.get(&4).is_none(),
+        "the refused order added no path"
+    );
+}
+
+fn idle_unit_with_completed_path_can_connect_to_another_path() {
+    use crate::sim::command::{Command, CommandEnvelope, MegaMissionTarget};
+
+    let (mut sim, rules, owner) = fixture();
+    // Actor 1 commits a single-waypoint path and pops it, leaving an empty
+    // `nodes` vec with `current.is_some()` retained in `planning.paths`.
+    append(&mut sim, &rules, owner, 1, (12, 15));
+    sim.substrate
+        .entities
+        .mission_mut(1)
+        .unwrap()
+        .set_current_for_test(
+            crate::sim::mission::MissionId::from_known(crate::sim::mission::MissionType::Guard),
+            0,
+        );
+    let commit = sim.encode_plan_commit_record(owner).unwrap();
+    apply(&mut sim, &rules, commit);
+    assert!(sim.planning.paths[&1].nodes.is_empty());
+    assert!(sim.planning.paths[&1].current.is_some());
+
+    // Actor 2 has a fresh 3-node path; actor 1 now has no remaining waypoints
+    // and must be allowed to connect onto actor 2's path.
+    for cell in [(14, 15), (18, 15), (18, 19)] {
+        append(&mut sim, &rules, owner, 2, cell);
+    }
+    let connect_record = super::encode_house_planning_record(
+        &super::HousePlanningEdit::Connect {
+            actor: 1,
+            target: MegaMissionTarget::Cell { x: 14, y: 15 },
+        },
+    )
+    .expect("connect record");
+    let order = [CommandEnvelope::new(
+        owner,
+        0,
+        Command::PlanningRecord {
+            record: connect_record,
+        },
+    )];
+    assert!(
+        sim.house_connect_group(&order).expect("connect").is_ok(),
+        "an idle unit whose earlier path finished (nodes empty) must be allowed to join another path"
+    );
+}
+
+#[test]
+fn building_waypoints_accept_an_attack_planning_order() {
+    let enabled = RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str(
+        "[General]\nPhobos=yes\nBuildingWaypoints=yes\n",
+    ))
+    .unwrap();
+    let (mut sim, _rules, owner) = fixture();
+    assert_eq!(sim.substrate.allocate_stable_id(), 4);
+    crate::sim::world::lifecycle_tests::insert_entity(
+        &mut sim,
+        4,
+        crate::map::entities::EntityCategory::Structure,
+    );
+    let record = encode_planning_order_record(
+        &sim.substrate.entities,
+        &sim.session,
+        &sim.houses,
+        owner,
+        &Command::Attack {
+            attacker_id: 4,
+            target_id: 3,
+        },
+        None,
+    )
+    .unwrap();
+    let envelope = decode_native_command_record(
+        &sim.substrate.entities,
+        &sim.session,
+        &sim.houses,
+        &record,
+        sim.session.tick(),
+    )
+    .unwrap();
+    assert!(
+        sim.apply_command("Americans", &envelope.payload, Some(&enabled)),
+        "a building planning record with an Attack order is accepted"
+    );
+    assert!(
+        sim.planning.paths.get(&4).is_some(),
+        "the Attack order added the building's path"
+    );
+}
+
+#[test]
+fn building_waypoints_gate_a_structure_selection() {
+    let enabled = RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str(
+        "[General]\nBuildingWaypoints=yes\n",
+    ))
+    .unwrap();
+    let disabled = RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str("")).unwrap();
+    let mut sim = Simulation::new();
+    crate::sim::world::lifecycle_tests::insert_entity(
+        &mut sim,
+        1,
+        crate::map::entities::EntityCategory::Structure,
+    );
+
+    assert_eq!(
+        sim.planning_selection_refusal(&[1], Some(&disabled)),
+        Some(crate::sim::world::planning::PlanningPressRefusal::NoBuildings)
+    );
+    assert_eq!(
+        sim.planning_selection_refusal(&[1], Some(&enabled)),
+        None,
+        "BuildingWaypoints opens buildings to planning mode"
+    );
+    assert_eq!(
+        sim.planning_selection_refusal(&[1], None),
+        Some(crate::sim::world::planning::PlanningPressRefusal::NoBuildings),
+        "without rules the stock refusal stays"
+    );
 }

@@ -139,6 +139,8 @@ impl LiveService {
             signing_in_launcher: false,
             watching: None,
             spawned_watch: None,
+            was_spawned_watch: false,
+            watch_kicked_notice: None,
         }
     }
 
@@ -495,6 +497,7 @@ impl LiveService {
             // timing vector only sets retry timing, which a watcher's sends
             // never use; no ping is measured or reported.
             self.spawned_watch = Some(match_id.to_owned());
+            self.was_spawned_watch = true;
             // The lobby grants a watch once the match plays, which can be
             // before its players loaded and the relay journals it: until then
             // the relay leaves a watcher's CONFIRM unanswered and the handshake
@@ -635,8 +638,9 @@ impl LiveService {
 
     pub fn send_command(&self, id: u64, operation: &'static str, payload: Value) {
         // A launcher's watcher's bearer acts as no player (docs/en/spawn.md
-        // "Watching"); the worker refuses its commands too.
-        if self.spawned_watch.is_some() {
+        // "Watching"); only live spectator chat is sent, and the worker refuses
+        // other commands too.
+        if self.spawned_watch.is_some() && operation != "watch_chat" {
             return;
         }
         let _ = self.requests.send(http::Request::Command {
@@ -1017,6 +1021,53 @@ impl LiveService {
         self.relay_lapses_at = None;
         self.command("unwatch", json!({"match_id":watching.match_id}));
         true
+    }
+
+    /// Clear local watch state after the host removed this watcher (the lobby
+    /// has already released the watch slot, so no `unwatch` is sent).
+    pub fn clear_watching(&mut self) {
+        self.watching = None;
+        self.spawned_watch = None;
+        self.next_renewal_attempt = None;
+        self.relay_renewal_due = None;
+        self.relay_lapses_at = None;
+    }
+
+    /// Host command to kick (and optionally ban) a live spectator from `match_id`.
+    pub fn kick_watcher(&mut self, match_id: &str, name: &str, ban: bool) {
+        self.command(
+            "kick_watcher",
+            json!({ "match_id": match_id, "name": name, "ban": ban }),
+        );
+    }
+
+    /// Send an open chat line while watching a live online match.
+    pub fn send_watch_chat(&mut self, text: &str) -> bool {
+        let Some(match_id) = self
+            .watching
+            .as_ref()
+            .map(|watching| watching.match_id.clone())
+            .or_else(|| self.spawned_watch.clone())
+        else {
+            return false;
+        };
+        let text = text.trim();
+        if text.is_empty() {
+            return false;
+        }
+        self.command(
+            "watch_chat",
+            json!({ "match_id": match_id, "text": text }),
+        );
+        true
+    }
+
+    pub fn set_watch_kicked_notice(&mut self, key: &'static str, line: String) {
+        self.watch_kicked_notice = Some((key, line));
+    }
+
+    pub fn take_watch_kicked_notice(&mut self) -> Option<(&'static str, String)> {
+        self.watch_kicked_notice.take()
     }
 
     pub fn poll_renewal(&mut self, now_ms: u32) {

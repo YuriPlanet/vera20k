@@ -1233,6 +1233,12 @@ where
         let miner_count = sim.substrate.miners.records().len();
         log::info!("Miner components attached: {}", miner_count);
     }
+    // A map without objects skips their pass, and with it the Phobos limbo
+    // hooks' settling: without Phobos they stay off here too.
+    crate::sim::house_tracking::settle_phobos_limbo_control(
+        &mut sim.substrate.phobos_limbo_control,
+        rules.phobos(),
+    );
     if authored_overlay_registry.is_none() && !resolved_terrain.tile_animations().is_empty() {
         let spawned = spawn_terrain_tile_animations(sim, rules, resolved_terrain.tile_animations());
         log::info!(
@@ -1327,7 +1333,7 @@ pub fn finalize_and_populate_staged_authored_scenario<F>(
     assets: &crate::assets::asset_manager::AssetManager,
     rules: &mut RuleSet,
     rules_owner: &mut crate::rules::process_owner::NativeRulesProcessOwner,
-    overlay_shp_ids: &std::collections::BTreeSet<u8>,
+    overlay_shp_ids: &std::collections::BTreeSet<crate::rules::overlay_types::OverlayId>,
     signed_new_ini_format: i32,
     lat_enabled: bool,
     cliff_back_impassability: u8,

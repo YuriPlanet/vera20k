@@ -57,10 +57,9 @@ pub enum LanLobbyStep {
 pub const MODAL: DialogResourceId = DialogResourceId(0xCE);
 pub const OK: u16 = 1;
 pub const CANCEL: u16 = 2;
-/// VERA's Create Game box's Max players and Allow spectators (its own
-/// controls, no resource's).
+/// VERA's Create Game box's Max players trackbar (its own control, no
+/// resource's).
 pub const ROOM_PLAYERS: u16 = 0x7F20;
-pub const ROOM_SPECTATORS: u16 = 0x7F21;
 /// The Max players caption beside it.
 pub const ROOM_PLAYERS_CAPTION: u16 = 0x7F22;
 // Native CDTimerClass uses timeGetTime()/16, including the 600-bucket join
@@ -875,7 +874,7 @@ pub fn dispatch(
             let limits = room_prefs.room_limits();
             let lan = targets.lan.as_deref_mut().expect("active BB slot");
             lan.as_mut().expect("active BB").creating = true;
-            let choices = crate::ui::room_limits::widgets(limits, ROOM_PLAYERS, ROOM_SPECTATORS);
+            let choices = crate::ui::room_limits::widgets(limits, ROOM_PLAYERS);
             let align = crate::ui::shell::geom::ShellAlign::H_RIGHT
                 | crate::ui::shell::geom::ShellAlign::V_CENTER;
             let caption = crate::ui::wol_page::static_text(
@@ -1549,7 +1548,6 @@ pub fn sync_gui(
             CANCEL => Some(create.cancel),
             ROOM_PLAYERS => Some(create.room.players),
             ROOM_PLAYERS_CAPTION => Some(create.room.players_label),
-            ROOM_SPECTATORS => Some(create.room.spectators),
             _ => None,
         });
     }
@@ -1564,7 +1562,6 @@ pub fn room_limits(
     let (gui, root) = (controller.gui(), controller.root_in(MODAL));
     root.map_or(room_prefs.room_limits(), |root| RoomLimits {
         players: page::int(gui, root, ROOM_PLAYERS, Prop::Pos).unwrap_or_default() as u8,
-        spectators: page::checked(gui, root, ROOM_SPECTATORS),
     })
 }
 

@@ -320,6 +320,7 @@ impl LobbyManager {
         ra2_dir: &str,
         mod_folder: Option<&str>,
         match_id: &str,
+        password: Option<&str>,
     ) -> Result<LaunchResponse, String> {
         let _watch_guard = try_begin_watch_launch(running, &self.watch_in_flight)?;
 
@@ -342,8 +343,12 @@ impl LobbyManager {
             }
         }
 
+        let watch_payload = match password.filter(|p| !p.is_empty()) {
+            Some(key) => json!({ "match_id": match_id, "key": key }),
+            None => json!({ "match_id": match_id }),
+        };
         let reply = self
-            .send_command(app, "watch", json!({ "match_id": match_id }))
+            .send_command(app, "watch", watch_payload)
             .await?;
 
         let launch_result: Result<LaunchResponse, String> = async {
@@ -492,11 +497,7 @@ impl LobbyManager {
                     {
                         Ok(_) => last_renew = Instant::now(),
                         Err(e) => {
-                            let low = e.to_ascii_lowercase();
-                            if low.contains("unknown_match")
-                                || low.contains("unauthorized")
-                                || low.contains("http 401")
-                            {
+                            if should_stop_watch_renewal(&e) {
                                 break;
                             }
                             // Transient network/5xx error: retry on next 10s tick
@@ -625,6 +626,9 @@ impl LobbyManager {
                     if let Ok(body) = res.json::<Value>().await {
                         if let Some(chans) = body.get("channels").and_then(|v| v.as_array()) {
                             for ch in chans {
+                                if ch.get("other_version").and_then(Value::as_bool) == Some(true) {
+                                    continue;
+                                }
                                 if let Some(cname) = ch.get("name").and_then(|v| v.as_str()) {
                                     if cname.to_ascii_lowercase() == needle {
                                         return self.join_room(app, cname, "").await;
@@ -1039,4 +1043,14 @@ impl LobbyManager {
             &label,
         )
     }
+}
+
+pub(super) fn should_stop_watch_renewal(err: &str) -> bool {
+    let low = err.to_ascii_lowercase();
+    low.contains("unknown_match")
+        || low.contains("unauthorized")
+        || low.contains("watch_kicked")
+        || low.contains("watch_banned")
+        || low.contains("http 401")
+        || low.contains("http 403")
 }

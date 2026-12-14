@@ -265,6 +265,7 @@ pub async fn lobby_download_map(
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn lobby_watch_match(
     app: AppHandle,
     lobby: State<'_, LobbyManager>,
@@ -273,6 +274,7 @@ pub async fn lobby_watch_match(
     ra2_dir: String,
     mod_folder: Option<String>,
     match_id: String,
+    password: Option<String>,
 ) -> Result<LaunchResponse, String> {
     lobby
         .watch_match(
@@ -282,6 +284,7 @@ pub async fn lobby_watch_match(
             &ra2_dir,
             mod_folder.as_deref(),
             &match_id,
+            password.as_deref(),
         )
         .await
 }

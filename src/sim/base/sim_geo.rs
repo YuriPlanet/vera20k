@@ -173,14 +173,14 @@ fn any_wall_overlay(
     npatch: Option<&GeneralBuildingTypes>,
 ) -> bool {
     if let Some(npatch) = npatch
-        && u8::try_from(stored)
+        && crate::rules::overlay_types::OverlayId::try_from(stored)
             .ok()
             .is_some_and(|id| npatch.is_wall_overlay(id))
     {
         return true;
     }
     if ares && let Some(overlays) = overlays {
-        return u8::try_from(stored)
+        return crate::rules::overlay_types::OverlayId::try_from(stored)
             .ok()
             .and_then(|id| overlays.flags(id))
             .is_some_and(|flags| flags.wall);
@@ -284,9 +284,7 @@ impl CellRef<'_> {
     #[inline]
     pub fn bridge_flags_0x1180(&self) -> u32 {
         match self {
-            CellRef::Real(cell) => {
-                cell.bridge_facts.raw_flags & MODELED_CELLCLASS_BRIDGE_FLAG_MASK
-            }
+            CellRef::Real(cell) => cell.bridge_facts.raw_flags & MODELED_CELLCLASS_BRIDGE_FLAG_MASK,
             CellRef::Dummy { cell } => cell.bridge_flags_0x1180(),
         }
     }
@@ -374,10 +372,7 @@ pub fn get_cellclass_fallback<'a>(
 
 /// The view of one identity a Map lookup returned through `query`.
 #[inline]
-pub fn native_cell_ref<'a>(
-    query: &NativeCellQuery<'a>,
-    cell: NativeCellIdentity,
-) -> CellRef<'a> {
+pub fn native_cell_ref<'a>(query: &NativeCellQuery<'a>, cell: NativeCellIdentity) -> CellRef<'a> {
     match cell {
         NativeCellIdentity::Real(index) => CellRef::Real(&query.terrain().cells()[index]),
         NativeCellIdentity::Dummy => CellRef::Dummy {

@@ -1894,10 +1894,10 @@ impl App {
         // A slow PC's planned picture cost is paid every pass, drawn or not: a
         // hidden spawn window's passes seldom draw, and a slow GPU never
         // skips. The fixed switch's is paid by drawn pictures only.
-        let slow = crate::app::cncnet::SpawnSlowPc::of(&state.external_launch);
-        crate::app::cncnet::SpawnSlowPc::spend(slow.draw);
+        let slow = crate::app::spawn_launch::SpawnSlowPc::of(&state.external_launch);
+        crate::app::spawn_launch::SpawnSlowPc::spend(slow.draw);
         if matches!(pass, FramePass::Draw) {
-            crate::app::cncnet::SpawnSlowPc::spend(slow.drawn);
+            crate::app::spawn_launch::SpawnSlowPc::spend(slow.drawn);
         }
         #[cfg(feature = "telemetry-dashboard")]
         crate::app::telemetry_capture::synchronize_observer(
@@ -2478,6 +2478,8 @@ impl App {
         };
         let mut game_render_output: Option<crate::app::presentation::render::GameRenderOutput> =
             None;
+        let mut in_game_overlay_blocked = false;
+        let mut in_game_hide_cursor = false;
 
         if state.match_state.menus.is_open()
             || state.match_state.network_wait.dialog_open()
@@ -2783,7 +2785,7 @@ impl App {
             GameScreen::MainMenu => {
                 use crate::app::frontend::{
                     campaign_shell_render, load_saved_game_render, main_menu_shell_render,
-                    menu_page_render, mods_render, movies_credits_render,
+                    menu_page_render, mods_render, movies_credits_render, play_profiles_render,
                     shell_chrome::ShellSlideKind, shell_transition,
                     skirmish_shell_render as skirmish, wol_welcome_render,
                 };
@@ -2877,6 +2879,34 @@ impl App {
                             texture,
                         )?
                         .then_some(PresentedShell::Mods)
+                    }
+                    ScreenPage::PlayProfiles => {
+                        let exit_wave = shell_transition::shell_exit_wave(
+                            &state.frontend.shell_exit,
+                            ShellSlideKind::PlayProfiles,
+                        )
+                        .cloned();
+                        play_profiles_render::render_play_profiles_page(
+                            &mut state.platform,
+                            &state.renderer,
+                            &mut state.shell_art,
+                            &mut state.frontend.chrome,
+                            &state.frontend.play_profiles,
+                            state.frontend.skirmish_shell_state.session(),
+                            exit_wave.as_ref(),
+                            &mut state.dialogs,
+                            &state.shell_layout,
+                            &mut state.match_state.input,
+                            &state.match_state.match_presentation,
+                            cursor_ctx,
+                            rules,
+                            &state.process_assets,
+                            &state.strings,
+                            &state.settings,
+                            encoder,
+                            texture,
+                        )?
+                        .then_some(PresentedShell::Other)
                     }
                     ScreenPage::Campaign => {
                         let exit_wave = shell_transition::shell_exit_wave(
@@ -3459,6 +3489,10 @@ impl App {
                 );
                 #[cfg(not(feature = "video"))]
                 let (hide_ui, hide_cursor) = (false, false);
+                in_game_hide_cursor = hide_cursor;
+                if hide_ui {
+                    in_game_overlay_blocked = true;
+                }
                 // The Surrender box paints from its nodes, kept on its layout.
                 crate::app::input::surrender::sync(
                     &state.renderer,
@@ -3563,6 +3597,7 @@ impl App {
                     #[cfg(not(feature = "telemetry-dashboard"))]
                     let spectator = false;
                     if spectator {
+                        in_game_overlay_blocked = true;
                         #[cfg(feature = "telemetry-dashboard")]
                         crate::app::telemetry_map_view::clear_window(&mut encoder, &output.texture);
                     } else {
@@ -3837,6 +3872,65 @@ impl App {
                 &output.texture,
                 offset_px,
             );
+        }
+        if *state.frontend.chrome.screen() == GameScreen::InGame {
+            // The observer's statistics panel over the finished picture
+            // (`observer_stats`), below the performance overlay's rows.
+            let watching = state.match_state.is_watching()
+                || state.match_state.match_diagnostics.is_replay_playback();
+            let modal_open = state.match_state.menus.is_open()
+                || state.match_state.network_wait.dialog_open()
+                || crate::app::match_runtime::network_failure::pending(
+                    state.frontend.chrome.screen(),
+                    state.match_state.control.frame_stopped(),
+                    &state.match_state.sim_runtime,
+                );
+            let match_state = &mut state.match_state;
+            let sim_home = !match_state.sim_runtime.is_lent();
+            let view = crate::app::observer_stats::MatchView {
+                runtime: match_state.sim_runtime.runtime(),
+                house_colors: match_state.match_presentation.house_color_map(),
+                cameos: match_state
+                    .match_presentation
+                    .atlases()
+                    .sidebar_cameo_atlas(),
+            };
+            let stats = &mut match_state.observer_stats;
+            stats.update(view, watching, sim_home);
+            let drew_observer_panel = if !in_game_overlay_blocked && !modal_open {
+                stats.draw(
+                    view,
+                    &state.renderer.bit_font,
+                    state.renderer.performance_overlay.window_bottom(),
+                    &state.renderer.gpu,
+                    &state.renderer.batch_renderer,
+                    &mut encoder,
+                    &output.texture,
+                )
+            } else {
+                stats.clear_hits();
+                false
+            };
+            // Re-draw the software cursor on top so mouse.shp never hides
+            // underneath the observer panel or its dropdown list.
+            if drew_observer_panel
+                && !in_game_hide_cursor
+                && let Some(cursor) = game_render_output.as_ref().and_then(|o| o.software_cursor)
+            {
+                let surface_view = output
+                    .texture
+                    .create_view(&wgpu::TextureViewDescriptor::default());
+                render::draw_software_cursor(
+                    &state.renderer,
+                    state.frontend.chrome.screen(),
+                    &state.match_state.match_presentation,
+                    &mut encoder,
+                    &surface_view,
+                    Some(cursor),
+                );
+            }
+        } else {
+            state.match_state.observer_stats.update_outside_match();
         }
         let rules = crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(

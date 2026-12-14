@@ -8,7 +8,6 @@
 //! it is read as a filtered view ([`Simulation::house_absorbers`]).
 use super::*;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
-use crate::rules::ruleset::HouseCostFactors;
 use crate::sim::components::{DriveCoord, NavTargetRef};
 use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
@@ -41,6 +40,23 @@ use crate::util::native_x87::NativeF32Bits;
 type CostFactors = [NativeF32Bits; 5];
 const UNIT_FACTORS: CostFactors = [NativeF32Bits::ONE; 5];
 
+#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+struct PlantRestrictions {
+    /// The registered building's type ID, the key Phobos' max-count map uses
+    /// (`pType->ArrayIndex`).
+    plant_type_id: String,
+    /// `FactoryPlant.AllowTypes=`; empty admits every type.
+    allow_types: Vec<String>,
+    /// `FactoryPlant.DisallowTypes=`; empty excludes nothing.
+    disallow_types: Vec<String>,
+    /// `FactoryPlant.MaxCount=`; negative is no limit.
+    max_count: i32,
+    /// The type's five cost bonuses, applied by `GetRestrictedFactoryPlantMult`
+    /// regardless of `FactoryPlant=`, as Phobos reads `pType->*CostBonus`
+    /// directly.
+    cost_bonuses: CostFactors,
+}
+
 /// Immutable rule projections retained beside the House registration. This
 /// lets Unlimbo, ChangeOwner and pointer expiry use the same inputs without a
 /// borrowed RuleSet or per-tick string lookup. Registration order is not list
@@ -50,6 +66,10 @@ struct RegisteredBuilding {
     id: u64,
     /// The type's cost bonuses when it is a `FactoryPlant=` type.
     plant: Option<CostFactors>,
+    /// Phobos restricted-plant metadata; `Some` keeps this building out of the
+    /// stock House+140 product and in the target-type-dependent list.
+    #[serde(default)]
+    plant_restrictions: Option<PlantRestrictions>,
     /// Immutable BuildingType+16B0 projection for lifecycle list callbacks.
     secret_lab: bool,
 }
@@ -65,6 +85,10 @@ pub struct HouseBaseState {
     buildings: Vec<u64>,
     /// Native House+140, whose order determines each f32 multiplication/store.
     plants: Vec<u64>,
+    /// Phobos `HouseExt::RestrictedFactoryPlants`, in the same Unlimbo and
+    /// ChangeOwner order as House+140. Restricted plants never join `plants`.
+    #[serde(default)]
+    restricted_plants: Vec<u64>,
     /// House+110, appended441443/44908B, stable-removed448983/4FBB8E.
     secret_labs: Vec<u64>,
     /// Historical House+5498. Constructor4F5A53 stores zero; `4FD150`
@@ -76,6 +100,10 @@ impl std::hash::Hash for RegisteredBuilding {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
         self.id.hash(state);
         self.plant.hash(state);
+        if let Some(restrictions) = &self.plant_restrictions {
+            b"phobos-factory-plant-restrictions-v1".hash(state);
+            restrictions.hash(state);
+        }
         if self.secret_lab {
             b"secret-lab-type-v382".hash(state);
         }
@@ -87,6 +115,10 @@ impl std::hash::Hash for HouseBaseState {
         self.registrations.hash(state);
         self.buildings.hash(state);
         self.plants.hash(state);
+        if !self.restricted_plants.is_empty() {
+            b"phobos-restricted-factory-plants-v1".hash(state);
+            self.restricted_plants.hash(state);
+        }
         self.radius.hash(state);
         if !self.secret_labs.is_empty() {
             b"house-secret-labs-v382".hash(state);
@@ -222,10 +254,24 @@ fn project_geometry(
 }
 
 impl RegisteredBuilding {
-    fn new(id: u64, object: &ObjectType) -> Self {
+    fn new(id: u64, object: &ObjectType, phobos: bool) -> Self {
+        let allow_types = object.factory_plant_allow_types();
+        let disallow_types = object.factory_plant_disallow_types();
+        // Phobos' Unlimbo hook (`0x441501`) tests only the two lists, not
+        // `FactoryPlant=`. With Phobos off the lists are not active.
+        let plant_restrictions = (phobos
+            && (!allow_types.is_empty() || !disallow_types.is_empty()))
+        .then(|| PlantRestrictions {
+            plant_type_id: object.id.clone(),
+            allow_types: allow_types.to_vec(),
+            disallow_types: disallow_types.to_vec(),
+            max_count: object.factory_plant_max_count(),
+            cost_bonuses: object.cost_bonuses,
+        });
         Self {
             id,
             plant: object.factory_plant.then_some(object.cost_bonuses),
+            plant_restrictions,
             secret_lab: object.secret_lab().enabled(),
         }
     }
@@ -259,9 +305,72 @@ impl HouseBaseState {
         factors
     }
 
+    /// Phobos `HouseExt::GetRestrictedFactoryPlantMult` for `object`: fold the
+    /// restricted plants that admit its type, cap each plant type at
+    /// `FactoryPlant.MaxCount`, then apply the target type's Ares
+    /// `FactoryPlant.Multiplier`. Native hook `0x711F39` multiplies the stock
+    /// FactoryPlant factor by this result.
+    pub(crate) fn restricted_factory_plant_factor(&self, object: &ObjectType) -> NativeF32Bits {
+        if self.restricted_plants.is_empty() {
+            return NativeF32Bits::ONE;
+        }
+        use crate::util::native_x87::MaskedX87Chop53 as X87;
+        let mut mult = NativeF32Bits::ONE;
+        let mut counts: std::collections::BTreeMap<&str, i32> = std::collections::BTreeMap::new();
+        for &id in &self.restricted_plants {
+            let Some(entry) = self.registration(id) else {
+                continue;
+            };
+            let Some(restrictions) = &entry.plant_restrictions else {
+                continue;
+            };
+            let count = counts
+                .get(restrictions.plant_type_id.as_str())
+                .copied()
+                .unwrap_or(0);
+            if restrictions.max_count > -1 && count >= restrictions.max_count {
+                continue;
+            }
+            if !restrictions.allow_types.is_empty()
+                && !restrictions
+                    .allow_types
+                    .iter()
+                    .any(|allowed| allowed.eq_ignore_ascii_case(&object.id))
+            {
+                continue;
+            }
+            if restrictions
+                .disallow_types
+                .iter()
+                .any(|denied| denied.eq_ignore_ascii_case(&object.id))
+            {
+                continue;
+            }
+            *counts
+                .entry(restrictions.plant_type_id.as_str())
+                .or_insert(0) += 1;
+            mult = multiply_factor(mult, restrictions.cost_bonuses[object.factor_slot()]);
+        }
+        let one = X87::load_f64(crate::util::native_x87::NativeF64Bits::ONE);
+        let discount = X87::sub(one, X87::load_f32(mult));
+        let factor = X87::store_f64_masked_chop(X87::sub(
+            one,
+            X87::mul(
+                discount,
+                X87::load_f64(object.ares_production().factory_plant_multiplier()),
+            ),
+        ));
+        X87::store_f32_masked_chop(X87::load_f64(factor))
+    }
+
     /// House+140 in vector order.
     pub fn factory_plants(&self) -> &[u64] {
         &self.plants
+    }
+
+    /// Phobos `HouseExt::RestrictedFactoryPlants` in vector order.
+    pub fn restricted_factory_plants(&self) -> &[u64] {
+        &self.restricted_plants
     }
 
     /// House+110 in native vector order; no health/power filter at CanBuild.
@@ -310,22 +419,31 @@ impl HouseBaseState {
         //4FB9B0 stable-removes one matching pointer, then50BF60 recomputes.
         remove_first(&mut self.secret_labs, id);
         remove_first(&mut self.plants, id);
+        remove_first(&mut self.restricted_plants, id);
         remove_first(&mut self.buildings, id);
     }
 
     /// The appends Unlimbo (`0x004414F1..0x00441594`) and ChangeOwner's new
     /// House (`0x00449139..0x004491D2`) make: a `FactoryPlant=` type joins
     /// House+140 and the factors are recomputed (`0x0050BF60`), then the
-    /// building joins the House+68 tail. The two vectors have independent
-    /// lives.
+    /// building joins the House+68 tail. Phobos' Unlimbo hook `0x441501` keeps
+    /// a restricted plant out of House+140 and in its own list instead.
     fn append_membership(&mut self, id: u64) {
-        if self.registration(id).is_some_and(|entry| entry.secret_lab) {
+        let (secret_lab, restricted, plant) =
+            self.registration(id)
+                .map_or((false, false, false), |entry| {
+                    (
+                        entry.secret_lab,
+                        entry.plant_restrictions.is_some(),
+                        entry.plant.is_some(),
+                    )
+                });
+        if secret_lab {
             self.secret_labs.push(id);
         }
-        if self
-            .registration(id)
-            .is_some_and(|entry| entry.plant.is_some())
-        {
+        if restricted {
+            self.restricted_plants.push(id);
+        } else if plant {
             self.plants.push(id);
         }
         self.buildings.push(id);
@@ -1160,15 +1278,6 @@ pub(crate) fn determine_house_edge(
 }
 
 impl Simulation {
-    /// [`HouseState::cost_factors`] for `owner`. `None` without a House, which
-    /// takes Cost_Of's null-House arm (`0x00711F4E`, the raw cost).
-    pub(crate) fn house_cost_factors(
-        houses: &Houses,
-        owner: InternedId,
-    ) -> Option<HouseCostFactors> {
-        Some(houses.get(&owner)?.cost_factors())
-    }
-
     /// TechnoType virtual `+0x84` for `owner`'s House ([`RuleSet::cost_of`]).
     pub fn cost_of(&self, owner: InternedId, object: &ObjectType, rules: &RuleSet) -> i32 {
         cost_of(&self.interner, &self.houses, owner, object, rules)
@@ -1190,10 +1299,10 @@ pub fn cost_of(
         }),
         "a House's `Cost*Mult=` copy differs from its type's: project it at creation"
     );
-    rules.cost_of(
-        object,
-        crate::sim::world::Simulation::house_cost_factors(houses, owner).as_ref(),
-    )
+    let house = houses
+        .get(&owner)
+        .map(|house| house as &dyn crate::rules::ruleset::HouseCostFactorSource);
+    rules.cost_of_with(object, house)
 }
 
 /// House+0x98, the grinders, in registration order. Grinding+16AD
@@ -1395,7 +1504,7 @@ impl Simulation {
         else {
             return;
         };
-        let entry = RegisteredBuilding::new(id, object);
+        let entry = RegisteredBuilding::new(id, object, rules.phobos());
         let owner = entity.owner();
         if let Some(house) = houses.get_mut(&owner) {
             house.base_projection_mut().register(entry);
@@ -2082,6 +2191,7 @@ mod tests {
                 house.base_projection_mut().register(RegisteredBuilding {
                     id: u64::MAX,
                     plant: Some(factors),
+                    plant_restrictions: None,
                     secret_lab: false,
                 });
                 house.base_projection_mut().plants.push(u64::MAX);
@@ -2537,6 +2647,7 @@ mod tests {
                 state.register(RegisteredBuilding {
                     id,
                     plant: Some(bonus),
+                    plant_restrictions: None,
                     secret_lab: false,
                 });
                 state.append_membership(id);
@@ -2559,6 +2670,77 @@ mod tests {
                 "native FactoryPlant count{count}"
             );
         }
+    }
+
+    /// Phobos `GetRestrictedFactoryPlantMult`: allow/disallow lists filter by
+    /// target type, `MaxCount` caps each plant type, and the result folds the
+    /// target's Ares multiplier (1.0 here, so the stock product remains).
+    #[test]
+    fn phobos_restricted_factory_plant_filters_targets_and_caps_count() {
+        let rules = RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str(
+            "[BuildingTypes]\n0=PLANT\n1=TARGET\n2=OTHER\n\
+             [PLANT]\nFactoryPlant=yes\nBuildingsCostBonus=0.5\n\
+             FactoryPlant.AllowTypes=TARGET\n\
+             FactoryPlant.DisallowTypes=OTHER\n\
+             FactoryPlant.MaxCount=1\n\
+             [TARGET]\nCost=100\n\
+             [OTHER]\nCost=100\n",
+        ))
+        .unwrap();
+        let plant = rules.object("PLANT").unwrap();
+        let target = rules.object("TARGET").unwrap();
+        let other = rules.object("OTHER").unwrap();
+        let mut base = HouseBaseState::default();
+        for id in [1, 2] {
+            base.register(RegisteredBuilding::new(id, plant, true));
+            base.append_membership(id);
+        }
+        assert!(
+            base.factory_plants().is_empty(),
+            "a list-bearing plant stays out of House+140"
+        );
+        assert_eq!(base.restricted_factory_plants(), &[1_u64, 2]);
+        assert_eq!(
+            base.restricted_factory_plant_factor(target).bits(),
+            0.5_f32.to_bits(),
+            "one plant counts; the second hits MaxCount=1"
+        );
+        assert_eq!(
+            base.restricted_factory_plant_factor(other).bits(),
+            NativeF32Bits::ONE.bits(),
+            "DisallowTypes removes the plant for OTHER"
+        );
+        for entry in &mut base.registrations {
+            entry.plant_restrictions.as_mut().unwrap().max_count = -1;
+        }
+        assert_eq!(
+            base.restricted_factory_plant_factor(target).bits(),
+            0.25_f32.to_bits(),
+            "a negative MaxCount admits both plants"
+        );
+    }
+
+    /// Phobos off: the list keys are inert, so the plant stays a stock
+    /// FactoryPlant and no restricted factor reaches prices.
+    #[test]
+    fn phobos_off_keeps_factory_plant_lists_out_of_the_base() {
+        let rules = RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str(
+            "[General]\nPhobos=no\n[BuildingTypes]\n0=PLANT\n\
+             [PLANT]\nFactoryPlant=yes\nBuildingsCostBonus=0.5\n\
+             FactoryPlant.AllowTypes=TARGET\n",
+        ))
+        .unwrap();
+        assert!(!rules.phobos());
+        let plant = rules.object("PLANT").unwrap();
+        let mut base = HouseBaseState::default();
+        base.register(RegisteredBuilding::new(1, plant, rules.phobos()));
+        base.append_membership(1);
+        assert!(base.restricted_factory_plants().is_empty());
+        assert_eq!(base.factory_plants(), &[1]);
+        assert_eq!(
+            base.restricted_factory_plant_factor(plant).bits(),
+            NativeF32Bits::ONE.bits()
+        );
     }
 }
 

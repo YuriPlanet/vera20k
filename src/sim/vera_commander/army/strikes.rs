@@ -41,24 +41,53 @@ pub(super) fn strike_air(
     } else {
         ready.len() * 2 < strike.len()
     };
-    if min_ready || ready.is_empty() {
+    // Where its fliers were lost lately (`AirLessons=`): its strikes keep
+    // away, go only all together, and need better odds by a step a mark.
+    let marks: Vec<(u16, u16)> = if tuning.air_lessons {
+        air_marks(state, view.frame).collect()
+    } else {
+        Vec::new()
+    };
+    if min_ready || ready.is_empty() || (!marks.is_empty() && ready.len() < strike.len()) {
         return;
     }
     let air = force_of(&ready, profiles);
     // A new airstrike needs a current contact. Remembered anti-air cover
-    // still informs the risk of flying there.
+    // still informs the risk of flying there: within 10 cells, or with
+    // `AirLessons=` within the reach of its weapons that hit aircraft, if
+    // farther.
     const COVER_RADIUS: u16 = 10;
+    const COVER_RADIUS_MAX: i32 = 512;
+    let cover_reach = |profile: &Profile| {
+        if tuning.air_lessons {
+            u16::try_from(profile.air_range.saturating_add(1).clamp(0, COVER_RADIUS_MAX))
+                .unwrap_or(COVER_RADIUS_MAX as u16)
+                .max(COVER_RADIUS)
+        } else {
+            COVER_RADIUS
+        }
+    };
     let mut anti_air_by_cell = BTreeMap::<(u16, u16), Vec<_>>::new();
+    let mut widest = COVER_RADIUS;
     for other in memory.objects.values() {
         if let Some(profile) = profiles.get(other.type_id)
             && profile.hits_air()
         {
+            widest = widest.max(cover_reach(profile));
             anti_air_by_cell
                 .entry(other.cell)
                 .or_default()
                 .push((other, profile));
         }
     }
+    // How near its own buildings its strikes' splash may fall.
+    let splash = ready
+        .iter()
+        .filter_map(|unit| profiles.get(unit.type_id))
+        .map(|profile| profile.splash)
+        .max()
+        .unwrap_or(0)
+        + SPLASH_MARGIN;
     let mut best: Option<(i64, &Seen)> = None;
     for object in &view.seen {
         let id = object.id;
@@ -68,17 +97,17 @@ pub(super) fn strike_air(
         if matches!(profile.kind, Kind::Other) {
             continue;
         }
+        if tuning.air_lessons && strike_spared(view, object.cell, splash, &marks) {
+            continue;
+        }
         // Its anti-aircraft cover.
         let mut cover = Force::default();
         let (x, y) = object.cell;
-        let (top, bottom) = (
-            y.saturating_sub(COVER_RADIUS),
-            y.saturating_add(COVER_RADIUS),
-        );
-        for column in x.saturating_sub(COVER_RADIUS)..=x.saturating_add(COVER_RADIUS) {
+        let (top, bottom) = (y.saturating_sub(widest), y.saturating_add(widest));
+        for column in x.saturating_sub(widest)..=x.saturating_add(widest) {
             for (&cell, defenders) in anti_air_by_cell.range((column, top)..=(column, bottom)) {
-                if distance_sq(cell, object.cell) <= i32::from(COVER_RADIUS).pow(2) {
-                    for &(other, profile) in defenders {
+                for &(other, profile) in defenders {
+                    if distance_sq(cell, object.cell) <= i32::from(cover_reach(profile)).pow(2) {
                         cover.add(other.type_id, profile, other.hp);
                     }
                 }
@@ -87,7 +116,8 @@ pub(super) fn strike_air(
         let anti_air = cover.anti_air_vs(&air, profiles);
         // Strike when the cover's anti-air fire is small next to the strike.
         let odds = ratio(&air, &cover, profiles);
-        if anti_air > 0 && odds * i64::from(tuning.air_percent) < 10000 {
+        let needed = 10000 * (1 + marks.len() as i64);
+        if anti_air > 0 && odds * i64::from(tuning.air_percent) < needed {
             continue;
         }
         let raider = intruders.iter().any(|enemy| enemy.id == id);
@@ -134,8 +164,97 @@ pub(super) fn strike_air(
             ));
         }
         state.strike_target = Some(id);
-        orders.attack(state, &ready, target);
+        if tuning.air_lessons {
+            orders.strike(state, &ready, target);
+        } else {
+            orders.attack(state, &ready, target);
+        }
     }
+}
+
+/// Cells past its strikes' splash (`CellSpread=`) that a target keeps from
+/// its own buildings (`AirLessons=`): a building's middle cell stands up to
+/// two cells from its edge.
+const SPLASH_MARGIN: i32 = 2;
+/// Frames after its order to strike within which a strike aircraft lost
+/// counts as lost on that strike (`AirLessons=`).
+const STRIKE_LOSS_FRAMES: u32 = 1800;
+/// Marks of fliers lost lately from which its airfields build no new
+/// aircraft (`AirLessons=`).
+pub(crate) const AIR_LESSON_HOLD: usize = 2;
+
+/// The places its fliers were lost lately: where its drops failed
+/// (`DropLessons=`) and, with `AirLessons=`, its strikes lost aircraft.
+pub(crate) fn air_marks(state: &ArmyState, frame: u32) -> impl Iterator<Item = (u16, u16)> + '_ {
+    state
+        .drop_fails
+        .iter()
+        .filter(move |&&(_, at)| frame.saturating_sub(at) < DROP_FAIL_FRAMES)
+        .map(|&(cell, _)| cell)
+}
+
+/// Whether its strikes leave the target at `cell` be (`AirLessons=`): one
+/// of its own buildings stands within `splash` cells, or its fliers were
+/// lost within `DROP_FAIL_CELLS` of it lately.
+fn strike_spared(view: &View, cell: (u16, u16), splash: i32, marks: &[(u16, u16)]) -> bool {
+    view.own
+        .iter()
+        .any(|own| own.kind.building() && distance_sq(own.cell, cell) <= splash * splash)
+        || marks
+            .iter()
+            .any(|&mark| distance_sq(mark, cell) <= DROP_FAIL_CELLS * DROP_FAIL_CELLS)
+}
+
+/// With `AirLessons=`, a strike aircraft lost since the last think, ordered
+/// to strike within `STRIKE_LOSS_FRAMES`, while its target still stands
+/// away from its base, marks the target's place as a failed drop does
+/// (`drop_fails`), one mark an aircraft. Runs before the orders of units
+/// that are gone are forgotten.
+pub(super) fn note_strike_losses(
+    view: &View,
+    memory: &Memory,
+    tuning: &BrainTuning,
+    state: &mut ArmyState,
+    log: &mut Vec<String>,
+) {
+    if !tuning.air_lessons {
+        return;
+    }
+    let frame = view.frame;
+    state
+        .drop_fails
+        .retain(|&(_, at)| frame.saturating_sub(at) < DROP_FAIL_FRAMES);
+    let Some(target) = state.strike_target else {
+        return;
+    };
+    // A target it destroyed paid for what it cost.
+    let Some(object) = memory.objects.get(&target) else {
+        return;
+    };
+    let home = tuning.rally_distance + tuning.base_radius;
+    if distance_sq(object.cell, view.base_center) <= home * home {
+        return;
+    }
+    let lost = state
+        .orders
+        .iter()
+        .filter(|&(id, order)| {
+            order.kind == STRIKE_ATTACK
+                && order.target == target
+                && frame.saturating_sub(order.frame) < STRIKE_LOSS_FRAMES
+                && !view.own.iter().any(|own| own.id == *id)
+        })
+        .count();
+    if lost == 0 {
+        return;
+    }
+    for _ in 0..lost {
+        state.drop_fails.push((object.cell, frame));
+    }
+    log.push(format!(
+        "air strike lost {} aircraft over {:?}; its strikes keep away a while",
+        lost, object.cell
+    ));
 }
 
 /// [`strike_air`] with `AirRoutes=`: the aircraft in the air go on by their
@@ -498,6 +617,72 @@ fn firing_water(
     best.map(|(_, _, cell)| cell)
 }
 
+/// How far from a target the fleet goes to see it again (`RecheckTargets=`):
+/// a cell short of the best sight among its ships. `None`: no ship sees.
+fn recheck_reach(naval: &[&Own], profiles: &Profiles) -> Option<i32> {
+    naval
+        .iter()
+        .filter_map(|unit| profiles.get(unit.type_id))
+        .map(|profile| profile.sight - 1)
+        .max()
+        .filter(|&reach| reach > 0)
+}
+
+/// How far from a target the fleet looks for water to go to: its weapons'
+/// reach, or, for a target out of sight with `RecheckTargets=`, its sight
+/// (`recheck_reach`), so that it sees the target again there.
+fn approach_reach(
+    recheck: bool,
+    contact: bool,
+    range: Option<i32>,
+    sight: Option<i32>,
+) -> Option<i32> {
+    if recheck && !contact {
+        range.zip(sight).map(|(range, sight)| range.min(sight))
+    } else {
+        range
+    }
+}
+
+/// Cells past its approach reach (`recheck_reach`) within which a fleet whose
+/// middle stands that near its target has gathered at the water it went to.
+const RECHECK_GATHERED: i32 = 3;
+
+/// Whether a fleet whose middle is `center` has gathered where it went to
+/// see `cell` from, `reach` off (`RecheckTargets=`).
+fn gathered_by(center: (u16, u16), cell: (u16, u16), reach: Option<i32>) -> bool {
+    reach.is_some_and(|reach| {
+        let near = reach + RECHECK_GATHERED;
+        distance_sq(center, cell) <= near * near
+    })
+}
+
+/// Whether the fleet, whose middle is `center`, has gathered off `id` at
+/// `cell`, a building it has not seen for longer than it remembers units
+/// (`stale`), `reach` off (`RecheckTargets=`). Only the building it goes for:
+/// the middle of a fleet spread along two shores can stand among buildings
+/// no ship of it is near.
+fn gathered_off(
+    going_for: Option<u64>,
+    id: u64,
+    stale: bool,
+    center: Option<(u16, u16)>,
+    cell: (u16, u16),
+    reach: Option<i32>,
+) -> bool {
+    stale && going_for == Some(id) && center.is_some_and(|center| gathered_by(center, cell, reach))
+}
+
+/// Whether one of `ships` (each its cell and sight) has `cell` well in its
+/// sight, a cell short of it, so that a building standing there would be
+/// seen (`RecheckTargets=`).
+fn eyes_on(ships: impl IntoIterator<Item = ((u16, u16), i32)>, cell: (u16, u16)) -> bool {
+    ships.into_iter().any(|(at, sight)| {
+        let reach = sight - 1;
+        reach > 0 && distance_sq(at, cell) <= reach * reach
+    })
+}
+
 #[allow(
     clippy::too_many_arguments,
     reason = "the think's inputs, kept explicit"
@@ -529,7 +714,54 @@ pub(super) fn lead_navy(
         .zone_grid()
         .and_then(|grid| grid.map_for(MovementZone::Water));
     let fleet = reach_at(sim, MovementZone::Water, from);
+    // `RecheckTargets=`: a building out of sight is gone for from water
+    // where the ships see it again; one they have in sight range yet do not
+    // see, they leave be a while, as do the land army, transports and drops.
+    let recheck = tuning.next_gen && tuning.recheck_targets;
+    let sight = if recheck {
+        recheck_reach(naval, profiles)
+    } else {
+        None
+    };
     for &(id, cell, type_id) in buildings {
+        let contact = view.contact(id).is_some();
+        if recheck {
+            if left_be_unseen(view, state, id) {
+                continue;
+            }
+            let ships = naval.iter().filter_map(|unit| {
+                profiles
+                    .get(unit.type_id)
+                    .map(|profile| (unit.cell, profile.sight))
+            });
+            // Or the fleet has gathered at the water it went to off the
+            // building it goes for, and that has gone unseen for longer than
+            // it remembers units: the ship that sees farthest may not be the
+            // one nearest it.
+            let unseen = memory
+                .objects
+                .get(&id)
+                .map_or(0, |object| view.frame.saturating_sub(object.seen));
+            let stale = unseen > tuning.memory_frames.max(0) as u32;
+            let gathered =
+                gathered_off(state.naval_target, id, stale, centroid(naval), cell, sight);
+            if !contact && (eyes_on(ships, cell) || gathered) {
+                log.push(format!(
+                    "navy: its ships {} {} at {:?} and do not see it; leaving it be",
+                    if gathered {
+                        "have gathered off"
+                    } else {
+                        "have in sight range"
+                    },
+                    sim.interner().resolve(type_id),
+                    cell
+                ));
+                state
+                    .avoid
+                    .push((id, view.frame.saturating_add(leave_be_frames(unseen))));
+                continue;
+            }
+        }
         let position = if tuning.next_gen {
             let (Some(target), Some(sea), Some(map)) = (profiles.get(type_id), fleet, water_map)
             else {
@@ -542,13 +774,11 @@ pub(super) fn lead_navy(
                 .map(|p| p.ground_range)
                 .max();
             // Only a live contact can be attacked at range. If sight has
-            // lapsed, approach the shore to reacquire the remembered site.
-            let origin = if view.contact(id).is_some() {
-                from
-            } else {
-                cell
-            };
-            range.and_then(|r| {
+            // lapsed, approach the shore to reacquire the remembered site:
+            // with `RecheckTargets=`, only water within the ships' sight of
+            // it, else they would wait at range and never see it.
+            let origin = if contact { from } else { cell };
+            approach_reach(recheck, contact, range, sight).and_then(|r| {
                 firing_water(origin, cell, r, |(x, y)| {
                     map.zone_at(x, y, MovementLayer::Ground) == sea.component()
                 })
@@ -652,8 +882,19 @@ pub(super) fn lead_navy(
         }
         _ => {
             state.naval_target = None;
-            // Guard the water near the base.
-            let home = reachable_near(sim, MovementZone::Water, from, view.base_center, 14)
+            // Guard the water near the base: with `AirGuardShips=`, on its
+            // side towards the enemy aircraft it remembers, else towards the
+            // nearest enemy building.
+            let toward_threat = tuning
+                .air_guard_ships
+                .then(|| home_guard::threat_from(view, memory, profiles, tuning, buildings))
+                .flatten()
+                .and_then(|threat| {
+                    let side = toward(view.base_center, threat, tuning.base_radius);
+                    reachable_near(sim, MovementZone::Water, from, side, 14)
+                });
+            let home = toward_threat
+                .or_else(|| reachable_near(sim, MovementZone::Water, from, view.base_center, 14))
                 .unwrap_or(from);
             let away: Vec<&Own> = naval
                 .iter()
@@ -680,4 +921,65 @@ mod shore_tests {
         );
         assert_eq!(firing_water((9, 20), (20, 20), 12, coast), Some((9, 20)));
     }
+
+    /// `RecheckTargets=`: a fleet that does not see its target goes only
+    /// to water within its sight of it; the nearest water here is 10 cells
+    /// off, past a sight of 8, so there is none. In sight, or without the
+    /// key, it goes to water within its weapons' reach.
+    #[test]
+    fn an_unseen_target_is_approached_only_within_the_fleets_sight() {
+        let coast = |(x, _)| x <= 10;
+        let water = |recheck, contact| {
+            approach_reach(recheck, contact, Some(20), Some(7))
+                .and_then(|reach| firing_water((20, 20), (20, 20), reach, coast))
+        };
+        assert_eq!(water(true, false), None);
+        assert_eq!(water(true, true), Some((10, 20)));
+        assert_eq!(water(false, false), Some((10, 20)));
+        // Water within sight is still taken.
+        let reach = approach_reach(true, false, Some(20), Some(7));
+        assert_eq!(reach, Some(7));
+        assert_eq!(firing_water((20, 20), (16, 20), 7, coast), Some((10, 20)));
+        // A target no ship can hit gets no water at all.
+        assert_eq!(approach_reach(true, false, None, Some(7)), None);
+        // Sight wider than weapon range stays within weapon range so the
+        // fleet does not sail out to reacquire a target it cannot shoot.
+        assert_eq!(approach_reach(true, false, Some(5), Some(7)), Some(5));
+    }
+
+    /// A ship sees a cell a cell short of its sight; past that, or with no
+    /// sight, it does not count as having eyes on it.
+    #[test]
+    fn eyes_on_a_cell_is_a_ship_within_its_sight_less_one() {
+        assert!(eyes_on([((10, 10), 8)], (17, 10)));
+        assert!(!eyes_on([((10, 10), 8)], (18, 10)));
+        assert!(!eyes_on([((10, 10), 1)], (10, 10)));
+        assert!(eyes_on([((40, 40), 8), ((10, 10), 5)], (14, 10)));
+        assert!(!eyes_on(std::iter::empty(), (10, 10)));
+    }
+
+    /// Only the building the fleet goes for, gone unseen too long, counts as
+    /// gathered off.
+    #[test]
+    fn a_fleet_has_gathered_off_only_the_stale_building_it_goes_for() {
+        let at = Some((10, 10));
+        assert!(gathered_off(Some(5), 5, true, at, (20, 10), Some(7)));
+        assert!(!gathered_off(Some(6), 5, true, at, (20, 10), Some(7)));
+        assert!(!gathered_off(None, 5, true, at, (20, 10), Some(7)));
+        assert!(!gathered_off(Some(5), 5, false, at, (20, 10), Some(7)));
+        assert!(!gathered_off(Some(5), 5, true, None, (20, 10), Some(7)));
+    }
+
+    /// A fleet has gathered off its target when its middle is within its
+    /// approach reach and 3 cells more; with no reach, never.
+    #[test]
+    fn a_fleet_has_gathered_within_its_reach_and_three_cells() {
+        assert!(gathered_by((10, 10), (20, 10), Some(7)));
+        assert!(!gathered_by((10, 10), (21, 10), Some(7)));
+        assert!(!gathered_by((10, 10), (10, 10), None));
+    }
 }
+
+#[cfg(all(test, tests_sim_commander))]
+#[path = "air_lessons_tests.rs"]
+mod air_lessons_tests;

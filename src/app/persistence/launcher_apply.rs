@@ -15,7 +15,9 @@ use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::PersistenceState;
 use crate::app::persistence::options::audio::{AudioVolume, apply_volume, set_volume};
 use crate::app::persistence::options::launcher::moved;
+#[cfg(target_os = "android")]
 use crate::app::persistence::options::persist_options_profile;
+use crate::app::persistence::options::persist_options_profile_mut;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
@@ -381,7 +383,7 @@ pub(crate) fn dispatch_launcher_parent_result(
     drop(dialog);
     match result {
         LauncherParentResult::Back | LauncherParentResult::Terminal => {
-            persist_options_profile(config, settings);
+            persist_options_profile_mut(config, settings);
         }
         LauncherParentResult::Keyboard => {
             use crate::ui::shell::keyboard::KeyboardParent;
@@ -423,7 +425,7 @@ pub(crate) fn dispatch_launcher_parent_result(
         // VERA's own. Written first: Use This Mod leaves the game from the
         // Mods page, whose Back builds the parent again.
         LauncherParentResult::Mods => {
-            persist_options_profile(config, settings);
+            persist_options_profile_mut(config, settings);
             crate::app::shell_mods::open_mods_page(
                 config.game_config(),
                 &renderer.gpu,
@@ -432,6 +434,22 @@ pub(crate) fn dispatch_launcher_parent_result(
                 &mut frontend.mods,
                 dialogs,
                 shell_layout,
+            );
+        }
+        LauncherParentResult::Profiles => {
+            persist_options_profile_mut(config, settings);
+            crate::app::shell_play_profiles::open_play_profiles_page(
+                config,
+                &renderer.gpu,
+                &mut frontend.chrome,
+                &mut frontend.main_menu,
+                &mut frontend.skirmish_shell_state,
+                &frontend.multiplayer_shell_runtime,
+                &mut frontend.play_profiles,
+                dialogs,
+                shell_layout,
+                settings,
+                crate::app::play_profiles::PlayProfilesReturn::Options,
             );
         }
     }

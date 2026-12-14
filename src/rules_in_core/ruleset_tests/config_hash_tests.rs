@@ -866,6 +866,75 @@ fn simulation_config_hash_covers_phobos_infantry_auto_deploy() {
     );
 }
 
+#[test]
+fn simulation_config_hash_covers_phobos_curtain_settings() {
+    let make = |combat: &str, audio: &str, infantry: &str| {
+        RuleSet::from_ini(&IniFile::from_str(&format!(
+            "[General]\nPhobos=yes\n[CombatDamage]\n{combat}[AudioVisual]\n{audio}\
+             [InfantryTypes]\n0=GI\n[GI]\nStrength=100\n{infantry}"
+        )))
+        .unwrap()
+    };
+    let base = make("", "", "");
+    let mut effect = make("IronCurtain.EffectOnOrganics=ignore\n", "", "");
+    effect.source_ini_hash = base.source_ini_hash;
+    assert!(effect.phobos(), "the key turns Phobos on");
+    assert_eq!(
+        effect.invulnerability_globals.iron_curtain.effect_on_organics,
+        crate::rules::invulnerability_rules::IronCurtainEffect::Ignore,
+        "the global key is parsed"
+    );
+    assert_ne!(
+        base.simulation_config_hash(),
+        effect.simulation_config_hash(),
+        "an organic effect changes the simulation config"
+    );
+
+    let mut tint = make("", "IronCurtain.ExtraTintIntensity=0.4\n", "");
+    tint.source_ini_hash = base.source_ini_hash;
+    assert_ne!(
+        base.simulation_config_hash(),
+        tint.simulation_config_hash(),
+        "the extra tint changes the presentation config"
+    );
+
+    let mut carry = make("ForceShield.KeptOnDeploy=no\n", "", "");
+    carry.source_ini_hash = base.source_ini_hash;
+    assert_ne!(
+        base.simulation_config_hash(),
+        carry.simulation_config_hash(),
+        "the deploy carry global changes the conversion config"
+    );
+
+    let mut same = make(
+        "IronCurtain.EffectOnOrganics=ignore\n",
+        "",
+        "IronCurtain.Effect=ignore\n",
+    );
+    same.source_ini_hash = effect.source_ini_hash;
+    assert_eq!(
+        effect.simulation_config_hash(),
+        same.simulation_config_hash(),
+        "an explicit type value equal to the global is not a difference"
+    );
+
+    let stock = RuleSet::from_ini(&IniFile::from_str(
+        "[InfantryTypes]\n0=GI\n[GI]\nStrength=100\n",
+    ))
+    .unwrap();
+    let mut stock_changed = stock.clone();
+    stock_changed
+        .invulnerability_globals
+        .iron_curtain
+        .kept_on_deploy = false;
+    stock_changed.source_ini_hash = stock.source_ini_hash;
+    assert_eq!(
+        stock.simulation_config_hash(),
+        stock_changed.simulation_config_hash(),
+        "without Phobos the curtain settings are inert"
+    );
+}
+
 #[cfg(feature = "phobos")]
 #[test]
 fn simulation_config_hash_covers_warhead_jumpjet_overrides() {
@@ -1572,6 +1641,41 @@ fn simulation_config_hash_covers_phobos_landing_and_docking_directions() {
         "AircraftDockingDir1 enters the Phobos identity"
     );
 
+    let mut docking_default = make();
+    docking_default
+        .general
+        .aircraft_docking_dir_default_to_pose_dir = false;
+    assert_eq!(base.source_ini_hash(), docking_default.source_ini_hash());
+    assert_ne!(
+        base.simulation_config_hash(),
+        docking_default.simulation_config_hash(),
+        "the global AircraftDockingDir.DefaultToPoseDir enters the Phobos identity"
+    );
+
+    let mut building_default = make();
+    building_default
+        .object_mut_for_test("GAAIRC")
+        .expect("GAAIRC")
+        .phobos_aircraft_docking_dir_default_to_pose_dir = Some(false);
+    assert_eq!(base.source_ini_hash(), building_default.source_ini_hash());
+    assert_ne!(
+        base.simulation_config_hash(),
+        building_default.simulation_config_hash(),
+        "the BuildingType ART default enters the Phobos identity"
+    );
+
+    let mut building_same = make();
+    building_same
+        .object_mut_for_test("GAAIRC")
+        .expect("GAAIRC")
+        .phobos_aircraft_docking_dir_default_to_pose_dir = Some(true);
+    assert_eq!(base.source_ini_hash(), building_same.source_ini_hash());
+    assert_eq!(
+        base.simulation_config_hash(),
+        building_same.simulation_config_hash(),
+        "an ART default equal to the global value changes no behaviour"
+    );
+
     let mut off = make();
     off.set_phobos_for_test(false);
     let off_hash = off.simulation_config_hash();
@@ -1582,6 +1686,15 @@ fn simulation_config_hash_covers_phobos_landing_and_docking_directions() {
         off_hash,
         off.simulation_config_hash(),
         "with Phobos off the stock landing path ignores the key"
+    );
+    off.general.aircraft_docking_dir_default_to_pose_dir = false;
+    off.object_mut_for_test("GAAIRC")
+        .expect("GAAIRC")
+        .phobos_aircraft_docking_dir_default_to_pose_dir = Some(false);
+    assert_eq!(
+        off_hash,
+        off.simulation_config_hash(),
+        "with Phobos off the docking default stays out of the identity"
     );
 }
 
@@ -1616,6 +1729,57 @@ fn simulation_config_hash_covers_phobos_barracks_exit_cells() {
         off_hash,
         off.simulation_config_hash(),
         "with Phobos off the stock exit search ignores the key"
+    );
+}
+
+#[test]
+fn simulation_config_hash_covers_building_radio_link_sync_owner() {
+    let make = || {
+        RuleSet::from_ini(&IniFile::from_str(
+            "[General]\nPhobos=yes\n[BuildingTypes]\n0=BARR\n[BARR]\nStrength=1000\n",
+        ))
+        .expect("building radio-link rules")
+    };
+    let base = make();
+    let mut global_off = make();
+    global_off.general.phobos_building_radio_link_sync_owner = false;
+    assert_eq!(base.source_ini_hash(), global_off.source_ini_hash());
+    assert_ne!(
+        base.simulation_config_hash(),
+        global_off.simulation_config_hash(),
+        "the global owner-sync switch enters the Phobos identity"
+    );
+
+    let mut off = make();
+    off.set_phobos_for_test(false);
+    let off_hash = off.simulation_config_hash();
+    off.general.phobos_building_radio_link_sync_owner = false;
+    assert_eq!(
+        off_hash,
+        off.simulation_config_hash(),
+        "with Phobos off the stock owner sync ignores the key"
+    );
+
+    let mut type_only = make();
+    type_only
+        .object_mut_for_test("BARR")
+        .expect("BARR")
+        .phobos_building_radio_link_sync_owner = Some(false);
+    assert_ne!(
+        base.simulation_config_hash(),
+        type_only.simulation_config_hash(),
+        "a BuildingType-only false override enters the Phobos identity"
+    );
+
+    let mut type_stock = make();
+    type_stock
+        .object_mut_for_test("BARR")
+        .expect("BARR")
+        .phobos_building_radio_link_sync_owner = Some(true);
+    assert_eq!(
+        base.simulation_config_hash(),
+        type_stock.simulation_config_hash(),
+        "an explicit true override leaves the stock identity unchanged"
     );
 }
 
@@ -1660,6 +1824,56 @@ fn simulation_config_hash_covers_phobos_grinding_extras() {
 }
 
 #[test]
+fn simulation_config_hash_covers_guard_retry_delay_only_when_phobos_plays() {
+    let make = |global: &str, type_key: &str| {
+        RuleSet::from_ini(&IniFile::from_str(&format!(
+            "[General]\n{global}[BuildingTypes]\n0=DEF\n\
+             [DEF]\nStrength=100\n{type_key}"
+        )))
+        .expect("guard retry rules")
+    };
+    let base = make("", "");
+    let type_key = make("", "GuardRetryDelay=7\n");
+    let global_key = make("BuildingGuardRetryDelay=5\n", "");
+    assert_ne!(
+        base.simulation_config_hash(),
+        type_key.simulation_config_hash(),
+        "a type GuardRetryDelay changes the Phobos identity"
+    );
+    assert_ne!(
+        base.simulation_config_hash(),
+        global_key.simulation_config_hash(),
+        "a global BuildingGuardRetryDelay changes the Phobos identity"
+    );
+
+    let mut off_base = base.clone();
+    off_base.set_phobos_for_test(false);
+    let mut off_type = base.clone();
+    off_type.set_phobos_for_test(false);
+    off_type
+        .object_mut_for_test("DEF")
+        .expect("DEF")
+        .set_guard_retry_delay_for_test(Some(
+            crate::rules::ini_parser::ini_value::PartialIntPair::single(7),
+        ));
+    let mut off_global = base.clone();
+    off_global.set_phobos_for_test(false);
+    off_global.phobos_globals.building_guard_retry_delay = Some(
+        crate::rules::ini_parser::ini_value::PartialIntPair::single(5),
+    );
+    assert_eq!(
+        off_base.simulation_config_hash(),
+        off_type.simulation_config_hash(),
+        "with Phobos off a type key stays out of the stock digest"
+    );
+    assert_eq!(
+        off_base.simulation_config_hash(),
+        off_global.simulation_config_hash(),
+        "with Phobos off a global key stays out of the stock digest"
+    );
+}
+
+#[test]
 fn simulation_config_hash_names_the_refinery_that_uses_normal_active_anims() {
     let make = |art: &str| {
         let ini = IniFile::from_str(
@@ -1683,5 +1897,57 @@ fn simulation_config_hash_names_the_refinery_that_uses_normal_active_anims() {
         on_a.simulation_config_hash(),
         on_b.simulation_config_hash(),
         "the digest names the building type, not just that some refinery has the key"
+    );
+}
+
+#[test]
+fn simulation_config_hash_tracks_phobos_custom_unit_repair_keys() {
+    let ini = IniFile::from_str(
+        "[General]\nPhobos=yes\n[BuildingTypes]\n0=DEPOT\n[DEPOT]\nStrength=1000\nUnitRepair=yes\n",
+    );
+    let base = RuleSet::from_ini(&ini).expect("depot rules");
+
+    let mut with_rate = base.clone();
+    with_rate
+        .object_mut_for_test("DEPOT")
+        .unwrap()
+        .phobos_units_repair_rate = Some(0.02);
+    let mut with_step = base.clone();
+    with_step
+        .object_mut_for_test("DEPOT")
+        .unwrap()
+        .phobos_units_repair_step = Some(40);
+    let mut with_percent = base.clone();
+    with_percent
+        .object_mut_for_test("DEPOT")
+        .unwrap()
+        .phobos_units_repair_percent = Some(0.5);
+    let mut with_cost = base.clone();
+    with_cost
+        .object_mut_for_test("DEPOT")
+        .unwrap()
+        .phobos_units_use_repair_cost = Some(false);
+
+    for (label, rules) in [
+        ("Units.RepairRate", &with_rate),
+        ("Units.RepairStep", &with_step),
+        ("Units.RepairPercent", &with_percent),
+        ("Units.UseRepairCost", &with_cost),
+    ] {
+        assert_ne!(
+            base.simulation_config_hash(),
+            rules.simulation_config_hash(),
+            "{label} must change the simulation config hash under Phobos"
+        );
+    }
+
+    let mut off_base = base.clone();
+    off_base.set_phobos_for_test(false);
+    let mut off_rate = with_rate.clone();
+    off_rate.set_phobos_for_test(false);
+    assert_eq!(
+        off_base.simulation_config_hash(),
+        off_rate.simulation_config_hash(),
+        "Phobos=no keeps Units.Repair* out of the stock digest"
     );
 }

@@ -778,7 +778,9 @@ fn anim_landing_tiberium(
                 continue;
             };
             let variant = rng.next_range_i32_inclusive(0, 3);
-            if let Ok(selected) = u8::try_from(i32::from(base).wrapping_add(variant)) {
+            if let Ok(selected) = crate::rules::overlay_types::OverlayId::try_from(
+                i32::from(base).wrapping_add(variant),
+            ) {
                 crate::sim::crates::construct_runtime_overlay(
                     playfield_bounds,
                     playfield_size_height,

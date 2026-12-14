@@ -191,10 +191,8 @@ pub(super) fn run(
         }
     };
     request.validate()?;
-    let mut config = GameConfig::load()?;
-    if let Some(dir) = ra2_dir {
-        config = config.with_retail_directory(dir.canonicalize()?)?;
-    }
+    let ra2_dir = ra2_dir.map(Path::canonicalize).transpose()?;
+    let mut config = GameConfig::load_with_game(ra2_dir.as_deref())?;
     let dir = config.paths.settings_dir().to_owned();
     let installed = crate::assets::asset_manager::holds_master_archives(&config.paths.ra2_dir);
     let _guard = if request.writing() {
@@ -231,7 +229,18 @@ pub(super) fn run(
     let window = player_launch_window_size(loaded.startup_shell_screen);
     let devices =
         controls::Devices::new(&request.displays, window.width as u32, window.height as u32);
-    let (after, rows) = controls::edit(&before, &request.changes, &devices)?;
+    let (mut after, rows) = controls::edit(&before, &request.changes, &devices)?;
+    // Snapshot optional mod profile context read-only before `keyboard::edit`
+    // consumes `active` (a packaged mod's prepared directory drops with it).
+    let mod_ctx = (request.writing() && !request.changes.is_empty())
+        .then(|| {
+            active.as_ref().map(|m| {
+                let shipped =
+                    crate::util::play_profiles::load_mod_profile(m.dir.path(), &m.title);
+                crate::util::play_profiles::ActiveModProfile::new(&m.folder, shipped)
+            })
+        })
+        .flatten();
     let mut output = patch_options(&before, &after, &bytes);
     let keyboard = if request.keyboard || request.edits_keys() {
         keyboard::edit(&config, active, &before, &request, &mut output)?
@@ -239,6 +248,17 @@ pub(super) fn run(
         Value::Null
     };
     let save = request.writing() && output != bytes;
+    if save
+        && !request.changes.is_empty()
+        && crate::app::persistence::play_profiles::sync_external_options_edits_into_active_profile_mut(
+            &dir,
+            mod_ctx.as_ref(),
+            &before,
+            &mut after,
+        )
+    {
+        output = set_ini_values(&output, "VERA", &[("ActiveProfile", after.active_profile_id())]);
+    }
     let rules_changed = save && changes_rules(existing.then_some(&before), &after);
     let result = serde_json::to_string(&json!({
         "version": 1, "revision":revision(&config,&output), "rows":rows, "keyboard":keyboard,

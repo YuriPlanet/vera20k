@@ -421,6 +421,63 @@ fn a_header_join_button_is_word_sized_and_inside_its_box() {
     );
 }
 
+/// In a room whose groups stand two abreast, a header without Add AI (the
+/// spectators') runs its caption on to its Watch button instead of keeping
+/// the half column's narrowed caption width; a team's keeps it.
+#[test]
+fn a_spectators_caption_runs_to_its_watch_button_in_a_half_column() {
+    // The reported room's client area, and a wide one with room to spare.
+    for (width, height) in [(1419, 793), (2560, 1080)] {
+        let mut layout =
+            MultiplayerSetupLayout::new(dialog(true, SetupFlavor::Wol, true), width, height, true);
+        let pairs = layout.roster_frame().pairs;
+        assert!(pairs, "{width}x{height} stands groups two abreast");
+        let mut headers: [Option<SetupHeader>; MODERN_SETUP_ROWS] = std::array::from_fn(|_| None);
+        let header = |group, caption: &str| SetupHeader {
+            group,
+            member_colors: Vec::new(),
+            caption: caption.into(),
+            join: Some("Watch".into()),
+            join_help: None,
+            join_enabled: true,
+        };
+        headers[0] = Some(header(SetupGroup::Team(0), "Team A (1)"));
+        let caption = "Spectators (0)";
+        headers[1] = Some(header(SetupGroup::Spectators, caption));
+        let place = |item, span| RosterPlace {
+            item,
+            y: ROSTER_TOP,
+            header: true,
+            blank: false,
+            first_in_group: false,
+            last_in_group: false,
+            span,
+        };
+        let places = [place(0, RosterSpan::Left), place(1, RosterSpan::Right)];
+        layout.arrange_roster(&places, &headers);
+
+        let scale = layout.page.scale;
+        let narrowed = |span| {
+            let half = layout.roster_columns.span(span);
+            let caption = RectPx::new(half.x, ROSTER_TOP, half.caption_w, ROSTER_HEADER_H);
+            scale.scale_rect(caption).w
+        };
+        let team = layout.combos[0][0];
+        let spectators = layout.combos[1][0];
+        let watch = layout.header_controls[1].0;
+        let kept = narrowed(RosterSpan::Left);
+        assert_eq!(team.w, kept, "a team keeps its caption before Add AI");
+        assert!(
+            spectators.w > narrowed(RosterSpan::Right),
+            "the spectators' caption {spectators:?} is wider than the half column caption"
+        );
+        assert!(
+            spectators.x + spectators.w < watch.x,
+            "the caption {spectators:?} ends before Watch {watch:?}"
+        );
+    }
+}
+
 /// The name inset stays the same with locale flags enabled because the
 /// room no longer draws player country flags.
 #[test]
@@ -571,11 +628,16 @@ fn the_status_slot_shows_ready_or_busy_before_the_name() {
     let player = layout.combos[0][SetupColumn::Player as usize];
     assert!(status.is_some_and(|slot| slot.x + slot.w <= player.x), "{status:?} {player:?}");
 }
-/// The host's team bar shows Auto-ready, checked and greyed, on its own
-/// row between the sliders and the lists; the lists stay inside the bar.
+/// The host's team bar shows Auto-ready on its own row between the sliders
+/// and the lists; the lists stay inside the bar. It is greyed unless the
+/// host may switch it.
 #[test]
-fn the_host_team_bar_shows_auto_ready_checked_and_greyed() {
-    let view = vera_room_view();
+fn the_host_team_bar_shows_auto_ready_as_the_room_has_it() {
+    let mut view = vera_room_view();
+    view.auto_ready = AutoReadyView {
+        checked: true,
+        switchable: false,
+    };
     let layout = MultiplayerSetupLayout::new(view.dialog, 800, 600, false);
     let bar = layout.team_bar.expect("host team bar");
     let check = layout.control_rect(AUTO_READY).expect("Auto-ready checkbox");
@@ -583,8 +645,109 @@ fn the_host_team_bar_shows_auto_ready_checked_and_greyed() {
     assert!(check.y >= bar.y && check.y + check.h <= menu.y, "{check:?} {menu:?}");
     assert!(menu.y + menu.h <= bar.y + bar.h, "{menu:?} {bar:?}");
     assert!(!view.enabled(AUTO_READY));
-    let props = props(&MultiplayerSetupState::default(), &view, &layout, AUTO_READY);
-    assert!(props.contains(&(Prop::Checked, Value::Bool(true))), "{props:?}");
+    let on = props(&MultiplayerSetupState::default(), &view, &layout, AUTO_READY);
+    assert!(on.contains(&(Prop::Checked, Value::Bool(true))), "{on:?}");
+    assert_eq!(room_help_key(&view, AUTO_READY).as_deref(), Some("VERA:AutoReadyHelp"));
+    view.auto_ready = AutoReadyView {
+        checked: false,
+        switchable: true,
+    };
+    assert!(view.enabled(AUTO_READY));
+    let off = props(&MultiplayerSetupState::default(), &view, &layout, AUTO_READY);
+    assert!(off.contains(&(Prop::Checked, Value::Bool(false))), "{off:?}");
+}
+
+/// A guest whose room waits for its own ready gets a star to click on its
+/// row, faint until it accepts; the click is the ready toggle.
+#[test]
+fn a_manual_room_gives_the_guest_its_ready_star() {
+    let mut view = vera_room_view();
+    let layout = MultiplayerSetupLayout::new(view.dialog, 800, 600, false);
+    assert_eq!(control_rect(&view, &layout, READY_STAR), None);
+    let row = 1;
+    view.row_icons[row] = Some(SetupRowIcon {
+        country: None,
+        host: false,
+        accepted: false,
+        badge: None,
+        busy: None,
+        ai: false,
+        ping_ms: None,
+        locale: None,
+        local: true,
+    });
+    assert_eq!(row_status(&view, row), Some((false, false, false)));
+    view.ready_star = Some(row);
+    view.accept_enabled = true;
+    assert_eq!(control_rect(&view, &layout, READY_STAR), layout.status_rect(row));
+    assert!(view.enabled(READY_STAR));
+    assert_eq!(row_status(&view, row), Some((false, false, true)));
+    assert_eq!(
+        action(&view, RoomBox::GameOptions, PageEvent::Activated(READY_STAR)),
+        Some(SetupAction::ToggleReady)
+    );
+}
+
+/// VERA's guest has an Accept where the host has Start, which reads Ready
+/// (pressed) once accepted and toggles like the row star in a room whose
+/// guests accept themselves; elsewhere it only shows the guest's state.
+#[test]
+fn the_guest_accept_button_follows_the_ready_star() {
+    for flavor in [SetupFlavor::Wol, SetupFlavor::Lan] {
+        let mut view = vera_room_view();
+        view.dialog = dialog(false, flavor, true);
+        view.ready_label = Some("Ready".into());
+        let host = MultiplayerSetupLayout::new(dialog(true, flavor, true), 800, 600, false);
+        let layout = MultiplayerSetupLayout::new(view.dialog, 800, 600, false);
+        let accept = layout.control_rect(ACCEPT).expect("guest Accept");
+        let start = host.control_rect(START).expect("host Start");
+        assert_eq!((accept.x, accept.y), (start.x, start.y), "{flavor:?}");
+        assert!(layout.control_rect(GAME_OPTIONS).is_some_and(|options| options.y > accept.y));
+        let ui = MultiplayerSetupState::default();
+        let label = |view: &SetupView| {
+            props(&ui, view, &layout, ACCEPT).into_iter().find_map(|(prop, value)| {
+                matches!(prop, Prop::Label).then_some(value)
+            })
+        };
+        // An auto room: the button only shows the state.
+        view.accept_enabled = true;
+        assert!(!view.enabled(ACCEPT));
+        assert_eq!(accept_button(&view), Some(("GUI:Accept".into(), false)));
+        view.local_ready = true;
+        view.accept_enabled = false;
+        assert!(!view.enabled(ACCEPT));
+        assert_eq!(label(&view), Some(Value::Text("Ready".into())));
+        // A manual or delayed room: Accept, then Ready to take back, also
+        // while the guest's own row is scrolled off the page.
+        view.ready_toggle = true;
+        assert!(view.enabled(ACCEPT));
+        view.ready_star = Some(1);
+        assert!(view.enabled(ACCEPT));
+        assert_eq!(accept_button(&view), Some(("Ready".into(), true)));
+        assert_eq!(room_help_key(&view, ACCEPT).as_deref(), Some("VERA:ReadyStarHelp"));
+        view.local_ready = false;
+        assert!(!view.enabled(ACCEPT), "nothing to accept yet");
+        view.accept_enabled = true;
+        assert!(view.enabled(ACCEPT));
+        assert_eq!(label(&view), Some(Value::Text("GUI:Accept".into())));
+        assert_eq!(
+            action(&view, RoomBox::GameOptions, PageEvent::Activated(ACCEPT)),
+            Some(SetupAction::ToggleReady)
+        );
+        view.ready_star = None;
+        view.ready_toggle = false;
+        assert_eq!(room_help_key(&view, ACCEPT).as_deref(), Some("VERA:AcceptAutoHelp"));
+    }
+    // gamemd's own guest dialogs keep their Accept.
+    let mut native = vera_room_view();
+    native.dialog = dialog(false, SetupFlavor::Wol, false);
+    native.accept_enabled = true;
+    assert!(native.enabled(ACCEPT));
+    assert_eq!(accept_button(&native), None);
+    assert_eq!(
+        action(&native, RoomBox::GameOptions, PageEvent::Activated(ACCEPT)),
+        Some(SetupAction::Accept)
+    );
 }
 
 /// VERA's room greys Start until every person is ready, and the host's
@@ -987,6 +1150,11 @@ fn vera_room_view() -> SetupView {
         players_ready: true,
         start_label: None,
         start_requested: false,
+        auto_ready: Default::default(),
+        ready_star: None,
+        ready_toggle: false,
+        local_ready: false,
+        ready_label: None,
         combos: Vec::new(),
         trackbars: Vec::new(),
         checks: [false; 5],

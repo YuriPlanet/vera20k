@@ -188,7 +188,7 @@ pub(super) enum CampaignStartTarget {
     LoadingFirst,
     FirstLive,
     InitialSaved,
-    /// Explicit-map CnCNet admission, without playing preceding missions.
+    /// Explicit-map external spawn admission, without playing preceding missions.
     ExplicitFirstLive(&'static str),
     AbortReturn,
     Opening(OpeningTarget),
@@ -1332,7 +1332,7 @@ impl MoviesCapture {
                             crate::ui::campaign_shell::CampaignSide::Soviet
                             | crate::ui::campaign_shell::CampaignSide::BootCamp => 1,
                         };
-                        let request = crate::app::frontend::cncnet_spawn::SpawnRequest::parse(
+                        let request = crate::app::frontend::spawn_ini::SpawnRequest::parse(
                             &format!(
                                 "[Settings]\nIsSinglePlayer=Yes\nScenario={scenario}\nSide={side}\nDifficultyModeHuman=1\nDifficultyModeComputer=1\nGameSpeed=2\nSeed=1\n"
                             ),

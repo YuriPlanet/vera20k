@@ -82,6 +82,7 @@ pub(super) fn request_start(
             session_mode,
             process_assets,
             strings,
+            true,
         );
     }
     super::super::remember_setup(
@@ -462,6 +463,7 @@ pub(in crate::app::shell_network_setup) fn request_campaign_start(
     session_mode: SessionMode,
     process_assets: &ProcessAssets,
     strings: &Strings,
+    check_ready: bool,
 ) -> anyhow::Result<()> {
     use super::super::campaign_room;
     let is_wol = super::super::dialog(wol.as_ref(), shell_layout, session, session_mode).wol();
@@ -551,6 +553,23 @@ pub(in crate::app::shell_network_setup) fn request_campaign_start(
             "VERA:CampaignRoomRoster",
             &[],
         );
+        return Ok(());
+    }
+    if is_wol
+        && check_ready
+        && !all_ready(
+            renderer,
+            route,
+            multiplayer_setup,
+            protocol,
+            wol,
+            dialogs,
+            shell_layout,
+            session,
+            session_mode,
+            strings,
+        )
+    {
         return Ok(());
     }
     session.accept_campaign_room(Some(room), launch.options.game_speed)?;
@@ -710,6 +729,29 @@ fn all_ready(
         return true;
     }
     queue(protocol, NetworkSetupRequest::RequestAcceptance);
+    // VERA's room keeps Start pressable as the host's call for Accept, so it
+    // names who it still waits for instead of gamemd's general line.
+    if super::super::dialog(wol.as_ref(), shell_layout, session, session_mode).modern {
+        let launch = session.network_setup().expect("validated setup");
+        let names = (0..count)
+            .filter(|&index| !session.network_player_ready(index))
+            .map(|index| launch.humans[index].name.as_str())
+            .collect::<Vec<_>>()
+            .join(", ");
+        let text = crate::i18n::tr_fill("VERA:StartWaitingFor", &[("names", &names)]);
+        super::super::room_notice(
+            renderer,
+            route,
+            multiplayer_setup,
+            wol,
+            dialogs,
+            shell_layout,
+            session,
+            session_mode,
+            &text,
+        );
+        return false;
+    }
     message(
         renderer,
         route,

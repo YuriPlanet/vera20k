@@ -39,15 +39,20 @@ Launch
     │   │   ├─ Checkboxes: Short Game, MCV Repacks, Crates Appear, Super Weapons, Build Off Ally
     │   │   │     【all of the above in [Skirmish]; the rows in SkirmishSetups.ini】
     │   │   ├─ Quick Team Setup list: Team Starts, Team Colors, Balance teams, Players vs AI, AIs in 2/3/4 teams, No teams;
-    │   │   │     Bulk Seat Actions list: Fill with AI (Easy/Normal/Hard/random), Open closed seats, Remove all AI (VERA)
+    │   │   │     Bulk Seat Actions list: Fill with AI (Easy/Normal/Hard/random), Open closed seats, Remove all AI (VERA);
+    │   │   │     Profile list (`Profile: <active>`): quick-switch any [Play Profile](play-profiles.md) live or open **Customize Profiles…** (VERA)
     │   │   ├─ Map preview (click enlarges)
     │   │   ├─ Start Game / Back
-    │   │   ├─ Game Options box: Superweapon Limit (Off, 2–20)【[VERA] SuperweaponLimit】, Tech Level (1–10), Bases, Fog of War,
-    │   │   │     Multi-Engineer, Harvester Truce【[Skirmish] TechLevel / Bases / FogOfWar / MultiEngineer / HarvesterTruce】,
+    │   │   ├─ Game Options box (controls shown and paginated per the active [Play Profile](play-profiles.md)): Bases, Fog of War,
+    │   │   │     Multi-Engineer, Harvester Truce【[Skirmish] Bases / FogOfWar / MultiEngineer / HarvesterTruce】,
     │   │   │     No Harvester Auto-Attack【[Skirmish] NoHarvesterAutoAttack】, Terrain Deformation【[VERA] TerrainDeformation】,
     │   │   │     Upgrade Crate Limit (Off, 2–1024)【[Skirmish] UpgradeCrateLimit】, Extra Upgrade Crates【[Skirmish] ExtraUpgradeCrates】,
     │   │   │     Allow cheat codes【[VERA] SkirmishCheats】, Fix Original Gameplay Bugs【[VERA] FixOriginalBugs】,
-    │   │   │     VERA20K Pathfinding【[VERA] RetailPathfinding, inverted】, OK
+    │   │   │     VERA20K Pathfinding【[VERA] RetailPathfinding, inverted】, plus optional profile controls
+    │   │   │     (Tech Level (1–10)【[Skirmish] TechLevel】, Superweapon Limit (Off, 2–20)【[VERA] SuperweaponLimit】 with a dedicated final **Superweapons** page for per-weapon limits,
+    │   │   │     Original AI【[VERA] OriginalAI】, Building Production Queue【[VERA] BuildingProductionQueue】, Auto Repair【[VERA] AutoRepair】;
+    │   │   │     any control with a non-default live value is also surfaced automatically);
+    │   │   │     Previous / Next page (or Left/Right/PageUp/PageDown/mouse wheel when multiple pages are active); click outside or press Esc/Enter to save and close
     │   │   └─ Choose Map
     │   │       ├─ Game type list (incl. Favorites and Online Maps on native builds), map list, search field, Add/Remove Favorite【MapFavorites.txt】
     │   │       ├─ Use Map / Cancel
@@ -103,6 +108,9 @@ Launch
     │   ├─ Keyboard: category, command list, shortcut capture, Assign, Reset All【[Hotkey]】
     │   ├─ Mods (not in the web build): mod list, Use This Mod【VERA.INI [Paths] Mod; restarts】,
     │   │   Open Mods Folder, Check Files, New Mod
+    │   ├─ Profiles ([Play Profiles](play-profiles.md)): profile list (Default, Classic YR, Skirmish Sandbox, custom),
+    │   │   Use Profile【[VERA] ActiveProfile】, Customize (Skirmish Menu 1-click Shown/Hidden + Settings searchable 1-click toggles with right-click/Left-Right step, Backspace/Del reset, and Filter),
+    │   │   Copy Profile, Share / Import (clipboard share code or JSON, desktop), Delete / Reset Default (2-click confirm), Rename (custom profiles)【PlayProfiles/*.veraprofile.json】
     │   ├─ Check for Updates → updater dialogs (checking / up to date / new version: Update, Skip Version, Later / download progress)
     │   └─ Main Menu (saves and returns)
     │
@@ -118,8 +126,8 @@ Launch
 |---|---|
 | **Display** | Zoom【[VERA] Zoom】, Display (monitor)【[VERA] Display】, Graphics API【[VERA] GraphicsAPI】*(Windows only, next start)*, Color Vision【[VERA] ColorVisionMode】, Team Color Strength 1–10【[VERA] HouseColorStrength】*(locked in a match)*, Visual Details (Low/High)【[Options] DetailLevel】, Full Screen【[VERA] FullScreen】, VSync【[VERA] VSync】*(not in the web build)*, High refresh rate in battle【[VERA] HighRefreshRateInBattle】*(not in the web build)*, Original 4:3 Shape【[VERA] OriginalShape】, Performance Stats *(not saved)* |
 | **Game Options** | Difficulty【[Options] Difficulty】*(locked in a match)*, Shift-Click Batch Queue【[VERA] ShiftQueue】, Building Production Queue【[VERA] BuildingProductionQueue】*(next game)*, Original AI【[VERA] OriginalAI】*(next skirmish; [VERA AI](vera-ai.md))*, Auto Repair【[VERA] AutoRepair】, Ares (Auto/On/Off)【[VERA] Ares】*(next launch)*, Custom End Game Banner / Score / Movie【[VERA] CustomEndGameBanner / Score / Movie】, Commander Clips【[VERA] CommanderFeedback】 |
-| **UI Options** | Sidebar size (Normal/Large/XL)【[VERA] Sidebar】, Sidebar Columns 2–5【[VERA] SidebarColumns】, HD Radar【[VERA] HdRadar】, Smooth Sidebar【[VERA] SmoothSidebar】, Health Bars (Original/All Units/All Units Not Full)【[VERA] HealthBars】, Tooltips【[Options] ToolTips】, Target Lines【[Options] UnitActionLines】, See Hidden Objects【[Options] ShowHidden】, Compact Super Timers【[VERA] CompactSuperTimers】, Grouped Super Timers【[VERA] GroupedSuperTimers】, Detailed EVA Text【[VERA] DetailedEvaText】, Convenience Help【[VERA] ConvenienceHelp】; button: Edit Layout *(match only)* |
-| **Audio Options** | Output Device【[VERA] AudioOutput】*(not in the web build)*, Music Volume【[Audio] ScoreVolume】, Sound Volume【[Audio] SoundVolume】, Voice Volume【[Audio] VoiceVolume】 |
+| **UI Options** | Sidebar size (Normal/Large/XL)【[VERA] Sidebar】, Sidebar Columns 2–5【[VERA] SidebarColumns】, HD Radar【[VERA] HdRadar】, Smooth Sidebar【[VERA] SmoothSidebar】, Health Bars (Original/All/Damaged Only)【[VERA] HealthBars】, Tooltips【[Options] ToolTips】, Target Lines【[Options] UnitActionLines】, See Hidden Objects【[Options] ShowHidden】, Compact Super Timers【[VERA] CompactSuperTimers】, Grouped Super Timers【[VERA] GroupedSuperTimers】, Detailed EVA Text【[VERA] DetailedEvaText】, Convenience Help【[VERA] ConvenienceHelp】; button: Edit Layout *(match only)* |
+| **Audio Options** | Output Device【[VERA] AudioOutput】*(not in the web build)*, Music Volume【[Audio] ScoreVolume】, Sound Volume【[Audio] SoundVolume】, Voice Volume【[Audio] VoiceVolume】, Mix Edition Playlists【[VERA] MixEditionPlaylists】*(off by default: Yuri's Revenge plays only `THEMEMD.INI`'s songs and RA2 Mode only `THEME.INI`'s; on, each also plays the other edition's songs)* |
 | **Controls** | Scroll Rate【[Options] ScrollRate】, Right-Click Orders【[VERA] RightClickOrders】, Minimap Beacons【[VERA] MinimapBeacons】, Mouse Wheel Zoom【[VERA] MouseWheelZoom】, Touch Controls【[VERA] TouchControls】*(Android only, next battle)*, Lock Cursor to Window【[VERA] LockCursorInMatch】*(during a match, freed while the in-game menu is open; the browser page's `?lock-cursor=on|off`, or `VERA20K_LOCK_CURSOR=on|off` when the game starts, sets it and saves it)* |
 | **General** | Language【[VERA] Language】, Original YR Style【[VERA] YROriginalStyle】, Smooth unit movement【[VERA] RenderInterpolation】, Smooth Online Menus【[VERA] SmoothOnlineMenus】, HD Map Previews【[VERA] HdMapPreviews】*(not in the web build)*, VERA Icon【[VERA] VeraIcon】, Skip Intro【[VERA] SkipIntro】*(next launch)*, Show String Keys【[VERA] ShowStringKeys】; button: Check for Updates *(locked in a match, not in the web build)* |
 

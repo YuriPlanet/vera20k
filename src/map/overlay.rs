@@ -26,27 +26,42 @@
 
 use crate::map::cell_index::CellGrid;
 use crate::rules::ini_parser::IniFile;
+use crate::rules::overlay_types::{NO_OVERLAY_ID, OverlayId};
 use crate::util::lcw;
 
-/// Sentinel value meaning "no overlay at this cell".
+/// Sentinel value meaning "no overlay at this cell" in the byte-width pack.
 const NO_OVERLAY: u8 = 0xFF;
 
-/// Raw decoded `[OverlayPack]` body retained for the one native y/x reader.
+/// Raw decoded `[OverlayPack]` body retained for the native y/x reader.
 ///
 /// The vector keeps its actual decoded length: `ReadMapOverlayPacks` attempts
-/// one byte at every 512x512 coordinate and a short body's failed reads keep
+/// one entry at every 512x512 coordinate and a short body's failed reads keep
 /// the initialized no-overlay sentinel. Empty decoded identity data therefore
 /// places no overlays even if a compressed section was present. The map's
 /// cell grid sets the row stride: 512 on retail-size maps, 1024 on extended ones.
+/// `NewINIFormat >= 5` selects Phobos' word-width pack (`0xFFFF` sentinel).
 #[derive(Debug, Default)]
 pub struct OverlayIdentityPack {
     bytes: Vec<u8>,
     grid: CellGrid,
+    wide: bool,
 }
 
 impl OverlayIdentityPack {
     pub fn from_decoded(bytes: Vec<u8>, grid: CellGrid) -> Self {
-        Self { bytes, grid }
+        Self {
+            bytes,
+            grid,
+            wide: false,
+        }
+    }
+
+    pub fn from_decoded_wide(bytes: Vec<u8>, grid: CellGrid) -> Self {
+        Self {
+            bytes,
+            grid,
+            wide: true,
+        }
     }
 
     pub fn has_positive_length(&self) -> bool {
@@ -57,14 +72,46 @@ impl OverlayIdentityPack {
         self.bytes.len()
     }
 
-    /// Return the decoded byte for one fixed-grid reader coordinate. `None`
-    /// represents native's failed byte read and is not the `0xFF` sentinel.
+    /// Whether this pack stores one little-endian word per cell.
+    pub fn is_wide(&self) -> bool {
+        self.wide
+    }
+
+    /// The sentinel this pack's format reserves for an empty cell.
+    pub fn no_overlay_id(&self) -> OverlayId {
+        if self.wide {
+            NO_OVERLAY_ID
+        } else {
+            OverlayId::from(NO_OVERLAY)
+        }
+    }
+
+    /// Return the overlay id for one fixed-grid reader coordinate. `None`
+    /// represents native's failed read and is not the no-overlay sentinel.
+    pub fn read_id(&self, rx: u16, ry: u16) -> Option<OverlayId> {
+        let stride = usize::from(self.grid.side());
+        if usize::from(rx) >= stride || usize::from(ry) >= stride {
+            return None;
+        }
+        let cell = usize::from(ry) * stride + usize::from(rx);
+        if self.wide {
+            let offset = cell.checked_mul(2)?;
+            let word: [u8; 2] = self.bytes.get(offset..offset + 2)?.try_into().ok()?;
+            Some(OverlayId::from_le_bytes(word))
+        } else {
+            self.bytes.get(cell).map(|&byte| OverlayId::from(byte))
+        }
+    }
+
+    /// Narrow-format byte read retained for tests and callers that inspect the
+    /// original byte grid. A wide pack returns its low byte.
     pub fn read_byte(&self, rx: u16, ry: u16) -> Option<u8> {
-        read_pack_byte(&self.bytes, self.grid, rx, ry)
+        self.read_id(rx, ry).map(|id| id as u8)
     }
 }
 
-/// One byte of a decoded pack at `(rx, ry)` under the grid's row stride.
+/// One byte of a decoded byte-width pack at `(rx, ry)` under the grid's row
+/// stride.
 fn read_pack_byte(bytes: &[u8], grid: CellGrid, rx: u16, ry: u16) -> Option<u8> {
     let stride = usize::from(grid.side());
     if usize::from(rx) >= stride || usize::from(ry) >= stride {
@@ -86,7 +133,7 @@ pub struct OverlayEntry {
     /// Isometric Y coordinate.
     pub ry: u16,
     /// Overlay type ID (index into the [OverlayTypes] registry in rules.ini).
-    pub overlay_id: u8,
+    pub overlay_id: OverlayId,
     /// Frame/value from OverlayDataPack (ore density, wall frame, etc.).
     pub frame: u8,
 }
@@ -199,12 +246,21 @@ pub struct TerrainObject {
 }
 
 /// Parse overlay entries and preserve the full overlay-data byte grid, laid
-/// out at the map's cell-grid stride.
-pub fn parse_overlay_packs(ini: &IniFile, grid: CellGrid) -> ParsedOverlayPacks {
-    let identity = decode_pack_section(ini, "OverlayPack", grid)
-        .map(|bytes| OverlayIdentityPack::from_decoded(bytes, grid))
+/// out at the map's cell-grid stride. `wide` selects the `NewINIFormat >= 5`
+/// word-width `OverlayPack` (Phobos `OverlayClass_ReadINI`).
+pub fn parse_overlay_packs(ini: &IniFile, grid: CellGrid, wide: bool) -> ParsedOverlayPacks {
+    let side = usize::from(grid.side());
+    let identity_limit = if wide { side * side * 2 } else { side * side };
+    let identity = decode_pack_section(ini, "OverlayPack", identity_limit)
+        .map(|bytes| {
+            if wide {
+                OverlayIdentityPack::from_decoded_wide(bytes, grid)
+            } else {
+                OverlayIdentityPack::from_decoded(bytes, grid)
+            }
+        })
         .unwrap_or_default();
-    let data: OverlayDataPack = decode_pack_section(ini, "OverlayDataPack", grid)
+    let data: OverlayDataPack = decode_pack_section(ini, "OverlayDataPack", side * side)
         .map(|bytes| OverlayDataPack {
             bytes,
             present: true,
@@ -213,16 +269,16 @@ pub fn parse_overlay_packs(ini: &IniFile, grid: CellGrid) -> ParsedOverlayPacks 
         .unwrap_or_else(OverlayDataPack::missing);
 
     let mut entries: Vec<OverlayEntry> = Vec::new();
-    let stride = usize::from(grid.side());
-    let max_idx: usize = identity.decoded_len().min(stride * stride);
-
-    for idx in 0..max_idx {
-        let overlay_id: u8 = identity.bytes[idx];
-        if overlay_id == NO_OVERLAY {
+    let no_overlay = identity.no_overlay_id();
+    for idx in 0..side * side {
+        let rx: u16 = (idx % side) as u16;
+        let ry: u16 = (idx / side) as u16;
+        let Some(overlay_id) = identity.read_id(rx, ry) else {
+            continue;
+        };
+        if overlay_id == no_overlay {
             continue;
         }
-        let rx: u16 = (idx % stride) as u16;
-        let ry: u16 = (idx / stride) as u16;
         let frame: u8 = data.byte_at(rx, ry);
 
         entries.push(OverlayEntry {
@@ -285,8 +341,10 @@ pub fn parse_terrain_objects(ini: &IniFile, signed_new_ini_format: i32) -> Vec<T
     objects
 }
 
-/// Decode a base64-encoded, LCW-compressed pack section (OverlayPack or OverlayDataPack).
-fn decode_pack_section(ini: &IniFile, section_name: &str, grid: CellGrid) -> Option<Vec<u8>> {
+/// Decode a base64-encoded, LCW-compressed pack section (OverlayPack or
+/// OverlayDataPack). `limit` is the decoded byte budget: word-width identity
+/// packs need two bytes per grid cell.
+fn decode_pack_section(ini: &IniFile, section_name: &str, limit: usize) -> Option<Vec<u8>> {
     let section = ini.section(section_name)?;
 
     let b64_data = section.read_packed_text();
@@ -297,8 +355,6 @@ fn decode_pack_section(ini: &IniFile, section_name: &str, grid: CellGrid) -> Opt
 
     // ReadMapOverlayPacks (0x5FD2E0): each of its two loops stops after
     // the last grid cell. A short pack retains only the available cells.
-    let side = usize::from(grid.side());
-    let limit = side * side;
     let mut data = Vec::new();
     let blocks = super::packed::decoded_blocks(
         &b64_data,
@@ -355,7 +411,7 @@ mod tests {
             .map(|(i, value)| format!("{}={}\n", i + 1, std::str::from_utf8(value).unwrap()))
             .collect();
         let ini = IniFile::from_str(&format!("[OverlayPack]\n{rows}[OverlayDataPack]\n{rows}"));
-        let packs = parse_overlay_packs(&ini, CellGrid::Retail);
+        let packs = parse_overlay_packs(&ini, CellGrid::Retail, false);
         assert_eq!(packs.identity.decoded_len(), 512 * 512);
         assert_eq!(packs.identity.read_byte(511, 511), Some(7));
         assert_eq!(packs.data.read_byte(511, 511), Some(7));
@@ -368,18 +424,19 @@ mod tests {
         let chunk = "BQD///7///+A";
         let rows = format!("1={}\n2={}\n", chunk.repeat(10), chunk.repeat(7));
         let ini = IniFile::from_str(&format!("[OverlayPack]\n{rows}[OverlayDataPack]\n{rows}"));
-        let rejected = parse_overlay_packs(&ini, CellGrid::Extended);
+        let rejected = parse_overlay_packs(&ini, CellGrid::Extended, false);
         assert!(!rejected.identity.has_positive_length());
         assert!(!rejected.data.is_present());
         // Five exceed the retail 512-square plane a retail-size map reads.
         let retail_over =
             IniFile::from_str(&format!("[OverlayPack]\n1={}\n", "BQD///7///+A".repeat(5)));
-        let rejected = parse_overlay_packs(&retail_over, CellGrid::Retail);
+        let rejected = parse_overlay_packs(&retail_over, CellGrid::Retail, false);
         assert!(!rejected.identity.has_positive_length());
 
         let short = parse_overlay_packs(
             &IniFile::from_str("[OverlayPack]\n1=BQD///7///+A\n"),
             CellGrid::Retail,
+            false,
         );
         assert_eq!(short.identity.decoded_len(), 65535);
         assert_eq!(short.identity.read_byte(0, 0), Some(NO_OVERLAY));
@@ -425,6 +482,72 @@ mod tests {
             0,
             "legacy projection remains zero-fallback"
         );
+    }
+
+    #[test]
+    fn wide_identity_pack_reads_words_and_keeps_the_ffff_sentinel() {
+        // `NewINIFormat >= 5` (`Phobos Hooks.Overlay.cpp`) stores one
+        // little-endian word per cell; 0xFFFF is "no overlay" and ids above
+        // 255 survive the read.
+        let mut bytes = vec![0xFFu8; 2 * 2];
+        bytes[..2].copy_from_slice(&300u16.to_le_bytes());
+        bytes[2..4].copy_from_slice(&0xFFFFu16.to_le_bytes());
+        let pack = OverlayIdentityPack::from_decoded_wide(bytes, CellGrid::Retail);
+
+        assert!(pack.is_wide());
+        assert_eq!(pack.read_id(0, 0), Some(300));
+        assert_eq!(pack.read_id(1, 0), Some(NO_OVERLAY_ID));
+        assert_eq!(pack.no_overlay_id(), NO_OVERLAY_ID);
+        assert_eq!(pack.read_id(2, 0), None, "short body is a failed read");
+    }
+
+    #[test]
+    fn wide_map_pack_reaches_ids_above_the_byte_range() {
+        // One 512x512 word plane: cell (3, 1) carries id 0x0123 and the
+        // 0xFFFF sentinel leaves its neighbour empty.
+        let side = 512usize;
+        let sentinel = 0xFFFFu16.to_le_bytes();
+        let mut words: Vec<u8> = sentinel
+            .iter()
+            .copied()
+            .cycle()
+            .take(side * side * 2)
+            .collect();
+        let cell = side + 3;
+        let word = words
+            .get_mut(cell * 2..cell * 2 + 2)
+            .expect("the plane holds every cell");
+        word.copy_from_slice(&0x0123u16.to_le_bytes());
+        let packed = base64::base64_encode(&lcw::compress_chunks(&words, 8191));
+        let data = base64::base64_encode(&lcw::compress_chunks(&vec![0u8; 4], 8191));
+        let ini = IniFile::from_str(&format!(
+            "[OverlayPack]\n1={packed}\n[OverlayDataPack]\n1={data}\n"
+        ));
+        let packs = parse_overlay_packs(&ini, CellGrid::Retail, true);
+
+        assert!(packs.identity.is_wide());
+        assert_eq!(packs.identity.read_id(3, 1), Some(0x0123));
+        assert_eq!(packs.identity.read_id(4, 1), Some(NO_OVERLAY_ID));
+        assert!(
+            packs.entries.iter().any(|entry| entry.overlay_id == 0x0123),
+            "wide pack must place ids above 255"
+        );
+    }
+
+    #[test]
+    fn narrow_map_pack_keeps_byte_width_reading() {
+        let mut bytes = vec![0xFFu8; 512 * 512];
+        bytes[5 * 512 + 9] = 42;
+        let packed = base64::base64_encode(&lcw::compress_chunks(&bytes, 8191));
+        let data = base64::base64_encode(&lcw::compress_chunks(&vec![0u8; 4], 8191));
+        let ini = IniFile::from_str(&format!(
+            "[OverlayPack]\n1={packed}\n[OverlayDataPack]\n1={data}\n"
+        ));
+        let packs = parse_overlay_packs(&ini, CellGrid::Retail, false);
+
+        assert!(!packs.identity.is_wide());
+        assert_eq!(packs.identity.read_id(9, 5), Some(42));
+        assert_eq!(packs.identity.read_id(10, 5), Some(OverlayId::from(0xFFu8)));
     }
 
     #[test]

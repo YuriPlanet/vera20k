@@ -116,7 +116,7 @@ pub fn overlay_registry() -> &'static OverlayTypeRegistry {
 /// grid if the fixture has none. `bales` is the raw density byte:
 /// `CellClass::ReduceTiberium @ 0x00480A80` hands out one bale per density
 /// level and nothing for the bite that clears a density-0 cell.
-pub(crate) fn place_tiberium(
+pub fn place_tiberium(
     sim: &mut Simulation,
     rx: u16,
     ry: u16,
@@ -140,7 +140,7 @@ pub(crate) fn place_tiberium(
 /// [`overlay_registry`] with every stock land row admitting Foot, Track and
 /// Wheel at 100%, so a recalculated ore cell carries a passable `[Tiberium]`
 /// speed row.
-pub(crate) fn overlay_registry_with_land() -> &'static OverlayTypeRegistry {
+pub fn overlay_registry_with_land() -> &'static OverlayTypeRegistry {
     static REGISTRY: OnceLock<OverlayTypeRegistry> = OnceLock::new();
     REGISTRY.get_or_init(|| {
         let mut text = tiberium_rules_text();
@@ -158,7 +158,7 @@ pub(crate) fn overlay_registry_with_land() -> &'static OverlayTypeRegistry {
 /// cell's recalculation through the production path (`CellClass::
 /// RecalcAttributes @ 0x0047D2B0` writes LandType 5 and its speed row), as
 /// an ore cell reads to the harvest scan's Is_Cell_Harvestable.
-pub(crate) fn place_tiberium_on_map(
+pub fn place_tiberium_on_map(
     sim: &mut Simulation,
     cell: (u16, u16),
     resource: ResourceType,
@@ -185,7 +185,7 @@ pub(crate) fn bales_at(sim: &Simulation, rx: u16, ry: u16) -> u8 {
     }
 }
 
-fn is_tiberium(overlay_id: u8) -> bool {
+fn is_tiberium(overlay_id: crate::rules::overlay_types::OverlayId) -> bool {
     overlay_registry()
         .flags(overlay_id)
         .is_some_and(|flags| flags.tiberium)

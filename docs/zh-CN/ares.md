@@ -48,9 +48,9 @@ Ares=yes
 
 Ares 可与每个构建都包含、并由游戏数据开启的 Phobos 和 NPatch 组合；每个已实现功能在它们存在时都必须继续工作。两个扩展触及同一原生位点的规则和模式见 [NPatch](npatch.md#cross-extension-compatibility)。
 
-普通的选中地图离线加载中，Ares 的国家加载字段从保留的国家标识读取。`File.LoadScreenPAL` 和加载文本颜色在 Full_Init 之前绑定；背景文件名和 `LoadScreenText` 标签在其第二次主国家读取之后、Type 重置之前绑定。加载尝试会保留解析出的调色板直到退出，而不是重新打开稍后的国家调色板。CnCNet 的离线路线通过同一读取器接纳国家，而不重放缓存的 shell 设置，也不消耗 PortPool RNG 抽取。战役、观战者和生成地图的呈现保留现有路径；国家行旗帜和状态使用国家呈现链，此支持不保证整帧一致。
+普通的选中地图离线加载中，Ares 的国家加载字段从保留的国家标识读取。`File.LoadScreenPAL` 和加载文本颜色在 Full_Init 之前绑定；背景文件名和 `LoadScreenText` 标签在其第二次主国家读取之后、Type 重置之前绑定。加载尝试会保留解析出的调色板直到退出，而不是重新打开稍后的国家调色板。`-SPAWN` 的离线路线通过同一读取器接纳国家，而不重放缓存的 shell 设置，也不消耗 PortPool RNG 抽取。战役、观战者和生成地图的呈现保留现有路径；国家行旗帜和状态使用国家呈现链，此支持不保证整帧一致。
 
-离线 CnCNet 战役启动时，每个游戏都独立于战役记录 0，传递客户端的显式 `Scenario`，就像上游生成器的 `StartScenario(ScenarioName, 1, 0)` 调用那样。第一条记录始终保留，即使其创作场景不同，也提供真实 CD、最终影片和续作身份。`CampaignID` 和 `Side` 不选择原版数组条目；空目录在读取种子之前就失败。以 Ares 方式读取的游戏还接受字节宽的战役 `Side` 元数据，其他游戏则保留 Side 0/1 准入。这不会改变 VERA 菜单中的指定战役。[原生前缀控件](../../tools/input_oracle/campaign_start_prefix.md) 演示文件名/索引/CD 的独立性；它们不认证已安装的旧版 mod 生成器、完整任务加载或所有下游战役扩展。
+离线 `-SPAWN` 战役启动时，每个游戏都独立于战役记录 0，传递客户端的显式 `Scenario`，就像上游生成器的 `StartScenario(ScenarioName, 1, 0)` 调用那样。第一条记录始终保留，即使其创作场景不同，也提供真实 CD、最终影片和续作身份。`CampaignID` 和 `Side` 不选择原版数组条目；空目录在读取种子之前就失败。以 Ares 方式读取的游戏还接受字节宽的战役 `Side` 元数据，其他游戏则保留 Side 0/1 准入。这不会改变 VERA 菜单中的指定战役。[原生前缀控件](../../tools/input_oracle/campaign_start_prefix.md) 演示文件名/索引/CD 的独立性；它们不认证已安装的旧版 mod 生成器、完整任务加载或所有下游战役扩展。
 
 支持的扩展：
 

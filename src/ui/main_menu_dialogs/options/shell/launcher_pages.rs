@@ -14,7 +14,7 @@ pub(super) fn controls(
     px: impl Fn(RectPx) -> RectPx,
 ) -> Option<Vec<(Control, RectPx)>> {
     use LauncherButton::{Category as Link, Exit};
-    use LauncherParentResult::{Back, Keyboard, Mods};
+    use LauncherParentResult::{Back, Keyboard, Mods, Profiles};
 
     let mut controls = Vec::new();
     let x = 134;
@@ -32,6 +32,7 @@ pub(super) fn controls(
             column(CATEGORY_BUTTONS[1], Link(Category::Experimental));
             column(CATEGORY_BUTTONS[2], Link(Category::Extensions));
             column(CATEGORY_BUTTONS[3], Link(Category::General));
+            column(CATEGORY_BUTTONS[4], Exit(Profiles));
             if HAS_MODS {
                 let rail = panel.right_panel;
                 let rect =
@@ -142,6 +143,7 @@ pub(super) fn controls(
             }
             check(&mut row, Check::ScrollWheelQueue, x, 252 + 5 * 24);
             check(&mut row, Check::AllowCheats, right, 252 + 5 * 24);
+            check_with_width(&mut row, Check::MixEditionPlaylists, x, 252 + 6 * 24, 420);
         }
         Category::Experimental => {
             // Enhancements' heading place, with its rows 28 pixels under it.

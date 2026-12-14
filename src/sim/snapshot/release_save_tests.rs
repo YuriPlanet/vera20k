@@ -118,6 +118,14 @@ released_saves! {
     ai_building_queue: "ai-building-queue", 0x9B31_5227, Skirmish;
     classified_cameos: "classified-cameos", 0xDAF7_AA05, Skirmish;
     phobos_grinder_extras: "phobos-grinder-extras", 0xDB84_1A32, Skirmish;
+    phobos_terrain_animation: "phobos-terrain-animation", 0xC3DE_F3C1, Skirmish;
+    phobos_chrono_teleport: "phobos-chrono-teleport", 0xCC17_05D7, Skirmish;
+    module_plan_orders: "module-plan-orders", 0xDFF4_DA15, Skirmish;
+    phobos_terrain_objects: "phobos-terrain-objects", 0xA82C_EA1A, Skirmish;
+phobos_factory_restrictions: "phobos-factory-restrictions", 0x954F_3458, Skirmish;
+    wide_overlay_ids: "wide-overlay-ids", 0x8552_7908, Skirmish;
+module_attach_routines: "module-attach-routines", 0xA335_AD26, Skirmish;
+    phobos_terrain_radar_color: "phobos-terrain-radar-color", 0x83E4_6828, Skirmish;
 }
 
 const TUNNEL_FIXTURE: &str = "v0.3.9-tunnel";
@@ -402,9 +410,21 @@ fn resume_and_save_again(release: &str, layout: u32, mode: ScenarioGameMode) {
                 .unwrap();
             let product = factory.object.unwrap();
             assert_eq!(sim.interner().resolve(product.type_id), "APC");
-            assert!(sim.entities().status(product.entity_id.unwrap()).unwrap().in_limbo());
+            assert!(
+                sim.entities()
+                    .status(product.entity_id.unwrap())
+                    .unwrap()
+                    .in_limbo()
+            );
             assert!((1..PRODUCTION_STEPS).contains(&factory.progress));
             assert!((1..900).contains(&sim.houses()[&owner].economy().spent_credits()));
+        }
+        if release.starts_with("bot-seats-") {
+            // A save from before bot seats played the player's economy keeps
+            // the computer's for any bot house, and is still a stock session.
+            let policy = sim.session().rule_policy();
+            assert!(!policy.bot_seat_player_economy(), "{release}");
+            assert!(sim.session().has_stock_rule_policy(), "{release}");
         }
         if release == "main-a17a144ca" {
             let (tank_id, tank) = sim

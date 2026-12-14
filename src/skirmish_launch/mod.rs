@@ -248,7 +248,7 @@ impl SkirmishLaunchMode {
     }
 
     /// Stock YR `MPModesMD.ini` row `id` after its override INI, the one
-    /// versioned copy of the retail rows. Fixed launches (headless, CnCNet
+    /// versioned copy of the retail rows. Fixed launches (headless, external
     /// spawn) take their row here. A test pins every row to the retail
     /// roster.
     pub fn stock(id: i32) -> Option<Self> {
@@ -1565,6 +1565,37 @@ impl SkirmishLaunchSession {
             }
         }
         self.bot_seats = seats;
+        Ok(())
+    }
+
+    /// Copy per-seat AI controller overrides and Wasm bot assignments from
+    /// `source` onto a resolved launch session built from the same opponent
+    /// rows. Exhaustively matches every field on [`SkirmishLaunchSession`] so
+    /// adding a new field requires deciding whether it carries across shell
+    /// resolution.
+    pub fn copy_ai_controller_metadata_from(&mut self, source: &Self) -> Result<(), String> {
+        let Self {
+            mode: _,
+            selected_map_file: _,
+            humans: _,
+            local_player_index: _,
+            ai_player_count: _,
+            opponents: _,
+            recorded_house_roster: _,
+            options: _,
+            mod_ai_slots,
+            original_ai_slots,
+            legacy_commander_slots,
+            previous_vera_slots,
+            bot_seats,
+        } = source;
+        self.mod_ai_slots = mod_ai_slots.clone();
+        self.original_ai_slots = original_ai_slots.clone();
+        self.legacy_commander_slots = legacy_commander_slots.clone();
+        self.previous_vera_slots = previous_vera_slots.clone();
+        if !bot_seats.is_empty() {
+            self.set_bot_seats(bot_seats.clone())?;
+        }
         Ok(())
     }
 

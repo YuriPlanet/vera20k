@@ -82,11 +82,11 @@ fn retail_rules(native: &Value) -> Option<(RuleSet, OverlayTypeRegistry)> {
         .iter()
         .enumerate()
     {
-        assert_eq!(overlays.name(index as u8), name.as_str());
+        assert_eq!(overlays.name(index as u16), name.as_str());
     }
     for layer in initial["overlay_types"]["read_layers"].as_array().unwrap() {
         let flags = overlays
-            .flags(layer["index"].as_u64().unwrap() as u8)
+            .flags(layer["index"].as_u64().unwrap() as u16)
             .unwrap();
         assert_eq!(json!(flags.wall), layer["wall"]);
         assert_eq!(json!(flags.land.as_index()), layer["land"]);

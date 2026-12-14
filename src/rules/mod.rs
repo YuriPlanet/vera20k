@@ -132,7 +132,6 @@ pub mod kratos_freeze;
 pub mod kratos_switch;
 pub(crate) mod npatch_side_features;
 pub mod npatch_switch;
-#[cfg(feature = "phobos")]
 pub mod invulnerability_rules;
 pub mod phobos_parallel_ai_queues;
 pub mod phobos_switch;
@@ -178,6 +177,9 @@ mod phobos_prone_speed_tests;
 #[cfg(all(test, tests_rules_o_z))]
 #[path = "phobos_extended_aircraft_tests.rs"]
 mod phobos_extended_aircraft_tests;
+#[cfg(all(test, tests_rules_o_z))]
+#[path = "phobos_building_keys_tests.rs"]
+mod phobos_building_keys_tests;
 #[cfg(all(test, tests_rules_o_z))]
 #[path = "phobos_wet_secondary_fire_tests.rs"]
 mod phobos_wet_secondary_fire_tests;

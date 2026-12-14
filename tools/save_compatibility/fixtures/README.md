@@ -92,7 +92,15 @@ and executes the saved command before it accepts the fixture.
 | `adaptive-commander.sav` | `529628ff6f` (selectable VERA AI) | `skirmish` |
 | `ai-building-queue.sav` | `c7645db23c` (AI building queue and runtime structure queue gates) | `skirmish` |
 | `classified-cameos.sav` | `c6f9726e24` (sidebar and factory orders retain their production class) | `skirmish` |
-| `phobos-grinder-extras.sav` | current writer (converted from `classified-cameos`) | `skirmish` |
+| `phobos-grinder-extras.sav` | converted from `classified-cameos` | `skirmish` |
+| `phobos-terrain-animation.sav` | converted from `phobos-grinder-extras` | `skirmish` |
+| `phobos-chrono-teleport.sav` | `7d6bb2ed23` (Phobos chrono teleport delays and warp animations, PR #6371) | `skirmish` |
+| `module-plan-orders.sav` | converted from `phobos-chrono-teleport` | `skirmish` |
+| `phobos-terrain-objects.sav` | converted from `module-plan-orders` | `skirmish` |
+| `phobos-factory-restrictions.sav` | `93039dfdf0` (Phobos factory restrictions, PR #6299) | `skirmish` |
+| `wide-overlay-ids.sav` | converted from `phobos-factory-restrictions` | `skirmish` |
+| `module-attach-routines.sav` | converted from `wide-overlay-ids` | `skirmish` |
+| `phobos-terrain-radar-color.sav` | current writer (converted from `module-attach-routines`) | `skirmish` |
 
 The Kratos writer revision is in PR #5080. In a fresh clone, fetch it with
 `git fetch origin pull/5080/head` before checking out `bc55c35e7`. The Wasm
@@ -310,7 +318,64 @@ rejects both new tags.
 
 The `phobos-grinder-extras` fixture is the `classified-cameos` world converted
 through the current writer's migration, which appends one zeroed
-`BuildingPart::grinding_weapon` to every building. It is the current writer's
+`BuildingPart::grinding_weapon` to every building.
+
+The `phobos-terrain-animation` fixture is the `phobos-grinder-extras` world
+converted through the terrain-animation writer's migration, which adds the
+default `TerrainTypeReadState::phobos_terrain_ext` and the default
+`TerrainAnimationState::animation_length`/`has_damaged_frames`.
+
+The `phobos-chrono-teleport` writer stores each object's Phobos
+`LastWarpInDelay` warp-in freeze countdown (`Seldom::warp_in_extra_delay`),
+layout `0xCC1705D7`. Every earlier world converts with no freeze left, which is
+the state those matches played for a warp that had already landed.
+
+The `module-plan-orders` fixture is the `phobos-chrono-teleport` world converted
+through the current writer's migration, layout `0xDFF4DA15`. A Wasm module's
+Planning Mode house orders append four `OrderCommand` tags (`PlanWaypoint`,
+`PlanConnectCell`, `PlanConnectObject`, `PlanCommit`) to the saved order
+queue. Earlier saves keep their queued orders; their reader refuses the four
+new tags. It is the current writer's frozen player save until the next layout
+change adds another.
+
+The `phobos-terrain-objects` fixture is the `module-plan-orders` world converted
+through the terrain-objects writer's migration, layout `0xA82CEA1A`. It adds
+`TerrainObjectType`'s `is_passable`, `can_be_built_on`, `has_crumbling_frames`
+and `crumbling_sound`, the same three keys on `TerrainTypeReadState`, and each
+live `TerrainObjectState`'s `crumbling` timer and `passable` flag. Every earlier
+world converts with no key, no collapse and a blocking cell: the constructor
+answer, which is how those matches played.
+
+The `phobos-factory-restrictions` writer stores Phobos'
+`ExcludeFromMultipleFactoryBonus=` on each structure's tracking facts, the
+per-slot `Num*_NonMFB` counters (`HouseTracking::non_mfb_factories`) that the
+MultipleFactory bonus subtracts, and the factory-plant restriction each base
+reservation keeps (`RegisteredBuilding::plant_restrictions`,
+`HouseBaseState::restricted_plants`), layout `0x954F3458`. Every earlier world
+converts with all four empty, so no building is excluded, the bonus matches the
+raw counters, and no reservation consumes a restricted plant, as those matches
+ran.
+
+The `wide-overlay-ids` fixture is the `phobos-factory-restrictions` world
+converted through the overlay-id writer's migration, layout `0x85527908`. An
+`OverlayCell` now keeps `[OverlayTypes]` ids above 254: the byte every earlier
+writer stored stays as the id's low byte and `overlay_id_high` sits beside it.
+Every earlier world converts with a zero high byte, so its walls, ore and
+crates keep the id they were saved with.
+
+The `module-attach-routines` fixture is the `wide-overlay-ids` world
+converted through the attach-routines writer's migration, layout `0xA335AD26`.
+It adds `ActionHeld::routines`, storing engine-side micro routines attached by
+Wasm modules (`AttachRoutine` 1043). Every earlier world converts with an empty
+routine map. It was the current writer's frozen player save until the next
+layout change added another.
+
+The `phobos-terrain-radar-color` fixture is the `module-attach-routines` world
+converted through the radar-color writer's migration, layout `0x83E46828`.
+It adds `TerrainObjectType`'s and `TerrainTypeReadState`'s `minimap_color`, each
+live `TerrainObjectState`'s copy, and the same field on every saved
+`ResolvedTerrainCell`. Every earlier world converts with no key, which is the
+stock terrain-object radar color those matches drew. It is the current writer's
 frozen player save until the next layout change adds another.
 
 The `a17a144ca` fixture represents a unit after Chronosphere arrival with a live

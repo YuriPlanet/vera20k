@@ -87,12 +87,17 @@ impl Simulation {
     /// `restore_map_authority_after_snapshot_load` once rules and the overlay
     /// registry are bound. Rule animation lists are re-interned from names:
     /// an outgoing simulation's numeric IDs do not belong to this saved world.
+    /// The Phobos limbo hooks are on again only if the saved rules play Phobos.
     pub fn rebuild_caches_after_load(
         &mut self,
         resolved_terrain: ResolvedTerrainGrid,
         terrain_speed_config: terrain_speed::TerrainSpeedConfig,
         rules: &RuleSet,
     ) {
+        crate::sim::house_tracking::settle_phobos_limbo_control(
+            &mut self.substrate.phobos_limbo_control,
+            rules.phobos(),
+        );
         rebuild_caches_after_load(
             &mut self.interner,
             &self.terrain_objects,
@@ -1055,6 +1060,7 @@ pub(crate) fn apply_wall_damage(
         resolved_terrain.as_mut(),
         target,
         damage,
+        buildings.rules.adjacent_wall_damage(),
         &mut *rng,
         Some(&mut host),
         collapse_isolated_fences,

@@ -67,6 +67,11 @@ pub(crate) struct Profile {
     /// the ground.
     pub range: i32,
     pub ground_range: i32,
+    /// The farthest reach of its weapons that hit aircraft, in cells.
+    pub air_range: i32,
+    /// The widest splash of its weapons that hit the ground, in cells,
+    /// rounded up (`CellSpread=`).
+    pub splash: i32,
     /// Damage per 1000 frames against a ground (or naval) object of each
     /// armor.
     pub vs_ground: [i32; ARMORS],
@@ -368,7 +373,7 @@ impl Profile {
     }
 
     /// Infantry's profile as it fires out of the building `shell` it
-    /// occupies (`Occupier=`; `CanOccupyFire=`): the weapon its
+    /// occupies (`Occupier=`; [`ObjectType::occupants_fire`]): the weapon its
     /// `OccupyWeapon=` names, else its own first, at
     /// `OccupyDamageMultiplier=` times the damage and `OccupyROFMultiplier=`
     /// times as often, as far as an occupied building reaches
@@ -377,14 +382,25 @@ impl Profile {
     /// five GIs fires five machine guns of 30 damage every 12 frames, six
     /// cells out. None for infantry that does not occupy buildings or hurts
     /// nothing from there.
+    ///
+    /// In RA2 Mode the building fires its own Primary instead
+    /// (`AlliedOccupyW`, 30 damage every 15 frames, 7 cells), once per
+    /// occupant and at its plain damage, as the sim's garrison gun does
+    /// (`combat_weapon::get_weapon_record`): Red Alert 2 has no
+    /// `OccupyWeapon=` or `OccupyDamageMultiplier=`.
     fn occupying(object: &ObjectType, shell: &ObjectType, rules: &RuleSet) -> Option<Self> {
         if !object.occupier || object.category != ObjectCategory::Infantry {
             return None;
         }
-        let weapon = object
-            .occupy_weapon
-            .clone()
-            .or_else(|| object.weapon_list.first().cloned().flatten())?;
+        let ra2 = rules.ra2();
+        let weapon = if ra2 {
+            shell.weapon_list.first().cloned().flatten()?
+        } else {
+            object
+                .occupy_weapon
+                .clone()
+                .or_else(|| object.weapon_list.first().cloned().flatten())?
+        };
         let mut armed = object.clone();
         armed.weapon_list = vec![Some(weapon)];
         let mut profile = Self::arming(&armed, rules, Some(0));
@@ -398,8 +414,11 @@ impl Profile {
         profile.flies = false;
         let garrison = &rules.garrison_rules;
         // Percent, rounded: like the warheads' verses, floats read once.
-        let damage =
-            (f64::from(garrison.occupy_damage_multiplier).clamp(0.0, 10.0) * 100.0).round() as i64;
+        let damage = if ra2 {
+            100
+        } else {
+            (f64::from(garrison.occupy_damage_multiplier).clamp(0.0, 10.0) * 100.0).round() as i64
+        };
         let rate = if garrison.occupy_rof_multiplier > 0.0 {
             (f64::from(garrison.occupy_rof_multiplier).clamp(0.1, 10.0) * 100.0).round() as i64
         } else {
@@ -437,6 +456,8 @@ impl Profile {
             speed: object.speed.max(0),
             range: 0,
             ground_range: 0,
+            air_range: 0,
+            splash: 0,
             vs_ground: [0; ARMORS],
             vs_plain: [0; ARMORS],
             immune_psionics: object.immune_to_psionics
@@ -469,7 +490,8 @@ impl Profile {
             occupy_fire: object.category == ObjectCategory::Building
                 && object.can_be_occupied
                 && object.occupants_fire()
-                && object.max_number_occupants > 0,
+                && object.max_number_occupants > 0
+                && (!rules.ra2() || Self::ra2_garrison_gun_usable(object, rules)),
             occupants_most: i32::try_from(object.max_number_occupants).unwrap_or(0),
             zone: object.movement_zone,
             factory: object.factory_type(),
@@ -528,7 +550,9 @@ impl Profile {
         let stage = usize::from(
             object.is_gattling && object.weapon_list.get(2).is_some_and(Option::is_some),
         ) * 2;
-        // A single weapon counts as no deployed one.
+        // A single weapon counts as no deployed one. An occupiable building's
+        // own weapon slots are its RA2 garrison guns, fired only per occupant
+        // (`Profile::occupying`) and never while empty.
         let arms: Vec<(usize, &Option<String>)> = match only {
             Some(index) => object
                 .weapon_list
@@ -536,6 +560,9 @@ impl Profile {
                 .map(|weapon| (usize::MAX, weapon))
                 .into_iter()
                 .collect(),
+            None if object.category == ObjectCategory::Building && object.can_be_occupied => {
+                Vec::new()
+            }
             None => object
                 .weapon_list
                 .iter()
@@ -654,8 +681,14 @@ impl Profile {
             }
             if rate > 0 {
                 profile.range = profile.range.max(range);
+                if aa {
+                    profile.air_range = profile.air_range.max(range);
+                }
                 if ag {
                     profile.ground_range = profile.ground_range.max(range);
+                    profile.splash = profile
+                        .splash
+                        .max(warhead.cell_spread_f64.clamp(0.0, 10.0).ceil() as i32);
                 }
                 // A shell of its own, not a spawn's or a bomb it plants.
                 if ag && warhead.wall && spawns.is_none() && !warhead.ivan_bomb && !weapon.suicide {
@@ -751,6 +784,63 @@ impl Profile {
         profile
     }
 
+    /// In RA2 Mode, an occupiable building fires its own Primary weapon once
+    /// per occupant; without a usable Primary weapon it cannot fire when
+    /// occupied.
+    fn ra2_garrison_gun_usable(object: &ObjectType, rules: &RuleSet) -> bool {
+        let Some(weapon) = object
+            .weapon_list
+            .first()
+            .and_then(|name| name.as_deref())
+            .and_then(|name| rules.weapon(name))
+        else {
+            return false;
+        };
+        !weapon.never_use
+            && weapon.damage > 0
+            && weapon
+                .warhead
+                .as_deref()
+                .and_then(|name| rules.warhead(name))
+                .is_some()
+    }
+
+    /// The same unit firing nothing: its armor, health, cost and speed
+    /// alone, and the infantry it runs over.
+    pub(crate) fn hull(&self) -> Self {
+        let mut hull = self.clone();
+        hull.vs_ground = [0; ARMORS];
+        hull.vs_plain = [0; ARMORS];
+        hull.vs_air = [0; ARMORS];
+        hull.sortie = [0; ARMORS];
+        hull.repair = [0; ARMORS];
+        hull.deployed_vs = [0; ARMORS];
+        hull.deployed_vs_air = [0; ARMORS];
+        hull.walking_vs = [0; ARMORS];
+        hull.walking_vs_air = [0; ARMORS];
+        hull.range = 0;
+        hull.ground_range = 0;
+        hull.air_range = 0;
+        hull.deployed_range = 0;
+        hull.repair_range = 0;
+        hull.splash = 0;
+        hull.siege_range = 0;
+        hull.bridge_blow = 0;
+        hull.parasite = false;
+        hull.drains_buildings = false;
+        hull
+    }
+
+    /// The same unit firing only at aircraft: its armor, health, cost, speed,
+    /// and anti-aircraft fire alone (`CrewPlan=`, `crew_plan`).
+    pub(crate) fn air_hull(&self) -> Self {
+        let mut hull = self.hull();
+        hull.vs_air = self.vs_air;
+        hull.air_range = self.air_range;
+        hull.range = self.air_range;
+        hull
+    }
+
     pub(crate) fn hits_ground(&self) -> bool {
         self.vs_ground.iter().any(|&value| value > 0)
     }
@@ -833,6 +923,11 @@ pub(crate) struct Profiles {
     /// fires out of each `OpenTopped=` carrier ([`Profile::riding`]).
     gunners: BTreeMap<(InternedId, InternedId), Profile>,
     riders: BTreeMap<(InternedId, InternedId), Profile>,
+    /// Each `Gunner=` carrier's profile as a hull that fires nothing
+    /// ([`Part::Hull`]), and for one that hits aircraft, firing only at
+    /// aircraft ([`Part::AirHull`]).
+    hulls: BTreeMap<InternedId, Profile>,
+    air_hulls: BTreeMap<InternedId, Profile>,
     // Estimate enemy occupants from the pip a player sees. Types with the
     // same pip are indistinguishable, so use one representative for each.
     pub(crate) occupant_by_pip: BTreeMap<u32, InternedId>,
@@ -864,7 +959,16 @@ impl Profiles {
             .collect();
         let mut gunners = BTreeMap::new();
         let mut riders = BTreeMap::new();
+        let mut hulls = BTreeMap::new();
+        let mut air_hulls = BTreeMap::new();
         for &(carrier_id, carrier) in objects.iter().filter(|(_, object)| object.passengers > 0) {
+            if carrier.gunner {
+                let profile = Profile::of(carrier, rules);
+                if profile.hits_air() {
+                    air_hulls.insert(carrier_id, profile.air_hull());
+                }
+                hulls.insert(carrier_id, profile.hull());
+            }
             for &(member_id, member) in &infantry {
                 if carrier.gunner
                     && let Some(profile) = Profile::with_gunner(carrier, member, rules)
@@ -882,7 +986,7 @@ impl Profiles {
         for &(shell_id, shell) in objects.iter().filter(|(_, object)| {
             object.category == ObjectCategory::Building
                 && object.can_be_occupied
-                && object.can_occupy_fire
+                && object.occupants_fire()
                 && object.max_number_occupants > 0
         }) {
             for &(member_id, member) in &infantry {
@@ -902,6 +1006,8 @@ impl Profiles {
             by_type,
             gunners,
             riders,
+            hulls,
+            air_hulls,
             occupant_by_pip,
             focus_fire: true,
             own_fire: 100,
@@ -946,6 +1052,8 @@ impl Profiles {
             Part::Plain(type_id) => self.by_type.get(&type_id),
             Part::Gunner(carrier, gunner) => self.gunners.get(&(carrier, gunner)),
             Part::Rider(carrier, rider) => self.riders.get(&(carrier, rider)),
+            Part::Hull(carrier) => self.hulls.get(&carrier),
+            Part::AirHull(carrier) => self.air_hulls.get(&carrier),
         }
     }
 }
@@ -965,6 +1073,15 @@ pub(crate) enum Part {
     /// its health: its health counts as long as the carrier's does, behind
     /// the carrier's armor.
     Rider(InternedId, InternedId),
+    /// A `Gunner=` carrier as a hull that fires nothing ([`Profile::hull`]):
+    /// where a gunner's place is weighed, the carrier counts for its armor
+    /// and health alone (`CrewPlan=`, `crew_plan`).
+    Hull(InternedId),
+    /// A `Gunner=` anti-aircraft carrier firing only at aircraft
+    /// ([`Profile::air_hull`]): kept beside a ground-only gunner so boarding
+    /// does not disarm an anti-aircraft carrier when the army needs its
+    /// anti-aircraft fire (`CrewPlan=`, `crew_plan`).
+    AirHull(InternedId),
 }
 
 /// What a force holds of one part: objects in hundredths, their health, and
@@ -1094,6 +1211,18 @@ impl Force {
 
     pub(crate) fn is_empty(&self) -> bool {
         self.hp <= 0
+    }
+
+    /// Whether `attacker` deals positive damage to at least one living part
+    /// of this force.
+    pub(crate) fn hit_by(&self, attacker: &Profile, profiles: &Profiles) -> bool {
+        self.parts.iter().any(|(&part, share)| {
+            share.count > 0
+                && share.hp > 0
+                && profiles
+                    .part(part)
+                    .is_some_and(|their| attacker.rate_vs(their) > 0)
+        })
     }
 
     /// The parts of it that take part in a fight with `other`: those that

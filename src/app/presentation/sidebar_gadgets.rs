@@ -118,10 +118,11 @@ pub fn update_sidebar_gadget_state(
     // EndMode's 0x11C8, so its look follows the PlanMgr owner's mode every
     // frame, whatever ended or started it (hotkey, committed plan, focus loss).
     let planning = match_state.input.planning().active();
-    match_state
-        .match_presentation
-        .sidebar_mut().gadgets_mut()
-        .command_pressed[9] = planning;
+    // VERA's attack-move toggle's look is its mode.
+    let attack_move = match_state.input.attack_move_mode();
+    let gadgets = match_state.match_presentation.sidebar_mut().gadgets_mut();
+    gadgets.command_pressed[9] = planning;
+    gadgets.command_pressed[12] = attack_move;
     // A ready tab's completed object is the frame's (`presentation::frame`).
     match_state
         .match_presentation

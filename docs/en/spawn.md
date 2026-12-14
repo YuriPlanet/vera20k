@@ -368,7 +368,9 @@ Multi3=5bcd353ba5c6d65a8f5d31705c642f820c346e943f69894705144ba68994273d
 - When the match loads, the game reads each file from its Bots folder and checks its digest. A
   missing file, a different digest or a module that cannot be a bot fails the launch and says
   which seat and file. `spawn_result.json` reports it as a failed launch.
-- A bot seat keeps its `[HouseHandicaps]` difficulty and its country, colour, start and team.
+- A bot seat keeps its `[HouseHandicaps]` difficulty and its country, colour, start and team. Its
+  house plays by a player's economy at any difficulty: a Brutal bot seat gets no extra starting
+  money, harvest or sale refund ([RFC 0001 section 6j](rfcs/0001-wasm-extension-modules.md#6j-bot-seats)).
 - In a network launch every player's `spawn.ini` names the same bots and digests, and every player
   needs the files in their Bots folder. The game downloads no bot. Games that seat different bots,
   or a build without bot seats, do not start together: the start compares each world's state,
@@ -588,13 +590,15 @@ left unanswered and the game tries again for up to 240 seconds (or `AdmissionTim
 longer), then fails the launch. It then reads the match from its first frame at speed until it
 has caught up, and plays on with the players.
 
-`Token` is only for renewing the watch ticket, which, like a player's, lives at most 300 seconds:
-once the relay has let the watcher in, then 150 seconds after each grant, and every 10 seconds
-until one comes, the game asks
+`Token` is for renewing the watch ticket (and, on the online lobby, live spectator open chat).
+The watch ticket, like a player's, lives at most 300 seconds: once the relay has let the watcher
+in, then 150 seconds after each grant, and every 10 seconds until one comes, the game asks
 `GET {ServiceUrl}/v1/events?after=<cursor>` with it, which answers with a `watch_renewed` event,
 `{"match_id": "…", "relay": {"address", "ticket", "packet_key", "payload_key",
-"ordering_certificate"}}`. A watcher sends nothing else to the match service: no command, report,
-`finish`, `leave` or `logout`, and it ignores any other event. A refusal (401, 403, 409
+"ordering_certificate"}}`, and may also deliver `watch_kicked` and `watcher_chat`. Pressing open
+chat while watching sends `watch_chat` through `POST /v1/commands` without disturbing renewal polls
+if a standalone match service rejects it; the watcher sends no player command, report, `finish`,
+`leave` or `logout`, and ignores any other event. A renewal refusal (401, 403, 409
 `unknown_match` once the match ended, any 4xx but 408 and 429) stops its polls for good; a network
 failure, 408, 429 or 5xx is tried again.
 

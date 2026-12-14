@@ -87,7 +87,7 @@ use join::JoinErrorReply;
 #[cfg(test)]
 use join::join_error_reply;
 pub use join::{
-    WATCH_MATCH_ACTIVE, WATCH_UNKNOWN_MATCH, WATCHERS_FULL,
+    WATCH_BANNED, WATCH_KICKED, WATCH_MATCH_ACTIVE, WATCH_UNKNOWN_MATCH, WATCHERS_FULL,
 };
 use join::{
     QUEUED_LIST_TAG, RUNNING_LIST_TAG, RUNNING_NOT_WATCHABLE, WATCH_LIST_TAG, created,
@@ -483,6 +483,8 @@ pub struct WolLobby {
     deferred: Option<Result<WolJoined, u32>>,
     /// `0x00789960`'s record while its password popup `0xE1` runs.
     joining: Option<WolChannel>,
+    /// VERA: the passworded match ID waiting for password popup `0xE1`.
+    watching_key: Option<String>,
     /// VERA: the running matches the modern list shows, those to watch
     /// first.
     matches: Vec<service::WolMatch>,
@@ -544,7 +546,7 @@ struct LobbyVisit {
 impl WolLobby {
     fn watch_refresh_notice(&mut self, refresh: WatchListRefresh) -> Option<&'static str> {
         // Quick Match and the buddy runner have no public watch list.
-        if self.runner != Runner::Lobby || !self.ui.is_modern() {
+        if self.runner != Runner::Lobby {
             return None;
         }
         let stale = matches!(refresh, WatchListRefresh::Failed);
@@ -1928,18 +1930,28 @@ fn refill_games(
                 row.text = heading;
             }
         }
-        if cooperative_campaign(multiplayer_shell_runtime, channel).is_some() {
+        if channel.other_version {
+            row.tag = Some(
+                channel
+                    .version
+                    .as_deref()
+                    .filter(|v| !v.is_empty())
+                    .map_or_else(|| crate::i18n::tr("VERA:OtherVersionTag"), |v| format!("v{v}")),
+            );
+        } else if cooperative_campaign(multiplayer_shell_runtime, channel).is_some() {
             row.tag = tag.clone();
         }
     }
-    if lobby.ui.is_modern() {
-        let tags = MatchTags {
-            watch: &crate::i18n::tr(WATCH_LIST_TAG),
-            running: &crate::i18n::tr(RUNNING_LIST_TAG),
-            queued: &crate::i18n::tr(QUEUED_LIST_TAG),
-        };
-        let next_room = lobby.next_room.as_ref().map(|next| next.id.as_str());
+    let tags = MatchTags {
+        watch: &crate::i18n::tr(WATCH_LIST_TAG),
+        running: &crate::i18n::tr(RUNNING_LIST_TAG),
+        queued: &crate::i18n::tr(QUEUED_LIST_TAG),
+    };
+    let next_room = lobby.next_room.as_ref().map(|next| next.id.as_str());
+    if !lobby.matches.is_empty() {
         rows.extend(watch_rows(&lobby.matches, &tags, next_room));
+    }
+    if lobby.ui.is_modern() {
         // VERA: the online page's filter row hides the rest.
         let filter = wol_lobby_globals.room_filter;
         let search = lobby.ui.search_text();
@@ -2013,25 +2025,36 @@ fn watch_rows(
                 &watch.name
             };
             let heading = room_heading(&watch.name, watch.summary.as_ref(), &watch.map);
-            let (text, greyed, tag) = if watch.watchable {
+            let (text, greyed, full, tag) = if watch.watchable {
                 let counted = || format!("{name} {}/{}", watch.watchers, watch.max_watchers);
                 let full = watch.watchers >= watch.max_watchers;
-                (heading.unwrap_or_else(counted), full, tags.watch)
+                (heading.unwrap_or_else(counted), full, full, tags.watch.to_owned())
             } else {
                 let queued = watch.waitable() && next_room == Some(watch.room_id.as_str());
-                let tag = if queued { tags.queued } else { tags.running };
-                (heading.unwrap_or_else(|| name.clone()), true, tag)
+                let tag = if queued {
+                    tags.queued.to_owned()
+                } else if watch.other_version {
+                    watch
+                        .version
+                        .as_deref()
+                        .filter(|v| !v.is_empty())
+                        .map_or_else(|| tags.running.to_owned(), |v| format!("{} (v{v})", tags.running))
+                } else {
+                    tags.running.to_owned()
+                };
+                (heading.unwrap_or_else(|| name.clone()), true, false, tag)
             };
             WolGameRow {
                 record,
                 name: watch.match_id.clone(),
                 text,
                 greyed,
+                full,
                 kind: GameTypeIcon::Plain,
                 keyed: watch.keyed,
                 limit_icon: None,
                 ping: -1,
-                tag: Some(tag.to_owned()),
+                tag: Some(tag),
                 watch: true,
             }
         })
@@ -2135,7 +2158,11 @@ fn admit_row(
         // has a room of their own.
         let waitable = !visiting && watch.is_some_and(service::WolMatch::waitable);
         if !watchable && !waitable && show {
-            let text = crate::i18n::tr(RUNNING_NOT_WATCHABLE);
+            let text = if watch.is_some_and(|watch| watch.other_version) {
+                rt.strings.text("TXT_MISMATCH")
+            } else {
+                crate::i18n::tr(RUNNING_NOT_WATCHABLE)
+            };
             message_line(
                 &mut owners.chat_targets(),
                 rt.dialogs,
@@ -2697,8 +2724,33 @@ fn begin_join(
     if !admitted {
         return;
     }
-    if let Some(match_id) = selected_match(lobby) {
-        begin_watch(owners.wol.as_mut(), rt.dialogs, rt.strings, match_id);
+    if let Some((match_id, keyed)) = selected_match(lobby) {
+        if keyed {
+            lobby.ui.set_commands(false, false, false);
+            lobby.covered = true;
+            lobby.ui.open_password();
+            lobby.joining = None;
+            lobby.watching_key = Some(match_id);
+            rt.dialogs.reset_to(PASSWORD_DIALOG);
+            sync(
+                rt.shell_art,
+                owners.wol.as_mut(),
+                owners.wol_account,
+                owners.wol_buddies,
+                owners.wol_lobby_globals,
+                owners.wol_art,
+                rt.strings,
+                rt.renderer,
+            );
+        } else {
+            begin_watch(
+                owners.wol.as_mut(),
+                rt.dialogs,
+                rt.strings,
+                match_id,
+                String::new(),
+            );
+        }
         return;
     }
     if let Some((id, name)) = selected_running_room(lobby) {
@@ -2712,15 +2764,15 @@ fn begin_join(
     continue_join(owners, rt, effects, channel);
 }
 
-/// VERA: the match of the selected watch row.
-fn selected_match(lobby: &WolLobby) -> Option<String> {
+/// VERA: the match ID and whether it requires a password for the selected watch row.
+fn selected_match(lobby: &WolLobby) -> Option<(String, bool)> {
     lobby
         .ui
         .selected_game()
         .filter(|row| row.watch)
         .and_then(|row| lobby.matches.get(row.record))
         .filter(|watch| watch.watchable)
-        .map(|watch| watch.match_id.clone())
+        .map(|watch| (watch.match_id.clone(), watch.keyed))
 }
 
 /// VERA: the room of the selected running match, which the player may wait
@@ -2879,6 +2931,7 @@ fn begin_watch(
     dialogs: &mut DialogController,
     strings: &Strings,
     match_id: String,
+    key: String,
 ) {
     let Some(lobby) = lobby_mut(wol.as_deref_mut()) else {
         return;
@@ -2891,7 +2944,7 @@ fn begin_watch(
         request: None,
     };
     show_wait(wol.as_deref_mut(), dialogs, strings, "VERA:ContactingOnline");
-    request(wol, WolServiceRequest::Watch { match_id });
+    request(wol, WolServiceRequest::Watch { match_id, key });
 }
 
 /// VERA: whether the lobby page waits for a watch's grant.
@@ -2969,9 +3022,12 @@ fn watch_refused(
 /// refusal.
 pub(super) fn watch_refusal_key(code: u32) -> &'static str {
     match code {
+        0x8004_0071 => "TXT_BADPASS",
         WATCH_UNKNOWN_MATCH => "VERA:WatchUnknownMatch",
         WATCH_MATCH_ACTIVE => "VERA:WatchMatchActive",
         WATCHERS_FULL => "VERA:WatchersFull",
+        WATCH_KICKED => "VERA:WatchKickedRefused",
+        WATCH_BANNED => "VERA:WatchBannedRefused",
         _ => "VERA:OnlineRequestRefused",
     }
 }
@@ -3006,6 +3062,7 @@ fn continue_join(
         if let Some(lobby) = lobby_mut(owners.wol.as_mut()) {
             lobby.covered = true;
             lobby.ui.open_password();
+            lobby.watching_key = None;
             lobby.joining = Some(channel);
         }
         rt.dialogs.reset_to(PASSWORD_DIALOG);
@@ -3059,15 +3116,15 @@ pub fn cancel_popup(
     rt: &mut WolRuntime<'_>,
     effects: &mut WolEffects,
 ) -> bool {
-    let Some((covered, joining)) =
-        lobby(owners.wol.as_ref()).map(|lobby| (lobby.covered, lobby.joining.is_some()))
+    let Some((covered, prompting_password)) = lobby(owners.wol.as_ref())
+        .map(|lobby| (lobby.covered, lobby.joining.is_some() || lobby.watching_key.is_some()))
     else {
         return false;
     };
     if !covered {
         return false;
     }
-    let action = if joining {
+    let action = if prompting_password {
         WolPopupAction::PasswordCancelled
     } else {
         WolPopupAction::CreateCancelled
@@ -3096,17 +3153,12 @@ fn popup_action(
             room,
             name,
             ranked,
-            watching,
         } => {
             if let Some(room) = room {
                 owners.room_prefs.set_room_limits(room);
             }
             if let Some(ranked) = ranked {
                 owners.room_prefs.set_wol_room_unranked(!ranked);
-            }
-            // The room takes it when its setup opens.
-            if let Some(watching) = watching {
-                owners.room_prefs.set_wol_room_watching(watching);
             }
             // An untouched Room name keeps gamemd's "%s's_game".
             let default = default_room_name(&nickname(owners.wol_account));
@@ -3124,11 +3176,23 @@ fn popup_action(
             create_ended(owners, rt);
         }
         WolPopupAction::PasswordConfirmed(password) => {
-            let channel = lobby_mut(owners.wol.as_mut()).and_then(|lobby| {
-                lobby.ui.close_popup();
-                lobby.joining.take()
-            });
+            let (watching_match, channel) = lobby_mut(owners.wol.as_mut())
+                .map(|lobby| {
+                    lobby.ui.close_popup();
+                    (lobby.watching_key.take(), lobby.joining.take())
+                })
+                .unwrap_or((None, None));
             rt.dialogs.reset_to(super::WOL_LOBBY_DIALOG);
+            if let Some(match_id) = watching_match {
+                begin_watch(
+                    owners.wol.as_mut(),
+                    rt.dialogs,
+                    rt.strings,
+                    match_id,
+                    password.replace(' ', "_"),
+                );
+                return;
+            }
             match channel {
                 // Spaces become '_' (0x00789AB6).
                 Some(channel) => join_channel(
@@ -3147,6 +3211,7 @@ fn popup_action(
             if let Some(lobby) = lobby_mut(owners.wol.as_mut()) {
                 lobby.ui.close_popup();
                 lobby.joining = None;
+                lobby.watching_key = None;
             }
             rt.dialogs.reset_to(super::WOL_LOBBY_DIALOG);
             join_failed_locally(owners, rt, true);
@@ -3345,7 +3410,6 @@ pub(super) fn begin_create(owners: &mut WolShellOwners<'_>, rt: &mut WolRuntime<
     let squad = squad_id(owners.wol.as_ref());
     let room = owners.room_prefs.room_limits();
     let ranked = !owners.room_prefs.wol_room_unranked();
-    let watching = owners.room_prefs.wol_room_watching();
     let name = owners
         .room_prefs
         .wol_room_name()
@@ -3358,11 +3422,11 @@ pub(super) fn begin_create(owners: &mut WolShellOwners<'_>, rt: &mut WolRuntime<
     lobby.ui.select_row(GAMES, None);
     lobby.covered = true;
     // +0x13 starts as [0xAC10C8] == 1. VERA's lobby also offers its room's
-    // limits, name, Ranked game and Watching, from the host's last choice.
+    // Max players limit, name, and Ranked game.
     let room = lobby
         .ui
         .is_modern()
-        .then_some((room, name.as_str(), ranked, watching));
+        .then_some((room, name.as_str(), ranked));
     lobby.ui.open_create(width, limit, squad, observer, room);
     rt.dialogs.reset_to(CREATE_DIALOG);
     // Its widgets on their layout before it paints.
@@ -3686,6 +3750,10 @@ pub(super) fn poll(
         return None;
     }
     let now = Instant::now();
+    let online_provider = owners
+        .wol
+        .as_ref()
+        .is_some_and(|visit| visit.provider == super::WolProvider::Online);
     let page_open = super::page::page_dialog(owners.wol.as_ref()).is_some();
     let lobby = lobby_mut(owners.wol.as_mut())?;
     if let Some(wait) = lobby.wait.as_mut() {
@@ -3787,7 +3855,7 @@ pub(super) fn poll(
                 kind: GAME_CHANNEL,
                 flags: 1,
             });
-            if lobby.ui.is_modern() {
+            if online_provider {
                 requests.push(WolServiceRequest::ListMatches);
             }
         }

@@ -220,7 +220,7 @@ pub fn render_multiplayer_setup(
     let accept_highlight = multiplayer_setup
         .as_mut()
         .expect("active setup")
-        .accept_highlight(!view.dialog.host && view.start_requested, now);
+        .accept_highlight(view.enabled(ACCEPT) && view.start_requested, now);
     let controller = &mut *dialogs;
     if let Some(node) = controller.control(view.page().dialog, ACCEPT) {
         let lit = vera20k_gui::Value::Bool(accept_highlight);
@@ -385,6 +385,11 @@ pub fn render_multiplayer_setup(
     let controller = &*dialogs;
     let page_root = controller.root_in(view.page().dialog);
     let text_of = |id: i32| widget_text(skirmish_shell_state, strings, &view, &layout, id);
+    // VERA's guest Accept stays pressed while it reads Ready.
+    let ready_pressed = crate::ui::multiplayer_setup::accept_button(&view)
+        .is_some_and(|(_, pressed)| pressed);
+    let accept_pressed =
+        |id: i32| (ready_pressed && id == i32::from(ACCEPT)).then_some(true);
     let room_style = GuiStyle {
         buttons: ButtonArt::Modal,
         text_of: Some(&text_of),
@@ -801,6 +806,7 @@ pub fn render_multiplayer_setup(
             let ids: Vec<u16> = view.page().buttons().map(|button| button.id).collect();
             let style = GuiStyle {
                 buttons: super::gui_paint::ButtonArt::Panel,
+                pressed_of: Some(&accept_pressed),
                 ..room_style
             };
             let buttons = paint_ids(page_root, &ids, scale, style);
@@ -1216,6 +1222,17 @@ fn room_frame(
     })
 }
 
+/// VERA's guest Accept once the guest accepted: its face reads Ready, in
+/// place of the page's CSF caption
+/// ([`crate::ui::multiplayer_setup::accept_button`]).
+fn accept_face(view: &SetupView, id: u16) -> Option<String> {
+    if id != ACCEPT {
+        return None;
+    }
+    crate::ui::multiplayer_setup::accept_button(view)
+        .and_then(|(label, pressed)| pressed.then_some(label))
+}
+
 /// The room's pictures by node: the emote button's, a player's badge, its
 /// side picture ([`SetupRowIcon::country`]), the busy hourglass and ping of
 /// VERA's roster, and a row's host or accepted icon.
@@ -1243,9 +1260,11 @@ fn room_picture(view: &SetupView, id: i32) -> Option<Picture> {
             let frame = ((now / HOURGLASS_FRAME_MS) % 4) as usize;
             return Some(Picture::Hourglass(frame));
         }
+        let (host, accepted, pending) = crate::ui::multiplayer_setup::row_status(view, row)?;
         return Some(Picture::Status {
-            host: icon.host,
-            accepted: icon.accepted,
+            host,
+            accepted,
+            pending,
         });
     }
     if let Some(row) = painted_row(id, BADGE) {
@@ -1262,6 +1281,18 @@ fn roster_random_marker(column: SetupColumn, choice: &SetupChoice) -> bool {
         SetupColumn::Start => choice.value == LaunchStartPosition::Auto.shell_value(),
         _ => false,
     }
+}
+
+/// VERA's Start button while the host's countdown runs: its face reads Abort,
+/// in place of the page's CSF caption. Out of a countdown the label is that
+/// caption's key, which the page's own caption words.
+fn start_face(view: &SetupView, id: u16) -> Option<String> {
+    if id != START {
+        return None;
+    }
+    let label = view.start_label.as_ref()?;
+    let caption_key = view.page().button(id).map(|spec| spec.csf_key);
+    (caption_key != Some(label.as_str())).then(|| label.clone())
 }
 
 /// The room's own texts for its widgets: the lists' faces, the page
@@ -1318,9 +1349,15 @@ fn widget_text(
                 .clone(),
         );
     }
+    if let Some(label) = start_face(view, id) {
+        return Some(label);
+    }
     if let Some(spec) = view.page().button(id) {
         let key = spec.csf_key;
         let label = view.dialog.button_label(id);
+        if let Some(ready) = accept_face(view, id) {
+            return Some(ready);
+        }
         return Some(label.map_or_else(|| strings.label(key, key), crate::i18n::tr));
     }
     let bar = view.trackbars.iter().find(|bar| bar.id == id)?;
@@ -1490,6 +1527,11 @@ mod tests {
             players_ready: true,
             start_label: None,
             start_requested: false,
+            auto_ready: Default::default(),
+            ready_star: None,
+            ready_toggle: false,
+            local_ready: false,
+            ready_label: None,
             combos: Vec::new(),
             trackbars: Vec::new(),
             checks: [false; 5],
@@ -1518,6 +1560,16 @@ mod tests {
             cooperative_description: None,
         };
         let known = view(Some(2));
+        // VERA's guest Accept reads Ready once accepted; until then, and
+        // for the host, the page's own caption stands.
+        let mut guest = known.clone();
+        guest.dialog.host = false;
+        guest.ready_label = Some("Ready".into());
+        assert_eq!(accept_face(&guest, ACCEPT), None);
+        guest.local_ready = true;
+        assert_eq!(accept_face(&guest, ACCEPT).as_deref(), Some("Ready"));
+        assert_eq!(accept_face(&guest, START), None);
+        assert_eq!(accept_face(&known, ACCEPT), None);
         assert!(matches!(
             room_picture(&known, i32::from(ROW_STATUS)),
             Some(Picture::Hourglass(_))
@@ -1534,6 +1586,24 @@ mod tests {
         ai.ai = true;
         ai.ping_ms = Some(400);
         assert!(room_picture(&ai_ping, i32::from(ROW_PING)).is_none());
+        let counting = SetupView {
+            start_label: Some("Abort".into()),
+            ..view(Some(2))
+        };
+        assert_eq!(start_face(&counting, START).as_deref(), Some("Abort"));
+        assert_eq!(start_face(&counting, CHOOSE_MAP), None);
+        assert_eq!(start_face(&view(Some(2)), START), None);
+        // Out of a countdown the face is the page's worded caption, never
+        // the raw key.
+        let idle = SetupView {
+            start_label: Some("GUI:StartGame".into()),
+            ..view(Some(2))
+        };
+        assert_eq!(
+            idle.page().button(START).map(|spec| spec.csf_key),
+            Some("GUI:StartGame")
+        );
+        assert_eq!(start_face(&idle, START), None);
         assert!(matches!(
             room_picture(&known, i32::from(BADGE)),
             Some(Picture::Badge("badge-12"))

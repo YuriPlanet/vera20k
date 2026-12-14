@@ -62,7 +62,7 @@ Optionale Kataloge behalten ihr bestehendes Verhalten bei fehlenden Dateien bei.
 
 ## Klassische Red Alert 2-Ordner-Mods
 
-Für einen ausgewählten Mod ohne Ladedeklarationen oder einen CnCNet-Client-Katalog sucht VERA im Mod selbst nach `rules.ini`, `art.ini`, `ai.ini` oder `mpmodes.ini`, einschließlich standardmäßig nummerierter `expandNN.mix`-Archive. Die RA2-Familie wird nur dann ausgewählt, wenn das Paket keine entsprechenden Yuri’s Revenge-Wurzeln oder nummerierten YR-Erweiterungsarchive enthält. Ein explizites benutzerdefiniertes INI-Profil hat Vorrang.
+Für einen ausgewählten Mod ohne Ladedeklarationen oder einen externen Client-Katalog sucht VERA im Mod selbst nach `rules.ini`, `art.ini`, `ai.ini` oder `mpmodes.ini`, einschließlich standardmäßig nummerierter `expandNN.mix`-Archive. Die RA2-Familie wird nur dann ausgewählt, wenn das Paket keine entsprechenden Yuri’s Revenge-Wurzeln oder nummerierten YR-Erweiterungsarchive enthält. Ein explizites benutzerdefiniertes INI-Profil hat Vorrang.
 
 In dieser Familie werden `rules.ini`, `art.ini` und `ai.ini` durch die normale Mod- und Installationssuche aufgelöst. `mpmodes.ini` benennt die eigentlichen Modus-INIs und Skirmish verwendet `missions.pkt` und `multi.mix` für den klassischen Kartenkatalog. Wenn Sie **Kein Mod** auswählen, kehren Sie zu den konfigurierten Installationsstandardwerten zurück.
 

@@ -288,7 +288,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     }).sort((a, b) => a.priority - b.priority || a.source_order - b.source_order);
 
     const openCount = Math.max(0, r.maxUsers - occupiedCount - Math.max(0, r.closedSeats));
-    const observersAllowed = r.allowSpectators && mode.observers_allowed;
+    const observersAllowed = mode.observers_allowed;
     const vacancies = Array.from({ length: 30 }, (_, idx) => {
       if (idx < occupiedCount) return 'closed';
       if (idx < occupiedCount + openCount) return 'open';
@@ -426,12 +426,8 @@ export function createOnlineController(deps: OnlineControllerDeps) {
       observer_row: observersAllowed ? 29 : null,
       seed: rm.seed || 4242,
       vacancies,
+      watching: 'live',
     };
-    if (rm.isQuickMatch) {
-      payload.watching = 'delayed';
-    } else if (r.watching === 'live' || r.watching === 'delayed') {
-      payload.watching = r.watching;
-    }
     if (rm.randomMapMeta && !rm.isQuickMatch) {
       payload.random_map = rm.randomMapMeta;
     }
@@ -958,10 +954,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
       hostOptions.observer_row === undefined
         ? resolvedMode.observers_allowed
         : hostOptions.observer_row !== null;
-    r.watching =
-      hostOptions.watching === 'live' || hostOptions.watching === 'delayed'
-        ? String(hostOptions.watching)
-        : 'off';
+    r.watching = 'live';
     const myNick = (state.online.nickname || state.user.name).toLowerCase();
     const rawQueue = Array.isArray(opts.queue) ? (opts.queue as unknown[]) : [];
 
@@ -1416,7 +1409,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     r.mode = 'Battle';
     r.teamsCount = 0;
     r.maxUsers = 2;
-    r.watching = 'delayed';
+    r.watching = 'live';
     r.options.speed = '60 FPS (Fast)';
     r.options.credits = 10000;
     r.options.unitCount = 10;
@@ -1995,6 +1988,34 @@ export function createOnlineController(deps: OnlineControllerDeps) {
             .then((r) => applyLobbyEvents(r))
             .catch(() => {});
         }
+        structuralDirty = true;
+      } else if (ev.kind === 'watch_kicked') {
+        const banned = Boolean(p.banned);
+        const by = String(p.by || 'Host');
+        const kickedMatchId = String(p.match_id || '');
+        if (kickedMatchId) {
+          state.online.liveMatches = state.online.liveMatches.filter(
+            (m) => m.match_id !== kickedMatchId
+          );
+        }
+        showToast(
+          banned
+            ? L(
+                `Banned from watching ${by}'s games`,
+                `您已被 ${by} 禁止观看其对局`,
+                `Vom Zuschauen bei ${by}s Spielen ausgeschlossen`,
+                `คุณถูก ${by} แบนจากการชมเกม`,
+                `Bạn đã bị ${by} cấm xem trận`
+              )
+            : L(
+                `Removed from watching by ${by}`,
+                `您已被 ${by} 移出观战`,
+                `Von ${by} aus dem Zuschauermodus entfernt`,
+                `คุณถูก ${by} นำออกจากการชมเกม`,
+                `Bạn đã bị ${by} mời khỏi chế độ xem`
+              ),
+          'warning'
+        );
         structuralDirty = true;
       } else if (ev.kind === 'options') {
         const rev = Number(p.revision ?? 0);
@@ -2722,6 +2743,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
 
     if (state.online.connected && !state.online.room.inRoom && state.queuedRunningIds.size > 0) {
       for (const ch of state.online.liveChannels) {
+        if (ch.other_version) continue;
         const matchedKey = state.queuedRunningIds.has(ch.id)
           ? ch.id
           : state.queuedRunningIds.has(ch.name)
@@ -3019,7 +3041,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     if (live) void refreshOnlinePublicData();
   }
 
-  async function triggerRealWatchMatch(matchId: string): Promise<void> {
+  async function triggerRealWatchMatch(matchId: string, password?: string): Promise<void> {
     if (!isTauriRuntime()) {
       showToast(
         L(
@@ -3080,7 +3102,8 @@ export function createOnlineController(deps: OnlineControllerDeps) {
         state.engine.veraBin,
         state.engine.ra2Dir,
         matchId,
-        state.user.activeMod
+        state.user.activeMod,
+        password || null
       );
       showToast(
         L(

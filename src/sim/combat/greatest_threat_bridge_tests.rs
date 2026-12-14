@@ -142,7 +142,9 @@ fn list_fixture() -> (RuleSet, EntityStore, OccupancyGrid, ResolvedTerrainGrid) 
         entities.insert(entity);
         let status = entities.status_mut_for_test(id).unwrap();
         status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
-        status.lifecycle_mut_for_test().set_cell_marked_for_test(true);
+        status
+            .lifecycle_mut_for_test()
+            .set_cell_marked_for_test(true);
         status.set_on_bridge_for_test(on_bridge);
     }
     let cells = (0..20)
@@ -284,8 +286,14 @@ fn original_dead_missing_cell_candidate_runs_fire_probe_before_health_rejection(
         entity.locomotor = Some(LocomotorState::from_object_type(obj, 0));
         entity.barrel_facing = Some(FacingClass::new(16383, 0));
         let inserted = world.substrate.entities.insert_pair((entity, entity_hot));
-        let status = world.substrate.entities.status_mut_for_test(inserted).unwrap();
-        status.lifecycle_mut_for_test().set_cell_marked_for_test(true);
+        let status = world
+            .substrate
+            .entities
+            .status_mut_for_test(inserted)
+            .unwrap();
+        status
+            .lifecycle_mut_for_test()
+            .set_cell_marked_for_test(true);
         status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
         status.set_in_playfield_for_test(true);
     }
@@ -508,14 +516,16 @@ fn phobos_bridge_repair_hut_types_read_the_linked_bridge_state() {
     );
     assert_eq!(hut_center, (16, 16));
 
-    let set_bridge_cap = |sim: &mut crate::sim::world::Simulation, overlay: u8| {
-        sim.map
-            .overlay_grid
-            .as_mut()
-            .unwrap()
-            .cell_mut_for_test(16, 16)
-            .overlay_id = Some(overlay);
-    };
+    let set_bridge_cap =
+        |sim: &mut crate::sim::world::Simulation,
+         overlay: crate::rules::overlay_types::OverlayId| {
+            sim.map
+                .overlay_grid
+                .as_mut()
+                .unwrap()
+                .cell_mut_for_test(16, 16)
+                .overlay_id = Some(overlay);
+        };
     let pick = |sim: &mut crate::sim::world::Simulation, target| {
         sim.direct_greatest_threat(
             rules,

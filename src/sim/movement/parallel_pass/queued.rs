@@ -24,6 +24,7 @@ use crate::sim::movement::{ground_pose, track_head, track_path};
 struct Geometry {
     layout: u64,
     rules: u64,
+    corridor: bool,
     terrain: (u64, u64),
     topology: (u64, u64),
     bounds: PlayfieldBounds,
@@ -69,7 +70,6 @@ impl TrafficWaits {
             let terrain = terrain?;
             if !terrain.is_regular()
                 || entities.slot_count() < 512
-                || rules.general.astar_corridor
                 || rules.ares()
                 || rules.ares_form()
                 || rules.phobos()
@@ -80,6 +80,7 @@ impl TrafficWaits {
             Some(Geometry {
                 layout: entities.slot_layout_version(),
                 rules: rules.serial(),
+                corridor: rules.general.astar_corridor,
                 terrain: (terrain.mutation_epoch(), terrain.cells_writes()),
                 topology: zones?.hierarchy_generation(),
                 bounds: bounds?,
@@ -202,6 +203,19 @@ impl TrafficWaits {
                 || facing.current(frame) != u16::from(wait.direction) << 13
                 || actor.parasite.is_paralyzed(frame)
                 || cell_has_gate(view, terrain.native_cell_coord(cell), id)
+                // A vehicle can start following a moving neighbour instead
+                // of registering a fresh path request as traffic clears.
+                || (view.rules.general.astar_corridor
+                    && actor.navigation.path_runtime().code2_urgency(frame) == 1
+                    && super::super::track_fresh::clearing_lane(
+                        view.path_grid,
+                        view.occupancy,
+                        view.entities,
+                        actor,
+                        terrain.native_cell_coord(cell),
+                        wait.direction,
+                        frame,
+                    ))
             {
                 return None;
             }
@@ -226,8 +240,6 @@ mod tests {
             "[VehicleTypes]\n0=MTNK\n[MTNK]\nStrength=300\nSpeed=6\n",
         ))
         .unwrap();
-        // This cache is only used for classic routes. Corridor orders have
-        // their own entry conditions, regardless of the configured default.
         rules.general.astar_corridor = false;
         let mut sim = rival_arena(&rules, 0xD5);
         let id = sim
@@ -284,6 +296,8 @@ mod tests {
         assert!(waits.by_slot[slot.index()].is_none());
         assert!(!actors.traffic_wait_at(actors.slot_of(id).unwrap()));
 
+        let slot = actors.slot_of(id).unwrap();
+        waits.insert(actors, slot, wait);
         rules.general.astar_corridor = true;
         waits.prepare(
             actors,
@@ -294,7 +308,9 @@ mod tests {
             15,
             &rules,
         );
-        assert!(waits.geometry.is_none());
-        assert!(waits.by_slot.is_empty());
+        assert!(waits.geometry.unwrap().corridor);
+        assert!(waits.by_slot[slot.index()].is_none());
+        waits.insert(actors, slot, wait);
+        assert!(waits.by_slot[slot.index()].is_some());
     }
 }

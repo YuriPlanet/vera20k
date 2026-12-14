@@ -432,11 +432,12 @@ impl MapFile {
         let iso_map_pack = parse_iso_map_pack(&ini, header.cell_grid())?;
         let entities: Vec<MapEntity> =
             entities::parse_map_entities(&ini, basic.new_ini_format.unwrap_or(0));
+        let wide_overlay_pack = basic.new_ini_format.unwrap_or(0) >= 5;
         let overlay::ParsedOverlayPacks {
             identity: overlay_identity,
             entries: overlays,
             data: overlay_data,
-        } = overlay::parse_overlay_packs(&ini, header.cell_grid());
+        } = overlay::parse_overlay_packs(&ini, header.cell_grid(), wide_overlay_pack);
         let terrain_objects: Vec<TerrainObject> =
             overlay::parse_terrain_objects(&ini, basic.new_ini_format.unwrap_or(0));
         let smudges: Vec<MapSmudgeEntry> = parse_map_smudges(&ini);
@@ -1008,5 +1009,51 @@ mod tests {
         let ini: IniFile = IniFile::from_str(text);
         let result = parse_header(&ini);
         assert!(result.is_err());
+    }
+
+    /// `[Basic] NewINIFormat` alone picks the `[OverlayPack]` width: the same
+    /// section is a word per cell at 5 (Phobos' word pack) and a byte per cell
+    /// below that, so the bytes land on different cells.
+    #[test]
+    fn new_ini_format_picks_the_overlay_pack_width() {
+        let side = 512usize;
+        let mut words = vec![0u8; side * side * 2];
+        for cell in 0..side * side {
+            words[cell * 2..cell * 2 + 2].copy_from_slice(&0xFFFFu16.to_le_bytes());
+        }
+        let word_cell = side + 3;
+        words[word_cell * 2..word_cell * 2 + 2].copy_from_slice(&0x0123u16.to_le_bytes());
+        let identity =
+            crate::util::base64::base64_encode(&crate::util::lcw::compress_chunks(&words, 8191));
+        let data = crate::util::base64::base64_encode(&crate::util::lcw::compress_chunks(
+            &vec![0u8; side * side],
+            8191,
+        ));
+        let text = |new_ini_format: u32| {
+            format!(
+                "[Basic]\nNewINIFormat={new_ini_format}\n\
+                 [Map]\nTheater=TEMPERATE\nSize=0,0,2,1\nLocalSize=0,0,2,1\n\
+                 [IsoMapPack5]\n1=DwALABwBAAIA/////wAAABEAAA==\n\
+                 [OverlayPack]\n1={identity}\n[OverlayDataPack]\n1={data}\n"
+            )
+        };
+
+        let wide = MapFile::from_bytes(text(5).as_bytes()).unwrap();
+        let wide_placed: Vec<_> = wide
+            .overlays
+            .iter()
+            .map(|overlay| (overlay.rx, overlay.ry, overlay.overlay_id))
+            .collect();
+        assert_eq!(wide_placed, [(3, 1, 0x0123)]);
+
+        // Byte 1030 of the same payload is cell (6, 2) of a 512-wide byte
+        // plane: the low byte first, then the high byte worth id 1.
+        let narrow = MapFile::from_bytes(text(4).as_bytes()).unwrap();
+        let narrow_placed: Vec<_> = narrow
+            .overlays
+            .iter()
+            .map(|overlay| (overlay.rx, overlay.ry, overlay.overlay_id))
+            .collect();
+        assert_eq!(narrow_placed, [(6, 2, 0x23), (7, 2, 0x01)]);
     }
 }

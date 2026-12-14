@@ -517,7 +517,39 @@ async function handleDeepLinkAction(action: DeepLinkAction, replayed = false): P
     }
     const existing = getDisplayLobbies().find((x) => x.id === action.matchId);
     if (existing) {
-      authModals.openWatchLaunchModal(existing.id);
+      if (existing.status === 'watch') {
+        authModals.openWatchLaunchModal(existing.id);
+      } else if (existing.otherVersion) {
+        showToast(
+          existing.version
+            ? L(
+                `This game runs VERA20k v${existing.version} (different from your version)`,
+                `该对局运行 VERA20k v${existing.version}（与您的版本不同）`,
+                `Dieses Spiel läuft auf VERA20k v${existing.version} (andere Version)`,
+                `เกมนี้ใช้ VERA20k v${existing.version} (ต่างจากเวอร์ชันของคุณ)`,
+                `Trận này chạy VERA20k v${existing.version} (khác phiên bản của bạn)`
+              )
+            : L(
+                'This game runs a different VERA20k version',
+                '该对局运行不同版本的 VERA20k',
+                'Dieses Spiel läuft auf einer anderen VERA20k-Version',
+                'เกมนี้ใช้ VERA20k คนละเวอร์ชัน',
+                'Trận này chạy phiên bản VERA20k khác'
+              ),
+          'warning'
+        );
+      } else {
+        showToast(
+          L(
+            'This match is not watchable.',
+            '该对局无法观战。',
+            'Dieses Match kann nicht angesehen werden.',
+            'แมตช์นี้ไม่สามารถรับชมได้',
+            'Trận đấu này không thể xem trực tiếp.'
+          ),
+          'info'
+        );
+      }
     } else {
       void onlineCtrl.triggerRealWatchMatch(action.matchId);
     }
@@ -611,7 +643,7 @@ const authModals = createAuthAndPlayerModals({
   performSignOut: () => onlineCtrl.performSignOut(),
   toggleChatDrawer: (force) => toggleChatDrawer(force),
   triggerRealSkirmishLaunch: () => engineCtrl.triggerRealSkirmishLaunch(),
-  triggerRealWatchMatch: (matchId) => onlineCtrl.triggerRealWatchMatch(matchId),
+  triggerRealWatchMatch: (matchId, password) => onlineCtrl.triggerRealWatchMatch(matchId, password),
 });
 
 const mapModals = createMapModals({

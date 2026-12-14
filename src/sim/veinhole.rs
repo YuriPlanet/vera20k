@@ -88,8 +88,8 @@ const RAMP_SOUTH: u8 = 4;
 /// The fixed Phobos overlay identities. The page requires a mod to keep these
 /// exact indices because the stock `[OverlayTypes]` entries at 126/167/178 are
 /// other types in retail YR.
-pub const VEINS_OVERLAY_ID: u8 = 0x7E;
-pub const VEINHOLE_OVERLAY_ID: u8 = 0xA7;
+pub const VEINS_OVERLAY_ID: crate::rules::overlay_types::OverlayId = 0x7E;
+pub const VEINHOLE_OVERLAY_ID: crate::rules::overlay_types::OverlayId = 0xA7;
 
 /// `VeinholeMonsterClass::Draw_It` and its point-pick anchor lift the hole
 /// shape 49 px above the cell centre. The renderer and input picker share it.
@@ -1378,7 +1378,9 @@ pub(crate) fn tick(world: &mut VeinWorld<'_>, rules: &RuleSet, registry: &Overla
         // is empty; it does not wait for the shrink timer.
         let finished = runtime.dead && runtime.growth_queue.is_empty();
         if !finished {
-            world.terrain_objects.put_veinhole_runtime(stable_id, runtime);
+            world
+                .terrain_objects
+                .put_veinhole_runtime(stable_id, runtime);
         } else {
             // TS `Destroy_Monster` ends with the hole replaced by veins; the
             // destructor then clears the remaining 5x5 patch. VERA owns a
@@ -1492,16 +1494,17 @@ pub(crate) fn plan_anim_attack(
         occupants
             .iter()
             .map(|&id| {
-                let height = substrate
-                    .entities
-                    .get_with_status(id)
-                    .map_or(0, |(entity, status)| {
-                        crate::sim::movement::air_movement::queried_flight_height(
-                            entity,
-                            status.on_bridge(),
-                            cells.as_ref(),
-                        )
-                    });
+                let height =
+                    substrate
+                        .entities
+                        .get_with_status(id)
+                        .map_or(0, |(entity, status)| {
+                            crate::sim::movement::air_movement::queried_flight_height(
+                                entity,
+                                status.on_bridge(),
+                                cells.as_ref(),
+                            )
+                        });
                 (id, height)
             })
             .collect()
@@ -1945,20 +1948,21 @@ mod tests {
         ));
         let owner = sim.interner.intern("Americans");
         let type_ref = sim.interner.intern("PLAIN");
-        let (mut entity, entity_hot) = crate::sim::game_entity::GameEntity::new_at_frame_zero_for_test(
-            1,
-            VEINHOLE.0,
-            VEINHOLE.1,
-            0,
-            0,
-            owner,
-            crate::sim::combat::Health::new(100),
-            type_ref,
-            crate::map::entities::EntityCategory::Unit,
-            0,
-            5,
-            false,
-        );
+        let (mut entity, entity_hot) =
+            crate::sim::game_entity::GameEntity::new_at_frame_zero_for_test(
+                1,
+                VEINHOLE.0,
+                VEINHOLE.1,
+                0,
+                0,
+                owner,
+                crate::sim::combat::Health::new(100),
+                type_ref,
+                crate::map::entities::EntityCategory::Unit,
+                0,
+                5,
+                false,
+            );
         entity.set_category_for_test(crate::map::entities::EntityCategory::Unit);
         sim.substrate.entities.insert_pair((entity, entity_hot));
         sim.map.overlay_grid.as_mut().unwrap().place_overlay(

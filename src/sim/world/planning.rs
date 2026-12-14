@@ -890,6 +890,14 @@ pub fn encode_planning_order_record(
                 y: target_y,
             },
         ..
+    }
+    | MegaMissionOrder::Mission {
+        destination:
+            MegaMissionTarget::Cell {
+                x: target_x,
+                y: target_y,
+            },
+        ..
     } = mission.order
     {
         let (x, y) = clicked_cell
@@ -919,6 +927,46 @@ impl Simulation {
             selected,
         )
     }
+
+    /// Deterministic capacity check for `owner`'s own planning pool without
+    /// reading per-client `session.current_house()` (used by lockstep Wasm
+    /// module house orders).
+    pub fn planning_house_has_capacity(&self, owner: InternedId, selected: &[u64]) -> bool {
+        planning_house_has_capacity(
+            &self.substrate.entities,
+            &self.houses,
+            &self.planning,
+            owner,
+            selected,
+        )
+    }
+}
+
+/// Deterministic capacity check for `owner`'s own planning pool without
+/// consulting per-client `session.current_house()`.
+pub fn planning_house_has_capacity(
+    entities: &EntityStore,
+    houses: &Houses,
+    planning: &crate::sim::world::planning::PlanningState,
+    owner: InternedId,
+    selected: &[u64],
+) -> bool {
+    let retained = houses
+        .index_of(owner)
+        .and_then(|index| planning.house_charges.get(index))
+        .copied()
+        .unwrap_or(0);
+    let additional = selected
+        .iter()
+        .filter(|actor| {
+            entities.contains(**actor)
+                && planning
+                    .paths
+                    .get(*actor)
+                    .is_none_or(|path| path.nodes.is_empty())
+        })
+        .count();
+    additional <= PLANNING_UNIT_LIMIT.saturating_sub(retained).max(0) as usize
 }
 
 /// Count retained plans and selected units without a path. Extending an
@@ -1043,6 +1091,188 @@ pub fn encode_plan_commit_record(
 ) -> Option<CommandRecord> {
     // Event constructor4C66C0: header only, no route packet.
     planning_header(session, houses, owner, 0x2b)
+}
+
+/// One Planning Mode edit a Wasm module's house order makes (RFC 0001
+/// appendix 8.3 commands 28 `PlanWaypoint`, 29 `PlanConnect` and 30
+/// `PlanCommit`): the click, waypoint click and Planning Mode exit of the
+/// house's player.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HousePlanningEdit {
+    /// A waypoint: the player command the click in Planning Mode would
+    /// send for one unit, its target the waypoint.
+    Waypoint(Command),
+    /// A click on a waypoint the house planned (cell or object), for one
+    /// unit: the connect 0x2A.
+    Connect {
+        actor: u64,
+        target: MegaMissionTarget,
+    },
+    /// Leaving Planning Mode: the commit 0x2B.
+    Commit,
+}
+
+/// The PlanMgr record of `edit` for computer house `owner`, as its player's
+/// input encodes it: a waypoint is the MEGAMISSION with planning flag 1 and
+/// the target as NavComAux ([`encode_planning_order_record`] with no clicked
+/// cell), a connect names the unit and the waypoint's target, a commit is a
+/// bare header. The sender byte is the house's own command source, stamped
+/// with the current frame. `None` where the house has no source of its own
+/// (custom control grants, or players sharing houses without one for it),
+/// or the command is not one a waypoint takes.
+pub fn encode_house_planning_record(
+    entities: &EntityStore,
+    session: &ScenarioSession,
+    houses: &Houses,
+    owner: InternedId,
+    edit: &HousePlanningEdit,
+) -> Option<CommandRecord> {
+    let source = house_planning_source(session, houses, owner)?;
+    let mut record = match edit {
+        HousePlanningEdit::Waypoint(command) => {
+            encode_planning_order_record(entities, session, houses, owner, command, None)?
+        }
+        HousePlanningEdit::Connect { actor, target } => {
+            entities.get(*actor)?;
+            let mut record = planning_header(session, houses, owner, 0x2a)?;
+            let (value, kind) = MegaMissionTarget::Object {
+                id: i32::try_from(*actor).ok()?,
+            }
+            .token()
+            .ok()?;
+            record.payload_mut()[0..4].copy_from_slice(&value.to_le_bytes());
+            record.payload_mut()[4] = kind;
+            let (value, kind) = target.token().ok()?;
+            record.payload_mut()[5..9].copy_from_slice(&value.to_le_bytes());
+            record.payload_mut()[9] = kind;
+            record
+        }
+        HousePlanningEdit::Commit => encode_plan_commit_record(session, houses, owner)?,
+    };
+    record.set_house_id(source);
+    Some(record)
+}
+
+/// The command source a house's own records carry: its index, unless
+/// players share houses, then the source that controls it alone. `None`
+/// under custom control grants, whose sources are the players'.
+pub fn house_planning_source(
+    session: &ScenarioSession,
+    houses: &Houses,
+    owner: InternedId,
+) -> Option<i8> {
+    if session.has_custom_control_grants() {
+        return None;
+    }
+    let index = houses.index_of(owner)?;
+    let mut matches = session
+        .network_sources(houses.order().len())
+        .filter(|&(_, house)| house == index);
+    let (source, _) = matches.next()?;
+    matches.next().is_none().then_some(source)
+}
+
+/// A PlanMgr record as appendix 8.3 numbers it, for `Commanded`,
+/// `OrderRefused` and `CommandAllowed`: an append (planning flag 1) is 28
+/// `PlanWaypoint` on its unit, a connect 29 `PlanConnect` on its unit, both
+/// with the waypoint's target, and a commit 30 `PlanCommit` for the house.
+/// A path's own dispatch (flag 2) and a node delete have no number.
+pub(crate) fn planning_record_request(
+    record: &CommandRecord,
+) -> Option<(i32, Option<u64>, MegaMissionTarget)> {
+    match record.opcode() {
+        0x2b => Some((30, None, MegaMissionTarget::Null)),
+        0x2a => {
+            let actor = planning_record_actor(record)?;
+            Some((29, Some(actor), read_target(record, 5)?))
+        }
+        MEGAMISSION_OPCODE if MegaMissionRecord::planning_flag(record) == Some(1) => {
+            let actor = planning_record_actor(record)?;
+            let target = planning_record_target(record).unwrap_or(MegaMissionTarget::Null);
+            Some((28, Some(actor), target))
+        }
+        _ => None,
+    }
+}
+
+impl Simulation {
+    /// A house order's `PlanConnect` (RFC 0001 6g) when it executes, as its
+    /// player's click on a waypoint: Planning__GetInvalidNodeReason
+    /// 0x0063AC70 must admit the house's node at the target for the listed
+    /// units (no unit already loops, each is on that node's path, and the
+    /// node is neither its last nor its second-to-last), and 0x0063AD50
+    /// widens them to their tail groups, one 0x2A each. Checked here, not
+    /// at issue, since a module issues a path's waypoints and its connect
+    /// in one frame. `None` for any other order; `Some(Err(()))` where the
+    /// player's click would not connect.
+    pub fn house_connect_group(
+        &self,
+        order: &[CommandEnvelope],
+    ) -> Option<Result<Vec<CommandEnvelope>, ()>> {
+        let first = order.first()?;
+        let mut actors = Vec::with_capacity(order.len());
+        let mut target = MegaMissionTarget::Null;
+        for command in order {
+            let Command::PlanningRecord { record } = &command.payload else {
+                return None;
+            };
+            let Some((29, Some(actor), node_target)) = planning_record_request(record) else {
+                return None;
+            };
+            actors.push(actor);
+            target = node_target;
+        }
+        let owner = first.owner;
+        let node = planning_target_coords(
+            &self.substrate.entities,
+            &self.substrate.voxel_anims,
+            &self.terrain_objects,
+            self.map.resolved_terrain.as_ref(),
+            target,
+        )
+        .and_then(|coord| {
+            planning_node_at_coords(
+                &self.substrate.entities,
+                &self.substrate.voxel_anims,
+                &self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &self.houses,
+                self.map.resolved_terrain.as_ref(),
+                &self.planning,
+                owner,
+                coord,
+                PlanningAuthority::Stock,
+            )
+        });
+        let Some(node) = node else {
+            return Some(Err(()));
+        };
+        let connected = planning_connect_actors(&self.planning, &actors);
+        if planning_invalid_node_reason(&self.planning, &connected, node).is_some() {
+            return Some(Err(()));
+        }
+        Some(
+            connected
+                .into_iter()
+                .map(|actor| {
+                    let record = encode_house_planning_record(
+                        &self.substrate.entities,
+                        &self.session,
+                        &self.houses,
+                        owner,
+                        &HousePlanningEdit::Connect { actor, target },
+                    )?;
+                    Some(CommandEnvelope::new(
+                        owner,
+                        first.execute_tick,
+                        Command::PlanningRecord { record },
+                    ))
+                })
+                .collect::<Option<Vec<_>>>()
+                .ok_or(()),
+        )
+    }
 }
 
 impl Simulation {
@@ -1862,6 +2092,7 @@ fn planning_invalid_node_reason(
     for path in selected
         .iter()
         .filter_map(|actor| planning.paths.get(actor))
+        .filter(|path| !path.nodes.is_empty())
     {
         if path.loop_start.is_some() {
             return Some(1);
@@ -2030,14 +2261,22 @@ pub fn planning_selection_refusal(
                         interner
                             .object_type(entity.type_ref(), rules)
                             .is_some_and(|object| {
-                                object.can_use_waypoint(rules.general.extended_aircraft_missions)
+                                object.can_use_waypoint(
+                                    rules.general.extended_aircraft_missions,
+                                    rules.phobos() && rules.general.building_waypoints,
+                                )
                             })
                     }
                     None => false,
                 };
                 (!extended).then_some(PlanningPressRefusal::NoAircraft)
             }
-            EntityCategory::Structure => Some(PlanningPressRefusal::NoBuildings),
+            EntityCategory::Structure => {
+                let allowed = rules.is_some_and(|rules| {
+                    rules.phobos() && rules.general.building_waypoints
+                });
+                (!allowed).then_some(PlanningPressRefusal::NoBuildings)
+            }
             EntityCategory::Unit | EntityCategory::Infantry => None,
         }
     })
@@ -2967,6 +3206,7 @@ pub(super) fn apply_planning_record(
                 &*entities,
                 voxel_anims,
                 interner,
+                rules,
                 terrain_objects,
                 session,
                 lifecycle_outputs,
@@ -2993,6 +3233,7 @@ fn planning_append(
     entities: &EntityStore,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
+    rules: &crate::rules::ruleset::RuleSet,
     terrain_objects: &TerrainObjectStore,
     session: &ScenarioSession,
     lifecycle_outputs: &mut FrameChannel<crate::sim::world::LifecycleOutput>,
@@ -3012,6 +3253,17 @@ fn planning_append(
     let Some(entity) = entities.get(actor) else {
         return PlanningAppend::Refused;
     };
+    // Phobos' Display click hook `0x4AE95E`: with planning mode active, a
+    // Building only dispatches an Attack action; any other click is skipped
+    // before `CellClickedAction`. Reject the corresponding planned orders so
+    // a building path cannot queue a Move, Area Guard or mission it cannot run.
+    if rules.phobos()
+        && rules.general.building_waypoints
+        && entity.category() == EntityCategory::Structure
+        && !matches!(order.order, MegaMissionOrder::Attack { .. })
+    {
+        return PlanningAppend::Refused;
+    }
     if !authority.permits(entities, interner, session, houses, actor) {
         return PlanningAppend::Refused;
     }
@@ -3569,7 +3821,12 @@ pub(crate) fn planning_enter_idle(
         && entity.ammo().is_some_and(|ammo| ammo.current() == 0)
         && interner
             .object_type(entity.type_ref(), rules)
-            .is_some_and(|object| object.can_use_waypoint(rules.general.extended_aircraft_missions))
+            .is_some_and(|object| {
+                object.can_use_waypoint(
+                    rules.general.extended_aircraft_missions,
+                    rules.phobos() && rules.general.building_waypoints,
+                )
+            })
     {
         return false;
     }

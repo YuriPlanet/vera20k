@@ -35,6 +35,100 @@ pub(super) fn distance(a: (u16, u16), b: (u16, u16)) -> u16 {
     a.0.abs_diff(b.0).max(a.1.abs_diff(b.1))
 }
 
+/// A retry at a busy opening should distinguish a moving column from a
+/// single obstruction. Require a leader advancing toward a different slot
+/// near ours and a second vehicle with a nearby destination. The live
+/// occupancy check still decides when the next step can start.
+pub(super) fn moving_column<E: SearchFootEntry + ?Sized>(
+    entry: &E,
+    start: Point,
+    goal: Point,
+    at: Point,
+) -> bool {
+    if !entry.corridor_driver() {
+        return false;
+    }
+    let peer = |cell| {
+        entry
+            .corridor_peer(cell, MovementLayer::Ground)
+            .filter(|&dest| {
+                dest != cell && dest != goal && distance(dest, goal) <= POSITIONING_RADIUS
+            })
+    };
+    let Some(target) = peer(at) else {
+        return false;
+    };
+    let (dx, dy) = delta(start, goal);
+    let (u, v) = delta(at, target);
+    if i64::from(dx) * i64::from(u) + i64::from(dy) * i64::from(v) <= 0 {
+        return false;
+    }
+    crate::util::direction::DIRECTION_DELTAS
+        .iter()
+        .any(|&(a, b)| {
+            let (Some(x), Some(y)) = (
+                at.0.checked_add_signed(a as i16),
+                at.1.checked_add_signed(b as i16),
+            ) else {
+                return false;
+            };
+            (x, y) != start && peer((x, y)).is_some()
+        })
+}
+
+/// How far ahead to look for friendly vehicles coming the other way: a
+/// lane as long as the positioning radius and the approach beyond it.
+pub(super) const OPPOSING_RADIUS: u16 = 2 * POSITIONING_RADIUS;
+
+/// Whether `way` points against `trip`.
+fn against(trip: (i32, i32), way: (i32, i32)) -> bool {
+    i64::from(trip.0) * i64::from(way.0) + i64::from(trip.1) * i64::from(way.1) < 0
+}
+
+/// A friendly vehicle within `radius` cells of the driver that is
+/// travelling against its trip. Allied players' vehicles count too.
+fn opposing_within<E: SearchFootEntry + ?Sized>(
+    entry: &E,
+    start: Point,
+    goal: Point,
+    radius: u16,
+    ahead_only: bool,
+) -> bool {
+    let trip = delta(start, goal);
+    let span = |at: u16| at.saturating_sub(radius)..=at.saturating_add(radius);
+    span(start.0).any(|x| {
+        span(start.1).any(|y| {
+            let cell = (x, y);
+            cell != start
+                && !(ahead_only && against(trip, delta(start, cell)))
+                && entry
+                    .corridor_traffic(cell, MovementLayer::Ground)
+                    .is_some_and(|dest| against(trip, delta(cell, dest)))
+        })
+    })
+}
+
+/// A friendly vehicle ahead that is travelling against this trip can
+/// meet the column in the same opening. The column is then no promise
+/// of a way through.
+pub(super) fn opposing_ahead<E: SearchFootEntry + ?Sized>(
+    entry: &E,
+    start: Point,
+    goal: Point,
+) -> bool {
+    opposing_within(entry, start, goal, OPPOSING_RADIUS, true)
+}
+
+/// A friendly vehicle next to the driver is travelling against its
+/// trip, so the row ahead may have to wait for that vehicle's column.
+pub(super) fn oncoming_beside<E: SearchFootEntry + ?Sized>(
+    entry: &E,
+    start: Point,
+    goal: Point,
+) -> bool {
+    opposing_within(entry, start, goal, 1, false)
+}
+
 /// Keep the straight portion of a shortest eight-way route available
 /// until the remaining horizontal and vertical distances are equal.
 /// A zone boundary by itself need not make a driver turn early.

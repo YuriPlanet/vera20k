@@ -13,6 +13,7 @@ use crate::render::radar::projection::MinimapPlayfieldProjection;
 use crate::render::radar::terrain_updates::{
     RadarTerrainUpdateLayers, apply_radar_terrain_dirty_cells,
 };
+use crate::rules::overlay_types::{NO_OVERLAY_ID, OverlayId};
 use crate::sim::bridge_state::BridgeRuntimeState;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::runtime::{SimResources, SimRuntime};
@@ -120,7 +121,7 @@ fn collapse_flags(resolved: &mut ResolvedTerrainGrid, cell: (u16, u16)) {
     facts.raw_flags = (facts.raw_flags & !BRIDGE_FLAG_STRUCTURAL) | BRIDGE_FLAG_DESTROYED_OR_RAMP;
 }
 
-fn colors() -> HashMap<(u8, u8), [u8; 3]> {
+fn colors() -> HashMap<(crate::rules::overlay_types::OverlayId, u8), [u8; 3]> {
     let mut colors = HashMap::from([
         ((24, 0), BRIDGE_COLOR),
         ((0x4A, 1), LOW_BRIDGE_COLOR),
@@ -140,7 +141,7 @@ fn projection(
     runtime: &SimRuntime,
     presentation: &[MinimapOverlayDatum],
     bounds: PlayfieldBounds,
-    colors: &HashMap<(u8, u8), [u8; 3]>,
+    colors: &HashMap<(crate::rules::overlay_types::OverlayId, u8), [u8; 3]>,
 ) -> MinimapPlayfieldProjection {
     MinimapPlayfieldProjection::derive(
         grid,
@@ -173,7 +174,7 @@ fn apply_incremental(
     projection: &mut MinimapPlayfieldProjection,
     runtime: &SimRuntime,
     cells: &[(u16, u16)],
-    colors: &HashMap<(u8, u8), [u8; 3]>,
+    colors: &HashMap<(crate::rules::overlay_types::OverlayId, u8), [u8; 3]>,
 ) {
     apply_radar_terrain_dirty_cells(
         RadarTerrainUpdateLayers {
@@ -194,7 +195,7 @@ fn apply_incremental(
 fn runtime_with_overlay(
     resolved: ResolvedTerrainGrid,
     cell: (u16, u16),
-    overlay: Option<(u8, u8)>,
+    overlay: Option<(OverlayId, u8)>,
 ) -> SimRuntime {
     let mut overlay_grid = OverlayGrid::new(SIDE, SIDE);
     if let Some((overlay_id, overlay_data)) = overlay {
@@ -203,10 +204,10 @@ fn runtime_with_overlay(
     live_runtime(resolved, overlay_grid)
 }
 
-/// CellClass+44 of a high-bridge cell; `u8::MAX` is native -1.
-fn high_bridge_overlay(cell: (u16, u16), live_overlay: u8) -> OverlayGrid {
+/// CellClass+44 of a high-bridge cell; `NO_OVERLAY_ID` is native -1.
+fn high_bridge_overlay(cell: (u16, u16), live_overlay: OverlayId) -> OverlayGrid {
     let mut overlay_grid = OverlayGrid::new(SIDE, SIDE);
-    if live_overlay != u8::MAX {
+    if live_overlay != NO_OVERLAY_ID {
         overlay_grid.place_overlay(cell.0, cell.1, live_overlay, 0);
     }
     overlay_grid
@@ -215,7 +216,7 @@ fn high_bridge_overlay(cell: (u16, u16), live_overlay: u8) -> OverlayGrid {
 fn snapshot_restored_collapsed_high_runtime(
     terrain_template: &ResolvedTerrainGrid,
     cell: (u16, u16),
-    live_overlay: u8,
+    live_overlay: OverlayId,
 ) -> SimRuntime {
     let mut sim = Simulation::new();
     sim.session_mut_for_test()
@@ -368,7 +369,7 @@ fn gsi_04_01_snapshot_high_collapse_uses_cellclass_overlay_after_structural_flag
     for (saved_overlay, expected) in [
         (0xE7, BRIDGE_END_COLOR),
         (0xE8, BRIDGE_END_COLOR),
-        (u8::MAX, SAVED_COLLAPSED_TMP_COLOR),
+        (NO_OVERLAY_ID, SAVED_COLLAPSED_TMP_COLOR),
     ] {
         let restored =
             snapshot_restored_collapsed_high_runtime(&terrain_template, cell, saved_overlay);
@@ -387,7 +388,7 @@ fn gsi_04_01_snapshot_high_collapse_uses_cellclass_overlay_after_structural_flag
                 .expect("restored overlay grid")
                 .cell(cell.0, cell.1)
                 .overlay_id,
-            (saved_overlay != u8::MAX).then_some(saved_overlay),
+            (saved_overlay != NO_OVERLAY_ID).then_some(saved_overlay),
             "the snapshot restores the saved CellClass overlay",
         );
         assert!(restored.simulation.radar_terrain_dirty_cells().is_empty());

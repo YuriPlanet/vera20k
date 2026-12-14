@@ -151,7 +151,7 @@ export const KO_LOCALE: ExtraLocaleBundle = {
       inQueue: '대기 중인 플레이어',
       searchingCount: (n) => `${n}명 검색 중`,
       streamDelay: '관전 스트림 지연',
-      delayRanked: '120초 (랭크전)',
+      delayRanked: '실시간 (0초)',
     },
     watch: {
       title: '실시간 경기 관전',
@@ -1412,6 +1412,7 @@ export const KO_LOCALE: ExtraLocaleBundle = {
     '90 FPS Fast': '90 FPS 빠름',
     'MCV Repacks': 'MCV 재포장',
     'Password Required': '비밀번호 필요',
+    'In Progress': '진행 중',
     'Watching Off': '관전 끔',
     'Mod: Mental Omega 3.3.6': '모드: Mental Omega 3.3.6',
     'Ares On': 'Ares 켬',

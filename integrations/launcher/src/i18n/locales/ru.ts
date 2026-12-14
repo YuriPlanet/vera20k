@@ -151,7 +151,7 @@ export const RU_LOCALE: ExtraLocaleBundle = {
       inQueue: 'Игроков в очереди',
       searchingCount: (n) => `В поиске: ${n}`,
       streamDelay: 'Задержка трансляции',
-      delayRanked: '120с (Рейтинг)',
+      delayRanked: 'Прямой эфир (0с)',
     },
     watch: {
       title: 'СМОТРЕТЬ МАТЧИ В ЭФИРЕ',
@@ -1412,6 +1412,7 @@ export const RU_LOCALE: ExtraLocaleBundle = {
     "90 FPS Fast": "90 FPS Быстро",
     "MCV Repacks": "Сборка МСЦ",
     "Password Required": "Нужен пароль",
+    "In Progress": "В игре",
     "Watching Off": "Просмотр выкл.",
     "Mod: Mental Omega 3.3.6": "Мод: Mental Omega 3.3.6",
     "Ares On": "Ares вкл.",

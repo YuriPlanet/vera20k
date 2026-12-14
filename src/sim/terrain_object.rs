@@ -17,6 +17,7 @@ use crate::sim::combat::damage;
 use crate::sim::intern::{InternedId, StringInterner};
 use crate::sim::occupancy::{RawCellKey, RawCellOccupationGrid};
 use crate::sim::terrain_spawn::TerrainAnimationState;
+use crate::sim::timer::CdTimer;
 
 #[cfg(all(test, tests_sim_t_z))]
 #[path = "terrain_coordinate_tests.rs"]
@@ -38,6 +39,40 @@ pub enum TerrainObjectLifecycle {
 enum TerrainLocation {
     Null,
     Centered { cell: (u16, u16), z_leptons: i32 },
+}
+
+/// Phobos `HasCrumblingFrames` runtime: native `Start_To_Crumble @ 0x0071C8E0`
+/// sets `IsCrumbling (+0xCD)`, `Stage (+0xAC) = 0` and `Animation.Rate
+/// (+0xC0) = 2`; the Texture AI tick adds `+0xC4` to Stage whenever that
+/// two-frame timer expires (`0x71C7DD..0x71C810`). This retains the same
+/// two-frame stage timer and completed-stage counter.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub struct TerrainCrumblingState {
+    current_frame: i32,
+    timer: CdTimer,
+}
+
+impl TerrainCrumblingState {
+    fn started(now: i32) -> Self {
+        Self {
+            current_frame: 0,
+            timer: CdTimer::started(now, 2),
+        }
+    }
+
+    pub fn current_frame(&self) -> i32 {
+        self.current_frame
+    }
+
+    /// One `TerrainClass::AI` visit. Returns true when the stage advanced.
+    fn tick(&mut self, now: i32) -> bool {
+        if !self.timer.expired(now) {
+            return false;
+        }
+        self.current_frame = self.current_frame.wrapping_add(1);
+        self.timer.start(now, 2);
+        true
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -78,6 +113,21 @@ pub struct TerrainObjectState {
     /// overlay loader spawned for an `IsVeinholeMonster=` overlay.
     #[serde(default)]
     veinhole: Option<crate::sim::veinhole::VeinholeRuntime>,
+    /// Phobos `IsCrumbling` and the Stage/Animation.Rate pair `0x71C8E0`
+    /// writes. `None` is the stock state (a lethal hit UnInits at once).
+    #[serde(default)]
+    crumbling: Option<TerrainCrumblingState>,
+    /// Phobos `TerrainTypeExt::IsPassable`: the object keeps its identity and
+    /// occupancy list entry but contributes no blocking bit and is skipped by
+    /// movement admission (`0x71C110`, `0x73FB71`).
+    #[serde(default)]
+    passable: bool,
+    /// Phobos `TerrainTypeExt::MinimapColor`: this instance's radar color in
+    /// place of the stock 200,200,160 terrain-object color. The instance keeps
+    /// the type's projection so a saved load needs no rules lookup. Radar is
+    /// presentation, so [`std::hash::Hash`] leaves it out of the state hash.
+    #[serde(default)]
+    minimap_color: Option<[u8; 3]>,
 }
 
 impl std::hash::Hash for TerrainObjectState {
@@ -98,6 +148,13 @@ impl std::hash::Hash for TerrainObjectState {
         if let Some(runtime) = &self.veinhole {
             b"phobos-veinhole-monster-v1".hash(state);
             runtime.hash(state);
+        }
+        if let Some(crumbling) = &self.crumbling {
+            b"phobos-terrain-crumbling-v1".hash(state);
+            crumbling.hash(state);
+        }
+        if self.passable {
+            b"phobos-terrain-passable-v1".hash(state);
         }
     }
 }
@@ -155,6 +212,9 @@ impl TerrainObjectState {
             lifecycle,
             on_fire: false,
             veinhole: None,
+            crumbling: None,
+            passable: false,
+            minimap_color: terrain_type.minimap_color,
         }
     }
 
@@ -256,6 +316,9 @@ impl TerrainObjectState {
             lifecycle: TerrainObjectLifecycle::Live,
             on_fire: false,
             veinhole: None,
+            crumbling: None,
+            passable: false,
+            minimap_color: None,
         }
     }
 
@@ -429,6 +492,57 @@ impl TerrainObjectState {
         self.occupation_bits
     }
 
+    pub const fn spawns_tiberium(&self) -> bool {
+        self.spawns_tiberium
+    }
+
+    /// Phobos `TerrainClass+0xCD` `IsCrumbling`.
+    pub fn is_crumbling(&self) -> bool {
+        self.crumbling.is_some()
+    }
+
+    /// `TerrainClass+0xAC` Stage, as the draw hook's `Animation.Value`.
+    pub fn crumbling_frame(&self) -> Option<i32> {
+        self.crumbling
+            .as_ref()
+            .map(TerrainCrumblingState::current_frame)
+    }
+
+    /// Phobos `TerrainClass_AI_Crumbling` start: keep the live object and its
+    /// two-frame stage timer instead of letting the lethal damage call remove
+    /// it. A second lethal hit is already ignored by the health guard.
+    pub(crate) fn begin_crumbling(&mut self, now: i32) -> bool {
+        if self.crumbling.is_some() || self.lifecycle != TerrainObjectLifecycle::Live {
+            return false;
+        }
+        self.health = 0;
+        self.crumbling = Some(TerrainCrumblingState::started(now));
+        true
+    }
+
+    /// Advance the native two-frame Stage timer. `true` means Stage moved;
+    /// completion is decided by the caller with the type's frame count.
+    pub(crate) fn tick_crumbling(&mut self, now: i32) -> bool {
+        self.crumbling
+            .as_mut()
+            .is_some_and(|crumbling| crumbling.tick(now))
+    }
+
+    /// Phobos `IsPassable`: its occupy bit write is skipped, so the cell's raw
+    /// terrain occupation and projected value stay clear.
+    pub(crate) fn set_passable(&mut self) {
+        self.passable = true;
+        self.occupation_bits = 0;
+    }
+
+    pub const fn is_passable(&self) -> bool {
+        self.passable
+    }
+
+    pub const fn minimap_color(&self) -> Option<[u8; 3]> {
+        self.minimap_color
+    }
+
     pub const fn lifecycle(&self) -> TerrainObjectLifecycle {
         self.lifecycle
     }
@@ -506,6 +620,9 @@ pub(crate) struct TerrainLethalDamage {
     /// footprint Cell from which AreaDamage captured this receiver.
     pub(crate) cell: (u16, u16),
     pub(crate) spawns_tiberium: bool,
+    /// Phobos `HasCrumblingFrames`: this lethal hit starts the collapse
+    /// animation instead of the ordinary immediate UnInit tail.
+    pub(crate) crumbles: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -613,6 +730,37 @@ impl TerrainObjectStore {
 
     pub fn get(&self, stable_id: u64) -> Option<&TerrainObjectState> {
         self.objects.get(&stable_id)
+    }
+
+    /// Phobos `Start_To_Crumble @ 0x0071C8E0` through the store: the instance
+    /// keeps its cell and list entry and only its Stage pair changes. Returns
+    /// the type and position the caller needs for the collapse sound.
+    pub(crate) fn begin_crumbling(
+        &mut self,
+        stable_id: u64,
+        now: i32,
+    ) -> Option<(InternedId, crate::sim::projectile::ProjectileCoord)> {
+        let terrain = self.objects.get_mut(&stable_id)?;
+        terrain
+            .begin_crumbling(now)
+            .then(|| (terrain.type_ref(), terrain.world_coord()))
+    }
+
+    /// One `TerrainClass::AI` visit's Stage step for a collapsing instance.
+    pub(crate) fn tick_crumbling(&mut self, stable_id: u64, now: i32) -> bool {
+        self.objects
+            .get_mut(&stable_id)
+            .is_some_and(|terrain| terrain.tick_crumbling(now))
+    }
+
+    /// Phobos `IsPassable`, applied after construction for an instance whose
+    /// type key only became readable later.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn set_passable(&mut self, stable_id: u64) -> bool {
+        self.objects.get_mut(&stable_id).is_some_and(|terrain| {
+            terrain.set_passable();
+            true
+        })
     }
 
     #[inline]
@@ -1020,8 +1168,11 @@ impl TerrainObjectStore {
     /// RecalcZone483C80 reads the actual recipient's first Terrain, which
     /// can be anchored elsewhere after shared-Next writes or a saved load.
     pub(crate) fn project_cell_occupation(&self, grid: &mut ResolvedTerrainGrid, cell: (u16, u16)) {
-        let occupation = self.id_at(cell).map(|id| self.objects[&id].occupation_bits);
+        let first = self.id_at(cell).map(|id| &self.objects[&id]);
+        let occupation = first.map(|terrain| terrain.occupation_bits);
+        let minimap_color = first.and_then(|terrain| terrain.minimap_color);
         grid.set_terrain_object_occupation(cell, occupation);
+        grid.set_terrain_object_minimap_color(cell, minimap_color);
     }
 
     /// The animation index is reseeded from the live objects once the
@@ -1410,15 +1561,18 @@ impl TerrainObjectStore {
         // Take_Damage71B920's ordinary lethal arm (71BAEF..71BB22) sets
         // IsCrumbling and restarts Stage at rate2/value0, the body of the
         // unreferenced `TerrainClass::Start_To_Crumble @ 0x0071C8E0`, then
-        // UnInits in the same call (71BB2C..71BB73). No crumble frame or
-        // AI71C730 crumble test runs, so no IsCrumbling is retained. Its
-        // IsOnFire arm is dormant: only the uncalled Catch_Fire71C5B0 sets it.
+        // UnInits in the same call (71BB2C..71BB73). Phobos hook 0x71BB2C
+        // keeps the object when `IsCrumbling` and `HasCrumblingFrames`, plays
+        // the collapse stage in Logic, then plays destroy effects and removes
+        // it at `Frames / 2`. Stock therefore retains no crumble state.
         terrain.health = 0;
         finalizing_terrain.insert(stable_id);
+        let crumbles = rules.phobos() && terrain_type.has_crumbling_frames;
         TerrainAreaReceiveResult::Lethal(TerrainLethalDamage {
             stable_id,
             cell: source,
             spawns_tiberium: terrain_type.spawns_tiberium,
+            crumbles,
         })
     }
 
@@ -1618,6 +1772,7 @@ pub fn mark_terrain_occupation(
 ) {
     if let Some(grid) = resolved_terrain {
         grid.set_terrain_object_occupation(terrain.cell(), Some(terrain.occupation_bits));
+        grid.set_terrain_object_minimap_color(terrain.cell(), terrain.minimap_color);
     }
 }
 
@@ -1628,6 +1783,7 @@ pub fn unmark_terrain_occupation(
 ) {
     if let Some(grid) = resolved_terrain {
         grid.set_terrain_object_occupation(terrain.cell(), None);
+        grid.set_terrain_object_minimap_color(terrain.cell(), None);
     }
 }
 
@@ -1747,6 +1903,138 @@ mod tests {
         RuleSet::from_ini(&ini).expect("rules")
     }
 
+    #[test]
+    fn phobos_terrain_type_keys_open_switch_and_project() {
+        let rules = terrain_rules(
+            "TREE01",
+            true,
+            "IsPassable=yes\nCanBeBuiltOn=yes\nHasDamagedFrames=yes\n\
+             HasCrumblingFrames=yes\nAnimationLength=6\n",
+        );
+        assert!(rules.phobos());
+        let ty = rules
+            .terrain_object_type_case_insensitive("TREE01")
+            .expect("type");
+        assert_eq!(ty.is_passable, Some(true));
+        assert_eq!(ty.can_be_built_on, Some(true));
+        assert!(ty.has_damaged_frames());
+        assert!(ty.has_crumbling_frames);
+        assert_eq!(ty.animation_length(), Some(6));
+        // Missing type keys take the per-SpawnsTiberium global default; a
+        // SpawnsTiberium type selects the Tibtree pair, ordinary the Terrain.
+        let ordinary = terrain_rules("TREE01", true, "");
+        let ty = ordinary
+            .terrain_object_type_case_insensitive("TREE01")
+            .expect("type");
+        assert!(ty.is_passable(false, true));
+        assert!(!ty.is_passable(true, false));
+        assert!(ty.can_be_built_on(false, true));
+        assert!(!ty.can_be_built_on(true, false));
+    }
+
+    #[test]
+    fn phobos_passable_terrain_keeps_identity_with_no_blocking_bit() {
+        let rules = terrain_rules("TREE01", true, "IsPassable=yes\n");
+        let ty = rules
+            .terrain_object_type_case_insensitive("TREE01")
+            .expect("type");
+        let mut state = TerrainObjectState::new(
+            77,
+            crate::sim::intern::InternedId::from_index(1),
+            (10, 10),
+            ty,
+            false,
+            None,
+        );
+        // TemperatureOccupationBits defaults to 7 in the fixture.
+        assert_eq!(state.occupation_bits(), 7);
+        state.set_passable();
+        assert_eq!(state.occupation_bits(), 0);
+        assert!(state.is_passable());
+    }
+
+    #[test]
+    fn phobos_crumbling_advances_on_the_native_two_frame_timer() {
+        let mut state =
+            TerrainObjectState::for_test(77, crate::sim::intern::InternedId::from_index(1), 10, 10);
+        assert!(state.begin_crumbling(100));
+        // Start_To_Crumble's two-frame timer is not expired on the start
+        // frame or the next one; `0x71C7DD..0x71C810` advances Stage at 102.
+        assert!(!state.tick_crumbling(101));
+        assert!(state.tick_crumbling(102));
+        assert_eq!(state.crumbling_frame(), Some(1));
+        assert_eq!(state.health(), 0);
+    }
+
+    #[test]
+    fn phobos_passable_terrain_is_not_a_movement_blocker() {
+        use crate::sim::movement::locomotor::MovementLayer;
+        use crate::sim::movement::{BlockingObject, find_blocking_object};
+
+        let cell = (10u16, 10u16);
+        let mut store = TerrainObjectStore::default();
+        let state = TerrainObjectState::for_test(
+            78,
+            crate::sim::intern::InternedId::from_index(1),
+            cell.0,
+            cell.1,
+        );
+        store.insert_constructed(state, false);
+        store.add_to_cell(78, cell);
+        let occupancy = crate::sim::occupancy::OccupancyGrid::default();
+        let entities = crate::sim::entity_store::EntityStore::default();
+        assert!(matches!(
+            find_blocking_object(&occupancy, &entities, &store, cell, MovementLayer::Ground),
+            Some(BlockingObject::Terrain(_))
+        ));
+        store.set_passable(78);
+        assert!(
+            find_blocking_object(&occupancy, &entities, &store, cell, MovementLayer::Ground)
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn phobos_crumbling_lethal_keeps_the_object_in_its_cell_until_the_animation() {
+        let rules = rules("HasCrumblingFrames=yes\n");
+        let mut sim = Simulation::new();
+        seed_one_at(&mut sim, &rules, "TIBTRE01", (1, 1));
+        let stable_id = sim.terrain_objects.cell_index()[&(1, 1)];
+        let warhead_ref = sim.interner.intern("WH");
+        let mut run = crate::sim::combat::world_receiver::ReceiverRun::default();
+        let mut pings = Vec::new();
+        crate::sim::combat::world_receiver::commit_terrain(
+            &mut sim,
+            &mut run,
+            crate::sim::combat::TerrainDamageEvent {
+                stable_id,
+                rx: 1,
+                ry: 1,
+                damage: 1000,
+                distance_leptons: 0,
+                warhead_ref,
+                near_center_ic_isolation_eligible: true,
+                damage_writeback: None,
+            },
+            false,
+            &rules,
+            None,
+            &mut pings,
+        );
+
+        let terrain = sim
+            .terrain_objects
+            .get(stable_id)
+            .expect("terrain retained");
+        assert!(terrain.is_crumbling());
+        assert!(terrain.is_live());
+        assert_eq!(terrain.health(), 0);
+        assert_eq!(
+            sim.terrain_objects.cell_index().get(&(1, 1)),
+            Some(&stable_id)
+        );
+    }
+
     fn terrain_kernel_rules(warhead_section: &str, max_damage: i32) -> RuleSet {
         let ini = IniFile::from_str(&format!(
             "[General]\nTreeStrength=100\n\
@@ -1788,6 +2076,29 @@ mod tests {
             }],
             rules,
             false,
+        );
+    }
+
+    #[test]
+    fn phobos_minimap_color_projects_to_the_cell_and_clears_with_the_object() {
+        let rules = terrain_rules("TREE01", true, "MinimapColor=12,34,56\n");
+        let mut sim = Simulation::new();
+        seed_one_at(&mut sim, &rules, "TREE01", (1, 1));
+        let stable_id = sim.terrain_objects.cell_index()[&(1, 1)];
+        let terrain = sim.terrain_objects.objects()[&stable_id].clone();
+        assert_eq!(terrain.minimap_color(), Some([12, 34, 56]));
+
+        let mut grid = resolved_clear_grid();
+        mark_terrain_occupation(&terrain, Some(&mut grid));
+        assert_eq!(
+            grid.cell(1, 1).unwrap().terrain_object_minimap_color,
+            Some([12, 34, 56])
+        );
+        unmark_terrain_occupation(&terrain, Some(&mut grid));
+        assert_eq!(
+            grid.cell(1, 1).unwrap().terrain_object_minimap_color,
+            None,
+            "a cleared cell drops the custom radar color with the object"
         );
     }
 

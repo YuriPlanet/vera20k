@@ -34,10 +34,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 mod transports;
-use transports::{air_drops, ferry};
+use transports::{DROP_FAIL_CELLS, DROP_FAIL_FRAMES, air_drops, ferry};
 mod sorties;
 mod strikes;
-use strikes::{hold_drones, hunt_with_drones, lead_navy, strike_air};
+pub(crate) use strikes::{AIR_LESSON_HOLD, air_marks};
+use strikes::{hold_drones, hunt_with_drones, lead_navy, note_strike_losses, strike_air};
 mod bridges;
 mod cooperation;
 mod formation;
@@ -45,19 +46,21 @@ use formation::{choose_target, gather};
 pub(crate) mod expand;
 mod kite;
 mod home_guard;
-use home_guard::post_air_guard;
+pub(crate) use home_guard::air_raid;
+use home_guard::{post_air_guard, post_air_guard_ships};
 pub(super) mod last_stand;
 mod liquidation;
 pub(super) mod strategy;
 mod objective;
 pub(crate) mod obstacles;
+pub(crate) mod reach;
 mod scouting;
 pub(crate) mod spy_watch;
 mod superweapons;
 pub(super) mod tactics;
 pub(crate) use obstacles::StructureAvoidance;
 use scouting::{ore_fields, scout};
-pub(crate) use bridges::{blew, hut_given_up};
+pub(crate) use bridges::{blew, hut_given_up, look_trip_id};
 #[cfg(all(test, tests_sim_commander))]
 use bridges::{HUT_SHUN_FRAMES, HUT_STALL_FRAMES, follow_hut_trips};
 use bridges::{blow_bridges, engineers};
@@ -101,6 +104,7 @@ const PLANT_C4: u8 = 10;
 pub(super) const SIEGE_IDLE: u8 = 11;
 pub(super) const GUARD_AREA: u8 = 12;
 pub(super) const WATCH_MOVE: u8 = 13;
+pub(super) const STRIKE_ATTACK: u8 = 14;
 
 /// Frames after a retreat before the army sets out again.
 const RETREAT_COOLDOWN: u32 = 450;
@@ -203,6 +207,25 @@ const JOIN_CELLS: i32 = 12;
 /// for `STALL_FRAMES` leaves that target be for `AVOID_FRAMES`.
 const STALL_FRAMES: u32 = 2400;
 const AVOID_FRAMES: u32 = 4500;
+/// The longest a building it cannot see is left be (`RecheckTargets=`).
+const RECHECK_AVOID_MOST: u32 = 18000;
+
+/// How long a building it went for and could not see is left be
+/// (`RecheckTargets=`): as long as it has gone unseen, at least
+/// `AVOID_FRAMES` and at most `RECHECK_AVOID_MOST`. A building it keeps
+/// failing to see, such as one broken out of its sight, is left be longer
+/// each time.
+fn leave_be_frames(unseen: u32) -> u32 {
+    unseen.clamp(AVOID_FRAMES, RECHECK_AVOID_MOST)
+}
+
+/// Whether `id` is a building it leaves be a while and does not see now
+/// (`RecheckTargets=`): its ships, transports and drops skip it. One in sight
+/// they go for: it stands there, whether it was left be for once going
+/// unseen or for stalling the land army, which leaves it to them.
+fn left_be_unseen(view: &View, state: &ArmyState, id: u64) -> bool {
+    view.contact(id).is_none() && state.avoid.iter().any(|&(avoided, _)| avoided == id)
+}
 
 /// The fewest frames between two times the commander forgets what it
 /// explored.
@@ -527,8 +550,22 @@ impl<'a> Orders<'a> {
         self.issue_attack(state, units, enemy.id);
     }
 
+    pub(super) fn strike(&mut self, state: &mut ArmyState, units: &[&Own], enemy: &Seen) {
+        self.issue_attack_kind(state, units, STRIKE_ATTACK, enemy.id);
+    }
+
     fn issue_attack(&mut self, state: &mut ArmyState, units: &[&Own], target: u64) {
-        let ids = self.needing(state, units, ATTACK, target, None);
+        self.issue_attack_kind(state, units, ATTACK, target);
+    }
+
+    fn issue_attack_kind(
+        &mut self,
+        state: &mut ArmyState,
+        units: &[&Own],
+        kind: u8,
+        target: u64,
+    ) {
+        let ids = self.needing(state, units, kind, target, None);
         self.push(
             ids.into_iter()
                 .map(|attacker_id| Command::Attack {
@@ -1620,6 +1657,8 @@ fn note_groups(view: &View, groups: &[EnemyGroup], log: &mut Vec<String>) {
     ));
 }
 
+/// [`think_keeping`] with nothing kept from an earlier think.
+#[cfg(all(test, tests_sim_commander))]
 #[allow(
     clippy::too_many_arguments,
     reason = "the think's inputs, kept explicit"
@@ -1637,7 +1676,48 @@ pub(crate) fn think(
     dice: &mut Dice,
     log: &mut Vec<String>,
 ) {
+    think_keeping(
+        sim,
+        rules,
+        view,
+        memory,
+        profiles,
+        tuning,
+        state,
+        orders,
+        destroyed_at,
+        dice,
+        &mut reach::Memo::default(),
+        None,
+        log,
+    );
+}
+
+/// One think of the army; `memo` is what it keeps of its land reach from
+/// one think to the next, never saved. `broken_ends` may supply a per-frame
+/// cached scan of fallen bridges shared across commanders. Returns what it
+/// learned of its land way, for the production plan.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the think's inputs, kept explicit"
+)]
+pub(crate) fn think_keeping(
+    sim: &Simulation,
+    rules: &RuleSet,
+    view: &View,
+    memory: &Memory,
+    profiles: &Profiles,
+    tuning: &BrainTuning,
+    state: &mut ArmyState,
+    orders: &mut Orders<'_>,
+    destroyed_at: &[(u16, u16)],
+    dice: &mut Dice,
+    memo: &mut reach::Memo,
+    broken_ends: Option<&[reach::Fallen]>,
+    log: &mut Vec<String>,
+) -> reach::Outlook {
     let frame = view.frame;
+    let mut outlook = reach::Outlook::default();
     // The army it started with, as each enemy is taken to have.
     if state.start_army == 0 && frame < START_ARMY_FRAMES {
         let army: Vec<&Own> = view.army().collect();
@@ -1657,6 +1737,8 @@ pub(crate) fn think(
         state.distrust = (state.distrust - DISTRUST_STEP).max(0);
         state.doubt_frame = frame;
     }
+    // Strike aircraft lost since the last think mark where (`AirLessons=`).
+    note_strike_losses(view, memory, tuning, state, log);
     state
         .orders
         .retain(|id, _| view.own.iter().any(|object| object.id == *id));
@@ -1861,9 +1943,40 @@ pub(crate) fn think(
         log.push(format!("start places from home: {}", reached.join(" ")));
     }
 
-    // Reach, looked at again every 900 frames or when the enemy base moves.
+    // A way that opened (a bridge mended) takes back what its attacks found
+    // they could not get at (`ReachRefresh=`). When `memo.zones` is empty
+    // after a load, only trigger if `!blocked` (so a `zones == true && blocked`
+    // state never falsely clears on save/load).
+    if tuning.reach_refresh
+        && let Some(home) = enemy_home
+    {
+        let blocked = !enemy_buildings.is_empty()
+            && enemy_buildings
+                .iter()
+                .all(|(id, _, _)| state.unreachable.contains(id));
+        let zones = home_reaches
+            .iter()
+            .take(3)
+            .any(|&reach| reaches(sim, reach, home, 5));
+        let opened = zones
+            && (memo.zones == Some(false)
+                || (memo.zones.is_none() && state.land_reach == Some(false) && !blocked));
+        if opened && (!state.stalled.is_empty() || !state.unreachable.is_empty()) {
+            log.push(format!(
+                "the land way to {:?} opened: trying again the {} buildings its attacks could not get at",
+                home,
+                state.stalled.len().max(state.unreachable.len())
+            ));
+            state.stalled.clear();
+            state.unreachable.clear();
+        }
+        memo.zones = Some(zones);
+    }
+    // Reach, looked at again every 900 frames or when the enemy base moves
+    // (at every think, `ReachRefresh=`).
     if let Some(home) = enemy_home
         && (state.land_reach.is_none()
+            || tuning.reach_refresh
             || frame.saturating_sub(state.reach_frame) > 900
             || distance_sq(home, state.reach_cell) > 100)
     {
@@ -1901,6 +2014,53 @@ pub(crate) fn think(
         state.reach_frame = frame;
         state.reach_cell = home;
     }
+    // A way cut at a bridge it can mend or at walls it can break is a way
+    // it opens (`RepairableReach=`).
+    if tuning.repairable_reach
+        && let Some(home) = enemy_home
+    {
+        let blocked = !enemy_buildings.is_empty()
+            && enemy_buildings
+                .iter()
+                .all(|(id, _, _)| state.unreachable.contains(id));
+        let local_ends;
+        let ends = match broken_ends {
+            Some(cached) => cached,
+            None => {
+                local_ends = reach::broken_ends(sim, view.map_size);
+                &local_ends
+            }
+        };
+        let land = reach::land_reach(
+            sim,
+            rules,
+            view,
+            memory,
+            profiles,
+            state,
+            ends,
+            &home_reaches,
+            home,
+            blocked,
+        );
+        if let Some(fix) = land.fix()
+            && frame % 900 < tuning.think_frames.max(1) as u32
+        {
+            log.push(format!(
+                "the land way to the enemy base {:?} is cut: it opens after {}",
+                home,
+                fix.describe()
+            ));
+        }
+        outlook.land = Some(land);
+    }
+    if tuning.mend_routes {
+        outlook.mends = reach::Mends::plan(sim, view, profiles, state, outlook.land.as_ref());
+    }
+    let land_open = outlook
+        .land
+        .as_ref()
+        .map_or(state.land_reach != Some(false), reach::LandReach::open);
 
     // The ways into the base from the enemy (`Guard=`), found again now and
     // then; the army gathers towards the shortest.
@@ -2191,7 +2351,11 @@ pub(crate) fn think(
                         let cargo_range = object
                             .cargo
                             .iter()
-                            .filter_map(|&id| profiles.get(id))
+                            .filter_map(|&id| {
+                                profiles
+                                    .part(Part::Rider(object.type_id, id))
+                                    .or_else(|| profiles.get(id))
+                            })
                             .map(|p| p.range)
                             .max()
                             .unwrap_or(0);
@@ -2579,6 +2743,7 @@ pub(crate) fn think(
         state,
         orders,
         enemy_home,
+        land_open,
         raided,
         alarms.is_empty(),
         log,
@@ -2679,6 +2844,7 @@ pub(crate) fn think(
             tuning,
             state,
             orders,
+            land_open,
             &main,
             &bands,
             &main_fliers,
@@ -2786,6 +2952,16 @@ pub(crate) fn think(
             sim, rules, view, memory, profiles, tuning, state, orders, &strike, &intruders,
             dangers, log,
         );
+        // Ships that hit aircraft keep to the water by the base while it
+        // remembers enemy aircraft (`AirGuardShips=`); the navy goes on
+        // without them.
+        let ship_guard = post_air_guard_ships(
+            sim, view, memory, profiles, tuning, state, orders, &naval, log,
+        );
+        let naval: Vec<&Own> = naval
+            .into_iter()
+            .filter(|ship| !ship_guard.contains(&ship.id))
+            .collect();
         lead_navy(
             sim,
             rules,
@@ -2802,8 +2978,19 @@ pub(crate) fn think(
         );
     }
     engineers(
-        sim, rules, profiles, view, tuning, state, orders, dangers, home_reach, log,
+        sim,
+        rules,
+        profiles,
+        view,
+        tuning,
+        state,
+        orders,
+        dangers,
+        home_reach,
+        &outlook.mends,
+        log,
     );
+    outlook
 }
 
 /// Cells the rally point keeps beyond the base's front.
@@ -4080,9 +4267,6 @@ const BOARD_FRAMES: u32 = 900;
 /// home, and out with an attack, where the two must be near each other.
 const BOARD_CELLS: i32 = 30;
 const BOARD_NEAR: i32 = 6;
-/// The least a passenger adds to the army's edge over the enemy, in
-/// thousandths of that edge.
-const BOARD_GAIN: i128 = 1;
 /// Frames a carrier waits at home, once, for the infantry it fires with,
 /// before it goes out without; and how near the rally point it waits, in
 /// cells.
@@ -4260,34 +4444,14 @@ pub(crate) fn repair_need(
 /// `army` with `unit` aboard `carrier`, as its gunner or firing out of it;
 /// false where it does neither.
 fn board(army: &mut Force, profiles: &Profiles, unit: &Own, carrier: &Own) -> bool {
-    let (Some(walking), Some(carrying)) =
-        (profiles.get(unit.type_id), profiles.get(carrier.type_id))
-    else {
-        return false;
-    };
-    if walking.size > carrying.size_limit.max(1) {
-        return false;
-    }
-    if carrying.gunner {
-        let gunner = Part::Gunner(carrier.type_id, unit.type_id);
-        let Some(armed) = profiles.part(gunner) else {
-            return false;
-        };
-        army.remove(Part::Plain(unit.type_id), walking, unit.hp);
-        army.remove(Part::Plain(carrier.type_id), carrying, carrier.hp);
-        army.add_part(gunner, armed, carried_hp(armed, carrying, carrier.hp), 100);
-        true
-    } else if carrying.open_topped {
-        let rider = Part::Rider(carrier.type_id, unit.type_id);
-        let Some(riding) = profiles.part(rider) else {
-            return false;
-        };
-        army.remove(Part::Plain(unit.type_id), walking, unit.hp);
-        army.add_part(rider, riding, carried_hp(riding, carrying, carrier.hp), 100);
-        true
-    } else {
-        false
-    }
+    super::crew_plan::board(
+        army,
+        profiles,
+        unit.type_id,
+        unit.hp,
+        carrier.type_id,
+        carrier.hp,
+    )
 }
 
 /// Infantry boards the carriers it fires from (`FillCarriers=`): a Battle
@@ -4464,14 +4628,30 @@ fn fill_carriers(
                         continue;
                     }
                     tried.push(unit.type_id);
-                    let mut with = army.clone();
-                    if !board(&mut with, profiles, unit, carrier)
-                        || !unit_reaches(sim, profiles, unit, carrier.cell, 2)
-                    {
+                    if !unit_reaches(sim, profiles, unit, carrier.cell, 2) {
                         continue;
                     }
-                    let gain = edge(&with, &enemy, profiles) - current;
-                    if gain * 1000 > current.max(1) * BOARD_GAIN
+                    // With `CrewPlan=`, weighed against it walking beside
+                    // the carrier's hull ([`super::crew_plan::aboard`]).
+                    let weighed = if tuning.crew_plan {
+                        super::crew_plan::aboard(
+                            &army,
+                            &enemy,
+                            profiles,
+                            unit.type_id,
+                            unit.hp,
+                            carrier.type_id,
+                            carrier.hp,
+                        )
+                    } else {
+                        let mut with = army.clone();
+                        board(&mut with, profiles, unit, carrier)
+                            .then(|| (edge(&with, &enemy, profiles) - current, current, with))
+                    };
+                    let Some((gain, against, with)) = weighed else {
+                        continue;
+                    };
+                    if super::crew_plan::gains(gain, against)
                         && best.as_ref().is_none_or(|(top, _, _)| gain > *top)
                     {
                         best = Some((gain, index, with));

@@ -1014,10 +1014,7 @@ impl Simulation {
 
 /// Whether `viewer` is a defeated house (including seated lobby observers
 /// after frame 1).
-pub fn viewer_is_defeated(
-    houses: &crate::sim::houses::Houses,
-    viewer: Option<InternedId>,
-) -> bool {
+pub fn viewer_is_defeated(houses: &crate::sim::houses::Houses, viewer: Option<InternedId>) -> bool {
     viewer
         .and_then(|owner| houses.get(&owner))
         .is_some_and(|house| house.is_defeated())
@@ -1536,7 +1533,7 @@ impl Simulation {
     pub fn place_overlay_for_test(
         &mut self,
         cell: (u16, u16),
-        overlay_id: u8,
+        overlay_id: crate::rules::overlay_types::OverlayId,
         data: u8,
         registry: &crate::rules::overlay_types::OverlayTypeRegistry,
     ) {
@@ -1559,7 +1556,7 @@ pub fn place_overlay_for_test(
     resolved_terrain: &mut Option<ResolvedTerrainGrid>,
     overlay_grid: &mut Option<crate::sim::overlay_grid::OverlayGrid>,
     cell: (u16, u16),
-    overlay_id: u8,
+    overlay_id: crate::rules::overlay_types::OverlayId,
     data: u8,
     registry: &crate::rules::overlay_types::OverlayTypeRegistry,
 ) {
@@ -2264,9 +2261,12 @@ impl Simulation {
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn reserve_base_cell_for_test(&mut self, rx: i32, ry: i32, reservation_arg: i32) {
-        self.substrate
-            .base_reservations
-            .reserve(self.map.resolved_terrain.as_ref(), rx, ry, reservation_arg);
+        self.substrate.base_reservations.reserve(
+            self.map.resolved_terrain.as_ref(),
+            rx,
+            ry,
+            reservation_arg,
+        );
     }
 
     #[cfg(any(test, feature = "test-support"))]

@@ -151,7 +151,7 @@ export const AR_LOCALE: ExtraLocaleBundle = {
       inQueue: 'اللاعبون في الطابور',
       searchingCount: (n) => `${n} يبحثون`,
       streamDelay: 'تأخير بث المشاهدة',
-      delayRanked: '120 ثانية (مصنَّفة)',
+      delayRanked: 'مباشر (0 ث)',
     },
     watch: {
       title: 'مشاهدة المباريات المباشرة',
@@ -1412,6 +1412,7 @@ export const AR_LOCALE: ExtraLocaleBundle = {
     '90 FPS Fast': '90 إطارًا/ث سريع',
     'MCV Repacks': 'إعادة طي مركبة الإنشاء',
     'Password Required': 'كلمة المرور مطلوبة',
+    'In Progress': 'قيد اللعب',
     'Watching Off': 'المشاهدة متوقفة',
     'Mod: Mental Omega 3.3.6': 'المود: Mental Omega 3.3.6',
     'Ares On': 'Ares مفعّل',

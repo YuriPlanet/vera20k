@@ -80,7 +80,7 @@ PlayableCountries=9
 ```
 
 `OverlayWalls` ordnet jeder Seite das Mauer-Overlay an derselben Listenposition zu.
-Zulässig sind Dezimalzahlen von 0 bis 255. Ist ein Eintrag leer oder ungültig,
+Zulässig sind Dezimalzahlen von 0 bis 65534, die Overlay-IDs, die ein laufendes Spiel registrieren kann; `65535` ist der Kein-Overlay-Sentinel und verwirft die Liste wie jeder ungültige Eintrag. Ist ein Eintrag leer oder ungültig,
 bleibt die bisherige Zuordnung für alle Seiten erhalten. Für Seiten nach dem Ende
 einer gültigen Liste gelten die Standardwerte für GAWALL, NAWALL, die Yuri-Mauer
 und die vierte Mauer. Dieselbe Liste beantwortet auch normale Wandabfragen und Funkenkollisionen. `SideGateOne/Two` sind seitindizierte Torlisten: Eine leere Kommaposition behält den Index, `SideGateOne=,,YAGATE,FGATE,XGATE` legt also `YAGATE` auf Seite 2, `FGATE` auf Seite 3 und `XGATE` auf Seite 4. Ein Tor steht auf der Wand seines eigenen Hauses, wenn das Overlay dem `OverlayWalls`-Eintrag dieser Seite entspricht; eine beschädigte Wand des passenden Overlays darf wieder aufgebaut werden. `PlayableCountries` ist der höchste Country-Index, den eine Random-Ziehung erreichen darf; ohne ihn bleibt es beim Stock-Wert `9`. Er begrenzt die Stock-Ziehung und, während NPatch läuft, auch die gewichtete Ares-Ziehung. Diese Schlüssel sind NPatch-eigen, ihr Vorhandensein schaltet NPatch also ein; die Ares-Schlüssel der zusätzlichen Seiten oben tun das nicht.

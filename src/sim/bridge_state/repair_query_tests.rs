@@ -41,7 +41,7 @@ fn complete_native_query_corpus_matches_al_and_retained_dummy() {
         let mut overlays = crate::sim::overlay_grid::OverlayGrid::new(512, 106);
         for (&(x, y), r) in &cells {
             overlays.cell_mut_for_test(x as u16, y as u16).overlay_id =
-                r[5].as_u64().map(|v| v as u8);
+                r[5].as_u64().map(|v| v as u16);
         }
         let allocated: Vec<_> = cells.keys().map(|&(x, y)| (x as u16, y as u16)).collect();
         terrain.test_set_native_allocated_cells(&allocated);

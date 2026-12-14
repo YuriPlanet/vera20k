@@ -151,7 +151,7 @@ export const TR_LOCALE: ExtraLocaleBundle = {
       inQueue: 'Sıradaki Oyuncular',
       searchingCount: (n) => `${n} kişi arıyor`,
       streamDelay: 'Seyirci Yayın Gecikmesi',
-      delayRanked: '120 sn (Dereceli)',
+      delayRanked: 'Canlı (0 sn)',
     },
     watch: {
       title: 'CANLI MAÇLARI İZLE',
@@ -1412,6 +1412,7 @@ export const TR_LOCALE: ExtraLocaleBundle = {
     '90 FPS Fast': '90 FPS Hızlı',
     'MCV Repacks': 'MCV Toplanabilir',
     'Password Required': 'Şifre Gerekli',
+    'In Progress': 'Devam ediyor',
     'Watching Off': 'İzleme Kapalı',
     'Mod: Mental Omega 3.3.6': 'Mod: Mental Omega 3.3.6',
     'Ares On': 'Ares Açık',

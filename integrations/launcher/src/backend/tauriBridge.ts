@@ -888,6 +888,8 @@ export interface LobbyChannelSummary {
   ping: number;
   name: string;
   ex_info: string;
+  other_version?: boolean;
+  version?: string | null;
   room_summary?: {
     map?: string;
     teams?: number[];
@@ -912,6 +914,8 @@ export interface LobbyMatchSummary {
   max_watchers?: number;
   delay_seconds?: number;
   keyed?: boolean;
+  other_version?: boolean;
+  version?: string | null;
   room_summary?: {
     map?: string;
     teams?: number[];
@@ -1217,9 +1221,16 @@ export async function watchLiveMatch(
   veraBin: string,
   ra2Dir: string,
   matchId: string,
-  modFolder: string | null = null
+  modFolder: string | null = null,
+  password: string | null = null
 ): Promise<LaunchResponse> {
-  return invoke<LaunchResponse>('lobby_watch_match', { veraBin, ra2Dir, modFolder, matchId });
+  return invoke<LaunchResponse>('lobby_watch_match', {
+    veraBin,
+    ra2Dir,
+    modFolder,
+    matchId,
+    ...(password ? { password } : {}),
+  });
 }
 
 export async function createLobbyRoom(

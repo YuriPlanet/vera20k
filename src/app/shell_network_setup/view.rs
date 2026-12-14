@@ -67,6 +67,7 @@ pub fn choice(
         SkirmishComboItem::TeamTool { tool, .. } => tool.code(),
         SkirmishComboItem::TeamHeading => -1,
         SkirmishComboItem::SeatAction { action, .. } => action.code(),
+        SkirmishComboItem::ProfileChoice(_) | SkirmishComboItem::CustomizeProfiles => -1,
     };
     SetupChoice {
         value,
@@ -534,23 +535,8 @@ pub fn view(
                     // Only an older host seats players on no team.
                     SetupGroup::NoTeam => (fill("VERA:NoTeamGroup"), None),
                     SetupGroup::ClosedSeats => (fill("VERA:ClosedSeatsGroup"), None),
-                    // VERA's room also counts its players against the
-                    // places it has for them on the spectators' header.
                     SetupGroup::Spectators => (
-                        match session.network_player_places().filter(|_| dialog.modern) {
-                            Some((playing, places)) => format!(
-                                "{}   {}",
-                                fill("VERA:SpectatorsGroup"),
-                                crate::i18n::tr_fill(
-                                    "VERA:PlayerPlaces",
-                                    &[
-                                        ("playing", &playing.to_string()),
-                                        ("places", &places.to_string()),
-                                    ],
-                                ),
-                            ),
-                            None => fill("VERA:SpectatorsGroup"),
-                        },
+                        fill("VERA:SpectatorsGroup"),
                         if queued {
                             Some((crate::i18n::tr("VERA:LeaveQueue"), true))
                         } else {
@@ -1193,10 +1179,15 @@ pub fn view(
             session,
             process_assets,
         ),
-        // VERA's room greys Start while anyone is not ready yet, instead of
-        // answering the press with gamemd's GUI:HostGameStartHost line.
-        // A running countdown keeps it pressable, so the host can cancel.
+        // VERA's room keeps Start pressable on LAN and to a lobby that
+        // carries `start_prompt`: a press while anyone is not ready asks them
+        // to Accept (gamemd's start prompt, which also calls a player in
+        // another window) and names them to the host. Other lobbies grey
+        // Start until then. A running countdown keeps it pressable, so the
+        // host can cancel.
         players_ready: !dialog.modern
+            || !dialog.wol()
+            || crate::app::shell_wol::lobby_start_prompt(ctx.wol)
             || (0..launch.humans.len()).all(|index| session.network_player_ready(index))
             || ctx
                 .multiplayer_setup
@@ -1210,6 +1201,16 @@ pub fn view(
         }),
         start_requested: protocol.start_requested
             && !session.network_player_ready(launch.local_player_index),
+        auto_ready: crate::ui::multiplayer_setup::AutoReadyView {
+            checked: super::room_policy(ctx.wol, ctx.protocol, dialog).ready_mode.automatic(),
+            switchable: super::ready_policy::auto_ready_switchable(ctx.wol, ctx.protocol, dialog),
+        },
+        ready_toggle: super::ready_policy::ready_toggle(ctx.wol, ctx.protocol, dialog),
+        ready_star: super::ready_policy::ready_toggle(ctx.wol, ctx.protocol, dialog)
+            .then(|| row_icons.iter().position(|icon| icon.as_ref().is_some_and(|icon| icon.local)))
+            .flatten(),
+        local_ready: !host && session.network_player_ready(launch.local_player_index),
+        ready_label: (dialog.modern && !host).then(|| crate::i18n::tr("VERA:RoomReady")),
         combos,
         trackbars,
         checks: [

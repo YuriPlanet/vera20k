@@ -69,6 +69,7 @@ pub enum CanBuild {
 /// when scenario rules or a Secret Lab unlock one for ordinary production.
 pub(super) fn brutal_vera_bans_civilian(
     houses: &Houses,
+    policy: crate::rules::rule_policy::RulePolicy,
     owner: InternedId,
     obj: &ObjectType,
 ) -> bool {
@@ -76,6 +77,7 @@ pub(super) fn brutal_vera_bans_civilian(
         && (obj.civilian || obj.techno_category == TechnoTypeCategory::Civilian)
         && houses.get(&owner).is_some_and(|house| {
             !house.is_human()
+                && !house.bot_uses_player_economy(policy)
                 && house.ai_profile() != crate::rules::vera_ai::AiProfile::Original
                 && house.difficulty() == HouseDifficulty::Hard
         })
@@ -136,7 +138,7 @@ pub fn can_build(
     skip_tech: bool,
     count_in_production: bool,
 ) -> CanBuild {
-    if brutal_vera_bans_civilian(houses, owner, obj) {
+    if brutal_vera_bans_civilian(houses, session.rule_policy(), owner, obj) {
         return CanBuild::No;
     }
     let trainer = debug_flags_for(session, debug_tools, houses, owner);
@@ -367,6 +369,24 @@ pub fn buildable_by_player(
     {
         return false;
     }
+    if !rules.ares_form()
+        && houses
+            .get(&owner)
+            .is_some_and(|house| house.bot_uses_player_economy(session.rule_policy()))
+        && build_limit(
+            entities,
+            interner,
+            production,
+            session,
+            houses,
+            rules,
+            owner,
+            obj,
+            true,
+        ) == CanBuild::No
+    {
+        return false;
+    }
     // RFC 0001 0.3.0: past CanBuild, a module's `IgnorePrerequisites` or
     // `ProductionAllowed` grant also lifts the player's prerequisites.
     if ext_module_ignores_prerequisites(houses, ext_modules, owner)
@@ -488,10 +508,10 @@ pub(crate) fn requirements_met(
     // house's stolen-tech byte, which a spy's BuildTech infiltration sets.
     let type_tech_level = type_tech_levels.get(obj);
     // Installed qualification100220FE calls10020AD0, the same session-
-    //aware human predicate; only its human arm rejects TechLevel=-1.
-    if (type_tech_level == -1 && (!rules.ares_form() || player_rules))
-        || !house.has_stolen_tech_for(obj)
-    {
+    // aware human predicate; only its human/bot-economy arm rejects TechLevel=-1.
+    let rejects_negative_tech =
+        !rules.ares_form() || player_rules || house.bot_uses_player_economy(session.rule_policy());
+    if (type_tech_level == -1 && rejects_negative_tech) || !house.has_stolen_tech_for(obj) {
         return RequirementStatus::Incomplete;
     }
     let house_bit =
@@ -844,7 +864,7 @@ fn build_limit(
     let ares = rules.ares_form();
     if ares
         && houses.get(&owner).is_some_and(|house| {
-            !house.uses_player_rules(session.rule_policy())
+            !house.uses_player_economy_or_combat_rules(session.rule_policy())
                 && rules.ares_ai_bypasses_build_limit(house.difficulty().table_index())
         })
     {

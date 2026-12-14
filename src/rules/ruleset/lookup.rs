@@ -10,6 +10,7 @@ use crate::rules::particle_system_type::{ParticleSystemType, ParticleSystemTypeI
 use crate::rules::particle_type::{ParticleType, ParticleTypeId};
 use crate::rules::prerequisite::{Prerequisite, PrerequisiteGroup};
 use crate::rules::projectile_type::ProjectileType;
+use crate::rules::ruleset::HouseCostFactorSource;
 use crate::rules::superweapon_type::SuperWeaponType;
 use crate::rules::terrain_object_type::TerrainObjectType;
 use crate::rules::voxel_anim_type::{VoxelAnimType, VoxelAnimTypeId};
@@ -420,7 +421,7 @@ impl RuleSet {
     /// type is later rejected as `Unsellable=`.
     pub fn first_building_type_for_overlay(
         &self,
-        overlay_id: u8,
+        overlay_id: crate::rules::overlay_types::OverlayId,
         overlays: &crate::rules::overlay_types::OverlayTypeRegistry,
     ) -> Option<&ObjectType> {
         self.object_list.iter().find(|object| {
@@ -446,6 +447,21 @@ impl RuleSet {
     /// cost, clamping only that arm at zero (`0x0045EE47..0x0045EE50`).
     /// Native comparison: `tools/spatial_oracle/cost_of`.
     pub fn cost_of(&self, object: &ObjectType, house: Option<&HouseCostFactors>) -> i32 {
+        self.cost_of_with(
+            object,
+            house.map(|factors| factors as &dyn HouseCostFactorSource),
+        )
+    }
+
+    /// [`Self::cost_of`] with an object-aware factor source: a BuildingType
+    /// override prices its bundled PadAircraft and FreeUnit through the
+    /// source again, so each nested type gets its own restricted-plant
+    /// factor (`0x0045EDD0` calls the nested type's `Cost_Of`).
+    pub fn cost_of_with(
+        &self,
+        object: &ObjectType,
+        house: Option<&dyn HouseCostFactorSource>,
+    ) -> i32 {
         let cost = self.adjusted_cost(object, house);
         if object.category != ObjectCategory::Building {
             return cost;
@@ -468,27 +484,26 @@ impl RuleSet {
     }
 
     /// `0x00711F00` over the type's virtual `+0xAC` cost ([`Self::type_cost`]).
-    fn adjusted_cost(&self, object: &ObjectType, house: Option<&HouseCostFactors>) -> i32 {
+    fn adjusted_cost(&self, object: &ObjectType, house: Option<&dyn HouseCostFactorSource>) -> i32 {
         let cost = self.type_cost(object);
+        let Some(factors) = house.map(|house| house.factors_for(object)) else {
+            return cost;
+        };
         // NPATCH (#2960): dolphins and squids are Organic VehicleTypes, and
         // an industrial plant no longer discounts them. Keep the country's
         // own Cost*Mult.
         let organic_vehicle =
             self.npatch_fixes() && object.category == ObjectCategory::Vehicle && object.organic;
         if organic_vehicle {
-            house.map_or(cost, |house| {
-                house.country_adjust(cost, object.factor_slot())
-            })
+            factors.country_adjust(cost, object.factor_slot())
         } else if self.ares {
-            house.map_or(cost, |house| {
-                house.ares_adjust(
-                    cost,
-                    object.factor_slot(),
-                    object.ares_production().factory_plant_multiplier(),
-                )
-            })
+            factors.ares_adjust(
+                cost,
+                object.factor_slot(),
+                object.ares_production().factory_plant_multiplier(),
+            )
         } else {
-            house.map_or(cost, |house| house.adjust(cost, object.factor_slot()))
+            factors.adjust(cost, object.factor_slot())
         }
     }
 
@@ -1082,6 +1097,21 @@ impl RuleSet {
         self.fixes_original_bugs()
     }
 
+    /// Whether a computer house short of power asks the prerequisite helper
+    /// about its advanced plant (`NodAdvancedPower=`) with the types of its
+    /// buildings, for every computer house: under
+    /// [`Self::fixes_original_bugs`] alone. Natively `AI_Choose_Building`
+    /// hands `0x00505360` the house's BuildingClass objects
+    /// (`0x004FE7A7..0x004FE83F`, `House+0x6C`; RA2 `0x004E99E4..0x004E9A79`
+    /// into `0x004EF740`) where the helper compares BuildingTypes, so a
+    /// prerequisite never matches and every house in a game whose Rules are
+    /// not read the Ares way splices `NodRegularPower=` while the advanced
+    /// plant has one: a Soviet computer never plans a Nuclear Reactor.
+    #[inline]
+    pub fn fixes_original_ai_advanced_power(&self) -> bool {
+        self.fixes_original_bugs()
+    }
+
     /// Whether a computer house's unit already attacking an object refuses
     /// to retaliate against an attacker whose threat score equals the
     /// target's, as Phobos's `TechnoClass_CanRetaliate_CheckThreat` (hook
@@ -1362,6 +1392,19 @@ impl RuleSet {
         self.fixes_original_bugs()
     }
 
+    /// `[CombatDamage] AdjacentWallDamage=` — the damage a destroyed wall
+    /// passes to its four linked neighbours. Phobos hooks the native
+    /// `push 200` at `0x00480EA8` (`CellClass::DestroyOverlay`), so a stock
+    /// game keeps 200 whatever the key says.
+    #[inline]
+    pub fn adjacent_wall_damage(&self) -> i32 {
+        if self.phobos() {
+            self.combat_damage.adjacent_wall_damage
+        } else {
+            200
+        }
+    }
+
     /// Whether Stop leaves an aircraft its pad: an aircraft on Sleep, Guard
     /// or Enter whose dock (`+0x6CC`) is its first radio contact keeps that
     /// contact. One still coming down onto the pad on Enter loses it anyway,
@@ -1509,6 +1552,18 @@ impl RuleSet {
     /// nothing takes it off: the cell stays marked.
     #[inline]
     pub fn chrono_walk_skips_dead_owner_mark(&self) -> bool {
+        self.fixes_original_bugs()
+    }
+
+    /// Whether an infantryman's Clear also resets his cell's infantry owner
+    /// once the cell's last infantryman has left (a per-cell count), as
+    /// Phobos's `CellExt::InfantryCount` (hooks `0x52182A`, `0x5218C2`):
+    /// under [`Self::fixes_original_bugs`] alone, as neither Ares nor NPatch
+    /// fixes it. Natively `0x005218C8` resets it only once sub-cells 2..4
+    /// (`0x1C`) are clear, which a tree's own bits never are, so after one
+    /// man crossed a tree's cell no other House's infantry may enter it.
+    #[inline]
+    pub fn counts_cell_infantry_for_owner_reset(&self) -> bool {
         self.fixes_original_bugs()
     }
 

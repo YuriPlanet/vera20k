@@ -260,6 +260,7 @@ fn nominal_active_counts_match_executed_native_histories() {
     let factors = HouseCostFactors {
         country: [NativeF32Bits::ONE; 5],
         factory_plant: [NativeF32Bits::ONE; 5],
+        restricted_factory_plant: NativeF32Bits::ONE,
     };
     let mut compared = 0;
     for row in corpus["count_histories"].as_array().unwrap() {
@@ -376,6 +377,37 @@ fn uninit_restores_the_phobos_limbo_tracking_depth() {
             .count_owned_present_and_limboed(EntityCategory::Unit, tank_type),
         1,
     );
+}
+
+/// Settled between frames (after a load or a map without objects), the
+/// Phobos limbo hooks are on, and so count a Limbo, only with Phobos, whatever
+/// state they were in before.
+#[test]
+fn settled_phobos_limbo_hooks_count_only_with_phobos() {
+    for phobos in [false, true] {
+        let (mut sim, rules, house) = one_house();
+        let tank = sim
+            .spawn_object_at_height("TANK", "Americans", 10, 10, 0, 0, &rules)
+            .unwrap();
+        let tank_type = sim.substrate.entities.get(tank).unwrap().type_ref();
+        // The other way round from what the rules want.
+        crate::sim::house_tracking::settle_phobos_limbo_control(
+            &mut sim.substrate.phobos_limbo_control,
+            !phobos,
+        );
+        crate::sim::house_tracking::settle_phobos_limbo_control(
+            &mut sim.substrate.phobos_limbo_control,
+            phobos,
+        );
+        sim.techno_limbo_with_rules(tank, &rules);
+        assert_eq!(
+            sim.houses[&house]
+                .tracking()
+                .count_owned_present_and_limboed(EntityCategory::Unit, tank_type),
+            i32::from(phobos),
+            "phobos {phobos}"
+        );
+    }
 }
 
 /// A Helipad's `NumberOfDocks=` join its house's AirportDocks (`+0x2D4`) at
@@ -538,5 +570,23 @@ fn a_captured_human_construction_yard_cancels_placement() {
     assert!(
         capture(&mut sim, yard, human).is_empty(),
         "a computer's yard"
+    );
+}
+
+/// Phobos `GetFactoryCount` subtracts the `ExcludeFromMultipleFactoryBonus=`
+/// counters from the raw per-slot count and clamps at zero.
+#[test]
+fn phobos_multiple_factory_count_subtracts_non_mfb_and_clamps() {
+    let mut tracking = super::HouseTracking::default();
+    let slot = super::FactorySlot::Vehicle;
+    tracking.factories[slot as usize] = 3;
+    tracking.non_mfb_factories[slot as usize] = 1;
+    assert_eq!(tracking.factory_count_for_multiple_factory(slot), 2);
+    tracking.factories[slot as usize] = 1;
+    tracking.non_mfb_factories[slot as usize] = 2;
+    assert_eq!(
+        tracking.factory_count_for_multiple_factory(slot),
+        0,
+        "the native subtraction clamps at zero"
     );
 }

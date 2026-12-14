@@ -48,7 +48,11 @@ fn scene_with(patch: &str) -> Option<(Simulation, RuleSet)> {
     Some((sim, rules))
 }
 
-fn rock(sim: &mut Simulation, rules: &RuleSet, cell: (u16, u16)) -> u8 {
+fn rock(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    cell: (u16, u16),
+) -> crate::rules::overlay_types::OverlayId {
     let registry = rules.overlay_registry();
     let overlay = registry.id_for_name("TROCK05").unwrap();
     sim.with_object_placement_scope(|sim| {

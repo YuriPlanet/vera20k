@@ -151,7 +151,7 @@ export const ZH_TW_LOCALE: ExtraLocaleBundle = {
       inQueue: '佇列中玩家數',
       searchingCount: (n) => `${n} 人搜尋中`,
       streamDelay: '觀戰串流延遲',
-      delayRanked: '120 秒（排位賽）',
+      delayRanked: '即時直播（0 秒）',
     },
     watch: {
       title: '觀戰直播對局',
@@ -1412,6 +1412,7 @@ export const ZH_TW_LOCALE: ExtraLocaleBundle = {
     '90 FPS Fast': '90 FPS 高速',
     'MCV Repacks': '基地車重新部署',
     'Password Required': '需要密碼',
+    'In Progress': '對戰進行中',
     'Watching Off': '觀戰關閉',
     'Mod: Mental Omega 3.3.6': '模組：Mental Omega 3.3.6',
     'Ares On': 'Ares 開啟',

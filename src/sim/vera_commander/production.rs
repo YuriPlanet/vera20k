@@ -159,7 +159,38 @@ pub(crate) struct Situation {
     /// The unit that sees through disguises it wants one more of at home
     /// (`SpyWatch=`, [`super::army::spy_watch`]).
     pub detector: Option<InternedId>,
+    /// Its fliers were lost lately at `AIR_LESSON_HOLD` places or more
+    /// (`AirLessons=`): its airfields build no new aircraft.
+    pub hold_jets: bool,
+    /// With no way over the water for its land units (`StrandedArmy=`):
+    /// what its army may be worth before its factories stop building land
+    /// units that cannot cross. 0: the usual [`FERRY_ARMY`].
+    pub stranded_army: i64,
 }
+
+/// Whether a factory keeps a choice worth `worth` beside the best, worth
+/// `best`, with `SaveForBest=` at `percent`: one worth less than that share
+/// of the best it would build only because it cannot pay for the best yet.
+pub(crate) fn kept_for_best(best: i128, worth: i128, percent: i32) -> bool {
+    percent <= 0 || best <= 0 || worth * 100 >= best * i128::from(percent)
+}
+
+/// Whether a barracks's best choice, worth `top`, is worth as much as the
+/// best of the war factory's and the naval yard's (`SaveForBest=`): then it
+/// does not wait for `InfantryCredits=`.
+pub(crate) fn infantry_outranks(top: i128, unit_best: i128, naval_best: i128) -> bool {
+    top > 0 && top >= unit_best.max(naval_best)
+}
+
+/// Whether a land unit at home counts as waiting for the transports: with
+/// `FerryWalkers=`, only one that cannot cross the water by itself.
+pub(crate) fn waits_for_ferry(profile: &Profile, walkers_only: bool) -> bool {
+    !walkers_only || !crosses_water(profile)
+}
+
+/// What its army may be worth before its factories stop building land units
+/// that neither reach the enemy nor have transports to carry them.
+pub(crate) const FERRY_ARMY: i64 = 6000;
 
 /// The enemy the factories plan against.
 #[derive(Default)]
@@ -235,7 +266,7 @@ pub(crate) fn planning_enemy(
 }
 
 /// Whether a unit swims or hovers over the water.
-fn crosses_water(profile: &Profile) -> bool {
+pub(crate) fn crosses_water(profile: &Profile) -> bool {
     matches!(
         profile.zone,
         crate::rules::locomotor_type::MovementZone::Amphibious
@@ -395,10 +426,6 @@ pub(crate) fn worth(
     gain * 1000 * (88 + speed) / 100 / i128::from(cost.max(100))
 }
 
-/// Infantry the house may build many of, and its cost, for the carriers
-/// that fire with it aboard.
-const CREW_BUILD_LIMIT: i32 = 50;
-
 /// A carrier of `type_id` that fires with infantry aboard, weighed as the
 /// army would field it: with the gunner of `crew` (`Gunner=`), or full of
 /// riders of one type of it (`OpenTopped=`), whichever is worth most with
@@ -461,6 +488,12 @@ fn crewed_worth(
 /// Infantry of `type_id` weighed in a free seat of the army's carriers
 /// ([`Situation::gunner_seats`], [`Situation::rider_seats`]): as a gunner
 /// or firing out of one, whichever is worth most; and the carrier type.
+/// With `CrewPlan=`, only the seats it would board
+/// ([`super::crew_plan::would_board`]).
+#[allow(
+    clippy::too_many_arguments,
+    reason = "a candidate's inputs, kept explicit"
+)]
 fn seat_worth(
     army: &Force,
     situation: &Situation,
@@ -469,6 +502,7 @@ fn seat_worth(
     profile: &Profile,
     cost: i32,
     profiles: &Profiles,
+    tuning: &BrainTuning,
 ) -> Option<(i128, InternedId)> {
     let mut best: Option<(i128, InternedId)> = None;
     let mut tried: Vec<InternedId> = Vec::new();
@@ -482,6 +516,11 @@ fn seat_worth(
             continue;
         };
         if profile.size > carrying.size_limit.max(1) {
+            continue;
+        }
+        if tuning.crew_plan
+            && !super::crew_plan::would_board(army, &situation.enemy, profiles, carrier, type_id)
+        {
             continue;
         }
         let mut with = army.clone();
@@ -505,6 +544,18 @@ fn seat_worth(
         }
     }
     best
+}
+
+/// What its army may be worth before its factories stop building land units
+/// that neither reach the enemy nor have transports to carry them: the
+/// usual [`FERRY_ARMY`], or with no way over the water at all
+/// (`StrandedArmy=`), what it may keep to guard its home.
+pub(crate) fn home_army_most(situation: &Situation) -> i64 {
+    if situation.stranded_army > 0 {
+        situation.stranded_army
+    } else {
+        FERRY_ARMY
+    }
 }
 
 /// The commander's production plan.
@@ -612,23 +663,7 @@ pub(crate) fn plan(
     // Infantry the barracks may build for the carriers that fire with it
     // aboard, and what each costs.
     let crew: Vec<(InternedId, i32)> = if tuning.fill_carriers && factories.barracks > 0 {
-        rules
-            .type_array_ids(ObjectCategory::Infantry)
-            .iter()
-            .filter_map(|id| {
-                let object = rules.object_in_category(ObjectCategory::Infantry, id)?;
-                let type_id = sim.interner().get(&object.id)?;
-                (profiles.get(type_id)?.kind == Kind::Infantry
-                    && object.build_limit > CREW_BUILD_LIMIT
-                    && buildable(sim, rules, owner, object))
-                .then(|| {
-                    (
-                        type_id,
-                        cost_of(sim.interner(), sim.houses(), owner, object, rules),
-                    )
-                })
-            })
-            .collect()
+        super::crew_plan::crew_types(sim, rules, owner, profiles)
     } else {
         Vec::new()
     };
@@ -653,6 +688,14 @@ pub(crate) fn plan(
         .filter_map(|name| sim.interner().get(name))
         .collect();
     let mut best_vehicle: i128 = 0;
+    // `SaveForBest=`: not while it defends its base or makes its last stand.
+    let save_for_best = if matches!(situation.approach, Approach::Defend | Approach::LastStand) {
+        0
+    } else {
+        tuning.save_for_best
+    };
+    // Each kind's best choice, in slot order.
+    let mut kind_best: [i128; 4] = [0; 4];
     for kind in [
         UnitChoiceKind::Unit,
         UnitChoiceKind::NavalUnit,
@@ -686,7 +729,17 @@ pub(crate) fn plan(
                 .detector
                 .and_then(|detector| profiles.get(detector))
                 .is_some_and(|profile| profile.kind == Kind::Infantry);
-        if infantry_waits && !seats && situation.lift_seats == 0 && !detector_waits {
+        // With `SaveForBest=`, a barracks whose best is worth as much as the
+        // best of the war factory and naval yard does not wait: it decides
+        // once it has weighed its choices.
+        let infantry_saves = save_for_best > 0 && infantry_waits;
+        let mut infantry_waits = infantry_waits;
+        if infantry_waits
+            && !seats
+            && situation.lift_seats == 0
+            && !detector_waits
+            && !infantry_saves
+        {
             continue;
         }
         let category = kind.category();
@@ -791,11 +844,11 @@ pub(crate) fn plan(
                 && !situation.land_reach
                 && !crosses_water(profile)
                 && (!situation.ferry || situation.ferry_full)
-                && army.value > 6000
+                && army.value > home_army_most(situation)
             {
                 continue;
             }
-            if profile.airport_bound && airport_bound >= factories.docks {
+            if profile.airport_bound && (airport_bound >= factories.docks || situation.hold_jets) {
                 continue;
             }
             if !buildable(sim, rules, owner, object) {
@@ -829,11 +882,26 @@ pub(crate) fn plan(
             // A carrier that fires with infantry aboard counts with the
             // infantry it would carry; infantry, in a free seat of one.
             // While seats of its type wait at home, one more counts empty.
-            if (profile.gunner || profile.open_topped)
+            // With `CrewPlan=`, only the infantry that would board it.
+            let crewed = (profile.gunner || profile.open_topped)
                 && !situation.gunner_seats.contains(&type_id)
-                && !situation.rider_seats.contains(&type_id)
+                && !situation.rider_seats.contains(&type_id);
+            let boarding;
+            let crew_for: &[(InternedId, i32)] = if crewed && tuning.crew_plan {
+                boarding = super::crew_plan::boarding_crew(
+                    &army,
+                    &situation.enemy,
+                    profiles,
+                    type_id,
+                    &crew,
+                );
+                &boarding
+            } else {
+                &crew
+            };
+            if crewed
                 && let Some((value, member)) = crewed_worth(
-                    &army, situation, base, type_id, profile, cost, &crew, profiles,
+                    &army, situation, base, type_id, profile, cost, crew_for, profiles,
                 )
                 && value > entry.0
             {
@@ -841,8 +909,9 @@ pub(crate) fn plan(
             }
             if seats
                 && profile.kind == Kind::Infantry
-                && let Some((value, carrier)) =
-                    seat_worth(&army, situation, base, type_id, profile, cost, profiles)
+                && let Some((value, carrier)) = seat_worth(
+                    &army, situation, base, type_id, profile, cost, profiles, tuning,
+                )
                 && value > 0
                 && (value > entry.0 || infantry_waits)
             {
@@ -910,6 +979,14 @@ pub(crate) fn plan(
         if kind == UnitChoiceKind::Unit {
             best_vehicle = scored.first().map_or(0, |entry| entry.0);
         }
+        if infantry_saves {
+            let top = scored.first().map_or(0, |entry| entry.0);
+            if infantry_outranks(top, kind_best[0], kind_best[1]) {
+                infantry_waits = false;
+            } else if !seats && situation.lift_seats == 0 && !detector_waits {
+                continue;
+            }
+        }
         // Infantry worth more in the free seats of the carriers than on foot
         // comes first: they were built to carry it. Past its share, infantry
         // waits while vehicles
@@ -941,6 +1018,8 @@ pub(crate) fn plan(
             }
         }
         let best = scored.first().map_or(0, |entry| entry.0);
+        kind_best[kind_slot(kind)] = best;
+        scored.retain(|entry| kept_for_best(best, entry.0, save_for_best));
         let mut list: Vec<i32> = mcv
             .into_iter()
             .chain(engineer)
@@ -1030,6 +1109,19 @@ pub(crate) fn plan(
             UnitChoiceKind::Aircraft => plan.aircraft = list,
         }
     }
+    // One queue for war factory and naval yard (no NPatch): with
+    // `SaveForBest=`, the list whose best is worth less than that share of
+    // the other's keeps only what the house needs.
+    if save_for_best > 0 && !rules.npatch() {
+        let (unit_best, naval_best) = (kind_best[0], kind_best[1]);
+        if !kept_for_best(unit_best, naval_best, save_for_best) {
+            plan.naval.truncate(usize::from(plan.lead[1]));
+            plan.near[1] = 0;
+        } else if !kept_for_best(naval_best, unit_best, save_for_best) {
+            plan.unit.truncate(usize::from(plan.lead[0]));
+            plan.near[0] = 0;
+        }
+    }
     // One queue for war factory and naval yard (no NPatch): transports
     // first, then ships while they are short of their share of what the two
     // factories built that still stands.
@@ -1062,3 +1154,7 @@ pub(crate) fn plan(
     }
     (plan, notes)
 }
+
+#[cfg(all(test, tests_sim_commander))]
+#[path = "production_tests.rs"]
+mod tests;

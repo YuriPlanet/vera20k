@@ -279,3 +279,27 @@ fn selling_installed_turret_upgrade_drops_the_counted_stack_after_one_refund() {
     assert_eq!(sim.houses[&owner].economy().credits(), credited);
     assert_eq!(sim.next_stable_object_id(), next_id);
 }
+
+#[test]
+fn phobos_restricted_plant_multiplies_the_refund_factory_factor() {
+    use crate::rules::ruleset::HouseCostFactors;
+    use crate::util::native_x87::NativeF32Bits;
+
+    let (sim, rules, owner) = sale_world();
+    let object = rules.object("HOST").unwrap();
+    let factors = HouseCostFactors {
+        country: [NativeF32Bits::ONE; 5],
+        factory_plant: [NativeF32Bits::from_bits(0.5_f32.to_bits()); 5],
+        // A restricted plant that halves this target's cost.
+        restricted_factory_plant: NativeF32Bits::from_bits(0.5_f32.to_bits()),
+    };
+    let refund = super::type_refund(
+        &rules,
+        object,
+        &sim.houses[&owner],
+        &factors,
+        sim.session.rule_policy(),
+        true,
+    );
+    assert_eq!(refund, 200, "800 cost * 0.5 plant * 0.5 restricted plant");
+}

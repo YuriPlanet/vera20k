@@ -220,6 +220,7 @@ export const DEMO_RULE_TAG_LOCALIZATIONS: Record<string, { th: string; vi: strin
   '90 FPS Fast': { th: 'ความเร็วสูง 90 FPS', vi: 'Tốc độ cao 90 FPS' },
   'MCV Repacks': { th: 'พับรถฐาน MCV ได้', vi: 'Thu gọn được MCV' },
   'Password Required': { th: 'ต้องใช้รหัสผ่าน', vi: 'Yêu cầu mật khẩu' },
+  'In Progress': { th: 'กำลังแข่งขัน', vi: 'Đang diễn ra' },
   'Watching Off': { th: 'ปิดการเข้าชม', vi: 'Tắt khán giả' },
   'Mod: Mental Omega 3.3.6': { th: 'ม็อด: Mental Omega 3.3.6', vi: 'Mod: Mental Omega 3.3.6' },
   'Ares On': { th: 'เปิดส่วนเสริม Ares', vi: 'Bật Ares' },
@@ -469,6 +470,8 @@ export function mapLiveChannelToRoom(ch: LobbyChannelSummary): RoomSummary {
     locked,
     ranked,
     watching: 'Allowed',
+    otherVersion: Boolean(ch.other_version),
+    version: ch.version ?? null,
     mod: null,
     odds: `${ch.users}/${ch.max_users} seated`,
     oddsZh: `已就座 ${ch.users}/${ch.max_users}`,
@@ -523,7 +526,7 @@ export function mapLiveMatchToRoom(m: LobbyMatchSummary, status: 'watch' | 'runn
   const title = m.name || rawMap || `Match ${m.match_id.slice(0, 6)}`;
   return {
     id: m.match_id,
-    roomId: m.room_id ?? null,
+    roomId: m.room_id?.trim() || null,
     status,
     mapId,
     rawMapName: rawMap || undefined,
@@ -546,25 +549,60 @@ export function mapLiveMatchToRoom(m: LobbyMatchSummary, status: 'watch' | 'runn
     region: 'VERA',
     locked: Boolean(m.keyed),
     ranked: false,
-    watching: status === 'watch' ? 'Live Relay' : 'Private',
+    watching: status === 'watch' ? 'Live Relay' : m.other_version ? 'Other Version' : 'Private',
+    otherVersion: Boolean(m.other_version),
+    version: m.version ?? null,
     mod: null,
     odds: status === 'watch' ? `${m.watchers ?? 0}/${m.max_watchers ?? 16} watching` : 'In Progress',
     oddsZh: status === 'watch' ? `${m.watchers ?? 0}/${m.max_watchers ?? 16} 观战中` : '对战进行中',
     oddsDe: status === 'watch' ? `${m.watchers ?? 0}/${m.max_watchers ?? 16} schauen zu` : 'Läuft',
     rules: [
-      rawMap ? `Map: ${rawMap}` : 'Live Relay Match',
+      rawMap ? `Map: ${rawMap}` : status === 'watch' ? 'Live Relay Match' : 'Match in Progress',
       `Mode: ${m.mode || 'Battle'}`,
-      m.delay_seconds ? `Delay: ${m.delay_seconds}s` : 'Real-Time (0s delay)',
+      status === 'watch'
+        ? m.delay_seconds
+          ? `Delay: ${m.delay_seconds}s`
+          : 'Real-Time (0s delay)'
+        : m.other_version
+          ? m.version
+            ? `Other Version (v${m.version})`
+            : 'Other Version'
+          : m.keyed
+            ? 'Password Required'
+            : 'In Progress',
+      ...(status === 'watch' && m.keyed ? ['Password Required'] : []),
     ],
     rulesZh: [
-      rawMap ? `地图：${rawMap}` : '直播中继对局',
+      rawMap ? `地图：${rawMap}` : status === 'watch' ? '直播中继对局' : '进行中的对局',
       `模式：${localizeGameModeLabel(m.mode || 'Battle', 'zh-CN')}`,
-      m.delay_seconds ? `延迟：${m.delay_seconds}秒` : '实时零延迟',
+      status === 'watch'
+        ? m.delay_seconds
+          ? `延迟：${m.delay_seconds}秒`
+          : '实时零延迟'
+        : m.other_version
+          ? m.version
+            ? `不同版本 (v${m.version})`
+            : '不同版本'
+          : m.keyed
+            ? '需要密码'
+            : '对战进行中',
+      ...(status === 'watch' && m.keyed ? ['需要密码'] : []),
     ],
     rulesDe: [
-      rawMap ? `Karte: ${rawMap}` : 'Live-Relay-Match',
+      rawMap ? `Karte: ${rawMap}` : status === 'watch' ? 'Live-Relay-Match' : 'Laufendes Match',
       `Modus: ${localizeGameModeLabel(m.mode || 'Battle', 'de')}`,
-      m.delay_seconds ? `Verzögerung: ${m.delay_seconds} s` : 'Echtzeit (0 s Verzögerung)',
+      status === 'watch'
+        ? m.delay_seconds
+          ? `Verzögerung: ${m.delay_seconds} s`
+          : 'Echtzeit (0 s Verzögerung)'
+        : m.other_version
+          ? m.version
+            ? `Andere Version (v${m.version})`
+            : 'Andere Version'
+          : m.keyed
+            ? 'Passwort erforderlich'
+            : 'Läuft',
+      ...(status === 'watch' && m.keyed ? ['Passwort erforderlich'] : []),
     ],
     previewTeams: [
       { title: 'Team A', titleZh: '队伍 A', titleDe: 'Team A', slots: teamA },
@@ -835,6 +873,7 @@ export function setActiveRoomGameMode(modeId: number): void {
   r.mode = mode.name;
   state.online.room.localMapProbe = null;
   state.online.room.localMapProbeModeId = null;
+  r.allowSpectators = mode.observers_allowed;
   if (mode.requires_bases) r.options.bases = true;
   if (!onlineMode.allowsAi) {
     r.seats = r.seats.filter((s) => !s.isAi);

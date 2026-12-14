@@ -701,7 +701,7 @@ fn hovered_help(
     let help = player
         .or_else(|| {
             over.or(over_preview.then_some(MAP_PREVIEW))
-                .and_then(|id| tooltip_key(view.dialog, id))
+                .and_then(|id| room_help_key(view, id))
                 .and_then(|key| {
                     strings
                         .table()

@@ -77,6 +77,9 @@ pub struct NormalizedSkirmishSlot {
     pub ai_profile: crate::rules::vera_ai::AiProfile,
     /// A replay or comparison may seat the earlier VERA team AI.
     pub previous_vera: bool,
+    /// A bot module plays this computer seat (RFC 0001 6j,
+    /// `SkirmishLaunchSession::bot_seats`).
+    pub bot_seat: bool,
 }
 
 /// One human controlling a launch House.
@@ -965,6 +968,7 @@ pub fn normalized_launch_slots(session: &SkirmishLaunchSession) -> Vec<Normalize
             commander: None,
             ai_profile: crate::rules::vera_ai::AiProfile::Original,
             previous_vera: false,
+            bot_seat: false,
         });
     }
     for (leader, controller) in members {
@@ -993,6 +997,10 @@ pub fn normalized_launch_slots(session: &SkirmishLaunchSession) -> Vec<Normalize
             previous_vera: session
                 .previous_vera_slots
                 .contains(&opponent.raw_slot_index),
+            bot_seat: session
+                .bot_seats()
+                .iter()
+                .any(|seat| seat.raw_slot_index == opponent.raw_slot_index),
         });
     }
     slots
@@ -1092,6 +1100,9 @@ pub fn populate_launch_houses(
             sim.session.game_options().starting_credits,
             sim.session.game_options().tech_level,
         );
+        // VERA: the module claims own which houses bots play
+        // (`seat_bot_houses`, below in the launch); the launch knows it first.
+        house.seat_bot(slot.bot_seat && !slot.is_human);
         // The House constructor builds its whole Supers vector.
         crate::sim::superweapon::construct_house_supers(
             &mut sim.interner,
@@ -1141,7 +1152,13 @@ pub fn populate_launch_houses(
         // CreateHouses688293..6882B9 counts every human node, including
         // observers, before applying Rules[AI].CompEasyBonus to positive AI
         // difficulty values. The unchanged House owner applies its biases.
-        let difficulty = if !slot.is_human && human_count > 1 && rules.general.comp_easy_bonus {
+        // VERA: a bot seat plays the player's economy (RFC 0001 6j), which
+        // takes no step.
+        let difficulty = if !slot.is_human
+            && human_count > 1
+            && rules.general.comp_easy_bonus
+            && !house.bot_uses_player_economy(sim.session.rule_policy())
+        {
             HouseDifficulty::from_native((slot.difficulty as i32 - 1).max(0))
                 .expect("native AI difficulty")
         } else {
@@ -1175,7 +1192,14 @@ pub fn populate_launch_houses(
             if slot.previous_vera {
                 house.keep_team_ai();
             }
-            if house.commander_uses_player_rules(sim.session.rule_policy()) {
+            if house.bot_uses_player_economy(sim.session.rule_policy()) {
+                // A bot seat plays a human's whole row, its delays included.
+                house.play_player_difficulty_row(
+                    &rules.general,
+                    rules.country_difficulty_biases(country_name),
+                    sim.session.rule_policy(),
+                );
+            } else if house.commander_uses_player_rules(sim.session.rule_policy()) {
                 house.set_difficulty_multipliers(
                     HouseDifficulty::Normal,
                     &rules.general,
@@ -1267,7 +1291,8 @@ pub(crate) fn native_ai_opening_grant(coefficient: i32, money: i32) -> i32 {
 /// computes [`native_ai_opening_grant`] and passes the result to
 /// `HouseClass__Add_Credits @ 0x004F9950`. Stock `MultiplayerAICM=400,0,0`
 /// therefore gives a retail Hard AI 5x its balance and leaves Normal/Easy
-/// unchanged. A Brutal VERA commander on player rules skips the grant.
+/// unchanged. A Brutal VERA commander on player rules and a bot seat's
+/// house (RFC 0001 6j) skip the grant.
 ///
 /// Sequencing: `Generate_Starting_Units @ 0x005D6D80` is called earlier in the
 /// same function (`0x00686937`), so the balance multiplied here already carries
@@ -1282,7 +1307,7 @@ pub fn apply_skirmish_ai_opening_credits(
     for house in houses.values_mut() {
         if house.is_human()
             || house.multiplay_passive()
-            || house.commander_uses_player_rules(policy)
+            || house.computer_uses_player_economy(policy)
         {
             continue;
         }

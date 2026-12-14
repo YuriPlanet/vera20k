@@ -75,7 +75,6 @@ pub use crate::sim::overlay_mark_host::RuntimeOverlayError;
 use crate::sim::overlay_mark_host::{OverlayRecalc, SimulationMarkHost};
 use crate::sim::pathfinding::zone_map::ZoneGrid;
 use crate::sim::projectile::ProjectileStore;
-use crate::sim::world::bridge_orchestrator::refresh_bridge_runtime_after_crate_mark;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::wave::WaveStore;
@@ -87,6 +86,7 @@ use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::SimSoundEvent;
 use crate::sim::world::Simulation;
 use crate::sim::world::WorldMap;
+use crate::sim::world::bridge_orchestrator::refresh_bridge_runtime_after_crate_mark;
 use crate::sim::world::cell_grid;
 use crate::sim::world::crate_slot_updates;
 use crate::sim::world::effective_shared_cell_dummy;
@@ -953,7 +953,7 @@ pub(crate) fn construct_runtime_overlay(
     full_rules: &RuleSet,
     overlay_registry: &OverlayTypeRegistry,
     cell: (u16, u16),
-    selected_id: u8,
+    selected_id: crate::rules::overlay_types::OverlayId,
     recalc: OverlayRecalc,
 ) -> Result<AcceptedCellResult, RuntimeOverlayError> {
     let selected_flags = overlay_registry.flags(selected_id).ok_or(
@@ -1055,7 +1055,7 @@ pub(crate) fn construct_runtime_overlay(
 fn crate_cell_identity(
     overlays: Option<&crate::sim::overlay_grid::OverlayGrid>,
     cell: (u16, u16),
-) -> Option<u8> {
+) -> Option<crate::rules::overlay_types::OverlayId> {
     overlays.and_then(|grid| grid.cell(cell.0, cell.1).overlay_id)
 }
 
@@ -1096,7 +1096,7 @@ fn read_crate_mark_fields(
     shared_cell_dummy: &crate::map::resolved_terrain::SharedCellDummy,
     overlays: Option<&crate::sim::overlay_grid::OverlayGrid>,
     cell: (i16, i16),
-) -> (Option<u8>, u8) {
+) -> (Option<crate::rules::overlay_types::OverlayId>, u8) {
     match resolve_crate_mark_cell(
         playfield_bounds,
         playfield_size_height,
@@ -1417,7 +1417,7 @@ pub(crate) mod tests {
         rules: &RuleSet,
         registry: &OverlayTypeRegistry,
         cell: (u16, u16),
-        selected: u8,
+        selected: crate::rules::overlay_types::OverlayId,
     ) -> AcceptedCellResult {
         super::construct_runtime_overlay(
             playfield_bounds,
@@ -1512,8 +1512,9 @@ pub(crate) mod tests {
             let override_section = overrides.iter().find_map(|(candidate, _, section)| {
                 (usize::from(*candidate) == id).then_some(*section)
             });
-            let default_low_bridge = crate::rules::overlay_types::is_bridge_overlay_index(id as u8)
-                && !crate::rules::overlay_types::is_high_bridge_index(id as u8);
+            let default_low_bridge =
+                crate::rules::overlay_types::is_bridge_overlay_index(id as u16)
+                    && !crate::rules::overlay_types::is_high_bridge_index(id as u16);
             let section = override_section.or(default_low_bridge.then_some("Land=Road\n"));
             if let Some(section) = section {
                 writeln!(&mut ini_text, "[{name}]").unwrap();

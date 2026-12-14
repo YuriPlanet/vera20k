@@ -1,0 +1,414 @@
+//! The anti-aircraft ships and the idle navy's anchorage
+//! (`AirGuardShips=`), on a coast: land west of x=30 and east of x=50,
+//! water between. No frame is advanced.
+use super::*;
+use crate::map::entities::EntityCategory;
+use crate::rules::ruleset::RuleSet;
+use crate::sim::arena_fixture::{clear_ground_ini, flood, rival_arena_with_size};
+use crate::sim::combat::TargetKind;
+use crate::sim::command::Command;
+use crate::sim::vera_commander::Dice;
+use crate::sim::vera_commander::army::tests::{engineer_at, huts_view};
+use crate::sim::vera_commander::army::{lead_navy, think};
+use crate::sim::vera_commander::model::{Kind, toward};
+use crate::sim::vera_commander::view::Remembered;
+
+/// A power plant; an Aegis-like cruiser that hits only aircraft and a
+/// destroyer-like ship that hits only the ground; a Kirov-like bomber.
+const RULES: &str = "\
+[Countries]
+0=Americans
+1=Russians
+[BuildingTypes]
+0=POWR
+[VehicleTypes]
+0=AEGIS
+1=DEST
+[AircraftTypes]
+0=ZEP
+[Warheads]
+0=AP
+1=FlakWH
+[POWR]
+Strength=750
+Cost=800
+[AEGIS]
+Strength=800
+Armor=heavy
+Cost=1000
+Speed=6
+Naval=yes
+MovementZone=Water
+SpeedType=Float
+Primary=Medusa
+[DEST]
+Strength=800
+Armor=heavy
+Cost=1000
+Speed=6
+Naval=yes
+MovementZone=Water
+SpeedType=Float
+Primary=Gun
+[ZEP]
+Strength=2000
+Armor=heavy
+Cost=2000
+Speed=2
+Primary=Gun
+[Medusa]
+Damage=60
+ROF=20
+Range=12
+Projectile=FlakProj
+Warhead=FlakWH
+[Gun]
+Damage=90
+ROF=65
+Range=8
+Projectile=Cannon
+Warhead=AP
+[Cannon]
+AG=yes
+[FlakProj]
+AA=yes
+AG=no
+[AP]
+Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
+[FlakWH]
+Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
+";
+
+const SIZE: u16 = 80;
+
+struct Arena {
+    sim: Simulation,
+    rules: RuleSet,
+    profiles: Profiles,
+    enemy: InternedId,
+}
+
+fn arena() -> Arena {
+    let rules = RuleSet::from_ini(&clear_ground_ini(RULES)).unwrap();
+    let mut sim = rival_arena_with_size(&rules, 5, SIZE);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    flood(
+        &mut sim,
+        &rules,
+        SIZE,
+        (0..SIZE).flat_map(|y| (30..=50).map(move |x| (x, y))),
+    );
+    let profiles = Profiles::new(sim.interner(), &rules);
+    let enemy = sim.interner().get("Americans").unwrap();
+    Arena {
+        sim,
+        rules,
+        profiles,
+        enemy,
+    }
+}
+
+impl Arena {
+    fn key(&self, name: &str) -> InternedId {
+        self.sim.interner().get(name).unwrap()
+    }
+
+    fn own(&self, id: u64, name: &str, kind: Kind, cell: (u16, u16)) -> Own {
+        let type_id = self.key(name);
+        Own {
+            type_id,
+            kind,
+            hp: self.profiles.get(type_id).unwrap().hp,
+            category: if kind.building() {
+                EntityCategory::Structure
+            } else {
+                EntityCategory::Unit
+            },
+            ..engineer_at(id, cell)
+        }
+    }
+
+    /// Two power plants on the west shore; two cruisers and five
+    /// destroyers out on the water.
+    fn view(&self) -> View {
+        let mut own = vec![
+            self.own(1, "POWR", Kind::Building, (20, 20)),
+            self.own(2, "POWR", Kind::Building, (26, 40)),
+        ];
+        own.push(self.own(3, "AEGIS", Kind::Naval, (46, 16)));
+        own.push(self.own(4, "AEGIS", Kind::Naval, (47, 16)));
+        for (id, y) in [(5, 38), (6, 39), (7, 40), (8, 41), (9, 42)] {
+            own.push(self.own(id, "DEST", Kind::Naval, (44, y)));
+        }
+        let mut view = huts_view(3000, own, Vec::new());
+        view.enemies = vec![self.enemy];
+        view.base_center = (20, 20);
+        view.map_size = (SIZE, SIZE);
+        view
+    }
+
+    /// A Kirov of the enemy's last seen at `cell`.
+    fn kirov_memory(&self, cell: (u16, u16)) -> Memory {
+        let mut memory = Memory::default();
+        memory.objects.insert(
+            60,
+            Remembered {
+                owner: self.enemy,
+                type_id: self.key("ZEP"),
+                cell,
+                hp: 2000,
+                seen: 2900,
+                building: false,
+                lost: false,
+                cargo: Vec::new(),
+            },
+        );
+        memory
+    }
+
+    /// An enemy power plant on the east shore.
+    fn remember_plant(&self, memory: &mut Memory) {
+        memory.objects.insert(
+            70,
+            Remembered {
+                owner: self.enemy,
+                type_id: self.key("POWR"),
+                cell: (54, 20),
+                hp: 750,
+                seen: 2900,
+                building: true,
+                lost: false,
+                cargo: Vec::new(),
+            },
+        );
+    }
+
+    fn guard(
+        &self,
+        view: &View,
+        memory: &Memory,
+        tuning: &BrainTuning,
+    ) -> (Vec<u64>, Vec<Command>) {
+        let naval: Vec<&Own> = view
+            .army()
+            .filter(|unit| unit.kind == Kind::Naval)
+            .collect();
+        let mut orders = Orders::new(view.owner, u64::from(view.frame), view.frame);
+        let kept = post_air_guard_ships(
+            &self.sim,
+            view,
+            memory,
+            &self.profiles,
+            tuning,
+            &mut ArmyState::default(),
+            &mut orders,
+            &naval,
+            &mut Vec::new(),
+        );
+        (kept, commands(orders))
+    }
+
+    fn think(&self, view: &View, memory: &Memory, tuning: &BrainTuning) -> Vec<Command> {
+        let mut orders = Orders::new(view.owner, u64::from(view.frame), view.frame);
+        think(
+            &self.sim,
+            &self.rules,
+            view,
+            memory,
+            &self.profiles,
+            tuning,
+            &mut ArmyState::default(),
+            &mut orders,
+            &[],
+            &mut Dice::new(1),
+            &mut Vec::new(),
+        );
+        commands(orders)
+    }
+
+    /// The water a ship at `from` reaches nearest `cell`.
+    fn water(&self, from: (u16, u16), cell: (u16, u16)) -> (u16, u16) {
+        reachable_near(&self.sim, MovementZone::Water, from, cell, 14).unwrap()
+    }
+}
+
+fn commands(orders: Orders) -> Vec<Command> {
+    orders
+        .groups
+        .into_iter()
+        .flatten()
+        .map(|envelope| envelope.payload)
+        .collect()
+}
+
+/// The cells `unit` was sent to attack-move to.
+fn sent_to(commands: &[Command], unit: u64) -> Vec<(u16, u16)> {
+    commands
+        .iter()
+        .filter_map(|command| match command {
+            Command::AttackMove {
+                entity_id,
+                destination: Some(TargetKind::Cell(x, y)),
+                ..
+            } if *entity_id == unit => Some((*x, *y)),
+            _ => None,
+        })
+        .collect()
+}
+
+fn quiet() -> BrainTuning {
+    BrainTuning {
+        keep_scouting: false,
+        search_map: false,
+        hunt_exposed: false,
+        air_guard_percent: 100,
+        ..BrainTuning::default()
+    }
+}
+
+fn on() -> BrainTuning {
+    BrainTuning {
+        air_guard_ships: true,
+        ..quiet()
+    }
+}
+
+/// The exact branch: only ships that hit the remembered aircraft are kept,
+/// worth their share of them and at most a third of the navy, by the
+/// building nearest where it last saw one; with the key off, none.
+#[test]
+fn a_remembered_kirov_keeps_the_cruisers_by_the_building_it_came_at() {
+    let arena = arena();
+    let view = arena.view();
+    // A Kirov last seen south-east of the second power plant.
+    let memory = arena.kirov_memory((30, 50));
+    let (kept, commands) = arena.guard(&view, &memory, &on());
+    // A Kirov ($2,000) wants both cruisers ($2,000; a third of the $7,000
+    // navy is $2,310); the destroyers, nearer the plant, hit no aircraft.
+    assert_eq!(kept, vec![3, 4]);
+    let post = arena.water((46, 16), (26, 40));
+    assert_eq!(sent_to(&commands, 3), vec![post]);
+    assert!(distance_sq(post, (26, 40)) <= 6 * 6, "{post:?}");
+    for destroyer in 5..=9 {
+        assert!(sent_to(&commands, destroyer).is_empty());
+    }
+    // Off, and on with no aircraft remembered or one remembered far away,
+    // no ship is kept.
+    for (tuning, memory) in [
+        (quiet(), memory.clone()),
+        (on(), Memory::default()),
+        (on(), arena.kirov_memory((75, 75))),
+    ] {
+        let (kept, commands) = arena.guard(&view, &memory, &tuning);
+        assert!(kept.is_empty(), "{kept:?}");
+        assert!(commands.is_empty(), "{commands:?}");
+    }
+}
+
+/// The exact branch: a navy with nothing to attack waits on the side of
+/// its base towards the aircraft it remembers, not at the water nearest
+/// the base's middle.
+#[test]
+fn an_idle_navy_waits_on_the_side_towards_the_threat() {
+    let arena = arena();
+    let view = arena.view();
+    let memory = arena.kirov_memory((30, 50));
+    let idle = |tuning: &BrainTuning| {
+        let naval: Vec<&Own> = view
+            .army()
+            .filter(|unit| unit.kind == Kind::Naval)
+            .collect();
+        let mut orders = Orders::new(view.owner, u64::from(view.frame), view.frame);
+        lead_navy(
+            &arena.sim,
+            &arena.rules,
+            &view,
+            &memory,
+            &arena.profiles,
+            tuning,
+            &mut ArmyState::default(),
+            &mut orders,
+            &naval,
+            &[],
+            &[],
+            &mut Vec::new(),
+        );
+        sent_to(&commands(orders), 3)
+    };
+    let middle = arena.water((46, 16), (20, 20));
+    let side = arena.water((46, 16), toward((20, 20), (30, 50), 13));
+    assert_ne!(middle, side);
+    assert_eq!(idle(&quiet()), vec![middle]);
+    assert_eq!(idle(&on()), vec![side]);
+    // Remembered aircraft within reach take precedence over a closer enemy building.
+    let powr = arena.sim.interner().get("POWR").unwrap();
+    let near_building = [(99, (25, 20), powr)];
+    assert_eq!(
+        threat_from(&view, &memory, &arena.profiles, &on(), &near_building),
+        Some((30, 50)),
+        "remembered aircraft within reach beat a closer enemy building"
+    );
+    assert_eq!(
+        threat_from(&view, &Memory::default(), &arena.profiles, &on(), &near_building),
+        Some((25, 20)),
+        "without remembered aircraft, fall back to the nearest enemy building"
+    );
+}
+
+/// Through a whole think: with the key, the cruisers keep to the water by
+/// the plant the Kirov came at while the destroyers attack the enemy plant
+/// across the water; without it, all go.
+#[test]
+fn through_a_think_the_cruisers_stay_home_and_the_destroyers_attack() {
+    let arena = arena();
+    let view = arena.view();
+    let mut memory = arena.kirov_memory((30, 50));
+    arena.remember_plant(&mut memory);
+    let target = reachable_near(&arena.sim, MovementZone::Water, (44, 40), (54, 20), 6).unwrap();
+    let post = arena.water((46, 16), (26, 40));
+    let commands = arena.think(&view, &memory, &on());
+    for cruiser in [3, 4] {
+        assert_eq!(sent_to(&commands, cruiser), vec![post], "{commands:?}");
+    }
+    for destroyer in 5..=9 {
+        assert_eq!(sent_to(&commands, destroyer), vec![target], "{commands:?}");
+    }
+    let commands = arena.think(&view, &memory, &quiet());
+    for ship in 3..=9 {
+        assert_eq!(sent_to(&commands, ship), vec![target], "{commands:?}");
+    }
+}
+
+/// The exact branch: the cruisers it keeps are worth at most a third of
+/// its navy. With two destroyers left, a third of the $4,000 navy is
+/// $1,320: one cruiser stays for the $2,000 Kirov, not both.
+#[test]
+fn the_cruisers_kept_are_worth_at_most_a_third_of_the_navy() {
+    let arena = arena();
+    let mut view = arena.view();
+    view.own.retain(|own| own.id < 7);
+    let memory = arena.kirov_memory((30, 50));
+    let (kept, commands) = arena.guard(&view, &memory, &on());
+    assert_eq!(kept, vec![3]);
+    assert!(sent_to(&commands, 4).is_empty(), "{commands:?}");
+}
+
+/// Through a whole think: with the smaller navy one cruiser keeps to the
+/// water by the plant the Kirov came at, and the other goes with the
+/// destroyers.
+#[test]
+fn through_a_think_a_small_navy_keeps_one_cruiser_home() {
+    let arena = arena();
+    let mut view = arena.view();
+    view.own.retain(|own| own.id < 7);
+    let mut memory = arena.kirov_memory((30, 50));
+    arena.remember_plant(&mut memory);
+    let target = reachable_near(&arena.sim, MovementZone::Water, (44, 40), (54, 20), 6).unwrap();
+    let post = arena.water((46, 16), (26, 40));
+    let commands = arena.think(&view, &memory, &on());
+    assert_eq!(sent_to(&commands, 3), vec![post], "{commands:?}");
+    for ship in [4, 5, 6] {
+        assert_eq!(sent_to(&commands, ship), vec![target], "{commands:?}");
+    }
+}

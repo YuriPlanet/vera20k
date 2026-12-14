@@ -37,6 +37,10 @@ pub struct Channel {
     /// sends it.
     #[serde(default, skip_serializing)]
     pub id: String,
+    #[serde(default, skip_serializing)]
+    pub other_version: bool,
+    #[serde(default, skip_serializing)]
+    pub version: Option<String>,
 }
 
 // Optional display data must never prevent listing or joining a room with an
@@ -86,6 +90,8 @@ impl From<WolChannel> for Channel {
             ex_info: channel.ex_info,
             summary: None,
             id: channel.id,
+            other_version: false,
+            version: None,
         }
     }
 }
@@ -104,6 +110,8 @@ impl From<Channel> for WolChannel {
             ex_info: channel.ex_info,
             summary: channel.summary,
             id: channel.id,
+            other_version: channel.other_version,
+            version: channel.version,
         }
     }
 }
@@ -166,6 +174,11 @@ pub struct Options {
     /// lobbies before it refuse the field. Guests have no use for it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub watching: Option<String>,
+    /// The host's Auto-ready (docs/en/lobby-protocol.md "Auto-ready"):
+    /// `false` while each guest accepts by hand, sent only then and only to
+    /// a lobby that lists `auto_ready_option`. Missing is on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_ready: Option<bool>,
 }
 
 impl Options {
@@ -290,6 +303,10 @@ pub struct RunningMatch {
     /// it is open again; a lobby from before it names none.
     #[serde(default)]
     pub room_id: Option<String>,
+    #[serde(default)]
+    pub other_version: bool,
+    #[serde(default)]
+    pub version: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -311,6 +328,12 @@ pub struct Match {
     pub summary: Option<WolRoomSummary>,
     #[serde(default)]
     pub room_id: Option<String>,
+    #[serde(default)]
+    pub keyed: bool,
+    #[serde(default)]
+    pub other_version: bool,
+    #[serde(default)]
+    pub version: Option<String>,
 }
 
 fn listed_count<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<u8>, D::Error> {
@@ -340,8 +363,10 @@ impl From<Match> for WolMatch {
             names: value.names,
             summary,
             watchable: true,
-            keyed: false,
+            keyed: value.keyed,
             room_id: value.room_id.unwrap_or_default(),
+            other_version: false,
+            version: None,
         }
     }
 }
@@ -359,6 +384,8 @@ impl From<RunningMatch> for WolMatch {
             watchable: false,
             keyed: value.keyed,
             room_id: value.room_id.unwrap_or_default(),
+            other_version: value.other_version,
+            version: value.version,
         }
     }
 }
@@ -591,10 +618,18 @@ mod tests {
         let old: MatchList = serde_json::from_value(json!({"matches": []})).unwrap();
         assert!(old.running.is_empty());
         let list: MatchList = serde_json::from_value(json!({
-            "matches": [],
+            "matches": [{"match_id":"pw-live","name":"Secret Match","map":"Snow Valley","watchers":1,"max_watchers":10,"keyed":true}],
             "running": [{"match_id":"locked","name":"Locked Room","map":"Snow Valley","keyed":true}]
         }))
         .unwrap();
+        let watchable: Vec<WolMatch> = list.matches.into_iter().map(Into::into).collect();
+        assert_eq!(
+            watchable
+                .iter()
+                .map(|watch| (watch.match_id.as_str(), watch.watchable, watch.keyed))
+                .collect::<Vec<_>>(),
+            [("pw-live", true, true)]
+        );
         let running: Vec<WolMatch> = list.running.into_iter().map(Into::into).collect();
         assert_eq!(
             running
@@ -693,7 +728,31 @@ mod tests {
             campaign: None,
             seed: Some(0),
             watching: None,
+            auto_ready: None,
         }
+    }
+
+    /// The host's Auto-ready rides at the top of the options only while off;
+    /// options without it read as on, as before the switch.
+    #[test]
+    fn auto_ready_is_sent_only_while_off() {
+        let mut options = room(
+            1,
+            map("test.map", 4, true, "0".repeat(32)),
+            vec![human(0, LaunchTeam::None), human(1, LaunchTeam::None)],
+            Vec::new(),
+            Default::default(),
+        );
+        let on = serde_json::to_value(&options).unwrap();
+        assert!(on.get("auto_ready").is_none(), "{on}");
+        options.auto_ready = Some(false);
+        let off = serde_json::to_value(&options).unwrap();
+        assert_eq!(off["auto_ready"], serde_json::json!(false));
+        assert!(off["launch"]["options"].get("auto_ready").is_none());
+        let read: Options = serde_json::from_value(off).unwrap();
+        assert_eq!(read.auto_ready, Some(false));
+        let read: Options = serde_json::from_value(on).unwrap();
+        assert_eq!(read.auto_ready, None);
     }
 
     #[test]
