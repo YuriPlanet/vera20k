@@ -105,6 +105,12 @@ pub(crate) fn need(
             .iter()
             .any(|id| id.eq_ignore_ascii_case(&object_type.id));
     }
+    if biggest == 0
+        && let Some(index) = super::wanted_from(sim, rules, view, &rules.build_power_types)
+        && let Some(plant) = rules.building_type_at(index)
+    {
+        biggest = plant.power.max(0);
+    }
     let low = output < drain && drain != 0;
     let first_refineries = if slave_miners { 1 } else { 2 };
     let plants = if war_factories == 0 || refineries < first_refineries {

@@ -900,7 +900,7 @@ fn scout_turn_back_keeps_a_turned_back_scout_home_a_while() {
             tuning,
             state,
             &mut orders,
-            &[&scout_unit],
+            &[&view.own[0]],
             &[],
             &[(40, 40)],
             Some((40, 40)),
@@ -958,6 +958,36 @@ fn scout_turn_back_keeps_a_turned_back_scout_home_a_while() {
             assert!(order.is_some_and(|to| to != rally), "{order:?}");
         }
     }
+
+    // With `NextGen=` (stall detection active), a scout that turns back near
+    // the rally point must not falsely trigger a stall when its wait ends.
+    let next_gen = BrainTuning {
+        next_gen: true,
+        scout_turn_back: 1500,
+        ..BrainTuning::default()
+    };
+    let near_scout = Own {
+        cell: (14, 14),
+        ..scout_unit.clone()
+    };
+    let mut near_rally = huts_view(100, vec![near_scout], Vec::new());
+    near_rally.map_size = (64, 64);
+    let mut state = ArmyState {
+        rally,
+        scout: Some(1),
+        scout_cell: (40, 40),
+        scout_frame: 50,
+        ..ArmyState::default()
+    };
+    near_rally.seen = vec![seen_tank()];
+    assert_eq!(think(&next_gen, &mut state, &near_rally), Some(rally));
+    // Wait ends while scout stands at rally: no false stall, scout stays assigned.
+    near_rally.frame = 100 + 1500;
+    near_rally.own[0].cell = rally;
+    near_rally.seen.clear();
+    let order = think(&next_gen, &mut state, &near_rally);
+    assert_eq!(state.scout, Some(1));
+    assert!(order.is_some_and(|to| to != rally), "{order:?}");
 }
 
 /// The same with the enemy base known: a scout out watching the map that

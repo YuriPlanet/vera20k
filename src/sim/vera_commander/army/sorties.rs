@@ -116,6 +116,18 @@ pub(super) fn plan<'a>(
         options.push((whole * 100 / (60 + distance), object, worth, sortie));
     }
     options.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.id.cmp(&b.1.id)));
+    // Pre-collect remembered anti-aircraft objects once instead of scanning
+    // all enemy memory per candidate target.
+    let anti_air: Vec<((u16, u16), InternedId, &Profile, i32)> = memory
+        .objects
+        .values()
+        .filter_map(|other| {
+            let profile = profiles.get(other.type_id)?;
+            profile
+                .hits_air()
+                .then_some((other.cell, other.type_id, profile, other.hp))
+        })
+        .collect();
     let mut best: Option<(i64, StrikePlan<'a>)> = None;
     for &(_, object, worth, sortie) in options.iter().take(PLAN_TARGETS) {
         // A unit moves: the strike is sent at it straight, as the engine
@@ -145,7 +157,7 @@ pub(super) fn plan<'a>(
             continue;
         };
         let over = over_target(
-            memory,
+            &anti_air,
             profiles,
             &air,
             air_hp,
@@ -201,7 +213,7 @@ fn broken(worth: i64, sortie: i64, hp: i64) -> i64 {
 /// anti-aircraft gun it remembers in reach of `to` takes while the strike
 /// stays over it.
 fn over_target(
-    memory: &Memory,
+    anti_air: &[((u16, u16), InternedId, &Profile, i32)],
     profiles: &Profiles,
     air: &Force,
     air_hp: i64,
@@ -210,19 +222,15 @@ fn over_target(
 ) -> i64 {
     const COVER_RADIUS_MAX: i32 = 512;
     let mut cover = Force::default();
-    for other in memory.objects.values() {
-        if let Some(profile) = profiles.get(other.type_id)
-            && profile.hits_air()
-        {
-            let range = if air_lessons {
-                profile.air_range
-            } else {
-                profile.range
-            };
-            let reach = range.clamp(0, COVER_RADIUS_MAX) + 1;
-            if distance_sq(other.cell, to) <= reach * reach {
-                cover.add(other.type_id, profile, other.hp);
-            }
+    for &(cell, type_id, profile, hp) in anti_air {
+        let range = if air_lessons {
+            profile.air_range
+        } else {
+            profile.range
+        };
+        let reach = range.clamp(0, COVER_RADIUS_MAX) + 1;
+        if distance_sq(cell, to) <= reach * reach {
+            cover.add(type_id, profile, hp);
         }
     }
     cover.anti_air_vs(air, profiles) * DWELL_FRAMES / air_hp.max(1)
@@ -238,9 +246,14 @@ pub(super) fn launch(
     plan: &StrikePlan<'_>,
 ) {
     state.strike_target = Some(plan.target.id);
-    let from = centroid(ready).unwrap_or(plan.target.cell);
-    match plan.way.next_from(from, TURN_NEAR) {
-        Some(turn) if turn != plan.target.cell => orders.move_to(state, ready, turn),
+    match plan.way.turns.first().copied() {
+        Some(turn) if turn != plan.target.cell => {
+            if tuning.air_lessons {
+                orders.strike_move(state, ready, turn);
+            } else {
+                orders.move_to(state, ready, turn);
+            }
+        }
         _ if tuning.air_lessons => orders.strike(state, ready, plan.target),
         _ => orders.attack(state, ready, plan.target),
     }
@@ -305,6 +318,15 @@ pub(super) fn fly(
     orders: &mut Orders<'_>,
     strike: &[&Own],
 ) {
+    // Clear stale `STRIKE_MOVE` once a jet has returned to the ground so a
+    // later airfield death is not counted as an in-flight strike loss.
+    for &unit in strike.iter().filter(|unit| !unit.airborne) {
+        if state.orders.get(&unit.id).is_some_and(|last| {
+            last.kind == STRIKE_MOVE && view.frame.saturating_sub(last.frame) >= 60
+        }) {
+            state.orders.remove(&unit.id);
+        }
+    }
     let mut ways = Ways::default();
     for &unit in strike.iter().filter(|unit| unit.airborne) {
         // Where the target is now: in sight, else where it was last seen
@@ -331,7 +353,7 @@ pub(super) fn fly(
                 ways.next(sim, dangers, profiles, unit, cell)
             };
             if turn != cell {
-                send_on(state, orders, unit, turn);
+                send_on(state, orders, unit, turn, tuning.air_lessons);
                 continue;
             }
             if strikable {
@@ -354,7 +376,8 @@ pub(super) fn fly(
                 let turn = ways.next(sim, dangers, profiles, unit, home);
                 // The last turn is home: from there the engine lands it.
                 if turn != home {
-                    send_on(state, orders, unit, turn);
+                    let strike_move = tuning.air_lessons && state.strike_target.is_some();
+                    send_on(state, orders, unit, turn, strike_move);
                 }
             }
         }
@@ -364,11 +387,21 @@ pub(super) fn fly(
 /// Sends `unit` to `turn`. A jet whose move ended between two thinks
 /// heads for its airfield: the same move is sent again, not taken for one
 /// under way.
-fn send_on(state: &mut ArmyState, orders: &mut Orders<'_>, unit: &Own, turn: (u16, u16)) {
+fn send_on(
+    state: &mut ArmyState,
+    orders: &mut Orders<'_>,
+    unit: &Own,
+    turn: (u16, u16),
+    strike_move: bool,
+) {
     if unit.mission != Some(MissionType::Move) {
         state.orders.remove(&unit.id);
     }
-    orders.move_to(state, &[unit], turn);
+    if strike_move {
+        orders.strike_move(state, &[unit], turn);
+    } else {
+        orders.move_to(state, &[unit], turn);
+    }
 }
 
 /// Where `unit` lands: its airfield, else the middle of the base.

@@ -216,6 +216,10 @@ fn a_reactor_is_not_the_plant_to_cover() {
     // that plant's 200, not the reactor's 2000.
     let (sim, owner) = base(&rules, 2, true, &["NAPOWR", "NANRCT"], 2200, 1950);
     assert_ne!(wanted(&sim, &rules, owner, true), plant(&rules));
+    // Running on a Nuclear Reactor alone still keeps one regular plant's
+    // output (200) in reserve when spare power falls below it.
+    let (sim, owner) = base(&rules, 2, true, &["NANRCT"], 2000, 1900);
+    assert_eq!(wanted(&sim, &rules, owner, true), plant(&rules));
 }
 
 #[test]

@@ -105,6 +105,7 @@ pub(super) const SIEGE_IDLE: u8 = 11;
 pub(super) const GUARD_AREA: u8 = 12;
 pub(super) const WATCH_MOVE: u8 = 13;
 pub(super) const STRIKE_ATTACK: u8 = 14;
+pub(super) const STRIKE_MOVE: u8 = 15;
 
 /// Frames after a retreat before the army sets out again.
 const RETREAT_COOLDOWN: u32 = 450;
@@ -509,6 +510,10 @@ impl<'a> Orders<'a> {
 
     pub(super) fn watch_move(&mut self, state: &mut ArmyState, unit: &Own, cell: (u16, u16)) {
         self.move_with_kind(state, &[unit], WATCH_MOVE, cell);
+    }
+
+    pub(super) fn strike_move(&mut self, state: &mut ArmyState, units: &[&Own], cell: (u16, u16)) {
+        self.move_with_kind(state, units, STRIKE_MOVE, cell);
     }
 
     fn move_with_kind(

@@ -121,6 +121,9 @@ pub(super) fn kite_air(
         let Some(own) = fighting_profile(profiles, unit) else {
             continue;
         };
+        if !own.hits_air() || own.air_range <= KITE_MARGIN {
+            continue;
+        }
         let Some(to) = step_back(own, unit.cell, &fliers) else {
             continue;
         };

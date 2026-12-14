@@ -244,8 +244,8 @@ pub(super) fn note_strike_losses(
         .orders
         .iter()
         .filter(|&(id, order)| {
-            order.kind == STRIKE_ATTACK
-                && order.target == target
+            ((order.kind == STRIKE_ATTACK && order.target == target)
+                || order.kind == STRIKE_MOVE)
                 && frame.saturating_sub(order.frame) < STRIKE_LOSS_FRAMES
                 && !view.own.iter().any(|own| own.id == *id)
         })

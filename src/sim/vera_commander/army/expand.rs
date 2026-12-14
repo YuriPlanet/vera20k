@@ -473,18 +473,34 @@ pub(crate) fn coastal_mcv_site(
     // (`ShorePackCheck=`: to water that comes near the enemy's base).
     let enemy_cell = enemy_home.or_else(|| view.starts.get(1).copied());
     let mut water_reaches_enemy: Vec<(u32, bool)> = Vec::new();
-    let enemy_water_zone =
-        enemy_home
-            .or_else(|| view.starts.get(1).copied())
-            .and_then(|enemy_start| {
-                let water_cell = crate::sim::commander_bridge::nearby_floating_cell(
-                    sim,
-                    (i32::from(enemy_start.0), i32::from(enemy_start.1)),
-                    footprint.0,
-                    footprint.1,
-                )?;
-                water_zone_at(sim, water_cell)
-            });
+    let mut zone_reaches_enemy = |zone: u32| -> bool {
+        match water_reaches_enemy.iter().find(|(z, _)| *z == zone) {
+            Some(&(_, known)) => known,
+            None => {
+                let known = enemy_cell.is_some_and(|enemy| {
+                    reaches(
+                        sim,
+                        Reach::new(MovementZone::Water, zone),
+                        enemy,
+                        ENEMY_WATER_CELLS,
+                    )
+                });
+                water_reaches_enemy.push((zone, known));
+                known
+            }
+        }
+    };
+    let enemy_water_zone = enemy_cell
+        .and_then(|enemy_start| {
+            let water_cell = crate::sim::commander_bridge::nearby_floating_cell(
+                sim,
+                (i32::from(enemy_start.0), i32::from(enemy_start.1)),
+                footprint.0,
+                footprint.1,
+            )?;
+            water_zone_at(sim, water_cell)
+        })
+        .filter(|&zone| !enemy_water_only || zone_reaches_enemy(zone));
 
     let max_sq = max_radius * max_radius;
     let min_x = 2i32;
@@ -533,36 +549,17 @@ pub(crate) fn coastal_mcv_site(
             let Some(water_cell) = shipyard_water_near(sim, rules, cell, footprint) else {
                 return;
             };
+            let water_zone = water_zone_at(sim, water_cell);
+            if enemy_water_only && !water_zone.is_some_and(|z| zone_reaches_enemy(z)) {
+                return;
+            }
             if let Some(zone) = enemy_water_zone
-                && water_zone_at(sim, water_cell) == Some(zone)
+                && water_zone == Some(zone)
             {
                 if better_match {
                     best_matching = Some((d_sq, cell.1, cell.0));
                 }
             } else if better_any {
-                if enemy_water_only {
-                    let Some(zone) = water_zone_at(sim, water_cell) else {
-                        return;
-                    };
-                    let reaches_enemy = match water_reaches_enemy.iter().find(|(z, _)| *z == zone) {
-                        Some(&(_, known)) => known,
-                        None => {
-                            let known = enemy_cell.is_some_and(|enemy| {
-                                reaches(
-                                    sim,
-                                    Reach::new(MovementZone::Water, zone),
-                                    enemy,
-                                    ENEMY_WATER_CELLS,
-                                )
-                            });
-                            water_reaches_enemy.push((zone, known));
-                            known
-                        }
-                    };
-                    if !reaches_enemy {
-                        return;
-                    }
-                }
                 best_any = Some((d_sq, cell.1, cell.0));
             }
         };
@@ -923,8 +920,11 @@ pub(super) fn manage_mcv(
             && let Some(yard_ty) = yard_ty
         {
             let reach = reach_at(sim, MovementZone::Normal, yard.cell);
-            // `ShorePackCheck=`: only while no way by land can be opened.
+            // `ShorePackCheck=`: only while no way by land can be opened. When
+            // `RepairableReach=` is already on, `land_open` already accounts
+            // for breakable walls and repairable low/high bridges accurately.
             let cut_off = !tuning.shore_pack_check
+                || tuning.repairable_reach
                 || enemy_home
                     .is_some_and(|home| !land_way_can_open(sim, view, memory, yard.cell, home));
             if cut_off

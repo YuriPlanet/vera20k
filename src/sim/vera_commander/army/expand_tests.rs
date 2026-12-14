@@ -478,3 +478,68 @@ fn a_yard_packs_up_when_only_the_far_bank_of_a_broken_bridge_is_unseen() {
         "its own end seen with no hut: the far end does not keep the yard"
     );
 }
+
+/// `ShorePackCheck=`: an isolated pond that happens to be the nearest water to
+/// the enemy (15..32 cells away, outside `ENEMY_WATER_CELLS`) must still be
+/// rejected by `coastal_mcv_site(..., enemy_water_only = true)`.
+#[test]
+fn coastal_mcv_site_rejects_a_distant_pond_nearest_the_enemy() {
+    let rules = rules();
+    let mut sim = rival_arena_with_size(&rules, 19, SIZE);
+    // A single pond centered around (30, 40): ~22 cells from ENEMY (52, 40),
+    // inside `nearby_floating_cell`'s 32-cell cap but outside `ENEMY_WATER_CELLS` (14).
+    flood(
+        &mut sim,
+        &rules,
+        SIZE,
+        (36..44).flat_map(|y| (24..34).map(move |x| (x, y))),
+    );
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let owner = sim.interner().get("Russians").unwrap();
+    {
+        let house = sim.houses_mut_for_test().get_mut(&owner).unwrap();
+        house.set_country_for_test(Some(owner));
+        house.set_difficulty_for_test(HouseDifficulty::Hard);
+        house.play_ai_profile(AiProfile::Adaptive, &rules, 0, 0);
+        house.set_base_center_for_test(Some(YARD));
+    }
+    sim.spawn_object("NACNST", "Russians", YARD.0, YARD.1, 0, &rules)
+        .unwrap();
+    let profiles = Profiles::new(sim.interner(), &rules);
+    let view = View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
+    let yard_ty = rules.object("NACNST").unwrap();
+    let reach = reach_at(&sim, MovementZone::Normal, YARD);
+    assert!(
+        coastal_mcv_site(
+            &sim,
+            &view,
+            &rules,
+            reach,
+            None,
+            yard_ty,
+            YARD,
+            35,
+            Some(ENEMY),
+            false,
+        )
+        .is_some(),
+        "without enemy_water_only the distant pond is accepted"
+    );
+    assert_eq!(
+        coastal_mcv_site(
+            &sim,
+            &view,
+            &rules,
+            reach,
+            None,
+            yard_ty,
+            YARD,
+            35,
+            Some(ENEMY),
+            true,
+        ),
+        None,
+        "with enemy_water_only a pond 18+ cells from enemy must be rejected"
+    );
+}

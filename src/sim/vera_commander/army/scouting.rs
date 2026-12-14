@@ -236,6 +236,7 @@ fn turn_back(
     frame: u32,
 ) {
     if turn_back > 0 {
+        progress.unit = None;
         progress.stalled = Some((scout, place, frame.saturating_add(turn_back)));
     }
 }

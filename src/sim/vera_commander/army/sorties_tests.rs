@@ -592,7 +592,7 @@ fn air_routes_and_air_lessons_work_together() {
         hp: 750,
         mission: None,
         in_team: false,
-        category: EntityCategory::Building,
+        category: EntityCategory::Structure,
         ammo_full: true,
         airborne: false,
         on_bridge: false,
@@ -607,4 +607,66 @@ fn air_routes_and_air_lessons_work_together() {
     close.sees(50, "TANK", (41, 40));
     let mut state = ArmyState::default();
     assert!(close.strike(&both, &mut state).is_empty());
+}
+
+/// With `AirRoutes=` and `AirLessons=` both on, routed outbound and return
+/// legs record `STRIKE_MOVE`, so `note_strike_losses` marks the target if a
+/// jet is lost mid-flight while the target still stands, ignores losses when
+/// the target was destroyed, and clears stale `STRIKE_MOVE` once landed.
+#[test]
+fn routed_strike_losses_on_waypoint_legs_are_tracked_by_air_lessons() {
+    let both = BrainTuning {
+        air_routes: true,
+        air_lessons: true,
+        ..BrainTuning::default()
+    };
+    let mut arena = arena(&[(1, (10, 10)), (2, (11, 10))]);
+    arena.sees(50, "POWR", (100, 100));
+    arena.flak(60, FLAK);
+    let mut state = ArmyState::default();
+    let first = arena.strike(&both, &mut state);
+    assert!(moves(&first).is_some(), "expected routed launch: {first:?}");
+    assert_eq!(state.orders.get(&1).map(|o| o.kind), Some(STRIKE_MOVE));
+    assert_eq!(state.orders.get(&2).map(|o| o.kind), Some(STRIKE_MOVE));
+
+    // Jet 2 dies on the outbound routed leg while target 50 still stands.
+    arena.view.frame += 30;
+    arena.view.own.retain(|u| u.id != 2);
+    strikes::note_strike_losses(&arena.view, &arena.memory, &both, &mut state, &mut Vec::new());
+    assert_eq!(state.drop_fails.len(), 1);
+    assert_eq!(state.drop_fails[0].0, (100, 100));
+
+    // Jet 1 fires, heads home on a routed return leg (`STRIKE_MOVE`), and dies
+    // before target 50 is destroyed: also counted.
+    state.orders.retain(|id, _| *id == 1);
+    arena.view.own[0].cell = (95, 95);
+    arena.view.own[0].airborne = true;
+    arena.view.own[0].ammo_full = false;
+    arena.view.own[0].mission = Some(MissionType::Move);
+    let ret = arena.strike(&both, &mut state);
+    assert!(moves(&ret).is_some(), "expected routed return: {ret:?}");
+    assert_eq!(state.orders.get(&1).map(|o| o.kind), Some(STRIKE_MOVE));
+    arena.view.frame += 30;
+    arena.view.own.clear();
+    strikes::note_strike_losses(&arena.view, &arena.memory, &both, &mut state, &mut Vec::new());
+    assert_eq!(state.drop_fails.len(), 2);
+
+    // Once a jet lands and 60+ frames pass, stale `STRIKE_MOVE` is cleared so a
+    // later airfield loss is not counted against a future strike.
+    let mut landed = super::tests::arena(&[(1, (10, 10))]);
+    landed.view.frame = 500;
+    let mut landed_state = ArmyState {
+        strike_target: Some(50),
+        ..ArmyState::default()
+    };
+    landed_state.orders.insert(
+        1,
+        LastOrder {
+            kind: STRIKE_MOVE,
+            target: 0,
+            frame: 400,
+        },
+    );
+    landed.strike(&both, &mut landed_state);
+    assert!(landed_state.orders.get(&1).is_none());
 }
