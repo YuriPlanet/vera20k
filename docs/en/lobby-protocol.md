@@ -690,6 +690,10 @@ address. It may name the player's address in `Vera-Client-Address` together with
 per-address limits on the named address. Without a `GATEWAY_KEY` of at least 32
 characters, or with another key, the named address is ignored and the request's own
 address counts. A gateway refuses to start with a key shorter than 32 characters.
+With that key and no `Vera-Client-Address`, the gateway itself reads the relays the
+lobby knows (`POST /v1/gateway/relays`, in `tools/wasm/gateway/README.md`). Its players
+get a relay an operator added while the lobby runs only once it has said it forwards
+there.
 
 A client that names a version ([sign-in headers](#sign-in-headers)) older than 0.2.7 is
 refused at sign-in with 426

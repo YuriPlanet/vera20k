@@ -180,7 +180,7 @@ V2 中继票据为 98 字节：版本 2 位于 0；对局 UUID 1..17；来源 17
 
 `POST /v1/admin/welcome` 采用相同的承载、答案和入口限制。 `{text}` 将登录响应携带的欢迎设置为 `motd`：最多 2048 个 UTF-8 字节的非空白文本，可选 `translations` 作为通知。 `{text:null}` 清除它。两者都返回`{welcome}`、文本或`null`。 `POST /v1/admin/maintenance` 采用相同的承载：`{text}`，一行最多 160 个字符，带有可选的同类 `translations`，关闭登录，`{text:null}` 打开它们。
 
-浏览器网关（`tools/wasm/gateway`）会以自己的地址发送玩家的请求。它可以用 `Vera-Client-Address` 标明玩家地址，并同时提供 `Vera-Gateway-Key`（部署的 `GATEWAY_KEY`）；大厅随后会按该地址计算这次请求的每地址限制。若 `GATEWAY_KEY` 不足 32 个字符，或提供的键不匹配，则指定地址会被忽略，改按请求自身的地址计数。网关若以短于 32 个字符的键启动，会拒绝启动。
+浏览器网关（`tools/wasm/gateway`）会以自己的地址发送玩家的请求。它可以用 `Vera-Client-Address` 标明玩家地址，并同时提供 `Vera-Gateway-Key`（部署的 `GATEWAY_KEY`）；大厅随后会按该地址计算这次请求的每地址限制。若 `GATEWAY_KEY` 不足 32 个字符，或提供的键不匹配，则指定地址会被忽略，改按请求自身的地址计数。网关若以短于 32 个字符的键启动，会拒绝启动。网关以该键、且不带 `Vera-Client-Address` 时，可自行读取大厅知道的 relay（`POST /v1/gateway/relays`，见 `tools/wasm/gateway/README.md`）。运营者在大厅运行期间添加的 relay，只有在网关表示会转发到那里之后，才会分配给其玩家。
 
 在登录时标明版本的客户端（[登录请求头](#sign-in-headers)），若版本早于 0.2.7，会以 426 `upgrade_required` 被拒绝；早于该版本的客户端无法通过中继的自适应传输（UPLINK，`services/relay/README.md`）进行游戏；未标明版本的客户端不受此限。中继兼容性会接纳该下限起的每个发布版本，`tools/relay_compat.py` 中的 `OLDEST_ADMITTED` 必须与之相等。
 
