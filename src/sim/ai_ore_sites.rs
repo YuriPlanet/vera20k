@@ -6,7 +6,9 @@
 //! An ore mine or gem drill (a terrain object that spawns ore) counts as
 //! `SPAWNER_VALUE` credits of ore beside what it already grew. A site's worth
 //! is the value of the ore in its reach that no refinery of the house serves
-//! yet, by the ore's value as it lies now (`Value=` times its stage).
+//! yet, by the ore's value as it lies now (`Value=` times its stage). With
+//! `RefineryNeedsOre=`, ore counts only where a harvester gets to it from one
+//! of the house's construction yards (`OreWorld::harvest_zones`).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -15,7 +17,9 @@ use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::intern::{InternedId, StringInterner};
+use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::pathfinding::zone_map::{ZONE_INVALID, ZoneId, ZoneMap};
 
 /// How far from one of its construction yards, in cells, the middle of a
 /// refinery site may be.
@@ -34,6 +38,10 @@ pub(crate) const MOST_TRIES: usize = 400;
 /// A site is tried only with its middle this near the middle of one of the
 /// house's buildings, as a player may build only next to the base.
 const BUILD_NEAR: i32 = 10;
+/// With `OreWorld::harvest_zones`: the zones of the cells this near the
+/// middle of one of its construction yards are the ones its harvesters
+/// start from.
+const YARD_ZONE_RADIUS: i32 = 4;
 
 /// The world a house's ore is read from.
 pub(crate) struct OreWorld<'a> {
@@ -44,6 +52,10 @@ pub(crate) struct OreWorld<'a> {
     /// Cells of the terrain objects that spawn ore.
     pub spawners: &'a BTreeSet<(u16, u16)>,
     pub rules: &'a RuleSet,
+    /// With `RefineryNeedsOre=`: the harvesters' zone map (`Crusher`). Ore
+    /// counts only in a zone of it next to one of the house's construction
+    /// yards, so ore behind a wall or a broken bridge does not.
+    pub harvest_zones: Option<&'a ZoneMap>,
 }
 
 /// One site a refinery could stand on.
@@ -156,6 +168,33 @@ impl OreSites {
                 dx * dx + dy * dy <= claim
             })
         };
+        // `RefineryNeedsOre=`: the zones its harvesters start from.
+        let home_zones: Option<(&ZoneMap, Vec<ZoneId>)> = world.harvest_zones.map(|map| {
+            let mut zones = Vec::new();
+            for &((x, y), _) in &yards {
+                for dy in -YARD_ZONE_RADIUS..=YARD_ZONE_RADIUS {
+                    for dx in -YARD_ZONE_RADIUS..=YARD_ZONE_RADIUS {
+                        let (Ok(cx), Ok(cy)) = (u16::try_from(x + dx), u16::try_from(y + dy))
+                        else {
+                            continue;
+                        };
+                        let zone = map.zone_at(cx, cy, MovementLayer::Ground);
+                        if zone != ZONE_INVALID && !zones.contains(&zone) {
+                            zones.push(zone);
+                        }
+                    }
+                }
+            }
+            (map, zones)
+        });
+        let reached = |x: i32, y: i32| {
+            home_zones.as_ref().is_none_or(|(map, zones)| {
+                let (Ok(x), Ok(y)) = (u16::try_from(x), u16::try_from(y)) else {
+                    return false;
+                };
+                zones.contains(&map.zone_at(x, y, MovementLayer::Ground))
+            })
+        };
         let ore_land = crate::rules::terrain_rules::LandType::Tiberium.as_index();
         let registry = world.rules.overlay_registry();
         let mut value = vec![0i64; cell_count];
@@ -184,14 +223,19 @@ impl OreSites {
                         .flatten()
                     })
                     .map_or(0, |cell| i64::from(cell.nominal_value.max(0)));
-                if worth > 0 && !claimed(x, y) {
+                if worth > 0 && !claimed(x, y) && reached(x, y) {
                     value[((y - y0) * width + (x - x0)) as usize] = worth;
                 }
             }
         }
         for &(sx, sy) in world.spawners {
             let (x, y) = (i32::from(sx), i32::from(sy));
-            if (x0..=x1).contains(&x) && (y0..=y1).contains(&y) && !claimed(x, y) {
+            // A mine stands on its cell: one next to it a harvester gets to.
+            let mine_reached = home_zones.is_none()
+                || [(-1, 0), (1, 0), (0, -1), (0, 1)]
+                    .into_iter()
+                    .any(|(dx, dy)| reached(x + dx, y + dy));
+            if (x0..=x1).contains(&x) && (y0..=y1).contains(&y) && !claimed(x, y) && mine_reached {
                 value[((y - y0) * width + (x - x0)) as usize] += SPAWNER_VALUE;
             }
         }

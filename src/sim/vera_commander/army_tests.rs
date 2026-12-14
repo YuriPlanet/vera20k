@@ -239,6 +239,7 @@ fn a_ready_aircraft_needs_a_current_contact_to_attack() {
             &mut orders,
             &[&aircraft],
             &[],
+            None,
             &mut Vec::new(),
         );
         orders.groups
@@ -338,6 +339,7 @@ fn strike_air_batches_two_aircraft_instead_of_staggering_one_by_one() {
         &mut orders,
         &[&ready_jet, &reloading_jet],
         &[],
+        None,
         &mut Vec::new(),
     );
     assert!(orders.groups.is_empty());
@@ -355,6 +357,7 @@ fn strike_air_batches_two_aircraft_instead_of_staggering_one_by_one() {
         &mut orders,
         &[&ready_jet, &second_ready],
         &[],
+        None,
         &mut Vec::new(),
     );
     assert_eq!(orders.groups.len(), 1);
@@ -377,6 +380,7 @@ fn strike_air_batches_two_aircraft_instead_of_staggering_one_by_one() {
         &mut orders,
         &[&ready_jet, &reloading_jet],
         &[],
+        None,
         &mut Vec::new(),
     );
     assert_eq!(orders.groups.len(), 1);
@@ -823,6 +827,311 @@ fn cheap_scout_holds_at_rally_when_finding_route_is_lethal() {
         "legacy CheapScout=no should preserve straight-line move to (40, 40), got {:?}",
         legacy_orders.groups
     );
+}
+
+/// The user's 4v4 replay: a scout out that sees enemy fire around every
+/// place it would look at goes back to the rally point, and heads out to the
+/// same place again as soon as the enemy is out of sight, back and forth.
+/// With `ScoutTurnBack=` it waits at the rally point until its wait is over.
+#[test]
+fn scout_turn_back_keeps_a_turned_back_scout_home_a_while() {
+    use crate::map::entities::EntityCategory;
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[Countries]\n0=Americans\n1=Russians\n\
+         [InfantryTypes]\n0=E1\n[VehicleTypes]\n0=HTNK\n[Warheads]\n0=AP\n\
+         [E1]\nStrength=100\nCost=200\nSpeed=4\nPrimary=Gun\n\
+         [HTNK]\nStrength=400\nCost=900\nSpeed=5\nPrimary=Cannon\n\
+         [Gun]\nDamage=10\nROF=30\nRange=4\nWarhead=AP\nProjectile=BULLET\n\
+         [Cannon]\nDamage=500\nROF=10\nRange=6\nWarhead=AP\nProjectile=BULLET\n\
+         [BULLET]\nAG=yes\n[AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+    ))
+    .unwrap();
+    let mut sim = rival_arena_with_size(&rules, 11, 64);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let profiles = Profiles::new(sim.interner(), &rules);
+    let e1 = sim.interner().get("E1").unwrap();
+    let tank = sim.interner().get("HTNK").unwrap();
+    let enemy = sim.intern("Enemy");
+    // Out, halfway to the start place it has not seen.
+    let scout_unit = Own {
+        type_id: e1,
+        kind: Kind::Infantry,
+        hp: 100,
+        category: EntityCategory::Infantry,
+        ..engineer_at(1, (24, 24))
+    };
+    let mut memory = Memory::default();
+    memory.objects.insert(
+        50,
+        super::super::view::Remembered {
+            owner: enemy,
+            type_id: tank,
+            cell: (38, 38),
+            hp: 400,
+            seen: 100,
+            building: false,
+            lost: false,
+            cargo: Vec::new(),
+        },
+    );
+    let mut view = huts_view(100, vec![scout_unit.clone()], Vec::new());
+    view.map_size = (64, 64);
+    let seen_tank = || super::super::view::Seen {
+        id: 50,
+        owner: enemy,
+        type_id: tank,
+        kind: Kind::Vehicle,
+        cell: (38, 38),
+        hp: 400,
+        on_bridge: false,
+        cargo: Vec::new(),
+        invulnerable: false,
+    };
+    let think = |tuning: &BrainTuning, state: &mut ArmyState, view: &View| {
+        let dangers = Dangers::new(view, &memory, &profiles, &[]);
+        let mut orders = Orders::new(view.owner, u64::from(view.frame), view.frame);
+        scout(
+            &sim,
+            view,
+            &memory,
+            &profiles,
+            tuning,
+            state,
+            &mut orders,
+            &[&view.own[0]],
+            &[],
+            &[(40, 40)],
+            Some((40, 40)),
+            Some(&dangers),
+            &mut Vec::new(),
+        );
+        orders
+            .groups
+            .iter()
+            .flatten()
+            .find_map(|envelope| match envelope.payload {
+                Command::Move {
+                    entity_id: 1,
+                    target_rx,
+                    target_ry,
+                } => Some((target_rx, target_ry)),
+                _ => None,
+            })
+    };
+    let rally = (12, 12);
+    for wait in [0, 1500] {
+        let tuning = BrainTuning {
+            scout_turn_back: wait,
+            ..BrainTuning::default()
+        };
+        let mut state = ArmyState {
+            rally,
+            scout: Some(1),
+            scout_cell: (40, 40),
+            scout_frame: 50,
+            ..ArmyState::default()
+        };
+        // It sees the tank by the start place: back to the rally point.
+        view.frame = 100;
+        view.seen = vec![seen_tank()];
+        assert_eq!(
+            think(&tuning, &mut state, &view),
+            Some(rally),
+            "wait {wait}"
+        );
+        // The tank is out of sight 300 frames later.
+        view.frame = 400;
+        view.seen.clear();
+        let order = think(&tuning, &mut state, &view);
+        if wait == 0 {
+            assert!(
+                order.is_some_and(|to| to != rally),
+                "without the wait it heads out again: {order:?}"
+            );
+        } else {
+            assert_eq!(order, Some(rally), "it waits at the rally point");
+            // Once the wait is over it looks again.
+            view.frame = 100 + 1500;
+            let order = think(&tuning, &mut state, &view);
+            assert!(order.is_some_and(|to| to != rally), "{order:?}");
+        }
+    }
+
+    // With `NextGen=` (stall detection active), a scout that turns back near
+    // the rally point must not falsely trigger a stall when its wait ends.
+    let next_gen = BrainTuning {
+        next_gen: true,
+        scout_turn_back: 1500,
+        ..BrainTuning::default()
+    };
+    let near_scout = Own {
+        cell: (14, 14),
+        ..scout_unit.clone()
+    };
+    let mut near_rally = huts_view(100, vec![near_scout], Vec::new());
+    near_rally.map_size = (64, 64);
+    let mut state = ArmyState {
+        rally,
+        scout: Some(1),
+        scout_cell: (40, 40),
+        scout_frame: 50,
+        ..ArmyState::default()
+    };
+    near_rally.seen = vec![seen_tank()];
+    assert_eq!(think(&next_gen, &mut state, &near_rally), Some(rally));
+    // Wait ends while scout stands at rally: no false stall, scout stays assigned.
+    near_rally.frame = 100 + 1500;
+    near_rally.own[0].cell = rally;
+    near_rally.seen.clear();
+    let order = think(&next_gen, &mut state, &near_rally);
+    assert_eq!(state.scout, Some(1));
+    assert!(order.is_some_and(|to| to != rally), "{order:?}");
+}
+
+/// The same with the enemy base known: a scout out watching the map that
+/// sees enemy fire around the only place to watch goes back to the rally
+/// point, and with `ScoutTurnBack=` waits there before it heads out again.
+#[test]
+fn scout_turn_back_keeps_a_turned_back_watch_scout_home_a_while() {
+    use crate::map::entities::EntityCategory;
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[Countries]\n0=Americans\n1=Russians\n\
+         [InfantryTypes]\n0=E1\n[VehicleTypes]\n0=HTNK\n[BuildingTypes]\n0=POWR\n\
+         [Warheads]\n0=AP\n\
+         [E1]\nStrength=100\nCost=200\nSpeed=4\nPrimary=Gun\n\
+         [HTNK]\nStrength=400\nCost=900\nSpeed=5\nPrimary=Cannon\n\
+         [POWR]\nStrength=500\nCost=800\n\
+         [Gun]\nDamage=10\nROF=30\nRange=4\nWarhead=AP\nProjectile=BULLET\n\
+         [Cannon]\nDamage=500\nROF=10\nRange=6\nWarhead=AP\nProjectile=BULLET\n\
+         [BULLET]\nAG=yes\n[AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+    ))
+    .unwrap();
+    let mut sim = rival_arena_with_size(&rules, 11, 64);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let profiles = Profiles::new(sim.interner(), &rules);
+    let e1 = sim.interner().get("E1").unwrap();
+    let tank = sim.interner().get("HTNK").unwrap();
+    let powr = sim.interner().get("POWR").unwrap();
+    let enemy = sim.intern("Enemy");
+    let rifle = |id: u64, cell: (u16, u16)| Own {
+        type_id: e1,
+        kind: Kind::Infantry,
+        hp: 100,
+        category: EntityCategory::Infantry,
+        ..engineer_at(id, cell)
+    };
+    // Out, halfway to the one place it watches (a way into its base); the
+    // army it watches for waits at the rally point.
+    let rally = (12, 12);
+    let land: Vec<Own> = std::iter::once(rifle(1, (24, 24)))
+        .chain((2..=6).map(|id| rifle(id, rally)))
+        .collect();
+    let land_refs: Vec<&Own> = land.iter().collect();
+    // The enemy base, seen lately: it watches no place around it.
+    let buildings = vec![(99, (60, 60), powr)];
+    let remembered = |type_id, cell, hp, building| super::super::view::Remembered {
+        owner: enemy,
+        type_id,
+        cell,
+        hp,
+        seen: 100,
+        building,
+        lost: false,
+        cargo: Vec::new(),
+    };
+    let mut memory = Memory::default();
+    memory
+        .objects
+        .insert(50, remembered(tank, (38, 38), 400, false));
+    memory
+        .objects
+        .insert(99, remembered(powr, (60, 60), 500, true));
+    let mut view = huts_view(100, land.clone(), Vec::new());
+    view.map_size = (64, 64);
+    let seen_tank = || super::super::view::Seen {
+        id: 50,
+        owner: enemy,
+        type_id: tank,
+        kind: Kind::Vehicle,
+        cell: (38, 38),
+        hp: 400,
+        on_bridge: false,
+        cargo: Vec::new(),
+        invulnerable: false,
+    };
+    let think = |tuning: &BrainTuning, state: &mut ArmyState, view: &View| {
+        let dangers = Dangers::new(view, &memory, &profiles, &[]);
+        let mut orders = Orders::new(view.owner, u64::from(view.frame), view.frame);
+        scout(
+            &sim,
+            view,
+            &memory,
+            &profiles,
+            tuning,
+            state,
+            &mut orders,
+            &land_refs,
+            &buildings,
+            &[],
+            None,
+            Some(&dangers),
+            &mut Vec::new(),
+        );
+        orders
+            .groups
+            .iter()
+            .flatten()
+            .find_map(|envelope| match envelope.payload {
+                Command::Move {
+                    entity_id: 1,
+                    target_rx,
+                    target_ry,
+                } => Some((target_rx, target_ry)),
+                _ => None,
+            })
+    };
+    for wait in [0, 1500] {
+        let tuning = BrainTuning {
+            scout_turn_back: wait,
+            ..BrainTuning::default()
+        };
+        let mut state = ArmyState {
+            rally,
+            gates: vec![(40, 40)],
+            scout: Some(1),
+            scout_cell: (40, 40),
+            scout_frame: 50,
+            ..ArmyState::default()
+        };
+        // It sees the tank by the place it watches: back to the rally point.
+        view.frame = 100;
+        view.seen = vec![seen_tank()];
+        assert_eq!(
+            think(&tuning, &mut state, &view),
+            Some(rally),
+            "wait {wait}"
+        );
+        // The tank is out of sight 300 frames later.
+        view.frame = 400;
+        view.seen.clear();
+        let order = think(&tuning, &mut state, &view);
+        if wait == 0 {
+            assert!(
+                order.is_some_and(|to| to != rally),
+                "without the wait it heads out again: {order:?}"
+            );
+        } else {
+            assert_eq!(order, Some(rally), "it waits at the rally point");
+            // Once the wait is over it looks again.
+            view.frame = 100 + 1500;
+            let order = think(&tuning, &mut state, &view);
+            assert!(order.is_some_and(|to| to != rally), "{order:?}");
+        }
+    }
 }
 
 #[test]

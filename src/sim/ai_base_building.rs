@@ -2197,6 +2197,7 @@ fn exit_building_placement(
             rules,
             owner,
             ty,
+            crate::sim::ai_ore_sites::SITE_MIN_VALUE,
         );
         // VERA improvement (docs/en/vera-ai.md, `TechSiting=`): a house VERA
         // AI's commander plays puts a tech building where it is safest from what
@@ -2683,7 +2684,8 @@ impl OpenSiteTest<'_> {
 /// VERA improvement (docs/en/vera-ai.md, `RefineryAtOre=`): the site of a
 /// refinery a house VERA AI's commander plays builds, where the most ore no
 /// refinery of the house serves lies in its reach
-/// ([`crate::sim::ai_ore_sites`]), at least `SITE_MIN_VALUE`, and
+/// ([`crate::sim::ai_ore_sites`]), at least `min_value` (`SITE_MIN_VALUE`
+/// where the house's yard places one), and
 /// [`open_site`]'s test admits it, at the yard's level. `None` for any other
 /// building or house, a refinery that undeploys into a unit (Yuri's slave
 /// miner), or with no such site: the base's own search places it then.
@@ -2705,20 +2707,26 @@ pub(crate) fn refinery_ore_site(
     rules: &RuleSet,
     owner: InternedId,
     ty: &ObjectType,
+    min_value: i64,
 ) -> Option<(i16, i16)> {
-    use crate::sim::ai_ore_sites::{OreSites, OreWorld, SITE_MIN_VALUE};
+    use crate::sim::ai_ore_sites::{OreSites, OreWorld};
     if !ty.refinery || ty.undeploys_into.is_some() || ty.naval {
         return None;
     }
     let house = houses.get(&owner)?;
-    if !house.plays_commander()
-        || !house
-            .ai_rules(rules)
-            .vera_brain_tuning()
-            .is_some_and(|tuning| tuning.refinery_at_ore)
-    {
+    let tuning = house.ai_rules(rules).vera_brain_tuning();
+    if !house.plays_commander() || !tuning.is_some_and(|tuning| tuning.refinery_at_ore) {
         return None;
     }
+    // `RefineryNeedsOre=`: only ore its harvesters get to.
+    let harvest_zones = tuning
+        .is_some_and(|tuning| tuning.refinery_needs_ore)
+        .then(|| {
+            map.zone_grid
+                .as_ref()
+                .and_then(|grid| grid.map_for(crate::rules::locomotor_type::MovementZone::Crusher))
+        })
+        .flatten();
     let terrain = map.resolved_terrain.as_ref()?;
     let sites = OreSites::read(
         &OreWorld {
@@ -2728,6 +2736,7 @@ pub(crate) fn refinery_ore_site(
             overlays: map.overlay_grid.as_ref(),
             spawners: terrain_objects.spawning_cells(),
             rules,
+            harvest_zones,
         },
         owner,
     )?;
@@ -2751,7 +2760,7 @@ pub(crate) fn refinery_ore_site(
         .candidates(
             terrain,
             crate::sim::ai_base_site::foundation_size(ty),
-            SITE_MIN_VALUE,
+            min_value,
         )
         .into_iter()
         .find_map(|candidate| test.admits(candidate.site.0, candidate.site.1, candidate.yard_level))

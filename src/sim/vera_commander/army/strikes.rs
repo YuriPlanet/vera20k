@@ -15,9 +15,19 @@ pub(super) fn strike_air(
     orders: &mut Orders<'_>,
     strike: &[&Own],
     intruders: &[&Seen],
+    dangers: Option<&Dangers>,
     log: &mut Vec<String>,
 ) {
     if strike.is_empty() {
+        return;
+    }
+    if tuning.air_routes
+        && let Some(dangers) = dangers
+    {
+        strike_by_ways(
+            sim, rules, view, memory, profiles, tuning, state, orders, strike, intruders, dangers,
+            log,
+        );
         return;
     }
     // Ready: armed and on the ground.
@@ -165,7 +175,7 @@ pub(super) fn strike_air(
 /// Cells past its strikes' splash (`CellSpread=`) that a target keeps from
 /// its own buildings (`AirLessons=`): a building's middle cell stands up to
 /// two cells from its edge.
-const SPLASH_MARGIN: i32 = 2;
+pub(super) const SPLASH_MARGIN: i32 = 2;
 /// Frames after its order to strike within which a strike aircraft lost
 /// counts as lost on that strike (`AirLessons=`).
 const STRIKE_LOSS_FRAMES: u32 = 1800;
@@ -186,7 +196,12 @@ pub(crate) fn air_marks(state: &ArmyState, frame: u32) -> impl Iterator<Item = (
 /// Whether its strikes leave the target at `cell` be (`AirLessons=`): one
 /// of its own buildings stands within `splash` cells, or its fliers were
 /// lost within `DROP_FAIL_CELLS` of it lately.
-fn strike_spared(view: &View, cell: (u16, u16), splash: i32, marks: &[(u16, u16)]) -> bool {
+pub(super) fn strike_spared(
+    view: &View,
+    cell: (u16, u16),
+    splash: i32,
+    marks: &[(u16, u16)],
+) -> bool {
     view.own
         .iter()
         .any(|own| own.kind.building() && distance_sq(own.cell, cell) <= splash * splash)
@@ -229,8 +244,8 @@ pub(super) fn note_strike_losses(
         .orders
         .iter()
         .filter(|&(id, order)| {
-            order.kind == STRIKE_ATTACK
-                && order.target == target
+            ((order.kind == STRIKE_ATTACK && order.target == target)
+                || order.kind == STRIKE_MOVE)
                 && frame.saturating_sub(order.frame) < STRIKE_LOSS_FRAMES
                 && !view.own.iter().any(|own| own.id == *id)
         })
@@ -245,6 +260,70 @@ pub(super) fn note_strike_losses(
         "air strike lost {} aircraft over {:?}; its strikes keep away a while",
         lost, object.cell
     ));
+}
+
+/// [`strike_air`] with `AirRoutes=`: the aircraft in the air go on by their
+/// ways ([`sorties::fly`]); those ready strike where the gain pays for the
+/// loss ([`sorties::plan`]).
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the think's inputs, kept explicit"
+)]
+fn strike_by_ways(
+    sim: &Simulation,
+    rules: &RuleSet,
+    view: &View,
+    memory: &Memory,
+    profiles: &Profiles,
+    tuning: &BrainTuning,
+    state: &mut ArmyState,
+    orders: &mut Orders<'_>,
+    strike: &[&Own],
+    intruders: &[&Seen],
+    dangers: &Dangers,
+    log: &mut Vec<String>,
+) {
+    sorties::fly(
+        sim, dangers, profiles, view, memory, tuning, state, orders, strike,
+    );
+    // Ready: armed and on the ground.
+    let ready: Vec<&Own> = strike
+        .iter()
+        .copied()
+        .filter(|unit| unit.ammo_full && !unit.airborne)
+        .collect();
+    let min_ready = if tuning.group_forces {
+        ready.len() * 3 < strike.len() * 2
+    } else {
+        ready.len() * 2 < strike.len()
+    };
+    // Where its fliers were lost lately (`AirLessons=`): its strikes keep
+    // away, go only all together, and need better odds by a step a mark.
+    let marks: Vec<(u16, u16)> = if tuning.air_lessons {
+        air_marks(state, view.frame).collect()
+    } else {
+        Vec::new()
+    };
+    if min_ready || ready.is_empty() || (!marks.is_empty() && ready.len() < strike.len()) {
+        return;
+    }
+    let Some(plan) = sorties::plan(
+        sim, rules, view, memory, profiles, tuning, state, dangers, &ready, intruders, &marks,
+    ) else {
+        return;
+    };
+    if state.strike_target != Some(plan.target.id) {
+        log.push(format!(
+            "air strike: {} aircraft on {} at {:?} by {} turns (gain {}, loss {})",
+            ready.len(),
+            sim.interner().resolve(plan.target.type_id),
+            plan.target.cell,
+            plan.way.turns.len(),
+            plan.gain,
+            plan.loss
+        ));
+    }
+    sorties::launch(tuning, state, orders, &ready, &plan);
 }
 
 /// Cells behind the middle of the army that terror drones keep, and how far

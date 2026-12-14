@@ -200,6 +200,7 @@ impl Arena {
             &mut orders,
             &jets,
             &[],
+            None,
             &mut Vec::new(),
         );
         attacked(

@@ -213,7 +213,9 @@ fall between two of those think together on the next one.
   lately, by a way it lives through. A scout that dies is replaced after a
   cooldown (`KeepScouting=`, `CheapScout=`: watch scouts stay cheap, early
   opening searches prefer cheap fast units without sending main battle tanks
-  one by one, and scouts hold at rally if every known route is lethal). It
+  one by one, and scouts hold at rally if every known route is lethal;
+  VERA AI's scout, turned back so, waits there a while before it heads
+  out again instead of walking back and forth, `ScoutTurnBack=`). It
   reckons each enemy has spent `EnemySpendPercent=` of what it spent itself,
   and counts half of what it has not seen of that as more of the army it last
   saw (bounded once the enemy base is scouted under `SmartMacro=`), so an
@@ -280,7 +282,18 @@ fall between two of those think together on the next one.
   Construction Yard) to the nearest deployable shoreline and re-opens naval
   production; on land maps when home ore runs low and its army and credits are
   healthy, it builds a second MCV, deploys beside a safe remote ore field, and
-  places subsequent Refineries near the ore-rich yard. Where the original AI's search
+  places subsequent Refineries near the ore-rich yard. With
+  `ShorePackCheck=yes` (on only in `vera_ai_adaptive.ini`), it packs up its
+  Construction Yard for the shore only when no way by land to the enemy can
+  be opened: not while only a wall stands between them, or a broken bridge
+  whose end on its side it has not explored or that a repair hut it has
+  seen on its side can mend (its engineers walk); after a pack-up order
+  that did not take effect it waits 3000 frames before ordering that yard
+  again, and it goes only to water that comes within 14 cells of the
+  enemy's base. VERA AI first builds
+  the building its MCV's `Prerequisite=` lacks, such as the service depot the
+  retail MCVs need and the original AI's base plan leaves out
+  (`McvPrerequisites=`). Where the original AI's search
   finds no place for a building it has built, it puts the building where its
   player could by hand, nearest its base's middle, with room round it for
   units to pass, so a cramped or hilly base still gets its war factory and
@@ -292,7 +305,16 @@ fall between two of those think together on the next one.
   refinery of it already serves (ore within 6 cells of a refinery's middle);
   the ore's worth as it lies now and each ore mine or gem drill there counted
   as 2000. With no site worth 1500, the original search places it. Yuri's
-  slave miners deploy where they dig, as before. VERA AI (`TechSiting=yes`
+  slave miners deploy where they dig, as before. With `RefineriesPerField=yes`
+  as well (also on only in `vera_ai_adaptive.ini`), the commander still builds
+  one more refinery every 6000 frames past its first two (up to 4), and past
+  its first two, while such a site holds 4000 of ore that no refinery of it
+  serves, it builds one more ahead of its radar, battle lab and economy
+  multipliers, up to 6 standing. With `RefineryNeedsOre=yes` as well (also
+  on only in `vera_ai_adaptive.ini`), a refinery the clock adds past its
+  first two waits until such a site holds 1500 of ore that no refinery of it
+  serves, and ore counts for a site only where a harvester gets to it from
+  one of its construction yards, not behind a wall or a broken bridge. VERA AI (`TechSiting=yes`
   in `vera_ai_adaptive.ini`; the historical commanders keep it off) puts a
   tech building, one that neither makes units nor defends, nor gathers, nor
   serves units (radar, battle lab, ore purifier, industrial plant, spy
@@ -397,9 +419,12 @@ fall between two of those think together on the next one.
   been broken out of sight: its attacks leave it be a while, and its ships,
   transports and drops while they do not see it, `RecheckTargets=`), strikes with
   Harriers and Black Eagles where their bombs do the most and anti-aircraft
-  fire is weak, and sends Terror Drones after enemy vehicles and miners. It
-  counts the defenses that stop when it breaks the power plants feeding
-  them (`PowerTargets=`). A building its land army has twice failed to get
+  fire is weak (VERA AI's anti-aircraft units step back from a slower flier
+  that bombs the ground, such as a Kirov, when it comes over them, and fire
+  on from their reach, `KiteAir=`), and sends Terror Drones after enemy
+  vehicles and miners. It counts the defenses that stop when it breaks the
+  power plants feeding them (`PowerTargets=`). A building its land army
+  has twice failed to get
   at, such as a naval yard out in the water, is left to its fliers, ships
   and transports. It weighs the enemy units it saw lately about each target
   and the way there, so its attacks go for the weakly held parts of the
@@ -416,7 +441,15 @@ fall between two of those think together on the next one.
   sees. They take the way that best weighs the health they would lose
   against the distance, turn by turn, as a player sets waypoints. A drone or
   an engineer that would not get through alive waits, and the army counts
-  the defenses on its way in its odds (`Routes=`).
+  the defenses on its way in its odds (`Routes=`). VERA AI (`AirRoutes=yes`
+  in `vera_ai_adaptive.ini`; the historical commanders keep it off) also
+  leads its Harriers and Black Eagles this way. They strike the target whose
+  bombs are counted to break more than the anti-aircraft fire it knows of is
+  counted to take from them on the way out, over the target and home, and
+  fly out and home by turns around that fire. The commander keeps no record
+  of a flight: each think it works out where each aircraft in the air goes
+  from the strike's target, the aircraft's ammunition, mission and last
+  order, and its airfield, so a loaded game flies on as the saved one would.
 - **Guards its base.** It finds the land ways an enemy can take into its
   base: the shortest from the enemy's base, and up to two more not much
   longer. Its army gathers toward the first, a cheap unit keeps watch at
@@ -675,6 +708,24 @@ army. Otherwise it drops them at home, by the building nearest an enemy
 raiding its base, else where its army gathers. A paid or draining paradrop,
 or one Ares aims with its own AI targeting, stays with the House AI.
 
+### VERA AI keeps spare power
+
+VERA AI (`PowerMargin=yes` in `vera_ai_adaptive.ini`; the historical
+commanders keep it off) puts a power plant ahead of the next building in
+its base plan while it is on low power. Once it has a war factory and its
+second refinery (its first with Yuri's Slave Miners), and `SmartMacro=` or
+10,000 credits, it also keeps spare power. The spare must cover its biggest
+`[AI] BuildPower=` plant's output, or two plants' with a battle lab or with
+defenses drawing over 30% of its power, but no more than a quarter of its
+drain, so the spare grows with the base; and at least a quarter of its
+defenses' drain. A plant already being built or chosen counts. Such a
+plant also goes ahead of the refinery for an open ore field
+(`RefineriesPerField=`) and of the building its MCV lacks
+(`McvPrerequisites=`). It adds no plant during a blackout or while a
+Floating Disc drains one of its plants.
+It only holds back power-hungry defenses still waiting in its plan; a
+defense already in its factory is not paused.
+
 ### VERA AI’s last stand
 
 After losing buildings, VERA AI weighs the forces it can still field
@@ -888,8 +939,9 @@ All eight undecided games against the previous VERA AI were played as Yuri.
 - `src/sim/vera_commander/`: The VERA AI commander. `view.rs` gathers what
   the house sees, `model.rs` weighs forces (`Profile`, `Force`, `ratio`),
   `production.rs` chooses what to build, `army.rs` (with `army/strikes.rs`,
-  `army/bridges.rs`, `army/transports.rs`, `army/scouting.rs`, `army/expand.rs`,
-  `army/tactics.rs`, `army/superweapons.rs`, `army/home_guard.rs`, and
+  `army/sorties.rs`, `army/bridges.rs`, `army/transports.rs`,
+  `army/scouting.rs`, `army/expand.rs`, `army/tactics.rs`,
+  `army/superweapons.rs`, `army/home_guard.rs`, and
   `army/spy_watch.rs`) leads the army, fliers, ships, engineers, superweapons,
   spies, the watch against enemy spies, and MCV expansion/coastal relocation,
   `groups.rs` follows the enemy groups it sees and leads its hunts, and
@@ -902,3 +954,5 @@ All eight undecided games against the previous VERA AI were played as Yuri.
 - `src/sim/vera_commander/paradrop.rs`: where VERA AI drops its paratroopers
   (`ParaDrops=`); `commander_bridge::commander_drops_paradrops` keeps the
   House AI from dropping them too.
+- `src/sim/vera_commander/power_margin.rs`: the spare power VERA AI keeps
+  (`PowerMargin=`); `need` says when a power plant goes first.

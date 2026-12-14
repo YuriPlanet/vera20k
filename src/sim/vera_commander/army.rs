@@ -35,6 +35,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 mod transports;
 use transports::{DROP_FAIL_CELLS, DROP_FAIL_FRAMES, air_drops, ferry};
+mod sorties;
 mod strikes;
 pub(crate) use strikes::{AIR_LESSON_HOLD, air_marks};
 use strikes::{hold_drones, hunt_with_drones, lead_navy, note_strike_losses, strike_air};
@@ -43,6 +44,7 @@ mod cooperation;
 mod formation;
 use formation::{choose_target, gather};
 pub(crate) mod expand;
+mod kite;
 mod home_guard;
 pub(crate) use home_guard::air_raid;
 use home_guard::{post_air_guard, post_air_guard_ships};
@@ -103,6 +105,7 @@ pub(super) const SIEGE_IDLE: u8 = 11;
 pub(super) const GUARD_AREA: u8 = 12;
 pub(super) const WATCH_MOVE: u8 = 13;
 pub(super) const STRIKE_ATTACK: u8 = 14;
+pub(super) const STRIKE_MOVE: u8 = 15;
 
 /// Frames after a retreat before the army sets out again.
 const RETREAT_COOLDOWN: u32 = 450;
@@ -509,6 +512,10 @@ impl<'a> Orders<'a> {
         self.move_with_kind(state, &[unit], WATCH_MOVE, cell);
     }
 
+    pub(super) fn strike_move(&mut self, state: &mut ArmyState, units: &[&Own], cell: (u16, u16)) {
+        self.move_with_kind(state, units, STRIKE_MOVE, cell);
+    }
+
     fn move_with_kind(
         &mut self,
         state: &mut ArmyState,
@@ -550,6 +557,10 @@ impl<'a> Orders<'a> {
 
     pub(super) fn strike(&mut self, state: &mut ArmyState, units: &[&Own], enemy: &Seen) {
         self.issue_attack_kind(state, units, STRIKE_ATTACK, enemy.id);
+    }
+
+    pub(super) fn issue_strike(&mut self, state: &mut ArmyState, units: &[&Own], target: u64) {
+        self.issue_attack_kind(state, units, STRIKE_ATTACK, target);
     }
 
     fn issue_attack(&mut self, state: &mut ArmyState, units: &[&Own], target: u64) {
@@ -1748,6 +1759,9 @@ pub(crate) fn think_keeping(
     if tuning.deploy_infantry {
         deploy_infantry(sim, view, profiles, state, orders, log);
     }
+    if tuning.kite_air {
+        kite::kite_air(sim, view, profiles, state, orders, log);
+    }
     tactics::manage_siege_choppers(sim, view, profiles, tuning, state, orders, log);
     // The enemy fire its units go around (`Routes=`).
     if tuning.repulses {
@@ -2944,7 +2958,8 @@ pub(crate) fn think_keeping(
 
     if !tuning.turtle {
         strike_air(
-            sim, rules, view, memory, profiles, tuning, state, orders, &strike, &intruders, log,
+            sim, rules, view, memory, profiles, tuning, state, orders, &strike, &intruders,
+            dangers, log,
         );
         // Ships that hit aircraft keep to the water by the base while it
         // remembers enemy aircraft (`AirGuardShips=`); the navy goes on

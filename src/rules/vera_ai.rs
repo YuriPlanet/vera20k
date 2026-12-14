@@ -150,8 +150,23 @@ pub struct BrainTuning {
     /// would set: terror drones, engineers, scouts, and the army by the way
     /// its defenses least hurt it.
     pub routes: bool,
+    /// With `routes`: its airfield aircraft (Harriers, Black Eagles) strike
+    /// where what their bombs are counted to break outweighs the aircraft
+    /// the anti-aircraft fire it knows of is counted to take on the way,
+    /// over the target and home, and fly out and home around that fire by
+    /// turns a player would set. Off: they strike where the anti-aircraft
+    /// around the target is weak (`air_percent`) and fly straight. Off in
+    /// the stable profile; on for the selectable VERA AI
+    /// (`vera_ai_adaptive.ini`).
+    pub air_routes: bool,
     /// Once it found the enemy, a cheap unit keeps scouting all match.
     pub keep_scouting: bool,
+    /// A scout out that finds no way it lives through to any place it would
+    /// look at waits at the rally point this many frames before it heads out
+    /// again. 0: it heads out again as soon as a way seems clear. Off in the
+    /// stable profile; on for the selectable VERA AI
+    /// (`vera_ai_adaptive.ini`).
+    pub scout_turn_back: i32,
     /// It finds the land ways into its base from the enemy, posts a cheap
     /// unit at each one its army does not watch, and answers an enemy at
     /// one as a raid.
@@ -236,6 +251,11 @@ pub struct BrainTuning {
     /// out of sight.
     /// Off in the stable profile; on for the selectable VERA AI.
     pub recheck_targets: bool,
+    /// Its anti-aircraft units step back from a slower enemy flier that
+    /// bombs the ground and that they outrange when it comes over them, and
+    /// fire from their reach. Off in the stable profile; on for the
+    /// selectable VERA AI (`vera_ai_adaptive.ini`).
+    pub kite_air: bool,
     /// Infantry boards its carriers that fire with it aboard (a Battle
     /// Fortress, an IFV) where that adds to the army's edge, and it builds
     /// and weighs those carriers with the infantry they would carry.
@@ -365,6 +385,33 @@ pub struct BrainTuning {
     /// puts it. Off in the stable profile; on for the selectable VERA AI
     /// (`vera_ai_adaptive.ini`).
     pub refinery_at_ore: bool,
+    /// When it wants an MCV its player may not build yet, it builds the
+    /// building the MCV's `Prerequisite=` lacks first (a service depot in
+    /// the retail rules). Off in the stable profile; on for the selectable
+    /// VERA AI (`vera_ai_adaptive.ini`).
+    pub mcv_prerequisites: bool,
+    /// With `refinery_at_ore`: besides one more refinery each 6000 frames
+    /// (up to 4), past its first two the commander builds one more, ahead of
+    /// its radar, battle lab and multipliers, while a site it may build on
+    /// holds 4000 of ore that no refinery of it serves, up to 6 standing.
+    /// Off in the stable profile; on for the selectable VERA AI
+    /// (`vera_ai_adaptive.ini`).
+    pub refineries_per_field: bool,
+    /// With `refinery_at_ore`: a refinery past its first two that the
+    /// clock adds (one more each 6000 frames) waits for a site it may build
+    /// on that holds 1500 of ore no refinery of it serves, and ore counts
+    /// for a site only where a harvester gets to it from one of its
+    /// construction yards. Off in the stable profile; on for the selectable
+    /// VERA AI (`vera_ai_adaptive.ini`).
+    pub refinery_needs_ore: bool,
+    /// With `expand_bases`: it packs up its construction yard for the shore
+    /// only when no way by land to the enemy can be opened (a wall, or a
+    /// broken bridge that a repair hut on its side can mend), waits 3000
+    /// frames after a pack-up order that did not take effect before ordering
+    /// it again, and takes a shore site only by water that reaches the enemy.
+    /// Off in the stable profile; on for the selectable VERA AI
+    /// (`vera_ai_adaptive.ini`).
+    pub shore_pack_check: bool,
     /// A tech building it builds (one that neither makes units nor
     /// defends, nor gathers, nor serves units: radar, battle lab, ore
     /// purifier, industrial plant, spy satellite, superweapons, a reactor
@@ -440,6 +487,15 @@ pub struct BrainTuning {
     /// House AI drops them on the enemy's base. Off in the stable profile;
     /// on for the selectable VERA AI (`vera_ai_adaptive.ini`).
     pub para_drops: bool,
+    /// It keeps spare power: a power plant goes ahead of the base plan's
+    /// next building while on low power, or once it has a war factory and
+    /// its refineries while its spare power is below its biggest plant's
+    /// output (two plants' with a battle lab or defenses draining over 30%)
+    /// capped at a quarter of its drain, or below a quarter of its defenses'
+    /// drain (`vera_commander::power_margin`).
+    /// Off in the stable profile; on for the selectable VERA AI
+    /// (`vera_ai_adaptive.ini`).
+    pub power_margin: bool,
     /// For test opponents: the unit types (names) it builds, where a
     /// factory can build one of them; else what the fight model picks.
     /// Empty: no such limit.
@@ -483,7 +539,9 @@ impl Default for BrainTuning {
             ferry_transports: 6,
             garrison: false,
             routes: true,
+            air_routes: false,
             keep_scouting: true,
+            scout_turn_back: 0,
             guard: true,
             guard_percent: 100,
             home_guard_percent: 0,
@@ -501,6 +559,7 @@ impl Default for BrainTuning {
             ferry_odds: true,
             finish_crossings: false,
             recheck_targets: false,
+            kite_air: false,
             fill_carriers: true,
             crew_plan: false,
             air_drops: false,
@@ -531,6 +590,10 @@ impl Default for BrainTuning {
             smart_macro: true,
             expand_bases: true,
             refinery_at_ore: false,
+            mcv_prerequisites: false,
+            refineries_per_field: false,
+            refinery_needs_ore: false,
+            shore_pack_check: false,
             tech_siting: false,
             tech_walls: false,
             harvester_route: false,
@@ -541,6 +604,7 @@ impl Default for BrainTuning {
             multi_tactics: false,
             virtual_purifiers: 0,
             para_drops: false,
+            power_margin: false,
             favor_units: Vec::new(),
             turtle: false,
         }
@@ -586,7 +650,9 @@ impl BrainTuning {
             ferry_transports: int("FerryTransports", default.ferry_transports).max(1),
             garrison: section.read_bool("Garrison", default.garrison),
             routes: section.read_bool("Routes", default.routes),
+            air_routes: section.read_bool("AirRoutes", default.air_routes),
             keep_scouting: section.read_bool("KeepScouting", default.keep_scouting),
+            scout_turn_back: int("ScoutTurnBack", default.scout_turn_back).max(0),
             guard: section.read_bool("Guard", default.guard),
             guard_percent: int("GuardPercent", default.guard_percent).max(0),
             home_guard_percent: int("HomeGuardPercent", default.home_guard_percent).max(0),
@@ -604,6 +670,7 @@ impl BrainTuning {
             ferry_odds: section.read_bool("FerryOdds", default.ferry_odds),
             finish_crossings: section.read_bool("FinishCrossings", default.finish_crossings),
             recheck_targets: section.read_bool("RecheckTargets", default.recheck_targets),
+            kite_air: section.read_bool("KiteAir", default.kite_air),
             fill_carriers: section.read_bool("FillCarriers", default.fill_carriers),
             crew_plan: section.read_bool("CrewPlan", default.crew_plan),
             air_drops: section.read_bool("AirDrops", default.air_drops),
@@ -634,6 +701,11 @@ impl BrainTuning {
             smart_macro: section.read_bool("SmartMacro", default.smart_macro),
             expand_bases: section.read_bool("ExpandBases", default.expand_bases),
             refinery_at_ore: section.read_bool("RefineryAtOre", default.refinery_at_ore),
+            mcv_prerequisites: section.read_bool("McvPrerequisites", default.mcv_prerequisites),
+            refineries_per_field: section
+                .read_bool("RefineriesPerField", default.refineries_per_field),
+            refinery_needs_ore: section.read_bool("RefineryNeedsOre", default.refinery_needs_ore),
+            shore_pack_check: section.read_bool("ShorePackCheck", default.shore_pack_check),
             tech_siting: section.read_bool("TechSiting", default.tech_siting),
             tech_walls: section.read_bool("TechWalls", default.tech_walls),
             harvester_route: section.read_bool("HarvesterRoute", default.harvester_route),
@@ -644,6 +716,7 @@ impl BrainTuning {
             multi_tactics: section.read_bool("MultiTactics", default.multi_tactics),
             virtual_purifiers: int("VirtualPurifiers", default.virtual_purifiers).max(0),
             para_drops: section.read_bool("ParaDrops", default.para_drops),
+            power_margin: section.read_bool("PowerMargin", default.power_margin),
             favor_units: section
                 .read_list("FavorUnits", 512)
                 .map(|names| {
@@ -919,6 +992,30 @@ impl<'a> AiRules<'a> {
 mod tests {
     use super::*;
 
+    /// Stepping back from slow fliers is VERA AI's: the historical
+    /// commanders keep their anti-aircraft as they were, so their replays
+    /// and saves stay as they were.
+    #[test]
+    fn kite_air_is_on_for_vera_ai_only() {
+        assert!(!BrainTuning::default().kite_air);
+        assert!(!VeraAiRules::built_in().brain_tuning().kite_air);
+        assert!(VeraAiRules::adaptive_settings(None).brain_tuning().kite_air);
+    }
+
+    /// A turned-back scout's wait is VERA AI's: the historical commanders
+    /// scout as they did, so their replays and saves stay as they were.
+    #[test]
+    fn scout_turn_back_is_on_for_vera_ai_only() {
+        assert_eq!(BrainTuning::default().scout_turn_back, 0);
+        assert_eq!(VeraAiRules::built_in().brain_tuning().scout_turn_back, 0);
+        assert_eq!(
+            VeraAiRules::adaptive_settings(None)
+                .brain_tuning()
+                .scout_turn_back,
+            1500
+        );
+    }
+
     /// Repairable reach, the refresh and the mending by what a bridge opens
     /// are VERA AI's: the historical commanders keep their reach as it was,
     /// so their replays and saves stay as they were.
@@ -981,6 +1078,20 @@ mod tests {
         assert!(!tuned.brain_tuning().next_gen);
         assert_eq!(tuned.brain_tuning().rally_distance, 23);
         assert!(VeraAiRules::adaptive_settings(None).brain_tuning().next_gen);
+    }
+
+    /// Building an MCV's missing prerequisite is VERA AI's: the historical
+    /// commanders keep their base plans, so their replays and saves stay as
+    /// they were.
+    #[test]
+    fn mcv_prerequisites_is_on_for_vera_ai_only() {
+        assert!(!BrainTuning::default().mcv_prerequisites);
+        assert!(!VeraAiRules::built_in().brain_tuning().mcv_prerequisites);
+        assert!(
+            VeraAiRules::adaptive_settings(None)
+                .brain_tuning()
+                .mcv_prerequisites
+        );
     }
 
     /// Each key the built-in file sets reads as a list for the three
@@ -1066,6 +1177,59 @@ mod tests {
             VeraAiRules::adaptive_settings(None)
                 .brain_tuning()
                 .refinery_at_ore
+        );
+    }
+
+    /// A refinery per ore field is VERA AI's: the historical commanders keep
+    /// the refinery schedule, so their replays and saves stay as they were.
+    #[test]
+    fn refineries_per_field_is_on_for_vera_ai_only() {
+        assert!(!BrainTuning::default().refineries_per_field);
+        assert!(!VeraAiRules::built_in().brain_tuning().refineries_per_field);
+        assert!(
+            VeraAiRules::adaptive_settings(None)
+                .brain_tuning()
+                .refineries_per_field
+        );
+    }
+
+    /// Refineries that wait for ore are VERA AI's: the historical
+    /// commanders keep the refinery schedule, so their replays and saves
+    /// stay as they were.
+    #[test]
+    fn refinery_needs_ore_is_on_for_vera_ai_only() {
+        assert!(!BrainTuning::default().refinery_needs_ore);
+        assert!(!VeraAiRules::built_in().brain_tuning().refinery_needs_ore);
+        assert!(
+            VeraAiRules::adaptive_settings(None)
+                .brain_tuning()
+                .refinery_needs_ore
+        );
+    }
+
+    /// The shore pack-up check is VERA AI's: the historical commanders keep
+    /// packing up as before, so their replays and saves stay as they were.
+    #[test]
+    fn shore_pack_check_is_on_for_vera_ai_only() {
+        assert!(!BrainTuning::default().shore_pack_check);
+        assert!(!VeraAiRules::built_in().brain_tuning().shore_pack_check);
+        assert!(
+            VeraAiRules::adaptive_settings(None)
+                .brain_tuning()
+                .shore_pack_check
+        );
+    }
+
+    /// Air routes are VERA AI's: the historical commanders keep striking
+    /// as before, so their replays and saves stay as they were.
+    #[test]
+    fn air_routes_are_on_for_vera_ai_only() {
+        assert!(!BrainTuning::default().air_routes);
+        assert!(!VeraAiRules::built_in().brain_tuning().air_routes);
+        assert!(
+            VeraAiRules::adaptive_settings(None)
+                .brain_tuning()
+                .air_routes
         );
     }
 
@@ -1208,6 +1372,19 @@ mod tests {
                 tuning.spy_watch_credits
             ),
             (0, 0, 0, 0)
+        );
+    }
+
+    /// Spare power is VERA AI's: the historical commanders keep playing
+    /// without it, so their replays and saves stay as they were.
+    #[test]
+    fn power_margin_is_on_for_vera_ai_only() {
+        assert!(!BrainTuning::default().power_margin);
+        assert!(!VeraAiRules::built_in().brain_tuning().power_margin);
+        assert!(
+            VeraAiRules::adaptive_settings(None)
+                .brain_tuning()
+                .power_margin
         );
     }
 

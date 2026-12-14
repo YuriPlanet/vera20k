@@ -33,6 +33,7 @@ mod groups;
 mod harvester_route;
 pub(crate) mod model;
 pub(crate) mod paradrop;
+mod power_margin;
 mod production;
 mod route;
 mod view;
@@ -238,7 +239,15 @@ pub fn run_vera_commanders(
         };
         if reopen_naval {
             sim.allow_naval_production(owner);
-            forgive_failed_sites(sim, rules, owner, tuning.smart_macro, tuning.multi_tactics);
+            forgive_failed_sites(
+                sim,
+                rules,
+                owner,
+                tuning.smart_macro,
+                tuning.multi_tactics,
+                tuning.mcv_prerequisites,
+                tuning.power_margin,
+            );
         }
         profiles.table.focus_fire = tuning.focus_fire;
         (profiles.table.own_fire, profiles.table.enemy_fire) = if tuning.house_fire {
@@ -288,7 +297,15 @@ pub fn run_vera_commanders(
             *saved = state;
         }
         if production && forgive {
-            forgive_failed_sites(sim, rules, owner, tuning.smart_macro, tuning.multi_tactics);
+            forgive_failed_sites(
+                sim,
+                rules,
+                owner,
+                tuning.smart_macro,
+                tuning.multi_tactics,
+                tuning.mcv_prerequisites,
+                tuning.power_margin,
+            );
         }
         if production && let Some(wanted) = wanted {
             move_building_ahead(sim, rules, owner, wanted);
@@ -346,15 +363,18 @@ fn house_fires(sim: &Simulation, owner: InternedId) -> (i64, i64) {
 }
 
 /// `owner`'s unbuilt refineries, naval yards, radars and battle labs (plus
-/// war factories and economy multipliers under `SmartMacro=`, and tactical
-/// superweapons/airfields under `MultiTactics=`) that failed to find a site
-/// `FAILED_SITES` times start counting again.
+/// war factories and economy multipliers under `SmartMacro=`, tactical
+/// superweapons/airfields under `MultiTactics=`, and its power plants under
+/// `PowerMargin=`) that failed to find a site `FAILED_SITES` times start
+/// counting again.
 fn forgive_failed_sites(
     sim: &mut Simulation,
     rules: &RuleSet,
     owner: InternedId,
     smart_macro: bool,
     multi_tactics: bool,
+    mcv_prerequisites: bool,
+    power_margin: bool,
 ) {
     let mut wanted: Vec<i32> = [
         &rules.build_refinery_types,
@@ -382,6 +402,14 @@ fn forgive_failed_sites(
             }
         }
     }
+    // Its power plants, which `PowerMargin=` moves ahead.
+    if power_margin {
+        for name in &rules.build_power_types {
+            if let Some(ty) = rules.object(name) {
+                wanted.push(ty.base_plan_type_index);
+            }
+        }
+    }
     if multi_tactics {
         for id in rules.type_array_ids(crate::rules::object_type::ObjectCategory::Building) {
             let Some(ty) =
@@ -400,6 +428,9 @@ fn forgive_failed_sites(
                 wanted.push(ty.base_plan_type_index);
             }
         }
+    }
+    if mcv_prerequisites {
+        wanted.extend(mcv_prerequisite_buildings(rules));
     }
     sim.forgive_failed_base_sites(owner, FAILED_SITES, |index| wanted.contains(&index));
 }
@@ -427,6 +458,108 @@ fn move_building_ahead(sim: &mut Simulation, rules: &RuleSet, owner: InternedId,
         return;
     }
     sim.bring_base_building_forward(owner, wanted);
+}
+
+/// The MCV of the house's country: the first `[General] BaseUnit=` type it
+/// may own.
+fn house_mcv<'r>(
+    sim: &Simulation,
+    rules: &'r RuleSet,
+    owner: InternedId,
+) -> Option<&'r crate::rules::object_type::ObjectType> {
+    let house = sim.houses().get(&owner)?;
+    let country_bit = rules.country_owner_mask(sim.interner().resolve(house.house_type_id()));
+    crate::sim::ai_buildable::first_owner_compatible(
+        rules,
+        &rules.general.base_unit_types,
+        crate::rules::object_type::ObjectCategory::Vehicle,
+        country_bit,
+    )
+}
+
+/// The building, as a BuildingType index, that the house's MCV lacks of its
+/// `Prerequisite=` while its player may not build the MCV, if its player
+/// could build that building now (`McvPrerequisites=`): of the list (Ares:
+/// of the lists) it lacks least of, the first entry not on the map, a group
+/// by its first member it could build. A building that twice found no place
+/// to stand, or a naval one the house may not build, is passed over.
+fn mcv_prerequisite(sim: &Simulation, rules: &RuleSet, view: &view::View) -> Option<i32> {
+    use crate::rules::prerequisite::Prerequisite;
+    let owner = view.owner;
+    let house = sim.houses().get(&owner)?;
+    let mcv = house_mcv(sim, rules, owner)?;
+    if production::buildable(sim, rules, owner, mcv) {
+        return None;
+    }
+    let on_map = |entry: Prerequisite| {
+        crate::sim::production::prerequisite_on_map(
+            sim.entities(),
+            sim.interner(),
+            rules,
+            house,
+            entry,
+        )
+    };
+    let lists: Vec<&[Prerequisite]> = if rules.ares_form() {
+        mcv.ares_prerequisite_lists().collect()
+    } else {
+        vec![mcv.prerequisite.as_slice()]
+    };
+    let missing = lists
+        .into_iter()
+        .map(|list| {
+            list.iter()
+                .copied()
+                .filter(|&entry| !on_map(entry))
+                .collect::<Vec<_>>()
+        })
+        .min_by_key(Vec::len)?;
+    let nodes = house.base_plan().nodes();
+    missing.into_iter().find_map(|entry| {
+        let members: Vec<i32> = match entry {
+            Prerequisite::Building(index) => vec![index],
+            Prerequisite::Group(group) => building_members(rules.prerequisite_list(group)),
+            Prerequisite::GenericGroup(_) => rules
+                .ares_prerequisite_group(entry)
+                .map_or_else(Vec::new, |group| building_members(group.members())),
+        };
+        members.into_iter().find(|&index| {
+            rules.building_type_at(index).is_some_and(|building| {
+                !nodes
+                    .iter()
+                    .any(|node| node.type_or_control == index && node.retry_count >= FAILED_SITES)
+                    && !(building.naval && !house.ai_production().naval_allowed())
+                    && production::buildable(sim, rules, owner, building)
+            })
+        })
+    })
+}
+
+/// The BuildingTypes a prerequisite list names directly.
+fn building_members(list: &[crate::rules::prerequisite::Prerequisite]) -> Vec<i32> {
+    list.iter()
+        .filter_map(|entry| match *entry {
+            crate::rules::prerequisite::Prerequisite::Building(index) => Some(index),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Every BuildingType an MCV of `[General] BaseUnit=` names in its
+/// prerequisites, for [`forgive_failed_sites`].
+fn mcv_prerequisite_buildings(rules: &RuleSet) -> Vec<i32> {
+    let mut buildings = Vec::new();
+    for name in &rules.general.base_unit_types {
+        let Some(mcv) =
+            rules.object_in_category(crate::rules::object_type::ObjectCategory::Vehicle, name)
+        else {
+            continue;
+        };
+        for list in mcv.ares_prerequisite_lists() {
+            buildings.extend(building_members(list));
+        }
+    }
+    buildings
 }
 
 /// [`think_with`] with nothing kept from an earlier think.
@@ -942,7 +1075,16 @@ fn think_with_cache(
                 slave_miner_economy,
                 money,
                 own_army_value,
+                tuning.shore_pack_check,
             ));
+    // An MCV its player may not build yet: the building it lacks, such as
+    // the service depot the retail MCVs need and the original AI's base plan
+    // leaves out (`AIBuildThis=no`, `McvPrerequisites=`).
+    let mcv_prerequisite = if tuning.mcv_prerequisites && wants_mcv && has_yard {
+        mcv_prerequisite(sim, rules, &view)
+    } else {
+        None
+    };
     let (_, enemy_defenses_seen) = view.known_enemy(&state.memory, profiles);
     let siege_pressure = tuning.multi_tactics
         && (state.army.strategy.approach == Approach::Siege
@@ -1063,10 +1205,37 @@ fn think_with_cache(
     } else {
         REFINERIES_MOST
     };
-    let refinery_target = if slave_miner_economy {
-        (REFINERIES_FIRST + frame / 5000).min(5)
-    } else {
-        (REFINERIES_FIRST + frame / REFINERY_FRAMES).min(max_refineries)
+    // `RefineriesPerField=`: one more refinery than it has while ore no
+    // refinery of it serves waits by a site it may build on, worked out at
+    // most once a think and only when its next building may be a refinery.
+    let per_field = !slave_miner_economy && tuning.refinery_at_ore && tuning.refineries_per_field;
+    let field_cell = std::cell::OnceCell::new();
+    let field_target =
+        || *field_cell.get_or_init(|| field_refinery_target(sim, rules, &view, refineries));
+    // `RefineryNeedsOre=`: the refinery the clock adds past its first ones
+    // waits for ore no refinery of it serves by a site it may build on,
+    // worked out at most once a think and only when the clock adds one.
+    let needs_ore = !slave_miner_economy && tuning.refinery_at_ore && tuning.refinery_needs_ore;
+    let ore_cell = std::cell::OnceCell::new();
+    let ore_open = || *ore_cell.get_or_init(|| refinery_ore_open(sim, rules, &view));
+    let schedule = || {
+        let schedule = (REFINERIES_FIRST + frame / REFINERY_FRAMES).min(max_refineries);
+        if needs_ore {
+            ore_schedule(refineries, schedule, ore_open)
+        } else {
+            schedule
+        }
+    };
+    let refinery_target = || {
+        if slave_miner_economy {
+            (REFINERIES_FIRST + frame / 5000).min(5)
+        } else if per_field {
+            // One more refinery every `REFINERY_FRAMES` as before, and one
+            // more sooner for an ore field no refinery of it serves.
+            per_field_target(refineries, schedule(), field_target)
+        } else {
+            schedule()
+        }
     };
     let mobile_refinery_in_production = slave_miner_economy
         && sim
@@ -1163,7 +1332,7 @@ fn think_with_cache(
             if tuning.smart_macro && factories.war_factories == 0 && !war_factory_in_production {
                 1
             } else {
-                refinery_target
+                refinery_target()
             };
         if refineries < target && !mobile_refinery_in_production {
             wanted_from(sim, rules, &view, &rules.build_refinery_types)
@@ -1201,6 +1370,32 @@ fn think_with_cache(
     } else {
         REFINERIES_FIRST
     };
+    // `RefineriesPerField=`: the refinery for such a field goes ahead of the
+    // radar, battle lab and multipliers.
+    let field_first = || {
+        per_field
+            && refineries >= first_refineries
+            && !mobile_refinery_in_production
+            && field_target() > refineries
+    };
+    let wanted_before = state.wanted_building;
+    // Spare power (`PowerMargin=`): a power plant first while on low power,
+    // else ahead of the rest once the base has its war factory and
+    // refineries.
+    let power = power_margin::need(
+        sim,
+        rules,
+        &view,
+        tuning,
+        factories.war_factories,
+        refineries,
+        slave_miner_economy,
+    );
+    let power_plant = |low: bool| {
+        power
+            .filter(|need| need.low == low)
+            .and_then(|_| wanted_from(sim, rules, &view, &rules.build_power_types))
+    };
     // While the enemy aircraft it remembers near its base outweigh its
     // anti-aircraft defenses, one more goes ahead of the rest
     // (`AirDefense=`).
@@ -1213,13 +1408,45 @@ fn think_with_cache(
             .then(|| anti_air_defense(sim, rules, &view, profiles))
             .flatten()
     };
-    state.wanted_building = first_war_factory().or_else(air_defense).or_else(|| {
+    // Low power first (AA defenses go dark without it), then the first war
+    // factory and anti-aircraft defense, then spare power, a field's refinery,
+    // and the building its MCV lacks ahead of tech.
+    state.wanted_building = power_plant(true)
+        .or_else(first_war_factory)
+        .or_else(air_defense)
+        .or_else(|| {
         if refineries >= first_refineries && (tuning.smart_macro || money >= TECH_FIRST_CREDITS) {
-            tech().or_else(refinery)
+            power_plant(false)
+                .or_else(|| field_first().then(refinery).flatten())
+                .or(mcv_prerequisite)
+                .or_else(tech)
+                .or_else(refinery)
         } else {
-            refinery().or_else(tech)
+            refinery().or(mcv_prerequisite).or_else(tech)
         }
     });
+    if let Some(index) = mcv_prerequisite
+        && state.wanted_building == Some(index)
+        && (frame % 900 < tuning.think_frames.max(1) as u32 || wanted_before != Some(index))
+        && let Some(building) = rules.building_type_at(index)
+    {
+        log.push(format!(
+            "wants an MCV it may not build yet: builds its {} first",
+            building.id
+        ));
+    }
+    if let Some(need) = power
+        && wanted_before != state.wanted_building
+        && state.wanted_building == wanted_from(sim, rules, &view, &rules.build_power_types)
+    {
+        log.push(format!(
+            "power: output {} drain {} wants {} spare{}: a power plant first",
+            need.output,
+            need.drain,
+            need.reserve,
+            if need.low { ", low power" } else { "" },
+        ));
+    }
     let (mut plan, notes) =
         production::plan(sim, rules, &view, profiles, &factories, &situation, tuning);
     // The factories leave the credits the base's next building needs, unless
@@ -1443,6 +1670,15 @@ const FERRY_LOAD: i32 = 12;
 const REFINERIES_FIRST: u32 = 2;
 const REFINERY_FRAMES: u32 = 6000;
 const REFINERIES_MOST: u32 = 4;
+/// `RefineriesPerField=`: the ore no refinery of it serves that a site it
+/// may build on holds for one more refinery sooner than the schedule.
+const FIELD_MIN_VALUE: i64 = 4_000;
+/// `RefineryNeedsOre=`: the ore no refinery of it serves that a site it may
+/// build on holds for a refinery the clock adds: what `RefineryAtOre=` puts a
+/// refinery by.
+const NEEDS_ORE_VALUE: i64 = 1_500;
+/// `RefineriesPerField=`: the most refineries standing it builds more for.
+const FIELD_REFINERIES_MOST: u32 = 6;
 
 /// A base whose army reaches the enemy by land wants a radar and a battle
 /// lab while it has `LAB_CREDITS` to spare, and puts them ahead of its
@@ -1467,6 +1703,74 @@ fn wanted_from(
         sim.session().game_options().super_weapons,
     )?;
     production::buildable(sim, rules, view.owner, building).then_some(building.base_plan_type_index)
+}
+
+/// `RefineriesPerField=`: the refineries it wants, never fewer than the
+/// `schedule`; once it has them, the field's target, asked only then.
+fn per_field_target(refineries: u32, schedule: u32, field: impl FnOnce() -> u32) -> u32 {
+    if refineries < schedule {
+        schedule
+    } else {
+        field().max(schedule)
+    }
+}
+
+/// `RefineryNeedsOre=`: the refineries the `schedule` wants, but past its
+/// first ones not one more than it has while no site it may build on holds
+/// ore no refinery of it serves (`open`, asked only then).
+fn ore_schedule(refineries: u32, schedule: u32, open: impl FnOnce() -> bool) -> u32 {
+    if refineries >= REFINERIES_FIRST && refineries < schedule && !open() {
+        refineries
+    } else {
+        schedule
+    }
+}
+
+/// `RefineryNeedsOre=`: whether a site it may build a refinery on holds
+/// `NEEDS_ORE_VALUE` of ore no refinery of it serves, which its harvesters get
+/// to (`RefineryAtOre=`'s site search).
+fn refinery_ore_open(sim: &Simulation, rules: &RuleSet, view: &view::View) -> bool {
+    wanted_from(sim, rules, view, &rules.build_refinery_types)
+        .and_then(|index| rules.building_type_at(index))
+        .is_some_and(|building| {
+            crate::sim::commander_bridge::refinery_field_open(
+                sim,
+                rules,
+                view.owner,
+                building,
+                NEEDS_ORE_VALUE,
+            )
+        })
+}
+
+/// `RefineriesPerField=`: its first refineries, then one more than it has
+/// while a site it may build on holds `FIELD_MIN_VALUE` of ore no refinery
+/// of it serves, up to `FIELD_REFINERIES_MOST`.
+fn field_refinery_target(
+    sim: &Simulation,
+    rules: &RuleSet,
+    view: &view::View,
+    refineries: u32,
+) -> u32 {
+    if refineries < REFINERIES_FIRST {
+        return REFINERIES_FIRST;
+    }
+    if refineries >= FIELD_REFINERIES_MOST {
+        return refineries;
+    }
+    let Some(building) = wanted_from(sim, rules, view, &rules.build_refinery_types)
+        .and_then(|index| rules.building_type_at(index))
+    else {
+        return refineries;
+    };
+    let open = crate::sim::commander_bridge::refinery_field_open(
+        sim,
+        rules,
+        view.owner,
+        building,
+        FIELD_MIN_VALUE,
+    );
+    refineries + u32::from(open)
 }
 
 fn is_tactical_superweapon_building(
