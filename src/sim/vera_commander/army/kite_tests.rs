@@ -181,3 +181,65 @@ fn kite_air_pulls_a_flak_track_out_from_under_a_kirov() {
     );
     assert_eq!(step_back_order(false), None);
 }
+
+/// A Flak Track under a Kirov whose only way back is water: with
+/// `KiteAir=` it is not sent into the water; it stands and fires.
+#[test]
+fn kite_air_sends_no_unit_into_water() {
+    let rules = rules();
+    let mut sim = rival_arena_with_size(&rules, 41, 48);
+    // Everything beyond the Flak Track, away from the Kirov, is water.
+    crate::sim::arena_fixture::flood(
+        &mut sim,
+        &rules,
+        48,
+        (31..48).flat_map(|y| (31..48).map(move |x| (x, y))),
+    );
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    sim.set_input_delay_ticks(0);
+    let owner = sim.interner().get("Russians").unwrap();
+    {
+        let house = sim.houses_mut_for_test().get_mut(&owner).unwrap();
+        house.set_difficulty_for_test(HouseDifficulty::Hard);
+        house.play_ai_profile(AiProfile::Adaptive, &rules, 0, 0);
+    }
+    sim.spawn_object("NAHAND", "Russians", 8, 8, 0, &rules)
+        .unwrap();
+    let flak = sim
+        .spawn_object("HTK", "Russians", 30, 30, 0, &rules)
+        .unwrap();
+    sim.spawn_object("ZEP", "Americans", 29, 29, 0, &rules)
+        .unwrap();
+    let profiles = Profiles::new(sim.interner(), &rules);
+    let tuning = BrainTuning {
+        kite_air: true,
+        ..BrainTuning::default()
+    };
+    let mut state = CommanderState::default();
+    let moves: Vec<(u16, u16)> = think(
+        &sim,
+        &rules,
+        &profiles,
+        &tuning,
+        owner,
+        &mut state,
+        Dice::new(1),
+        true,
+    )
+    .into_iter()
+    .flatten()
+    .filter_map(|envelope| match envelope.payload {
+        Command::Move {
+            entity_id,
+            target_rx,
+            target_ry,
+        } if entity_id == flak => Some((target_rx, target_ry)),
+        _ => None,
+    })
+    .collect();
+    assert!(
+        moves.iter().all(|&(x, y)| x < 31 || y < 31),
+        "no order into the water: {moves:?}"
+    );
+}

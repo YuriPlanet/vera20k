@@ -51,7 +51,8 @@ pub(super) fn step_back(
     }
     let (_, at, danger) = nearest?;
     let standoff = (danger + KITE_STANDOFF).min(own.range - 1);
-    // Right under it, any way out will do: away from the map's corner.
+    // Right under it, any way out will do: towards cell (0, 0), or away
+    // from it at the map's edge.
     if ax == 0 && ay == 0 {
         ax = if at.0 > 0 { -1 } else { 1 };
         ay = if at.1 > 0 { -1 } else { 1 };
@@ -121,9 +122,15 @@ pub(super) fn kite_air(
         let Some(to) = step_back(own, unit.cell, &fliers) else {
             continue;
         };
-        let to = reach_of(sim, profiles, unit)
-            .and_then(|reach| reach_cell(sim, reach, to, 2))
-            .unwrap_or(to);
+        // A cell by it that the unit gets to; none (water, a cliff, the
+        // map's edge): it stands and fires as it did.
+        let to = match reach_of(sim, profiles, unit) {
+            Some(reach) => match reach_cell(sim, reach, to, 2) {
+                Some(cell) => cell,
+                None => continue,
+            },
+            None => to,
+        };
         orders.move_to(state, &[unit], to);
         orders.hold(unit.id);
         stepped += 1;
