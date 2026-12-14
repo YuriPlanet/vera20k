@@ -1899,3 +1899,55 @@ fn simulation_config_hash_names_the_refinery_that_uses_normal_active_anims() {
         "the digest names the building type, not just that some refinery has the key"
     );
 }
+
+#[test]
+fn simulation_config_hash_tracks_phobos_custom_unit_repair_keys() {
+    let ini = IniFile::from_str(
+        "[General]\nPhobos=yes\n[BuildingTypes]\n0=DEPOT\n[DEPOT]\nStrength=1000\nUnitRepair=yes\n",
+    );
+    let base = RuleSet::from_ini(&ini).expect("depot rules");
+
+    let mut with_rate = base.clone();
+    with_rate
+        .object_mut_for_test("DEPOT")
+        .unwrap()
+        .phobos_units_repair_rate = Some(0.02);
+    let mut with_step = base.clone();
+    with_step
+        .object_mut_for_test("DEPOT")
+        .unwrap()
+        .phobos_units_repair_step = Some(40);
+    let mut with_percent = base.clone();
+    with_percent
+        .object_mut_for_test("DEPOT")
+        .unwrap()
+        .phobos_units_repair_percent = Some(0.5);
+    let mut with_cost = base.clone();
+    with_cost
+        .object_mut_for_test("DEPOT")
+        .unwrap()
+        .phobos_units_use_repair_cost = Some(false);
+
+    for (label, rules) in [
+        ("Units.RepairRate", &with_rate),
+        ("Units.RepairStep", &with_step),
+        ("Units.RepairPercent", &with_percent),
+        ("Units.UseRepairCost", &with_cost),
+    ] {
+        assert_ne!(
+            base.simulation_config_hash(),
+            rules.simulation_config_hash(),
+            "{label} must change the simulation config hash under Phobos"
+        );
+    }
+
+    let mut off_base = base.clone();
+    off_base.set_phobos_for_test(false);
+    let mut off_rate = with_rate.clone();
+    off_rate.set_phobos_for_test(false);
+    assert_eq!(
+        off_base.simulation_config_hash(),
+        off_rate.simulation_config_hash(),
+        "Phobos=no keeps Units.Repair* out of the stock digest"
+    );
+}

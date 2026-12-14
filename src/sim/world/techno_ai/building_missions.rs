@@ -445,18 +445,28 @@ pub(super) fn dispatch(
     ctx: &mut ObjectAiCtx<'_>,
     bridge_state_changed: &mut bool,
 ) {
-    let Some(slot) = sim.substrate.entities.slot_of(id) else {
+    let Some(mut slot) = sim.substrate.entities.slot_of(id) else {
         return;
     };
     let current = sim.substrate.entities.mission_at(slot).current().known();
     let now = sim.session.binary_frame();
-    if current == Some(MissionType::Repair) {
-        crate::sim::docking::airfield_reload::periodic_repairs_for_dock(
+    if rules.phobos()
+        && current == Some(MissionType::Repair)
+        && {
+            let core = sim.substrate.entities.core_at(slot);
+            core.status().is_active() && core.is_alive()
+        }
+        && crate::sim::docking::airfield_reload::periodic_repairs_for_dock(
             sim,
             rules,
             id,
             &mut ctx.effects,
-        );
+        )
+    {
+        let Some(refreshed) = sim.substrate.entities.slot_of(id) else {
+            return;
+        };
+        slot = refreshed;
     }
     if !sim.substrate.entities.mission_handler_due_at(slot, now) {
         return;

@@ -31,11 +31,11 @@ Units.UseRepairCost=yes           ; no 表示免费，可缺省
 
 ## 服务周期
 
-`0x44C836`（`Ext/Building/Hooks.cpp` 的 UnitReload 分支）把原版周期维修换成 `rate = max(Units.RepairRate * 900, 1)`：每 `CurrentFrame % rate == 0` 帧，建筑设置 `SeparateRepair`，遍历无线电链接，向未升空、未满血且对 `NEED_TO_MOVE` 回复 ROGER 的链接发送 `REPAIR_TICK`，然后清除标志。负值跳过该分支；发送端仍会抑制原版逐次 `REPAIR_TICK`，所以建筑不维修，但装弹继续进行。
+`0x44C836`（`Ext/Building/Hooks.cpp` 的 UnitReload 分支）把原版周期维修换成 `rate = max(Units.RepairRate * 900, 1)`：每 `CurrentFrame % rate == 0` 帧，建筑设置 `SeparateRepair`，遍历无线电链接，向未升空、未满血且对 `NEED_TO_MOVE` 回复 ROGER 的链接发送 `REPAIR_TICK`，然后清除标志。负值跳过该分支；接收端仍会抑制原版逐次 `REPAIR_TICK`，所以建筑不维修，但装弹继续进行。
 
 VERA 在 `sim/docking/airfield_reload.rs::periodic_unit_repairs` 实现该循环，由 `periodic_repairs_for_dock` 从建筑的 Repair AI 每帧调度；这样 `Mission_Repair` 的返回值仍保持原版 `ReloadRate * 900`，装弹/补给周期不变，而更短的自定义维修周期仍能生效。`SeparateRepair` 通过 `RadioPayload::separate_repair()` 随消息传递。
 
-`0x44B8F1`（Hospital）和 `0x44BD38`（UnitRepair）把原版规则字段的加载改成 `Units.RepairRate.Get(原版值)`；VERA 在 `sim/docking/hospital.rs` 与 `sim/docking/building_dock.rs` 使用同一值计算服务阈值。`0x44BAFA`（Armory）原版加载 `[General] IRepairRate`；VERA 按需求说明也对其应用 `Units.RepairRate`（Phobos 本身只挂钩了 Hospital 分支）。Ares 路径下 `Units.RepairRate` 还会替换 `DockReloadTimers` 的逐机位 `ReloadRate`；负值保留逐机位计时器，并由周期分支禁用维修。
+`0x44B8F1`（Hospital）和 `0x44BD38`（UnitRepair）把原版规则字段的加载改成 `Units.RepairRate.Get(原版值)`；VERA 在 `sim/docking/hospital.rs` 与 `sim/docking/building_dock.rs` 使用同一值计算服务阈值。`0x44BAFA`（Armory）原版加载 `[General] IRepairRate`；VERA 按需求说明也对其应用 `Units.RepairRate`（Phobos 本身只挂钩了 Hospital 分支）。Ares 路径下 `DockReloadTimers` 仍保留各机位飞机自身的弹药 `ReloadRate`，仅由周期分支按 `Units.RepairRate` 驱动维修（负值禁用维修但不影响装弹）。
 
 ## 付费维修
 
@@ -52,5 +52,4 @@ cost = max(cost, 1)
 
 - Phobos 的 `0x44C836` 钩子只在 `Mission_Repair` 被调度时运行。VERA 改为由 Repair AI 每帧运行周期分支，使短于原版 `ReloadRate` 的自定义速率生效；原版访问与装弹周期仍保持 `ReloadRate * 900`。
 - Armory 的速率是本项目按需求说明增加的 VERA 行为；Phobos 的钩子列表不包含 `0x44BAFA`。
-- 周期分支把血量高于 Strength 的链接当作受损目标；原版比较 `Health < Strength`。零售单位的血量会被钳制到 Strength，正常游戏不会遇到。
 - 零售规则不写这些键，测试使用合成规则。

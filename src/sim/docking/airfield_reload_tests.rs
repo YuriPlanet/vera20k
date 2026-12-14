@@ -181,7 +181,7 @@ struct AresDock {
     reloads: Vec<bool>,
     timers: DockReloadTimers,
     calls: Vec<String>,
-    custom_rate: Option<f64>,
+    repair_sends: Vec<(u64, bool)>,
 }
 
 impl ReloadHost for AresDock {
@@ -204,6 +204,11 @@ impl ReloadHost for AresDock {
 
     fn full_strength(&mut self, _: u64) -> bool {
         true
+    }
+
+    fn request_repair(&mut self, contact: u64, separate: bool) -> bool {
+        self.repair_sends.push((contact, separate));
+        self.roger(contact, RadioMessage::RepairTick)
     }
 
     fn mission(&mut self, contact: u64) -> MissionId {
@@ -234,10 +239,6 @@ impl AresReloadHost for AresDock {
         0.1 * (contact + 1) as f64
     }
 
-    fn custom_reload_rate(&mut self) -> Option<f64> {
-        self.custom_rate
-    }
-
     fn timers(&mut self) -> &mut DockReloadTimers {
         &mut self.timers
     }
@@ -255,7 +256,7 @@ fn ares_dockers_reload_on_their_own_timers() {
         reloads: vec![true, true],
         timers: DockReloadTimers::default(),
         calls: Vec::new(),
-        custom_rate: None,
+        repair_sends: Vec::new(),
     };
     assert_eq!(ares_reload_visit(&mut dock), 1);
     assert_eq!(
@@ -297,10 +298,11 @@ fn ares_dockers_reload_on_their_own_timers() {
     assert_eq!(dock.timers.get(0), -1);
 }
 
-/// Phobos `Units.RepairRate` replaces the Ares per-docker `ReloadRate` for
-/// the service timer; a non-negative custom rate applies to every docker.
+/// Under Ares + Phobos, `DockReloadTimers` keeps each docked aircraft's own
+/// ammo `ReloadRate` while sending `separate = false` on `RepairTick` so the
+/// receiver suppresses per-reload repair when `Units.RepairRate` is authored.
 #[test]
-fn ares_custom_repair_rate_overrides_each_docker_timer() {
+fn ares_reload_timers_keep_each_dockers_own_rate_and_mark_repair_non_separate() {
     let _ares = crate::rules::ares_switch::read_ares_way(true);
     let mut dock = AresDock {
         frame: 100,
@@ -309,13 +311,17 @@ fn ares_custom_repair_rate_overrides_each_docker_timer() {
         reloads: vec![true, true],
         timers: DockReloadTimers::default(),
         calls: Vec::new(),
-        custom_rate: Some(0.1),
+        repair_sends: Vec::new(),
     };
     assert_eq!(ares_reload_visit(&mut dock), 1);
     dock.frame = 101;
     assert_eq!(ares_reload_visit(&mut dock), 1);
     assert_eq!(dock.timers.get(0), 101 + 90);
-    assert_eq!(dock.timers.get(1), 101 + 90);
+    assert_eq!(dock.timers.get(1), 101 + 180);
+    dock.frame = 191;
+    dock.reloads[0] = false;
+    assert_eq!(ares_reload_visit(&mut dock), 1);
+    assert_eq!(dock.repair_sends, [(0, false)]);
 }
 
 /// The periodic arm of Phobos' `BuildingClass_Mission_Repair_UnitReload`

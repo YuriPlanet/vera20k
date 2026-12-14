@@ -11,7 +11,7 @@ support:
 # Reparaturgebäude anpassen
 
 Phobos lässt einen BuildingType den Service von `UnitRepair=`-,
-`UnitReload=`-, `Hospital=`- und `Armory=`-Gebäuden abstimmen: wie oft ein
+`UnitReload=`-, `Hospital=`- und `Armory=`-Gebäuden abstimmen: wie oft eine
 Einheit bedient wird und wie viel jeder bezahlte Tick heilt und kostet.
 
 ```ini
@@ -58,9 +58,10 @@ Wert für die Serviceschwelle in `sim/docking/hospital.rs` und
 `sim/docking/building_dock.rs`. `0x44BAFA` (Armory) lädt
 `[General] IRepairRate`; VERA wendet dort ebenfalls `Units.RepairRate` an,
 wie für diesen Port verlangt (Phobos hakt selbst nur den Hospital-Zweig an).
-Unter Ares ersetzt `Units.RepairRate` außerdem den `ReloadRate` der
-`DockReloadTimers` pro Andockplatz; ein negativer Wert behält den
-Bereichstimer und deaktiviert die Reparatur über den periodischen Zweig.
+Unter Ares behält `DockReloadTimers` für das Nachladen der Munition weiterhin
+den eigenen `ReloadRate` jedes angedockten Flugzeugs, während der periodische
+Zweig die Reparatur im Takt `Units.RepairRate` steuert (ein negativer Wert
+schaltet die Reparatur ab, ohne das Nachladen zu verändern).
 
 ## Bezahlter Tick
 
@@ -88,9 +89,5 @@ dem periodischen Funkspruch.
   Ladefrequenz bleiben bei `ReloadRate * 900`.
 - Der Armory-Tarif ist die gewünschte VERA-Erweiterung; Phobos' Hooks
   enthalten `0x44BAFA` nicht.
-- Der periodische Zweig behandelt Verbindungen mit Gesundheit über Strength
-  wie beschädigt; das Original vergleicht `Health < Strength`. Bestands-
-  einheiten werden auf Strength begrenzt, sodass kein Bestandsfall das
-  erreicht.
 - Bestandsregeln schreiben diese Schlüssel nicht; Tests nutzen synthetische
   Regeln.

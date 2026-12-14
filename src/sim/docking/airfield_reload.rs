@@ -62,6 +62,11 @@ pub(crate) trait ReloadHost {
     fn roger(&mut self, contact: u64, message: RadioMessage) -> bool;
     /// The contact's Health (`+0x6C`) equals its type's Strength (`+0xA0`).
     fn full_strength(&mut self, contact: u64) -> bool;
+    /// Whether the contact is strictly damaged (`Health < Strength`), used by
+    /// the Phobos periodic repair arm (`0x44C836`).
+    fn is_damaged(&mut self, contact: u64) -> bool {
+        !self.full_strength(contact)
+    }
     /// Phobos `BuildingTypeExt::Units_RepairRate` on this airfield. `None`
     /// keeps the stock per-visit repair; `Some` replaces it with the periodic
     /// arm at `0x44C836`.
@@ -115,7 +120,7 @@ fn periodic_unit_repairs(host: &mut impl ReloadHost) -> bool {
     for slot in 0..host.capacity() {
         if let Some(contact) = host.contact(slot)
             && !host.in_air(contact)
-            && !host.full_strength(contact)
+            && host.is_damaged(contact)
             && host.roger(contact, RadioMessage::NeedToMove)
         {
             sent |= host.request_repair(contact, true);
@@ -201,12 +206,6 @@ pub(crate) trait AresReloadHost: ReloadHost {
     /// The contact type's `ReloadRate`, else `[General] ReloadRate`
     /// (minutes).
     fn reload_rate(&mut self, contact: u64) -> f64;
-    /// Phobos `Units.RepairRate` replacing the per-contact Ares timer. `None`
-    /// keeps the contact's own rate; a negative rate keeps the per-contact
-    /// timer because the periodic arm is disabled.
-    fn custom_reload_rate(&mut self) -> Option<f64> {
-        None
-    }
     /// The airfield's DockReloadTimers.
     fn timers(&mut self) -> &mut DockReloadTimers;
 }
@@ -250,9 +249,7 @@ pub(crate) fn ares_reload_visit(host: &mut impl AresReloadHost) -> i32 {
                     continue;
                 }
                 let minutes = X87::load_f64(NativeF64Bits::from_bits(
-                    host.custom_reload_rate()
-                        .unwrap_or_else(|| host.reload_rate(contact))
-                        .to_bits(),
+                    host.reload_rate(contact).to_bits(),
                 ));
                 let frames = X87::ftol_i32_low_masked(X87::mul(minutes, X87::load_i32(900)));
                 host.timers().set(slot, now.wrapping_add(frames));
@@ -308,22 +305,26 @@ pub(crate) fn periodic_repairs_for_dock(
     rules: &RuleSet,
     dock: u64,
     effects: &mut FrameEffects<'_>,
-) {
+) -> bool {
     if !rules.phobos() {
-        return;
+        return false;
     }
     let Some(building) = sim.substrate.entities.get(dock) else {
-        return;
+        return false;
     };
     let Some(object) = sim.object_type(building.type_ref(), rules) else {
-        return;
+        return false;
     };
     if !object.unit_reload
+        || object.construction_yard
+        || object.hospital
+        || object.armory()
+        || object.unit_repair
         || !object
             .phobos_units_repair_rate
             .is_some_and(|rate| rate >= 0.0)
     {
-        return;
+        return false;
     }
     {
         let mut host = WorldReload {
@@ -334,10 +335,11 @@ pub(crate) fn periodic_repairs_for_dock(
             detached_timers: DockReloadTimers::default(),
         };
         if !periodic_unit_repairs(&mut host) {
-            return;
+            return false;
         }
     }
     sim.apply_call_follow_ups(rules, effects);
+    true
 }
 
 struct WorldReload<'a> {
@@ -364,10 +366,6 @@ impl AresReloadHost for WorldReload<'_> {
             .map_or(general, |object| {
                 object.techno_combat().ammo().reload_rate(general)
             })
-    }
-
-    fn custom_reload_rate(&mut self) -> Option<f64> {
-        self.custom_repair_rate().filter(|rate| *rate >= 0.0)
     }
 
     fn timers(&mut self) -> &mut DockReloadTimers {
@@ -416,6 +414,18 @@ impl ReloadHost for WorldReload<'_> {
                 self.sim
                     .object_type(entity.type_ref(), self.rules)
                     .is_some_and(|object| core.health().current() == object.strength)
+            })
+    }
+
+    fn is_damaged(&mut self, contact: u64) -> bool {
+        self.sim
+            .substrate
+            .entities
+            .get_with_core(contact)
+            .is_some_and(|(entity, core)| {
+                self.sim
+                    .object_type(entity.type_ref(), self.rules)
+                    .is_some_and(|object| core.health().current() < object.strength)
             })
     }
 

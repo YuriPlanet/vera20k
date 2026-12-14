@@ -59,10 +59,10 @@ VERA uses the same value for the service threshold in
 `sim/docking/hospital.rs` and `sim/docking/building_dock.rs`. `0x44BAFA`
 (Armory) loads `[General] IRepairRate`; VERA also applies `Units.RepairRate`
 there, as the requested behaviour for this port (Phobos itself hooks only
-the Hospital arm). Under Ares, `Units.RepairRate` also replaces the
-per-docker `ReloadRate` used by `DockReloadTimers`, so the custom service
-period applies to each docked aircraft's timer; a negative rate keeps the
-per-contact timer and leaves repair disabled by the periodic arm.
+the Hospital arm). Under Ares, `DockReloadTimers` keeps each docked aircraft's
+own `ReloadRate` for ammo reloading while the periodic arm drives repair at
+`Units.RepairRate` (and a negative rate disables repair while leaving ammo
+reloading intact).
 
 ## Paid tick
 
@@ -89,7 +89,4 @@ only on the periodic arm's radio payload.
   remain `ReloadRate * 900`.
 - The Armory rate is the requested VERA extension; Phobos' own hook list does
   not include `0x44BAFA`.
-- The periodic arm treats a contact whose health exceeds its Strength like a
-  damaged one; native compares `Health < Strength`. Retail health is clamped
-  to Strength for units, so no retail scenario reaches it.
 - The keys are not authored by retail rules; tests use synthetic rules.
