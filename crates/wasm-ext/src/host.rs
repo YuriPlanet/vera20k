@@ -38,8 +38,8 @@ pub(crate) struct Ctx {
     /// The budget the running call started with; `find` sizes its pages by it.
     pub budget: u64,
     /// Client modules: the running call is `client_init`, where only
-    /// `client_lookup`, `client_name_of`, `client_has_kind` and `client_log`
-    /// are available (appendix 2.1).
+    /// `client_lookup`, `client_name_of`, `client_has_kind`, `client_log` and
+    /// `client_budget_left` are available (appendix 2.1).
     pub client_init: bool,
     /// Client modules: `client_random`'s xorshift64 state, never 0.
     pub rng: u64,
@@ -116,6 +116,7 @@ macro_rules! for_each_import {
         $wrap!("send_notify", send_notify(to: i64, id: i32, ptr: i32, len: i32) -> i32);
         $wrap!("order", order(house: i64, ptr: i32, len: i32) -> i32);
         $wrap!("ini_register", ini_register(kind: i32, section: i32, ptr: i32, len: i32, key: i32, out: i32) -> i32);
+        $wrap!("budget_left", budget_left() -> i32);
     };
 }
 pub(crate) use for_each_import;
@@ -353,6 +354,16 @@ fn in_init(g: &dyn Guest) -> bool {
 
 pub(crate) fn frame(g: &mut dyn Guest) -> R<i32> {
     Ok(enter_reads(g, 0)?.frame())
+}
+
+/// `budget_left` / `client_budget_left`: operations remaining in the running
+/// call after charging this call's own [`HOST_CALL_COST`]. Available in every
+/// export (`vera_init`, `on_rules`, `on_decide`, `client_init`, ...) and reads
+/// the load-time rewrite's meter, so every runtime reports the same count,
+/// clamped to `i32::MAX`.
+pub(crate) fn budget_left(g: &mut dyn Guest) -> R<i32> {
+    charge(g, HOST_CALL_COST)?;
+    Ok(i32::try_from(g.meter()).unwrap_or(i32::MAX))
 }
 
 pub(crate) fn random(g: &mut dyn Guest, lo: i32, hi: i32, out: i32) -> R<i32> {

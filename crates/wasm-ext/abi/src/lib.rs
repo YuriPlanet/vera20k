@@ -78,6 +78,7 @@ pub const IMPORTS: &[(&str, &str)] = &[
         "ini_register",
         "(kind: i32, section: i32, name: ptr, len: i32, key: i32, out: ptr) -> status",
     ),
+    ("budget_left", "() -> i32"),
 ];
 
 /// `IniKind` (RFC 0001 appendix 8.3, enum 23): what `ini_register`

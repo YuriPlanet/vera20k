@@ -4,7 +4,7 @@
 
 | | |
 | --- | --- |
-| RFC version | 0.6.2 |
+| RFC version | 0.6.3 |
 | Status | Preview: implemented, not frozen |
 | Created | 2026-11-16 |
 | APIs | `vera:sim@1.0`, `vera:client@1.0` (preview) |
@@ -1207,6 +1207,7 @@ Question numbers are unchanged so earlier discussion still resolves. **Decided**
 
 ## Revision history
 
+- **0.6.3** (2026-12-14): Budget introspection imports `budget_left` (simulation import 25) and `client_budget_left` (client import 22) ([appendix 1.1](0001-wasm-extension-modules-api.md#11-imports), [2.1](0001-wasm-extension-modules-api.md#21-imports)). Both return the operations remaining in the running call (clamped to `i32::MAX`) after charging their own 50-operation call cost (`HOST_CALL_COST`), reading the load-time rewrite's operation meter so every runtime reports the same count. Available in every export, including `vera_init`, `on_rules`, `on_decide`, `client_init` and `client_on_start`. In `client_on_events`, `client_budget_left` reports the remaining shared render-frame budget, so event handlers that throttle work must still leave headroom for `client_on_render`. No save or replay layout changes.
 - **0.6.2** (2026-12-14): Planning Mode for house orders (section 6g). The commands `PlanWaypoint` (28), `PlanConnect` (29) and `PlanCommit` (30) let a simulation module give a computer house's units waypoint paths, looping ones included, as the player's Planning Mode does ([appendix 8.3](0001-wasm-extension-modules-api.md#83-enums)). The engine's planner executes them as the player's input, so paths sync, hash and run as the player's do. A player's own Planning Mode clicks now also raise `Commanded` and `CommandAllowed` with 28 and 29.
 - **0.6.1** (2026-12-14): A bot's house plays by the player's economy and combat rules (section 6j, "The seat's economy"): no `MultiplayerAICM=` opening grant, no `AIVirtualPurifiers=`, the player's `RefundPercent=` on a sale, no `CompEasyBonus=` step, the player's `[Normal]` combat row, and player capture-keep, disguise, build-limit, crate and repair rules independent of launch difficulty. Until now a bot seat's house kept the computer's bonuses for its seat's difficulty, which this section did not mention: on the lobby's Normal seat it was paid 50% more for its ore and gems and sold at full price, and on a seat a launcher made Brutal it also started with five times the money. A bot that wants a bonus now gives it to its house itself. `Prop::Money` reads `available_money()` (cash plus stored ore on Ares storage maps). Saves and replays recorded earlier keep their rules.
 - **0.6.0** (2026-12-14): Bridge state for modules (section 6i, "Reads"). New object property `OnBridge` (241): the object stands on a high bridge's deck. New cell property `BridgeDeck` (242): 1 for a high bridge's standing deck, 2 for a standing low bridge, 0 otherwise. Stock event 31 (`BridgeDestroyed`) now reaches module triggers bound to a cell: a collapse raises it on each bound cell of the span it walks, fallen or not, as it raises the map's CellTags there, with the cell in `cell`. A map script, a mission module or a bot can now tell whether a crossing stands and whether a unit is on it, to judge routes and plan a repair or a demolition. No save or replay layout changes.

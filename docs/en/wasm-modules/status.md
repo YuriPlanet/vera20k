@@ -749,7 +749,7 @@ map's `ui.wasm` run under `vera:client@1.0` on the presentation side.
 - Sandbox: `crates/wasm-ext/abi/src/client.rs` (`ClientHost`, `ClientEvent`, records, kinds),
   `client_module.rs` (`ClientModule`: load checks, `client_init`, `client_on_start`,
   `client_on_events` batches in the delivery area, `client_on_render(dt, alpha)`),
-  `client_host.rs` (the 20 imports; the reads both worlds share go through
+  `client_host.rs` (the client imports; the reads both worlds share go through
   `host.rs` `Reads`). One budget per render frame, 500,000 operations for the mod's
   `ui.wasm` and 100,000 for a map's by default (`[VeraWasm] UIBudget`, `MapUIBudget`,
   read with the simulation's budgets in `WasmPolicy`), and 1,024 events per render
@@ -924,6 +924,15 @@ each other while people watch.
   `bot_seats_keep_the_players_*` (`scenario_vera_ai_retail_tests.rs`), `house_bots_seat_a_bot_with_its_digest`
   (`spawn_ini_tests.rs`), the probe key list. Docs: RFC 6j, the
   [bot tutorial](bot-tutorial.md), the SDK references' Bots sections, `spawn.md`.
+
+## Done (budget introspection, RFC 0.6.3)
+
+- `budget_left` (`vera:sim@1.0`, import 25) and `client_budget_left` (`vera:client@1.0`,
+  import 22): `crates/wasm-ext/abi/src/{lib,client}.rs`, `crates/wasm-ext/src/{host,client_host}.rs`.
+  Both charge `HOST_CALL_COST` (50 operations) and return the load-time meter's remaining
+  count clamped to `i32::MAX` directly without a status, available in every export
+  (including `vera_init`, `on_rules`, `on_decide`, `client_init` and `client_on_start`).
+  Tests in `crates/wasm-ext/src/{sandbox_tests,decide_tests,client_tests}.rs`.
 
 ## Residuals
 
