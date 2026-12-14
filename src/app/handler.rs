@@ -3210,26 +3210,6 @@ impl ApplicationHandler for App {
                 }
                 _ => state.platform.redraw_gate.note_input(),
             }
-            // The observer's statistics panel: the cursor for its hover and
-            // its dropdown's clicks, while this game watches its match.
-            if let WindowEvent::CursorMoved { position, .. } = &event {
-                state
-                    .match_state
-                    .observer_stats
-                    .cursor(position.x as f32, position.y as f32);
-            }
-            if let WindowEvent::MouseInput {
-                state: ElementState::Pressed,
-                button: winit::event::MouseButton::Left,
-                ..
-            } = &event
-                && *state.frontend.chrome.screen() == GameScreen::InGame
-                && state.match_state.observer_stats.active()
-                && state.match_state.observer_stats.click()
-            {
-                state.platform.window.request_redraw();
-                return;
-            }
         }
         // docs/en/sim-thread.md: an event may write the world, which takes it
         // back from a tick still on the simulation thread. The browser's main
@@ -3257,6 +3237,35 @@ impl ApplicationHandler for App {
                 state.platform.hold_window_events();
             }
             return;
+        }
+        if let Some(state) = self.state.as_mut() {
+            // The observer's statistics panel: runs after held-event queueing
+            // so clicks observe the in-order cursor position and never double
+            // fire on release.
+            if let WindowEvent::CursorMoved { position, .. } = &event {
+                state
+                    .match_state
+                    .observer_stats
+                    .cursor(position.x as f32, position.y as f32);
+            }
+            if let WindowEvent::MouseInput {
+                state: button_state,
+                button: winit::event::MouseButton::Left,
+                ..
+            } = &event
+                && *state.frontend.chrome.screen() == GameScreen::InGame
+                && !state.match_state.menus.is_open()
+                && state.match_state.observer_stats.active()
+            {
+                let consumed = match button_state {
+                    ElementState::Pressed => state.match_state.observer_stats.click(),
+                    ElementState::Released => state.match_state.observer_stats.release(),
+                };
+                if consumed {
+                    state.platform.window.request_redraw();
+                    return;
+                }
+            }
         }
         let shell_capture_active = self.shell_capture.is_some();
         let hidden_run_active = self.hidden_run.is_some();
@@ -3636,6 +3645,7 @@ impl ApplicationHandler for App {
                         // The observer's statistics tables (F1-F9, no
                         // modifier) while this game watches its match.
                         if in_game
+                            && !state.match_state.menus.is_open()
                             && pressed
                             && !event.repeat
                             && state.platform.modifiers.live().is_empty()

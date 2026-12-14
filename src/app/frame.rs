@@ -2478,6 +2478,8 @@ impl App {
         };
         let mut game_render_output: Option<crate::app::presentation::render::GameRenderOutput> =
             None;
+        let mut in_game_overlay_blocked = false;
+        let mut in_game_hide_cursor = false;
 
         if state.match_state.menus.is_open()
             || state.match_state.network_wait.dialog_open()
@@ -3487,6 +3489,10 @@ impl App {
                 );
                 #[cfg(not(feature = "video"))]
                 let (hide_ui, hide_cursor) = (false, false);
+                in_game_hide_cursor = hide_cursor;
+                if hide_ui {
+                    in_game_overlay_blocked = true;
+                }
                 // The Surrender box paints from its nodes, kept on its layout.
                 crate::app::input::surrender::sync(
                     &state.renderer,
@@ -3591,6 +3597,7 @@ impl App {
                     #[cfg(not(feature = "telemetry-dashboard"))]
                     let spectator = false;
                     if spectator {
+                        in_game_overlay_blocked = true;
                         #[cfg(feature = "telemetry-dashboard")]
                         crate::app::telemetry_map_view::clear_window(&mut encoder, &output.texture);
                     } else {
@@ -3871,7 +3878,15 @@ impl App {
             // (`observer_stats`), below the performance overlay's rows.
             let watching = state.match_state.is_watching()
                 || state.match_state.match_diagnostics.is_replay_playback();
+            let modal_open = state.match_state.menus.is_open()
+                || state.match_state.network_wait.dialog_open()
+                || crate::app::match_runtime::network_failure::pending(
+                    state.frontend.chrome.screen(),
+                    state.match_state.control.frame_stopped(),
+                    &state.match_state.sim_runtime,
+                );
             let match_state = &mut state.match_state;
+            let sim_home = !match_state.sim_runtime.is_lent();
             let view = crate::app::observer_stats::MatchView {
                 runtime: match_state.sim_runtime.runtime(),
                 house_colors: match_state.match_presentation.house_color_map(),
@@ -3881,16 +3896,39 @@ impl App {
                     .sidebar_cameo_atlas(),
             };
             let stats = &mut match_state.observer_stats;
-            stats.update(view, watching);
-            stats.draw(
-                view,
-                &state.renderer.bit_font,
-                state.renderer.performance_overlay.message_top() as f32,
-                &state.renderer.gpu,
-                &state.renderer.batch_renderer,
-                &mut encoder,
-                &output.texture,
-            );
+            stats.update(view, watching, sim_home);
+            let drew_observer_panel = if !in_game_overlay_blocked && !modal_open {
+                stats.draw(
+                    view,
+                    &state.renderer.bit_font,
+                    state.renderer.performance_overlay.window_bottom(),
+                    &state.renderer.gpu,
+                    &state.renderer.batch_renderer,
+                    &mut encoder,
+                    &output.texture,
+                )
+            } else {
+                stats.clear_hits();
+                false
+            };
+            // Re-draw the software cursor on top so mouse.shp never hides
+            // underneath the observer panel or its dropdown list.
+            if drew_observer_panel
+                && !in_game_hide_cursor
+                && let Some(cursor) = game_render_output.as_ref().and_then(|o| o.software_cursor)
+            {
+                let surface_view = output
+                    .texture
+                    .create_view(&wgpu::TextureViewDescriptor::default());
+                render::draw_software_cursor(
+                    &state.renderer,
+                    state.frontend.chrome.screen(),
+                    &state.match_state.match_presentation,
+                    &mut encoder,
+                    &surface_view,
+                    Some(cursor),
+                );
+            }
         } else {
             state.match_state.observer_stats.update_outside_match();
         }

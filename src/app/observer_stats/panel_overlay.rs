@@ -56,6 +56,14 @@ pub(crate) struct PanelPainter {
     inner: Option<Painter>,
 }
 
+impl PanelPainter {
+    /// Drop GPU resources held on the current device (e.g. WebGL context loss
+    /// recovery or leaving observer mode).
+    pub(crate) fn drop_device_art(&mut self) {
+        self.inner = None;
+    }
+}
+
 struct Painter {
     white: BatchTexture,
     camera_buffer: wgpu::Buffer,
@@ -78,6 +86,7 @@ pub(crate) fn encode(
     if panels.is_empty() {
         return;
     }
+    let size = [destination.width(), destination.height()];
     let painter = painter.inner.get_or_insert_with(|| {
         let (camera_buffer, camera_group) = batch.create_ui_camera(&gpu.device());
         Painter {
@@ -92,13 +101,12 @@ pub(crate) fn encode(
             camera_buffer,
             camera_group,
             pool: InstanceBufferPool::new(),
-            size: [gpu.config().width, gpu.config().height],
-            depth: gpu.create_depth_texture(),
+            size,
+            depth: gpu.create_depth_texture_of((size[0], size[1])),
         }
     });
-    let size = [destination.width(), destination.height()];
     if painter.size != size {
-        painter.depth = gpu.create_depth_texture();
+        painter.depth = gpu.create_depth_texture_of((size[0], size[1]));
         painter.size = size;
     }
     let camera = CameraUniform {

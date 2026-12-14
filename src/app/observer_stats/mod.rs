@@ -113,6 +113,7 @@ pub(crate) struct ObserverStats {
     open: Option<Dropdown>,
     cursor: (f32, f32),
     hits: Vec<([f32; 4], Hit)>,
+    captured_press: bool,
     track: Tracker,
     /// The panel's GPU side.
     painter: panel_overlay::PanelPainter,
@@ -133,13 +134,33 @@ impl ObserverStats {
         self.active
     }
 
+    /// Drop GPU resources held on the current device (WebGL context recovery).
+    #[allow(
+        dead_code,
+        reason = "called by graphics_recovery during device-loss recovery"
+    )]
+    pub(crate) fn drop_device_art(&mut self) {
+        self.painter.drop_device_art();
+    }
+
+    /// Clear cached hitboxes and close any open dropdown when the panel is
+    /// hidden behind a modal or UI-hidden export.
+    pub(crate) fn clear_hits(&mut self) {
+        self.open = None;
+        self.hits.clear();
+        self.captured_press = false;
+    }
+
     /// Every frame of a match: keep the statistics while watching (a
     /// watcher or a replay watches from its first frame, so the graphs cover
-    /// the whole match), start or stop the panel.
-    pub(crate) fn update(&mut self, view: MatchView<'_>, watching: bool) {
+    /// the whole match), start or stop the panel. Only advances the entity/fog
+    /// tracker when `sim_home` is true (never against a lent presentation copy).
+    pub(crate) fn update(&mut self, view: MatchView<'_>, watching: bool, sim_home: bool) {
         if watching {
-            let combat = self.tab == Tab::Combat;
-            self.track.advance(view, combat);
+            if sim_home {
+                let combat = self.tab == Tab::Combat;
+                self.track.advance(view, combat);
+            }
             if !self.active {
                 self.active = true;
                 self.tab = Tab::Basic;
@@ -158,6 +179,9 @@ impl ObserverStats {
         self.active = false;
         self.open = None;
         self.hits.clear();
+        self.captured_press = false;
+        self.track = Tracker::default();
+        self.painter.drop_device_art();
     }
 
     /// A key while watching; `true` when it was the panel's.
@@ -198,7 +222,9 @@ impl ObserverStats {
             .map(|&(_, hit)| hit);
         let Some(hit) = hit else {
             // A click elsewhere closes an open list.
-            return self.open.take().is_some();
+            let closed = self.open.take().is_some();
+            self.captured_press = closed;
+            return closed;
         };
         match hit {
             Hit::Toggle(which) => {
@@ -213,7 +239,13 @@ impl ObserverStats {
                 self.open = None;
             }
         }
+        self.captured_press = true;
         true
+    }
+
+    /// Consume the left release matching a press captured by the panel.
+    pub(crate) fn release(&mut self) -> bool {
+        std::mem::take(&mut self.captured_press)
     }
 }
 
@@ -240,7 +272,7 @@ fn playing(view: MatchView<'_>) -> Vec<Playing> {
         .iter()
         .filter_map(|&id| {
             let house = sim.houses().get(&id)?;
-            if house.multiplay_passive() {
+            if house.multiplay_passive() || sim.session().is_observer_house(id) {
                 return None;
             }
             let name = sim.interner().resolve(id).to_owned();
@@ -362,17 +394,27 @@ impl Tracker {
         let first = self.last_frame.is_none();
         self.last_frame = Some(frame);
 
-        // Live objects and per-House sums.
+        // Live objects and per-House sums (cache per-type rules lookup once per
+        // unique InternedId to avoid resolving strings on every alive unit).
         let mut objects = HashMap::with_capacity(self.objects.len());
-        let mut sums: HashMap<InternedId, (i64, i64, u32, u32, HashMap<String, u32>)> =
+        let mut type_meta: HashMap<InternedId, (i64, bool, bool, bool)> = HashMap::new();
+        let mut sums: HashMap<InternedId, (i64, i64, u32, u32, HashMap<InternedId, u32>)> =
             HashMap::new();
         for (_, e, core) in sim.entities().iter_with_core() {
             if !core.is_alive() {
                 continue;
             }
-            let type_name = sim.interner().resolve(e.type_ref());
-            let object = rules.object(type_name);
-            let value = i64::from(object.map_or(0, |t| t.cost.max(0)));
+            let type_id = e.type_ref();
+            let (value, harvester, cash_derrick, combat_unit) =
+                *type_meta.entry(type_id).or_insert_with(|| {
+                    let object = rules.object(sim.interner().resolve(type_id));
+                    (
+                        i64::from(object.map_or(0, |t| t.cost.max(0))),
+                        object.is_some_and(|t| t.harvester),
+                        object.is_some_and(|t| t.produce_cash_amount > 0),
+                        object.is_none_or(|t| t.deploys_into.is_none() && !t.slaved),
+                    )
+                });
             let structure = e.category() == EntityCategory::Structure;
             objects.insert(
                 e.stable_id(),
@@ -387,17 +429,16 @@ impl Tracker {
             }
             let sum = sums.entry(e.owner()).or_default();
             sum.1 += value;
-            let harvester = object.is_some_and(|t| t.harvester);
             if structure {
-                if object.is_some_and(|t| t.produce_cash_amount > 0) {
+                if cash_derrick {
                     sum.3 += 1;
                 }
             } else if harvester {
                 sum.2 += 1;
-            } else if object.is_none_or(|t| t.deploys_into.is_none() && !t.slaved) {
+            } else if combat_unit {
                 // Slave Miners' slaves (Slaved=yes) are part of the miner.
                 sum.0 += value;
-                *sum.4.entry(type_name.to_owned()).or_default() += 1;
+                *sum.4.entry(type_id).or_default() += 1;
             }
         }
 
@@ -426,11 +467,15 @@ impl Tracker {
             track.buildings_lost = stats.buildings_lost();
             track.kills = stats.kills();
         }
+        let mut gone: Vec<(u64, Seen)> = self
+            .objects
+            .iter()
+            .filter(|&(id, seen)| !objects.get(id).is_some_and(|now| now.owner == seen.owner))
+            .map(|(&id, &seen)| (id, seen))
+            .collect();
+        gone.sort_by_key(|&(id, _)| id);
         let mut destroyed = 0i64;
-        for (id, seen) in &self.objects {
-            if objects.get(id).is_some_and(|now| now.owner == seen.owner) {
-                continue;
-            }
+        for (_, seen) in gone {
             let Some(left) = budget.get_mut(&seen.owner) else {
                 continue;
             };
@@ -459,16 +504,28 @@ impl Tracker {
         self.objects = objects;
 
         // Money, sums, income each second, samples every 30 s.
-        let second = frame >= self.last_second + FRAMES_PER_SECOND || first;
+        let second = frame >= self.last_second.saturating_add(FRAMES_PER_SECOND) || first;
         if second {
             self.last_second = frame;
         }
-        // Samples due (several when a skip ahead ran many frames at once):
-        // each repeats the current values.
-        let mut samples = 0;
-        while frame >= self.next_sample {
-            self.next_sample += SAMPLE_FRAMES;
-            samples += 1;
+        // On the first observed frame (including mid-match watcher joins),
+        // take one initial sample and align the next sample boundary forward
+        // rather than backfilling synthetic history from frame 0.
+        let mut samples = 0usize;
+        if first {
+            samples = 1;
+            self.next_sample = (frame / SAMPLE_FRAMES)
+                .saturating_add(1)
+                .saturating_mul(SAMPLE_FRAMES);
+        } else {
+            while frame >= self.next_sample {
+                samples += 1;
+                let Some(next) = self.next_sample.checked_add(SAMPLE_FRAMES) else {
+                    self.next_sample = u32::MAX;
+                    break;
+                };
+                self.next_sample = next;
+            }
         }
         let sample = samples > 0;
         if vision && second && self.map_cells.is_none() {
@@ -484,6 +541,9 @@ impl Tracker {
             });
         }
         for (&id, house) in sim.houses().iter() {
+            if house.multiplay_passive() || sim.session().is_observer_house(id) {
+                continue;
+            }
             let track = self.houses.entry(id).or_default();
             let money = i64::from(house.economy().available_money())
                 + i64::from(house.economy().spent_credits());
@@ -495,7 +555,11 @@ impl Tracker {
             track.harvesters = sum.2;
             track.derricks = sum.3;
             if second || sample {
-                let mut units: Vec<(String, u32)> = sum.4.into_iter().collect();
+                let mut units: Vec<(String, u32)> = sum
+                    .4
+                    .into_iter()
+                    .map(|(type_id, count)| (sim.interner().resolve(type_id).to_owned(), count))
+                    .collect();
                 units.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
                 track.army_units = units;
             }
@@ -535,7 +599,10 @@ impl Tracker {
         }
         // Factory items: when each started (for the remaining time).
         let mut live = HashMap::new();
-        for (&id, _) in sim.houses().iter() {
+        for (&id, house) in sim.houses().iter() {
+            if house.multiplay_passive() || sim.session().is_observer_house(id) {
+                continue;
+            }
             let owner = sim.interner().resolve(id);
             for item in crate::sim::production::queue_view_for_owner(sim, rules, owner) {
                 if item.state == crate::sim::production::BuildQueueState::Queued {
@@ -840,7 +907,8 @@ const COMBAT: [Column; 8] = [
 
 impl ObserverStats {
     /// Draw the panel over `destination` while watching, `top` window
-    /// pixels down (below the performance overlay's rows).
+    /// pixels down (below the performance overlay's rows). Returns `true` when
+    /// a panel was encoded.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn draw(
         &mut self,
@@ -851,9 +919,9 @@ impl ObserverStats {
         batch: &crate::render::batch::BatchRenderer,
         encoder: &mut wgpu::CommandEncoder,
         destination: &wgpu::Texture,
-    ) {
+    ) -> bool {
         let Some(panel) = self.panel(view, font, top, destination.height() as f32) else {
-            return;
+            return false;
         };
         panel_overlay::encode(
             &mut self.painter,
@@ -865,6 +933,7 @@ impl ObserverStats {
             &[panel],
             view.cameos.map(|atlas| &atlas.texture),
         );
+        true
     }
 
     /// The statistics panel (OpenRA's `INGAME_OBSERVERSTATS_BG`) at the
@@ -1050,20 +1119,22 @@ impl ObserverStats {
             }
             Tab::EarningsGraph | Tab::ArmyGraph => {
                 let army = sp.tab == Tab::ArmyGraph;
-                let series: Vec<(String, [f32; 3], Vec<i64>)> = houses
+                let series: Vec<(&str, [f32; 3], &[i64])> = houses
                     .iter()
                     .map(|h| {
-                        let t = sp.track.houses.get(&h.id);
-                        let points = t
+                        let points: &[i64] = sp
+                            .track
+                            .houses
+                            .get(&h.id)
                             .map(|t| {
                                 if army {
-                                    t.army_samples.clone()
+                                    t.army_samples.as_slice()
                                 } else {
-                                    t.income_samples.clone()
+                                    t.income_samples.as_slice()
                                 }
                             })
-                            .unwrap_or_default();
-                        (h.label.clone(), h.color, points)
+                            .unwrap_or(&[]);
+                        (h.label.as_str(), h.color, points)
                     })
                     .collect();
                 line_graph(
@@ -1295,13 +1366,14 @@ fn line_graph(
     top: f32,
     width: f32,
     height: f32,
-    series: &[(String, [f32; 3], Vec<i64>)],
+    series: &[(&str, [f32; 3], &[i64])],
     y_label: &str,
 ) {
     const PADDING: f32 = 5.0;
     const X_AXIS_SIZE: usize = 40;
     const Y_AXIS_SIZE: usize = 10;
     const TICKS_PER_LABEL: usize = 2;
+    const MAX_LEGEND_WIDTH: f32 = 140.0;
     p.quad(0.0, top, width, height, SHADE);
     let width = width - 5.0;
     let line = p.font.cell_height();
@@ -1311,7 +1383,7 @@ fn line_graph(
     let gh = height - (graph_bottom + PADDING * 2.0 + line);
     let max_value = series
         .iter()
-        .flat_map(|(_, _, v)| v.iter().copied())
+        .flat_map(|(_, _, v)| v[v.len().saturating_sub(X_AXIS_SIZE)..].iter().copied())
         .max()
         .unwrap_or(0)
         .max(0) as f32;
@@ -1322,9 +1394,10 @@ fn line_graph(
     let longest = series
         .iter()
         .map(|(n, _, _)| p.width_of(n))
-        .fold(0.0, f32::max);
+        .fold(0.0, f32::max)
+        .min(MAX_LEGEND_WIDTH);
     let y_label_w = line;
-    let gw = width - (PADDING * 4.0 + y_value_w + longest + y_label_w);
+    let gw = (width - (PADDING * 4.0 + y_value_w + longest + y_label_w)).max(40.0);
     let x_step = gw / X_AXIS_SIZE as f32;
     let y_step = gh / Y_AXIS_SIZE as f32;
     let origin_x = PADDING * 2.0 + y_value_w + y_label_w;
@@ -1333,19 +1406,22 @@ fn line_graph(
     let point_start = point_count.saturating_sub(X_AXIS_SIZE);
     let point_end = point_count.max(X_AXIS_SIZE);
 
-    let mut sorted: Vec<&(String, [f32; 3], Vec<i64>)> = series.iter().collect();
+    let mut sorted: Vec<&(&str, [f32; 3], &[i64])> = series.iter().collect();
     sorted.sort_by_key(|(_, _, v)| std::cmp::Reverse(v.last().copied().unwrap_or(0)));
     for (key, (name, rgb, values)) in sorted.iter().enumerate() {
         let shown = &values[values.len().saturating_sub(X_AXIS_SIZE)..];
         let color = [rgb[0], rgb[1], rgb[2], 1.0];
-        // 1-px polyline as dots along each segment.
+        // Clamped to >= 0 so negative income (e.g. Spy credit theft) never
+        // draws below the X-axis over the Game Minute labels.
         for (i, pair) in shown.windows(2).enumerate() {
             let (x1, y1) = (
                 origin_x + i as f32 * x_step,
-                origin_y - pair[0] as f32 * scale,
+                origin_y - pair[0].max(0) as f32 * scale,
             );
-            let (x2, y2) = (x1 + x_step, origin_y - pair[1] as f32 * scale);
-            let n = ((x2 - x1).abs().max((y2 - y1).abs()) * p.s).ceil().max(1.0) as usize;
+            let (x2, y2) = (x1 + x_step, origin_y - pair[1].max(0) as f32 * scale);
+            let n = ((x2 - x1).abs().max((y2 - y1).abs()) * p.s)
+                .ceil()
+                .clamp(1.0, 64.0) as usize;
             for k in 0..=n {
                 let t = k as f32 / n as f32;
                 p.quad(x1 + (x2 - x1) * t, y1 + (y2 - y1) * t, 1.0, 1.0, color);
@@ -1354,16 +1430,21 @@ fn line_graph(
         if let Some(&last) = shown.last()
             && last != 0
         {
-            let lx = origin_x + (shown.len() - 1) as f32 * x_step;
-            let ly = origin_y - last as f32 * scale - 2.0 - line;
-            p.label(lx, ly, 0.0, line, &money(last), Align::Left, *rgb);
+            let text = money(last);
+            let tw = p.width_of(&text);
+            let lx = (origin_x + (shown.len() - 1) as f32 * x_step)
+                .min(origin_x + gw - tw)
+                .max(origin_x);
+            let ly = (origin_y - last.max(0) as f32 * scale - 2.0 - line).max(top + PADDING);
+            p.label(lx, ly, tw, line, &text, Align::Left, *rgb);
         }
+        let fitted = p.fit(name, longest);
         p.label(
             width - (longest + PADDING),
             top + line * key as f32 + 3.0,
             longest,
             line,
-            name,
+            &fitted,
             Align::Left,
             *rgb,
         );
@@ -1447,5 +1528,51 @@ mod tests {
         assert_eq!(Tab::key(KeyCode::F4), Some(Tab::Production));
         assert_eq!(Tab::key(KeyCode::F9), Some(Tab::ArmyGraph));
         assert_eq!(Tab::key(KeyCode::KeyB), None);
+    }
+
+    #[test]
+    fn non_watcher_stays_inactive_and_stop_resets_tracker_state() {
+        let mut stats = ObserverStats::default();
+        let colors = HouseColorMap::default();
+        let empty_view = MatchView {
+            runtime: None,
+            house_colors: &colors,
+            cameos: None,
+        };
+        // Non-watching player cannot activate panel or trigger F-keys.
+        stats.update(empty_view, false, true);
+        assert!(!stats.active());
+        assert!(!stats.key(KeyCode::F2));
+
+        // Watching activates panel; lent frame (`sim_home = false`) preserves state.
+        stats.update(empty_view, true, false);
+        assert!(stats.active());
+        assert_eq!(stats.tab, Tab::Basic);
+        assert!(stats.key(KeyCode::F6));
+        assert_eq!(stats.tab, Tab::Combat);
+        stats.track.last_frame = Some(900);
+        stats.track.next_sample = 1350;
+
+        // Leaving match resets tracker so a later match with the same seed starts clean.
+        stats.update_outside_match();
+        assert!(!stats.active());
+        assert_eq!(stats.track.last_frame, None);
+        assert_eq!(stats.track.next_sample, 0);
+        assert!(stats.track.houses.is_empty());
+        assert!(stats.track.objects.is_empty());
+    }
+
+    #[test]
+    fn click_capture_also_consumes_matching_release() {
+        let mut stats = ObserverStats {
+            active: true,
+            hits: vec![([0.0, 0.0, 100.0, 25.0], Hit::Toggle(Dropdown::Stats))],
+            cursor: (10.0, 10.0),
+            ..ObserverStats::default()
+        };
+        assert!(stats.click());
+        assert_eq!(stats.open, Some(Dropdown::Stats));
+        assert!(stats.release());
+        assert!(!stats.release());
     }
 }
