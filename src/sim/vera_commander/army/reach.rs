@@ -325,44 +325,30 @@ fn bridge_by(sim: &Simulation, hut: (u16, u16)) -> Option<Fallen> {
         }
     }
     if let Some(seed) = high_tile_seed {
-        if let Some(ends) = high_bridge_ends_near(sim, seed) {
-            return Some(Fallen::Ends(ends.0, ends.1));
+        let has_records = sim
+            .bridge_state()
+            .is_some_and(|bridges| !bridges.endpoint_records().is_empty());
+        if has_records {
+            return high_bridge_ends_near(sim, seed).map(|(a, b)| Fallen::Ends(a, b));
         }
         return Some(Fallen::GroundScan(seed));
     }
     None
 }
 
-/// Resolves the two outer endpoints of the connected high-bridge span chain
-/// near `seed` when at least one span in the chain is broken.
-fn high_bridge_ends_near(sim: &Simulation, seed: (u16, u16)) -> Option<((u16, u16), (u16, u16))> {
-    let records = sim.bridge_state()?.endpoint_records();
+/// Collects the connected high-bridge span chain containing `start` (index into
+/// `records`) and returns its two outer endpoints when at least one span in the
+/// chain is broken.
+fn high_bridge_chain_ends(
+    records: &[crate::sim::bridge_state::BridgeEndpointRecord],
+    start: usize,
+) -> Option<((u16, u16), (u16, u16), Vec<usize>)> {
     let high: Vec<usize> = records
         .iter()
         .enumerate()
         .filter(|(_, record)| record.is_high())
         .map(|(index, _)| index)
         .collect();
-    let start = high
-        .iter()
-        .copied()
-        .filter(|&index| {
-            let record = &records[index];
-            distance_sq(record.endpoint_a, seed) <= HUT_NEAR * HUT_NEAR
-                || distance_sq(record.endpoint_b, seed) <= HUT_NEAR * HUT_NEAR
-        })
-        .min_by_key(|&index| {
-            let record = &records[index];
-            (
-                record.active,
-                distance_sq(record.endpoint_a, seed).min(distance_sq(record.endpoint_b, seed)),
-                index,
-            )
-        })
-        .or_else(|| {
-            crate::sim::pathfinding::zone_build::find_high_bridge_record_index(records, 0, seed, 3)
-                .filter(|&index| records[index].is_high())
-        })?;
     let mut chain = vec![start];
     let mut cursor = 0;
     while cursor < chain.len() {
@@ -387,7 +373,7 @@ fn high_bridge_ends_near(sim: &Simulation, seed: (u16, u16)) -> Option<((u16, u1
         return None;
     }
     let mut endpoints = Vec::with_capacity(chain.len() * 2);
-    for index in chain {
+    for &index in &chain {
         endpoints.push(records[index].endpoint_a);
         endpoints.push(records[index].endpoint_b);
     }
@@ -400,7 +386,34 @@ fn high_bridge_ends_near(sim: &Simulation, seed: (u16, u16)) -> Option<((u16, u1
             }
         }
     }
-    best.map(|(_, a, b)| (a, b))
+    best.map(|(_, a, b)| (a, b, chain))
+}
+
+/// Resolves the two outer endpoints of the connected high-bridge span chain
+/// near `seed` when at least one span in the chain is broken.
+fn high_bridge_ends_near(sim: &Simulation, seed: (u16, u16)) -> Option<((u16, u16), (u16, u16))> {
+    let records = sim.bridge_state()?.endpoint_records();
+    let start = records
+        .iter()
+        .enumerate()
+        .filter(|(_, record)| record.is_high())
+        .filter(|(_, record)| {
+            distance_sq(record.endpoint_a, seed) <= HUT_NEAR * HUT_NEAR
+                || distance_sq(record.endpoint_b, seed) <= HUT_NEAR * HUT_NEAR
+        })
+        .min_by_key(|&(index, record)| {
+            (
+                distance_sq(record.endpoint_a, seed).min(distance_sq(record.endpoint_b, seed)),
+                record.active,
+                index,
+            )
+        })
+        .map(|(index, _)| index)
+        .or_else(|| {
+            crate::sim::pathfinding::zone_build::find_high_bridge_record_index(records, 0, seed, 3)
+                .filter(|&index| records[index].is_high())
+        })?;
+    high_bridge_chain_ends(records, start).map(|(a, b, _)| (a, b))
 }
 
 /// The way along an ordinary bridge whose overlay lies on `axis`: across it.
@@ -512,13 +525,19 @@ pub(crate) fn broken_ends(sim: &Simulation, map_size: (u16, u16)) -> Vec<Fallen>
         }
     }
     if let Some(bridges) = sim.bridge_state() {
-        ends.extend(
-            bridges
-                .endpoint_records()
-                .iter()
-                .filter(|record| record.is_high() && !record.active)
-                .map(|record| Fallen::Ends(record.endpoint_a, record.endpoint_b)),
-        );
+        let records = bridges.endpoint_records();
+        let mut visited = vec![false; records.len()];
+        for (index, record) in records.iter().enumerate() {
+            if visited[index] || !record.is_high() || record.active {
+                continue;
+            }
+            if let Some((a, b, chain)) = high_bridge_chain_ends(records, index) {
+                for member in chain {
+                    visited[member] = true;
+                }
+                ends.push(Fallen::Ends(a, b));
+            }
+        }
     }
     ends
 }
@@ -572,10 +591,11 @@ fn crossings(
             hut: Some(hut),
         });
     }
-    let near_hut = |cell: (u16, u16)| {
-        view.huts
-            .iter()
-            .any(|hut| distance_sq(hut.1, cell) <= HUT_NEAR * HUT_NEAR)
+    let near_hut_on_bank = |zone: ZoneId, cell: (u16, u16)| {
+        view.huts.iter().any(|hut| {
+            distance_sq(hut.1, cell) <= HUT_NEAR * HUT_NEAR
+                && zone_near(map, hut.1, 3).is_none_or(|hut_zone| hut_zone == zone)
+        })
     };
     let bank_already_covered = |list: &[Crossing], bank: (ZoneId, (u16, u16)), other: (ZoneId, (u16, u16))| {
         list.iter().any(|crossing| {
@@ -599,7 +619,7 @@ fn crossings(
         let bank = |this: (ZoneId, (u16, u16)), other: (ZoneId, (u16, u16))| Bank {
             zone: this.0,
             cell: this.1,
-            mends: !near_hut(this.1)
+            mends: !near_hut_on_bank(this.0, this.1)
                 && !bank_already_covered(&list, this, other)
                 && !looked_at(view, memory, this.1)
                 && !super::hut_given_up(state, super::look_trip_id(this.1), view.frame),
@@ -863,6 +883,7 @@ pub(crate) fn land_reach(
         };
     }
     let mut fixes: Vec<Fix> = Vec::new();
+    let mut tried_destroyer = false;
     for &reach in home_reaches.iter().take(3) {
         let Some(from) = reach_cell(sim, reach, view.base_center, 12) else {
             continue;
@@ -871,11 +892,37 @@ pub(crate) fn land_reach(
             fixes.push(fix);
         } else if !blocked
             && let Some(breaker) = breaker_of(reach.zone)
-            && has_wall_breacher(sim, rules, view, profiles, breaker)
-            && let Some(fix) = fix_in(sim, view, memory, state, ends, breaker, from, to, true)
         {
-            fixes.push(fix);
+            if breaker == MovementZone::Destroyer {
+                tried_destroyer = true;
+            }
+            if has_wall_breacher(sim, rules, view, profiles, breaker)
+                && let Some(fix) = fix_in(sim, view, memory, state, ends, breaker, from, to, true)
+            {
+                fixes.push(fix);
+            }
         }
+    }
+    // Opening with only infantry at home (before the first tank leaves the war
+    // factory) still checks whether the house's vehicle roster can breach walls.
+    if fixes.is_empty()
+        && !blocked
+        && !tried_destroyer
+        && has_wall_breacher(sim, rules, view, profiles, MovementZone::Destroyer)
+        && let Some(from) = zone_cell(sim, MovementZone::Destroyer, view.base_center)
+        && let Some(fix) = fix_in(
+            sim,
+            view,
+            memory,
+            state,
+            ends,
+            MovementZone::Destroyer,
+            from,
+            to,
+            true,
+        )
+    {
+        fixes.push(fix);
     }
     // The quickest fix, the one that needs no hut found first.
     fixes

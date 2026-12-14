@@ -1901,19 +1901,23 @@ pub(crate) fn think_keeping(
     }
 
     // A way that opened (a bridge mended) takes back what its attacks found
-    // they could not get at (`ReachRefresh=`). Checking `state.land_reach ==
-    // Some(false)` when `memo.zones` is empty also catches a bridge that
-    // finished mending between a save and the first think after loading.
+    // they could not get at (`ReachRefresh=`). When `memo.zones` is empty
+    // after a load, only trigger if `!blocked` (so a `zones == true && blocked`
+    // state never falsely clears on save/load).
     if tuning.reach_refresh
         && let Some(home) = enemy_home
     {
+        let blocked = !enemy_buildings.is_empty()
+            && enemy_buildings
+                .iter()
+                .all(|(id, _, _)| state.unreachable.contains(id));
         let zones = home_reaches
             .iter()
             .take(3)
             .any(|&reach| reaches(sim, reach, home, 5));
         let opened = zones
             && (memo.zones == Some(false)
-                || (memo.zones.is_none() && state.land_reach == Some(false)));
+                || (memo.zones.is_none() && state.land_reach == Some(false) && !blocked));
         if opened && (!state.stalled.is_empty() || !state.unreachable.is_empty()) {
             log.push(format!(
                 "the land way to {:?} opened: trying again the {} buildings its attacks could not get at",

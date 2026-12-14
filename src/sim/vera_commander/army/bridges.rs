@@ -298,6 +298,7 @@ pub(super) fn engineers(
     let boarding: Vec<u64> = state.boarding.keys().copied().collect();
     let mut claimed_huts: Vec<u64> = Vec::new();
     let mut claimed_tech: Vec<u64> = Vec::new();
+    let mut claimed_looks: Vec<(u16, u16)> = Vec::new();
     let mut claimed_repairs: Vec<u64> = Vec::new();
     // Engineers already mid-trip keep first pick so two engineers do not swap
     // targets mid-walk when another spawns.
@@ -449,7 +450,8 @@ pub(super) fn engineers(
             let Some(trip) = state.hut_trips.get(&engineer.id).cloned() else {
                 return false;
             };
-            if view.sight.sees(trip.cell)
+            if (trip.hut & LOOK_TRIP_TAG) != 0
+                || view.sight.sees(trip.cell)
                 || claimed_tech.contains(&trip.hut)
                 || claimed_huts.contains(&trip.hut)
                 || hut_given_up(state, trip.hut, frame)
@@ -500,7 +502,8 @@ pub(super) fn engineers(
             .iter()
             .copied()
             .filter(|&cell| {
-                !hut_given_up(state, look_trip_id(cell), frame)
+                !claimed_looks.contains(&cell)
+                    && !hut_given_up(state, look_trip_id(cell), frame)
                     && safe(cell)
                     && engineer_reaches(sim, profiles, engineer, cell, 3)
             })
@@ -515,6 +518,7 @@ pub(super) fn engineers(
         if let Some(look) = looks.into_iter().find(|&cell| {
             engineer_moves_toward(sim, profiles, state, orders, dangers, engineer, cell)
         }) {
+            claimed_looks.push(look);
             let trip_id = look_trip_id(look);
             if state
                 .hut_trips
@@ -818,7 +822,12 @@ fn follow_trips(
             // Taken for other work: its way there is over.
             (_, Some(unit)) if unit.in_team || state.boarding.contains_key(&unit.id) => {}
             (false, None) => {
-                if is_own_building {
+                if is_look {
+                    log.push(format!(
+                        "engineer {} looking for a repair hut at {:?} is gone, {} frames after it set out",
+                        engineer, trip.cell, frames
+                    ));
+                } else if is_own_building {
                     log.push(format!(
                         "engineer {} repaired the building at {:?}, {} frames after it set out",
                         engineer, trip.cell, frames
@@ -837,7 +846,12 @@ fn follow_trips(
             }
             (false, Some(_)) => {
                 state.orders.remove(&engineer);
-                if is_own_building {
+                if is_look {
+                    log.push(format!(
+                        "engineer {} finished looking for a repair hut at {:?}",
+                        engineer, trip.cell
+                    ));
+                } else if is_own_building {
                     log.push(format!(
                         "the building at {:?} no longer needs engineer {}",
                         trip.cell, engineer
@@ -855,7 +869,12 @@ fn follow_trips(
                 }
             }
             (true, None) => {
-                if is_own_building {
+                if is_look {
+                    log.push(format!(
+                        "engineer {} on its way to look for a repair hut at {:?} is lost, {} frames after it set out",
+                        engineer, trip.cell, frames
+                    ));
+                } else if is_own_building {
                     log.push(format!(
                         "engineer {} on its way to repair at {:?} is lost, {} frames after it set out",
                         engineer, trip.cell, frames
@@ -880,7 +899,15 @@ fn follow_trips(
                 }
                 if frame.saturating_sub(trip.nearer_at) > HUT_STALL_FRAMES {
                     state.orders.remove(&engineer);
-                    if is_own_building {
+                    if is_look {
+                        log.push(format!(
+                            "engineer {} gives up looking for a repair hut at {:?}: at {:?} it came no nearer for {} frames",
+                            engineer,
+                            trip.cell,
+                            unit.cell,
+                            frame.saturating_sub(trip.nearer_at)
+                        ));
+                    } else if is_own_building {
                         log.push(format!(
                             "engineer {} gives up repairing at {:?}: at {:?} it came no nearer for {} frames",
                             engineer,

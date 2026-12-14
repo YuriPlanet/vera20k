@@ -787,18 +787,35 @@ fn after_a_load_the_reach_is_read_again_from_the_match() {
             &mut fresh,
         );
         assert!(loaded_state.army.unreachable.is_empty());
-        // Even if a bridge finished mending between saving and the first think
-        // after loading, the loaded game still clears unreachable on its first think.
-        let mut post_mend_state = state.clone();
+        // When zones already connect (`zones == true`) and all known enemy
+        // buildings are marked `unreachable` (`blocked == true`, setting
+        // `land_reach = Some(false)`), saving and loading must keep
+        // `unreachable` intact instead of falsely clearing it on the first think.
+        let mut blocked_state = state.clone();
+        blocked_state.army.land_reach = Some(false);
+        blocked_state.army.unreachable = vec![enemy];
         let mut empty_memo = Memo::default();
         think_with(
-            &loaded, &rules, &profiles, &keys(true), owner, &mut post_mend_state, Dice::new(1),
+            &loaded, &rules, &profiles, &keys(true), owner, &mut blocked_state, Dice::new(1),
             true, &mut empty_memo,
         );
-        assert!(
-            post_mend_state.army.unreachable.is_empty(),
-            "first think after load must clear unreachable when bridge already mended"
+        assert_eq!(
+            blocked_state.army.unreachable,
+            vec![enemy],
+            "blocked state with connected zones must stay blocked across save/load"
         );
+        // When `zones == true` and `!blocked` (e.g. a bridge mended before the
+        // first think and an additional building is reachable), a stale
+        // `unreachable` entry is cleared on the first think after load.
+        let mut partial_state = state.clone();
+        partial_state.army.land_reach = Some(false);
+        partial_state.army.unreachable = vec![enemy + 999];
+        let mut empty_memo = Memo::default();
+        think_with(
+            &loaded, &rules, &profiles, &keys(true), owner, &mut partial_state, Dice::new(1),
+            true, &mut empty_memo,
+        );
+        assert!(partial_state.army.unreachable.is_empty());
     });
 }
 
@@ -870,6 +887,55 @@ fn canyon_high_bridge_hut_resolves_plateau_banks_over_passable_valley() {
     let fix = land.fix().expect("canyon high-bridge hut opens west->east plateau");
     assert_eq!(fix.huts, vec![hut]);
     assert!(fix.unseen.is_empty());
+
+    // A standing canyon high bridge must NOT fall back to GroundScan and report
+    // a bogus cliff-to-valley broken crossing.
+    let mut standing = BridgeRuntimeState::default();
+    standing.test_set_endpoint_records(vec![BridgeEndpointRecord {
+        endpoint_a: (29, 20),
+        endpoint_b: (36, 20),
+        active: true,
+        bridge_kind: BridgeRecordKind::High,
+    }]);
+    *sim.bridge_state_mut_for_test() = Some(standing);
+    assert!(bridge_by(&sim, hut.1).is_none());
+}
+
+/// Under Fog of War, an explored bridge repair hut remains in `view.huts` after
+/// the scout moves away, staying symmetric with `looked_at`.
+#[test]
+fn fog_of_war_retains_explored_bridge_repair_hut() {
+    let rules = rules();
+    let (mut sim, owner, _) = arena(&rules, &[WEST_HUT], 0);
+    sim.session_mut_for_test()
+        .game_options_mut_for_test()
+        .fog_of_war = true;
+    // Remove the lookout tank so WEST_HUT is outside live sight, while marking
+    // WEST_HUT explored in memory.
+    let lookout_ids: Vec<u64> = sim
+        .entities()
+        .iter_sorted()
+        .filter(|(_, e)| e.owner() == owner && (e.position.rx(), e.position.ry()) == LOOKOUT)
+        .map(|(id, _)| id)
+        .collect();
+    for id in lookout_ids {
+        sim.despawn_entity_for_test(id);
+    }
+    let profiles = Profiles::new(sim.interner(), &rules);
+    let mut memory = Memory::default();
+    memory.explored_width = SIZE / crate::sim::commander_state::BLOCK + 1;
+    memory.mark_explored(WEST_HUT, 10);
+    let view =
+        View::read_with_memory(&sim, &rules, &profiles, owner, false, false, Some(&memory))
+            .unwrap();
+    assert!(
+        !view.sight.sees(WEST_HUT),
+        "WEST_HUT is outside live sight under fog"
+    );
+    assert!(
+        view.huts.iter().any(|&(_, cell)| cell == WEST_HUT),
+        "explored static bridge repair hut must stay known under Fog of War"
+    );
 }
 
 #[test]

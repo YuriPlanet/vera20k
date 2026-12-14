@@ -89,9 +89,6 @@ pub struct ProfilesCache {
     /// (`ReachRefresh=`, [`army::reach::Memo`]); a loaded game starts
     /// without it.
     reach: std::collections::BTreeMap<InternedId, army::reach::Memo>,
-    /// Per-frame cache of fallen bridge ends shared across commanders thinking
-    /// on the same frame. Never saved or hashed.
-    broken_ends: Option<(u32, Vec<army::reach::Fallen>)>,
     #[cfg(test)]
     builds: usize,
 }
@@ -210,6 +207,7 @@ pub fn run_vera_commanders(
     );
     let mut profiles = cache.take(sim.interner(), rules);
     let mut spawned = false;
+    let mut broken_ends: Option<Vec<army::reach::Fallen>> = None;
     for (owner, forces, production) in due {
         let (tuning, reopen_naval) = {
             let Some(house) = sim.houses().get(&owner) else {
@@ -244,14 +242,11 @@ pub fn run_vera_commanders(
         let dice = Dice::new(sim.draw_commander_dice_seed());
         let cached_ends = if forces && tuning.repairable_reach {
             let map_size = (sim.session().map_width(), sim.session().map_height());
-            if cache
-                .broken_ends
-                .as_ref()
-                .is_none_or(|&(cached_frame, _)| cached_frame != frame)
-            {
-                cache.broken_ends = Some((frame, army::reach::broken_ends(sim, map_size)));
-            }
-            cache.broken_ends.as_ref().map(|(_, ends)| ends.as_slice())
+            Some(
+                broken_ends
+                    .get_or_insert_with(|| army::reach::broken_ends(sim, map_size))
+                    .as_slice(),
+            )
         } else {
             None
         };
@@ -285,6 +280,9 @@ pub fn run_vera_commanders(
         }
         if !groups.is_empty() {
             spawned |= sim.apply_house_order_groups(groups, rules, effects);
+            // Invalidate the local broken-bridge scan if any order executed on
+            // this frame in case it mutated bridge or overlay state.
+            broken_ends = None;
         }
     }
     cache.keep(profiles);
