@@ -797,7 +797,7 @@ fn a_wall_beside_its_yard_factory_or_refinery_is_by_a_door_with_tech_walls_only(
         assert!(!by((24, 31)), "{profile:?}: a cell off");
         assert!(!by((31, 36)), "{profile:?}: clear of both");
     }
-    let (sim, owner) = tech_arena(&rules, AiProfile::Adaptive, 0);
+    let (mut sim, owner) = tech_arena(&rules, AiProfile::Adaptive, 0);
     assert!(!wall_by_door(
         &sim.substrate,
         &sim.interner,
@@ -807,6 +807,21 @@ fn a_wall_beside_its_yard_factory_or_refinery_is_by_a_door_with_tech_walls_only(
         rules.object("POWR").unwrap(),
         (25, 31)
     ));
+    // Another house's war factory at (40, 40) has no door of its own.
+    sim.spawn_object("WEAP", "Americans", 40, 40, 0, &rules)
+        .unwrap();
+    assert!(
+        !wall_by_door(
+            &sim.substrate,
+            &sim.interner,
+            &sim.houses,
+            &rules,
+            owner,
+            wall,
+            (39, 41)
+        ),
+        "beside another house's factory"
+    );
 }
 
 #[test]
