@@ -530,17 +530,29 @@ fn buildable_terrain_bits_at(
     if !rules.phobos() {
         return None;
     }
-    let object = terrain_objects
-        .id_at((rx, ry))
-        .and_then(|id| terrain_objects.get(id))?;
-    let terrain_type =
-        rules.terrain_object_type_case_insensitive(interner.resolve(object.type_ref()))?;
-    terrain_type
-        .can_be_built_on(
+    // `CellClass_CanThisExistHere_IgnoreSomething` walks the full FirstObject
+    // chain, so a second, non-buildable Terrain still refuses the cell even
+    // when the head type is buildable. The returned mask is the OR of the live
+    // buildable members' occupy bits; `Some(0)` remains a valid passable+
+    // buildable cell.
+    let mut bits = 0u8;
+    let mut found = false;
+    for id in terrain_objects.members_at((rx, ry)) {
+        let Some(object) = terrain_objects.get(id).filter(|object| object.is_live()) else {
+            continue;
+        };
+        found = true;
+        let terrain_type =
+            rules.terrain_object_type_case_insensitive(interner.resolve(object.type_ref()))?;
+        if !terrain_type.can_be_built_on(
             rules.general.tibtree_can_be_built_on,
             rules.general.terrain_can_be_built_on,
-        )
-        .then(|| crate::sim::terrain_object::terrain_raw_occupation_mask(object.occupation_bits()))
+        ) {
+            return None;
+        }
+        bits |= crate::sim::terrain_object::terrain_raw_occupation_mask(object.occupation_bits());
+    }
+    found.then_some(bits)
 }
 
 fn objects_admit(

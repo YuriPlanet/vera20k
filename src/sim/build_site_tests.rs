@@ -351,3 +351,39 @@ fn phobos_can_be_built_on_ignores_the_terrain_object_and_its_occupy_bits() {
     let stock_house = stock.house("Americans");
     assert!(!stock.cell_clear(cell, "GAPOWR", Some(stock_house)));
 }
+
+#[test]
+fn phobos_can_be_built_on_requires_every_terrain_in_the_cell() {
+    use crate::sim::terrain_object::{TerrainObjectState, mark_terrain_raw_occupation};
+
+    let land = "[TerrainTypes]\n0=TREE01\n1=ROCK01\n\
+                [TREE01]\nStrength=100\nCanBeBuiltOn=yes\n\
+                [ROCK01]\nStrength=100\n[Clear]\nBuildable=yes\nFloat=0%\n";
+    let mut a = arena(land);
+    let cell = (12i16, 12i16);
+    let state_cell = (cell.0 as u16, cell.1 as u16);
+    let tree_ref = a.sim.interner.intern("TREE01");
+    let tree_type = a
+        .rules
+        .terrain_object_type_case_insensitive("TREE01")
+        .expect("fixture buildable terrain type");
+    let rock_ref = a.sim.interner.intern("ROCK01");
+    let rock_type = a
+        .rules
+        .terrain_object_type_case_insensitive("ROCK01")
+        .expect("fixture blocking terrain type");
+    // CellAddContent prepends: add ROCK01 first so TREE01 becomes the head.
+    let rock = TerrainObjectState::new(910, rock_ref, state_cell, rock_type, false, None);
+    a.sim.terrain_objects.insert_constructed(rock, false);
+    a.sim.terrain_objects.add_to_cell(910, state_cell);
+    let tree = TerrainObjectState::new(911, tree_ref, state_cell, tree_type, false, None);
+    a.sim.terrain_objects.insert_constructed(tree, false);
+    a.sim.terrain_objects.add_to_cell(911, state_cell);
+    mark_terrain_raw_occupation(&mut a.sim.substrate.raw_cell_occupation, state_cell, 7);
+
+    let americans = a.house("Americans");
+    assert!(
+        !a.cell_clear(cell, "GAPOWR", Some(americans)),
+        "a non-buildable Terrain anywhere in the cell must still refuse placement"
+    );
+}

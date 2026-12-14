@@ -55,5 +55,7 @@ A missing TerrainType key takes the `Tibtree.*` pair when `SpawnsTiberium=yes`, 
 
 - Phobos's static crumbling draw is literally `1 + Stage`, even when `HasDamagedFrames` is set. Its first collapse frame therefore overlaps the static damaged frame; VERA reproduces that layout instead of inventing a separate offset.
 - VERA does not port Phobos's `FindBuildLocation` `EvaluatingBuildLocation` flag. Buildability checks used by player and AI placement share `is_clear_to_build`, but an AI location search that bypasses that owner would still see the terrain object as an obstruction.
+- When a building is placed, Phobos first looks for the `HasCustomFoundation` terrain matching the foundation and only removes a head terrain without that flag in its fallback branch (`0x005684B1`, `0x005FD2B6`). VERA removes the buildable head terrain of each foundation cell, so the object it removes can differ when the terrain carries `HasCustomFoundation`.
+- The laser fence placement preview does not draw buildable terrain (Phobos `TacticalClass_DrawLaserFencePlacement_BuildableTerrain @ 0x006D57C1` is not ported), so the preview still treats the cell as occupied.
 
 The fields are retained on the rules owner and participate in the simulation configuration hash only when the Phobos switch is on. Save data records the runtime switch, not the build capability.

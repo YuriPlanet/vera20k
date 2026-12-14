@@ -55,5 +55,7 @@ CanBeBuiltOn=                 ; 布尔值
 
 - Phobos 的静态倒塌绘制就是字面上的 `1 + Stage`，即使设置了 `HasDamagedFrames`。因此倒塌第一帧会与静态损伤帧重叠；VERA 复刻这一布局，没有另造偏移。
 - VERA 没有移植 Phobos `FindBuildLocation` 的 `EvaluatingBuildLocation` 标志。玩家和 AI 放置共用的 `is_clear_to_build` 已处理可建造地形，但绕过该所有者的 AI 选址路径仍会把地形对象当作阻挡。
+- 建筑放下时 Phobos 先用 `TerrainTypeExt::FindCustomFoundationTerrain` 定位与地基匹配的 `HasCustomFoundation` 地形，回退分支只移除不带该标志的格首地形（`0x005684B1`、`0x005FD2B6`）。VERA 按地基覆盖的格子移除格首的可建造地形，因此当地形带 `HasCustomFoundation` 时被移除的对象可能与 Phobos 不同。
+- 激光栅栏的放置预览没有绘制可建造地形（Phobos `TacticalClass_DrawLaserFencePlacement_BuildableTerrain @ 0x006D57C1` 未移植），预览仍把该格当作被占据。
 
 这些字段保留在规则所有者上，并且只在 Phobos 开关打开时进入模拟配置哈希。存档记录运行时开关，而不是构建能力。

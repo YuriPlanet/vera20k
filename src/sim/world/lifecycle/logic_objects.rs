@@ -388,6 +388,10 @@ impl Simulation {
         else {
             return false;
         };
+        let registered = self.register_logic_object_for_crumbling(stable_id);
+        if !registered {
+            return false;
+        }
         if let Some(terrain_type) =
             rules.terrain_object_type_case_insensitive(self.interner.resolve(type_ref))
             && let Some(sound) = terrain_type.crumbling_sound()
@@ -398,7 +402,7 @@ impl Simulation {
                     coordinate.into(),
                 ));
         }
-        self.register_logic_object_for_crumbling(stable_id)
+        true
     }
 
     fn register_logic_object_for_crumbling(&mut self, stable_id: u64) -> bool {

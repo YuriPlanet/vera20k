@@ -159,7 +159,7 @@ impl TerrainAnimationState {
         }
         self.current_frame = self.current_frame.wrapping_add(1);
         self.timer.start(now, self.rate);
-let animation_length = self.animation_length.unwrap_or_else(|| {
+        let animation_length = self.animation_length.unwrap_or_else(|| {
             i32::from(self.frame_count) / (2 * (1 + i32::from(self.has_damaged_frames)))
         });
         let reset_at = if phobos {
@@ -379,9 +379,10 @@ fn tick_terrain_animation(
         || terrain_objects.spawning_cells().contains(&cell),
         |ty| ty.spawns_tiberium,
     );
-    // Phobos `AnimationLength` and the damaged-frame quarter are per type and
+// Phobos `AnimationLength` and the damaged-frame quarter are per type and
     // seeded into the retained animation state by
-    // [`seed_terrain_spawner_animation`].
+    // [`seed_terrain_spawner_animation`]; the per-game switch picks the stock
+    // `Frames / 2` reset or the Phobos cycle.
     let fired = {
         let Some((spawner, _, _)) = terrain_objects.animation_with_indexes_mut(stable_id) else {
             return Ok(());
@@ -931,6 +932,39 @@ mod tests {
                 "{input}"
             );
         }
+    }
+
+    #[test]
+    fn phobos_resets_animated_non_spawner_at_animation_length_without_spreading() {
+        let mut interner = StringInterner::default();
+        let mut animation = TerrainAnimationState::new(
+            interner.intern("TREE01"),
+            NativeF32Bits::POSITIVE_ZERO,
+            2,
+            4,
+            100,
+        );
+        animation.current_frame = 1;
+        animation.rate = 2;
+        animation.timer.start(100, 2);
+        let mut rng = SimRng::new(42);
+        assert!(!animation.tick(102, true, false, None, false, true, &mut rng));
+        assert_eq!(animation.current_frame, 0);
+        assert_eq!(animation.rate, 0);
+
+        let mut stock = TerrainAnimationState::new(
+            interner.intern("TREE01"),
+            NativeF32Bits::POSITIVE_ZERO,
+            2,
+            4,
+            100,
+        );
+        stock.current_frame = 1;
+        stock.rate = 2;
+        stock.timer.start(100, 2);
+        assert!(!stock.tick(102, true, false, None, false, false, &mut rng));
+        assert_eq!(stock.current_frame, 2);
+        assert_eq!(stock.rate, 2);
     }
 
     #[test]

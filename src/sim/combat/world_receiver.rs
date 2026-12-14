@@ -1201,9 +1201,13 @@ pub(crate) fn commit_terrain(
     // `IsCrumbling` and `HasCrumblingFrames`, the object stays represented,
     // joins Logic and plays its collapse instead of the ordinary UnInit tail.
     if lethal.crumbles {
-        run.finalizing_terrain.remove(&lethal.stable_id);
-        world.begin_terrain_crumbling(lethal.stable_id, rules);
-        return (effects, caller_damage.read(&world.voxel_type_damage, rules));
+        // A failed admission (an object already disappearing, or a full Logic
+        // slot) must not strand the zero-health receiver in its cell. Fall back
+        // to the stock finalizer when the collapse cannot be represented.
+        if world.begin_terrain_crumbling(lethal.stable_id, rules) {
+            run.finalizing_terrain.remove(&lethal.stable_id);
+            return (effects, caller_damage.read(&world.voxel_type_damage, rules));
+        }
     }
 
     world.terrain_lethal_uninit(
