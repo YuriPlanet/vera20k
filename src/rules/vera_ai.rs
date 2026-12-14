@@ -246,14 +246,14 @@ pub struct BrainTuning {
     /// A drop's lift follows its way turn by turn, and the commander shuns
     /// for a while a landing where a drop failed or its lift was lost.
     pub drop_lessons: bool,
-    /// Its airfield aircraft weigh a target's anti-aircraft cover by the
-    /// reach of each weapon that covers it, strike nothing whose splash
-    /// would reach its own buildings, and learn from strikes that lost
-    /// aircraft: such a loss over a target that still stands marks the
-    /// place as `drop_lessons` marks a failed drop; while it holds marks its
-    /// strikes shun them, wait for every aircraft, and need better odds,
-    /// and with two or more its airfields build no new aircraft. Off in the
-    /// stable profile; on for the selectable VERA AI.
+    /// Its airfield aircraft weigh a target's anti-aircraft cover out to the
+    /// reach of its anti-aircraft weapons where that passes the fixed 10
+    /// cells, strike nothing whose splash would reach its own buildings, and
+    /// learn from strikes that lost aircraft: such a loss over a target that
+    /// still stands marks the place as `drop_lessons` marks a failed drop;
+    /// while it holds marks its strikes shun them, wait for every aircraft,
+    /// and need better odds, and with two or more its airfields build no new
+    /// aircraft. Off in the stable profile; on for the selectable VERA AI.
     pub air_lessons: bool,
     /// The enemy army it has not seen is counted from units alone: the
     /// army each enemy started with and `EnemySpendPercent=` of what the

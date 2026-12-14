@@ -12,7 +12,9 @@ use crate::sim::vera_commander::view::Remembered;
 
 /// A power plant; a jet that reloads at an airfield and bombs with a
 /// one-cell splash; a tank; a missile site whose reach (12 cells) passes
-/// the 10 cells strikes counted cover within.
+/// the 10 cells strikes counted cover within; a gun site whose cannon
+/// reaches as far but whose flak, the weapon that hits aircraft, reaches
+/// 6 cells (a Siege Chopper's two weapons).
 const RULES: &str = "\
 [Countries]
 0=Americans
@@ -20,6 +22,7 @@ const RULES: &str = "\
 [BuildingTypes]
 0=POWR
 1=NASAM
+2=NAGUN
 [VehicleTypes]
 0=TANK
 [AircraftTypes]
@@ -35,6 +38,12 @@ Strength=1000
 Cost=1000
 IsBaseDefense=yes
 Primary=RedEye
+[NAGUN]
+Strength=1000
+Cost=1000
+IsBaseDefense=yes
+Primary=Cannon
+Secondary=ShortFlak
 [TANK]
 Strength=300
 Armor=heavy
@@ -59,6 +68,18 @@ Warhead=HE
 Damage=120
 ROF=15
 Range=12
+Projectile=FlakProj
+Warhead=FlakWH
+[Cannon]
+Damage=120
+ROF=15
+Range=12
+Projectile=BombProj
+Warhead=HE
+[ShortFlak]
+Damage=120
+ROF=15
+Range=6
 Projectile=FlakProj
 Warhead=FlakWH
 [BombProj]
@@ -245,6 +266,44 @@ fn strikes_weigh_cover_by_its_reach_and_spare_their_own_buildings() {
     );
 }
 
+/// The reach of what hits aircraft is that of its weapons that hit them:
+/// the gun site's cannon reaches 12 cells, its flak 6.
+#[test]
+fn only_weapons_that_hit_aircraft_give_their_air_reach() {
+    let arena = arena();
+    let profile = |name: &str| arena.profiles.get(arena.key(name)).unwrap();
+    assert_eq!(
+        (profile("NAGUN").range, profile("NAGUN").air_range),
+        (12, 6)
+    );
+    assert_eq!(
+        (profile("NASAM").range, profile("NASAM").air_range),
+        (12, 12)
+    );
+    assert_eq!((profile("JET").range, profile("JET").air_range), (6, 0));
+}
+
+/// A gun site 11 cells from the target does not cover it: its cannon
+/// reaches that far, its flak does not. 9 cells away, within the fixed 10,
+/// it does.
+#[test]
+fn strikes_weigh_cover_by_the_reach_of_what_hits_aircraft() {
+    let arena = arena();
+    let view = arena.view((60, 30));
+    let mut memory = Memory::default();
+    arena.remember(&mut memory, 30, "NAGUN", (60, 41));
+    assert_eq!(
+        arena.strike(&view, &memory, &on(), &mut ArmyState::default()),
+        Some(20)
+    );
+    let mut near = Memory::default();
+    arena.remember(&mut near, 30, "NAGUN", (60, 39));
+    assert_eq!(
+        arena.strike(&view, &near, &on(), &mut ArmyState::default()),
+        None
+    );
+}
+
 /// The exact branches: a jet that is gone, ordered lately to strike a
 /// target that still stands away from its base, marks the target's place;
 /// a jet still flying, a tank of the attack wave, an old order, a target
@@ -355,6 +414,50 @@ fn through_a_think_a_lost_jet_keeps_the_next_strike_away() {
     let (marks, struck) = think_with(&quiet);
     assert!(marks.is_empty());
     assert_eq!(struck, Some(20));
+}
+
+/// Through a whole think with the key: a gun site whose cannon, not its
+/// flak, reaches the tank 11 cells off leaves the strike to go; a missile
+/// site there keeps it home.
+#[test]
+fn through_a_think_a_gun_site_out_of_flak_reach_lets_the_strike_go() {
+    let arena = arena();
+    let view = arena.view((60, 30));
+    let tuning = BrainTuning {
+        keep_scouting: false,
+        search_map: false,
+        hunt_exposed: false,
+        air_lessons: true,
+        ..BrainTuning::default()
+    };
+    let struck = |site: &str| {
+        let mut memory = Memory::default();
+        arena.remember(&mut memory, 30, site, (60, 41));
+        let mut state = ArmyState::default();
+        let mut orders = Orders::new(view.owner, u64::from(view.frame), view.frame);
+        think(
+            &arena.sim,
+            &arena.rules,
+            &view,
+            &memory,
+            &arena.profiles,
+            &tuning,
+            &mut state,
+            &mut orders,
+            &[],
+            &mut Dice::new(1),
+            &mut Vec::new(),
+        );
+        let commands: Vec<Command> = orders
+            .groups
+            .into_iter()
+            .flatten()
+            .map(|e| e.payload)
+            .collect();
+        attacked(&commands)
+    };
+    assert_eq!(struck("NAGUN"), Some(20));
+    assert_eq!(struck("NASAM"), None);
 }
 
 /// The least share of the cover's fire (`AirPercent=`) at which its jets

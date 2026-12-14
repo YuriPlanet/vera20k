@@ -67,6 +67,8 @@ pub(crate) struct Profile {
     /// the ground.
     pub range: i32,
     pub ground_range: i32,
+    /// The farthest reach of its weapons that hit aircraft, in cells.
+    pub air_range: i32,
     /// The widest splash of its weapons that hit the ground, in cells,
     /// rounded up (`CellSpread=`).
     pub splash: i32,
@@ -440,6 +442,7 @@ impl Profile {
             speed: object.speed.max(0),
             range: 0,
             ground_range: 0,
+            air_range: 0,
             splash: 0,
             vs_ground: [0; ARMORS],
             vs_plain: [0; ARMORS],
@@ -658,6 +661,9 @@ impl Profile {
             }
             if rate > 0 {
                 profile.range = profile.range.max(range);
+                if aa {
+                    profile.air_range = profile.air_range.max(range);
+                }
                 if ag {
                     profile.ground_range = profile.ground_range.max(range);
                     profile.splash = profile

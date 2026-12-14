@@ -44,11 +44,12 @@ pub(super) fn strike_air(
     let air = force_of(&ready, profiles);
     // A new airstrike needs a current contact. Remembered anti-air cover
     // still informs the risk of flying there: within 10 cells, or with
-    // `AirLessons=` within each weapon's reach, if farther.
+    // `AirLessons=` within the reach of its weapons that hit aircraft, if
+    // farther.
     const COVER_RADIUS: u16 = 10;
     let cover_reach = |profile: &Profile| {
         if tuning.air_lessons {
-            u16::try_from(profile.range.saturating_add(1))
+            u16::try_from(profile.air_range.saturating_add(1))
                 .unwrap_or(u16::MAX)
                 .max(COVER_RADIUS)
         } else {

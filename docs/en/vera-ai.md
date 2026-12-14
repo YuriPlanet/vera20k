@@ -448,12 +448,12 @@ fall between two of those think together on the next one.
   deciding per phase whether to commit, flying together around known AA fire to
   spaced rear-base landings and unloading simultaneously; `DropLessons=` shuns
   landings where a drop failed. VERA AI's airfield aircraft weigh a target's
-  anti-aircraft cover by each weapon's reach, not a fixed 10 cells, and
-  strike nothing whose splash would reach its own buildings; a strike that
-  loses an aircraft while its target stands marks the place as a failed drop
-  does. While it holds such marks its strikes keep 8 cells from them, go only
-  with every aircraft ready and need better odds, and with two or more its
-  airfields build no new aircraft (`AirLessons=`).
+  anti-aircraft cover out to the reach of its anti-aircraft weapons where that
+  passes the fixed 10 cells, and strike nothing whose splash would reach its own
+  buildings; a strike that loses an aircraft while its target stands marks the
+  place as a failed drop does. While it holds such marks its strikes keep 8
+  cells from them, go only with every aircraft ready and need better odds, and
+  with two or more its airfields build no new aircraft (`AirLessons=`).
 - **Coordinates multi-tactic play (`MultiTactics=`).** During large advances it
   splits a fast 3–6 unit flanking wing onto an outer secondary target away from
   the main front and varies main-army flanking routes even with `Routes=yes`;
