@@ -42,13 +42,13 @@ Launch
     │   │   │     Bulk Seat Actions list: Fill with AI (Easy/Normal/Hard/random), Open closed seats, Remove all AI (VERA)
     │   │   ├─ Map preview (click enlarges)
     │   │   ├─ Start Game / Back
-    │   │   ├─ Game Options box (controls shown and paginated per the active [Play Profile](play-profiles.md)): Tech Level (1–10), Bases, Fog of War,
-    │   │   │     Multi-Engineer, Harvester Truce【[Skirmish] TechLevel / Bases / FogOfWar / MultiEngineer / HarvesterTruce】,
+    │   │   ├─ Game Options box (controls shown and paginated per the active [Play Profile](play-profiles.md)): Bases, Fog of War,
+    │   │   │     Multi-Engineer, Harvester Truce【[Skirmish] Bases / FogOfWar / MultiEngineer / HarvesterTruce】,
     │   │   │     No Harvester Auto-Attack【[Skirmish] NoHarvesterAutoAttack】, Terrain Deformation【[VERA] TerrainDeformation】,
     │   │   │     Upgrade Crate Limit (Off, 2–1024)【[Skirmish] UpgradeCrateLimit】, Extra Upgrade Crates【[Skirmish] ExtraUpgradeCrates】,
     │   │   │     Allow cheat codes【[VERA] SkirmishCheats】, Fix Original Gameplay Bugs【[VERA] FixOriginalBugs】,
-    │   │   │     VERA20K Pathfinding【[VERA] RetailPathfinding, inverted】, plus optional pinned controls
-    │   │   │     (Superweapon Limit (Off, 2–20)【[VERA] SuperweaponLimit】 with a dedicated final **Superweapons** page for per-weapon limits,
+    │   │   │     VERA20K Pathfinding【[VERA] RetailPathfinding, inverted】, plus optional profile controls
+    │   │   │     (Tech Level (1–10)【[Skirmish] TechLevel】, Superweapon Limit (Off, 2–20)【[VERA] SuperweaponLimit】 with a dedicated final **Superweapons** page for per-weapon limits,
     │   │   │     Original AI【[VERA] OriginalAI】, Building Production Queue【[VERA] BuildingProductionQueue】, Auto Repair【[VERA] AutoRepair】);
     │   │   │     Previous / Next page (only when multiple pages are active); click outside or press Esc/Enter to save and close
     │   │   └─ Choose Map

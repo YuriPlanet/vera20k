@@ -21,13 +21,13 @@ Profiles.
 Three starter profiles are always available:
 
 - **Default** (`default`): matches VERA20k's normal settings with a streamlined
-  12-control Skirmish Game Options box (keeping **Superweapon Limit** and the
-  per-superweapon **Superweapons** page tucked away unless pinned). It is writable;
-  changes you make while it is active are saved into it, and **Reset Default**
+  11-control Skirmish Game Options box (keeping **Tech Level**, **Superweapon Limit**,
+  and the per-superweapon **Superweapons** page tucked away unless enabled). It is
+  writable; changes you make while it is active are saved into it, and **Reset Default**
   restores its original values.
 - **Classic YR** (`classic-yr`): a read-only preset tuned for original Red Alert 2:
   Yuri's Revenge gameplay (original pathfinding, original AI, no extra upgrade crates
-  or terrain deformation) with a compact 6-control Skirmish Game Options box.
+  or terrain deformation) with a compact 5-control Skirmish Game Options box.
 - **Skirmish Sandbox** (`skirmish-sandbox`): a read-only preset for chaotic offline
   Skirmish matches (high superweapon and upgrade crate limits, extra upgrade crates,
   terrain deformation, cheat codes, auto repair, building production queue, and all

@@ -1333,10 +1333,15 @@ mod tests {
     #[test]
     fn the_box_sets_the_session_options() {
         let layout = layout();
-        let mut open = Open::new(MatchRules {
-            short_game: true,
-            ..Default::default()
-        });
+        let mut state = SkirmishShellState::default();
+        state.set_game_options(Some(GameOptionsBox::with_visible(
+            MatchRules {
+                short_game: true,
+                ..Default::default()
+            },
+            SkirmishControlKey::ALL.to_vec(),
+        )));
+        let mut open = Open(DialogController::default(), state);
         assert_eq!(open.rules().session.tech_level, 10);
         let bar = layout
             .placement_for(open.1.game_options().unwrap())
@@ -1431,12 +1436,21 @@ mod tests {
         let layout = layout();
         assert_eq!(open.1.game_options().unwrap().page_count(), 1);
         let placement = layout.placement_for(open.1.game_options().unwrap());
-        // Classic preset has 1 slider (TechLevel) and 5 checkboxes.
-        assert!(placement.slider_rect(GameOptionsSlider::TechLevel).is_some());
+        // Classic preset hides TechLevel and SuperweaponLimit sliders, showing 5 checkboxes.
+        assert!(
+            placement
+                .slider_rect(GameOptionsSlider::TechLevel)
+                .is_none()
+        );
         assert!(
             placement
                 .slider_rect(GameOptionsSlider::SuperweaponLimit)
                 .is_none()
+        );
+        assert!(
+            placement
+                .checkbox_rect(GameOptionsControl::Bases)
+                .is_some()
         );
         assert!(
             placement

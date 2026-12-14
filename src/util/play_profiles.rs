@@ -153,10 +153,10 @@ impl SkirmishControlKey {
     ];
 
     /// Controls shown by default in Skirmish Game Options (keeps everyday
-    /// Skirmish setup simple; `SuperweaponLimit` and per-superweapon overrides
-    /// live in `Skirmish Sandbox` or can be pinned in Profiles → Customize).
-    pub const DEFAULT_VISIBLE: [Self; 12] = [
-        Self::TechLevel,
+    /// Skirmish setup simple; `TechLevel`, `SuperweaponLimit`, and the
+    /// per-superweapon page live in `Skirmish Sandbox` or can be enabled in
+    /// Profiles → Customize → Skirmish Menu).
+    pub const DEFAULT_VISIBLE: [Self; 11] = [
         Self::UpgradeCrateLimit,
         Self::Bases,
         Self::FogOfWar,
@@ -171,8 +171,7 @@ impl SkirmishControlKey {
     ];
 
     /// Compact retail-only Skirmish controls for the Classic YR starter preset.
-    pub const CLASSIC_VISIBLE: [Self; 6] = [
-        Self::TechLevel,
+    pub const CLASSIC_VISIBLE: [Self; 5] = [
         Self::Bases,
         Self::FogOfWar,
         Self::MultiEngineer,
