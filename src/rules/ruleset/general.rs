@@ -108,6 +108,12 @@ pub struct GeneralRules {
     /// override for the default direction of a field landing. `None` follows
     /// `PoseDir * 32`, preserving stock's eight-way `PoseDir=`.
     pub pose_dir_field_override: Option<i32>,
+    /// Phobos `[AudioVisual] AircraftDockingDir.DefaultToPoseDir=`: whether an
+    /// aircraft docking at a building without its own `AircraftDockingDir*`
+    /// falls through to `LandingDir`/`PoseDir` instead of the building's
+    /// current facing. Default true. A BuildingType's ART key of the same name
+    /// overrides it.
+    pub aircraft_docking_dir_default_to_pose_dir: bool,
     /// Rules+48, constructor6656BD zero; AudioVisual669272..66929B reads
     /// DeployDir with ReadInteger5276D0 then wrapping SHL5, after PoseDir.
     /// Jumpjet54C765 takes the low byte; retain the raw signed stored dword.
@@ -2393,6 +2399,7 @@ impl Default for GeneralRules {
             pose_dir: 0,
             pose_dir_production_override: None,
             pose_dir_field_override: None,
+            aircraft_docking_dir_default_to_pose_dir: true,
             deploy_dir: 0,
             scroll_multiplier: 0.07,
             // RulesClass__Constructor @ 0x00665650 writes the double
@@ -3318,6 +3325,12 @@ impl GeneralRules {
             phobos_read(|| audio_visual.read_phobos_nullable_int("PoseDir.Production", None));
         let pose_dir_field_override =
             phobos_read(|| audio_visual.read_phobos_nullable_int("PoseDir.Field", None));
+        let aircraft_docking_dir_default_to_pose_dir = phobos_read(|| {
+            audio_visual.read_bool(
+                "AircraftDockingDir.DefaultToPoseDir",
+                defaults.aircraft_docking_dir_default_to_pose_dir,
+            )
+        });
         let deploy_dir = audio_visual
             .read_int("DeployDir", defaults.deploy_dir >> 5)
             .wrapping_shl(5);
@@ -3475,6 +3488,7 @@ impl GeneralRules {
                 pose_dir,
                 pose_dir_production_override,
                 pose_dir_field_override,
+                aircraft_docking_dir_default_to_pose_dir,
                 deploy_dir,
                 iq_production,
                 iq_harvester,
@@ -3563,6 +3577,7 @@ impl GeneralRules {
             pose_dir,
             pose_dir_production_override,
             pose_dir_field_override,
+            aircraft_docking_dir_default_to_pose_dir,
             deploy_dir,
             max_waypoint_path_length: general
                 .read_int("MaxWaypointPathLength", defaults.max_waypoint_path_length),

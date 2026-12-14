@@ -1572,6 +1572,41 @@ fn simulation_config_hash_covers_phobos_landing_and_docking_directions() {
         "AircraftDockingDir1 enters the Phobos identity"
     );
 
+    let mut docking_default = make();
+    docking_default
+        .general
+        .aircraft_docking_dir_default_to_pose_dir = false;
+    assert_eq!(base.source_ini_hash(), docking_default.source_ini_hash());
+    assert_ne!(
+        base.simulation_config_hash(),
+        docking_default.simulation_config_hash(),
+        "the global AircraftDockingDir.DefaultToPoseDir enters the Phobos identity"
+    );
+
+    let mut building_default = make();
+    building_default
+        .object_mut_for_test("GAAIRC")
+        .expect("GAAIRC")
+        .phobos_aircraft_docking_dir_default_to_pose_dir = Some(false);
+    assert_eq!(base.source_ini_hash(), building_default.source_ini_hash());
+    assert_ne!(
+        base.simulation_config_hash(),
+        building_default.simulation_config_hash(),
+        "the BuildingType ART default enters the Phobos identity"
+    );
+
+    let mut building_same = make();
+    building_same
+        .object_mut_for_test("GAAIRC")
+        .expect("GAAIRC")
+        .phobos_aircraft_docking_dir_default_to_pose_dir = Some(true);
+    assert_eq!(base.source_ini_hash(), building_same.source_ini_hash());
+    assert_eq!(
+        base.simulation_config_hash(),
+        building_same.simulation_config_hash(),
+        "an ART default equal to the global value changes no behaviour"
+    );
+
     let mut off = make();
     off.set_phobos_for_test(false);
     let off_hash = off.simulation_config_hash();
@@ -1582,6 +1617,15 @@ fn simulation_config_hash_covers_phobos_landing_and_docking_directions() {
         off_hash,
         off.simulation_config_hash(),
         "with Phobos off the stock landing path ignores the key"
+    );
+    off.general.aircraft_docking_dir_default_to_pose_dir = false;
+    off.object_mut_for_test("GAAIRC")
+        .expect("GAAIRC")
+        .phobos_aircraft_docking_dir_default_to_pose_dir = Some(false);
+    assert_eq!(
+        off_hash,
+        off.simulation_config_hash(),
+        "with Phobos off the docking default stays out of the identity"
     );
 }
 
@@ -1656,6 +1700,56 @@ fn simulation_config_hash_covers_phobos_grinding_extras() {
         before,
         off.simulation_config_hash(),
         "with Phobos off the stock grinding path ignores the keys"
+    );
+}
+
+#[test]
+fn simulation_config_hash_covers_guard_retry_delay_only_when_phobos_plays() {
+    let make = |global: &str, type_key: &str| {
+        RuleSet::from_ini(&IniFile::from_str(&format!(
+            "[General]\n{global}[BuildingTypes]\n0=DEF\n\
+             [DEF]\nStrength=100\n{type_key}"
+        )))
+        .expect("guard retry rules")
+    };
+    let base = make("", "");
+    let type_key = make("", "GuardRetryDelay=7\n");
+    let global_key = make("BuildingGuardRetryDelay=5\n", "");
+    assert_ne!(
+        base.simulation_config_hash(),
+        type_key.simulation_config_hash(),
+        "a type GuardRetryDelay changes the Phobos identity"
+    );
+    assert_ne!(
+        base.simulation_config_hash(),
+        global_key.simulation_config_hash(),
+        "a global BuildingGuardRetryDelay changes the Phobos identity"
+    );
+
+    let mut off_base = base.clone();
+    off_base.set_phobos_for_test(false);
+    let mut off_type = base.clone();
+    off_type.set_phobos_for_test(false);
+    off_type
+        .object_mut_for_test("DEF")
+        .expect("DEF")
+        .set_guard_retry_delay_for_test(Some(
+            crate::rules::ini_parser::ini_value::PartialIntPair::single(7),
+        ));
+    let mut off_global = base.clone();
+    off_global.set_phobos_for_test(false);
+    off_global.phobos_globals.building_guard_retry_delay = Some(
+        crate::rules::ini_parser::ini_value::PartialIntPair::single(5),
+    );
+    assert_eq!(
+        off_base.simulation_config_hash(),
+        off_type.simulation_config_hash(),
+        "with Phobos off a type key stays out of the stock digest"
+    );
+    assert_eq!(
+        off_base.simulation_config_hash(),
+        off_global.simulation_config_hash(),
+        "with Phobos off a global key stays out of the stock digest"
     );
 }
 

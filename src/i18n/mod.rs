@@ -42,6 +42,11 @@
 //! lacks. A label that is not VERA's own (`GUI:Ok`, `NAME:MTNK`) translates
 //! the game's string table: the chosen language's text replaces the game
 //! files' ([`apply`]), for players whose game files are in another language.
+//! A player whose game files are already in the chosen language keeps their
+//! own text, and a game in Traditional Chinese answers 简体中文 converted to
+//! Simplified ([`installed_text`]). A game label the English file gives too
+//! is VERA's own wording of that text, and replaces the game's in every
+//! language.
 //!
 //! A language can also bring its movie subtitles and the names drawn on its
 //! cameos, in files beside its text: `vera20k.<tag>.subtitles.txt`, in the
@@ -70,7 +75,8 @@
     deny(clippy::unwrap_used, clippy::panic, clippy::unreachable)
 )]
 
-use std::collections::{BTreeSet, HashMap};
+use std::borrow::Cow;
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt::{self, Display, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -84,8 +90,11 @@ use icu_plurals::{PluralCategory, PluralOperands, PluralRules};
 use crate::assets::csf_file::CsfFile;
 
 pub mod cameo_labels;
+mod chinese;
+mod installed_text;
 
 use cameo_labels::CameoLabel;
+use installed_text::InstalledText;
 
 mod shipped {
     include!(concat!(env!("OUT_DIR"), "/shipped_languages.rs"));
@@ -953,8 +962,11 @@ pub fn load_mod_strings(read: impl Fn(&str) -> Option<Vec<u8>>) {
 }
 
 /// Put the language in use over a loaded string table: its texts answer
-/// ahead of the game's, and English answers labels neither has. Called by the
-/// one CSF loader and after a language change.
+/// ahead of the game's, and English answers labels neither has. Where the
+/// table is in the language in use, or converts to it, the table answers for
+/// its own labels instead of the language file's translations of them
+/// ([`installed_text`]). Called by the one CSF loader and after a language
+/// change.
 pub fn apply(csf: &mut CsfFile) {
     apply_catalog(&catalog(), csf, show_string_keys());
 }
@@ -974,8 +986,44 @@ fn apply_catalog(catalog: &Catalog, csf: &mut CsfFile, show_keys: bool) {
             csf.set_override(&key, &text);
         }
     }
+    // The game's own text, where it is in the chosen language or converts to
+    // it, answers for its labels ahead of the file's translations of them.
+    let texts: Vec<&str> = csf.entries().map(|(_, text)| text).collect();
+    let installed = installed_text::use_for(
+        &catalog.selected.tag,
+        installed_text::table_language(texts.iter().copied(), csf.language),
+    );
+    let table_labels: HashSet<String> = match installed {
+        InstalledText::Unused => HashSet::new(),
+        InstalledText::AsIs | InstalledText::ToSimplified => {
+            csf.entries().map(|(key, _)| key.to_owned()).collect()
+        }
+    };
+    if installed != InstalledText::Unused {
+        log::info!(
+            "The game's own text answers for {} ({installed:?})",
+            catalog.selected.tag
+        );
+    }
+    if installed == InstalledText::ToSimplified {
+        let converted: Vec<(String, String)> = csf
+            .entries()
+            .filter_map(|(key, text)| match chinese::to_simplified(text) {
+                Cow::Owned(simplified) => Some((key.to_owned(), simplified)),
+                Cow::Borrowed(_) => None,
+            })
+            .collect();
+        for (key, text) in converted {
+            csf.set_override(&key, &text);
+        }
+    }
     for (key, text) in catalog.selected.strings.iter().filter(single) {
-        csf.set_override(key, text);
+        let game_answers = !key.starts_with("VERA:")
+            && !catalog.english().strings.contains_key(key)
+            && table_labels.contains(key);
+        if !game_answers {
+            csf.set_override(key, text);
+        }
     }
     // The mods' text over both, `strings.ini` then the language's
     // own `strings.<tag>.ini` ([`ModStrings`]); the pseudo-language rewrites
@@ -1721,6 +1769,97 @@ mod tests {
         apply_catalog(&catalog, &mut csf, true);
         assert_eq!(csf.text("GUI:Exit"), "GUI:EXIT");
         assert_eq!(csf.text("GUI:Ok"), "GUI:OK");
+    }
+
+    /// The shipped English, 简体中文, 繁體中文 and Vietnamese files, with the
+    /// one tagged `tag` in use.
+    fn shipped_catalog(tag: &str) -> Catalog {
+        let languages: Vec<Arc<Language>> = shipped::FILES
+            .iter()
+            .filter(|(known, _)| ["en", "zh-CN", "zh-TW", "vi"].contains(known))
+            .map(|(known, text)| language(known, text))
+            .collect();
+        let mut catalog = Catalog::new(languages);
+        catalog.selected = catalog.find(tag).unwrap().clone();
+        catalog
+    }
+
+    /// With a game in Traditional Chinese, 简体中文 shows the game's own names
+    /// in Simplified characters instead of the file's translations of the
+    /// English ones, and 繁體中文 shows them as they are. VERA's own labels,
+    /// the game labels VERA words itself in every language (the English file
+    /// gives them too) and labels the game lacks still come from the file.
+    /// A game in English still gets the file's translations.
+    #[test]
+    fn the_players_own_chinese_text_wins_over_the_files_translation() {
+        let traditional = [
+            ("GUI:ShortGame", "快速對戰遊戲"),
+            ("GUI:MCVRepacks", "基地車重新部署"),
+            ("GUI:Back", "上一頁"),
+            ("NAME:MTNK", "灰熊戰車"),
+        ];
+        let mut csf = crate::assets::csf_file::test_csf(&traditional);
+        apply_catalog(&shipped_catalog("zh-CN"), &mut csf, false);
+        assert_eq!(csf.text("GUI:ShortGame"), "快速对战游戏");
+        assert_eq!(csf.text("GUI:MCVRepacks"), "基地车重新部署");
+        assert_eq!(csf.text("NAME:MTNK"), "灰熊战车");
+        assert_eq!(csf.text("GUI:Back"), "返回");
+        assert_eq!(csf.text("VERA:ChooseMap"), "选择地图");
+        assert_eq!(csf.text("GUI:AIEasy"), "简单敌人");
+
+        apply_catalog(&shipped_catalog("zh-TW"), &mut csf, false);
+        assert_eq!(csf.text("GUI:ShortGame"), "快速對戰遊戲");
+        assert_eq!(csf.text("NAME:MTNK"), "灰熊戰車");
+        assert_eq!(csf.text("VERA:ChooseMap"), "選擇地圖");
+
+        // Vietnamese is not the game's language: its file translates.
+        apply_catalog(&shipped_catalog("vi"), &mut csf, false);
+        assert_eq!(csf.text("GUI:ShortGame"), "Game Ngắn");
+
+        let mut english = crate::assets::csf_file::test_csf(&[
+            ("GUI:ShortGame", "Quick Battle Game"),
+            ("GUI:MCVRepacks", "MCV Can Redeploy"),
+        ]);
+        apply_catalog(&shipped_catalog("zh-CN"), &mut english, false);
+        assert_eq!(english.text("GUI:ShortGame"), "短局游戏");
+        assert_eq!(english.text("GUI:MCVRepacks"), "基地车可打包");
+    }
+
+    /// The Bay of Pigs map, whose name the game's Traditional text misspells
+    /// (豬纙灣), shows as 猪猡湾 in 简体中文: the map list reads the name from
+    /// its label, NAME:WEEK35, in missionsmd.pkt.
+    #[test]
+    fn the_bay_of_pigs_shows_as_its_simplified_name() {
+        let mut csf = crate::assets::csf_file::test_csf(&[
+            ("NAME:WEEK35", "豬纙灣（2-6）"),
+            ("GUI:ShortGame", "快速遊戲"),
+            ("NAME:MTNK", "灰熊坦克"),
+        ]);
+        apply_catalog(&shipped_catalog("zh-CN"), &mut csf, false);
+        assert_eq!(csf.text("NAME:WEEK35"), "猪猡湾（2-6）");
+    }
+
+    /// The howitzer, which the game's Traditional text names 榴彈砲 with a
+    /// Taiwan form the table keeps, shows as 榴弹炮 in 简体中文, its
+    /// briefing's particles as 着, and a misspelt line as what it means.
+    #[test]
+    fn the_howitzer_shows_as_its_simplified_name() {
+        let mut csf = crate::assets::csf_file::test_csf(&[
+            ("NAME:HOWI", "榴彈砲"),
+            ("VOX:MT1DS07", "現在命令您的部隊沿著馬路往下走。"),
+            (
+                "MSG:PLANNINGMODEHETEROSEL",
+                "所有選擇部隊必須必須於相同路徑點路線",
+            ),
+            ("GUI:ShortGame", "快速遊戲"),
+        ]);
+        apply_catalog(&shipped_catalog("zh-CN"), &mut csf, false);
+        assert_eq!(csf.text("NAME:HOWI"), "榴弹炮");
+        assert_eq!(csf.text("VOX:MT1DS07"), "现在命令您的部队沿着马路往下走。");
+        assert_eq!(
+            csf.text("MSG:PLANNINGMODEHETEROSEL"),
+            "所有选择部队必须于相同路径点路线"
+        );
     }
 
     /// A mod can rename VERA's own labels too, including counted labels.

@@ -1646,29 +1646,36 @@ fn exit_aircraft(
         // Phobos `BuildingClass_ExitObject` asks `GetLandingDir` twice. At
         // `0x443FC7` (`isProduction` false) it first honors the factory
         // building's `AircraftDockingDir` (slot 0 while the new aircraft is not
-        // linked yet), then reaches stock `PoseDir`. At `0x44402E`
-        // (`isProduction` true) the same building override comes before
-        // `PoseDir.Production`; Phobos writes it to SecondaryFacing, the facing
-        // a Fly locomotor draws with, and also to PrimaryFacing when the
-        // aircraft's effective `ExtendedAircraftMissions` is on. A stock game
-        // writes stock `PoseDir` to both.
-        let dock_dir = if rules.phobos() {
-            sim.substrate
+        // linked yet); without one, `AircraftDockingDir.DefaultToPoseDir=no`
+        // uses the building's current facing, otherwise it reaches stock
+        // `PoseDir`. At `0x44402E` (`isProduction` true) the same explicit
+        // building override comes before `PoseDir.Production`; the false
+        // default is not consulted there. Phobos writes the result to
+        // SecondaryFacing, the facing a Fly locomotor draws with, and also to
+        // PrimaryFacing when the aircraft's effective
+        // `ExtendedAircraftMissions` is on. A stock game writes stock
+        // `PoseDir` to both.
+        let dock_dir = sim.substrate.entities.get(producer_id).map(|building| {
+            crate::sim::aircraft::landing_base::phobos_dock_direction(
+                building,
+                Some(stable_id),
+                false,
+                rules,
+                &sim.interner,
+            )
+        });
+        let production_dir = dock_dir
+            .and_then(|direction| direction.override_dir())
+            .unwrap_or_else(|| rules.pose_dir_production());
+        let unlimbo_dir = match dock_dir {
+            Some(crate::sim::aircraft::landing_base::PhobosDockDirection::Override(dir)) => dir,
+            Some(crate::sim::aircraft::landing_base::PhobosDockDirection::BuildingFacing) => sim
+                .substrate
                 .entities
-                .get(producer_id)
-                .and_then(|building| {
-                    crate::sim::aircraft::landing_base::phobos_dock_direction(
-                        building,
-                        Some(stable_id),
-                        rules,
-                        &sim.interner,
-                    )
-                })
-        } else {
-            None
+                .body_facing_current(producer_id, sim.session.binary_frame())
+                .map_or(rules.general.pose_dir as u8, |facing| (facing >> 8) as u8),
+            _ => rules.general.pose_dir as u8,
         };
-        let production_dir = dock_dir.unwrap_or_else(|| rules.pose_dir_production());
-        let unlimbo_dir = dock_dir.unwrap_or(rules.general.pose_dir as u8);
         let Some(spawned) = sim.reveal_constructed_object_at_coord_with_overlay_context(
             stable_id,
             dock,

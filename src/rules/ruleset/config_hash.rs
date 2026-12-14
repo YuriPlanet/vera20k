@@ -1942,6 +1942,16 @@ impl RuleSet {
             })
             .collect::<BTreeMap<_, _>>()
             .hash(&mut hasher);
+        let building_guard_retry_delay = Self::by_upper_id(
+            self.object_list
+                .iter()
+                .filter(|object| object.category == ObjectCategory::Building)
+                .filter_map(|object| object.guard_retry_delay().map(|delay| (&object.id, delay))),
+        );
+        if self.phobos() && !building_guard_retry_delay.is_empty() {
+            b"building-guard-retry-delay-v1".hash(&mut hasher);
+            building_guard_retry_delay.hash(&mut hasher);
+        }
         b"vehicle-deploy-settings-v1".hash(&mut hasher);
         Self::by_upper_id(self.object_list.iter().map(|object| {
             (
@@ -2086,7 +2096,15 @@ impl RuleSet {
                 b"phobos-globals-v3".hash(&mut hasher);
                 let mut gameplay = self.phobos_globals;
                 gameplay.type_select_use_ifv_mode = false;
-                gameplay.hash(&mut hasher);
+                gameplay.hash_legacy(&mut hasher);
+            }
+            if self.phobos()
+                && let Some(delay) = self.phobos_globals.building_guard_retry_delay
+            {
+                // A set-key block of its own: absent keeps `phobos-globals-v3`
+                // unchanged for a game that never sets the key.
+                b"phobos-building-guard-retry-delay-v1".hash(&mut hasher);
+                delay.hash(&mut hasher);
             }
             let trigger_warheads = Self::by_upper_id(
                 self.warhead_entries()
@@ -3072,6 +3090,13 @@ impl RuleSet {
     /// delayed-fire animation, an Ares superweapon's own lists, with its
     /// `Bolts=` image height) with other frames in two games still takes
     /// their battles apart; a mod's files are compared with the mod.
+    ///
+    /// MAINTENANCE: changing what this method folds (or `StateHasher` or any
+    /// folded asset catalog) changes the unmodified retail baseline digests in
+    /// `rules::retail_art_hash::ORIGINAL_THEATER_ART_HASHES`. Update
+    /// those constants and verify
+    /// `rules::retail_art_hash::tests::retail_shipped_art_hashes_match_and_ignore_language_archives`
+    /// with retail assets whenever this digest changes.
     pub fn file_inputs_hash(&self) -> u64 {
         let mut hasher = crate::util::state_hasher::StateHasher::new();
         b"rules-file-inputs-v1".hash(&mut hasher);
@@ -3294,6 +3319,29 @@ impl RuleSet {
                     object.id.to_ascii_uppercase().hash(hasher);
                     object.phobos_landing_dir.hash(hasher);
                     object.phobos_aircraft_docking_dirs.hash(hasher);
+                }
+            }
+            let docking_default = self.general.aircraft_docking_dir_default_to_pose_dir;
+            let docking_default_changed = !docking_default
+                || self.object_list.iter().any(|object| {
+                    object.category == ObjectCategory::Building
+                        && object
+                            .phobos_aircraft_docking_dir_default_to_pose_dir
+                            .is_some_and(|value| value != docking_default)
+                });
+            if docking_default_changed {
+                b"phobos-aircraft-docking-default-v1".hash(hasher);
+                docking_default.hash(hasher);
+                for object in &self.object_list {
+                    if object.category != ObjectCategory::Building {
+                        continue;
+                    }
+                    if let Some(value) = object.phobos_aircraft_docking_dir_default_to_pose_dir
+                        && value != docking_default
+                    {
+                        object.id.to_ascii_uppercase().hash(hasher);
+                        value.hash(hasher);
+                    }
                 }
             }
             b"phobos-barracks-exit-cell-v1".hash(hasher);

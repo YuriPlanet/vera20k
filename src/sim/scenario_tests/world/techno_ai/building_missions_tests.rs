@@ -388,6 +388,109 @@ fn enter_idle_mode_matches_the_unlimbo_rows() {
     assert!((14..=16).contains(&timer.delay()), "Guard's AARate delay");
 }
 
+/// Phobos `BuildingTypeExt::GuardRetryDelay` (`Ext/BuildingType/Body.cpp:258`)
+/// through the hooked armed Guard return (`Ext/Building/Hooks.cpp:1284..1293`,
+/// hook `0x4496FB`): a set type key answers the retry frames directly, a range
+/// drawing its own jitter and a single value drawing nothing;
+/// `[General] BuildingGuardRetryDelay` answers for a type that leaves the key
+/// unset. Both replace the stock `AARate` delay and its `Random(0, 2)` draw.
+/// A `Phobos=no` game leaves the keys dormant and keeps the stock path.
+#[test]
+fn guard_retry_delay_replaces_the_aarate_delay() {
+    let retry_rules = |type_key: &str, general_key: &str| {
+        RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(&format!(
+            "[General]\n{general_key}\
+             [Guard]\nRate=.030\nAARate=.016\n\
+             [BuildingTypes]\n0=DEF\n1=SHED\n\
+             [DEF]\nStrength=1000\nArmor=concrete\nFoundation=1x1\nPrimary=Gun\n\
+             CanPassiveAquire=no\n{type_key}\
+             [SHED]\nStrength=1000\nArmor=wood\nFoundation=1x1\n\
+             [Gun]\nDamage=10\nROF=20\nRange=6\nProjectile=Shell\nWarhead=AP\n\
+             [Shell]\nAG=yes\n\
+             [AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n"
+        )))
+        .unwrap()
+    };
+    let run = |rules: &RuleSet| {
+        let (mut sim, building, _) = fixture(rules, "DEF", (15, 5));
+        set_mission(&mut sim, building, mission_of("guard"), 0);
+        *sim.test_parts_mut().scenario_rng = SimRng::new(4);
+        let mut ctx = crate::sim::world::ObjectAiCtx::default();
+        let (visit, draws) = crate::sim::rng::trace_draws(|| {
+            let __tp = sim.test_parts_owners_mut();
+            mission_guard(
+                __tp.substrate,
+                &*__tp.interner,
+                &*__tp.terrain_objects,
+                &*__tp.session,
+                __tp.scenario_rng,
+                __tp.main_rng,
+                &*__tp.fog,
+                &*__tp.house_alliances,
+                __tp.lifecycle_test_events,
+                __tp.sound_events,
+                &*__tp.houses,
+                &*__tp.map,
+                &*__tp.super_weapons,
+                &*__tp.ares_tunnels,
+                building,
+                rules,
+                &mut ctx,
+            )
+        });
+        sim.apply_call_follow_ups(rules, &mut ctx.effects);
+        let delay = match visit {
+            GuardVisit::Done(delay) => delay,
+            GuardVisit::RateTail => panic!("armed Guard must return its retry delay"),
+        };
+        (delay, draws.len())
+    };
+
+    let ranged_rules = retry_rules("GuardRetryDelay=10,12\n", "");
+    assert!(ranged_rules.phobos(), "the type key opens Phobos");
+    assert_eq!(
+        ranged_rules
+            .object("DEF")
+            .unwrap()
+            .guard_retry_delay()
+            .map(|delay| (delay.low, delay.high, delay.values)),
+        Some((10, 12, 2))
+    );
+    let (ranged, drew) = run(&ranged_rules);
+    assert!(
+        (10..=12).contains(&ranged),
+        "a ranged type key draws its own frames: {ranged}"
+    );
+    assert!(
+        drew > 0,
+        "a ranged type key draws the Scenario RNG (delay {ranged})"
+    );
+    let (single, no_draw) = run(&retry_rules("GuardRetryDelay=7\n", ""));
+    assert_eq!(single, 7, "a single type value answers directly");
+    assert_eq!(no_draw, 0, "the stock `Random(0, 2)` draw is skipped");
+    let (fallback, no_draw) = run(&retry_rules("", "BuildingGuardRetryDelay=5\n"));
+    assert_eq!(
+        fallback, 5,
+        "[General] answers for a type that leaves the key unset"
+    );
+    assert_eq!(no_draw, 0, "the fallback also skips the stock draw");
+    let (type_wins, _) = run(&retry_rules(
+        "GuardRetryDelay=7\n",
+        "BuildingGuardRetryDelay=5\n",
+    ));
+    assert_eq!(type_wins, 7, "the BuildingType key wins over [General]");
+
+    let (stock, drew) = run(&retry_rules(
+        "GuardRetryDelay=7\n",
+        "Phobos=no\nBuildingGuardRetryDelay=5\n",
+    ));
+    assert!(
+        (14..=16).contains(&stock),
+        "Phobos=no keeps the AARate delay: {stock}"
+    );
+    assert!(drew > 0, "Phobos=no keeps the stock Scenario draw");
+}
+
 fn object_ai_visit(sim: &mut Simulation, id: u64, rules: &RuleSet) {
     sim.object_ai_visit_one(id, Some(rules), &mut ObjectAiCtx::default());
 }

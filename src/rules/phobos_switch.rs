@@ -53,7 +53,9 @@
 //! and optional self-damage (`[General] AllowDamageOnSelf` and a WarheadType's
 //! `AllowDamageOnSelf`, with the airborne `DamageSelf` fix), optional warhead
 //! decloaking (`[General] DecloakDamagedTargets` and a WarheadType's
-//! `DecloakDamagedTargets`), the building start direction (`[General]
+//! `DecloakDamagedTargets`), the armed building guard retry (`[General]
+//! BuildingGuardRetryDelay` and a BuildingType's `GuardRetryDelay`), the
+//! building start direction (`[General]
 //! BuildingStartFacing`/`BuildingStartFacing.Random` and a BuildingType's
 //! `StartFacing`/`StartFacing.Random`), the aircraft pose direction split
 //! (`[AudioVisual] PoseDir.Production`/`PoseDir.Field`), the target-selection
@@ -105,8 +107,10 @@
 //! `CrushSlowdownMultiplier` and `SkipCrushSlowdown`), the per-mode IFV type
 //! selection (`[General] TypeSelectUseIFVMode` and a VehicleType's
 //! `WeaponGroupAsN`), custom landing directions (a BuildingType's
-//! `AircraftDockingDir`/`AircraftDockingDirN` and an AircraftType's
-//! `LandingDir`), a BuildingType's `DisableDamageSound`, custom barracks exit
+//! `AircraftDockingDir`/`AircraftDockingDirN`, an AircraftType's `LandingDir`,
+//! and `[AudioVisual] AircraftDockingDir.DefaultToPoseDir`, with a BuildingType
+//! ART override of that default), a BuildingType's `DisableDamageSound`,
+//! custom barracks exit
 //! cells (a BuildingType's `BarracksExitCell`), and the power plant
 //! enhancers (a BuildingType's `PowerPlantEnhancer.*` keys and
 //! `PowerPlant.DamageFactor`,

@@ -1138,3 +1138,58 @@ fn unreachable_detector_active_wave_and_initial_positioning_work() {
         "unposted watcher 5 cells away moves onto its post: {sent:?}"
     );
 }
+
+/// While it sees a raid among its buildings the watch asks for no new
+/// watcher: what the house builds then defends the base. The watchers it
+/// has keep their posts, and a few enemies worth less are no raid.
+#[test]
+fn a_raid_on_the_base_holds_back_new_watchers() {
+    let rules = rules("Americans");
+    let (mut sim, owner) = arena(&rules);
+    let planned = |sim: &Simulation| watch(sim, &rules, owner, 3).0;
+    assert!(planned(&sim).short(), "no dog yet: the posts want one");
+    // A rifleman of its own has the ground by the battle lab in sight.
+    sim.spawn_object("E2", "Russians", 22, 30, 0, &rules)
+        .unwrap();
+    // Enemy riflemen there, 100 each: nine are no raid, ten are.
+    for index in 0..9 {
+        sim.spawn_object("E2", "Americans", 21 + index % 3, 31 + index / 3, 0, &rules)
+            .unwrap();
+    }
+    assert!(planned(&sim).short(), "enemies worth 900 are no raid");
+    sim.spawn_object("E2", "Americans", 24, 31, 0, &rules)
+        .unwrap();
+    assert_eq!(
+        planned(&sim),
+        Watch::default(),
+        "no watcher wanted in a raid"
+    );
+    let (_, state) = think_once(&sim, &rules, owner, 3);
+    assert_eq!(state.plan().lead[2], 0, "no dog leads the barracks' plan");
+    // A dog it has is posted all the same.
+    let dog = sim
+        .spawn_object("DOG", "Russians", 10, 14, 0, &rules)
+        .unwrap();
+    let raided = planned(&sim);
+    assert_eq!(raided.watchers, vec![dog]);
+    assert!(!raided.short());
+}
+
+/// A watcher's cover follows the scan its Area Guard really makes: twice
+/// its `GuardRange=` where it has one, and never past 16 cells.
+#[test]
+fn the_cover_follows_guard_range_and_the_scan_cap() {
+    let rules = rules("Americans");
+    let spy = rules.object("SPY").unwrap().speed;
+    let dog = rules.object("DOG").unwrap();
+    let plain = cover_cells(&rules, dog, 1, spy);
+    let with = |cells: i32| {
+        let mut dog = dog.clone();
+        dog.guard_range = Some(vera20k_util::util::fixed_math::SimFixed::from_num(cells));
+        cover_cells(&rules, &dog, 1, spy)
+    };
+    assert_eq!(with(5), plain, "the scanner's own 5 cells");
+    assert!(with(2) < plain, "a short GuardRange= narrows the scan");
+    assert!(with(7) > plain, "a long one widens it");
+    assert_eq!(with(8), with(20), "the scan stops at 16 cells");
+}

@@ -64,6 +64,18 @@ pub(crate) fn raw_at(
     terrain: Option<&ResolvedTerrainGrid>,
     fallback: Option<&PathGrid>,
 ) {
+    let (key, layer, mask) = raw_receiver(coord, put, terrain, fallback);
+    raw.write_occupant(key, layer, mask, Some(owner), put);
+}
+
+/// The Cell, plane and sub-cell bit an infantryman's Mark (`put`) or Clear
+/// at `coord` writes ([`raw_at`]).
+fn raw_receiver(
+    coord: DriveCoord,
+    put: bool,
+    terrain: Option<&ResolvedTerrainGrid>,
+    fallback: Option<&PathGrid>,
+) -> (RawCellKey, super::locomotor::MovementLayer, u8) {
     let cell = ((coord.x / 256) as u16, (coord.y / 256) as u16);
     // The native leaves select the Cell before ground height and raw plane.
     let identity = terrain.map(|t| t.native_cell_identity((cell.0 as i16, cell.1 as i16)));
@@ -93,7 +105,70 @@ pub(crate) fn raw_at(
     } else {
         super::locomotor::MovementLayer::Ground
     };
-    raw.write_occupant(key, layer, mask, Some(owner), put);
+    (key, layer, mask)
+}
+
+/// The ground-plane Marks the infantry on the map hold, one per man, for
+/// [`RawCellOccupationGrid::rebuild_infantry_counts`] after a load: each
+/// infantryman out of Limbo (and neither falling nor in a tube) holds his
+/// Mark where his locomotor's Limbo would clear it. Fly and Rocket hold none;
+/// Jumpjet holds a mark only when grounded or landing-latched; Teleport marks
+/// its resolved destination when set.
+pub(crate) fn infantry_ground_raw_marks(
+    entities: &crate::sim::entity_store::EntityStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    fallback: Option<&PathGrid>,
+) -> Vec<RawCellKey> {
+    use crate::rules::locomotor_type::LocomotorKind;
+    entities
+        .values_of_category(crate::map::entities::EntityCategory::Infantry)
+        .filter_map(|entity| {
+            let (_, status) = entities.get_with_status(entity.stable_id())?;
+            if status.in_limbo() || entity.is_falling_down() || entity.active_tube().is_some() {
+                return None;
+            }
+            let loco = entity.locomotor.as_ref()?;
+            let current = super::foot_coordinate::current_coordinate(entity);
+            let coord = match loco.active_kind() {
+                LocomotorKind::Fly | LocomotorKind::Rocket => return None,
+                LocomotorKind::Jumpjet => {
+                    let runtime = loco.jumpjet_runtime()?;
+                    let head = runtime.coordinate(current);
+                    if head == super::foot_coordinate::NULL_COORD
+                        || (runtime.phase() != 0 && !runtime.landing_latched())
+                    {
+                        return None;
+                    }
+                    head
+                }
+                LocomotorKind::Teleport => {
+                    if crate::sim::occupancy::cell_list_layer_for_entity(entity, status, terrain)
+                        .is_none()
+                    {
+                        return None;
+                    }
+                    super::foot_coordinate::head_or_current(
+                        loco.teleport_runtime()
+                            .and_then(|runtime| runtime.resolved_destination()),
+                        current,
+                    )
+                }
+                _ => {
+                    if crate::sim::occupancy::cell_list_layer_for_entity(entity, status, terrain)
+                        .is_none()
+                    {
+                        return None;
+                    }
+                    super::foot_coordinate::head_or_current(
+                        super::foot_coordinate::stored_head(entity),
+                        current,
+                    )
+                }
+            };
+            let (key, layer, _) = raw_receiver(coord, true, terrain, fallback);
+            (layer == super::locomotor::MovementLayer::Ground).then_some(key)
+        })
+        .collect()
 }
 
 /// Successful fresh-head tail75BC2A..75BCBD. Facing+4C is75AE00 ->

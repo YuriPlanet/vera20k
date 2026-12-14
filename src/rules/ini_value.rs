@@ -903,6 +903,37 @@ impl IniSection {
         })
     }
 
+    /// Phobos `Nullable<PartialVector2D<int>>` with its default
+    /// `allowNone=false`: `<default>`, `none`, and `<none>` clear; absent,
+    /// empty, and rejected reads keep `current`; the in-place
+    /// `ReadMultipleIntegers` scan stores one or two values, keeping the last
+    /// scan's count so a one-token read stays a single value.
+    pub(crate) fn read_phobos_nullable_partial_int_pair(
+        &self,
+        key: &str,
+        current: Option<PartialIntPair>,
+    ) -> Option<PartialIntPair> {
+        self.read_string_with(key, 2048, current, |current, raw| {
+            if raw.eq_ignore_ascii_case("<default>") || is_native_none_type_name(raw) {
+                return None;
+            }
+            let mut pair = current.unwrap_or(PartialIntPair {
+                low: 0,
+                high: 0,
+                values: 0,
+            });
+            let mut fields = [pair.low, pair.high];
+            let values = scan_partial_int_fields(raw, &mut fields);
+            if values == 0 {
+                return current;
+            }
+            pair.low = fields[0];
+            pair.high = fields[1];
+            pair.values = values;
+            Some(pair)
+        })
+    }
+
     /// Phobos shares Ares's `Parser<int>::TryParse`, including `$%d`.
     pub fn read_phobos_nullable_int(&self, key: &str, current: Option<i32>) -> Option<i32> {
         self.read_phobos_nullable_with(key, current, parse_ares_int)
@@ -2370,6 +2401,66 @@ mod tests {
         let mut section = IniSection::new("Control".to_string());
         section.set("Edge", "air");
         assert_eq!(section.read_edge("Edge", -1), 4);
+    }
+
+    /// Phobos `Nullable<PartialVector2D<int>>` with `allowNone=false`:
+    /// `<default>`, `none`, and `<none>` clear; blank and unparsable text keep
+    /// the current value; one token is single and two are a range.
+    #[test]
+    fn read_phobos_nullable_partial_int_pair_matches_nullable_semantics() {
+        use super::PartialIntPair;
+
+        let mut section = IniSection::new("S".to_owned());
+        section.set("Default", "<default>");
+        section.set("Blank", " ");
+        section.set("None", "none");
+        section.set("AngleNone", "<none>");
+        section.set("Broken", "x");
+        section.set("Single", "7");
+        section.set("Range", "10,20");
+        section.set("Partial", "7,<default>");
+
+        let current = Some(PartialIntPair::single(5));
+        assert_eq!(
+            section.read_phobos_nullable_partial_int_pair("Default", current),
+            None
+        );
+        assert_eq!(
+            section.read_phobos_nullable_partial_int_pair("None", current),
+            None,
+            "none clears under allowNone=false"
+        );
+        assert_eq!(
+            section.read_phobos_nullable_partial_int_pair("AngleNone", current),
+            None,
+            "<none> clears under allowNone=false"
+        );
+        assert_eq!(
+            section.read_phobos_nullable_partial_int_pair("Blank", current),
+            current,
+            "an empty value does not pass ReadString and keeps the prior value"
+        );
+        assert_eq!(
+            section.read_phobos_nullable_partial_int_pair("Broken", current),
+            current
+        );
+        assert_eq!(
+            section.read_phobos_nullable_partial_int_pair("Single", None),
+            Some(PartialIntPair::single(7))
+        );
+        assert_eq!(
+            section.read_phobos_nullable_partial_int_pair("Range", None),
+            Some(PartialIntPair {
+                low: 10,
+                high: 20,
+                values: 2,
+            })
+        );
+        assert_eq!(
+            section.read_phobos_nullable_partial_int_pair("Partial", None),
+            Some(PartialIntPair::single(7)),
+            "one parsed token keeps a single value"
+        );
     }
 
     /// Phobos `Nullable<Leptons>`: `<default>`, `none` and `<none>` clear the
