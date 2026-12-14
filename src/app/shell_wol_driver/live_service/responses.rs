@@ -98,6 +98,7 @@ pub(super) fn apply_response(
             campaign_rooms,
             official_rulesets,
             auto_ready_option,
+            start_prompt,
         } if attempt == service.auth_attempt()
             && state
                 .frontend
@@ -138,6 +139,7 @@ pub(super) fn apply_response(
                     campaign_rooms,
                     official_rulesets,
                     auto_ready_option,
+                    start_prompt,
                 })),
             );
         }

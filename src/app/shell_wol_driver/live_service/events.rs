@@ -864,6 +864,18 @@ pub(super) fn apply_event(
             }
             enter_timed_start(state, service, timing.match_id, &timing.pings)?;
         }
+        // VERA: the host's Start while this player has not accepted
+        // (docs/en/lobby-protocol.md "Start prompt"), as gamemd's LAN start
+        // prompt: a line asks for Accept and a player in another window is
+        // called. Only a room's setup can hear it.
+        "start_prompt" => {
+            if state.frontend.network_setup_protocol.is_some() {
+                crate::app::online_driver::setup::service_event(
+                    state,
+                    crate::app::shell_network_setup::NetworkSetupEvent::StartPrompt,
+                )?;
+            }
+        }
         "start_rejected" => {
             if service.take_locally_refused_start() {
                 // Our finish (or a simultaneous peer cancellation) released

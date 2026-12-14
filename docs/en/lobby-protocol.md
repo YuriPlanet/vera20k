@@ -159,6 +159,7 @@ Commands and their payloads:
 | `kick` | `{name,keep_out?}` |
 | `ladder` | `{names:[name]}` |
 | `balance` | `{}` |
+| `start_prompt` | `{}` ([Start prompt](#start-prompt)) |
 
 `chat` reaches the other members of the sender's room, or with `visit:true` of the lobby
 they visit, and with `to` only those it names, by exact name; it succeeds when `to` names
@@ -307,6 +308,7 @@ Event kinds and payloads:
 | `kicked` | `{channel:<Channel>,user:<Member>,by:<Member>}` |
 | `ladder` | `{season,records:[{name,points,os,rank,wins,losses,disconnects}],high_scores:[{name,points,rank}]}` |
 | `balance` | `{teams:[{name,team}]}` |
+| `start_prompt` | `{}` ([Start prompt](#start-prompt)) |
 | `error` | `{code,message}` |
 
 A `chat` event's `sent_at` is the Unix time in seconds the service sent it. Games
@@ -913,6 +915,20 @@ start check are the same as in any room. A game from before the field ignores it
 by itself. A lobby without `auto_ready_option` gets no field, and the host's Auto-ready
 stays ticked and greyed. Quick Match rooms never carry it. A LAN host's Auto-ready rides in
 its options the same way (`auto_ready`, missing is on).
+
+## Start prompt
+
+A lobby that lists `start_prompt` in the sign-in's `features` carries the host's call for
+Accept, the online form of the original game's LAN start prompt. In VERA's room the host's
+Start stays pressable to such a lobby: a press while anyone has not accepted the current
+options starts nothing, sends `start_prompt` with an empty payload and tells the host whom
+it waits for. Only the room's host may send it (403 otherwise). The lobby sends an empty
+`start_prompt` event to each other member who has not accepted the room's current revision,
+never to the host, and may drop a prompt that comes within a few seconds of the last one.
+A guest's game shows the line that asks for Accept and, in another window, calls its player
+(a taskbar flash, a Dock bounce or an urgency hint). A game that does not know the event
+ignores it. To a lobby without the feature, the host's Start stays greyed until everyone is
+ready.
 
 ## Watching
 
