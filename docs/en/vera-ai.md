@@ -466,7 +466,14 @@ In a LAN game, turns between command frames run at the next one.
   (`ReadGroups=`). Up to a third of its infantry at home defends nearby
   garrisons. It fills its own bunkers first, then sends one infantryman to
   take over nearby empty civilian buildings that change hands when occupied
-  (`RateGarrisons=`). A mod controlling the house’s Abilities chooses its garrisons.
+  (`RateGarrisons=`). VERA AI (`ClaimEachGarrison=yes` in
+  `vera_ai_adaptive.ini`) fills its Battle Bunkers before its civilian
+  buildings, claims each empty civilian building no enemy was seen near in the
+  last minute with one infantryman, those on a way into its base, by its
+  refineries or tech buildings, or at a bridge's head first, and only then
+  adds to the civilian buildings it holds: up to two occupants each, as many
+  as fit where enemy units came within reach in the last minute. A mod
+  controlling the house’s Abilities chooses its garrisons.
   VERA AI (`vera_ai_adaptive.ini`; the historical commanders keep it off)
   leaves tank bunkers out of its base defenses: it does not drive its
   vehicles into them, so they would stand empty (`SkipTankBunkers=`).

@@ -296,6 +296,16 @@ pub struct BrainTuning {
     /// fills and which stand empty. Off in the stable profile; on for the
     /// selectable VERA AI (`vera_ai_adaptive.ini`).
     pub skip_tank_bunkers: bool,
+    /// Its infantry at home mans the garrisons near its base in order of
+    /// use: its own Battle Bunkers first, filled; then one infantryman into
+    /// each empty civilian building no enemy was seen near lately, those on
+    /// a way into the base, by its refineries or tech buildings, or at a
+    /// bridge's head first; then at most two in each civilian building it
+    /// holds, as many as fit where enemy units came within reach lately.
+    /// Off: its own first, in no order, filled, then the nearest empty
+    /// civilian buildings. Off in the stable profile; on for the selectable
+    /// VERA AI (`vera_ai_adaptive.ini`).
+    pub claim_each_garrison: bool,
     /// Its factories weigh the enemy's fliers as a front of their own, by
     /// their share of the worth of the enemy units it knows, so that
     /// anti-air answers the fliers it has seen.
@@ -574,6 +584,7 @@ impl Default for BrainTuning {
             hidden_army: false,
             rate_garrisons: true,
             skip_tank_bunkers: false,
+            claim_each_garrison: false,
             air_front: true,
             balance_fronts: true,
             hold_drones: true,
@@ -686,6 +697,8 @@ impl BrainTuning {
             hidden_army: section.read_bool("HiddenArmy", default.hidden_army),
             rate_garrisons: section.read_bool("RateGarrisons", default.rate_garrisons),
             skip_tank_bunkers: section.read_bool("SkipTankBunkers", default.skip_tank_bunkers),
+            claim_each_garrison: section
+                .read_bool("ClaimEachGarrison", default.claim_each_garrison),
             air_front: section.read_bool("AirFront", default.air_front),
             balance_fronts: section.read_bool("BalanceFronts", default.balance_fronts),
             hold_drones: section.read_bool("HoldDrones", default.hold_drones),
@@ -1172,6 +1185,20 @@ mod tests {
         assert_eq!(
             (clamped.home_guard_percent, clamped.air_guard_percent),
             (0, 0)
+        );
+    }
+
+    /// Claiming each nearby garrison is VERA AI's: the historical commanders
+    /// keep manning them as before, so their replays and saves stay as they
+    /// were.
+    #[test]
+    fn claim_each_garrison_is_on_for_vera_ai_only() {
+        assert!(!BrainTuning::default().claim_each_garrison);
+        assert!(!VeraAiRules::built_in().brain_tuning().claim_each_garrison);
+        assert!(
+            VeraAiRules::adaptive_settings(None)
+                .brain_tuning()
+                .claim_each_garrison
         );
     }
 

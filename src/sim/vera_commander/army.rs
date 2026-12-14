@@ -40,6 +40,7 @@ mod strikes;
 pub(crate) use strikes::{AIR_LESSON_HOLD, air_marks};
 use strikes::{hold_drones, hunt_with_drones, lead_navy, note_strike_losses, strike_air};
 mod bridges;
+mod claims;
 mod cooperation;
 mod formation;
 #[cfg(all(test, tests_sim_commander))]
@@ -714,6 +715,7 @@ const MAN_FRAMES: u32 = 900;
 /// Assign up to a third of the infantry at home to defend nearby garrisons. Fill
 /// owned bunkers first, then send one soldier to claim each visible civilian building.
 /// Once a building joins the house it can receive reinforcements on the next think.
+/// With `ClaimEachGarrison=` the order is [`claims::claim_order`]'s.
 #[allow(
     clippy::too_many_arguments,
     reason = "the think's inputs, kept explicit"
@@ -722,6 +724,7 @@ fn man_bunkers(
     sim: &Simulation,
     rules: &RuleSet,
     view: &View,
+    memory: &Memory,
     profiles: &Profiles,
     tuning: &BrainTuning,
     state: &mut ArmyState,
@@ -731,30 +734,18 @@ fn man_bunkers(
     log: &mut Vec<String>,
 ) -> Vec<u64> {
     let reach = tuning.base_radius + MANNED_REACH;
-    let own_sites = view
-        .own
-        .iter()
-        .filter(|object| object.kind.building())
-        .map(|object| (object.id, object.cell));
-    let bunkers: Vec<_> = own_sites
-        .chain(view.neutral_garrisons.iter().copied())
-        .filter(|&(_, cell)| distance_sq(cell, view.base_center) <= reach * reach)
-        .filter_map(|(id, cell)| {
-            let building = sim.entities().get(id)?;
-            let profile = profiles.get(building.type_ref())?;
-            if !profile.occupy_fire {
-                return None;
-            }
-            let free = if building.owner() == view.owner {
-                profile
-                    .occupants_most
-                    .saturating_sub(building.passenger_role().occupants().count())
-            } else {
-                1
-            };
-            (free > 0).then_some((building, cell, free as usize))
-        })
-        .collect();
+    let bunkers = if tuning.claim_each_garrison {
+        let sites = claims::sites(sim, rules, view, memory, profiles, state, reach);
+        claims::claim_order(&sites)
+            .into_iter()
+            .filter_map(|(index, free)| {
+                let site = &sites[index];
+                Some((sim.entities().get(site.id)?, site.cell, free))
+            })
+            .collect()
+    } else {
+        unclaimed_order(sim, view, profiles, reach)
+    };
     if bunkers.is_empty() {
         return Vec::new();
     }
@@ -869,6 +860,41 @@ fn man_bunkers(
         }
     }
     sent
+}
+
+/// The garrisons to man without `ClaimEachGarrison=`: its own first, in the
+/// view's order, then the empty civilian buildings it sees, nearest first;
+/// each with the infantry it still takes, one claimer for a civilian one.
+fn unclaimed_order<'a>(
+    sim: &'a Simulation,
+    view: &View,
+    profiles: &Profiles,
+    reach: i32,
+) -> Vec<(&'a crate::sim::game_entity::GameEntity, (u16, u16), usize)> {
+    let own_sites = view
+        .own
+        .iter()
+        .filter(|object| object.kind.building())
+        .map(|object| (object.id, object.cell));
+    own_sites
+        .chain(view.neutral_garrisons.iter().copied())
+        .filter(|&(_, cell)| distance_sq(cell, view.base_center) <= reach * reach)
+        .filter_map(|(id, cell)| {
+            let building = sim.entities().get(id)?;
+            let profile = profiles.get(building.type_ref())?;
+            if !profile.occupy_fire {
+                return None;
+            }
+            let free = if building.owner() == view.owner {
+                profile
+                    .occupants_most
+                    .saturating_sub(building.passenger_role().occupants().count())
+            } else {
+                1
+            };
+            (free > 0).then_some((building, cell, free as usize))
+        })
+        .collect()
 }
 
 /// Squared distance in cells from `cell` to the line from `from` to `to`.
@@ -1688,6 +1714,7 @@ pub(crate) fn think_keeping(
             sim,
             rules,
             view,
+            memory,
             profiles,
             tuning,
             state,
