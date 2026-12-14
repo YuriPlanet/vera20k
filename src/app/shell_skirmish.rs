@@ -441,17 +441,6 @@ pub fn teardown_skirmish_shell(
     shell_art.clear_map_preview();
 }
 
-/// Outcome of routing one mouse event to Skirmish's Game Options / Superweapons popup.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum GameOptionsMouseResult {
-    /// Neither popup was open; caller should handle the Skirmish page underneath.
-    NotHandled,
-    /// Popup consumed the event.
-    Handled,
-    /// Player pressed the Profiles button (Game Options already saved & closed).
-    OpenProfiles,
-}
-
 /// Handle a Skirmish page button action; returns any slide-out or host effect.
 #[must_use]
 pub fn handle_skirmish_shell_action(
@@ -741,7 +730,7 @@ pub fn route_game_options_mouse(
     sounds: &mut UiSounds,
     settings: &mut RetailOptionsProfile,
     at: Pointer,
-) -> GameOptionsMouseResult {
+) -> bool {
     use crate::ui::skirmish_shell::{game_options, superweapons};
     let page = skirmish_layout(renderer, chrome.screen(), skirmish_shell, maps);
     let (x, y) = input.cursor_px();
@@ -778,10 +767,10 @@ pub fn route_game_options_mouse(
                 y,
             );
         }
-        return GameOptionsMouseResult::Handled;
+        return true;
     }
     if skirmish_shell.game_options().is_none() {
-        return GameOptionsMouseResult::NotHandled;
+        return false;
     }
     let (cues, close) = game_options::pointer(
         dialogs,
@@ -792,22 +781,7 @@ pub fn route_game_options_mouse(
         y,
     );
     sounds.extend(cues.into_iter().map(UiSound::from));
-    let mut open_profiles = false;
     if close {
-        close_skirmish_game_options(
-            platform,
-            config,
-            skirmish_shell,
-            dialogs,
-            process_assets,
-            settings,
-        );
-    } else if skirmish_shell
-        .game_options()
-        .as_ref()
-        .is_some_and(|open| open.open_profiles)
-    {
-        open_profiles = true;
         close_skirmish_game_options(
             platform,
             config,
@@ -836,11 +810,7 @@ pub fn route_game_options_mouse(
             y,
         );
     }
-    if open_profiles {
-        GameOptionsMouseResult::OpenProfiles
-    } else {
-        GameOptionsMouseResult::Handled
-    }
+    true
 }
 
 /// Validate and pack the Skirmish launch session; returns the session when

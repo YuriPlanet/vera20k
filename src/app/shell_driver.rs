@@ -3566,7 +3566,7 @@ impl App {
         match state.frontend.skirmish_shell_state.top_dialog() {
             Some(SkirmishShellDialog::Skirmish) => {
                 let mut sounds = UiSounds::default();
-                let outcome = super::shell_skirmish::route_game_options_mouse(
+                let handled = super::shell_skirmish::route_game_options_mouse(
                     &state.platform,
                     &state.config,
                     &state.renderer,
@@ -3595,22 +3595,7 @@ impl App {
                     &mut state.audio.sfx_player,
                     sounds,
                 );
-                if outcome == super::shell_skirmish::GameOptionsMouseResult::OpenProfiles {
-                    super::shell_play_profiles::open_play_profiles_page(
-                        state.config.game_config(),
-                        &state.renderer.gpu,
-                        &mut state.frontend.chrome,
-                        &mut state.frontend.main_menu,
-                        &mut state.frontend.skirmish_shell_state,
-                        &state.frontend.multiplayer_shell_runtime,
-                        &mut state.frontend.play_profiles,
-                        &mut state.dialogs,
-                        &state.shell_layout,
-                        &state.settings,
-                        crate::app::play_profiles::PlayProfilesReturn::Skirmish,
-                    );
-                }
-                return outcome != super::shell_skirmish::GameOptionsMouseResult::NotHandled;
+                return handled;
             }
             Some(SkirmishShellDialog::SeedBrowser) => match down {
                 Some(down) => {

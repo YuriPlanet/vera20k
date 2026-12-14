@@ -50,7 +50,7 @@ Launch
     │   │   │     VERA20K Pathfinding【[VERA] RetailPathfinding, inverted】, plus optional pinned controls
     │   │   │     (Superweapon Limit (Off, 2–20)【[VERA] SuperweaponLimit】 + Superweapons per-weapon limits button,
     │   │   │     Original AI【[VERA] OriginalAI】, Building Production Queue【[VERA] BuildingProductionQueue】, Auto Repair【[VERA] AutoRepair】);
-    │   │   │     Previous / Next page (only when >10 checkboxes are pinned), Profiles, OK
+    │   │   │     Previous / Next page (only when >10 checkboxes are pinned); click outside or press Esc/Enter to save and close
     │   │   └─ Choose Map
     │   │       ├─ Game type list (incl. Favorites and Online Maps on native builds), map list, search field, Add/Remove Favorite【MapFavorites.txt】
     │   │       ├─ Use Map / Cancel

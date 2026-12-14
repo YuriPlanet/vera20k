@@ -6,7 +6,6 @@
 use super::SkirmishShellChromeAtlas;
 use super::chrome::type3_button_frames;
 use super::gui_paint::{ButtonArt, GuiStyle, POPUP_DEPTHS, paint_gui_with};
-use super::text::button_label_color_for_disabled;
 use crate::app::frontend::shell_art::ShellArt;
 use crate::app::types::ImeState;
 use crate::app::strings::Strings;
@@ -48,10 +47,6 @@ pub(super) fn push_game_options_box(
         return;
     };
     let gui = dialogs.gui();
-    let ok_id = GameOptionsControl::Ok.id();
-    let ok = gui.find_id(root, ok_id);
-    // OK shows pushed while its press holds it.
-    let ok_pressed = ok.is_some_and(|ok| gui.pressed() == Some(ok));
     let scale = layout.scale;
     sprites.extend(shell_paint::paint_modal_sprites(
         atlas
@@ -63,39 +58,11 @@ pub(super) fn push_game_options_box(
         scale,
         POPUP_DEPTHS,
     ));
-    let text_of = |id: i32| (id == ok_id).then(|| strings.label("GUI:OK", "OK"));
-    let pressed_of = |id: i32| (id == ok_id).then_some(ok_pressed);
-    let ok_style = GuiStyle {
-        buttons: ButtonArt::Modal,
-        text_of: Some(&text_of),
-        pressed_of: Some(&pressed_of),
-        rgb: button_label_color_for_disabled(false),
-        ..Default::default()
-    };
-    if let Some(ok) = ok {
-        let ok = paint_gui_with(
-            ime,
-            bit_font,
-            shell_art,
-            dialogs,
-            rules,
-            strings,
-            atlas,
-            gui,
-            ok,
-            scale,
-            &[],
-            ok_style,
-        );
-        sprites.extend(ok.lane(Material::Controls).copied());
-        texts.extend(ok.texts);
-    }
     let superweapons_id = GameOptionsControl::Superweapons.id();
-    let profiles_id = GameOptionsControl::Profiles.id();
     let prev_id = GameOptionsControl::PrevPage.id();
     let next_id = GameOptionsControl::NextPage.id();
     let art_of = |id: i32| {
-        if id == superweapons_id || id == profiles_id || id == prev_id || id == next_id {
+        if id == superweapons_id || id == prev_id || id == next_id {
             Some(ButtonArt::ModalSliced)
         } else {
             None

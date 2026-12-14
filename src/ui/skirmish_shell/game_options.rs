@@ -70,9 +70,6 @@ pub const BUILDING_PRODUCTION_QUEUE_LABEL: &str = "VERA:BuildingProductionQueue"
 pub const BUILDING_PRODUCTION_QUEUE_HELP: &str = "VERA:BuildingProductionQueueHelp";
 pub const AUTO_REPAIR_LABEL: &str = "VERA:AutoRepair";
 pub const AUTO_REPAIR_HELP: &str = "VERA:AutoRepairHelp";
-/// Footer button that opens Play Profiles to switch or customize visible options.
-pub const PROFILES_LABEL: &str = "VERA:Profiles";
-pub const PROFILES_HELP: &str = "VERA:ProfilesHelp";
 pub const PAGE_NAV_HELP: &str = "VERA:ProfilesPageHelp";
 /// Static text showing `"Page X/Y"` when pinned controls span multiple pages.
 pub const PAGE_INDICATOR_ID: i32 = 25;
@@ -180,12 +177,10 @@ impl MatchRules {
             }
             GameOptionsControl::AutoRepair => Some(&mut self.auto_repair),
             GameOptionsControl::Superweapons
-            | GameOptionsControl::Profiles
             | GameOptionsControl::PrevPage
             | GameOptionsControl::NextPage
             | GameOptionsControl::Pathfinding
-            | GameOptionsControl::Slider(_)
-            | GameOptionsControl::Ok => None,
+            | GameOptionsControl::Slider(_) => None,
         }
     }
 
@@ -241,16 +236,13 @@ pub enum GameOptionsControl {
     OriginalAi,
     BuildingProductionQueue,
     AutoRepair,
-    /// The button that opens Play Profiles to switch or customize visible options.
-    Profiles,
     /// Pager buttons shown when more than one page of controls is pinned.
     PrevPage,
     NextPage,
-    Ok,
 }
 
 /// Every control in paint order: the sliders, the checkboxes, pager, then footer.
-const CONTROLS: [GameOptionsControl; 21] = [
+const CONTROLS: [GameOptionsControl; 19] = [
     GameOptionsControl::Slider(GameOptionsSlider::SuperweaponLimit),
     GameOptionsControl::Slider(GameOptionsSlider::TechLevel),
     GameOptionsControl::Slider(GameOptionsSlider::UpgradeCrateLimit),
@@ -270,8 +262,6 @@ const CONTROLS: [GameOptionsControl; 21] = [
     GameOptionsControl::PrevPage,
     GameOptionsControl::NextPage,
     GameOptionsControl::Superweapons,
-    GameOptionsControl::Profiles,
-    GameOptionsControl::Ok,
 ];
 
 /// The sliders' caption statics, which show their help too.
@@ -316,7 +306,6 @@ impl GameOptionsControl {
             Self::Slider(GameOptionsSlider::SuperweaponLimit) => 1,
             Self::TerrainDeformation => 2,
             Self::SkirmishCheats => 3,
-            Self::Ok => 4,
             Self::Slider(GameOptionsSlider::TechLevel) => 6,
             Self::Bases => 7,
             Self::FogOfWar => 8,
@@ -331,7 +320,6 @@ impl GameOptionsControl {
             Self::OriginalAi => 19,
             Self::BuildingProductionQueue => 20,
             Self::AutoRepair => 21,
-            Self::Profiles => 22,
             Self::PrevPage => 23,
             Self::NextPage => 24,
         }
@@ -397,15 +385,12 @@ impl GameOptionsControl {
             Self::OriginalAi => ORIGINAL_AI_LABEL,
             Self::BuildingProductionQueue => BUILDING_PRODUCTION_QUEUE_LABEL,
             Self::AutoRepair => AUTO_REPAIR_LABEL,
-            Self::Profiles => PROFILES_LABEL,
             Self::PrevPage => "VERA:Previous",
             Self::NextPage => "VERA:Next",
-            Self::Ok => return None,
         })
     }
 
-    /// Its status help: VERA's own lines; OK has none, as the shell's
-    /// message boxes give theirs none.
+    /// Its status help: VERA's own lines.
     pub fn status_help_key(self) -> Option<&'static str> {
         Some(match self {
             Self::Slider(GameOptionsSlider::SuperweaponLimit) => SUPERWEAPON_LIMIT_HELP,
@@ -425,9 +410,7 @@ impl GameOptionsControl {
             Self::OriginalAi => ORIGINAL_AI_HELP,
             Self::BuildingProductionQueue => BUILDING_PRODUCTION_QUEUE_HELP,
             Self::AutoRepair => AUTO_REPAIR_HELP,
-            Self::Profiles => PROFILES_HELP,
             Self::PrevPage | Self::NextPage => PAGE_NAV_HELP,
-            Self::Ok => return None,
         })
     }
 }
@@ -443,8 +426,6 @@ pub struct GameOptionsBox {
     /// The Superweapons button asked for its page: the app opens it, which
     /// needs the rules this box does not hold.
     pub open_superweapons: bool,
-    /// The Profiles button asked for the Play Profiles page.
-    pub open_profiles: bool,
     /// Controls pinned/visible under the active Play Profile.
     visible: Vec<SkirmishControlKey>,
     /// Zero-based page index when controls paginate.
@@ -460,7 +441,6 @@ impl GameOptionsBox {
         Self {
             rules,
             open_superweapons: false,
-            open_profiles: false,
             visible,
             page: 0,
         }
@@ -638,13 +618,7 @@ pub fn sync(
                         .with(Prop::Max, Value::Int(range.max))
                         .with(Prop::Step, Value::Int(range.step))
                 }
-                // VERA's box closes on Enter or Escape as on OK, as the
-                // room's does.
-                GameOptionsControl::Ok => NodeSpec::new(NodeKind::Button)
-                    .with(Prop::Default, Value::Bool(true))
-                    .with(Prop::Cancel, Value::Bool(true)),
                 GameOptionsControl::Superweapons
-                | GameOptionsControl::Profiles
                 | GameOptionsControl::PrevPage
                 | GameOptionsControl::NextPage => NodeSpec::new(NodeKind::Button).with(
                     Prop::Text,
@@ -707,15 +681,9 @@ pub fn sync(
         }
         match CONTROLS.into_iter().find(|control| control.id() == id)? {
             GameOptionsControl::Slider(slider) => placement.slider_rect(slider),
-            GameOptionsControl::Ok => Some(layout.ok),
             GameOptionsControl::Superweapons => {
                 open.shows_superweapons_button().then_some(layout.superweapons)
             }
-            GameOptionsControl::Profiles => Some(if open.shows_superweapons_button() {
-                layout.profiles
-            } else {
-                layout.profiles_solo
-            }),
             GameOptionsControl::PrevPage => show_prev.then_some(layout.prev_page),
             GameOptionsControl::NextPage => show_next.then_some(layout.next_page),
             control => placement.checkbox_rect(control),
@@ -761,8 +729,8 @@ pub fn sync(
 }
 
 /// The pointer at `x`, `y` over the open box, which takes every press, move
-/// and release over the page: the cues to play, and true when OK came up
-/// over its own press and the box closes.
+/// and release over the page: the cues to play, and true when a press outside
+/// the popup closes the box.
 pub fn pointer(
     controller: &mut DialogController,
     state: &mut super::SkirmishShellState,
@@ -771,12 +739,17 @@ pub fn pointer(
     x: i32,
     y: i32,
 ) -> (Vec<PageCue>, bool) {
-    let (mut cues, mut close) = (Vec::new(), false);
+    let mut cues = Vec::new();
     let Some(open) = state.game_options_mut() else {
-        return (cues, close);
+        return (cues, false);
     };
     if sync(controller, open, layout).is_none() {
-        return (cues, close);
+        return (cues, false);
+    }
+    // Clicking or tapping outside the modal frame closes and saves immediately
+    // while consuming the press so controls behind the box never activate.
+    if at == super::page::Pointer::Down && !layout.dialog.contains(x, y) {
+        return (cues, true);
     }
     for event in super::page::route(controller, at, x, y) {
         match event {
@@ -800,14 +773,8 @@ pub fn pointer(
                     cues.push(PageCue::ListClick);
                 }
             }
-            PageEvent::Activated(id) if i32::from(id) == GameOptionsControl::Ok.id() => {
-                close = true
-            }
             PageEvent::Activated(id) if i32::from(id) == GameOptionsControl::Superweapons.id() => {
                 open.open_superweapons = true
-            }
-            PageEvent::Activated(id) if i32::from(id) == GameOptionsControl::Profiles.id() => {
-                open.open_profiles = true
             }
             PageEvent::Activated(id) if i32::from(id) == GameOptionsControl::PrevPage.id() => {
                 open.prev_page();
@@ -818,11 +785,10 @@ pub fn pointer(
             _ => {}
         }
     }
-    (cues, close)
+    (cues, false)
 }
 
-/// A key over the open box, which takes every key: true when it activated
-/// OK (Enter or Escape) and the box closes.
+/// A key over the open box: Enter or Escape closes and saves the box.
 pub fn key(
     controller: &mut DialogController,
     state: &mut super::SkirmishShellState,
@@ -835,10 +801,7 @@ pub fn key(
     if sync(controller, open, layout).is_none() {
         return false;
     }
-    controller.on_input(vera20k_gui::InputEvent::Key(key));
-    let raw = controller.drain_events();
-    page::page_events(controller.gui(), raw)
-        .contains(&PageEvent::Activated(GameOptionsControl::Ok.id() as u16))
+    matches!(key, vera20k_gui::Key::Escape | vera20k_gui::Key::Enter)
 }
 
 /// The box's control under the pointer, for its status help.
@@ -865,13 +828,8 @@ pub struct GameOptionsLayout {
     pub prev_page: RectPx,
     pub page_text: RectPx,
     pub next_page: RectPx,
-    pub ok: RectPx,
     /// The button that opens the Superweapons page (when SuperweaponLimit is pinned).
     pub superweapons: RectPx,
-    /// The button that opens Play Profiles (centered when Superweapons is shown).
-    pub profiles: RectPx,
-    /// Flush-left Play Profiles button when Superweapons is hidden.
-    pub profiles_solo: RectPx,
     pub scale: ShellScale,
 }
 
@@ -970,10 +928,7 @@ impl GameOptionsLayout {
             prev_page: popup(24, 252, 92, 22),
             page_text: popup(124, 255, 176, 17),
             next_page: popup(308, 252, 92, 22),
-            ok: popup(276, 292, 124, 24),
             superweapons: popup(24, 292, 134, 24),
-            profiles: popup(166, 292, 102, 24),
-            profiles_solo: popup(24, 292, 124, 24),
             scale,
         }
     }
@@ -1253,17 +1208,18 @@ mod tests {
         assert_eq!(open.rules().session.upgrade_crate_limit, 0);
     }
 
-    /// OK closes the box only when the press and the release are both on it.
+    /// Clicking outside the popup frame or pressing Escape/Enter closes the box.
     #[test]
-    fn ok_closes_only_on_a_release_over_its_own_press() {
-        let ok = layout().ok;
+    fn clicking_outside_or_pressing_escape_or_enter_closes_the_box() {
+        let box_rect = layout().dialog;
         let mut open = Open::new(MatchRules::default());
-        assert_eq!(open.mouse_down(ok.x + 2, ok.y + 2), [PageCue::Button]);
-        assert!(!open.mouse_up(ok.x - 2, ok.y + 2));
-        open.mouse_down(ok.x - 2, ok.y + 2);
-        assert!(!open.mouse_up(ok.x + 2, ok.y + 2));
-        open.mouse_down(ok.x + 2, ok.y + 2);
-        assert!(open.mouse_up(ok.x + 2, ok.y + 2));
+        // Pressing inside blank area of the dialog keeps it open.
+        assert!(!open.at(Pointer::Down, box_rect.x + 6, box_rect.y + 6).1);
+        assert!(!open.at(Pointer::Up, box_rect.x + 6, box_rect.y + 6).1);
+        // Pressing outside the dialog closes immediately.
+        assert!(open.at(Pointer::Down, box_rect.x - 10, box_rect.y + 10).1);
+        assert!(key(&mut open.0, &mut open.1, &layout(), vera20k_gui::Key::Escape));
+        assert!(key(&mut open.0, &mut open.1, &layout(), vera20k_gui::Key::Enter));
     }
 
     #[test]
@@ -1365,16 +1321,5 @@ mod tests {
         open.mouse_down(layout.prev_page.x + 5, layout.prev_page.y + 5);
         open.mouse_up(layout.prev_page.x + 5, layout.prev_page.y + 5);
         assert_eq!(open.1.game_options().unwrap().page(), 0);
-    }
-
-    #[test]
-    fn profiles_button_requests_profiles_page() {
-        let layout = layout();
-        let mut open = Open::new(MatchRules::default());
-        assert!(!open.1.game_options().unwrap().shows_superweapons_button());
-        open.mouse_down(layout.profiles_solo.x + 4, layout.profiles_solo.y + 4);
-        let closed = open.mouse_up(layout.profiles_solo.x + 4, layout.profiles_solo.y + 4);
-        assert!(!closed);
-        assert!(open.1.game_options().unwrap().open_profiles);
     }
 }

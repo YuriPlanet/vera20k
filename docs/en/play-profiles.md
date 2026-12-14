@@ -13,10 +13,8 @@ presets you can switch between or share.
 
 ## Opening Play Profiles
 
-You can open the **Profiles** page from two places:
-
-- **Options → Profiles** on the main menu.
-- **Skirmish → Game Options → Profiles** directly from the Skirmish setup popup.
+Open **Options → Profiles** on the main menu to switch, customize, or share Play
+Profiles.
 
 ## Built-in profiles
 
