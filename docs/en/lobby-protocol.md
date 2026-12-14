@@ -402,7 +402,8 @@ The client stages a Start click while it publishes the final assignments from
 its existing assignment owner. It does not send `start` with an earlier revision.
 A changed publication clears every prior ready/map acknowledgement, and each
 guest's client accepts the final displayed settings by itself once it has the
-verified map; players never ready up by hand. Only after the matching options
+verified map; players ready up by hand only before Start, in a room whose host
+turned [Auto-ready](#auto-ready) off. Only after the matching options
 revision and every fresh acknowledgement arrive does the retained Start request
 reach the server. A local optimistic choice cannot be accepted before its host
 options echo. While the request is staged, the host's client holds its own
@@ -894,6 +895,14 @@ field stays out of `launch.options`, which games read strictly.
 | --- | --- |
 | missing or `true` | Accepts each revision as soon as it can, as before this switch. Its Accept, in the host's Start place, only shows Accept or Ready, greyed. |
 | `false` | Waits for its player: Accept (or the ready star on its own row) sends `ready`, the button then reads Ready, pressed, and a second click sends `ready:false`. A chat line tells the player once each time the host switches it. |
+
+Nothing the host publishes from Start on carries `auto_ready`, also while its switch is
+off. Start's final settings are a new revision, which clears every ready, and they only
+resolve what the room already agreed to (the Random picks), so each guest's game accepts
+them by itself and the start does not wait for a second click; a guest cannot take its ready
+back while the start is under way. If that start ends with the room still open (the host
+aborts its countdown, the lobby refuses it, or it times out), the host publishes its options
+once more with `auto_ready:false`: the guests are told again and accept by hand again.
 
 The lobby checks only the field's type and passes it on with the options; readiness and the
 start check are the same as in any room. A game from before the field ignores it and accepts
