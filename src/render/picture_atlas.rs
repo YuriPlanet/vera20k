@@ -483,7 +483,25 @@ impl GamePictureFrames {
     /// half, truncated, then the frame's origin; `stored_frame_offset`).
     /// None when it draws nothing.
     pub fn stored_frame(&self, frame: usize) -> Option<StoredPictureFrame> {
-        let sprite = self.sprite(frame, HouseColor::Own)?;
+        self.stored_frame_with_house(frame, HouseColor::Own)
+    }
+
+    /// Whether frame `frame` contains at least one house-colour masked pixel.
+    pub fn frame_has_house_pixels(&self, frame: usize) -> bool {
+        self.frames
+            .get(frame)
+            .is_some_and(|source| source.classes.contains(&MaskClass::House))
+    }
+
+    /// Frame `frame` with house colour applied as `house` specifies, placed as
+    /// a stored SHP frame relative to its draw point. None when it draws
+    /// nothing.
+    pub fn stored_frame_with_house(
+        &self,
+        frame: usize,
+        house: HouseColor<'_>,
+    ) -> Option<StoredPictureFrame> {
+        let sprite = self.sprite(frame, house)?;
         let half = self
             .canvas
             .map(|side| i32::try_from(side / 2).unwrap_or(i32::MAX));

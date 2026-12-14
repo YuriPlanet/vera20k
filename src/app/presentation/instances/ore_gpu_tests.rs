@@ -143,6 +143,7 @@ impl Probe {
                 rules,
                 None,
                 &[],
+                &[],
             )
             .unwrap();
             let shadow = with_shadows.then(|| {
@@ -304,6 +305,9 @@ impl Probe {
                         origin_y: camera.world_origin_y,
                         world_height: camera.world_height,
                         viewer: None,
+                        local_house: None,
+                        house_colors: None,
+                        fallback_house_colors: None,
                         fog: None,
                         fog_of_war: false,
                     },
