@@ -16,9 +16,16 @@ stehen die verfügbaren Schlüssel und die jeweiligen Einschränkungen.
 ## Der Phobos-Schalter
 
 Unter **Optionen → Spieloptionen → Erweiterungen → Phobos** (`[VERA] Phobos=` in VERA.INI)
-aktiviert **Ein** die von diesem Schalter gesteuerten Funktionen samt ihren Standardwerten.
+aktiviert **Ein** die von diesem Schalter gesteuerten Funktionen samt ihren Standardwerten sowie
+die unter [Fix Original Gameplay Bugs](../en/original-bug-fixes.md) aufgeführten Phobos-Korrekturen.
 **Aus** deaktiviert diese Funktionen. Andere Einstellungen wie `CenterPauseMenuBackground`
 und `BuildingProductionQueue` funktionieren unabhängig davon.
+
+Ein Mod kann außerdem `[Extensions] Phobos=yes` in seiner `mod.ini` deklarieren. Bei der
+Einstellung **Auto** startet das Spiel dann mit Phobos; bei **Aus** lehnt VERA20K den Mod ab
+und erklärt, wie Phobos wieder eingeschaltet wird, ohne die gespeicherte Einstellung zu ändern.
+Ein `[Settings] Phobos=Auto|On|Off` in einer `-SPAWN`-Startdatei ersetzt die Starteinstellung
+für diesen Start, und `vera20k --probe --phobos <setting>` meldet den entsprechenden Digest.
 
 In der Standardeinstellung **Auto** gilt folgende Reihenfolge.
 

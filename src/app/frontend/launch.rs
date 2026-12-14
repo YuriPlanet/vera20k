@@ -167,7 +167,8 @@ pub fn headless_command(args: Vec<OsString>) -> Option<Result<String>> {
 /// one JSON object describing what a spawn launch on this installation is
 /// checked against, then exit. Headless: no logger, window or audio. `--mod
 /// <folder>` and `--no-mod` choose the mod as they do for that launch, `--ares
-/// <Auto|On|Off>` the Ares setting spawn.ini's `[Settings] Ares=` will, and
+/// <Auto|On|Off>` the Ares setting spawn.ini's `[Settings] Ares=` will,
+/// `--phobos <Auto|On|Off>` the Phobos setting `[Settings] Phobos=` will, and
 /// `--lang <tag>` the interface language for probed names and briefings.
 /// `vera20k --probe --version` prints what `--version` does: a launcher asks
 /// that way because a build from before `--version` refuses the probe
@@ -222,18 +223,16 @@ where
                 stdin,
             );
         }
-        let ares = match args.iter().position(|arg| arg == OsStr::new("--ares")) {
-            Some(at) => {
-                let setting = args
-                    .get(at + 1)
-                    .and_then(|value| value.to_str())
-                    .and_then(crate::util::ares_launch::AresSetting::parse)
-                    .context("\"--ares\" needs Auto, On or Off")?;
-                args.drain(at..=at + 1);
-                Some(setting)
-            }
-            None => None,
-        };
+        let ares = take_probe_setting(
+            &mut args,
+            "--ares",
+            crate::util::ares_launch::AresSetting::parse,
+        )?;
+        let phobos = take_probe_setting(
+            &mut args,
+            "--phobos",
+            crate::util::phobos_launch::PhobosSetting::parse,
+        )?;
         let probe = parse_probe_args(args.into_iter())?;
         // docs/en/spawn.md "Start probe" and "Art check".
         if let Some(spawn) = probe.start.as_deref() {
@@ -242,6 +241,7 @@ where
                 spawn,
                 mod_switch.as_ref(),
                 ares,
+                phobos,
             )?;
             return Ok(serde_json::to_string(&report)?);
         }
@@ -250,6 +250,7 @@ where
                 probe.ra2_dir.as_deref(),
                 mod_switch.as_ref(),
                 ares,
+                phobos,
             )?;
             return Ok(serde_json::to_string(&report)?);
         }
@@ -263,12 +264,33 @@ where
             probe.map.as_deref(),
             mod_switch.as_ref(),
             ares,
+            phobos,
             probe.room.as_deref(),
             service_url,
             probe.lang.as_deref(),
         )?;
         Ok(serde_json::to_string(&report)?)
     })())
+}
+
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+fn take_probe_setting<T>(
+    args: &mut Vec<OsString>,
+    flag: &str,
+    parse: impl Fn(&str) -> Option<T>,
+) -> Result<Option<T>> {
+    match args.iter().position(|arg| arg == OsStr::new(flag)) {
+        Some(at) => {
+            let setting = args
+                .get(at + 1)
+                .and_then(|value| value.to_str())
+                .and_then(parse)
+                .with_context(|| format!("{flag:?} needs Auto, On or Off"))?;
+            args.drain(at..=at + 1);
+            Ok(Some(setting))
+        }
+        None => Ok(None),
+    }
 }
 
 /// `--probe`'s paths and options: the game folder, the map, an optional
@@ -982,8 +1004,9 @@ mod tests {
         assert_eq!(request.map_ticks(), Some(30));
         assert!(!request.is_radar_profile());
         assert_eq!(request.ares_setting(), None);
+        assert_eq!(request.phobos_setting(), None);
         let mut off = args.clone();
-        off.extend(["--ares".into(), "off".into()]);
+        off.extend(["--ares".into(), "off".into(), "--phobos".into(), "on".into()]);
         let AppLaunchMode::TacticalCapture(request) = parse_launch_args(off.clone()).unwrap()
         else {
             panic!("wrong capture lifecycle");
@@ -992,8 +1015,55 @@ mod tests {
             request.ares_setting(),
             Some(crate::util::ares_launch::AresSetting::Off)
         );
+        assert_eq!(
+            request.phobos_setting(),
+            Some(crate::util::phobos_launch::PhobosSetting::On)
+        );
         off.extend(["--ares".into(), "On".into()]);
         assert!(parse_launch_args(off).is_err());
+        let mut bad_phobos = args.clone();
+        bad_phobos.extend([
+            "--phobos".into(),
+            "on".into(),
+            "--phobos".into(),
+            "off".into(),
+        ]);
+        assert!(parse_launch_args(bad_phobos).is_err());
+
+        let mut probe_args = vec![
+            OsString::from("--ares"),
+            OsString::from("on"),
+            OsString::from("--phobos"),
+            OsString::from("off"),
+            OsString::from("--art-check"),
+        ];
+        assert_eq!(
+            take_probe_setting(
+                &mut probe_args,
+                "--ares",
+                crate::util::ares_launch::AresSetting::parse,
+            )
+            .unwrap(),
+            Some(crate::util::ares_launch::AresSetting::On)
+        );
+        assert_eq!(
+            take_probe_setting(
+                &mut probe_args,
+                "--phobos",
+                crate::util::phobos_launch::PhobosSetting::parse,
+            )
+            .unwrap(),
+            Some(crate::util::phobos_launch::PhobosSetting::Off)
+        );
+        assert_eq!(probe_args, vec![OsString::from("--art-check")]);
+        assert!(
+            take_probe_setting(
+                &mut vec![OsString::from("--phobos"), OsString::from("maybe")],
+                "--phobos",
+                crate::util::phobos_launch::PhobosSetting::parse,
+            )
+            .is_err()
+        );
         std::fs::create_dir(&output).unwrap();
         assert!(parse_launch_args(args).is_err());
         std::fs::remove_dir(&output).unwrap();

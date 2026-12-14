@@ -1,5 +1,7 @@
 //! The player's Phobos extension setting for a launch, `[VERA] Phobos=` in
-//! VERA.INI and the Options screen's Extensions page.
+//! VERA.INI, `[Settings] Phobos=` in a `-SPAWN` launch file, and the Options
+//! screen's Extensions page. A selected mod's `[Extensions] Phobos=yes` in
+//! `mod.ini` upgrades Auto to On for that launch and refuses Off.
 //!
 //! Phobos needs no archive of its own and, unlike Ares, no `ares.mix`: every
 //! build carries the switch, and the game's data decides (`rules::phobos_switch`).

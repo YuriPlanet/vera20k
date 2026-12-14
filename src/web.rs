@@ -693,9 +693,10 @@ pub fn probe(map_name: Option<String>) -> Result<String, JsValue> {
         // The mod `set_mod` chose, as VERA.INI names it on the desktop.
         crate::app::mods::launch_mod(&config.paths, None)
             .map_err(|message| JsValue::from_str(&message))?,
-        // The Ares setting the browser's VERA.INI holds, as its start reads it.
+        // The extension settings the browser's VERA.INI holds, as its start reads them.
         profile.ares(),
         profile.kratos(),
+        profile.phobos(),
         None,
     )
     .map_err(error)?;
@@ -730,6 +731,7 @@ pub fn probe_start(spawn_name: String) -> Result<String, JsValue> {
         crate::app::mods::launch_mod(&config.paths, None)
             .map_err(|message| JsValue::from_str(&message))?,
         None,
+        None,
         request,
     )
     .map_err(error)?;
@@ -751,6 +753,7 @@ pub fn probe_art() -> Result<String, JsValue> {
         &profile,
         crate::app::mods::launch_mod(&config.paths, None)
             .map_err(|message| JsValue::from_str(&message))?,
+        None,
         None,
     )
     .map_err(error)?;
