@@ -328,6 +328,15 @@ pub struct BrainTuning {
     /// House AI drops them on the enemy's base. Off in the stable profile;
     /// on for the selectable VERA AI (`vera_ai_adaptive.ini`).
     pub para_drops: bool,
+    /// It keeps spare power: a power plant goes ahead of the base plan's
+    /// next building while on low power, or once it has a war factory and
+    /// its refineries while its spare power is below its biggest plant's
+    /// output (two plants' with a battle lab or defenses draining over 30%)
+    /// capped at a quarter of its drain, or below a quarter of its defenses'
+    /// drain (`vera_commander::power_margin`).
+    /// Off in the stable profile; on for the selectable VERA AI
+    /// (`vera_ai_adaptive.ini`).
+    pub power_margin: bool,
     /// For test opponents: the unit types (names) it builds, where a
     /// factory can build one of them; else what the fight model picks.
     /// Empty: no such limit.
@@ -414,6 +423,7 @@ impl Default for BrainTuning {
             multi_tactics: false,
             virtual_purifiers: 0,
             para_drops: false,
+            power_margin: false,
             favor_units: Vec::new(),
             turtle: false,
         }
@@ -503,6 +513,7 @@ impl BrainTuning {
             multi_tactics: section.read_bool("MultiTactics", default.multi_tactics),
             virtual_purifiers: int("VirtualPurifiers", default.virtual_purifiers).max(0),
             para_drops: section.read_bool("ParaDrops", default.para_drops),
+            power_margin: section.read_bool("PowerMargin", default.power_margin),
             favor_units: section
                 .read_list("FavorUnits", 512)
                 .map(|names| {
@@ -985,6 +996,19 @@ mod tests {
                 tuning.spy_watch_credits
             ),
             (0, 0, 0, 0)
+        );
+    }
+
+    /// Spare power is VERA AI's: the historical commanders keep playing
+    /// without it, so their replays and saves stay as they were.
+    #[test]
+    fn power_margin_is_on_for_vera_ai_only() {
+        assert!(!BrainTuning::default().power_margin);
+        assert!(!VeraAiRules::built_in().brain_tuning().power_margin);
+        assert!(
+            VeraAiRules::adaptive_settings(None)
+                .brain_tuning()
+                .power_margin
         );
     }
 

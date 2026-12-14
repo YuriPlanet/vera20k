@@ -1215,6 +1215,24 @@ pub mod fixtures {
             .count()
     }
 
+    /// Puts `node` at `at` in `house`'s base plan.
+    pub fn insert_base_plan_node(
+        house: &mut HouseState,
+        at: usize,
+        node: crate::sim::base_plan::BasePlanNode,
+    ) {
+        house.base_plan_mut().insert(at, node);
+    }
+
+    /// Cuts `owner`'s power output for `frames` frames from now, as a Spy
+    /// in a power plant does.
+    pub fn start_blackout(sim: &mut Simulation, owner: InternedId, frames: i32) {
+        let frame = sim.session().binary_frame();
+        if let Some(power) = sim.power_states_mut_for_test().get_mut(&owner) {
+            power.start_blackout(frame, frames);
+        }
+    }
+
     /// Settles whether the house is a passive multiplayer house.
     pub fn resolve_multiplay_passive(
         house: &mut HouseState,
