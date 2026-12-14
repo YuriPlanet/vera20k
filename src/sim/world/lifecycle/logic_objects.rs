@@ -370,6 +370,50 @@ pub(super) fn unregister_logic_object(
     true
 }
 
+/// Phobos `TerrainClass_FireOut_Crumbling`/`TakeDamage_NowDead_Add`
+/// (`0x71C6EE`/`0x71BB2C`): keep the zero-health object in Logic, play
+/// `CrumblingSound` once and let `tick_terrain_object_ai` run the native
+/// two-frame Stage timer to `Frames / 2`.
+pub(crate) fn begin_terrain_crumbling(
+    session: &ScenarioSession,
+    interner: &StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    substrate: &mut ObjectSubstrate,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    smudge_grid: Option<&SmudgeGrid>,
+    sound_events: &mut FrameChannel<SimSoundEvent>,
+    rules: &RuleSet,
+    stable_id: u64,
+) -> bool {
+    let now = session.binary_frame() as i32;
+    let Some((type_ref, coordinate)) = terrain_objects.begin_crumbling(stable_id, now) else {
+        return false;
+    };
+    let registered = register_logic_object(
+        substrate,
+        terrain_objects,
+        lifecycle_test_events,
+        projectiles,
+        waves,
+        smudge_grid,
+        stable_id,
+    );
+    if !registered {
+        return false;
+    }
+    if let Some(terrain_type) = rules.terrain_object_type_case_insensitive(interner.resolve(type_ref))
+        && let Some(sound) = terrain_type.crumbling_sound()
+    {
+        sound_events.emit(crate::sim::world::SimSoundEvent::voc_at_world_coord(
+            rules.sound_name(sound),
+            coordinate.into(),
+        ));
+    }
+    true
+}
+
 impl Simulation {
     /// Test-only access to the exact LogicVector helper ordering. Returns the
     /// dispatch outcome so order/gate tests can assert it directly.
@@ -1216,6 +1260,50 @@ impl Simulation {
     ) -> bool {
         if !finalizing.contains(&lethal.stable_id) {
             return false;
+        }
+        // Phobos `TerrainTypeExt::PlayDestroyEffects` runs from the lethal
+        // `TerrainClass::Take_Damage` arm (`0x0071BB2C`) while the object and
+        // its type are still retained, before the UnInit announcements below.
+        let destroy_effect = self.terrain_objects.get(lethal.stable_id).map(|terrain| {
+            let coord = terrain.world_coord();
+            (
+                self.interner.resolve(terrain.type_ref()).to_string(),
+                crate::sim::anim_class::AnimWorldCoord {
+                    x: coord.x,
+                    y: coord.y,
+                    z: coord.z,
+                },
+            )
+        });
+        if let Some((type_name, coord)) = destroy_effect {
+            let object_placement_scope_depth = self.object_placement_scope_depth();
+            crate::sim::combat::destruction_effects::play_terrain_destroy_effects(
+                object_placement_scope_depth,
+                &mut self.substrate,
+                &mut self.interner,
+                &mut self.terrain_objects,
+                &self.ore_growth_config,
+                &mut self.ore_growth_state,
+                &self.session,
+                &mut self.scenario_rng,
+                &mut self.native_unique_ids,
+                &mut self.lifecycle_test_events,
+                &self.receiver_fixture,
+                &mut self.sound_events,
+                &mut self.projectiles,
+                &mut self.waves,
+                &mut self.houses,
+                &self.effect_anims,
+                &mut self.map.resolved_terrain,
+                &self.map.shared_cell_dummy,
+                &mut self.map.overlay_grid,
+                &mut self.map.smudge_grid,
+                &mut self.dirty_cells,
+                &mut self.alpha_shapes,
+                context.rules(),
+                &type_name,
+                coord,
+            );
         }
         // 71BB69->5F5311 precedes ordinary UnInit's5F6616/5F4D61.
         // Repeated announcements do not rematch a repaired Bullet.

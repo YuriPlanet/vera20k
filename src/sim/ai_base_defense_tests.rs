@@ -698,3 +698,188 @@ fn ra2_choices_match_native_execution() {
         );
     }
 }
+
+/// A Yuri's Revenge house `Computer` of country `C0` playing `profile`, with
+/// a power plant at its plan center and one open defense node: every side's
+/// `[AI] *BaseDefenses=` list names a tank bunker (`Bunker=yes`) and a
+/// pillbox, both good against armor; no enemy.
+fn tank_bunker_house(
+    rules: &RuleSet,
+    profile: crate::rules::vera_ai::AiProfile,
+) -> (Simulation, InternedId) {
+    let mut sim = Simulation::new();
+    crate::sim::arena_fixture::flat_ground(&mut sim, rules);
+    let owner = sim.interner.intern("Computer");
+    let country = sim.interner.intern("C0");
+    let mut house = HouseState::new(owner, 0, Some(country), false, 0, 10);
+    house.set_difficulty_for_test(HouseDifficulty::Hard);
+    house.play_ai_profile(profile, rules, 0, 0);
+    house.set_base_plan_center_for_test((10, 10));
+    house.base_plan_mut().set_nodes_for_test(vec![BasePlanNode {
+        type_or_control: -1,
+        packed_cell: pack_base_plan_cell(10, 13),
+        filled: false,
+        retry_count: 0,
+    }]);
+    house.project_country_mults(rules, &sim.interner);
+    sim.houses.register(house);
+    sim.spawn_object("POWR", "Computer", 10, 10, 0, rules)
+        .expect("POWR spawns");
+    let reservation = sim.houses.get_mut(&owner).unwrap().base_reservation_mut();
+    *reservation = Default::default();
+    reservation.update_bounds(0, 0, 20, 20);
+    // The ring of cells around the power plant's reservation that the site
+    // search walks.
+    for x in 8..=12 {
+        for y in 8..=12 {
+            if x == 8 || x == 12 || y == 8 || y == 12 {
+                reservation.append_perimeter_cell_if_absent(pack_base_plan_cell(x, y));
+            }
+        }
+    }
+    (sim, owner)
+}
+
+/// [`tank_bunker_house`]'s choice for its plan node 0.
+fn tank_bunker_choice<'r>(
+    rules: &'r RuleSet,
+    profile: crate::rules::vera_ai::AiProfile,
+) -> DefenseChoice<'r> {
+    let (sim, owner) = tank_bunker_house(rules, profile);
+    DefenseChoice::of_house(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.type_tech_levels,
+        &sim.houses,
+        rules,
+        owner,
+        0,
+    )
+    .expect("the house's choice")
+}
+
+fn tank_bunker_rules() -> RuleSet {
+    let lists = "TBNK,PILL";
+    let text = format!(
+        "[AI]\nAlliedBaseDefenses={lists}\nSovietBaseDefenses={lists}\nThirdBaseDefenses={lists}\n\
+         BuildPower=POWR\n\
+         [Countries]\n0=C0\n[C0]\nParentCountry=C0\n\
+         [InfantryTypes]\n[VehicleTypes]\n[AircraftTypes]\n\
+         [BuildingTypes]\n0=POWR\n1=TBNK\n2=PILL\n\
+         [POWR]\nStrength=500\nOwner=C0\nTechLevel=1\n\
+         [TBNK]\nStrength=1000\nBunker=yes\nIsBaseDefense=yes\nOwner=C0\nTechLevel=1\n\
+         AntiAirValue=0\nAntiArmorValue=25\nAntiInfantryValue=10\n\
+         [PILL]\nStrength=500\nIsBaseDefense=yes\nOwner=C0\nTechLevel=1\n\
+         AntiAirValue=0\nAntiArmorValue=20\nAntiInfantryValue=25\n"
+    );
+    RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(&text)).unwrap()
+}
+
+/// VERA improvement (`SkipTankBunkers=`): the VERA AI commander's seat
+/// (`vera_ai_adaptive.ini` turns the key on) leaves the tank bunker out of
+/// the types its base-defense choice walks; the historical commander
+/// (`vera_ai.ini` keeps it off) and the Original AI keep it.
+#[test]
+fn a_vera_ai_commander_leaves_tank_bunkers_out_of_its_defense_candidates() {
+    use crate::rules::vera_ai::AiProfile;
+    let rules = tank_bunker_rules();
+    for (profile, bunkers) in [
+        (AiProfile::Adaptive, false),
+        (AiProfile::Vera, true),
+        (AiProfile::Original, true),
+    ] {
+        let choice = tank_bunker_choice(&rules, profile);
+        let names: Vec<&str> = choice
+            .candidates
+            .iter()
+            .map(|(object, _)| object.id.as_str())
+            .collect();
+        assert!(names.contains(&"PILL"), "{profile:?}: {names:?}");
+        assert_eq!(names.contains(&"TBNK"), bunkers, "{profile:?}: {names:?}");
+    }
+}
+
+/// The choice through to its pick: whatever the draws, VERA AI's commander
+/// builds the pillbox where the historical commander, preferring armor
+/// with nothing built yet, sometimes builds the tank bunker it never fills.
+#[test]
+fn a_vera_ai_commander_never_picks_a_tank_bunker() {
+    use crate::rules::vera_ai::AiProfile;
+    let rules = tank_bunker_rules();
+    for (profile, bunker_picked) in [(AiProfile::Adaptive, false), (AiProfile::Vera, true)] {
+        let choice = tank_bunker_choice(&rules, profile);
+        let picks: Vec<String> = [0, 1, 7, 50, 99, 1000]
+            .into_iter()
+            .filter_map(|offset| {
+                choice
+                    .pick(|low, high| (low + offset).min(high))
+                    .map(|pick| pick.defense.id.clone())
+            })
+            .collect();
+        assert!(!picks.is_empty(), "{profile:?}");
+        assert_eq!(
+            picks.iter().any(|id| id == "TBNK"),
+            bunker_picked,
+            "{profile:?}: {picks:?}"
+        );
+    }
+}
+
+/// The house's production step through its plan (`AI_ChooseNextProduction`,
+/// its Scenario RNG, the site search and the node it fills): over many
+/// seeds, VERA AI's commander plans only the pillbox where the historical
+/// commander also plans the tank bunker.
+#[test]
+fn a_vera_ai_commander_plans_no_tank_bunker() {
+    use crate::rules::vera_ai::AiProfile;
+    let rules = tank_bunker_rules();
+    for (profile, bunker_planned) in [(AiProfile::Adaptive, false), (AiProfile::Vera, true)] {
+        let mut planned = Vec::new();
+        for seed in 0..40 {
+            let (mut sim, owner) = tank_bunker_house(&rules, profile);
+            sim.scenario_rng = SimRng::new(seed);
+            assert!(
+                choose_next_production(
+                    sim.playfield_bounds(),
+                    sim.playfield_size_height(),
+                    sim.object_placement_scope_depth(),
+                    &sim.substrate.occupancy,
+                    &sim.substrate.raw_cell_occupation,
+                    &sim.substrate.base_reservations,
+                    &sim.substrate.entities,
+                    &sim.interner,
+                    &sim.type_tech_levels,
+                    &sim.terrain_objects,
+                    &sim.session,
+                    &sim.debug_tools,
+                    &mut sim.scenario_rng,
+                    &mut sim.houses,
+                    sim.map.zone_grid.as_ref(),
+                    sim.map.path_grid.as_deref(),
+                    sim.map.resolved_terrain.as_ref(),
+                    sim.map.overlay_grid.as_ref(),
+                    &rules,
+                    owner,
+                    0,
+                ),
+                "{profile:?} seed {seed}: a defense is planned"
+            );
+            let node = sim.houses[&owner].base_plan().nodes()[0];
+            planned.push(
+                rules
+                    .building_type_at(node.type_or_control)
+                    .map(|ty| ty.id.clone())
+                    .unwrap_or_default(),
+            );
+        }
+        assert!(
+            planned.iter().all(|id| id == "TBNK" || id == "PILL"),
+            "{profile:?}: {planned:?}"
+        );
+        assert_eq!(
+            planned.iter().any(|id| id == "TBNK"),
+            bunker_planned,
+            "{profile:?}: {planned:?}"
+        );
+    }
+}

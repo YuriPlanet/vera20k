@@ -1383,3 +1383,248 @@ fn walls_need_a_way_round_and_must_not_join_another_wall() {
     want.push(rules.building_type_index("POWR").unwrap());
     assert_eq!(types, want);
 }
+
+#[test]
+fn destroyed_tech_building_abandons_orphaned_walls_without_scattering_them() {
+    let rules = tech_rules();
+    let registry = wall_registry();
+    let (mut sim, owner) = tech_arena(&rules, AiProfile::Adaptive, 10_000);
+    let at = build(&mut sim, &rules, "LAB", Some(&registry)).expect("the lab stands");
+    let lab_id = sim
+        .substrate
+        .entities
+        .iter_sorted()
+        .find(|(_, e)| sim.interner.resolve(e.type_ref()) == "LAB")
+        .map(|(id, _)| id)
+        .unwrap();
+    // Destroy the battle lab before any of its planned walls go up.
+    sim.despawn_entity_for_test(lab_id);
+    // `find_node(-1)` prunes the orphaned wall nodes so the AI never starts them
+    // and they cannot block future tech rings or revive on later power plants.
+    assert_eq!(
+        crate::sim::ai_base_building::find_node(
+            &sim.substrate,
+            &sim.session,
+            &mut sim.houses,
+            sim.map.overlay_grid.as_ref(),
+            &rules,
+            owner,
+            -1,
+            Some(&registry),
+        ),
+        None,
+        "orphaned wall nodes are pruned by the base planner"
+    );
+    let wall = rules.building_type_index("WALL").unwrap();
+    assert!(
+        sim.houses[&owner]
+            .base_plan()
+            .nodes()
+            .iter()
+            .all(|node| node.type_or_control != wall),
+        "no orphaned wall nodes remain in the base plan"
+    );
+    // Any wall already finishing in the yard is abandoned rather than placed
+    // elsewhere in the base.
+    assert_eq!(build(&mut sim, &rules, "WALL", Some(&registry)), None);
+    assert!(
+        walls_anywhere(&sim, &registry).is_empty(),
+        "no stray wall placed anywhere after lab at {at:?} was destroyed"
+    );
+    // Placing a Power Plant on the old lab's spot does not resurrect walls,
+    // and rebuilding a Battle Lab on the same site can still plan its ring.
+    sim.spawn_object("POWR", "Russians", at.0 as u16, at.1 as u16, 0, &rules)
+        .unwrap();
+    assert_eq!(build(&mut sim, &rules, "WALL", Some(&registry)), None);
+    assert!(walls_anywhere(&sim, &registry).is_empty());
+    let new_at = build(&mut sim, &rules, "LAB", Some(&registry)).expect("rebuilt lab stands");
+    assert!(
+        sim.houses[&owner]
+            .base_plan()
+            .nodes()
+            .iter()
+            .any(|node| node.type_or_control == wall),
+        "rebuilt lab at {new_at:?} schedules its fresh wall ring cleanly"
+    );
+}
+
+#[test]
+fn broken_filled_tech_wall_rebuilds_on_its_ring_cell_not_elsewhere() {
+    let rules = tech_rules();
+    let registry = wall_registry();
+    let (mut sim, owner) = tech_arena(&rules, AiProfile::Adaptive, 10_000);
+    let at = build(&mut sim, &rules, "LAB", Some(&registry)).expect("the lab stands");
+    let wall = rules.building_type_index("WALL").unwrap();
+    let corner = (at.0 - 1, at.1 - 1);
+    // Simulate a filled wall node whose overlay was destroyed while the lab survives.
+    sim.houses
+        .get_mut(&owner)
+        .unwrap()
+        .base_plan_mut()
+        .set_nodes_for_test(vec![BasePlanNode {
+            type_or_control: wall,
+            packed_cell: pack_base_plan_cell(corner.0, corner.1),
+            filled: true,
+            retry_count: 0,
+        }]);
+    let found = crate::sim::ai_base_building::find_node(
+        &sim.substrate,
+        &sim.session,
+        &mut sim.houses,
+        sim.map.overlay_grid.as_ref(),
+        &rules,
+        owner,
+        -1,
+        Some(&registry),
+    );
+    assert_eq!(found, Some(0), "live lab keeps the wall node replannable");
+    assert_eq!(
+        unpack_base_plan_cell(sim.houses[&owner].base_plan().nodes()[0].packed_cell),
+        (corner.0 as i16, corner.1 as i16),
+        "replanning preserves the planned ring cell"
+    );
+    build(&mut sim, &rules, "WALL", Some(&registry)).expect("replacement wall stands");
+    assert_eq!(walls_anywhere(&sim, &registry), BTreeSet::from([corner]));
+}
+
+#[test]
+fn wall_ring_checks_prerequisites_and_phobos_clean_wall_node() {
+    let base = "[AI]\nBuildConst=YARD\nBuildRefinery=REFN\nBuildWeapons=WEAP\nBuildTech=LAB\n\
+         ConcreteWalls=WALL\nAIBaseSpacing=1\n\
+         [Countries]\n0=Americans\n1=Russians\n\
+         [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
+         [InfantryTypes]\n[AircraftTypes]\n[VehicleTypes]\n\
+         [BuildingTypes]\n0=YARD\n1=WEAP\n2=LAB\n3=BARR\n4=WALL\n\
+         [YARD]\nStrength=1000\nCost=3000\nOwner=Americans,Russians\nConstructionYard=yes\nFactory=BuildingType\nTechLevel=1\n\
+         [WEAP]\nStrength=1000\nCost=2000\nOwner=Americans,Russians\nFactory=UnitType\nTechLevel=1\n\
+         [LAB]\nStrength=500\nCost=2000\nPower=-100\nOwner=Americans,Russians\nTechLevel=1\n\
+         [BARR]\nStrength=500\nCost=500\nFactory=InfantryType\nOwner=Americans,Russians\nTechLevel=1\n\
+         [WALL]\nStrength=300\nCost=100\nWall=yes\nGuardRange=5\nInsignificant=yes\nBaseNormal=no\n\
+         Owner=Americans,Russians\nPrerequisite=BARR\nTechLevel=1\n";
+    let art = IniFile::from_str(
+        "[YARD]\nFoundation=3x3\n[WEAP]\nFoundation=3x3\n[LAB]\nFoundation=3x3\n\
+         [BARR]\nFoundation=2x2\n[WALL]\nFoundation=1x1\nToOverlay=WALL\n",
+    );
+    let rules =
+        RuleSet::from_ini_with_fixed_art_for_test(&crate::sim::arena_fixture::clear_ground_ini(base), &art)
+            .unwrap();
+    let registry = wall_registry();
+    let lab = rules.object("LAB").unwrap();
+    let (mut sim, owner) = tech_arena(&rules, AiProfile::Adaptive, 10_000);
+    sim.spawn_object("LAB", "Russians", 30, 40, 0, &rules)
+        .unwrap();
+    assert_eq!(
+        plan_tech_walls(&mut sim, &rules, owner, lab, (30, 40), None, Some(&registry)),
+        0,
+        "cannot plan walls without barracks prerequisite"
+    );
+    sim.spawn_object("BARR", "Russians", 20, 20, 0, &rules)
+        .unwrap();
+    assert_eq!(
+        plan_tech_walls(&mut sim, &rules, owner, lab, (30, 40), None, Some(&registry)),
+        16,
+        "plans walls once prerequisite stands"
+    );
+
+    // Under Phobos with [AI] AICleanWallNode=yes, a tech building without
+    // ProtectWithWall=yes must not schedule walls that exit_building strips.
+    let phobos_text = format!(
+        "[General]\nPhobos=yes\n{}",
+        base.replacen("[AI]\n", "[AI]\nAICleanWallNode=yes\n", 1)
+    );
+    let phobos_rules = RuleSet::from_ini_with_fixed_art_for_test(
+        &crate::sim::arena_fixture::clear_ground_ini(&phobos_text),
+        &art,
+    )
+    .unwrap();
+    let (mut sim, owner) = tech_arena(&phobos_rules, AiProfile::Adaptive, 10_000);
+    sim.spawn_object("BARR", "Russians", 20, 20, 0, &phobos_rules)
+        .unwrap();
+    sim.spawn_object("LAB", "Russians", 30, 40, 0, &phobos_rules)
+        .unwrap();
+    assert_eq!(
+        plan_tech_walls(
+            &mut sim,
+            &phobos_rules,
+            owner,
+            phobos_rules.object("LAB").unwrap(),
+            (30, 40),
+            None,
+            Some(&registry),
+        ),
+        0,
+        "skips walls under Phobos AICleanWallNode when building lacks ProtectWithWall=yes"
+    );
+}
+
+#[test]
+fn wall_ring_refuses_impassable_ring2_and_service_building_doors() {
+    let rules = tech_rules();
+    let registry = wall_registry();
+    let lab = rules.object("LAB").unwrap();
+    // Blocked terrain on ring 2: no way round.
+    let (mut sim, owner) = tech_arena(&rules, AiProfile::Adaptive, 10_000);
+    sim.spawn_object("LAB", "Russians", 30, 40, 0, &rules)
+        .unwrap();
+    sim.map
+        .resolved_terrain
+        .as_mut()
+        .unwrap()
+        .cell_mut_for_test(34, 41)
+        .unwrap()
+        .ground_walk_blocked = true;
+    assert_eq!(
+        plan_tech_walls(&mut sim, &rules, owner, lab, (30, 40), None, Some(&registry)),
+        0,
+        "blocked ring-2 terrain rejects walling"
+    );
+    // Repair depot within CORE_GAP: its service pad counts as a door/dock.
+    let (mut sim, owner) = tech_arena(&rules, AiProfile::Adaptive, 10_000);
+    sim.spawn_object("LAB", "Russians", 30, 40, 0, &rules)
+        .unwrap();
+    sim.spawn_object("DEPOT", "Russians", 35, 40, 0, &rules)
+        .unwrap();
+    assert_eq!(
+        plan_tech_walls(&mut sim, &rules, owner, lab, (30, 40), None, Some(&registry)),
+        0,
+        "repair depot near lab rejects walling"
+    );
+}
+
+#[test]
+fn later_factory_moves_away_from_existing_tech_walls() {
+    let rules = tech_rules();
+    let (mut sim, owner) = tech_arena(&rules, AiProfile::Adaptive, 10_000);
+    // Reserve a planned site for BARR right next to an existing wall of ours.
+    let barr_idx = rules.building_type_index("BARR").unwrap();
+    stamp_walls(&mut sim, owner, &[(34, 34), (35, 34), (36, 34)]);
+    sim.houses
+        .get_mut(&owner)
+        .unwrap()
+        .base_plan_mut()
+        .set_nodes_for_test(vec![BasePlanNode {
+            type_or_control: barr_idx,
+            packed_cell: pack_base_plan_cell(34, 35),
+            filled: false,
+            retry_count: 0,
+        }]);
+    let at = build(&mut sim, &rules, "BARR", None).expect("barracks stands");
+    let ring = ring_cells(at, (2, 2), 1);
+    assert!(
+        !ring.contains(&(34, 34)) && !ring.contains(&(35, 34)) && !ring.contains(&(36, 34)),
+        "barracks at {at:?} moved away from existing tech walls"
+    );
+}
+
+#[test]
+fn building_upgrade_is_not_a_tech_building() {
+    let text = "[BuildingTypes]\n0=HOST\n1=UPGR\n\
+         [HOST]\nStrength=500\nCost=500\nPower=200\nUpgrades=1\n\
+         [UPGR]\nStrength=200\nCost=200\nPower=-10\nPowersUpBuilding=HOST\n";
+    let rules = RuleSet::from_ini_with_fixed_art_for_test(
+        &crate::sim::arena_fixture::clear_ground_ini(text),
+        &IniFile::from_str("[HOST]\nFoundation=2x2\n[UPGR]\nFoundation=1x1\n"),
+    )
+    .unwrap();
+    assert!(!is_tech_building(rules.object("UPGR").unwrap()));
+}

@@ -1,11 +1,12 @@
-//! VERA's Game Options box on the skirmish page (`0x102`). OK, Enter or Esc
-//! closes the box: VERA's own settings go under `[VERA]`, and the session
-//! options gamemd keeps but YR's page never shows (Tech Level, Bases, Fog of
-//! War, Multi-Engineer and Harvester Truce), with VERA's No Harvester
-//! Auto-Attack and Upgrade Crate Limit, back to the page, which keeps them
-//! with its other options.
-//! Superweapon Limit, Terrain Deformation and Fix Original Gameplay Bugs also
-//! seed a host's network room.
+//! VERA's Game Options box on the skirmish page (`0x102`). Clicking outside
+//! the popup, Enter, or Esc saves and closes the box; Left/Right, PageUp/PageDown,
+//! or the mouse wheel turns pages when pinned controls span multiple pages.
+//! VERA's own settings go under `[VERA]`, and the session options gamemd keeps
+//! but YR's page never shows (Tech Level, Bases, Fog of War, Multi-Engineer and
+//! Harvester Truce), with VERA's No Harvester Auto-Attack and Upgrade Crate
+//! Limit, save back to the page.
+//! Superweapon Limit, Terrain Deformation, Building Production Queue and Fix
+//! Original Gameplay Bugs also seed a host's network room.
 //! Allow cheat codes applies only to typed commands during offline skirmish.
 
 use vera20k_gui::{NodeId, NodeKind, NodeSpec, Prop, Value};
@@ -14,11 +15,13 @@ use crate::rules::personal_rules::{SUPERWEAPON_LIMIT_MAX, admitted_superweapon_l
 use crate::skirmish_launch::SessionOptions;
 use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::descriptor::DialogResourceId;
-use crate::ui::shell::geom::{RectPx, SHELL_BASE_H, SHELL_BASE_W, ShellScale};
+use crate::ui::shell::geom::{RectPx, SHELL_BASE_H, SHELL_BASE_W, ShellAlign, ShellScale};
 use crate::ui::shell::page::{self, PageCue, PageEvent};
+use crate::util::play_profiles::SkirmishControlKey;
 use vera20k_gui::shell::trackbar::TrackbarRange;
 
 use super::SkirmishShellLayout;
+use super::superweapons::{self, SuperweaponPage};
 
 /// The page's button: the room's button text.
 pub const GAME_OPTIONS_LABEL: &str = "GUI:GameOptions";
@@ -62,6 +65,51 @@ pub const UPGRADE_CRATE_LIMIT_OFF: &str = "VERA:UpgradeCrateLimitOff";
 /// VERA's Extra Upgrade Crates (`GameOptions::extra_upgrade_crates`).
 pub const EXTRA_UPGRADE_CRATES_LABEL: &str = "VERA:ExtraUpgradeCrates";
 pub const EXTRA_UPGRADE_CRATES_HELP: &str = "VERA:ExtraUpgradeCratesHelp";
+/// Extra pinnable gameplay switches from the Play Profile catalog.
+pub const ORIGINAL_AI_LABEL: &str = "VERA:OriginalAI";
+pub const ORIGINAL_AI_HELP: &str = "VERA:OriginalAIHelp";
+pub const BUILDING_PRODUCTION_QUEUE_LABEL: &str = "VERA:BuildingProductionQueue";
+pub const BUILDING_PRODUCTION_QUEUE_HELP: &str = "VERA:BuildingProductionQueueHelp";
+pub const AUTO_REPAIR_LABEL: &str = "VERA:AutoRepair";
+pub const AUTO_REPAIR_HELP: &str = "VERA:AutoRepairHelp";
+pub const PAGE_NAV_HELP: &str = "VERA:ProfilesPageHelp";
+/// Static text showing `"Page X/Y"` when pinned controls span multiple pages.
+pub const PAGE_INDICATOR_ID: i32 = 25;
+/// Title static for the inline per-superweapon overrides page.
+pub const SUPERWEAPONS_TITLE_ID: i32 = 30;
+/// Fallback hint shown when a custom profile hides every control and all rules are default.
+pub const EMPTY_HINT_ID: i32 = 32;
+
+/// Widget id for per-superweapon row `index`'s caption.
+const fn superweapon_label_id(index: usize) -> i32 {
+    40 + (index as i32) * 2
+}
+
+/// Widget id for per-superweapon row `index`'s slider.
+const fn superweapon_slider_id(index: usize) -> i32 {
+    41 + (index as i32) * 2
+}
+
+/// Which per-superweapon row `id` belongs to, when it is a row caption.
+pub fn superweapon_row_of_label(id: i32) -> Option<usize> {
+    let index = (id - superweapon_label_id(0)) / 2;
+    (0..superweapons::MAX_ROWS as i32)
+        .contains(&index)
+        .then_some(index as usize)
+        .filter(|index| superweapon_label_id(*index) == id)
+}
+
+/// Which per-superweapon row `id` belongs to, when it is a row slider.
+fn superweapon_row_of_slider(id: i32) -> Option<usize> {
+    let index = (id - superweapon_slider_id(0)) / 2;
+    (0..superweapons::MAX_ROWS as i32)
+        .contains(&index)
+        .then_some(index as usize)
+        .filter(|index| superweapon_slider_id(*index) == id)
+}
+
+/// Maximum checkboxes shown on a single Game Options page.
+const CHECKBOXES_PER_PAGE: usize = 10;
 
 /// The Tech Level slider of this box and of the room's Game Options, over
 /// the levels `[MultiplayerDialogSettings] TechLevel` holds in retail (10)
@@ -133,6 +181,9 @@ pub struct MatchRules {
     pub fix_original_bugs: bool,
     pub retail_pathfinding: bool,
     pub skirmish_cheats: bool,
+    pub original_ai: bool,
+    pub building_production_queue: bool,
+    pub auto_repair: bool,
     /// `SkirmishShellState::session`.
     pub session: SessionOptions,
     /// The page's Short Game, which unticking Bases unticks.
@@ -154,10 +205,16 @@ impl MatchRules {
             GameOptionsControl::TerrainDeformation => Some(&mut self.terrain_deformation),
             GameOptionsControl::FixOriginalBugs => Some(&mut self.fix_original_bugs),
             GameOptionsControl::SkirmishCheats => Some(&mut self.skirmish_cheats),
-            GameOptionsControl::Superweapons
+            GameOptionsControl::OriginalAi => Some(&mut self.original_ai),
+            GameOptionsControl::BuildingProductionQueue => {
+                Some(&mut self.building_production_queue)
+            }
+            GameOptionsControl::AutoRepair => Some(&mut self.auto_repair),
+            GameOptionsControl::SuperweaponsReset
+            | GameOptionsControl::PrevPage
+            | GameOptionsControl::NextPage
             | GameOptionsControl::Pathfinding
-            | GameOptionsControl::Slider(_)
-            | GameOptionsControl::Ok => None,
+            | GameOptionsControl::Slider(_) => None,
         }
     }
 
@@ -206,15 +263,20 @@ pub enum GameOptionsControl {
     TerrainDeformation,
     SkirmishCheats,
     ExtraUpgradeCrates,
-    /// The button that opens VERA's Superweapons page.
-    Superweapons,
+    /// Button on the dedicated Superweapons page that resets per-weapon overrides.
+    SuperweaponsReset,
     FixOriginalBugs,
     Pathfinding,
-    Ok,
+    OriginalAi,
+    BuildingProductionQueue,
+    AutoRepair,
+    /// Pager buttons shown when more than one page of controls is pinned.
+    PrevPage,
+    NextPage,
 }
 
-/// Every control in paint order: the sliders, the checkboxes, then OK.
-const CONTROLS: [GameOptionsControl; 15] = [
+/// Every control in paint order: the sliders, the checkboxes, pager, then superweapons reset.
+const CONTROLS: [GameOptionsControl; 19] = [
     GameOptionsControl::Slider(GameOptionsSlider::SuperweaponLimit),
     GameOptionsControl::Slider(GameOptionsSlider::TechLevel),
     GameOptionsControl::Slider(GameOptionsSlider::UpgradeCrateLimit),
@@ -228,8 +290,12 @@ const CONTROLS: [GameOptionsControl; 15] = [
     GameOptionsControl::ExtraUpgradeCrates,
     GameOptionsControl::FixOriginalBugs,
     GameOptionsControl::Pathfinding,
-    GameOptionsControl::Superweapons,
-    GameOptionsControl::Ok,
+    GameOptionsControl::OriginalAi,
+    GameOptionsControl::BuildingProductionQueue,
+    GameOptionsControl::AutoRepair,
+    GameOptionsControl::PrevPage,
+    GameOptionsControl::NextPage,
+    GameOptionsControl::SuperweaponsReset,
 ];
 
 /// The sliders' caption statics, which show their help too.
@@ -242,13 +308,38 @@ const fn slider_label_id(slider: GameOptionsSlider) -> i32 {
 }
 
 impl GameOptionsControl {
+    /// Map a portable [`SkirmishControlKey`] from a Play Profile to its widget control.
+    pub const fn from_skirmish_key(key: SkirmishControlKey) -> Self {
+        match key {
+            SkirmishControlKey::SuperweaponLimit => {
+                Self::Slider(GameOptionsSlider::SuperweaponLimit)
+            }
+            SkirmishControlKey::TechLevel => Self::Slider(GameOptionsSlider::TechLevel),
+            SkirmishControlKey::UpgradeCrateLimit => {
+                Self::Slider(GameOptionsSlider::UpgradeCrateLimit)
+            }
+            SkirmishControlKey::Bases => Self::Bases,
+            SkirmishControlKey::FogOfWar => Self::FogOfWar,
+            SkirmishControlKey::MultiEngineer => Self::MultiEngineer,
+            SkirmishControlKey::HarvesterTruce => Self::HarvesterTruce,
+            SkirmishControlKey::NoHarvesterAutoAttack => Self::NoHarvesterAutoAttack,
+            SkirmishControlKey::TerrainDeformation => Self::TerrainDeformation,
+            SkirmishControlKey::SkirmishCheats => Self::SkirmishCheats,
+            SkirmishControlKey::ExtraUpgradeCrates => Self::ExtraUpgradeCrates,
+            SkirmishControlKey::FixOriginalBugs => Self::FixOriginalBugs,
+            SkirmishControlKey::Pathfinding => Self::Pathfinding,
+            SkirmishControlKey::OriginalAi => Self::OriginalAi,
+            SkirmishControlKey::BuildingProductionQueue => Self::BuildingProductionQueue,
+            SkirmishControlKey::AutoRepair => Self::AutoRepair,
+        }
+    }
+
     /// Its widget's id in [`DIALOG`].
     pub const fn id(self) -> i32 {
         match self {
             Self::Slider(GameOptionsSlider::SuperweaponLimit) => 1,
             Self::TerrainDeformation => 2,
             Self::SkirmishCheats => 3,
-            Self::Ok => 4,
             Self::Slider(GameOptionsSlider::TechLevel) => 6,
             Self::Bases => 7,
             Self::FogOfWar => 8,
@@ -258,13 +349,24 @@ impl GameOptionsControl {
             Self::Slider(GameOptionsSlider::UpgradeCrateLimit) => 14,
             Self::ExtraUpgradeCrates => 15,
             Self::FixOriginalBugs => 16,
-            Self::Superweapons => 17,
             Self::Pathfinding => 18,
+            Self::OriginalAi => 19,
+            Self::BuildingProductionQueue => 20,
+            Self::AutoRepair => 21,
+            Self::PrevPage => 23,
+            Self::NextPage => 24,
+            Self::SuperweaponsReset => 31,
         }
     }
 
     /// The control widget `id` is, or whose caption it is.
     fn of_id(id: i32) -> Option<Self> {
+        if id == SUPERWEAPONS_TITLE_ID
+            || superweapon_row_of_label(id).is_some()
+            || superweapon_row_of_slider(id).is_some()
+        {
+            return Some(Self::SuperweaponsReset);
+        }
         GameOptionsSlider::ALL
             .into_iter()
             .find(|slider| slider_label_id(*slider) == id)
@@ -272,7 +374,7 @@ impl GameOptionsControl {
             .or_else(|| CONTROLS.into_iter().find(|control| control.id() == id))
     }
 
-    /// The checkboxes, in the order the box lays them out.
+    /// The default 10 checkboxes, in the canonical order the default box lays them out.
     pub const CHECKBOXES: [Self; 10] = [
         Self::Bases,
         Self::FogOfWar,
@@ -284,6 +386,23 @@ impl GameOptionsControl {
         Self::ExtraUpgradeCrates,
         Self::FixOriginalBugs,
         Self::Pathfinding,
+    ];
+
+    /// Every checkbox control Skirmish Game Options can display across pages.
+    pub const ALL_CHECKBOXES: [Self; 13] = [
+        Self::Bases,
+        Self::FogOfWar,
+        Self::MultiEngineer,
+        Self::HarvesterTruce,
+        Self::NoHarvesterAutoAttack,
+        Self::TerrainDeformation,
+        Self::SkirmishCheats,
+        Self::ExtraUpgradeCrates,
+        Self::FixOriginalBugs,
+        Self::Pathfinding,
+        Self::OriginalAi,
+        Self::BuildingProductionQueue,
+        Self::AutoRepair,
     ];
 
     /// The text beside it; OK draws its own.
@@ -300,15 +419,18 @@ impl GameOptionsControl {
             Self::TerrainDeformation => TERRAIN_DEFORMATION_LABEL,
             Self::SkirmishCheats => SKIRMISH_CHEATS_LABEL,
             Self::ExtraUpgradeCrates => EXTRA_UPGRADE_CRATES_LABEL,
-            Self::Superweapons => crate::ui::skirmish_shell::superweapons::TITLE_LABEL,
+            Self::SuperweaponsReset => superweapons::RESET_LABEL,
             Self::FixOriginalBugs => FIX_ORIGINAL_BUGS_LABEL,
             Self::Pathfinding => PATHFINDING_LABEL,
-            Self::Ok => return None,
+            Self::OriginalAi => ORIGINAL_AI_LABEL,
+            Self::BuildingProductionQueue => BUILDING_PRODUCTION_QUEUE_LABEL,
+            Self::AutoRepair => AUTO_REPAIR_LABEL,
+            Self::PrevPage => "VERA:Previous",
+            Self::NextPage => "VERA:Next",
         })
     }
 
-    /// Its status help: VERA's own lines; OK has none, as the shell's
-    /// message boxes give theirs none.
+    /// Its status help: VERA's own lines.
     pub fn status_help_key(self) -> Option<&'static str> {
         Some(match self {
             Self::Slider(GameOptionsSlider::SuperweaponLimit) => SUPERWEAPON_LIMIT_HELP,
@@ -322,10 +444,13 @@ impl GameOptionsControl {
             Self::TerrainDeformation => TERRAIN_DEFORMATION_HELP,
             Self::SkirmishCheats => SKIRMISH_CHEATS_HELP,
             Self::ExtraUpgradeCrates => EXTRA_UPGRADE_CRATES_HELP,
-            Self::Superweapons => crate::ui::skirmish_shell::superweapons::HELP,
+            Self::SuperweaponsReset => superweapons::HELP,
             Self::FixOriginalBugs => FIX_ORIGINAL_BUGS_HELP,
             Self::Pathfinding => PATHFINDING_HELP,
-            Self::Ok => return None,
+            Self::OriginalAi => ORIGINAL_AI_HELP,
+            Self::BuildingProductionQueue => BUILDING_PRODUCTION_QUEUE_HELP,
+            Self::AutoRepair => AUTO_REPAIR_HELP,
+            Self::PrevPage | Self::NextPage => PAGE_NAV_HELP,
         })
     }
 }
@@ -333,21 +458,141 @@ impl GameOptionsControl {
 /// The open box over the page in the shell controller.
 pub const DIALOG: DialogResourceId = DialogResourceId(0x7103);
 
-/// The open box: the rules it shows. Its widgets hold the press.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// The open box: the rules it shows, optional per-superweapon overrides,
+/// which controls the active Play Profile pinned, and the active page index.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GameOptionsBox {
     pub rules: MatchRules,
-    /// The Superweapons button asked for its page: the app opens it, which
-    /// needs the rules this box does not hold.
-    pub open_superweapons: bool,
+    /// Per-superweapon limit overrides shown on the dedicated final page when
+    /// `SuperweaponLimit` is pinned and the rules define superweapons.
+    superweapons: Option<SuperweaponPage>,
+    /// Controls pinned/visible under the active Play Profile.
+    visible: Vec<SkirmishControlKey>,
+    /// Zero-based page index when controls paginate.
+    page: usize,
 }
 
 impl GameOptionsBox {
     pub fn new(rules: MatchRules) -> Self {
+        Self::with_visible(rules, SkirmishControlKey::DEFAULT_VISIBLE.to_vec())
+    }
+
+    pub fn with_visible(rules: MatchRules, visible: Vec<SkirmishControlKey>) -> Self {
+        Self::with_visible_and_superweapons(rules, visible, None)
+    }
+
+    pub fn with_visible_and_superweapons(
+        rules: MatchRules,
+        visible: Vec<SkirmishControlKey>,
+        superweapons: Option<SuperweaponPage>,
+    ) -> Self {
         Self {
             rules,
-            open_superweapons: false,
+            superweapons,
+            visible,
+            page: 0,
         }
+    }
+
+    /// Ordered Skirmish controls visible in this box.
+    pub fn visible(&self) -> &[SkirmishControlKey] {
+        &self.visible
+    }
+
+    /// Per-superweapon overrides page state, if rules exposed superweapons.
+    pub fn superweapons(&self) -> Option<&SuperweaponPage> {
+        self.superweapons.as_ref()
+    }
+
+    /// Number of regular option pages (sliders + checkboxes).
+    pub fn regular_page_count(&self) -> usize {
+        let checkboxes = self.visible_checkboxes().count();
+        checkboxes.div_ceil(CHECKBOXES_PER_PAGE).max(1)
+    }
+
+    /// Whether the dedicated per-superweapon overrides page is appended as the
+    /// final page (e.g. Page 3 in `Skirmish Sandbox`).
+    pub fn has_superweapons_page(&self) -> bool {
+        self.visible.contains(&SkirmishControlKey::SuperweaponLimit)
+            && self
+                .superweapons
+                .as_ref()
+                .is_some_and(|sw| !sw.rows().is_empty())
+    }
+
+    /// Zero-based active page index.
+    pub fn page(&self) -> usize {
+        self.page.min(self.page_count().saturating_sub(1))
+    }
+
+    /// Total pages in this dialog (regular option pages plus optional Superweapons page).
+    pub fn page_count(&self) -> usize {
+        self.regular_page_count() + usize::from(self.has_superweapons_page())
+    }
+
+    /// Whether the active page is the dedicated Superweapons overrides page.
+    pub fn on_superweapons_page(&self) -> bool {
+        self.has_superweapons_page() && self.page() == self.regular_page_count()
+    }
+
+    pub fn prev_page(&mut self) {
+        self.page = self.page().saturating_sub(1);
+    }
+
+    pub fn next_page(&mut self) {
+        let last = self.page_count().saturating_sub(1);
+        if self.page() < last {
+            self.page = self.page() + 1;
+        }
+    }
+
+    fn set_superweapon_limit(&mut self, index: usize, value: i32) -> bool {
+        self.superweapons
+            .as_mut()
+            .is_some_and(|sw| sw.set(index, value))
+    }
+
+    fn reset_superweapons(&mut self) -> bool {
+        self.superweapons
+            .as_mut()
+            .is_some_and(SuperweaponPage::reset)
+    }
+
+    fn visible_sliders(&self) -> impl Iterator<Item = GameOptionsSlider> + '_ {
+        self.visible.iter().filter_map(|&key| {
+            match GameOptionsControl::from_skirmish_key(key) {
+                GameOptionsControl::Slider(slider) => Some(slider),
+                _ => None,
+            }
+        })
+    }
+
+    fn visible_checkboxes(&self) -> impl Iterator<Item = GameOptionsControl> + '_ {
+        self.visible.iter().filter_map(|&key| {
+            let control = GameOptionsControl::from_skirmish_key(key);
+            matches!(control, GameOptionsControl::Slider(_)).then_some(()).is_none().then_some(control)
+        })
+    }
+
+    /// Sliders displayed on the active page (all visible sliders sit on page 0).
+    pub fn page_sliders(&self) -> Vec<GameOptionsSlider> {
+        if self.page() == 0 && !self.on_superweapons_page() {
+            self.visible_sliders().collect()
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// Checkboxes displayed on the active page (up to [`CHECKBOXES_PER_PAGE`]).
+    pub fn page_checkboxes(&self) -> Vec<GameOptionsControl> {
+        if self.on_superweapons_page() {
+            return Vec::new();
+        }
+        let start = self.page() * CHECKBOXES_PER_PAGE;
+        self.visible_checkboxes()
+            .skip(start)
+            .take(CHECKBOXES_PER_PAGE)
+            .collect()
     }
 
     /// The slider's position: Superweapon Limit's is 1 while off, else the
@@ -384,7 +629,11 @@ impl GameOptionsBox {
         match slider {
             GameOptionsSlider::SuperweaponLimit => {
                 let limit = admitted_superweapon_limit(value);
-                std::mem::replace(&mut self.rules.superweapon_limit, limit) != limit
+                let changed = std::mem::replace(&mut self.rules.superweapon_limit, limit) != limit;
+                if changed && let Some(sw) = self.superweapons.as_mut() {
+                    sw.set_followed(limit);
+                }
+                changed
             }
             GameOptionsSlider::TechLevel => {
                 let level = TECH_LEVEL_RANGE.stepped(value);
@@ -455,12 +704,9 @@ pub fn sync(
                         .with(Prop::Max, Value::Int(range.max))
                         .with(Prop::Step, Value::Int(range.step))
                 }
-                // VERA's box closes on Enter or Escape as on OK, as the
-                // room's does.
-                GameOptionsControl::Ok => NodeSpec::new(NodeKind::Button)
-                    .with(Prop::Default, Value::Bool(true))
-                    .with(Prop::Cancel, Value::Bool(true)),
-                GameOptionsControl::Superweapons => NodeSpec::new(NodeKind::Button).with(
+                GameOptionsControl::SuperweaponsReset
+                | GameOptionsControl::PrevPage
+                | GameOptionsControl::NextPage => NodeSpec::new(NodeKind::Button).with(
                     Prop::Text,
                     Value::Text(control.label_key().map(crate::i18n::tr).unwrap_or_default()),
                 ),
@@ -475,26 +721,116 @@ pub fn sync(
                 None => spec,
             }
         });
+        let page_indicator = NodeSpec::new(NodeKind::Text)
+            .id(PAGE_INDICATOR_ID)
+            .with(Prop::Align, Value::Int(ShellAlign::H_CENTER.0.into()))
+            .with(Prop::Visible, Value::Bool(false));
+        let superweapons_title = NodeSpec::new(NodeKind::Text)
+            .id(SUPERWEAPONS_TITLE_ID)
+            .tooltip(superweapons::HELP)
+            .with(Prop::Align, Value::Int(0))
+            .with(Prop::Text, Value::Text(crate::i18n::tr(superweapons::TITLE_LABEL)))
+            .with(Prop::Visible, Value::Bool(false));
+        let mut superweapon_rows = Vec::with_capacity(superweapons::MAX_ROWS * 2);
+        for index in 0..superweapons::MAX_ROWS {
+            superweapon_rows.push(
+                NodeSpec::new(NodeKind::Text)
+                    .id(superweapon_label_id(index))
+                    .tooltip(superweapons::HELP)
+                    .with(Prop::Align, Value::Int(0))
+                    .with(Prop::Text, Value::Text(String::new()))
+                    .with(Prop::Visible, Value::Bool(false)),
+            );
+            superweapon_rows.push(
+                NodeSpec::new(NodeKind::Trackbar)
+                    .id(superweapon_slider_id(index))
+                    .tooltip(superweapons::HELP)
+                    .with(Prop::RehoverOnRelease, Value::Bool(true))
+                    .with(Prop::Min, Value::Int(0))
+                    .with(Prop::Max, Value::Int(i32::from(SUPERWEAPON_LIMIT_MAX)))
+                    .with(Prop::Step, Value::Int(1))
+                    .with(Prop::Text, Value::Text(String::new()))
+                    .with(Prop::Visible, Value::Bool(false)),
+            );
+        }
+        let empty_hint = NodeSpec::new(NodeKind::Text)
+            .id(EMPTY_HINT_ID)
+            .with(Prop::Align, Value::Int(ShellAlign::H_CENTER.0.into()))
+            .with(Prop::Text, Value::Text(crate::i18n::tr("VERA:GameOptionsEmpty")))
+            .with(Prop::Visible, Value::Bool(false));
         NodeSpec::new(NodeKind::Dialog)
             .children(labels)
             .children(controls)
+            .child(page_indicator)
+            .child(superweapons_title)
+            .child(empty_hint)
+            .children(superweapon_rows)
     });
+    let placement = layout.placement_for(open);
+    let paginated = open.page_count() > 1;
+    let current_page = open.page();
+    let total_pages = open.page_count();
+    let on_superweapons = open.on_superweapons_page();
+    let show_empty = !on_superweapons
+        && placement.sliders.is_empty()
+        && placement.checkboxes.is_empty();
+    let superweapon_row_count = if on_superweapons {
+        open.superweapons()
+            .map_or(0, |sw| sw.rows().len().min(superweapons::MAX_ROWS))
+    } else {
+        0
+    };
+    let show_prev = paginated && current_page > 0;
+    let show_next = paginated && current_page + 1 < total_pages;
+
+    if paginated {
+        let page_text = crate::i18n::tr_fill(
+            "VERA:PageOf",
+            &[
+                ("page", &(current_page + 1).to_string()),
+                ("pages", &total_pages.to_string()),
+            ],
+        );
+        page::set(
+            gui,
+            root,
+            PAGE_INDICATOR_ID as u16,
+            Prop::Text,
+            Value::Text(page_text),
+        );
+    }
+
     page::sync_rects(gui, root, |id| {
         let id = i32::from(id);
+        if id == PAGE_INDICATOR_ID {
+            return paginated.then_some(layout.page_text);
+        }
+        if id == EMPTY_HINT_ID {
+            return show_empty.then_some(layout.empty_hint);
+        }
+        if id == SUPERWEAPONS_TITLE_ID {
+            return on_superweapons.then_some(layout.superweapons_title);
+        }
+        if let Some(index) = superweapon_row_of_label(id) {
+            return (index < superweapon_row_count).then_some(layout.superweapon_labels[index]);
+        }
+        if let Some(index) = superweapon_row_of_slider(id) {
+            return (index < superweapon_row_count).then_some(layout.superweapon_sliders[index]);
+        }
         if let Some(slider) = GameOptionsSlider::ALL
             .into_iter()
             .find(|slider| slider_label_id(*slider) == id)
         {
-            return Some(layout.slider_label(slider));
+            return placement.slider_label_rect(slider);
         }
         match CONTROLS.into_iter().find(|control| control.id() == id)? {
-            GameOptionsControl::Slider(slider) => Some(layout.slider(slider)),
-            GameOptionsControl::Ok => Some(layout.ok),
-            GameOptionsControl::Superweapons => Some(layout.superweapons),
-            control => layout
-                .checkboxes()
-                .find(|(each, _)| *each == control)
-                .map(|(_, rect)| rect),
+            GameOptionsControl::Slider(slider) => placement.slider_rect(slider),
+            GameOptionsControl::SuperweaponsReset => {
+                on_superweapons.then_some(layout.superweapons_reset)
+            }
+            GameOptionsControl::PrevPage => show_prev.then_some(layout.prev_page),
+            GameOptionsControl::NextPage => show_next.then_some(layout.next_page),
+            control => placement.checkbox_rect(control),
         }
     });
     for slider in GameOptionsSlider::ALL {
@@ -514,7 +850,21 @@ pub fn sync(
             Value::Text(open.slider_text(slider)),
         );
     }
-    for (control, rect) in layout.checkboxes() {
+    if let Some(sw) = open.superweapons() {
+        let off = crate::i18n::tr(superweapons::OFF_LABEL);
+        let followed = superweapon_limit_text(sw.followed());
+        for index in 0..superweapons::MAX_ROWS {
+            let label = sw.rows().get(index).map_or("", |row| row.label.as_str());
+            page::set_text(gui, root, superweapon_label_id(index) as u16, Prop::Text, label);
+            let slider = superweapon_slider_id(index) as u16;
+            if let Some(node) = gui.find_id(root, i32::from(slider)) {
+                page::set_if_changed(gui, node, Prop::Pos, Value::Int(sw.slider_value(index)));
+            }
+            let text = sw.text_for(index, &off, &followed);
+            page::set_text(gui, root, slider, Prop::Text, &text);
+        }
+    }
+    for (control, rect) in placement.checkboxes() {
         let id = control.id() as u16;
         page::set(
             gui,
@@ -537,8 +887,8 @@ pub fn sync(
 }
 
 /// The pointer at `x`, `y` over the open box, which takes every press, move
-/// and release over the page: the cues to play, and true when OK came up
-/// over its own press and the box closes.
+/// and release over the page: the cues to play, and true when a press outside
+/// the popup closes the box.
 pub fn pointer(
     controller: &mut DialogController,
     state: &mut super::SkirmishShellState,
@@ -547,12 +897,17 @@ pub fn pointer(
     x: i32,
     y: i32,
 ) -> (Vec<PageCue>, bool) {
-    let (mut cues, mut close) = (Vec::new(), false);
+    let mut cues = Vec::new();
     let Some(open) = state.game_options_mut() else {
-        return (cues, close);
+        return (cues, false);
     };
     if sync(controller, open, layout).is_none() {
-        return (cues, close);
+        return (cues, false);
+    }
+    // Clicking or tapping outside the modal frame closes and saves immediately
+    // while consuming the press so controls behind the box never activate.
+    if at == super::page::Pointer::Down && !layout.dialog.contains(x, y) {
+        return (cues, true);
     }
     for event in super::page::route(controller, at, x, y) {
         match event {
@@ -569,43 +924,63 @@ pub fn pointer(
                 value,
                 final_: false,
             } => {
-                if let Some(GameOptionsControl::Slider(slider)) =
+                if let Some(index) = superweapon_row_of_slider(id.into()) {
+                    if open.set_superweapon_limit(index, value) {
+                        cues.push(PageCue::ListClick);
+                    }
+                } else if let Some(GameOptionsControl::Slider(slider)) =
                     GameOptionsControl::of_id(id.into())
                     && open.set_slider_value(slider, value)
                 {
                     cues.push(PageCue::ListClick);
                 }
             }
-            PageEvent::Activated(id) if i32::from(id) == GameOptionsControl::Ok.id() => {
-                close = true
+            PageEvent::Activated(id)
+                if i32::from(id) == GameOptionsControl::SuperweaponsReset.id() =>
+            {
+                if open.reset_superweapons() {
+                    cues.push(PageCue::ListClick);
+                }
             }
-            PageEvent::Activated(id) if i32::from(id) == GameOptionsControl::Superweapons.id() => {
-                open.open_superweapons = true
+            PageEvent::Activated(id) if i32::from(id) == GameOptionsControl::PrevPage.id() => {
+                open.prev_page();
+            }
+            PageEvent::Activated(id) if i32::from(id) == GameOptionsControl::NextPage.id() => {
+                open.next_page();
             }
             _ => {}
         }
     }
-    (cues, close)
+    (cues, false)
 }
 
-/// A key over the open box, which takes every key: true when it activated
-/// OK (Enter or Escape) and the box closes.
+/// A key over the open box: Left/Right/PageUp/PageDown turn pages when
+/// paginated; Enter or Escape closes and saves the box.
 pub fn key(
     controller: &mut DialogController,
     state: &mut super::SkirmishShellState,
     layout: &GameOptionsLayout,
     key: vera20k_gui::Key,
 ) -> bool {
-    let Some(open) = state.game_options() else {
+    let Some(open) = state.game_options_mut() else {
         return false;
     };
-    if sync(controller, open, layout).is_none() {
-        return false;
+    match key {
+        vera20k_gui::Key::Left | vera20k_gui::Key::PageUp => {
+            open.prev_page();
+            let _ = sync(controller, open, layout);
+            false
+        }
+        vera20k_gui::Key::Right | vera20k_gui::Key::PageDown => {
+            open.next_page();
+            let _ = sync(controller, open, layout);
+            false
+        }
+        vera20k_gui::Key::Escape | vera20k_gui::Key::Enter => {
+            sync(controller, open, layout).is_some()
+        }
+        _ => false,
     }
-    controller.on_input(vera20k_gui::InputEvent::Key(key));
-    let raw = controller.drain_events();
-    page::page_events(controller.gui(), raw)
-        .contains(&PageEvent::Activated(GameOptionsControl::Ok.id() as u16))
 }
 
 /// The box's control under the pointer, for its status help.
@@ -623,12 +998,69 @@ pub struct GameOptionsLayout {
     pub tech_level: RectPx,
     pub upgrade_crate_limit_label: RectPx,
     pub upgrade_crate_limit: RectPx,
-    /// [`GameOptionsControl::CHECKBOXES`]' rects, in that order.
+    /// [`GameOptionsControl::CHECKBOXES`]' canonical default rects below 2 sliders.
     pub checkboxes: [RectPx; GameOptionsControl::CHECKBOXES.len()],
-    pub ok: RectPx,
-    /// The button that opens the Superweapons page.
-    pub superweapons: RectPx,
+    /// Canonical default checkboxes tightened directly below 1 top slider (e.g. Default profile).
+    one_slider_canonical_checkboxes: [RectPx; GameOptionsControl::CHECKBOXES.len()],
+    /// Wide single-column checkbox rects used when a page with 2+ sliders shows 5 or fewer checkboxes.
+    single_column_checkboxes: [RectPx; 5],
+    /// Two-column checkbox grid (`left(0..5)`, `right(0..5)`) below 2+ sliders.
+    two_column_checkboxes: [RectPx; CHECKBOXES_PER_PAGE],
+    /// Wide single-column checkbox rects directly below 1 top slider.
+    one_slider_single_column_checkboxes: [RectPx; 5],
+    /// Two-column checkbox grid directly below 1 top slider.
+    one_slider_two_column_checkboxes: [RectPx; CHECKBOXES_PER_PAGE],
+    /// Top-aligned single-column checkbox rects for sliderless pages (e.g. Classic YR / Page 2).
+    top_single_column_checkboxes: [RectPx; 5],
+    /// Top-aligned two-column checkbox rects for sliderless pages.
+    top_two_column_checkboxes: [RectPx; CHECKBOXES_PER_PAGE],
+    /// Canonical checkboxes top-aligned when all 10 default checkboxes appear with 0 sliders.
+    top_canonical_checkboxes: [RectPx; GameOptionsControl::CHECKBOXES.len()],
+    /// Centered message shown when a profile hides every control.
+    pub empty_hint: RectPx,
+    /// Inline Superweapons page title, row labels, row sliders, and top-right Reset button.
+    pub superweapons_title: RectPx,
+    pub superweapon_labels: [RectPx; superweapons::MAX_ROWS],
+    pub superweapon_sliders: [RectPx; superweapons::MAX_ROWS],
+    pub superweapons_reset: RectPx,
+    pub prev_page: RectPx,
+    pub page_text: RectPx,
+    pub next_page: RectPx,
     pub scale: ShellScale,
+}
+
+/// Resolved widget rects for one open [`GameOptionsBox`] page.
+#[derive(Debug, Clone, Default)]
+pub struct PagePlacement {
+    sliders: Vec<(GameOptionsSlider, RectPx, RectPx)>,
+    checkboxes: Vec<(GameOptionsControl, RectPx)>,
+}
+
+impl PagePlacement {
+    pub fn slider_rect(&self, slider: GameOptionsSlider) -> Option<RectPx> {
+        self.sliders
+            .iter()
+            .find(|(each, _, _)| *each == slider)
+            .map(|(_, track, _)| *track)
+    }
+
+    pub fn slider_label_rect(&self, slider: GameOptionsSlider) -> Option<RectPx> {
+        self.sliders
+            .iter()
+            .find(|(each, _, _)| *each == slider)
+            .map(|(_, _, label)| *label)
+    }
+
+    pub fn checkbox_rect(&self, control: GameOptionsControl) -> Option<RectPx> {
+        self.checkboxes
+            .iter()
+            .find(|(each, _)| *each == control)
+            .map(|(_, rect)| *rect)
+    }
+
+    pub fn checkboxes(&self) -> impl Iterator<Item = (GameOptionsControl, RectPx)> + '_ {
+        self.checkboxes.iter().copied()
+    }
 }
 
 impl GameOptionsLayout {
@@ -636,10 +1068,9 @@ impl GameOptionsLayout {
     /// Game Options (`MultiplayerSetupLayout::move_options_into_popup`): the
     /// shell's 451x326 menu box on the page's content, the sliders' labels
     /// and sliders in the room's two columns, gamemd's session checkboxes
-    /// on the left with Pathfinding below, and the rest on the right (No Harvester
-    /// Auto-Attack first, in the wider column its label needs, and Fix
-    /// Original Gameplay Bugs last), the Upgrade Crate Limit slider below
-    /// both columns, and OK in the room's place.
+    /// on the left with Pathfinding below, the rest on the right, the Upgrade
+    /// Crate Limit slider below both columns when all 3 sliders are shown, and
+    /// a clean bottom pager bar when multiple pages are active.
     pub fn over(page: &SkirmishShellLayout) -> Self {
         let scale = page.content_scale();
         // The retail page sits in its own window; a fitted one is the
@@ -655,6 +1086,20 @@ impl GameOptionsLayout {
         };
         let left = |row: i32| popup(24, 92 + 22 * row, 185, 17);
         let right = |row: i32| popup(215, 92 + 22 * row, 226, 17);
+        let wide = |row: i32| popup(24, 92 + 22 * row, 403, 17);
+        let mid_left = |row: i32| popup(24, 66 + 22 * row, 185, 17);
+        let mid_right = |row: i32| popup(215, 66 + 22 * row, 226, 17);
+        let mid_wide = |row: i32| popup(24, 66 + 22 * row, 403, 17);
+        let top_left = |row: i32| popup(24, 32 + 22 * row, 185, 17);
+        let top_right = |row: i32| popup(215, 32 + 22 * row, 226, 17);
+        let top_wide = |row: i32| popup(24, 32 + 22 * row, 403, 17);
+        let mut superweapon_labels = [popup(0, 0, 0, 0); superweapons::MAX_ROWS];
+        let mut superweapon_sliders = [popup(0, 0, 0, 0); superweapons::MAX_ROWS];
+        for index in 0..superweapons::MAX_ROWS {
+            let y = 48 + 22 * index as i32;
+            superweapon_labels[index] = popup(24, y, 200, 17);
+            superweapon_sliders[index] = popup(230, y - 2, 129, 21);
+        }
         Self {
             dialog: popup(0, 0, menu.w, menu.h),
             superweapon_limit_label: popup(24, 32, 185, 17),
@@ -675,10 +1120,143 @@ impl GameOptionsLayout {
                 right(4),
                 left(4),
             ],
-            ok: popup(276, 292, 124, 24),
-            superweapons: popup(24, 292, 160, 24),
+            one_slider_canonical_checkboxes: [
+                mid_left(0),
+                mid_left(1),
+                mid_left(2),
+                mid_left(3),
+                mid_right(0),
+                mid_right(1),
+                mid_right(2),
+                mid_right(3),
+                mid_right(4),
+                mid_left(4),
+            ],
+            single_column_checkboxes: [wide(0), wide(1), wide(2), wide(3), wide(4)],
+            two_column_checkboxes: [
+                left(0),
+                left(1),
+                left(2),
+                left(3),
+                left(4),
+                right(0),
+                right(1),
+                right(2),
+                right(3),
+                right(4),
+            ],
+            one_slider_single_column_checkboxes: [
+                mid_wide(0),
+                mid_wide(1),
+                mid_wide(2),
+                mid_wide(3),
+                mid_wide(4),
+            ],
+            one_slider_two_column_checkboxes: [
+                mid_left(0),
+                mid_left(1),
+                mid_left(2),
+                mid_left(3),
+                mid_left(4),
+                mid_right(0),
+                mid_right(1),
+                mid_right(2),
+                mid_right(3),
+                mid_right(4),
+            ],
+            top_single_column_checkboxes: [
+                top_wide(0),
+                top_wide(1),
+                top_wide(2),
+                top_wide(3),
+                top_wide(4),
+            ],
+            top_two_column_checkboxes: [
+                top_left(0),
+                top_left(1),
+                top_left(2),
+                top_left(3),
+                top_left(4),
+                top_right(0),
+                top_right(1),
+                top_right(2),
+                top_right(3),
+                top_right(4),
+            ],
+            top_canonical_checkboxes: [
+                top_left(0),
+                top_left(1),
+                top_left(2),
+                top_left(3),
+                top_right(0),
+                top_right(1),
+                top_right(2),
+                top_right(3),
+                top_right(4),
+                top_left(4),
+            ],
+            empty_hint: popup(24, 146, 403, 36),
+            superweapons_title: popup(24, 20, 260, 20),
+            superweapon_labels,
+            superweapon_sliders,
+            // Top-right beside the Superweapons heading so it never shares the
+            // Next button's bottom-right rect (prevents accidental double-click resets).
+            superweapons_reset: popup(299, 16, 128, 24),
+            prev_page: popup(24, 288, 128, 24),
+            page_text: popup(156, 292, 139, 17),
+            next_page: popup(299, 288, 128, 24),
             scale,
         }
+    }
+
+    /// Compute visible slider and checkbox rects for `open`'s active page.
+    pub fn placement_for(&self, open: &GameOptionsBox) -> PagePlacement {
+        let mut out = PagePlacement::default();
+        if open.on_superweapons_page() {
+            return out;
+        }
+        let slider_slots = [
+            (self.superweapon_limit, self.superweapon_limit_label),
+            (self.tech_level, self.tech_level_label),
+            (self.upgrade_crate_limit, self.upgrade_crate_limit_label),
+        ];
+        let sliders = open.page_sliders();
+        let slider_count = sliders.len();
+        for (index, slider) in sliders.into_iter().enumerate() {
+            if let Some(&(track, label)) = slider_slots.get(index) {
+                out.sliders.push((slider, track, label));
+            }
+        }
+        let checkboxes = open.page_checkboxes();
+        if open.page() == 0 && checkboxes.as_slice() == GameOptionsControl::CHECKBOXES {
+            let slots = match slider_count {
+                0 => &self.top_canonical_checkboxes,
+                1 => &self.one_slider_canonical_checkboxes,
+                _ => &self.checkboxes,
+            };
+            for (control, &rect) in GameOptionsControl::CHECKBOXES.into_iter().zip(slots.iter()) {
+                out.checkboxes.push((control, rect));
+            }
+        } else if checkboxes.len() <= self.single_column_checkboxes.len() {
+            let slots = match slider_count {
+                0 => &self.top_single_column_checkboxes,
+                1 => &self.one_slider_single_column_checkboxes,
+                _ => &self.single_column_checkboxes,
+            };
+            for (control, &rect) in checkboxes.into_iter().zip(slots.iter()) {
+                out.checkboxes.push((control, rect));
+            }
+        } else {
+            let slots = match slider_count {
+                0 => &self.top_two_column_checkboxes,
+                1 => &self.one_slider_two_column_checkboxes,
+                _ => &self.two_column_checkboxes,
+            };
+            for (control, &rect) in checkboxes.into_iter().zip(slots.iter()) {
+                out.checkboxes.push((control, rect));
+            }
+        }
+        out
     }
 
     /// Each checkbox with its rect.
@@ -746,9 +1324,9 @@ mod tests {
     fn pathfinder_checkbox_starts_checked_and_toggles_from_its_lamp_or_label() {
         let mut open = Open::new(MatchRules::default());
         let control = GameOptionsControl::Pathfinding;
-        let (_, rect) = layout()
-            .checkboxes()
-            .find(|&(key, _)| key == control)
+        let rect = layout()
+            .placement_for(open.1.game_options().unwrap())
+            .checkbox_rect(control)
             .unwrap();
         assert!(open.rules().checked(control));
         for (dx, dy, enabled) in [
@@ -788,11 +1366,19 @@ mod tests {
                 .map(|(_, rect)| rect)
                 .unwrap()
         };
-        let bar = layout.superweapon_limit;
-        let mut open = Open::new(MatchRules {
-            superweapon_limit: 6,
-            ..Default::default()
-        });
+        let mut state = SkirmishShellState::default();
+        state.set_game_options(Some(GameOptionsBox::with_visible(
+            MatchRules {
+                superweapon_limit: 6,
+                ..Default::default()
+            },
+            SkirmishControlKey::ALL.to_vec(),
+        )));
+        let mut open = Open(DialogController::default(), state);
+        let bar = layout
+            .placement_for(open.1.game_options().unwrap())
+            .slider_rect(GameOptionsSlider::SuperweaponLimit)
+            .unwrap();
         let row = bar.y + bar.h - 4;
         assert_eq!(open.mouse_down(bar.x + 1, row), [PageCue::ListClick]);
         assert_eq!(open.rules().superweapon_limit, 0);
@@ -840,12 +1426,20 @@ mod tests {
     #[test]
     fn the_box_sets_the_session_options() {
         let layout = layout();
-        let mut open = Open::new(MatchRules {
-            short_game: true,
-            ..Default::default()
-        });
+        let mut state = SkirmishShellState::default();
+        state.set_game_options(Some(GameOptionsBox::with_visible(
+            MatchRules {
+                short_game: true,
+                ..Default::default()
+            },
+            SkirmishControlKey::ALL.to_vec(),
+        )));
+        let mut open = Open(DialogController::default(), state);
         assert_eq!(open.rules().session.tech_level, 10);
-        let bar = layout.tech_level;
+        let bar = layout
+            .placement_for(open.1.game_options().unwrap())
+            .slider_rect(GameOptionsSlider::TechLevel)
+            .unwrap();
         let row = bar.y + bar.h - 4;
         open.at(Pointer::Move, bar.x + 1, row);
         assert_eq!(
@@ -889,9 +1483,12 @@ mod tests {
                 .iter()
                 .all(|rect| rect.y + rect.h <= layout.upgrade_crate_limit.y)
         );
-        let bar = layout.upgrade_crate_limit;
-        let row = bar.y + bar.h - 4;
         let mut open = Open::new(MatchRules::default());
+        let bar = layout
+            .placement_for(open.1.game_options().unwrap())
+            .slider_rect(GameOptionsSlider::UpgradeCrateLimit)
+            .unwrap();
+        let row = bar.y + bar.h - 4;
         open.at(Pointer::Move, bar.x + 1, row);
         assert_eq!(
             hovered(open.0.gui()),
@@ -907,16 +1504,241 @@ mod tests {
         assert_eq!(open.rules().session.upgrade_crate_limit, 0);
     }
 
-    /// OK closes the box only when the press and the release are both on it.
+    /// Clicking outside the popup frame or pressing Escape/Enter closes the box.
     #[test]
-    fn ok_closes_only_on_a_release_over_its_own_press() {
-        let ok = layout().ok;
+    fn clicking_outside_or_pressing_escape_or_enter_closes_the_box() {
+        let box_rect = layout().dialog;
         let mut open = Open::new(MatchRules::default());
-        assert_eq!(open.mouse_down(ok.x + 2, ok.y + 2), [PageCue::Button]);
-        assert!(!open.mouse_up(ok.x - 2, ok.y + 2));
-        open.mouse_down(ok.x - 2, ok.y + 2);
-        assert!(!open.mouse_up(ok.x + 2, ok.y + 2));
-        open.mouse_down(ok.x + 2, ok.y + 2);
-        assert!(open.mouse_up(ok.x + 2, ok.y + 2));
+        // Pressing inside blank area of the dialog keeps it open.
+        assert!(!open.at(Pointer::Down, box_rect.x + 6, box_rect.y + 6).1);
+        assert!(!open.at(Pointer::Up, box_rect.x + 6, box_rect.y + 6).1);
+        // Pressing outside the dialog closes immediately.
+        assert!(open.at(Pointer::Down, box_rect.x - 10, box_rect.y + 10).1);
+        assert!(key(&mut open.0, &mut open.1, &layout(), vera20k_gui::Key::Escape));
+        assert!(key(&mut open.0, &mut open.1, &layout(), vera20k_gui::Key::Enter));
+    }
+
+    #[test]
+    fn classic_visibility_hides_unpinned_controls_and_stays_single_page() {
+        let mut state = SkirmishShellState::default();
+        state.set_game_options(Some(GameOptionsBox::with_visible(
+            MatchRules::default(),
+            SkirmishControlKey::CLASSIC_VISIBLE.to_vec(),
+        )));
+        let mut open = Open(DialogController::default(), state);
+        let layout = layout();
+        assert_eq!(open.1.game_options().unwrap().page_count(), 1);
+        let placement = layout.placement_for(open.1.game_options().unwrap());
+        // Classic preset hides TechLevel and SuperweaponLimit sliders, showing 5 checkboxes.
+        assert!(
+            placement
+                .slider_rect(GameOptionsSlider::TechLevel)
+                .is_none()
+        );
+        assert!(
+            placement
+                .slider_rect(GameOptionsSlider::SuperweaponLimit)
+                .is_none()
+        );
+        assert!(
+            placement
+                .checkbox_rect(GameOptionsControl::Bases)
+                .is_some()
+        );
+        assert!(
+            placement
+                .checkbox_rect(GameOptionsControl::TerrainDeformation)
+                .is_none()
+        );
+        // Clicking the hidden TerrainDeformation position must not toggle it.
+        let hidden = layout
+            .checkboxes()
+            .find(|(c, _)| *c == GameOptionsControl::TerrainDeformation)
+            .unwrap()
+            .1;
+        let check = checkbox_icon_rect(hidden, layout.scale);
+        open.mouse_down(check.x + 2, check.y + 2);
+        open.mouse_up(check.x + 2, check.y + 2);
+        assert!(!open.rules().terrain_deformation);
+
+        // Single-page layouts without SuperweaponLimit hide Previous, Next, Page X / Y,
+        // and all Superweapons page controls completely.
+        let root = open.0.root_in(DIALOG).unwrap();
+        let gui = open.0.gui();
+        for hidden_id in [
+            GameOptionsControl::PrevPage.id(),
+            GameOptionsControl::NextPage.id(),
+            GameOptionsControl::SuperweaponsReset.id(),
+            PAGE_INDICATOR_ID,
+            SUPERWEAPONS_TITLE_ID,
+            superweapon_label_id(0),
+            superweapon_slider_id(0),
+        ] {
+            let node = gui.find_id(root, hidden_id).unwrap();
+            assert_eq!(gui.get(node, Prop::Visible).unwrap(), Some(&Value::Bool(false)));
+        }
+    }
+
+    #[test]
+    fn sandbox_visibility_paginates_across_three_pages_with_superweapons_on_page_3() {
+        let entries = vec![
+            ("NukeSpecial".to_string(), "Nuclear Missile".to_string()),
+            ("IronCurtainSpecial".to_string(), "Iron Curtain".to_string()),
+        ];
+        let sw_page = SuperweaponPage::new(&entries, &std::collections::BTreeMap::new(), 0);
+        let mut state = SkirmishShellState::default();
+        state.set_game_options(Some(GameOptionsBox::with_visible_and_superweapons(
+            MatchRules::default(),
+            SkirmishControlKey::ALL.to_vec(),
+            Some(sw_page),
+        )));
+        let mut open = Open(DialogController::default(), state);
+        let layout = layout();
+        assert_eq!(open.1.game_options().unwrap().page_count(), 3);
+        assert_eq!(open.1.game_options().unwrap().page(), 0);
+        assert!(!open.1.game_options().unwrap().on_superweapons_page());
+
+        // On page 1 of 3, Previous & Superweapons controls are hidden and Next is visible.
+        let root = sync(&mut open.0, open.1.game_options().unwrap(), &layout).unwrap();
+        for (id, expected) in [
+            (GameOptionsControl::PrevPage.id(), false),
+            (GameOptionsControl::NextPage.id(), true),
+            (GameOptionsControl::SuperweaponsReset.id(), false),
+            (SUPERWEAPONS_TITLE_ID, false),
+            (superweapon_slider_id(0), false),
+        ] {
+            let node = open.0.gui().find_id(root, id).unwrap();
+            assert_eq!(
+                open.0.gui().get(node, Prop::Visible).unwrap(),
+                Some(&Value::Bool(expected)),
+                "page 1 visibility mismatch for id {id}"
+            );
+        }
+
+        // Adjust global Superweapon Limit on page 1 and verify untouched rows on page 3 follow it.
+        let sw_bar = layout
+            .placement_for(open.1.game_options().unwrap())
+            .slider_rect(GameOptionsSlider::SuperweaponLimit)
+            .unwrap();
+        let sw_row = sw_bar.y + sw_bar.h - 4;
+        open.mouse_down(sw_bar.x + sw_bar.w - 51, sw_row);
+        open.mouse_up(sw_bar.x + sw_bar.w - 51, sw_row);
+        assert_eq!(open.rules().superweapon_limit, SUPERWEAPON_LIMIT_MAX);
+
+        // Click Next to reach page 2 of 3 (OriginalAi, BuildingProductionQueue, AutoRepair).
+        open.mouse_down(layout.next_page.x + 5, layout.next_page.y + 5);
+        open.mouse_up(layout.next_page.x + 5, layout.next_page.y + 5);
+        assert_eq!(open.1.game_options().unwrap().page(), 1);
+        assert!(!open.1.game_options().unwrap().on_superweapons_page());
+
+        // On page 2 of 3, both Previous and Next are visible while Superweapons stays hidden.
+        let root = sync(&mut open.0, open.1.game_options().unwrap(), &layout).unwrap();
+        for (id, expected) in [
+            (GameOptionsControl::PrevPage.id(), true),
+            (GameOptionsControl::NextPage.id(), true),
+            (GameOptionsControl::SuperweaponsReset.id(), false),
+            (SUPERWEAPONS_TITLE_ID, false),
+        ] {
+            let node = open.0.gui().find_id(root, id).unwrap();
+            assert_eq!(
+                open.0.gui().get(node, Prop::Visible).unwrap(),
+                Some(&Value::Bool(expected)),
+                "page 2 visibility mismatch for id {id}"
+            );
+        }
+
+        let placement = layout.placement_for(open.1.game_options().unwrap());
+        for control in [
+            GameOptionsControl::OriginalAi,
+            GameOptionsControl::BuildingProductionQueue,
+            GameOptionsControl::AutoRepair,
+        ] {
+            let rect = placement.checkbox_rect(control).unwrap();
+            let check = checkbox_icon_rect(rect, layout.scale);
+            open.mouse_down(check.x + 2, check.y + 2);
+            open.mouse_up(check.x + 2, check.y + 2);
+        }
+        assert!(open.rules().original_ai);
+        assert!(open.rules().building_production_queue);
+        assert!(open.rules().auto_repair);
+
+        // Click Next again to reach page 3 of 3 (Superweapons).
+        open.mouse_down(layout.next_page.x + 5, layout.next_page.y + 5);
+        open.mouse_up(layout.next_page.x + 5, layout.next_page.y + 5);
+        assert_eq!(open.1.game_options().unwrap().page(), 2);
+        assert!(open.1.game_options().unwrap().on_superweapons_page());
+        assert_eq!(
+            open.1.game_options().unwrap().superweapons().unwrap().followed(),
+            SUPERWEAPON_LIMIT_MAX
+        );
+
+        // On page 3 of 3, Previous, Superweapons title, Reset, and active rows are visible;
+        // Next, regular checkboxes, and unused superweapon rows stay hidden.
+        let root = sync(&mut open.0, open.1.game_options().unwrap(), &layout).unwrap();
+        for (id, expected) in [
+            (GameOptionsControl::PrevPage.id(), true),
+            (GameOptionsControl::NextPage.id(), false),
+            (GameOptionsControl::SuperweaponsReset.id(), true),
+            (SUPERWEAPONS_TITLE_ID, true),
+            (superweapon_label_id(0), true),
+            (superweapon_slider_id(0), true),
+            (superweapon_label_id(1), true),
+            (superweapon_slider_id(1), true),
+            (superweapon_label_id(2), false),
+            (superweapon_slider_id(2), false),
+            (GameOptionsControl::OriginalAi.id(), false),
+        ] {
+            let node = open.0.gui().find_id(root, id).unwrap();
+            assert_eq!(
+                open.0.gui().get(node, Prop::Visible).unwrap(),
+                Some(&Value::Bool(expected)),
+                "page 3 visibility mismatch for id {id}"
+            );
+        }
+
+        // Drag row 0 slider to Off (0), then click Reset to return to global limit.
+        let row0_bar = layout.superweapon_sliders[0];
+        let row0_y = row0_bar.y + row0_bar.h - 4;
+        open.mouse_down(row0_bar.x + 1, row0_y);
+        open.mouse_up(row0_bar.x + 1, row0_y);
+        assert_eq!(
+            open.1.game_options().unwrap().superweapons().unwrap().row_value(0),
+            Some(0)
+        );
+        open.mouse_down(layout.superweapons_reset.x + 5, layout.superweapons_reset.y + 5);
+        open.mouse_up(layout.superweapons_reset.x + 5, layout.superweapons_reset.y + 5);
+        assert!(
+            open.1.game_options().unwrap().superweapons().unwrap().values().is_empty()
+        );
+
+        // Superweapons Reset does not overlap Next (prevents accidental double-click resets).
+        assert_ne!(layout.superweapons_reset, layout.next_page);
+
+        // Keyboard paging turns pages cleanly without closing the box (currently on page 2).
+        assert!(!key(&mut open.0, &mut open.1, &layout, vera20k_gui::Key::Left));
+        assert_eq!(open.1.game_options().unwrap().page(), 1);
+        assert!(!key(&mut open.0, &mut open.1, &layout, vera20k_gui::Key::PageUp));
+        assert_eq!(open.1.game_options().unwrap().page(), 0);
+        assert!(!key(&mut open.0, &mut open.1, &layout, vera20k_gui::Key::Right));
+        assert_eq!(open.1.game_options().unwrap().page(), 1);
+        assert!(!key(&mut open.0, &mut open.1, &layout, vera20k_gui::Key::PageDown));
+        assert_eq!(open.1.game_options().unwrap().page(), 2);
+    }
+
+    #[test]
+    fn empty_visibility_shows_fallback_hint_instead_of_blank_box() {
+        let mut state = SkirmishShellState::default();
+        state.set_game_options(Some(GameOptionsBox::with_visible(
+            MatchRules::default(),
+            Vec::new(),
+        )));
+        let mut controller = DialogController::default();
+        let layout = layout();
+        let root = sync(&mut controller, state.game_options().unwrap(), &layout).unwrap();
+        let node = controller.gui().find_id(root, EMPTY_HINT_ID).unwrap();
+        assert_eq!(
+            controller.gui().get(node, Prop::Visible).unwrap(),
+            Some(&Value::Bool(true))
+        );
     }
 }

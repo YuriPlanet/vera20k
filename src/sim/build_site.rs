@@ -460,8 +460,11 @@ pub(crate) fn flush_for_placement(
         if overlay.is_some_and(|overlay| !(wall_tower && overlay == OVERLAY_GAWALL)) {
             return Flush::Blocked;
         }
-        let Some(first) =
-            cell_objects(occupancy, terrain_objects, (rx, ry), MovementLayer::Ground).next()
+        let Some(first) = cell_objects(occupancy, terrain_objects, (rx, ry), MovementLayer::Ground)
+            .find(|member| {
+                !matches!(member, CellObjectMember::Terrain(_))
+                    || buildable_terrain_bits_at(terrain_objects, rules, interner, rx, ry).is_none()
+            })
         else {
             continue;
         };
@@ -514,6 +517,44 @@ pub(crate) fn flush_for_placement(
 
 /// The type-specific object tests before the playfield test
 /// (`0x0047C638..0x0047C866`).
+/// Phobos `CanBeBuiltOn` reduced to the raw occupation bits a buildable
+/// Terrain object owns in one cell. `None` means no live object or the type
+/// refuses placement.
+fn buildable_terrain_bits_at(
+    terrain_objects: &TerrainObjectStore,
+    rules: &RuleSet,
+    interner: &StringInterner,
+    rx: u16,
+    ry: u16,
+) -> Option<u8> {
+    if !rules.phobos() {
+        return None;
+    }
+    // `CellClass_CanThisExistHere_IgnoreSomething` walks the full FirstObject
+    // chain, so a second, non-buildable Terrain still refuses the cell even
+    // when the head type is buildable. The returned mask is the OR of the live
+    // buildable members' occupy bits; `Some(0)` remains a valid passable+
+    // buildable cell.
+    let mut bits = 0u8;
+    let mut found = false;
+    for id in terrain_objects.members_at((rx, ry)) {
+        let Some(object) = terrain_objects.get(id).filter(|object| object.is_live()) else {
+            continue;
+        };
+        found = true;
+        let terrain_type =
+            rules.terrain_object_type_case_insensitive(interner.resolve(object.type_ref()))?;
+        if !terrain_type.can_be_built_on(
+            rules.general.tibtree_can_be_built_on,
+            rules.general.terrain_can_be_built_on,
+        ) {
+            return None;
+        }
+        bits |= crate::sim::terrain_object::terrain_raw_occupation_mask(object.occupation_bits());
+    }
+    found.then_some(bits)
+}
+
 fn objects_admit(
     occupancy: &OccupancyGrid,
     raw_occupation: &RawCellOccupationGrid,
@@ -556,18 +597,37 @@ fn objects_admit(
         CellObjectMember::Terrain(_) => None,
     };
     let is_terrain = |member: &CellObjectMember| matches!(member, CellObjectMember::Terrain(_));
+    // Phobos `CanBeBuiltOn` (MapClass_IsAreaFree 0x586780): a buildable
+    // Terrain does not block the placement, and the finite terrain bits it
+    // set in the raw plane are not part of the building's clearance test.
+    // `Some(0)` is meaningful: a passable buildable Terrain has no occupy bit
+    // left but must still be admitted.
+    let buildable_terrain_bits = match cell {
+        NativeCellIdentity::Real(index) => buildable_terrain_bits_at(
+            terrain_objects,
+            rules,
+            interner,
+            terrain.cells()[index].rx,
+            terrain.cells()[index].ry,
+        ),
+        NativeCellIdentity::Dummy => None,
+    };
     let occupation_clear = || {
         let key = RawCellKey::from_native(terrain, cell);
         raw_occupation.bits_at(key, MovementLayer::Ground)
             & !lifted_bits
+            & !buildable_terrain_bits.unwrap_or(0)
             & OCCUPATION_INFANTRY_OR_VEHICLE
             == 0
     };
+    let terrain_allowed =
+        |member: &CellObjectMember| is_terrain(member) && buildable_terrain_bits.is_some();
     if ty.laser_fence {
         // 0x0047C640..0x0047C69E: no Building, then no Terrain, in the list.
-        !members
-            .iter()
-            .any(|member| category(member) == Some(EntityCategory::Structure) || is_terrain(member))
+        !members.iter().any(|member| {
+            category(member) == Some(EntityCategory::Structure)
+                || (is_terrain(member) && !terrain_allowed(member))
+        })
     } else if ty.laser_fence_post || ty.gate {
         // 0x0047C7C8..0x0047C851: the first Aircraft in the list, else the
         // nearest Techno, else the first Terrain. Only a LaserFence building
@@ -591,7 +651,12 @@ fn objects_admit(
                 )
                 .map(CellObjectMember::Entity)
             })
-            .or_else(|| members.iter().find(|member| is_terrain(member)).copied());
+            .or_else(|| {
+                members
+                    .iter()
+                    .find(|member| is_terrain(member) && !terrain_allowed(member))
+                    .copied()
+            });
         match blocker {
             None => occupation_clear(),
             Some(CellObjectMember::Entity(id)) => {
@@ -619,7 +684,7 @@ fn objects_admit(
         // 0x0047C701..0x0047C866: no Aircraft, no Techno at all (Find_Nearest
         // answers one whenever the list holds any), no Terrain, and neither
         // infantry nor a vehicle holds the cell's occupation bits.
-        members.is_empty() && occupation_clear()
+        members.iter().all(terrain_allowed) && occupation_clear()
     }
 }
 

@@ -664,19 +664,32 @@ impl RulesPassProcessor {
                             // against the registry as it stands at this point.
                             // Move the state out to read it through the
                             // registry's immutable lookups.
+                            let destroy_anim = crate::rules::phobos_switch::phobos_read(|| {
+                                self.resolve_existing_list_from(
+                                    &raw,
+                                    "DestroyAnim",
+                                    RulesTypeFamily::Animation,
+                                    2048,
+                                )
+                            });
                             let mut state = self.family_mut(family)[index]
                                 .terrain_type_read_state
                                 .take()
                                 .expect("the Terrain read pass above retained its state");
-                            state.read_phobos_pass(&raw, |name| {
-                                self.find_existing(RulesTypeFamily::Particle, name).map(
-                                    |particle| {
-                                        self.families[&RulesTypeFamily::Particle][particle]
-                                            .native_stored_id
-                                            .clone()
-                                    },
-                                )
-                            });
+                            state.read_phobos_pass(
+                                &raw,
+                                |name| {
+                                    self.find_existing(RulesTypeFamily::Particle, name).map(
+                                        |particle| {
+                                            self.families[&RulesTypeFamily::Particle][particle]
+                                                .native_stored_id
+                                                .clone()
+                                        },
+                                    )
+                                },
+                                destroy_anim,
+                                |name| fixed_sounds.get(name).map(|entry| entry.id.clone()),
+                            );
                             self.family_mut(family)[index].terrain_type_read_state = Some(state);
                         }
                     }

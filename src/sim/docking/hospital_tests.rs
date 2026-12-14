@@ -178,16 +178,100 @@ fn retail_hospital_heal_sound_is_delivered_before_the_patient_leaves_cargo() {
         repair(&mut sim, &mut heard);
         FrameEffects::for_sound(&mut heard).flush_sound(|| sim.client_world(), &rules);
         let building = sim.entities().get(hospital).unwrap();
-        assert_eq!(
-            sim.entities().health(patient).unwrap().current(),
-            health
-        );
+        assert_eq!(sim.entities().health(patient).unwrap().current(), health);
         assert_eq!(heard.heals.get(), cues);
         assert_eq!(building.passenger_role().passenger_count(), cargo);
     }
 }
 
-/// Original RA2 leaves Hospital Ammo=0 (unlimited healing) and offers a
+/// `Units.RepairRate` replaces the Hospital's stock `IRepairRate` threshold:
+/// a 0.1-minute rate releases the patient near 90 frames instead of the
+/// authored `IRepairRate=0` doing so immediately.
+#[test]
+fn hospital_units_repair_rate_controls_the_release_threshold() {
+    let ini = "[General]\nIRepairRate=0\nIRepairStep=1\n\
+               [InfantryTypes]\n0=E1\n[BuildingTypes]\n0=HOSP\n\
+               [E1]\nStrength=100\nSpeed=4\n\
+               [HOSP]\nStrength=800\nHospital=yes\nAmmo=2\nInitialAmmo=2\n\
+               Units.RepairRate=0.1\n[General]\nPhobos=yes\n";
+    let rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(ini)).unwrap();
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x44b939);
+    intern_rule_type_ids(&mut sim.interner, &rules);
+    sim.resolve_type_handles(&rules);
+    let hospital = sim
+        .spawn_object("HOSP", "Americans", 20, 10, 0, &rules)
+        .unwrap();
+    let patient = sim
+        .spawn_object("E1", "Americans", 12, 10, 0, &rules)
+        .unwrap();
+    let strength = rules.object("E1").unwrap().strength;
+    sim.substrate
+        .entities
+        .health_mut(patient)
+        .unwrap()
+        .set(strength - 1);
+    assert_eq!(
+        sim.entities().health(patient).unwrap().current(),
+        strength - 1
+    );
+
+    for message in [
+        RadioMessage::CanEnter,
+        RadioMessage::Hello,
+        RadioMessage::DockNow,
+    ] {
+        assert_eq!(
+            radio::transmit(
+                &mut sim,
+                patient,
+                hospital,
+                message,
+                RadioPayload::default(),
+                &rules,
+                &mut FrameEffects::empty()
+            ),
+            RadioResponse::Roger
+        );
+    }
+    assert!(board_passenger(
+        &mut sim,
+        &rules,
+        patient,
+        hospital,
+        BoardingArm::InfantryBuilding,
+        None,
+        &mut FrameEffects::empty()
+    ));
+    assert!(sim.substrate.mission_commence_exact(hospital, 0).unwrap());
+    let mut released = None;
+    for frame in 1..=120 {
+        sim.session.set_binary_frame_for_test(frame);
+        let _ = super::hospital::mission_repair(
+            &mut sim,
+            &rules,
+            hospital,
+            None,
+            &mut FrameEffects::empty(),
+        );
+        if sim
+            .substrate
+            .entities
+            .get(hospital)
+            .unwrap()
+            .passenger_role()
+            .passenger_count()
+            == 0
+        {
+            released = Some(frame);
+            break;
+        }
+    }
+    assert!(
+        released.is_some_and(|frame| (80..=100).contains(&frame)),
+        "custom Units.RepairRate should release near the 90-frame threshold, got {released:?}"
+    );
+}
+
 /// normal infantryman an Enter action. In RA2 Mode an Ammo=0 hospital
 /// answers CAN_LOAD with ROGER; on YR the finite Ammo gate refuses.
 #[test]

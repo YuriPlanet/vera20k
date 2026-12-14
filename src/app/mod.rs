@@ -52,7 +52,6 @@ pub(crate) use vera20k_app_frontend::app::campaign_victory_plan;
 pub(crate) use vera20k_app_leaf::app::cheat_panel;
 pub(crate) use vera20k_app_input::app::cheat_panel_runtime;
 pub(crate) use vera20k_app_presentation::app::chrono_screen;
-mod cncnet;
 #[cfg(any(
     target_os = "android",
     all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
@@ -154,6 +153,7 @@ mod random_map_lifecycle_tests;
 #[cfg(all(test, tests_app))]
 mod random_map_ramp_end_tests;
 use vera20k_app_leaf::app::recent_replays;
+pub(crate) use vera20k_app_leaf::app::play_profiles;
 pub(crate) use vera20k_app_leaf::app::renderer_state;
 #[cfg(feature = "video")]
 pub(crate) use vera20k_app_leaf::app::replay_audio;
@@ -180,6 +180,7 @@ pub(crate) use vera20k_app_frontend::app::shell_menu;
 pub(crate) use vera20k_app_frontend::app::shell_mod_import;
 pub(crate) use vera20k_app_frontend::app::shell_mods;
 pub(crate) use vera20k_app_frontend::app::shell_movies_credits;
+pub(crate) use vera20k_app_frontend::app::shell_play_profiles;
 pub(crate) use vera20k_app_online::app::shell_network_setup;
 pub(crate) use vera20k_app_frontend::app::shell_random_map;
 pub(crate) use vera20k_app_leaf::app::shell_route;
@@ -193,6 +194,7 @@ pub(crate) use vera20k_app_online::app::shell_wol;
 pub(crate) mod shell_wol_driver;
 pub(crate) use vera20k_app_presentation::app::sidebar_projection;
 pub(crate) use vera20k_app_leaf::app::spawn_frame_cost;
+mod spawn_launch;
 pub(crate) mod spawn_probe;
 pub(crate) mod start_probe;
 pub(crate) use vera20k_app_services::app::spawn_room;
@@ -265,7 +267,7 @@ pub struct App {
     /// Retained until `resumed()` so the profile's pre-window Video read can
     /// use the command-line screen fields as its current-value defaults.
     startup_options: crate::app::frontend::startup_options::RetailStartupOptions,
-    spawn_request: Option<crate::app::frontend::cncnet_spawn::SpawnRequest>,
+    spawn_request: Option<crate::app::frontend::spawn_ini::SpawnRequest>,
     /// `-SPAWN`: where the launch result is written (docs/en/spawn.md).
     spawn_result_path: Option<std::path::PathBuf>,
     /// `-SPAWN` refused for its `ExpectedRulesDigest`: this game's rules

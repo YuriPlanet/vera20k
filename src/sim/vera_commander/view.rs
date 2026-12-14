@@ -328,7 +328,7 @@ impl View {
         for object in entities.live_slots() {
             let ent_owner = object.owner();
             if ent_owner != owner {
-                if !fog_of_war
+                if (!fog_of_war || memory.is_some())
                     && object.category() == EntityCategory::Structure
                     && !object.status().in_limbo()
                 {
@@ -479,10 +479,11 @@ impl View {
             let cell = (entity.position.rx(), entity.position.ry());
             let allied = relations.allied(ent_owner);
             let in_sight = sight.sees(cell);
-            let explored_landmark_possible = !fog_of_war
-                && memory.is_some_and(|mem| mem.is_explored(cell) || mem.seen_frame(cell) > 0)
+            let explored_cell = memory
+                .is_some_and(|mem| mem.is_explored(cell) || mem.seen_frame(cell) > 0)
                 && !sight.in_hostile_gap(cell);
-            if !allied && !in_sight && !explored_landmark_possible {
+            let explored_tech_possible = !fog_of_war && explored_cell;
+            if !allied && !in_sight && !explored_cell {
                 return None;
             }
             let profile = profiles.get(entity.type_ref())?;
@@ -503,7 +504,14 @@ impl View {
                     seen: None,
                 });
             }
-            let known = in_sight || (landmark && explored_landmark_possible);
+            // Bridge repair huts are indestructible static neutral map structures,
+            // so remembering an explored hut (outside a hostile gap) stays fair
+            // under Fog of War and keeps `view.huts` symmetric with `reach::looked_at`.
+            // Capturable tech buildings can change owner in fog, so they stay gated
+            // on `!fog_of_war`.
+            let known = in_sight
+                || (profile.bridge_hut && explored_cell)
+                || (profile.capturable_tech && !allied && explored_tech_possible);
             if !known
                 || !crate::sim::commander_bridge::object_visible_on_known_cell(
                     sim, entity, rules, owner,

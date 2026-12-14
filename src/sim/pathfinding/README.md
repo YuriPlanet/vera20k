@@ -274,12 +274,24 @@ search can finish a segment on the marked route once it has gained 24
 cells toward the destination. If the first queue would leave the unit no
 closer, the search continues to the destination. The unit keeps its order
 and plans again as the queue runs out. A moving blocker outside the
-positioning radius costs a short wait on a partial route retry. The driver
-still pays the full avoidance cost at a nearby urgent blockage outside
-the bridge queue described above. Once a
+positioning radius costs a short wait on a partial route retry. Once a
 sparse column is close to an entrance on a long route, local search
 finishes the approach. Vehicles leaving the column no longer change
 the tail's choice of entrance just by dropping out of the scan.
+
+On an urgent retry more than eight cells from its destination, a driver
+away from bridges can queue behind a moving column instead of driving
+around the obstacle. The vehicle ahead must be advancing toward a
+different slot near the driver's own destination, with a second such
+vehicle next to it. The column then costs two jammed steps. A single
+blocker, a shorter trip or a neighbour driving the other way still pays
+the full avoidance cost outside the bridge queue described above. So does
+a column that friendly traffic is about to meet head on. The driver
+follows the line of vehicles in front of the column for up to ten of
+them. A line that ends in a free cell, or at a stopped vehicle with no
+route, still has room to move on. With any other line, and a vehicle up
+to sixteen cells ahead travelling the other way, the driver does not
+queue. Both rules count the player's own vehicles and allies'.
 
 ## Coordinated moves and corners
 
@@ -291,6 +303,22 @@ Faster drivers can ease off or catch up within their own normal movement
 budgets. A stalled vehicle stops setting the pace. The approach to a
 bridge, the deck and the final parking manoeuvre can use the full budget.
 Ordinary moves keep their own speeds.
+
+With Corridor A* enabled, a tracked or wheeled vehicle on a plain move
+[eases off](../movement/vehicle_follow.rs) when it closes on a slower
+vehicle of the same player on the same straight track, along rows,
+columns and diagonals. It reads the pace of up to three vehicles ahead,
+so the vehicles right behind a slower one slow down with it instead of
+stopping and starting. Beyond the nearest vehicle it counts only one in
+the very next cell that keeps driving straight on, so the second and
+third follower can still close up for a moment. Vehicles farther back
+still close up on the ones in front of them. The limit never adds speed.
+Turns, new destinations, the final positioning step and a stopped vehicle
+ahead keep the ordinary movement and blocked-path rules. A vehicle that
+has not been assigned to a file can merge into a bend that opens during a
+diagonal approach while it is more than half a movement queue from its
+destination. A vehicle waiting behind traffic starts following as soon as
+its lane is clearing, without asking for a new route.
 
 With Corridor A* enabled, [turn guidance](corner.rs) uses the outside
 faces of an obstacle to estimate the available lanes. The inside file

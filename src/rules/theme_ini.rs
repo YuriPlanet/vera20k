@@ -1,9 +1,11 @@
 //! Immutable Theme catalog shared by playback and trigger operand reads.
 //!
 //! Native ThemeClass::ReadINI720590/Fill720480/Scan7207F0 establish the YR
-//! prefix. Preserve the user-requested RA2 playlist extension after that prefix;
-//! [`ThemeCatalog::edition_len`] marks where it starts, so a player who picks
-//! Original YR Style can leave those songs out of the playlist.
+//! prefix. VERA appends the other edition's songs after that prefix (RA2's
+//! `THEME.INI` in Yuri's Revenge, YR's `THEMEMD.INI` in RA2 Mode);
+//! [`ThemeCatalog::edition_len`] marks where they start. They play only when
+//! the player ticks Mix Edition Playlists (`[VERA] MixEditionPlaylists=`), so
+//! by default each edition plays its own songs, as the original games do.
 //! The process audio owner selects this once after neutral archive registration;
 //! physical playback and scenario-specific side admission remain with that owner.
 
@@ -15,6 +17,17 @@ use crate::assets::{aud_file, opus_file};
 use crate::rules::ini_parser::{IniFile, IniSection};
 
 const RA2_THEME_INI_NAME: &str = "theme.ini";
+const YR_THEME_INI_NAME: &str = "thememd.ini";
+
+/// The other edition's theme INI, whose songs follow the edition's own:
+/// YR's `THEMEMD.INI` after RA2's `THEME.INI`, otherwise RA2's.
+fn other_edition_theme_ini(theme_ini: &str) -> &'static str {
+    if theme_ini.eq_ignore_ascii_case(RA2_THEME_INI_NAME) {
+        YR_THEME_INI_NAME
+    } else {
+        RA2_THEME_INI_NAME
+    }
+}
 
 /// One `[Themes]` entry (native 0x290-byte record, ctor inside `0x00720590`,
 /// reader `0x00720480`, scan `0x007207F0`).
@@ -51,12 +64,12 @@ pub struct ThemeCatalog {
     /// playback then never looks for one.
     opus_sounds: Arc<BTreeSet<String>>,
     /// How many leading entries came from the edition's own theme INI; the
-    /// rest are VERA's appended RA2 `THEME.INI` songs.
+    /// rest are the other edition's appended songs.
     edition_len: usize,
 }
 
 impl ThemeCatalog {
-    /// ReadINI720590 + Scan7207F0, then the authorized RA2 gameplay append.
+    /// ReadINI720590 + Scan7207F0, then the other edition's appended songs.
     /// Select independently so RA2 cannot replace YR lifecycle sections.
     pub fn select(assets: &AssetManager) -> Self {
         let mut opus_sounds = BTreeSet::new();
@@ -65,15 +78,16 @@ impl ThemeCatalog {
                 .map_or_else(|_| Vec::new(), |selected| catalog_from_ini(&selected.ini));
         scan_catalog_availability(&mut entries, assets, &mut opus_sounds);
         let edition_len = entries.len();
-        if let Ok(selected) = crate::rules::retail_sources::select_ini(assets, RA2_THEME_INI_NAME) {
-            let mut ra2_entries = catalog_from_ini(&selected.ini);
-            scan_catalog_availability(&mut ra2_entries, assets, &mut opus_sounds);
-            for entry in ra2_entries {
+        let other = other_edition_theme_ini(assets.ini_roots().theme());
+        if let Ok(selected) = crate::rules::retail_sources::select_ini(assets, other) {
+            let mut other_entries = catalog_from_ini(&selected.ini);
+            scan_catalog_availability(&mut other_entries, assets, &mut opus_sounds);
+            for entry in other_entries {
                 if entry.normal
                     && entry.available
                     && !entries
                         .iter()
-                        .any(|yr| yr.key.eq_ignore_ascii_case(&entry.key))
+                        .any(|existing| existing.key.eq_ignore_ascii_case(&entry.key))
                 {
                     entries.push(entry);
                 }
@@ -97,9 +111,10 @@ impl ThemeCatalog {
     }
 
     /// The entries read from the edition's own theme INI (`THEMEMD.INI` in
-    /// Yuri's Revenge), the prefix native gamemd's catalog holds. Entries past
-    /// it are the appended RA2 songs; they keep their indices either way, so
-    /// trigger operands resolve the same for every player.
+    /// Yuri's Revenge, `THEME.INI` in RA2 Mode), the prefix native's catalog
+    /// holds. Entries past it are the other edition's appended songs; they
+    /// keep their indices either way, so trigger operands resolve the same for
+    /// every player.
     pub fn edition_len(&self) -> usize {
         self.edition_len
     }
@@ -143,7 +158,7 @@ impl ThemeCatalog {
     }
 
     /// A catalog whose `appended` entries follow the edition's own, as the
-    /// RA2 songs follow `THEMEMD.INI`'s.
+    /// other edition's songs do.
     #[cfg(any(test, feature = "test-support"))]
     pub fn from_edition_and_appended_for_test(
         mut entries: Vec<ThemeEntry>,
@@ -211,7 +226,7 @@ fn scan_catalog_availability(
 pub fn missing_install_music(assets: &AssetManager) -> Vec<String> {
     let mut missing = Vec::new();
     let theme_ini = assets.ini_roots().theme();
-    for name in [theme_ini, RA2_THEME_INI_NAME] {
+    for name in [theme_ini, other_edition_theme_ini(theme_ini)] {
         let selected = match crate::rules::retail_sources::select_ini(assets, name) {
             Ok(selected) => selected,
             Err(error) => {
@@ -297,4 +312,20 @@ pub fn catalog_from_ini(ini: &IniFile) -> Vec<ThemeEntry> {
         }
     }
     entries
+}
+
+#[cfg(all(test, tests_rules_o_z))]
+mod edition_tests {
+    use super::other_edition_theme_ini;
+
+    /// Each edition appends the other's songs: RA2 after YR, YR after RA2.
+    #[test]
+    fn each_edition_appends_the_other_editions_theme_ini() {
+        assert_eq!(other_edition_theme_ini("thememd.ini"), "theme.ini");
+        assert_eq!(other_edition_theme_ini("THEMEMD.INI"), "theme.ini");
+        assert_eq!(other_edition_theme_ini("theme.ini"), "thememd.ini");
+        assert_eq!(other_edition_theme_ini("THEME.INI"), "thememd.ini");
+        // A mod's own theme root keeps RA2's songs behind it, as before.
+        assert_eq!(other_edition_theme_ini("music-custom.ini"), "theme.ini");
+    }
 }

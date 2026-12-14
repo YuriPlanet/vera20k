@@ -3372,7 +3372,6 @@ impl Simulation {
 /// object when the source type's `KeptOnDeploy` (else its global) allows
 /// it. The copied state keeps the timer, kind and tint stage;
 /// `IronTintTimer` restarts, as Phobos copies only those fields.
-#[cfg(feature = "phobos")]
 fn curtain_to_carry(
     entities: &EntityStore,
     interner: &StringInterner,
@@ -3381,6 +3380,9 @@ fn curtain_to_carry(
     rules: &RuleSet,
 ) -> Option<crate::sim::superweapon::invulnerability::InvulnerabilityState> {
     use crate::sim::superweapon::invulnerability::InvulnKind;
+    if !rules.phobos() {
+        return None;
+    }
     let source = entities.get(from)?;
     let frame = binary_frame as i32;
     let state = source
@@ -4053,16 +4055,13 @@ impl Simulation {
         if let Some(source) = self.substrate.entities.get(stable_id) {
             crate::sim::limpet::carry(source, &mut destination);
         }
-        #[cfg(feature = "phobos")]
-        {
-            destination.invulnerability = curtain_to_carry(
-                &self.substrate.entities,
-                &self.interner,
-                self.session.binary_frame(),
-                stable_id,
-                rules,
-            );
-        }
+        destination.invulnerability = curtain_to_carry(
+            &self.substrate.entities,
+            &self.interner,
+            self.session.binary_frame(),
+            stable_id,
+            rules,
+        );
         // RESIDUAL: native Selects the placed building (vt+0x14C,
         // `0x007399D4`) after its Unlimbo with the voice latch cleared
         // (`0x007399BD`) and before the MCV's tag moves over (`0x007399F8`),
@@ -4513,19 +4512,14 @@ impl Simulation {
             );
             return;
         };
-        #[cfg(feature = "phobos")]
-        let unit = {
-            let mut unit = unit;
-            unit.invulnerability = curtain_to_carry(
-                &self.substrate.entities,
-                &self.interner,
-                self.session.binary_frame(),
-                sid,
-                rules,
-            );
-            unit
-        };
         let mut unit = unit;
+        unit.invulnerability = curtain_to_carry(
+            &self.substrate.entities,
+            &self.interner,
+            self.session.binary_frame(),
+            sid,
+            rules,
+        );
         if let Some(building) = self.substrate.entities.get(sid) {
             crate::sim::limpet::carry(building, &mut unit);
         }

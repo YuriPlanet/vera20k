@@ -70,6 +70,48 @@ pub fn regular_file(path: &std::path::Path) -> std::io::Result<std::fs::File> {
     Ok(file)
 }
 
+/// Flush a file's data to storage. Horizon's `libnx` `fsdev` has no working
+/// per-file `fsync` and returns `EIO`; durability on SD storage goes through
+/// [`commit_storage`] (`fsdevCommitDevice("sdmc")`) instead.
+pub fn sync_file(file: &std::fs::File) -> std::io::Result<()> {
+    #[cfg(target_os = "horizon")]
+    {
+        let _ = file;
+        Ok(())
+    }
+    #[cfg(not(target_os = "horizon"))]
+    {
+        file.sync_all()
+    }
+}
+
+/// Flush SD-card metadata after a save or persistence mutation on Horizon
+/// (`fsdevCommitDevice("sdmc")` exported by `vera20k-shell/switch/runtime.c`).
+/// No-op on other targets.
+pub fn commit_storage() -> std::io::Result<()> {
+    #[cfg(target_os = "horizon")]
+    {
+        unsafe extern "C" {
+            fn platform_commit_sdmc() -> u32;
+        }
+        // SAFETY: `platform_commit_sdmc` is an extern "C" function taking no
+        // arguments and returning a Horizon `Result` (`u32`, `0` on success),
+        // provided by `vera20k-shell/switch/runtime.c` on `target_os = "horizon"`.
+        let result = unsafe { platform_commit_sdmc() };
+        if result == 0 {
+            Ok(())
+        } else {
+            Err(std::io::Error::other(format!(
+                "commit SD storage failed: {result:#010x}"
+            )))
+        }
+    }
+    #[cfg(not(target_os = "horizon"))]
+    {
+        Ok(())
+    }
+}
+
 /// Writes `bytes` to a new hidden file in `dir`, syncs it, and hands its path
 /// to `publish` to move it into place. The staged file is removed when the
 /// write or `publish` fails, so no partial file is published or left behind.
@@ -97,7 +139,7 @@ pub fn write_staged<E: From<std::io::Error>>(
     };
     let result = (|| -> Result<(), E> {
         file.write_all(bytes)?;
-        file.sync_all()?;
+        sync_file(&file)?;
         drop(file);
         publish(&stage)
     })();

@@ -512,6 +512,23 @@ pub fn mods_layout(gpu: &GpuContext, wide: bool) -> crate::ui::mods_shell::ModsL
     pick_wide(gpu, wide, compute_wide_layout, compute_layout)
 }
 
+/// VERA's Play Profiles page, opened from Options → Profiles.
+pub fn play_profiles_layout(
+    gpu: &GpuContext,
+    wide: bool,
+) -> crate::ui::play_profiles_shell::PlayProfilesLayout {
+    use crate::ui::play_profiles_shell::{compute_layout, compute_wide_layout};
+    let (w, h) = shell_screen_size(gpu);
+    if wide
+        && options_go_wide((w, h))
+        && let Some(layout) = compute_wide_layout(w, h)
+    {
+        return layout;
+    }
+    let fitted = fills_window(gpu) || h < 600;
+    pick_at(fitted, (w, h), compute_layout)
+}
+
 /// Whether a window of `size` holds wide Options, which Keyboard and Mods go
 /// wide with so that the panel stays put between them.
 fn options_go_wide((width, height): (u32, u32)) -> bool {

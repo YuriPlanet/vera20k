@@ -813,6 +813,14 @@ pub struct Seldom {
     /// [`ChronoWarpDelay`]: crate::sim::movement::teleport_movement::ChronoWarpDelay
     #[serde(default)]
     pub(crate) chrono_warp_delay: crate::sim::movement::teleport_movement::ChronoWarpDelay,
+    /// Phobos `FootExt::LastWarpInDelay`: the extra frames a Chronosphere
+    /// warp-in keeps the object frozen after its state machine ends
+    /// (`0x719BD9`), a [`WarpInExtraDelay`] that `movement::teleport_chrono`
+    /// owns.
+    ///
+    /// [`WarpInExtraDelay`]: crate::sim::movement::teleport_movement::WarpInExtraDelay
+    #[serde(default)]
+    pub(crate) warp_in_extra_delay: crate::sim::movement::teleport_movement::WarpInExtraDelay,
     /// The current weapon and turret (`TechnoClass+0x138`, `+0x124`) and the
     /// charge turret's saved rearm (`+0x2F8`), a [`TurretSelection`] that
     /// `game_entity::gunner` owns.
@@ -2639,6 +2647,7 @@ impl GameEntity {
                 drop_credit: Default::default(),
                 setter_force_reassign: Default::default(),
                 chrono_warp_delay: Default::default(),
+                warp_in_extra_delay: Default::default(),
                 turret_selection: gunner::TurretSelection::constructed(),
                 radio_contacts: Sparse::default(),
                 tether: crate::sim::radio::Tether::default(),

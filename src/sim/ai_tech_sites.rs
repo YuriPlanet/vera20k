@@ -32,7 +32,8 @@
 //! a wall fills free up to `GuardRange=` cells to another of its own in
 //! line, so the posts close the ring and the other nodes are met already; a
 //! node a fill missed (a unit stood in the way) is built as before. A wall
-//! left over once the ring is closed is abandoned ([`unplanned_wall`]).
+//! left over once the ring is closed or its tech building is gone is abandoned
+//! ([`planned_tech_wall_site`]).
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -128,7 +129,22 @@ pub(crate) fn is_tech_building(ty: &ObjectType) -> bool {
         && !ty.hospital
         && !ty.can_be_occupied
         && !ty.bunker
+        && ty.building_upgrade().host().is_none()
         && (ty.power <= 0 || explodes(ty))
+}
+
+/// Whether `other` has a unit door, harvester dock, or service pad that walls
+/// and adjacent tech buildings must leave clear.
+fn has_door_or_dock(other: &ObjectType) -> bool {
+    other.construction_yard
+        || other.factory_type().is_some()
+        || other.refinery
+        || other.resource_destination
+        || other.cloning
+        || other.unit_repair
+        || other.grinding
+        || other.infantry_absorb
+        || other.bunker
 }
 
 /// Whether `ty` fires a death weapon when it dies (`Explodes=` with a
@@ -317,6 +333,49 @@ fn tuning<'r>(
     house.ai_rules(rules).vera_brain_tuning()
 }
 
+/// Whether `owner` is played by VERA AI's commander with `TechWalls=` on.
+pub(crate) fn tech_walls_enabled(houses: &Houses, rules: &RuleSet, owner: InternedId) -> bool {
+    tuning(houses, rules, owner).is_some_and(|tuning| tuning.tech_walls)
+}
+
+/// Whether a wall node at `packed_cell` still has a live, wallable tech
+/// building of `owner` among its eight neighbouring cells.
+pub(crate) fn wall_cell_protects_own_building(
+    occupancy: &crate::sim::occupancy::OccupancyGrid,
+    entities: &crate::sim::entity_store::EntityStore,
+    rules: &RuleSet,
+    owner: InternedId,
+    packed_cell: u32,
+) -> bool {
+    if packed_cell == 0 {
+        return false;
+    }
+    let (x, y) = unpack_base_plan_cell(packed_cell);
+    let (x, y) = (i32::from(x), i32::from(y));
+    crate::util::direction::DIRECTION_DELTAS
+        .iter()
+        .any(|&(dx, dy)| {
+            let (Ok(nx), Ok(ny)) = (
+                u16::try_from(x + i32::from(dx)),
+                u16::try_from(y + i32::from(dy)),
+            ) else {
+                return false;
+            };
+            occupancy
+                .first_building_on_layer(nx, ny, MovementLayer::Ground)
+                .and_then(|id| entities.get_with_status(id))
+                .is_some_and(|(building, status)| {
+                    building.owner() == owner
+                        && status.is_object_alive()
+                        && !status.in_limbo()
+                        && !status.is_dying()
+                        && rules
+                            .building_type_at(building.seldom.type_facts.base_plan_type_index())
+                            .is_some_and(|ty| is_tech_building(ty) && !ty.cloning)
+                })
+        })
+}
+
 /// The middle of `owner`'s base: its plan centre, else its base origin.
 fn base_middle(houses: &Houses, owner: InternedId) -> Option<(i32, i32)> {
     let house = houses.get(&owner)?;
@@ -425,7 +484,7 @@ pub(crate) fn read_scene(test: &OpenSiteTest) -> Option<Scene> {
             i32::from(entity.position.ry()),
         );
         let size = foundation_size(other);
-        let core = other.construction_yard || other.factory_type().is_some() || other.refinery;
+        let core = has_door_or_dock(other);
         let gap = if core {
             Some(own_gap)
         } else if is_tech_building(other) && explodes(other) {
@@ -529,8 +588,11 @@ pub(crate) fn read_scene(test: &OpenSiteTest) -> Option<Scene> {
 }
 
 /// Whether the two rings round the foundation at `at` of `size` hold no
-/// building and no terrain object: a wall's ring and a way round it.
+/// building, terrain object, wall overlay or impassable ground: a wall's ring
+/// and a way round it.
 fn room_round(test: &OpenSiteTest, at: (i32, i32), size: (i32, i32)) -> bool {
+    let overlays = test.map.overlay_grid.as_ref();
+    let registry = test.rules.overlay_registry();
     (at.1 - 2..at.1 + size.1 + 2).all(|y| {
         (at.0 - 2..at.0 + size.0 + 2).all(|x| {
             let inside = (at.0..at.0 + size.0).contains(&x) && (at.1..at.1 + size.1).contains(&y);
@@ -545,8 +607,104 @@ fn room_round(test: &OpenSiteTest, at: (i32, i32), size: (i32, i32)) -> bool {
                 .first_building_on_layer(x, y, MovementLayer::Ground)
                 .is_none()
                 && !test.terrain_objects.cell_index().contains_key(&(x, y))
+                && !overlays.is_some_and(|grid| {
+                    x < grid.width()
+                        && y < grid.height()
+                        && grid
+                            .cell(x, y)
+                            .overlay_id
+                            .is_some_and(|id| registry.flags(id).is_some_and(|ov| ov.wall))
+                })
+                && test
+                    .terrain
+                    .cell(x, y)
+                    .is_some_and(|cell| !cell.outside_playfield && !cell.ground_walk_blocked)
         })
     })
+}
+
+/// Conservative candidate top-left bounding boxes for `ty` admitted by live
+/// build-area providers of `owner` (matching `production::is_within_build_area`).
+fn build_area_provider_boxes(test: &OpenSiteTest, size: (i32, i32)) -> Vec<(i32, i32, i32, i32)> {
+    let adjacent = test.ty.adjacent;
+    if adjacent < 0 {
+        return Vec::new();
+    }
+    let expansion = adjacent.saturating_add(1);
+    let pad_min_x = size.0.saturating_sub(1).saturating_add(expansion);
+    let pad_min_y = size.1.saturating_sub(1).saturating_add(expansion);
+    let owner_name = test.interner.resolve(test.owner);
+    let ares = test.rules.ares_form();
+    let build_off_ally = test.session.game_options().build_off_ally;
+    let mut boxes = Vec::new();
+    for (entity, status) in test
+        .substrate
+        .entities
+        .values_of_category_with_status(EntityCategory::Structure)
+    {
+        if status.is_dying() || status.in_limbo() {
+            continue;
+        }
+        if !ares && !entity.unit_delivery_provides_base_space() {
+            continue;
+        }
+        let Some(existing) = test.interner.object_type_in_category(
+            entity.type_ref(),
+            ObjectCategory::Building,
+            test.rules,
+        ) else {
+            continue;
+        };
+        let provider_owner = test.interner.resolve(entity.owner());
+        let own = provider_owner.eq_ignore_ascii_case(owner_name);
+        let provides = if ares {
+            if own && entity.unit_delivery_provides_base_space() {
+                existing.base_normal
+            } else {
+                build_off_ally
+                    && existing.eligibile_for_ally_building
+                    && (own
+                        || crate::map::houses::is_allied_with(
+                            test.alliances.as_map(),
+                            provider_owner,
+                            owner_name,
+                        ))
+            }
+        } else if own {
+            existing.base_normal
+        } else {
+            build_off_ally
+                && existing.eligibile_for_ally_building
+                && crate::map::houses::is_allied_with(
+                    test.alliances.as_map(),
+                    provider_owner,
+                    owner_name,
+                )
+        };
+        if !provides {
+            continue;
+        }
+        let mut pmin_x = i32::MAX;
+        let mut pmax_x = i32::MIN;
+        let mut pmin_y = i32::MAX;
+        let mut pmax_y = i32::MIN;
+        for (cx, cy) in crate::sim::occupancy::entity_occupancy_cells(entity) {
+            let (cx, cy) = (i32::from(cx), i32::from(cy));
+            pmin_x = pmin_x.min(cx);
+            pmax_x = pmax_x.max(cx);
+            pmin_y = pmin_y.min(cy);
+            pmax_y = pmax_y.max(cy);
+        }
+        if pmin_x <= pmax_x && pmin_y <= pmax_y {
+            boxes.push((
+                pmin_x.saturating_sub(pad_min_x),
+                pmax_x.saturating_add(expansion),
+                pmin_y.saturating_sub(pad_min_y),
+                pmax_y.saturating_add(expansion),
+            ));
+        }
+    }
+    boxes
 }
 
 /// VERA improvement (`TechSiting=`): the site of tech building `test.ty` a
@@ -593,22 +751,37 @@ pub(crate) fn tech_site(
     if !tuning.tech_siting {
         return None;
     }
-    let walls = tuning.tech_walls;
+    let walls = tuning.tech_walls && !ty.cloning;
     let scene = read_scene(test)?;
     let size = foundation_size(ty);
+    let build_anywhere =
+        crate::sim::cheats::debug_flags_for(test.session, test.debug_tools, test.houses, owner)
+            .build_anywhere;
+    let provider_boxes = if build_anywhere {
+        Vec::new()
+    } else {
+        let boxes = build_area_provider_boxes(test, size);
+        if boxes.is_empty() {
+            return None;
+        }
+        boxes
+    };
     let center = scene.center;
     let center_level = test.level(center.0, center.1);
     let mut sites = Vec::new();
-    for reach in 0..=SITE_REACH {
-        for dy in -reach..=reach {
-            for dx in -reach..=reach {
-                if dx.abs().max(dy.abs()) != reach {
-                    continue;
-                }
-                let at = (center.0 + dx - size.0 / 2, center.1 + dy - size.1 / 2);
-                let room = walls && room_round(test, at, size);
-                sites.push((score(&scene, at, size, room), sites.len(), at));
+    for dy in -SITE_REACH..=SITE_REACH {
+        for dx in -SITE_REACH..=SITE_REACH {
+            let at = (center.0 + dx - size.0 / 2, center.1 + dy - size.1 / 2);
+            if !build_anywhere
+                && !provider_boxes.iter().any(|&(min_x, max_x, min_y, max_y)| {
+                    at.0 >= min_x && at.0 <= max_x && at.1 >= min_y && at.1 <= max_y
+                })
+            {
+                continue;
             }
+            let room = walls && room_round(test, at, size);
+            let order = (dx.abs().max(dy.abs()), dy, dx);
+            sites.push((score(&scene, at, size, room), order, at));
         }
     }
     sites.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
@@ -678,6 +851,44 @@ pub(crate) fn ring_walls<'a>(test: &OpenSiteTest<'a>) -> Option<impl Fn(u16, u16
     let owner = test.owner;
     Some(move |x, y| {
         let cell = grid.cell(x, y);
+        cell.overlay_id.is_some() && cell.wall_owner == Some(owner)
+    })
+}
+
+/// VERA improvement (`TechWalls=`): whether placing building `ty` (with a door
+/// or dock) at `site` would touch one of `owner`'s own walls on its ring.
+pub(crate) fn door_touches_tech_wall(
+    houses: &Houses,
+    map: &WorldMap,
+    rules: &RuleSet,
+    owner: InternedId,
+    ty: &ObjectType,
+    site: (i16, i16),
+) -> bool {
+    if site == (0, 0)
+        || ty.naval
+        || !has_door_or_dock(ty)
+        || !tech_walls_enabled(houses, rules, owner)
+    {
+        return false;
+    }
+    let Some(grid) = map.overlay_grid.as_ref() else {
+        return false;
+    };
+    ring_cells(
+        (i32::from(site.0), i32::from(site.1)),
+        foundation_size(ty),
+        1,
+    )
+    .into_iter()
+    .any(|(x, y)| {
+        let (Ok(ux), Ok(uy)) = (u16::try_from(x), u16::try_from(y)) else {
+            return false;
+        };
+        if ux >= grid.width() || uy >= grid.height() {
+            return false;
+        }
+        let cell = grid.cell(ux, uy);
         cell.overlay_id.is_some() && cell.wall_owner == Some(owner)
     })
 }
@@ -787,9 +998,7 @@ fn by_door(
                 .and_then(|id| substrate.entities.get(id))
                 .filter(|entity| entity.owner() == owner)
                 .and_then(|entity| interner.object_type(entity.type_ref(), rules))
-                .is_some_and(|other| {
-                    other.construction_yard || other.factory_type().is_some() || other.refinery
-                })
+                .is_some_and(has_door_or_dock)
         })
     })
 }
@@ -823,20 +1032,43 @@ pub(crate) fn ring_posts(at: (i32, i32), size: (i32, i32), reach: i32) -> BTreeS
     posts
 }
 
-/// VERA improvement (`TechWalls=`): a wall a house VERA AI's commander plays
-/// with `TechWalls=` on finished with no wall node left open (another wall's
-/// fill took its cell): the yard abandons it, where the base's search would
-/// put a stray wall in the base.
-pub(crate) fn unplanned_wall(
+/// VERA improvement (`TechWalls=`): for a house VERA AI's commander plays with
+/// `TechWalls=` on exiting a wall, locks placement strictly to `node`'s planned
+/// cell when that cell still borders a live non-wall building of `owner`.
+/// Returns `Some(Ok(site))` to use that planned cell, `Some(Err(()))` to
+/// abandon the wall without running the base search, or `None` when `ty` is
+/// not a wall or `TechWalls=` is off.
+pub(crate) fn planned_tech_wall_site(
+    substrate: &ObjectSubstrate,
     houses: &Houses,
     rules: &RuleSet,
     owner: InternedId,
     ty: &ObjectType,
     node: Option<usize>,
-) -> bool {
-    ty.wall
-        && node.is_none()
-        && tuning(houses, rules, owner).is_some_and(|tuning| tuning.tech_walls)
+) -> Option<Result<(i16, i16), ()>> {
+    if !ty.wall || !tech_walls_enabled(houses, rules, owner) {
+        return None;
+    }
+    let index = match node {
+        Some(index) => index,
+        None => return Some(Err(())),
+    };
+    let packed_cell = houses
+        .get(&owner)
+        .and_then(|house| house.base_plan().nodes().get(index))
+        .map_or(0, |node| node.packed_cell);
+    if packed_cell == 0
+        || !wall_cell_protects_own_building(
+            &substrate.occupancy,
+            &substrate.entities,
+            rules,
+            owner,
+            packed_cell,
+        )
+    {
+        return Some(Err(()));
+    }
+    Some(Ok(unpack_base_plan_cell(packed_cell)))
 }
 
 /// VERA improvement (`TechWalls=`): rings tech building `ty`, just placed at
@@ -965,12 +1197,39 @@ fn wall_ring(
     let Some(wall_ty) = rules.building_type_at(wall) else {
         return Err("no wall for its side");
     };
+    if !wall_ty.wall {
+        return Err("side wall type is not a wall");
+    }
+    if rules.phobos() && rules.general.ai_clean_wall_node && !ty.protect_with_wall {
+        return Err("cleaned by phobos AICleanWallNode");
+    }
+    if wall_ty.tech_level < 0 || wall_ty.tech_level > house.tech_level() {
+        return Err("wall tech level unavailable");
+    }
+    let country = crate::sim::ai_buildable::CountryBuildMasks::for_country(
+        rules,
+        test.interner.resolve(house.house_type_id()),
+    );
+    if !crate::sim::ai_buildable::candidate_allowed(
+        wall_ty,
+        country,
+        house.side_index(),
+        test.session.game_options().super_weapons,
+        rules,
+    ) {
+        return Err("wall not allowed for country");
+    }
+    if !crate::sim::production::owns_prerequisites(
+        &test.substrate.entities,
+        test.interner,
+        rules,
+        house,
+        wall_ty,
+    ) {
+        return Err("missing wall prerequisites");
+    }
     let registry = registry.unwrap_or(rules.overlay_registry());
-    let Some(overlay) = wall_ty
-        .to_overlay
-        .as_deref()
-        .and_then(|name| registry.id_for_name(name))
-    else {
+    let Some(overlay) = crate::sim::production::linked_wall_overlay_id(wall_ty, registry) else {
         return Err("no wall overlay");
     };
     let at = (i32::from(site.0), i32::from(site.1));
@@ -998,11 +1257,7 @@ fn wall_ring(
     };
     // A wall fills free to another of its own in line up to its
     // `GuardRange=` (`autofill_walls`): only the posts are bought.
-    let fill = if crate::sim::production::linked_wall_overlay_id(wall_ty, registry).is_some() {
-        wall_ty.guard_range.map_or(0, |range| range.to_num::<i32>())
-    } else {
-        0
-    };
+    let fill = wall_ty.guard_range.map_or(0, |range| range.to_num::<i32>());
     let posts = ring_posts(at, size, fill);
     let (mut needed, rest): (Vec<(i32, i32)>, Vec<(i32, i32)>) = ring
         .iter()
@@ -1018,30 +1273,53 @@ fn wall_ring(
     if house.economy().available_money() < cost.saturating_add(WALL_SPARE) {
         return Err("short of money");
     }
-    // A way round the walls.
-    if ring_cells(at, size, 2)
-        .into_iter()
-        .any(|(x, y)| building(x, y).is_some())
-    {
+    // A way round the walls: ring 2 must be walkable ground free of buildings,
+    // terrain objects and existing walls.
+    let ring2_blocked = |(x, y): (i32, i32)| {
+        let (Ok(ux), Ok(uy)) = (u16::try_from(x), u16::try_from(y)) else {
+            return true;
+        };
+        if building(x, y).is_some()
+            || test.terrain_objects.cell_index().contains_key(&(ux, uy))
+            || overlays.is_some_and(|grid| {
+                ux < grid.width()
+                    && uy < grid.height()
+                    && grid
+                        .cell(ux, uy)
+                        .overlay_id
+                        .is_some_and(|id| registry.flags(id).is_some_and(|ov| ov.wall))
+            })
+        {
+            return true;
+        }
+        test.terrain
+            .cell(ux, uy)
+            .is_none_or(|cell| cell.outside_playfield || cell.ground_walk_blocked)
+    };
+    if ring_cells(at, size, 2).into_iter().any(ring2_blocked) {
         return Err("no way round");
     }
-    // No construction yard, factory or refinery whose doors or docks the
-    // walls would crowd.
+    // No building with a door, dock or service pad that the walls would crowd.
     let crowds = (3..=CORE_GAP)
         .flat_map(|ring| ring_cells(at, size, ring))
         .any(|(x, y)| {
             building(x, y)
                 .and_then(|id| test.substrate.entities.get(id))
                 .and_then(|entity| test.interner.object_type(entity.type_ref(), rules))
-                .is_some_and(|other| {
-                    other.construction_yard || other.factory_type().is_some() || other.refinery
-                })
+                .is_some_and(has_door_or_dock)
         });
     if crowds {
         return Err("a factory or refinery door near");
     }
+    let player_rules = house.commander_uses_player_rules(test.session.rule_policy());
+    let owner_name = test.interner.resolve(owner);
     let takes_wall = |(x, y): (i32, i32)| {
-        let (Ok(sx), Ok(sy)) = (i16::try_from(x), i16::try_from(y)) else {
+        let (Ok(sx), Ok(sy), Ok(ux), Ok(uy)) = (
+            i16::try_from(x),
+            i16::try_from(y),
+            u16::try_from(x),
+            u16::try_from(y),
+        ) else {
             return false;
         };
         crate::sim::build_site::can_place_building_at(
@@ -1064,13 +1342,27 @@ fn wall_ring(
             Some(owner),
             None,
             None,
-        )
+        ) && (!player_rules
+            || crate::sim::production::is_within_build_area(
+                &test.substrate.occupancy,
+                &test.substrate.entities,
+                test.interner,
+                test.session,
+                test.debug_tools,
+                test.alliances,
+                test.houses,
+                rules,
+                owner_name,
+                wall_ty,
+                ux,
+                uy,
+            ))
     };
     if !needed.iter().copied().all(takes_wall) {
         return Err("a cell takes no wall");
     }
     // A wall of its own in line within the fill reach would join the ring
-    // to it across the base; so would a wall it plans.
+    // to it across the base; so would an active wall node it still plans.
     let planned: BTreeSet<(i32, i32)> = house
         .base_plan()
         .nodes()

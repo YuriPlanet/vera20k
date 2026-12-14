@@ -1598,16 +1598,120 @@ fn power_plant_to_splice(
             // helper compares BuildingTypes, so a prerequisite never matches
             // and the advanced plant passes only when it has no prerequisite
             // (`+0x648`, `0x00505368..0x00505379`). Retail NANRCT needs NATECH
-            // and NACNST, so every such house splices NAPOWR.
+            // and NACNST, so every such house splices NAPOWR. Fix Original
+            // Gameplay Bugs hands it the types of those buildings
+            // ([`RuleSet::fixes_original_ai_advanced_power`]).
             _ => index(plants.nod_advanced_power.as_deref())
                 .filter(|&advanced| {
-                    rules
-                        .building_type_at(advanced)
-                        .is_some_and(|advanced| advanced.prerequisite.is_empty())
+                    rules.building_type_at(advanced).is_some_and(|advanced| {
+                        if rules.fixes_original_ai_advanced_power() {
+                            can_splice_advanced_power(
+                                entities,
+                                interner,
+                                type_tech_levels,
+                                production,
+                                session,
+                                debug_tools,
+                                houses,
+                                triggers,
+                                ext_modules,
+                                rules,
+                                owner,
+                                advanced,
+                            )
+                        } else {
+                            advanced.prerequisite.is_empty()
+                        }
+                    })
                 })
                 .or_else(|| index(plants.nod_regular_power.as_deref())),
         }
     }
+}
+
+/// Under [`RuleSet::fixes_original_ai_advanced_power`]: whether house `owner`
+/// owns every `Prerequisite=` of `advanced` ([`prerequisites_satisfied`]) and
+/// can legally construct `advanced` (tech level, country/owner gates, build
+/// limits, and NPatch limits), falling back to `NodRegularPower=` otherwise so
+/// tech-locked or capped plants never stall base construction.
+///
+/// [`prerequisites_satisfied`]: crate::sim::base_plan_generation::prerequisites_satisfied
+fn can_splice_advanced_power(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    type_tech_levels: &TypeTechLevels,
+    production: &ProductionState,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    houses: &Houses,
+    triggers: &TriggerRuntime,
+    ext_modules: &ExtModules,
+    rules: &RuleSet,
+    owner: InternedId,
+    advanced: &ObjectType,
+) -> bool {
+    use crate::sim::ai_buildable::{house_country_bit, owner_allows};
+    use crate::sim::production::{
+        CanBuild, can_build, npatch_ai_limit_reached, player_factory_for_new_order,
+    };
+    let Some(house) = houses.get(&owner) else {
+        return false;
+    };
+    let owned: Vec<&ObjectType> = house
+        .base_projection()
+        .buildings()
+        .iter()
+        .filter_map(|&id| {
+            interner.object_type_in_category(
+                entities.get(id)?.type_ref(),
+                ObjectCategory::Building,
+                rules,
+            )
+        })
+        .collect();
+    if !crate::sim::base_plan_generation::prerequisites_satisfied(advanced, &owned, rules) {
+        return false;
+    }
+    if house.commander_uses_player_rules(session.rule_policy()) {
+        return player_factory_for_new_order(
+            entities,
+            interner,
+            type_tech_levels,
+            production,
+            session,
+            debug_tools,
+            houses,
+            triggers,
+            ext_modules,
+            rules,
+            owner,
+            advanced,
+        )
+        .is_some();
+    }
+    let country_bit = house_country_bit(rules, interner.resolve(house.house_type_id()));
+    let may_build = |skip_tech| {
+        can_build(
+            entities,
+            interner,
+            type_tech_levels,
+            production,
+            session,
+            debug_tools,
+            houses,
+            triggers,
+            ext_modules,
+            rules,
+            owner,
+            advanced,
+            skip_tech,
+            true,
+        ) == CanBuild::Yes
+    };
+    owner_allows(advanced, country_bit, rules)
+        && may_build(false)
+        && may_build(true)
+        && !npatch_ai_limit_reached(interner, houses, rules, owner, advanced)
 }
 
 /// Ares 3.0 replaces the stock choice (`0x004FE782`, six bytes, resuming at
@@ -1770,34 +1874,37 @@ pub(crate) fn exit_building(
         }
         return BuildingExit::Failed;
     }
-    // VERA improvement (docs/en/vera-ai.md, `TechWalls=`): a wall whose node
-    // another wall's fill already took is abandoned, not put elsewhere.
-    if crate::sim::ai_tech_sites::unplanned_wall(&sim.houses, rules, owner, ty, node) {
-        return BuildingExit::Failed;
-    }
-    // VERA improvement (docs/en/vera-ai.md, `RefineryAtOre=`): a house VERA
-    // AI's commander plays puts a refinery by the ore no refinery of it
-    // serves yet ([`refinery_ore_site`]).
-    let ore_site = refinery_ore_site(
-        sim.playfield_bounds(),
-        sim.object_placement_scope_depth(),
+    let house = &sim.houses[&owner];
+    let commander = house.plays_commander();
+    let player_rules = house.commander_uses_player_rules(policy);
+    // VERA improvement (docs/en/vera-ai.md, `TechWalls=`): a wall built by a
+    // `TechWalls=` house locks strictly to its planned ring cell beside a live
+    // building of its own; otherwise it is abandoned instead of falling back to
+    // the base search and scattering stray walls.
+    let locked_wall_site = match crate::sim::ai_tech_sites::planned_tech_wall_site(
         &sim.substrate,
-        &sim.interner,
-        &sim.terrain_objects,
-        &sim.session,
-        &sim.debug_tools,
-        &sim.house_alliances,
         &sim.houses,
-        &sim.map,
         rules,
         owner,
         ty,
-    );
-    // VERA improvement (docs/en/vera-ai.md, `TechSiting=`): a house VERA
-    // AI's commander plays puts a tech building where it is safest from what
-    // it knows (`sim::ai_tech_sites`).
-    let vera_site = ore_site.or_else(|| {
-        crate::sim::ai_tech_sites::tech_site(
+        node,
+    ) {
+        Some(Ok(cell)) if !player_rules || sim.player_build_area_admits(rules, owner, ty, cell) => {
+            Some(cell)
+        }
+        Some(_) => {
+            forget_failed_site(&mut sim.houses, rules, owner, node, (0, 0));
+            return BuildingExit::Failed;
+        }
+        None => None,
+    };
+    // VERA improvement (docs/en/vera-ai.md, `RefineryAtOre=`): a house VERA
+    // AI's commander plays puts a refinery by the ore no refinery of it
+    // serves yet ([`refinery_ore_site`]).
+    let vera_site = if locked_wall_site.is_some() {
+        None
+    } else {
+        let ore_site = refinery_ore_site(
             sim.playfield_bounds(),
             sim.object_placement_scope_depth(),
             &sim.substrate,
@@ -1811,8 +1918,28 @@ pub(crate) fn exit_building(
             rules,
             owner,
             ty,
-        )
-    });
+        );
+        // VERA improvement (docs/en/vera-ai.md, `TechSiting=`): a house VERA
+        // AI's commander plays puts a tech building where it is safest from what
+        // it knows (`sim::ai_tech_sites`).
+        ore_site.or_else(|| {
+            crate::sim::ai_tech_sites::tech_site(
+                sim.playfield_bounds(),
+                sim.object_placement_scope_depth(),
+                &sim.substrate,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.debug_tools,
+                &sim.house_alliances,
+                &sim.houses,
+                &sim.map,
+                rules,
+                owner,
+                ty,
+            )
+        })
+    };
     if let Some(open) = vera_site
         && let Some(index) = node
         && let Some(house) = sim.houses.get_mut(&owner)
@@ -1822,7 +1949,7 @@ pub(crate) fn exit_building(
             pack_base_plan_cell(i32::from(open.0), i32::from(open.1)),
         );
     }
-    let site = vera_site.unwrap_or_else(|| {
+    let site = locked_wall_site.or(vera_site).unwrap_or_else(|| {
         building_site(
             sim.playfield_bounds(),
             sim.playfield_size_height(),
@@ -1847,14 +1974,22 @@ pub(crate) fn exit_building(
         )
     });
     // VERA improvement (docs/en/vera-ai.md): where the retail search finds no
-    // site, a house VERA AI's commander plays takes an open one
-    // ([`open_site`]), so the building it built still goes up.
-    let house = &sim.houses[&owner];
-    let commander = house.plays_commander();
-    let player_rules = house.commander_uses_player_rules(policy);
-    let needs_open_site = vera_site.is_none()
-        && (site == (0, 0)
-            || player_rules && !sim.player_build_area_admits(rules, owner, ty, site));
+    // site (or places a door/dock touching a tech wall), a house VERA AI's
+    // commander plays takes an open one ([`open_site`]).
+    let building_site_invalid =
+        site == (0, 0) || player_rules && !sim.player_build_area_admits(rules, owner, ty, site);
+    let touches_tech_wall = vera_site.is_none()
+        && crate::sim::ai_tech_sites::door_touches_tech_wall(
+            &sim.houses,
+            &sim.map,
+            rules,
+            owner,
+            ty,
+            site,
+        );
+    let needs_open_site = locked_wall_site.is_none()
+        && vera_site.is_none()
+        && (building_site_invalid || touches_tech_wall);
     let site = if commander && needs_open_site {
         match open_site(
             sim.playfield_bounds(),
@@ -1882,7 +2017,7 @@ pub(crate) fn exit_building(
                 }
                 open
             }
-            None if player_rules => {
+            None if player_rules && building_site_invalid => {
                 forget_failed_site(&mut sim.houses, rules, owner, node, site);
                 return BuildingExit::Failed;
             }
@@ -2752,11 +2887,29 @@ pub(crate) fn find_node(
     registry: Option<&OverlayTypeRegistry>,
 ) -> Option<usize> {
     let policy = session.rule_policy().ai_base();
+    let tech_walls = crate::sim::ai_tech_sites::tech_walls_enabled(&*houses, rules, owner);
     let mut index = 0;
     let mut defer = None;
     // The count is re-read every step (`0x0042EBAE`).
     while index < houses.get(&owner)?.base_plan().nodes().len() {
         let node = plan_node(&*houses, owner, index);
+        let is_tech_wall_node = tech_walls
+            && rules
+                .building_type_at(node.type_or_control)
+                .is_some_and(|ty| ty.wall);
+        if is_tech_wall_node
+            && (node.packed_cell == 0
+                || !crate::sim::ai_tech_sites::wall_cell_protects_own_building(
+                    &substrate.occupancy,
+                    &substrate.entities,
+                    rules,
+                    owner,
+                    node.packed_cell,
+                ))
+        {
+            remove_node(houses, owner, index);
+            continue;
+        }
         if wanted == -1 {
             // Only generic, unassigned defense slots wait. Leave the slot
             // in the plan and keep looking for economy or tech work.
@@ -2796,7 +2949,9 @@ pub(crate) fn find_node(
                         &node,
                     )
                 {
-                    if let Some(house) = houses.get_mut(&owner) {
+                    if !is_tech_wall_node
+                        && let Some(house) = houses.get_mut(&owner)
+                    {
                         house.base_plan_mut().assign_site(index, 0);
                     }
                     return Some(index);
@@ -3108,3 +3263,7 @@ mod tests;
 #[cfg(all(test, tests_sim_a_b))]
 #[path = "ai_base_perimeter_tests.rs"]
 mod perimeter_tests;
+
+#[cfg(all(test, tests_sim_a_b))]
+#[path = "ai_advanced_power_tests.rs"]
+mod advanced_power_tests;

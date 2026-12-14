@@ -1308,6 +1308,7 @@ impl App {
                         skirmish_aux: Default::default(),
                         login_info: Default::default(),
                         mods,
+                        play_profiles: Default::default(),
                         #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
                         updater: Default::default(),
                         skirmish_shell_state,

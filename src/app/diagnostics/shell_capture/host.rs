@@ -18,7 +18,6 @@ use crate::app::audio_runtime::AppAudioRuntime;
 use crate::app::cheat_panel::CheatPanelState;
 use crate::app::config::Config;
 use crate::app::diagnostics::state::DiagnosticsState;
-use crate::app::frontend::cncnet_spawn::SpawnRequest;
 use crate::app::frontend::credits_roll::CreditsReturn;
 use crate::app::frontend::frontend_owners::{
     CampaignShellOwner, MainMenuOwner, ScorePagesOwner, SkirmishAuxOwner,
@@ -33,6 +32,7 @@ use crate::app::frontend::shell_chrome::ShellChromeOwner;
 use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::shell_transition::{ShellFrameWave, ShellSlideContext, ShellSlideKind};
 use crate::app::frontend::skirmish_session::MultiplayerShellRuntime;
+use crate::app::frontend::spawn_ini::SpawnRequest;
 use crate::app::input::camera::CameraWorld;
 use crate::app::input::chrome_input::ChromeRoute;
 use crate::app::input::commands::CommandBus;
@@ -1131,9 +1131,9 @@ pub(super) mod entry {
     use super::{
         LeaveShellThen, ShellCaptureCommand as Cmd, ShellCaptureHost, ShellCaptureReply as Reply,
     };
-    use crate::app::frontend::cncnet_spawn::SpawnRequest;
     use crate::app::frontend::credits_roll::CreditsReturn;
     use crate::app::frontend::shell_transition::ShellSlideKind;
+    use crate::app::frontend::spawn_ini::SpawnRequest;
     use crate::app::input::chrome_input::ChromeRoute;
     use crate::app::match_protocol::network_setup::NetworkSetupEvent;
     use crate::app::match_runtime::session::CooperativeRoundEvent;

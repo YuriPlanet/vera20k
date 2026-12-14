@@ -45,7 +45,7 @@ use crate::sim::movement::path_batch::finish_batched_path_searches;
 use crate::sim::movement::process_mech_head;
 use crate::sim::movement::run_walk_boundary;
 use crate::sim::movement::teleport_movement::process_teleport;
-use crate::sim::movement::teleport_movement::teleport_warp_out;
+use crate::sim::movement::teleport_movement::teleport_warp_anim;
 use crate::sim::movement::track_process_prefix;
 use crate::sim::movement::track_turn::track_process_rest_tail;
 use crate::sim::movement::{self, teleport_movement};
@@ -744,7 +744,7 @@ impl Simulation {
                 rules,
             );
             // `0x00719442`: the departure WarpOut at its Location.
-            teleport_warp_out(
+            teleport_warp_anim(
                 sim.object_placement_scope_depth(),
                 &mut sim.substrate,
                 &mut sim.interner,
@@ -765,6 +765,8 @@ impl Simulation {
                 &mut sim.dirty_cells,
                 &mut sim.alpha_shapes,
                 stable_id,
+                false,
+                false,
                 rules,
             );
             // 0x007195BF..0x007195CF: a parasite is ejected (ExitUnit, no
@@ -946,7 +948,7 @@ impl Simulation {
             );
             sim.apply_call_follow_ups(rules, &mut ctx.effects);
             // 0x00719742..0x00719791: the arrival WarpOut at the Location.
-            teleport_warp_out(
+            teleport_warp_anim(
                 sim.object_placement_scope_depth(),
                 &mut sim.substrate,
                 &mut sim.interner,
@@ -967,6 +969,8 @@ impl Simulation {
                 &mut sim.dirty_cells,
                 &mut sim.alpha_shapes,
                 stable_id,
+                true,
+                false,
                 rules,
             );
         }
@@ -1424,20 +1428,38 @@ impl Simulation {
                 )
                 .map_err(|cause| frame_error(sim, cause))?
                 .map(|fresh_budget| {
-                    let speed = if let Some(batch) = sim.path_batch.as_ref() {
-                        batch.deck_budget(
-                            invocation.entity_id,
-                            fresh_budget,
-                            &sim.substrate.entities,
-                            &sim.substrate.occupancy,
-                            movement::SpeedRules::new(rules, &sim.interner, &sim.houses),
+                    let Some(batch) = sim.path_batch.as_ref() else {
+                        return fresh_budget;
+                    };
+                    let id = invocation.entity_id;
+                    let entities = &sim.substrate.entities;
+                    let occupancy = &sim.substrate.occupancy;
+                    let speeds = movement::SpeedRules::new(rules, &sim.interner, &sim.houses);
+                    let speed = batch.deck_budget(id, fresh_budget, entities, occupancy, speeds);
+                    let budget = movement::path_batch::group_pace::limit(Some(batch), id, speed);
+                    if !invocation.retry
+                        && rules.general.astar_corridor
+                        && invocation.family == movement::track_process::TrackFamily::Drive
+                        && let Some((actor, core)) = entities.get_with_core(id)
+                        && (!core.status().on_bridge() || batch.in_file(id))
+                        && let Some(loco) = actor.locomotor.as_ref()
+                        && let Some(progress) = loco.track_progress(invocation.family)
+                        && let Some(head) = loco.track_head(invocation.family)
+                    {
+                        batch.column_budget(
+                            actor,
+                            &progress,
+                            head,
+                            actor.navigation.path_replay().first_direction(),
+                            core.status().on_bridge(),
+                            budget,
+                            entities,
+                            occupancy,
+                            speeds,
                         )
                     } else {
-                        fresh_budget
-                    };
-                    movement::path_batch::group_pace::limit(
-                        sim.path_batch.as_ref(), invocation.entity_id, speed,
-                    )
+                        budget
+                    }
                 })
             };
             let pass = match budget {
