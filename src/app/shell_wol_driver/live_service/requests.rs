@@ -122,9 +122,14 @@ pub(super) fn request_service(
                 refused_options: None,
             });
         }
-        WolServiceRequest::Watch { match_id } => {
+        WolServiceRequest::Watch { match_id, key } => {
             if lobby::bind_online_request(state.frontend.wol.as_mut(), service.next_request_id()) {
-                service.command("watch", json!({"match_id":match_id}));
+                let payload = if key.is_empty() {
+                    json!({"match_id":match_id})
+                } else {
+                    json!({"match_id":match_id,"key":key})
+                };
+                service.command("watch", payload);
             }
         }
         WolServiceRequest::JoinChannel { channel, key } => {
@@ -768,7 +773,14 @@ pub(super) fn request_setup(
             "chat",
             json!({"text":String::from_utf16_lossy(&text),"to":[],"action":true}),
         ),
-        NetworkSetupRequest::RequestAcceptance | NetworkSetupRequest::ObserverSlot { .. } => {}
+        // VERA: the host's Start while someone has not accepted; a lobby
+        // without `start_prompt` has no way to carry it.
+        NetworkSetupRequest::RequestAcceptance => {
+            if crate::app::shell_wol::lobby_start_prompt(state.frontend.wol.as_ref()) {
+                service.command("start_prompt", json!({}));
+            }
+        }
+        NetworkSetupRequest::ObserverSlot { .. } => {}
         _ => notice(
             &mut state.frontend,
             &mut state.dialogs,

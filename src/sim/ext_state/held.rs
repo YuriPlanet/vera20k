@@ -92,7 +92,7 @@ struct Reversion {
     at: u32,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct ActionHeld {
     /// By object creation serial.
     conversions: BTreeMap<u64, Reversion>,
@@ -113,6 +113,45 @@ pub struct ActionHeld {
     /// index; a house both cleared drops out.
     #[serde(default)]
     houses: BTreeMap<u32, HouseControls>,
+    /// Engine-side micro routines attached by `AttachRoutine` (1043), by
+    /// object creation serial.
+    #[serde(default)]
+    routines: BTreeMap<u64, super::routines::HeldRoutine>,
+    /// Transient monotonic stamp for detecting mid-loop routine replacement
+    /// by synchronous `Commanded`/`OrderRefused` triggers. Never saved or hashed.
+    #[serde(skip)]
+    routine_gen: u64,
+}
+
+impl PartialEq for ActionHeld {
+    fn eq(&self, other: &Self) -> bool {
+        self.conversions == other.conversions
+            && self.forbidden == other.forbidden
+            && self.anims == other.anims
+            && self.doors == other.doors
+            && self.images == other.images
+            && self.houses == other.houses
+            && self.routines == other.routines
+    }
+}
+
+impl Eq for ActionHeld {}
+
+impl std::hash::Hash for ActionHeld {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.conversions.hash(state);
+        self.forbidden.hash(state);
+        self.anims.hash(state);
+        self.doors.hash(state);
+        self.images.hash(state);
+        self.houses.hash(state);
+        // Skip empty routines so state hashes stay identical to builds without
+        // routines even when other held state (such as `AllowType` or
+        // `AttachAnim`) is present.
+        if !self.routines.is_empty() {
+            self.routines.hash(state);
+        }
+    }
 }
 
 /// What modules set on one house's production (appendix 7.5).
@@ -150,6 +189,137 @@ impl ActionHeld {
             && self.images.is_empty()
             && self.houses.is_empty()
             && self.anims.is_empty()
+            && self.routines.is_empty()
+    }
+
+    pub fn routines(&self) -> &BTreeMap<u64, super::routines::HeldRoutine> {
+        &self.routines
+    }
+
+    /// Advances each routine's cadence timer once, removing entries whose
+    /// eligibility predicate returns `false` and appending due object IDs.
+    pub(crate) fn tick_and_collect_due_routines(
+        &mut self,
+        mut is_eligible: impl FnMut(u64, u32) -> bool,
+        due: &mut Vec<u64>,
+        detach: &mut Vec<u64>,
+    ) {
+        for (&object_id, routine) in self.routines.iter_mut() {
+            if !is_eligible(object_id, routine.house) {
+                detach.push(object_id);
+                continue;
+            }
+            if routine.phase.wait > 0 {
+                routine.phase.wait -= 1;
+            } else {
+                due.push(object_id);
+            }
+        }
+        for object_id in detach.drain(..) {
+            self.routines.remove(&object_id);
+        }
+    }
+
+    /// Stores the updated phase on `object_id` if its routine is still held.
+    pub(crate) fn update_routine_phase(
+        &mut self,
+        object_id: u64,
+        phase: super::routines::RoutinePhase,
+    ) {
+        if let Some(routine) = self.routines.get_mut(&object_id) {
+            routine.phase = phase;
+        }
+    }
+
+    /// Removes any routine attached to `object_id`.
+    pub(crate) fn remove_routine(&mut self, object_id: u64) {
+        self.routines.remove(&object_id);
+    }
+
+    /// Records the result of dispatching a routine command for `object_id`,
+    /// detaching the routine once `max_refusals` consecutive commands fail.
+    /// Does nothing if a synchronous trigger replaced or removed the routine.
+    pub(crate) fn record_routine_command_outcome(
+        &mut self,
+        object_id: u64,
+        expected_generation: u64,
+        applied: bool,
+        hold_frames: u32,
+        max_refusals: u8,
+    ) {
+        let should_remove = if let Some(routine) = self.routines.get_mut(&object_id) {
+            if routine.generation != expected_generation {
+                false
+            } else if applied {
+                routine.refusals = 0;
+                routine.phase.wait = hold_frames.saturating_sub(1);
+                false
+            } else {
+                routine.refusals = routine.refusals.saturating_add(1);
+                if routine.refusals >= max_refusals {
+                    true
+                } else {
+                    routine.phase.wait = hold_frames.saturating_sub(1);
+                    false
+                }
+            }
+        } else {
+            false
+        };
+        if should_remove {
+            self.routines.remove(&object_id);
+        }
+    }
+
+    pub fn can_hold_routine(&self, object: u64, origin: super::ModuleSource) -> bool {
+        if let Some(existing) = self.routines.get(&object) {
+            return existing.origin == origin;
+        }
+        let owned = self
+            .routines
+            .values()
+            .filter(|held| held.origin == origin)
+            .count();
+        owned < super::routines::MAX_ROUTINES_PER_ORIGIN
+    }
+
+    pub fn attach_routine(
+        &mut self,
+        object: u64,
+        mut routine: super::routines::HeldRoutine,
+    ) -> bool {
+        if !self.can_hold_routine(object, routine.origin) {
+            return false;
+        }
+        self.routine_gen = self.routine_gen.wrapping_add(1);
+        if self.routine_gen == 0 {
+            self.routine_gen = 1;
+        }
+        routine.generation = self.routine_gen;
+        self.routines.insert(object, routine);
+        true
+    }
+
+    /// `DetachRoutine`: removes the routine attached by `origin` on `object`
+    /// when `kind` is `None` or matches its kind.
+    pub fn detach_routine(
+        &mut self,
+        object: u64,
+        kind: Option<super::routines::RoutineKind>,
+        origin: super::ModuleSource,
+    ) -> bool {
+        let matches = self.routines.get(&object).is_some_and(|held| {
+            held.origin == origin && kind.is_none_or(|k| held.kind == k)
+        });
+        if matches {
+            self.routines.remove(&object);
+        }
+        matches
+    }
+
+    /// Removes every routine owned by `origin` (when its module stops).
+    pub(super) fn remove_routines_of(&mut self, origin: super::ModuleSource) {
+        self.routines.retain(|_, held| held.origin != origin);
     }
 
     /// A held animation lives in engine memory across module callbacks. Bound
@@ -183,6 +353,86 @@ impl ActionHeld {
                     .chain([u8::from(c.ignore_prerequisites), c.instant_production])
             })
         })
+    }
+
+    /// Attached micro routines as deterministic little-endian checksum bytes,
+    /// `None` when no routines are held.
+    pub(super) fn routines_bytes(&self) -> Option<Vec<u8>> {
+        if self.routines.is_empty() {
+            return None;
+        }
+        let mut out = Vec::with_capacity(self.routines.len() * 48);
+        for (&object, r) in &self.routines {
+            out.extend_from_slice(&object.to_le_bytes());
+            out.push(r.kind.id() as u8);
+            match r.origin {
+                super::ModuleSource::Mod => out.extend_from_slice(&[0, 0]),
+                super::ModuleSource::Map => out.extend_from_slice(&[1, 0]),
+                super::ModuleSource::Bot(seat) => out.extend_from_slice(&[2, seat]),
+            }
+            out.extend_from_slice(&r.house.to_le_bytes());
+            out.extend_from_slice(&r.params.health_floor.to_le_bytes());
+            out.extend_from_slice(&r.params.standoff_cells.to_le_bytes());
+            out.extend_from_slice(&r.params.radius_cells.to_le_bytes());
+            out.extend_from_slice(&r.params.hold_frames.to_le_bytes());
+            out.push(match r.phase.stage {
+                super::routines::RoutineStage::Engage => 0,
+                super::routines::RoutineStage::Withdraw => 1,
+                super::routines::RoutineStage::Reload => 2,
+                super::routines::RoutineStage::Regroup => 3,
+                super::routines::RoutineStage::Avoid => 4,
+            });
+            out.extend_from_slice(&r.phase.wait.to_le_bytes());
+            match r.phase.target {
+                Some(target) => {
+                    out.push(1);
+                    out.extend_from_slice(&target.to_le_bytes());
+                }
+                None => out.push(0),
+            }
+            match r.phase.post {
+                Some((x, y)) => {
+                    out.push(1);
+                    out.extend_from_slice(&x.to_le_bytes());
+                    out.extend_from_slice(&y.to_le_bytes());
+                }
+                None => out.push(0),
+            }
+            out.extend_from_slice(&r.phase.wave.to_le_bytes());
+            match r.phase.last_goal {
+                None => out.push(0),
+                Some(super::routines::RoutineLastGoal::Move(x, y)) => {
+                    out.push(1);
+                    out.extend_from_slice(&x.to_le_bytes());
+                    out.extend_from_slice(&y.to_le_bytes());
+                }
+                Some(super::routines::RoutineLastGoal::AttackMove(x, y)) => {
+                    out.push(2);
+                    out.extend_from_slice(&x.to_le_bytes());
+                    out.extend_from_slice(&y.to_le_bytes());
+                }
+                Some(super::routines::RoutineLastGoal::Attack(id)) => {
+                    out.push(3);
+                    out.extend_from_slice(&id.to_le_bytes());
+                }
+                Some(super::routines::RoutineLastGoal::Capture(id)) => {
+                    out.push(4);
+                    out.extend_from_slice(&id.to_le_bytes());
+                }
+            }
+            match r.phase.last_cell {
+                Some((x, y)) => {
+                    out.push(1);
+                    out.extend_from_slice(&x.to_le_bytes());
+                    out.extend_from_slice(&y.to_le_bytes());
+                }
+                None => out.push(0),
+            }
+            out.push(r.phase.stalls);
+            out.extend_from_slice(&r.phase.last_ammo.to_le_bytes());
+            out.push(r.refusals);
+        }
+        Some(out)
     }
 
     /// Stores `house`'s production controls; the defaults drop the entry.
@@ -279,6 +529,7 @@ impl ActionHeld {
         self.images.remove(&object);
         self.doors.remove(&object);
         self.conversions.remove(&object);
+        self.routines.remove(&object);
     }
 
     /// The reversions due at `frame`, taken out, in object order.

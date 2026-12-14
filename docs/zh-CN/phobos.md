@@ -39,6 +39,7 @@ lang: zh-CN
 - [钻地移动高度与速度](phobos-subterranean.md)（`[General]` 与每类型 `SubterraneanHeight` / `SubterraneanSpeed`）
 - [电厂增强器](phobos-power-plant-enhancer.md)
 - [建筑受损音效开关](phobos-disable-damage-sound.md)
+- [围墙链式伤害](phobos-adjacent-wall-damage.md)（`[CombatDamage] AdjacentWallDamage=` 替换原版传给相连邻格的 200 点伤害）
 - [Airstrike flare](phobos-airstrike-flare.md)
 - [Airstrike 目标资格](phobos-airstrike-targets.md)
 - [AlternateFLH 空间选择](phobos-alternate-flh.md)
@@ -71,6 +72,7 @@ lang: zh-CN
 - [Custom ore spawners](phobos-ore-spawners.md)
 - [地形动画扩展与地形摧毁特效](phobos-terrain-animation.md)（非生成器的 `IsAnimated`、`AnimationLength`、`DestroyAnim` 与 `DestroySound`）
 - [地形对象的损伤帧、倒塌动画与可通行/可建造](phobos-terrain-objects.md)
+- [地形对象的小地图颜色与自定义色盘](phobos-terrain-radar-palette.md)（`MinimapColor` 与 ART 的 `Palette`）
 - [Custom gather animations](phobos-harvester-gather-animations.md)
 - [自定义空降任务](phobos-paradrop-missions.md)（步兵与载具的 `ParadropMission`、`AIParadropMission`）
 - [空投投放间隔](phobos-paradrop-delays.md)（空投飞机两次投放之间的 `ParadropDelay`、`ParadropEndDelay`）
@@ -81,6 +83,7 @@ lang: zh-CN
 - [建筑部署开火](phobos-building-deploy-fire.md)（`DeployFire`、`DeployFireWeapon` 与 `DeployFireDelay` 让建筑在 `Unload` 对自身格开火）
 - [建造期间禁用 AlphaImage](phobos-building-no-alpha-image-on-buildup.md)（全局与建筑类型 `NoAlphaImageOnBuildup` 在建造动画期间隐藏 AlphaImage）
 - [自定义出售建造动画长度](phobos-sell-buildup-length.md)（`SellBuildupLength` 改变被出售的 `UndeploysInto=` 建筑播放多少帧建造动画）
+- [工厂限制与 MultipleFactory](phobos-factory-plant-restrictions.md)（`ExcludeFromMultipleFactoryBonus` 与 `FactoryPlant.AllowTypes`/`DisallowTypes`/`MaxCount`）
 - [泰伯利亚藤蔓与藤蔓洞](phobos-veins-weeds.md)（`Weeder=` 采集与储存、侧边栏藤蔓总量、`UseWeeds` 超武，以及 TS 藤蔓洞的生长、收缩、嘴部状态、喷气与攻击动画）
 - [RevealToAll 半径](phobos-reveal-to-all-radius.md)（`RevealToAll.Radius` 指定揭示的半径）
 - [吊运拾起语音](phobos-voice-pickup.md)（`VoicePickup` 替换吊运载具时的 VoiceMove）
@@ -98,6 +101,7 @@ lang: zh-CN
 - [载具摧毁动画选择](phobos-destroy-anim-random.md)（`DestroyAnim.Random` 决定被毁载具的死亡动画按朝向选择，还是抽一次 Scenario 随机数）
 - [维修费用精度](phobos-fix-repair-step-cost.md)（`FixRepairStepCost` 把一步维修费用摊在 `Strength / RepairStep` 的小数步数上）
 - [任务结束移动判定](phobos-ready-to-next-mission-moving-check.md)（`ReadyToNextMission.MovingCheck` 允许移动中的单位接下一个任务）
+- [建筑连发、路径点与克隆电力](phobos-building-firing-waypoints.md)（`IsAnimDelayedBurst`、`BuildingWaypoints` 与 `Cloning.Powered`）
 - [Centred pause-menu background](phobos-center-pause-menu.md) (`uimd.ini [Sidebar] CenterPauseMenuBackground`)
 - [Building production queue](phobos-building-queue.md)（排队建筑物并在放置后开始下一个）
 - [Skirmish AI dehardcoding](phobos-ai-dehardcode.md)（最后一站销售/狩猎切换和 MCV 部署重组）
@@ -153,6 +157,7 @@ lang: zh-CN
 - [箱子改进](phobos-crate-improvements.md)（`CrateOnlyOnLand`、`UnitCrateVehicleCap`、`FreeMCV.CreditsThreshold`，以及载具类型的 `CrateGoodie.RerollChance`）
 - [目标选择过度优化开关](phobos-disable-targeting-overoptimization.md)（`DisableOveroptimizationInTargeting` 让环形扫描走完每一环，而不是在 `radius/4` 或 `radius/2` 停下）
 - [接近目标时直接追击](phobos-approach-target-pursuit.md)（`ApproachTarget.PursuitTarget` 把目标本身设为目的地，`ApproachTarget.StopWhenInRange` 在射程内立即停下，含旧别名）
+- [围墙链式伤害](phobos-adjacent-wall-damage.md)（`[CombatDamage] AdjacentWallDamage=` 决定围墙在倒数第二个受损阶段传给四个相连邻格的伤害）
 
 <a id="reference-only"></a>
 ## 仅供参考

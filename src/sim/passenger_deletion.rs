@@ -292,11 +292,8 @@ fn delete_passenger(
         crate::sim::movement::ground_pose::object_get_coords(entity, status.on_bridge(), terrain)
     });
     let location = entities.get_with_status(transport).map(|(entity, status)| {
-        let location = crate::sim::movement::ground_pose::object_location(
-            entity,
-            status.on_bridge(),
-            terrain,
-        );
+        let location =
+            crate::sim::movement::ground_pose::object_location(entity, status.on_bridge(), terrain);
         crate::sim::anim_class::AnimWorldCoord {
             x: location.x,
             y: location.y,
@@ -505,7 +502,9 @@ fn scaled_refund(
     use crate::util::native_x87::{MaskedX87Chop53 as X, NativeF64Bits};
     let (Some(house), Some(factors)) = (
         houses.get(&owner),
-        Simulation::house_cost_factors(houses, owner),
+        houses
+            .get(&owner)
+            .map(|house| house.cost_factors_for(object)),
     ) else {
         return 0;
     };

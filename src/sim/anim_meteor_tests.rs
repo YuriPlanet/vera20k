@@ -185,7 +185,7 @@ fn original_anim_ore_loop_keeps_direction_aliasing_density_and_constructor_refus
             let overlay = cell["overlay"].as_i64().unwrap();
             assert_eq!(
                 actual.overlay_id,
-                (overlay >= 0).then_some(overlay as u8),
+                (overlay >= 0).then_some(overlay as u16),
                 "{input} at{x},{y}"
             );
             assert_eq!(

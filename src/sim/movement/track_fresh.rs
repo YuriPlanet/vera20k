@@ -225,9 +225,9 @@ pub(super) fn clearing_lane(
         {
             return false;
         }
-        let headed =
-            crate::util::direction_tables::dir_from_facing16(other_core.body_facing().current(frame))
-                == direction;
+        let headed = crate::util::direction_tables::dir_from_facing16(
+            other_core.body_facing().current(frame),
+        ) == direction;
         let continuing = path_word(other, 0) == Some(direction);
         let rolling = other
             .locomotor
@@ -520,15 +520,12 @@ impl Simulation {
             );
             return Ok(false);
         }
-        if self
-            .path_batch
-            .as_ref()
-            .is_some_and(|batch| {
-                self.substrate.entities.get(id).is_some_and(|actor| {
-                    batch.file_waiting(&self.substrate.entities, actor, frame)
-                })
-            })
-        {
+        if self.path_batch.as_ref().is_some_and(|batch| {
+            self.substrate
+                .entities
+                .get(id)
+                .is_some_and(|actor| batch.file_waiting(&self.substrate.entities, actor, frame))
+        }) {
             return Ok(false);
         }
         //4B345B..4B34D1: Mark0, Unit+1AC(cell, dir, height, 0, 1), Mark1.
@@ -556,7 +553,8 @@ impl Simulation {
                 self.object_placement_scope_depth(),
                 &self.substrate.occupancy,
                 &self.substrate.raw_cell_occupation,
-                &self.substrate.entities, &self.substrate.slave_managers,
+                &self.substrate.entities,
+                &self.substrate.slave_managers,
                 &self.interner,
                 &self.terrain_objects,
                 &self.session,
@@ -616,7 +614,8 @@ impl Simulation {
                 self.object_placement_scope_depth(),
                 &self.substrate.occupancy,
                 &self.substrate.raw_cell_occupation,
-                &self.substrate.entities, &self.substrate.slave_managers,
+                &self.substrate.entities,
+                &self.substrate.slave_managers,
                 &self.interner,
                 &self.terrain_objects,
                 &self.session,
@@ -1248,7 +1247,8 @@ impl Simulation {
                     self.object_placement_scope_depth(),
                     &self.substrate.occupancy,
                     &self.substrate.raw_cell_occupation,
-                    &self.substrate.entities, &self.substrate.slave_managers,
+                    &self.substrate.entities,
+                    &self.substrate.slave_managers,
                     &self.interner,
                     &self.terrain_objects,
                     &self.session,
@@ -1576,7 +1576,8 @@ pub(super) fn track_can_enter(
         object_placement_scope_depth,
         occupancy,
         raw_occupation,
-        entities, slave_managers,
+        entities,
+        slave_managers,
         interner,
         terrain_objects,
         session,
@@ -1689,7 +1690,7 @@ pub(super) fn track_overlay(
     resolved_terrain: Option<&ResolvedTerrainGrid>,
     overlays: Option<&OverlayGrid>,
     cell: (i16, i16),
-) -> Option<u8> {
+) -> Option<crate::rules::overlay_types::OverlayId> {
     let terrain = resolved_terrain?;
     cell_overlay(
         resolved_terrain,
@@ -1702,7 +1703,7 @@ pub(super) fn track_overlay(
 /// OverlayType +22D (Crushable) and +2A8 (Wall).
 pub(super) fn overlay_flags(
     registry: Option<&OverlayTypeRegistry>,
-    overlay: u8,
+    overlay: crate::rules::overlay_types::OverlayId,
 ) -> Option<(bool, bool)> {
     registry
         .and_then(|registry| registry.flags(overlay))
@@ -2506,11 +2507,7 @@ mod tests {
             &mut effects
         ));
         let frame = sim.session.binary_frame();
-        let (actor, body_facing) = sim
-            .substrate
-            .entities
-            .get_mut_with_body_facing(id)
-            .unwrap();
+        let (actor, body_facing) = sim.substrate.entities.get_mut_with_body_facing(id).unwrap();
         body_facing.snap(0x4000, frame);
         actor
             .navigation
@@ -2568,7 +2565,8 @@ mod tests {
                 sim.object_placement_scope_depth(),
                 &sim.substrate.occupancy,
                 &sim.substrate.raw_cell_occupation,
-                &sim.substrate.entities, &sim.substrate.slave_managers,
+                &sim.substrate.entities,
+                &sim.substrate.slave_managers,
                 &sim.interner,
                 &sim.terrain_objects,
                 &sim.session,
@@ -2660,7 +2658,8 @@ mod tests {
                 sim.object_placement_scope_depth(),
                 &sim.substrate.occupancy,
                 &sim.substrate.raw_cell_occupation,
-                &sim.substrate.entities, &sim.substrate.slave_managers,
+                &sim.substrate.entities,
+                &sim.substrate.slave_managers,
                 &sim.interner,
                 &sim.terrain_objects,
                 &sim.session,
@@ -2726,10 +2725,7 @@ mod tests {
 
         let (actor, hot) = sim.substrate.entities.get_with_hot(tank).unwrap();
         assert_eq!(hot.mission().effective().known(), Some(MissionType::Attack));
-        assert_eq!(
-            hot.attack_target().target(),
-            Some(TargetKind::Entity(tree))
-        );
+        assert_eq!(hot.attack_target().target(), Some(TargetKind::Entity(tree)));
         assert_eq!(hot.mission().suspended().known(), Some(MissionType::Move));
         assert_eq!(actor.navigation.suspended_nav_com(), Some(destination));
         assert_eq!(actor.navigation.nav_com(), None);
@@ -2753,10 +2749,7 @@ mod tests {
         restored.rebuild_caches_after_load(terrain, speed_config, &rules);
         assert!(restored.rebuild_dynamic_navigation(&rules));
         let (actor, hot) = restored.substrate.entities.get_with_hot(tank).unwrap();
-        assert_eq!(
-            hot.attack_target().target(),
-            Some(TargetKind::Entity(tree))
-        );
+        assert_eq!(hot.attack_target().target(), Some(TargetKind::Entity(tree)));
         assert_eq!(hot.mission().suspended().known(), Some(MissionType::Move));
         assert_eq!(actor.navigation.suspended_nav_com(), Some(destination));
 

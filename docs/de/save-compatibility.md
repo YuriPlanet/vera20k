@@ -28,6 +28,10 @@ Das Layout `0xB868EF26` kombiniert die Phobos-AttachEffect-Liste mit dem Writer 
 
 Layout `0xF7DB4561` kombiniert den Phobos-PipScale-Unkrautspeicher der Häuser und die benutzerdefinierten Insignien mit dem `CrashROT=` jedes Düsenjets: Das gespeicherte `JumpjetFlightParams.crash_rot` ersetzt bei nichtnegativem Wert die ursprüngliche Absturzrotation von `0x2D00` pro Frame. Der Insignien-Writer `0xF14A5A5B`, der PipScale-Writer `0xB79B9874`, der Ore-Spawner-Writer `0xCD11912E` und alle älteren Saves enthalten es nicht; die Konvertierung liest `-1`, sodass diese Düsenjets die ursprüngliche Rotation behalten. Neue Saves bewahren den Unkrautspeicher, die Insignien und die Absturzrotation über das Laden.
 
+Layout `0x85527908` speichert [OverlayTypes](map-format.md)-IDs über 254: Jede `OverlayCell` behält das Byte, das jeder ältere Writer als niederwertiges Byte der ID schrieb, und erhält daneben `overlay_id_high`. Ein gespeichertes Byte ist 0..=254 und braucht nie eines, sodass der Factory-Restrictions-Writer `0x954F3458` und jede ältere Layout mit einem hochwertigen Byte 0 konvertieren und ihre Mauern, Erze und Kisten die ID behalten, mit der sie gespeichert wurden.
+
+Layout `0xA335AD26` ergänzt `ActionHeld::routines` zum Speichern von Engine-seitigen Wasm-Mikroroutinen (`AttachRoutine` 1043, RFC 0001 Version 0.6.5). Jedes ältere Layout konvertiert mit einer leeren Routinen-Tabelle.
+
 Führen Sie mit diesem Befehl die Menü- und Kompatibilitätstests aus.
 
 ```sh

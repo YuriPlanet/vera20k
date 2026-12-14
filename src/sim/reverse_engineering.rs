@@ -41,7 +41,7 @@ use crate::sim::world::FrameChannel;
 use crate::sim::world::TypeTechLevels;
 use crate::sim::world::gated::DebugTools;
 use crate::sim::world::house_is_human_player;
-use crate::sim::world::{CallFollowUp, SimSoundEvent, Simulation};
+use crate::sim::world::{CallFollowUp, SimSoundEvent};
 
 #[cfg(all(test, tests_sim_p_s))]
 #[path = "reverse_engineering_tests.rs"]
@@ -243,7 +243,9 @@ pub(crate) fn refund_ground_hijacker(
     };
     let (Some(house), Some(factors)) = (
         houses.get(&owner),
-        Simulation::house_cost_factors(&*houses, owner),
+        houses
+            .get(&owner)
+            .map(|house| house.cost_factors_for(hijacker)),
     ) else {
         return;
     };

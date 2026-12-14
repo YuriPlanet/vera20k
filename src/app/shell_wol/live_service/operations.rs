@@ -638,8 +638,9 @@ impl LiveService {
 
     pub fn send_command(&self, id: u64, operation: &'static str, payload: Value) {
         // A launcher's watcher's bearer acts as no player (docs/en/spawn.md
-        // "Watching"); the worker refuses its commands too.
-        if self.spawned_watch.is_some() {
+        // "Watching"); only live spectator chat is sent, and the worker refuses
+        // other commands too.
+        if self.spawned_watch.is_some() && operation != "watch_chat" {
             return;
         }
         let _ = self.requests.send(http::Request::Command {
@@ -1032,12 +1033,25 @@ impl LiveService {
         self.relay_lapses_at = None;
     }
 
-    /// Host command to kick (and optionally ban) a live spectator from `match_id`.
-    pub fn kick_watcher(&mut self, match_id: &str, name: &str, ban: bool) {
+    /// Send an open chat line while watching a live online match.
+    pub fn send_watch_chat(&mut self, text: &str) -> bool {
+        let Some(match_id) = self
+            .watching
+            .as_ref()
+            .map(|watching| watching.match_id.clone())
+            .or_else(|| self.spawned_watch.clone())
+        else {
+            return false;
+        };
+        let text = text.trim();
+        if text.is_empty() {
+            return false;
+        }
         self.command(
-            "kick_watcher",
-            json!({ "match_id": match_id, "name": name, "ban": ban }),
+            "watch_chat",
+            json!({ "match_id": match_id, "text": text }),
         );
+        true
     }
 
     pub fn set_watch_kicked_notice(&mut self, key: &'static str, line: String) {

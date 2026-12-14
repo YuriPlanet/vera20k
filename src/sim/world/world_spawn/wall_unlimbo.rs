@@ -174,7 +174,8 @@ impl Simulation {
                 self.object_placement_scope_depth(),
                 &self.substrate.occupancy,
                 &self.substrate.raw_cell_occupation,
-                &self.substrate.entities, &self.substrate.slave_managers,
+                &self.substrate.entities,
+                &self.substrate.slave_managers,
                 &self.interner,
                 &self.terrain_objects,
                 &self.session,
@@ -222,7 +223,8 @@ impl Simulation {
                 self.object_placement_scope_depth(),
                 &self.substrate.occupancy,
                 &self.substrate.raw_cell_occupation,
-                &self.substrate.entities, &self.substrate.slave_managers,
+                &self.substrate.entities,
+                &self.substrate.slave_managers,
                 &self.interner,
                 &self.terrain_objects,
                 &self.session,
@@ -494,7 +496,8 @@ impl Simulation {
                 self.object_placement_scope_depth(),
                 &self.substrate.occupancy,
                 &self.substrate.raw_cell_occupation,
-                &self.substrate.entities, &self.substrate.slave_managers,
+                &self.substrate.entities,
+                &self.substrate.slave_managers,
                 &self.interner,
                 &self.terrain_objects,
                 &self.session,
@@ -582,8 +585,9 @@ impl Simulation {
         effects: &mut FrameEffects<'_>,
     ) {
         use crate::sim::build_site::{OVERLAY_GASAND, OVERLAY_GAWALL, OVERLAY_NAWALL};
-        const TOWER_WALLS: &[Option<u8>] = &[Some(OVERLAY_GASAND), Some(OVERLAY_GAWALL)];
-        const GATE_WALLS: &[Option<u8>] = &[
+        const TOWER_WALLS: &[Option<crate::rules::overlay_types::OverlayId>] =
+            &[Some(OVERLAY_GASAND), Some(OVERLAY_GAWALL)];
+        const GATE_WALLS: &[Option<crate::rules::overlay_types::OverlayId>] = &[
             Some(OVERLAY_GASAND),
             Some(OVERLAY_GAWALL),
             Some(OVERLAY_NAWALL),

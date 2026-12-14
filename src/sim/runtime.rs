@@ -1333,7 +1333,7 @@ pub fn finalize_and_populate_staged_authored_scenario<F>(
     assets: &crate::assets::asset_manager::AssetManager,
     rules: &mut RuleSet,
     rules_owner: &mut crate::rules::process_owner::NativeRulesProcessOwner,
-    overlay_shp_ids: &std::collections::BTreeSet<u8>,
+    overlay_shp_ids: &std::collections::BTreeSet<crate::rules::overlay_types::OverlayId>,
     signed_new_ini_format: i32,
     lat_enabled: bool,
     cliff_back_impassability: u8,

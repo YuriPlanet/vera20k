@@ -35,6 +35,7 @@ use super::{Reader, Ref, View, cell_ref, decode_ref, techno_type, type_ref};
 use crate::map::resolved_terrain::{ResolvedTerrainCell, overlay_reduced_zone_type, zone_class};
 use crate::rules::locomotor_type::{MovementZone, SpeedType};
 use crate::rules::object_type::ObjectCategory;
+use crate::rules::overlay_types::OverlayId;
 use crate::sim::bridge_state::ordinary;
 use crate::sim::bridge_state::ramp_repair::Family;
 use crate::sim::movement::locomotor::MovementLayer;
@@ -63,7 +64,7 @@ fn zone_movement_zone(name: &str) -> Option<MovementZone> {
 /// `BridgeDeck` of a cell with `overlay`: 1 for a high bridge's standing
 /// deck, 2 for a standing low bridge, 0 for none (module docs). A high
 /// bridge's deck takes precedence.
-pub(super) fn bridge_deck(cell: &ResolvedTerrainCell, overlay: Option<u8>) -> i64 {
+pub(super) fn bridge_deck(cell: &ResolvedTerrainCell, overlay: Option<OverlayId>) -> i64 {
     if cell.bridge_facts.has_structural_bridge() {
         return 1;
     }

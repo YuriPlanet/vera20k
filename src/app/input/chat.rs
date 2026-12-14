@@ -56,6 +56,8 @@ pub struct ChatEffects {
     pub pause_commands: Vec<bool>,
     /// Offline skirmish slash commands to execute (e.g. `/money 10000`, `/spawn ...`).
     pub skirmish_commands: Vec<String>,
+    /// Open chat lines typed by a drop-in live spectator, sent through the lobby.
+    pub watcher_chats: Vec<String>,
     /// True when opening skirmish chat or pressing Esc with a skirmish spawn
     /// armed should cancel the armed spawn order.
     pub cancel_skirmish_spawn: bool,
@@ -264,6 +266,8 @@ pub enum ChatTarget {
     Allies,
     /// 3, `\` or End: everyone.
     All,
+    /// Open chat typed by a drop-in live spectator (routed via the lobby).
+    Watcher,
 }
 
 /// The chat target and the chat mask. Init_Game (`0x0052CAC8`) and
@@ -336,6 +340,29 @@ impl ChatState {
         }
     }
 
+    /// Consume one edit event for drop-in live spectator open chat.
+    fn watcher_post(&mut self, result: EditInput) -> Option<String> {
+        match result {
+            EditInput::Sent(line) => {
+                self.target = ChatTarget::None;
+                self.overflow = None;
+                let trimmed = line.trim();
+                (!trimmed.is_empty()).then(|| trimmed.to_owned())
+            }
+            EditInput::Overflowed(chunk) => {
+                self.overflow = Some(LineKind::Message);
+                let trimmed = chunk.trim();
+                (!trimmed.is_empty()).then(|| trimmed.to_owned())
+            }
+            EditInput::Ended => {
+                self.target = ChatTarget::None;
+                self.overflow = None;
+                None
+            }
+            _ => None,
+        }
+    }
+
     pub fn listens(&self, house_index: usize) -> bool {
         // VERA extends the native eight-byte mask to actual House indices,
         // including player Houses after Neutral/Special in a large roster.
@@ -377,6 +404,67 @@ fn start_target(logical: &Key, ctrl: bool, alt: bool) -> Option<ChatTarget> {
 /// The plain chat keys in Skirmish. Modified keys remain available to hotkey bindings.
 fn opens_skirmish_chat(key: &Key, modifiers: ModifiersState) -> bool {
     modifiers.is_empty() && matches!(key, Key::Named(NamedKey::Enter | NamedKey::Backspace))
+}
+
+/// Keys that open live drop-in spectator open chat (Enter, End, or `\`).
+fn opens_watcher_chat(logical: &Key, ctrl: bool, alt: bool) -> bool {
+    match logical {
+        Key::Named(NamedKey::End) => true,
+        _ if ctrl && !alt => false,
+        Key::Named(NamedKey::Enter) => true,
+        Key::Character(text) if text.as_str() == "\\" => true,
+        _ => false,
+    }
+}
+
+/// Handle one in-game key edge for a drop-in live spectator's open chat.
+/// Returns `true` when the key opened chat or was consumed by an open chat edit.
+pub fn watcher_key_edge(
+    ctx: &mut MessageCtx<'_>,
+    strings: &Strings,
+    modifiers: ModifiersState,
+    watcher_name: Option<&str>,
+    edge: &InGameKeyEdge<'_>,
+    effects: &mut ChatEffects,
+) -> bool {
+    let list = ctx.messages.list();
+    if !list.editing() {
+        if !edge.state.is_pressed()
+            || edge.repeat
+            || !opens_watcher_chat(edge.logical, modifiers.control_key(), modifiers.alt_key())
+        {
+            return false;
+        }
+        let fallback = strings.label("GUI:Observer", "Observer");
+        let name = watcher_name
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .unwrap_or(&fallback);
+        let template = strings.text("TXT_FROM");
+        let prefix = crate::assets::csf_file::format_csf(
+            &template,
+            &[crate::assets::csf_file::CsfArg::Str(name)],
+        );
+        let rgb = crate::app::input::messages::observer_chat_rgb(ctx.rules);
+        let (list, chat) = ctx.messages.list_and_chat_mut();
+        if list.add_edit(&prefix, rgb, true) {
+            chat.target = ChatTarget::Watcher;
+            chat.overflow = None;
+        }
+        return true;
+    }
+    if !edge.state.is_pressed() {
+        return true;
+    }
+    for key in edit_keys(edge) {
+        let font = ctx.bit_font;
+        let (list, chat) = ctx.messages.list_and_chat_mut();
+        let result = list.input(key, &|text| font.text_width(text) as i32);
+        if let Some(line) = chat.watcher_post(result) {
+            effects.watcher_chats.push(line);
+        }
+    }
+    true
 }
 
 /// The keys one press feeds Input `0x005D4510`. The window procedure drops
@@ -513,8 +601,10 @@ pub fn commit_text(
         );
     }
     // VERA: the label shows the committed text now (see the module notes).
-    if ctx.messages.chat().target != ChatTarget::Skirmish
-        && beacons::own_selected(beacons, ctx.sim_runtime)
+    if !matches!(
+        ctx.messages.chat().target,
+        ChatTarget::Skirmish | ChatTarget::Watcher
+    ) && beacons::own_selected(beacons, ctx.sim_runtime)
     {
         follow_label(
             ime,
@@ -541,8 +631,10 @@ pub fn composition_changed(
     session_mode: SessionMode,
     radar_events: &mut Vec<(u16, u16)>,
 ) {
-    if messages.chat().target != ChatTarget::Skirmish
-        && messages.editing()
+    if !matches!(
+        messages.chat().target,
+        ChatTarget::Skirmish | ChatTarget::Watcher
+    ) && messages.editing()
         && composition(ime).is_some()
     {
         follow_label(
@@ -898,6 +990,12 @@ fn apply_input(
     let font = ctx.bit_font;
     let (list, chat) = ctx.messages.list_and_chat_mut();
     let result = list.input(key, &|text| font.text_width(text) as i32);
+    if chat.target == ChatTarget::Watcher {
+        if let Some(line) = chat.watcher_post(result) {
+            effects.watcher_chats.push(line);
+        }
+        return;
+    }
     if chat.target == ChatTarget::Skirmish {
         match chat.skirmish_post(result) {
             Some(SkirmishPost::Message(text)) => {
@@ -1207,7 +1305,7 @@ fn route_houses(
     houses: &[ChatHouse],
 ) -> (Vec<usize>, bool) {
     let inside = |house: &ChatHouse| match target {
-        ChatTarget::None | ChatTarget::Skirmish => false,
+        ChatTarget::None | ChatTarget::Skirmish | ChatTarget::Watcher => false,
         ChatTarget::Listeners => chat.listens(house.index),
         ChatTarget::Allies => house.allied,
         ChatTarget::All => true,
@@ -1645,5 +1743,43 @@ mod tests {
             parse_skirmish_command("/ore now"),
             Err("VERA:CheatUsage")
         );
+    }
+
+    #[test]
+    fn watcher_chat_opens_on_open_chat_keys_and_submits_or_cancels() {
+        assert!(opens_watcher_chat(&Key::Named(NamedKey::Enter), false, false));
+        assert!(opens_watcher_chat(&Key::Named(NamedKey::End), false, false));
+        assert!(opens_watcher_chat(&Key::Character("\\".into()), false, false));
+        assert!(!opens_watcher_chat(&Key::Named(NamedKey::Enter), true, false));
+        assert!(!opens_watcher_chat(&Key::Named(NamedKey::Backspace), false, false));
+
+        let mut chat = ChatState::default();
+        let mut list = crate::ui::messages::MessageList::scenario();
+        list.set_width(640);
+        chat.target = ChatTarget::Watcher;
+        assert!(list.add_edit("Watcher: ", [0.8; 3], true));
+        for unit in "gg wp!".encode_utf16() {
+            assert_eq!(
+                chat.watcher_post(list.input(EditKey::Unit(unit), &|s| s.len() as i32)),
+                None
+            );
+        }
+        assert_eq!(
+            chat.watcher_post(list.input(EditKey::Enter, &|s| s.len() as i32)),
+            Some("gg wp!".into())
+        );
+        assert_eq!(chat.target, ChatTarget::None);
+
+        // Escape cancels without emitting chat.
+        chat.target = ChatTarget::Watcher;
+        assert!(list.add_edit("Watcher: ", [0.8; 3], true));
+        for unit in "draft".encode_utf16() {
+            let _ = chat.watcher_post(list.input(EditKey::Unit(unit), &|s| s.len() as i32));
+        }
+        assert_eq!(
+            chat.watcher_post(list.input(EditKey::Escape, &|s| s.len() as i32)),
+            None
+        );
+        assert_eq!(chat.target, ChatTarget::None);
     }
 }

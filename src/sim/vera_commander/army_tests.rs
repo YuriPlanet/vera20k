@@ -239,6 +239,7 @@ fn a_ready_aircraft_needs_a_current_contact_to_attack() {
             &mut orders,
             &[&aircraft],
             &[],
+            None,
             &mut Vec::new(),
         );
         orders.groups
@@ -338,6 +339,7 @@ fn strike_air_batches_two_aircraft_instead_of_staggering_one_by_one() {
         &mut orders,
         &[&ready_jet, &reloading_jet],
         &[],
+        None,
         &mut Vec::new(),
     );
     assert!(orders.groups.is_empty());
@@ -355,6 +357,7 @@ fn strike_air_batches_two_aircraft_instead_of_staggering_one_by_one() {
         &mut orders,
         &[&ready_jet, &second_ready],
         &[],
+        None,
         &mut Vec::new(),
     );
     assert_eq!(orders.groups.len(), 1);
@@ -377,6 +380,7 @@ fn strike_air_batches_two_aircraft_instead_of_staggering_one_by_one() {
         &mut orders,
         &[&ready_jet, &reloading_jet],
         &[],
+        None,
         &mut Vec::new(),
     );
     assert_eq!(orders.groups.len(), 1);
@@ -823,6 +827,311 @@ fn cheap_scout_holds_at_rally_when_finding_route_is_lethal() {
         "legacy CheapScout=no should preserve straight-line move to (40, 40), got {:?}",
         legacy_orders.groups
     );
+}
+
+/// The user's 4v4 replay: a scout out that sees enemy fire around every
+/// place it would look at goes back to the rally point, and heads out to the
+/// same place again as soon as the enemy is out of sight, back and forth.
+/// With `ScoutTurnBack=` it waits at the rally point until its wait is over.
+#[test]
+fn scout_turn_back_keeps_a_turned_back_scout_home_a_while() {
+    use crate::map::entities::EntityCategory;
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[Countries]\n0=Americans\n1=Russians\n\
+         [InfantryTypes]\n0=E1\n[VehicleTypes]\n0=HTNK\n[Warheads]\n0=AP\n\
+         [E1]\nStrength=100\nCost=200\nSpeed=4\nPrimary=Gun\n\
+         [HTNK]\nStrength=400\nCost=900\nSpeed=5\nPrimary=Cannon\n\
+         [Gun]\nDamage=10\nROF=30\nRange=4\nWarhead=AP\nProjectile=BULLET\n\
+         [Cannon]\nDamage=500\nROF=10\nRange=6\nWarhead=AP\nProjectile=BULLET\n\
+         [BULLET]\nAG=yes\n[AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+    ))
+    .unwrap();
+    let mut sim = rival_arena_with_size(&rules, 11, 64);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let profiles = Profiles::new(sim.interner(), &rules);
+    let e1 = sim.interner().get("E1").unwrap();
+    let tank = sim.interner().get("HTNK").unwrap();
+    let enemy = sim.intern("Enemy");
+    // Out, halfway to the start place it has not seen.
+    let scout_unit = Own {
+        type_id: e1,
+        kind: Kind::Infantry,
+        hp: 100,
+        category: EntityCategory::Infantry,
+        ..engineer_at(1, (24, 24))
+    };
+    let mut memory = Memory::default();
+    memory.objects.insert(
+        50,
+        super::super::view::Remembered {
+            owner: enemy,
+            type_id: tank,
+            cell: (38, 38),
+            hp: 400,
+            seen: 100,
+            building: false,
+            lost: false,
+            cargo: Vec::new(),
+        },
+    );
+    let mut view = huts_view(100, vec![scout_unit.clone()], Vec::new());
+    view.map_size = (64, 64);
+    let seen_tank = || super::super::view::Seen {
+        id: 50,
+        owner: enemy,
+        type_id: tank,
+        kind: Kind::Vehicle,
+        cell: (38, 38),
+        hp: 400,
+        on_bridge: false,
+        cargo: Vec::new(),
+        invulnerable: false,
+    };
+    let think = |tuning: &BrainTuning, state: &mut ArmyState, view: &View| {
+        let dangers = Dangers::new(view, &memory, &profiles, &[]);
+        let mut orders = Orders::new(view.owner, u64::from(view.frame), view.frame);
+        scout(
+            &sim,
+            view,
+            &memory,
+            &profiles,
+            tuning,
+            state,
+            &mut orders,
+            &[&view.own[0]],
+            &[],
+            &[(40, 40)],
+            Some((40, 40)),
+            Some(&dangers),
+            &mut Vec::new(),
+        );
+        orders
+            .groups
+            .iter()
+            .flatten()
+            .find_map(|envelope| match envelope.payload {
+                Command::Move {
+                    entity_id: 1,
+                    target_rx,
+                    target_ry,
+                } => Some((target_rx, target_ry)),
+                _ => None,
+            })
+    };
+    let rally = (12, 12);
+    for wait in [0, 1500] {
+        let tuning = BrainTuning {
+            scout_turn_back: wait,
+            ..BrainTuning::default()
+        };
+        let mut state = ArmyState {
+            rally,
+            scout: Some(1),
+            scout_cell: (40, 40),
+            scout_frame: 50,
+            ..ArmyState::default()
+        };
+        // It sees the tank by the start place: back to the rally point.
+        view.frame = 100;
+        view.seen = vec![seen_tank()];
+        assert_eq!(
+            think(&tuning, &mut state, &view),
+            Some(rally),
+            "wait {wait}"
+        );
+        // The tank is out of sight 300 frames later.
+        view.frame = 400;
+        view.seen.clear();
+        let order = think(&tuning, &mut state, &view);
+        if wait == 0 {
+            assert!(
+                order.is_some_and(|to| to != rally),
+                "without the wait it heads out again: {order:?}"
+            );
+        } else {
+            assert_eq!(order, Some(rally), "it waits at the rally point");
+            // Once the wait is over it looks again.
+            view.frame = 100 + 1500;
+            let order = think(&tuning, &mut state, &view);
+            assert!(order.is_some_and(|to| to != rally), "{order:?}");
+        }
+    }
+
+    // With `NextGen=` (stall detection active), a scout that turns back near
+    // the rally point must not falsely trigger a stall when its wait ends.
+    let next_gen = BrainTuning {
+        next_gen: true,
+        scout_turn_back: 1500,
+        ..BrainTuning::default()
+    };
+    let near_scout = Own {
+        cell: (14, 14),
+        ..scout_unit.clone()
+    };
+    let mut near_rally = huts_view(100, vec![near_scout], Vec::new());
+    near_rally.map_size = (64, 64);
+    let mut state = ArmyState {
+        rally,
+        scout: Some(1),
+        scout_cell: (40, 40),
+        scout_frame: 50,
+        ..ArmyState::default()
+    };
+    near_rally.seen = vec![seen_tank()];
+    assert_eq!(think(&next_gen, &mut state, &near_rally), Some(rally));
+    // Wait ends while scout stands at rally: no false stall, scout stays assigned.
+    near_rally.frame = 100 + 1500;
+    near_rally.own[0].cell = rally;
+    near_rally.seen.clear();
+    let order = think(&next_gen, &mut state, &near_rally);
+    assert_eq!(state.scout, Some(1));
+    assert!(order.is_some_and(|to| to != rally), "{order:?}");
+}
+
+/// The same with the enemy base known: a scout out watching the map that
+/// sees enemy fire around the only place to watch goes back to the rally
+/// point, and with `ScoutTurnBack=` waits there before it heads out again.
+#[test]
+fn scout_turn_back_keeps_a_turned_back_watch_scout_home_a_while() {
+    use crate::map::entities::EntityCategory;
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[Countries]\n0=Americans\n1=Russians\n\
+         [InfantryTypes]\n0=E1\n[VehicleTypes]\n0=HTNK\n[BuildingTypes]\n0=POWR\n\
+         [Warheads]\n0=AP\n\
+         [E1]\nStrength=100\nCost=200\nSpeed=4\nPrimary=Gun\n\
+         [HTNK]\nStrength=400\nCost=900\nSpeed=5\nPrimary=Cannon\n\
+         [POWR]\nStrength=500\nCost=800\n\
+         [Gun]\nDamage=10\nROF=30\nRange=4\nWarhead=AP\nProjectile=BULLET\n\
+         [Cannon]\nDamage=500\nROF=10\nRange=6\nWarhead=AP\nProjectile=BULLET\n\
+         [BULLET]\nAG=yes\n[AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+    ))
+    .unwrap();
+    let mut sim = rival_arena_with_size(&rules, 11, 64);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let profiles = Profiles::new(sim.interner(), &rules);
+    let e1 = sim.interner().get("E1").unwrap();
+    let tank = sim.interner().get("HTNK").unwrap();
+    let powr = sim.interner().get("POWR").unwrap();
+    let enemy = sim.intern("Enemy");
+    let rifle = |id: u64, cell: (u16, u16)| Own {
+        type_id: e1,
+        kind: Kind::Infantry,
+        hp: 100,
+        category: EntityCategory::Infantry,
+        ..engineer_at(id, cell)
+    };
+    // Out, halfway to the one place it watches (a way into its base); the
+    // army it watches for waits at the rally point.
+    let rally = (12, 12);
+    let land: Vec<Own> = std::iter::once(rifle(1, (24, 24)))
+        .chain((2..=6).map(|id| rifle(id, rally)))
+        .collect();
+    let land_refs: Vec<&Own> = land.iter().collect();
+    // The enemy base, seen lately: it watches no place around it.
+    let buildings = vec![(99, (60, 60), powr)];
+    let remembered = |type_id, cell, hp, building| super::super::view::Remembered {
+        owner: enemy,
+        type_id,
+        cell,
+        hp,
+        seen: 100,
+        building,
+        lost: false,
+        cargo: Vec::new(),
+    };
+    let mut memory = Memory::default();
+    memory
+        .objects
+        .insert(50, remembered(tank, (38, 38), 400, false));
+    memory
+        .objects
+        .insert(99, remembered(powr, (60, 60), 500, true));
+    let mut view = huts_view(100, land.clone(), Vec::new());
+    view.map_size = (64, 64);
+    let seen_tank = || super::super::view::Seen {
+        id: 50,
+        owner: enemy,
+        type_id: tank,
+        kind: Kind::Vehicle,
+        cell: (38, 38),
+        hp: 400,
+        on_bridge: false,
+        cargo: Vec::new(),
+        invulnerable: false,
+    };
+    let think = |tuning: &BrainTuning, state: &mut ArmyState, view: &View| {
+        let dangers = Dangers::new(view, &memory, &profiles, &[]);
+        let mut orders = Orders::new(view.owner, u64::from(view.frame), view.frame);
+        scout(
+            &sim,
+            view,
+            &memory,
+            &profiles,
+            tuning,
+            state,
+            &mut orders,
+            &land_refs,
+            &buildings,
+            &[],
+            None,
+            Some(&dangers),
+            &mut Vec::new(),
+        );
+        orders
+            .groups
+            .iter()
+            .flatten()
+            .find_map(|envelope| match envelope.payload {
+                Command::Move {
+                    entity_id: 1,
+                    target_rx,
+                    target_ry,
+                } => Some((target_rx, target_ry)),
+                _ => None,
+            })
+    };
+    for wait in [0, 1500] {
+        let tuning = BrainTuning {
+            scout_turn_back: wait,
+            ..BrainTuning::default()
+        };
+        let mut state = ArmyState {
+            rally,
+            gates: vec![(40, 40)],
+            scout: Some(1),
+            scout_cell: (40, 40),
+            scout_frame: 50,
+            ..ArmyState::default()
+        };
+        // It sees the tank by the place it watches: back to the rally point.
+        view.frame = 100;
+        view.seen = vec![seen_tank()];
+        assert_eq!(
+            think(&tuning, &mut state, &view),
+            Some(rally),
+            "wait {wait}"
+        );
+        // The tank is out of sight 300 frames later.
+        view.frame = 400;
+        view.seen.clear();
+        let order = think(&tuning, &mut state, &view);
+        if wait == 0 {
+            assert!(
+                order.is_some_and(|to| to != rally),
+                "without the wait it heads out again: {order:?}"
+            );
+        } else {
+            assert_eq!(order, Some(rally), "it waits at the rally point");
+            // Once the wait is over it looks again.
+            view.frame = 100 + 1500;
+            let order = think(&tuning, &mut state, &view);
+            assert!(order.is_some_and(|to| to != rally), "{order:?}");
+        }
+    }
 }
 
 #[test]
@@ -5151,4 +5460,376 @@ fn stale_landing_winds_down_without_boarding_new_waves_or_stranding_returning_cr
     field.view.own[0].cell = (13, 30);
     field.think(&tuning, &mut state, &[]);
     assert!(state.trips.is_empty());
+}
+
+fn rechecking() -> BrainTuning {
+    BrainTuning {
+        recheck_targets: true,
+        ..BrainTuning::default()
+    }
+}
+
+/// An over-the-water target it leaves be a while (`RecheckTargets=`) gets
+/// no ferry; the next one does. Without the key the ferry goes for it.
+#[test]
+fn a_ferry_skips_a_target_it_leaves_be() {
+    let field = FerryField::new();
+    let first = (50, (52, 30), field.refinery);
+    let second = (60, (52, 40), field.refinery);
+    let both = [first, second];
+    let fresh = || ArmyState {
+        rally: (12, 30),
+        avoid: vec![(50, 5000)],
+        ..ArmyState::default()
+    };
+    let mut state = fresh();
+    field.think(&rechecking(), &mut state, &both);
+    assert_eq!(state.landing_target, Some(60));
+    let mut state = fresh();
+    field.think(&BrainTuning::default(), &mut state, &both);
+    assert_eq!(state.landing_target, Some(50));
+}
+
+/// A building it cannot see is left be as long as it has gone unseen, from
+/// `AVOID_FRAMES` to `RECHECK_AVOID_MOST`.
+#[test]
+fn a_building_long_unseen_is_left_be_longer() {
+    assert_eq!(leave_be_frames(0), AVOID_FRAMES);
+    assert_eq!(leave_be_frames(9000), 9000);
+    assert_eq!(leave_be_frames(90000), RECHECK_AVOID_MOST);
+}
+
+/// A fleet on a strip of water (x 24..40) east of which enemy buildings
+/// stand on land.
+struct NavyField {
+    rules: RuleSet,
+    sim: Simulation,
+    profiles: Profiles,
+    view: View,
+    refinery: InternedId,
+}
+
+impl NavyField {
+    fn new() -> Self {
+        use crate::sim::arena_fixture::{clear_ground_ini, flood, rival_arena_with_size};
+        let rules = RuleSet::from_ini(&clear_ground_ini(
+            "[Countries]\n0=Americans\n1=Russians\n\
+             [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
+             [VehicleTypes]\n0=DEST\n[BuildingTypes]\n0=GAREFN\n[Warheads]\n0=AP\n\
+             [DEST]\nStrength=600\nCost=1000\nSpeed=6\nNaval=yes\nMovementZone=Water\n\
+             SpeedType=Float\nSight=8\nPrimary=Missile\n\
+             [Missile]\nDamage=100\nROF=60\nRange=20\nWarhead=AP\nProjectile=MSL\n\
+             [MSL]\nAG=yes\n[AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+             [GAREFN]\nStrength=900\nCost=2000\nRefinery=yes\n",
+        ))
+        .unwrap();
+        let mut sim = rival_arena_with_size(&rules, 4, 64);
+        flood(
+            &mut sim,
+            &rules,
+            64,
+            (0..64).flat_map(|y| (24..40).map(move |x| (x, y))),
+        );
+        sim.intern_rule_type_ids(&rules);
+        sim.resolve_type_handles(&rules);
+        let profiles = Profiles::new(sim.interner(), &rules);
+        let mut view = huts_view(
+            9000,
+            vec![Own {
+                type_id: sim.interner().get("DEST").unwrap(),
+                kind: Kind::Naval,
+                category: crate::map::entities::EntityCategory::Unit,
+                hp: 600,
+                mission: Some(MissionType::Guard),
+                ..engineer_at(10, (30, 30))
+            }],
+            Vec::new(),
+        );
+        view.owner = sim.interner().get("Americans").unwrap();
+        view.enemies = vec![sim.interner().get("Russians").unwrap()];
+        view.base_center = (10, 30);
+        view.map_size = (64, 64);
+        let refinery = sim.interner().get("GAREFN").unwrap();
+        Self {
+            rules,
+            sim,
+            profiles,
+            view,
+            refinery,
+        }
+    }
+
+    /// One think of the fleet, knowing `buildings` but seeing none of them.
+    fn think(
+        &self,
+        tuning: &BrainTuning,
+        state: &mut ArmyState,
+        buildings: &[(u64, (u16, u16), InternedId)],
+        log: &mut Vec<String>,
+    ) -> Vec<Command> {
+        self.think_knowing(tuning, state, buildings, &Memory::default(), log)
+    }
+
+    /// One think of the fleet with `memory`.
+    fn think_knowing(
+        &self,
+        tuning: &BrainTuning,
+        state: &mut ArmyState,
+        buildings: &[(u64, (u16, u16), InternedId)],
+        memory: &Memory,
+        log: &mut Vec<String>,
+    ) -> Vec<Command> {
+        let mut orders = Orders::new(self.view.owner, u64::from(self.view.frame), self.view.frame);
+        let naval: Vec<&Own> = self.view.own.iter().collect();
+        let tuning = BrainTuning {
+            next_gen: true,
+            min_attack_value: 0,
+            ..tuning.clone()
+        };
+        lead_navy(
+            &self.sim,
+            &self.rules,
+            &self.view,
+            memory,
+            &self.profiles,
+            &tuning,
+            state,
+            &mut orders,
+            &naval,
+            buildings,
+            &[],
+            log,
+        );
+        orders
+            .groups
+            .into_iter()
+            .flatten()
+            .map(|envelope| envelope.payload)
+            .collect()
+    }
+}
+
+/// A refinery broken out of sight (by long-range missiles) stays in memory
+/// until the house sees its cell empty. One 15 cells inland, where no water
+/// lies within the fleet's sight, is not a target for the fleet
+/// (`RecheckTargets=`): from water at its missiles' reach it would wait for
+/// ever and never see it. One near the shore it goes for, to water within
+/// its sight; once a ship has that cell in sight and still does not see it,
+/// the fleet leaves it be a while. Without the key the fleet waits at range
+/// off the one inland.
+#[test]
+fn a_fleet_goes_only_where_it_sees_its_unseen_target_and_leaves_one_it_cannot_see() {
+    let mut field = NavyField::new();
+    let inland = (50, (54, 30), field.refinery);
+    let shore = (51, (45, 34), field.refinery);
+    let tuning = rechecking();
+    let mut log = Vec::new();
+
+    // Inland only: no target; the fleet keeps near home.
+    let mut state = ArmyState::default();
+    field.think(&tuning, &mut state, &[inland], &mut log);
+    assert_eq!(state.naval_target, None);
+    assert!(state.avoid.is_empty());
+    // Without the key it goes for it, to the water nearest it.
+    let mut off = ArmyState::default();
+    let commands = field.think(&BrainTuning::default(), &mut off, &[inland], &mut log);
+    assert_eq!(off.naval_target, Some(50));
+    assert!(
+        commands.iter().any(|command| matches!(
+            command,
+            Command::AttackMove {
+                entity_id: 10,
+                destination: Some(TargetKind::Cell(39, 30)),
+                ..
+            }
+        )),
+        "{commands:?}"
+    );
+
+    // Near the shore: it goes there, to water within its sight.
+    let commands = field.think(&tuning, &mut state, &[inland, shore], &mut log);
+    assert_eq!(state.naval_target, Some(51));
+    assert!(
+        commands.iter().any(|command| matches!(
+            command,
+            Command::AttackMove {
+                entity_id: 10,
+                destination: Some(TargetKind::Cell(39, 34)),
+                ..
+            }
+        )),
+        "{commands:?}"
+    );
+
+    // A ship has it in sight range and does not see it: left be a while,
+    // and the fleet has no target left.
+    field.view.frame = 9030;
+    field.view.own[0].cell = (39, 33);
+    field.think(&tuning, &mut state, &[inland, shore], &mut log);
+    assert_eq!(state.avoid, vec![(51, 9030 + AVOID_FRAMES)]);
+    assert_eq!(state.naval_target, None);
+    assert!(
+        log.iter().any(|line| line.contains("leaving it be")),
+        "{log:?}"
+    );
+    field.view.frame = 9060;
+    field.think(&tuning, &mut state, &[inland, shore], &mut log);
+    assert_eq!(state.avoid.len(), 1);
+    assert_eq!(state.naval_target, None);
+
+    // Without the key the fleet stays on it.
+    let mut off = ArmyState::default();
+    field.think(&BrainTuning::default(), &mut off, &[shore], &mut log);
+    assert_eq!(off.naval_target, Some(51));
+    assert!(off.avoid.is_empty());
+
+    // The fleet has gathered at the water, 8 cells off: no ship has it in
+    // its sight less a cell. Seen 5400 frames ago, it is still a target; a
+    // frame later it has gone unseen too long, and is left be.
+    field.view.own[0].cell = (38, 30);
+    let mut memory = Memory::default();
+    memory.objects.insert(
+        51,
+        super::super::view::Remembered {
+            owner: InternedId::default(),
+            type_id: field.refinery,
+            cell: shore.1,
+            hp: 900,
+            seen: 9060 - 5400,
+            building: true,
+            lost: false,
+            cargo: Vec::new(),
+        },
+    );
+    let mut state = ArmyState::default();
+    field.think_knowing(&tuning, &mut state, &[shore], &memory, &mut log);
+    assert_eq!(state.naval_target, Some(51));
+    assert!(state.avoid.is_empty());
+    field.view.frame = 9061;
+    field.think_knowing(&tuning, &mut state, &[shore], &memory, &mut log);
+    // Left be as long as it has gone unseen, 5401 frames.
+    assert_eq!(state.avoid, vec![(51, 9061 + 5401)]);
+    assert_eq!(state.naval_target, None);
+    // Without the key it stays.
+    let mut off = ArmyState::default();
+    field.think_knowing(
+        &BrainTuning::default(),
+        &mut off,
+        &[shore],
+        &memory,
+        &mut log,
+    );
+    assert_eq!(off.naval_target, Some(51));
+}
+
+/// An enemy building in sight, at `cell`.
+fn building_in_sight(id: u64, type_id: InternedId, cell: (u16, u16)) -> Seen {
+    Seen {
+        id,
+        owner: InternedId::default(),
+        type_id,
+        kind: Kind::Building,
+        cell,
+        hp: 900,
+        on_bridge: false,
+        cargo: Vec::new(),
+        invulnerable: false,
+    }
+}
+
+/// Ships, transports and drops skip a building it leaves be only while they
+/// do not see it (`RecheckTargets=`): one in sight stands there, whether it
+/// was left be for going unseen or for stalling the land army.
+#[test]
+fn a_building_left_be_is_skipped_only_out_of_sight() {
+    let mut view = huts_view(9000, Vec::new(), Vec::new());
+    let state = ArmyState {
+        avoid: vec![(7, 12000)],
+        ..ArmyState::default()
+    };
+    assert!(left_be_unseen(&view, &state, 7));
+    assert!(!left_be_unseen(&view, &state, 8));
+    view.seen
+        .push(building_in_sight(7, InternedId::default(), (40, 40)));
+    assert!(!left_be_unseen(&view, &state, 7));
+}
+
+/// A building the land army stalled on is left be and left to ships and
+/// transports: in sight, the fleet and the ferry still go for it
+/// (`RecheckTargets=`); out of sight, they skip it.
+#[test]
+fn ships_and_ferries_go_for_a_building_left_be_that_they_see() {
+    let mut navy = NavyField::new();
+    let shore = (51, (45, 34), navy.refinery);
+    let mut log = Vec::new();
+    let left_be = || ArmyState {
+        avoid: vec![(51, 13500)],
+        ..ArmyState::default()
+    };
+    let mut state = left_be();
+    navy.think(&rechecking(), &mut state, &[shore], &mut log);
+    assert_eq!(state.naval_target, None);
+    navy.view
+        .seen
+        .push(building_in_sight(51, navy.refinery, shore.1));
+    let mut state = left_be();
+    navy.think(&rechecking(), &mut state, &[shore], &mut log);
+    assert_eq!(state.naval_target, Some(51));
+
+    let mut ferry = FerryField::new();
+    let first = (50, (52, 30), ferry.refinery);
+    let second = (60, (52, 40), ferry.refinery);
+    ferry
+        .view
+        .seen
+        .push(building_in_sight(50, ferry.refinery, first.1));
+    let mut state = ArmyState {
+        rally: (12, 30),
+        avoid: vec![(50, 5000)],
+        ..ArmyState::default()
+    };
+    ferry.think(&rechecking(), &mut state, &[first, second]);
+    assert_eq!(state.landing_target, Some(50));
+}
+
+/// The fleet's middle near two buildings long unseen, neither in any ship's
+/// sight less a cell: it leaves be only the one it goes for, and goes for
+/// the other next (`RecheckTargets=`).
+#[test]
+fn a_gathered_fleet_leaves_be_only_the_building_it_goes_for() {
+    let mut field = NavyField::new();
+    let shore = (51, (45, 34), field.refinery);
+    let north = (52, (44, 26), field.refinery);
+    field.view.frame = 9061;
+    field.view.own[0].cell = (38, 30);
+    let mut memory = Memory::default();
+    for &(id, cell, type_id) in &[shore, north] {
+        memory.objects.insert(
+            id,
+            super::super::view::Remembered {
+                owner: InternedId::default(),
+                type_id,
+                cell,
+                hp: 900,
+                seen: 9061 - 5401,
+                building: true,
+                lost: false,
+                cargo: Vec::new(),
+            },
+        );
+    }
+    let mut state = ArmyState {
+        naval_target: Some(51),
+        ..ArmyState::default()
+    };
+    let mut log = Vec::new();
+    field.think_knowing(
+        &rechecking(),
+        &mut state,
+        &[shore, north],
+        &memory,
+        &mut log,
+    );
+    assert_eq!(state.avoid, vec![(51, 9061 + 5401)]);
+    assert_eq!(state.naval_target, Some(52));
 }

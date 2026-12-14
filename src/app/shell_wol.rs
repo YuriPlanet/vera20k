@@ -413,6 +413,9 @@ pub struct WolVisit {
     /// VERA: the lobby takes the host's Auto-ready in a room's options, as
     /// its sign-in answered (docs/en/lobby-protocol.md "Auto-ready").
     lobby_auto_ready_option: bool,
+    /// VERA: the lobby carries the host's call for Accept, as its sign-in
+    /// answered (docs/en/lobby-protocol.md "Start prompt").
+    lobby_start_prompt: bool,
     /// `![0xB77DC0]`: connected to a server. A WOLAPI creation
     /// (`0x00786485`) and a failed login clear it, a connect sets it, and a
     /// lost connection outside a match clears it.
@@ -488,6 +491,7 @@ impl WolVisit {
             lobby_campaign_rooms: false,
             lobby_official_rulesets: false,
             lobby_auto_ready_option: false,
+            lobby_start_prompt: false,
             connected: false,
             disconnected: false,
             relogin: None,
@@ -614,6 +618,12 @@ impl WolVisit {
 
     pub fn live_service(&self) -> Option<&live_service::LiveService> {
         self.live_service.as_ref()
+    }
+
+    pub fn send_watch_chat(&mut self, text: &str) -> bool {
+        self.live_service
+            .as_mut()
+            .is_some_and(|service| service.send_watch_chat(text))
     }
 
     pub fn take_live_service(&mut self) -> Option<live_service::LiveService> {
@@ -824,6 +834,12 @@ pub fn lobby_auto_ready_option(wol: Option<&WolVisit>) -> bool {
     wol.is_some_and(|visit| visit.lobby_auto_ready_option)
 }
 
+/// VERA: whether the online lobby carries the host's call for Accept to the
+/// guests who have not accepted (`start_prompt`).
+pub fn lobby_start_prompt(wol: Option<&WolVisit>) -> bool {
+    wol.is_some_and(|visit| visit.lobby_start_prompt)
+}
+
 /// VERA: whether the online lobby takes Multiplayer Campaign rooms.
 pub fn lobby_campaign_rooms(wol: Option<&WolVisit>) -> bool {
     wol.is_some_and(|visit| visit.lobby_campaign_rooms)
@@ -890,15 +906,6 @@ pub fn hold_problem_line(wol: Option<&mut WolVisit>, text: String) {
     {
         visit.problem_line = Some(text);
     }
-}
-
-/// VERA: host asks the lobby to kick (or ban) a spectator from the active match.
-pub fn kick_watcher(wol: Option<&mut WolVisit>, match_id: &str, name: &str, ban: bool) -> bool {
-    let Some(service) = wol.and_then(|visit| visit.live_service.as_mut()) else {
-        return false;
-    };
-    service.kick_watcher(match_id, name, ban);
-    true
 }
 
 /// VERA: add `text` to the line waiting for the chat this online visit next

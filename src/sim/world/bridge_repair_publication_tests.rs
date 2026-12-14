@@ -261,7 +261,7 @@ pub(in crate::sim::world) fn ready_repair_fixture(
                 x,
                 y,
             )
-            .overlay_id = Some(overlay);
+            .overlay_id = Some(crate::rules::overlay_types::OverlayId::from(overlay));
             sim.map
                 .overlay_grid
                 .as_mut()
@@ -469,8 +469,14 @@ fn hut_queries_pending_uninit_and_active_tube_exit_before_other_gates() {
         y: 10624,
         z: 0,
     };
-    let (e, status) = sim.substrate.entities.get_mut_with_status_for_test(id).unwrap();
-    status.lifecycle_mut_for_test().set_object_alive_for_test(false);
+    let (e, status) = sim
+        .substrate
+        .entities
+        .get_mut_with_status_for_test(id)
+        .unwrap();
+    status
+        .lifecycle_mut_for_test()
+        .set_object_alive_for_test(false);
     status.lifecycle_mut_for_test().set_in_limbo_for_test(true);
     e.locomotor.as_mut().unwrap().set_step_head(Some(head));
     assert!(
@@ -1044,9 +1050,9 @@ fn floating_ordinary_bridge_middle_collapses_kills_units_and_opens_water_passage
         }
         for x in 12..=20u16 {
             let overlay = match x {
-                12 => 92u8,
-                20 => 94u8,
-                _ => 74u8,
+                12 => 92u16,
+                20 => 94u16,
+                _ => 74u16,
             };
             for y in 15..=17u16 {
                 grid.place_overlay(x, y, overlay, 0);
@@ -1381,9 +1387,9 @@ fn collapse_detached_bridges_no_keeps_retail_floating_middle_and_alters_config_h
         let grid = sim.map.overlay_grid.as_mut().unwrap();
         for x in 12..=20u16 {
             let overlay = match x {
-                12 => 92u8,
-                20 => 94u8,
-                _ => 74u8,
+                12 => 92u16,
+                20 => 94u16,
+                _ => 74u16,
             };
             for y in 15..=17u16 {
                 grid.place_overlay(x, y, overlay, 0);

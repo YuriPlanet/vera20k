@@ -111,7 +111,7 @@ pub fn cell_overlay(
         NativeCellIdentity::Dummy => {
             let (identity, state) = terrain.shared_cell_dummy().overlay_identity_state();
             OverlayCell {
-                overlay_id: u8::try_from(identity).ok(),
+                overlay_id: crate::rules::overlay_types::OverlayId::try_from(identity).ok(),
                 overlay_data: state,
                 wall_owner: None,
                 rubble_building_type: None,

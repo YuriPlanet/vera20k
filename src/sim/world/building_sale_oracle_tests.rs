@@ -441,6 +441,7 @@ fn sale_refund_matches_the_original() {
                 &crate::rules::ruleset::HouseCostFactors {
                     country: [crate::util::native_x87::NativeF32Bits::ONE; 5],
                     factory_plant: [crate::util::native_x87::NativeF32Bits::ONE; 5],
+                    restricted_factory_plant: crate::util::native_x87::NativeF32Bits::ONE,
                 },
                 policy,
                 false,
@@ -539,7 +540,12 @@ fn sales_through_the_frame_visit_on_the_original_frames() {
                 completed = true;
                 break;
             }
-            let (entity, entity_hot) = s.sim.substrate.entities.get_with_hot(building).expect(&context);
+            let (entity, entity_hot) = s
+                .sim
+                .substrate
+                .entities
+                .get_with_hot(building)
+                .expect(&context);
             assert_eq!(
                 i64::from(entity_hot.mission().handler_state()),
                 frame["status"].as_i64().unwrap(),

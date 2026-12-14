@@ -46,7 +46,7 @@ fn stock_world(rules: &RuleSet, input: &Value) -> Simulation {
         i32,
         u8,
         u32,
-        Option<u8>,
+        Option<crate::rules::overlay_types::OverlayId>,
         u8,
         Option<(u16, u16)>,
         u8,

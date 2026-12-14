@@ -891,7 +891,7 @@ impl<'de> de::SeqAccess<'de> for HistoricalFields<'_, 'de, '_> {
                 || lacks(previous.layout.always_absent_fields, self.name, field))
         {
             // The widest absent field is the Wasm modules' saved state
-            // (`SavedExtModules`, 162 bytes of empty lengths, a None tag and a false).
+            // (`SavedExtModules`, 170 bytes of empty lengths, a None tag and a false).
             // Each field is decoded independently.
             static ZEROS: [u8; 256] = [0; 256];
             let fill: &'static [u8] = previous

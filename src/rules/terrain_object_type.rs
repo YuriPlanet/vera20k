@@ -145,6 +145,12 @@ pub struct TerrainObjectType {
     /// A reached resource request, not proof that a physical SHP exists.
     #[serde(default = "legacy_bound_terrain_field")]
     shape_requested: bool,
+    /// Phobos `TerrainTypeExt::MinimapColor` (`Nullable<ColorStruct>`): replaces
+    /// the terrain object's radar color in
+    /// `CellClass_CellColor_TerrainRadarColor @ 0x0047C065`. `None` keeps the
+    /// stock terrain-object color.
+    #[serde(default)]
+    pub minimap_color: Option<[u8; 3]>,
 }
 
 fn legacy_bound_terrain_field() -> bool {
@@ -235,6 +241,7 @@ impl TerrainObjectType {
             can_be_built_on: None,
             has_crumbling_frames: false,
             crumbling_sound: None,
+            minimap_color: None,
         };
         read_state.project_into(&mut terrain, image);
         terrain
@@ -268,6 +275,12 @@ impl TerrainObjectType {
 
     pub(crate) fn uses_theater_shape(&self) -> bool {
         self.theater
+    }
+
+    /// The inherited `ImageFile` buffer; its ART section supplies the Phobos
+    /// TerrainType `Palette=`.
+    pub fn image_file(&self) -> &str {
+        &self.image_file
     }
 
     pub(crate) fn shape_requested(&self) -> bool {
@@ -548,6 +561,9 @@ pub struct TerrainTypeReadState {
     can_be_built_on: Option<bool>,
     #[serde(default)]
     has_crumbling_frames: bool,
+    /// Phobos `TerrainTypeExt::MinimapColor`, retained per ReadINI pass.
+    #[serde(default)]
+    minimap_color: Option<[u8; 3]>,
 }
 
 impl TerrainTypeReadState {
@@ -567,6 +583,7 @@ impl TerrainTypeReadState {
             is_passable: None,
             can_be_built_on: None,
             has_crumbling_frames: false,
+            minimap_color: None,
         }
     }
 
@@ -651,6 +668,7 @@ impl TerrainTypeReadState {
         terrain.is_passable = self.is_passable;
         terrain.can_be_built_on = self.can_be_built_on;
         terrain.has_crumbling_frames = self.has_crumbling_frames;
+        terrain.minimap_color = self.minimap_color;
     }
 
     /// The `TerrainTypeExt::LoadFromINI @ 0x0071E0A6` half of this ReadINI pass.
@@ -675,6 +693,10 @@ impl TerrainTypeReadState {
                 section.read_phobos_nullable_bool("CanBeBuiltOn", self.can_be_built_on);
             self.has_crumbling_frames =
                 section.read_bool("HasCrumblingFrames", self.has_crumbling_frames);
+            // `TerrainTypeExt::LoadFromINI` reads MinimapColor right after
+            // CanBeBuiltOn; an absent or malformed value keeps the current one.
+            self.minimap_color =
+                section.read_phobos_nullable_color("MinimapColor", self.minimap_color);
         });
         self.spawns_tiberium_ext.read_pass(section, find_particle);
         self.phobos_terrain_ext

@@ -1217,8 +1217,9 @@ pub(super) fn negotiated(
                 .ok_or_else(|| anyhow::anyhow!("WOL start has no admitted seed"))?;
             // VERA: a guest's match, or a Quick Match the matchbot paired,
             // starts without a click. Call back a player in another window
-            // now: a hidden window's slide waits for its frames.
-            platform.request_attention(true);
+            // now, restored and in front: a hidden window's slide waits for
+            // its frames.
+            platform.bring_to_front();
             let dialog = super::dialog(wol.as_ref(), shell_layout, session, session_mode);
             let external = {
                 let protocol = protocol.as_mut().expect("setup owns protocol");

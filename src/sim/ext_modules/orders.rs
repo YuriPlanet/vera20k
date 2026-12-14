@@ -58,7 +58,10 @@
 //!   appendix 8.3 number, `other` and `cell` its target, `value2` a serial
 //!   the commands of one module order share, and the consecutive commands
 //!   of one house with the same number and target (a player's click) share
-//!   (vera20k-sim's `CommandSerial`);
+//!   (vera20k-sim's `CommandSerial`), and `id` the issuer (`CommandIssuer`:
+//!   0 `Player` for player-stream commands, 2 `SimModule` for house orders;
+//!   the local client tags its own `client_send_order` arrivals as 1
+//!   `ClientModule` on `SimEvent` delivery);
 //! - `OrderRefused` (global) for a refused command: once per actor, or
 //!   once with subject 0 and `id` the type (TechnoType, or superweapon
 //!   index) for a house-wide one; `house` the issuing house, `value` the
@@ -97,12 +100,16 @@ use super::client_outbox::SimExtClientOutbox;
 use super::ext_slots_mut;
 use super::triggers::SimExtTriggers;
 use vera20k_wasm_ext::triggers::{EVENT_COMMANDED, EVENT_ORDER_REFUSED};
-use vera20k_wasm_ext::{Invalid, NAME_SUPER_WEAPON, NAME_TECHNO_TYPE, Order, Status};
+use vera20k_wasm_ext::{
+    Invalid, NAME_SUPER_WEAPON, NAME_TECHNO_TYPE, Order, Status, command_issuer,
+};
 
 use super::{Host, ModuleEvent, ModuleSource, Reader, Ref, decode_ref};
 use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::TargetKind;
-use crate::sim::command::{Command, CommandEnvelope, CommandRefusal, MegaMissionTarget};
+use crate::sim::command::{
+    Command, CommandEnvelope, CommandRefusal, CommandSender, MegaMissionTarget,
+};
 use crate::sim::entity_store::EntityStore;
 use crate::sim::ext_modules::ExtModules;
 use crate::sim::houses::Houses;
@@ -819,6 +826,7 @@ pub(crate) trait SimExtOrders {
         &mut self,
         rules: &RuleSet,
         frame_effects: &mut FrameEffects<'_>,
+        sender: CommandSender,
         command: &CommandEnvelope,
         outcome: Result<(), CommandRefusal>,
     );
@@ -832,6 +840,7 @@ impl SimExtOrders for Simulation {
         &mut self,
         rules: &RuleSet,
         frame_effects: &mut FrameEffects<'_>,
+        sender: CommandSender,
         command: &CommandEnvelope,
         outcome: Result<(), CommandRefusal>,
     ) {
@@ -858,12 +867,17 @@ impl SimExtOrders for Simulation {
             let key = (command.owner, request.number, request.other, request.cell);
             let frame = self.session().binary_frame();
             let serial = self.ext_modules_mut().command_serial(frame, key);
+            let issuer = match sender {
+                CommandSender::Player(_) => command_issuer::PLAYER,
+                CommandSender::HouseOrder => command_issuer::SIM_MODULE,
+            };
             for &actor in &request.actors {
                 let event = ModuleEvent {
                     other: request.other,
                     cell: request.cell,
                     value: i64::from(request.number),
                     value2: serial,
+                    id: issuer,
                     ..ModuleEvent::new(EVENT_COMMANDED, actor)
                 };
                 self.raise_module_event_impl(rules, frame_effects, event);

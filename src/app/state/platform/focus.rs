@@ -38,6 +38,10 @@ pub struct WindowFocus {
     /// attention since the window was last active, so the regain edge clears
     /// it: X11 keeps its urgency hint until then.
     attention_requested: bool,
+    /// Whether [`PlatformState::bring_to_front`] restored a hidden window
+    /// that still owes its focus request: Windows raises a window only once
+    /// it is restored, so the un-hide edge asks again.
+    front_requested: bool,
 }
 
 impl WindowFocus {
@@ -49,6 +53,7 @@ impl WindowFocus {
             pause_on_focus_loss,
             window_hidden: false,
             attention_requested: false,
+            front_requested: false,
         }
     }
 
@@ -141,8 +146,36 @@ impl PlatformState {
         self.focus.attention_requested = true;
     }
 
+    /// VERA's own (gamemd never raises its window): a match is about to
+    /// start, so restore a minimised window and bring it to the front with
+    /// input focus. Window systems may refuse to hand over the foreground
+    /// (Wayland, X11 window managers that prevent focus stealing, the
+    /// browser); the attention request ([`Self::request_attention`]) stays
+    /// asked until the player is back. Presentation-only.
+    pub fn bring_to_front(&mut self) {
+        if self.focus.window_active && !self.focus.window_hidden {
+            return;
+        }
+        log::info!("Bringing the game window to the front");
+        self.request_attention(true);
+        if self.focus.window_hidden {
+            self.window.set_minimized(false);
+            self.focus.front_requested = true;
+        }
+        self.window.focus_window();
+    }
+
+    /// The window is visible again: finish a [`Self::bring_to_front`] that
+    /// had to restore it first.
+    pub fn window_shown(&mut self) {
+        if std::mem::take(&mut self.focus.front_requested) && !self.focus.window_active {
+            self.window.focus_window();
+        }
+    }
+
     /// The window is active again: drop a request the window system keeps.
     pub fn clear_attention(&mut self) {
+        self.focus.front_requested = false;
         if std::mem::take(&mut self.focus.attention_requested) {
             self.window.request_user_attention(None);
         }

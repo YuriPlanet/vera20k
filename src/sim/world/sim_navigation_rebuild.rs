@@ -1060,6 +1060,7 @@ pub(crate) fn apply_wall_damage(
         resolved_terrain.as_mut(),
         target,
         damage,
+        buildings.rules.adjacent_wall_damage(),
         &mut *rng,
         Some(&mut host),
         collapse_isolated_fences,

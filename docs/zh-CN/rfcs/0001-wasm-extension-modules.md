@@ -15,7 +15,7 @@ lang: zh-CN
 | 创建日期 | 2026-11-16 |
 | 涉及的 API | `vera:sim@1.0`、`vera:client@1.0`（预览） |
 
-**译文说明。** 本译文对应英文版 0.3.1，另加英文版 0.5.0 新增的第 6j 节（机器人座位）、0.5.1 的触发器和修饰器句柄、0.5.2 的机器人帮自己所属方的权限、0.5.3 的原生 AI 接管、0.5.4 的 `random` 宽跨度修正、0.5.5 的占领和 C4 指令、0.5.6 的基地遇袭响应和电脑方 Hunt 分支、0.6.0 的桥状态读取、0.6.1 的机器人座位经济、0.6.2 的计划模式指令及相关条目。英文版 0.4.0 至 0.4.3 的修订（图片文件、航点、`OnMap`、座位视野等）尚未翻译；两者不一致时以[英文版](../../en/rfcs/0001-wasm-extension-modules.md)为准。
+**译文说明。** 本译文对应英文版 0.3.1，另加英文版 0.5.0 新增的第 6j 节（机器人座位）、0.5.1 的触发器和修饰器句柄、0.5.2 的机器人帮自己所属方的权限、0.5.3 的原生 AI 接管、0.5.4 的 `random` 宽跨度修正、0.5.5 的占领和 C4 指令、0.5.6 的基地遇袭响应和电脑方 Hunt 分支、0.6.0 的桥状态读取、0.6.1 的机器人座位经济、0.6.2 的计划模式指令、0.6.3 的预算余量查询、0.6.4 的客户端指令反馈与实时 `ControlGroup`、0.6.5 的引擎侧微操例程（`AttachRoutine`/`DetachRoutine`）及相关条目。英文版 0.4.0 至 0.4.3 的修订（图片文件、航点、`OnMap`、座位视野等）尚未翻译；两者不一致时以[英文版](../../en/rfcs/0001-wasm-extension-modules.md)为准。
 
 **实现状态。** 0.1.0 版描述引擎已实现的样子：第 1 阶段（`rules.wasm`，含控制点）和第 2 阶段（`ui.wasm` 客户端模块）都已进入引擎，随附 Rust SDK 和 [TypeScript SDK](../wasm-modules/ts-sdk.md)。引擎与早先草案不一致之处，本文以引擎为准。尚未实现的设计保留在文中，标为“0.1.0 未实现”，或在附录中标为 `later`。API 处于 `0.x` 预览期（流程第 4 步）：版本 1 冻结之前，编号、上限和布局仍可能变化。
 
@@ -767,7 +767,7 @@ vera20k_sdk::init!(init);           // 导出 vera_init
 
 **额度和内存。** 模块每认领一个所属方的任一领域，该所属方算一个席位：额度 B = `Budget` + 席位数 × `SeatBudget`，席位数在每帧开始时按认领状态计算（第 15.4 节）。没有逐所属方的导出：模块在 `on_frame` 里自行错开各席位的工作。mod 模块的内存上限按房间里的“mod AI”席位数放宽（第 15.4 节），在实例化时按此分配；对局中认领普通电脑所属方不改变内存上限。
 
-**指令结果。** 执行的指令照常引发 `Commanded`。在执行步骤中被拒绝的指令引发 `OrderRefused`：对其中每个单位一次，所属方级指令（生产、放置、超武、出售墙）一次，带原因（`RefuseReason`）。指令和结果按（单位，指令，目标）对应，`Order` 不带标签。
+**指令结果。** 执行的指令照常引发 `Commanded`，其 `id` 标明发起方（`CommandIssuer`：0 `Player`、2 `SimModule` 表示模拟模块的 `order` 或 VERA AI 指挥官；在本地 `SimEvent` 投递时，与本机在途 `client_send_order` 匹配的指令会尽力标记为 1 `ClientModule`，编队散开匹配限定在原目标附近格内）。客户端发出的 `DeployMcv`（6）、`UnloadPassengers`（16）和 `ToggleInfantryDeploy`（20）目前编码为原生 `Unload`，暂不引发 `Commanded`。在执行步骤中被拒绝的指令引发 `OrderRefused`：对其中每个单位一次，所属方级指令（生产、放置、超武、出售墙）一次，带原因（`RefuseReason`）。指令和结果按（单位，指令，目标）对应，`Order` 不带标签。
 
 **读取。**
 
@@ -776,9 +776,9 @@ vera20k_sdk::init!(init);           // 导出 vera_init
 - 生产、目的地、武器冷却、部署、连通区域等读取面属性见附录第 7 节。引擎不提供“原生 AI 会怎么选”的查询；建筑选址用带 `Placeable=1` 子句的 `find`。
 - **桥。** 地格属性 `BridgeDeck` 给出该格上是否立着桥（1 为高桥桥面，2 为低桥），对象属性 `OnBridge` 给出对象是否站在高桥桥面上。绑定到地格的触发器在坍塌遍历到该格所在桥段时收到原版事件 31（`BridgeDestroyed`），不论该格本身塌没塌，凡地图自己的 CellTag 触发的地方都会触发：一次坍塌可能触发多次，桥段已有缺口时桥头堡被毁也会再次触发。修复不触发事件，桥面现状读 `BridgeDeck`。这两个属性是只读，不改变对局；事件 31 和其他原版事件一样会锁存触发器。
 
-**客户端驱动本玩家。** 沿用 `client_send_order`：指令像玩家输入一样校验、进入命令流、被回放记录。房间开关“允许自动操作”写入全局属性 `AutomationAllowed`，为 0 时客户端模块的指令返回 `Refused`。0.1.0 中引擎从房间设置读取这个开关（默认关闭），但大厅还不提供它。频率上限见第 15.4 节。客户端模块没有逐帧导出：SDK 在渲染函数里比较 `client_frame()`，模拟帧变化时才运行决策。
+**客户端驱动本玩家。** 沿用 `client_send_order`：指令像玩家输入一样校验、进入命令流、被回放记录。被 `client_send_order` 接受但未能进入本地命令流的指令（例如命令槽反压、输入锁定、回放播放或缺少命令所属方）会向发送模块排入一条本地 `OrderRefused` `SimEvent`（本地命令槽不足时为 `RateLimited`，其余为 `Other`），不再静默丢弃。房间开关“允许自动操作”写入全局属性 `AutomationAllowed`，为 0 时客户端模块的指令返回 `Refused`。0.1.0 中引擎从房间设置读取这个开关（默认关闭），但大厅还不提供它。频率上限见第 15.4 节。客户端模块没有逐帧导出：SDK 在渲染函数里比较 `client_frame()`，模拟帧变化时才运行决策。
 
-**引擎侧微操例程**（风筝、撤退、集火，动作 `AttachRoutine`、`DetachRoutine`）留到以后；做时复用上游 PR #5049 的例程，并先改为可存档、计入哈希的模拟状态。
+**引擎侧微操例程**（0.6.5，动作 `AttachRoutine` 1043 和 `DetachRoutine` 1044，仅代码）。模拟模块或机器人可以为未战败电脑所属方上存活且在地图上的可移动单位挂载一个确定性的单位微操例程（`RoutineKind`：0 `Retreat`、1 `Kite`、2 `SpyApproach`、3 `AirSplit`），适用与 `order` 相同的所属方资格和机器人座位隔离规则（人类和战役玩家控制的所属方返回 `Refused`；`Kite` 拒绝飞行器；`AirSplit` 仅限飞行器；`SpyApproach` 要求单位对目标非盟友建筑具备合法的占领或渗透资格，支持中立 `Capturable=` 科技建筑）。模块来源只能替换或解除自己挂载的例程，覆盖其他来源的例程返回 `Refused`。每个来源（`Mod`、`Map` 及每个独立机器人座位）各自享有 512 个例程上限，互不挤占。例程保存在 `ActionHeld` 中，随玩家存档保存，并计入模拟状态哈希和联机帧校验（没有挂载例程时跳过该字段，即使存在其他持有状态也保持哈希与校验不变）。例程步进每帧在模块阶段执行（位于单位更新之前，不消耗 Wasm 运算预算，也不受 `order` 每帧队列上限限制），首次步进按 `object_id % min(hold_frames, 4)` 确定性错开最多 4 帧，此后严格按 `hold_frames` 间隔运行。到期例程通过可复用的空间威胁网格缓冲以精确平方 lepton 距离查询敌方，执行原生武器选择、AA/AG/弹头/最小射程/`Range=-2` 检查、撤退格可通行性检查以及座位视野/隐形/伪装过滤（遵循 `DetectDisguise=`，不消耗随机数）；对已生效的相同指令自动去重，指令经所属方指令接收端下达（照常引发 `id` 为 2 `SimModule` 的 `Commanded`），并在完成/回退、单位死亡或进入 limbo、所属方战败或切回人类/玩家控制、所有权变更、连续卡滞/规避达 8 次、连续 4 次指令被拒或挂载模块停用时自动解除。
 
 ### 6j. 机器人座位
 
@@ -799,7 +799,7 @@ vera20k_sdk::init!(init);           // 导出 vera_init
 | 允许 | 拒绝（`Refused`） |
 | --- | --- |
 | 所有读取：`get`、`find`、`var_get`、`rules_get`、名字、`has_kind` | `modify`、`unmodify`、`var_set`、`rules_set`、`ini_register`、`send_notify` |
-| 对自己的所属方执行 `action` `AddMoney` | 其他所有 `action`，以及对其他所属方的 `AddMoney` |
+| 对自己的所属方执行 `action` `AddMoney`；对自己的单位执行 `AttachRoutine` 和 `DetachRoutine`（每座位上限 512 个；在引擎内步进，不计入 Wasm 调用预算） | 其他所有 `action`，对其他所属方的 `AddMoney`，以及对其他所属方单位的 `AttachRoutine`/`DetachRoutine` |
 | 给自己的所属方 `order` | 给其他任何所属方 `order` |
 | 在自己的所属方上 `set` `ControlDomains`、`IgnorePrerequisites` 和 `InstantProduction`，在自己的对象上 `set` `Mission`，在自己的触发器上 `set` `Enabled` | 其他所有 `set` |
 | 所有动作都是 `Module` 投递、且不做决定（`decide_key` 为 −1）的触发器及其绑定 | 其他任何触发器：带别的动作的，或带决定处理器的 |
@@ -1177,7 +1177,6 @@ SDK 与模板按对象或所属方错开周期任务。读多个对象或属性�
 - 让 AI 学会使用 mod 新增的机制。
 - 一个对象挂多个标签。
 - 在盟友中搜索目标的修饰器。
-- 引擎侧的微操例程（`AttachRoutine`、`DetachRoutine`，第 6i 节）。
 - 对局中按类型修改规则（第 8 节）、模块写入 AI 定义（第 6d 节）、地图的多语言文字。
 - 界面树中的数据绑定（节点属性绑定到一个公开的变量），以及供客户端模块改写指令的钩子。
 - 模块弹道（`Launch`、`ProjectileFrame`）、运动动作、对等调用和玩家自装的界面模块（见上文的计划）。
@@ -1214,6 +1213,9 @@ SDK 与模板按对象或所属方错开周期任务。读多个对象或属性�
 
 ## 修订记录
 
+- **0.6.5**（2026-12-14）：引擎侧微操例程 `AttachRoutine`（1043）和 `DetachRoutine`（1044，仅代码），新增 `RoutineKind`（枚举 29：`Retreat`、`Kite`、`SpyApproach`、`AirSplit`）（第 6i 节、第 6j 节，[附录 5.3](0001-wasm-extension-modules-api.md#53-原子动作)、[8.3](0001-wasm-extension-modules-api.md#83-枚举)）。例程保存在 `ActionHeld::routines` 中，随玩家存档保存，并计入模拟状态哈希与联机帧校验（无例程时零开销，即使存在其他持有状态也不改变哈希与校验）。每个来源（`Mod`、`Map` 及每个机器人座位）各有 512 个例程配额且来源隔离（不可覆盖或解除其他来源的例程）。到期例程每帧在模块阶段（精确 `hold_frames` 间隔，首次最多 4 帧确定性错开）通过可复用空间威胁网格、座位视野/隐形/伪装过滤（遵循 `DetectDisguise=`）、原生武器选择/AA/AG/最小射程/`Range=-2`、撤退格通行性检查、`SpyApproach` 中立可占领建筑支持与主动规避、`AirSplit` 多机分火与弹药/回巢等待以及重复指令去重步进，发出 `CommandIssuer` 为 2（`SimModule`）的所属方指令，并在完成/回退、易主、战败、切回人类/玩家控制、死亡/limbo、卡滞/规避上限、连续 4 次被拒或模块停用时自动解除。旧版存档平滑迁移为空例程表。
+- **0.6.4**（2026-12-14）：客户端指令可靠性、`Commanded` 发起方标记与实时 `ControlGroup` 读取（第 6i 节，[附录 4.3](0001-wasm-extension-modules-api.md#43-新的投递型事件)、[8.3](0001-wasm-extension-modules-api.md#83-枚举)）。`Commanded`（1016）现在在 `EventRecord.id` 中填入 `CommandIssuer`（枚举 28：0 `Player`、1 `ClientModule`、2 `SimModule`）：模拟层对玩家命令流填 0，对模拟/机器人所属方指令及 VERA AI 指挥官填 2；客户端在本地跟踪自己通过 `client_send_order` 发出的在途单位指令（限定半径内的编队散开匹配，在 `OrderRefused` 时消费对应条目，并跳过不引发 `Commanded` 的 `DeployMcv`/`UnloadPassengers`/`ToggleInfantryDeploy`），在投递 `SimEvent` 时尽力将匹配的 `Commanded` 标记为 1，不改动网络协议或存档。`client_send_order` 接受但未能进入本地命令流的指令现在会向发送模块排入本地 `OrderRefused` `SimEvent`（本地命令槽不足时为 `RateLimited`，其余为 `Other`），不再静默丢弃。渲染帧现在将模拟层投影的本方对象实时编组接入 `LocalFacts`，使 `ControlGroup` 返回玩家分配的编组数字 `0..9`（未编组、非本方对象或观战者返回 −1）。存档和回放布局不变；0.6.3 及更早版本中订阅了 `Commanded` 的模拟模块回放会观察到新的 `id` 值（0 或 2 而非 −1）。
+- **0.6.3**（2026-12-14）：预算余量查询导入 `budget_left`（模拟导入 25）和 `client_budget_left`（客户端导入 22）（[附录 1.1](0001-wasm-extension-modules-api.md#11-导入)、[2.1](0001-wasm-extension-modules-api.md#21-导入)）。两者先扣除自身的 50 次运算调用费用（`HOST_CALL_COST`），再返回当前调用剩余的运算次数（上限钳制为 `i32::MAX`）；直接读取加载时改写插入的运算计量器，因此每个运行时报告的数字相同。在所有导出中均可调用，包括 `vera_init`、`on_rules`、`on_decide`、`client_init` 和 `client_on_start`。在 `client_on_events` 中，`client_budget_left` 报告的是整个渲染帧共享预算的余量，因此按余量限流时仍需给 `client_on_render` 留出余量。存档和回放布局不变。
 - **0.6.2**（2026-12-14）：所属方指令的计划模式（第 6g 节）。指令 `PlanWaypoint`（28）、`PlanConnect`（29）和 `PlanCommit`（30）让模拟模块给电脑所属方的单位下路径点路径（包括循环路径），和玩家的计划模式一样（[附录 8.3](0001-wasm-extension-modules-api.md#83-枚举)）。引擎的路径规划器像执行玩家输入一样执行它们，所以路径的同步、哈希和运行都和玩家的一样。玩家自己在计划模式中的点击现在也引发带 28 和 29 的 `Commanded` 和 `CommandAllowed`。
 - **0.6.1**（2026-12-14）：机器人的所属方按玩家的经济和战斗规则玩（第 6j 节“座位的经济”）：没有 `MultiplayerAICM=` 开局赠款，不计 `AIVirtualPurifiers=`，出售按玩家的 `RefundPercent=` 退款，没有 `CompEasyBonus=` 上调，战斗用玩家的 `[Normal]` 一行，并且无论座位难度都按玩家的占领保留、伪装侦测、建造上限、箱子和维修规则运行。此前机器人座位的所属方保留了它座位难度对应的电脑加成，本节没有提到：在大厅的普通座位上，它的矿石和宝石多得 50%，出售全额退款；在启动器设为冷酷的座位上，开局资金还是五倍。现在机器人想要加成，由它自己给自己的所属方。`Prop::Money` 读取 `available_money()`（含 Ares 储存矿石价值）。更早录制的存档和回放保留原来的规则。
 - **0.6.0**（2026-12-14）：模块可以读取桥的状态（第 6i 节“读取”）。新增对象属性 `OnBridge`（241）：对象站在高桥桥面上。新增地格属性 `BridgeDeck`（242）：高桥桥面完好为 1，低桥完好为 2，否则为 0。原版事件 31（`BridgeDestroyed`）现在可以投递给绑定到地格的模块触发器：坍塌在它遍历的桥段的每个绑定地格上触发它（不论该格塌没塌），和触发地图 CellTag 的位置相同，`cell` 为该格。地图脚本、任务模块和机器人由此可以知道通道是否还在、单位是否在桥上，用来判断路线、规划修桥和炸桥。存档和回放的布局不变。

@@ -44,12 +44,26 @@ The width plus height also picks how the overlay packs are laid out:
 Pick the layout from the size alone, never from where the overlays are. A map
 of 300 × 300 uses the extended layout even when all its ore sits below cell 512.
 
-Both packs hold one byte per cell, as in the original: the overlay type in
-`[OverlayPack]` (255 for none), the frame in `[OverlayDataPack]`. Encoding is
-unchanged (LCW blocks, base64 over numbered lines). Write `NewINIFormat=4`.
-VERA20k does not read two-byte overlay types (`NewINIFormat=5`): such a pack is
-twice the size VERA20k expects and is dropped, so the map loads without overlays.
-A map can use at most 255 overlay types.
+Both packs keep the original encoding (LCW blocks, base64 over numbered lines).
+`[OverlayDataPack]` stays one byte per cell: the frame. `[OverlayPack]` holds the
+overlay type, and `[Basic] NewINIFormat` picks its width:
+
+| `NewINIFormat` | `[OverlayPack]` | Overlay types |
+| --- | --- | --- |
+| 4 or below | one byte per cell, 255 for none | 0 to 254, plus 255 for none |
+| 5 or more | two bytes per cell, little-endian, 65535 for none | 0 to 65534, plus 65535 for none |
+
+`[OverlayTypes]` in `rulesmd.ini` may register up to 65535 types, numbered as
+before. An id above 254 needs the word-wide pack, so such a map writes
+`NewINIFormat=5`; below that, write `NewINIFormat=4` and the byte-wide pack, as
+the original does. VERA20k takes the width from `NewINIFormat` alone, ignores
+the byte count some tools add, and on export writes `NewINIFormat=5` only for a
+map that really places a type above 254, so an ordinary map keeps the original
+pack.
+
+Older map editors and third-party tools do not read the word-wide pack and
+cannot save a map that uses types above 254; use an editor that knows
+`NewINIFormat=5` for those maps.
 
 `[IsoMapPack5]` is unchanged: each cell record already holds its own 16-bit `rx`
 and `ry`. Object lists (`[Structures]`, `[Units]`, `[Infantry]`, `[Aircraft]`)

@@ -2871,6 +2871,86 @@ impl Simulation {
             rules,
         )
     }
+
+    /// Whether `actor_id` may legally capture or infiltrate non-allied
+    /// `target_id` through `Command::CaptureBuilding` (matching the native
+    /// engineer-capture and infiltrator gates without the local player-control
+    /// check, so computer houses and engine-side micro routines share the same
+    /// eligibility rule).
+    pub fn can_capture_or_infiltrate_building(
+        &self,
+        actor_id: u64,
+        target_id: u64,
+        rules: &RuleSet,
+    ) -> bool {
+        let Some((actor, actor_status)) = self.substrate.entities.get_with_status(actor_id) else {
+            return false;
+        };
+        let Some((target, target_status)) = self.substrate.entities.get_with_status(target_id)
+        else {
+            return false;
+        };
+        if !actor_status.is_object_alive()
+            || actor_status.in_limbo()
+            || !target_status.is_object_alive()
+            || target_status.in_limbo()
+            || actor.category() != EntityCategory::Infantry
+            || target.category() != EntityCategory::Structure
+        {
+            return false;
+        }
+        if actor.owner() == target.owner()
+            || self
+                .house_alliances
+                .is_allied(&self.interner, actor.owner(), target.owner())
+        {
+            return false;
+        }
+        let (Some(infantry), Some(building)) = (
+            self.object_type(actor.type_ref(), rules),
+            self.object_type(target.type_ref(), rules),
+        ) else {
+            return false;
+        };
+        let can_infiltrate = if rules.ares() {
+            infantry.infiltrate
+                && self.infiltrate_action(actor_id, target_id, rules) != InfiltrateAction::None
+        } else {
+            infiltrator_admits(infantry, building)
+        };
+        if can_infiltrate {
+            return true;
+        }
+        if infantry.engineer {
+            let repairable = if rules.ares() {
+                building
+                    .building_type_ext()
+                    .engineer_repairable(building.repairable)
+            } else {
+                building.repairable
+            };
+            let passive_occupation = self
+                .houses
+                .get(&target.owner())
+                .is_some_and(|house| house.multiplay_passive())
+                && building.can_be_occupied
+                && !target_status.is_warped_out();
+            let selling = self
+                .substrate
+                .entities
+                .mission(target_id)
+                .and_then(|mission| mission.current().known())
+                == Some(MissionType::Selling);
+            return !building.is_1x1_with_undeploy()
+                && repairable
+                && !building.bridge_repair_hut
+                && !passive_occupation
+                && building.capturable
+                && !target_status.is_warped_out()
+                && !selling;
+        }
+        false
+    }
 }
 
 /// `InfantryExt::GetInfiltrateAction @ 100252D0`, in its order:

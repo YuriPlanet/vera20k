@@ -29,7 +29,7 @@ fn world(rules: &RuleSet, anchor_state: u8) -> Simulation {
 fn family_world(
     rules: &RuleSet,
     anchor_state: u8,
-    anchor_overlay: u8,
+    anchor_overlay: crate::rules::overlay_types::OverlayId,
     stamp: BridgeStampFamily,
     level: u8,
 ) -> Simulation {

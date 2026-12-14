@@ -181,6 +181,37 @@ pub fn house_fire_percent(house: &crate::sim::house_state::HouseState) -> i64 {
     ((100.0 * firepower / rof).round() as i64).clamp(1, 10_000)
 }
 
+/// VERA improvement (docs/en/vera-ai.md, `RefineriesPerField=`): whether a
+/// refinery of type `building` that `owner` builds would go by ore worth at
+/// least `min_value` that no refinery of it serves yet
+/// ([`crate::sim::ai_base_building::refinery_ore_site`]). `false` for a house
+/// without `RefineryAtOre=`.
+pub fn refinery_field_open(
+    sim: &Simulation,
+    rules: &RuleSet,
+    owner: InternedId,
+    building: &ObjectType,
+    min_value: i64,
+) -> bool {
+    crate::sim::ai_base_building::refinery_ore_site(
+        sim.playfield_bounds(),
+        sim.object_placement_scope_depth(),
+        &sim.substrate,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.debug_tools,
+        &sim.house_alliances,
+        &sim.houses,
+        &sim.map,
+        rules,
+        owner,
+        building,
+        min_value,
+    )
+    .is_some()
+}
+
 /// A player-rules commander needs an online producer and permission to start
 /// another copy. Historical commanders keep their recorded prerequisite and
 /// factory checks, including the sidebar's treatment of a type at its limit.
@@ -1119,6 +1150,20 @@ pub mod fixtures {
         )
     }
 
+    /// Puts full ore on each of `cells` of a 64-cell arena whose rules carry
+    /// [`crate::sim::tiberium::test_support::tiberium_rules_text`], as a
+    /// map's ore lies.
+    pub fn place_ore(sim: &mut Simulation, cells: impl IntoIterator<Item = (u16, u16)>) {
+        for cell in cells {
+            crate::sim::tiberium::test_support::place_tiberium_on_map(
+                sim,
+                cell,
+                crate::sim::miner::ResourceType::Ore,
+                11,
+            );
+        }
+    }
+
     /// Sets the house's AI production mode, building choice and naval switch.
     pub fn set_ai_production(
         house: &mut HouseState,
@@ -1168,6 +1213,24 @@ pub mod fixtures {
             .into_iter()
             .filter(|event| matches!(event, AiFireEvent::TailArm(_, id) if *id == sw))
             .count()
+    }
+
+    /// Puts `node` at `at` in `house`'s base plan.
+    pub fn insert_base_plan_node(
+        house: &mut HouseState,
+        at: usize,
+        node: crate::sim::base_plan::BasePlanNode,
+    ) {
+        house.base_plan_mut().insert(at, node);
+    }
+
+    /// Cuts `owner`'s power output for `frames` frames from now, as a Spy
+    /// in a power plant does.
+    pub fn start_blackout(sim: &mut Simulation, owner: InternedId, frames: i32) {
+        let frame = sim.session().binary_frame();
+        if let Some(power) = sim.power_states_mut_for_test().get_mut(&owner) {
+            power.start_blackout(frame, frames);
+        }
     }
 
     /// Settles whether the house is a passive multiplayer house.

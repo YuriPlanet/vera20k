@@ -98,7 +98,7 @@ test('lobby HTTP remains byte-for-byte, bounded and restricted to its configured
   assert.deepEqual(requests[0], { path: '/v1/commands?after=2', method: 'POST', auth: 'Bearer test-token',
     build: '0.3.6:ab:0000', cookie: undefined, address: undefined, key: undefined, body: Buffer.from(body) });
   // What a browser game's sign-in sends (sign_in_headers in the game).
-  const signIn = 'Content-Type, Vera-Version, Vera-Build, Vera-Quick-Match, Vera-Host-Handover, Vera-Watch-AI, Vera-All-Games, Vera-Language';
+  const signIn = 'Content-Type, Vera-Version, Vera-Build, Vera-Quick-Match, Vera-Host-Handover, Vera-Watch-AI, Vera-All-Games, Vera-Password-Watch, Vera-Language';
   const preflight = await fetch(`${base}/v1/sessions`, { method: 'OPTIONS', headers: {
     origin, 'access-control-request-method': 'POST', 'access-control-request-headers': signIn,
   } });

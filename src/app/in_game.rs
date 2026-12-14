@@ -129,12 +129,6 @@ impl App {
             super::external_launch::ExternalMatchResult::Quit,
         );
         state.match_state.input.planning_mut().reset();
-        state
-            .match_state
-            .match_presentation
-            .sidebar_mut()
-            .watcher_offer_mut()
-            .reset();
         let wall_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms();
         let rules_source = crate::app::shell_rules::RulesSource::of(
             state.frontend.chrome.shell_route(),
@@ -487,6 +481,7 @@ impl App {
             presentation,
         );
         if !hidden {
+            platform.window_shown();
             platform.window.request_redraw();
         }
     }

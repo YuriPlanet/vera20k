@@ -237,6 +237,36 @@ impl Dangers {
             .collect()
     }
 
+    /// The share of its health, per mille, a unit of `hp` health that
+    /// takes `tile_frames` frames to cross a tile loses to the fire `fire`
+    /// gives each threat on the straight line from `from` to `to`, the
+    /// tile it starts on left out, as [`find`] counts a way.
+    pub(crate) fn lost_along(
+        &self,
+        fire: &[i64],
+        hp: i64,
+        tile_frames: i64,
+        from: (u16, u16),
+        to: (u16, u16),
+    ) -> Option<i64> {
+        let (start, goal) = (self.tile_of(from)?, self.tile_of(to)?);
+        let width = self.width.max(1);
+        let xy = |tile: usize| ((tile as i32) % width, (tile as i32) / width);
+        let ((ax, ay), (bx, by)) = (xy(start), xy(goal));
+        let steps = (bx - ax).abs().max((by - ay).abs());
+        let mut lost = 0;
+        for step in 1..=steps {
+            let (tx, ty) = (ax + (bx - ax) * step / steps, ay + (by - ay) * step / steps);
+            let tile_fire: i64 = self
+                .covering((ty * width + tx) as usize)
+                .iter()
+                .map(|&threat| fire.get(usize::from(threat)).copied().unwrap_or(0))
+                .sum();
+            lost += tile_fire * tile_frames.max(1) / hp.max(1);
+        }
+        Some(lost)
+    }
+
     /// Whether the fire of a defense it knows of reaches `cell`'s tile.
     pub(crate) fn defended(&self, cell: (u16, u16)) -> bool {
         self.tile_of(cell).is_some_and(|tile| {
@@ -434,6 +464,26 @@ pub(crate) fn find(
     to: (u16, u16),
     shun: &[((u16, u16), i32)],
 ) -> Option<Way> {
+    find_paced(sim, dangers, fire, hp, reach, TILE_FRAMES, from, to, shun)
+}
+
+/// [`find`] for a unit that takes `tile_frames` frames to cross a tile: a
+/// jet crosses the fire it passes faster than a tank.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the search's inputs, kept explicit"
+)]
+pub(crate) fn find_paced(
+    sim: &Simulation,
+    dangers: &Dangers,
+    fire: &[i64],
+    hp: i64,
+    reach: Option<Reach>,
+    tile_frames: i64,
+    from: (u16, u16),
+    to: (u16, u16),
+    shun: &[((u16, u16), i32)],
+) -> Option<Way> {
     let ground = Ground {
         reach,
         map: reach.and_then(|reach| sim.zone_grid()?.map_for(reach.zone())),
@@ -453,7 +503,7 @@ pub(crate) fn find(
             .iter()
             .map(|&threat| fire.get(usize::from(threat)).copied().unwrap_or(0))
             .sum();
-        fire * TILE_FRAMES / hp
+        fire * tile_frames.max(1) / hp
     };
     let xy = |tile: usize| ((tile as i32) % width, (tile as i32) / width);
     let (gx, gy) = xy(goal);

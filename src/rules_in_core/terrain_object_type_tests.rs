@@ -154,6 +154,30 @@ fn terrain_animation_and_destroy_extensions_read_from_phobos_keys() {
 }
 
 #[test]
+fn minimap_color_is_a_nullable_phobos_terrain_key() {
+    use crate::rules::ruleset::RuleSet;
+
+    let rules = |body: &str| {
+        let source = IniFile::from_str(&format!(
+            "[General]\n[TerrainTypes]\n0=TREE01\n[TREE01]\n{body}\n"
+        ));
+        RuleSet::from_ini(&source).expect("terrain ruleset")
+    };
+    let color = |rules: &RuleSet| {
+        rules
+            .terrain_object_type_case_insensitive("TREE01")
+            .expect("terrain type")
+            .minimap_color
+    };
+
+    let painted = rules("MinimapColor=12,34,56");
+    assert!(painted.phobos(), "MinimapColor is a Phobos read");
+    assert_eq!(color(&painted), Some([12, 34, 56]));
+    // An absent key keeps the stock terrain-object radar color.
+    assert_eq!(color(&rules("Strength=100")), None);
+}
+
+#[test]
 fn spawns_tiberium_retained_process_state_changes_compatibility_hash() {
     use crate::rules::native_processing::RulesLayerStack;
     use crate::rules::ruleset::RuleSet;

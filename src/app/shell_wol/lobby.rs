@@ -483,6 +483,8 @@ pub struct WolLobby {
     deferred: Option<Result<WolJoined, u32>>,
     /// `0x00789960`'s record while its password popup `0xE1` runs.
     joining: Option<WolChannel>,
+    /// VERA: the passworded match ID waiting for password popup `0xE1`.
+    watching_key: Option<String>,
     /// VERA: the running matches the modern list shows, those to watch
     /// first.
     matches: Vec<service::WolMatch>,
@@ -2722,8 +2724,33 @@ fn begin_join(
     if !admitted {
         return;
     }
-    if let Some(match_id) = selected_match(lobby) {
-        begin_watch(owners.wol.as_mut(), rt.dialogs, rt.strings, match_id);
+    if let Some((match_id, keyed)) = selected_match(lobby) {
+        if keyed {
+            lobby.ui.set_commands(false, false, false);
+            lobby.covered = true;
+            lobby.ui.open_password();
+            lobby.joining = None;
+            lobby.watching_key = Some(match_id);
+            rt.dialogs.reset_to(PASSWORD_DIALOG);
+            sync(
+                rt.shell_art,
+                owners.wol.as_mut(),
+                owners.wol_account,
+                owners.wol_buddies,
+                owners.wol_lobby_globals,
+                owners.wol_art,
+                rt.strings,
+                rt.renderer,
+            );
+        } else {
+            begin_watch(
+                owners.wol.as_mut(),
+                rt.dialogs,
+                rt.strings,
+                match_id,
+                String::new(),
+            );
+        }
         return;
     }
     if let Some((id, name)) = selected_running_room(lobby) {
@@ -2737,15 +2764,15 @@ fn begin_join(
     continue_join(owners, rt, effects, channel);
 }
 
-/// VERA: the match of the selected watch row.
-fn selected_match(lobby: &WolLobby) -> Option<String> {
+/// VERA: the match ID and whether it requires a password for the selected watch row.
+fn selected_match(lobby: &WolLobby) -> Option<(String, bool)> {
     lobby
         .ui
         .selected_game()
         .filter(|row| row.watch)
         .and_then(|row| lobby.matches.get(row.record))
         .filter(|watch| watch.watchable)
-        .map(|watch| watch.match_id.clone())
+        .map(|watch| (watch.match_id.clone(), watch.keyed))
 }
 
 /// VERA: the room of the selected running match, which the player may wait
@@ -2904,6 +2931,7 @@ fn begin_watch(
     dialogs: &mut DialogController,
     strings: &Strings,
     match_id: String,
+    key: String,
 ) {
     let Some(lobby) = lobby_mut(wol.as_deref_mut()) else {
         return;
@@ -2916,7 +2944,7 @@ fn begin_watch(
         request: None,
     };
     show_wait(wol.as_deref_mut(), dialogs, strings, "VERA:ContactingOnline");
-    request(wol, WolServiceRequest::Watch { match_id });
+    request(wol, WolServiceRequest::Watch { match_id, key });
 }
 
 /// VERA: whether the lobby page waits for a watch's grant.
@@ -2994,6 +3022,7 @@ fn watch_refused(
 /// refusal.
 pub(super) fn watch_refusal_key(code: u32) -> &'static str {
     match code {
+        0x8004_0071 => "TXT_BADPASS",
         WATCH_UNKNOWN_MATCH => "VERA:WatchUnknownMatch",
         WATCH_MATCH_ACTIVE => "VERA:WatchMatchActive",
         WATCHERS_FULL => "VERA:WatchersFull",
@@ -3033,6 +3062,7 @@ fn continue_join(
         if let Some(lobby) = lobby_mut(owners.wol.as_mut()) {
             lobby.covered = true;
             lobby.ui.open_password();
+            lobby.watching_key = None;
             lobby.joining = Some(channel);
         }
         rt.dialogs.reset_to(PASSWORD_DIALOG);
@@ -3086,15 +3116,15 @@ pub fn cancel_popup(
     rt: &mut WolRuntime<'_>,
     effects: &mut WolEffects,
 ) -> bool {
-    let Some((covered, joining)) =
-        lobby(owners.wol.as_ref()).map(|lobby| (lobby.covered, lobby.joining.is_some()))
+    let Some((covered, prompting_password)) = lobby(owners.wol.as_ref())
+        .map(|lobby| (lobby.covered, lobby.joining.is_some() || lobby.watching_key.is_some()))
     else {
         return false;
     };
     if !covered {
         return false;
     }
-    let action = if joining {
+    let action = if prompting_password {
         WolPopupAction::PasswordCancelled
     } else {
         WolPopupAction::CreateCancelled
@@ -3146,11 +3176,23 @@ fn popup_action(
             create_ended(owners, rt);
         }
         WolPopupAction::PasswordConfirmed(password) => {
-            let channel = lobby_mut(owners.wol.as_mut()).and_then(|lobby| {
-                lobby.ui.close_popup();
-                lobby.joining.take()
-            });
+            let (watching_match, channel) = lobby_mut(owners.wol.as_mut())
+                .map(|lobby| {
+                    lobby.ui.close_popup();
+                    (lobby.watching_key.take(), lobby.joining.take())
+                })
+                .unwrap_or((None, None));
             rt.dialogs.reset_to(super::WOL_LOBBY_DIALOG);
+            if let Some(match_id) = watching_match {
+                begin_watch(
+                    owners.wol.as_mut(),
+                    rt.dialogs,
+                    rt.strings,
+                    match_id,
+                    password.replace(' ', "_"),
+                );
+                return;
+            }
             match channel {
                 // Spaces become '_' (0x00789AB6).
                 Some(channel) => join_channel(
@@ -3169,6 +3211,7 @@ fn popup_action(
             if let Some(lobby) = lobby_mut(owners.wol.as_mut()) {
                 lobby.ui.close_popup();
                 lobby.joining = None;
+                lobby.watching_key = None;
             }
             rt.dialogs.reset_to(super::WOL_LOBBY_DIALOG);
             join_failed_locally(owners, rt, true);
@@ -3379,7 +3422,7 @@ pub(super) fn begin_create(owners: &mut WolShellOwners<'_>, rt: &mut WolRuntime<
     lobby.ui.select_row(GAMES, None);
     lobby.covered = true;
     // +0x13 starts as [0xAC10C8] == 1. VERA's lobby also offers its room's
-    // limits (including Allow spectators), name, and Ranked game.
+    // Max players limit, name, and Ranked game.
     let room = lobby
         .ui
         .is_modern()

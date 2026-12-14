@@ -320,6 +320,7 @@ impl LobbyManager {
         ra2_dir: &str,
         mod_folder: Option<&str>,
         match_id: &str,
+        password: Option<&str>,
     ) -> Result<LaunchResponse, String> {
         let _watch_guard = try_begin_watch_launch(running, &self.watch_in_flight)?;
 
@@ -342,8 +343,12 @@ impl LobbyManager {
             }
         }
 
+        let watch_payload = match password.filter(|p| !p.is_empty()) {
+            Some(key) => json!({ "match_id": match_id, "key": key }),
+            None => json!({ "match_id": match_id }),
+        };
         let reply = self
-            .send_command(app, "watch", json!({ "match_id": match_id }))
+            .send_command(app, "watch", watch_payload)
             .await?;
 
         let launch_result: Result<LaunchResponse, String> = async {

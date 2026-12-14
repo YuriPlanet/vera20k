@@ -125,6 +125,25 @@ fn the_global_default_keys_select_phobos() {
     );
 }
 
+/// `[CombatDamage] AdjacentWallDamage=` replaces the native `push 200` at
+/// `0x00480EA8`, so it plays only with Phobos on; stock keeps 200.
+#[test]
+fn adjacent_wall_damage_follows_the_phobos_switch() {
+    let on = rules_with_phobos(
+        "[CombatDamage]\nAdjacentWallDamage=500\n",
+        PhobosSetting::On,
+    );
+    assert_eq!(on.adjacent_wall_damage(), 500);
+    let defaulted = rules_with_phobos("", PhobosSetting::On);
+    assert_eq!(defaulted.adjacent_wall_damage(), 200);
+    let off = rules_with_phobos(
+        "[CombatDamage]\nAdjacentWallDamage=500\n",
+        PhobosSetting::Off,
+    );
+    assert!(!off.phobos());
+    assert_eq!(off.adjacent_wall_damage(), 200);
+}
+
 /// The launch setting is the outer answer: an Off setting keeps Phobos off
 /// even when the mod sets `MissingCameo`, so the renderer draws the stock
 /// placeholder rather than the configured file.

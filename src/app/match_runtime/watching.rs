@@ -102,7 +102,7 @@ pub fn key_parts(
 ) -> WatchKeyOutcome {
     match code {
         KeyCode::Escape => {
-            if pressed && let Some(live) = live_network {
+            if pressed && !repeat && let Some(live) = live_network {
                 // The next frame's network wait leaves the match
                 // (`exit_awaits_unreachable_relay`).
                 live.keep_running_for_exit();

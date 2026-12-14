@@ -1812,7 +1812,7 @@ pub(super) fn anim_cell_overlay_fields(
     shared_cell_dummy: &SharedCellDummy,
     overlays: Option<&OverlayGrid>,
     location: AnimWorldCoord,
-) -> (Option<u8>, u8) {
+) -> (Option<crate::rules::overlay_types::OverlayId>, u8) {
     let grid_fields = |(rx, ry): (u16, u16)| {
         overlays
             .filter(|grid| rx < grid.width() && ry < grid.height())

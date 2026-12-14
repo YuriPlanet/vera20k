@@ -535,23 +535,8 @@ pub fn view(
                     // Only an older host seats players on no team.
                     SetupGroup::NoTeam => (fill("VERA:NoTeamGroup"), None),
                     SetupGroup::ClosedSeats => (fill("VERA:ClosedSeatsGroup"), None),
-                    // VERA's room also counts its players against the
-                    // places it has for them on the spectators' header.
                     SetupGroup::Spectators => (
-                        match session.network_player_places().filter(|_| dialog.modern) {
-                            Some((playing, places)) => format!(
-                                "{}   {}",
-                                fill("VERA:SpectatorsGroup"),
-                                crate::i18n::tr_fill(
-                                    "VERA:PlayerPlaces",
-                                    &[
-                                        ("playing", &playing.to_string()),
-                                        ("places", &places.to_string()),
-                                    ],
-                                ),
-                            ),
-                            None => fill("VERA:SpectatorsGroup"),
-                        },
+                        fill("VERA:SpectatorsGroup"),
                         if queued {
                             Some((crate::i18n::tr("VERA:LeaveQueue"), true))
                         } else {
@@ -1194,10 +1179,15 @@ pub fn view(
             session,
             process_assets,
         ),
-        // VERA's room greys Start while anyone is not ready yet, instead of
-        // answering the press with gamemd's GUI:HostGameStartHost line.
-        // A running countdown keeps it pressable, so the host can cancel.
+        // VERA's room keeps Start pressable on LAN and to a lobby that
+        // carries `start_prompt`: a press while anyone is not ready asks them
+        // to Accept (gamemd's start prompt, which also calls a player in
+        // another window) and names them to the host. Other lobbies grey
+        // Start until then. A running countdown keeps it pressable, so the
+        // host can cancel.
         players_ready: !dialog.modern
+            || !dialog.wol()
+            || crate::app::shell_wol::lobby_start_prompt(ctx.wol)
             || (0..launch.humans.len()).all(|index| session.network_player_ready(index))
             || ctx
                 .multiplayer_setup

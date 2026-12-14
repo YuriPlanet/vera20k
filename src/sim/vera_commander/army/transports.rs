@@ -86,8 +86,10 @@ pub(super) fn ferry(
     } else {
         Vec::new()
     };
+    // `RecheckTargets=`: not a building it leaves be a while and does not see.
     let mut targets: Vec<(i64, u64, (u16, u16))> = over_water
         .iter()
+        .filter(|(id, _, _)| !tuning.recheck_targets || !left_be_unseen(view, state, *id))
         .map(|&&(id, cell, type_id)| {
             let defense = enemy_near(memory, profiles, cell, tuning.guard_radius, true);
             let distance = i64::from(isqrt(distance_sq(cell, view.base_center)));
@@ -543,8 +545,8 @@ const LIFT_CHECK_FRAMES: u32 = 300;
 /// `VIRUS`=12) and dogs (`ADOG`=0) while keeping GIs, GGIs, SEALs, Tanya,
 /// Chrono Legionnaires, Flak Troopers, Initiates, and Brutes.
 pub(crate) const DROP_MIN_BUILDING_RATE: i64 = 50;
-const DROP_FAIL_FRAMES: u32 = 5400;
-const DROP_FAIL_CELLS: i32 = 8;
+pub(super) const DROP_FAIL_FRAMES: u32 = 5400;
+pub(super) const DROP_FAIL_CELLS: i32 = 8;
 
 /// Deterministic per-window roll in `0..100` deciding whether the commander
 /// initiates a Nighthawk combat drop in this window.
@@ -820,7 +822,7 @@ pub(super) fn lift_seats_needed(
     if !tuning.air_drops || tuning.turtle {
         return 0;
     }
-    if state.drop_fails.len() >= DROP_FAIL_LIMIT
+    if (tuning.drop_lessons && state.drop_fails.len() >= DROP_FAIL_LIMIT)
         || (state.raid > 0 && view.frame.saturating_sub(state.raid_frame) < 300)
     {
         return 0;
@@ -1289,7 +1291,7 @@ pub(super) fn air_drops(
     state
         .drop_fails
         .retain(|&(_, at)| frame.saturating_sub(at) < DROP_FAIL_FRAMES);
-    if !tuning.drop_lessons {
+    if !tuning.drop_lessons && !tuning.air_lessons {
         state.drop_fails.clear();
     }
     let mut shot_down = Vec::new();
@@ -1580,13 +1582,30 @@ pub(super) fn air_drops(
         .iter()
         .any(|drop| matches!(drop.leg, Leg::Boarding | Leg::Ready));
     let money = crate::sim::credit_income::available_money(sim.houses(), view.owner);
-    let fails = state.drop_fails.clone();
+    let fails = if tuning.drop_lessons {
+        state.drop_fails.clone()
+    } else {
+        Vec::new()
+    };
     let lift_type = profiles.lifts().find(|&(type_id, _)| {
         sim.interner()
             .object_type(type_id, rules)
             .is_some_and(|object| buildable(sim, rules, view.owner, object))
     });
 
+    // `RecheckTargets=`: drops go for no building it leaves be a while and
+    // does not see.
+    let kept: Vec<(u64, (u16, u16), InternedId)>;
+    let buildings = if tuning.recheck_targets && !state.avoid.is_empty() {
+        kept = buildings
+            .iter()
+            .filter(|(id, _, _)| !left_be_unseen(view, state, *id))
+            .copied()
+            .collect();
+        &kept[..]
+    } else {
+        buildings
+    };
     // Decide whether we want to build another Nighthawk (up to LIFTS_MOST = 3):
     // - From 0 lifts: wait for a stable mid/late-game economy, scouted enemy
     //   base, competitive ground army, and a deterministic random roll
@@ -1610,7 +1629,7 @@ pub(super) fn air_drops(
         || raided
         || in_flight
         || !scouted_base
-        || state.drop_fails.len() >= DROP_FAIL_LIMIT;
+        || (tuning.drop_lessons && state.drop_fails.len() >= DROP_FAIL_LIMIT);
     if total_lifts >= LIFTS_MOST || (build_blocked && !(search && total_lifts == 0)) {
         state.lift_wanted = false;
     } else if frame % LIFT_CHECK_FRAMES < tuning.think_frames.max(1) as u32 || total_lifts > 0 {

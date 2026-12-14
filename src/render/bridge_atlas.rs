@@ -10,7 +10,9 @@ use crate::render::batch::{BatchRenderer, BatchTexture};
 use crate::render::cell_window::ArtExtent;
 use crate::render::overlay_atlas::{OverlaySpriteEntry, stored_frame_offset};
 use crate::rules::effect_asset_catalog::load_overlay_shape;
-use crate::rules::overlay_types::{OverlayTypeFlags, OverlayTypeRegistry, is_high_bridge_index};
+use crate::rules::overlay_types::{
+    OverlayId, OverlayTypeFlags, OverlayTypeRegistry, is_high_bridge_index,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum BridgeFrameKind {
@@ -90,7 +92,7 @@ pub fn is_high_bridge_body_name(name: &str) -> bool {
 /// setters by numeric OverlayType index, so a layered rules file may retain
 /// high-bridge semantics under a noncanonical art name. Canonical names remain
 /// accepted for the established destroy-band cells written by bridge runtime.
-pub fn is_high_bridge_body_identity(overlay_id: u8, name: &str) -> bool {
+pub fn is_high_bridge_body_identity(overlay_id: OverlayId, name: &str) -> bool {
     is_high_bridge_index(overlay_id) || is_high_bridge_body_name(name)
 }
 
@@ -99,7 +101,7 @@ pub fn is_high_bridge_body_identity(overlay_id: u8, name: &str) -> bool {
 /// 0xED/0xEE from the ramp family and direction (`sim::bridge_state::
 /// ramp_repair`), and a crate image may name one, so map-authored cells alone
 /// do not bound the set; gamemd loads every OverlayType's image.
-fn needed_bridge_body_names(overlay_names: &BTreeMap<u8, String>) -> HashSet<&str> {
+fn needed_bridge_body_names(overlay_names: &BTreeMap<OverlayId, String>) -> HashSet<&str> {
     overlay_names
         .iter()
         .filter(|&(&overlay_id, name)| is_high_bridge_body_identity(overlay_id, name))
@@ -116,7 +118,7 @@ pub fn build_bridge_atlas(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     batch: &BatchRenderer,
-    overlay_names: &BTreeMap<u8, String>,
+    overlay_names: &BTreeMap<OverlayId, String>,
     asset_manager: &AssetManager,
     theater_palette: &Palette,
     unit_palette: &Palette,

@@ -428,11 +428,7 @@ pub(crate) fn controlled_transport_house(
 /// as no weapon (native would read past the array — UNCHECKED, unreachable
 /// with stock data).
 #[inline]
-pub fn weapon_for_index(
-    obj: &ObjectType,
-    veterancy: u16,
-    index: i32,
-) -> Option<WeaponRecord<'_>> {
+pub fn weapon_for_index(obj: &ObjectType, veterancy: u16, index: i32) -> Option<WeaponRecord<'_>> {
     if index < 0 {
         return None;
     }
@@ -1340,7 +1336,7 @@ pub(crate) fn cell_target_facts(
     rx: u16,
     ry: u16,
     terrain: Option<&ResolvedTerrainGrid>,
-    overlay: Option<u8>,
+    overlay: Option<crate::rules::overlay_types::OverlayId>,
 ) -> TargetFacts<'static> {
     // `0x0062A0C5..0x0062A0D0`: a standing low bridge (overlay 74..=99).
     let low_bridge = overlay.is_some_and(|overlay| {
@@ -1863,10 +1859,7 @@ pub(crate) fn occupant_id_at(
     let index = fire_index.unwrap_or_else(|| occupants.fire_index());
     // Native452742 uses signed DWORD. Unsafe negative/stale slots are not
     // representable object references; do not narrow a valid index to u8.
-    occupants
-        .ids()
-        .get(usize::try_from(index).ok()?)
-        .copied()
+    occupants.ids().get(usize::try_from(index).ok()?).copied()
 }
 
 /// The occupant an occupied building ([`is_occupied`]) fires through,

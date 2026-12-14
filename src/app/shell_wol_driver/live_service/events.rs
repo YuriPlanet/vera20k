@@ -27,8 +27,10 @@ pub(super) fn apply_event(
     kind: &str,
     payload: Value,
 ) -> Result<()> {
-    // A launcher's watcher hears only its renewals and host removals (docs/en/spawn.md "Watching").
-    if service.spawned_watch().is_some() && !matches!(kind, "watch_renewed" | "watch_kicked") {
+    // A launcher's watcher hears only its renewals, host removals, and live spectator chat (docs/en/spawn.md "Watching").
+    if service.spawned_watch().is_some()
+        && !matches!(kind, "watch_renewed" | "watch_kicked" | "watcher_chat")
+    {
         return Ok(());
     }
     let local = state.frontend.wol_account.nickname().to_owned();
@@ -135,15 +137,8 @@ pub(super) fn apply_event(
             if service.match_id() != Some(joined.match_id.as_str()) {
                 return Ok(());
             }
-            let now_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms();
-            state
-                .match_state
-                .match_presentation
-                .sidebar_mut()
-                .watcher_offer_mut()
-                .on_watcher_joined(&joined.match_id, joined.name.clone(), now_ms);
             let text = crate::i18n::tr_fill("VERA:WatcherJoinedLine", &[("name", &joined.name)]);
-            post_in_game_watcher_notice(
+            post_in_game_watcher_message(
                 &state.platform,
                 &state.renderer,
                 &state.diag,
@@ -153,6 +148,7 @@ pub(super) fn apply_event(
                 &state.process_assets,
                 &mut state.audio,
                 &state.settings,
+                None,
                 &text,
             );
             state.platform.window.request_redraw();
@@ -169,15 +165,9 @@ pub(super) fn apply_event(
             if service.match_id() != Some(left.match_id.as_str()) {
                 return Ok(());
             }
-            state
-                .match_state
-                .match_presentation
-                .sidebar_mut()
-                .watcher_offer_mut()
-                .on_watcher_left(&left.match_id, &left.name);
             if !left.kicked {
                 let text = crate::i18n::tr_fill("VERA:WatcherLeftLine", &[("name", &left.name)]);
-                post_in_game_watcher_notice(
+                post_in_game_watcher_message(
                     &state.platform,
                     &state.renderer,
                     &state.diag,
@@ -187,9 +177,40 @@ pub(super) fn apply_event(
                     &state.process_assets,
                     &mut state.audio,
                     &state.settings,
+                    None,
                     &text,
                 );
             }
+            state.platform.window.request_redraw();
+        }
+        "watcher_chat" => {
+            #[derive(Deserialize)]
+            struct WatcherChat {
+                match_id: String,
+                from: String,
+                text: String,
+            }
+            let chat: WatcherChat = decode(payload)?;
+            let active_match = service
+                .match_id()
+                .or_else(|| service.watching().map(|watching| watching.match_id.as_str()))
+                .or_else(|| service.spawned_watch());
+            if active_match != Some(chat.match_id.as_str()) {
+                return Ok(());
+            }
+            post_in_game_watcher_message(
+                &state.platform,
+                &state.renderer,
+                &state.diag,
+                &state.frontend,
+                &mut state.match_state,
+                &state.shell_rules,
+                &state.process_assets,
+                &mut state.audio,
+                &state.settings,
+                Some(&chat.from),
+                &chat.text,
+            );
             state.platform.window.request_redraw();
         }
         "watch_kicked" => {
@@ -864,6 +885,18 @@ pub(super) fn apply_event(
             }
             enter_timed_start(state, service, timing.match_id, &timing.pings)?;
         }
+        // VERA: the host's Start while this player has not accepted
+        // (docs/en/lobby-protocol.md "Start prompt"), as gamemd's LAN start
+        // prompt: a line asks for Accept and a player in another window is
+        // called. Only a room's setup can hear it.
+        "start_prompt" => {
+            if state.frontend.network_setup_protocol.is_some() {
+                crate::app::online_driver::setup::service_event(
+                    state,
+                    crate::app::shell_network_setup::NetworkSetupEvent::StartPrompt,
+                )?;
+            }
+        }
         "start_rejected" => {
             if service.take_locally_refused_start() {
                 // Our finish (or a simultaneous peer cancellation) released
@@ -909,8 +942,7 @@ pub(super) fn apply_event(
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
-fn post_in_game_watcher_notice(
+fn post_in_game_watcher_message(
     platform: &crate::app::PlatformState,
     renderer: &crate::app::renderer_state::RendererState,
     diag: &crate::app::diagnostics::state::DiagnosticsState,
@@ -920,6 +952,7 @@ fn post_in_game_watcher_notice(
     process_assets: &crate::app::process_assets::ProcessAssets,
     audio: &mut crate::app::audio_runtime::AppAudioRuntime,
     settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
+    from: Option<&str>,
     text: &str,
 ) {
     if *frontend.chrome.screen() != crate::ui::game_screen::GameScreen::InGame {
@@ -940,7 +973,12 @@ fn post_in_game_watcher_notice(
             shell_rules,
             settings,
         );
-        crate::app::input::messages::post_relay_notice(&mut ctx, &mut sounds, text);
+        if let Some(sender) = from {
+            let rgb = crate::app::input::messages::observer_chat_rgb(ctx.rules);
+            crate::app::input::messages::post_chat_line(&mut ctx, &mut sounds, sender, text, rgb);
+        } else {
+            crate::app::input::messages::post_relay_notice(&mut ctx, &mut sounds, text);
+        }
     }
     crate::app::ui_sound::play_ui_sounds(
         crate::app::shell_rules::active_rules(

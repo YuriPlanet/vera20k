@@ -1038,15 +1038,14 @@ pub struct PresentationLoadAssets {
     pub sw_sidebar_art: Option<crate::render::sw_sidebar_art::SwSidebarArt>,
     /// This match's Ares `GraphicalText.Image/Palette` overlay art. `None`
     /// keeps the process InitGame art.
-    pub(crate) outcome_banner_side_art:
-        Option<crate::app::outcome_banner_art::OutcomeBannerArt>,
+    pub(crate) outcome_banner_side_art: Option<crate::app::outcome_banner_art::OutcomeBannerArt>,
     /// The local country's `[EndGameScreens]` card for the in-game banner.
     pub(crate) end_game_banner: Option<crate::app::presentation::outcome_banner::EndGameBanner>,
     pub(crate) software_cursor: Option<crate::app::presentation::render::SoftwareCursor>,
     /// Overlay ID → type name mapping (from rules.ini [OverlayTypes]).
-    pub overlay_names: BTreeMap<u8, String>,
+    pub overlay_names: BTreeMap<crate::rules::overlay_types::OverlayId, String>,
     /// Exact SHP frame-header radar RGB for each native-selected overlay frame.
-    pub overlay_radar_colors: HashMap<(u8, u8), [u8; 3]>,
+    pub overlay_radar_colors: HashMap<(crate::rules::overlay_types::OverlayId, u8), [u8; 3]>,
     /// Owner name → house color index mapping (from map [Houses] sections).
     pub house_color_map: HouseColorMap,
     /// Per-cell RGB tint from map [Lighting] section.
@@ -1690,7 +1689,7 @@ pub(crate) struct RandomMapProjection {
     pub(crate) header: (String, String, i32, u32, u32, u32, u32, u32, u32),
     cells: Vec<(u16, u16, i32, u8, u8)>,
     entities: Vec<RandomMapEntityProjection>,
-    overlays: Vec<(u16, u16, u8, u8, u8)>,
+    overlays: Vec<(u16, u16, crate::rules::overlay_types::OverlayId, u8, u8)>,
     smudges: Vec<(String, u16, u16)>,
     terrain_objects: Vec<(String, u16, u16)>,
     waypoints: Vec<(u32, u16, u16)>,
@@ -1707,10 +1706,10 @@ pub(crate) struct RandomMapStartupCrateProjection {
     pub(crate) wood_name: Option<String>,
     pub(crate) common_name: Option<String>,
     pub(crate) water_name: Option<String>,
-    pub(crate) wood_id: Option<u8>,
-    pub(crate) common_id: Option<u8>,
-    pub(crate) water_id: Option<u8>,
-    pub(crate) presented: Vec<(u16, u16, u8, u8)>,
+    pub(crate) wood_id: Option<crate::rules::overlay_types::OverlayId>,
+    pub(crate) common_id: Option<crate::rules::overlay_types::OverlayId>,
+    pub(crate) water_id: Option<crate::rules::overlay_types::OverlayId>,
+    pub(crate) presented: Vec<(u16, u16, crate::rules::overlay_types::OverlayId, u8)>,
     pub(crate) body_frame: u8,
 }
 
@@ -1719,7 +1718,7 @@ pub(crate) struct RandomMapStartupCrateProjection {
 type StartupCrateSlot = (
     usize,
     crate::sim::crates::CrateSlot,
-    Option<(u8, u8)>,
+    Option<(crate::rules::overlay_types::OverlayId, u8)>,
     Option<u8>,
 );
 

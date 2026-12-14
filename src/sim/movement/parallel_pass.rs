@@ -60,8 +60,7 @@ use crate::sim::movement::track_process::{TrackFamily, TrackPayment, TrackProces
 use crate::sim::movement::{MovementTickStats, SpeedRules};
 use crate::sim::occupancy::{
     CellListInsertion, HiddenOccupationGrid, OccupancyGrid, RawCellKey, RawCellOccupationGrid,
-    VEHICLE_OCCUPATION_BIT,
-    infantry_raw_occupation_mask,
+    VEHICLE_OCCUPATION_BIT, infantry_raw_occupation_mask,
 };
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
@@ -72,9 +71,9 @@ use crate::sim::teams::TeamRoster;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::vision::FogState;
 use crate::sim::world::EntryFacts;
+use crate::sim::world::EntryReadContext;
 use crate::sim::world::MoveSoundPlan;
 use crate::sim::world::entity_object_type;
-use crate::sim::world::EntryReadContext;
 use crate::sim::world::gated::DebugTools;
 use crate::sim::world::plan_move_sound_with_facts;
 use crate::util::direction::TUBE_STEP_DIRECTION;
@@ -1014,7 +1013,8 @@ fn peek_unredirected_batched_route<'a>(
         view.object_placement_scope_depth,
         view.occupancy,
         view.raw_cell_occupation,
-        view.entities, view.slave_managers,
+        view.entities,
+        view.slave_managers,
         view.interner,
         view.terrain_objects,
         view.session,
@@ -1185,7 +1185,9 @@ fn compute_walk(
             update: PureMove::NoOp,
         };
     }
-    if let Some(head) = super::movement_step::completed_walk_head(&entity.position, &entity.locomotor) {
+    if let Some(head) =
+        super::movement_step::completed_walk_head(&entity.position, &entity.locomotor)
+    {
         return if entity.category() == EntityCategory::Infantry {
             MovePlan::Arrival(Arrival::Walk(head))
         } else {
@@ -1694,8 +1696,7 @@ fn compute_track(
     let candidate = super::track_head::offset_head(current, direction);
     let cell = coord_cell(candidate);
     let cells = NativeCellQuery::canonical(terrain);
-    let height =
-        super::ground_pose::query_object_cell_height(&cells, current, status.on_bridge());
+    let height = super::ground_pose::query_object_cell_height(&cells, current, status.on_bridge());
     let bridge_mismatch = (cells.flags(cells.lookup(cell)) & 0x100 != 0) != status.on_bridge();
     let rest_speed_zero_after_route = !install_batched_path && rest_speed_zero;
     if entity.door_phase() != crate::sim::door::DoorPhase::ClosedStable {
@@ -1930,7 +1931,14 @@ fn compute_walk_fresh_accept(
     if entity.category() != EntityCategory::Infantry
         || packed.0 < 0
         || packed.1 < 0
-        || [7, 8, 9, 11, 25].contains(&view.entities.movement_columns().mission(slot).current().raw())
+        || [7, 8, 9, 11, 25].contains(
+            &view
+                .entities
+                .movement_columns()
+                .mission(slot)
+                .current()
+                .raw(),
+        )
         || entity.seldom.slave.owner().is_some()
     {
         return MovePlan::Deferred;
@@ -1963,7 +1971,9 @@ fn compute_walk_fresh_accept(
         if let Some(deck) = corrected_deck {
             match physical.z.abs_diff(deck).cmp(&physical.z.abs_diff(ground)) {
                 std::cmp::Ordering::Less => true,
-                std::cmp::Ordering::Equal => view.entities.movement_columns().status(slot).on_bridge(),
+                std::cmp::Ordering::Equal => {
+                    view.entities.movement_columns().status(slot).on_bridge()
+                }
                 std::cmp::Ordering::Greater => false,
             }
         } else {
@@ -2304,7 +2314,7 @@ fn compute_track_fresh_accept(
     cell: (i16, i16),
     height: i32,
     object: &crate::rules::object_type::ObjectType,
-    overlay: Option<u8>,
+    overlay: Option<crate::rules::overlay_types::OverlayId>,
     terrain: &ResolvedTerrainGrid,
     cells: &NativeCellQuery<'_>,
     ready_directions: Option<&[i32]>,
@@ -2981,17 +2991,29 @@ fn apply_pure_one(
         }
         &PureMove::WalkIdle { write } => {
             if write {
-                entities.with_steady_preserving_mut_at_slot(slot, id, true, resolved_terrain, |entity| {
-                    super::walk_step::finish_idle(entity);
-                });
+                entities.with_steady_preserving_mut_at_slot(
+                    slot,
+                    id,
+                    true,
+                    resolved_terrain,
+                    |entity| {
+                        super::walk_step::finish_idle(entity);
+                    },
+                );
             }
         }
         &PureMove::WalkClearDoing { write } => {
             stats.movers_total = stats.movers_total.saturating_add(1);
             if write {
-                entities.with_steady_preserving_mut_at_slot(slot, id, true, resolved_terrain, |entity| {
-                    super::walk_admission::clear_walk_doing(entity);
-                });
+                entities.with_steady_preserving_mut_at_slot(
+                    slot,
+                    id,
+                    true,
+                    resolved_terrain,
+                    |entity| {
+                        super::walk_admission::clear_walk_doing(entity);
+                    },
+                );
             }
         }
         &PureMove::WalkNoQueueDeferPath {
@@ -3009,19 +3031,31 @@ fn apply_pure_one(
                 request,
             );
             if write_clear_doing {
-                entities.with_steady_preserving_mut_at_slot(slot, id, true, resolved_terrain, |entity| {
-                    super::walk_admission::clear_walk_doing(entity);
-                });
+                entities.with_steady_preserving_mut_at_slot(
+                    slot,
+                    id,
+                    true,
+                    resolved_terrain,
+                    |entity| {
+                        super::walk_admission::clear_walk_doing(entity);
+                    },
+                );
             }
         }
         PureMove::WalkWebbed => {
             stats.movers_total = stats.movers_total.saturating_add(1);
-            entities.with_steady_preserving_mut_at_slot(slot, id, true, resolved_terrain, |entity| {
-                if let Some(loco) = entity.locomotor.as_mut() {
-                    loco.stop_movement_animation();
-                }
-                entity.navigation.path_runtime_mut().clear_scold_latch();
-            });
+            entities.with_steady_preserving_mut_at_slot(
+                slot,
+                id,
+                true,
+                resolved_terrain,
+                |entity| {
+                    if let Some(loco) = entity.locomotor.as_mut() {
+                        loco.stop_movement_animation();
+                    }
+                    entity.navigation.path_runtime_mut().clear_scold_latch();
+                },
+            );
         }
         PureMove::WalkSameCell { .. } | PureMove::BlockedWait { .. } => {
             unreachable!("local steps and waits have their own movement streams")
@@ -3330,11 +3364,7 @@ fn apply_pure_one(
             if count_mover {
                 stats.movers_total = stats.movers_total.saturating_add(1);
             }
-            if slope.is_some()
-                || latch.is_some()
-                || clear_head
-                || clear_residual
-                || rest_speed_zero
+            if slope.is_some() || latch.is_some() || clear_head || clear_residual || rest_speed_zero
             {
                 entities.with_steady_preserving_mut_hot_at_slot(
                     slot,

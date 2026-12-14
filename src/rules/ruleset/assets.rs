@@ -343,7 +343,7 @@ impl RuleSet {
         assets: &crate::assets::asset_manager::AssetManager,
         theater_ext: &str,
         theater_name: &str,
-    ) -> std::collections::BTreeSet<u8> {
+    ) -> std::collections::BTreeSet<crate::rules::overlay_types::OverlayId> {
         crate::rules::effect_asset_catalog::resolved_overlay_shp_ids(
             self.overlay_registry(),
             &self.effect_assets,

@@ -3654,18 +3654,6 @@ impl ApplicationHandler for App {
                 WindowEvent::KeyboardInput { event, .. } => {
                     if let PhysicalKey::Code(code) = event.physical_key {
                         let pressed = event.state.is_pressed();
-                        // The observer's statistics tables (F1-F9, no
-                        // modifier) while this game watches its match.
-                        if in_game
-                            && !state.match_state.menus.is_open()
-                            && pressed
-                            && !event.repeat
-                            && state.platform.modifiers.live().is_empty()
-                            && state.match_state.observer_stats.key(code)
-                        {
-                            state.platform.window.request_redraw();
-                            return;
-                        }
                         // The modules' hotkeys read Shift/Ctrl/Alt from the
                         // key edges, as a player's keys do below.
                         state.match_state.input.record_modifier_key_event(
@@ -3679,6 +3667,48 @@ impl ApplicationHandler for App {
                             state.frontend.chrome.shell_route(),
                             state.frontend.chrome.screen(),
                         );
+                        if watching {
+                            // An open IME composition owns pressed keys (`app::input::ime`).
+                            if pressed && state.platform.ime.composing() {
+                                return;
+                            }
+                            let unmodified = event.key_without_modifiers();
+                            let edge = crate::app::types::InGameKeyEdge {
+                                physical: code,
+                                logical: &event.logical_key,
+                                unmodified: &unmodified,
+                                location: event.location,
+                                state: event.state,
+                                repeat: event.repeat,
+                                text: event.text.as_deref(),
+                            };
+                            if crate::app::input_driver::watcher_chat_key_edge(
+                                &state.platform,
+                                &state.renderer,
+                                &state.diag,
+                                &mut state.frontend,
+                                &mut state.match_state,
+                                &state.shell_rules,
+                                &state.strings,
+                                &state.settings,
+                                &edge,
+                            ) {
+                                release_held_key(&mut state.match_state.input, event);
+                                return;
+                            }
+                        }
+                        // The observer's statistics tables (F1-F9, no
+                        // modifier) while this game watches its match.
+                        if in_game
+                            && !state.match_state.menus.is_open()
+                            && pressed
+                            && !event.repeat
+                            && state.platform.modifiers.live().is_empty()
+                            && state.match_state.observer_stats.key(code)
+                        {
+                            state.platform.window.request_redraw();
+                            return;
+                        }
                         if code == KeyCode::Escape
                             && pressed
                             && !event.repeat
@@ -3862,6 +3892,7 @@ impl ApplicationHandler for App {
                     }
                     return;
                 }
+                WindowEvent::Ime(_) if watching => {}
                 // A watcher or a replay opened from the shell uses the normal
                 // close path, including any pending online match cleanup.
                 WindowEvent::CloseRequested
@@ -4753,6 +4784,7 @@ impl ApplicationHandler for App {
                     );
                     let session_mode = state.match_state.session_mode();
                     crate::app::shell_network_setup::poll(
+                        &mut state.platform,
                         &state.config,
                         &state.renderer,
                         route,

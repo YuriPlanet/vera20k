@@ -115,7 +115,9 @@ pub fn dump_rgba<'a>(pictures: impl IntoIterator<Item = (u32, u32, &'a [u8])>, e
 pub struct SpriteSource {
     pub file: String,
     pub frame: usize,
-    pub palette: &'static str,
+    /// The palette file the sprite was decoded with; a TerrainType ART
+    /// `Palette=` supplies a name that is not known at compile time.
+    pub palette: String,
 }
 
 /// One dumped sprite and its origin, for [`dump_manifest`].
@@ -467,7 +469,7 @@ mod tests {
         let source = |file: &str| SpriteSource {
             file: file.to_owned(),
             frame: 7,
-            palette: "isolun.pal",
+            palette: "isolun.pal".to_owned(),
         };
         let (a, b) = (source("a.shp"), source("b.shp"));
         let row = |source| ManifestRow {

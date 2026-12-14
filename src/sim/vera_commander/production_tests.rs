@@ -1,0 +1,357 @@
+//! `SaveForBest=` and `FerryWalkers=`: what the factories build once money
+//! runs short.
+
+use super::*;
+use crate::rules::object_type::ObjectCategory;
+use crate::rules::vera_ai::AiProfile;
+use crate::sim::arena_fixture::{clear_ground_ini, rival_arena};
+use crate::sim::commander_state::CommanderState;
+use crate::sim::house_state::HouseDifficulty;
+use crate::sim::vera_commander::{Dice, model, think, view};
+
+/// A war factory, a barracks and a naval yard; a weak cheap tank, a strong
+/// dear one, a weak cheap boat, a hover tank, a flier, a ship that shells
+/// from far, and riflemen.
+fn arena(credits: i32) -> (RuleSet, Simulation, InternedId) {
+    arena_with(credits, "")
+}
+
+/// [`arena`] with `extra` rules merged over it.
+fn arena_with(credits: i32, extra: &str) -> (RuleSet, Simulation, InternedId) {
+    let mut ini = clear_ground_ini(
+        "[Countries]\n0=Americans\n1=Russians\n\
+         [Warheads]\n0=AP\n1=SA\n[AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         [SA]\nVerses=100%,100%,100%,100%,100%,0%,100%,100%,100%,100%,100%\n\
+         [SHELL]\nAG=yes\n\
+         [PeaGun]\nDamage=5\nROF=60\nRange=4\nWarhead=AP\nProjectile=SHELL\n\
+         [BigGun]\nDamage=400\nROF=40\nRange=6\nWarhead=AP\nProjectile=SHELL\n\
+         [Rifle]\nDamage=200\nROF=20\nRange=5\nWarhead=SA\nProjectile=SHELL\n\
+         [Cannon]\nDamage=150\nROF=60\nRange=14\nWarhead=AP\nProjectile=SHELL\n\
+         [VehicleTypes]\n0=CHEAP\n1=GOOD\n2=BOAT\n3=HOVER\n4=FLYER\n5=SHELLER\n\
+         [CHEAP]\nStrength=100\nCost=600\nSpeed=6\nSize=3\nTechLevel=1\nOwner=Americans,Russians\nPrerequisite=GAWEAP\nPrimary=PeaGun\n\
+         [GOOD]\nStrength=1000\nArmor=heavy\nSight=8\nCost=2000\nSpeed=6\nSize=3\nTechLevel=1\nOwner=Americans,Russians\nPrerequisite=GAWEAP\nPrimary=BigGun\n\
+         [BOAT]\nStrength=100\nCost=500\nSpeed=6\nNaval=yes\nMovementZone=Water\nTechLevel=1\nOwner=Americans,Russians\nPrerequisite=GAYARD\nPrimary=PeaGun\n\
+         [HOVER]\nStrength=300\nCost=700\nSpeed=6\nSize=3\nMovementZone=AmphibiousCrusher\nTechLevel=1\nOwner=Americans,Russians\nPrerequisite=GAWEAP\nPrimary=PeaGun\n\
+         [FLYER]\nStrength=300\nCost=1500\nSpeed=8\nJumpJet=yes\nTechLevel=1\nOwner=Americans,Russians\nPrerequisite=GAWEAP\nPrimary=PeaGun\n\
+         [SHELLER]\nStrength=600\nCost=2000\nSpeed=5\nNaval=yes\nMovementZone=Water\nTechLevel=1\nOwner=Americans,Russians\nPrerequisite=GAYARD\nPrimary=Cannon\n\
+         [InfantryTypes]\n0=E1\n\
+         [E1]\nStrength=125\nCost=200\nSpeed=4\nTechLevel=1\nOwner=Americans,Russians\nPrerequisite=GAPILE\nPrimary=Rifle\n\
+         [BuildingTypes]\n0=GAWEAP\n1=GAPILE\n2=GAYARD\n\
+         [GAWEAP]\nStrength=1000\nCost=2000\nFactory=UnitType\nTechLevel=1\nOwner=Americans,Russians\n\
+         [GAPILE]\nStrength=600\nCost=500\nFactory=InfantryType\nTechLevel=1\nOwner=Americans,Russians\n\
+         [GAYARD]\nStrength=1000\nCost=1000\nNaval=yes\nFactory=UnitType\nTechLevel=1\nOwner=Americans,Russians\n",
+    );
+    ini.merge(&crate::rules::ini_parser::IniFile::from_str(extra));
+    let rules = RuleSet::from_ini(&ini).unwrap();
+    let mut sim = rival_arena(&rules, 31);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let owner = sim.interner().get("Russians").unwrap();
+    {
+        let house = sim.houses_mut_for_test().get_mut(&owner).unwrap();
+        house.set_difficulty_for_test(HouseDifficulty::Hard);
+        house.play_ai_profile(AiProfile::Vera, &rules, 0, 0);
+        house.economy_mut().add_credits(credits);
+    }
+    (rules, sim, owner)
+}
+
+fn index(rules: &RuleSet, category: ObjectCategory, name: &str) -> i32 {
+    rules.type_array_index(category, name).unwrap()
+}
+
+/// The enemy army of `count` of `name`, as the factories plan against it.
+fn enemy(sim: &Simulation, profiles: &Profiles, name: &str, count: i32) -> Force {
+    let type_id = sim.interner().get(name).unwrap();
+    let profile = profiles.get(type_id).unwrap();
+    let mut force = Force::default();
+    for _ in 0..count {
+        force.add(type_id, profile, profile.hp);
+    }
+    force
+}
+
+#[test]
+fn kept_for_best_drops_only_choices_under_the_share_of_the_best() {
+    assert!(kept_for_best(1000, 500, 50));
+    assert!(!kept_for_best(1000, 499, 50));
+    assert!(kept_for_best(1000, 1000, 100));
+    assert!(!kept_for_best(1000, 999, 100));
+    // Off, or with nothing worth anything, it keeps every choice.
+    assert!(kept_for_best(1000, 1, 0));
+    assert!(kept_for_best(0, -5, 50));
+}
+
+#[test]
+fn infantry_outranks_only_with_a_best_worth_as_much_as_both_factories() {
+    assert!(infantry_outranks(500, 500, 100));
+    assert!(infantry_outranks(500, 100, 500));
+    assert!(!infantry_outranks(499, 500, 100));
+    assert!(!infantry_outranks(499, 100, 500));
+    assert!(infantry_outranks(1, 0, 0));
+    assert!(!infantry_outranks(0, 0, 0));
+}
+
+#[test]
+fn waits_for_ferry_leaves_out_only_swimmers_and_only_when_on() {
+    let (rules, sim, _) = arena(0);
+    let profiles = model::Profiles::new(sim.interner(), &rules);
+    let profile = |name: &str| profiles.get(sim.interner().get(name).unwrap()).unwrap();
+    assert!(waits_for_ferry(profile("GOOD"), true));
+    assert!(waits_for_ferry(profile("E1"), true));
+    assert!(!waits_for_ferry(profile("HOVER"), true));
+    assert!(waits_for_ferry(profile("HOVER"), false));
+}
+
+/// With 700 credits, the war factory could pay for the weak cheap tank now
+/// but not the strong dear one. Off, the plan keeps the cheap tank as the
+/// fallback the factory takes; with `SaveForBest=`, the plan leaves it out so
+/// the factory waits for the money; the naval yard sharing the war factory's
+/// choice waits as well. Not while it defends its base.
+#[test]
+fn save_for_best_has_the_factory_wait_for_the_best_it_cannot_pay_for_yet() {
+    let (rules, mut sim, owner) = arena(700);
+    sim.spawn_object("GAWEAP", "Russians", 6, 6, 0, &rules)
+        .unwrap();
+    sim.spawn_object("GAYARD", "Russians", 12, 6, 0, &rules)
+        .unwrap();
+    for i in 0..4 {
+        sim.spawn_object("GOOD", "Russians", 6 + i, 12, 0, &rules)
+            .unwrap();
+    }
+    let profiles = model::Profiles::new(sim.interner(), &rules);
+    let view = view::View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
+    let factories = Factories::of(&view, &profiles, &rules, &sim);
+    assert_eq!((factories.war_factories, factories.naval_yards), (1, 1));
+    let enemy_units = enemy(&sim, &profiles, "GOOD", 8);
+    let mut situation = Situation {
+        land_reach: true,
+        naval_reach: true,
+        enemy: enemy_units.clone(),
+        enemy_units,
+        ..Situation::default()
+    };
+    let hover = index(&rules, ObjectCategory::Vehicle, "HOVER");
+    let good = index(&rules, ObjectCategory::Vehicle, "GOOD");
+    let boat = index(&rules, ObjectCategory::Vehicle, "BOAT");
+    let off = BrainTuning::default();
+    let on = BrainTuning {
+        save_for_best: 50,
+        ..BrainTuning::default()
+    };
+
+    let (planned, notes) = plan(&sim, &rules, &view, &profiles, &factories, &situation, &off);
+    assert_eq!(planned.unit.first(), Some(&good), "{notes:?}");
+    assert!(
+        planned.unit.contains(&hover),
+        "off: a weaker tank stays the fallback: {notes:?}"
+    );
+    assert!(
+        planned.naval.contains(&boat),
+        "off: the boat stays the fallback"
+    );
+
+    let (planned, notes) = plan(&sim, &rules, &view, &profiles, &factories, &situation, &on);
+    assert_eq!(
+        planned.unit,
+        vec![good],
+        "on: only the best, its factory waits: {notes:?}"
+    );
+    assert!(
+        planned.naval.is_empty(),
+        "on: the shared naval yard waits too"
+    );
+
+    situation.approach = Approach::Defend;
+    let (planned, _) = plan(&sim, &rules, &view, &profiles, &factories, &situation, &on);
+    assert!(
+        planned.unit.contains(&hover),
+        "defending its base it takes what it can pay for"
+    );
+}
+
+/// With NPatch the war factory and the naval yard each have a queue of their
+/// own: the naval yard does not wait for the war factory's best.
+#[test]
+fn save_for_best_keeps_the_naval_yard_building_with_queues_of_its_own() {
+    let (rules, mut sim, owner) = arena_with(700, "[General]\nNPatch=yes\n");
+    assert!(rules.npatch());
+    sim.spawn_object("GAWEAP", "Russians", 6, 6, 0, &rules)
+        .unwrap();
+    sim.spawn_object("GAYARD", "Russians", 12, 6, 0, &rules)
+        .unwrap();
+    for i in 0..4 {
+        sim.spawn_object("GOOD", "Russians", 6 + i, 12, 0, &rules)
+            .unwrap();
+    }
+    let profiles = model::Profiles::new(sim.interner(), &rules);
+    let view = view::View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
+    let factories = Factories::of(&view, &profiles, &rules, &sim);
+    let enemy_units = enemy(&sim, &profiles, "GOOD", 8);
+    let situation = Situation {
+        land_reach: true,
+        naval_reach: true,
+        enemy: enemy_units.clone(),
+        enemy_units,
+        ..Situation::default()
+    };
+    let good = index(&rules, ObjectCategory::Vehicle, "GOOD");
+    let on = BrainTuning {
+        save_for_best: 50,
+        ..BrainTuning::default()
+    };
+    let (planned, notes) = plan(&sim, &rules, &view, &profiles, &factories, &situation, &on);
+    assert_eq!(planned.unit, vec![good], "{notes:?}");
+    assert!(
+        !planned.naval.is_empty(),
+        "its own queue: the naval yard builds: {notes:?}"
+    );
+}
+
+/// With 700 credits, below `InfantryCredits=`, the barracks waits beside a
+/// war factory. With `SaveForBest=`, riflemen worth more per credit than
+/// anything the war factory can build do not wait; riflemen worth less still
+/// do.
+#[test]
+fn save_for_best_lets_the_barracks_build_when_its_best_is_the_best() {
+    let (rules, mut sim, owner) = arena(700);
+    sim.spawn_object("GAWEAP", "Russians", 6, 6, 0, &rules)
+        .unwrap();
+    sim.spawn_object("GAPILE", "Russians", 12, 6, 0, &rules)
+        .unwrap();
+    for i in 0..4 {
+        sim.spawn_object("CHEAP", "Russians", 6 + i, 12, 0, &rules)
+            .unwrap();
+    }
+    let profiles = model::Profiles::new(sim.interner(), &rules);
+    let view = view::View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
+    let factories = Factories::of(&view, &profiles, &rules, &sim);
+    let enemy_units = enemy(&sim, &profiles, "CHEAP", 12);
+    let situation = Situation {
+        land_reach: true,
+        enemy: enemy_units.clone(),
+        enemy_units,
+        ..Situation::default()
+    };
+    let e1 = index(&rules, ObjectCategory::Infantry, "E1");
+    let off = BrainTuning::default();
+    let on = BrainTuning {
+        save_for_best: 50,
+        ..BrainTuning::default()
+    };
+    let (plan_off, notes_off) = plan(&sim, &rules, &view, &profiles, &factories, &situation, &off);
+    assert!(
+        plan_off.infantry.is_empty(),
+        "off: the barracks waits: {notes_off:?}"
+    );
+    let (plan_on, notes_on) = plan(&sim, &rules, &view, &profiles, &factories, &situation, &on);
+    assert_eq!(plan_on.infantry.first(), Some(&e1), "{notes_on:?}");
+    // Defending its base, the barracks waits for its money as off.
+    let defend = Situation {
+        approach: Approach::Defend,
+        ..situation
+    };
+    let (defend_off, _) = plan(&sim, &rules, &view, &profiles, &factories, &defend, &off);
+    let (defend_on, notes_defend) = plan(&sim, &rules, &view, &profiles, &factories, &defend, &on);
+    assert!(defend_off.infantry.is_empty());
+    assert!(
+        defend_on.infantry.is_empty(),
+        "defending: the barracks waits: {notes_defend:?}"
+    );
+
+    // Against an enemy the riflemen hardly scratch, the dear tank is worth
+    // more: the barracks waits again.
+    let armor = enemy(&sim, &profiles, "GOOD", 6);
+    let situation = Situation {
+        land_reach: true,
+        enemy: armor.clone(),
+        enemy_units: armor,
+        ..Situation::default()
+    };
+    let (plan_armor, notes_armor) =
+        plan(&sim, &rules, &view, &profiles, &factories, &situation, &on);
+    assert!(
+        plan_armor.infantry.is_empty(),
+        "riflemen worth less than the best tank still wait: {notes_armor:?}"
+    );
+    // Seats of flying transports waiting at home are still filled, as off.
+    let seats = Situation {
+        lift_seats: 4,
+        ..situation
+    };
+    let (seats_off, _) = plan(&sim, &rules, &view, &profiles, &factories, &seats, &off);
+    let (seats_on, notes_seats) = plan(&sim, &rules, &view, &profiles, &factories, &seats, &on);
+    assert_eq!(seats_off.infantry, vec![e1]);
+    assert_eq!(seats_on.infantry, vec![e1], "{notes_seats:?}");
+}
+
+/// An island base: its land army reaches no enemy, and its transports carry
+/// it. Hover tanks at home cross by themselves; off, they count as waiting
+/// for the transports, the transports seem too few, and the plan builds no
+/// more tanks that need them. With `FerryWalkers=`, only the tanks that need
+/// the transports count.
+#[test]
+fn ferry_walkers_counts_only_what_waits_for_the_transports() {
+    let (rules, mut sim, owner) = arena(5000);
+    sim.spawn_object("GAWEAP", "Russians", 6, 6, 0, &rules)
+        .unwrap();
+    sim.spawn_object("GAYARD", "Russians", 12, 6, 0, &rules)
+        .unwrap();
+    for i in 0..10 {
+        sim.spawn_object("HOVER", "Russians", 4 + i, 10, 0, &rules)
+            .unwrap();
+    }
+    for i in 0..2 {
+        sim.spawn_object("GOOD", "Russians", 4 + i, 12, 0, &rules)
+            .unwrap();
+    }
+    sim.spawn_object("GAWEAP", "Americans", 28, 28, 0, &rules)
+        .unwrap();
+    let profiles = model::Profiles::new(sim.interner(), &rules);
+    let good = index(&rules, ObjectCategory::Vehicle, "GOOD");
+    let hover = index(&rules, ObjectCategory::Vehicle, "HOVER");
+    let run = |tuning: &BrainTuning| {
+        let mut state = CommanderState::default();
+        // Settle where the enemy base is, then say it lies over the water.
+        let _ = think(
+            &sim,
+            &rules,
+            &profiles,
+            tuning,
+            owner,
+            &mut state,
+            Dice::new(1),
+            true,
+        );
+        state.army.land_reach = Some(false);
+        let _ = think(
+            &sim,
+            &rules,
+            &profiles,
+            tuning,
+            owner,
+            &mut state,
+            Dice::new(1),
+            true,
+        );
+        state
+    };
+    let off = run(&BrainTuning::default());
+    assert_eq!(off.army.land_reach, Some(false));
+    assert!(off.plan.unit.contains(&hover), "{:?}", off.plan);
+    assert!(
+        !off.plan.unit.contains(&good),
+        "off: the hover tanks fill the transports' count: {:?}",
+        off.plan
+    );
+    let on = run(&BrainTuning {
+        ferry_walkers: true,
+        ..BrainTuning::default()
+    });
+    assert_eq!(on.army.land_reach, Some(false));
+    assert!(
+        on.plan.unit.contains(&good),
+        "on: two tanks wait for the transports, not too many: {:?}",
+        on.plan
+    );
+}

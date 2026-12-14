@@ -42,6 +42,8 @@
 //! | 1042 | `RaiseEvent` | `Simulation::raise_module_event` for an object event, `offer_module_event` to each global trigger for a global one (`ini_names`) |
 //! | 1034 | `Convert` | `Simulation::convert_for_module`: `convert_techno_type` (Ares ConvertToType `0x10043650`); a positive `value2` converts back through it after that many frames (`held::ActionHeld`); ends the object's `Push` |
 //! | 1035 | `Push` | `Simulation::start_module_push`, the forced-motion owner `motion` keeps: `value` leptons toward (negative: away from) `cell` over `value2` frames, each frame a module step at the object's locomotor Process; Units and Infantry on Drive, Ship, Walk, Mech or Hover, not warping |
+//! | 1043 | `AttachRoutine` | `ExtModules::attach_routine`: stores a deterministic per-unit micro routine (`Retreat`, `Kite`, `SpyApproach`, `AirSplit`) in `ActionHeld::routines`, stepped once per frame during the module phase via `Simulation::step_ext_module_routines` and issuing house orders (`apply_routine_command`) |
+//! | 1044 | `DetachRoutine` | `ExtModules::detach_routine`: removes the routine attached by this module origin on the object (`id` matching `RoutineKind`, or -1 for any kind) |
 //! | 1046 | `DetachAnim` | `Simulation::detach_module_anims`: `destroy_anim_with_context` on the animations this origin's `AttachAnim` keeps on the object (`held::ActionHeld`), of AnimType `id` or every one for -1 |
 //! | 1045 | `SetFacing` | `Simulation::module_set_facing`: the active locomotor's Do_Turn (ILocomotion `+0x4C`, `movement::locomotor_do_turn`) toward body facing `value` (0..255) |
 //!
@@ -176,11 +178,13 @@ pub const ADD_SCORE: i32 = 1032;
 pub const LOG: i32 = 1033;
 pub const CONVERT: i32 = 1034;
 pub const PUSH: i32 = 1035;
+pub const ATTACH_ROUTINE: i32 = 1043;
+pub const DETACH_ROUTINE: i32 = 1044;
 pub const SET_FACING: i32 = 1045;
 pub const DETACH_ANIM: i32 = 1046;
 pub const RAISE_EVENT: i32 = vera20k_wasm_ext::triggers::ACTION_RAISE_EVENT;
 
-const ATOMIC: [i32; 35] = [
+const ATOMIC: [i32; 37] = [
     FIRE_WEAPON,
     LAUNCH_SUPER_WEAPON,
     SPAWN_ANIM,
@@ -213,6 +217,8 @@ const ATOMIC: [i32; 35] = [
     LOG,
     CONVERT,
     PUSH,
+    ATTACH_ROUTINE,
+    DETACH_ROUTINE,
     SET_FACING,
     DETACH_ANIM,
     RAISE_EVENT,
@@ -783,6 +789,8 @@ impl Run<'_, '_, '_, '_> {
                         .start_module_push(id, cell, self.params.value, self.params.value2),
                 )
             }
+            ATTACH_ROUTINE => self.attach_routine(target),
+            DETACH_ROUTINE => self.detach_routine(target),
             SET_FACING => {
                 let id = self.object(target)?;
                 let Ok(facing) = u8::try_from(self.params.value) else {
@@ -986,6 +994,195 @@ impl Run<'_, '_, '_, '_> {
         } else {
             status(Status::Refused)
         }
+    }
+
+    /// AttachRoutine (1043): attaches an engine-side micro routine to a live
+    /// mobile unit (`ActionHeld::routines`). Non-bot modules cannot attach
+    /// routines to a bot seat's units; bots reach only their own units.
+    fn attach_routine(&mut self, target: i64) -> Act<i64> {
+        use crate::sim::ext_state::routines::{
+            HeldRoutine, MAX_ROUTINE_HOLD_FRAMES, MAX_ROUTINE_RADIUS_CELLS, RoutineKind,
+            RoutineParams, RoutinePhase,
+        };
+        let id = self.object(target)?;
+        let Some(kind) = RoutineKind::from_id(self.params.id) else {
+            return invalid(format!("unknown RoutineKind {}", self.params.id));
+        };
+        let defaults = RoutineParams::default();
+        let health_floor = match self.params.arg {
+            -1 => 0,
+            0 => defaults.health_floor,
+            1..=1000 => self.params.arg as u16,
+            other => return invalid(format!("AttachRoutine health_floor {other}")),
+        };
+        let standoff_cells = match self.params.arg2 {
+            0 => defaults.standoff_cells,
+            v if v > 0 && v <= i32::from(MAX_ROUTINE_RADIUS_CELLS) => v as u16,
+            other => return invalid(format!("AttachRoutine standoff_cells {other}")),
+        };
+        let radius_cells = match self.params.value {
+            0 => defaults.radius_cells,
+            v if v > 0 && v <= i64::from(MAX_ROUTINE_RADIUS_CELLS) => v as u16,
+            other => return invalid(format!("AttachRoutine radius_cells {other}")),
+        };
+        let hold_frames = match self.params.value2 {
+            0 => defaults.hold_frames,
+            v if v > 0 && v <= i64::from(MAX_ROUTINE_HOLD_FRAMES) => v as u32,
+            other => return invalid(format!("AttachRoutine hold_frames {other}")),
+        };
+        let post = match self.params.cell {
+            0 => None,
+            cell => {
+                let (x, y) = self.map_cell(cell)?;
+                let (Ok(x), Ok(y)) = (u16::try_from(x), u16::try_from(y)) else {
+                    return status(Status::Refused);
+                };
+                Some((x, y))
+            }
+        };
+        let other_target = if kind == RoutineKind::SpyApproach {
+            match self.params.other {
+                0 => None,
+                other => Some(self.object(other)?),
+            }
+        } else {
+            None
+        };
+        let Some((entity, entity_status)) = self.sim.entities().get_with_status(id) else {
+            return status(Status::Gone);
+        };
+        if !entity_status.is_object_alive() || entity_status.in_limbo() {
+            return status(Status::Refused);
+        }
+        if !entity.category().is_foot() {
+            return status(Status::Refused);
+        }
+        if kind == RoutineKind::AirSplit && entity.category() != EntityCategory::Aircraft {
+            return status(Status::Refused);
+        }
+        if matches!(kind, RoutineKind::SpyApproach | RoutineKind::Kite)
+            && entity.category() == EntityCategory::Aircraft
+        {
+            return status(Status::Refused);
+        }
+        let initial_ammo = entity.ammo().map_or(-1, |a| a.current());
+        let Some(owner_state) = self.sim.houses().get(&entity.owner()) else {
+            return status(Status::Gone);
+        };
+        // RFC 0001 6i / 6g: same house eligibility as `order` — only undefeated
+        // computer houses (no human or campaign player-controlled houses).
+        if owner_state.is_human() || owner_state.player_control() || owner_state.is_defeated() {
+            return status(Status::Refused);
+        }
+        let Some(house_index) = self.sim.houses().index_of(entity.owner()) else {
+            return status(Status::Gone);
+        };
+        // RFC 0001 6j: bots reach only their own seat's units; non-bot modules
+        // cannot drive a bot seat's units.
+        match self.ctx.source {
+            ModuleSource::Bot(seat) => {
+                if self.sim.ext_modules().claims().bot_house(seat) != Some(house_index) {
+                    return status(Status::Refused);
+                }
+            }
+            _ => {
+                if self.sim.ext_modules().claims().is_bot_house(house_index) {
+                    return status(Status::Refused);
+                }
+            }
+        }
+        if kind == RoutineKind::SpyApproach {
+            let Some(target_id) = other_target else {
+                return status(Status::Refused);
+            };
+            if self.sim.entities().get(target_id).is_none() {
+                return status(Status::Gone);
+            }
+            if !self
+                .sim
+                .can_capture_or_infiltrate_building(id, target_id, self.ctx.rules)
+            {
+                return status(Status::Refused);
+            }
+        }
+        let Some(house) = u32::try_from(house_index).ok() else {
+            return status(Status::Refused);
+        };
+        // Deterministically stagger initial step across up to 4 frames when
+        // cadence > 1 so bulk attaches spread work across frames.
+        let initial_wait = if hold_frames <= 1 {
+            0
+        } else {
+            (id as u32) % hold_frames.min(4)
+        };
+        let initial_wave = if kind == RoutineKind::AirSplit {
+            id as u32
+        } else {
+            0
+        };
+        let routine = HeldRoutine::new(
+            kind,
+            self.ctx.source,
+            house,
+            RoutineParams {
+                health_floor,
+                standoff_cells,
+                radius_cells,
+                hold_frames,
+            },
+            RoutinePhase {
+                wait: initial_wait,
+                target: other_target,
+                post,
+                wave: initial_wave,
+                last_ammo: initial_ammo,
+                ..Default::default()
+            },
+        );
+        if self.sim.ext_modules_mut().attach_routine(id, routine) {
+            Ok(0)
+        } else {
+            status(Status::Refused)
+        }
+    }
+
+    /// DetachRoutine (1044): detaches the routine attached by this module on
+    /// `target` (`params.id` matching `RoutineKind`, or -1 for any kind).
+    fn detach_routine(&mut self, target: i64) -> Act<i64> {
+        use crate::sim::ext_state::routines::RoutineKind;
+        let id = self.object(target)?;
+        let kind = match self.params.id {
+            -1 => None,
+            k => match RoutineKind::from_id(k) {
+                Some(kind) => Some(kind),
+                None => return invalid(format!("unknown RoutineKind {k}")),
+            },
+        };
+        let Some(entity) = self.sim.entities().get(id) else {
+            return status(Status::Gone);
+        };
+        let house_index = self.sim.houses().index_of(entity.owner());
+        match self.ctx.source {
+            ModuleSource::Bot(seat) => {
+                let Some(seat_house) = self.sim.ext_modules().claims().bot_house(seat) else {
+                    return status(Status::Refused);
+                };
+                if house_index != Some(seat_house) {
+                    return status(Status::Refused);
+                }
+            }
+            _ => {
+                if house_index.is_some_and(|idx| self.sim.ext_modules().claims().is_bot_house(idx))
+                {
+                    return status(Status::Refused);
+                }
+            }
+        }
+        let _ = self
+            .sim
+            .ext_modules_mut()
+            .detach_routine(id, kind, self.ctx.source);
+        Ok(0)
     }
 
     /// AttachAnim: one pass of animation `id` (its array index, as
@@ -1582,3 +1779,7 @@ impl Run<'_, '_, '_, '_> {
         if done { Ok(0) } else { status(Status::Refused) }
     }
 }
+
+#[cfg(all(test, tests_sim_ext))]
+#[path = "routine_tests.rs"]
+mod routine_tests;

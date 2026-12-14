@@ -7,7 +7,7 @@ use crate::map::basic::BasicSection;
 use crate::map::entities::EntityCategory;
 use crate::map::map_file::MapHeader;
 use crate::rules::ini_parser::IniFile;
-use crate::rules::overlay_types::OverlayTypeRegistry;
+use crate::rules::overlay_types::{OverlayId, OverlayTypeRegistry};
 use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::Health;
 use crate::sim::game_entity::GameEntity;
@@ -20,12 +20,12 @@ use crate::sim::terrain_object::TerrainObjectState;
 use crate::sim::world::Simulation;
 use std::collections::BTreeSet;
 
-fn tiberium_fixture() -> (RuleSet, OverlayTypeRegistry, u8) {
+fn tiberium_fixture() -> (RuleSet, OverlayTypeRegistry, OverlayId) {
     tiberium_fixture_with_general("")
 }
 
 /// [`tiberium_fixture`] with `general` added to `[General]`.
-fn tiberium_fixture_with_general(general: &str) -> (RuleSet, OverlayTypeRegistry, u8) {
+fn tiberium_fixture_with_general(general: &str) -> (RuleSet, OverlayTypeRegistry, OverlayId) {
     let ini = IniFile::from_str(&format!(
         "[General]\n\
          TiberiumGrows=yes\n\
@@ -58,11 +58,11 @@ fn tiberium_fixture_with_general(general: &str) -> (RuleSet, OverlayTypeRegistry
     (rules, registry, ore_id)
 }
 
-fn base_sim(ore_id: u8, cells: &[(u16, u16)]) -> Simulation {
+fn base_sim(ore_id: OverlayId, cells: &[(u16, u16)]) -> Simulation {
     base_sim_sized(ore_id, 8, cells)
 }
 
-fn base_sim_sized(ore_id: u8, size: u16, cells: &[(u16, u16)]) -> Simulation {
+fn base_sim_sized(ore_id: OverlayId, size: u16, cells: &[(u16, u16)]) -> Simulation {
     let mut sim = Simulation::with_seed(0x17_04);
     {
         let parts = sim.test_parts_mut();
@@ -157,7 +157,11 @@ fn seed_serialized_queue_state(
     parts
         .ore_growth_state
         .reset_native_tiberium_classes(rules.tiberium_types.len(), 7);
-    let overlay = parts.map.overlay_grid.as_ref().expect("fixture overlay grid");
+    let overlay = parts
+        .map
+        .overlay_grid
+        .as_ref()
+        .expect("fixture overlay grid");
     let resolved = parts.map.resolved_terrain.as_ref();
     let mut throwaway_rng = SimRng::new(13);
     assert!(
@@ -337,7 +341,11 @@ fn gsi_17_04_postload_rebuild_walks_the_serialized_native_rect() {
     sim.install_playfield_from_map_header(&map_header(8, 8));
     {
         let parts = sim.test_parts_mut();
-        let overlay = parts.map.overlay_grid.as_ref().expect("fixture overlay grid");
+        let overlay = parts
+            .map
+            .overlay_grid
+            .as_ref()
+            .expect("fixture overlay grid");
         let fresh = parts
             .ore_growth_state
             .rebuild_native_tiberium_queues_from_overlays(

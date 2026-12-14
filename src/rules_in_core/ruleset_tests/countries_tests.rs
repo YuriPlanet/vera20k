@@ -57,6 +57,7 @@ fn cost_of_matches_the_original_cost_virtuals() {
         let factors = HouseCostFactors {
             country: bits(&input["country"]),
             factory_plant: bits(&input["plant"]),
+            restricted_factory_plant: NativeF32Bits::ONE,
         };
         let house = (input["house"] == true).then_some(&factors);
         assert_eq!(
@@ -66,6 +67,52 @@ fn cost_of_matches_the_original_cost_virtuals() {
         );
     }
     assert_eq!(rows.len(), 90);
+}
+
+#[test]
+fn cost_of_prices_nested_free_unit_with_its_own_restricted_factor() {
+    use crate::rules::object_type::ObjectCategory;
+    use crate::rules::ruleset::HouseCostFactorSource;
+
+    struct Factors {
+        outer: HouseCostFactors,
+        free: HouseCostFactors,
+    }
+    impl HouseCostFactorSource for Factors {
+        fn factors_for(&self, object: &ObjectType) -> HouseCostFactors {
+            if object.category == ObjectCategory::Building {
+                self.outer
+            } else {
+                self.free
+            }
+        }
+    }
+
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[BuildingTypes]\n0=BUILDING\n[VehicleTypes]\n0=FREE\n\
+         [BUILDING]\nCost=1000\nFreeUnit=FREE\n[FREE]\nCost=500\n",
+    ))
+    .unwrap();
+    let one = HouseCostFactors {
+        country: [NativeF32Bits::ONE; 5],
+        factory_plant: [NativeF32Bits::ONE; 5],
+        restricted_factory_plant: NativeF32Bits::ONE,
+    };
+    let outer = HouseCostFactors {
+        restricted_factory_plant: NativeF32Bits::from_bits(0.5_f32.to_bits()),
+        ..one
+    };
+    let factors = Factors { outer, free: one };
+    assert_eq!(
+        rules.cost_of_with(rules.object("BUILDING").unwrap(), Some(&outer)),
+        500,
+        "the building alone is discounted by its restricted factor"
+    );
+    assert_eq!(
+        rules.cost_of_with(rules.object("BUILDING").unwrap(), Some(&factors)),
+        750,
+        "the FreeUnit is priced with its own (unrestricted) factor, not the building's"
+    );
 }
 
 #[test]
@@ -392,6 +439,7 @@ fn npatch_an_industrial_plant_does_not_discount_organic_vehicles() {
     let factors = HouseCostFactors {
         country: [NativeF32Bits::ONE; 5],
         factory_plant: [NativeF32Bits::from_bits(0.75_f32.to_bits()); 5],
+        restricted_factory_plant: NativeF32Bits::ONE,
     };
     let cost =
         |rules: &RuleSet, name: &str| rules.cost_of(rules.object(name).unwrap(), Some(&factors));
@@ -404,4 +452,61 @@ fn npatch_an_industrial_plant_does_not_discount_organic_vehicles() {
         "the plant skips an organic unit"
     );
     assert_eq!(cost(&rules, "TANK"), 375, "the tank keeps its discount");
+}
+
+/// Phobos reads the industrial-plant restriction keys from `[BuildingType]`.
+/// They are type-level facts, and a missing key leaves the stock behaviour:
+/// no target lists and no `MaxCount` cap.
+#[test]
+fn phobos_industrial_plant_restrictions_round_trip() {
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[BuildingTypes]\n0=PLANT\n1=TARGET\n2=OTHER\n\
+         [PLANT]\nFactoryPlant=yes\nUnitsCostBonus=0.5\n\
+         ExcludeFromMultipleFactoryBonus=yes\n\
+         FactoryPlant.AllowTypes=TARGET\n\
+         FactoryPlant.DisallowTypes=OTHER\n\
+         FactoryPlant.MaxCount=2\n\
+         [TARGET]\nCost=100\n\
+         [OTHER]\nCost=100\n",
+    ))
+    .expect("Phobos industrial plant fixture rules");
+    let plant = rules.object("PLANT").unwrap();
+    assert!(plant.exclude_from_multiple_factory_bonus());
+    assert_eq!(plant.factory_plant_allow_types(), &["TARGET".to_string()]);
+    assert_eq!(plant.factory_plant_disallow_types(), &["OTHER".to_string()]);
+    assert_eq!(plant.factory_plant_max_count(), 2);
+    let target = rules.object("TARGET").unwrap();
+    assert!(!target.exclude_from_multiple_factory_bonus());
+    assert!(target.factory_plant_allow_types().is_empty());
+    assert_eq!(target.factory_plant_max_count(), -1);
+}
+
+/// A game that authors a factory restriction must not agree with one that
+/// does not; the keys decide prices and build speed in a match.
+#[test]
+fn phobos_factory_restriction_keys_enter_the_rules_digest() {
+    let base = RuleSet::from_ini(&IniFile::from_str(
+        "[BuildingTypes]\n0=PLANT\n1=TARGET\n\
+         [PLANT]\nFactoryPlant=yes\nBuildingsCostBonus=0.5\n\
+         [TARGET]\nCost=100\n",
+    ))
+    .unwrap();
+    let same = RuleSet::from_ini(&IniFile::from_str(
+        "[BuildingTypes]\n0=PLANT\n1=TARGET\n\
+         [PLANT]\nFactoryPlant=yes\nBuildingsCostBonus=0.5\n\
+         [TARGET]\nCost=100\n",
+    ))
+    .unwrap();
+    assert_eq!(base.simulation_config_hash(), same.simulation_config_hash());
+    let restricted = RuleSet::from_ini(&IniFile::from_str(
+        "[BuildingTypes]\n0=PLANT\n1=TARGET\n\
+         [PLANT]\nFactoryPlant=yes\nBuildingsCostBonus=0.5\n\
+         FactoryPlant.AllowTypes=TARGET\nFactoryPlant.MaxCount=1\n\
+         [TARGET]\nCost=100\n",
+    ))
+    .unwrap();
+    assert_ne!(
+        base.simulation_config_hash(),
+        restricted.simulation_config_hash()
+    );
 }

@@ -44,6 +44,8 @@ pub enum CooperativeError {
     NoEligibleCountries { role: &'static str },
     #[error("no Multiplay country has a positive Ares random-selection weight")]
     NoEligibleRandomCountries,
+    #[error("invalid skirmish bot seat assignment: {0}")]
+    InvalidBotSeat(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

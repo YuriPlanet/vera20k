@@ -2018,6 +2018,12 @@ pub struct GeneralRules {
     /// Sabotage mission). Read in every build and only applied while the
     /// Phobos switch is on (`sim::mission::readiness`).
     pub ready_to_next_mission_moving_check: bool,
+    /// Phobos `[General] BuildingWaypoints=` (`RulesExt`, default false):
+    /// `BuildingTypeClass_CanUseWaypoint` (vtable `0x7E4610`) admits a
+    /// Building to planning mode. The Display hook at `0x4AE95E` only
+    /// dispatches Attack orders for a Building, so a planned Move,
+    /// AttackMove or other order is refused (`sim::world::planning`).
+    pub building_waypoints: bool,
 
     // -- Aircraft ammo reload --
     /// `[General] ReloadRate=` — `RulesClass+0x1508`, ReadDouble (call
@@ -2897,6 +2903,7 @@ impl Default for GeneralRules {
             fix_repair_step_cost: false,
             bunker_state_update_delay: 15,
             ready_to_next_mission_moving_check: false,
+            building_waypoints: false,
             prone_speed_crawls: 0.67,
             prone_speed_no_crawls: 1.5,
             // RulesClass constructor 0x0066738F.
@@ -4518,6 +4525,9 @@ impl GeneralRules {
                     "ReadyToNextMission.MovingCheck",
                     defaults.ready_to_next_mission_moving_check,
                 )
+            }),
+            building_waypoints: phobos_read(|| {
+                general.read_bool("BuildingWaypoints", defaults.building_waypoints)
             }),
             prone_speed_crawls: phobos_read(|| {
                 general.read_phobos_double("ProneSpeed.Crawls", defaults.prone_speed_crawls)
