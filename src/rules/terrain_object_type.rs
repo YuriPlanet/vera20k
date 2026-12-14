@@ -113,7 +113,7 @@ pub struct TerrainObjectType {
     /// spawner keeps its own-cell-neighbour spread and Riparius fallback.
     #[serde(default = "PhobosSpawnsTiberium::ctor")]
     pub spawns_tiberium_ext: PhobosSpawnsTiberium,
-/// Phobos `TerrainTypeExt`'s animated-terrain and destroy-effect fields.
+    /// Phobos `TerrainTypeExt`'s animated-terrain and destroy-effect fields.
     /// Read in the same pass as `spawns_tiberium_ext`; the per-game Phobos
     /// switch decides whether the simulation consumes them.
     #[serde(default = "PhobosTerrainExt::ctor")]
@@ -230,7 +230,7 @@ impl TerrainObjectType {
             occupy_list_bound: read_state.has_occupy_list(),
             shape_requested: image.theater() || !image.shp_loads().is_empty(),
             spawns_tiberium_ext: PhobosSpawnsTiberium::ctor(),
-phobos_terrain_ext: PhobosTerrainExt::ctor(),
+            phobos_terrain_ext: PhobosTerrainExt::ctor(),
             is_passable: None,
             can_be_built_on: None,
             has_crumbling_frames: false,
@@ -540,7 +540,7 @@ pub struct TerrainTypeReadState {
     /// per-pass retention belongs to this state, not the merged section.
     #[serde(default = "PhobosSpawnsTiberium::ctor")]
     spawns_tiberium_ext: PhobosSpawnsTiberium,
-#[serde(default = "PhobosTerrainExt::ctor")]
+    #[serde(default = "PhobosTerrainExt::ctor")]
     phobos_terrain_ext: PhobosTerrainExt,
     #[serde(default)]
     is_passable: Option<bool>,
@@ -563,7 +563,7 @@ impl TerrainTypeReadState {
             is_veinhole: false,
             legal_target: false,
             spawns_tiberium_ext: PhobosSpawnsTiberium::ctor(),
-phobos_terrain_ext: PhobosTerrainExt::ctor(),
+            phobos_terrain_ext: PhobosTerrainExt::ctor(),
             is_passable: None,
             can_be_built_on: None,
             has_crumbling_frames: false,
@@ -645,7 +645,7 @@ phobos_terrain_ext: PhobosTerrainExt::ctor(),
         terrain
             .spawns_tiberium_ext
             .clone_from(&self.spawns_tiberium_ext);
-terrain
+        terrain
             .phobos_terrain_ext
             .clone_from(&self.phobos_terrain_ext);
         terrain.is_passable = self.is_passable;

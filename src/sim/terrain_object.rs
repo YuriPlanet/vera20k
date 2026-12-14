@@ -727,10 +727,7 @@ impl TerrainObjectStore {
         &mut self,
         stable_id: u64,
         now: i32,
-    ) -> Option<(
-        InternedId,
-        crate::sim::projectile::ProjectileCoord,
-    )> {
+    ) -> Option<(InternedId, crate::sim::projectile::ProjectileCoord)> {
         let terrain = self.objects.get_mut(&stable_id)?;
         terrain
             .begin_crumbling(now)
@@ -748,12 +745,10 @@ impl TerrainObjectStore {
     /// type key only became readable later.
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn set_passable(&mut self, stable_id: u64) -> bool {
-        self.objects
-            .get_mut(&stable_id)
-            .is_some_and(|terrain| {
-                terrain.set_passable();
-                true
-            })
+        self.objects.get_mut(&stable_id).is_some_and(|terrain| {
+            terrain.set_passable();
+            true
+        })
     }
 
     #[inline]

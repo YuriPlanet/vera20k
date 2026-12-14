@@ -1573,7 +1573,7 @@ impl RuleSet {
                     .map(|(name, terrain)| (name, &terrain.spawns_tiberium_ext)),
             )
             .hash(&mut hasher);
-b"phobos-terrain-animation-destroy-v1".hash(&mut hasher);
+            b"phobos-terrain-animation-destroy-v1".hash(&mut hasher);
             Self::by_upper_id(
                 self.terrain_object_types
                     .iter()
@@ -3491,9 +3491,10 @@ b"phobos-terrain-animation-destroy-v1".hash(&mut hasher);
             // combination: a global true with no `false` type override keeps
             // the stock take-along and therefore the older digest.
             let radio_link_sync = self.general.phobos_building_radio_link_sync_owner;
-            let type_disables = self.object_list.iter().any(|object| {
-                object.phobos_building_radio_link_sync_owner == Some(false)
-            });
+            let type_disables = self
+                .object_list
+                .iter()
+                .any(|object| object.phobos_building_radio_link_sync_owner == Some(false));
             if !radio_link_sync || type_disables {
                 b"phobos-building-radio-link-sync-owner-v1".hash(hasher);
                 radio_link_sync.hash(hasher);

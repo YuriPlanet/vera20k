@@ -134,7 +134,7 @@ impl TerrainAnimationState {
 
     /// Terrain AI71C730, including the same-visit timer test after a hit.
     /// Stock resets Stage/rate/timer before its forced spread at midpoint11.
-/// With Phobos on, `TerrainClass_AI_Animated @ 0x0071C84D` resets every
+    /// With Phobos on, `TerrainClass_AI_Animated @ 0x0071C84D` resets every
     /// `IsAnimated` type at its `AnimationLength` (or the image-derived half /
     /// quarter) and only a `SpawnsTiberium` type then spreads ore.
     fn tick(
@@ -216,6 +216,34 @@ pub(crate) fn tick_terrain_object_ai(
             .objects()
             .get(&stable_id)
             .is_some_and(|terrain| terrain.is_live());
+    // Ares 3.0 `TerrainClass_Update_ForestFire` (1004F530, hook 0x71C7C2)
+    // runs before Phobos's `0x71C812` and stock's `0x71C84D`: a burning tree
+    // keeps lighting its neighbours on every Logic frame, collapse included.
+    if live {
+        ares_spread_forest_fire(
+            object_placement_scope_depth,
+            &mut *substrate,
+            &mut *interner,
+            &mut *terrain_objects,
+            ore_growth_config,
+            &mut *ore_growth_state,
+            session,
+            &mut *rng,
+            &mut *native_unique_ids_slot,
+            &mut *lifecycle_test_events,
+            &mut *sounds,
+            &mut *projectiles,
+            &mut *waves,
+            &mut map.resolved_terrain,
+            &map.shared_cell_dummy,
+            &mut map.overlay_grid,
+            &mut map.smudge_grid,
+            &mut *dirty_cells,
+            &mut *alpha_shapes,
+            stable_id,
+            rules,
+        );
+    }
     // Phobos `TerrainClass_AI_Crumbling` (0x71C812) replaces the animated
     // branch entirely while IsCrumbling is set. Stage advances on native
     // Start_To_Crumble's two-frame timer; the collapse ends at `Frames / 2`.
@@ -249,7 +277,9 @@ pub(crate) fn tick_terrain_object_ai(
             return Ok(true);
         }
         let damaged = i32::from(rules.phobos() && ty.has_damaged_frames());
-        let anim_length = ty.animation_length().unwrap_or(frames / (2 * (damaged + 1)));
+        let anim_length = ty
+            .animation_length()
+            .unwrap_or(frames / (2 * (damaged + 1)));
         let value = terrain_objects
             .objects()
             .get(&stable_id)
@@ -292,35 +322,6 @@ pub(crate) fn tick_terrain_object_ai(
         rules,
         overlay_registry,
     )?;
-    // Ares 3.0 TerrainClass_Update_ForestFire (1004F530, hook 0x71C7C2)
-    // follows the IsAnimated draw. VERA runs it after the whole stage step:
-    // the order differs only for an animated flammable non-spawner tree
-    // whose stage reaches its midpoint the same frame (none in retail).
-    if live {
-        ares_spread_forest_fire(
-            object_placement_scope_depth,
-            &mut *substrate,
-            &mut *interner,
-            &mut *terrain_objects,
-            ore_growth_config,
-            &mut *ore_growth_state,
-            session,
-            &mut *rng,
-            &mut *native_unique_ids_slot,
-            &mut *lifecycle_test_events,
-            &mut *sounds,
-            &mut *projectiles,
-            &mut *waves,
-            &mut map.resolved_terrain,
-            &map.shared_cell_dummy,
-            &mut map.overlay_grid,
-            &mut map.smudge_grid,
-            &mut *dirty_cells,
-            &mut *alpha_shapes,
-            stable_id,
-            rules,
-        );
-    }
     Ok(false)
 }
 
@@ -377,7 +378,7 @@ fn tick_terrain_animation(
         || terrain_objects.spawning_cells().contains(&cell),
         |ty| ty.spawns_tiberium,
     );
-// Phobos `AnimationLength` and the damaged-frame quarter are per type and
+    // Phobos `AnimationLength` and the damaged-frame quarter are per type and
     // seeded into the retained animation state by
     // [`seed_terrain_spawner_animation`]; the per-game switch picks the stock
     // `Frames / 2` reset or the Phobos cycle.

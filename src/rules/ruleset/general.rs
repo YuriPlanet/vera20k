@@ -3090,26 +3090,6 @@ impl GeneralRules {
             .unwrap_or(self.condition_yellow)
     }
 
-    /// The `Terrain.IsPassable`/`Tibtree.IsPassable` default selected by a
-    /// TerrainType's `SpawnsTiberium`.
-    pub fn terrain_is_passable_default(&self, spawns_tiberium: bool) -> bool {
-        if spawns_tiberium {
-            self.tibtree_is_passable
-        } else {
-            self.terrain_is_passable
-        }
-    }
-
-    /// The `Terrain.CanBeBuiltOn`/`Tibtree.CanBeBuiltOn` default selected by a
-    /// TerrainType's `SpawnsTiberium`.
-    pub fn terrain_can_be_built_on_default(&self, spawns_tiberium: bool) -> bool {
-        if spawns_tiberium {
-            self.tibtree_can_be_built_on
-        } else {
-            self.terrain_can_be_built_on
-        }
-    }
-
     pub fn allow_shrouded_subterannean_moves(&self) -> bool {
         self.allow_shrouded_subterannean_moves
     }

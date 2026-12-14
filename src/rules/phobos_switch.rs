@@ -79,8 +79,11 @@
 //! Ares-compatible base `Insignia`/`InsigniaFrame` keys and
 //! `Insignia.ShowEnemy` turn neither switch on), the custom ore spawners (a
 //! TerrainType's `SpawnsTiberium.*` keys), `IsAnimated` terrains that do not
-//! spawn Tiberium and their `AnimationLength`/`HasDamagedFrames`, and a
-//! TerrainType's `DestroyAnim`/`DestroySound`, the custom harvester gather
+//! spawn Tiberium and their `AnimationLength`/`HasDamagedFrames`, a
+//! TerrainType's `DestroyAnim`/`DestroySound`, the terrain passability,
+//! buildability and crumbling keys (a TerrainType's `IsPassable`,
+//! `CanBeBuiltOn`, `HasCrumblingFrames` and `CrumblingSound`, `[General]`
+//! `Tibtree.*`/`Terrain.*` and `[AudioVisual] ConditionYellow.Terrain`), the custom harvester gather
 //! animations (a VehicleType's `OreGathering.Anims`, `OreGathering.Tiberiums`
 //! and `OreGathering.FramesPerDir`), the custom paradrop missions (`[General]`
 //! `ParadropMission`/`AIParadropMission` and a TechnoType's nullable

@@ -147,7 +147,7 @@ impl TerrainAssetCatalog {
             // VERA-only (docs/en/picture-model-art.md): a type whose art declares
             // `Picture=` counts the picture's frames; its SHP is never opened.
             let picture = terrain.declared_picture(art);
-// Phobos `AnimationLength` also reads image frames for an
+            // Phobos `AnimationLength` also reads image frames for an
             // `IsAnimated` type that does not spawn Tiberium, and a
             // `HasCrumblingFrames` type ends its collapse at `Frames / 2`.
             // Bind the count for both so the simulation sees it.
@@ -159,7 +159,7 @@ impl TerrainAssetCatalog {
                     let count = facts
                         .as_ref()
                         .map(|facts| facts.frames.clamp(0, i32::from(u16::MAX)) as u16);
-// Only a frame count the simulation reads is named when it
+                    // Only a frame count the simulation reads is named when it
                     // is not the retail SHP's.
                     if frames_reach_simulation {
                         folder.note_stand_in(
@@ -173,7 +173,7 @@ impl TerrainAssetCatalog {
                     count
                 }
                 None => {
-// The simulation reads `Frames` for every animated Terrain
+                    // The simulation reads `Frames` for every animated Terrain
                     // (Phobos resets the Stage on it) and for a type whose
                     // collapse ends at `Frames / 2`.
                     let bytes = if frames_reach_simulation {
@@ -184,7 +184,7 @@ impl TerrainAssetCatalog {
                     bytes.and_then(frame_count)
                 }
             };
-if frames_reach_simulation && count.is_none() {
+            if frames_reach_simulation && count.is_none() {
                 log::warn!(
                     "Terrain type [{name}] has no valid SHP {filename}; no validated frame count is available"
                 );
@@ -196,7 +196,7 @@ if frames_reach_simulation && count.is_none() {
                         && terrain.shape_requested()
                         && (phase == TerrainAssetLoadPhase::Fresh || terrain.uses_theater_shape()))
                     .then_some(filename),
-frame_count: frames_reach_simulation.then_some(count).flatten(),
+                    frame_count: frames_reach_simulation.then_some(count).flatten(),
                 },
             );
         }
