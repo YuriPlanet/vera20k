@@ -42,6 +42,10 @@ pub struct ExtendedOptions {
     pub game_speed: i32,
     pub admissions: Vec<ExtendedAdmission>,
     pub body: TaggedOptionsBody,
+    /// VERA: the host's Auto-ready, whether the room's guests accept by
+    /// themselves; sent only while off, and missing is on, as before it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_ready: Option<bool>,
 }
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -733,6 +737,7 @@ mod tests {
                 random_map: None,
                 room,
             },
+            auto_ready: None,
         }
     }
 
@@ -762,6 +767,20 @@ mod tests {
             )
             .unwrap();
         guest.accept_network_inactive_ai_options(room.ai).unwrap();
+    }
+
+    /// The host's Auto-ready rides in its options only while off; a room
+    /// whose options carry none is on, as before.
+    #[test]
+    fn lan_auto_ready_round_trips_and_defaults_on() {
+        let host = fixture(true);
+        let mut envelope = projected_envelope(&host);
+        let on = serde_json::to_value(&envelope).unwrap();
+        assert!(on.get("auto_ready").is_none(), "{on}");
+        assert_eq!(sent(&host).auto_ready, None);
+        envelope.auto_ready = Some(false);
+        let bytes = serde_json::to_vec(&envelope).unwrap();
+        assert_eq!(ExtendedOptions::decode(&bytes).unwrap().auto_ready, Some(false));
     }
 
     #[test]

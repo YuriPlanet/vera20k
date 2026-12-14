@@ -50,6 +50,9 @@ pub struct OnlineRoomPrefsOwner {
     wol_room_name: Option<String>,
     wol_room_unranked: bool,
     wol_room_watching: RoomWatching,
+    /// The host's last Auto-ready switch in its game room; `None` until it
+    /// switches one, when an online room starts with the lobby's default.
+    auto_ready: Option<bool>,
 }
 
 impl OnlineRoomPrefsOwner {
@@ -91,6 +94,14 @@ impl OnlineRoomPrefsOwner {
 
     pub fn set_wol_room_watching(&mut self, watching: RoomWatching) {
         self.wol_room_watching = watching;
+    }
+
+    pub fn auto_ready(&self) -> Option<bool> {
+        self.auto_ready
+    }
+
+    pub fn set_auto_ready(&mut self, on: bool) {
+        self.auto_ready = Some(on);
     }
 }
 
