@@ -110,10 +110,10 @@ fn raw_receiver(
 
 /// The ground-plane Marks the infantry on the map hold, one per man, for
 /// [`RawCellOccupationGrid::rebuild_infantry_counts`] after a load: each
-/// infantryman out of Limbo whose layer is Ground holds his Mark where his
-/// locomotor's Limbo would clear it (`Mark_All_Occupation_Bits(1)`, the
-/// stored head or his own coordinate). A Fly or Rocket infantryman holds
-/// none.
+/// infantryman out of Limbo (and neither falling nor in a tube) holds his
+/// Mark where his locomotor's Limbo would clear it. Fly and Rocket hold none;
+/// Jumpjet holds a mark only when grounded or landing-latched; Teleport marks
+/// its resolved destination when set.
 pub(crate) fn infantry_ground_raw_marks(
     entities: &crate::sim::entity_store::EntityStore,
     terrain: Option<&ResolvedTerrainGrid>,
@@ -124,22 +124,47 @@ pub(crate) fn infantry_ground_raw_marks(
         .values_of_category(crate::map::entities::EntityCategory::Infantry)
         .filter_map(|entity| {
             let (_, status) = entities.get_with_status(entity.stable_id())?;
-            if status.in_limbo()
-                || crate::sim::occupancy::cell_list_layer_for_entity(entity, status, terrain)
-                    .is_none()
-                || entity.locomotor.as_ref().is_none_or(|loco| {
-                    matches!(
-                        loco.active_kind(),
-                        LocomotorKind::Fly | LocomotorKind::Rocket
-                    )
-                })
-            {
+            if status.in_limbo() || entity.is_falling_down() || entity.active_tube().is_some() {
                 return None;
             }
-            let coord = super::foot_coordinate::head_or_current(
-                super::foot_coordinate::stored_head(entity),
-                super::foot_coordinate::current_coordinate(entity),
-            );
+            let loco = entity.locomotor.as_ref()?;
+            let current = super::foot_coordinate::current_coordinate(entity);
+            let coord = match loco.active_kind() {
+                LocomotorKind::Fly | LocomotorKind::Rocket => return None,
+                LocomotorKind::Jumpjet => {
+                    let runtime = loco.jumpjet_runtime()?;
+                    let head = runtime.coordinate(current);
+                    if head == super::foot_coordinate::NULL_COORD
+                        || (runtime.phase() != 0 && !runtime.landing_latched())
+                    {
+                        return None;
+                    }
+                    head
+                }
+                LocomotorKind::Teleport => {
+                    if crate::sim::occupancy::cell_list_layer_for_entity(entity, status, terrain)
+                        .is_none()
+                    {
+                        return None;
+                    }
+                    super::foot_coordinate::head_or_current(
+                        loco.teleport_runtime()
+                            .and_then(|runtime| runtime.resolved_destination()),
+                        current,
+                    )
+                }
+                _ => {
+                    if crate::sim::occupancy::cell_list_layer_for_entity(entity, status, terrain)
+                        .is_none()
+                    {
+                        return None;
+                    }
+                    super::foot_coordinate::head_or_current(
+                        super::foot_coordinate::stored_head(entity),
+                        current,
+                    )
+                }
+            };
             let (key, layer, _) = raw_receiver(coord, true, terrain, fallback);
             (layer == super::locomotor::MovementLayer::Ground).then_some(key)
         })

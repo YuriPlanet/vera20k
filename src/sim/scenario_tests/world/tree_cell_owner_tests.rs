@@ -207,3 +207,127 @@ fn infantry_counts_do_not_reach_the_state_hash() {
     assert_eq!(raw.ground_infantry_count(TREE.0, TREE.1), Some(3));
     assert_eq!(sim.state_hash(), before);
 }
+
+/// Rebuilding ground infantry counts skips falling infantry and climbing
+/// jumpjets, counts a landing-latched jumpjet at its destination even at
+/// cruise height, and counts a teleporting infantryman at his resolved
+/// destination.
+#[test]
+fn rebuilt_infantry_counts_handle_falling_jumpjet_and_teleport() {
+    use crate::rules::locomotor_type::LocomotorKind;
+    use crate::sim::components::DriveCoord;
+
+    let rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(&format!(
+        "[General]\nFixOriginalBugs=yes\n\
+         [InfantryTypes]\n0=E1\n1=JJ\n2=CLEG\n\
+         [E1]\nStrength=125\nSpeed=4\nLocomotor={walk}\n\
+         [JJ]\nStrength=125\nSpeed=6\nJumpJet=yes\nLocomotor={jj}\n\
+         [CLEG]\nStrength=125\nSpeed=4\nTeleporter=yes\nLocomotor={tp}\n",
+        walk = LocomotorKind::Walk.clsid(),
+        jj = LocomotorKind::Jumpjet.clsid(),
+        tp = LocomotorKind::Teleport.clsid(),
+    )))
+    .unwrap();
+    let (mut sim, _grid) = arena(&rules);
+    for cell in [(8, 8), (9, 8), (11, 10), (13, 10), (14, 10), (15, 10)] {
+        sim.raw_cell_occupation_mut_for_test()
+            .mark_ground(cell.0, cell.1, TREE_BIT);
+    }
+
+    // 1. Falling Walk infantry holds no ground mark.
+    let falling = sim
+        .spawn_object("E1", "Americans", 8, 8, 0, &rules)
+        .unwrap();
+    sim.test_parts_mut()
+        .substrate
+        .entities
+        .get_mut(falling)
+        .unwrap()
+        .set_falling_down_for_test(true);
+
+    // 2. Climbing low-altitude Jumpjet (phase != 0, !landing_latched) holds no ground mark.
+    let climbing = sim
+        .spawn_object("JJ", "Americans", 9, 8, 0, &rules)
+        .unwrap();
+    {
+        let entity = sim
+            .test_parts_mut()
+            .substrate
+            .entities
+            .get_mut(climbing)
+            .unwrap();
+        entity.position.set_exact_z_leptons_for_test(Some(50));
+        let loco = entity.locomotor.as_mut().unwrap();
+        let rt = loco
+            .jumpjet_runtime()
+            .unwrap()
+            .clone()
+            .with_phase_for_test(1)
+            .with_landing_latched_for_test(false);
+        *loco.jumpjet_runtime_mut().unwrap() = rt;
+    }
+
+    // 3. Descending high-altitude Jumpjet (landing_latched) holds its mark at destination.
+    let landing = sim
+        .spawn_object("JJ", "Americans", 11, 10, 0, &rules)
+        .unwrap();
+    {
+        let entity = sim
+            .test_parts_mut()
+            .substrate
+            .entities
+            .get_mut(landing)
+            .unwrap();
+        entity.position.set_exact_z_leptons_for_test(Some(400));
+        let loco = entity.locomotor.as_mut().unwrap();
+        let rt = loco
+            .jumpjet_runtime()
+            .unwrap()
+            .clone()
+            .with_phase_for_test(4)
+            .with_landing_latched_for_test(true)
+            .with_destination_for_test(DriveCoord::cell(13, 10, 0));
+        *loco.jumpjet_runtime_mut().unwrap() = rt;
+    }
+
+    // 4. Teleport infantry holds its mark at resolved_destination when set.
+    let chrono = sim
+        .spawn_object("CLEG", "Americans", 14, 10, 0, &rules)
+        .unwrap();
+    sim.test_parts_mut()
+        .substrate
+        .entities
+        .get_mut(chrono)
+        .unwrap()
+        .locomotor
+        .as_mut()
+        .unwrap()
+        .teleport_runtime_mut()
+        .unwrap()
+        .set_resolved_destination(DriveCoord::cell(15, 10, 0));
+
+    sim.rebuild_raw_infantry_counts();
+    let raw = sim.raw_cell_occupation();
+    assert_eq!(raw.ground_infantry_count(8, 8), Some(0), "falling infantry");
+    assert_eq!(raw.ground_infantry_count(9, 8), Some(0), "climbing jumpjet");
+    assert_eq!(
+        raw.ground_infantry_count(11, 10),
+        Some(0),
+        "descending jumpjet current cell"
+    );
+    assert_eq!(
+        raw.ground_infantry_count(13, 10),
+        Some(1),
+        "descending jumpjet destination"
+    );
+    assert_eq!(
+        raw.ground_infantry_count(14, 10),
+        Some(0),
+        "teleport current cell"
+    );
+    assert_eq!(
+        raw.ground_infantry_count(15, 10),
+        Some(1),
+        "teleport resolved destination"
+    );
+}
