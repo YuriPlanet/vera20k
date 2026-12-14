@@ -1957,6 +1957,12 @@ pub struct GeneralRules {
     /// `sim::production::repair_step_cost` still takes the hook's integer
     /// fallback, whose `RepairPercent=` multiply is binary64.
     pub fix_repair_step_cost: bool,
+    /// Phobos `[General] BunkerStateUpdateDelay` (`RulesExt`, default 15):
+    /// game frames between Mission_Repair visits while a tank bunker's install
+    /// state is past Idle and before Bunkered. A BuildingType's
+    /// `BunkerStateUpdateDelay=` overrides it. Read in every build; the tank
+    /// bunker path only uses it while Phobos plays.
+    pub bunker_state_update_delay: i32,
     /// Phobos `[General] ReadyToNextMission.MovingCheck` (`RulesExt`,
     /// default false): gamemd's `UnitClass::Is_Ready_To_Commence @
     /// 0x00744270` and `InfantryClass::Is_Ready_To_Commence @ 0x00521B60`
@@ -2832,6 +2838,7 @@ impl Default for GeneralRules {
             repair_step: 5,
             repair_percent: 0.25,
             fix_repair_step_cost: false,
+            bunker_state_update_delay: 15,
             ready_to_next_mission_moving_check: false,
             prone_speed_crawls: 0.67,
             prone_speed_no_crawls: 1.5,
@@ -4353,6 +4360,10 @@ impl GeneralRules {
             repair_percent: general.read_double("RepairPercent", defaults.repair_percent),
             fix_repair_step_cost: phobos_read(|| {
                 general.read_bool("FixRepairStepCost", defaults.fix_repair_step_cost)
+            }),
+            bunker_state_update_delay: phobos_read(|| {
+                general
+                    .read_phobos_int("BunkerStateUpdateDelay", defaults.bunker_state_update_delay)
             }),
             ready_to_next_mission_moving_check: phobos_read(|| {
                 general.read_bool(

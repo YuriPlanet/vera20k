@@ -120,6 +120,11 @@ pub struct BrainTuning {
     /// next to the rest of the force and turns to what is left; else each
     /// spreads its fire over the other side by health.
     pub focus_fire: bool,
+    /// As it weighs a fight, each side's fire counts by the `Firepower=` and
+    /// `ROF=` its house plays with, as its difficulty and country set them
+    /// (`vera_commander::model::ratio`). Off in the stable profile; on for
+    /// the selectable VERA AI (`vera_ai_adaptive.ini`).
+    pub house_fire: bool,
     /// Credits past which its barracks build infantry whatever share of the
     /// army infantry already is; 0: never.
     pub rich_infantry_credits: i32,
@@ -321,6 +326,7 @@ impl Default for BrainTuning {
             prior_enemy: Vec::new(),
             enemy_spend_percent: 60,
             focus_fire: true,
+            house_fire: false,
             rich_infantry_credits: 5000,
             power_targets: true,
             mend_bridges: true,
@@ -401,6 +407,7 @@ impl BrainTuning {
                 .unwrap_or_default(),
             enemy_spend_percent: int("EnemySpendPercent", default.enemy_spend_percent).max(0),
             focus_fire: section.read_bool("FocusFire", default.focus_fire),
+            house_fire: section.read_bool("HouseFire", default.house_fire),
             rich_infantry_credits: int("RichInfantryCredits", default.rich_infantry_credits).max(0),
             power_targets: section.read_bool("PowerTargets", default.power_targets),
             mend_bridges: section.read_bool("MendBridges", default.mend_bridges),
@@ -841,6 +848,25 @@ mod tests {
             VeraAiRules::adaptive_settings(None)
                 .brain_tuning()
                 .para_drops
+        );
+    }
+
+    /// Weighing each side's fire by its house is VERA AI's: the historical
+    /// commanders keep weighing every house alike, so their replays and
+    /// saves stay as they were.
+    #[test]
+    fn house_fire_is_on_for_vera_ai_only() {
+        assert!(!BrainTuning::default().house_fire);
+        assert!(!VeraAiRules::built_in().brain_tuning().house_fire);
+        assert!(
+            VeraAiRules::adaptive_settings(None)
+                .brain_tuning()
+                .house_fire
+        );
+        assert!(
+            !VeraAiRules::from_text("[VeraAIBrain]\nHouseFire=no\n")
+                .brain_tuning()
+                .house_fire
         );
     }
 

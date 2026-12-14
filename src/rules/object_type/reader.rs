@@ -1702,6 +1702,9 @@ impl ObjectType {
             },
             hospital,
             bunkerable: section.read_bool("Bunkerable", category == ObjectCategory::Vehicle),
+            bunkerable_anyway: phobos_read(|| {
+                category == ObjectCategory::Vehicle && section.read_bool("BunkerableAnyway", false)
+            }),
             // Constructor values: the ordered Rules processor owns the
             // per-pass weapon block and RuleSet publishes its arrays.
             weapon_list: vec![None; WEAPON_SLOT_COUNT],
@@ -1794,6 +1797,11 @@ impl ObjectType {
             unit_repair: section.read_bool("UnitRepair", false),
             unit_reload: section.read_bool("UnitReload", false),
             bunker: section.read_bool("Bunker", false),
+            bunker_state_update_delay: phobos_read(|| {
+                (category == ObjectCategory::Building)
+                    .then(|| section.read_phobos_nullable_int("BunkerStateUpdateDelay", None))
+                    .flatten()
+            }),
             helipad: section.read_bool("Helipad", false),
             number_of_docks,
             // Phobos BuildingTypeExt docking headings. Only a BuildingType

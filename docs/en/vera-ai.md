@@ -236,7 +236,12 @@ fall between two of those think together on the next one.
   of, such as a Battle Bunker or a garrisoned house, counts as a defense:
   each occupant fires its `OccupyWeapon=` at the rules'
   `OccupyDamageMultiplier=` and `OccupyROFMultiplier=`, and the fire stops
-  only when the building falls (`RateGarrisons=`).
+  only when the building falls (`RateGarrisons=`). VERA AI also counts each
+  side's fire by the `Firepower=` and `ROF=` its house plays with, as its
+  difficulty and country set them (`HouseFire=yes` in
+  `vera_ai_adaptive.ini`; the historical commanders keep it off): a Westwood
+  Brutal computer plays the `[Easy]` row, whose `ROF=.8` has it fire a
+  quarter more often, so its units and defenses count a quarter stronger.
 - **Builds.** Its factories build the units that do best against the enemy
   it has seen (`PriorEnemy=` before it has seen any). With `NextGen=yes`
   it limits infantry by headcount and value, including units it started
