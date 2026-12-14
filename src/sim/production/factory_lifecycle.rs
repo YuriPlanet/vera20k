@@ -619,12 +619,9 @@ pub(crate) fn settle_abandoned(
     {
         match UnitChoiceKind::of(category, naval, rules.npatch()) {
             Some(kind) => house.ai_unit_choices_mut().clear(kind),
-            None => {
-                house.prune_ai_building_queue();
-                house
-                    .ai_production_mut()
-                    .advance_building_choice(rules.general.building_production_queue);
-            }
+            // An abandoned building was not placed; clear the choice and tail
+            // so `choose_building` re-evaluates plan order and power budget.
+            None => house.ai_production_mut().clear_building_choice(),
         }
     }
     call_follow_ups.push(crate::sim::world::CallFollowUp::AbandonTail {
