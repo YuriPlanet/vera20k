@@ -719,8 +719,8 @@ Where the join could not tell, since one of the games names no build, `VersionMi
 with both agreement `version` strings goes to the room once when a member's `ready` or
 `map_status` names another one than the host's, since such a room cannot start.
 A member on the host's build whose `rules_digest` differs from the host's makes the room
-hear one line naming them (`LobbyRulesMismatch`, which has only `name`). As the CnCNet
-client compares a joining player's files with the host's at once, such a member is named
+hear one line naming them (`LobbyRulesMismatch`, which has only `name`). A joining
+player's rules are compared against the host's at once, so such a member is named
 as soon as they and the host have sent `ready` or `map_status` for the room's settings,
 which every game does when the settings reach it. With a generated map (`random_map`)
 both must also have reported `map_status` 1: before it, its game names the rules without
@@ -751,7 +751,7 @@ six file names, then `LobbyMoreFiles` with the `count` left). A mod or Ares sett
 differs when the other side has another or none; file names compare ignoring case, and
 when the other side changes no files, every file of the named side's `count` differs.
 Games without a key show its English `text`. VERA shows these lines, and the version and
-build lines above, in red, as the CnCNet client shows its modified-files warning; a game
+build lines above, in red to highlight modified-files warnings; a game
 before it shows them as the lobby's other lines.
 
 Each `join` of the public channel gives the joining session one `chat` line from the

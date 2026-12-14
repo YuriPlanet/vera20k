@@ -86,9 +86,8 @@ In World-Altering Editor with a Yuri's Revenge profile:
    other players. VERA supplies the artwork when it loads the map. The [game files notice](../../LEGAL.md#game-files) covers the bundled tile art.
 
 The editor numbers tiles by their order in the theater and supports named MIX
-archives in its file-manager configuration.
-[World-Altering Editor terrain loader](https://github.com/CnCNet/WorldAlteringEditor/blob/83596ba0b1bdbb5ab6ac229b781c330aac0e4333/src/TSMapEditor/Rendering/TheaterGraphics.cs#L290-L363)
-· [Editor file configuration](https://github.com/CnCNet/WorldAlteringEditor/blob/83596ba0b1bdbb5ab6ac229b781c330aac0e4333/src/TSMapEditor/Config/Default/FileManagerConfig.ini)
+archives in its file-manager configuration (matching World-Altering Editor's
+theater tile ordering and `FileManagerConfig.ini` MIX layout).
 
 ## Use a mod's ice theater
 

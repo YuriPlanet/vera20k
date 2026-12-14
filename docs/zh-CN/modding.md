@@ -174,7 +174,7 @@ mod 可以用 `ra2ts_l.bik` 或 `ra2ts_s.bik` 给主菜单和其他影片页面�
 
 文件夹名只是菜单保存的选择。它的加载规则来自 `mod.ini` 或 mod 已附带的文件。
 
-解压后的 CnCNet 客户端文件夹可以直接放进 `Mods`。把含有 `Resources/ClientDefinitions.ini` 和游戏档案的文件夹放进去，然后照上面的方法选择它。VERA 使用其 `MPMapsPath` 目录。文件使用其他名称的客户端要在 `mod.ini` 中声明；VERA 不会猜。带有 Ares DLL 及其注入列表的文件夹使用 VERA 自己的 Ares 读取器。如果存在，VERA 还使用客户端主题的 `splashScreen.png` 和遭遇战大厅背景。它从 `SkirmishLobby.ini` 读取配置的 `BackgroundTexture`，或查找 `gamelobbybg.png`，并在美术上绘制自己的设置控件。
+解压后的外部客户端文件夹可以直接放进 `Mods`。把含有 `Resources/ClientDefinitions.ini` 和游戏档案的文件夹放进去，然后照上面的方法选择它。VERA 使用其 `MPMapsPath` 目录。文件使用其他名称的客户端要在 `mod.ini` 中声明；VERA 不会猜。带有 Ares DLL 及其注入列表的文件夹使用 VERA 自己的 Ares 读取器。如果存在，VERA 还使用客户端主题的 `splashScreen.png` 和遭遇战大厅背景。它从 `SkirmishLobby.ini` 读取配置的 `BackgroundTexture`，或查找 `gamelobbybg.png`，并在美术上绘制自己的设置控件。
 
 此导入会用支持的地图和模式打开离线遭遇战。它应用普通模式 INI，并使用 VERA 的游戏选项。仅客户端可用的强制设置、随机地图、客户端专属战役，以及通过导入目录进行的多人游戏，都不在此路径内。`mod.ini` 中的显式加载段优先于客户端文件夹的文件。
 

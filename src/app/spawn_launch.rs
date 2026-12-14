@@ -1,4 +1,4 @@
-//! CnCNet/spawn.ini admission. This adapter never constructs gameplay state:
+//! External `spawn.ini` launch admission. This adapter never constructs gameplay state:
 //! normalized requests enter the same campaign/skirmish owners as the shell,
 //! and relay multiplayer enters the online lobby's start owners
 //! (docs/en/spawn.md).
@@ -9,7 +9,7 @@ use super::{App, AppState};
 use crate::app::external_launch::{
     ExternalLaunch, ExternalLaunchMode, ExternalLaunchProgress, ExternalMatchResult, SpawnAction,
 };
-use crate::app::frontend::cncnet_spawn::{SpawnGame, SpawnRequest, SpawnTransport};
+use crate::app::frontend::spawn_ini::{SpawnGame, SpawnRequest, SpawnTransport};
 use crate::app::frontend::startup_options::RetailStartupOptions;
 use crate::app::match_bootstrap::{MatchSeedClock, MatchSeedSource, OrdinaryMatchSeedClock};
 
@@ -426,8 +426,9 @@ pub(super) fn unhosted_network_rules(
 }
 
 impl App {
-    /// CnCNet runs the executable with its game directory as cwd and writes
-    /// spawn.ini immediately before launch. Read once, before window creation.
+    /// External launchers run the executable with the launch directory as cwd
+    /// and write spawn.ini immediately before launch. Read once, before window
+    /// creation.
     pub fn new_spawn(options: RetailStartupOptions) -> Result<Self> {
         let result_path = std::path::absolute(SPAWN_RESULT_FILE)?;
         let app = (|| {
@@ -579,7 +580,7 @@ impl App {
                     &session,
                 );
                 log::info!(
-                    "CnCNet offline skirmish: scenario={:?}, players={}, seed={:?}",
+                    "Spawn offline skirmish: scenario={:?}, players={}, seed={:?}",
                     session.selected_map_file,
                     1 + session.opponents.len(),
                     request.seed
@@ -598,7 +599,7 @@ impl App {
                 state.settings.use_launch_difficulty(startup.difficulty());
                 state.frontend.chrome.set_shell_route(crate::app::shell_route::ShellRoute::MainMenu);
                 log::info!(
-                    "CnCNet campaign: scenario={}, side={}, difficulty={}, client_campaign_id={}",
+                    "Spawn campaign: scenario={}, side={}, difficulty={}, client_campaign_id={}",
                     startup.scenario(),
                     side,
                     startup.difficulty(),
@@ -725,7 +726,7 @@ impl App {
         mode: &str,
     ) -> anyhow::Error {
         if let Some(mismatch) =
-            error.downcast_mut::<crate::app::frontend::cncnet_spawn::RulesMismatch>()
+            error.downcast_mut::<crate::app::frontend::spawn_ini::RulesMismatch>()
         {
             match process_assets.multiplayer_rules_parts(&[mode]) {
                 Ok(mut parts) => {
@@ -1143,10 +1144,10 @@ impl App {
     pub(crate) fn fail_external_launch(state: &mut AppState, error: &str) {
         log::error!("External launch failed: {error}");
         #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-        crate::web::status(&format!("CnCNet launch failed: {error}"));
+        crate::web::status(&format!("External launch failed: {error}"));
         state
             .external_launch
-            .fail(format!("CnCNet launch failed: {error}"));
+            .fail(format!("External launch failed: {error}"));
         Self::resume_shell_after_match(state);
     }
 }
@@ -1154,7 +1155,7 @@ impl App {
 #[cfg(all(test, tests_app))]
 mod tests {
     use super::*;
-    use crate::app::frontend::cncnet_spawn::{SpawnGame, SpawnRequest};
+    use crate::app::frontend::spawn_ini::{SpawnGame, SpawnRequest};
     use crate::util::time::Instant;
 
     #[test]
