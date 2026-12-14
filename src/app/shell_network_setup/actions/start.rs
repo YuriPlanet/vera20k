@@ -710,6 +710,29 @@ fn all_ready(
         return true;
     }
     queue(protocol, NetworkSetupRequest::RequestAcceptance);
+    // VERA's room keeps Start pressable as the host's call for Accept, so it
+    // names who it still waits for instead of gamemd's general line.
+    if super::super::dialog(wol.as_ref(), shell_layout, session, session_mode).modern {
+        let launch = session.network_setup().expect("validated setup");
+        let names = (0..count)
+            .filter(|&index| !session.network_player_ready(index))
+            .map(|index| launch.humans[index].name.as_str())
+            .collect::<Vec<_>>()
+            .join(", ");
+        let text = crate::i18n::tr_fill("VERA:StartWaitingFor", &[("names", &names)]);
+        super::super::room_notice(
+            renderer,
+            route,
+            multiplayer_setup,
+            wol,
+            dialogs,
+            shell_layout,
+            session,
+            session_mode,
+            &text,
+        );
+        return false;
+    }
     message(
         renderer,
         route,
