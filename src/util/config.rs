@@ -195,16 +195,6 @@ impl PathsConfig {
         self.settings_dir.join("musics")
     }
 
-    /// A game folder the start names replaces the saved or fallback one.
-    /// The implicit legacy import source follows the installation. Keep
-    /// an independently configured profile directory as the first source.
-    fn select_game(&mut self, directory: PathBuf) {
-        if self.legacy_settings_dir == self.ra2_dir {
-            self.legacy_settings_dir = directory.clone();
-        }
-        self.ra2_dir = directory;
-    }
-
     fn separate_settings_from_assets(&mut self) -> Result<()> {
         self.separate_settings_from_assets_in(default_settings_dir().ok().as_deref())
     }
@@ -442,14 +432,6 @@ impl GameConfig {
         Ok(config)
     }
 
-    /// Explicit launch-local assets override; writable settings retain their
-    /// existing owner and must still remain outside the selected retail root.
-    pub fn with_retail_directory(mut self, directory: PathBuf) -> Result<Self> {
-        self.paths.select_game(directory);
-        self.paths.separate_settings_from_assets()?;
-        Ok(self)
-    }
-
     pub fn path() -> Option<PathBuf> {
         #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
         return Some(profile_path(&default_settings_dir().ok()?));
@@ -474,7 +456,7 @@ impl GameConfig {
     /// before the settings check, which then judges only the folder this
     /// launch plays. The Windows launcher installs the engine in its settings
     /// folder, so checking the program's folder first would fail the start.
-    fn load_from_with_game(
+    pub fn load_from_with_game(
         working: &Path,
         executable: &Path,
         game: Option<PathBuf>,
@@ -491,7 +473,12 @@ impl GameConfig {
             default_settings_dir().ok().as_deref(),
         )?;
         if let Some(game) = game {
-            config.paths.select_game(game);
+            // The implicit legacy import source follows the installation. Keep
+            // an independently configured profile directory as the first source.
+            if config.paths.legacy_settings_dir == config.paths.ra2_dir {
+                config.paths.legacy_settings_dir = game.clone();
+            }
+            config.paths.ra2_dir = game;
         }
         config.paths.separate_settings_from_assets()?;
         Ok(config)
@@ -1535,7 +1522,7 @@ mod tests {
             assert_eq!(config.gameplay.input_delay_ticks, 2);
             // A named game folder still may not hold the settings.
             assert!(refused(load(Some(app.as_path()))));
-            assert!(refused(config.with_retail_directory(root.clone())));
+            assert!(refused(load(Some(root.as_path()))));
             println!("{CHILD}=done");
             return;
         }
