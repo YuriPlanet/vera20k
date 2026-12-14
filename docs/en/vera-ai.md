@@ -366,15 +366,15 @@ fall between two of those think together on the next one.
   enemy that owns a spy with attack dogs guarding its buildings; the
   commander has no teams. While an enemy's country may build a spy (the
   lobby shows every country), once that enemy could have one (from
-  `SpyWatchFrames=`, or once it saw an enemy battle lab or spy), and while
-  it remembers a spy of an enemy of any other country (one built from
-  captured buildings), it keeps units that see through disguises (`DetectDisguise=`, the cheapest it can
+  `SpyWatchFrames=`, or once it saw an enemy battle lab or spy), it keeps
+  units that see through disguises (`DetectDisguise=`, the cheapest it can
   build: attack dogs, Yuri Clones for Yuri) at home, apart from its army,
   scouts, pickets, raids and transport trips, its barracks building them
   first while it has too few (a barracks that waits for credits still builds
-  them), except in the middle of a raid on its base (one worth 1000 or more
-  at its height in the last 450 frames), when what it builds defends the
-  base. A Yuri Clone holding all the units it may control is no watcher.
+  them), except while it sees a raid among its buildings (enemies that
+  fight, worth 1000 or more by cost and health, within `BaseRadius=` of
+  one), when what it builds defends the base. A Yuri Clone holding all the
+  units it may control is no watcher.
   The watchers cover its key buildings, those a spy costs most in (battle
   lab: the enemy's special unit; war factories and barracks: veteran units;
   refineries: credits): the fewest posts that bring every cell a spy enters

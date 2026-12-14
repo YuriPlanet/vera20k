@@ -32,7 +32,7 @@ use crate::sim::combat::threat_range_leptons;
 use crate::sim::command::Command;
 use crate::sim::houses::Houses;
 use crate::sim::intern::{InternedId, StringInterner};
-use crate::sim::vera_commander::model::{Kind, Profiles, distance_sq};
+use crate::sim::vera_commander::model::{Force, Kind, Profiles, distance_sq};
 use crate::sim::vera_commander::view::{Memory, View};
 use crate::sim::world::{Simulation, TypeTechLevels};
 
@@ -65,11 +65,9 @@ const MIN_WATCHERS: i32 = 2;
 const OUTER_MARGIN: i32 = 4;
 /// The cells from a key building a spy lands that a transport drops by it.
 const DROP_CELLS: i32 = 3;
-/// A raid on the base worth this much, at its height within `RAID_FRAMES`,
-/// is still on: the watch asks for no new watcher meanwhile, as the army
-/// looks for no new scout.
+/// Enemies that fight worth this much among its buildings are a raid: the
+/// watch asks for no new watcher while it sees them.
 const RAID_WORTH: i64 = 1000;
-const RAID_FRAMES: u32 = 450;
 
 /// This think's watch: where its watchers stand and who stands there.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -212,8 +210,9 @@ fn entries(
 /// How far, in cells, a watcher of `watcher` stands at most from the cell a
 /// spy enters by and still stops it there. Its Area Guard scan reaches twice
 /// its `GuardRange=`, or without one twice its longest weapon's range, the
-/// scanner's too, at most 16 cells ([`threat_range_leptons`]: an attack
-/// dog's 10 cells), and looks every `GuardAreaTargetingDelay=` frames. A spy
+/// scanner's too, at most the type's cap of 16 cells (doubled and capped by
+/// [`threat_range_leptons`]: an attack dog's 10 cells), and looks every
+/// `GuardAreaTargetingDelay=` frames. A spy
 /// walking in comes into the scan at worst `scan - d` cells from that cell,
 /// `d` being the watcher's distance to it; the watcher has to come within
 /// its own reach of it first:
@@ -283,8 +282,8 @@ fn spy_speed(rules: &RuleSet) -> i32 {
 /// computer arm): the watch begins once the house saw a battle lab or spy
 /// of such an enemy, or at `SpyWatchFrames=` (a Brutal computer sends its
 /// first spies from about frame 4200 on the retail maps). An enemy of any
-/// other country builds spies from a barracks and battle lab it captured:
-/// the watch is on for as long as the house remembers a spy of its.
+/// other country that builds spies from buildings it captured is not
+/// watched for.
 #[allow(
     clippy::too_many_arguments,
     reason = "the owners an object pass reads, kept explicit"
@@ -300,34 +299,54 @@ pub(crate) fn due(
     profiles: &Profiles,
     tuning: &BrainTuning,
 ) -> bool {
-    if tuning.spy_watch <= 0 {
+    if tuning.spy_watch <= 0 || !enemy_fields_spies(interner, houses, levels, rules, view) {
         return false;
     }
-    let fields = enemy_fields_spies(interner, houses, levels, rules, view);
-    if fields && tick >= u64::try_from(tuning.spy_watch_frames).unwrap_or(0) {
+    if tick >= u64::try_from(tuning.spy_watch_frames).unwrap_or(0) {
         return true;
     }
     memory.objects.values().any(|object| {
         view.enemies.contains(&object.owner)
+            && fields_spies(interner, houses, levels, rules, object.owner)
             && (profiles.get(object.type_id).is_some_and(|p| p.spy)
-                || fields
-                    && object.building
-                    && fields_spies(interner, houses, levels, rules, object.owner)
-                    && {
-                        let name = interner.resolve(object.type_id);
-                        rules
-                            .build_tech_types
-                            .iter()
-                            .any(|entry| entry.eq_ignore_ascii_case(name))
-                    })
+                || object.building && {
+                    let name = interner.resolve(object.type_id);
+                    rules
+                        .build_tech_types
+                        .iter()
+                        .any(|entry| entry.eq_ignore_ascii_case(name))
+                })
     })
 }
 
-/// Whether the base is in the middle of a raid, as the army's last think
-/// saw it: what the house builds then defends it, so a post that lost its
-/// watcher waits for the alarm to clear before it wants one again.
-fn raided(state: &ArmyState, frame: u32) -> bool {
-    state.raid >= RAID_WORTH && frame.saturating_sub(state.raid_frame) < RAID_FRAMES
+/// Whether the base is raided this think: the enemies that fight it sees
+/// within `BaseRadius=` of one of its buildings are worth `RAID_WORTH`
+/// together (by cost and health, as the army weighs a raid; no aircraft
+/// that strikes and flies home, as there). What the house builds then
+/// defends the base, so a post that lost its watcher wants one again only
+/// once they are gone.
+fn raided(view: &View, profiles: &Profiles, tuning: &BrainTuning) -> bool {
+    let radius = tuning.base_radius;
+    let buildings: Vec<(u16, u16)> = view
+        .own
+        .iter()
+        .filter(|object| object.kind.building())
+        .map(|object| object.cell)
+        .collect();
+    let mut raid = Force::default();
+    for enemy in view.seen.iter().filter(|enemy| enemy.kind.fights()) {
+        let Some(profile) = profiles.get(enemy.type_id) else {
+            continue;
+        };
+        if !profile.airport_bound
+            && buildings
+                .iter()
+                .any(|&cell| distance_sq(cell, enemy.cell) <= radius * radius)
+        {
+            raid.add(enemy.type_id, profile, enemy.hp);
+        }
+    }
+    raid.value >= RAID_WORTH
 }
 
 /// The cell of a last order's target key ([`super::cell_key`]).
@@ -581,7 +600,7 @@ fn cover(
 /// keeps at most `SpyWatch=` watchers, worth at most `SpyWatchPercent=` of
 /// its army (at least two watchers), and builds a detector for a post no
 /// unit holds only with `SpyWatchCredits=` to spare or for a first post,
-/// and not in the middle of a raid on its base.
+/// and not while it sees a raid among its buildings.
 pub(crate) fn plan(
     sim: &Simulation,
     rules: &RuleSet,
@@ -1014,7 +1033,7 @@ pub(crate) fn plan(
     // The rest get the nearest free unit that reaches them; those beyond
     // the free units stay wanted if a detector built at home would reach
     // them, short of money only the first posts, and none during a raid.
-    let raided = raided(state, view.frame);
+    let mut raid: Option<bool> = None;
     let mut short = Vec::new();
     for post in open_posts {
         let nearest = {
@@ -1030,9 +1049,9 @@ pub(crate) fn plan(
                 watch.watchers.push(free.swap_remove(index).id);
             }
             None if cheapest.is_some()
-                && !raided
                 && (post.first || money >= tuning.spy_watch_credits)
-                && home.is_none_or(|reach| reach_cell(sim, reach, post.cell, 3).is_some()) =>
+                && home.is_none_or(|reach| reach_cell(sim, reach, post.cell, 3).is_some())
+                && !*raid.get_or_insert_with(|| raided(view, profiles, tuning)) =>
             {
                 short.push(post.cell);
             }

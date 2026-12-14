@@ -1139,72 +1139,39 @@ fn unreachable_detector_active_wave_and_initial_positioning_work() {
     );
 }
 
-/// An enemy whose country builds no spy still gets one from a barracks and
-/// battle lab it captured: the watch is on while the house remembers a spy
-/// of its, and a battle lab of its alone starts nothing.
-#[test]
-fn a_spy_seen_of_any_enemy_starts_the_watch() {
-    let rules = rules("Russians");
-    let (sim, owner) = arena(&rules);
-    let americans = sim.interner().get("Americans").unwrap();
-    let remembered = |seen: &str| {
-        let mut memory = Memory::default();
-        memory.objects.insert(
-            7,
-            Remembered {
-                owner: americans,
-                type_id: sim.interner().get(seen).unwrap(),
-                cell: (40, 40),
-                hp: 100,
-                seen: 0,
-                building: seen == "NATECH",
-                lost: false,
-                cargo: Vec::new(),
-            },
-        );
-        memory
-    };
-    let watch_for = |memory: &Memory| {
-        watch_seen(
-            &sim,
-            &rules,
-            owner,
-            &tuning(3),
-            &ArmyState::default(),
-            memory,
-        )
-        .0
-    };
-    assert_eq!(watch_for(&Memory::default()), Watch::default());
-    assert_eq!(watch_for(&remembered("NATECH")), Watch::default());
-    assert!(watch_for(&remembered("SPY")).short(), "an enemy spy seen");
-}
-
-/// In the middle of a raid on the base the watch asks for no new watcher:
-/// what the house builds then defends it. The watchers it has keep their
-/// posts, and the posts want theirs again once the alarm clears.
+/// While it sees a raid among its buildings the watch asks for no new
+/// watcher: what the house builds then defends the base. The watchers it
+/// has keep their posts, and a few enemies worth less are no raid.
 #[test]
 fn a_raid_on_the_base_holds_back_new_watchers() {
     let rules = rules("Americans");
     let (mut sim, owner) = arena(&rules);
-    let raid = |worth: i64| ArmyState {
-        raid: worth,
-        raid_frame: 0,
-        ..ArmyState::default()
-    };
-    let (calm, _) = watch_with(&sim, &rules, owner, &tuning(3), &raid(999));
-    assert!(calm.short(), "a raid too small to count");
-    let (raided, _) = watch_with(&sim, &rules, owner, &tuning(3), &raid(1000));
-    assert_eq!(raided, Watch::default(), "no watcher wanted during a raid");
-    assert!(super::raided(&raid(1000), 449));
-    assert!(!super::raided(&raid(1000), 450), "the alarm clears");
-    assert!(!super::raided(&ArmyState::default(), 0));
-
+    let planned = |sim: &Simulation| watch(sim, &rules, owner, 3).0;
+    assert!(planned(&sim).short(), "no dog yet: the posts want one");
+    // A rifleman of its own has the ground by the battle lab in sight.
+    sim.spawn_object("E2", "Russians", 22, 30, 0, &rules)
+        .unwrap();
+    // Enemy riflemen there, 100 each: nine are no raid, ten are.
+    for index in 0..9 {
+        sim.spawn_object("E2", "Americans", 21 + index % 3, 31 + index / 3, 0, &rules)
+            .unwrap();
+    }
+    assert!(planned(&sim).short(), "enemies worth 900 are no raid");
+    sim.spawn_object("E2", "Americans", 24, 31, 0, &rules)
+        .unwrap();
+    assert_eq!(
+        planned(&sim),
+        Watch::default(),
+        "no watcher wanted in a raid"
+    );
+    let (_, state) = think_once(&sim, &rules, owner, 3);
+    assert_eq!(state.plan().lead[2], 0, "no dog leads the barracks' plan");
+    // A dog it has is posted all the same.
     let dog = sim
         .spawn_object("DOG", "Russians", 10, 14, 0, &rules)
         .unwrap();
-    let (raided, _) = watch_with(&sim, &rules, owner, &tuning(3), &raid(1000));
-    assert_eq!(raided.watchers, vec![dog], "a watcher it has stays posted");
+    let raided = planned(&sim);
+    assert_eq!(raided.watchers, vec![dog]);
     assert!(!raided.short());
 }
 
