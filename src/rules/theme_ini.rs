@@ -314,7 +314,7 @@ pub fn catalog_from_ini(ini: &IniFile) -> Vec<ThemeEntry> {
     entries
 }
 
-#[cfg(test)]
+#[cfg(all(test, tests_rules_o_z))]
 mod edition_tests {
     use super::other_edition_theme_ini;
 
