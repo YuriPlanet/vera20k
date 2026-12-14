@@ -172,6 +172,15 @@ GPLv3 work, which the LGPLv3 allows; keep the credit and
 
 This product includes software developed by the Kratos Authors.
 
+## Data from OpenCC
+
+The table that converts a game's Traditional Chinese text to Simplified Chinese
+([`src/i18n/zh-Hant-Hans.tsv`](src/i18n/zh-Hant-Hans.tsv)) is made from
+[OpenCC](https://github.com/BYVoid/OpenCC)'s dictionaries, which the OpenCC contributors
+license under the Apache License 2.0. VERA20K conveys it as part of its GPLv3 work, which the
+Apache License 2.0 allows; keep its notice and [its license](LICENSES/OpenCC.txt) when you
+share it.
+
 ## Game files
 
 The [bundled ice archive](data/Terrain/vera_ice.mix) uses the Yuri's Revenge tile size and snow palette.
