@@ -382,6 +382,10 @@ libc = "0.2"
 [target.'cfg(target_os = "linux")'.dependencies]
 # Read X11 input focus independently of keyboard grabs. Already used by winit.
 x11-dl = "2.21"
+# Probe Wayland compositor globals for server-side decoration quirks
+# (`src/app/wayland_decorations.rs`). Default features are off so winit's
+# `wayland-dlopen` linkage is preserved and zero new crates are added.
+wayland-client = { version = "0.31", default-features = false }
 
 # --- Android ---
 # The client crate also builds for Android, where winit refuses to compile
