@@ -28,7 +28,8 @@ pub enum TerrainAssetLoadPhase {
 struct TerrainShapeBinding {
     filename: Option<String>,
     /// Immutable physical timing metadata for the already saved per-ID timer.
-    /// Only IsAnimated/SpawnsTiberium types have this gameplay projection.
+    /// [`frames_reach_the_simulation`] names the types whose frame count the
+    /// simulation reads.
     frame_count: Option<u16>,
 }
 
@@ -147,10 +148,10 @@ impl TerrainAssetCatalog {
             // `Picture=` counts the picture's frames; its SHP is never opened.
             let picture = terrain.declared_picture(art);
             // Phobos `AnimationLength` also reads image frames for an
-            // `IsAnimated` type that does not spawn Tiberium. Bind that count
-            // for every animated type so the simulation's default half or
-            // damaged-frame quarter is available when the switch is on.
-            let animated = terrain.is_animated;
+            // `IsAnimated` type that does not spawn Tiberium, and a
+            // `HasCrumblingFrames` type ends its collapse at `Frames / 2`.
+            // Bind the count for both so the simulation sees it.
+            let frames_reach_simulation = frames_reach_the_simulation(terrain);
             let frame_count = |bytes: &[u8]| ShpFile::frame_count_from_bytes(bytes).ok();
             let count = match picture {
                 Some((section, decl)) => {
@@ -158,7 +159,9 @@ impl TerrainAssetCatalog {
                     let count = facts
                         .as_ref()
                         .map(|facts| facts.frames.clamp(0, i32::from(u16::MAX)) as u16);
-                    if animated {
+                    // Only a frame count the simulation reads is named when it
+                    // is not the retail SHP's.
+                    if frames_reach_simulation {
                         folder.note_stand_in(
                             facts.as_ref().map_or(&decl.file, |facts| &facts.file),
                             count,
@@ -170,8 +173,10 @@ impl TerrainAssetCatalog {
                     count
                 }
                 None => {
-                    // An animated type's frame count reaches the simulation.
-                    let bytes = if animated {
+                    // The simulation reads `Frames` for every animated Terrain
+                    // (Phobos resets the Stage on it) and for a type whose
+                    // collapse ends at `Frames / 2`.
+                    let bytes = if frames_reach_simulation {
                         folder.read_noting(&filename, frame_count, &mut catalog.folder_files)
                     } else {
                         asset_manager.get_ref(&filename)
@@ -179,9 +184,9 @@ impl TerrainAssetCatalog {
                     bytes.and_then(frame_count)
                 }
             };
-            if animated && count.is_none() {
+            if frames_reach_simulation && count.is_none() {
                 log::warn!(
-                    "Animated terrain [{name}] has no valid SHP {filename}; no validated animation length is available"
+                    "Terrain type [{name}] has no valid SHP {filename}; no validated frame count is available"
                 );
             }
             catalog.bindings.insert(
@@ -191,7 +196,7 @@ impl TerrainAssetCatalog {
                         && terrain.shape_requested()
                         && (phase == TerrainAssetLoadPhase::Fresh || terrain.uses_theater_shape()))
                     .then_some(filename),
-                    frame_count: animated.then_some(count).flatten(),
+                    frame_count: frames_reach_simulation.then_some(count).flatten(),
                 },
             );
         }
@@ -225,4 +230,41 @@ impl TerrainAssetCatalog {
 fn canonical_type_id(name: &str) -> Option<String> {
     let name = name.trim();
     (!name.is_empty()).then(|| name.to_ascii_uppercase())
+}
+
+/// Whether a Terrain type's SHP frame count changes what the simulation plays.
+///
+/// Every `IsAnimated` type does: Phobos `TerrainClass_AI_Animated @ 0x71C84D`
+/// restarts its Stage at `Frames / (2 * (HasDamagedFrames + 1))` (stock only
+/// restarts a `SpawnsTiberium` spawner at its midpoint), and the block's own
+/// midpoint spread reads the same count. A type with `HasCrumblingFrames` does
+/// too, because `TerrainClass_AI_Crumbling @ 0x71C812` ends the collapse at
+/// `Frames / 2` whatever its art does.
+pub(crate) fn frames_reach_the_simulation(terrain: &TerrainObjectType) -> bool {
+    terrain.is_animated || terrain.has_crumbling_frames
+}
+
+#[cfg(all(test, tests_rules_o_z))]
+mod tests {
+    use super::frames_reach_the_simulation;
+    use crate::rules::ini_parser::IniFile;
+    use crate::rules::terrain_object_type::TerrainObjectType;
+
+    fn terrain(name: &str) -> TerrainObjectType {
+        let ini = IniFile::from_str(&format!("[{name}]\n"));
+        TerrainObjectType::from_ini_section(name, ini.section_or_empty(name))
+    }
+
+    #[test]
+    fn only_types_whose_frames_the_simulation_reads_keep_a_count() {
+        assert!(!frames_reach_the_simulation(&terrain("PLAIN")));
+
+        let mut static_crumbling = terrain("CRUMBLE");
+        static_crumbling.has_crumbling_frames = true;
+        assert!(frames_reach_the_simulation(&static_crumbling));
+
+        let mut animated = terrain("ANIMATED");
+        animated.is_animated = true;
+        assert!(frames_reach_the_simulation(&animated));
+    }
 }

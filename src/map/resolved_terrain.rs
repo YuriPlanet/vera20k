@@ -195,6 +195,11 @@ pub(crate) fn recalc_zone_type_for_wheel_block(
     } else if terrain_object_occupation == Some(7) {
         zone_class::WALL
     } else if terrain_object_occupation.is_some() {
+        // `RecalcZoneType @ 0x00483C80` picks the Building column from the
+        // cell's Terrain pointer, not from its occupation dword, so a Phobos
+        // `IsPassable` Terrain whose bits `0x71C110` zeroed still lands here.
+        // Passability comes from `CellClass_CheckPassability @ 0x483DDF`,
+        // which reads the zeroed bits, not from this cached zone.
         zone_class::BUILDING
     } else {
         zone_class::GROUND
@@ -1998,6 +2003,35 @@ mod mutation_epoch_tests {
         let stable = grid.mutation_epoch();
         grid.set_terrain_object_occupation((5, 5), Some(1));
         assert_eq!(grid.mutation_epoch(), stable);
+    }
+
+    /// Phobos `IsPassable` keeps the Terrain in the cell but zeroes its bits
+    /// (`0x71C110`), and the cell reads as completely passable (`0x483DDF`).
+    /// `RecalcZoneType @ 0x00483C80` still files the cell under Building,
+    /// because that column comes from the Terrain pointer and not its dword;
+    /// only the passability readers consult the zeroed bits.
+    #[test]
+    fn zero_terrain_occupation_keeps_the_building_zone_but_stops_blocking() {
+        let mut grid =
+            ResolvedTerrainGrid::from_cells(1, 1, vec![ResolvedTerrainCell::clear_for_test(0, 0)]);
+        let land_zone = grid.cell(0, 0).unwrap().zone_type;
+        assert_eq!(land_zone, zone_class::GROUND);
+
+        grid.set_terrain_object_occupation((0, 0), Some(0));
+        let cell = grid.cell(0, 0).unwrap();
+        assert_eq!(
+            cell.terrain_object_occupation,
+            Some(0),
+            "the cell must still report a Terrain for the radar colour"
+        );
+        assert!(!cell.terrain_object_blocks);
+        assert!(!cell.ground_walk_blocked);
+        assert_eq!(cell.zone_type, zone_class::BUILDING);
+
+        grid.set_terrain_object_occupation((0, 0), Some(4));
+        assert_eq!(grid.cell(0, 0).unwrap().zone_type, zone_class::BUILDING);
+        grid.set_terrain_object_occupation((0, 0), Some(7));
+        assert_eq!(grid.cell(0, 0).unwrap().zone_type, zone_class::WALL);
     }
 }
 
