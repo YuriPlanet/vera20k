@@ -471,6 +471,10 @@ In a LAN game, turns between command frames run at the next one.
   leaves tank bunkers out of its base defenses: it does not drive its
   vehicles into them, so they would stand empty (`SkipTankBunkers=`).
   Its attack-moving infantry passes empty civilian buildings along the route.
+  A unit it mind-controls gets the fate the game rolls for a computer house
+  (`[General] AICapture*=`). VERA AI (`vera_ai_adaptive.ini`; the historical
+  commanders keep it off) lets one sent into its own Grinder or Bio Reactor
+  go there instead of ordering it into its army (`KeepCaptureFate=`).
 - **Watches for spies (`SpyWatch=`, the VERA AI seat only).** A disguised
   spy is hidden from the commander and from every unit and defense of its
   house that does not see through disguises, as from a player's, so neither
