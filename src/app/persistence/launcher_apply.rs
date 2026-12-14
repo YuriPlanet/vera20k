@@ -243,6 +243,17 @@ fn apply_box(
         C::ExperimentalMaster | C::PerFactoryQueues => {
             process_assets.set_per_factory_queues(settings.effective_per_factory_queues());
         }
+        // Persist `[VERA] MenuLevel=` right away so quitting or returning to
+        // Skirmish keeps the player's Simple/Full toggle immediately.
+        C::ShowAllVeraOptions => {
+            crate::app::persistence::options::persist_options_profile(config, settings);
+            crate::app::persistence::play_profiles::refresh_skirmish_profile_choices(
+                config.game_config().map(|cfg| cfg.paths.settings_dir()),
+                config.active_mod_profile(),
+                &mut frontend.skirmish_shell_state,
+                settings,
+            );
+        }
         _ => {}
     }
 }

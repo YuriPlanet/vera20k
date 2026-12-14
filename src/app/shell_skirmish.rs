@@ -703,13 +703,13 @@ pub fn close_skirmish_game_options(
     {
         log::warn!("Failed to persist Skirmish Game Options to VERA.INI: {error}");
     }
+    crate::app::persistence::play_profiles::refresh_skirmish_profile_choices(
+        config.game_config().map(|cfg| cfg.paths.settings_dir()),
+        config.active_mod_profile(),
+        skirmish_shell,
+        settings,
+    );
     if let Some(name) = forked_name {
-        crate::app::persistence::play_profiles::refresh_skirmish_profile_choices(
-            config.game_config().map(|cfg| cfg.paths.settings_dir()),
-            config.active_mod_profile(),
-            skirmish_shell,
-            settings,
-        );
         let notice = crate::i18n::tr_fill("VERA:ProfileNoticeCloned", &[("name", &name)]);
         skirmish_shell.statics_mut().hover(&notice, Instant::now());
     } else {

@@ -1423,6 +1423,10 @@ impl SkirmishCapture {
         };
         let panel_map = {
             let owners = host.owners_mut();
+            owners
+                .frontend
+                .skirmish_shell_state
+                .set_menu_plan(crate::util::play_profiles::MenuPlan::full());
             let panel_map = owners.frontend.skirmish_shell_state.panel_map();
             let button = crate::app::frontend::shell_layout::skirmish_layout(
                 owners.renderer,

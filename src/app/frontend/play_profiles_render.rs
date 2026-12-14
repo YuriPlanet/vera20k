@@ -1,9 +1,9 @@
 //! Renderer for VERA's Play Profiles family page (`ui::play_profiles_shell`).
 //!
-//! Draws both the Profiles List view and the three-view Customize page
-//! (`Skirmish Menu` and `Options Menu` 1-click Show/Hide and `Settings` 1-click
-//! forward / right-click backward value stepping) using the shared `FamilyFrame`
-//! and `CellRow` list painting used by `Mods`.
+//! Draws both the Profiles List view and the two-view Customize page
+//! (`Menus` 1-click Show/Hide for feature groups and individual controls, and
+//! `Settings` 1-click forward / right-click backward value stepping) using the
+//! shared `FamilyFrame` and `CellRow` list painting used by `Mods`.
 
 use anyhow::Result;
 
@@ -24,7 +24,7 @@ use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::persistence::play_profiles::{
     displayed_setting_value, localized_profile_description, localized_profile_name,
 };
-use crate::app::play_profiles::{CustomizeTab, PlayProfiles, PlayProfilesMode};
+use crate::app::play_profiles::{CustomizeTab, MenuRow, PlayProfiles, PlayProfilesMode, menu_rows};
 use crate::app::presentation::state::MatchPresentationState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
@@ -46,8 +46,8 @@ use crate::ui::shell::geom::ShellAlign;
 use crate::ui::shell::menu_page;
 use crate::ui::shell::slide::ShellFrameWave;
 use crate::util::play_profiles::{
-    DEFAULT_PROFILE_ID, MOD_PROFILE_ID, OptionsControlKey, PlayProfile, SettingKind, SettingScope,
-    SettingSpec, SettingValue,
+    DEFAULT_PROFILE_ID, MOD_PROFILE_ID, PlayProfile, SettingKind, SettingScope, SettingSpec,
+    SettingValue,
 };
 use vera20k_gui::{Prop, Value};
 
@@ -100,15 +100,16 @@ fn prompt_key_for(play_profiles: &PlayProfiles) -> &'static str {
     match play_profiles.mode() {
         PlayProfilesMode::List => play_profiles_shell::LIST_PROMPT_KEY,
         PlayProfilesMode::Customize => match play_profiles.customize_tab() {
-            CustomizeTab::SkirmishMenu => play_profiles_shell::CUSTOMIZE_SKIRMISH_PROMPT_KEY,
-            CustomizeTab::OptionsMenu => play_profiles_shell::CUSTOMIZE_OPTIONS_PROMPT_KEY,
+            CustomizeTab::Menus => play_profiles_shell::CUSTOMIZE_MENUS_PROMPT_KEY,
             CustomizeTab::Settings => play_profiles_shell::CUSTOMIZE_SETTINGS_PROMPT_KEY,
         },
     }
 }
 
 fn list_detail_lines(
+    play_profiles: &PlayProfiles,
     profile: &PlayProfile,
+    settings: &RetailOptionsProfile,
     active: bool,
     notice: Option<&str>,
 ) -> [String; 3] {
@@ -126,7 +127,10 @@ fn list_detail_lines(
     let footer = if let Some(notice) = notice {
         notice.to_owned()
     } else {
-        let shown = profile.visible.effective_skirmish_game_options().len();
+        let shown = play_profiles
+            .preview_menu_plan_for(profile, settings)
+            .skirmish_rules()
+            .len();
         let summary = tr_fill("VERA:ProfileSummary", &[("shown", &shown.to_string())]);
         format!("{status} · {summary}")
     };
@@ -158,21 +162,20 @@ fn customize_detail_lines(
     let help = resolve_text(strings, spec.help_key);
     let footer = if let Some(notice) = play_profiles.status_notice() {
         notice.to_owned()
-    } else if play_profiles.customize_tab() == CustomizeTab::Settings {
+    } else {
         let scope = match spec.scope {
             SettingScope::Local => tr("VERA:ProfileScopeLocal"),
             SettingScope::Skirmish => tr("VERA:ProfileScopeSkirmish"),
         };
         format!("{editing_line} · {scope}")
-    } else {
-        editing_line
     };
     [title, help, footer]
 }
 
-fn customize_options_detail_lines(
+fn customize_menus_detail_lines(
     play_profiles: &PlayProfiles,
-    control: Option<OptionsControlKey>,
+    row: Option<MenuRow>,
+    settings: &RetailOptionsProfile,
     strings: &Strings,
 ) -> [String; 3] {
     let profile_name = play_profiles
@@ -180,16 +183,21 @@ fn customize_options_detail_lines(
         .map(localized_profile_name)
         .unwrap_or_else(|| tr("VERA:ProfileNameDefault"));
     let editing_line = tr_fill("VERA:ProfileEditing", &[("name", &profile_name)]);
+    let level_tag = if settings.menu_level().is_full() {
+        tr("VERA:MenuLevelFull")
+    } else {
+        tr("VERA:MenuLevelSimple")
+    };
     let footer = play_profiles
         .status_notice()
         .map(str::to_owned)
-        .unwrap_or(editing_line);
-    let Some(control) = control else {
+        .unwrap_or_else(|| format!("{editing_line} · {level_tag}"));
+    let Some(row) = row else {
         return [profile_name, String::new(), footer];
     };
     [
-        resolve_text(strings, control.label_key()),
-        resolve_text(strings, control.help_key()),
+        resolve_text(strings, row.label_key()),
+        resolve_text(strings, row.help_key()),
         footer,
     ]
 }
@@ -308,17 +316,24 @@ pub fn render_play_profiles_page(
     let tree = page_tree(dialogs, dialog, play_profiles_shell::nodes, rect_of, &enabled);
 
     let specs = if play_profiles.mode() == PlayProfilesMode::Customize
-        && play_profiles.customize_tab() != CustomizeTab::OptionsMenu
+        && play_profiles.customize_tab() == CustomizeTab::Settings
     {
-        filtered_specs_with_strings(play_profiles, strings)
+        filtered_specs_with_strings(play_profiles, settings, skirmish_session, strings)
+    } else {
+        Vec::new()
+    };
+    let menus = if play_profiles.mode() == PlayProfilesMode::Customize
+        && play_profiles.customize_tab() == CustomizeTab::Menus
+    {
+        menu_rows()
     } else {
         Vec::new()
     };
     let row_count = match play_profiles.mode() {
         PlayProfilesMode::List => play_profiles.profiles().len(),
         PlayProfilesMode::Customize => match play_profiles.customize_tab() {
-            CustomizeTab::OptionsMenu => OptionsControlKey::ALL.len(),
-            CustomizeTab::SkirmishMenu | CustomizeTab::Settings => specs.len(),
+            CustomizeTab::Menus => menus.len(),
+            CustomizeTab::Settings => specs.len(),
         },
     };
     dialogs.set_scale(scale);
@@ -340,18 +355,20 @@ pub fn render_play_profiles_page(
             .and_then(|i| play_profiles.profiles().get(i))
             .map(|p| {
                 list_detail_lines(
+                    play_profiles,
                     p,
+                    settings,
                     p.id.eq_ignore_ascii_case(active_id),
                     play_profiles.status_notice(),
                 )
             })
             .unwrap_or_default(),
         PlayProfilesMode::Customize => match play_profiles.customize_tab() {
-            CustomizeTab::OptionsMenu => {
-                let picked = preview_row.and_then(|i| OptionsControlKey::ALL.get(i).copied());
-                customize_options_detail_lines(play_profiles, picked, strings)
+            CustomizeTab::Menus => {
+                let picked = preview_row.and_then(|i| menus.get(i).copied());
+                customize_menus_detail_lines(play_profiles, picked, settings, strings)
             }
-            CustomizeTab::SkirmishMenu | CustomizeTab::Settings => {
+            CustomizeTab::Settings => {
                 let picked = preview_row.and_then(|i| specs.get(i).copied());
                 customize_detail_lines(play_profiles, picked, strings)
             }
@@ -452,12 +469,13 @@ pub fn render_play_profiles_page(
                 })
                 .collect(),
             PlayProfilesMode::Customize
-                if play_profiles.customize_tab() == CustomizeTab::OptionsMenu =>
+                if play_profiles.customize_tab() == CustomizeTab::Menus =>
             {
-                OptionsControlKey::ALL
+                let preview = play_profiles.editing_preview_menu_plan(settings);
+                menus
                     .iter()
                     .enumerate()
-                    .map(|(index, &control)| {
+                    .map(|(index, &item)| {
                         let mut row = CellRow {
                             window: true,
                             ..CellRow::default()
@@ -465,22 +483,35 @@ pub fn render_play_profiles_page(
                         if !shown.contains(&index) {
                             return row;
                         }
-                        let name = resolve_text(strings, control.label_key());
+                        let raw_name = resolve_text(strings, item.label_key());
+                        let name = if item.is_group() {
+                            raw_name
+                        } else {
+                            format!("  {raw_name}")
+                        };
                         let name_w = (text_w * 3) / 4;
-                        let visible = play_profiles
-                            .editing()
-                            .is_some_and(|p| p.visible.shows_options_control(control));
+                        let visible = match item {
+                            MenuRow::Group(group) => preview.shows_group(group),
+                            MenuRow::Element(element) => preview.shows(element),
+                        };
                         let (tag, rgb) = if visible {
                             (shown_tag.as_str(), ACCENT_RGB)
                         } else {
                             (hidden_tag.as_str(), MUTED_RGB)
+                        };
+                        let name_rgb = if item.is_group() {
+                            SHELL_TEXT_RGB_ENABLED
+                        } else if visible {
+                            SHELL_TEXT_RGB_ENABLED
+                        } else {
+                            MUTED_RGB
                         };
                         row.text(
                             ROW_TEXT_INSET,
                             name_w,
                             &name,
                             ShellAlign::NONE,
-                            SHELL_TEXT_RGB_ENABLED,
+                            name_rgb,
                         );
                         row.text(
                             ROW_TEXT_INSET + name_w,
@@ -505,87 +536,55 @@ pub fn render_play_profiles_page(
                         return row;
                     }
                     let name = resolve_text(strings, spec.label_key);
-                    match play_profiles.customize_tab() {
-                        CustomizeTab::SkirmishMenu => {
-                            let name_w = (text_w * 3) / 4;
-                            let visible = spec.skirmish_control.is_some_and(|control| {
-                                play_profiles
-                                    .editing()
-                                    .is_some_and(|p| p.visible.shows_skirmish_control(control))
-                            });
-                            let (tag, rgb) = if visible {
-                                (shown_tag.as_str(), ACCENT_RGB)
-                            } else {
-                                (hidden_tag.as_str(), MUTED_RGB)
-                            };
-                            row.text(
-                                ROW_TEXT_INSET,
-                                name_w,
-                                &name,
-                                ShellAlign::NONE,
-                                SHELL_TEXT_RGB_ENABLED,
-                            );
-                            row.text(
-                                ROW_TEXT_INSET + name_w,
-                                text_w - name_w,
-                                tag,
-                                ShellAlign::H_RIGHT,
-                                rgb,
-                            );
+                    let name_w = (text_w * 72) / 100;
+                    let is_override = play_profiles
+                        .editing()
+                        .is_some_and(|p| p.settings.contains_key(spec.key));
+                    let label = if is_override {
+                        format!("* {name}")
+                    } else {
+                        name
+                    };
+                    let (value_text, value_rgb) = if !is_override && !editing_is_active {
+                        (unchanged_tag.clone(), MUTED_RGB)
+                    } else {
+                        let value = play_profiles
+                            .editing()
+                            .map(|p| {
+                                displayed_setting_value(
+                                    p,
+                                    editing_is_active,
+                                    spec,
+                                    settings,
+                                    skirmish_session,
+                                )
+                            })
+                            .unwrap_or_else(|| spec.default.to_value());
+                        let (text, rgb) = format_setting_value(spec, &value);
+                        if is_override {
+                            (text, rgb)
+                        } else {
+                            (text, MUTED_RGB)
                         }
-                        CustomizeTab::Settings => {
-                            let name_w = (text_w * 72) / 100;
-                            let is_override = play_profiles
-                                .editing()
-                                .is_some_and(|p| p.settings.contains_key(spec.key));
-                            let label = if is_override {
-                                format!("* {name}")
-                            } else {
-                                name
-                            };
-                            let (value_text, value_rgb) = if !is_override && !editing_is_active {
-                                (unchanged_tag.clone(), MUTED_RGB)
-                            } else {
-                                let value = play_profiles
-                                    .editing()
-                                    .map(|p| {
-                                        displayed_setting_value(
-                                            p,
-                                            editing_is_active,
-                                            spec,
-                                            settings,
-                                            skirmish_session,
-                                        )
-                                    })
-                                    .unwrap_or_else(|| spec.default.to_value());
-                                let (text, rgb) = format_setting_value(spec, &value);
-                                if is_override {
-                                    (text, rgb)
-                                } else {
-                                    (text, MUTED_RGB)
-                                }
-                            };
-                            row.text(
-                                ROW_TEXT_INSET,
-                                name_w,
-                                &label,
-                                ShellAlign::NONE,
-                                if is_override {
-                                    SHELL_TEXT_RGB_ENABLED
-                                } else {
-                                    MUTED_RGB
-                                },
-                            );
-                            row.text(
-                                ROW_TEXT_INSET + name_w,
-                                text_w - name_w,
-                                &value_text,
-                                ShellAlign::H_RIGHT,
-                                value_rgb,
-                            );
-                        }
-                        CustomizeTab::OptionsMenu => {}
-                    }
+                    };
+                    row.text(
+                        ROW_TEXT_INSET,
+                        name_w,
+                        &label,
+                        ShellAlign::NONE,
+                        if is_override {
+                            SHELL_TEXT_RGB_ENABLED
+                        } else {
+                            MUTED_RGB
+                        },
+                    );
+                    row.text(
+                        ROW_TEXT_INSET + name_w,
+                        text_w - name_w,
+                        &value_text,
+                        ShellAlign::H_RIGHT,
+                        value_rgb,
+                    );
                     row
                 })
                 .collect(),

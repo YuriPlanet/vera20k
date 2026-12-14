@@ -143,6 +143,8 @@ pub struct SkirmishShellState {
     bots: BotChoices,
     /// VERA: available Play Profiles shown in the Skirmish Profile switcher dropdown.
     profile_choices: Vec<SkirmishProfileChoice>,
+    /// Resolved menu visibility for Skirmish Setup and Skirmish Game Options.
+    menu_plan: crate::util::play_profiles::MenuPlan,
 }
 
 /// One Play Profile entry presented in the Skirmish setup Profile dropdown.
@@ -472,6 +474,28 @@ impl SkirmishShellState {
             .find(|choice| choice.active)
             .or_else(|| self.profile_choices.first())
             .map(|choice| choice.label.as_str())
+    }
+
+    pub fn menu_plan(&self) -> crate::util::play_profiles::MenuPlan {
+        self.menu_plan
+    }
+
+    pub fn set_menu_plan(&mut self, plan: crate::util::play_profiles::MenuPlan) {
+        self.menu_plan = plan;
+    }
+
+    /// Whether the `Game Options` button appears on Skirmish Setup (`0x102`).
+    pub const fn shows_game_options_button(&self) -> bool {
+        self.menu_plan.shows_any_skirmish_rule()
+    }
+
+    /// Number of visible right-panel top buttons (`Start Game`, `Choose Map`,
+    /// plus any visible `Game Options`, `Setups`, and wide `Switch Layout`).
+    pub const fn visible_top_button_count(&self, is_wide: bool) -> u32 {
+        use crate::util::play_profiles::LobbyElement;
+        2 + self.shows_game_options_button() as u32
+            + self.menu_plan.shows_lobby(LobbyElement::Setups) as u32
+            + (is_wide && self.menu_plan.shows_lobby(LobbyElement::LayoutSwitch)) as u32
     }
 
     pub fn validation_modal(&self) -> Option<&crate::ui::shell::modal::ShellBox> {

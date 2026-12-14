@@ -300,6 +300,41 @@ pub fn show_flags<'a>(gui: &mut Gui, root: NodeId, flag: impl Fn(usize) -> Optio
     }
 }
 
+/// Pack visible optional right-panel buttons (`Game Options`, `Setups`, wide
+/// `Switch Layout`) contiguously into their 3 authored tile slots so hiding one
+/// never leaves a blank tile gap in the column.
+fn optional_rail_button_rect(
+    state: &SkirmishShellState,
+    layout: &SkirmishShellLayout,
+    id: u16,
+) -> Option<RectPx> {
+    use crate::util::play_profiles::LobbyElement;
+    const SLOTS: [u16; 3] = [0x7101, 0x7102, super::layout::LAYOUT_SWITCH];
+    let plan = state.menu_plan();
+    let visible = [
+        (0x7101, state.shows_game_options_button()),
+        (0x7102, plan.shows_lobby(LobbyElement::Setups)),
+        (
+            super::layout::LAYOUT_SWITCH,
+            layout.statics.get(super::layout::LAYOUT_SWITCH).is_some()
+                && plan.shows_lobby(LobbyElement::LayoutSwitch),
+        ),
+    ];
+    let mut slot = 0usize;
+    for (button_id, shown) in visible {
+        if !shown {
+            continue;
+        }
+        if button_id == id {
+            return SLOTS
+                .get(slot)
+                .and_then(|&slot_id| layout.statics.get(slot_id));
+        }
+        slot += 1;
+    }
+    None
+}
+
 /// Control `id`'s rect on `layout`; none while it does not show.
 fn rect(
     state: &SkirmishShellState,
@@ -320,14 +355,18 @@ fn rect(
         return layout.flags.get(slot).copied().filter(|_| slot_shows(slot));
     }
     if let Some(slot) = row_number_slot(id) {
+        let scrolling = super::state::opponent_scroll_geometry(layout, state, maps).is_some();
         return layout
             .row_numbers
             .get(slot)
             .copied()
-            .filter(|_| slot_shows(slot));
+            .filter(|_| scrolling && slot_shows(slot));
     }
     if id == OPPONENT_SCROLL {
         return super::state::opponent_scroll_geometry(layout, state, maps).map(|g| g.outer);
+    }
+    if matches!(id, 0x7101 | 0x7102 | super::layout::LAYOUT_SWITCH) {
+        return optional_rail_button_rect(state, layout, id);
     }
     // The fixed controls and the headings stand in the layout's table.
     layout.statics.get(id)
@@ -1203,5 +1242,75 @@ mod tests {
                 .iter()
                 .all(|number| number.x + number.w <= layout.player_name.x)
         );
+    }
+
+    #[test]
+    fn simple_menu_plan_hides_extra_skirmish_widgets_and_packs_optional_slots() {
+        use crate::util::play_profiles::{LobbyElement, MenuPlan, UiElement};
+
+        let mut state = SkirmishShellState::default();
+        state.set_menu_plan(MenuPlan::simple());
+        let layout = crate::ui::skirmish_shell::layout::compute_layout(800, 600);
+        let wide = crate::ui::skirmish_shell::layout::compute_wide_layout(1920, 1080).unwrap();
+
+        // Simple hides Game Options, Setups, Switch Layout, the 3 bottom dropdowns,
+        // and row numbers when the map does not scroll past 8 rows.
+        for id in [
+            0x7101,
+            0x7102,
+            super::super::layout::LAYOUT_SWITCH,
+            TEAM_MENU,
+            SEAT_MENU,
+            PROFILE_MENU,
+            ROW_NUMBER,
+        ] {
+            assert_eq!(rect(&state, &layout, &[], id), None, "4:3 id {id:#x}");
+            assert_eq!(rect(&state, &wide, &[], id), None, "wide id {id:#x}");
+        }
+        assert_eq!(state.visible_top_button_count(false), 2);
+        assert_eq!(state.visible_top_button_count(true), 2);
+        // Retail Start Game, Choose Map, and Back always stay visible.
+        assert!(rect(&state, &layout, &[], 0x617).is_some());
+        assert!(rect(&state, &layout, &[], 0x5AA).is_some());
+        assert!(rect(&state, &layout, &[], 0x5C0).is_some());
+
+        // Pinning only Setups packs it into slot 0 (Game Options' rect) with no blank gap.
+        state.set_menu_plan(MenuPlan::simple().with_element(UiElement::Lobby(LobbyElement::Setups)));
+        assert_eq!(rect(&state, &layout, &[], 0x7101), None);
+        assert_eq!(
+            rect(&state, &layout, &[], 0x7102),
+            layout.statics.get(0x7101)
+        );
+        assert_eq!(state.visible_top_button_count(false), 3);
+
+        // Pinning only ProfileMenu tucks it into TEAM_MENU's upper-left slot.
+        state.set_menu_plan(
+            MenuPlan::simple().with_element(UiElement::Lobby(LobbyElement::ProfileMenu)),
+        );
+        assert_eq!(rect(&state, &layout, &[], TEAM_MENU), None);
+        assert_eq!(
+            rect(&state, &layout, &[], PROFILE_MENU),
+            layout.statics.get(TEAM_MENU)
+        );
+
+        // Scrolling map (>8 starts) reveals row numbers even on Simple.
+        let big_map = MapMenuEntry {
+            file_name: "big16.yrm".to_owned(),
+            display_name: "Big 16".to_owned(),
+            author: None,
+            preview: crate::map::preview::PreviewSection::default(),
+            multiplayer_start_waypoints: (0..16)
+                .map(|idx| crate::map::waypoints::Waypoint {
+                    index: idx,
+                    rx: idx as u16,
+                    ry: idx as u16,
+                })
+                .collect(),
+            player_capacity: 16,
+            preview_source_bounds: None,
+        };
+        let big_maps = [big_map];
+        let long_layout = crate::ui::skirmish_shell::layout::compute_layout_for_rows(800, 600, 13);
+        assert!(rect(&state, &long_layout, &big_maps, ROW_NUMBER).is_some());
     }
 }

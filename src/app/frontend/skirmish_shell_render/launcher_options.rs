@@ -235,9 +235,13 @@ pub fn render_launcher_options(
     destination: &wgpu::Texture,
 ) -> anyhow::Result<()> {
     let now = Instant::now();
-    let (category, visible) = {
+    let (category, plan, has_mods) = {
         let dialog = main_menu.options_dialog().expect("launcher active");
-        (dialog.category(), dialog.launcher_options_visible())
+        (
+            dialog.category(),
+            dialog.menu_plan(),
+            dialog.has_installed_mods(),
+        )
     };
     let layout = crate::app::frontend::shell_layout::launcher_options_layout(
         platform,
@@ -245,7 +249,8 @@ pub fn render_launcher_options(
         chrome.screen(),
         settings,
         category,
-        visible,
+        plan,
+        has_mods,
     );
     if let Some(dialog) = main_menu.options_dialog_mut() {
         dialog.shell_sync(&layout);

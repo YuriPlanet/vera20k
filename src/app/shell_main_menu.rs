@@ -723,19 +723,25 @@ pub fn open_launcher_options_dialog(
         audio.launcher_audio_available(),
         options_profile,
     );
-    let visible = crate::app::persistence::play_profiles::visible_options_controls(
+    let plan = crate::app::persistence::play_profiles::menu_plan(
         config.game_config().map(|cfg| cfg.paths.settings_dir()),
         config.active_mod_profile(),
         options_profile,
     );
-    dialog.set_launcher_options_visible(visible);
+    let has_mods = crate::ui::main_menu_dialogs::options::HAS_MODS
+        && (config.active_mod_profile().is_some()
+            || config
+                .game_config()
+                .is_some_and(|cfg| !crate::app::mods::installed(&cfg.paths).is_empty()));
+    dialog.set_menu_plan(plan);
+    dialog.set_has_installed_mods(has_mods);
     dialog.select_category(
         main_menu
             .take_options_reopen_at()
             .filter(|category| {
                 crate::ui::main_menu_dialogs::options::shell::launcher_category_visible(
                     *category,
-                    visible,
+                    plan,
                 )
             })
             .unwrap_or(crate::ui::main_menu_dialogs::options::Category::LauncherMain),

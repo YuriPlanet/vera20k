@@ -1289,10 +1289,13 @@ pub enum LauncherCheckboxId {
     /// Cheat Panel in offline Skirmish and Campaign. Default off; never
     /// admitted in online matches or replays.
     AllowCheats,
+    /// `[VERA] MenuLevel=`: show every VERA20k page, hardware control, and
+    /// power-user tool (`Full`) or keep menus retail-clean (`Simple`).
+    ShowAllVeraOptions,
 }
 
 impl LauncherCheckboxId {
-    pub const COUNT: usize = Self::AllowCheats as usize + 1;
+    pub const COUNT: usize = Self::ShowAllVeraOptions as usize + 1;
 
     /// Whether the box is an experimental feature under `ExperimentalMaster`.
     pub const fn is_experimental(self) -> bool {
@@ -1331,6 +1334,9 @@ impl Setting {
     pub fn text(self) -> (&'static str, &'static str) {
         if self == Self::Slider(LauncherTrackbarId::SidebarColumns) {
             return ("VERA:SidebarColumns", "VERA:SidebarColumnsHelp");
+        }
+        if self == Self::Checkbox(LauncherCheckboxId::ShowAllVeraOptions) {
+            return ("VERA:ShowAllVeraOptions", "VERA:ShowAllVeraOptionsHelp");
         }
         ROWS.iter()
             .find(|row| row.setting == self)
@@ -1939,8 +1945,10 @@ pub struct OptionsDialogState {
     pending_result: Option<LauncherParentResult>,
     /// The category whose page shows.
     category: Category,
-    /// Optional Main Menu → Options pages and controls visible under the active Play Profile.
-    launcher_options_visible: crate::util::play_profiles::OptionsMenuVisibility,
+    /// Resolved menu visibility governing Options, Pause, and Esc menus.
+    menu_plan: crate::util::play_profiles::MenuPlan,
+    /// Whether any mod is installed or active (shows the Mods button in Simple).
+    has_installed_mods: bool,
     pending_update_check: bool,
     /// The controls on the GUI tree: hit tests, captures, hover, the open
     /// list and the status help.
@@ -2011,7 +2019,8 @@ impl OptionsDialogState {
             pending_events: Vec::new(),
             pending_result: None,
             category: Category::ALL[0],
-            launcher_options_visible: crate::util::play_profiles::OptionsMenuVisibility::all(),
+            menu_plan: crate::util::play_profiles::MenuPlan::full(),
+            has_installed_mods: true,
             pending_update_check: false,
             shell: shell::ShellGui::default(),
         }
@@ -2023,17 +2032,24 @@ impl OptionsDialogState {
         self.language = language;
     }
 
-    /// Optional Main Menu → Options pages and controls shown under the active Play Profile.
-    pub fn launcher_options_visible(&self) -> crate::util::play_profiles::OptionsMenuVisibility {
-        self.launcher_options_visible
+    /// Resolved menu visibility governing Options, Pause, and Esc menus.
+    pub fn menu_plan(&self) -> crate::util::play_profiles::MenuPlan {
+        self.menu_plan
     }
 
-    /// Set which optional Main Menu → Options pages and controls are shown.
-    pub fn set_launcher_options_visible(
-        &mut self,
-        visible: crate::util::play_profiles::OptionsMenuVisibility,
-    ) {
-        self.launcher_options_visible = visible;
+    /// Update the resolved menu visibility governing Options, Pause, and Esc menus.
+    pub fn set_menu_plan(&mut self, plan: crate::util::play_profiles::MenuPlan) {
+        self.menu_plan = plan;
+    }
+
+    /// Whether any mod is installed or active (used to show `Mods` in Simple mode).
+    pub fn has_installed_mods(&self) -> bool {
+        self.has_installed_mods
+    }
+
+    /// Update whether any mod is installed or active.
+    pub fn set_has_installed_mods(&mut self, has_mods: bool) {
+        self.has_installed_mods = has_mods;
     }
 
     /// What the Output Device list offers: the playback devices, the name of

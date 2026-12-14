@@ -717,6 +717,7 @@ impl App {
         if next == InGameMenuState::GameControls {
             crate::app::input::pause_menu::open_controls(
                 platform,
+                config,
                 &renderer.performance_overlay,
                 frontend.chrome.shell_route(),
                 &match_state.session,

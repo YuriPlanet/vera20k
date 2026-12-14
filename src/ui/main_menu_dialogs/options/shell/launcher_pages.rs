@@ -3,35 +3,35 @@ use crate::ui::main_menu_dialogs::options::{
     HAS_AUDIO_OUTPUT, HAS_GRAPHICS_API, HAS_HD_MAP_PREVIEWS, HAS_VSYNC,
 };
 use crate::ui::shell::geom::{SDBTNANM_CELL_H, SDBTNANM_CELL_W_NARROW};
-use crate::util::play_profiles::{OptionsControlKey, OptionsMenuVisibility};
+use crate::util::play_profiles::{MenuPlan, OptionsControlKey, SystemElement};
 use LauncherCheckboxId as Check;
 use LauncherComboId as Combo;
 use LauncherTrackbarId as Slider;
 
-fn general_setting_visible(setting: Setting, visible: OptionsMenuVisibility) -> bool {
+fn general_setting_visible(setting: Setting, plan: MenuPlan) -> bool {
     match setting {
         Setting::List(Combo::Language) => true,
-        Setting::List(Combo::Font) => visible.contains(OptionsControlKey::Font),
-        Setting::List(Combo::HdLook) => visible.contains(OptionsControlKey::HdLook),
+        Setting::List(Combo::Font) => plan.shows_option(OptionsControlKey::Font),
+        Setting::List(Combo::HdLook) => plan.shows_option(OptionsControlKey::HdLook),
         Setting::Checkbox(Check::YrOriginalStyle) => {
-            visible.contains(OptionsControlKey::YrOriginalStyle)
+            plan.shows_option(OptionsControlKey::YrOriginalStyle)
         }
         Setting::Checkbox(Check::RenderInterpolation) => {
-            visible.contains(OptionsControlKey::RenderInterpolation)
+            plan.shows_option(OptionsControlKey::RenderInterpolation)
         }
         Setting::Checkbox(Check::SmoothOnlineMenus) => {
-            visible.contains(OptionsControlKey::SmoothOnlineMenus)
+            plan.shows_option(OptionsControlKey::SmoothOnlineMenus)
         }
         Setting::Checkbox(Check::WideMainMenu) => {
-            visible.contains(OptionsControlKey::WideMainMenu)
+            plan.shows_option(OptionsControlKey::WideMainMenu)
         }
         Setting::Checkbox(Check::HdMapPreviews) => {
-            visible.contains(OptionsControlKey::HdMapPreviews)
+            plan.shows_option(OptionsControlKey::HdMapPreviews)
         }
-        Setting::Checkbox(Check::VeraIcon) => visible.contains(OptionsControlKey::VeraIcon),
-        Setting::Checkbox(Check::SkipIntro) => visible.contains(OptionsControlKey::SkipIntro),
+        Setting::Checkbox(Check::VeraIcon) => plan.shows_option(OptionsControlKey::VeraIcon),
+        Setting::Checkbox(Check::SkipIntro) => plan.shows_option(OptionsControlKey::SkipIntro),
         Setting::Checkbox(Check::ShowStringKeys) => {
-            visible.contains(OptionsControlKey::ShowStringKeys)
+            plan.shows_option(OptionsControlKey::ShowStringKeys)
         }
         _ => true,
     }
@@ -41,7 +41,8 @@ pub(super) fn controls(
     category: Category,
     panel: &menu_page::MenuPageLayout,
     wide: Option<&WideColumns>,
-    visible: OptionsMenuVisibility,
+    plan: MenuPlan,
+    has_mods: bool,
     px: impl Fn(RectPx) -> RectPx,
 ) -> Option<Vec<(Control, RectPx)>> {
     use LauncherButton::{Category as Link, Exit};
@@ -64,18 +65,20 @@ pub(super) fn controls(
                 column(CATEGORY_BUTTONS[slot], button);
                 slot += 1;
             };
-            if visible.contains(OptionsControlKey::EnhancementsPage) {
+            if plan.shows_option(OptionsControlKey::EnhancementsPage) {
                 next_slot(Link(Category::Enhancements));
             }
-            if visible.contains(OptionsControlKey::ExperimentalPage) {
+            if plan.shows_option(OptionsControlKey::ExperimentalPage) {
                 next_slot(Link(Category::Experimental));
             }
-            if visible.contains(OptionsControlKey::ExtensionsPage) {
+            if plan.shows_option(OptionsControlKey::ExtensionsPage) {
                 next_slot(Link(Category::Extensions));
             }
-            next_slot(Link(Category::General));
+            if plan.shows_general_page() {
+                next_slot(Link(Category::General));
+            }
             next_slot(Exit(Profiles));
-            if HAS_MODS {
+            if show_mods_button(plan, has_mods) {
                 let rail = panel.right_panel;
                 let rect =
                     rail.row_cell(rail.tile_count - 2, SDBTNANM_CELL_W_NARROW, SDBTNANM_CELL_H);
@@ -95,15 +98,17 @@ pub(super) fn controls(
         let settings: Vec<Setting> = category
             .settings()
             .into_iter()
-            .filter(|setting| general_setting_visible(*setting, visible))
+            .filter(|setting| general_setting_visible(*setting, plan))
             .collect();
         let end = page_rows(&mut controls, &settings, FIRST_ROW, &px);
-        controls.extend(page_button(category, end, px));
+        if plan.shows_system(SystemElement::CheckForUpdates) {
+            controls.extend(page_button(category, end, px));
+        }
         return Some(controls);
     }
     let mut row = |control, rect| controls.push((control, px(rect)));
     if let (Category::LauncherMain, Some(columns)) = (category, wide) {
-        columns.main(visible, &mut row);
+        columns.main(plan, &mut row);
         return Some(controls);
     }
     match category {
@@ -114,37 +119,53 @@ pub(super) fn controls(
             slider(&mut row, Slider::Detail, x, 67, 181);
             combo(&mut row, Combo::Zoom, right, 67);
             check(&mut row, Check::FullScreen, x, 128);
-            if HAS_VSYNC {
+            let show_language_here = plan.shows_main_page_language();
+            let show_display_device =
+                HAS_VSYNC && plan.shows_system(SystemElement::DisplayDevice);
+            let show_graphics_api =
+                HAS_GRAPHICS_API && plan.shows_system(SystemElement::GraphicsApi);
+            if show_language_here {
+                combo(&mut row, Combo::Language, right, 125);
+            } else if show_display_device {
                 combo(&mut row, Combo::Display, right, 125);
-                check(&mut row, Check::VSync, x, 152);
             }
-            if HAS_GRAPHICS_API {
+            if show_graphics_api {
                 combo(&mut row, Combo::GraphicsApi, right, 180);
             }
-            check(&mut row, Check::LockCursor, x, 176);
-            let mut display_extra_y = 200;
-            if visible.contains(OptionsControlKey::OriginalShape) {
-                check(&mut row, Check::OriginalShape, x, display_extra_y);
-                display_extra_y += 22;
+            let mut left_y = 152;
+            if HAS_VSYNC && plan.shows_system(SystemElement::VSync) {
+                check(&mut row, Check::VSync, x, left_y);
+                left_y += 24;
             }
-            if visible.contains(OptionsControlKey::RenderInterpolation) {
-                // On Windows `Combo::GraphicsApi` spans x=352..532, y=180..225; keep
-                // the full-width RenderInterpolation checkbox clear of its face.
-                let interp_y = if HAS_GRAPHICS_API {
-                    display_extra_y.max(225)
+            if plan.shows_system(SystemElement::LockCursor) {
+                check(&mut row, Check::LockCursor, x, left_y);
+                left_y += 24;
+            }
+            if plan.shows_option(OptionsControlKey::OriginalShape) {
+                check(&mut row, Check::OriginalShape, x, left_y);
+                left_y += 22;
+            }
+            if plan.shows_option(OptionsControlKey::RenderInterpolation) {
+                // RenderInterpolation spans both columns (width 390); keep it
+                // clear of GraphicsApi (y=180..225) and Language/Display (y=125..176).
+                let right_clear_y = if show_graphics_api {
+                    225
+                } else if show_language_here || show_display_device {
+                    176
                 } else {
-                    display_extra_y
+                    152
                 };
+                let interp_y = left_y.max(right_clear_y);
                 check_with_width(&mut row, Check::RenderInterpolation, x, interp_y, 390);
             }
 
             section(&mut row, Category::Gameplay, 243);
             let mut gameplay_extra_y = 271;
-            if visible.contains(OptionsControlKey::ShiftQueue) {
+            if plan.shows_option(OptionsControlKey::ShiftQueue) {
                 check(&mut row, Check::ShiftQueue, x, gameplay_extra_y);
                 gameplay_extra_y += 27;
             }
-            if visible.contains(OptionsControlKey::BuildingProductionQueue) {
+            if plan.shows_option(OptionsControlKey::BuildingProductionQueue) {
                 check(&mut row, Check::BuildingProductionQueue, x, gameplay_extra_y);
             }
             slider(&mut row, Slider::Difficulty, right, 266, 181);
@@ -154,16 +175,18 @@ pub(super) fn controls(
             check(&mut row, Check::TargetLines, x, 380);
             check(&mut row, Check::ShowHidden, x, 404);
             slider(&mut row, Slider::Scroll, right, 357, 181);
+            check_with_width(&mut row, Check::ShowAllVeraOptions, right, 404, 240);
 
             section(&mut row, Category::Audio, 440);
-            // VERA's Output Device list stands above the volumes, which move
-            // down from retail's 473/495 to make room for it.
-            let volumes_y = if HAS_AUDIO_OUTPUT {
-                combo(&mut row, Combo::AudioOutput, x, 458);
-                510
-            } else {
-                473
-            };
+            // VERA's Output Device list stands above the volumes when shown,
+            // shifting them down from retail's 473/495 to make room for it.
+            let volumes_y =
+                if HAS_AUDIO_OUTPUT && plan.shows_system(SystemElement::AudioOutput) {
+                    combo(&mut row, Combo::AudioOutput, x, 458);
+                    510
+                } else {
+                    473
+                };
             for (index, id) in [Slider::Score, Slider::Sound, Slider::Voice]
                 .into_iter()
                 .enumerate()
@@ -382,14 +405,17 @@ impl WideColumns {
     }
 
     /// The main page's controls, each once, as the 4:3 page has them.
-    fn main(&self, visible: OptionsMenuVisibility, row: &mut impl FnMut(Control, RectPx)) {
+    fn main(&self, plan: MenuPlan, row: &mut impl FnMut(Control, RectPx)) {
         let [display, game, audio] = self.0;
         let y = wide_heading(row, Category::Display, display, WIDE_TOP);
         slider(row, Slider::Detail, display, y, 181);
         let lists = [
             Some(Combo::Zoom),
-            HAS_VSYNC.then_some(Combo::Display),
-            HAS_GRAPHICS_API.then_some(Combo::GraphicsApi),
+            plan.shows_main_page_language().then_some(Combo::Language),
+            (HAS_VSYNC && plan.shows_system(SystemElement::DisplayDevice))
+                .then_some(Combo::Display),
+            (HAS_GRAPHICS_API && plan.shows_system(SystemElement::GraphicsApi))
+                .then_some(Combo::GraphicsApi),
         ];
         let mut y = y + WIDE_ROW_H;
         for id in lists.into_iter().flatten() {
@@ -398,13 +424,12 @@ impl WideColumns {
         }
         let boxes = [
             Some(Check::FullScreen),
-            HAS_VSYNC.then_some(Check::VSync),
-            Some(Check::LockCursor),
-            visible
-                .contains(OptionsControlKey::OriginalShape)
+            (HAS_VSYNC && plan.shows_system(SystemElement::VSync)).then_some(Check::VSync),
+            plan.shows_system(SystemElement::LockCursor)
+                .then_some(Check::LockCursor),
+            plan.shows_option(OptionsControlKey::OriginalShape)
                 .then_some(Check::OriginalShape),
-            visible
-                .contains(OptionsControlKey::RenderInterpolation)
+            plan.shows_option(OptionsControlKey::RenderInterpolation)
                 .then_some(Check::RenderInterpolation),
         ];
         wide_boxes(row, boxes.into_iter().flatten(), display, y);
@@ -412,21 +437,24 @@ impl WideColumns {
         let y = wide_heading(row, Category::Gameplay, game, WIDE_TOP);
         slider(row, Slider::Difficulty, game, y, 181);
         let boxes = [
-            visible
-                .contains(OptionsControlKey::ShiftQueue)
+            plan.shows_option(OptionsControlKey::ShiftQueue)
                 .then_some(Check::ShiftQueue),
-            visible
-                .contains(OptionsControlKey::BuildingProductionQueue)
+            plan.shows_option(OptionsControlKey::BuildingProductionQueue)
                 .then_some(Check::BuildingProductionQueue),
         ];
         let y = wide_boxes(row, boxes.into_iter().flatten(), game, y + WIDE_ROW_H) + WIDE_SECTION_GAP;
         let y = wide_heading(row, Category::Interface, game, y);
         slider(row, Slider::Scroll, game, y, 181);
-        let boxes = [Check::Tooltips, Check::TargetLines, Check::ShowHidden];
+        let boxes = [
+            Check::Tooltips,
+            Check::TargetLines,
+            Check::ShowHidden,
+            Check::ShowAllVeraOptions,
+        ];
         wide_boxes(row, boxes, game, y + WIDE_ROW_H);
 
         let mut y = wide_heading(row, Category::Audio, audio, WIDE_TOP);
-        if HAS_AUDIO_OUTPUT {
+        if HAS_AUDIO_OUTPUT && plan.shows_system(SystemElement::AudioOutput) {
             combo(row, Combo::AudioOutput, audio, y);
             y += WIDE_ROW_H;
         }

@@ -1270,20 +1270,20 @@ impl MoviesCapture {
                         // in on its page (`handle_launcher_options_mouse`).
                         {
                             let owners = host.owners_mut();
-                            let visible = if let Some(dialog) =
+                            let (plan, has_mods) = if let Some(dialog) =
                                 owners.frontend.main_menu.options_dialog_mut()
                             {
                                 if !crate::ui::main_menu_dialogs::options::shell::launcher_category_visible(
                                     category,
-                                    dialog.launcher_options_visible(),
+                                    dialog.menu_plan(),
                                 ) {
-                                    dialog.set_launcher_options_visible(
-                                        crate::util::play_profiles::OptionsMenuVisibility::all(),
+                                    dialog.set_menu_plan(
+                                        crate::util::play_profiles::MenuPlan::full(),
                                     );
                                 }
-                                dialog.launcher_options_visible()
+                                (dialog.menu_plan(), dialog.has_installed_mods())
                             } else {
-                                crate::util::play_profiles::OptionsMenuVisibility::all()
+                                (crate::util::play_profiles::MenuPlan::full(), true)
                             };
                             let layout =
                                 crate::app::frontend::shell_layout::launcher_options_layout(
@@ -1292,7 +1292,8 @@ impl MoviesCapture {
                                     owners.frontend.chrome.screen(),
                                     owners.settings,
                                     showing,
-                                    visible,
+                                    plan,
+                                    has_mods,
                                 );
                             let rect = layout
                                 .button_rect(LauncherButton::Category(category))
@@ -1581,21 +1582,25 @@ impl MoviesCapture {
                     };
                     {
                         let owners = host.owners_mut();
-                        let visible = owners
-                            .frontend
-                            .main_menu
-                            .options_dialog()
-                            .map(|dialog| dialog.launcher_options_visible())
-                            .unwrap_or_else(
-                                crate::util::play_profiles::OptionsMenuVisibility::all,
-                            );
+                        let (plan, has_mods) = if let Some(dialog) =
+                            owners.frontend.main_menu.options_dialog_mut()
+                        {
+                            if result == LauncherParentResult::Mods && !dialog.has_installed_mods()
+                            {
+                                dialog.set_has_installed_mods(true);
+                            }
+                            (dialog.menu_plan(), dialog.has_installed_mods())
+                        } else {
+                            (crate::util::play_profiles::MenuPlan::full(), true)
+                        };
                         let layout = crate::app::frontend::shell_layout::launcher_options_layout(
                             owners.platform,
                             owners.renderer,
                             owners.frontend.chrome.screen(),
                             owners.settings,
                             showing,
-                            visible,
+                            plan,
+                            has_mods,
                         );
                         let rect = layout
                             .button_rect(LauncherButton::Exit(result))

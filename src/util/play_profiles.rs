@@ -155,8 +155,45 @@ pub enum SettingScope {
     Skirmish,
 }
 
+/// Player-controlled menu complexity level stored in `[VERA] MenuLevel=`.
+///
+/// Play Profiles and mods can layer feature groups or individual pins on top,
+/// but only the player's `Show all VERA options` checkbox changes this level.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum MenuLevel {
+    /// Uncluttered retail-style menus out of the box, with profile overlays on top.
+    #[default]
+    Simple,
+    /// Every VERA20k page, hardware control, and power-user tool shown.
+    Full,
+}
+
+impl MenuLevel {
+    pub const fn ini_value(self) -> &'static str {
+        match self {
+            Self::Simple => "Simple",
+            Self::Full => "Full",
+        }
+    }
+
+    pub fn from_ini_value(raw: &str) -> Self {
+        if raw.trim().eq_ignore_ascii_case("full") {
+            Self::Full
+        } else {
+            Self::Simple
+        }
+    }
+
+    pub const fn is_full(self) -> bool {
+        matches!(self, Self::Full)
+    }
+}
+
+/// Maximum number of entries accepted in any one `visible` JSON array.
+pub const MAX_VISIBLE_ENTRIES: usize = 128;
+
 /// Controls that can be pinned/shown inside the Skirmish Game Options popup.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum SkirmishControlKey {
     SuperweaponLimit,
     TechLevel,
@@ -251,6 +288,48 @@ impl SkirmishControlKey {
             self,
             Self::SuperweaponLimit | Self::TechLevel | Self::UpgradeCrateLimit
         )
+    }
+
+    pub const fn label_key(self) -> &'static str {
+        match self {
+            Self::SuperweaponLimit => "VERA:SuperweaponLimit",
+            Self::TechLevel => "VERA:TechLevel",
+            Self::UpgradeCrateLimit => "VERA:UpgradeCrateLimit",
+            Self::Bases => "VERA:Bases",
+            Self::FogOfWar => "VERA:FogOfWar",
+            Self::MultiEngineer => "VERA:MultiEngineer",
+            Self::HarvesterTruce => "VERA:HarvesterTruce",
+            Self::NoHarvesterAutoAttack => "VERA:NoHarvesterAutoAttack",
+            Self::TerrainDeformation => "VERA:TerrainDeformation",
+            Self::SkirmishCheats => "VERA:SkirmishCheats",
+            Self::ExtraUpgradeCrates => "VERA:ExtraUpgradeCrates",
+            Self::FixOriginalBugs => "VERA:FixOriginalBugs",
+            Self::Pathfinding => "VERA:Pathfinding",
+            Self::OriginalAi => "VERA:OriginalAI",
+            Self::BuildingProductionQueue => "VERA:BuildingProductionQueue",
+            Self::AutoRepair => "VERA:AutoRepair",
+        }
+    }
+
+    pub const fn help_key(self) -> &'static str {
+        match self {
+            Self::SuperweaponLimit => "VERA:SuperweaponLimitHelp",
+            Self::TechLevel => "VERA:TechLevelHelp",
+            Self::UpgradeCrateLimit => "VERA:UpgradeCrateLimitHelp",
+            Self::Bases => "VERA:BasesHelp",
+            Self::FogOfWar => "VERA:FogOfWarHelp",
+            Self::MultiEngineer => "VERA:MultiEngineerHelp",
+            Self::HarvesterTruce => "VERA:HarvesterTruceHelp",
+            Self::NoHarvesterAutoAttack => "VERA:NoHarvesterAutoAttackHelp",
+            Self::TerrainDeformation => "VERA:TerrainDeformationHelp",
+            Self::SkirmishCheats => "VERA:SkirmishCheatsHelp",
+            Self::ExtraUpgradeCrates => "VERA:ExtraUpgradeCratesHelp",
+            Self::FixOriginalBugs => "VERA:FixOriginalBugsHelp",
+            Self::Pathfinding => "VERA:PathfindingHelp",
+            Self::OriginalAi => "VERA:OriginalAIHelp",
+            Self::BuildingProductionQueue => "VERA:BuildingProductionQueueHelp",
+            Self::AutoRepair => "VERA:AutoRepairHelp",
+        }
     }
 }
 
@@ -406,111 +485,665 @@ impl OptionsControlKey {
     }
 }
 
-/// Compact bitset of visible [`OptionsControlKey`] items for Main Menu → Options.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct OptionsMenuVisibility(u32);
+/// Optional Skirmish Setup screen helper controls outside the retail layout.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum LobbyElement {
+    /// Quick Team Setup dropdown.
+    TeamMenu,
+    /// Bulk Seat Actions dropdown.
+    SeatMenu,
+    /// Quick Profile Switcher dropdown on Skirmish Setup.
+    ProfileMenu,
+    /// Saved Skirmish Setups button.
+    Setups,
+    /// Wide Skirmish Switch Layout button.
+    LayoutSwitch,
+}
 
-impl Default for OptionsMenuVisibility {
-    fn default() -> Self {
-        Self::default_visible()
+impl LobbyElement {
+    pub const ALL: [Self; 5] = [
+        Self::TeamMenu,
+        Self::SeatMenu,
+        Self::ProfileMenu,
+        Self::Setups,
+        Self::LayoutSwitch,
+    ];
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::TeamMenu => "TeamMenu",
+            Self::SeatMenu => "SeatMenu",
+            Self::ProfileMenu => "ProfileMenu",
+            Self::Setups => "Setups",
+            Self::LayoutSwitch => "LayoutSwitch",
+        }
+    }
+
+    pub fn parse(token: &str) -> Option<Self> {
+        let trimmed = token.trim();
+        Self::ALL
+            .into_iter()
+            .find(|key| key.as_str().eq_ignore_ascii_case(trimmed))
+    }
+
+    pub const fn label_key(self) -> &'static str {
+        match self {
+            Self::TeamMenu => "VERA:QuickTeamSetup",
+            Self::SeatMenu => "VERA:BulkSeatActions",
+            Self::ProfileMenu => "VERA:SkirmishProfileMenu",
+            Self::Setups => "VERA:Setups",
+            Self::LayoutSwitch => "VERA:SwitchLayout",
+        }
+    }
+
+    pub const fn help_key(self) -> &'static str {
+        match self {
+            Self::TeamMenu => "VERA:QuickTeamSetupHelp",
+            Self::SeatMenu => "VERA:BulkSeatActionsHelp",
+            Self::ProfileMenu => "VERA:SkirmishProfileMenuHelp",
+            Self::Setups => "VERA:SetupsHelp",
+            Self::LayoutSwitch => "VERA:SwitchLayoutHelp",
+        }
     }
 }
 
-impl OptionsMenuVisibility {
-    pub const fn empty() -> Self {
-        Self(0)
-    }
+/// Optional hardware, window, and updater controls on Main Menu Options and the Esc menu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum SystemElement {
+    DisplayDevice,
+    VSync,
+    GraphicsApi,
+    LockCursor,
+    AudioOutput,
+    CheckForUpdates,
+    PerformanceStats,
+    SetWindowSize,
+}
 
-    pub const fn default_visible() -> Self {
-        Self::from_slice(&OptionsControlKey::DEFAULT_VISIBLE)
-    }
+impl SystemElement {
+    pub const ALL: [Self; 8] = [
+        Self::DisplayDevice,
+        Self::VSync,
+        Self::GraphicsApi,
+        Self::LockCursor,
+        Self::AudioOutput,
+        Self::CheckForUpdates,
+        Self::PerformanceStats,
+        Self::SetWindowSize,
+    ];
 
-    pub const fn classic_visible() -> Self {
-        Self::from_slice(&OptionsControlKey::CLASSIC_VISIBLE)
-    }
-
-    pub const fn all() -> Self {
-        Self::from_slice(&OptionsControlKey::ALL)
-    }
-
-    pub const fn from_slice(mut keys: &[OptionsControlKey]) -> Self {
-        let mut bits = 0u32;
-        while let [first, rest @ ..] = keys {
-            bits |= first.bit();
-            keys = rest;
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::DisplayDevice => "DisplayDevice",
+            Self::VSync => "VSync",
+            Self::GraphicsApi => "GraphicsApi",
+            Self::LockCursor => "LockCursor",
+            Self::AudioOutput => "AudioOutput",
+            Self::CheckForUpdates => "CheckForUpdates",
+            Self::PerformanceStats => "PerformanceStats",
+            Self::SetWindowSize => "SetWindowSize",
         }
-        Self(bits)
     }
 
-    pub const fn contains(self, key: OptionsControlKey) -> bool {
-        (self.0 & key.bit()) != 0
+    pub fn parse(token: &str) -> Option<Self> {
+        let trimmed = token.trim();
+        Self::ALL
+            .into_iter()
+            .find(|key| key.as_str().eq_ignore_ascii_case(trimmed))
     }
 
-    pub fn insert(&mut self, key: OptionsControlKey) {
-        self.0 |= key.bit();
+    pub const fn label_key(self) -> &'static str {
+        match self {
+            Self::DisplayDevice => "VERA:Display",
+            Self::VSync => "VERA:VSync",
+            Self::GraphicsApi => "VERA:GraphicsApi",
+            Self::LockCursor => "VERA:LockCursor",
+            Self::AudioOutput => "VERA:AudioOutput",
+            Self::CheckForUpdates => "VERA:CheckForUpdates",
+            Self::PerformanceStats => "VERA:PerformanceStats",
+            Self::SetWindowSize => "VERA:SetWindowSize",
+        }
     }
 
-    pub const fn with(self, key: OptionsControlKey) -> Self {
-        Self(self.0 | key.bit())
+    pub const fn help_key(self) -> &'static str {
+        match self {
+            Self::DisplayDevice => "VERA:DisplayHelp",
+            Self::VSync => "VERA:VSyncHelp",
+            Self::GraphicsApi => "VERA:GraphicsApiHelp",
+            Self::LockCursor => "VERA:LockCursorHelp",
+            Self::AudioOutput => "VERA:AudioOutputHelp",
+            Self::CheckForUpdates => "VERA:CheckForUpdatesHelp",
+            Self::PerformanceStats => "VERA:PerformanceStatsHelp",
+            Self::SetWindowSize => "VERA:SetWindowSizeHelp",
+        }
+    }
+}
+
+/// Optional extra controls inside the in-game pause menu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum BattleElement {
+    /// VERA20k's extra in-game settings tabs (Display, Gameplay, General, Interface, Mouse).
+    SettingsTabs,
+    /// In-game Edit Layout button.
+    EditLayout,
+    /// In-game Experimental shortcut button.
+    ExperimentalLink,
+}
+
+impl BattleElement {
+    pub const ALL: [Self; 3] = [
+        Self::SettingsTabs,
+        Self::EditLayout,
+        Self::ExperimentalLink,
+    ];
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::SettingsTabs => "SettingsTabs",
+            Self::EditLayout => "EditLayout",
+            Self::ExperimentalLink => "ExperimentalLink",
+        }
     }
 
-    pub const fn union(self, other: Self) -> Self {
-        Self(self.0 | other.0)
+    pub fn parse(token: &str) -> Option<Self> {
+        let trimmed = token.trim();
+        Self::ALL
+            .into_iter()
+            .find(|key| key.as_str().eq_ignore_ascii_case(trimmed))
+    }
+
+    pub const fn label_key(self) -> &'static str {
+        match self {
+            Self::SettingsTabs => "VERA:BattleSettingsTabs",
+            Self::EditLayout => "VERA:LayoutEdit",
+            Self::ExperimentalLink => "VERA:Experimental",
+        }
+    }
+
+    pub const fn help_key(self) -> &'static str {
+        match self {
+            Self::SettingsTabs => "VERA:BattleSettingsTabsHelp",
+            Self::EditLayout => "VERA:EditLayoutHelp",
+            Self::ExperimentalLink => "VERA:ExperimentalHelp",
+        }
+    }
+}
+
+/// One optional UI page or control governed by [`MenuPlan`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum UiElement {
+    Rule(SkirmishControlKey),
+    Options(OptionsControlKey),
+    Lobby(LobbyElement),
+    System(SystemElement),
+    Battle(BattleElement),
+}
+
+impl UiElement {
+    const RULE_SHIFT: u32 = 0;
+    const OPTIONS_SHIFT: u32 = 16;
+    const LOBBY_SHIFT: u32 = 32;
+    const SYSTEM_SHIFT: u32 = 37;
+    const BATTLE_SHIFT: u32 = 45;
+    pub const TOTAL_COUNT: usize = 48;
+
+    /// Canonical list of all 48 optional UI elements across every governed menu.
+    pub const ALL: [Self; Self::TOTAL_COUNT] = [
+        Self::Rule(SkirmishControlKey::SuperweaponLimit),
+        Self::Rule(SkirmishControlKey::TechLevel),
+        Self::Rule(SkirmishControlKey::UpgradeCrateLimit),
+        Self::Rule(SkirmishControlKey::Bases),
+        Self::Rule(SkirmishControlKey::FogOfWar),
+        Self::Rule(SkirmishControlKey::MultiEngineer),
+        Self::Rule(SkirmishControlKey::HarvesterTruce),
+        Self::Rule(SkirmishControlKey::NoHarvesterAutoAttack),
+        Self::Rule(SkirmishControlKey::TerrainDeformation),
+        Self::Rule(SkirmishControlKey::SkirmishCheats),
+        Self::Rule(SkirmishControlKey::ExtraUpgradeCrates),
+        Self::Rule(SkirmishControlKey::FixOriginalBugs),
+        Self::Rule(SkirmishControlKey::Pathfinding),
+        Self::Rule(SkirmishControlKey::OriginalAi),
+        Self::Rule(SkirmishControlKey::BuildingProductionQueue),
+        Self::Rule(SkirmishControlKey::AutoRepair),
+        Self::Options(OptionsControlKey::EnhancementsPage),
+        Self::Options(OptionsControlKey::ExperimentalPage),
+        Self::Options(OptionsControlKey::ExtensionsPage),
+        Self::Options(OptionsControlKey::OriginalShape),
+        Self::Options(OptionsControlKey::RenderInterpolation),
+        Self::Options(OptionsControlKey::ShiftQueue),
+        Self::Options(OptionsControlKey::BuildingProductionQueue),
+        Self::Options(OptionsControlKey::Font),
+        Self::Options(OptionsControlKey::HdLook),
+        Self::Options(OptionsControlKey::YrOriginalStyle),
+        Self::Options(OptionsControlKey::WideMainMenu),
+        Self::Options(OptionsControlKey::SmoothOnlineMenus),
+        Self::Options(OptionsControlKey::HdMapPreviews),
+        Self::Options(OptionsControlKey::VeraIcon),
+        Self::Options(OptionsControlKey::SkipIntro),
+        Self::Options(OptionsControlKey::ShowStringKeys),
+        Self::Lobby(LobbyElement::TeamMenu),
+        Self::Lobby(LobbyElement::SeatMenu),
+        Self::Lobby(LobbyElement::ProfileMenu),
+        Self::Lobby(LobbyElement::Setups),
+        Self::Lobby(LobbyElement::LayoutSwitch),
+        Self::System(SystemElement::DisplayDevice),
+        Self::System(SystemElement::VSync),
+        Self::System(SystemElement::GraphicsApi),
+        Self::System(SystemElement::LockCursor),
+        Self::System(SystemElement::AudioOutput),
+        Self::System(SystemElement::CheckForUpdates),
+        Self::System(SystemElement::PerformanceStats),
+        Self::System(SystemElement::SetWindowSize),
+        Self::Battle(BattleElement::SettingsTabs),
+        Self::Battle(BattleElement::EditLayout),
+        Self::Battle(BattleElement::ExperimentalLink),
+    ];
+
+    pub const fn bit(self) -> u64 {
+        match self {
+            Self::Rule(key) => 1u64 << (Self::RULE_SHIFT + key as u32),
+            Self::Options(key) => 1u64 << (Self::OPTIONS_SHIFT + key as u32),
+            Self::Lobby(key) => 1u64 << (Self::LOBBY_SHIFT + key as u32),
+            Self::System(key) => 1u64 << (Self::SYSTEM_SHIFT + key as u32),
+            Self::Battle(key) => 1u64 << (Self::BATTLE_SHIFT + key as u32),
+        }
+    }
+
+    /// Namespaced wire token for JSON (`"skirmish:FogOfWar"`, `"options:ShiftQueue"`, ...).
+    pub fn to_token(self) -> String {
+        match self {
+            Self::Rule(key) => format!("skirmish:{}", key.as_str()),
+            Self::Options(key) => format!("options:{}", key.as_str()),
+            Self::Lobby(key) => format!("lobby:{}", key.as_str()),
+            Self::System(key) => format!("system:{}", key.as_str()),
+            Self::Battle(key) => format!("battle:{}", key.as_str()),
+        }
+    }
+
+    pub fn parse_token(raw: &str) -> Option<Self> {
+        let trimmed = raw.trim();
+        let (ns, name) = trimmed.split_once(':')?;
+        let ns = ns.trim();
+        let name = name.trim();
+        if ns.eq_ignore_ascii_case("skirmish") {
+            SkirmishControlKey::parse(name).map(Self::Rule)
+        } else if ns.eq_ignore_ascii_case("options") {
+            OptionsControlKey::parse(name).map(Self::Options)
+        } else if ns.eq_ignore_ascii_case("lobby") {
+            LobbyElement::parse(name).map(Self::Lobby)
+        } else if ns.eq_ignore_ascii_case("system") {
+            SystemElement::parse(name).map(Self::System)
+        } else if ns.eq_ignore_ascii_case("battle") {
+            BattleElement::parse(name).map(Self::Battle)
+        } else {
+            None
+        }
+    }
+
+    pub const fn label_key(self) -> &'static str {
+        match self {
+            Self::Rule(key) => key.label_key(),
+            Self::Options(key) => key.label_key(),
+            Self::Lobby(key) => key.label_key(),
+            Self::System(key) => key.label_key(),
+            Self::Battle(key) => key.label_key(),
+        }
+    }
+
+    pub const fn help_key(self) -> &'static str {
+        match self {
+            Self::Rule(key) => key.help_key(),
+            Self::Options(key) => key.help_key(),
+            Self::Lobby(key) => key.help_key(),
+            Self::System(key) => key.help_key(),
+            Self::Battle(key) => key.help_key(),
+        }
+    }
+}
+
+/// Coarse player-facing feature groups that expand into [`UiElement`] bitsets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum FeatureGroup {
+    MatchOptions,
+    VeraRules,
+    LobbyTools,
+    BattleMenu,
+    System,
+    General,
+    Enhancements,
+    Experimental,
+    Extensions,
+}
+
+const MATCH_OPTIONS_ELEMENTS: &[UiElement] = &[
+    UiElement::Rule(SkirmishControlKey::TechLevel),
+    UiElement::Rule(SkirmishControlKey::Bases),
+    UiElement::Rule(SkirmishControlKey::FogOfWar),
+    UiElement::Rule(SkirmishControlKey::MultiEngineer),
+    UiElement::Rule(SkirmishControlKey::HarvesterTruce),
+    UiElement::Rule(SkirmishControlKey::NoHarvesterAutoAttack),
+];
+
+const VERA_RULES_ELEMENTS: &[UiElement] = &[
+    UiElement::Rule(SkirmishControlKey::SuperweaponLimit),
+    UiElement::Rule(SkirmishControlKey::UpgradeCrateLimit),
+    UiElement::Rule(SkirmishControlKey::ExtraUpgradeCrates),
+    UiElement::Rule(SkirmishControlKey::TerrainDeformation),
+    UiElement::Rule(SkirmishControlKey::FixOriginalBugs),
+    UiElement::Rule(SkirmishControlKey::Pathfinding),
+    UiElement::Rule(SkirmishControlKey::OriginalAi),
+    UiElement::Rule(SkirmishControlKey::BuildingProductionQueue),
+    UiElement::Rule(SkirmishControlKey::AutoRepair),
+    UiElement::Rule(SkirmishControlKey::SkirmishCheats),
+];
+
+const LOBBY_TOOLS_ELEMENTS: &[UiElement] = &[
+    UiElement::Lobby(LobbyElement::TeamMenu),
+    UiElement::Lobby(LobbyElement::SeatMenu),
+    UiElement::Lobby(LobbyElement::ProfileMenu),
+    UiElement::Lobby(LobbyElement::Setups),
+    UiElement::Lobby(LobbyElement::LayoutSwitch),
+];
+
+const BATTLE_MENU_ELEMENTS: &[UiElement] = &[
+    UiElement::Battle(BattleElement::SettingsTabs),
+    UiElement::Battle(BattleElement::EditLayout),
+    UiElement::Battle(BattleElement::ExperimentalLink),
+];
+
+const SYSTEM_ELEMENTS: &[UiElement] = &[
+    UiElement::System(SystemElement::DisplayDevice),
+    UiElement::System(SystemElement::VSync),
+    UiElement::System(SystemElement::GraphicsApi),
+    UiElement::System(SystemElement::LockCursor),
+    UiElement::System(SystemElement::AudioOutput),
+    UiElement::System(SystemElement::CheckForUpdates),
+    UiElement::System(SystemElement::PerformanceStats),
+    UiElement::System(SystemElement::SetWindowSize),
+];
+
+const GENERAL_ELEMENTS: &[UiElement] = &[
+    UiElement::Options(OptionsControlKey::Font),
+    UiElement::Options(OptionsControlKey::HdLook),
+    UiElement::Options(OptionsControlKey::YrOriginalStyle),
+    UiElement::Options(OptionsControlKey::WideMainMenu),
+    UiElement::Options(OptionsControlKey::SmoothOnlineMenus),
+    UiElement::Options(OptionsControlKey::HdMapPreviews),
+    UiElement::Options(OptionsControlKey::VeraIcon),
+    UiElement::Options(OptionsControlKey::SkipIntro),
+    UiElement::Options(OptionsControlKey::ShowStringKeys),
+];
+
+const ENHANCEMENTS_ELEMENTS: &[UiElement] = &[
+    UiElement::Options(OptionsControlKey::EnhancementsPage),
+    UiElement::Options(OptionsControlKey::OriginalShape),
+    UiElement::Options(OptionsControlKey::RenderInterpolation),
+    UiElement::Options(OptionsControlKey::ShiftQueue),
+    UiElement::Options(OptionsControlKey::BuildingProductionQueue),
+];
+
+const EXPERIMENTAL_ELEMENTS: &[UiElement] =
+    &[UiElement::Options(OptionsControlKey::ExperimentalPage)];
+
+const EXTENSIONS_ELEMENTS: &[UiElement] =
+    &[UiElement::Options(OptionsControlKey::ExtensionsPage)];
+
+const fn elements_bits(mut elements: &[UiElement]) -> u64 {
+    let mut bits = 0u64;
+    while let [first, rest @ ..] = elements {
+        bits |= first.bit();
+        elements = rest;
+    }
+    bits
+}
+
+impl FeatureGroup {
+    pub const ALL: [Self; 9] = [
+        Self::MatchOptions,
+        Self::VeraRules,
+        Self::LobbyTools,
+        Self::BattleMenu,
+        Self::System,
+        Self::General,
+        Self::Enhancements,
+        Self::Experimental,
+        Self::Extensions,
+    ];
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::MatchOptions => "match-options",
+            Self::VeraRules => "vera-rules",
+            Self::LobbyTools => "lobby-tools",
+            Self::BattleMenu => "battle-menu",
+            Self::System => "system",
+            Self::General => "general",
+            Self::Enhancements => "enhancements",
+            Self::Experimental => "experimental",
+            Self::Extensions => "extensions",
+        }
+    }
+
+    pub fn parse(token: &str) -> Option<Self> {
+        let trimmed = token.trim();
+        Self::ALL
+            .into_iter()
+            .find(|group| group.as_str().eq_ignore_ascii_case(trimmed))
+    }
+
+    pub const fn elements(self) -> &'static [UiElement] {
+        match self {
+            Self::MatchOptions => MATCH_OPTIONS_ELEMENTS,
+            Self::VeraRules => VERA_RULES_ELEMENTS,
+            Self::LobbyTools => LOBBY_TOOLS_ELEMENTS,
+            Self::BattleMenu => BATTLE_MENU_ELEMENTS,
+            Self::System => SYSTEM_ELEMENTS,
+            Self::General => GENERAL_ELEMENTS,
+            Self::Enhancements => ENHANCEMENTS_ELEMENTS,
+            Self::Experimental => EXPERIMENTAL_ELEMENTS,
+            Self::Extensions => EXTENSIONS_ELEMENTS,
+        }
+    }
+
+    pub const fn bits(self) -> u64 {
+        elements_bits(self.elements())
+    }
+
+    pub const fn contains(self, element: UiElement) -> bool {
+        (self.bits() & element.bit()) != 0
+    }
+
+    pub const fn label_key(self) -> &'static str {
+        match self {
+            Self::MatchOptions => "VERA:MenuGroupMatchOptions",
+            Self::VeraRules => "VERA:MenuGroupVeraRules",
+            Self::LobbyTools => "VERA:MenuGroupLobbyTools",
+            Self::BattleMenu => "VERA:MenuGroupBattleMenu",
+            Self::System => "VERA:MenuGroupSystem",
+            Self::General => "VERA:General",
+            Self::Enhancements => "VERA:Enhancements",
+            Self::Experimental => "VERA:Experimental",
+            Self::Extensions => "VERA:ExtensionsOptions",
+        }
+    }
+
+    pub const fn help_key(self) -> &'static str {
+        match self {
+            Self::MatchOptions => "VERA:MenuGroupMatchOptionsHelp",
+            Self::VeraRules => "VERA:MenuGroupVeraRulesHelp",
+            Self::LobbyTools => "VERA:MenuGroupLobbyToolsHelp",
+            Self::BattleMenu => "VERA:MenuGroupBattleMenuHelp",
+            Self::System => "VERA:MenuGroupSystemHelp",
+            Self::General => "VERA:GeneralPageHelp",
+            Self::Enhancements => "VERA:EnhancementsHelp",
+            Self::Experimental => "VERA:ExperimentalHelp",
+            Self::Extensions => "VERA:ExtensionsOptionsHelp",
+        }
+    }
+}
+
+/// Resolved menu visibility across Main Menu Options, Skirmish Setup,
+/// Skirmish Game Options, In-Game Pause Menu, and Front-End Esc Menu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MenuPlan {
+    level: MenuLevel,
+    shown: u64,
+}
+
+impl Default for MenuPlan {
+    fn default() -> Self {
+        Self::simple()
+    }
+}
+
+impl MenuPlan {
+    pub const ALL_BITS: u64 = (1u64 << UiElement::TOTAL_COUNT) - 1;
+    const RULE_BITS: u64 = (1u64 << 16) - 1;
+
+    pub const fn simple() -> Self {
+        Self {
+            level: MenuLevel::Simple,
+            shown: 0,
+        }
+    }
+
+    pub const fn full() -> Self {
+        Self {
+            level: MenuLevel::Full,
+            shown: Self::ALL_BITS,
+        }
+    }
+
+    pub const fn from_level(level: MenuLevel) -> Self {
+        match level {
+            MenuLevel::Simple => Self::simple(),
+            MenuLevel::Full => Self::full(),
+        }
+    }
+
+    /// Resolve a [`MenuPlan`] from the player's [`MenuLevel`] and an ordered
+    /// stack of profile overlays (typically `[&default.visible]` or
+    /// `[&default.visible, &active.visible]`).
+    ///
+    /// Within one layer, `groups` and `show` add elements and `hide` removes
+    /// them; later layers override earlier ones.
+    pub fn resolve(level: MenuLevel, layers: &[&VisibleControls]) -> Self {
+        let mut shown = if level.is_full() { Self::ALL_BITS } else { 0 };
+        for layer in layers {
+            for &group in &layer.groups {
+                shown |= group.bits();
+            }
+            for &element in &layer.show {
+                shown |= element.bit();
+            }
+            for &element in &layer.hide {
+                shown &= !element.bit();
+            }
+        }
+        Self {
+            level,
+            shown: shown & Self::ALL_BITS,
+        }
+    }
+
+    pub const fn level(self) -> MenuLevel {
+        self.level
+    }
+
+    pub const fn shows(self, element: UiElement) -> bool {
+        (self.shown & element.bit()) != 0
+    }
+
+    pub const fn shows_option(self, key: OptionsControlKey) -> bool {
+        self.shows(UiElement::Options(key))
+    }
+
+    pub const fn shows_lobby(self, key: LobbyElement) -> bool {
+        self.shows(UiElement::Lobby(key))
+    }
+
+    pub const fn shows_system(self, key: SystemElement) -> bool {
+        self.shows(UiElement::System(key))
+    }
+
+    pub const fn shows_battle(self, key: BattleElement) -> bool {
+        self.shows(UiElement::Battle(key))
+    }
+
+    /// True when every element in `group` is currently shown.
+    pub const fn shows_group(self, group: FeatureGroup) -> bool {
+        let mask = group.bits();
+        (self.shown & mask) == mask
+    }
+
+    /// True when at least one Skirmish Game Options control is visible.
+    pub const fn shows_any_skirmish_rule(self) -> bool {
+        (self.shown & Self::RULE_BITS) != 0
+    }
+
+    /// True when `Language` sits directly on Main Menu → Options (`LauncherMain`)
+    /// in the slot otherwise occupied by the `Display` monitor selector.
+    pub const fn shows_main_page_language(self) -> bool {
+        !self.shows_system(SystemElement::DisplayDevice)
+    }
+
+    /// True when the `General` button appears on Main Menu → Options' right rail.
+    ///
+    /// Invariant: `shows_main_page_language() || shows_general_page()` is always
+    /// true so `Language` can never become unreachable.
+    pub const fn shows_general_page(self) -> bool {
+        self.shows_system(SystemElement::DisplayDevice)
+            || self.shows_system(SystemElement::CheckForUpdates)
+            || (self.shown & FeatureGroup::General.bits()) != 0
     }
 
     /// Number of optional right-rail subpage buttons (`Enhancements`,
-    /// `Experimental`, `Extensions`) currently shown on `LauncherMain`.
-    pub const fn optional_subpage_count(self) -> u32 {
-        self.contains(OptionsControlKey::EnhancementsPage) as u32
-            + self.contains(OptionsControlKey::ExperimentalPage) as u32
-            + self.contains(OptionsControlKey::ExtensionsPage) as u32
+    /// `Experimental`, `Extensions`, `General`) shown on `LauncherMain`.
+    pub const fn optional_options_subpage_count(self) -> u32 {
+        self.shows_option(OptionsControlKey::EnhancementsPage) as u32
+            + self.shows_option(OptionsControlKey::ExperimentalPage) as u32
+            + self.shows_option(OptionsControlKey::ExtensionsPage) as u32
+            + self.shows_general_page() as u32
     }
-}
 
-/// Map a portable setting key from [`SETTING_SPECS`] to the optional Main Menu
-/// → Options control or subpage that hosts it, if any.
-pub fn options_control_for_setting(key: &str) -> Option<OptionsControlKey> {
-    use OptionsControlKey as O;
-    match key {
-        "OriginalShape" => Some(O::OriginalShape),
-        "RenderInterpolation" => Some(O::RenderInterpolation),
-        "ShiftQueue" => Some(O::ShiftQueue),
-        "BuildingProductionQueue" => Some(O::BuildingProductionQueue),
-        "YROriginalStyle" => Some(O::YrOriginalStyle),
-        "WideMainMenu" => Some(O::WideMainMenu),
-        "SmoothOnlineMenus" => Some(O::SmoothOnlineMenus),
-        "HdMapPreviews" => Some(O::HdMapPreviews),
-        "Sidebar"
-        | "SidebarColumns"
-        | "HealthBars"
-        | "ColorVisionMode"
-        | "HouseColorStrength"
-        | "AutoRepair"
-        | "RightClickOrders"
-        | "HdRadar"
-        | "MinimapBeacons"
-        | "CompactSuperTimers"
-        | "MouseWheelZoom"
-        | "DetailedEvaText"
-        | "GroupedSuperTimers"
-        | "ConvenienceHelp"
-        | "ScrollWheelQueue"
-        | "SkirmishCheats" => Some(O::EnhancementsPage),
-        "SmoothSidebar"
-        | "ExperimentalMaster"
-        | "SidebarSixTabs"
-        | "PerFactoryQueues"
-        | "LeftSupportPowerBar"
-        | "LeftSupportPowerLayout"
-        | "LeftSupportPowerScale"
-        | "LeftSupportPowerNumbers"
-        | "BuildPerimeter" => Some(O::ExperimentalPage),
-        "CommanderFeedback"
-        | "CustomEndGameBanner"
-        | "CustomEndGameScore"
-        | "CustomEndGameMovie"
-        | "OriginalAI" => Some(O::ExtensionsPage),
-        _ => None,
+    /// Force-surface one [`UiElement`] after overlay resolution (e.g. a
+    /// non-standard match rule or Android's touch controls page).
+    pub fn surface_element(&mut self, element: UiElement) {
+        self.shown |= element.bit();
+    }
+
+    /// Force-surface one Skirmish match rule so modified rules are never hidden.
+    pub fn surface_rule(&mut self, key: SkirmishControlKey) {
+        self.surface_element(UiElement::Rule(key));
+    }
+
+    pub const fn with_element(self, element: UiElement) -> Self {
+        Self {
+            level: self.level,
+            shown: (self.shown | element.bit()) & Self::ALL_BITS,
+        }
+    }
+
+    pub const fn without_element(self, element: UiElement) -> Self {
+        Self {
+            level: self.level,
+            shown: self.shown & !element.bit(),
+        }
+    }
+
+    pub const fn with_group(self, group: FeatureGroup) -> Self {
+        Self {
+            level: self.level,
+            shown: (self.shown | group.bits()) & Self::ALL_BITS,
+        }
+    }
+
+    /// Canonical ordered list of visible Skirmish Game Options controls.
+    pub fn skirmish_rules(self) -> Vec<SkirmishControlKey> {
+        SkirmishControlKey::ALL
+            .into_iter()
+            .filter(|&key| self.shows(UiElement::Rule(key)))
+            .collect()
     }
 }
 
@@ -1182,84 +1815,72 @@ pub fn setting_spec(key: &str) -> Option<&'static SettingSpec> {
         .find(|spec| spec.key.eq_ignore_ascii_case(key))
 }
 
-/// Which controls are visible/pinned in menus under this profile.
+/// Additive and subtractive menu visibility overlay carried by a Play Profile.
+///
+/// Layered over the player's `[VERA] MenuLevel=` (`Simple` or `Full`):
+/// - `Default`'s overlay applies under every profile ("your menus").
+/// - Another active profile's overlay layers on top.
+/// - Within one layer, `groups` and `show` add items and `hide` removes them.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct VisibleControls {
-    /// Ordered Skirmish Game Options controls shown in the popup.
-    /// `None` uses [`SkirmishControlKey::DEFAULT_VISIBLE`].
-    pub skirmish_game_options: Option<Vec<SkirmishControlKey>>,
-    /// Optional Main Menu → Options pages and controls shown by this profile.
-    /// `None` uses [`OptionsControlKey::DEFAULT_VISIBLE`].
-    pub options_menu: Option<Vec<OptionsControlKey>>,
+    /// Coarse feature groups shown by this profile.
+    pub groups: BTreeSet<FeatureGroup>,
+    /// Individual UI elements pinned visible by this profile.
+    pub show: BTreeSet<UiElement>,
+    /// Individual UI elements hidden by this profile.
+    pub hide: BTreeSet<UiElement>,
 }
 
 impl VisibleControls {
-    /// Effective ordered list of Skirmish Game Options controls.
-    pub fn effective_skirmish_game_options(&self) -> Vec<SkirmishControlKey> {
-        match &self.skirmish_game_options {
-            Some(list) => list.clone(),
-            None => SkirmishControlKey::DEFAULT_VISIBLE.to_vec(),
-        }
+    pub fn is_empty(&self) -> bool {
+        self.groups.is_empty() && self.show.is_empty() && self.hide.is_empty()
     }
 
-    /// Whether `control` is currently pinned/visible in Skirmish Game Options.
-    pub fn shows_skirmish_control(&self, control: SkirmishControlKey) -> bool {
-        match &self.skirmish_game_options {
-            Some(list) => list.contains(&control),
-            None => SkirmishControlKey::DEFAULT_VISIBLE.contains(&control),
-        }
-    }
-
-    /// Toggle whether `control` is shown in Skirmish Game Options, preserving
-    /// any custom ordering already stored on this profile.
-    pub fn set_skirmish_control_visible(&mut self, control: SkirmishControlKey, visible: bool) {
-        let list = self
-            .skirmish_game_options
-            .get_or_insert_with(|| SkirmishControlKey::DEFAULT_VISIBLE.to_vec());
+    /// Set whether every element in `group` is shown relative to `base_plan`
+    /// (the plan beneath this profile's layer), keeping the overlay minimal.
+    pub fn set_group_visible(&mut self, group: FeatureGroup, base_plan: MenuPlan, visible: bool) {
         if visible {
-            if !list.contains(&control) {
-                list.push(control);
+            for &element in group.elements() {
+                self.hide.remove(&element);
+                self.show.remove(&element);
+            }
+            if base_plan.shows_group(group) {
+                self.groups.remove(&group);
+            } else {
+                self.groups.insert(group);
             }
         } else {
-            list.retain(|each| *each != control);
+            self.groups.remove(&group);
+            for &element in group.elements() {
+                self.show.remove(&element);
+                if base_plan.shows(element) {
+                    self.hide.insert(element);
+                } else {
+                    self.hide.remove(&element);
+                }
+            }
         }
     }
 
-    /// Effective list of optional Main Menu → Options pages and controls.
-    pub fn effective_options_menu(&self) -> Vec<OptionsControlKey> {
-        match &self.options_menu {
-            Some(list) => list.clone(),
-            None => OptionsControlKey::DEFAULT_VISIBLE.to_vec(),
-        }
-    }
-
-    /// Effective bitset of visible optional Main Menu → Options pages and controls.
-    pub fn effective_options_menu_visibility(&self) -> OptionsMenuVisibility {
-        match &self.options_menu {
-            Some(list) => OptionsMenuVisibility::from_slice(list),
-            None => OptionsMenuVisibility::default_visible(),
-        }
-    }
-
-    /// Whether `control` is currently shown in Main Menu → Options.
-    pub fn shows_options_control(&self, control: OptionsControlKey) -> bool {
-        match &self.options_menu {
-            Some(list) => list.contains(&control),
-            None => OptionsControlKey::DEFAULT_VISIBLE.contains(&control),
-        }
-    }
-
-    /// Toggle whether `control` is shown in Main Menu → Options.
-    pub fn set_options_control_visible(&mut self, control: OptionsControlKey, visible: bool) {
-        let list = self
-            .options_menu
-            .get_or_insert_with(|| OptionsControlKey::DEFAULT_VISIBLE.to_vec());
+    /// Set whether one `element` is shown relative to `base_plan`, keeping the
+    /// overlay minimal.
+    pub fn set_element_visible(&mut self, element: UiElement, base_plan: MenuPlan, visible: bool) {
+        let covered_by_own_group = self.groups.iter().any(|group| group.contains(element));
+        let shown_without_pin = base_plan.shows(element) || covered_by_own_group;
         if visible {
-            if !list.contains(&control) {
-                list.push(control);
+            self.hide.remove(&element);
+            if shown_without_pin {
+                self.show.remove(&element);
+            } else {
+                self.show.insert(element);
             }
         } else {
-            list.retain(|each| *each != control);
+            self.show.remove(&element);
+            if shown_without_pin {
+                self.hide.insert(element);
+            } else {
+                self.hide.remove(&element);
+            }
         }
     }
 }
@@ -1335,15 +1956,23 @@ struct WireProfile {
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct WireVisible {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    groups: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    show: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    hide: Vec<String>,
+    /// Legacy v1 field: read into `show` (`skirmish:<Key>`), no longer emitted.
+    #[serde(default, skip_serializing)]
     skirmish_game_options: Option<Vec<String>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Legacy v1 field: read into `show` (`options:<Key>`), no longer emitted.
+    #[serde(default, skip_serializing)]
     options_menu: Option<Vec<String>>,
 }
 
 impl WireVisible {
     fn is_empty(&self) -> bool {
-        self.skirmish_game_options.is_none() && self.options_menu.is_none()
+        self.groups.is_empty() && self.show.is_empty() && self.hide.is_empty()
     }
 }
 
@@ -1725,15 +2354,13 @@ impl PlayProfile {
             built_in_preset: true,
             settings,
             superweapon_limits: Some(BTreeMap::new()),
-            visible: VisibleControls {
-                skirmish_game_options: Some(SkirmishControlKey::CLASSIC_VISIBLE.to_vec()),
-                options_menu: Some(OptionsControlKey::CLASSIC_VISIBLE.to_vec()),
-            },
+            visible: VisibleControls::default(),
             hud_layout: None,
         }
     }
 
-    /// Built-in Skirmish Sandbox starter preset: arcade Skirmish features enabled and pinned.
+    /// Built-in Skirmish Sandbox starter preset: arcade Skirmish features enabled
+    /// with full Skirmish Game Options shown (leaving Main Menu Options clean).
     pub fn skirmish_sandbox_preset() -> Self {
         let mut settings = BTreeMap::new();
         settings.insert("ExtraUpgradeCrates".to_owned(), SettingValue::Bool(true));
@@ -1764,8 +2391,11 @@ impl PlayProfile {
             settings,
             superweapon_limits: Some(BTreeMap::new()),
             visible: VisibleControls {
-                skirmish_game_options: Some(SkirmishControlKey::ALL.to_vec()),
-                options_menu: Some(OptionsControlKey::ALL.to_vec()),
+                groups: [FeatureGroup::MatchOptions, FeatureGroup::VeraRules]
+                    .into_iter()
+                    .collect(),
+                show: BTreeSet::new(),
+                hide: BTreeSet::new(),
             },
             hud_layout: None,
         }
@@ -1891,29 +2521,45 @@ impl PlayProfile {
             out
         });
 
-        let skirmish_game_options = wire.visible.skirmish_game_options.map(|tokens| {
-            let mut out = Vec::new();
-            for token in tokens {
-                if let Some(key) = SkirmishControlKey::parse(&token)
-                    && !out.contains(&key)
-                {
-                    out.push(key);
+        let mut groups = BTreeSet::new();
+        for token in wire.visible.groups.into_iter().take(MAX_VISIBLE_ENTRIES) {
+            if let Some(group) = FeatureGroup::parse(&token) {
+                groups.insert(group);
+            }
+        }
+        let mut show = BTreeSet::new();
+        for token in wire.visible.show.into_iter().take(MAX_VISIBLE_ENTRIES) {
+            if let Some(element) = UiElement::parse_token(&token) {
+                show.insert(element);
+            }
+        }
+        let mut hide = BTreeSet::new();
+        for token in wire.visible.hide.into_iter().take(MAX_VISIBLE_ENTRIES) {
+            if let Some(element) = UiElement::parse_token(&token) {
+                hide.insert(element);
+            }
+        }
+        if let Some(legacy_skirmish) = wire.visible.skirmish_game_options {
+            for token in legacy_skirmish.into_iter().take(MAX_VISIBLE_ENTRIES) {
+                if let Some(key) = SkirmishControlKey::parse(&token) {
+                    let element = UiElement::Rule(key);
+                    if !hide.contains(&element) {
+                        show.insert(element);
+                    }
                 }
             }
-            out
-        });
-
-        let options_menu = wire.visible.options_menu.map(|tokens| {
-            let mut out = Vec::new();
-            for token in tokens {
-                if let Some(key) = OptionsControlKey::parse(&token)
-                    && !out.contains(&key)
-                {
-                    out.push(key);
+        }
+        if let Some(legacy_options) = wire.visible.options_menu {
+            for token in legacy_options.into_iter().take(MAX_VISIBLE_ENTRIES) {
+                if let Some(key) = OptionsControlKey::parse(&token) {
+                    let element = UiElement::Options(key);
+                    if !hide.contains(&element) {
+                        show.insert(element);
+                    }
                 }
             }
-            out
-        });
+        }
+        let visible = VisibleControls { groups, show, hide };
 
         let hud_layout = match wire.hud_layout {
             Some(text) => {
@@ -1930,8 +2576,7 @@ impl PlayProfile {
             && raw_name.is_empty()
             && settings.is_empty()
             && superweapon_limits.is_none()
-            && skirmish_game_options.is_none()
-            && options_menu.is_none()
+            && visible.is_empty()
         {
             return Err(ProfileError::EmptyProfile);
         }
@@ -1951,10 +2596,7 @@ impl PlayProfile {
             built_in_preset: false,
             settings,
             superweapon_limits,
-            visible: VisibleControls {
-                skirmish_game_options,
-                options_menu,
-            },
+            visible,
             hud_layout,
         })
     }
@@ -2111,16 +2753,27 @@ impl PlayProfile {
                 .take(MAX_SUPERWEAPON_LIMIT_ENTRIES)
                 .collect()
         });
-        let skirmish_game_options = self
+        let groups: Vec<String> = self
             .visible
-            .skirmish_game_options
-            .as_ref()
-            .map(|keys| keys.iter().map(|k| k.as_str().to_owned()).collect());
-        let options_menu = self
+            .groups
+            .iter()
+            .take(MAX_VISIBLE_ENTRIES)
+            .map(|group| group.as_str().to_owned())
+            .collect();
+        let show: Vec<String> = self
             .visible
-            .options_menu
-            .as_ref()
-            .map(|keys| keys.iter().map(|k| k.as_str().to_owned()).collect());
+            .show
+            .iter()
+            .take(MAX_VISIBLE_ENTRIES)
+            .map(|element| element.to_token())
+            .collect();
+        let hide: Vec<String> = self
+            .visible
+            .hide
+            .iter()
+            .take(MAX_VISIBLE_ENTRIES)
+            .map(|element| element.to_token())
+            .collect();
         Ok(WireProfile {
             version: FORMAT_VERSION,
             name: sanitize_line(&self.name, MAX_NAME_CHARS),
@@ -2129,8 +2782,11 @@ impl PlayProfile {
             settings,
             superweapon_limits,
             visible: WireVisible {
-                skirmish_game_options,
-                options_menu,
+                groups,
+                show,
+                hide,
+                skirmish_game_options: None,
+                options_menu: None,
             },
             hud_layout: self.hud_layout.clone(),
         })
@@ -2850,77 +3506,142 @@ mod tests {
             unique_copy_name(["Classic YR (Custom)", "Classic YR (Custom 2)"], "Classic YR", "Custom"),
             "Classic YR (Custom 3)"
         );
-        // Preserving imported control order when adding another control.
-        let mut vis = VisibleControls {
-            skirmish_game_options: Some(vec![
-                SkirmishControlKey::Pathfinding,
-                SkirmishControlKey::Bases,
-            ]),
-            options_menu: None,
-        };
-        vis.set_skirmish_control_visible(SkirmishControlKey::FogOfWar, true);
-        assert_eq!(
-            vis.skirmish_game_options,
-            Some(vec![
-                SkirmishControlKey::Pathfinding,
-                SkirmishControlKey::Bases,
-                SkirmishControlKey::FogOfWar,
-            ])
+        // VisibleControls toggles stay minimal against base plans at both Simple and Full.
+        let mut vis = VisibleControls::default();
+        let simple_base = MenuPlan::simple();
+        vis.set_group_visible(FeatureGroup::MatchOptions, simple_base, true);
+        assert!(vis.groups.contains(&FeatureGroup::MatchOptions));
+        assert!(vis.show.is_empty() && vis.hide.is_empty());
+        // Turning off one member of an enabled group records only a hide pin.
+        vis.set_element_visible(
+            UiElement::Rule(SkirmishControlKey::TechLevel),
+            simple_base,
+            false,
         );
-        assert!(vis.effective_options_menu().is_empty());
-        vis.set_options_control_visible(OptionsControlKey::EnhancementsPage, true);
-        vis.set_options_control_visible(OptionsControlKey::WideMainMenu, true);
-        assert!(vis.shows_options_control(OptionsControlKey::EnhancementsPage));
-        assert!(vis.shows_options_control(OptionsControlKey::WideMainMenu));
-        assert!(!vis.shows_options_control(OptionsControlKey::ExperimentalPage));
-        vis.set_options_control_visible(OptionsControlKey::EnhancementsPage, false);
-        assert_eq!(vis.options_menu, Some(vec![OptionsControlKey::WideMainMenu]));
+        let plan = MenuPlan::resolve(MenuLevel::Simple, &[&vis]);
+        assert!(plan.shows(UiElement::Rule(SkirmishControlKey::Bases)));
+        assert!(!plan.shows(UiElement::Rule(SkirmishControlKey::TechLevel)));
+        // Turning the whole group off returns to a clean empty overlay.
+        vis.set_group_visible(FeatureGroup::MatchOptions, simple_base, false);
+        assert!(vis.is_empty());
+
+        // At Full level, hiding a group records only hide pins and restoring clears them.
+        let full_base = MenuPlan::full();
+        vis.set_group_visible(FeatureGroup::LobbyTools, full_base, false);
+        assert!(vis.groups.is_empty() && vis.show.is_empty());
+        assert_eq!(vis.hide.len(), FeatureGroup::LobbyTools.elements().len());
+        let hidden_plan = MenuPlan::resolve(MenuLevel::Full, &[&vis]);
+        assert!(!hidden_plan.shows_group(FeatureGroup::LobbyTools));
+        assert!(hidden_plan.shows_group(FeatureGroup::MatchOptions));
+        vis.set_group_visible(FeatureGroup::LobbyTools, full_base, true);
+        assert!(vis.is_empty());
     }
 
     #[test]
-    fn options_menu_visibility_round_trips_and_matches_presets() {
-        for key in OptionsControlKey::ALL {
-            assert_eq!(OptionsControlKey::parse(key.as_str()), Some(key));
-            assert!(!key.label_key().is_empty());
-            assert!(!key.help_key().is_empty());
+    fn menu_plan_partition_layering_language_invariant_and_legacy_v1_import() {
+        // Every UiElement has a unique bit < TOTAL_COUNT and round-trips its token.
+        let mut seen_bits = 0u64;
+        for element in UiElement::ALL {
+            let bit = element.bit();
+            assert_eq!(bit.count_ones(), 1);
+            assert_eq!(seen_bits & bit, 0, "duplicate bit for {element:?}");
+            seen_bits |= bit;
+            assert_eq!(UiElement::parse_token(&element.to_token()), Some(element));
+            assert!(!element.label_key().is_empty());
+            assert!(!element.help_key().is_empty());
         }
-        assert_eq!(
-            PlayProfile::default_profile()
-                .visible
-                .effective_options_menu_visibility(),
-            OptionsMenuVisibility::default_visible()
-        );
-        assert_eq!(
-            PlayProfile::classic_yr_preset()
-                .visible
-                .effective_options_menu_visibility(),
-            OptionsMenuVisibility::classic_visible()
-        );
-        assert_eq!(
-            PlayProfile::skirmish_sandbox_preset()
-                .visible
-                .effective_options_menu_visibility(),
-            OptionsMenuVisibility::all()
-        );
+        assert_eq!(seen_bits, MenuPlan::ALL_BITS);
 
+        // The 9 FeatureGroups form an exact disjoint partition of all 48 elements.
+        let mut group_union = 0u64;
+        for group in FeatureGroup::ALL {
+            assert_eq!(FeatureGroup::parse(group.as_str()), Some(group));
+            assert!(!group.label_key().is_empty());
+            assert!(!group.help_key().is_empty());
+            assert_eq!(group_union & group.bits(), 0, "overlap in {group:?}");
+            group_union |= group.bits();
+        }
+        assert_eq!(group_union, MenuPlan::ALL_BITS);
+
+        // Simple shows no optional elements and places Language on the main page;
+        // Full shows every element and shows General on the rail.
+        let simple = MenuPlan::simple();
+        assert!(!simple.shows_any_skirmish_rule());
+        assert!(simple.shows_main_page_language());
+        assert!(!simple.shows_general_page());
+        let full = MenuPlan::full();
+        for element in UiElement::ALL {
+            assert!(full.shows(element));
+        }
+        assert!(!full.shows_main_page_language());
+        assert!(full.shows_general_page());
+
+        // Language reachability invariant holds even when pinning only DisplayDevice on Simple.
+        let only_display = MenuPlan::simple().with_element(UiElement::System(SystemElement::DisplayDevice));
+        assert!(!only_display.shows_main_page_language());
+        assert!(only_display.shows_general_page());
+
+        // Built-in presets: Default & Classic YR have empty menu overlays;
+        // Skirmish Sandbox enables MatchOptions + VeraRules only (leaves Main Menu Options clean).
+        assert!(PlayProfile::default_profile().visible.is_empty());
+        assert!(PlayProfile::classic_yr_preset().visible.is_empty());
+        let sandbox_plan = MenuPlan::resolve(
+            MenuLevel::Simple,
+            &[&PlayProfile::skirmish_sandbox_preset().visible],
+        );
+        assert_eq!(sandbox_plan.skirmish_rules(), SkirmishControlKey::ALL.to_vec());
+        assert!(!sandbox_plan.shows_option(OptionsControlKey::EnhancementsPage));
+        assert!(!sandbox_plan.shows_general_page());
+
+        // Layering: Default overlay applies beneath active profile; later layer overrides earlier;
+        // within a layer `hide` beats `show`; `surface_rule` beats `hide`.
+        let default_layer = VisibleControls {
+            groups: [FeatureGroup::MatchOptions].into_iter().collect(),
+            show: BTreeSet::new(),
+            hide: BTreeSet::new(),
+        };
+        let active_layer = VisibleControls {
+            groups: BTreeSet::new(),
+            show: [UiElement::Lobby(LobbyElement::Setups)].into_iter().collect(),
+            hide: [UiElement::Rule(SkirmishControlKey::TechLevel)]
+                .into_iter()
+                .collect(),
+        };
+        let mut layered = MenuPlan::resolve(MenuLevel::Simple, &[&default_layer, &active_layer]);
+        assert!(layered.shows(UiElement::Rule(SkirmishControlKey::FogOfWar)));
+        assert!(!layered.shows(UiElement::Rule(SkirmishControlKey::TechLevel)));
+        assert!(layered.shows_lobby(LobbyElement::Setups));
+        layered.surface_rule(SkirmishControlKey::TechLevel);
+        assert!(layered.shows(UiElement::Rule(SkirmishControlKey::TechLevel)));
+
+        // Legacy v1 `skirmish_game_options` and `options_menu` read cleanly into `show`
+        // and round-trip as `groups`/`show`/`hide` without emitting legacy fields.
         let raw = br#"{
             "version": 1,
             "name": "Options Custom",
             "visible": {
+                "groups": ["lobby-tools", "future-group"],
+                "show": ["battle:EditLayout", "future:Widget"],
+                "hide": ["lobby:ProfileMenu"],
+                "skirmish_game_options": ["TechLevel", "NotReal"],
                 "options_menu": ["EnhancementsPage", "NotReal", "enhancementspage", "WideMainMenu"]
             }
         }"#;
         let parsed = PlayProfile::from_json_bytes(raw).unwrap();
-        assert_eq!(
-            parsed.visible.options_menu,
-            Some(vec![
-                OptionsControlKey::EnhancementsPage,
-                OptionsControlKey::WideMainMenu,
-            ])
-        );
+        assert!(parsed.visible.groups.contains(&FeatureGroup::LobbyTools));
+        assert!(parsed.visible.show.contains(&UiElement::Battle(BattleElement::EditLayout)));
+        assert!(parsed.visible.show.contains(&UiElement::Rule(SkirmishControlKey::TechLevel)));
+        assert!(parsed.visible.show.contains(&UiElement::Options(OptionsControlKey::EnhancementsPage)));
+        assert!(parsed.visible.show.contains(&UiElement::Options(OptionsControlKey::WideMainMenu)));
+        assert!(parsed.visible.hide.contains(&UiElement::Lobby(LobbyElement::ProfileMenu)));
+
+        let exported = parsed.to_json_pretty().unwrap();
+        assert!(!exported.contains("skirmish_game_options"));
+        assert!(!exported.contains("options_menu"));
+
         let code = parsed.to_share_code().unwrap();
         let decoded = PlayProfile::from_share_code(&code).unwrap();
-        assert_eq!(decoded.visible.options_menu, parsed.visible.options_menu);
+        assert_eq!(decoded.visible, parsed.visible);
     }
 
     #[test]
@@ -2974,11 +3695,13 @@ mod tests {
             Some(&SettingValue::Choice("AllUnitsNotFull".to_owned()))
         );
         assert_eq!(
-            parsed.visible.skirmish_game_options,
-            Some(vec![
-                SkirmishControlKey::ExtraUpgradeCrates,
-                SkirmishControlKey::TechLevel,
-            ])
+            parsed.visible.show,
+            [
+                UiElement::Rule(SkirmishControlKey::ExtraUpgradeCrates),
+                UiElement::Rule(SkirmishControlKey::TechLevel),
+            ]
+            .into_iter()
+            .collect()
         );
     }
 
@@ -3196,8 +3919,13 @@ mod tests {
             Some(&SettingValue::Bool(true))
         );
         assert_eq!(
-            shipped.visible.skirmish_game_options,
-            Some(vec![SkirmishControlKey::Bases, SkirmishControlKey::FogOfWar])
+            shipped.visible.show,
+            [
+                UiElement::Rule(SkirmishControlKey::Bases),
+                UiElement::Rule(SkirmishControlKey::FogOfWar),
+            ]
+            .into_iter()
+            .collect()
         );
 
         // Read-only preset cannot be saved over or deleted, and custom ids never collide.
