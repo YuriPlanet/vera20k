@@ -203,6 +203,12 @@ pub struct BrainTuning {
     /// Fortress, an IFV) where that adds to the army's edge, and it builds
     /// and weighs those carriers with the infantry they would carry.
     pub fill_carriers: bool,
+    /// Infantry weighs a seat in a carrier against walking beside it with a
+    /// `Gunner=` carrier (an IFV) firing nothing and the walking infantry
+    /// counted by its speed's share of the carrier's; the factories plan a
+    /// carrier with a crew, and infantry for a free seat, only where it
+    /// boards by that test.
+    pub crew_plan: bool,
     /// Its flying transports (Nighthawks) drop infantry by enemy buildings
     /// where that pays, and it builds them for that alone.
     pub air_drops: bool,
@@ -364,6 +370,7 @@ impl Default for BrainTuning {
             ferry_odds: true,
             finish_crossings: false,
             fill_carriers: true,
+            crew_plan: false,
             air_drops: false,
             drop_lessons: true,
             hidden_army: false,
@@ -449,6 +456,7 @@ impl BrainTuning {
             ferry_odds: section.read_bool("FerryOdds", default.ferry_odds),
             finish_crossings: section.read_bool("FinishCrossings", default.finish_crossings),
             fill_carriers: section.read_bool("FillCarriers", default.fill_carriers),
+            crew_plan: section.read_bool("CrewPlan", default.crew_plan),
             air_drops: section.read_bool("AirDrops", default.air_drops),
             drop_lessons: section.read_bool("DropLessons", default.drop_lessons),
             hidden_army: section.read_bool("HiddenArmy", default.hidden_army),
@@ -871,6 +879,25 @@ mod tests {
             VeraAiRules::adaptive_settings(None)
                 .brain_tuning()
                 .para_drops
+        );
+    }
+
+    /// Weighing a gunner's seat against the carrier's hull is VERA AI's: the
+    /// historical commanders keep the old weighing, so their replays and
+    /// saves stay as they were.
+    #[test]
+    fn crew_plan_is_on_for_vera_ai_only() {
+        assert!(!BrainTuning::default().crew_plan);
+        assert!(!VeraAiRules::built_in().brain_tuning().crew_plan);
+        assert!(
+            VeraAiRules::adaptive_settings(None)
+                .brain_tuning()
+                .crew_plan
+        );
+        assert!(
+            !VeraAiRules::from_text("[VeraAIBrain]\nCrewPlan=no\n")
+                .brain_tuning()
+                .crew_plan
         );
     }
 

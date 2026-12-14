@@ -4074,9 +4074,6 @@ const BOARD_FRAMES: u32 = 900;
 /// home, and out with an attack, where the two must be near each other.
 const BOARD_CELLS: i32 = 30;
 const BOARD_NEAR: i32 = 6;
-/// The least a passenger adds to the army's edge over the enemy, in
-/// thousandths of that edge.
-const BOARD_GAIN: i128 = 1;
 /// Frames a carrier waits at home, once, for the infantry it fires with,
 /// before it goes out without; and how near the rally point it waits, in
 /// cells.
@@ -4254,34 +4251,14 @@ pub(crate) fn repair_need(
 /// `army` with `unit` aboard `carrier`, as its gunner or firing out of it;
 /// false where it does neither.
 fn board(army: &mut Force, profiles: &Profiles, unit: &Own, carrier: &Own) -> bool {
-    let (Some(walking), Some(carrying)) =
-        (profiles.get(unit.type_id), profiles.get(carrier.type_id))
-    else {
-        return false;
-    };
-    if walking.size > carrying.size_limit.max(1) {
-        return false;
-    }
-    if carrying.gunner {
-        let gunner = Part::Gunner(carrier.type_id, unit.type_id);
-        let Some(armed) = profiles.part(gunner) else {
-            return false;
-        };
-        army.remove(Part::Plain(unit.type_id), walking, unit.hp);
-        army.remove(Part::Plain(carrier.type_id), carrying, carrier.hp);
-        army.add_part(gunner, armed, carried_hp(armed, carrying, carrier.hp), 100);
-        true
-    } else if carrying.open_topped {
-        let rider = Part::Rider(carrier.type_id, unit.type_id);
-        let Some(riding) = profiles.part(rider) else {
-            return false;
-        };
-        army.remove(Part::Plain(unit.type_id), walking, unit.hp);
-        army.add_part(rider, riding, carried_hp(riding, carrying, carrier.hp), 100);
-        true
-    } else {
-        false
-    }
+    super::crew_plan::board(
+        army,
+        profiles,
+        unit.type_id,
+        unit.hp,
+        carrier.type_id,
+        carrier.hp,
+    )
 }
 
 /// Infantry boards the carriers it fires from (`FillCarriers=`): a Battle
@@ -4458,14 +4435,30 @@ fn fill_carriers(
                         continue;
                     }
                     tried.push(unit.type_id);
-                    let mut with = army.clone();
-                    if !board(&mut with, profiles, unit, carrier)
-                        || !unit_reaches(sim, profiles, unit, carrier.cell, 2)
-                    {
+                    if !unit_reaches(sim, profiles, unit, carrier.cell, 2) {
                         continue;
                     }
-                    let gain = edge(&with, &enemy, profiles) - current;
-                    if gain * 1000 > current.max(1) * BOARD_GAIN
+                    // With `CrewPlan=`, weighed against it walking beside
+                    // the carrier's hull ([`super::crew_plan::aboard`]).
+                    let weighed = if tuning.crew_plan {
+                        super::crew_plan::aboard(
+                            &army,
+                            &enemy,
+                            profiles,
+                            unit.type_id,
+                            unit.hp,
+                            carrier.type_id,
+                            carrier.hp,
+                        )
+                    } else {
+                        let mut with = army.clone();
+                        board(&mut with, profiles, unit, carrier)
+                            .then(|| (edge(&with, &enemy, profiles) - current, current, with))
+                    };
+                    let Some((gain, against, with)) = weighed else {
+                        continue;
+                    };
+                    if super::crew_plan::gains(gain, against)
                         && best.as_ref().is_none_or(|(top, _, _)| gain > *top)
                     {
                         best = Some((gain, index, with));

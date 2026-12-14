@@ -751,6 +751,26 @@ impl Profile {
         profile
     }
 
+    /// The same unit firing nothing: its armor, health, cost and speed
+    /// alone, and the infantry it runs over.
+    pub(crate) fn hull(&self) -> Self {
+        let mut hull = self.clone();
+        hull.vs_ground = [0; ARMORS];
+        hull.vs_plain = [0; ARMORS];
+        hull.vs_air = [0; ARMORS];
+        hull.sortie = [0; ARMORS];
+        hull.repair = [0; ARMORS];
+        hull.deployed_vs = [0; ARMORS];
+        hull.deployed_vs_air = [0; ARMORS];
+        hull.walking_vs = [0; ARMORS];
+        hull.walking_vs_air = [0; ARMORS];
+        hull.range = 0;
+        hull.ground_range = 0;
+        hull.siege_range = 0;
+        hull.bridge_blow = 0;
+        hull
+    }
+
     pub(crate) fn hits_ground(&self) -> bool {
         self.vs_ground.iter().any(|&value| value > 0)
     }
@@ -833,6 +853,9 @@ pub(crate) struct Profiles {
     /// fires out of each `OpenTopped=` carrier ([`Profile::riding`]).
     gunners: BTreeMap<(InternedId, InternedId), Profile>,
     riders: BTreeMap<(InternedId, InternedId), Profile>,
+    /// Each `Gunner=` carrier's profile as a hull that fires nothing
+    /// ([`Part::Hull`]).
+    hulls: BTreeMap<InternedId, Profile>,
     // Estimate enemy occupants from the pip a player sees. Types with the
     // same pip are indistinguishable, so use one representative for each.
     pub(crate) occupant_by_pip: BTreeMap<u32, InternedId>,
@@ -864,7 +887,11 @@ impl Profiles {
             .collect();
         let mut gunners = BTreeMap::new();
         let mut riders = BTreeMap::new();
+        let mut hulls = BTreeMap::new();
         for &(carrier_id, carrier) in objects.iter().filter(|(_, object)| object.passengers > 0) {
+            if carrier.gunner {
+                hulls.insert(carrier_id, Profile::of(carrier, rules).hull());
+            }
             for &(member_id, member) in &infantry {
                 if carrier.gunner
                     && let Some(profile) = Profile::with_gunner(carrier, member, rules)
@@ -902,6 +929,7 @@ impl Profiles {
             by_type,
             gunners,
             riders,
+            hulls,
             occupant_by_pip,
             focus_fire: true,
             own_fire: 100,
@@ -946,6 +974,7 @@ impl Profiles {
             Part::Plain(type_id) => self.by_type.get(&type_id),
             Part::Gunner(carrier, gunner) => self.gunners.get(&(carrier, gunner)),
             Part::Rider(carrier, rider) => self.riders.get(&(carrier, rider)),
+            Part::Hull(carrier) => self.hulls.get(&carrier),
         }
     }
 }
@@ -965,6 +994,10 @@ pub(crate) enum Part {
     /// its health: its health counts as long as the carrier's does, behind
     /// the carrier's armor.
     Rider(InternedId, InternedId),
+    /// A `Gunner=` carrier as a hull that fires nothing ([`Profile::hull`]):
+    /// where a gunner's place is weighed, the carrier counts for its armor
+    /// and health alone (`CrewPlan=`, `crew_plan`).
+    Hull(InternedId),
 }
 
 /// What a force holds of one part: objects in hundredths, their health, and

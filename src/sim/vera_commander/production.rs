@@ -395,10 +395,6 @@ pub(crate) fn worth(
     gain * 1000 * (88 + speed) / 100 / i128::from(cost.max(100))
 }
 
-/// Infantry the house may build many of, and its cost, for the carriers
-/// that fire with it aboard.
-const CREW_BUILD_LIMIT: i32 = 50;
-
 /// A carrier of `type_id` that fires with infantry aboard, weighed as the
 /// army would field it: with the gunner of `crew` (`Gunner=`), or full of
 /// riders of one type of it (`OpenTopped=`), whichever is worth most with
@@ -461,6 +457,12 @@ fn crewed_worth(
 /// Infantry of `type_id` weighed in a free seat of the army's carriers
 /// ([`Situation::gunner_seats`], [`Situation::rider_seats`]): as a gunner
 /// or firing out of one, whichever is worth most; and the carrier type.
+/// With `CrewPlan=`, only the seats it would board
+/// ([`super::crew_plan::would_board`]).
+#[allow(
+    clippy::too_many_arguments,
+    reason = "a candidate's inputs, kept explicit"
+)]
 fn seat_worth(
     army: &Force,
     situation: &Situation,
@@ -469,6 +471,7 @@ fn seat_worth(
     profile: &Profile,
     cost: i32,
     profiles: &Profiles,
+    tuning: &BrainTuning,
 ) -> Option<(i128, InternedId)> {
     let mut best: Option<(i128, InternedId)> = None;
     let mut tried: Vec<InternedId> = Vec::new();
@@ -482,6 +485,11 @@ fn seat_worth(
             continue;
         };
         if profile.size > carrying.size_limit.max(1) {
+            continue;
+        }
+        if tuning.crew_plan
+            && !super::crew_plan::would_board(army, &situation.enemy, profiles, carrier, type_id)
+        {
             continue;
         }
         let mut with = army.clone();
@@ -612,23 +620,7 @@ pub(crate) fn plan(
     // Infantry the barracks may build for the carriers that fire with it
     // aboard, and what each costs.
     let crew: Vec<(InternedId, i32)> = if tuning.fill_carriers && factories.barracks > 0 {
-        rules
-            .type_array_ids(ObjectCategory::Infantry)
-            .iter()
-            .filter_map(|id| {
-                let object = rules.object_in_category(ObjectCategory::Infantry, id)?;
-                let type_id = sim.interner().get(&object.id)?;
-                (profiles.get(type_id)?.kind == Kind::Infantry
-                    && object.build_limit > CREW_BUILD_LIMIT
-                    && buildable(sim, rules, owner, object))
-                .then(|| {
-                    (
-                        type_id,
-                        cost_of(sim.interner(), sim.houses(), owner, object, rules),
-                    )
-                })
-            })
-            .collect()
+        super::crew_plan::crew_types(sim, rules, owner, profiles)
     } else {
         Vec::new()
     };
@@ -829,11 +821,26 @@ pub(crate) fn plan(
             // A carrier that fires with infantry aboard counts with the
             // infantry it would carry; infantry, in a free seat of one.
             // While seats of its type wait at home, one more counts empty.
-            if (profile.gunner || profile.open_topped)
+            // With `CrewPlan=`, only the infantry that would board it.
+            let crewed = (profile.gunner || profile.open_topped)
                 && !situation.gunner_seats.contains(&type_id)
-                && !situation.rider_seats.contains(&type_id)
+                && !situation.rider_seats.contains(&type_id);
+            let boarding;
+            let crew_for: &[(InternedId, i32)] = if crewed && tuning.crew_plan {
+                boarding = super::crew_plan::boarding_crew(
+                    &army,
+                    &situation.enemy,
+                    profiles,
+                    type_id,
+                    &crew,
+                );
+                &boarding
+            } else {
+                &crew
+            };
+            if crewed
                 && let Some((value, member)) = crewed_worth(
-                    &army, situation, base, type_id, profile, cost, &crew, profiles,
+                    &army, situation, base, type_id, profile, cost, crew_for, profiles,
                 )
                 && value > entry.0
             {
@@ -841,8 +848,9 @@ pub(crate) fn plan(
             }
             if seats
                 && profile.kind == Kind::Infantry
-                && let Some((value, carrier)) =
-                    seat_worth(&army, situation, base, type_id, profile, cost, profiles)
+                && let Some((value, carrier)) = seat_worth(
+                    &army, situation, base, type_id, profile, cost, profiles, tuning,
+                )
                 && value > 0
                 && (value > entry.0 || infantry_waits)
             {
