@@ -198,9 +198,10 @@ impl Host<'_, '_> {
             return Err(Invalid(format!("{house:#x} names no house")));
         };
         // RFC 6g "Houses": only a computer house that is not defeated.
-        // `is_human` covers the local player's house; the local house
-        // itself is per-client and never decides lockstep state.
-        if state.is_human() || state.is_defeated() {
+        // `is_human` and `player_control` cover multiplayer and campaign
+        // player houses; the local house itself is per-client and never
+        // decides lockstep state.
+        if state.is_human() || state.player_control() || state.is_defeated() {
             return Ok(Status::Refused);
         }
         // RFC 0001 6j: a bot orders its own house only, and no other
@@ -423,7 +424,7 @@ fn planning_admits(
             sim.planning_selection_refusal(&units, Some(rules))
                 .is_none()
                 && sim.planning_selection_check(&units) == PlanningSelectionCheck::Admit
-                && sim.planning_selection_has_capacity(owner, &units)
+                && sim.planning_house_has_capacity(owner, &units)
         }
         OrderCommand::PlanConnectCell(..) | OrderCommand::PlanConnectObject(_) => sim
             .planning_selection_refusal(&selected(), Some(rules))
@@ -452,11 +453,11 @@ fn check_waypoint(
         ..order.clone()
     };
     Ok(check_order(session, rules, &given)?.and_then(|checked| {
-        if checked.command == OrderCommand::Guard(None) {
+        let Some(waypoint) = WaypointCommand::from_order_command(&checked.command) else {
             return Err(Status::Refused);
-        }
+        };
         Ok(CheckedOrder {
-            command: OrderCommand::PlanWaypoint(Box::new(checked.command)),
+            command: OrderCommand::PlanWaypoint(waypoint),
             units: checked.units,
         })
     }))
@@ -627,8 +628,9 @@ fn plan_edits(
             .collect()
     };
     Some(Some(match *command {
-        C::PlanWaypoint(ref given) => {
-            let Some(commands) = order_commands(entities, interner, rules, given, units) else {
+        C::PlanWaypoint(given) => {
+            let inner = given.into_order_command();
+            let Some(commands) = order_commands(entities, interner, rules, &inner, units) else {
                 return Some(None);
             };
             commands

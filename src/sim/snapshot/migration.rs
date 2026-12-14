@@ -397,6 +397,23 @@ pub(super) const AI_BUILDING_QUEUE_FIELDS: (&str, &[&str]) = (
 // refund accumulator on every building. Every earlier writer lacks the field,
 // so a converted building starts with both at zero.
 const PHOBOS_GRINDING_EXTRAS: u32 = 0xDB84_1A32;
+// The terrain-animation writer stores Phobos' TerrainType extension in the
+// retained read state and each live animation's explicit length and damaged-frame
+// flag. Every earlier writer lacks both: a converted type keeps the constructor
+// (no custom destroy animation/sound, no explicit length, no damaged frames),
+// and a converted animation keeps the image-derived defaults.
+const PHOBOS_TERRAIN_ANIMATION: u32 = 0xC3DE_F3C1;
+/// The chrono-teleport writer stores each object's Phobos `LastWarpInDelay`
+/// warp-in freeze countdown (`FootExt::LastWarpInDelay`, `Seldom`). Every
+/// earlier writer lacked the field, so a converted object resumes unfrozen, the
+/// state those matches played for a warp that had already landed.
+const PHOBOS_CHRONO_TELEPORT: u32 = 0xCC17_05D7;
+pub(super) const WARP_IN_EXTRA_DELAY_FIELD: (&str, &[&str]) = ("Seldom", &["warp_in_extra_delay"]);
+const TERRAIN_EXTENSION_FIELDS: (&str, &[&str]) = ("TerrainTypeReadState", &["phobos_terrain_ext"]);
+const TERRAIN_ANIMATION_STATE_FIELDS: (&str, &[&str]) = (
+    "TerrainAnimationState",
+    &["animation_length", "has_damaged_frames"],
+);
 pub(super) const GRINDING_WEAPON_FIELD: (&str, &[&str]) = ("BuildingPart", &["grinding_weapon"]);
 /// `GrindingWeaponState::default()` as the codec writes it: i64 0, i32 0.
 const GRINDING_WEAPON_ZERO: &[u8] = &[0; 12];
@@ -409,7 +426,7 @@ const CAMEO_CLASS: (&str, &str) = ("SavedCameoId", "ClassifiedObject");
 const SCOPED_CAMEO: (&str, &str) = ("Command", "CameoAtFactory");
 // A Wasm module's Planning Mode house orders append four variants to the
 // order queue's command. All prior tags keep their payloads and wire values.
-const PLAN_ORDERS: u32 = 0xA446_74FE;
+const PLAN_ORDERS: u32 = 0xDFF4_DA15;
 const PLAN_WAYPOINT: (&str, &str) = ("OrderCommand", "PlanWaypoint");
 const PLAN_CONNECT_CELL: (&str, &str) = ("OrderCommand", "PlanConnectCell");
 const PLAN_CONNECT_OBJECT: (&str, &str) = ("OrderCommand", "PlanConnectObject");
@@ -2566,7 +2583,9 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
         | ADAPTIVE_COMMANDER
         | AI_BUILDING_QUEUE
         | CLASSIFIED_CAMEOS
-        | PHOBOS_GRINDING_EXTRAS => &[],
+        | PHOBOS_GRINDING_EXTRAS
+        | PHOBOS_TERRAIN_ANIMATION
+        | PHOBOS_CHRONO_TELEPORT => &[],
         _ => return None,
     };
     // The PipScale writer already has the spawner and weed-storage fields;
@@ -2754,7 +2773,12 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
         ]
     } else if matches!(
         source,
-        ADAPTIVE_COMMANDER | AI_BUILDING_QUEUE | CLASSIFIED_CAMEOS | PHOBOS_GRINDING_EXTRAS
+        ADAPTIVE_COMMANDER
+            | AI_BUILDING_QUEUE
+            | CLASSIFIED_CAMEOS
+            | PHOBOS_GRINDING_EXTRAS
+            | PHOBOS_TERRAIN_ANIMATION
+            | PHOBOS_CHRONO_TELEPORT
     ) {
         &[]
     } else {
@@ -2771,12 +2795,31 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
         ]
     };
     let always_absent_fields: &'static [(&'static str, &'static [&'static str])] =
-        if source == PHOBOS_GRINDING_EXTRAS {
+        if source == PHOBOS_CHRONO_TELEPORT {
             &[]
+        } else if source == PHOBOS_TERRAIN_ANIMATION {
+            &[WARP_IN_EXTRA_DELAY_FIELD]
+        } else if source == PHOBOS_GRINDING_EXTRAS {
+            &[
+                WARP_IN_EXTRA_DELAY_FIELD,
+                TERRAIN_EXTENSION_FIELDS,
+                TERRAIN_ANIMATION_STATE_FIELDS,
+            ]
         } else if matches!(source, AI_BUILDING_QUEUE | CLASSIFIED_CAMEOS) {
-            &[GRINDING_WEAPON_FIELD]
+            &[
+                WARP_IN_EXTRA_DELAY_FIELD,
+                GRINDING_WEAPON_FIELD,
+                TERRAIN_EXTENSION_FIELDS,
+                TERRAIN_ANIMATION_STATE_FIELDS,
+            ]
         } else {
-            &[AI_BUILDING_QUEUE_FIELDS, GRINDING_WEAPON_FIELD]
+            &[
+                WARP_IN_EXTRA_DELAY_FIELD,
+                AI_BUILDING_QUEUE_FIELDS,
+                GRINDING_WEAPON_FIELD,
+                TERRAIN_EXTENSION_FIELDS,
+                TERRAIN_ANIMATION_STATE_FIELDS,
+            ]
         };
     Some(save_codec::PreviousLayout {
         absent_fields,
@@ -2875,7 +2918,9 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             | ADAPTIVE_COMMANDER
             | AI_BUILDING_QUEUE
             | CLASSIFIED_CAMEOS
-            | PHOBOS_GRINDING_EXTRAS => &[],
+            | PHOBOS_GRINDING_EXTRAS
+            | PHOBOS_TERRAIN_ANIMATION
+            | PHOBOS_CHRONO_TELEPORT => &[],
             _ => &[(
                 "GameEntity",
                 &[
@@ -2945,7 +2990,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             | ASTAR_CORRIDOR
             | MOVE_TOGETHER => BEFORE_ADAPTIVE,
             ADAPTIVE_COMMANDER | AI_BUILDING_QUEUE => BEFORE_CLASSIFIED_CAMEOS,
-            CLASSIFIED_CAMEOS | PHOBOS_GRINDING_EXTRAS => BEFORE_PLAN_ORDERS,
+            CLASSIFIED_CAMEOS
+            | PHOBOS_GRINDING_EXTRAS
+            | PHOBOS_TERRAIN_ANIMATION
+            | PHOBOS_CHRONO_TELEPORT => BEFORE_PLAN_ORDERS,
             _ => &[
                 ("WeaponSlot", "BunkerAir"),
                 ADAPTIVE_PROFILE,
@@ -3222,13 +3270,29 @@ mod tests {
     #[test]
     fn the_current_writer_layout_is_the_audited_migration_target() {
         assert_eq!(snapshot_layout(), PLAN_ORDERS);
+        let previous = previous_layout(PHOBOS_GRINDING_EXTRAS).expect("the grinder-extras writer");
+        assert_eq!(
+            previous.always_absent_fields,
+            &[
+                WARP_IN_EXTRA_DELAY_FIELD,
+                TERRAIN_EXTENSION_FIELDS,
+                TERRAIN_ANIMATION_STATE_FIELDS,
+            ]
+        );
+        let landed =
+            previous_layout(PHOBOS_TERRAIN_ANIMATION).expect("the terrain-animation writer");
+        assert!(landed.absent_fields.is_empty());
+        assert!(landed.common_absent_fields.is_empty());
+        assert_eq!(landed.always_absent_fields, &[WARP_IN_EXTRA_DELAY_FIELD]);
+        assert!(landed.removed_fields.is_empty());
+        assert_eq!(landed.absent_variants, BEFORE_PLAN_ORDERS);
     }
 
     #[test]
-    fn grinder_extras_saves_keep_their_orders_and_cannot_claim_plan_orders() {
-        use crate::sim::ext_state::order_types::{OrderCommand, PendingOrder};
+    fn chrono_teleport_saves_keep_their_orders_and_cannot_claim_plan_orders() {
+        use crate::sim::ext_state::order_types::{OrderCommand, PendingOrder, WaypointCommand};
 
-        let previous = previous_layout(PHOBOS_GRINDING_EXTRAS).expect("the grinder-extras writer");
+        let previous = previous_layout(PHOBOS_CHRONO_TELEPORT).expect("the chrono-teleport writer");
         assert!(previous.absent_fields.is_empty());
         assert!(previous.common_absent_fields.is_empty());
         assert!(previous.always_absent_fields.is_empty());
@@ -3249,7 +3313,7 @@ mod tests {
         assert_eq!(read, taken);
         assert!(tail.is_empty());
         for command in [
-            OrderCommand::PlanWaypoint(Box::new(OrderCommand::Move(4, 5))),
+            OrderCommand::PlanWaypoint(WaypointCommand::Move(4, 5)),
             OrderCommand::PlanConnectCell(4, 5),
             OrderCommand::PlanConnectObject(9),
             OrderCommand::PlanCommit,
@@ -3262,7 +3326,7 @@ mod tests {
         }
         crate::test_fixture::on_game_stack(|| {
             let mut bytes = crate::test_fixture::bytes(
-                "tools/save_compatibility/fixtures/phobos-grinder-extras.sav",
+                "tools/save_compatibility/fixtures/phobos-chrono-teleport.sav",
             )
             .to_vec();
             let original = bytes.clone();
@@ -3284,7 +3348,15 @@ mod tests {
         let previous = previous_layout(CLASSIFIED_CAMEOS).expect("the classified-cameos writer");
         assert!(previous.absent_fields.is_empty());
         assert!(previous.common_absent_fields.is_empty());
-        assert_eq!(previous.always_absent_fields, &[GRINDING_WEAPON_FIELD]);
+        assert_eq!(
+            previous.always_absent_fields,
+            &[
+                WARP_IN_EXTRA_DELAY_FIELD,
+                GRINDING_WEAPON_FIELD,
+                TERRAIN_EXTENSION_FIELDS,
+                TERRAIN_ANIMATION_STATE_FIELDS,
+            ]
+        );
         assert!(previous.removed_fields.is_empty());
         assert_eq!(previous.absent_variants, BEFORE_PLAN_ORDERS);
 
@@ -3304,7 +3376,13 @@ mod tests {
         assert_eq!(previous.absent_fields, &[]);
         assert_eq!(
             previous.always_absent_fields,
-            &[AI_BUILDING_QUEUE_FIELDS, GRINDING_WEAPON_FIELD]
+            &[
+                WARP_IN_EXTRA_DELAY_FIELD,
+                AI_BUILDING_QUEUE_FIELDS,
+                GRINDING_WEAPON_FIELD,
+                TERRAIN_EXTENSION_FIELDS,
+                TERRAIN_ANIMATION_STATE_FIELDS,
+            ]
         );
         assert!(previous.removed_fields.is_empty());
         assert_eq!(previous.absent_variants, BEFORE_CLASSIFIED_CAMEOS);
@@ -3322,7 +3400,12 @@ mod tests {
         assert!(previous.removed_fields.is_empty());
         assert_eq!(
             previous.always_absent_fields,
-            &[GRINDING_WEAPON_FIELD]
+            &[
+                WARP_IN_EXTRA_DELAY_FIELD,
+                GRINDING_WEAPON_FIELD,
+                TERRAIN_EXTENSION_FIELDS,
+                TERRAIN_ANIMATION_STATE_FIELDS,
+            ]
         );
         assert_eq!(previous.absent_variants, BEFORE_CLASSIFIED_CAMEOS);
         let id = crate::sim::intern::InternedId::default();
@@ -3358,14 +3441,9 @@ mod tests {
                 "tools/save_compatibility/fixtures/ai-building-queue.sav",
             )
             .to_vec();
-            let original = bytes.clone();
             migrate(&mut bytes).unwrap();
             let header = GameSnapshot::read_header(&bytes).unwrap();
             assert_eq!(header.layout, PLAN_ORDERS);
-            // Only the envelope layout changes on the immediately prior writer.
-            let preamble = GameSnapshot::read_preamble(&bytes).unwrap();
-            let start = save_codec::serialize(&preamble).unwrap().len();
-            assert_eq!(bytes[start..], original[start..]);
             GameSnapshot::load_with_resources(&bytes).unwrap();
         });
     }
@@ -3385,7 +3463,15 @@ mod tests {
         let previous = previous_layout(AI_BUILDING_QUEUE).expect("the AI-queue writer");
         assert_eq!(previous.absent_fields, &[]);
         assert_eq!(previous.common_absent_fields, &[]);
-        assert_eq!(previous.always_absent_fields, &[GRINDING_WEAPON_FIELD]);
+        assert_eq!(
+            previous.always_absent_fields,
+            &[
+                WARP_IN_EXTRA_DELAY_FIELD,
+                GRINDING_WEAPON_FIELD,
+                TERRAIN_EXTENSION_FIELDS,
+                TERRAIN_ANIMATION_STATE_FIELDS,
+            ]
+        );
         assert_eq!(
             save_codec::serialize(&GrindingWeaponStateProbe::default()).unwrap(),
             GRINDING_WEAPON_ZERO
@@ -3804,8 +3890,13 @@ mod tests {
         let (_decoded, rest): (crate::rules::terrain_object_type::TerrainTypeReadState, _) =
             save_codec::deserialize_previous(&old, previous, &mut missing).unwrap();
         assert!(rest.is_empty());
-        assert_eq!(missing.len(), 1, "only the appended extension is absent");
+        assert_eq!(
+            missing.len(),
+            2,
+            "only the appended terrain extensions are absent"
+        );
         assert_eq!(missing[0].1, PHOBOS_SPAWNER_CTOR);
+        assert!(missing[1].1.iter().all(|&byte| byte == 0));
     }
 
     #[test]

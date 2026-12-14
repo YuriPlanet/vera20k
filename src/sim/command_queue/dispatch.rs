@@ -204,6 +204,12 @@ pub trait DoListHost<T: DoListEvent> {
         house.dispatch_eligible
     }
 
+    /// Fast path to skip scanning `DoList` for an ineligible House when no
+    /// extension can admit any entry for it.
+    fn may_admit_ineligible(&self, _house: CommandDispatchHouse) -> bool {
+        false
+    }
+
     /// Whether `entry` of a House that is not eligible runs all the same
     /// (VERA extension; natively none does): a Wasm module's computer
     /// House, whose planned paths dispatch through this list.
@@ -500,6 +506,9 @@ impl<T: DoListEvent, const CAPACITY: usize> DoList<T, CAPACITY> {
 
         for &house in houses {
             let eligible = host.house_is_eligible(house);
+            if !eligible && !host.may_admit_ineligible(house) {
+                continue;
+            }
             let mut staged = Vec::new();
             let mut staged_late = Vec::new();
             let stage_capacity = if mode == CommandDispatchMode::SinglePlayer {

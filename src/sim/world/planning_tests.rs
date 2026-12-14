@@ -1384,7 +1384,7 @@ fn planning_append_rejects_exact_sixteen_and_any_loop() {
     assert!(!apply_planning_record(
         &sim.substrate.occupancy,
         &mut sim.substrate.entities,
-            &sim.substrate.miners,
+        &sim.substrate.miners,
         &sim.substrate.voxel_anims,
         &sim.interner,
         &sim.terrain_objects,
@@ -1439,7 +1439,7 @@ fn planning_append_rejects_exact_sixteen_and_any_loop() {
     assert!(!apply_planning_record(
         &sim.substrate.occupancy,
         &mut sim.substrate.entities,
-            &sim.substrate.miners,
+        &sim.substrate.miners,
         &sim.substrate.voxel_anims,
         &sim.interner,
         &sim.terrain_objects,
@@ -1734,11 +1734,7 @@ fn planned_force_attack_preserves_admitted_friendly_target_through_native_dispat
         "native Attack event retains the Ctrl-admitted friendly target"
     );
     assert_eq!(
-        sim.substrate
-            .entities
-            .attack_target(1)
-            .unwrap()
-            .target(),
+        sim.substrate.entities.attack_target(1).unwrap().target(),
         Some(crate::sim::combat::TargetKind::Entity(2))
     );
     assert_eq!(
@@ -2021,7 +2017,7 @@ fn overlapping_connect_consumption_preserves_occurrences_and_loop_first_record()
             assert!(planning_start_actor(
                 &sim.substrate.occupancy,
                 &mut sim.substrate.entities,
-            &sim.substrate.miners,
+                &sim.substrate.miners,
                 &sim.interner,
                 &sim.session,
                 &sim.houses,
@@ -3343,4 +3339,119 @@ fn a_full_queue_retains_the_generated_leg_until_it_can_be_published() {
         })
         .collect();
     assert_eq!(sent, [1, 2]);
+}
+
+#[test]
+fn house_planning_capacity_ignores_local_current_house() {
+    let (mut sim, _rules, local_player) = fixture();
+    let computer = sim.intern("Soviets");
+    sim.houses
+        .register(crate::sim::house_state::HouseState::new(
+            computer, 1, None, false, 0, 10,
+        ));
+    sim.change_owner(2, computer);
+    assert_eq!(sim.session.current_house(), Some(local_player));
+
+    // Filling the local player's pool must never refuse the computer house's
+    // lockstep planning check.
+    sim.planning.house_charges[0] = 20_000;
+    sim.planning.house_charges[1] = 0;
+    assert!(sim.planning_house_has_capacity(computer, &[2]));
+
+    // Filling the computer house's own pool refuses it even when the local
+    // player's pool is empty.
+    sim.planning.house_charges[0] = 0;
+    sim.planning.house_charges[1] = 20_000;
+    assert!(!sim.planning_house_has_capacity(computer, &[2]));
+}
+
+#[test]
+fn house_planning_source_rejects_shared_house_with_multiple_sources() {
+    let (mut sim, _rules, house0) = fixture();
+    let house1 = sim.intern("Soviets");
+    sim.houses
+        .register(crate::sim::house_state::HouseState::new(
+            house1, 1, None, false, 0, 10,
+        ));
+    sim.session
+        .install_shared_house_sources(vec![0, 0, 1], Some(0));
+    assert_eq!(
+        super::house_planning_source(&sim.session, &sim.houses, house0),
+        None
+    );
+    assert_eq!(
+        super::house_planning_source(&sim.session, &sim.houses, house1),
+        Some(2)
+    );
+}
+
+#[test]
+fn planned_harvest_for_two_units_keeps_one_shared_waypoint_after_group_spread() {
+    use crate::sim::combat::TargetKind;
+    use crate::sim::command::{Command, CommandEnvelope, CommandSender};
+    use crate::sim::mission::MissionType;
+    use crate::sim::world::command_schedule::adjust_staged_megamission_destinations;
+
+    let (mut sim, rules, owner) = fixture();
+    let mut group: Vec<CommandEnvelope> = [1u64, 2]
+        .into_iter()
+        .map(|actor| {
+            let cmd =
+                Command::clicked_mission(actor, MissionType::Harvest, TargetKind::Cell(12, 15));
+            let record = super::encode_house_planning_record(
+                &sim.substrate.entities,
+                &sim.session,
+                &sim.houses,
+                owner,
+                &super::HousePlanningEdit::Waypoint(cmd),
+            )
+            .expect("planned harvest record");
+            CommandEnvelope::new(owner, 0, Command::PlanningRecord { record })
+        })
+        .collect();
+    adjust_staged_megamission_destinations(
+        sim.playfield_bounds(),
+        sim.object_placement_scope_depth(),
+        &sim.substrate.occupancy,
+        &sim.substrate.raw_cell_occupation,
+        &sim.substrate.entities,
+        &sim.substrate.slave_managers,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.debug_tools,
+        &sim.fog,
+        &sim.house_alliances,
+        &*sim.team_script_vm,
+        &sim.houses,
+        sim.map.zone_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        &sim.ares_firestorm,
+        &mut group,
+        &rules,
+        None,
+    );
+    for command in &group {
+        assert_eq!(
+            sim.apply_command_with_overlays(
+                CommandSender::HouseOrder,
+                owner,
+                &command.payload,
+                &rules,
+                None,
+                &mut crate::sim::world::FrameEffects::default(),
+            ),
+            Ok(())
+        );
+    }
+    assert_eq!(
+        sim.planning.nodes.len(),
+        1,
+        "spread destinations must still share one planned harvest waypoint via NavComAux"
+    );
+    assert_eq!(
+        sim.planning_selection_check(&[1, 2]),
+        super::PlanningSelectionCheck::Admit
+    );
 }

@@ -93,7 +93,9 @@ and executes the saved command before it accepts the fixture.
 | `ai-building-queue.sav` | `c7645db23c` (AI building queue and runtime structure queue gates) | `skirmish` |
 | `classified-cameos.sav` | `c6f9726e24` (sidebar and factory orders retain their production class) | `skirmish` |
 | `phobos-grinder-extras.sav` | converted from `classified-cameos` | `skirmish` |
-| `module-plan-orders.sav` | current writer (converted from `phobos-grinder-extras`) | `skirmish` |
+| `phobos-terrain-animation.sav` | converted from `phobos-grinder-extras` | `skirmish` |
+| `phobos-chrono-teleport.sav` | `7d6bb2ed23` (Phobos chrono teleport delays and warp animations, PR #6371) | `skirmish` |
+| `module-plan-orders.sav` | current writer (converted from `phobos-chrono-teleport`) | `skirmish` |
 
 The Kratos writer revision is in PR #5080. In a fresh clone, fetch it with
 `git fetch origin pull/5080/head` before checking out `bc55c35e7`. The Wasm
@@ -313,8 +315,18 @@ The `phobos-grinder-extras` fixture is the `classified-cameos` world converted
 through the current writer's migration, which appends one zeroed
 `BuildingPart::grinding_weapon` to every building.
 
-The `module-plan-orders` fixture is the `phobos-grinder-extras` world converted
-through the current writer's migration, layout `0xA44674FE`. A Wasm module's
+The `phobos-terrain-animation` fixture is the `phobos-grinder-extras` world
+converted through the terrain-animation writer's migration, which adds the
+default `TerrainTypeReadState::phobos_terrain_ext` and the default
+`TerrainAnimationState::animation_length`/`has_damaged_frames`.
+
+The `phobos-chrono-teleport` writer stores each object's Phobos
+`LastWarpInDelay` warp-in freeze countdown (`Seldom::warp_in_extra_delay`),
+layout `0xCC1705D7`. Every earlier world converts with no freeze left, which is
+the state those matches played for a warp that had already landed.
+
+The `module-plan-orders` fixture is the `phobos-chrono-teleport` world converted
+through the current writer's migration, layout `0xDFF4DA15`. A Wasm module's
 Planning Mode house orders append four `OrderCommand` tags (`PlanWaypoint`,
 `PlanConnectCell`, `PlanConnectObject`, `PlanCommit`) to the saved order
 queue. Earlier saves keep their queued orders; their reader refuses the four

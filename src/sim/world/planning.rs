@@ -890,6 +890,14 @@ pub fn encode_planning_order_record(
                 y: target_y,
             },
         ..
+    }
+    | MegaMissionOrder::Mission {
+        destination:
+            MegaMissionTarget::Cell {
+                x: target_x,
+                y: target_y,
+            },
+        ..
     } = mission.order
     {
         let (x, y) = clicked_cell
@@ -919,6 +927,46 @@ impl Simulation {
             selected,
         )
     }
+
+    /// Deterministic capacity check for `owner`'s own planning pool without
+    /// reading per-client `session.current_house()` (used by lockstep Wasm
+    /// module house orders).
+    pub fn planning_house_has_capacity(&self, owner: InternedId, selected: &[u64]) -> bool {
+        planning_house_has_capacity(
+            &self.substrate.entities,
+            &self.houses,
+            &self.planning,
+            owner,
+            selected,
+        )
+    }
+}
+
+/// Deterministic capacity check for `owner`'s own planning pool without
+/// consulting per-client `session.current_house()`.
+pub fn planning_house_has_capacity(
+    entities: &EntityStore,
+    houses: &Houses,
+    planning: &crate::sim::world::planning::PlanningState,
+    owner: InternedId,
+    selected: &[u64],
+) -> bool {
+    let retained = houses
+        .index_of(owner)
+        .and_then(|index| planning.house_charges.get(index))
+        .copied()
+        .unwrap_or(0);
+    let additional = selected
+        .iter()
+        .filter(|actor| {
+            entities.contains(**actor)
+                && planning
+                    .paths
+                    .get(*actor)
+                    .is_none_or(|path| path.nodes.is_empty())
+        })
+        .count();
+    additional <= PLANNING_UNIT_LIMIT.saturating_sub(retained).max(0) as usize
 }
 
 /// Count retained plans and selected units without a path. Extending an
@@ -1117,10 +1165,11 @@ pub fn house_planning_source(
         return None;
     }
     let index = houses.index_of(owner)?;
-    session
+    let mut matches = session
         .network_sources(houses.order().len())
-        .find(|&(_, house)| house == index)
-        .map(|(source, _)| source)
+        .filter(|&(_, house)| house == index);
+    let (source, _) = matches.next()?;
+    matches.next().is_none().then_some(source)
 }
 
 /// A PlanMgr record as appendix 8.3 numbers it, for `Commanded`,

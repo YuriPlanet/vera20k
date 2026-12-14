@@ -142,6 +142,7 @@ pub(super) fn controls(
             }
             check(&mut row, Check::ScrollWheelQueue, x, 252 + 5 * 24);
             check(&mut row, Check::AllowCheats, right, 252 + 5 * 24);
+            check_with_width(&mut row, Check::MixEditionPlaylists, x, 252 + 6 * 24, 420);
         }
         Category::Experimental => {
             // Enhancements' heading place, with its rows 28 pixels under it.

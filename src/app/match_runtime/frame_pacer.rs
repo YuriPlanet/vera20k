@@ -247,10 +247,38 @@ pub struct OnlinePacingStatus {
     pub catching_up: bool,
 }
 
+/// Window over which the minimum non-negative arrival offset must stay
+/// elevated before `OnlinePacer` advances `origin_at` to track clock drift or
+/// a standing route latency increase. Long enough that transient jitter bursts
+/// and single-turn repairs include on-time receipts (keeping the floor at
+/// zero), while bounding even ±100 ppm clock skew to well under a millisecond.
+const ORIGIN_DRIFT_WINDOW: Duration = Duration::from_secs(4);
+/// Maximum normal forward origin advance rate when peak lateness fits inside
+/// `max_reserve()` (250 ppm = 1 ms per 4 s, well above typical quartz clock
+/// skew without absorbing temporary 4-10 s congestion bursts).
+const ORIGIN_DRIFT_MAX_PPM: u64 = 250;
+/// Minimum number of fresh steady-state receipts in one `ORIGIN_DRIFT_WINDOW`
+/// before advancing `origin_at` (regardless of cadence), so post-stall bursts
+/// and sparse watcher pull-phase jitter cannot wobble `origin_at`.
+const ORIGIN_DRIFT_MIN_RECEIPTS: u32 = 30;
+
+/// Minimum inter-receipt excess gap that resets the steady-state floor window,
+/// so a multi-second packet stall mid-window cannot combine with surrounding
+/// receipts to advance `origin_at`.
+const ORIGIN_DRIFT_STALL_RESET: Duration = Duration::from_secs(1);
+/// Maximum turn span eligible for forward `origin_at` floor tracking.
+/// Relay-pushed player turns span 67-125 ms across 10-90 Hz, whereas
+/// pull-based watcher turns span >= 200 ms (undelayed) or >= 1,200 ms
+/// (delayed) and carry ~100 ms of pull-phase jitter that should not advance
+/// `origin_at`.
+const ORIGIN_DRIFT_MAX_TURN_SPAN: Duration = Duration::from_millis(150);
+
 /// A local playout schedule, never another simulation or relay timeline.
 /// Receipt frames are immutable network facts; `next_frame` always comes
-/// from Simulation. Late jitter changes only the bounded reserve; an early
-/// receipt moves the origin, so no hold exceeds that reserve.
+/// from Simulation. Transient late jitter changes only the bounded reserve;
+/// an early receipt moves the origin immediately, and a sustained positive
+/// arrival floor advances the origin so clock skew or route shifts never leave
+/// deadlines permanently in the past.
 #[derive(Debug, Clone)]
 struct OnlinePacer {
     origin_frame: u32,
@@ -259,6 +287,23 @@ struct OnlinePacer {
     reserve: Duration,
     decay_at: Instant,
     stable: Duration,
+    /// Peak arrival lateness (`received_at - scheduled(frame)`) seen during
+    /// the current `stable` decay interval, so reserve decay returns unused
+    /// headroom at 1 ms/s without decaying below active link jitter.
+    decay_peak_late: Duration,
+    /// First receipt timestamp of the current steady-state floor window
+    /// (`None` until a non-early receipt opens the window, so prior silence
+    /// never counts toward window duration), the min/max lateness observed
+    /// across it, and how many fresh receipts contributed.
+    floor_window_start: Option<Instant>,
+    floor_min_late: Option<Duration>,
+    floor_max_late: Duration,
+    floor_receipts: u32,
+    /// Bounded credit for prior forward floor advances (capped at
+    /// `max_reserve()`). If latency later drops and `origin_at` snaps back
+    /// early, restoring up to this credit into `reserve` keeps deadlines
+    /// continuous instead of fast-forwarding into a `CatchUp` burst.
+    origin_advanced: Duration,
     underrun: Option<(u32, Instant)>,
     underruns: u64,
     // Match diagnostics only; playout never reads them.
@@ -275,12 +320,25 @@ impl OnlinePacer {
             reserve: Duration::ZERO,
             decay_at: now,
             stable: Duration::ZERO,
+            decay_peak_late: Duration::ZERO,
+            floor_window_start: None,
+            floor_min_late: None,
+            floor_max_late: Duration::ZERO,
+            floor_receipts: 0,
+            origin_advanced: Duration::ZERO,
             underrun: None,
             underruns: 0,
             underrun_wait: Duration::ZERO,
             max_underrun_wait: Duration::ZERO,
             catching_up: false,
         }
+    }
+
+    fn reset_floor_window(&mut self) {
+        self.floor_window_start = None;
+        self.floor_min_late = None;
+        self.floor_max_late = Duration::ZERO;
+        self.floor_receipts = 0;
     }
 
     fn same_clock(&self, receipt: SequencedTiming) -> bool {
@@ -350,10 +408,14 @@ impl OnlinePacer {
 
     /// A turn's frames arrive together, so playout runs a turn's span behind
     /// the schedule to play them evenly until the next turn arrives.
-    fn deadline(&self, frame: u32) -> Instant {
+    fn base_deadline(&self, frame: u32) -> Instant {
         let base = self.scheduled(frame);
-        base.checked_add(self.reserve + self.span(self.turn() - 1))
-            .unwrap_or(base)
+        base.checked_add(self.span(self.turn() - 1)).unwrap_or(base)
+    }
+
+    fn deadline(&self, frame: u32) -> Instant {
+        let base = self.base_deadline(frame);
+        base.checked_add(self.reserve).unwrap_or(base)
     }
 
     fn learn(&mut self, required: Duration, now: Instant) {
@@ -362,38 +424,124 @@ impl OnlinePacer {
             self.reserve = required;
             self.decay_at = now;
             self.stable = Duration::ZERO;
+            self.decay_peak_late = Duration::ZERO;
         }
     }
 
     fn observe(&mut self, receipt: SequencedTiming, now: Instant, recovering: bool) {
         if receipt.frame > self.receipt.frame {
+            let scheduled = self.scheduled(receipt.frame);
+            let interval = receipt
+                .received_at
+                .saturating_duration_since(self.receipt.received_at);
+            let interval_jitter =
+                interval.saturating_sub(self.span(receipt.frame - self.receipt.frame));
+            let late = receipt.received_at.saturating_duration_since(scheduled);
             if !recovering && !self.catching_up {
-                let interval = receipt
-                    .received_at
-                    .saturating_duration_since(self.receipt.received_at);
-                self.learn(
-                    interval.saturating_sub(self.span(receipt.frame - self.receipt.frame)),
-                    now,
-                );
+                self.decay_peak_late = self.decay_peak_late.max(late);
+                self.learn(interval_jitter.max(late), now);
             }
             // No frame beats the path's fastest delivery, so a receipt before
             // its scheduled time proves the origin late: a delayed first
             // receipt, or a re-anchor on a repair burst's arrival. Holding to
             // that origin would add a delay the reserve never reports.
-            if receipt.received_at < self.scheduled(receipt.frame) {
+            if receipt.received_at < scheduled {
+                let early = scheduled.saturating_duration_since(receipt.received_at);
                 self.origin_frame = receipt.frame;
                 self.origin_at = receipt.received_at;
+                if !recovering && !self.catching_up && !self.origin_advanced.is_zero() {
+                    let credit = early.min(self.origin_advanced);
+                    self.origin_advanced = self.origin_advanced.saturating_sub(credit);
+                    // Restore credit directly without resetting `stable` or
+                    // `decay_at`, so gradual latency drains (streams of small
+                    // early snaps) keep decaying at 1 ms/s instead of pegging
+                    // reserve at `max_reserve()`.
+                    self.reserve = self.reserve.saturating_add(credit).min(self.max_reserve());
+                }
+                self.reset_floor_window();
+            } else if !recovering
+                && !self.catching_up
+                && self.span(self.turn()) <= ORIGIN_DRIFT_MAX_TURN_SPAN
+            {
+                // Conversely, if every steady-state receipt over a full window
+                // arrives late relative to `origin_at`, the client's monotonic
+                // clock is running faster than the relay (or route delay has
+                // shifted up). Cap normal forward steps to ~250 ppm so
+                // temporary 4-10 s congestion stays in `reserve` without
+                // snap-back hitching, while immediately rescuing standing
+                // shifts whose peak exceeds `max_reserve()`.
+                if interval_jitter >= ORIGIN_DRIFT_STALL_RESET {
+                    self.reset_floor_window();
+                }
+                let window_start = *self.floor_window_start.get_or_insert(receipt.received_at);
+                self.floor_min_late = Some(self.floor_min_late.map_or(late, |min| min.min(late)));
+                self.floor_max_late = self.floor_max_late.max(late);
+                self.floor_receipts = self.floor_receipts.saturating_add(1);
+                let window_elapsed = receipt.received_at.saturating_duration_since(window_start);
+                if self.floor_receipts >= ORIGIN_DRIFT_MIN_RECEIPTS
+                    && window_elapsed >= ORIGIN_DRIFT_WINDOW
+                {
+                    if let Some(min_late) = self.floor_min_late
+                        && !min_late.is_zero()
+                    {
+                        let drift_cap = Duration::from_nanos(
+                            (window_elapsed
+                                .as_nanos()
+                                .saturating_mul(u128::from(ORIGIN_DRIFT_MAX_PPM))
+                                / 1_000_000)
+                                .min(u128::from(u64::MAX)) as u64,
+                        );
+                        let excess = self.floor_max_late.saturating_sub(self.max_reserve());
+                        let shift = min_late.min(drift_cap.max(excess));
+                        if !shift.is_zero()
+                            && let Some(shifted) = self.origin_at.checked_add(shift)
+                        {
+                            self.origin_at = shifted;
+                            self.origin_advanced = self
+                                .origin_advanced
+                                .saturating_add(shift)
+                                .min(self.max_reserve());
+                            self.decay_peak_late = self.decay_peak_late.saturating_sub(shift);
+                            let mut next_reserve = self.reserve.saturating_sub(shift);
+                            if !excess.is_zero() {
+                                // Preserve the window's observed jitter above
+                                // the new origin even if underruns cleared
+                                // `decay_peak_late` while reserve was maxed.
+                                let post_shift_jitter = self
+                                    .floor_max_late
+                                    .saturating_sub(shift)
+                                    .min(self.max_reserve());
+                                next_reserve = next_reserve.max(post_shift_jitter);
+                            }
+                            self.reserve = next_reserve;
+                        }
+                    }
+                    self.reset_floor_window();
+                }
             }
             self.receipt = receipt;
         }
+        if recovering || self.catching_up {
+            self.reset_floor_window();
+            self.decay_peak_late = Duration::ZERO;
+        }
         if !recovering && !self.catching_up && self.underrun.is_none() {
-            // Stable delivery returns 1ms per second. Accrue it between
-            // observations: a slow renderer catches up after most passes,
-            // and each burst only pauses the decay instead of restarting it.
+            // Stable delivery returns 1ms per second down to the recent
+            // second's observed peak lateness, so steady jitter or clock skew
+            // does not sawtooth into repeated underruns. Accrue it between
+            // observations: a slow renderer catches up after most passes, and
+            // each burst only pauses the decay instead of restarting it.
             self.stable += now.saturating_duration_since(self.decay_at);
             let seconds = self.stable.as_secs();
-            self.reserve = self.reserve.saturating_sub(Duration::from_millis(seconds));
-            self.stable -= Duration::from_secs(seconds);
+            if seconds > 0 {
+                let floor = self.decay_peak_late.min(self.reserve);
+                self.reserve = self
+                    .reserve
+                    .saturating_sub(Duration::from_millis(seconds))
+                    .max(floor);
+                self.stable -= Duration::from_secs(seconds);
+                self.decay_peak_late = Duration::ZERO;
+            }
         }
         self.decay_at = now;
     }
@@ -425,6 +573,7 @@ impl OnlinePacer {
                 self.underrun = Some((next_frame, deadline));
                 self.underruns = self.underruns.saturating_add(1);
                 self.stable = Duration::ZERO;
+                self.decay_peak_late = Duration::ZERO;
             }
             return OnlineFrameDecision::WaitingForCanonical;
         }
@@ -435,7 +584,14 @@ impl OnlinePacer {
             let wait = receipt.received_at.saturating_duration_since(deadline);
             self.underrun_wait = self.underrun_wait.saturating_add(wait);
             self.max_underrun_wait = self.max_underrun_wait.max(wait);
-            self.learn(wait, now);
+            // Learn the total reserve required above the current zero-reserve
+            // schedule (not just excess `wait` beyond the prior reserve), so
+            // reserve neither stalls at half the shortfall nor double-counts
+            // what `observe` already learned or absorbed into `origin_at`.
+            let required = receipt
+                .received_at
+                .saturating_duration_since(self.base_deadline(frame));
+            self.learn(required, now);
         }
         // A whole turn plus the frames intentionally buffered by `self.reserve`
         // waiting is on time; two frames beyond that, or more than a turn when
@@ -447,16 +603,20 @@ impl OnlinePacer {
                     && now.saturating_duration_since(self.deadline(next_frame)) > self.span(2)))
         {
             self.catching_up = true;
+            self.reset_floor_window();
+            self.decay_peak_late = Duration::ZERO;
         }
         if self.catching_up {
             if recovering || available > 1 {
                 return OnlineFrameDecision::CatchUp;
             }
-            // A real recovery/new playout phase may re-anchor. Ordinary late
-            // receipts never move the phase origin later.
+            // A real recovery/new playout phase may re-anchor.
             self.origin_frame = self.receipt.frame;
             self.origin_at = self.receipt.received_at;
             self.catching_up = false;
+            self.origin_advanced = Duration::ZERO;
+            self.reset_floor_window();
+            self.decay_peak_late = Duration::ZERO;
         }
         let deadline = self.deadline(next_frame);
         if now >= deadline {
@@ -1393,7 +1553,8 @@ mod tests {
     fn multi_turn_playout_with_learned_reserve_does_not_oscillate_or_catch_up() {
         for fps in [30u16, 45, 60, 90] {
             let turn_frames = crate::net::live_commands::turn_frames(fps);
-            let turn_span = Duration::from_nanos(u64::from(turn_frames) * 1_000_000_000 / u64::from(fps));
+            let turn_span =
+                Duration::from_nanos(u64::from(turn_frames) * 1_000_000_000 / u64::from(fps));
             let receipt_at = |at: Instant, frame: u32| SequencedTiming {
                 frame,
                 received_at: at,
@@ -1462,6 +1623,800 @@ mod tests {
                 "fps={fps}: test must actually exercise reserve > 1 frame"
             );
         }
+    }
+
+    #[test]
+    fn fast_client_clock_drift_tracks_origin_without_accumulating_underruns() {
+        let fps = 60u16;
+        let turn_frames = crate::net::live_commands::turn_frames(fps);
+        let receipt_at = |at: Instant, frame: u32| SequencedTiming {
+            frame,
+            received_at: at,
+            frames_per_second: fps,
+            clock_epoch: 0,
+            turn_frames,
+        };
+        let start = Instant::now();
+        let mut pacer = LocalFramePacer::new();
+        let mut next_frame = 1u32;
+        let mut frontier = turn_frames;
+        let mut latest = receipt_at(start, frontier);
+        pacer.online_frame_decision(start, next_frame, frontier, latest, false, false);
+
+        // Simulate 45 minutes (40,500 turns at 60 Hz) with a +60 ppm faster
+        // client monotonic clock (~162 ms cumulative skew, >2x max_reserve).
+        let turns = 45 * 60 * 15u32;
+        let mut now = start;
+        let mut next_turn_idx = 1u32;
+        let turn_arrival = |turn_idx: u32| -> Instant {
+            let nominal_ns = u64::from(turn_idx * turn_frames) * 1_000_000_000 / u64::from(fps);
+            let skewed_ns = nominal_ns + nominal_ns * 60 / 1_000_000;
+            start + Duration::from_nanos(skewed_ns)
+        };
+        let end_time = turn_arrival(turns) + Duration::from_millis(100);
+        while now <= end_time {
+            while next_turn_idx <= turns && turn_arrival(next_turn_idx) <= now {
+                let at = turn_arrival(next_turn_idx);
+                frontier = (next_turn_idx + 1) * turn_frames;
+                latest = receipt_at(at, frontier);
+                next_turn_idx += 1;
+            }
+            loop {
+                match pacer.online_frame_decision(now, next_frame, frontier, latest, false, false) {
+                    OnlineFrameDecision::Run => next_frame += 1,
+                    OnlineFrameDecision::CatchUp => {
+                        panic!("clock drift triggered spurious CatchUp at frame {next_frame}");
+                    }
+                    OnlineFrameDecision::HoldUntil(_)
+                    | OnlineFrameDecision::WaitingForCanonical => break,
+                }
+            }
+            now += Duration::from_millis(16);
+        }
+
+        assert!(next_frame > frontier);
+        let status = pacer.online_pacing_status().unwrap();
+        // Each 60 Hz turn drifts only ~4 µs at +60 ppm, so an occasional 16 ms
+        // poll can land inside that 4 µs window before the next turn arrives.
+        // Total wait stays sub-millisecond over 45 minutes instead of hundreds
+        // of seconds.
+        assert!(status.underruns <= 25, "status={status:?}");
+        assert!(status.underrun_wait_micros < 1_000, "status={status:?}");
+        assert!(status.max_underrun_wait_micros <= 100, "status={status:?}");
+        assert!(
+            status.reserve_micros <= 1_000,
+            "reserve should stay near zero while origin tracks drift: {status:?}"
+        );
+        let origin_shift = pacer
+            .online
+            .as_ref()
+            .unwrap()
+            .origin_at
+            .saturating_duration_since(start);
+        assert!(
+            origin_shift >= Duration::from_millis(160)
+                && origin_shift <= Duration::from_millis(163),
+            "origin should track ~162 ms clock skew, got {origin_shift:?}"
+        );
+    }
+
+    #[test]
+    fn standing_route_latency_shift_absorbs_into_origin_and_returns_reserve_to_zero() {
+        let fps = 45u16;
+        let turn_frames = crate::net::live_commands::turn_frames(fps);
+        let receipt_at = |at: Instant, frame: u32| SequencedTiming {
+            frame,
+            received_at: at,
+            frames_per_second: fps,
+            clock_epoch: 0,
+            turn_frames,
+        };
+        let start = Instant::now();
+        let mut pacer = LocalFramePacer::new();
+        let mut next_frame = 1u32;
+        let mut frontier = turn_frames;
+        let mut latest = receipt_at(start, frontier);
+        pacer.online_frame_decision(start, next_frame, frontier, latest, false, false);
+
+        // 0..4s: baseline (+0 ms)
+        // 4..18s: standing +35 ms route shift (< max_reserve)
+        // 18..32s: standing +155 ms route shift (+120 ms jump, > max_reserve)
+        // 32..36s: route recovers back to +35 ms (-120 ms improvement)
+        let turns = 36 * 15u32;
+        let turn_arrival = |turn_idx: u32| -> Instant {
+            let nominal_ns = u64::from(turn_idx * turn_frames) * 1_000_000_000 / u64::from(fps);
+            let extra_ms = if turn_idx < 4 * 15 {
+                0
+            } else if turn_idx < 18 * 15 {
+                35
+            } else if turn_idx < 32 * 15 {
+                155
+            } else {
+                35
+            };
+            start + Duration::from_nanos(nominal_ns) + Duration::from_millis(extra_ms)
+        };
+
+        let mut next_turn_idx = 1u32;
+        let mut now = start;
+        let mut checked_35 = false;
+        let mut checked_155 = false;
+        let mut underruns_after_155_settle = None;
+        let end_time = turn_arrival(turns) + Duration::from_millis(120);
+        while now <= end_time {
+            while next_turn_idx <= turns && turn_arrival(next_turn_idx) <= now {
+                let at = turn_arrival(next_turn_idx);
+                frontier = (next_turn_idx + 1) * turn_frames;
+                latest = receipt_at(at, frontier);
+                next_turn_idx += 1;
+            }
+            loop {
+                match pacer.online_frame_decision(now, next_frame, frontier, latest, false, false) {
+                    OnlineFrameDecision::Run | OnlineFrameDecision::CatchUp => next_frame += 1,
+                    OnlineFrameDecision::HoldUntil(_)
+                    | OnlineFrameDecision::WaitingForCanonical => break,
+                }
+            }
+            let elapsed = now.saturating_duration_since(start);
+            if !checked_35 && elapsed >= Duration::from_secs(16) {
+                checked_35 = true;
+                let status = pacer.online_pacing_status().unwrap();
+                let origin_shift = pacer
+                    .online
+                    .as_ref()
+                    .unwrap()
+                    .origin_at
+                    .saturating_duration_since(start);
+                // Shifts within max_reserve() advance gradually (~1 ms per 4 s)
+                // so temporary congestion stays in reserve without snap-back
+                // hitching, while origin + reserve stays locked at 35 ms.
+                assert!(
+                    origin_shift >= Duration::from_millis(2)
+                        && origin_shift <= Duration::from_millis(4),
+                    "+35 ms shift should creep gradually: origin_shift={origin_shift:?}"
+                );
+                let total_ms = origin_shift.as_micros() + u128::from(status.reserve_micros);
+                assert!(
+                    (34_000..=36_000).contains(&total_ms),
+                    "origin + reserve must continuously cover +35 ms: shift={origin_shift:?} status={status:?}"
+                );
+            }
+            if !checked_155 && elapsed >= Duration::from_secs(28) {
+                checked_155 = true;
+                let status = pacer.online_pacing_status().unwrap();
+                let origin_shift = pacer
+                    .online
+                    .as_ref()
+                    .unwrap()
+                    .origin_at
+                    .saturating_duration_since(start);
+                assert!(
+                    origin_shift >= Duration::from_millis(88),
+                    "+155 ms shift (> max_reserve) must immediately rescue excess into origin: {origin_shift:?}"
+                );
+                underruns_after_155_settle = Some(status.underruns);
+            }
+            if let Some(before) = underruns_after_155_settle
+                && elapsed >= Duration::from_secs(31)
+                && elapsed < Duration::from_secs(32)
+            {
+                assert_eq!(
+                    pacer.online_pacing_status().unwrap().underruns,
+                    before,
+                    "no further underruns once +155 ms excess is rescued into origin"
+                );
+            }
+            now += Duration::from_millis(10);
+        }
+        assert!(checked_35 && checked_155);
+        // After the route drops back from +155 ms to +35 ms, origin snaps back promptly.
+        let final_origin_shift = pacer
+            .online
+            .as_ref()
+            .unwrap()
+            .scheduled(latest.frame)
+            .saturating_duration_since(
+                start
+                    + Duration::from_nanos(
+                        u64::from(latest.frame - turn_frames) * 1_000_000_000 / u64::from(fps),
+                    ),
+            );
+        assert_eq!(final_origin_shift, Duration::from_millis(35));
+    }
+
+    #[test]
+    fn steady_link_jitter_does_not_sawtooth_decay_into_repeated_underruns() {
+        let fps = 60u16;
+        let turn_frames = crate::net::live_commands::turn_frames(fps);
+        let receipt_at = |at: Instant, frame: u32| SequencedTiming {
+            frame,
+            received_at: at,
+            frames_per_second: fps,
+            clock_epoch: 0,
+            turn_frames,
+        };
+        let start = Instant::now();
+        let mut pacer = LocalFramePacer::new();
+        let mut next_frame = 1u32;
+        let mut frontier = turn_frames;
+        let mut latest = receipt_at(start, frontier);
+        pacer.online_frame_decision(start, next_frame, frontier, latest, false, false);
+
+        // 0..30s: repeating 0..3 ms jitter every 6 turns; 30..40s: clean 0 ms.
+        let pattern_ms = [0u64, 2, 1, 3, 0, 2];
+        let turns = 40 * 15u32;
+        let turn_arrival = |turn_idx: u32| -> Instant {
+            let nominal_ns = u64::from(turn_idx * turn_frames) * 1_000_000_000 / u64::from(fps);
+            let jitter_ms = if turn_idx < 30 * 15 {
+                pattern_ms[(turn_idx as usize) % pattern_ms.len()]
+            } else {
+                0
+            };
+            start + Duration::from_nanos(nominal_ns) + Duration::from_millis(jitter_ms)
+        };
+
+        let mut next_turn_idx = 1u32;
+        let mut now = start;
+        let mut underruns_at_2s = None;
+        let mut reserve_at_29s = None;
+        let end_time = turn_arrival(turns) + Duration::from_millis(100);
+        while now <= end_time {
+            while next_turn_idx <= turns && turn_arrival(next_turn_idx) <= now {
+                let at = turn_arrival(next_turn_idx);
+                frontier = (next_turn_idx + 1) * turn_frames;
+                latest = receipt_at(at, frontier);
+                next_turn_idx += 1;
+            }
+            loop {
+                match pacer.online_frame_decision(now, next_frame, frontier, latest, false, false) {
+                    OnlineFrameDecision::Run => next_frame += 1,
+                    OnlineFrameDecision::CatchUp => {
+                        panic!("steady 3 ms jitter triggered spurious CatchUp");
+                    }
+                    OnlineFrameDecision::HoldUntil(_)
+                    | OnlineFrameDecision::WaitingForCanonical => break,
+                }
+            }
+            let elapsed = now.saturating_duration_since(start);
+            if underruns_at_2s.is_none() && elapsed >= Duration::from_secs(2) {
+                underruns_at_2s = Some(pacer.online_pacing_status().unwrap().underruns);
+            }
+            if reserve_at_29s.is_none() && elapsed >= Duration::from_secs(29) {
+                let status = pacer.online_pacing_status().unwrap();
+                assert_eq!(
+                    status.underruns,
+                    underruns_at_2s.unwrap(),
+                    "reserve must hold active 3 ms jitter floor without sawtooth underruns"
+                );
+                reserve_at_29s = Some(status.reserve_micros);
+            }
+            now += Duration::from_millis(4);
+        }
+        assert_eq!(reserve_at_29s, Some(3_000));
+        assert_eq!(
+            pacer.online_pacing_status().unwrap().reserve_micros,
+            0,
+            "reserve must decay back to zero once jitter stops"
+        );
+    }
+
+    #[test]
+    fn underrun_recovery_learns_total_lateness_without_stalling_or_double_counting() {
+        let fps = 60u16;
+        let turn_frames = crate::net::live_commands::turn_frames(fps);
+        let turn_span =
+            Duration::from_nanos(u64::from(turn_frames) * 1_000_000_000 / u64::from(fps));
+        let receipt_at = |at: Instant, frame: u32| SequencedTiming {
+            frame,
+            received_at: at,
+            frames_per_second: fps,
+            clock_epoch: 0,
+            turn_frames,
+        };
+
+        // Case A: Dropped turn repaired on time by the next turn while reserve
+        // is already > half a turn (35 ms vs 66.7 ms turn). `observe` sees zero
+        // inter-receipt jitter and zero lateness for frame 16; underrun recovery
+        // must learn the full 1-turn requirement instead of stalling on wait (31.7 ms).
+        let start = Instant::now();
+        let mut pacer = LocalFramePacer::new();
+        let r1 = receipt_at(start, 4);
+        pacer.online_frame_decision(start, 1, 4, r1, false, false);
+        // Learn 35 ms reserve from turn 2, then return on-time at turn 3.
+        let r2 = receipt_at(start + turn_span + Duration::from_millis(35), 8);
+        pacer.online_frame_decision(r2.received_at, 5, 8, r2, false, false);
+        let r3 = receipt_at(start + turn_span * 2, 12);
+        pacer.online_frame_decision(r3.received_at, 9, 12, r3, false, false);
+        assert_eq!(pacer.online_pacing_status().unwrap().reserve_micros, 35_000);
+
+        // Turn 4 (frames 13..=16) is dropped; frame 13 underruns after 3*turn + 35ms.
+        let underrun_at = start + turn_span * 3 + Duration::from_millis(36);
+        assert_eq!(
+            pacer.online_frame_decision(underrun_at, 13, 12, r3, false, false),
+            OnlineFrameDecision::WaitingForCanonical
+        );
+        // Turn 5 (frames 17..=20) repairs turn 4 on schedule at 4*turn (~31.7ms wait < 35ms reserve).
+        let r5 = receipt_at(start + turn_span * 4, 20);
+        pacer.online_frame_decision(r5.received_at, 13, 20, r5, false, false);
+        assert_eq!(
+            pacer.online_pacing_status().unwrap().reserve_micros,
+            turn_span.as_micros() as u32,
+            "underrun recovery must learn total base-deadline lateness, not excess wait"
+        );
+
+        // Case B: No double-counting when observe() already learns the spike.
+        let mut pacer2 = LocalFramePacer::new();
+        let a1 = receipt_at(start, 4);
+        pacer2.online_frame_decision(start, 1, 4, a1, false, false);
+        let a2 = receipt_at(start + turn_span + Duration::from_millis(10), 8);
+        pacer2.online_frame_decision(a2.received_at, 5, 8, a2, false, false);
+        let a3 = receipt_at(start + turn_span * 2, 12);
+        pacer2.online_frame_decision(a3.received_at, 9, 12, a3, false, false);
+        assert_eq!(
+            pacer2.online_pacing_status().unwrap().reserve_micros,
+            10_000
+        );
+        let underrun2_at = start + turn_span * 3 + Duration::from_millis(12);
+        assert_eq!(
+            pacer2.online_frame_decision(underrun2_at, 13, 12, a3, false, false),
+            OnlineFrameDecision::WaitingForCanonical
+        );
+        let a4 = receipt_at(start + turn_span * 3 + Duration::from_millis(25), 16);
+        pacer2.online_frame_decision(a4.received_at, 13, 16, a4, false, false);
+        assert_eq!(
+            pacer2.online_pacing_status().unwrap().reserve_micros,
+            25_000,
+            "must learn exact 25 ms requirement without double-counting to 40 ms"
+        );
+    }
+
+    #[test]
+    fn stall_or_transient_spikes_do_not_advance_origin() {
+        let start = Instant::now();
+        let mut pacer = LocalFramePacer::new();
+        let r0 = push_receipt(start, 3);
+        pacer.online_frame_decision(start, 1, 3, r0, false, false);
+
+        // A 5-second packet stall followed by 35 post-stall receipts (>= min
+        // receipts, spanning ~2.3 s < ORIGIN_DRIFT_WINDOW) must not shift
+        // origin_at forward (prior silence must not count toward window span).
+        for idx in 1..=35u32 {
+            let nominal = Duration::from_nanos(u64::from(idx * 3) * 1_000_000_000 / 45);
+            let stall = push_receipt(start + nominal + Duration::from_secs(5), (idx + 1) * 3);
+            pacer.online_frame_decision(
+                stall.received_at,
+                idx * 3 + 1,
+                stall.frame,
+                stall,
+                false,
+                false,
+            );
+        }
+        assert_eq!(
+            pacer.online.as_ref().unwrap().origin_at,
+            start,
+            "post-stall burst spanning < ORIGIN_DRIFT_WINDOW must not move origin"
+        );
+
+        // A mid-window 4.5-second stall with 25 pre-stall and 10 post-stall
+        // receipts (35 total >= ORIGIN_DRIFT_MIN_RECEIPTS, total span > 6 s)
+        // must reset the floor window via ORIGIN_DRIFT_STALL_RESET instead of
+        // combining pre- and post-stall packets to advance origin_at.
+        let mut pacer_mid = LocalFramePacer::new();
+        pacer_mid.online_frame_decision(start, 1, 3, r0, false, false);
+        for idx in 1..=25u32 {
+            let nominal = Duration::from_nanos(u64::from(idx * 3) * 1_000_000_000 / 45);
+            let pre = push_receipt(start + nominal + Duration::from_millis(40), (idx + 1) * 3);
+            pacer_mid.online_frame_decision(
+                pre.received_at,
+                idx * 3 + 1,
+                pre.frame,
+                pre,
+                false,
+                false,
+            );
+        }
+        for idx in 26..=35u32 {
+            let nominal = Duration::from_nanos(u64::from(idx * 3) * 1_000_000_000 / 45);
+            let after_stall = push_receipt(
+                start + nominal + Duration::from_millis(4_500),
+                (idx + 1) * 3,
+            );
+            pacer_mid.online_frame_decision(
+                after_stall.received_at,
+                idx * 3 + 1,
+                after_stall.frame,
+                after_stall,
+                false,
+                false,
+            );
+        }
+        assert_eq!(
+            pacer_mid.online.as_ref().unwrap().origin_at,
+            start,
+            "mid-window stall must reset floor window instead of advancing origin"
+        );
+
+        // Transient +40 ms jitter spikes mixed with on-time packets over 10 seconds
+        // keep the window floor at 0 and leave origin_at anchored at start.
+        let mut pacer2 = LocalFramePacer::new();
+        pacer2.online_frame_decision(start, 1, 3, r0, false, false);
+        for idx in 1..=150u32 {
+            let extra = if idx % 5 == 0 {
+                Duration::from_millis(40)
+            } else {
+                Duration::ZERO
+            };
+            let nominal = Duration::from_nanos(u64::from(idx * 3) * 1_000_000_000 / 45);
+            let r = push_receipt(start + nominal + extra, (idx + 1) * 3);
+            pacer2.online_frame_decision(r.received_at, idx * 3 + 1, r.frame, r, false, false);
+        }
+        assert_eq!(
+            pacer2.online.as_ref().unwrap().origin_at,
+            start,
+            "transient spikes mixed with on-time arrivals must not advance origin"
+        );
+    }
+
+    #[test]
+    fn route_shift_with_active_jitter_preserves_post_shift_jitter_reserve() {
+        let fps = 60u16;
+        let turn_frames = crate::net::live_commands::turn_frames(fps);
+        let receipt_at = |at: Instant, frame: u32| SequencedTiming {
+            frame,
+            received_at: at,
+            frames_per_second: fps,
+            clock_epoch: 0,
+            turn_frames,
+        };
+        let start = Instant::now();
+        let mut pacer = LocalFramePacer::new();
+        let mut next_frame = 1u32;
+        let mut frontier = turn_frames;
+        let mut latest = receipt_at(start, frontier);
+        pacer.online_frame_decision(start, next_frame, frontier, latest, false, false);
+
+        // Standing +60 ms shift combined with 0..20 ms jitter (80 ms peak >
+        // 66.7 ms max_reserve): once +60 ms absorbs into origin, reserve must
+        // keep the ~20 ms active jitter headroom instead of dropping to 6.7 ms.
+        let jitter_pattern = [0u64, 10, 20, 5, 15, 0];
+        let turns = 14 * 15u32;
+        let turn_arrival = |turn_idx: u32| -> Instant {
+            let nominal_ns = u64::from(turn_idx * turn_frames) * 1_000_000_000 / u64::from(fps);
+            let jitter = jitter_pattern[(turn_idx as usize) % jitter_pattern.len()];
+            start + Duration::from_nanos(nominal_ns) + Duration::from_millis(60 + jitter)
+        };
+        let mut next_turn_idx = 1u32;
+        let mut now = start;
+        let mut underruns_after_settle = None;
+        let mut checked_steady_after_settle = false;
+        let end_time = turn_arrival(turns) + Duration::from_millis(120);
+        while now <= end_time {
+            while next_turn_idx <= turns && turn_arrival(next_turn_idx) <= now {
+                let at = turn_arrival(next_turn_idx);
+                frontier = (next_turn_idx + 1) * turn_frames;
+                latest = receipt_at(at, frontier);
+                next_turn_idx += 1;
+            }
+            loop {
+                match pacer.online_frame_decision(now, next_frame, frontier, latest, false, false) {
+                    OnlineFrameDecision::Run | OnlineFrameDecision::CatchUp => next_frame += 1,
+                    OnlineFrameDecision::HoldUntil(_)
+                    | OnlineFrameDecision::WaitingForCanonical => break,
+                }
+            }
+            let elapsed = now.saturating_duration_since(start);
+            if underruns_after_settle.is_none() && elapsed >= Duration::from_secs(5) {
+                let status = pacer.online_pacing_status().unwrap();
+                let origin_shift = pacer
+                    .online
+                    .as_ref()
+                    .unwrap()
+                    .origin_at
+                    .saturating_duration_since(start);
+                // Peak 80 ms exceeds max_reserve (~66.7 ms) by ~13.3 ms, so
+                // origin rescues that excess while reserve stays at max_reserve
+                // covering all [46.7..66.7 ms] arrivals with zero follow-ups.
+                assert!(
+                    origin_shift >= Duration::from_millis(13)
+                        && origin_shift <= Duration::from_millis(15),
+                    "origin should rescue ~13.3 ms excess beyond max_reserve: {origin_shift:?}"
+                );
+                assert!(
+                    status.reserve_micros >= 65_000,
+                    "post-shift reserve must keep full active jitter headroom: {status:?}"
+                );
+                underruns_after_settle = Some(status.underruns);
+            }
+            if !checked_steady_after_settle
+                && elapsed >= Duration::from_secs(13)
+                && elapsed < Duration::from_secs(14)
+            {
+                checked_steady_after_settle = true;
+                assert_eq!(
+                    pacer.online_pacing_status().unwrap().underruns,
+                    underruns_after_settle.unwrap(),
+                    "preserved post-shift jitter reserve must prevent follow-up underruns"
+                );
+            }
+            now += Duration::from_millis(8);
+        }
+        assert!(checked_steady_after_settle);
+    }
+
+    #[test]
+    fn negative_clock_skew_combined_drift_jitter_and_delayed_watcher_track_cleanly() {
+        let start = Instant::now();
+
+        // 1. Negative clock skew (-60 ppm) at 60 Hz snaps earlier with 0 underruns and 0 reserve.
+        let fps = 60u16;
+        let turn_frames = crate::net::live_commands::turn_frames(fps);
+        let mut pacer_neg = LocalFramePacer::new();
+        let make_receipt = |at: Instant, frame: u32, turn_frames: u32| SequencedTiming {
+            frame,
+            received_at: at,
+            frames_per_second: fps,
+            clock_epoch: 0,
+            turn_frames,
+        };
+        let mut latest = make_receipt(start, turn_frames, turn_frames);
+        pacer_neg.online_frame_decision(start, 1, turn_frames, latest, false, false);
+        for idx in 1..=(10 * 60 * 15u32) {
+            let nominal_ns = u64::from(idx * turn_frames) * 1_000_000_000 / u64::from(fps);
+            let skewed_ns = nominal_ns - nominal_ns * 60 / 1_000_000;
+            latest = make_receipt(
+                start + Duration::from_nanos(skewed_ns),
+                (idx + 1) * turn_frames,
+                turn_frames,
+            );
+            pacer_neg.online_frame_decision(
+                latest.received_at,
+                idx * turn_frames + 1,
+                latest.frame,
+                latest,
+                false,
+                false,
+            );
+        }
+        let neg_status = pacer_neg.online_pacing_status().unwrap();
+        assert_eq!(neg_status.underruns, 0);
+        assert_eq!(neg_status.reserve_micros, 0);
+
+        // 2. Combined +60 ppm fast clock + 0..3 ms steady jitter over 10 minutes.
+        let mut pacer_combo = LocalFramePacer::new();
+        let mut next_frame = 1u32;
+        let mut frontier = turn_frames;
+        let mut latest_combo = make_receipt(start, frontier, turn_frames);
+        pacer_combo.online_frame_decision(start, next_frame, frontier, latest_combo, false, false);
+        let jitter_pattern = [0u64, 2, 1, 3, 0, 2];
+        let combo_turns = 10 * 60 * 15u32;
+        let combo_arrival = |idx: u32| -> Instant {
+            let nominal_ns = u64::from(idx * turn_frames) * 1_000_000_000 / u64::from(fps);
+            let skewed_ns = nominal_ns + nominal_ns * 60 / 1_000_000;
+            let jitter_ms = jitter_pattern[(idx as usize) % jitter_pattern.len()];
+            start + Duration::from_nanos(skewed_ns) + Duration::from_millis(jitter_ms)
+        };
+        let mut idx = 1u32;
+        let mut now = start;
+        let end = combo_arrival(combo_turns) + Duration::from_millis(100);
+        while now <= end {
+            while idx <= combo_turns && combo_arrival(idx) <= now {
+                let at = combo_arrival(idx);
+                frontier = (idx + 1) * turn_frames;
+                latest_combo = make_receipt(at, frontier, turn_frames);
+                idx += 1;
+            }
+            loop {
+                match pacer_combo.online_frame_decision(
+                    now,
+                    next_frame,
+                    frontier,
+                    latest_combo,
+                    false,
+                    false,
+                ) {
+                    OnlineFrameDecision::Run => next_frame += 1,
+                    OnlineFrameDecision::CatchUp => {
+                        panic!("combined drift+jitter triggered CatchUp at frame {next_frame}");
+                    }
+                    OnlineFrameDecision::HoldUntil(_)
+                    | OnlineFrameDecision::WaitingForCanonical => break,
+                }
+            }
+            now += Duration::from_millis(16);
+        }
+        let combo_status = pacer_combo.online_pacing_status().unwrap();
+        assert!(combo_status.underruns <= 10, "{combo_status:?}");
+        assert!(
+            combo_status.underrun_wait_micros < 5_000,
+            "{combo_status:?}"
+        );
+        assert!(
+            combo_status.reserve_micros >= 2_500 && combo_status.reserve_micros <= 4_000,
+            "{combo_status:?}"
+        );
+
+        // 3. Both delayed watchers (`turn_frames = 72`, 1.2 s/turn at 60 Hz)
+        // and undelayed watchers (`turn_frames = 11`, 244 ms/turn at 45 Hz)
+        // with 0..100 ms pull-phase jitter must not wobble origin_at or
+        // trigger CatchUp.
+        for (watch_fps, watch_turn, turns_to_run) in
+            [(60u16, 72u32, 250u32), (45u16, 11u32, 400u32)]
+        {
+            let watch_receipt = |at: Instant, frame: u32| SequencedTiming {
+                frame,
+                received_at: at,
+                frames_per_second: watch_fps,
+                clock_epoch: 0,
+                turn_frames: watch_turn,
+            };
+            let mut pacer_watch = LocalFramePacer::new();
+            let w0 = watch_receipt(start, watch_turn);
+            pacer_watch.online_frame_decision(start, 1, watch_turn, w0, false, false);
+            let mut watch_advances = 0u32;
+            let mut prev_origin_at = start;
+            for w_idx in 1..=turns_to_run {
+                let nominal_ns =
+                    u64::from(w_idx * watch_turn) * 1_000_000_000 / u64::from(watch_fps);
+                let pull_phase_ms = u64::from((w_idx * 37) % 100);
+                let wr = watch_receipt(
+                    start + Duration::from_nanos(nominal_ns) + Duration::from_millis(pull_phase_ms),
+                    (w_idx + 1) * watch_turn,
+                );
+                let decision = pacer_watch.online_frame_decision(
+                    wr.received_at,
+                    w_idx * watch_turn + 1,
+                    wr.frame,
+                    wr,
+                    false,
+                    false,
+                );
+                assert_ne!(decision, OnlineFrameDecision::CatchUp);
+                let cur_origin_at = pacer_watch.online.as_ref().unwrap().origin_at;
+                if cur_origin_at > prev_origin_at {
+                    watch_advances += 1;
+                }
+                prev_origin_at = cur_origin_at;
+            }
+            assert_eq!(
+                watch_advances, 0,
+                "pull-based watcher ({watch_fps} Hz, turn={watch_turn}) must not wobble origin on pull-phase jitter"
+            );
+        }
+
+        // 4. Gradual latency drain after an absorbed shift must let 1 ms/s
+        // decay run instead of pegging reserve at max_reserve() on every tiny
+        // early snap.
+        let mut pacer_drain = LocalFramePacer::new();
+        let d0 = make_receipt(start, turn_frames, turn_frames);
+        pacer_drain.online_frame_decision(start, 1, turn_frames, d0, false, false);
+        let mut drain_next = 1u32;
+        let mut drain_frontier = turn_frames;
+        let mut drain_latest = d0;
+        let drain_turns = 200 * 15u32; // 20 s at +155 ms, 120 s linear drain to 0, 60 s clean
+        let drain_arrival = |turn_idx: u32| -> Instant {
+            let nominal_ns = u64::from(turn_idx * turn_frames) * 1_000_000_000 / u64::from(fps);
+            let delay_us = if turn_idx < 20 * 15 {
+                155_000u64
+            } else if turn_idx < 140 * 15 {
+                let step = u64::from(turn_idx - 20 * 15);
+                155_000u64.saturating_sub(step * 155_000 / (120 * 15))
+            } else {
+                0u64
+            };
+            start + Duration::from_nanos(nominal_ns) + Duration::from_micros(delay_us)
+        };
+        let mut d_turn = 1u32;
+        let mut d_now = start;
+        let mut drain_reserve_sum = 0u128;
+        let mut drain_samples = 0u128;
+        let d_end = drain_arrival(drain_turns) + Duration::from_millis(80);
+        while d_now <= d_end {
+            while d_turn <= drain_turns && drain_arrival(d_turn) <= d_now {
+                let at = drain_arrival(d_turn);
+                drain_frontier = (d_turn + 1) * turn_frames;
+                drain_latest = make_receipt(at, drain_frontier, turn_frames);
+                d_turn += 1;
+            }
+            loop {
+                match pacer_drain.online_frame_decision(
+                    d_now,
+                    drain_next,
+                    drain_frontier,
+                    drain_latest,
+                    false,
+                    false,
+                ) {
+                    OnlineFrameDecision::Run | OnlineFrameDecision::CatchUp => drain_next += 1,
+                    OnlineFrameDecision::HoldUntil(_)
+                    | OnlineFrameDecision::WaitingForCanonical => break,
+                }
+            }
+            let elapsed = d_now.saturating_duration_since(start);
+            if elapsed >= Duration::from_secs(30) && elapsed <= Duration::from_secs(140) {
+                drain_reserve_sum +=
+                    u128::from(pacer_drain.online_pacing_status().unwrap().reserve_micros);
+                drain_samples += 1;
+            }
+            d_now += Duration::from_millis(8);
+        }
+        let mean_drain_reserve_us = drain_reserve_sum / drain_samples.max(1);
+        assert!(
+            mean_drain_reserve_us < 25_000,
+            "gradual drain after rescue must decay reserve smoothly (mean={}us)",
+            mean_drain_reserve_us
+        );
+        assert_eq!(
+            pacer_drain.online_pacing_status().unwrap().reserve_micros,
+            0,
+            "reserve must return to 0 after gradual drain finishes"
+        );
+    }
+
+    #[test]
+    fn flapping_congestion_does_not_oscillate_or_trigger_catch_up() {
+        let fps = 60u16;
+        let turn_frames = crate::net::live_commands::turn_frames(fps);
+        let receipt_at = |at: Instant, frame: u32| SequencedTiming {
+            frame,
+            received_at: at,
+            frames_per_second: fps,
+            clock_epoch: 0,
+            turn_frames,
+        };
+        let start = Instant::now();
+        let mut pacer = LocalFramePacer::new();
+        let mut next_frame = 1u32;
+        let mut frontier = turn_frames;
+        let mut latest = receipt_at(start, frontier);
+        pacer.online_frame_decision(start, next_frame, frontier, latest, false, false);
+
+        // 5 minutes of 0 ms / +50 ms delay flapping every 10 seconds (15 full
+        // on/off cycles, modeling intermittent upload/stream bufferbloat).
+        let turns = 5 * 60 * 15u32;
+        let turn_arrival = |turn_idx: u32| -> Instant {
+            let nominal_ns = u64::from(turn_idx * turn_frames) * 1_000_000_000 / u64::from(fps);
+            let ten_sec_slot = (turn_idx / (10 * 15)) % 2;
+            let delay_ms = if ten_sec_slot == 1 { 50 } else { 0 };
+            start + Duration::from_nanos(nominal_ns) + Duration::from_millis(delay_ms)
+        };
+        let mut next_turn_idx = 1u32;
+        let mut now = start;
+        let mut long_waits = 0u32;
+        let mut prev_wait_us = 0u64;
+        let end_time = turn_arrival(turns) + Duration::from_millis(80);
+        while now <= end_time {
+            while next_turn_idx <= turns && turn_arrival(next_turn_idx) <= now {
+                let at = turn_arrival(next_turn_idx);
+                frontier = (next_turn_idx + 1) * turn_frames;
+                latest = receipt_at(at, frontier);
+                next_turn_idx += 1;
+            }
+            loop {
+                match pacer.online_frame_decision(now, next_frame, frontier, latest, false, false) {
+                    OnlineFrameDecision::Run => next_frame += 1,
+                    OnlineFrameDecision::CatchUp => {
+                        panic!(
+                            "10 s on/off +50 ms congestion triggered CatchUp at frame {next_frame}"
+                        );
+                    }
+                    OnlineFrameDecision::HoldUntil(_)
+                    | OnlineFrameDecision::WaitingForCanonical => break,
+                }
+            }
+            let status = pacer.online_pacing_status().unwrap();
+            if status.underrun_wait_micros > prev_wait_us {
+                if status.underrun_wait_micros - prev_wait_us > 20_000 {
+                    long_waits += 1;
+                }
+                prev_wait_us = status.underrun_wait_micros;
+            }
+            now += Duration::from_millis(4);
+        }
+        assert!(
+            long_waits <= 2,
+            "flapping congestion must not repeat >20 ms stalls across cycles ({long_waits} long waits)"
+        );
     }
 
     #[test]

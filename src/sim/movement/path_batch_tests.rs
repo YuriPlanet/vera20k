@@ -512,6 +512,107 @@ fn opposing_vehicle_groups_take_separate_gaps_in_one_batch() {
     }
 }
 
+/// What drives west beside the tank that retries in
+/// [`queues_at_the_opening`].
+enum Beside {
+    Nothing,
+    /// A tank of `house`, ordered to a cell.
+    Tank {
+        house: &'static str,
+        allied: bool,
+    },
+    /// The player's own tank, ordered to a parked tank.
+    TankSentToAnObject,
+}
+
+/// Three of the player's tanks head east through the nearest opening in a
+/// wall: one in the opening and two behind it. Whether an urgent retry by
+/// the tank straight behind the opening queues there.
+fn queues_at_the_opening(beside: Beside) -> bool {
+    let rules = rules_with_general("[General]\nAStarCorridor=yes\n");
+    let (mut sim, _) = arena(&rules);
+    if matches!(beside, Beside::Tank { allied: true, .. }) {
+        let mut graph = sim.house_alliances().as_map().clone();
+        for (house, ally) in [("AMERICANS", "RUSSIANS"), ("RUSSIANS", "AMERICANS")] {
+            graph
+                .entry(house.to_string())
+                .or_default()
+                .insert(ally.to_string());
+        }
+        sim.install_house_alliances(
+            crate::sim::house_diplomacy::HouseAllianceAdmission::Admitted(graph),
+            &rules,
+        );
+    }
+    for y in 0..32 {
+        if !matches!(y, 3 | 18) {
+            spawn(&mut sim, &rules, "HUT", (4, y));
+        }
+    }
+    let [_, _, driver] = [
+        ((4, 18), (25, 19)),
+        ((3, 17), (25, 17)),
+        ((3, 18), (25, 18)),
+    ]
+    .map(|(cell, goal)| {
+        let id = spawn(&mut sim, &rules, "TANK", cell);
+        send(&mut sim, &rules, id, goal);
+        rolling(&mut sim, id, EAST);
+        id
+    });
+    match beside {
+        Beside::Nothing => {}
+        Beside::Tank { house, .. } => {
+            let id = sim
+                .spawn_object_at_height("TANK", house, 3, 19, 0, 0, &rules)
+                .expect("spawns");
+            send(&mut sim, &rules, id, (0, 19));
+            rolling(&mut sim, id, WEST);
+        }
+        Beside::TankSentToAnObject => {
+            let parked = spawn(&mut sim, &rules, "TANK", (0, 19));
+            let id = spawn(&mut sim, &rules, "TANK", (3, 19));
+            sim.substrate
+                .entities
+                .get_mut(id)
+                .unwrap()
+                .navigation
+                .set_nav_com_for_test(Some(NavTargetRef::object(parked)));
+            rolling(&mut sim, id, WEST);
+        }
+    }
+    batch_path_searches(&mut sim.path_batch);
+    register_as(&mut sim, &[driver], URGENT);
+    sim.answer_searches_within(&rules, RepathBounds::PASS);
+    let steps = sim.path_batch.as_ref().unwrap().ready[&driver]
+        .answer
+        .as_ref()
+        .unwrap()
+        .found
+        .as_ref()
+        .unwrap();
+    let mut cell = (3, 18);
+    steps.iter().any(|&step| {
+        let (dx, dy) = crate::util::direction::DIRECTION_DELTAS[step as usize];
+        cell = (cell.0 + dx, cell.1 + dy);
+        cell == (4, 18)
+    })
+}
+
+/// A driver queues behind its own moving column unless friendly traffic
+/// right beside it drives the other way. An allied player's vehicle and
+/// one ordered to an object are friendly traffic too; another player's
+/// vehicle is not.
+#[test]
+fn an_urgent_retry_queues_unless_friendly_traffic_beside_it_drives_the_other_way() {
+    assert!(queues_at_the_opening(Beside::Nothing));
+    let tank = |house, allied| queues_at_the_opening(Beside::Tank { house, allied });
+    assert!(!tank("Americans", false));
+    assert!(!tank("Russians", true));
+    assert!(tank("Russians", false));
+    assert!(!queues_at_the_opening(Beside::TankSentToAnObject));
+}
+
 #[test]
 fn the_outer_row_sees_the_far_gap_and_a_closure_releases_only_the_affected_files() {
     let rules = rules_with_general("[General]\nAStarCorridor=yes\n");

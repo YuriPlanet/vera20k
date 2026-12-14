@@ -57,32 +57,36 @@ fn plan_orders_check_like_the_command_each_waypoint_gives() {
     let rules = rules();
     let (sim, [tank, other, _]) = arena(&rules);
     let cell = cell_ref(10, 12);
-    let waypoint = |given| OrderCommand::PlanWaypoint(Box::new(given));
+    let waypoint = OrderCommand::PlanWaypoint;
     let cases = [
         // A waypoint takes the command in `value`, with its target kind.
         (
             order(28, cell, 0, &[tank]),
-            Ok(waypoint(OrderCommand::Move(10, 12))),
+            Ok(waypoint(WaypointCommand::Move(10, 12))),
         ),
         (
             order(28, cell, 4, &[tank]),
-            Ok(waypoint(OrderCommand::AttackMove(10, 12))),
+            Ok(waypoint(WaypointCommand::AttackMove(10, 12))),
         ),
         (
             order(28, cell, 5, &[tank]),
-            Ok(waypoint(OrderCommand::GuardArea(10, 12))),
+            Ok(waypoint(WaypointCommand::GuardArea(10, 12))),
+        ),
+        (
+            order(28, other as i64, 5, &[tank]),
+            Ok(waypoint(WaypointCommand::GuardObject(other))),
         ),
         (
             order(28, other as i64, 3, &[tank]),
-            Ok(waypoint(OrderCommand::Attack(other))),
+            Ok(waypoint(WaypointCommand::Attack(other))),
         ),
         (
             order(28, other as i64, 25, &[tank]),
-            Ok(waypoint(OrderCommand::Enter(other))),
+            Ok(waypoint(WaypointCommand::Enter(other))),
         ),
         (
             order(28, cell, 26, &[tank]),
-            Ok(waypoint(OrderCommand::Harvest(10, 12))),
+            Ok(waypoint(WaypointCommand::Harvest(10, 12))),
         ),
         // Commands a waypoint does not give, or with no place for it.
         (order(28, cell, 2, &[tank]), Err(Status::Refused)),
@@ -179,7 +183,7 @@ fn plan_orders_become_the_players_planning_records() {
             })
             .collect::<Vec<_>>()
     };
-    let waypoint = OrderCommand::PlanWaypoint(Box::new(OrderCommand::Move(10, 12)));
+    let waypoint = OrderCommand::PlanWaypoint(WaypointCommand::Move(10, 12));
     assert_eq!(
         read(&waypoint),
         [
@@ -188,7 +192,7 @@ fn plan_orders_become_the_players_planning_records() {
         ],
         "one append per unit, the waypoint its NavComAux"
     );
-    let attack = OrderCommand::PlanWaypoint(Box::new(OrderCommand::Attack(other)));
+    let attack = OrderCommand::PlanWaypoint(WaypointCommand::Attack(other));
     assert_eq!(read(&attack)[0], (28, vec![tank], other, None));
     assert_eq!(
         read(&OrderCommand::PlanConnectCell(10, 12)),
@@ -226,7 +230,7 @@ fn planning_mode_refuses_aircraft_and_mixed_paths_as_for_the_player() {
     let rules = rules();
     let (mut sim, [tank, other, aircraft]) = arena(&rules);
     let plan = |units: &[u64]| CheckedOrder {
-        command: OrderCommand::PlanWaypoint(Box::new(OrderCommand::Move(10, 12))),
+        command: OrderCommand::PlanWaypoint(WaypointCommand::Move(10, 12)),
         units: units.to_vec(),
     };
     let connect = |units: &[u64]| CheckedOrder {
@@ -404,4 +408,37 @@ fn a_plan_connect_executes_only_where_the_players_click_would_connect() {
         Command::PlanningRecord { record: waypoint },
     )];
     assert!(sim.house_connect_group(&order).is_none());
+}
+
+#[test]
+fn queue_order_refuses_campaign_player_control_house() {
+    let rules = rules();
+    let (mut sim, [tank, ..]) = arena(&rules);
+    let owner = sim.houses().order()[0];
+    sim.houses_mut_for_test()
+        .get_mut(&owner)
+        .expect("computer house")
+        .set_player_control_for_test(true);
+    let mut frame_effects = FrameEffects::default();
+    let mut rng = crate::sim::rng::SimRng::new(1);
+    let mut orders = Vec::new();
+    let mut host = Host {
+        sim: &mut sim,
+        rules: &rules,
+        overlay_registry: None,
+        frame_effects: &mut frame_effects,
+        rng: &mut rng,
+        source: ModuleSource::Map,
+        name: None,
+        orders: &mut orders,
+        rules_ini: None,
+    };
+    let status = host
+        .queue_order(
+            super::super::house_ref(0),
+            &order(28, cell_ref(10, 12), 0, &[tank]),
+        )
+        .expect("valid arguments");
+    assert_eq!(status, Status::Refused);
+    assert!(orders.is_empty());
 }

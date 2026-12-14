@@ -2626,6 +2626,10 @@ impl DoListHost<QueuedCommand> for WorldCommandHost<'_, '_, '_> {
                 .is_some_and(|state| state.event_dispatch_eligible())
     }
 
+    fn may_admit_ineligible(&self, _house: CommandDispatchHouse) -> bool {
+        !self.sim.ext_modules.is_empty()
+    }
+
     /// The plan dispatches (planning flag 2) of a computer House's paths,
     /// which only a Wasm module's house orders give it (RFC 0001 6g).
     /// They are generated on every machine, never received

@@ -21,7 +21,11 @@
 //!   record carries;
 //! - cell events 25 and 26, for cells bound with a cell reference, from the
 //!   foot's per-cell arrival (Foot4D8A70..4D8B66): a bound cell on the
-//!   arrival cell's row (25) or column (26);
+//!   arrival cell's row (25) or column (26); and cell event 31 for a bound
+//!   cell of the span a bridge collapse walks (fallen or not), after the
+//!   map's own Tag at the walk's per-cell raise (575EE0, for a high
+//!   bridge's collapse and an ordinary bridge's alike), `cell` the bound
+//!   cell. A repair raises nothing, as natively;
 //! - global raised events, for every global trigger: 23 (team leaves map,
 //!   `id` a TeamType, beside TeamClass's event-23 Tag broadcasts 6E92D0 and
 //!   6EA49F), 50 (any crate, at Pickup481A7F where the crate marks the
@@ -37,8 +41,6 @@
 //! - 0 is private and never true;
 //! - 24, 53, 54 and 59 reach only map CellTags and the Map tag list, whose
 //!   binding a module trigger has no form for;
-//! - 31 (bridge destroyed): its raise knows the cell's native identity, not
-//!   its coordinates;
 //! - 33 (selected) depends on one player's selection and is off online;
 //! - 51 (random delay) draws the native random stream for each trigger;
 //! - Ares 87 and 88 read `value` as Ares' ResolveHouseParam selector

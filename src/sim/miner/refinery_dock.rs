@@ -1154,6 +1154,32 @@ pub(crate) fn pay_refinery_owner(
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
+impl Simulation {
+    /// [`pay_refinery_owner`] for `bales` of tiberium slot `slot` unloaded at
+    /// `refinery`, as a harvester's unload at the dock pays its owner.
+    pub fn pay_refinery_owner_for_test(
+        &mut self,
+        rules: &RuleSet,
+        refinery: u64,
+        slot: u8,
+        bales: i32,
+    ) {
+        pay_refinery_owner(
+            &self.substrate.entities,
+            &self.interner,
+            &self.session,
+            &self.debug_tools,
+            &mut self.houses,
+            rules,
+            refinery,
+            crate::rules::tiberium_type::TiberiumTypeId(slot),
+            bales,
+            None,
+        );
+    }
+}
+
 fn purifier_bonus_amount(
     amount: crate::util::native_x87::NativeF32Bits,
     purifiers: i32,

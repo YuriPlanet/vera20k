@@ -109,6 +109,7 @@ impl RulePolicy {
     const USES_CAMPAIGN_DIPLOMACY: u64 = 1 << 31;
     const ALLOWS_MANUAL_ALLIANCES: u64 = 1 << 32;
     const VERA_COMMANDER_PLAYER_RULES: u64 = 1 << 33;
+    const BOT_SEAT_PLAYER_ECONOMY: u64 = 1 << 34;
 
     pub const fn stock_campaign() -> Self {
         Self { flags: 0 }
@@ -139,6 +140,7 @@ impl RulePolicy {
             .with_uses_managed_ai_base(true)
             .with_uses_ai_economy(true)
             .with_vera_commander_player_rules(true)
+            .with_bot_seat_player_economy(true)
             .with_runs_ai_strategy(true)
             .with_uses_house_team_rules(true)
             .with_uses_campaign_discovery(false)
@@ -246,6 +248,18 @@ impl RulePolicy {
 
     pub const fn with_vera_commander_player_rules(self, enabled: bool) -> Self {
         self.with_flag(Self::VERA_COMMANDER_PLAYER_RULES, enabled)
+    }
+
+    /// New games give a bot seat's house (RFC 0001 6j) the player's
+    /// economy and combat row: no AI virtual purifiers, opening grant or
+    /// `CompEasyBonus=` step, and the player's sale refund. Older saves and
+    /// recorded launches retain the computer's.
+    pub const fn bot_seat_player_economy(self) -> bool {
+        self.has_flag(Self::BOT_SEAT_PLAYER_ECONOMY)
+    }
+
+    pub const fn with_bot_seat_player_economy(self, enabled: bool) -> Self {
+        self.with_flag(Self::BOT_SEAT_PLAYER_ECONOMY, enabled)
     }
 
     /// Run the AI's periodic enemy search and autonomous strategy decisions.

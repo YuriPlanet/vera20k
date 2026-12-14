@@ -277,6 +277,10 @@ pub const PROPERTIES: &[&str] = &[
     "OnMap",
     // 0.5.0: 7.8 global, the house a bot module plays (RFC 0001 6j)
     "SeatHouse",
+    // 0.6.0: 7.1 objects and 7.6 cells, bridges: whether the object stands
+    // on a high bridge's deck, and the cell's standing bridge deck
+    "OnBridge",
+    "BridgeDeck",
 ];
 
 /// `Domain` (appendix 8.3, enum 25): the bits of a house's `ControlDomains`.

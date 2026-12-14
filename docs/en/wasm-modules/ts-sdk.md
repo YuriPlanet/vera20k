@@ -498,7 +498,7 @@ these actions". `Trigger` builds one in module memory; `done()` creates it.
 | `.value(v)`, `.id(id)` | The latest event's arguments (a stock event's house index or amount, a type ID) |
 | `.where(prop, op, value)`, `.whereOther(...)`, `.whereHouse(...)` | Filter clauses on the latest event: on the subject, the other object, the trigger's house |
 | `.whereVar(target: VarTarget, v: Var, op, value)` | A clause on a variable of `VarTarget.Global`, `Subject`, `Other` or `House` |
-| `.bind(reference)` | An object, a TechnoType (every object of the type, including later ones), a weapon, warhead or projectile type (for `Fire`), or a cell (stock events 25 and 26) |
+| `.bind(reference)` | An object, a TechnoType (every object of the type, including later ones), a weapon, warhead or projectile type (for `Fire`), or a cell (stock events 25, 26 and 31) |
 | `.house(house)` | The trigger's house, instead of the subject's owner |
 | `.difficulty(mask)` | Only on these difficulties: bit 0 easy, 1 normal, 2 hard |
 | `.once()` | Fires once per instance |
