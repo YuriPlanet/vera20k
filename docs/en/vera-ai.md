@@ -308,7 +308,10 @@ fall between two of those think together on the next one.
   its army home against raiders, carries units over the water in
   transports (as many as two trips need, `FerryTransports=`) once those
   aboard outweigh what it knows near the landing by `AttackPercent=`
-  (`FerryOdds=`), sends its ships against what they can reach, strikes with
+  (`FerryOdds=`; VERA AI's transports already out on the water when its
+  land army comes to reach the enemy, as when a bridge is mended behind
+  them, still land and unload, `FinishCrossings=`), sends its ships
+  against what they can reach, strikes with
   Harriers and Black Eagles where their bombs do the most and anti-aircraft
   fire is weak, and sends Terror Drones after enemy vehicles and miners. It
   counts the defenses that stop when it breaks the power plants feeding
