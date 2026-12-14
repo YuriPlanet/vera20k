@@ -351,7 +351,7 @@ impl App {
         if state.frontend.chrome.shell_route() == ShellRoute::Skirmish {
             super::shell_main_menu::enter_native_skirmish_from_single_player(
                 &state.platform.window,
-                state.config.game_config(),
+                &state.config,
                 &state.renderer,
                 &mut state.shell_art,
                 &mut state.frontend.chrome,
@@ -1907,7 +1907,7 @@ impl App {
             Action::None => {}
             Action::Skirmish => super::shell_main_menu::enter_native_skirmish_from_single_player(
                 &state.platform.window,
-                state.config.game_config(),
+                &state.config,
                 &state.renderer,
                 &mut state.shell_art,
                 &mut state.frontend.chrome,
@@ -3351,7 +3351,7 @@ impl App {
             }
             SkirmishLeave::OpenPlayProfiles => {
                 super::shell_play_profiles::open_play_profiles_page(
-                    state.config.game_config(),
+                    &state.config,
                     &state.renderer.gpu,
                     &mut state.frontend.chrome,
                     &mut state.frontend.main_menu,

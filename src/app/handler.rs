@@ -4170,7 +4170,7 @@ impl ApplicationHandler for App {
                         &mut state.dialogs,
                     );
                     super::shell_play_profiles::refresh_play_profiles_page(
-                        state.config.game_config(),
+                        &state.config,
                         route_page == ScreenPage::PlayProfiles,
                         &state.frontend.skirmish_shell_state,
                         &mut state.frontend.play_profiles,

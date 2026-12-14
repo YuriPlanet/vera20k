@@ -195,6 +195,7 @@ folder — so any mod made to drop into a YR install works from its own folder h
 | `mod.ini` | Optional display metadata, custom INI/archive filenames, and `[Extensions]` requirements. See [`mod.ini`](#modini). |
 | `strings.ini`, `strings.<language>.ini` | Overrides individual game texts without replacing `ra2md.csf`. Client-only. See [Changing the game's text](#changing-the-games-text). |
 | `veraui.ini` | Custom match HUD layout and `[VeraStatus]` unit overlays. Client-only. See [interface layout](interface-layout.md). |
+| `veraprofile.json` | Optional recommended [Play Profile](play-profiles.md#mod-shipped-play-profiles) (Skirmish menu visibility, rules, HUD, and visual defaults) automatically activated when the mod launches and reverted when returning to vanilla. Client-only. |
 | Modern media (`.png`/`.webp`, `.glb`, `.opus`, `.webm`) | Replaces classic sprites, models, audio, and fullscreen/radar movies. See [Art, 3D models, audio, movies, and UI](#art-3d-models-audio-movies-and-ui). |
 | `hd_art/pack/` | Client-only 2x/4x HD battlefield and sidebar art pack. See [HD art](hd-art.md). |
 | `widescreen/` | Widescreen menu, loading, and score screen PNGs. See [widescreen pictures](widescreen.md). |
@@ -665,8 +666,8 @@ without merging them by hand — either as ZIPs (`Mods/My Mod/01 Base.zip`,
   in install order.
 - Pick the containing mod in **Options → Mods** as usual; VERA20k assembles its files for the
   launch and leaves the parts in place.
-- Top-level `mod.ini`, `veraui.ini`, `strings.ini`, `strings.<tag>.ini`, and `mod-files.txt`
-  beside the parts override copies inside the parts.
+- Top-level `mod.ini`, `veraui.ini`, `veraprofile.json`, `strings.ini`, `strings.<tag>.ini`,
+  and `mod-files.txt` beside the parts override copies inside the parts.
 - Limits: up to 32 parts, 50,000 entries, and 8 GiB total. Folder-only packages (with no ZIPs)
   must contain **at least 2** part subfolders (at least one holding game files), with no loose
   game files or standard asset folders (such as `ini/` or `maps/`) at top level.

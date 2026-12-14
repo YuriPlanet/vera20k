@@ -555,6 +555,7 @@ fn open_skirmish_game_options(
         .map(|cfg| cfg.paths.settings_dir());
     let visible = crate::app::persistence::play_profiles::visible_skirmish_controls(
         settings_dir,
+        config.active_mod_profile(),
         options_profile,
         skirmish_shell.session(),
     );
@@ -649,6 +650,7 @@ pub fn close_skirmish_game_options(
         .and_then(|settings_dir| {
             crate::app::persistence::play_profiles::sync_skirmish_game_options_into_active_profile(
                 settings_dir,
+                config.active_mod_profile(),
                 &before_settings,
                 &before_session,
                 settings,
@@ -669,6 +671,7 @@ pub fn close_skirmish_game_options(
     if let Some(name) = forked_name {
         crate::app::persistence::play_profiles::refresh_skirmish_profile_choices(
             config.game_config().map(|cfg| cfg.paths.settings_dir()),
+            config.active_mod_profile(),
             skirmish_shell,
             settings,
         );

@@ -21,7 +21,7 @@
     )
 )]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Read as _, Write as _};
 use std::path::{Path, PathBuf};
 
@@ -42,6 +42,10 @@ pub const PROFILES_DIR_NAME: &str = "PlayProfiles";
 
 /// File extension for exported and saved play profiles.
 pub const FILE_EXTENSION: &str = ".veraprofile.json";
+
+/// Optional Play Profile file shipped at the top level of a mod folder
+/// (`Mods/<YourMod>/veraprofile.json`).
+pub const MOD_PROFILE_FILE_NAME: &str = "veraprofile.json";
 
 /// Prefix for compact clipboard share codes (`VP1-…`).
 pub const SHARE_CODE_PREFIX: &str = "VP1-";
@@ -81,6 +85,38 @@ pub const CLASSIC_YR_PROFILE_ID: &str = "classic-yr";
 
 /// Built-in read-only Skirmish Sandbox preset identifier.
 pub const SKIRMISH_SANDBOX_PROFILE_ID: &str = "skirmish-sandbox";
+
+/// Reserved read-only identifier for the active mod's shipped `veraprofile.json`.
+pub const MOD_PROFILE_ID: &str = "mod-default";
+
+/// Maximum length in Unicode scalar values of a remembered mod folder key.
+const MAX_MOD_CONTEXT_KEY_CHARS: usize = 128;
+
+/// Maximum number of per-mod remembered profile entries kept in `_baseline.json`.
+const MAX_REMEMBERED_MOD_PROFILES: usize = 256;
+
+/// Read-only active mod context for Play Profiles during a launch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ActiveModProfile {
+    /// Normalized lowercase folder name of the active mod (`ActiveMod::folder`).
+    pub mod_folder: String,
+    /// Optional validated Play Profile shipped in `<mod_dir>/veraprofile.json`.
+    pub shipped_profile: Option<PlayProfile>,
+}
+
+impl ActiveModProfile {
+    /// Normalize a mod folder name into a bounded, case-folded lookup key.
+    pub fn normalize_mod_folder(folder: &str) -> String {
+        sanitize_line(folder, MAX_MOD_CONTEXT_KEY_CHARS).to_ascii_lowercase()
+    }
+
+    pub fn new(folder: &str, shipped_profile: Option<PlayProfile>) -> Self {
+        Self {
+            mod_folder: Self::normalize_mod_folder(folder),
+            shipped_profile,
+        }
+    }
+}
 
 /// High-level group in the Customize Profile checklist.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -1014,10 +1050,11 @@ impl WireVisible {
     }
 }
 
-/// Whether `id` is one of the read-only built-in starter presets.
+/// Whether `id` is one of the read-only built-in or mod-shipped presets.
 pub fn is_built_in_preset_id(id: &str) -> bool {
     id.eq_ignore_ascii_case(CLASSIC_YR_PROFILE_ID)
         || id.eq_ignore_ascii_case(SKIRMISH_SANDBOX_PROFILE_ID)
+        || id.eq_ignore_ascii_case(MOD_PROFILE_ID)
 }
 
 /// Whether `id` is any reserved built-in identifier (including `default`).
@@ -1487,20 +1524,43 @@ impl PlayProfile {
     /// Unknown or machine-local setting keys are dropped; valid keys are clamped
     /// to their allowlisted domain.
     pub fn from_json_bytes(bytes: &[u8]) -> Result<Self, ProfileError> {
-        Self::parse_json_bytes(bytes, false)
+        Self::parse_json_bytes(bytes, false, "Imported Profile")
     }
 
     /// Strict parser for clipboard JSON imports: refuses bare `{"version":1}`
     /// objects that carry neither a profile name nor any recognized settings.
     pub fn from_clipboard_json_bytes(bytes: &[u8]) -> Result<Self, ProfileError> {
-        Self::parse_json_bytes(bytes, true)
+        Self::parse_json_bytes(bytes, true, "Imported Profile")
     }
 
-    fn parse_json_bytes(bytes: &[u8], require_payload: bool) -> Result<Self, ProfileError> {
+    /// Parse and validate a mod-shipped `veraprofile.json` as a read-only preset.
+    ///
+    /// Falls back to `mod_title` (or `"Mod Profile"`) when `"name"` is omitted,
+    /// pins `id` to [`MOD_PROFILE_ID`], and marks the profile read-only so edits
+    /// automatically fork into the player's own `PlayProfiles/` folder.
+    pub fn from_mod_json_bytes(bytes: &[u8], mod_title: &str) -> Result<Self, ProfileError> {
+        let fallback = sanitize_line(mod_title, MAX_NAME_CHARS);
+        let fallback_name = if fallback.is_empty() {
+            "Mod Profile"
+        } else {
+            fallback.as_str()
+        };
+        let mut profile = Self::parse_json_bytes(bytes, false, fallback_name)?;
+        profile.id = MOD_PROFILE_ID.to_owned();
+        profile.built_in_preset = true;
+        Ok(profile)
+    }
+
+    fn parse_json_bytes(
+        bytes: &[u8],
+        require_payload: bool,
+        fallback_name: &str,
+    ) -> Result<Self, ProfileError> {
         if bytes.len() > MAX_PROFILE_BYTES {
             return Err(ProfileError::TooLarge);
         }
-        let wire: WireProfile = serde_json::from_slice(bytes)
+        let trimmed = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
+        let wire: WireProfile = serde_json::from_slice(trimmed)
             .map_err(|error| ProfileError::InvalidJson(error.to_string()))?;
         if wire.version != FORMAT_VERSION {
             return Err(ProfileError::UnsupportedVersion(wire.version));
@@ -1565,7 +1625,7 @@ impl PlayProfile {
         }
 
         let name = if raw_name.is_empty() {
-            String::from("Imported Profile")
+            fallback_name.to_owned()
         } else {
             raw_name
         };
@@ -1835,9 +1895,47 @@ pub fn unique_custom_id(settings_dir: &Path, desired_name: &str) -> String {
     suffixed_slug(&base, "custom")
 }
 
+/// Load an optional mod-shipped `veraprofile.json` from `mod_dir` (case-insensitive).
+///
+/// Invalid, oversized, or unreadable files are logged and ignored so a broken
+/// profile never stops a mod from launching.
+pub fn load_mod_profile(mod_dir: &Path, mod_title: &str) -> Option<PlayProfile> {
+    let path = crate::util::case_insensitive_path::find(mod_dir, MOD_PROFILE_FILE_NAME)?;
+    let bytes = match read_bounded_bytes(&path, MAX_PROFILE_BYTES) {
+        Ok(Some(bytes)) => bytes,
+        Ok(None) => {
+            log::warn!(
+                "Ignoring oversized mod play profile {} (limit {MAX_PROFILE_BYTES} bytes)",
+                path.display()
+            );
+            return None;
+        }
+        Err(error) => {
+            log::warn!("Ignoring unreadable mod play profile {}: {error}", path.display());
+            return None;
+        }
+    };
+    match PlayProfile::from_mod_json_bytes(&bytes, mod_title) {
+        Ok(profile) => Some(profile),
+        Err(error) => {
+            log::warn!("Ignoring invalid mod play profile {}: {error}", path.display());
+            None
+        }
+    }
+}
+
 /// List all available Play Profiles: Default, built-in starter presets, then
 /// custom saved `.veraprofile.json` files sorted by display name.
 pub fn list_profiles(settings_dir: &Path) -> Vec<PlayProfile> {
+    list_profiles_with_mod(settings_dir, None)
+}
+
+/// List all available Play Profiles including an optional active mod's shipped
+/// preset (placed first so mod players see it immediately).
+pub fn list_profiles_with_mod(
+    settings_dir: &Path,
+    mod_profile: Option<&PlayProfile>,
+) -> Vec<PlayProfile> {
     let mut default = PlayProfile::default_profile();
     let default_path = profile_file_path(settings_dir, DEFAULT_PROFILE_ID);
     if let Ok(Some(bytes)) = read_bounded_bytes(&default_path, MAX_PROFILE_BYTES) {
@@ -1857,11 +1955,13 @@ pub fn list_profiles(settings_dir: &Path) -> Vec<PlayProfile> {
         }
     }
 
-    let mut out = vec![
-        default,
-        PlayProfile::classic_yr_preset(),
-        PlayProfile::skirmish_sandbox_preset(),
-    ];
+    let mut out = Vec::with_capacity(4);
+    if let Some(shipped) = mod_profile {
+        out.push(shipped.clone());
+    }
+    out.push(default);
+    out.push(PlayProfile::classic_yr_preset());
+    out.push(PlayProfile::skirmish_sandbox_preset());
 
     let dir = profiles_dir(settings_dir);
     let mut by_id: BTreeMap<String, (bool, PlayProfile)> = BTreeMap::new();
@@ -1925,6 +2025,16 @@ pub fn list_profiles(settings_dir: &Path) -> Vec<PlayProfile> {
 /// Returns `None` when a custom `id` does not exist on disk or is unreadable
 /// (so callers never mistake a dangling deleted id for `Default`).
 pub fn load_exact_profile(settings_dir: &Path, id: &str) -> Option<PlayProfile> {
+    load_exact_profile_with_mod(settings_dir, None, id)
+}
+
+/// Load one profile directly by exact `id`, resolving [`MOD_PROFILE_ID`] to
+/// `mod_profile` when the active mod ships one.
+pub fn load_exact_profile_with_mod(
+    settings_dir: &Path,
+    mod_profile: Option<&PlayProfile>,
+    id: &str,
+) -> Option<PlayProfile> {
     let wanted = id.trim();
     if wanted.is_empty() || wanted.eq_ignore_ascii_case(DEFAULT_PROFILE_ID) {
         let default_path = profile_file_path(settings_dir, DEFAULT_PROFILE_ID);
@@ -1937,6 +2047,9 @@ pub fn load_exact_profile(settings_dir: &Path, id: &str) -> Option<PlayProfile> 
             return Some(loaded);
         }
         return Some(PlayProfile::default_profile());
+    }
+    if wanted.eq_ignore_ascii_case(MOD_PROFILE_ID) {
+        return mod_profile.cloned();
     }
     if wanted.eq_ignore_ascii_case(CLASSIC_YR_PROFILE_ID) {
         return Some(PlayProfile::classic_yr_preset());
@@ -1990,7 +2103,16 @@ pub fn load_exact_profile(settings_dir: &Path, id: &str) -> Option<PlayProfile> 
 
 /// Find profile `id` (falling back to `Default` if empty or missing).
 pub fn load_profile(settings_dir: &Path, id: &str) -> PlayProfile {
-    load_exact_profile(settings_dir, id)
+    load_profile_with_mod(settings_dir, None, id)
+}
+
+/// Find profile `id` with optional mod-shipped profile support (falling back to `Default`).
+pub fn load_profile_with_mod(
+    settings_dir: &Path,
+    mod_profile: Option<&PlayProfile>,
+    id: &str,
+) -> PlayProfile {
+    load_exact_profile_with_mod(settings_dir, mod_profile, id)
         .or_else(|| load_exact_profile(settings_dir, DEFAULT_PROFILE_ID))
         .unwrap_or_else(PlayProfile::default_profile)
 }
@@ -2086,31 +2208,75 @@ pub fn delete_profile(settings_dir: &Path, id: &str) -> io::Result<bool> {
 
 const BASELINE_FILE_NAME: &str = "_baseline.json";
 
-/// Local pre-override personal setting values captured when an active Play
-/// Profile temporarily overrides them.
+/// Local pre-override personal setting values and active-context bookkeeping
+/// stored in `<settings_dir>/PlayProfiles/_baseline.json`.
 ///
-/// Stored separately in `<settings_dir>/PlayProfiles/_baseline.json` (never
-/// listed as a player profile or exported in share codes) so switching profiles
-/// never pollutes outgoing profiles and leaving an override always restores the
-/// player's original value.
+/// Never listed as a player profile or exported in share codes. Keeping the
+/// applied overlay keys and per-mod profile memory here ensures that switching
+/// between vanilla and mods (or updating/removing a mod's `veraprofile.json`)
+/// always restores every overridden personal setting cleanly.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ProfileBaseline {
     pub settings: BTreeMap<String, SettingValue>,
     pub superweapon_limits: Option<BTreeMap<String, u8>>,
+    /// Exact allowlisted setting keys applied by the currently active overlay.
+    pub applied_keys: BTreeSet<String>,
+    /// Whether the currently active overlay explicitly applied `superweapon_limits`.
+    pub applied_superweapon_limits: bool,
+    /// Last active mod folder (normalized lowercase), or `None` for vanilla.
+    pub last_mod: Option<String>,
+    /// Remembered Play Profile id for vanilla (never [`MOD_PROFILE_ID`]).
+    pub vanilla_profile: Option<String>,
+    /// Remembered Play Profile id per mod (normalized lowercase folder -> profile id).
+    pub mod_profiles: BTreeMap<String, String>,
 }
 
 impl ProfileBaseline {
     pub fn is_empty(&self) -> bool {
-        self.settings.is_empty() && self.superweapon_limits.is_none()
+        self.settings.is_empty()
+            && self.superweapon_limits.is_none()
+            && self.applied_keys.is_empty()
+            && !self.applied_superweapon_limits
+            && self.last_mod.is_none()
+            && self.vanilla_profile.is_none()
+            && self.mod_profiles.is_empty()
     }
+}
+
+fn is_false(flag: &bool) -> bool {
+    !*flag
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct WireBaseline {
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     settings: BTreeMap<String, serde_json::Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     superweapon_limits: Option<BTreeMap<String, i64>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    applied_keys: Vec<String>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    applied_superweapon_limits: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    last_mod: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    vanilla_profile: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    mod_profiles: BTreeMap<String, String>,
+}
+
+fn sanitize_remembered_profile_id(raw: &str, allow_mod_id: bool) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if trimmed.eq_ignore_ascii_case(DEFAULT_PROFILE_ID) {
+        return Some(DEFAULT_PROFILE_ID.to_owned());
+    }
+    if trimmed.eq_ignore_ascii_case(MOD_PROFILE_ID) {
+        return allow_mod_id.then(|| MOD_PROFILE_ID.to_owned());
+    }
+    Some(slugify_id(trimmed))
 }
 
 /// Path to the local pre-override baseline store under `settings_dir/PlayProfiles/`.
@@ -2148,9 +2314,41 @@ pub fn load_baseline(settings_dir: &Path) -> ProfileBaseline {
         }
         out
     });
+    let mut applied_keys = BTreeSet::new();
+    for raw_key in &wire.applied_keys {
+        if let Some(spec) = setting_spec(raw_key) {
+            applied_keys.insert(spec.key.to_owned());
+        }
+    }
+    let last_mod = wire.last_mod.and_then(|raw| {
+        let normalized = ActiveModProfile::normalize_mod_folder(&raw);
+        (!normalized.is_empty()).then_some(normalized)
+    });
+    let vanilla_profile = wire
+        .vanilla_profile
+        .as_deref()
+        .and_then(|raw| sanitize_remembered_profile_id(raw, false));
+    let mut mod_profiles = BTreeMap::new();
+    for (raw_mod, raw_id) in &wire.mod_profiles {
+        if mod_profiles.len() >= MAX_REMEMBERED_MOD_PROFILES {
+            break;
+        }
+        let folder = ActiveModProfile::normalize_mod_folder(raw_mod);
+        if folder.is_empty() {
+            continue;
+        }
+        if let Some(id) = sanitize_remembered_profile_id(raw_id, true) {
+            mod_profiles.insert(folder, id);
+        }
+    }
     ProfileBaseline {
         settings,
         superweapon_limits,
+        applied_keys,
+        applied_superweapon_limits: wire.applied_superweapon_limits,
+        last_mod,
+        vanilla_profile,
+        mod_profiles,
     }
 }
 
@@ -2179,9 +2377,39 @@ pub fn save_baseline(settings_dir: &Path, baseline: &ProfileBaseline) -> io::Res
             .take(MAX_SUPERWEAPON_LIMIT_ENTRIES)
             .collect()
     });
+    let applied_keys: Vec<String> = baseline
+        .applied_keys
+        .iter()
+        .filter_map(|key| setting_spec(key).map(|spec| spec.key.to_owned()))
+        .collect();
+    let last_mod = baseline.last_mod.as_deref().and_then(|raw| {
+        let normalized = ActiveModProfile::normalize_mod_folder(raw);
+        (!normalized.is_empty()).then_some(normalized)
+    });
+    let vanilla_profile = baseline
+        .vanilla_profile
+        .as_deref()
+        .and_then(|raw| sanitize_remembered_profile_id(raw, false));
+    let mod_profiles: BTreeMap<String, String> = baseline
+        .mod_profiles
+        .iter()
+        .filter_map(|(raw_mod, raw_id)| {
+            let folder = ActiveModProfile::normalize_mod_folder(raw_mod);
+            if folder.is_empty() {
+                return None;
+            }
+            sanitize_remembered_profile_id(raw_id, true).map(|id| (folder, id))
+        })
+        .take(MAX_REMEMBERED_MOD_PROFILES)
+        .collect();
     let wire = WireBaseline {
         settings,
         superweapon_limits,
+        applied_keys,
+        applied_superweapon_limits: baseline.applied_superweapon_limits,
+        last_mod,
+        vanilla_profile,
+        mod_profiles,
     };
     let json = serde_json::to_string_pretty(&wire)
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error.to_string()))?;
@@ -2484,5 +2712,135 @@ mod tests {
         assert_eq!(PlayProfile::from_share_code(&huge_code), Err(ProfileError::TooLarge));
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn mod_profile_loading_read_only_guards_and_baseline_context_round_trip() {
+        let settings_dir = std::env::temp_dir().join(format!(
+            "vera-mod-profile-settings-{}",
+            std::process::id()
+        ));
+        let mod_dir = std::env::temp_dir().join(format!(
+            "vera-mod-profile-mod-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&settings_dir);
+        let _ = std::fs::remove_dir_all(&mod_dir);
+        std::fs::create_dir_all(&settings_dir).unwrap();
+        std::fs::create_dir_all(&mod_dir).unwrap();
+
+        // Missing file returns None cleanly.
+        assert!(load_mod_profile(&mod_dir, "Mental Omega").is_none());
+
+        // UTF-8 BOM + uppercase filename + omitted name falls back to mod title,
+        // strips disallowed keys, sets MOD_PROFILE_ID, and marks read-only.
+        let mut raw = Vec::from(b"\xEF\xBB\xBF".as_slice());
+        raw.extend_from_slice(
+            br#"{
+                "version": 1,
+                "settings": {
+                    "HealthBars": "Original",
+                    "AutoRepair": true,
+                    "Mod": "EvilMod",
+                    "GameDir": "/etc/passwd"
+                },
+                "visible": {
+                    "skirmish_game_options": ["Bases", "FogOfWar"]
+                }
+            }"#,
+        );
+        std::fs::write(mod_dir.join("VERAPROFILE.JSON"), &raw).unwrap();
+        let shipped = load_mod_profile(&mod_dir, "Mental Omega").unwrap();
+        assert_eq!(shipped.id, MOD_PROFILE_ID);
+        assert_eq!(shipped.name, "Mental Omega");
+        assert!(shipped.built_in_preset);
+        assert_eq!(shipped.settings.len(), 2);
+        assert_eq!(
+            shipped.settings.get("HealthBars"),
+            Some(&SettingValue::Choice("Original".to_owned()))
+        );
+        assert_eq!(
+            shipped.settings.get("AutoRepair"),
+            Some(&SettingValue::Bool(true))
+        );
+        assert_eq!(
+            shipped.visible.skirmish_game_options,
+            Some(vec![SkirmishControlKey::Bases, SkirmishControlKey::FogOfWar])
+        );
+
+        // Read-only preset cannot be saved over or deleted, and custom ids never collide.
+        assert_eq!(
+            save_profile(&settings_dir, &shipped).unwrap_err().kind(),
+            io::ErrorKind::PermissionDenied
+        );
+        assert!(!delete_profile(&settings_dir, MOD_PROFILE_ID).unwrap());
+        assert_ne!(unique_custom_id(&settings_dir, "Mod Default"), MOD_PROFILE_ID);
+
+        // Listed first when mod profile is present; resolved only when present.
+        let listed = list_profiles_with_mod(&settings_dir, Some(&shipped));
+        assert_eq!(listed.first().map(|p| p.id.as_str()), Some(MOD_PROFILE_ID));
+        assert_eq!(
+            load_exact_profile_with_mod(&settings_dir, Some(&shipped), MOD_PROFILE_ID),
+            Some(shipped.clone())
+        );
+        assert_eq!(
+            load_exact_profile_with_mod(&settings_dir, None, MOD_PROFILE_ID),
+            None
+        );
+
+        // Malformed JSON logs and returns None gracefully.
+        std::fs::write(mod_dir.join("VERAPROFILE.JSON"), b"{not valid json").unwrap();
+        assert!(load_mod_profile(&mod_dir, "Mental Omega").is_none());
+
+        // Extended baseline persists applied_keys + per-mod context cleanly and
+        // rejects MOD_PROFILE_ID inside vanilla_profile.
+        let mut baseline = ProfileBaseline {
+            settings: [(
+                "HealthBars".to_owned(),
+                SettingValue::Choice("AllUnits".to_owned()),
+            )]
+            .into_iter()
+            .collect(),
+            superweapon_limits: Some([("NukeSpecial".to_owned(), 1)].into_iter().collect()),
+            applied_keys: ["HealthBars".to_owned(), "AutoRepair".to_owned()]
+                .into_iter()
+                .collect(),
+            applied_superweapon_limits: true,
+            last_mod: Some("MentalOmega".to_owned()),
+            vanilla_profile: Some(MOD_PROFILE_ID.to_owned()),
+            mod_profiles: [
+                ("MentalOmega".to_owned(), MOD_PROFILE_ID.to_owned()),
+                ("OtherMod".to_owned(), "skirmish-sandbox".to_owned()),
+            ]
+            .into_iter()
+            .collect(),
+        };
+        save_baseline(&settings_dir, &baseline).unwrap();
+        let reloaded = load_baseline(&settings_dir);
+        assert_eq!(reloaded.settings, baseline.settings);
+        assert_eq!(reloaded.superweapon_limits, baseline.superweapon_limits);
+        assert_eq!(reloaded.applied_keys, baseline.applied_keys);
+        assert!(reloaded.applied_superweapon_limits);
+        assert_eq!(reloaded.last_mod.as_deref(), Some("mentalomega"));
+        assert_eq!(reloaded.vanilla_profile, None);
+        assert_eq!(
+            reloaded.mod_profiles.get("mentalomega").map(String::as_str),
+            Some(MOD_PROFILE_ID)
+        );
+        assert_eq!(
+            reloaded.mod_profiles.get("othermod").map(String::as_str),
+            Some("skirmish-sandbox")
+        );
+
+        // Valid vanilla_profile round-trips cleanly.
+        baseline.vanilla_profile = Some(CLASSIC_YR_PROFILE_ID.to_owned());
+        save_baseline(&settings_dir, &baseline).unwrap();
+        assert_eq!(
+            load_baseline(&settings_dir).vanilla_profile.as_deref(),
+            Some(CLASSIC_YR_PROFILE_ID)
+        );
+
+        let _ = std::fs::remove_dir_all(&settings_dir);
+        let _ = std::fs::remove_dir_all(&mod_dir);
     }
 }
