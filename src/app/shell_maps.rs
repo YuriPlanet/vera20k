@@ -118,9 +118,8 @@ fn refresh_choose_map(
     platform.window.request_redraw();
 }
 
-/// The library's rows join a rebuilt catalog (VeraX map hot reload); a star
+/// The library's rows join a rebuilt catalog (Skirmish map hot reload); a star
 /// that moved to a local row is kept.
-#[cfg(feature = "verax")]
 pub fn append_online_records(
     config: &crate::app::config::Config,
     skirmish_shell: &mut SkirmishShellState,

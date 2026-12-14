@@ -1611,6 +1611,7 @@ pub fn open_choose_map(
     crate::app::shell_skirmish::open_choose_map_modal(
         config,
         renderer,
+        None,
         chrome,
         skirmish_shell_state,
         multiplayer_shell_runtime,

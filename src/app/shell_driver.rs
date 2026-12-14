@@ -3302,6 +3302,7 @@ impl App {
                     super::shell_skirmish::open_choose_map_from_skirmish(
                         &state.config,
                         &state.renderer,
+                        &mut state.shell_art,
                         &state.frontend.chrome,
                         &mut state.frontend.skirmish_shell_state,
                         &mut state.frontend.multiplayer_shell_runtime,

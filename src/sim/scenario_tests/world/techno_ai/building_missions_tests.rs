@@ -60,14 +60,34 @@ fn rules(guard_aa_rate: &str, rof: u32) -> RuleSet {
 }
 
 fn rules_with_turret(guard_aa_rate: &str, rof: u32, has_turret: bool) -> RuleSet {
+    rules_with_turret_phobos(guard_aa_rate, rof, has_turret, false)
+}
+
+fn deploy_fire_rules() -> RuleSet {
+    rules_with_turret_phobos(".016", 20, false, true)
+}
+
+fn rules_with_turret_phobos(
+    guard_aa_rate: &str,
+    rof: u32,
+    has_turret: bool,
+    phobos: bool,
+) -> RuleSet {
     RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(&format!(
-        "[Guard]\nRate=.030\nAARate={guard_aa_rate}\n\
+        "[General]\nPhobos={}\n\
+         [Guard]\nRate=.030\nAARate={guard_aa_rate}\n\
          [Sticky]\nRate=.016\nAARate=.016\n\
          [Attack]\nRate=.016\nAARate=.016\n\
          [BuildingTypes]\n0=DEF\n1=TDEF\n2=EMPDEF\n3=AADEF\n4=PDEF\n5=HUT\n6=DEPOT\n\
-         7=FACTORY\n8=SHED\n\
+         7=FACTORY\n8=SHED\n9=DFIRE\n10=DFIRE_ONCE\n11=DFIRE_ILL\n\
          [DEF]\nStrength=1000\nArmor=concrete\nFoundation=1x1\nPrimary=Gun\n\
          CanPassiveAquire=no\nTurret={has_turret}\n\
+         [DFIRE]\nStrength=1000\nArmor=concrete\nFoundation=1x1\nPrimary=SlowGun\n\
+         CanPassiveAquire=no\nDeployFire=yes\nDeployFireWeapon=0\nDeployFireDelay=3\n\
+         [DFIRE_ONCE]\nStrength=1000\nArmor=concrete\nFoundation=1x1\nPrimary=OnceGun\n\
+         CanPassiveAquire=no\nDeployFire=yes\nDeployFireWeapon=0\nDeployFireDelay=3\n\
+         [DFIRE_ILL]\nStrength=1000\nArmor=concrete\nFoundation=1x1\nPrimary=SlowGun\n\
+         CanPassiveAquire=no\nCanBeOccupied=yes\nDeployFire=yes\nDeployFireWeapon=0\nDeployFireDelay=3\n\
          [TDEF]\nImage=TDEFART\nStrength=1000\nArmor=concrete\nFoundation=1x1\nPrimary=Gun\n\
          Turret=yes\nROT=5\n\
          [EMPDEF]\nStrength=1000\nArmor=concrete\nFoundation=1x1\nPrimary=Gun\nEMPulseCannon=yes\n\
@@ -80,11 +100,14 @@ fn rules_with_turret(guard_aa_rate: &str, rof: u32, has_turret: bool) -> RuleSet
          [FACTORY]\nStrength=1000\nArmor=wood\nFoundation=2x2\nWeaponsFactory=yes\n\
          HasStupidGuardMode=no\n\
          [SHED]\nStrength=1000\nArmor=wood\nFoundation=1x1\n\
+         [SlowGun]\nDamage=10\nROF=200\nRange=6\nProjectile=Shell\nWarhead=AP\n\
+         [OnceGun]\nDamage=10\nROF=200\nRange=6\nProjectile=Shell\nWarhead=AP\nFireOnce=yes\n\
          [Gun]\nDamage=10\nROF={rof}\nRange=6\nProjectile=Shell\nWarhead=AP\n\
          [Flak]\nDamage=10\nROF={rof}\nRange=6\nProjectile=FlakShell\nWarhead=AP\n\
          [Shell]\nAG=yes\n\
          [FlakShell]\nAA=yes\nAG=no\n\
-         [AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n"
+         [AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+        phobos
     )))
     .unwrap()
 }
@@ -1069,4 +1092,207 @@ fn turret_building_opens_slot_9_and_holds_the_frame_of_its_heading() {
         &rules,
     ) };
     assert_eq!(held(&sim), (20, 0));
+}
+
+/// Building `DeployFire` through the production frame: Mission_Unload picks
+/// the building's own cell, fires `DeployFireWeapon`, and stays in Unload with
+/// the explicit `DeployFireDelay` (3 here) as the next dispatch delay, instead
+/// of stock's Queue_Mission(Guard).
+#[test]
+fn building_deploy_fire_shoots_its_cell_and_stays_in_unload() {
+    let rules = deploy_fire_rules();
+    assert!(
+        rules.object("DFIRE").unwrap().deploy_fire,
+        "DFIRE DeployFire read"
+    );
+    let (mut sim, building, _target) = fixture(&rules, "DFIRE", (8, 5));
+    set_mission(
+        &mut sim,
+        building,
+        MissionId::from_known(MissionType::Unload),
+        0,
+    );
+    sim.test_parts_mut().fire_events.clear_for_test();
+    sim.advance_tick(&[], Some(&rules), None, None, 67);
+    assert!(
+        sim.test_parts()
+            .fire_events
+            .iter()
+            .any(|event| event.attacker_id == building),
+        "DeployFire fires its weapon"
+    );
+    let (_, hot) = sim
+        .test_parts()
+        .substrate
+        .entities
+        .get_with_hot(building)
+        .unwrap();
+    let mission = hot.mission();
+    assert_eq!(
+        mission.current(),
+        MissionId::from_known(MissionType::Unload),
+        "a normal shot stays in Unload and retries"
+    );
+    assert_eq!(
+        mission.queued(),
+        MissionId::NONE,
+        "the hook skips stock's Guard queue"
+    );
+    assert_eq!(
+        mission.dispatch_timer().delay(),
+        3,
+        "DeployFireDelay is used"
+    );
+}
+
+#[test]
+fn building_deploy_fire_retries_after_the_delay() {
+    let rules = deploy_fire_rules();
+    let (mut sim, building, _target) = fixture(&rules, "DFIRE", (8, 5));
+    set_mission(
+        &mut sim,
+        building,
+        MissionId::from_known(MissionType::Unload),
+        0,
+    );
+    sim.advance_tick(&[], Some(&rules), None, None, 67);
+
+    // The returned 3 schedules the next dispatch; a cooling weapon fires
+    // nothing and returns the same delay, still in Unload.
+    sim.test_parts_mut().fire_events.clear_for_test();
+    sim.advance_tick(&[], Some(&rules), None, None, 68);
+    sim.advance_tick(&[], Some(&rules), None, None, 69);
+    sim.advance_tick(&[], Some(&rules), None, None, 70);
+    assert!(
+        sim.test_parts()
+            .fire_events
+            .iter()
+            .all(|event| event.attacker_id != building),
+        "a cooling weapon does not fire again"
+    );
+    let (_, hot) = sim
+        .test_parts()
+        .substrate
+        .entities
+        .get_with_hot(building)
+        .unwrap();
+    let mission = hot.mission();
+    assert_eq!(
+        mission.current(),
+        MissionId::from_known(MissionType::Unload),
+        "a retry stays in Unload"
+    );
+    assert_eq!(
+        mission.queued(),
+        MissionId::NONE,
+        "the retry does not queue Guard"
+    );
+    assert_eq!(
+        mission.dispatch_timer().delay(),
+        3,
+        "DeployFireDelay is used"
+    );
+}
+
+#[test]
+fn building_deploy_fire_command_enters_unload() {
+    let rules = deploy_fire_rules();
+    let (mut sim, building, _target) = fixture(&rules, "DFIRE", (8, 5));
+    sim.test_parts_mut()
+        .substrate
+        .entities
+        .get_mut(building)
+        .unwrap()
+        .set_building_online_for_test(true);
+    let owner = sim.entities().get(building).unwrap().owner();
+    let command = CommandEnvelope::new(
+        owner,
+        sim.test_parts().session.tick() + 1,
+        Command::DeployMcv {
+            entity_id: building,
+        },
+    );
+    sim.advance_tick(&[command], Some(&rules), None, None, 66);
+    sim.advance_tick(&[], Some(&rules), None, None, 67);
+    let mission = sim
+        .test_parts()
+        .substrate
+        .entities
+        .mission(building)
+        .unwrap();
+    assert_eq!(
+        mission.current(),
+        MissionId::from_known(MissionType::Unload),
+        "the Deploy command enters Unload"
+    );
+}
+
+#[test]
+fn building_deploy_fire_once_forces_guard() {
+    let rules = deploy_fire_rules();
+    let (mut sim, building, _target) = fixture(&rules, "DFIRE_ONCE", (8, 5));
+    set_mission(
+        &mut sim,
+        building,
+        MissionId::from_known(MissionType::Unload),
+        0,
+    );
+    sim.advance_tick(&[], Some(&rules), None, None, 67);
+    let mission = sim
+        .test_parts()
+        .substrate
+        .entities
+        .mission(building)
+        .unwrap();
+    assert_eq!(
+        mission.current(),
+        MissionId::from_known(MissionType::Guard),
+        "a successful FireOnce shot forces Guard"
+    );
+}
+
+#[test]
+fn building_deploy_fire_illegal_forces_guard() {
+    let rules = deploy_fire_rules();
+    let (mut sim, building, _target) = fixture(&rules, "DFIRE_ILL", (8, 5));
+    set_mission(
+        &mut sim,
+        building,
+        MissionId::from_known(MissionType::Unload),
+        0,
+    );
+    sim.advance_tick(&[], Some(&rules), None, None, 67);
+    let mission = sim
+        .test_parts()
+        .substrate
+        .entities
+        .mission(building)
+        .unwrap();
+    assert_eq!(
+        mission.current(),
+        MissionId::from_known(MissionType::Guard),
+        "an ILLEGAL weapon index forces Guard"
+    );
+}
+
+#[test]
+fn building_deploy_fire_stays_off_without_phobos() {
+    let rules = rules_with_turret_phobos(".016", 20, false, false);
+    assert!(!rules.phobos(), "explicit Phobos=no");
+    let (mut sim, building, _target) = fixture(&rules, "DFIRE", (8, 5));
+    set_mission(
+        &mut sim,
+        building,
+        MissionId::from_known(MissionType::Unload),
+        0,
+    );
+    sim.test_parts_mut().fire_events.clear_for_test();
+    sim.advance_tick(&[], Some(&rules), None, None, 67);
+    assert!(
+        !sim.test_parts()
+            .fire_events
+            .iter()
+            .any(|event| event.attacker_id == building),
+        "the stock unload arm leaves the weapon silent"
+    );
 }

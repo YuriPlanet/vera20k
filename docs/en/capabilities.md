@@ -7,10 +7,10 @@ compiles: the diagnostic builds
 (`--features debug-tools,perf`); an implemented capability must keep working
 with the others present without assuming they are absent. Ares and NPatch are not among them:
 every build holds both, and a game's data switches each on ([Ares](ares.md),
-[NPatch](npatch.md)); NPatch also carries the NPExt bug-fix chains. Phobos and
-VeraX are not among them either: no build compiles the code still behind
-`cfg(feature = "phobos")` or `cfg(feature = "verax")`, which waits to be ported
-([Phobos](phobos.md), [VeraX](verax.md)). A flag that nothing
+[NPatch](npatch.md)); NPatch also carries the NPExt bug-fix chains. Phobos is
+not among them either: no build compiles the code still behind
+`cfg(feature = "phobos")`, which waits to be ported ([Phobos](phobos.md)). A
+flag that nothing
 compiles is a break waiting to be found by whoever tries it first — that gap
 is tracked as #2798, and #2789 (`telemetry-dashboard` unbuildable from `main`
 for a day) is what it costs.

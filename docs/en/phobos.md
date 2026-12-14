@@ -26,12 +26,6 @@ Online players agree on it through `settings.phobos` and the agreed INI
 ([Networking](Networking.md)). Phobos can run independently or alongside
 [Ares](ares.md) and [NPatch](npatch.md#cross-extension-compatibility).
 
-When active, Phobos shows the following message in red on black at the top right of the tactical view.
-
-```
-Phobos v0.5.0.0-alpha1. Please test the build before shipping.
-```
-
 ### Examples of extensions detected in Auto mode
 
 - [Parallel AI queue limits](phobos-parallel-ai-queues.md)
@@ -82,6 +76,8 @@ Phobos v0.5.0.0-alpha1. Please test the build before shipping.
 - [Refinery active animations](phobos-refinery-active-anims.md) (`Refinery.UseNormalActiveAnim` fills the ordinary building slots)
 - [Grinder extras](phobos-grinder-extras.md) (admission, sound, the accumulated-refund weapon, and the refund display removed in Build #36)
 - [ZShapePointMove during buildup](phobos-zshape-point-move-buildup.md) (`ZShapePointMove.OnBuildup` keeps the z-shape offset while a building is built or sold)
+- [Building DeployFire](phobos-building-deploy-fire.md) (`DeployFire`, `DeployFireWeapon` and `DeployFireDelay` fire a building's weapon at its own cell from `Unload`)
+- [No AlphaImage during buildup](phobos-building-no-alpha-image-on-buildup.md) (global and per-building `NoAlphaImageOnBuildup` hide the AlphaImage while the buildup plays)
 - [Custom sell buildup length](phobos-sell-buildup-length.md) (`SellBuildupLength` changes how many buildup frames a sold `UndeploysInto=` building plays)
 - [Veinholes and weeds](phobos-veins-weeds.md) (`Weeder=` harvesting and storage, the sidebar weed total, `UseWeeds` Supers, and TS veinhole growth, shrink, mouth states, gas puffs and attack animations)
 - [RevealToAll radius](phobos-reveal-to-all-radius.md) (`RevealToAll.Radius` sets the radius its reveal shows)
@@ -157,7 +153,6 @@ These pages describe Phobos features that the VERA20K runtime switch cannot enab
 
 - [Superweapon techno gates](phobos-superweapon-technos.md)
 - [Sidebar positions](phobos-sidebar-gdi.md) (per-side GDI/NOD sidebar coordinates)
-- [Unlimited skirmish colours](phobos-skirmish-unlimited-colors.md) (additional `[Colors]` entries as player colours)
 - [Selection flash](phobos-selection-flash.md) (`[AudioVisual] SelectionFlashDuration` behind `[Phobos] ShowFlashOnSelecting`)
 
 ## Original project and authors
@@ -220,7 +215,6 @@ The features ported here originate with:
 - Harvester controls (`Harvester.CanGuardArea`, `HarvesterDumpAmount`, `HarvesterDumpRate`, `HarvesterLoadRate`, `HarvesterScanAfterUnload`) - **Noble Fish**.
 - Global default values for `PreventScatter`, `LeptonMindControlOffset` and
   `MindControlRingOffset` - **Noble_Fish**.
-- Unlimited skirmish colours - **Morton**.
 - Superweapon sidebar - **NetsuNegi**, **CrimRecya**.
 - Prone speed customization - **TaranDahl**.
 - Land-only secondary-fire sequences - **TaranDahl**.
@@ -252,7 +246,7 @@ the merged pull requests that carried each chain:
   display, placement preview, sidebar GDI/NOD positions, infantry auto
   deploy, `FlyNoWobbles`, the centred pause-menu background, building
   production queue, skirmish AI dehardcoding, parallel AI queue forbids,
-  unlimited skirmish colours, the superweapon sidebar, prone speed, type
+  the superweapon sidebar, prone speed, type
   select for buildings, timer blink colour, missing cameo, power plant
   enhancers, semantic locomotor aliases, selection flash,
   `AllowDamageOnSelf`, `DecloakDamagedTargets`, projectile gravity, custom
@@ -262,8 +256,6 @@ the merged pull requests that carried each chain:
   scan/guard range chain, the `DisableOveroptimizationInTargeting` switch, and
   the `$Include`/`$Inherits` native hooks.
 - **Krisztiaan** — the shield damage/recovery hook-ordering fix.
-- **CCDawn** — the Phobos build description drawn at the tactical view's
-  top right.
 
 The project's full contributor list is in
 [Phobos CREDITS.md](https://github.com/Phobos-developers/Phobos/blob/develop/CREDITS.md).

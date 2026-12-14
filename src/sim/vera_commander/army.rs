@@ -51,6 +51,7 @@ pub(super) mod strategy;
 mod objective;
 pub(crate) mod obstacles;
 mod scouting;
+pub(crate) mod spy_watch;
 mod superweapons;
 pub(super) mod tactics;
 pub(crate) use obstacles::StructureAvoidance;
@@ -97,6 +98,8 @@ const DEPLOY_MCV: u8 = 8;
 const UNDEPLOY_BUILDING: u8 = 9;
 const PLANT_C4: u8 = 10;
 pub(super) const SIEGE_IDLE: u8 = 11;
+pub(super) const GUARD_AREA: u8 = 12;
+pub(super) const WATCH_MOVE: u8 = 13;
 
 /// Frames after a retreat before the army sets out again.
 const RETREAT_COOLDOWN: u32 = 450;
@@ -477,8 +480,22 @@ impl<'a> Orders<'a> {
     }
 
     pub(crate) fn move_to(&mut self, state: &mut ArmyState, units: &[&Own], cell: (u16, u16)) {
+        self.move_with_kind(state, units, MOVE, cell);
+    }
+
+    pub(super) fn watch_move(&mut self, state: &mut ArmyState, unit: &Own, cell: (u16, u16)) {
+        self.move_with_kind(state, &[unit], WATCH_MOVE, cell);
+    }
+
+    fn move_with_kind(
+        &mut self,
+        state: &mut ArmyState,
+        units: &[&Own],
+        kind: u8,
+        cell: (u16, u16),
+    ) {
         for (dest, group) in self.group_by_snapped_cell(units, cell) {
-            let ids = self.needing(state, &group, MOVE, cell_key(dest), Some(dest));
+            let ids = self.needing(state, &group, kind, cell_key(dest), Some(dest));
             self.push(
                 ids.into_iter()
                     .map(|entity_id| Command::Move {

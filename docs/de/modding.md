@@ -318,7 +318,7 @@ Quick Match bringt Sie mit jemandem zusammen, der die gleiche VERA20k-Version ve
 
 - [INI roots and archive names](ini-roots.md): Wählen Sie Ihre eigenen Ressourcendateinamen aus.
 - [Interface layout](interface-layout.md): Gestalten Sie den Spielbildschirm mit `veraui.ini`.
-- [Ares](ares.md), [Phobos](phobos.md), [NPatch](npatch.md), [VeraX](verax.md) und [Kratos](kratos.md): Was jede Erweiterung abdeckt und wie man sie einschaltet oder VERA20k damit erstellt. Die offiziellen Downloads enthalten das gesamte Ares, das die Daten eines Spiels aktiviert, und keines der anderen. Kratos ist in den ersten Zügen: der Wechsel pro Spiel und der Liegendschuss-Offset.
+- [Ares](ares.md), [Phobos](phobos.md), [NPatch](npatch.md) und [Kratos](kratos.md): Was jede Erweiterung abdeckt und wie man sie einschaltet oder VERA20k damit erstellt. Die offiziellen Downloads enthalten das gesamte Ares, das die Daten eines Spiels aktiviert, und keines der anderen. Kratos ist in den ersten Zügen: der Wechsel pro Spiel und der Liegendschuss-Offset.
 
 ## Stimmt etwas nicht?
 

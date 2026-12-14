@@ -813,6 +813,10 @@ pub struct GeneralRules {
     /// `[General] CloakingStages=` — native signed progress divisor. The
     /// constructor and stock rules both use 9.
     pub cloaking_stages: i32,
+    /// Phobos `[AudioVisual] NoAlphaImageOnBuildup=` (RulesExt, default false):
+    /// suppress the AlphaImage while a building plays its construction
+    /// animation. A BuildingType key can override this global.
+    pub no_alpha_image_on_buildup: bool,
     /// `[General] CloakDelay=` converted from minutes with native truncation
     /// toward zero (`ftol(minutes * 900)`). Stock `.02` becomes 18 frames.
     /// Rules66716C..667172 seeds0; ReadGeneral670AEB..670B0C retains it.
@@ -2597,6 +2601,7 @@ impl Default for GeneralRules {
             condition_yellow: 0.5,
             condition_red: 0.5,
             cloaking_stages: 9,
+            no_alpha_image_on_buildup: false,
             cloak_delay_frames: 0,
             cloak_sound: None,
             ares_decloak_sound: None,
@@ -3946,6 +3951,9 @@ impl GeneralRules {
             condition_yellow: condition_yellow_native,
             condition_red: condition_red_native,
             cloaking_stages: general.read_int("CloakingStages", 9),
+            no_alpha_image_on_buildup: phobos_read(|| {
+                audio_visual.read_bool("NoAlphaImageOnBuildup", defaults.no_alpha_image_on_buildup)
+            }),
             cloak_delay_frames: (general.read_double("CloakDelay", 0.0) * 900.0)
                 .trunc()
                 .clamp(i32::MIN as f64, i32::MAX as f64) as i32,
