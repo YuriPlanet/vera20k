@@ -371,14 +371,19 @@ fall between two of those think together on the next one.
   build: attack dogs, Yuri Clones for Yuri) at home, apart from its army,
   scouts, pickets, raids and transport trips, its barracks building them
   first while it has too few (a barracks that waits for credits still builds
-  them). A Yuri Clone holding all the units it may control is no watcher.
+  them), except while it sees a raid among its buildings (enemies that
+  fight, worth 1000 or more by cost and health, within `BaseRadius=` of
+  one), when what it builds defends the base. A Yuri Clone holding all the
+  units it may control is no watcher.
   The watchers cover its key buildings, those a spy costs most in (battle
   lab: the enemy's special unit; war factories and barracks: veteran units;
   refineries: credits): the fewest posts that bring every cell a spy enters
   one by (the corners and the middle of each side) within a watcher's
   reach, the distance from which it still closes on a spy its Area Guard
   scan finds before the spy gets in (from the guard scan, both speeds and
-  `GuardAreaTargetingDelay=`: 6 cells for an attack dog against a spy).
+  `GuardAreaTargetingDelay=`: 6 cells for an attack dog against a spy; the
+  scan is twice the watcher's `GuardRange=` or else twice its longest weapon
+  range, at most 16 cells).
   Neighbouring buildings share posts; the posts by the far sides from the
   base's middle come first, the most worth first. What a disguise-detecting
   building of its own (a Psychic Sensor's `DetectDisguiseRange=`) sees needs
