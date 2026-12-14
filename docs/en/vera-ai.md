@@ -119,6 +119,12 @@ earlier VERA commander retained for replays alongside the selectable VERA AI.
 | `ExtraFactoryCredits=` | 5000 | 3800 | Credits needed to plan another war factory. |
 | `WarFactoryCounts=` | 3 | 7 | Maximum number of planned war factories, including the first. |
 
+On a map where its land army reaches no enemy, VERA AI
+(`IslandFactories=2` in `vera_ai_adaptive.ini`; 0, off, for the historical
+commanders) plans at most that many war factories in all: its ships come from
+naval yards, and more war factories only build land units that wait for
+transports.
+
 These two keys are VERA AI's own; the original game's AI reads neither. A
 computer plans no war factory it may not build: none past the build limit the
 game holds a player to (`BuildLimit=`) and none without
@@ -351,7 +357,18 @@ fall between two of those think together on the next one.
   (`AirFront=`), and weigh the army's edge on each front by its square
   root, so a front the army is weak on draws more than one it already holds
   (`BalanceFronts=`). It builds Terror Drones up to `DronePercent=` of the
-  enemy vehicles it knows.
+  enemy vehicles it knows. VERA AI (the VERA AI seat only, set in
+  `vera_ai_adaptive.ini`; the historical commanders keep these off) also
+  saves for its best choice once money runs short: a factory leaves out
+  every choice worth less than half the best per credit and waits for the
+  money for the best, and where its war factory and naval yard share one
+  choice, the one whose best is worth less than half the other's waits
+  (`SaveForBest=50`; not while it defends its base or makes its last
+  stand). Its barracks then do not wait for `InfantryCredits=` while their
+  best is worth as much as the best of those factories. Where its
+  transports carry the land army, it counts only the units at home that
+  need them, not Robot Tanks or Navy SEALs that cross by themselves
+  (`FerryWalkers=yes`).
 - **Leads its army.** The army gathers between its base and the enemy and
   sets out when it outweighs the target and what defends it by
   `AttackPercent=` (`FullAttackPercent=` once it is worth
@@ -374,7 +391,11 @@ fall between two of those think together on the next one.
   (`FerryOdds=`; VERA AI's transports already out on the water when its
   land army comes to reach the enemy, as when a bridge is mended behind
   them, still land and unload, `FinishCrossings=`), sends its ships
-  against what they can reach, strikes with
+  against what they can reach (VERA AI's ships go for a building out of
+  sight only from water where they would see it again; a building its
+  ships have in sight range, or have gathered off, yet do not see may have
+  been broken out of sight: its attacks leave it be a while, and its ships,
+  transports and drops while they do not see it, `RecheckTargets=`), strikes with
   Harriers and Black Eagles where their bombs do the most and anti-aircraft
   fire is weak, and sends Terror Drones after enemy vehicles and miners. It
   counts the defenses that stop when it breaks the power plants feeding
@@ -410,7 +431,15 @@ fall between two of those think together on the next one.
   much as them, at most a third of its army, by the building nearest where
   it last saw one, and takes none from an attack under way: a Harrier or
   Black Eagle flies home before anyone sent after it arrives, so they meet
-  the next strike there (`AirGuardPercent=`). Where a broken bridge cuts its
+  the next strike there (`AirGuardPercent=`). VERA AI also keeps ships that
+  hit aircraft (Aegis cruisers, Sea Scorpions), worth that share of the
+  aircraft it last saw within 40 cells of its buildings and at most a third
+  of its navy, on the water by the building nearest where it last saw one,
+  out of its navy's attacks; and a navy with nothing to attack waits on the
+  side of the base towards those aircraft, else towards the nearest enemy
+  building (`AirGuardShips=`). While those within 20 cells outweigh its
+  anti-aircraft defenses, its base plan builds its cheapest anti-aircraft
+  defense next (`AirDefense=`). Where a broken bridge cuts its
   army off and the enemy guards the bridge's repair hut, the army clears the
   ground there for its engineer first. Each raid is answered apart, by the
   nearest units that beat it by `DefendPercent=`; only the raiders at its
@@ -490,7 +519,13 @@ fall between two of those think together on the next one.
   combat infantry (GIs, Guardian GIs, SEALs, Tanya — no engineers), randomly
   deciding per phase whether to commit, flying together around known AA fire to
   spaced rear-base landings and unloading simultaneously; `DropLessons=` shuns
-  landings where a drop failed.
+  landings where a drop failed. VERA AI's airfield aircraft weigh a target's
+  anti-aircraft cover out to the reach of its anti-aircraft weapons where that
+  passes the fixed 10 cells, and strike nothing whose splash would reach its own
+  buildings; a strike that loses an aircraft while its target stands marks the
+  place as a failed drop does. While it holds such marks its strikes keep 8
+  cells from them, go only with every aircraft ready and need better odds, and
+  with two or more its airfields build no new aircraft (`AirLessons=`).
 - **Coordinates multi-tactic play (`MultiTactics=`).** During large advances it
   splits a fast 3–6 unit flanking wing onto an outer secondary target away from
   the main front and varies main-army flanking routes even with `Routes=yes`;
@@ -521,8 +556,9 @@ each retreat, and a report every 900 frames.
 Only the VERA AI seat uses the overrides in `src/rules/vera_ai_adaptive.ini`.
 They enable `NextGen=yes`, move the rally from 14 to 10 cells, lower the
 base attack value from 6,000 to 5,400 credits, shorten the scouting
-interval from 900 to 540 frames and keep up to 12 watchers against enemy
-spies (`SpyWatch=12`). The earlier VERA commander used
+interval from 900 to 540 frames, keep up to 12 watchers against enemy
+spies (`SpyWatch=12`), and save for the best unit once money runs short
+(`SaveForBest=50`, `FerryWalkers=yes`). The earlier VERA commander used
 `src/rules/vera_ai.ini` alone.
 
 The adaptive commander compares the value of building up,
@@ -548,6 +584,27 @@ repelling an attack the commander can prioritize production sites and move
 out before the usual formation is complete. It still checks local odds.
 When credits fall below 3,000, it defers new defenses after four sites,
 or seven after a major raid. It can replace destroyed defenses.
+On a map where its land army reaches no enemy, VERA AI
+(`IslandDefenses=6` in `vera_ai_adaptive.ini`; 0, off, for the historical
+commanders) adds no base defense once six that are not anti-aircraft-only
+stand,
+whatever its money, while no enemy that came over the water is at its base:
+an infantry or a land vehicle (not a ship, a flier or a miner) it saw within 8
+cells of one of its buildings in the last 1800 frames and has not lost from
+that place. Anti-aircraft-only defenses do not count (one that also hits the
+ground, such as Yuri's Gattling Cannon, does), but its next defense waits
+whatever kind it would be. It comes with
+`IslandFactories=`: alone, the money that saves goes into more defenses.
+VERA AI (`SafeFactorySites=yes`) builds a naval yard or war factory away from
+the enemy ships it knows of: where the site its base would take lies within
+such a ship's longest reach against the ground and 2 cells, it takes the
+nearest open site within 20 cells of its base's middle that no such ship
+reaches, if there is one. A ship that may not fire at land
+(`LandTargeting=1`: a submarine, a dolphin, a squid) counts only for a naval
+yard. With no naval yard, no construction yard and no
+vehicle that deploys into one on a map where its land army reaches no enemy,
+VERA AI (`StrandedArmy=15000`) keeps building land units to guard its home
+until its army is worth 15000, where it would otherwise stop at 6000.
 
 The opening scout may be a fast vehicle. If it is lost, the commander
 looks for an inexpensive replacement and keeps its remaining tanks. It

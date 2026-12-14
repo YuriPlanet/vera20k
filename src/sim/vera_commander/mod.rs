@@ -833,6 +833,8 @@ fn think_with_cache(
         .sum();
     let home_radius =
         model::isqrt(model::distance_sq(state.army.rally, view.base_center)) + tuning.base_radius;
+    // With `FerryWalkers=`, a unit that crosses the water by itself (a Robot
+    // Tank, a Navy SEAL) waits for no transport.
     let waiting: i32 = view
         .army()
         .filter(|object| matches!(object.kind, model::Kind::Infantry | model::Kind::Vehicle))
@@ -840,6 +842,7 @@ fn think_with_cache(
             model::distance_sq(object.cell, view.base_center) <= home_radius * home_radius
         })
         .filter_map(|object| profiles.get(object.type_id))
+        .filter(|profile| production::waits_for_ferry(profile, tuning.ferry_walkers))
         .map(|profile| profile.size)
         .sum();
     let planned = production::planning_enemy(&state.memory, profiles, tuning, sim);
@@ -1047,6 +1050,9 @@ fn think_with_cache(
             .short()
             .then(|| army::spy_watch::detector(sim, rules, profiles, owner))
             .flatten(),
+        hold_jets: tuning.air_lessons
+            && army::air_marks(&state.army, frame).count() >= army::AIR_LESSON_HOLD,
+        stranded_army: stranded_army(tuning, land_reach, factories.naval_yards, has_yard, has_mcv),
     };
     // More refineries as the match goes on, what an island base needs, and
     // a radar, battle lab and economy multipliers once the base has its
@@ -1194,7 +1200,19 @@ fn think_with_cache(
     } else {
         REFINERIES_FIRST
     };
-    state.wanted_building = first_war_factory().or_else(|| {
+    // While the enemy aircraft it remembers near its base outweigh its
+    // anti-aircraft defenses, one more goes ahead of the rest
+    // (`AirDefense=`).
+    let air_defense = || {
+        if !tuning.air_defense || tuning.turtle {
+            return None;
+        }
+        let raid = army::air_raid(&view, &state.memory, profiles, tuning);
+        (raid.value > anti_air_defenses(&view, profiles))
+            .then(|| anti_air_defense(sim, rules, &view, profiles))
+            .flatten()
+    };
+    state.wanted_building = first_war_factory().or_else(air_defense).or_else(|| {
         if refineries >= first_refineries && (tuning.smart_macro || money >= TECH_FIRST_CREDITS) {
             tech().or_else(refinery)
         } else {
@@ -1388,6 +1406,24 @@ fn think_with_cache(
     orders.groups
 }
 
+/// With no way over the water for its land units (`StrandedArmy=`): its land
+/// army reaches no enemy, and it has no naval yard to build transports, no
+/// construction yard to build one and no vehicle that deploys into one. What
+/// its army may then be worth before it stops building land units, else 0.
+fn stranded_army(
+    tuning: &BrainTuning,
+    land_reach: bool,
+    naval_yards: i32,
+    has_yard: bool,
+    has_mcv: bool,
+) -> i64 {
+    if tuning.stranded_army > 0 && !land_reach && naval_yards == 0 && !has_yard && !has_mcv {
+        i64::from(tuning.stranded_army)
+    } else {
+        0
+    }
+}
+
 fn report(sim: &Simulation, owner: InternedId, frame: u32, log: Vec<String>) {
     if log::log_enabled!(target: "vera_ai", log::Level::Info) {
         let name = sim.interner().resolve(owner);
@@ -1466,6 +1502,52 @@ fn is_offensive_superweapon_building(
                     | crate::rules::superweapon_type::SuperWeaponKind::LightningStorm
             )
         })
+}
+
+/// What its standing anti-aircraft defenses cost (`AirDefense=`).
+fn anti_air_defenses(view: &view::View, profiles: &model::Profiles) -> i64 {
+    view.own
+        .iter()
+        .filter(|object| object.kind == model::Kind::Defense)
+        .filter_map(|object| profiles.get(object.type_id))
+        .filter(|profile| profile.hits_air())
+        .map(|profile| i64::from(profile.cost))
+        .sum()
+}
+
+/// The cheapest anti-aircraft defense it may build now, as a BuildingType
+/// index (`AirDefense=`): a base defense that hits aircraft, of a kind
+/// whose site has not failed twice.
+fn anti_air_defense(
+    sim: &Simulation,
+    rules: &RuleSet,
+    view: &view::View,
+    profiles: &model::Profiles,
+) -> Option<i32> {
+    use crate::rules::object_type::ObjectCategory;
+    let house = sim.houses().get(&view.owner)?;
+    rules
+        .type_array_ids(ObjectCategory::Building)
+        .iter()
+        .filter_map(|id| rules.object_in_category(ObjectCategory::Building, id))
+        .filter(|building| building.is_base_defense && !building.wall && !building.gate)
+        .filter(|building| {
+            sim.interner()
+                .get(&building.id)
+                .and_then(|type_id| profiles.get(type_id))
+                .is_some_and(|profile| profile.hits_air())
+        })
+        .filter(|building| {
+            let index = building.base_plan_type_index;
+            !house
+                .base_plan()
+                .nodes()
+                .iter()
+                .any(|node| node.type_or_control == index && node.retry_count >= FAILED_SITES)
+        })
+        .filter(|building| production::buildable(sim, rules, view.owner, building))
+        .min_by_key(|building| (building.cost, building.base_plan_type_index))
+        .map(|building| building.base_plan_type_index)
 }
 
 /// The next of a naval yard (where `naval`), a radar and a battle lab
@@ -1686,3 +1768,11 @@ pub(crate) fn mix(sim: &Simulation, force: &model::Force, most: usize) -> String
 
 #[cfg(all(test, tests_sim_commander))]
 mod tests;
+
+#[cfg(all(test, tests_sim_commander))]
+#[path = "air_tests.rs"]
+mod air_tests;
+
+#[cfg(all(test, tests_sim_commander))]
+#[path = "island_tests.rs"]
+mod island_tests;

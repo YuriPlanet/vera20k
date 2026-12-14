@@ -1404,6 +1404,7 @@ fn destroyed_tech_building_abandons_orphaned_walls_without_scattering_them() {
     assert_eq!(
         crate::sim::ai_base_building::find_node(
             &sim.substrate,
+            &sim.interner,
             &sim.session,
             &mut sim.houses,
             sim.map.overlay_grid.as_ref(),
@@ -1469,6 +1470,7 @@ fn broken_filled_tech_wall_rebuilds_on_its_ring_cell_not_elsewhere() {
         }]);
     let found = crate::sim::ai_base_building::find_node(
         &sim.substrate,
+        &sim.interner,
         &sim.session,
         &mut sim.houses,
         sim.map.overlay_grid.as_ref(),

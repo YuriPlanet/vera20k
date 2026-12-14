@@ -1076,6 +1076,7 @@ fn ai_forbid_con_yard_rejects_a_placed_yard_node_in_the_open_node_scan() {
         let mut houses = sim.houses.clone();
         find_node(
             &sim.substrate,
+            &sim.interner,
             &sim.session,
             &mut houses,
             sim.map.overlay_grid.as_ref(),
@@ -1195,7 +1196,7 @@ fn next_gen_expands_its_perimeter_when_funded_or_under_pressure() {
     });
     sim.houses.get_mut(&owner).unwrap().base_plan_mut().set_nodes_for_test(nodes);
     let next = |sim: &mut Simulation| find_node(
-        &sim.substrate, &sim.session, &mut sim.houses, None, &rules, owner, -1, None
+        &sim.substrate, &sim.interner, &sim.session, &mut sim.houses, None, &rules, owner, -1, None
     );
     assert_eq!(next(&mut sim), Some(5));
     let state = sim.vera_commander_mut(owner).unwrap();

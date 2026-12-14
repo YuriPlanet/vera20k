@@ -485,6 +485,7 @@ fn start_factory(
             } else {
                 let node = ai_base_building::find_node(
                     &sim.substrate,
+                    &sim.interner,
                     &sim.session,
                     &mut sim.houses,
                     sim.map.overlay_grid.as_ref(),

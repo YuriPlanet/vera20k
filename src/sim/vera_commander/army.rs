@@ -34,16 +34,18 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 mod transports;
-use transports::{air_drops, ferry};
+use transports::{DROP_FAIL_CELLS, DROP_FAIL_FRAMES, air_drops, ferry};
 mod strikes;
-use strikes::{hold_drones, hunt_with_drones, lead_navy, strike_air};
+pub(crate) use strikes::{AIR_LESSON_HOLD, air_marks};
+use strikes::{hold_drones, hunt_with_drones, lead_navy, note_strike_losses, strike_air};
 mod bridges;
 mod cooperation;
 mod formation;
 use formation::{choose_target, gather};
 pub(crate) mod expand;
 mod home_guard;
-use home_guard::post_air_guard;
+pub(crate) use home_guard::air_raid;
+use home_guard::{post_air_guard, post_air_guard_ships};
 pub(super) mod last_stand;
 mod liquidation;
 pub(super) mod strategy;
@@ -100,6 +102,7 @@ const PLANT_C4: u8 = 10;
 pub(super) const SIEGE_IDLE: u8 = 11;
 pub(super) const GUARD_AREA: u8 = 12;
 pub(super) const WATCH_MOVE: u8 = 13;
+pub(super) const STRIKE_ATTACK: u8 = 14;
 
 /// Frames after a retreat before the army sets out again.
 const RETREAT_COOLDOWN: u32 = 450;
@@ -202,6 +205,25 @@ const JOIN_CELLS: i32 = 12;
 /// for `STALL_FRAMES` leaves that target be for `AVOID_FRAMES`.
 const STALL_FRAMES: u32 = 2400;
 const AVOID_FRAMES: u32 = 4500;
+/// The longest a building it cannot see is left be (`RecheckTargets=`).
+const RECHECK_AVOID_MOST: u32 = 18000;
+
+/// How long a building it went for and could not see is left be
+/// (`RecheckTargets=`): as long as it has gone unseen, at least
+/// `AVOID_FRAMES` and at most `RECHECK_AVOID_MOST`. A building it keeps
+/// failing to see, such as one broken out of its sight, is left be longer
+/// each time.
+fn leave_be_frames(unseen: u32) -> u32 {
+    unseen.clamp(AVOID_FRAMES, RECHECK_AVOID_MOST)
+}
+
+/// Whether `id` is a building it leaves be a while and does not see now
+/// (`RecheckTargets=`): its ships, transports and drops skip it. One in sight
+/// they go for: it stands there, whether it was left be for once going
+/// unseen or for stalling the land army, which leaves it to them.
+fn left_be_unseen(view: &View, state: &ArmyState, id: u64) -> bool {
+    view.contact(id).is_none() && state.avoid.iter().any(|&(avoided, _)| avoided == id)
+}
 
 /// The fewest frames between two times the commander forgets what it
 /// explored.
@@ -526,8 +548,22 @@ impl<'a> Orders<'a> {
         self.issue_attack(state, units, enemy.id);
     }
 
+    pub(super) fn strike(&mut self, state: &mut ArmyState, units: &[&Own], enemy: &Seen) {
+        self.issue_attack_kind(state, units, STRIKE_ATTACK, enemy.id);
+    }
+
     fn issue_attack(&mut self, state: &mut ArmyState, units: &[&Own], target: u64) {
-        let ids = self.needing(state, units, ATTACK, target, None);
+        self.issue_attack_kind(state, units, ATTACK, target);
+    }
+
+    fn issue_attack_kind(
+        &mut self,
+        state: &mut ArmyState,
+        units: &[&Own],
+        kind: u8,
+        target: u64,
+    ) {
+        let ids = self.needing(state, units, kind, target, None);
         self.push(
             ids.into_iter()
                 .map(|attacker_id| Command::Attack {
@@ -1699,6 +1735,8 @@ pub(crate) fn think_keeping(
         state.distrust = (state.distrust - DISTRUST_STEP).max(0);
         state.doubt_frame = frame;
     }
+    // Strike aircraft lost since the last think mark where (`AirLessons=`).
+    note_strike_losses(view, memory, tuning, state, log);
     state
         .orders
         .retain(|id, _| view.own.iter().any(|object| object.id == *id));
@@ -2908,6 +2946,16 @@ pub(crate) fn think_keeping(
         strike_air(
             sim, rules, view, memory, profiles, tuning, state, orders, &strike, &intruders, log,
         );
+        // Ships that hit aircraft keep to the water by the base while it
+        // remembers enemy aircraft (`AirGuardShips=`); the navy goes on
+        // without them.
+        let ship_guard = post_air_guard_ships(
+            sim, view, memory, profiles, tuning, state, orders, &naval, log,
+        );
+        let naval: Vec<&Own> = naval
+            .into_iter()
+            .filter(|ship| !ship_guard.contains(&ship.id))
+            .collect();
         lead_navy(
             sim,
             rules,

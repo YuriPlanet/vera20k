@@ -67,6 +67,11 @@ pub(crate) struct Profile {
     /// the ground.
     pub range: i32,
     pub ground_range: i32,
+    /// The farthest reach of its weapons that hit aircraft, in cells.
+    pub air_range: i32,
+    /// The widest splash of its weapons that hit the ground, in cells,
+    /// rounded up (`CellSpread=`).
+    pub splash: i32,
     /// Damage per 1000 frames against a ground (or naval) object of each
     /// armor.
     pub vs_ground: [i32; ARMORS],
@@ -451,6 +456,8 @@ impl Profile {
             speed: object.speed.max(0),
             range: 0,
             ground_range: 0,
+            air_range: 0,
+            splash: 0,
             vs_ground: [0; ARMORS],
             vs_plain: [0; ARMORS],
             immune_psionics: object.immune_to_psionics
@@ -674,8 +681,14 @@ impl Profile {
             }
             if rate > 0 {
                 profile.range = profile.range.max(range);
+                if aa {
+                    profile.air_range = profile.air_range.max(range);
+                }
                 if ag {
                     profile.ground_range = profile.ground_range.max(range);
+                    profile.splash = profile
+                        .splash
+                        .max(warhead.cell_spread_f64.clamp(0.0, 10.0).ceil() as i32);
                 }
                 // A shell of its own, not a spawn's or a bomb it plants.
                 if ag && warhead.wall && spawns.is_none() && !warhead.ivan_bomb && !weapon.suicide {
