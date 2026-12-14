@@ -53,6 +53,8 @@ mod techno_ai;
 #[cfg(all(test, tests_sim_headless_world))]
 mod techno_ai_selfheal_tests;
 #[cfg(all(test, tests_sim_headless_world))]
+mod tree_cell_owner_tests;
+#[cfg(all(test, tests_sim_headless_world))]
 mod voxel_water_expiry_tests;
 #[cfg(all(test, tests_sim_headless_world))]
 mod wall_entry_tests;
