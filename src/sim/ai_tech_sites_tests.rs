@@ -440,14 +440,18 @@ fn other_houses_and_buildings_keep_the_bases_own_search() {
             None,
             "{profile:?} places its lab as before"
         );
-        let at = build(&mut sim, &rules, "LAB", Some(&wall_registry())).unwrap();
+        assert!(build(&mut sim, &rules, "LAB", Some(&wall_registry())).is_some());
+        // Even where VERA AI with `TechWalls=` would (see the last case of
+        // `walls_need_a_way_round_and_must_not_join_another_wall`).
+        sim.spawn_object("LAB", "Russians", 30, 40, 0, &rules)
+            .unwrap();
         assert_eq!(
             plan_tech_walls(
                 &mut sim,
                 &rules,
                 owner,
                 rules.object("LAB").unwrap(),
-                (at.0 as i16, at.1 as i16),
+                (30, 40),
                 None,
                 Some(&wall_registry()),
             ),
@@ -811,33 +815,4 @@ fn walls_need_a_way_round_and_must_not_join_another_wall() {
     want.extend([wall; 16]);
     want.push(rules.building_type_index("POWR").unwrap());
     assert_eq!(types, want);
-}
-
-#[test]
-fn a_wall_node_of_vera_ai_goes_at_its_cell_or_nowhere() {
-    let rules = tech_rules();
-    let wall = rules.object("WALL").unwrap();
-    let (mut sim, owner) = tech_arena(&rules, AiProfile::Adaptive, 0);
-    let index = rules.building_type_index("WALL").unwrap();
-    let plan = sim.houses.get_mut(&owner).unwrap().base_plan_mut();
-    let end = plan.nodes().len();
-    plan.insert(
-        end,
-        BasePlanNode {
-            type_or_control: index,
-            packed_cell: pack_base_plan_cell(12, 13),
-            filled: false,
-            retry_count: 0,
-        },
-    );
-    assert_eq!(
-        ring_wall_site(&sim.houses, &rules, owner, wall, Some(end)),
-        Some((12, 13))
-    );
-    assert_eq!(ring_wall_site(&sim.houses, &rules, owner, wall, None), None);
-    let (sim, owner) = tech_arena(&rules, AiProfile::Vera, 0);
-    assert_eq!(
-        ring_wall_site(&sim.houses, &rules, owner, wall, Some(0)),
-        None
-    );
 }

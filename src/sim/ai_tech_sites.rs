@@ -27,8 +27,9 @@
 //! with a cell free round it); with none, the base's own search places it.
 //!
 //! Once it stands, [`plan_tech_walls`] rings it with the side's wall: wall
-//! nodes at the end of the base plan, so the yard builds them when nothing
-//! else waits, each at its own cell ([`ring_wall_site`]).
+//! nodes right after its own in the base plan, each built at its cell as
+//! the original builds any wall node; a wall left over once the ring is
+//! closed is abandoned ([`unplanned_wall`]).
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -634,28 +635,6 @@ pub(crate) fn ring_cells(at: (i32, i32), size: (i32, i32), ring: i32) -> Vec<(i3
         cells.push((right, y));
     }
     cells
-}
-
-/// VERA improvement (`TechWalls=`): the cell of a wall node of a house VERA
-/// AI's commander plays with `TechWalls=` on: the wall goes there or
-/// nowhere, never where the base's search would put a building.
-pub(crate) fn ring_wall_site(
-    houses: &Houses,
-    rules: &RuleSet,
-    owner: InternedId,
-    ty: &ObjectType,
-    node: Option<usize>,
-) -> Option<(i16, i16)> {
-    if !ty.wall || !tuning(houses, rules, owner).is_some_and(|tuning| tuning.tech_walls) {
-        return None;
-    }
-    let packed = houses
-        .get(&owner)?
-        .base_plan()
-        .nodes()
-        .get(node?)?
-        .packed_cell;
-    (packed != 0).then(|| unpack_base_plan_cell(packed))
 }
 
 /// VERA improvement (`TechWalls=`): a wall a house VERA AI's commander plays

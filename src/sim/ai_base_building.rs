@@ -1822,10 +1822,6 @@ pub(crate) fn exit_building(
             pack_base_plan_cell(i32::from(open.0), i32::from(open.1)),
         );
     }
-    // VERA improvement (`TechWalls=`): its wall node's wall goes at the
-    // node's cell or nowhere.
-    let vera_site = vera_site
-        .or_else(|| crate::sim::ai_tech_sites::ring_wall_site(&sim.houses, rules, owner, ty, node));
     let site = vera_site.unwrap_or_else(|| {
         building_site(
             sim.playfield_bounds(),
