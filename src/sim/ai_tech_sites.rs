@@ -637,6 +637,23 @@ pub(crate) fn ring_cells(at: (i32, i32), size: (i32, i32), ring: i32) -> Vec<(i3
     cells
 }
 
+/// VERA improvement (`TechWalls=`): for a house VERA AI's commander plays
+/// with `TechWalls=` on, whether a cell holds a wall of its own. The
+/// open-site test ([`OpenSiteTest::admits`]) keeps such walls out of the
+/// ring round a site as it keeps buildings, so no door or dock it places
+/// later opens onto a tech building's walls. `None` for any other house.
+pub(crate) fn ring_walls<'a>(test: &OpenSiteTest<'a>) -> Option<impl Fn(u16, u16) -> bool + 'a> {
+    if !tuning(test.houses, test.rules, test.owner)?.tech_walls {
+        return None;
+    }
+    let grid = test.map.overlay_grid.as_ref()?;
+    let owner = test.owner;
+    Some(move |x, y| {
+        let cell = grid.cell(x, y);
+        cell.overlay_id.is_some() && cell.wall_owner == Some(owner)
+    })
+}
+
 /// VERA improvement (`TechWalls=`): a wall a house VERA AI's commander plays
 /// with `TechWalls=` on finished with no wall node left open (another wall's
 /// fill took its cell): the yard abandons it, where the base's search would
@@ -658,6 +675,7 @@ pub(crate) fn unplanned_wall(
 /// nodes right after its node `node` in the base plan (at the end without
 /// one), as the original's `AI_BuildWalls` puts them after the building it
 /// walls, for each cell round it that holds none yet ([`wall_ring`]). Only
+/// for a building no unit comes out of (not a Cloning Vats), only
 /// where every such cell takes a wall, the next ring holds no
 /// building (a way round), no construction yard, factory or refinery lies
 /// within `CORE_GAP` cells (their doors and docks), no wall of its own lies
@@ -764,6 +782,10 @@ fn wall_ring(
     registry: Option<&OverlayTypeRegistry>,
 ) -> Result<(i32, Vec<(i32, i32)>), &'static str> {
     let (rules, owner, ty) = (test.rules, test.owner, test.ty);
+    // Cloned infantry walk out of a Cloning Vats: a ring would shut them in.
+    if ty.cloning {
+        return Err("units come out of it");
+    }
     let Some(house) = test.houses.get(&owner) else {
         return Err("no house");
     };

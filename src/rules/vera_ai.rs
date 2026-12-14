@@ -300,10 +300,12 @@ pub struct BrainTuning {
     /// defenses (`sim::ai_tech_sites`). Off in the stable profile; on for the
     /// selectable VERA AI (`vera_ai_adaptive.ini`).
     pub tech_siting: bool,
-    /// It walls such a building in once it stands, where it can build
-    /// walls, has the money and the ring round it is open and leaves a way
-    /// round it, away from its factories' and refineries' doors. Off in the
-    /// stable profile; on for the selectable VERA AI.
+    /// It walls such a building in once it stands (not a Cloning Vats,
+    /// whose clones walk out), where it can build walls, has the money and
+    /// the ring round it is open and leaves a way round it, away from its
+    /// factories' and refineries' doors; a building it sites itself later
+    /// keeps a cell free of those walls. Off in the stable profile; on for
+    /// the selectable VERA AI.
     pub tech_walls: bool,
     /// Coordinates multi-prong flank wings, adaptive siege production and
     /// standoff (including Siege Chopper deployment and Floating Disc power

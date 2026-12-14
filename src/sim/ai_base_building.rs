@@ -2165,6 +2165,9 @@ impl OpenSiteTest<'_> {
         }
         // The ring round the foundation holds no building or terrain
         // object, so units pass between it and its neighbours.
+        // VERA improvement (docs/en/vera-ai.md, `TechWalls=`): nor a wall of
+        // a house that walls its tech buildings in, before a door or dock.
+        let walls = crate::sim::ai_tech_sites::ring_walls(self);
         let ring_free = ty.naval
             || (x - 1..=x + width).all(|cx| {
                 (y - 1..=y + height).all(|cy| {
@@ -2178,6 +2181,7 @@ impl OpenSiteTest<'_> {
                             .first_building_on_layer(cx, cy, MovementLayer::Ground)
                             .is_none()
                             && !self.terrain_objects.cell_index().contains_key(&(cx, cy))
+                            && !walls.as_ref().is_some_and(|walled| walled(cx, cy))
                 })
             });
         (ring_free

@@ -291,12 +291,14 @@ fall between two of those think together on the next one.
   refineries (half its death weapon's spread, and clear of its other tech
   buildings, for one that explodes), away from enemy units it saw near its
   base lately, near its defenses and not far from its middle. With
-  `TechWalls=yes` it then walls such a building in with its side's wall, the
+  `TechWalls=yes` it then walls such a building in with its side's wall (not
+  a Cloning Vats, whose clones walk out of it), the
   walls right after the building in its plan, where every cell round it takes a wall, the next
   ring holds no building, no construction yard, factory or refinery lies
   within three cells, no wall of its own lies in line close enough to join
   the ring, and it has the ring's cost and 2000 to spare; a wall that
-  finds its ring closed already is not put up elsewhere. An engineer goes for a tech
+  finds its ring closed already is not put up elsewhere, and a building it
+  sites itself later keeps a cell free of those walls. An engineer goes for a tech
   building near its base, and mends
   a broken bridge near it, since a bridge can be the way to ore or to the
   enemy (`MendBridges=`), or on the way to the enemy, where the mended

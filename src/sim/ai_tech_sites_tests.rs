@@ -16,7 +16,7 @@ fn tech_rules() -> RuleSet {
          [Countries]\n0=Americans\n1=Russians\n\
          [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
          [InfantryTypes]\n[AircraftTypes]\n[VehicleTypes]\n\
-         [BuildingTypes]\n0=YARD\n1=REFN\n2=WEAP\n3=LAB\n4=REACTOR\n5=POWR\n6=PILL\n7=DEPOT\n8=WALL\n\
+         [BuildingTypes]\n0=YARD\n1=REFN\n2=WEAP\n3=LAB\n4=REACTOR\n5=POWR\n6=PILL\n7=DEPOT\n8=WALL\n9=CLON\n\
          [YARD]\nStrength=1000\nCost=3000\nOwner=Americans,Russians\nConstructionYard=yes\nFactory=BuildingType\nTechLevel=1\n\
          [REFN]\nStrength=1000\nCost=2000\nOwner=Americans,Russians\nRefinery=yes\nTechLevel=1\n\
          [WEAP]\nStrength=1000\nCost=2000\nOwner=Americans,Russians\nFactory=UnitType\nTechLevel=1\n\
@@ -26,6 +26,7 @@ fn tech_rules() -> RuleSet {
          [PILL]\nStrength=400\nCost=500\nPower=-10\nIsBaseDefense=yes\nPrimary=GUN\nOwner=Americans,Russians\nTechLevel=1\n\
          [DEPOT]\nStrength=1200\nCost=800\nPower=-25\nUnitRepair=yes\nOwner=Americans,Russians\nTechLevel=1\n\
          [WALL]\nStrength=300\nCost=100\nWall=yes\nGuardRange=5\nInsignificant=yes\nBaseNormal=no\nOwner=Americans,Russians\nTechLevel=1\n\
+         [CLON]\nStrength=600\nCost=2500\nPower=-200\nCloning=yes\nOwner=Americans,Russians\nTechLevel=1\n\
          [NUKEDEATH]\nDamage=600\nRange=1\nWarhead=NUKE\n[NUKE]\nCellSpread=10\n\
          [GUN]\nDamage=10\nRange=5\nWarhead=AP\n[AP]\nCellSpread=0\n";
     RuleSet::from_ini_with_fixed_art_for_test(
@@ -33,7 +34,7 @@ fn tech_rules() -> RuleSet {
         &IniFile::from_str(
             "[YARD]\nFoundation=3x3\n[REFN]\nFoundation=3x3\n[WEAP]\nFoundation=3x3\n\
              [LAB]\nFoundation=3x3\n[REACTOR]\nFoundation=4x4\n[POWR]\nFoundation=2x2\n\
-             [PILL]\nFoundation=1x1\n[DEPOT]\nFoundation=3x3\n[WALL]\nFoundation=1x1\nToOverlay=WALL\n",
+             [PILL]\nFoundation=1x1\n[DEPOT]\nFoundation=3x3\n[CLON]\nFoundation=3x3\n[WALL]\nFoundation=1x1\nToOverlay=WALL\n",
         ),
     )
     .unwrap()
@@ -245,6 +246,43 @@ fn plan_tech_walls(
         node,
         registry,
     )
+}
+
+/// [`OpenSiteTest::admits`] of a `ty` at `at` on the world `sim`.
+fn admits(
+    sim: &Simulation,
+    rules: &RuleSet,
+    owner: InternedId,
+    ty: &ObjectType,
+    at: (i32, i32),
+) -> Option<(i16, i16)> {
+    let test = OpenSiteTest {
+        bounds: sim.playfield_bounds(),
+        placement_depth: sim.object_placement_scope_depth(),
+        substrate: &sim.substrate,
+        interner: &sim.interner,
+        terrain_objects: &sim.terrain_objects,
+        session: &sim.session,
+        debug_tools: &sim.debug_tools,
+        alliances: &sim.house_alliances,
+        houses: &sim.houses,
+        map: &sim.map,
+        terrain: sim.map.resolved_terrain.as_ref()?,
+        rules,
+        owner,
+        ty,
+    };
+    let level = test.level(31, 31);
+    test.admits(at.0, at.1, level)
+}
+
+/// A wall of `owner`'s own at each of `cells`.
+fn stamp_walls(sim: &mut Simulation, owner: InternedId, cells: &[(i32, i32)]) {
+    let grid = sim.map.overlay_grid.as_mut().unwrap();
+    for &(x, y) in cells {
+        grid.stamp_wall_identity(x as u16, y as u16, 0, 0);
+        grid.set_wall_owner(x as u16, y as u16, owner);
+    }
 }
 
 fn keep(at: (i32, i32), size: (i32, i32)) -> Keep {
@@ -589,7 +627,92 @@ fn vera_ai_walls_nothing_in_without_the_money_for_the_ring_and_its_spare() {
     assert_eq!(sim.houses[&owner].base_plan().nodes().len(), before + 16);
 }
 
+#[test]
+fn vera_ai_leaves_its_cloning_vats_open_so_the_clones_walk_out() {
+    let rules = tech_rules();
+    let registry = wall_registry();
+    let (mut sim, owner) = tech_arena(&rules, AiProfile::Adaptive, 10_000);
+    remember_enemy_base(&mut sim, owner, (58, 31));
+    let before = sim.houses[&owner].base_plan().nodes().len();
+    let at = build(&mut sim, &rules, "CLON", Some(&registry)).expect("the vats stand");
+    assert!(
+        at.0 + 1 < 31,
+        "the vats {at:?} are sited as a tech building"
+    );
+    assert_eq!(
+        sim.houses[&owner].base_plan().nodes().len(),
+        before,
+        "no wall shuts the clones in"
+    );
+}
+
+#[test]
+fn a_tech_building_it_sites_keeps_a_free_cell_from_its_walls() {
+    let rules = tech_rules();
+    let (mut sim, owner) = tech_arena(&rules, AiProfile::Adaptive, 0);
+    remember_enemy_base(&mut sim, owner, (58, 31));
+    let lab = rules.object("LAB").unwrap();
+    let best = tech_site(&sim, &rules, owner, lab).expect("a site");
+    let best = (i32::from(best.0), i32::from(best.1));
+    // A wall of its own runs down the west side of that site.
+    let wall: Vec<(i32, i32)> = (best.1 - 1..=best.1 + 3).map(|y| (best.0 - 1, y)).collect();
+    stamp_walls(&mut sim, owner, &wall);
+    let at = build(&mut sim, &rules, "LAB", None).expect("the lab stands");
+    let round = ring_cells(at, (3, 3), 1);
+    assert!(
+        round.iter().all(|cell| !wall.contains(cell)),
+        "the lab {at:?} keeps a cell free of the wall {wall:?}"
+    );
+}
+
 // ---------------------------------------------------------------- branches
+
+#[test]
+fn the_open_site_test_keeps_the_ring_free_of_its_walls_with_tech_walls_only() {
+    let rules = tech_rules();
+    let lab = rules.object("LAB").unwrap();
+    // A site its player may build on, in the same arena for both profiles.
+    let at = {
+        let (sim, owner) = tech_arena(&rules, AiProfile::Adaptive, 0);
+        let site = tech_site(&sim, &rules, owner, lab).expect("a site");
+        (i32::from(site.0), i32::from(site.1))
+    };
+    for (profile, walls_count) in [(AiProfile::Adaptive, true), (AiProfile::Vera, false)] {
+        let (mut sim, owner) = tech_arena(&rules, profile, 0);
+        assert!(
+            admits(&sim, &rules, owner, lab, at).is_some(),
+            "{profile:?}: open"
+        );
+        stamp_walls(&mut sim, owner, &[(at.0 - 1, at.1 + 1)]);
+        assert_eq!(
+            admits(&sim, &rules, owner, lab, at).is_none(),
+            walls_count,
+            "{profile:?}: a wall of its own beside the site"
+        );
+    }
+}
+
+#[test]
+fn a_cloning_vats_is_not_walled_in() {
+    let rules = tech_rules();
+    let registry = wall_registry();
+    let (mut sim, owner) = tech_arena(&rules, AiProfile::Adaptive, 10_000);
+    sim.spawn_object("CLON", "Russians", 30, 40, 0, &rules)
+        .unwrap();
+    assert!(is_tech_building(rules.object("CLON").unwrap()));
+    assert_eq!(
+        plan_tech_walls(
+            &mut sim,
+            &rules,
+            owner,
+            rules.object("CLON").unwrap(),
+            (30, 40),
+            None,
+            Some(&registry)
+        ),
+        0
+    );
+}
 
 #[test]
 fn tech_buildings_neither_make_units_defend_gather_nor_serve_units() {
