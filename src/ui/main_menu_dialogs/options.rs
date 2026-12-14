@@ -970,6 +970,50 @@ impl LeftSupportPowerScale {
     }
 }
 
+/// `[VERA] ChatBoxTopLeft=`: what the original top-left message area shows
+/// while the experimental chat box is on. Client presentation only.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum ChatBoxTopLeft {
+    /// Only system messages; chat goes to the chat box (default).
+    #[default]
+    SystemOnly,
+    /// Every message, as without the chat box.
+    Classic,
+    /// Nothing; the chat box carries every message.
+    Hidden,
+}
+
+impl ChatBoxTopLeft {
+    pub const CHOICES: [Self; 3] = [Self::SystemOnly, Self::Classic, Self::Hidden];
+
+    pub fn from_ini_value(value: &str) -> Self {
+        let value = value.trim();
+        if value.eq_ignore_ascii_case("classic") {
+            Self::Classic
+        } else if value.eq_ignore_ascii_case("hidden") {
+            Self::Hidden
+        } else {
+            Self::SystemOnly
+        }
+    }
+
+    pub const fn ini_value(self) -> &'static str {
+        match self {
+            Self::SystemOnly => "system",
+            Self::Classic => "classic",
+            Self::Hidden => "hidden",
+        }
+    }
+
+    pub fn label(self) -> String {
+        crate::i18n::tr(match self {
+            Self::SystemOnly => "VERA:ChatBoxTopLeftSystem",
+            Self::Classic => "VERA:ChatBoxTopLeftClassic",
+            Self::Hidden => "VERA:ChatBoxTopLeftHidden",
+        })
+    }
+}
+
 /// The page's lists. Each list's rows, face and picks come from
 /// `OptionsDialogState::shell_list`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1009,6 +1053,9 @@ pub enum LauncherComboId {
     LeftSupportPowerLayout,
     /// Experimental: cameo icon scale for the Left Support Powers sidebar (`75%` / `100%`).
     LeftSupportPowerScale,
+    /// Experimental: what the top-left message area shows while the chat box
+    /// is on (`[VERA] ChatBoxTopLeft=`).
+    ChatBoxTopLeft,
 }
 
 /// The retail captions of [`LAUNCHER_LABEL_SPECS`], read from the string table
@@ -1283,6 +1330,9 @@ pub enum LauncherCheckboxId {
     /// Experimental: draw the local player's build area perimeter while
     /// placing a building (`[VERA] BuildPerimeter=`), default on.
     BuildPerimeter,
+    /// Experimental: a tabbed chat box at the bottom left during matches
+    /// (`[VERA] ChatBox=`), under `ExperimentalMaster`, default off.
+    ChatBox,
     /// `[VERA] SkirmishCheats=`: allow offline cheat codes and the in-game
     /// Cheat Panel in offline Skirmish and Campaign. Default off; never
     /// admitted in online matches or replays.
@@ -1305,6 +1355,7 @@ impl LauncherCheckboxId {
                 | Self::LeftSupportPowerBar
                 | Self::LeftSupportPowerNumbers
                 | Self::BuildPerimeter
+                | Self::ChatBox
         )
     }
 
@@ -1581,6 +1632,8 @@ pub const ROWS: &[Row] = {
             Checkbox(LeftSupportPowerNumbers),
             "LeftSupportPowerNumbers"
         ),
+        row!(Experimental, Checkbox(ChatBox), "ChatBox"),
+        row!(Experimental, List(ChatBoxTopLeft), "ChatBoxTopLeft"),
         // The caption is the in-game menu's own; the help retail's for the Game
         // Options speed slider.
         row!(
@@ -1697,6 +1750,7 @@ pub enum LauncherOptionsEvent {
     FontSelected(ClientFont),
     LeftSupportPowerLayoutSelected(LeftSupportPowerLayout),
     LeftSupportPowerScaleSelected(LeftSupportPowerScale),
+    ChatBoxTopLeftSelected(ChatBoxTopLeft),
     DisplaySelected(DisplayTarget),
     /// The Output Device list's pick: a device id, empty for the system
     /// default. Both outputs move to it at once.
@@ -1772,6 +1826,7 @@ pub struct LauncherOptionsValues {
     pub font: ClientFont,
     pub left_support_power_layout: LeftSupportPowerLayout,
     pub left_support_power_scale: LeftSupportPowerScale,
+    pub chat_box_top_left: ChatBoxTopLeft,
     /// Whether the running mod brings an HD art pack: without one the list
     /// offers only Off and its help names what it needs.
     pub hd_look_available: bool,
@@ -1832,6 +1887,7 @@ impl Default for LauncherOptionsValues {
             font: ClientFont::default(),
             left_support_power_layout: LeftSupportPowerLayout::default(),
             left_support_power_scale: LeftSupportPowerScale::default(),
+            chat_box_top_left: ChatBoxTopLeft::default(),
             hd_look_available: false,
         }
     }
@@ -2282,6 +2338,10 @@ impl OptionsDialogState {
                 self.values[LauncherCheckboxId::ExperimentalMaster]
                     && self.values[LauncherCheckboxId::LeftSupportPowerBar]
             }
+            LauncherComboId::ChatBoxTopLeft => {
+                self.values[LauncherCheckboxId::ExperimentalMaster]
+                    && self.values[LauncherCheckboxId::ChatBox]
+            }
             _ => true,
         }
     }
@@ -2331,6 +2391,7 @@ impl OptionsDialogState {
             E::FontSelected(font) => v.font = *font,
             E::LeftSupportPowerLayoutSelected(layout) => v.left_support_power_layout = *layout,
             E::LeftSupportPowerScaleSelected(scale) => v.left_support_power_scale = *scale,
+            E::ChatBoxTopLeftSelected(choice) => v.chat_box_top_left = *choice,
             E::DisplaySelected(display) if *display == self.display => return,
             E::DisplaySelected(display) => self.display = display.clone(),
             E::AudioOutputSelected(id) if *id == self.audio_output => return,
@@ -2667,6 +2728,20 @@ mod tests {
         assert!(state.shell_checkbox_checked(C::LeftSupportPowerNumbers));
         assert!(!state.checkbox_enabled(C::LeftSupportPowerNumbers));
         assert!(!state.combo_enabled(LauncherComboId::LeftSupportPowerLayout));
+        // The chat box follows the master switch; its top-left list needs both
+        // the master switch and the chat box, and keeps its pick.
+        assert!(!state.shell_checkbox_checked(C::ChatBox), "default off");
+        assert!(!state.checkbox_enabled(C::ChatBox));
+        assert!(!state.combo_enabled(LauncherComboId::ChatBoxTopLeft));
+        state.set_checkbox(C::ExperimentalMaster, true);
+        assert!(state.checkbox_enabled(C::ChatBox));
+        assert!(!state.combo_enabled(LauncherComboId::ChatBoxTopLeft));
+        state.set_checkbox(C::ChatBox, true);
+        assert!(state.combo_enabled(LauncherComboId::ChatBoxTopLeft));
+        state.set_checkbox(C::ExperimentalMaster, false);
+        assert!(state.shell_checkbox_checked(C::ChatBox), "the tick stays");
+        assert!(!state.checkbox_enabled(C::ChatBox));
+        assert!(!state.combo_enabled(LauncherComboId::ChatBoxTopLeft));
     }
 
     /// Every control is on exactly one page of the column or the in-game
@@ -2695,10 +2770,10 @@ mod tests {
         );
         assert_eq!(
             count(|s| matches!(s, Setting::List(_))),
-            // Thirteen common lists, including Font, HD Art, and Left Support Power
-            // bar layout & scale, plus the platform-dependent Graphics API and
-            // Output Device lists.
-            13 + usize::from(HAS_GRAPHICS_API) + usize::from(HAS_AUDIO_OUTPUT)
+            // Fourteen common lists, including Font, HD Art, Left Support Power
+            // bar layout & scale and the chat box's top-left messages, plus the
+            // platform-dependent Graphics API and Output Device lists.
+            14 + usize::from(HAS_GRAPHICS_API) + usize::from(HAS_AUDIO_OUTPUT)
         );
         for (index, setting) in placed.iter().enumerate() {
             assert!(!placed[index + 1..].contains(setting), "{setting:?}");
