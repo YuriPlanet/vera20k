@@ -141,13 +141,17 @@ pub struct WolMatch {
     /// list names that room once it is open again; empty from a lobby that
     /// does not say.
     pub room_id: String,
+    /// VERA: the running match is on another version or build of VERA20k.
+    pub other_version: bool,
+    /// VERA: the running match's VERA20k version string when `other_version` is true.
+    pub version: Option<String>,
 }
 
 impl WolMatch {
     /// VERA: a match the player may not watch, whose room they may wait to
     /// join once it ends: the lobby names the room.
     pub fn waitable(&self) -> bool {
-        !self.watchable && !self.room_id.is_empty() && !self.name.is_empty()
+        !self.watchable && !self.other_version && !self.room_id.is_empty() && !self.name.is_empty()
     }
 }
 

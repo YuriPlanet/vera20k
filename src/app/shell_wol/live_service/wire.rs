@@ -37,6 +37,10 @@ pub struct Channel {
     /// sends it.
     #[serde(default, skip_serializing)]
     pub id: String,
+    #[serde(default, skip_serializing)]
+    pub other_version: bool,
+    #[serde(default, skip_serializing)]
+    pub version: Option<String>,
 }
 
 // Optional display data must never prevent listing or joining a room with an
@@ -86,6 +90,8 @@ impl From<WolChannel> for Channel {
             ex_info: channel.ex_info,
             summary: None,
             id: channel.id,
+            other_version: false,
+            version: None,
         }
     }
 }
@@ -104,6 +110,8 @@ impl From<Channel> for WolChannel {
             ex_info: channel.ex_info,
             summary: channel.summary,
             id: channel.id,
+            other_version: channel.other_version,
+            version: channel.version,
         }
     }
 }
@@ -295,6 +303,10 @@ pub struct RunningMatch {
     /// it is open again; a lobby from before it names none.
     #[serde(default)]
     pub room_id: Option<String>,
+    #[serde(default)]
+    pub other_version: bool,
+    #[serde(default)]
+    pub version: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -316,6 +328,10 @@ pub struct Match {
     pub summary: Option<WolRoomSummary>,
     #[serde(default)]
     pub room_id: Option<String>,
+    #[serde(default)]
+    pub other_version: bool,
+    #[serde(default)]
+    pub version: Option<String>,
 }
 
 fn listed_count<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<u8>, D::Error> {
@@ -347,6 +363,8 @@ impl From<Match> for WolMatch {
             watchable: true,
             keyed: false,
             room_id: value.room_id.unwrap_or_default(),
+            other_version: false,
+            version: None,
         }
     }
 }
@@ -364,6 +382,8 @@ impl From<RunningMatch> for WolMatch {
             watchable: false,
             keyed: value.keyed,
             room_id: value.room_id.unwrap_or_default(),
+            other_version: value.other_version,
+            version: value.version,
         }
     }
 }

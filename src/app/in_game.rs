@@ -58,7 +58,7 @@ impl App {
         }
     }
 
-    pub(super) fn return_to_main_menu(state: &mut AppState) {
+    pub(crate) fn return_to_main_menu(state: &mut AppState) {
         if let Some(runtime) = state.match_state.sim_runtime.write_sim(SimWrite::Lifecycle) {
             // Main55D283 calls BattleControlTerminated686570 on shell return;
             // its retained Scenario mission counter resets to the ctor's 1.
@@ -75,7 +75,7 @@ impl App {
     /// Wait_For_Players result 8 clears GameActive without an EXIT event, so
     /// Main_Game returns past the router without 0x00686570's EVA and fades
     /// (0x0064806C..0x006482A6, 0x0055D347).
-    pub(super) fn return_disconnected_to_main_menu(state: &mut AppState) {
+    pub(crate) fn return_disconnected_to_main_menu(state: &mut AppState) {
         Self::record_match_result(
             &mut state.external_launch,
             &state.match_state,
@@ -129,6 +129,12 @@ impl App {
             super::external_launch::ExternalMatchResult::Quit,
         );
         state.match_state.input.planning_mut().reset();
+        state
+            .match_state
+            .match_presentation
+            .sidebar_mut()
+            .watcher_offer_mut()
+            .reset();
         let wall_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms();
         let rules_source = crate::app::shell_rules::RulesSource::of(
             state.frontend.chrome.shell_route(),

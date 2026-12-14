@@ -69,6 +69,10 @@ pub struct WolChannel {
     /// room it is played in (docs/en/lobby-protocol.md "Watching"); empty from
     /// WOL and from a lobby that does not say.
     pub id: String,
+    /// VERA: the room belongs to another version or build of VERA20k.
+    pub other_version: bool,
+    /// VERA: the room's VERA20k version string when `other_version` is true.
+    pub version: Option<String>,
 }
 
 /// A read-only view of a host's published setup, or of a running match's start.
@@ -369,6 +373,10 @@ pub struct WolGameRow {
     pub text: String,
     /// `0x808080` instead of -1.
     pub greyed: bool,
+    /// Whether the room or watch list is actually full (for `Hide Full`).
+    /// Non-watchable running games and other-version rooms stay visible even
+    /// when `Hide Full` is checked.
+    pub full: bool,
     pub kind: GameTypeIcon,
     /// `wolpriv.pcx` with `TXT_GAME_PASSWORD`.
     pub keyed: bool,
@@ -449,7 +457,8 @@ pub fn game_rows(
                     continue;
                 }
                 let info = channel.ex_info();
-                if channel.full(observer, vera_rooms) != full_pass
+                let is_full = channel.full(observer, vera_rooms);
+                if (is_full || channel.other_version) != full_pass
                     || filter_skips(channel, &info, sort, pass)
                 {
                     continue;
@@ -460,6 +469,7 @@ pub fn game_rows(
                     name: channel.name.clone(),
                     text: format!("{} {shown}/{capacity}", channel.name),
                     greyed: full_pass,
+                    full: is_full,
                     kind: if channel.game_flags & GAME_CLAN != 0 {
                         GameTypeIcon::Clan
                     } else if channel.tournament != 0 {
@@ -615,7 +625,7 @@ pub fn admit(
         return Err(Some("TXT_NO_CLAN"));
     }
     let info = channel.ex_info();
-    if info.version != EX_INFO_VERSION {
+    if channel.other_version || info.version != EX_INFO_VERSION {
         return Err(Some("TXT_MISMATCH"));
     }
     if context.local_hash.is_some_and(|hash| hash != info.hash) {
