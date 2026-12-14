@@ -8,7 +8,7 @@
 use crate::ui::shell::descriptor::DialogResourceId;
 use crate::ui::shell::geom::{RectPx, ShellAlign};
 use crate::ui::shell::menu_page::{self, MenuPageButtonSpec, MenuPageLayout, MenuPageSpec};
-use vera20k_gui::shell::list::{ListMetrics, ROW_HEIGHT, ShellListGeometry, list_box_rect};
+use vera20k_gui::shell::list::ROW_HEIGHT;
 use vera20k_gui::{NodeKind, NodeSpec, Prop, Value};
 
 /// Unique non-retail dialog id for VERA's Play Profiles page.
@@ -37,6 +37,8 @@ pub const DETAIL_TEXTS: [u16; 5] = [0x7E7C, 0x7E7D, 0x7E7E, 0x7E7F, 0x7E80];
 
 /// Horizontal inset for the search/rename edit text and hint.
 pub const EDIT_INSET_X: i32 = 6;
+/// Horizontal text inset inside list rows (shared by renderer and hit-testing).
+pub const ROW_TEXT_INSET: i32 = 4;
 
 /// Button caption and page heading keys.
 pub const TITLE_KEY: &str = "VERA:Profiles";
@@ -97,7 +99,8 @@ pub fn nodes() -> NodeSpec {
     };
     let edit = NodeSpec::new(NodeKind::Edit)
         .id(EDIT_ID.into())
-        .with(Prop::Visible, Value::Bool(false));
+        .with(Prop::Visible, Value::Bool(false))
+        .with(Prop::TextInset, Value::Int(EDIT_INSET_X));
     PAGE.nodes()
         .child(text(PROMPT_TEXT, ShellAlign::H_CENTER).label(LIST_PROMPT_KEY))
         .child(edit)
@@ -202,13 +205,16 @@ impl PlayProfilesLayout {
         }
     }
 
-    /// X coordinate (in window pixels) separating the value column and the
-    /// clickable `[Skirmish]` pin column inside a Customize list row.
-    pub fn pin_column_split_x(&self, with_edit: bool) -> i32 {
-        let metrics = ListMetrics::scaled(self.page.scale);
-        let list = ShellListGeometry::new(list_box_rect(self.list_rect(with_edit)), 1, 0, metrics);
-        let row = list.row(0);
-        row.x + (row.w * 4) / 5
+    /// Column geometry `(name_w, val_w, pin_w, pin_start_x)` for one Customize
+    /// list row, shared between rendering and click hit-testing so the
+    /// `[Skirmish]` badge hitbox always matches the painted column.
+    pub fn customize_columns(row: RectPx) -> (i32, i32, i32, i32) {
+        let text_w = (row.w - 2 * ROW_TEXT_INSET).max(0);
+        let name_w = (text_w * 56) / 100;
+        let val_w = (text_w * 24) / 100;
+        let pin_w = text_w - name_w - val_w;
+        let pin_start_x = row.x + ROW_TEXT_INSET + name_w + val_w;
+        (name_w, val_w, pin_w, pin_start_x)
     }
 }
 
@@ -278,5 +284,32 @@ mod tests {
             assert!(wide.details.y + wide.details.h < wide.page.lower_strip.y);
         }
         assert!(compute_wide_layout(800, 600).is_none());
+    }
+
+    #[test]
+    fn edit_node_has_text_inset_and_customize_columns_fit_row_width() {
+        let tree = nodes();
+        let edit = tree
+            .children
+            .iter()
+            .find(|child| {
+                child
+                    .props
+                    .iter()
+                    .any(|(prop, value)| *prop == Prop::Id && *value == Value::Int(i32::from(EDIT_ID)))
+            })
+            .expect("edit node");
+        assert!(
+            edit.props
+                .iter()
+                .any(|(prop, value)| *prop == Prop::TextInset && *value == Value::Int(EDIT_INSET_X))
+        );
+
+        let row = RectPx::new(64, 120, 400, 18);
+        let (name_w, val_w, pin_w, pin_start_x) = PlayProfilesLayout::customize_columns(row);
+        assert!(name_w > 0 && val_w > 0 && pin_w > 0);
+        assert_eq!(name_w + val_w + pin_w, row.w - 2 * ROW_TEXT_INSET);
+        assert_eq!(pin_start_x, row.x + ROW_TEXT_INSET + name_w + val_w);
+        assert!(pin_start_x < row.x + row.w);
     }
 }

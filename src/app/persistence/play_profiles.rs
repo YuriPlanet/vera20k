@@ -26,7 +26,8 @@ use crate::ui::match_layout::FILE_NAME as HUD_LAYOUT_FILE_NAME;
 use crate::util::ini_writer::set_ini_values;
 use crate::util::play_profiles::{
     DEFAULT_PROFILE_ID, MAX_HUD_LAYOUT_BYTES, PlayProfile, SETTING_SPECS, SettingValue,
-    SkirmishControlKey, load_profile, profile_file_path, save_profile, unique_custom_id,
+    SkirmishControlKey, delete_profile, is_built_in_preset_id, list_profiles, load_profile,
+    profile_exists_on_disk, read_bounded_bytes, save_profile, unique_custom_id,
 };
 
 const SKIRMISH_SECTION: &str = "Skirmish";
@@ -40,15 +41,18 @@ pub fn hud_layout_path(settings_dir: &Path) -> PathBuf {
 /// Read the player's current `veraui.ini` text from `settings_dir`, if present and non-empty.
 pub fn read_player_hud_layout(settings_dir: &Path) -> Option<String> {
     let path = hud_layout_path(settings_dir);
-    let bytes = crate::util::file_system::read(&path).ok()?;
-    if bytes.len() > MAX_HUD_LAYOUT_BYTES {
-        log::warn!(
-            "Skipping oversized {} ({} bytes) for Play Profile HUD layout capture",
-            path.display(),
-            bytes.len()
-        );
-        return None;
-    }
+    let bytes = match read_bounded_bytes(&path, MAX_HUD_LAYOUT_BYTES) {
+        Ok(Some(bytes)) => bytes,
+        Ok(None) => {
+            log::warn!(
+                "Skipping oversized {} (exceeds {} bytes) for Play Profile HUD layout capture",
+                path.display(),
+                MAX_HUD_LAYOUT_BYTES
+            );
+            return None;
+        }
+        Err(_) => return None,
+    };
     let text = String::from_utf8_lossy(&bytes)
         .chars()
         .filter(|c| *c != '\0')
@@ -96,6 +100,45 @@ pub fn active_profile(
             }
         }
     }
+}
+
+/// Effective active profile id after resolving missing/deleted custom ids to `"default"`.
+pub fn resolved_active_profile_id(
+    settings_dir: Option<&Path>,
+    options: &RetailOptionsProfile,
+) -> String {
+    active_profile(settings_dir, options).id
+}
+
+/// List all available profiles, seeding an unsaved `Default` profile from live
+/// `options` + `skirmish` when `Default` is currently active so customizing,
+/// pinning, duplicating, or exporting `Default` never reverts an existing
+/// player's customized settings back to stock defaults.
+pub fn list_profiles_with_live(
+    settings_dir: Option<&Path>,
+    options: &RetailOptionsProfile,
+    skirmish: &SessionOptions,
+) -> Vec<PlayProfile> {
+    let mut profiles = match settings_dir {
+        Some(dir) => list_profiles(dir),
+        None => vec![
+            PlayProfile::default_profile(),
+            PlayProfile::classic_yr_preset(),
+            PlayProfile::skirmish_sandbox_preset(),
+        ],
+    };
+    let active_id = resolved_active_profile_id(settings_dir, options);
+    let default_saved =
+        settings_dir.is_some_and(|dir| profile_exists_on_disk(dir, DEFAULT_PROFILE_ID));
+    if !default_saved
+        && active_id.eq_ignore_ascii_case(DEFAULT_PROFILE_ID)
+        && let Some(default_profile) = profiles
+            .iter_mut()
+            .find(|p| p.id.eq_ignore_ascii_case(DEFAULT_PROFILE_ID))
+    {
+        default_profile.settings = capture_portable_settings(options, skirmish);
+    }
+    profiles
 }
 
 /// Ordered Skirmish Game Options controls visible under the active Play Profile.
@@ -183,6 +226,18 @@ pub fn switch_active_profile(
             previous_had_hud_layout = preserved.hud_layout.is_some();
         }
         save_profile(settings_dir, &preserved)?;
+    } else if switching_ids && previous.built_in_preset && target.hud_layout.is_some() {
+        // Switching from a built-in preset (which carries no HUD layout) into a
+        // profile that overwrites `veraui.ini`: preserve any loose player
+        // `veraui.ini` on `Default` (if `Default` doesn't already own a layout)
+        // so returning to `Default` restores it instead of losing it.
+        if let Some(loose_hud) = read_player_hud_layout(settings_dir) {
+            let mut default_profile = load_profile(settings_dir, DEFAULT_PROFILE_ID);
+            if default_profile.hud_layout.is_none() {
+                default_profile.hud_layout = Some(loose_hud);
+                save_profile(settings_dir, &default_profile)?;
+            }
+        }
     }
 
     apply_portable_settings(target, options, skirmish);
@@ -200,9 +255,9 @@ pub fn switch_active_profile(
 /// Save edits made in the Customize view for `profile`.
 ///
 /// If `profile` is a read-only built-in starter preset, it is automatically
-/// cloned into an editable custom profile (`"<Name> (Custom)"`) and activated.
-/// If `profile` is active (or newly cloned from a preset), its settings are also
-/// applied live to `options`, `skirmish`, and `VERA.INI`.
+/// cloned into an editable custom profile (`"<Name> (Custom)"`) and activated
+/// through [`switch_active_profile`] so the outgoing writable profile's settings
+/// and HUD layout are preserved cleanly.
 pub fn save_edited_profile(
     settings_dir: &Path,
     profile: &mut PlayProfile,
@@ -218,7 +273,11 @@ pub fn save_edited_profile(
         cloned = true;
     }
     save_profile(settings_dir, profile)?;
-    if apply_live || cloned || options.active_profile_id().eq_ignore_ascii_case(&profile.id) {
+    let active_id = resolved_active_profile_id(Some(settings_dir), options);
+    let already_active = active_id.eq_ignore_ascii_case(&profile.id);
+    if cloned || (apply_live && !already_active) {
+        switch_active_profile(settings_dir, profile, options, skirmish)?;
+    } else if already_active {
         apply_portable_settings(profile, options, skirmish);
         options.set_active_profile_id(&profile.id);
         commit_options_and_skirmish(settings_dir, options, skirmish)?;
@@ -226,21 +285,75 @@ pub fn save_edited_profile(
     Ok(cloned)
 }
 
-/// When the player changes settings through Skirmish Game Options or Options
-/// while a writable custom profile (or saved `Default` profile) is active, keep
-/// its saved `.veraprofile.json` synchronized with the live values.
+/// Reset the built-in writable `Default` profile back to stock defaults.
+/// Clears `<settings_dir>/veraui.ini` when `Default` is active and owned a HUD
+/// layout. Returns `Ok(true)` if `Default` was active and live state changed.
+pub fn reset_default_profile(
+    settings_dir: &Path,
+    options: &mut RetailOptionsProfile,
+    skirmish: &mut SessionOptions,
+) -> io::Result<bool> {
+    let previous = load_profile(settings_dir, DEFAULT_PROFILE_ID);
+    let previous_had_hud = previous.hud_layout.is_some();
+    let fresh = PlayProfile::default_profile();
+    save_profile(settings_dir, &fresh)?;
+    let was_active = resolved_active_profile_id(Some(settings_dir), options)
+        .eq_ignore_ascii_case(DEFAULT_PROFILE_ID);
+    if was_active {
+        apply_portable_settings(&fresh, options, skirmish);
+        options.set_active_profile_id(DEFAULT_PROFILE_ID);
+        if previous_had_hud {
+            write_player_hud_layout(settings_dir, None)?;
+        }
+        commit_options_and_skirmish(settings_dir, options, skirmish)?;
+    }
+    Ok(was_active)
+}
+
+/// Delete a custom profile and, if it was active, switch cleanly back to
+/// `Default` (updating `VERA.INI` and clearing/restoring `veraui.ini` based on
+/// the deleted profile's `hud_layout`). Returns `Ok((deleted, switched_live))`.
+pub fn delete_profile_and_switch_if_active(
+    settings_dir: &Path,
+    picked: &PlayProfile,
+    options: &mut RetailOptionsProfile,
+    skirmish: &mut SessionOptions,
+) -> io::Result<(bool, bool)> {
+    let was_active =
+        resolved_active_profile_id(Some(settings_dir), options).eq_ignore_ascii_case(&picked.id);
+    let deleted = delete_profile(settings_dir, &picked.id)?;
+    if !deleted {
+        return Ok((false, false));
+    }
+    if was_active {
+        let fallback = load_profile(settings_dir, DEFAULT_PROFILE_ID);
+        apply_portable_settings(&fallback, options, skirmish);
+        options.set_active_profile_id(&fallback.id);
+        if let Some(layout) = fallback.hud_layout.as_deref() {
+            write_player_hud_layout(settings_dir, Some(layout))?;
+        } else if picked.hud_layout.is_some() {
+            write_player_hud_layout(settings_dir, None)?;
+        }
+        commit_options_and_skirmish(settings_dir, options, skirmish)?;
+        return Ok((true, true));
+    }
+    Ok((true, false))
+}
+
+/// When the player changes settings through Skirmish Game Options while a
+/// writable custom profile (or saved `Default` profile) is active, keep its
+/// saved `.veraprofile.json` synchronized with the live values.
 pub fn sync_live_edits_into_active_profile(
     settings_dir: &Path,
     options: &RetailOptionsProfile,
     skirmish: &SessionOptions,
 ) {
     let id = options.active_profile_id();
-    let is_default = id.eq_ignore_ascii_case(DEFAULT_PROFILE_ID);
-    if is_default && !crate::util::file_system::exists(profile_file_path(settings_dir, id)) {
+    if is_built_in_preset_id(id) || !profile_exists_on_disk(settings_dir, id) {
         return;
     }
     let mut current = load_profile(settings_dir, id);
-    if current.built_in_preset {
+    if current.built_in_preset || !current.id.eq_ignore_ascii_case(id) {
         return;
     }
     let live = capture_portable_settings(options, skirmish);
@@ -251,6 +364,54 @@ pub fn sync_live_edits_into_active_profile(
     if let Err(error) = save_profile(settings_dir, &current) {
         log::warn!("Could not sync Play Profile {}: {error}", current.id);
     }
+}
+
+/// When the player persists Options (`VERA.INI`) while a writable custom
+/// profile (or saved `Default` profile) is active, sync all
+/// `RetailOptionsProfile`-backed portable keys into that profile without
+/// disturbing its `[Skirmish]` session option keys.
+pub fn sync_options_edits_into_active_profile(
+    settings_dir: &Path,
+    options: &RetailOptionsProfile,
+) {
+    let id = options.active_profile_id();
+    if is_built_in_preset_id(id) || !profile_exists_on_disk(settings_dir, id) {
+        return;
+    }
+    let mut current = load_profile(settings_dir, id);
+    if current.built_in_preset || !current.id.eq_ignore_ascii_case(id) {
+        return;
+    }
+    let dummy_skirmish = SessionOptions::default();
+    let mut changed = false;
+    for spec in SETTING_SPECS {
+        if is_skirmish_session_key(spec.key) {
+            continue;
+        }
+        if let Some(live_value) = read_live_setting(spec.key, options, &dummy_skirmish)
+            && current.settings.get(spec.key) != Some(&live_value)
+        {
+            current.settings.insert(spec.key.to_owned(), live_value);
+            changed = true;
+        }
+    }
+    if changed && let Err(error) = save_profile(settings_dir, &current) {
+        log::warn!("Could not sync Options edits into Play Profile {}: {error}", current.id);
+    }
+}
+
+fn is_skirmish_session_key(key: &str) -> bool {
+    matches!(
+        key,
+        "TechLevel"
+            | "UpgradeCrateLimit"
+            | "ExtraUpgradeCrates"
+            | "Bases"
+            | "FogOfWar"
+            | "MultiEngineer"
+            | "HarvesterTruce"
+            | "NoHarvesterAutoAttack"
+    )
 }
 
 /// Update `[Skirmish]`'s 8 session-option keys inside `VERA.INI` bytes.
@@ -786,5 +947,135 @@ mod tests {
             let read_back = read_live_setting(spec.key, &options, &skirmish).unwrap();
             assert_eq!(read_back, next, "round-trip mismatch for {}", spec.key);
         }
+    }
+
+    #[test]
+    fn unsaved_default_seeds_live_settings_and_options_edits_sync_active_profile() {
+        let dir = temp_dir("default-seed-and-options-sync");
+        let mut options = RetailOptionsProfile::default();
+        options.tick_box(C::RightClickOrders, true);
+        options.set_skirmish_rule_switches(true, true, true);
+        let mut skirmish = SessionOptions {
+            tech_level: 7,
+            extra_upgrade_crates: true,
+            upgrade_crate_limit: 16,
+            ..SessionOptions::default()
+        };
+
+        // Before `default.veraprofile.json` exists, Default reflects live values.
+        let listed = list_profiles_with_live(Some(&dir), &options, &skirmish);
+        let mut default_profile = listed[0].clone();
+        assert_eq!(default_profile.id, DEFAULT_PROFILE_ID);
+        assert_eq!(
+            default_profile.settings.get("RightClickOrders"),
+            Some(&SettingValue::Bool(true))
+        );
+        assert_eq!(
+            default_profile.settings.get("TechLevel"),
+            Some(&SettingValue::Int(7))
+        );
+
+        // Pinning one control in Customize saves Default without reverting any live setting.
+        default_profile
+            .visible
+            .set_skirmish_control_visible(SkirmishControlKey::AutoRepair, true);
+        save_edited_profile(&dir, &mut default_profile, true, &mut options, &mut skirmish).unwrap();
+        assert!(options.box_ticked(C::RightClickOrders));
+        assert!(options.auto_repair());
+        assert_eq!(skirmish.tech_level, 7);
+        assert!(skirmish.extra_upgrade_crates);
+
+        // Editing an Option writes through into the saved active profile without clobbering Skirmish keys.
+        options.tick_box(C::HdRadar, true);
+        sync_options_edits_into_active_profile(&dir, &options);
+        let reloaded = load_profile(&dir, DEFAULT_PROFILE_ID);
+        assert_eq!(
+            reloaded.settings.get("HdRadar"),
+            Some(&SettingValue::Bool(true))
+        );
+        assert_eq!(
+            reloaded.settings.get("TechLevel"),
+            Some(&SettingValue::Int(7))
+        );
+
+        // Deleted ActiveProfile resolves cleanly to Default and never writes a bogus file.
+        options.set_active_profile_id("deleted-custom-id");
+        assert_eq!(
+            resolved_active_profile_id(Some(&dir), &options),
+            DEFAULT_PROFILE_ID
+        );
+        options.tick_box(C::HdRadar, false);
+        sync_options_edits_into_active_profile(&dir, &options);
+        assert_eq!(
+            load_profile(&dir, DEFAULT_PROFILE_ID).settings.get("HdRadar"),
+            Some(&SettingValue::Bool(true))
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn hud_layout_survives_built_in_preset_and_clears_on_reset_or_delete() {
+        let dir = temp_dir("hud-lifecycle");
+        let mut options = RetailOptionsProfile::default();
+        let mut skirmish = SessionOptions::default();
+
+        // Player has a hand-edited veraui.ini on Default, switches Default -> Classic YR -> Streamer -> Default.
+        write_player_hud_layout(&dir, Some("[Custom]\nMyBar=1\n")).unwrap();
+        let classic = PlayProfile::classic_yr_preset();
+        switch_active_profile(&dir, &classic, &mut options, &mut skirmish).unwrap();
+        assert_eq!(
+            read_player_hud_layout(&dir).as_deref(),
+            Some("[Custom]\nMyBar=1\n")
+        );
+
+        let mut streamer = PlayProfile::default_profile().duplicate_as("Streamer", "streamer".into());
+        streamer.hud_layout = Some("[Layout]\nRadar=TopLeft\n".to_owned());
+        save_profile(&dir, &streamer).unwrap();
+        switch_active_profile(&dir, &streamer, &mut options, &mut skirmish).unwrap();
+        assert_eq!(
+            read_player_hud_layout(&dir).as_deref(),
+            Some("[Layout]\nRadar=TopLeft\n")
+        );
+
+        // Returning to Default restores the preserved hand-edited veraui.ini.
+        let default_after = load_profile(&dir, DEFAULT_PROFILE_ID);
+        switch_active_profile(&dir, &default_after, &mut options, &mut skirmish).unwrap();
+        assert_eq!(
+            read_player_hud_layout(&dir).as_deref(),
+            Some("[Custom]\nMyBar=1\n")
+        );
+
+        // Reset Default clears veraui.ini when Default owned that HUD layout.
+        assert!(reset_default_profile(&dir, &mut options, &mut skirmish).unwrap());
+        assert_eq!(read_player_hud_layout(&dir), None);
+
+        // Deleting an active custom profile that owned a HUD layout clears veraui.ini.
+        switch_active_profile(&dir, &streamer, &mut options, &mut skirmish).unwrap();
+        assert_eq!(
+            read_player_hud_layout(&dir).as_deref(),
+            Some("[Layout]\nRadar=TopLeft\n")
+        );
+        let (deleted, switched) =
+            delete_profile_and_switch_if_active(&dir, &streamer, &mut options, &mut skirmish)
+                .unwrap();
+        assert!(deleted && switched);
+        assert_eq!(options.active_profile_id(), DEFAULT_PROFILE_ID);
+        assert_eq!(read_player_hud_layout(&dir), None);
+
+        // Auto-cloning an inactive built-in preset preserves outgoing writable Default settings.
+        options.tick_box(C::RightClickOrders, true);
+        let mut preset = PlayProfile::classic_yr_preset();
+        preset.set_setting("AutoRepair", SettingValue::Bool(true));
+        let cloned =
+            save_edited_profile(&dir, &mut preset, false, &mut options, &mut skirmish).unwrap();
+        assert!(cloned);
+        let preserved_default = load_profile(&dir, DEFAULT_PROFILE_ID);
+        assert_eq!(
+            preserved_default.settings.get("RightClickOrders"),
+            Some(&SettingValue::Bool(true))
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

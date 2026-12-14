@@ -396,6 +396,21 @@ fn edit_target<R>(
                 )
             },
         ),
+        (
+            ImeTarget::PlayProfiles,
+            crate::app::shell_play_profiles::ime_edit_rect(
+                &renderer.gpu,
+                frontend.chrome.screen(),
+                frontend.chrome.shell_route(),
+                &frontend.play_profiles,
+                dialogs,
+                shell_layout,
+                crate::app::frontend::shell_transition::blocks_shell_input(
+                    &frontend.slide_context(),
+                    exit,
+                ),
+            ),
+        ),
     ]
     .into_iter()
     .find_map(|(target, rect)| rect.map(|rect| (target, rect)))
@@ -731,6 +746,7 @@ impl GuiScreen {
                 | Self::WolLobby
                 | Self::Skirmish
                 | Self::ChooseMap
+                | Self::PlayProfiles
         )
     }
 }
@@ -1083,10 +1099,12 @@ fn gui_key(state: &mut AppState, code: Option<winit::keyboard::KeyCode>, text: O
             if let Some(action) = crate::app::shell_play_profiles::handle_play_profiles_key(
                 &mut state.platform,
                 &state.config,
-                &state.renderer,
+                &mut state.renderer,
                 &mut state.shell_art,
                 &mut state.shell_layout,
                 &mut state.frontend.skirmish_shell_state,
+                &mut state.frontend.multiplayer_shell_runtime,
+                &mut state.match_state.match_presentation,
                 &mut state.frontend.play_profiles,
                 &mut state.dialogs,
                 &mut state.process_assets,
@@ -1434,6 +1452,26 @@ fn commit(state: &mut AppState, text: &str) {
             #[cfg(not(target_os = "horizon"))]
             let _ = target;
             crate::app::App::saved_game_key(state, None, Some(text));
+        }
+        #[cfg(not(target_os = "android"))]
+        Some(ImeTarget::PlayProfiles) => {
+            let _ = crate::app::shell_play_profiles::handle_play_profiles_key(
+                &mut state.platform,
+                &state.config,
+                &mut state.renderer,
+                &mut state.shell_art,
+                &mut state.shell_layout,
+                &mut state.frontend.skirmish_shell_state,
+                &mut state.frontend.multiplayer_shell_runtime,
+                &mut state.match_state.match_presentation,
+                &mut state.frontend.play_profiles,
+                &mut state.dialogs,
+                &mut state.process_assets,
+                &state.strings,
+                &mut state.settings,
+                None,
+                Some(text),
+            );
         }
         #[cfg(target_os = "android")]
         Some(ImeTarget::Gui) => gui_key(state, None, Some(text)),

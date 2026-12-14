@@ -106,8 +106,8 @@ Launch
     │   ├─ Mods (not in the web build): mod list, Use This Mod【VERA.INI [Paths] Mod; restarts】,
     │   │   Open Mods Folder, Check Files, New Mod
     │   ├─ Profiles ([Play Profiles](play-profiles.md)): profile list (Default, Classic YR, Skirmish Sandbox, custom),
-    │   │   Use Profile【[VERA] ActiveProfile】, Customize (searchable checklist, toggle values, pin to Skirmish Game Options, Capture/Clear HUD),
-    │   │   Duplicate, Rename, Delete / Reset Default, Copy Code / Import Code (`VP1-…` or JSON), Open Folder (desktop)【PlayProfiles/*.veraprofile.json】
+    │   │   Use Profile【[VERA] ActiveProfile】, Customize (searchable checklist, toggle values, Pin in Skirmish, Capture/Clear HUD),
+    │   │   Duplicate, Rename, Delete / Reset Default, Copy Code / Paste Code (`VP1-…` or JSON, desktop), Open Folder (desktop)【PlayProfiles/*.veraprofile.json】
     │   ├─ Check for Updates → updater dialogs (checking / up to date / new version: Update, Skip Version, Later / download progress)
     │   └─ Main Menu (saves and returns)
     │

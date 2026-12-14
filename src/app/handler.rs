@@ -512,10 +512,12 @@ impl App {
                 if let Some(action) = super::shell_play_profiles::handle_play_profiles_mouse(
                     &mut state.platform,
                     &state.config,
-                    &state.renderer,
+                    &mut state.renderer,
                     &mut state.shell_art,
                     &mut state.frontend.chrome,
                     &mut state.frontend.skirmish_shell_state,
+                    &mut state.frontend.multiplayer_shell_runtime,
+                    &mut state.match_state.match_presentation,
                     &mut state.frontend.play_profiles,
                     &mut state.dialogs,
                     &mut state.shell_layout,
@@ -1530,16 +1532,18 @@ impl App {
                 if let Some(action) = super::shell_play_profiles::handle_play_profiles_key(
                     &mut state.platform,
                     &state.config,
-                    &state.renderer,
+                    &mut state.renderer,
                     &mut state.shell_art,
                     &mut state.shell_layout,
                     &mut state.frontend.skirmish_shell_state,
+                    &mut state.frontend.multiplayer_shell_runtime,
+                    &mut state.match_state.match_presentation,
                     &mut state.frontend.play_profiles,
                     &mut state.dialogs,
                     &mut state.process_assets,
                     &state.strings,
                     &mut state.settings,
-                    KeyCode::Escape,
+                    Some(KeyCode::Escape),
                     None,
                 ) {
                     super::shell_play_profiles::finish_play_profiles_action(
@@ -1826,16 +1830,18 @@ impl App {
                     && let Some(action) = super::shell_play_profiles::handle_play_profiles_key(
                         &mut state.platform,
                         &state.config,
-                        &state.renderer,
+                        &mut state.renderer,
                         &mut state.shell_art,
                         &mut state.shell_layout,
                         &mut state.frontend.skirmish_shell_state,
+                        &mut state.frontend.multiplayer_shell_runtime,
+                        &mut state.match_state.match_presentation,
                         &mut state.frontend.play_profiles,
                         &mut state.dialogs,
                         &mut state.process_assets,
                         &state.strings,
                         &mut state.settings,
-                        code,
+                        Some(code),
                         event.text.as_deref(),
                     )
                 {
@@ -4062,8 +4068,10 @@ impl ApplicationHandler for App {
                     super::shell_play_profiles::refresh_play_profiles_page(
                         state.config.game_config(),
                         route_page == ScreenPage::PlayProfiles,
+                        &state.frontend.skirmish_shell_state,
                         &mut state.frontend.play_profiles,
                         &mut state.dialogs,
+                        &state.settings,
                     );
                 }
                 if !active {

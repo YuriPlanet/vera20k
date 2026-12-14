@@ -3601,6 +3601,8 @@ impl App {
                         &state.renderer.gpu,
                         &mut state.frontend.chrome,
                         &mut state.frontend.main_menu,
+                        &mut state.frontend.skirmish_shell_state,
+                        &state.frontend.multiplayer_shell_runtime,
                         &mut state.frontend.play_profiles,
                         &mut state.dialogs,
                         &state.shell_layout,

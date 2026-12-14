@@ -60,6 +60,11 @@ pub fn persist_options_profile(
     };
     if let Err(error) = profile.commit_settings(config.paths.settings_dir()) {
         log::warn!("Failed to persist Options profile to VERA.INI: {error}");
+    } else {
+        crate::app::persistence::play_profiles::sync_options_edits_into_active_profile(
+            config.paths.settings_dir(),
+            profile,
+        );
     }
 }
 

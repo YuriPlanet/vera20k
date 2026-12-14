@@ -23,15 +23,17 @@ use crate::app::play_profiles::{PlayProfiles, PlayProfilesMode};
 use crate::app::presentation::state::MatchPresentationState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
-use crate::app::shell_play_profiles::{button_states, filtered_specs_with_strings, resolve_text};
+use crate::app::shell_play_profiles::{
+    active_profile_id_in, button_states, filtered_specs_with_strings, resolve_text,
+};
 use crate::app::state::PlatformState;
 use crate::app::strings::Strings;
 use crate::i18n::{tr, tr_fill};
 use crate::render::hud_paint::Material;
 use crate::render::movie_backdrop::WidePage;
 use crate::render::shell_paint::SHELL_TEXT_RGB_ENABLED;
-use crate::ui::movies_credits_shell::{family_list_selected, find_family_list};
-use crate::ui::play_profiles_shell::{self, PAGE};
+use crate::ui::movies_credits_shell::{family_list_node, family_list_selected, find_family_list};
+use crate::ui::play_profiles_shell::{self, PAGE, PlayProfilesLayout, ROW_TEXT_INSET};
 use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::geom::ShellAlign;
 use crate::ui::shell::menu_page;
@@ -41,7 +43,6 @@ use crate::util::play_profiles::{
 };
 use vera20k_gui::{Prop, Value};
 
-const ROW_TEXT_INSET: i32 = 2;
 const HINT_RGB: [f32; 3] = [0.76, 0.68, 0.24];
 const ACCENT_RGB: [f32; 3] = [0.55, 0.92, 0.58];
 const MUTED_RGB: [f32; 3] = [0.72, 0.72, 0.72];
@@ -276,7 +277,10 @@ pub fn render_play_profiles_page(
         shell_layout.wide(),
     );
     let (scale, dialog) = (layout.page.scale, PAGE.dialog);
+    let with_edit = play_profiles.shows_edit_box();
+    let list_rect = layout.list_rect(with_edit);
     let selected = family_list_selected(dialogs, dialog);
+    let active_id = active_profile_id_in(play_profiles, settings);
     let buttons = button_states(play_profiles, settings, strings, selected);
     let enabled: [(u16, bool); 8] = buttons.map(|(id, _, _, on)| (id, on));
     let rect_of = |id| layout.rect_of(id);
@@ -287,13 +291,32 @@ pub fn render_play_profiles_page(
     } else {
         Vec::new()
     };
+    let row_count = match play_profiles.mode() {
+        PlayProfilesMode::List => play_profiles.profiles().len(),
+        PlayProfilesMode::Customize => specs.len(),
+    };
+    // Always keep the List widget rect and Edit visibility in sync with the
+    // current layout (handles window resize, WideMainMenu toggle, and leaving
+    // Customize / Rename before the next pointer event).
+    dialogs.set_scale(scale);
+    if let Some(root) = dialogs.root_in(dialog) {
+        crate::ui::shell::page::set(
+            dialogs.gui_mut(),
+            root,
+            play_profiles_shell::EDIT_ID,
+            Prop::Visible,
+            Value::Bool(with_edit),
+        );
+    }
+    let _ = family_list_node(dialogs, dialog, list_rect, (row_count, selected, 0));
+
     let detail = match play_profiles.mode() {
         PlayProfilesMode::List => selected
             .and_then(|i| play_profiles.profiles().get(i))
             .map(|p| {
                 list_detail_lines(
                     p,
-                    p.id.eq_ignore_ascii_case(settings.active_profile_id()),
+                    p.id.eq_ignore_ascii_case(active_id),
                     play_profiles.status_notice(),
                 )
             })
@@ -331,8 +354,6 @@ pub fn render_play_profiles_page(
         WidePage::Options,
     );
 
-    let with_edit = play_profiles.shows_edit_box();
-    let list_rect = layout.list_rect(with_edit);
     let controller = &*dialogs;
     let gui = controller.gui();
     if !leaving
@@ -340,7 +361,9 @@ pub fn render_play_profiles_page(
         && let (Some(geometry), Some(view)) = (gui.list_geometry(node), gui.list_view(node))
     {
         let shown = view.top..view.top + geometry.visible_rows;
-        let text_w = geometry.row(0).w - 2 * ROW_TEXT_INSET;
+        let row0 = geometry.row(0);
+        let text_w = (row0.w - 2 * ROW_TEXT_INSET).max(0);
+        let (cust_name_w, cust_val_w, cust_pin_w, _) = PlayProfilesLayout::customize_columns(row0);
         let active_tag = tr("VERA:ProfileActiveTag");
         let preset_tag = tr("VERA:ProfilePresetTag");
         let pinned_tag = tr("VERA:ProfilePinnedTag");
@@ -358,9 +381,7 @@ pub fn render_play_profiles_page(
                     if !shown.contains(&index) {
                         return row;
                     }
-                    let is_active = profile
-                        .id
-                        .eq_ignore_ascii_case(settings.active_profile_id());
+                    let is_active = profile.id.eq_ignore_ascii_case(active_id);
                     let tag = if is_active {
                         Some((active_tag.as_str(), ACCENT_RGB))
                     } else if profile.built_in_preset {
@@ -412,9 +433,7 @@ pub fn render_play_profiles_page(
                         .editing()
                         .map(|p| format_setting_value(spec, &p.effective_value(spec)))
                         .unwrap_or_default();
-                    let name_w = (text_w * 56) / 100;
-                    let val_w = (text_w * 24) / 100;
-                    let pin_w = text_w - name_w - val_w;
+                    let (name_w, val_w, pin_w) = (cust_name_w, cust_val_w, cust_pin_w);
                     row.text(
                         ROW_TEXT_INSET,
                         name_w,
@@ -486,9 +505,17 @@ pub fn render_play_profiles_page(
             );
         }
         if is_wide {
-            let grounds = [list_rect, layout.details];
-            frame.under.extend(main_menu::wide_grounds(shell_art, &grounds));
+            if with_edit {
+                let grounds = [layout.edit, list_rect, layout.details];
+                frame.under.extend(main_menu::wide_grounds(shell_art, &grounds));
+            } else {
+                let grounds = [list_rect, layout.details];
+                frame.under.extend(main_menu::wide_grounds(shell_art, &grounds));
+            }
         } else {
+            if with_edit {
+                frame.list_boxes.push((layout.edit, None));
+            }
             frame.list_boxes.push((list_rect, geometry.scrollbar));
             frame.list_boxes.push((layout.details, None));
         }
@@ -529,10 +556,15 @@ pub fn render_play_profiles_page(
             let edit_face_of = |id: i32| {
                 (id == i32::from(play_profiles_shell::EDIT_ID)).then_some(EditFace::SearchLine)
             };
+            #[cfg(not(target_os = "android"))]
+            let ime_target = Some(crate::app::types::ImeTarget::PlayProfiles);
+            #[cfg(target_os = "android")]
+            let ime_target = Some(crate::app::types::ImeTarget::Gui);
             let overlay_style = GuiStyle {
                 hint_of: Some(&hint_of),
                 hint_rgb: Some(HINT_RGB),
                 edit_face_of: Some(&edit_face_of),
+                ime_target,
                 ..Default::default()
             };
             paint_gui_into(

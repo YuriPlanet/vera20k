@@ -1024,6 +1024,9 @@ pub fn sanitize_line(text: &str, max_chars: usize) -> String {
         .collect()
 }
 
+/// Maximum filename slug length in ASCII bytes.
+const MAX_ID_CHARS: usize = 40;
+
 /// Convert a display name into a safe, lowercase ASCII filename slug.
 pub fn slugify_id(name: &str) -> String {
     let mut slug = String::new();
@@ -1036,7 +1039,7 @@ pub fn slugify_id(name: &str) -> String {
             slug.push('-');
             prev_dash = true;
         }
-        if slug.len() >= 40 {
+        if slug.len() >= MAX_ID_CHARS {
             break;
         }
     }
@@ -1047,6 +1050,21 @@ pub fn slugify_id(name: &str) -> String {
         String::from("profile")
     } else {
         slug
+    }
+}
+
+/// Join `base` and `suffix` into a canonical slug guaranteed not to exceed
+/// [`MAX_ID_CHARS`] (so [`profile_file_path`] never truncates the suffix back off).
+fn suffixed_slug(base: &str, suffix: &str) -> String {
+    let max_prefix = MAX_ID_CHARS.saturating_sub(suffix.len().saturating_add(1));
+    let mut prefix: String = base.chars().take(max_prefix).collect();
+    while prefix.ends_with('-') {
+        prefix.pop();
+    }
+    if prefix.is_empty() {
+        slugify_id(suffix)
+    } else {
+        slugify_id(&format!("{prefix}-{suffix}"))
     }
 }
 
@@ -1445,9 +1463,12 @@ impl PlayProfile {
 
     /// Decode a `VP1-…` share code back into a validated [`PlayProfile`].
     pub fn from_share_code(input: &str) -> Result<Self, ProfileError> {
-        let compact: String = input.chars().filter(|c| !c.is_ascii_whitespace()).collect();
-        if compact.len() > MAX_SHARE_CODE_CHARS {
-            return Err(ProfileError::TooLarge);
+        let mut compact = String::new();
+        for ch in input.chars().filter(|c| !c.is_ascii_whitespace()) {
+            if compact.len().saturating_add(ch.len_utf8()) > MAX_SHARE_CODE_CHARS {
+                return Err(ProfileError::TooLarge);
+            }
+            compact.push(ch);
         }
         let body = compact
             .get(..SHARE_CODE_PREFIX.len())
@@ -1529,6 +1550,34 @@ fn fnv1a_32(bytes: &[u8]) -> u32 {
     hash
 }
 
+/// Read a file only when its size is at most `limit` bytes.
+/// Returns `Ok(None)` when the file exceeds `limit`, avoiding unbounded allocation.
+pub fn read_bounded_bytes(path: &Path, limit: usize) -> io::Result<Option<Vec<u8>>> {
+    let meta = crate::util::file_system::metadata(path)?;
+    if meta.len() > limit as u64 {
+        return Ok(None);
+    }
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+    {
+        let file = crate::util::file_system::regular_file(path)?;
+        let mut bytes = Vec::with_capacity(usize::try_from(meta.len()).unwrap_or(0).min(limit));
+        file.take((limit as u64).saturating_add(1))
+            .read_to_end(&mut bytes)?;
+        if bytes.len() > limit {
+            return Ok(None);
+        }
+        Ok(Some(bytes))
+    }
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    {
+        let bytes = crate::util::file_system::read(path)?;
+        if bytes.len() > limit {
+            return Ok(None);
+        }
+        Ok(Some(bytes))
+    }
+}
+
 /// Directory storing saved Play Profiles under `settings_dir`.
 pub fn profiles_dir(settings_dir: &Path) -> PathBuf {
     settings_dir.join(PROFILES_DIR_NAME)
@@ -1542,6 +1591,43 @@ pub fn profile_file_path(settings_dir: &Path, id: &str) -> PathBuf {
         slugify_id(id)
     };
     profiles_dir(settings_dir).join(format!("{safe_id}{FILE_EXTENSION}"))
+}
+
+fn canonical_profile_id(id: &str) -> String {
+    if id.eq_ignore_ascii_case(DEFAULT_PROFILE_ID) {
+        DEFAULT_PROFILE_ID.to_owned()
+    } else {
+        slugify_id(id)
+    }
+}
+
+/// Whether `PlayProfiles/` currently has a saved `.veraprofile.json` matching `id`.
+pub fn profile_exists_on_disk(settings_dir: &Path, id: &str) -> bool {
+    let canonical = canonical_profile_id(id);
+    if crate::util::file_system::exists(profile_file_path(settings_dir, &canonical)) {
+        return true;
+    }
+    if is_reserved_id(&canonical) {
+        return false;
+    }
+    let dir = profiles_dir(settings_dir);
+    let Ok(entries) = crate::util::file_system::read_dir(&dir) else {
+        return false;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Some(file_name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        let lower = file_name.to_ascii_lowercase();
+        let Some(stem) = lower.strip_suffix(FILE_EXTENSION) else {
+            continue;
+        };
+        if slugify_id(stem) == canonical {
+            return true;
+        }
+    }
+    false
 }
 
 /// Choose a unique custom slug id that collides with neither built-in presets
@@ -1560,12 +1646,12 @@ pub fn unique_custom_id(settings_dir: &Path, desired_name: &str) -> String {
         return base;
     }
     for n in 2_u32..10_000 {
-        let candidate = format!("{base}-{n}");
+        let candidate = suffixed_slug(&base, &n.to_string());
         if !taken(&candidate) {
             return candidate;
         }
     }
-    format!("{base}-custom")
+    suffixed_slug(&base, "custom")
 }
 
 /// List all available Play Profiles: Default, built-in starter presets, then
@@ -1573,7 +1659,7 @@ pub fn unique_custom_id(settings_dir: &Path, desired_name: &str) -> String {
 pub fn list_profiles(settings_dir: &Path) -> Vec<PlayProfile> {
     let mut default = PlayProfile::default_profile();
     let default_path = profile_file_path(settings_dir, DEFAULT_PROFILE_ID);
-    if let Ok(bytes) = crate::util::file_system::read(&default_path) {
+    if let Ok(Some(bytes)) = read_bounded_bytes(&default_path, MAX_PROFILE_BYTES) {
         match PlayProfile::from_json_bytes(&bytes) {
             Ok(mut loaded) => {
                 loaded.id = DEFAULT_PROFILE_ID.to_owned();
@@ -1597,10 +1683,11 @@ pub fn list_profiles(settings_dir: &Path) -> Vec<PlayProfile> {
     ];
 
     let dir = profiles_dir(settings_dir);
-    let mut custom = Vec::new();
+    let mut by_id: BTreeMap<String, (bool, PlayProfile)> = BTreeMap::new();
     if let Ok(entries) = crate::util::file_system::read_dir(&dir) {
-        for entry in entries.flatten() {
-            let path = entry.path();
+        let mut paths: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+        paths.sort();
+        for path in paths {
             let Some(file_name) = path.file_name().and_then(|n| n.to_str()) else {
                 continue;
             };
@@ -1608,18 +1695,33 @@ pub fn list_profiles(settings_dir: &Path) -> Vec<PlayProfile> {
             let Some(stem) = lower.strip_suffix(FILE_EXTENSION) else {
                 continue;
             };
-            if is_reserved_id(stem) {
+            let id = slugify_id(stem);
+            if is_reserved_id(&id) {
                 continue;
             }
-            match crate::util::file_system::read(&path)
-                .map_err(|e| e.to_string())
-                .and_then(|bytes| {
-                    PlayProfile::from_json_bytes(&bytes).map_err(|e| e.to_string())
-                }) {
+            let is_canonical = file_name == format!("{id}{FILE_EXTENSION}");
+            let bytes = match read_bounded_bytes(&path, MAX_PROFILE_BYTES) {
+                Ok(Some(bytes)) => bytes,
+                Ok(None) => {
+                    log::warn!("Skipping oversized play profile {}", path.display());
+                    continue;
+                }
+                Err(error) => {
+                    log::warn!("Skipping unreadable play profile {}: {error}", path.display());
+                    continue;
+                }
+            };
+            match PlayProfile::from_json_bytes(&bytes) {
                 Ok(mut profile) => {
-                    profile.id = slugify_id(stem);
+                    profile.id = id.clone();
                     profile.built_in_preset = false;
-                    custom.push(profile);
+                    let replace = match by_id.get(&id) {
+                        None => true,
+                        Some((existing_canonical, _)) => !existing_canonical && is_canonical,
+                    };
+                    if replace {
+                        by_id.insert(id, (is_canonical, profile));
+                    }
                 }
                 Err(error) => {
                     log::warn!("Skipping unreadable play profile {}: {error}", path.display());
@@ -1627,6 +1729,7 @@ pub fn list_profiles(settings_dir: &Path) -> Vec<PlayProfile> {
             }
         }
     }
+    let mut custom: Vec<PlayProfile> = by_id.into_values().map(|(_, p)| p).collect();
     custom.sort_by(|a, b| {
         a.name
             .to_ascii_lowercase()
@@ -1656,7 +1759,8 @@ pub fn load_profile(settings_dir: &Path, id: &str) -> PlayProfile {
 /// Persist a custom profile (or `"default"`'s overrides) to `<settings_dir>/PlayProfiles/`.
 /// Refuses overwriting read-only built-in starter presets.
 pub fn save_profile(settings_dir: &Path, profile: &PlayProfile) -> io::Result<PathBuf> {
-    if profile.built_in_preset || is_built_in_preset_id(&profile.id) {
+    let canonical = canonical_profile_id(&profile.id);
+    if profile.built_in_preset || is_built_in_preset_id(&canonical) {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
             "built-in starter presets are read-only; duplicate to customize",
@@ -1667,22 +1771,78 @@ pub fn save_profile(settings_dir: &Path, profile: &PlayProfile) -> io::Result<Pa
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error.to_string()))?;
     let dir = profiles_dir(settings_dir);
     crate::util::file_system::create_dir_all(&dir)?;
-    let path = profile_file_path(settings_dir, &profile.id);
+    let path = profile_file_path(settings_dir, &canonical);
     crate::util::file_system::write(&path, json.as_bytes())?;
+
+    // If a player manually dropped a non-canonical file that slugifies to the
+    // same id (e.g. `My Profile.veraprofile.json`), remove it so editing does
+    // not leave duplicate files behind.
+    if !is_reserved_id(&canonical)
+        && let Ok(entries) = crate::util::file_system::read_dir(&dir)
+    {
+        let canonical_name = format!("{canonical}{FILE_EXTENSION}");
+        for entry in entries.flatten() {
+            let entry_path = entry.path();
+            let Some(file_name) = entry_path.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            let lower = file_name.to_ascii_lowercase();
+            let Some(stem) = lower.strip_suffix(FILE_EXTENSION) else {
+                continue;
+            };
+            if slugify_id(stem) != canonical {
+                continue;
+            }
+            // On case-insensitive filesystems (macOS/Windows), filenames differing
+            // only in ASCII case refer to the canonical file we just wrote.
+            let same_file = if cfg!(any(target_os = "macos", target_os = "windows")) {
+                file_name.eq_ignore_ascii_case(&canonical_name)
+            } else {
+                file_name == canonical_name
+            };
+            if !same_file {
+                let _ = crate::util::file_system::remove_file(&entry_path);
+            }
+        }
+    }
     Ok(path)
 }
 
-/// Delete a saved custom profile file. Refuses deleting `"default"` or built-in presets.
+/// Delete a saved custom profile file (including any non-canonical filename
+/// whose slug matches `id`). Refuses deleting `"default"` or built-in presets.
 pub fn delete_profile(settings_dir: &Path, id: &str) -> io::Result<bool> {
-    if is_reserved_id(id) {
+    let canonical = canonical_profile_id(id);
+    if is_reserved_id(&canonical) {
         return Ok(false);
     }
-    let path = profile_file_path(settings_dir, id);
+    let mut removed = false;
+    let path = profile_file_path(settings_dir, &canonical);
     match crate::util::file_system::remove_file(&path) {
-        Ok(()) => Ok(true),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
-        Err(error) => Err(error),
+        Ok(()) => removed = true,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
     }
+    let dir = profiles_dir(settings_dir);
+    if let Ok(entries) = crate::util::file_system::read_dir(&dir) {
+        for entry in entries.flatten() {
+            let entry_path = entry.path();
+            let Some(file_name) = entry_path.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            let lower = file_name.to_ascii_lowercase();
+            let Some(stem) = lower.strip_suffix(FILE_EXTENSION) else {
+                continue;
+            };
+            if slugify_id(stem) == canonical {
+                match crate::util::file_system::remove_file(&entry_path) {
+                    Ok(()) => removed = true,
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                    Err(error) => return Err(error),
+                }
+            }
+        }
+    }
+    Ok(removed)
 }
 
 #[cfg(all(test, tests_util))]
@@ -1830,6 +1990,77 @@ mod tests {
 
         assert!(delete_profile(&dir, "my-chaos-setup").unwrap());
         assert_eq!(list_profiles(&dir).len(), 3);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn long_names_duplicate_without_overwriting_and_non_canonical_files_clean_up() {
+        let dir = std::env::temp_dir().join(format!(
+            "vera-play-profiles-edge-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(profiles_dir(&dir)).unwrap();
+
+        // 48-char name whose slug hits MAX_ID_CHARS (40): duplicating must produce a
+        // distinct <=40-char id without clobbering the first file.
+        let long_name = "Ultra Long Skirmish Profile Name Number FortyEight";
+        let first_id = unique_custom_id(&dir, long_name);
+        assert!(first_id.len() <= MAX_ID_CHARS);
+        let first = PlayProfile::skirmish_sandbox_preset().duplicate_as(long_name, first_id.clone());
+        save_profile(&dir, &first).unwrap();
+
+        let second_id = unique_custom_id(&dir, long_name);
+        assert_ne!(second_id, first_id);
+        assert!(second_id.len() <= MAX_ID_CHARS);
+        assert_ne!(
+            profile_file_path(&dir, &first_id),
+            profile_file_path(&dir, &second_id)
+        );
+        let second = first.duplicate_as(long_name, second_id.clone());
+        save_profile(&dir, &second).unwrap();
+        assert_eq!(list_profiles(&dir).len(), 5);
+
+        // Non-canonical dropped file (`My Profile.veraprofile.json`) lists cleanly,
+        // canonicalizes on save without leaving a duplicate, and deletes cleanly.
+        let dropped = PlayProfile::default_profile().duplicate_as("My Profile", "my-profile".to_owned());
+        let dropped_json = dropped.to_json_pretty().unwrap();
+        std::fs::write(
+            profiles_dir(&dir).join("My Profile.veraprofile.json"),
+            dropped_json.as_bytes(),
+        )
+        .unwrap();
+        // Dropped file whose slug collides with a reserved id (`Default!`, `Classic_YR`)
+        // must not shadow or duplicate built-in entries.
+        std::fs::write(
+            profiles_dir(&dir).join("Default!.veraprofile.json"),
+            dropped_json.as_bytes(),
+        )
+        .unwrap();
+        std::fs::write(
+            profiles_dir(&dir).join("Classic_YR.veraprofile.json"),
+            dropped_json.as_bytes(),
+        )
+        .unwrap();
+
+        let listed = list_profiles(&dir);
+        assert_eq!(listed.iter().filter(|p| p.id == "my-profile").count(), 1);
+        assert_eq!(listed.iter().filter(|p| p.id == DEFAULT_PROFILE_ID).count(), 1);
+        assert_eq!(listed.iter().filter(|p| p.id == CLASSIC_YR_PROFILE_ID).count(), 1);
+
+        let mut loaded = load_profile(&dir, "my-profile");
+        loaded.name = "My Profile Edited".to_owned();
+        save_profile(&dir, &loaded).unwrap();
+        assert!(!profiles_dir(&dir).join("My Profile.veraprofile.json").exists());
+        assert!(profile_file_path(&dir, "my-profile").exists());
+        assert_eq!(list_profiles(&dir).iter().filter(|p| p.id == "my-profile").count(), 1);
+        assert!(delete_profile(&dir, "my-profile").unwrap());
+        assert!(!profile_file_path(&dir, "my-profile").exists());
+
+        // Oversized share code is rejected without unbounded growth.
+        let huge_code = format!("{SHARE_CODE_PREFIX}{}", "A".repeat(MAX_SHARE_CODE_CHARS + 64));
+        assert_eq!(PlayProfile::from_share_code(&huge_code), Err(ProfileError::TooLarge));
 
         let _ = std::fs::remove_dir_all(&dir);
     }

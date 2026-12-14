@@ -5,8 +5,11 @@
 
 use std::path::Path;
 
+use crate::app::persistence::options_profile::RetailOptionsProfile;
+use crate::app::persistence::play_profiles::list_profiles_with_live;
+use crate::skirmish_launch::SessionOptions;
 use crate::util::play_profiles::{
-    PlayProfile, SETTING_SPECS, SettingCategory, SettingSpec, list_profiles,
+    PlayProfile, SETTING_SPECS, SettingCategory, SettingSpec,
 };
 
 /// Active view inside the Play Profiles page.
@@ -80,10 +83,13 @@ pub struct PlayProfiles {
 }
 
 impl PlayProfiles {
-    /// Open the Play Profiles page, loading all built-in and saved profiles.
+    /// Open the Play Profiles page, loading all built-in and saved profiles
+    /// (seeding an unsaved `Default` profile from live `options` + `skirmish`).
     pub fn open(
         &mut self,
         settings_dir: Option<&Path>,
+        options: &RetailOptionsProfile,
+        skirmish: &SessionOptions,
         return_to: PlayProfilesReturn,
     ) {
         self.open = true;
@@ -97,7 +103,7 @@ impl PlayProfiles {
         self.status_notice = None;
         self.last_click_row = None;
         self.last_click_ms = 0;
-        self.reload(settings_dir);
+        self.reload(settings_dir, options, skirmish);
     }
 
     /// Close the Play Profiles page and drop its loaded list.
@@ -128,16 +134,14 @@ impl PlayProfiles {
         &self.profiles
     }
 
-    /// Reload profile list from disk (or built-in presets when `settings_dir` is absent).
-    pub fn reload(&mut self, settings_dir: Option<&Path>) {
-        self.profiles = match settings_dir {
-            Some(dir) => list_profiles(dir),
-            None => vec![
-                PlayProfile::default_profile(),
-                PlayProfile::classic_yr_preset(),
-                PlayProfile::skirmish_sandbox_preset(),
-            ],
-        };
+    /// Reload profile list from disk, seeding an unsaved `Default` from live settings.
+    pub fn reload(
+        &mut self,
+        settings_dir: Option<&Path>,
+        options: &RetailOptionsProfile,
+        skirmish: &SessionOptions,
+    ) {
+        self.profiles = list_profiles_with_live(settings_dir, options, skirmish);
     }
 
     pub fn editing(&self) -> Option<&PlayProfile> {
@@ -278,7 +282,9 @@ mod tests {
     #[test]
     fn customize_filtering_matches_category_and_search_query() {
         let mut state = PlayProfiles::default();
-        state.open(None, PlayProfilesReturn::Options);
+        let options = RetailOptionsProfile::default();
+        let skirmish = SessionOptions::default();
+        state.open(None, &options, &skirmish, PlayProfilesReturn::Options);
         assert!(state.is_open());
         assert_eq!(state.profiles().len(), 3);
         assert!(state.enter_customize(0));
@@ -312,7 +318,9 @@ mod tests {
     #[test]
     fn built_in_profiles_refuse_inline_rename() {
         let mut state = PlayProfiles::default();
-        state.open(None, PlayProfilesReturn::Skirmish);
+        let options = RetailOptionsProfile::default();
+        let skirmish = SessionOptions::default();
+        state.open(None, &options, &skirmish, PlayProfilesReturn::Skirmish);
         assert!(!state.begin_rename(0));
         assert!(!state.begin_rename(1));
         assert!(!state.begin_rename(2));

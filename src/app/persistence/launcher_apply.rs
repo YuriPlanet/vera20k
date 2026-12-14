@@ -441,6 +441,8 @@ pub(crate) fn dispatch_launcher_parent_result(
                 &renderer.gpu,
                 &mut frontend.chrome,
                 &mut frontend.main_menu,
+                &mut frontend.skirmish_shell_state,
+                &frontend.multiplayer_shell_runtime,
                 &mut frontend.play_profiles,
                 dialogs,
                 shell_layout,

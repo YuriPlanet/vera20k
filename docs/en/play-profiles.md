@@ -34,8 +34,9 @@ Three starter profiles are always available:
   16 Skirmish Game Options controls pinned).
 
 Editing any read-only built-in profile — changing a setting, pinning or unpinning a
-control, capturing a HUD layout, or renaming it — automatically clones it into a new
-writable copy so the built-in preset stays intact.
+control, or capturing a HUD layout in **Customize** — automatically clones it into a
+new writable copy so the built-in preset stays intact. (Built-in presets cannot be
+renamed directly; use **Duplicate** or **Customize** first.)
 
 ## Customizing settings and Skirmish visibility
 
@@ -43,11 +44,13 @@ Choose **Customize** on any profile to open the searchable settings checklist:
 
 - **Search and filter:** type in the search bar to filter by name or description, and
   cycle **Category** between **All**, **Skirmish Rules**, **HUD & Widgets**,
-  **Visuals**, and **Controls**.
-- **Edit values:** click **Toggle Value**, double-click a row, or press Enter or Space
-  to toggle a boolean or step through an enum or numeric setting.
+  **Visuals**, and **Controls**. Up/Down and Page Up/Down move through the list even
+  while typing; press **Tab** to switch focus between the search bar and the list.
+- **Edit values:** click **Toggle Value**, double-click a row, press **Enter** (any
+  time), or press **Space** (when the list has focus) to toggle a boolean or step
+  through an enum or numeric setting.
 - **Pin controls to Skirmish Game Options:** settings that have a Skirmish Game Options
-  control show a `[Skirmish]` badge. Click the badge or **Pin to Skirmish** to choose
+  control show a `[Skirmish]` badge. Click the badge or **Pin in Skirmish** to choose
   whether that control appears in the Skirmish **Game Options** box. When more than 10
   checkboxes are pinned, the popup paginates automatically with **Previous** and
   **Next** controls.
@@ -90,8 +93,9 @@ host-controlled rules.
   which VERA20k uses for portable `VERA.INI` install links.)
 - **Share codes (`VP1-…`):** click **Copy Code** to copy a compact `VP1-…` share code
   (deflate-compressed JSON with a 32-bit checksum encoded in URL-safe base64). Click
-  **Import Code** to import either a `VP1-…` share code or raw `.veraprofile.json`
-  text from the clipboard.
+  **Paste Code** (or press Ctrl+V / Cmd+V in the profile list) to import either a
+  `VP1-…` share code or raw `.veraprofile.json` text from the clipboard (desktop
+  builds).
 - **Validation limits:** imported profiles accept up to 128 KiB of JSON, 64 KiB of
   embedded `veraui.ini`, and 16 KiB of share-code text. Unknown keys are ignored,
   numeric values are clamped to their valid ranges, and non-portable global keys are
