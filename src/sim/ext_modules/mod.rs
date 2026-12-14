@@ -108,6 +108,7 @@ pub mod messages;
 pub mod orders;
 pub mod projectiles;
 mod props;
+mod random;
 mod rules;
 mod supers;
 mod triggers;
@@ -971,7 +972,7 @@ impl SimHost for Host<'_, '_> {
     }
 
     fn random(&mut self, lo: i32, hi: i32) -> i32 {
-        self.rng.next_range_i32_inclusive(lo, hi)
+        random::module_random(self.rng, lo, hi)
     }
 
     /// Appendix 1.1 `log`: a line in the in-game log. It goes to the game's

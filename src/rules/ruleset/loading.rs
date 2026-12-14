@@ -2318,9 +2318,9 @@ impl RuleSet {
             phobos_draw_globals,
             shield_globals,
             crit_globals: crate::rules::phobos_crit::CritGlobals::from_ini(ini),
-            #[cfg(feature = "phobos")]
-            invulnerability_globals:
-                crate::rules::invulnerability_rules::InvulnerabilityGlobals::from_ini(ini),
+            invulnerability_globals: crate::rules::phobos_switch::phobos_read(|| {
+                crate::rules::invulnerability_rules::InvulnerabilityGlobals::from_ini(ini)
+            }),
             phobos_warhead_anim:
                 crate::rules::phobos_warhead_anim::PhobosWarheadAnimGlobals::from_ini(ini),
             digital_display_types,
