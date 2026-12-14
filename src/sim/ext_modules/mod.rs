@@ -1250,9 +1250,19 @@ impl SimHost for Host<'_, '_> {
         params: &ActionParams,
         text: &str,
     ) -> Result<(i64, Status), Invalid> {
-        // A bot runs one action: `AddMoney` on its own house (RFC 0001 6j).
-        if self.source.is_bot() && (kind != ACTION_ADD_MONEY || !self.is_seat_house(target)) {
-            return Ok((0, Status::Refused));
+        // A bot runs `AddMoney` on its own house and `AttachRoutine` /
+        // `DetachRoutine` on its own units (RFC 0001 6j; seat ownership is
+        // checked inside `attach_routine` / `detach_routine` after parameter
+        // validation so bots and non-bots share identical error semantics).
+        if self.source.is_bot() {
+            let allowed = match kind {
+                ACTION_ADD_MONEY => self.is_seat_house(target),
+                actions::ATTACH_ROUTINE | actions::DETACH_ROUTINE => true,
+                _ => false,
+            };
+            if !allowed {
+                return Ok((0, Status::Refused));
+            }
         }
         let context = ActionContext {
             rules: self.rules,
@@ -2371,6 +2381,7 @@ impl SimExtRuntime for Simulation {
         self.decide_production_allowed(rules);
         self.revert_ext_module_conversions(rules, frame_effects);
         self.maintain_ext_module_anims(rules);
+        self.step_ext_module_routines(rules, overlay_registry, frame_effects);
         self.fire_deferred_module_triggers(rules, frame_effects);
         self.poll_module_events(rules, frame_effects);
         self.raise_module_timers(rules, frame_effects);

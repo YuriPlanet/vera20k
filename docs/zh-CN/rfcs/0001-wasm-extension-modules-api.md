@@ -932,7 +932,7 @@ Ares 动作（未启用 Ares 时为 `Unsupported`）：
 
 ### 5.3 原子动作
 
-编号是标识，只在末尾追加；1041 保留（`ApplyEffect`），1043、1044 保留（`AttachRoutine`、`DetachRoutine`，引擎侧微操例程，later）。“仅代码”动作通过 `action` 传变长数据。未注明返回句柄的动作值为 0，状态随调用返回。`Modify`、`RemoveModifiers` 对所属方属性（0.3.0：`BuildTimeMultiplier`）取所属方，其余取对象。
+编号是标识，只在末尾追加；1041 保留（`ApplyEffect`）。“仅代码”动作通过 `action` 传变长数据。未注明返回句柄的动作值为 0，状态随调用返回。`Modify`、`RemoveModifiers` 对所属方属性（0.3.0：`BuildTimeMultiplier`）取所属方，其余取对象。
 
 | # | 名称 | 目标 | 参数 | 语义及非零返回值 | 随机数 | 层级 |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -978,6 +978,8 @@ Ares 动作（未启用 Ares 时为 `Unsupported`）：
 | 1039 | `AddTeamMember` | 对象 | `other` 小队 | 加入小队，执行准入检查 | none | later |
 | 1040 | `RemoveTeamMember` | 对象 | — | 离开所在小队 | none | later |
 | 1042 | `RaiseEvent` | 对象（对象事件）或不限（全局事件） | `id` 事件 ID；`other`、`value`、`value2`、`house` 写入记录 | 引发模块事件 `ModuleEvent`（[RFC 6h](0001-wasm-extension-modules.md#6h-ini-注册)）；对象事件的目标不是存在的对象为 `Gone`；事件 ID 未注册为非法参数；INI 写作 `RaiseEvent(目标,事件名,value,value2)` | none | v1 |
+| 1043 | `AttachRoutine` | 对象 | `id` `RoutineKind`（0 `Retreat`、1 `Kite`、2 `SpyApproach`、3 `AirSplit`）；`arg` 血量下限千分比（0 默认 250，−1 关闭下限——对 `Retreat` 为无条件撤退至集结点或脱离威胁，`1..=1000`）；`arg2` 保持距离格数（0 默认 3，`1..=64`）；`value` 威胁扫描半径格数（0 默认 8，`1..=64`）；`value2` 步进间隔帧数（0 默认 15，`1..=600`）；`cell` 可选撤退集结点（`Retreat`/`Kite`，地图外返回 `NotFound`）；`other` 目标建筑（`SpyApproach` 必填，其余种类忽略）（仅代码） | 为单位挂载确定性的引擎侧微操例程（0.6.5，[RFC 6i](0001-wasm-extension-modules.md#6i-驱动所属方)），仅替换同模块来源原有例程，拒绝覆盖其他来源的例程；对建筑、`Kite`/`SpyApproach` 的飞行器、`AirSplit` 的非飞行器、`SpyApproach` 不合法的占领/渗透目标、人类/玩家控制/已战败所属方、违反机器人座位隔离或达到每来源 512 例程上限时为 `Refused`；未知 `RoutineKind` 或超界参数为非法参数 | none | preview |
+| 1044 | `DetachRoutine` | 对象 | `id` `RoutineKind`，或 −1 表示任意种类（仅代码） | 移除本模块来源在该对象上挂载且匹配 `id`（或 −1）的微操例程，未命中时幂等返回 `Ok(0)`（0.6.5）；对象不存在为 `Gone`，其他机器人座位的单位（或机器人座位以外的单位）为 `Refused`，−1 以外的未知 `RoutineKind` 为非法参数 | none | preview |
 | 1046 | `DetachAnim` | 对象 | `id` 动画，−1 表示全部（只限代码；INI 写一个动画名） | 移除本模块来源的 `AttachAnim` 在该对象上保持的动画 | none | preview |
 | 1045 | `SetFacing` | 对象 | `value` 车体朝向 0..255 | 通过当前移动方式转动车体（移动方式按转速转动的就转动，直接设定的就设定）；没有移动方式时为 `Refused` | none | preview |
 
@@ -1573,7 +1575,8 @@ Ares 和 Phobos 的键尚未分类。
 | 25 | `Domain` | 位：0 `Production`、1 `Forces`、2 `Abilities`、3 `SuperWeapons`（[RFC 6i](0001-wasm-extension-modules.md#6i-驱动所属方)） |
 | 26 | `RefuseReason` | 0 `Other`、1 `Gone`、2 `IgnoresOrders`、3 `IllegalTarget`、4 `Prerequisite`、5 `CannotAfford`、6 `QueueFull`、7 `CannotPlace`、8 `NotReady`、9 `Vetoed`（`CommandAllowed` 或 `ProductionQueued` 否决）、10 `RateLimited` |
 | 27 | `EngageResult` | 0 `Ok`、1 `Illegal`、2 `OutOfRange`、3 `NoDamage` |
-| 28 | `CommandIssuer` | 0 `Player`、1 `ClientModule`（本机 `client_send_order` 在 `SimEvent` 投递时尽力本地标记）、2 `SimModule`（模拟模块的 `order` 或 VERA AI 指挥官）（`Commanded.id`，0.6.4） |
+| 28 | `CommandIssuer` | 0 `Player`、1 `ClientModule`（本机 `client_send_order` 在 `SimEvent` 投递时尽力本地标记）、2 `SimModule`（模拟模块的 `order`、挂载的微操例程或 VERA AI 指挥官）（`Commanded.id`，0.6.4） |
+| 29 | `RoutineKind` | 0 `Retreat`、1 `Kite`、2 `SpyApproach`、3 `AirSplit`（`AttachRoutine` 1043 / `DetachRoutine` 1044 的 `id`，0.6.5） |
 
 **指令**（`Command`，`Order` 的字段，用于 `order` 和 `client_send_order`）；`—` 的字段为 0，不符合本表的指令为 `Refused`；层级见第 9 节：
 

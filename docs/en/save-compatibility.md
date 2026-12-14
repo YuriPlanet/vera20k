@@ -225,6 +225,10 @@ high byte, so the factory-restrictions writer `0x954F3458` and every older
 layout convert with a zero high byte and their walls, ore and crates keep the
 id they were saved with.
 
+Layout `0xA335AD26` adds `ActionHeld::routines` to store engine-side Wasm micro
+routines attached by `AttachRoutine` (1043, RFC 0001 version 0.6.5). Every
+earlier layout converts with an empty routine map.
+
 [Fix Original Gameplay Bugs](original-bug-fixes.md) now decides three
 corrections VERA used to play in every game: a War Factory captured while it
 lets a vehicle out (#3593), a `Crashable=` transport destroyed on the ground

@@ -37,7 +37,7 @@ content as work lands; do not append a diary.
 | INI-declared triggers (`Wasm.Tags`, tag and trigger sections of the mod's `rulesmd.ini`) | `src/sim/ext_modules/ini_triggers.rs`; event names `crates/wasm-ext/abi/src/event_kinds.rs` |
 | Property writes (`Health`, `Owner`, `Rank`, `Mission`, `Ammo`, `Online`) | `src/sim/ext_modules/writes.rs` |
 | Object, type and global property reads beyond the basics; viewpoint reads (`read_in`) | `src/sim/ext_modules/props.rs` |
-| Action state kept across frames: `AllowType` forbids, timed `Convert` reversions, the house production controls `IgnorePrerequisites` and `InstantProduction` (0.3.0) | `src/sim/ext_state/held.rs`; read in `production::can_build` and `production::step_factories` (`FactoryEdit::complete_now`, shared with the trainer); tests `ext_modules_production_tests.rs` |
+| Action state kept across frames: `AllowType` forbids, timed `Convert` reversions, the house production controls `IgnorePrerequisites` and `InstantProduction` (0.3.0), and attached micro routines (`AttachRoutine` 1043 / `DetachRoutine` 1044, 0.6.5) | `src/sim/ext_state/held.rs`, `src/sim/ext_state/routines.rs`; read in `production::can_build`, `production::step_factories` (`FactoryEdit::complete_now`, shared with the trainer), and stepped in `Simulation::step_ext_module_routines`; tests `ext_modules_production_tests.rs`, `src/sim/ext_modules/routine_tests.rs`, `routines::tests` |
 | Live production rules (RFC 8, 0.3.0): `[General] BuildSpeed=` and `BuildTimeMultiplier=` written by `rules_set` during a match | `src/sim/production/live_rules.rs`, held in `ProductionState`, read by `time_to_build_inputs` and `type_build_time`; the write is the module host's `rules_set` in `src/sim/ext_modules/mod.rs` |
 | INI registration (RFC 0001 section 6h): registered names, event IDs, string table | `src/sim/ext_state/ini_names.rs`; start records `ini_start.rs`; `RaiseEvent` in `actions.rs`; `Event=Wasm:`, `Wasm:name(target,text)` in `ini_triggers.rs`; tests `ext_modules_ini_register_tests.rs`, demo smoke `ini_demo_mods_reach_their_marks` |
 | Modder guide | `docs/en/wasm-modules/guide.md` (Chinese: `docs/zh-CN/wasm-modules/guide.md`) |
@@ -814,6 +814,25 @@ read; a map whose file changed since a save loses its `[VeraUI]` parts on restor
   Phobos shield and AttachEffect tints and adds its intensity, the same for every
   viewer. Tests `ext_modules_control_tests.rs`
   (`tint_modifiers_compose_into_the_module_tint`) and `lighting_tint_tests.rs`.
+- `AttachRoutine` (1043) and `DetachRoutine` (1044, preview, code only, 0.6.5):
+  `ext_state/routines.rs` and `ActionHeld::routines` (`ext_state/held.rs`) hold
+  deterministic per-unit micro routines (`RoutineKind`: `Retreat`, `Kite`,
+  `SpyApproach`, `AirSplit`), saved in player snapshots and included in the state
+  hash and multiplayer checksum (skipping empty routine maps so hashes and
+  checksums stay identical even with other held state present). Each module origin
+  (`Mod`, `Map`, or each `Bot(seat)`) has an isolated 512-routine quota and cannot
+  overwrite or detach another origin's routine. `Simulation::step_ext_module_routines`
+  runs once per frame in the module phase with reusable 8×8-cell flat CSR
+  `ThreatGrid` scratch buffers, ring-by-ring early-exit search, per-frame
+  sight/cloak/disguise caching (`DetectDisguise=` respected), native weapon
+  selection (`AA`/`AG`/warhead `Verses`/`MinimumRange`/`Range=-2`), passable
+  retreat cells, neutral `Capturable=` support on `SpyApproach` with active armed
+  evasion, multi-aircraft `AirSplit` target spreading with ammo/docking awareness,
+  and duplicate-order deduplication. Emits house orders via `apply_routine_command`
+  (`Commanded` with `id` 2 `SimModule`) and detaches on completion/fallback, owner
+  change, defeat, switch to human/player control, death/limbo, stall/avoid caps, 4
+  refusals, or module retirement. Tests in `routines::tests` and
+  `src/sim/ext_modules/routine_tests.rs`.
 - `AttachAnim` with `value2` and `DetachAnim` (1046, preview): `ext_state/held.rs`
   keeps each looping animation (`hold_loops`) with its object, origin and end frame;
   the module phase keeps exactly the wanted ones alive (`maintain_ext_module_anims`):

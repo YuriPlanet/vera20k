@@ -30,6 +30,8 @@ Layout `0xF7DB4561` kombiniert den Phobos-PipScale-Unkrautspeicher der Häuser u
 
 Layout `0x85527908` speichert [OverlayTypes](map-format.md)-IDs über 254: Jede `OverlayCell` behält das Byte, das jeder ältere Writer als niederwertiges Byte der ID schrieb, und erhält daneben `overlay_id_high`. Ein gespeichertes Byte ist 0..=254 und braucht nie eines, sodass der Factory-Restrictions-Writer `0x954F3458` und jede ältere Layout mit einem hochwertigen Byte 0 konvertieren und ihre Mauern, Erze und Kisten die ID behalten, mit der sie gespeichert wurden.
 
+Layout `0xA335AD26` ergänzt `ActionHeld::routines` zum Speichern von Engine-seitigen Wasm-Mikroroutinen (`AttachRoutine` 1043, RFC 0001 Version 0.6.5). Jedes ältere Layout konvertiert mit einer leeren Routinen-Tabelle.
+
 Führen Sie mit diesem Befehl die Menü- und Kompatibilitätstests aus.
 
 ```sh
