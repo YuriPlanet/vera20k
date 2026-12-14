@@ -650,7 +650,14 @@ impl ThemeRuntime {
         draw_main: &mut impl FnMut(i32, i32) -> i32,
     ) -> i32 {
         let count = hi - lo;
-        if prev >= lo && (self.entry_repeats(prev) || self.global_repeat) {
+        if count <= 0 {
+            return THEME_NONE;
+        }
+        if prev >= lo
+            && prev < hi
+            && !self.left_out(prev)
+            && (self.entry_repeats(prev) || self.global_repeat)
+        {
             return prev;
         }
         if self.shuffle {
@@ -1360,6 +1367,52 @@ mod tests {
         assert!(!theme.is_allowed(2));
         // Membership is unchanged, so trigger operands resolve alike.
         assert_eq!(theme.from_name("Tension"), 3);
+    }
+
+    #[test]
+    fn unticking_mix_edition_playlists_does_not_repeat_appended_song() {
+        let mut theme = edition_and_ra2_runtime();
+        theme.set_score_options(true, false);
+        theme.set_edition_songs_only(false);
+        assert_eq!(
+            theme.next_song(2, &mut no_draw),
+            2,
+            "with mixing enabled, repeat replays the appended song"
+        );
+        theme.set_edition_songs_only(true);
+        assert_eq!(
+            theme.next_song(2, &mut no_draw),
+            0,
+            "once mixing is unticked, repeat must not keep replaying a disallowed appended song"
+        );
+    }
+
+    #[test]
+    fn empty_primary_edition_catalog_does_not_play_appended_song() {
+        let song = |key: &str| ThemeEntry {
+            key: key.into(),
+            sound: key.into(),
+            name_key: String::new(),
+            duration_seconds: 0,
+            scenario: 0,
+            normal: true,
+            repeat: false,
+            side_name: None,
+            available: true,
+        };
+        let catalog = ThemeCatalog::from_edition_and_appended_for_test(
+            Vec::new(),
+            vec![song("Grinder"), song("Tension")],
+        );
+        let mut theme = ThemeRuntime {
+            resolved_sides: vec![-1; catalog.entries().len()],
+            catalog: Some(catalog),
+            ..Default::default()
+        };
+        theme.set_score_options(false, true);
+        assert_eq!(theme.next_song(THEME_NONE, &mut no_draw), THEME_NONE);
+        theme.set_edition_songs_only(false);
+        assert_eq!(shuffle_range(&theme), (0, 1));
     }
 
     fn prepared(stem: &str) -> Option<PreparedTrack> {

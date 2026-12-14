@@ -80,14 +80,14 @@ impl ThemeCatalog {
         let edition_len = entries.len();
         let other = other_edition_theme_ini(assets.ini_roots().theme());
         if let Ok(selected) = crate::rules::retail_sources::select_ini(assets, other) {
-            let mut ra2_entries = catalog_from_ini(&selected.ini);
-            scan_catalog_availability(&mut ra2_entries, assets, &mut opus_sounds);
-            for entry in ra2_entries {
+            let mut other_entries = catalog_from_ini(&selected.ini);
+            scan_catalog_availability(&mut other_entries, assets, &mut opus_sounds);
+            for entry in other_entries {
                 if entry.normal
                     && entry.available
                     && !entries
                         .iter()
-                        .any(|yr| yr.key.eq_ignore_ascii_case(&entry.key))
+                        .any(|existing| existing.key.eq_ignore_ascii_case(&entry.key))
                 {
                     entries.push(entry);
                 }
@@ -226,7 +226,7 @@ fn scan_catalog_availability(
 pub fn missing_install_music(assets: &AssetManager) -> Vec<String> {
     let mut missing = Vec::new();
     let theme_ini = assets.ini_roots().theme();
-    for name in [theme_ini, RA2_THEME_INI_NAME] {
+    for name in [theme_ini, other_edition_theme_ini(theme_ini)] {
         let selected = match crate::rules::retail_sources::select_ini(assets, name) {
             Ok(selected) => selected,
             Err(error) => {

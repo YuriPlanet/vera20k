@@ -1197,11 +1197,14 @@ impl<Room: RoomIniSources> AssetStore<Room> {
         manager.mount_reported_archive(&archive_names.multiplayer, &mut policy)?;
         manager.mount_startup_archive(&archive_names.theme, false, &mut policy)?;
         // VERA presentation extension: native YR mounts THEME.MIX only when
-        // THEMEMD.MIX is absent. Keep the expansion THEME first, then make
-        // original RA2 music available to the shared Theme catalog without
-        // displacing YR files. Its songs play only with Mix Edition Playlists
+        // THEMEMD.MIX is absent, and native RA2 never mounts THEMEMD.MIX. Keep
+        // the active edition's theme archive first, then make the other
+        // edition's music archive available behind it without displacing active
+        // files (`thememd.mix` defers under `-ra2` via `skip_md_for_ra2`). Its
+        // songs play only with Mix Edition Playlists
         // (`[VERA] MixEditionPlaylists=`, off by default).
-        manager.mount_startup_archive("theme.mix", false, &mut policy)?;
+        let other_theme = if ra2_mode { "thememd.mix" } else { "theme.mix" };
+        manager.mount_startup_archive(other_theme, false, &mut policy)?;
         manager.mount_startup_movie_media(media_mode, archive_names, &mut policy)?;
 
         // `-ra2`: mount the deferred MD members only after the whole RA2 base
