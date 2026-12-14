@@ -1403,6 +1403,7 @@ fn parallel_reservation_survives_product_expiry_and_state_roundtrip() {
     crate::sim::production::validate_restored_factory_state(
         &f.sim.substrate.entities,
         &f.sim.substrate.slave_managers,
+        &f.sim.substrate.spawn_managers,
         &f.sim.interner,
         &f.sim.production,
         &f.rules,

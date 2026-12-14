@@ -1223,6 +1223,7 @@ fn stop_active_locomotor(
                 &substrate.occupancy,
                 &substrate.raw_cell_occupation,
                 &substrate.entities,
+                &substrate.spawn_managers,
                 &mut substrate.call_follow_ups,
                 &substrate.voxel_anims,
                 &*interner,

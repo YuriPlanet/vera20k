@@ -1486,6 +1486,7 @@ fn unit_building_click_action_with(
 pub(crate) fn entry_click_action(
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
+    spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     interner: &StringInterner,
     session: &ScenarioSession,
     alliances: &HouseAlliances,
@@ -1500,6 +1501,7 @@ pub(crate) fn entry_click_action(
     entry_click_action_with(
         occupancy,
         entities,
+        spawn_managers,
         interner,
         session,
         alliances,
@@ -1526,6 +1528,7 @@ impl Simulation {
         entry_click_action_with(
             &self.substrate.occupancy,
             &self.substrate.entities,
+            &self.substrate.spawn_managers,
             &self.interner,
             &self.session,
             &self.house_alliances,
@@ -1544,6 +1547,7 @@ impl Simulation {
 pub fn entry_click_action_with(
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
+    spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     interner: &StringInterner,
     session: &ScenarioSession,
     alliances: &HouseAlliances,
@@ -1593,6 +1597,7 @@ pub fn entry_click_action_with(
             passenger_click_action(
                 occupancy,
                 entities,
+                spawn_managers,
                 interner,
                 session,
                 alliances,
@@ -1649,6 +1654,7 @@ pub fn entry_click_action_with(
             if let Some(action) = passenger_click_action(
                 occupancy,
                 entities,
+                spawn_managers,
                 interner,
                 session,
                 alliances,
@@ -1786,6 +1792,7 @@ pub fn entry_click_action_with(
 fn passenger_click_action(
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
+    spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     interner: &StringInterner,
     session: &ScenarioSession,
     alliances: &HouseAlliances,
@@ -1849,7 +1856,14 @@ fn passenger_click_action(
     }
     if infantry {
         if !local_techno_controllable_with(
-            entities, interner, session, houses, control, actor_id, rules,
+            entities,
+            spawn_managers,
+            interner,
+            session,
+            houses,
+            control,
+            actor_id,
+            rules,
         ) {
             return None;
         }
@@ -2210,6 +2224,7 @@ impl Simulation {
     pub fn techno_player_controllable(&self, id: u64, rules: &RuleSet) -> bool {
         techno_player_controllable(
             &self.substrate.entities,
+            &self.substrate.spawn_managers,
             &self.interner,
             &self.session,
             &self.houses,
@@ -2233,6 +2248,7 @@ impl Simulation {
 /// See engineer_bridge_cursor_caller.md for executed gate controls/bounds.
 pub fn techno_player_controllable(
     entities: &EntityStore,
+    spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     interner: &StringInterner,
     session: &ScenarioSession,
     houses: &Houses,
@@ -2241,6 +2257,7 @@ pub fn techno_player_controllable(
 ) -> bool {
     techno_controllable_for(
         entities,
+        spawn_managers,
         interner,
         session,
         houses,
@@ -2253,6 +2270,7 @@ pub fn techno_player_controllable(
 
 pub fn local_techno_controllable(
     entities: &EntityStore,
+    spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     interner: &StringInterner,
     session: &ScenarioSession,
     houses: &Houses,
@@ -2261,6 +2279,7 @@ pub fn local_techno_controllable(
 ) -> bool {
     local_techno_controllable_with(
         entities,
+        spawn_managers,
         interner,
         session,
         houses,
@@ -2279,6 +2298,7 @@ impl Simulation {
     ) -> bool {
         local_techno_controllable_with(
             &self.substrate.entities,
+            &self.substrate.spawn_managers,
             &self.interner,
             &self.session,
             &self.houses,
@@ -2291,6 +2311,7 @@ impl Simulation {
 
 pub fn local_techno_controllable_with(
     entities: &EntityStore,
+    spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     interner: &StringInterner,
     session: &ScenarioSession,
     houses: &Houses,
@@ -2299,13 +2320,22 @@ pub fn local_techno_controllable_with(
     rules: &RuleSet,
 ) -> bool {
     if !session.has_custom_control_grants() {
-        return techno_player_controllable(entities, interner, session, houses, id, rules);
+        return techno_player_controllable(
+            entities,
+            spawn_managers,
+            interner,
+            session,
+            houses,
+            id,
+            rules,
+        );
     }
     entities
         .get(id)
         .is_some_and(|actor| control.can_order(actor.owner()))
         && techno_controllable_for(
             entities,
+            spawn_managers,
             interner,
             session,
             houses,
@@ -2318,6 +2348,7 @@ pub fn local_techno_controllable_with(
 
 fn techno_controllable_for(
     entities: &EntityStore,
+    spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     interner: &StringInterner,
     session: &ScenarioSession,
     houses: &Houses,
@@ -2367,7 +2398,7 @@ fn techno_controllable_for(
     {
         return false;
     }
-    if let Some(manager) = actor.spawn_manager() {
+    if let Some(manager) = spawn_managers.get(id) {
         let count = manager.count_launched_missiles(entities, rules, interner) as i32;
         if count > 0 && count < object.spawns_number {
             return false;
@@ -4134,6 +4165,7 @@ impl Simulation {
         entry_click_action(
             &self.substrate.occupancy,
             &self.substrate.entities,
+            &self.substrate.spawn_managers,
             &self.interner,
             &self.session,
             &self.house_alliances,

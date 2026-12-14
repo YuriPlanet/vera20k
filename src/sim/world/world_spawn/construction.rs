@@ -222,6 +222,7 @@ pub(super) fn construct_resolved_runtime_techno(
         session,
         houses,
         &mut *rng,
+        &mut substrate.spawn_managers,
         &mut ge,
         &mut hot,
         Some(obj),
@@ -299,6 +300,7 @@ impl Simulation {
         session: &ScenarioSession,
         houses: &Houses,
         rng: &mut SimRng,
+        spawn_managers: &mut crate::sim::spawn_manager::SpawnManagerStore,
         ge: &mut GameEntity,
         hot: &mut crate::sim::entity_store::HotRow,
         obj: Option<&ObjectType>,
@@ -554,7 +556,7 @@ impl Simulation {
             interner,
             session.binary_frame(),
         ) {
-            ge.install_spawn_manager(manager);
+            spawn_managers.install(ge.stable_id(), *manager);
         }
         // 0x006F41FE..0x006F4271: a CanDisguise=/PermaDisguise= type (stock
         // SPY) starts disguised as its owner, wearing the Rules disguise

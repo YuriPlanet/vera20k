@@ -1203,6 +1203,7 @@ pub(super) fn techno_common_steps(
     illegal_target_drop_step(
         &sim.substrate.occupancy,
         &sim.substrate.entities,
+        &sim.substrate.spawn_managers,
         &sim.bombs,
         &mut sim.substrate.call_follow_ups,
         &sim.substrate.voxel_anims,
@@ -1393,6 +1394,7 @@ fn charge_turret_step(
 pub(super) fn illegal_target_drop_step(
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
+    spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     bombs: &crate::sim::bomb::BombList,
     call_follow_ups: &mut CallFollowUps,
     voxel_anims: &VoxelAnimStore,
@@ -1412,6 +1414,7 @@ pub(super) fn illegal_target_drop_step(
     if !illegal_target_drops(
         occupancy,
         entities,
+        spawn_managers,
         bombs,
         voxel_anims,
         interner,
@@ -1459,6 +1462,7 @@ pub(super) fn illegal_target_drop_step(
 pub(in crate::sim::world) fn illegal_target_drops(
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
+    spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     bombs: &crate::sim::bomb::BombList,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
@@ -1520,6 +1524,7 @@ pub(in crate::sim::world) fn illegal_target_drops(
     let code = target_scan::fire_error_at(
         occupancy,
         entities,
+        spawn_managers,
         bombs,
         voxel_anims,
         interner,
@@ -1673,6 +1678,7 @@ pub(super) fn target_reach_step(
     if target_scan::can_fire_at(
         &sim.substrate.occupancy,
         &sim.substrate.entities,
+        &sim.substrate.spawn_managers,
         &sim.bombs,
         &sim.substrate.voxel_anims,
         &sim.interner,

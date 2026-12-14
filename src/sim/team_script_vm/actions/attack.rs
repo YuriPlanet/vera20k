@@ -692,6 +692,7 @@ impl SimTeamAttack for Simulation {
         selected_weapon_fire_error(
             self.occupancy(),
             self.entities(),
+            self.spawn_managers(),
             self.bombs(),
             self.voxel_anims(),
             self.interner(),

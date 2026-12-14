@@ -305,6 +305,7 @@ impl Simulation {
                 let subject = crate::sim::combat::fire_error_world::FireSubject {
                     occupancy: &self.substrate.occupancy,
                     entities: &self.substrate.entities,
+                    spawn_managers: &self.substrate.spawn_managers,
                     bombs: &self.bombs,
                     voxel_anims: &self.substrate.voxel_anims,
                     interner: &self.interner,

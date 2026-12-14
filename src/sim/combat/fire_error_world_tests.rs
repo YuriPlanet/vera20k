@@ -133,6 +133,7 @@ fn a_mapless_fire_gate_takes_the_shared_range_answer() {
         crate::sim::combat::fire_error_world::FireSubject {
             occupancy: &sim.substrate.occupancy,
             entities: &sim.substrate.entities,
+            spawn_managers: &sim.substrate.spawn_managers,
             bombs: &sim.bombs,
             voxel_anims: &sim.substrate.voxel_anims,
             interner: &sim.interner,
@@ -196,6 +197,7 @@ fn a_tethered_low_balloon_is_illegal_to_fire_at() {
         crate::sim::combat::fire_error_world::FireSubject {
             occupancy: &sim.substrate.occupancy,
             entities: &sim.substrate.entities,
+            spawn_managers: &sim.substrate.spawn_managers,
             bombs: &sim.bombs,
             voxel_anims: &sim.substrate.voxel_anims,
             interner: &sim.interner,
@@ -273,6 +275,7 @@ fn a_cargo_rider_is_not_bound_to_its_carrier_as_transporter() {
         crate::sim::combat::fire_error_world::FireSubject {
             occupancy: &sim.substrate.occupancy,
             entities: &sim.substrate.entities,
+            spawn_managers: &sim.substrate.spawn_managers,
             bombs: &sim.bombs,
             voxel_anims: &sim.substrate.voxel_anims,
             interner: &sim.interner,
@@ -371,6 +374,7 @@ fn npatch_naval_targeting_six_refuses_the_water_surface_with(npatch: bool, fix: 
         crate::sim::combat::fire_error_world::FireSubject {
             occupancy: &sim.substrate.occupancy,
             entities: &sim.substrate.entities,
+            spawn_managers: &sim.substrate.spawn_managers,
             bombs: &sim.bombs,
             voxel_anims: &sim.substrate.voxel_anims,
             interner: &sim.interner,
@@ -441,6 +445,7 @@ fn npatch_a_crashing_firer_or_target_is_illegal_with(npatch: bool, fix: bool) {
         crate::sim::combat::fire_error_world::FireSubject {
             occupancy: &sim.substrate.occupancy,
             entities: &sim.substrate.entities,
+            spawn_managers: &sim.substrate.spawn_managers,
             bombs: &sim.bombs,
             voxel_anims: &sim.substrate.voxel_anims,
             interner: &sim.interner,
@@ -553,6 +558,7 @@ fn npatch_a_submerged_unit_refuses_a_shore_tree_with(npatch: bool, fix: bool) {
         crate::sim::combat::fire_error_world::FireSubject {
             occupancy: &sim.substrate.occupancy,
             entities: &sim.substrate.entities,
+            spawn_managers: &sim.substrate.spawn_managers,
             bombs: &sim.bombs,
             voxel_anims: &sim.substrate.voxel_anims,
             interner: &sim.interner,
@@ -607,6 +613,7 @@ fn firer_part_ignores_mission_ai_counter_but_tracks_effective_mission() {
         crate::sim::combat::fire_error_world::FireSubject {
             occupancy: &sim.substrate.occupancy,
             entities: &sim.substrate.entities,
+            spawn_managers: &sim.substrate.spawn_managers,
             bombs: &sim.bombs,
             voxel_anims: &sim.substrate.voxel_anims,
             interner: &sim.interner,

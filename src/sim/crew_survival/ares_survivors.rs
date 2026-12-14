@@ -243,6 +243,7 @@ impl Simulation {
         if selected {
             techno_select(
                 &mut self.substrate.entities,
+                &self.substrate.spawn_managers,
                 &mut self.substrate.call_follow_ups,
                 &self.interner,
                 &self.session,

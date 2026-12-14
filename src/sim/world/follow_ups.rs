@@ -1547,6 +1547,7 @@ impl Simulation {
                             if !selected {
                                 super::techno_select(
                                     &mut self.substrate.entities,
+                                    &self.substrate.spawn_managers,
                                     &mut self.substrate.call_follow_ups,
                                     &self.interner,
                                     &self.session,
@@ -1568,6 +1569,7 @@ impl Simulation {
                     building_hit_retaliation(
                         &self.substrate.occupancy,
                         &mut self.substrate.entities,
+                        &self.substrate.spawn_managers,
                         &self.bombs,
                         &mut self.substrate.call_follow_ups,
                         &self.substrate.voxel_anims,

@@ -846,6 +846,7 @@ fn mission_building_deploy_fire(
     let code = fire_error_at(
         &sim.substrate.occupancy,
         &sim.substrate.entities,
+        &sim.substrate.spawn_managers,
         &sim.bombs,
         &sim.substrate.voxel_anims,
         &sim.interner,
@@ -1660,6 +1661,7 @@ fn mission_attack(
     let mut code = fire_error_at(
         &sim.substrate.occupancy,
         &sim.substrate.entities,
+        &sim.substrate.spawn_managers,
         &sim.bombs,
         &sim.substrate.voxel_anims,
         &sim.interner,
@@ -1693,6 +1695,7 @@ fn mission_attack(
         code = fire_error_at(
             &sim.substrate.occupancy,
             &sim.substrate.entities,
+            &sim.substrate.spawn_managers,
             &sim.bombs,
             &sim.substrate.voxel_anims,
             &sim.interner,
@@ -2818,6 +2821,7 @@ pub(super) fn process_delayed_fire(
     } else if let Some(shot) = stock_delayed_fire(
         &sim.substrate.occupancy,
         &mut sim.substrate.entities,
+        &sim.substrate.spawn_managers,
         &sim.bombs,
         &sim.substrate.voxel_anims,
         &sim.interner,
@@ -2844,6 +2848,7 @@ pub(super) fn process_delayed_fire(
 fn stock_delayed_fire(
     occupancy: &OccupancyGrid,
     entities: &mut EntityStore,
+    spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     bombs: &crate::sim::bomb::BombList,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
@@ -2877,6 +2882,7 @@ fn stock_delayed_fire(
             let fires = fire_error_at(
                 occupancy,
                 entities,
+                spawn_managers,
                 bombs,
                 voxel_anims,
                 interner,
@@ -3043,6 +3049,7 @@ fn aim_turret(
 pub fn range_drop(
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
+    spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     bombs: &crate::sim::bomb::BombList,
     call_follow_ups: &mut CallFollowUps,
     voxel_anims: &VoxelAnimStore,
@@ -3084,6 +3091,7 @@ pub fn range_drop(
     if can_fire_at(
         occupancy,
         entities,
+        spawn_managers,
         bombs,
         voxel_anims,
         interner,
@@ -3147,6 +3155,7 @@ pub fn range_drop(
 pub fn building_admits_target(
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
+    spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     bombs: &crate::sim::bomb::BombList,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
@@ -3204,6 +3213,7 @@ pub fn building_admits_target(
     can_fire_at(
         occupancy,
         entities,
+        spawn_managers,
         bombs,
         voxel_anims,
         interner,

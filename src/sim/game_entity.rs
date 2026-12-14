@@ -53,13 +53,14 @@ mod type_conversion;
 mod legacy_bomb_wire;
 mod legacy_miner_wire;
 mod legacy_slave_wire;
+mod legacy_spawn_wire;
 
-/// The five manager records that still have an entity read/save cache
-/// (miner, capture, spawn, cloak and bomb) belong to world-owned stores now.
-/// A current save omits them and restores them from `manager_stores`; an old
-/// save still carries them, so the historical codec reads and writes them.
-/// The slave manager dropped its cache in #5486 and uses
-/// [`legacy_slave_wire`].
+/// The manager records that still have an entity read/save cache (capture
+/// and cloak) belong to world-owned stores now. A current save omits them and
+/// restores them from `manager_stores`; an old save still carries them, so
+/// the historical codec reads and writes them. The slave manager (#5486), the
+/// miner and the spawn manager (#5485) dropped their caches and use
+/// [`legacy_slave_wire`], [`legacy_miner_wire`] and [`legacy_spawn_wire`].
 mod legacy_manager_cache {
     use std::marker::PhantomData;
 
@@ -512,10 +513,6 @@ struct Attachments {
     /// `ObjectSubstrate::capture_managers` owns the authoritative record.
     #[serde(skip)]
     capture_manager: Option<Box<crate::sim::capture_manager::CaptureManagerState>>,
-    /// Derived read cache for the spawn-manager pool carried by a `Spawns=` parent.
-    /// `ObjectSubstrate::spawn_managers` owns the authoritative record.
-    #[serde(skip)]
-    spawn_manager: Option<Box<crate::sim::spawn_manager::SpawnManagerState>>,
     /// The parasite fields: the class a dog, drone or squid owns, the eater
     /// attached to a victim, the launch lock, the reselect memo and the
     /// paralysis clock ([`parasite`](crate::sim::combat::parasite)).
@@ -1730,6 +1727,18 @@ pub fn clear_legacy_miner_decode() {
     legacy_miner_wire::clear_seeded();
 }
 
+/// Old layout spawn managers decoded off the entity records, keyed by parent.
+pub(crate) fn take_legacy_spawn_managers()
+-> std::collections::BTreeMap<u64, crate::sim::spawn_manager::SpawnManagerState> {
+    legacy_spawn_wire::take_decoded()
+}
+
+/// Clear any old-layout spawn-manager records before a new snapshot decode.
+pub fn clear_legacy_spawn_manager_decode() {
+    legacy_spawn_wire::clear_decoded();
+    legacy_spawn_wire::clear_seeded();
+}
+
 mod behind_indicator;
 mod construction_stage;
 mod gunner;
@@ -2701,46 +2710,14 @@ impl GameEntity {
         }
     }
 
-    /// The spawn manager owned by this parent, if any.
-    pub fn spawn_manager(&self) -> Option<&crate::sim::spawn_manager::SpawnManagerState> {
-        self.attachments.as_ref()?.spawn_manager.as_deref()
-    }
-
-    pub(crate) fn spawn_manager_mut(
-        &mut self,
-    ) -> Option<&mut crate::sim::spawn_manager::SpawnManagerState> {
-        let _ = self.note_names();
-        self.attachments.as_mut()?.spawn_manager.as_deref_mut()
-    }
-
+    /// Fixtures install an old-layout spawn manager into the same compatibility
+    /// map; the historical writer and the converter read it back.
     #[cfg(any(test, feature = "test-support"))]
-    pub fn spawn_manager_mut_for_test(
-        &mut self,
-    ) -> Option<&mut crate::sim::spawn_manager::SpawnManagerState> {
-        self.spawn_manager_mut()
-    }
-
-    pub(crate) fn install_spawn_manager(
-        &mut self,
-        manager: Box<crate::sim::spawn_manager::SpawnManagerState>,
+    pub(crate) fn seed_legacy_spawn_for_test(
+        &self,
+        manager: crate::sim::spawn_manager::SpawnManagerState,
     ) {
-        let _ = self.note_names();
-        self.attachments_mut().spawn_manager = Some(manager);
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn set_spawn_manager_for_test(
-        &mut self,
-        manager: Box<crate::sim::spawn_manager::SpawnManagerState>,
-    ) {
-        self.install_spawn_manager(manager);
-    }
-
-    pub(crate) fn clear_spawn_manager(&mut self) {
-        let _ = self.note_names();
-        if let Some(fields) = self.attachments.as_mut() {
-            fields.spawn_manager = None;
-        }
+        legacy_spawn_wire::seed(self.stable_id, manager);
     }
 
     /// The cloak runtime owned by this entity, if any.

@@ -513,6 +513,7 @@ fn admit_attacker_fire<'r>(
             answer(&fire_error_world::FireSubject {
                 occupancy: &world.substrate.occupancy,
                 entities: &world.substrate.entities,
+                spawn_managers: &world.substrate.spawn_managers,
                 bombs: &world.bombs,
                 voxel_anims: &world.substrate.voxel_anims,
                 interner: &world.interner,
@@ -1036,6 +1037,7 @@ fn admit_attacker_fire<'r>(
                     let code2 = fire_error_world::FireSubject {
                         occupancy: &world.substrate.occupancy,
                         entities: &world.substrate.entities,
+                        spawn_managers: &world.substrate.spawn_managers,
                         bombs: &world.bombs,
                         voxel_anims: &world.substrate.voxel_anims,
                         interner: &world.interner,
@@ -1091,6 +1093,7 @@ fn admit_attacker_fire<'r>(
             fire_error_world::FireSubject {
                 occupancy: &world.substrate.occupancy,
                 entities: &world.substrate.entities,
+                spawn_managers: &world.substrate.spawn_managers,
                 bombs: &world.bombs,
                 voxel_anims: &world.substrate.voxel_anims,
                 interner: &world.interner,
@@ -1558,6 +1561,7 @@ pub(super) fn object_get_coords(
 pub(super) fn retaliation_reaches(
     occupancy: &OccupancyGrid,
     entity_store: &EntityStore,
+    spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     bombs: &crate::sim::bomb::BombList,
     voxel_anims: &VoxelAnimStore,
     interner: &crate::sim::intern::StringInterner,
@@ -1589,6 +1593,7 @@ pub(super) fn retaliation_reaches(
     let in_range = super::fire_error_world::FireSubject {
         occupancy,
         entities: entity_store,
+        spawn_managers,
         bombs,
         voxel_anims,
         interner,
@@ -2955,9 +2960,7 @@ pub(super) fn emit_admitted_fire(
         world.fire_answers.note_visit_cross_write();
         let alive = world
             .substrate
-            .entities
-            .get(snap.stable_id)
-            .and_then(|e| e.spawn_manager())
+            .spawn_manager(snap.stable_id)
             .map(|m| m.count_alive_spawns())
             .unwrap_or(0);
         if alive > 0 {

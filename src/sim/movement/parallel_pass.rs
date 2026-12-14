@@ -94,6 +94,7 @@ pub(crate) struct MoveCandidate {
 /// Read-only narrow-component view consumed by [`compute_movement_batch`].
 pub(crate) struct ParallelMoveView<'a> {
     pub(crate) entities: &'a EntityStore,
+    pub(crate) spawn_managers: &'a crate::sim::spawn_manager::SpawnManagerStore,
     pub(crate) slave_managers: &'a crate::sim::slave_manager::SlaveManagerStore,
     pub(crate) occupancy: &'a OccupancyGrid,
     pub(crate) raw_cell_occupation: &'a RawCellOccupationGrid,
@@ -1926,7 +1927,7 @@ fn compute_track(
             },
         };
     }
-    if entity.spawn_manager().is_some_and(|manager| {
+    if view.spawn_managers.get(id).is_some_and(|manager| {
         manager.count_launched_missiles(view.entities, view.rules, view.interner) > 0
     }) {
         return MovePlan::Pure {

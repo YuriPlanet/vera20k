@@ -164,6 +164,7 @@ impl Simulation {
                 self.playfield_size_height(),
                 &self.substrate.occupancy,
                 &self.substrate.entities,
+                &self.substrate.spawn_managers,
                 &self.substrate.miners,
                 &self.bombs,
                 &self.substrate.voxel_anims,
@@ -314,6 +315,7 @@ pub(super) fn steady_visit_acts(
     playfield_size_height: Option<i32>,
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
+    spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     miners: &crate::sim::miner::MinerStore,
     bombs: &crate::sim::bomb::BombList,
     voxel_anims: &VoxelAnimStore,
@@ -353,6 +355,7 @@ pub(super) fn steady_visit_acts(
             && passive_block_due(
                 occupancy,
                 entities,
+                spawn_managers,
                 bombs,
                 voxel_anims,
                 interner,
@@ -377,6 +380,7 @@ pub(super) fn steady_visit_acts(
                 || illegal_target_drops(
                     occupancy,
                     entities,
+                    spawn_managers,
                     bombs,
                     voxel_anims,
                     interner,
@@ -451,6 +455,7 @@ pub(super) fn steady_visit_acts(
 pub(super) fn passive_block_due(
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
+    spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     bombs: &crate::sim::bomb::BombList,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
@@ -476,6 +481,7 @@ pub(super) fn passive_block_due(
         && super::techno_ai::passive_block_acts(
             occupancy,
             entities,
+            spawn_managers,
             bombs,
             voxel_anims,
             interner,
@@ -669,6 +675,7 @@ fn rocking_local_tick_safe(
 pub(super) fn steady_candidate_or_local_ticks(
     hidden_occupation: &HiddenOccupationGrid,
     entities: &EntityStore,
+    spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     slot: crate::sim::entity_store::EntitySlot,
     entity: &GameEntity,
@@ -701,6 +708,7 @@ pub(super) fn steady_candidate_or_local_ticks(
         entity,
         entities,
         slave_managers,
+        spawn_managers,
         slot,
         object,
         frame,
@@ -764,6 +772,7 @@ pub(super) fn steady_candidate_or_local_ticks(
 pub(super) fn steady_candidate(
     hidden_occupation: &HiddenOccupationGrid,
     entities: &EntityStore,
+    spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     slot: crate::sim::entity_store::EntitySlot,
     entity: &GameEntity,
@@ -796,6 +805,7 @@ pub(super) fn steady_candidate(
         entity,
         entities,
         slave_managers,
+        spawn_managers,
         slot,
         object,
         frame,
@@ -833,6 +843,7 @@ fn steady_impossible(
     object: &ObjectType,
     rules: &RuleSet,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
+    spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
 ) -> bool {
     let status = core.status();
     let health_val = core.health();
@@ -868,7 +879,7 @@ fn steady_impossible(
         || entity.is_falling_down()
         || slave_managers.get(entity.stable_id()).is_some()
         || entity.capture_manager().is_some()
-        || entity.spawn_manager().is_some()
+        || spawn_managers.get(entity.stable_id()).is_some()
         || entity.cloak().is_some()
         || super::techno_ai_cloak::cloak_producer_ticks(entity, object, rules.ares())
         || crate::sim::particles::spawn::damage_sparks_admit(health_val, object, rules)
@@ -981,6 +992,7 @@ fn eval_steady_single_pass(
 fn resting_candidate_at(
     hidden_occupation: &HiddenOccupationGrid,
     entities: &EntityStore,
+    spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     miners: &crate::sim::miner::MinerStore,
     bombs: &crate::sim::bomb::BombList,
@@ -1040,7 +1052,7 @@ fn resting_candidate_at(
     let ext_acts = extension_ai_acts(entity, core.health(), object, rules);
     let has_slave = slave_managers.get(id).is_some();
     let has_managers_or_cloak = entity.capture_manager().is_some()
-        || entity.spawn_manager().is_some()
+        || spawn_managers.get(id).is_some()
         || entity.cloak().is_some()
         || super::techno_ai_cloak::cloak_producer_ticks(entity, object, flags.ares);
     let bombed = flags.has_bombs && bombs.has_bomb(id);
@@ -1056,7 +1068,7 @@ fn resting_candidate_at(
         || entity.active_tube().is_some()
         || has_slave
         || entity.capture_manager().is_some()
-        || entity.spawn_manager().is_some()
+        || spawn_managers.get(id).is_some()
         || entity.cloak().is_some()
         || entity.pending_entry().is_some()
         || entity.parasite().eater().is_some()
@@ -1070,12 +1082,14 @@ fn resting_candidate_at(
             object,
             rules,
             slave_managers,
+            spawn_managers,
             miners,
         ));
         #[cfg(debug_assertions)]
         debug_assert!(
             quiet_candidate(
                 entities,
+                spawn_managers,
                 slave_managers,
                 miners,
                 slot,
@@ -1099,10 +1113,12 @@ fn resting_candidate_at(
             object,
             rules,
             slave_managers,
+            spawn_managers,
             miners,
         ));
         let q = quiet_candidate(
             entities,
+            spawn_managers,
             slave_managers,
             miners,
             slot,
@@ -1141,12 +1157,20 @@ fn resting_candidate_at(
         );
         #[cfg(debug_assertions)]
         {
-            let expected_imp = steady_impossible(entity, core, object, rules, slave_managers);
+            let expected_imp = steady_impossible(
+                entity,
+                core,
+                object,
+                rules,
+                slave_managers,
+                spawn_managers,
+            );
             debug_assert_eq!(result.1, expected_imp);
             let expected_steady = !expected_imp
                 && steady_candidate(
                     hidden_occupation,
                     entities,
+                    spawn_managers,
                     slave_managers,
                     slot,
                     entity,
@@ -1203,6 +1227,7 @@ pub(super) fn mark_resting_after_pass(
     _logic: &LogicVector,
     hidden_occupation: &HiddenOccupationGrid,
     entities: &mut EntityStore,
+    spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     miners: &crate::sim::miner::MinerStore,
     bombs: &crate::sim::bomb::BombList,
@@ -1232,6 +1257,7 @@ pub(super) fn mark_resting_after_pass(
             resting_candidate_at(
                 hidden_occupation,
                 &*entities,
+                spawn_managers,
                 slave_managers,
                 miners,
                 bombs,
@@ -1270,6 +1296,7 @@ fn ai_rests_core(
     entity: &GameEntity,
     entities: &EntityStore,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
+    spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     slot: crate::sim::entity_store::EntitySlot,
     object: &ObjectType,
     frame: u32,
@@ -1317,7 +1344,7 @@ fn ai_rests_core(
         && !bombed
         && slave_managers.get(entity.stable_id()).is_none()
         && entity.capture_manager().is_none()
-        && entity.spawn_manager().is_none()
+        && spawn_managers.get(entity.stable_id()).is_none()
         && entity.cloak().is_none()
         && !super::techno_ai_cloak::cloak_producer_ticks(entity, object, rules.ares())
         && !crate::sim::particles::spawn::damage_sparks_admit(core.health(), object, rules)
@@ -1346,6 +1373,7 @@ fn ai_rests(
     entity: &GameEntity,
     entities: &EntityStore,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
+    spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     slot: crate::sim::entity_store::EntitySlot,
     object: &ObjectType,
     frame: u32,
@@ -1356,6 +1384,7 @@ fn ai_rests(
         entity,
         entities,
         slave_managers,
+        spawn_managers,
         slot,
         object,
         frame,

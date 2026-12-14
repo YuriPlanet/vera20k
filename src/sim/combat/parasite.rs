@@ -480,6 +480,7 @@ fn parasite_rejoin_team(call_follow_ups: &mut CallFollowUps, teams: &dyn TeamRos
 /// event and tail the caller applies when its call returns.
 fn parasite_reselect(
     entities: &mut EntityStore,
+    spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     call_follow_ups: &mut CallFollowUps,
     interner: &StringInterner,
     session: &ScenarioSession,
@@ -507,6 +508,7 @@ fn parasite_reselect(
     }
     techno_select(
         entities,
+        spawn_managers,
         call_follow_ups,
         interner,
         session,
@@ -879,6 +881,7 @@ impl Simulation {
         if placed {
             parasite_reselect(
                 &mut self.substrate.entities,
+                &self.substrate.spawn_managers,
                 &mut self.substrate.call_follow_ups,
                 &self.interner,
                 &self.session,
@@ -1119,6 +1122,7 @@ impl Simulation {
             } else {
                 parasite_reselect(
                     &mut self.substrate.entities,
+                    &self.substrate.spawn_managers,
                     &mut self.substrate.call_follow_ups,
                     &self.interner,
                     &self.session,

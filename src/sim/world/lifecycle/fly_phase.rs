@@ -236,6 +236,7 @@ impl Simulation {
                     &self.substrate.occupancy,
                     &self.substrate.raw_cell_occupation,
                     &self.substrate.entities,
+                    &self.substrate.spawn_managers,
                     &self.substrate.voxel_anims,
                     &self.interner,
                     &self.terrain_objects,

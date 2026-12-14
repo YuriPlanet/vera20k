@@ -54,6 +54,7 @@ impl Simulation {
 /// every object side by side before it publishes the marks.
 pub(super) fn quiet_candidate(
     entities: &EntityStore,
+    spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     miners: &crate::sim::miner::MinerStore,
     slot: crate::sim::entity_store::EntitySlot,
@@ -78,6 +79,7 @@ pub(super) fn quiet_candidate(
         entity,
         entities,
         slave_managers,
+        spawn_managers,
         miners,
         slot,
         object,
@@ -109,6 +111,7 @@ pub(super) fn quiet_impossible(
     object: &ObjectType,
     rules: &RuleSet,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
+    spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     miners: &crate::sim::miner::MinerStore,
 ) -> bool {
     let status = core.status();
@@ -126,7 +129,7 @@ pub(super) fn quiet_impossible(
         || entity.active_tube().is_some()
         || slave_managers.get(entity.stable_id()).is_some()
         || entity.capture_manager().is_some()
-        || entity.spawn_manager().is_some()
+        || spawn_managers.get(entity.stable_id()).is_some()
         || entity.cloak().is_some()
         || entity.pending_entry().is_some()
         || entity.parasite().eater().is_some()
@@ -140,6 +143,7 @@ pub(super) fn quiet_impossible(
 #[cfg(debug_assertions)]
 pub(super) fn check_quiet(
     entities: &EntityStore,
+    spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     miners: &crate::sim::miner::MinerStore,
     bombs: &crate::sim::bomb::BombList,
@@ -165,6 +169,7 @@ pub(super) fn check_quiet(
             entity,
             entities,
             slave_managers,
+            spawn_managers,
             miners,
             slot,
             object,
@@ -189,6 +194,7 @@ pub(crate) fn rests(
     entity: &GameEntity,
     entities: &EntityStore,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
+    spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     miners: &crate::sim::miner::MinerStore,
     slot: crate::sim::entity_store::EntitySlot,
     object: &ObjectType,
@@ -259,7 +265,7 @@ pub(crate) fn rests(
         && !bombed
         && slave_managers.get(entity.stable_id()).is_none()
         && entity.capture_manager().is_none()
-        && entity.spawn_manager().is_none()
+        && spawn_managers.get(entity.stable_id()).is_none()
         && entity.cloak().is_none()
         && !super::techno_ai_cloak::cloak_producer_ticks(entity, object, ares)
         // The common stage clock.

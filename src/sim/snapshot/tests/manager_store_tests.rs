@@ -99,7 +99,6 @@ fn current_layout_roundtrips_every_manager_store_and_its_entity_cache_body() {
 
     assert_eq!(restored.miner_of(target), sim.miner_of(source));
     assert_eq!(target.capture_manager(), source.capture_manager());
-    assert_eq!(target.spawn_manager(), source.spawn_manager());
     assert_eq!(target.cloak(), source.cloak());
 }
 
@@ -184,7 +183,7 @@ fn a_previous_layout_moves_every_cache_into_the_store_block_body() {
     );
     assert_eq!(
         restored_stores.spawn_managers().get(&id),
-        source.spawn_manager()
+        source_stores.spawn_managers().get(&id)
     );
     assert_eq!(
         restored_stores.slave_managers().get(&id),
@@ -197,7 +196,6 @@ fn a_previous_layout_moves_every_cache_into_the_store_block_body() {
     );
     assert_eq!(restored.miner_of(target), snapshot.sim.miner_of(source));
     assert_eq!(target.capture_manager(), source.capture_manager());
-    assert_eq!(target.spawn_manager(), source.spawn_manager());
     assert_eq!(target.cloak(), source.cloak());
 }
 
@@ -223,9 +221,9 @@ fn a_manager_store_id_past_the_saved_interner_refuses_the_load_body() {
         let entity = sim.entity_mut_for_test(id).unwrap();
         entity.set_type_ref_for_test(type_ref);
         entity.set_owner_for_test(owner);
-        *entity.spawn_manager_mut_for_test().unwrap() =
-            SpawnManagerState::for_test(InternedId::from_index(9_999), Vec::new());
     }
+    *sim.spawn_manager_mut_for_test(id).unwrap() =
+        SpawnManagerState::for_test(InternedId::from_index(9_999), Vec::new());
     adopt_manager_caches_for_test(&mut sim);
     sim.session_mut_for_test()
         .set_map_name_for_test("unknown manager id".to_owned());

@@ -250,6 +250,7 @@ fn set_target_matches_the_original() {
             building_admits_target(
                 &sim.test_parts().substrate.occupancy,
                 &sim.test_parts().substrate.entities,
+                &sim.test_parts().substrate.spawn_managers,
                 &sim.test_parts().bombs,
                 &sim.test_parts().substrate.voxel_anims,
                 &sim.test_parts().interner,
@@ -506,9 +507,12 @@ fn the_update_tail_drops_a_target_out_of_range() {
     let rules = rules(".016", 20);
     let (mut sim, building, target) = fixture(&rules, "DEF", (15, 5));
     aim_at(&mut sim, building, target);
-    { let __tp = sim.test_parts_mut(); range_drop(
+    {
+    let __tp = sim.test_parts_mut();
+    range_drop(
         &*__tp.substrate.occupancy,
         &*__tp.substrate.entities,
+        &*__tp.substrate.spawn_managers,
         &*__tp.bombs,
         __tp.substrate.call_follow_ups,
         &*__tp.substrate.voxel_anims,
@@ -524,7 +528,8 @@ fn the_update_tail_drops_a_target_out_of_range() {
         &*__tp.power_states,
         building,
         &rules,
-    ) };
+    )
+    };
     sim.apply_call_follow_ups_for_test(&rules);
     assert!(
         sim.test_parts()
@@ -536,9 +541,12 @@ fn the_update_tail_drops_a_target_out_of_range() {
 
     let (mut sim, building, target) = fixture(&rules, "DEF", (8, 5));
     aim_at(&mut sim, building, target);
-    { let __tp = sim.test_parts_mut(); range_drop(
+    {
+    let __tp = sim.test_parts_mut();
+    range_drop(
         &*__tp.substrate.occupancy,
         &*__tp.substrate.entities,
+        &*__tp.substrate.spawn_managers,
         &*__tp.bombs,
         __tp.substrate.call_follow_ups,
         &*__tp.substrate.voxel_anims,
@@ -554,7 +562,8 @@ fn the_update_tail_drops_a_target_out_of_range() {
         &*__tp.power_states,
         building,
         &rules,
-    ) };
+    )
+    };
     sim.apply_call_follow_ups_for_test(&rules);
     assert!(
         sim.test_parts()

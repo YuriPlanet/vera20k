@@ -602,6 +602,7 @@ impl Simulation {
             let context = crate::sim::world::UninitContext::new(rules).with_effects(&mut silent);
             techno_select(
                 &mut self.substrate.entities,
+                &self.substrate.spawn_managers,
                 &mut self.substrate.call_follow_ups,
                 &self.interner,
                 &self.session,

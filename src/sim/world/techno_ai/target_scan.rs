@@ -449,6 +449,7 @@ fn targeting_slot_when_due(
 pub(in crate::sim::world) fn passive_block_acts(
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
+    spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     bombs: &crate::sim::bomb::BombList,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
@@ -476,6 +477,7 @@ pub(in crate::sim::world) fn passive_block_acts(
         TargetingSlot::PassiveAcquire => passive_acquire_gate(
             occupancy,
             entities,
+            spawn_managers,
             bombs,
             voxel_anims,
             interner,
@@ -521,6 +523,7 @@ pub(crate) fn passive_target_acquire(
     if !passive_acquire_gate(
         &sim.substrate.occupancy,
         &sim.substrate.entities,
+        &sim.substrate.spawn_managers,
         &sim.bombs,
         &sim.substrate.voxel_anims,
         &sim.interner,
@@ -602,6 +605,7 @@ pub(in crate::sim::world) struct PlannedPassiveScan {
 pub(in crate::sim::world) fn plan_passive_scan(
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
+    spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     bombs: &crate::sim::bomb::BombList,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
@@ -663,6 +667,7 @@ pub(in crate::sim::world) fn plan_passive_scan(
                 let code = fire_subject(
                     occupancy,
                     entities,
+                    spawn_managers,
                     bombs,
                     voxel_anims,
                     interner,
@@ -828,6 +833,7 @@ pub(in crate::sim::world) fn commit_planned_passive_scan(
 pub(super) fn passive_acquire_gate(
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
+    spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     bombs: &crate::sim::bomb::BombList,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
@@ -885,6 +891,7 @@ pub(super) fn passive_acquire_gate(
     let area_fire = fire_subject(
         occupancy,
         entities,
+        spawn_managers,
         bombs,
         voxel_anims,
         interner,
@@ -1040,6 +1047,7 @@ pub(super) fn can_acquire_target(
 pub(super) fn fire_subject<'a>(
     occupancy: &'a OccupancyGrid,
     entities: &'a EntityStore,
+    spawn_managers: &'a crate::sim::spawn_manager::SpawnManagerStore,
     bombs: &'a crate::sim::bomb::BombList,
     voxel_anims: &'a VoxelAnimStore,
     interner: &'a StringInterner,
@@ -1062,6 +1070,7 @@ pub(super) fn fire_subject<'a>(
     Some(FireSubject {
         occupancy,
         entities,
+        spawn_managers,
         bombs,
         voxel_anims,
         interner,
@@ -1142,6 +1151,7 @@ pub(super) fn select_weapon(
 pub(crate) fn can_fire_at(
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
+    spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     bombs: &crate::sim::bomb::BombList,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
@@ -1162,6 +1172,7 @@ pub(crate) fn can_fire_at(
     fire_subject(
         occupancy,
         entities,
+        spawn_managers,
         bombs,
         voxel_anims,
         interner,
@@ -1188,6 +1199,7 @@ pub(crate) fn can_fire_at(
 pub(super) fn fire_error_at(
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
+    spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     bombs: &crate::sim::bomb::BombList,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
@@ -1209,6 +1221,7 @@ pub(super) fn fire_error_at(
     fire_subject(
         occupancy,
         entities,
+        spawn_managers,
         bombs,
         voxel_anims,
         interner,
@@ -1249,6 +1262,7 @@ impl Simulation {
         selected_weapon_fire_error(
             &self.substrate.occupancy,
             &self.substrate.entities,
+            &self.substrate.spawn_managers,
             &self.bombs,
             &self.substrate.voxel_anims,
             &self.interner,
@@ -1353,6 +1367,7 @@ pub fn selected_warhead_type_immune(
 pub fn selected_weapon_fire_error(
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
+    spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     bombs: &crate::sim::bomb::BombList,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
@@ -1385,6 +1400,7 @@ pub fn selected_weapon_fire_error(
     fire_error_at(
         occupancy,
         entities,
+        spawn_managers,
         bombs,
         voxel_anims,
         interner,
@@ -1414,6 +1430,7 @@ pub fn selected_weapon_fire_error(
 pub fn engage_check(
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
+    spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     bombs: &crate::sim::bomb::BombList,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
@@ -1446,6 +1463,7 @@ pub fn engage_check(
     let error = fire_error_at(
         occupancy,
         entities,
+        spawn_managers,
         bombs,
         voxel_anims,
         interner,
@@ -1490,6 +1508,7 @@ pub fn engage_check(
         can_fire_at(
             occupancy,
             entities,
+            spawn_managers,
             bombs,
             voxel_anims,
             interner,
@@ -1517,6 +1536,7 @@ pub fn engage_check(
 pub fn target_check(
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
+    spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     bombs: &crate::sim::bomb::BombList,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
@@ -1549,6 +1569,7 @@ pub fn target_check(
         can_fire_at(
             occupancy,
             entities,
+            spawn_managers,
             bombs,
             voxel_anims,
             interner,
@@ -1569,6 +1590,7 @@ pub fn target_check(
         fire_error_at(
             occupancy,
             entities,
+            spawn_managers,
             bombs,
             voxel_anims,
             interner,
@@ -1690,6 +1712,7 @@ impl<'r> ScanHost for WorldScan<'_, 'r> {
         fire_error_at(
             &self.sim.substrate.occupancy,
             &self.sim.substrate.entities,
+            &self.sim.substrate.spawn_managers,
             &self.sim.bombs,
             &self.sim.substrate.voxel_anims,
             &self.sim.interner,
@@ -1712,7 +1735,7 @@ impl<'r> ScanHost for WorldScan<'_, 'r> {
 
     /// The SpawnManager `+0x2D0` that `Retaliate_And_Scan @ 0x00709820` tests.
     fn has_spawn_manager(&self) -> bool {
-        self.entity().spawn_manager().is_some()
+        self.sim.substrate.spawn_manager(self.id).is_some()
     }
 
     fn clear_spawn_targets(&mut self) {
@@ -1925,6 +1948,7 @@ pub(crate) fn greatest_threat_represented_with_bridge_state(
         &substrate.occupancy,
         &substrate.raw_cell_occupation,
         &substrate.entities,
+        &substrate.spawn_managers,
         bombs,
         &substrate.voxel_anims,
         interner,
@@ -2056,6 +2080,7 @@ fn batched_greatest_threat(
         take_batched_scan(
             &substrate.occupancy,
             &substrate.entities,
+            &substrate.spawn_managers,
             bombs,
             &substrate.voxel_anims,
             interner,
@@ -2086,6 +2111,7 @@ fn batched_greatest_threat(
             &substrate.occupancy,
             &substrate.raw_cell_occupation,
             &substrate.entities,
+            &substrate.spawn_managers,
             bombs,
             &substrate.voxel_anims,
             interner,
@@ -2136,6 +2162,7 @@ pub(super) fn threat_scan(
     occupancy: &OccupancyGrid,
     raw_occupation: &RawCellOccupationGrid,
     entities: &EntityStore,
+    spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     bombs: &crate::sim::bomb::BombList,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
@@ -2187,6 +2214,7 @@ pub(super) fn threat_scan(
             occupancy,
             raw_occupation,
             entities,
+            spawn_managers,
             bombs,
             voxel_anims,
             interner,
@@ -2399,6 +2427,7 @@ mod tests {
             let subject = FireSubject {
                 occupancy: &sim.substrate.occupancy,
                 entities: &sim.substrate.entities,
+                spawn_managers: &sim.substrate.spawn_managers,
                 bombs: &sim.bombs,
                 voxel_anims: &sim.substrate.voxel_anims,
                 interner: &sim.interner,
@@ -2968,6 +2997,7 @@ mod tests {
                 passive_acquire_gate(
                     &sim.substrate.occupancy,
                     &sim.substrate.entities,
+                    &sim.substrate.spawn_managers,
                     &sim.bombs,
                     &sim.substrate.voxel_anims,
                     &sim.interner,

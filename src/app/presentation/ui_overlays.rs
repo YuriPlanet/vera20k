@@ -3347,7 +3347,7 @@ fn scale_pip_rows(
     //inferred to be an empty pool; suppress that invalid-state row safely.
     if object.spawns_number > 0
         && (!phobos || object.show_spawns_pips())
-        && let Some(manager) = entity.spawn_manager()
+        && let Some(manager) = sim.spawn_manager(entity.stable_id())
     {
         let docked = manager.count_docked_spawns();
         let full = if phobos {

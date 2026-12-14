@@ -37,6 +37,7 @@ impl Simulation {
                 hidden_occupation: &self.substrate.hidden_occupation,
                 raw_occupation: &self.substrate.raw_cell_occupation,
                 entities: &self.substrate.entities,
+                spawn_managers: &self.substrate.spawn_managers,
                 slave_managers: &self.substrate.slave_managers,
                 miners: &self.substrate.miners,
                 bombs: &self.bombs,

@@ -334,6 +334,7 @@ fn stock_computer_recapture_after_load_keeps_its_original_building() {
     crate::sim::production::validate_restored_factory_state(
         &restored.test_parts().substrate.entities,
         &restored.test_parts().substrate.slave_managers,
+        &restored.test_parts().substrate.spawn_managers,
         &restored.test_parts().interner,
         &restored.test_parts().production,
         rules,

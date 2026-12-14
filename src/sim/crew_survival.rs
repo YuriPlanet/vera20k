@@ -967,6 +967,7 @@ impl Simulation {
             // `0x0073835E`: Select (vt+0x14C) inherits the current voice latch.
             techno_select(
                 &mut self.substrate.entities,
+                &self.substrate.spawn_managers,
                 &mut self.substrate.call_follow_ups,
                 &self.interner,
                 &self.session,
@@ -1328,6 +1329,7 @@ impl Simulation {
             if dying.selected_by_player {
                 techno_select(
                     &mut self.substrate.entities,
+                    &self.substrate.spawn_managers,
                     &mut self.substrate.call_follow_ups,
                     &self.interner,
                     &self.session,

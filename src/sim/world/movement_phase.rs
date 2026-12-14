@@ -101,6 +101,7 @@ impl Simulation {
         }
         let view = movement::parallel_pass::ParallelMoveView {
             entities: &self.substrate.entities,
+            spawn_managers: &self.substrate.spawn_managers,
             slave_managers: &self.substrate.slave_managers,
             occupancy: &self.substrate.occupancy,
             raw_cell_occupation: &self.substrate.raw_cell_occupation,

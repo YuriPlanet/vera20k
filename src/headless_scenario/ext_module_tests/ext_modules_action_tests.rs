@@ -242,6 +242,7 @@ fn range_and_disable_weapons_modifiers_reach_their_owners() {
     let error = FireSubject {
         occupancy: sim.occupancy(),
         entities: sim.entities(),
+        spawn_managers: sim.spawn_managers(),
         bombs: sim.bombs(),
         voxel_anims: sim.voxel_anims(),
         interner: sim.interner(),

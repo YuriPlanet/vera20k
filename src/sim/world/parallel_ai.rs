@@ -123,6 +123,7 @@ pub(super) struct PreMoveView<'a> {
     pub(super) occupancy: &'a OccupancyGrid,
     pub(super) hidden_occupation: &'a HiddenOccupationGrid,
     pub(super) entities: &'a EntityStore,
+    pub(super) spawn_managers: &'a crate::sim::spawn_manager::SpawnManagerStore,
     pub(super) slave_managers: &'a crate::sim::slave_manager::SlaveManagerStore,
     pub(super) miners: &'a crate::sim::miner::MinerStore,
     pub(super) bombs: &'a BombList,
@@ -402,6 +403,7 @@ fn compute_pre_move_one(
                         if entered_quiet {
                             check_quiet(
                                 view.entities,
+                                view.spawn_managers,
                                 view.slave_managers,
                                 view.miners,
                                 view.bombs,
@@ -488,6 +490,7 @@ fn compute_pre_move_one(
         match steady_candidate_or_local_ticks(
             view.hidden_occupation,
             view.entities,
+            view.spawn_managers,
             view.slave_managers,
             slot,
             entity,
@@ -519,6 +522,7 @@ fn compute_pre_move_one(
     if entered_quiet {
         check_quiet(
             view.entities,
+            view.spawn_managers,
             view.slave_managers,
             view.miners,
             view.bombs,
@@ -620,6 +624,7 @@ fn compute_pre_move_one(
         view.playfield_size_height,
         view.occupancy,
         view.entities,
+        view.spawn_managers,
         &view.miners,
         view.bombs,
         view.voxel_anims,
@@ -655,6 +660,7 @@ fn compute_pre_move_one(
     let passive_due = passive_block_due(
         view.occupancy,
         view.entities,
+        view.spawn_managers,
         view.bombs,
         view.voxel_anims,
         view.interner,
@@ -684,6 +690,7 @@ fn compute_pre_move_one(
         let Some(planned) = plan_passive_scan(
             view.occupancy,
             view.entities,
+            view.spawn_managers,
             view.bombs,
             view.voxel_anims,
             view.interner,
@@ -1341,6 +1348,7 @@ mod tests {
             occupancy: &sim.substrate.occupancy,
             hidden_occupation: &sim.substrate.hidden_occupation,
             entities: &sim.substrate.entities,
+            spawn_managers: &sim.substrate.spawn_managers,
             slave_managers: &sim.substrate.slave_managers,
             miners: &sim.substrate.miners,
             bombs: &sim.bombs,
@@ -1959,6 +1967,7 @@ mod tests {
                 None,
                 &sim.substrate.occupancy,
                 &sim.substrate.entities,
+            &sim.substrate.spawn_managers,
             &sim.substrate.miners,
                 &sim.bombs,
                 &sim.substrate.voxel_anims,
@@ -1996,6 +2005,7 @@ mod tests {
                 None,
                 &sim.substrate.occupancy,
                 &sim.substrate.entities,
+            &sim.substrate.spawn_managers,
             &sim.substrate.miners,
                 &sim.bombs,
                 &sim.substrate.voxel_anims,

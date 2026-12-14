@@ -1477,6 +1477,7 @@ mod tests {
         crate::sim::production::validate_restored_factory_state(
             &restored.substrate.entities,
             &restored.substrate.slave_managers,
+            &restored.substrate.spawn_managers,
             &restored.interner,
             &restored.production,
             &rules,

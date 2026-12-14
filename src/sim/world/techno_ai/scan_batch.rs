@@ -314,6 +314,7 @@ impl ScannerKey {
     fn of(
         occupancy: &OccupancyGrid,
         entities: &EntityStore,
+        spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
         bombs: &crate::sim::bomb::BombList,
         voxel_anims: &VoxelAnimStore,
         interner: &StringInterner,
@@ -363,6 +364,7 @@ impl ScannerKey {
             fire: FireSubject {
                 occupancy,
                 entities,
+                spawn_managers,
                 bombs,
                 voxel_anims,
                 interner,
@@ -438,6 +440,7 @@ pub(in crate::sim::world) struct TurnScanInputs<'a> {
     occupancy: &'a OccupancyGrid,
     raw_occupation: &'a RawCellOccupationGrid,
     entities: &'a EntityStore,
+    spawn_managers: &'a crate::sim::spawn_manager::SpawnManagerStore,
     miners: &'a crate::sim::miner::MinerStore,
     bombs: &'a crate::sim::bomb::BombList,
     voxel_anims: &'a VoxelAnimStore,
@@ -487,6 +490,7 @@ fn turn_scan_inputs<'a>(
         occupancy: &objects.occupancy,
         raw_occupation: &objects.raw_cell_occupation,
         entities: &objects.entities,
+        spawn_managers: &objects.spawn_managers,
         miners: &objects.miners,
         bombs,
         voxel_anims: &objects.voxel_anims,
@@ -538,6 +542,7 @@ pub(in crate::sim::world) fn admission_view<'a>(
         occupancy: scans.occupancy,
         hidden_occupation,
         entities: scans.entities,
+        spawn_managers: scans.spawn_managers,
         slave_managers,
         miners: scans.miners,
         bombs: scans.bombs,
@@ -614,6 +619,7 @@ impl PassScans<'_> {
             occupancy,
             raw_occupation,
             entities,
+            spawn_managers,
             miners,
             bombs,
             voxel_anims,
@@ -691,6 +697,7 @@ impl PassScans<'_> {
             occupancy,
             raw_occupation,
             entities,
+            spawn_managers,
             bombs,
             voxel_anims,
             interner,
@@ -715,6 +722,7 @@ impl PassScans<'_> {
                 scan_ahead(
                     occupancy,
                     entities,
+                    spawn_managers,
                     miners,
                     bombs,
                     voxel_anims,
@@ -754,6 +762,7 @@ impl PassScans<'_> {
         occupancy: &OccupancyGrid,
         raw_occupation: &RawCellOccupationGrid,
         entities: &EntityStore,
+        spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
         bombs: &crate::sim::bomb::BombList,
         voxel_anims: &VoxelAnimStore,
         interner: &StringInterner,
@@ -794,6 +803,7 @@ impl PassScans<'_> {
                 occupancy,
                 raw_occupation,
                 entities,
+                spawn_managers,
                 bombs,
                 voxel_anims,
                 interner,
@@ -835,7 +845,7 @@ impl PassScans<'_> {
                     )
                 })
                 .unwrap_or((None, None));
-            let fast_key_ok = TargetGate::independent(entity)
+            let fast_key_ok = TargetGate::independent(spawn_managers, entity)
                 && active_wave_links.is_empty()
                 && (!rules.ares()
                     || (entity.building.pending_building_fire.remaining_ticks() == 0
@@ -843,6 +853,7 @@ impl PassScans<'_> {
             let key = ScannerKey::of(
                 occupancy,
                 entities,
+                spawn_managers,
                 bombs,
                 voxel_anims,
                 interner,
@@ -863,6 +874,7 @@ impl PassScans<'_> {
                 let gate = TargetGate {
                     occupancy,
                     entities,
+                    spawn_managers,
                     bombs,
                     voxel_anims,
                     interner,
@@ -1090,6 +1102,7 @@ impl PatrolReads<'_> {
             w.occupancy,
             w.raw_occupation,
             w.entities,
+            w.spawn_managers,
             w.bombs,
             w.voxel_anims,
             w.interner,
@@ -1251,6 +1264,7 @@ pub(in crate::sim::world) fn release_batched_scan_pick(
 fn scan_ahead(
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
+    spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     miners: &crate::sim::miner::MinerStore,
     bombs: &crate::sim::bomb::BombList,
     voxel_anims: &VoxelAnimStore,
@@ -1312,7 +1326,7 @@ fn scan_ahead(
     ) {
         TargetingSlot::Skip => false,
         TargetingSlot::ArrivalHandler => matches!(
-            foot_arrival_step(occupancy, entities, bombs, voxel_anims, interner, terrain_objects, session, fog, alliances, active_wave_links, houses, terrain, overlays, power_states, id, rules, overlay_registry),
+            foot_arrival_step(occupancy, entities, spawn_managers, bombs, voxel_anims, interner, terrain_objects, session, fog, alliances, active_wave_links, houses, terrain, overlays, power_states, id, rules, overlay_registry),
             Some(ArrivalStep::Scan { drop_tarcom, .. }) if drop_tarcom || unheld
         ),
         TargetingSlot::PassiveAcquire => {
@@ -1320,6 +1334,7 @@ fn scan_ahead(
                 && passive_acquire_gate(
                     occupancy,
                     entities,
+                    spawn_managers,
                     bombs,
                     voxel_anims,
                     interner,
@@ -1371,6 +1386,7 @@ fn scanner_allies(
 pub(super) fn take_batched_scan(
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
+    spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     bombs: &crate::sim::bomb::BombList,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
@@ -1443,6 +1459,7 @@ pub(super) fn take_batched_scan(
                     ScannerKey::of(
                         occupancy,
                         entities,
+                        spawn_managers,
                         bombs,
                         voxel_anims,
                         interner,
@@ -1471,6 +1488,7 @@ pub(super) fn take_batched_scan(
             if ScannerKey::of(
                 occupancy,
                 entities,
+                spawn_managers,
                 bombs,
                 voxel_anims,
                 interner,
@@ -1524,6 +1542,7 @@ pub(super) fn take_batched_scan(
                 let gate = TargetGate {
                     occupancy,
                     entities,
+                    spawn_managers,
                     bombs,
                     voxel_anims,
                     interner,
@@ -1553,7 +1572,8 @@ pub(super) fn take_batched_scan(
                     && !pick_moved
                     && entities.unchanged_in_pass(pick)
                     && (fast_unchanged
-                        || (active_wave_links.is_empty() && TargetGate::independent(scanner)))
+                        || (active_wave_links.is_empty()
+                            && TargetGate::independent(spawn_managers, scanner)))
             });
             if let Some(valid) = checked {
                 debug_assert_eq!(valid, live(), "scan validity changed for {id} and {pick}");
