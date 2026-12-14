@@ -368,7 +368,7 @@ impl Profile {
     }
 
     /// Infantry's profile as it fires out of the building `shell` it
-    /// occupies (`Occupier=`; `CanOccupyFire=`): the weapon its
+    /// occupies (`Occupier=`; [`ObjectType::occupants_fire`]): the weapon its
     /// `OccupyWeapon=` names, else its own first, at
     /// `OccupyDamageMultiplier=` times the damage and `OccupyROFMultiplier=`
     /// times as often, as far as an occupied building reaches
@@ -377,14 +377,25 @@ impl Profile {
     /// five GIs fires five machine guns of 30 damage every 12 frames, six
     /// cells out. None for infantry that does not occupy buildings or hurts
     /// nothing from there.
+    ///
+    /// In RA2 Mode the building fires its own Primary instead
+    /// (`AlliedOccupyW`, 30 damage every 15 frames, 7 cells), once per
+    /// occupant and at its plain damage, as the sim's garrison gun does
+    /// (`combat_weapon::get_weapon_record`): Red Alert 2 has no
+    /// `OccupyWeapon=` or `OccupyDamageMultiplier=`.
     fn occupying(object: &ObjectType, shell: &ObjectType, rules: &RuleSet) -> Option<Self> {
         if !object.occupier || object.category != ObjectCategory::Infantry {
             return None;
         }
-        let weapon = object
-            .occupy_weapon
-            .clone()
-            .or_else(|| object.weapon_list.first().cloned().flatten())?;
+        let ra2 = rules.ra2();
+        let weapon = if ra2 {
+            shell.weapon_list.first().cloned().flatten()?
+        } else {
+            object
+                .occupy_weapon
+                .clone()
+                .or_else(|| object.weapon_list.first().cloned().flatten())?
+        };
         let mut armed = object.clone();
         armed.weapon_list = vec![Some(weapon)];
         let mut profile = Self::arming(&armed, rules, Some(0));
@@ -398,8 +409,11 @@ impl Profile {
         profile.flies = false;
         let garrison = &rules.garrison_rules;
         // Percent, rounded: like the warheads' verses, floats read once.
-        let damage =
-            (f64::from(garrison.occupy_damage_multiplier).clamp(0.0, 10.0) * 100.0).round() as i64;
+        let damage = if ra2 {
+            100
+        } else {
+            (f64::from(garrison.occupy_damage_multiplier).clamp(0.0, 10.0) * 100.0).round() as i64
+        };
         let rate = if garrison.occupy_rof_multiplier > 0.0 {
             (f64::from(garrison.occupy_rof_multiplier).clamp(0.1, 10.0) * 100.0).round() as i64
         } else {
@@ -882,7 +896,7 @@ impl Profiles {
         for &(shell_id, shell) in objects.iter().filter(|(_, object)| {
             object.category == ObjectCategory::Building
                 && object.can_be_occupied
-                && object.can_occupy_fire
+                && object.occupants_fire()
                 && object.max_number_occupants > 0
         }) {
             for &(member_id, member) in &infantry {
