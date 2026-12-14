@@ -34,15 +34,22 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use crate::map::entities::EntityCategory;
 use crate::rules::object_type::{ObjectCategory, ObjectType};
+use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::terrain_rules::LandType;
 use crate::sim::ai_base_building::OpenSiteTest;
 use crate::sim::ai_base_site::foundation_size;
 use crate::sim::base_plan::{BasePlanNode, pack_base_plan_cell, unpack_base_plan_cell};
+use crate::sim::cell_rect::PlayfieldBounds;
+use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
+use crate::sim::intern::StringInterner;
 use crate::sim::movement::locomotor::MovementLayer;
-use crate::sim::world::Simulation;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::world::gated::DebugTools;
+use crate::sim::world::{ObjectSubstrate, WorldMap};
 
 /// How far from the base's middle, in cells across and down, a tech
 /// building's middle may go.
@@ -322,12 +329,13 @@ fn base_middle(houses: &Houses, owner: InternedId) -> Option<(i32, i32)> {
 /// commander reads them (`vera_commander::view::start_places`), without the
 /// one nearest `center` (its own).
 fn enemy_starts(
-    sim: &Simulation,
+    session: &ScenarioSession,
+    alliances: &HouseAlliances,
+    interner: &StringInterner,
     owner: InternedId,
     center: (i32, i32),
     coordinated: bool,
 ) -> Vec<(i32, i32)> {
-    let session = &sim.session;
     let mut starts: Vec<(i32, i32)> = if coordinated && !session.mp_start_waypoints().is_empty() {
         session
             .mp_start_waypoints()
@@ -335,8 +343,8 @@ fn enemy_starts(
             .filter_map(|(slot, &cell)| {
                 let friendly = session.start_slot_houses().get(slot).is_some_and(|&other| {
                     other != owner
-                        && sim.house_alliances.is_allied(&sim.interner, owner, other)
-                        && sim.house_alliances.is_allied(&sim.interner, other, owner)
+                        && alliances.is_allied(interner, owner, other)
+                        && alliances.is_allied(interner, other, owner)
                 });
                 (!friendly && cell.0 != 0 && cell.1 != 0)
                     .then_some((i32::from(cell.0), i32::from(cell.1)))
@@ -382,33 +390,29 @@ fn ship_reach(rules: &RuleSet, ty: &ObjectType) -> i32 {
     .unwrap_or(0)
 }
 
-/// What `owner` knows when it sites tech building `ty` ([`Scene`]); `None`
-/// without a base middle.
-pub(crate) fn read_scene(
-    sim: &Simulation,
-    rules: &RuleSet,
-    owner: InternedId,
-    ty: &ObjectType,
-) -> Option<Scene> {
-    let center = base_middle(&sim.houses, owner)?;
-    let house = sim.houses.get(&owner)?;
+/// What `test.owner` knows when it sites tech building `test.ty`
+/// ([`Scene`]); `None` without a base middle.
+pub(crate) fn read_scene(test: &OpenSiteTest) -> Option<Scene> {
+    let (rules, owner, ty) = (test.rules, test.owner, test.ty);
+    let center = base_middle(test.houses, owner)?;
+    let house = test.houses.get(&owner)?;
     let own_gap = blast_gap(rules, ty);
     let explosive = explodes(ty);
     let mut scene = Scene {
         center,
         ..Scene::default()
     };
-    for (id, entity) in sim.substrate.entities.iter_sorted() {
+    for (id, entity) in test.substrate.entities.iter_sorted() {
         if entity.owner() != owner || entity.category() != EntityCategory::Structure {
             continue;
         }
-        let Some(status) = sim.substrate.entities.status(id) else {
+        let Some(status) = test.substrate.entities.status(id) else {
             continue;
         };
         if status.in_limbo() || status.is_dying() {
             continue;
         }
-        let Some(other) = sim.interner.object_type(entity.type_ref(), rules) else {
+        let Some(other) = test.interner.object_type(entity.type_ref(), rules) else {
             continue;
         };
         if other.wall {
@@ -437,20 +441,20 @@ pub(crate) fn read_scene(
         }
     }
     let state = house.vera_commander();
-    let frame = sim.session.binary_frame();
+    let frame = test.session.binary_frame();
     let mut bases: BTreeMap<InternedId, (i64, i64, i64)> = BTreeMap::new();
     let mut ships = false;
     let mut reach = SHIP_RANGE;
     if let Some(state) = state {
         for remembered in state.memory.objects.values() {
-            if sim
-                .house_alliances
-                .is_allied(&sim.interner, owner, remembered.owner)
+            if test
+                .alliances
+                .is_allied(test.interner, owner, remembered.owner)
             {
                 continue;
             }
             let cell = (i32::from(remembered.cell.0), i32::from(remembered.cell.1));
-            let kind = sim.interner.object_type(remembered.type_id, rules);
+            let kind = test.interner.object_type(remembered.type_id, rules);
             if kind.is_some_and(|kind| kind.naval) {
                 ships = true;
                 if !remembered.building
@@ -483,7 +487,14 @@ pub(crate) fn read_scene(
         .ai_rules(rules)
         .vera_brain_tuning()
         .is_some_and(|tuning| tuning.next_gen);
-    for start in enemy_starts(sim, owner, center, coordinated) {
+    for start in enemy_starts(
+        test.session,
+        test.alliances,
+        test.interner,
+        owner,
+        center,
+        coordinated,
+    ) {
         let seen =
             state.is_some_and(|state| state.memory.start_seen((start.0 as u16, start.1 as u16)));
         if !seen && known.iter().all(|&base| distance(base, start) > START_NEAR) {
@@ -493,7 +504,8 @@ pub(crate) fn read_scene(
     let naval = state.is_some_and(|state| {
         state.army.naval_reach == Some(true) || state.army.land_reach == Some(false)
     }) || ships;
-    if naval && let Some(terrain) = sim.map.resolved_terrain.as_ref() {
+    if naval {
+        let terrain = test.terrain;
         let range = reach.min(SHIP_RANGE_MOST);
         let margin = SITE_REACH + 4 + range + 1;
         let water = LandType::Water.as_index();
@@ -516,7 +528,7 @@ pub(crate) fn read_scene(
 
 /// Whether the two rings round the foundation at `at` of `size` hold no
 /// building and no terrain object: a wall's ring and a way round it.
-fn room_round(sim: &Simulation, at: (i32, i32), size: (i32, i32)) -> bool {
+fn room_round(test: &OpenSiteTest, at: (i32, i32), size: (i32, i32)) -> bool {
     (at.1 - 2..at.1 + size.1 + 2).all(|y| {
         (at.0 - 2..at.0 + size.0 + 2).all(|x| {
             let inside = (at.0..at.0 + size.0).contains(&x) && (at.1..at.1 + size.1).contains(&y);
@@ -526,50 +538,61 @@ fn room_round(sim: &Simulation, at: (i32, i32), size: (i32, i32)) -> bool {
             let (Ok(x), Ok(y)) = (u16::try_from(x), u16::try_from(y)) else {
                 return false;
             };
-            sim.substrate
+            test.substrate
                 .occupancy
                 .first_building_on_layer(x, y, MovementLayer::Ground)
                 .is_none()
-                && !sim.terrain_objects.cell_index().contains_key(&(x, y))
+                && !test.terrain_objects.cell_index().contains_key(&(x, y))
         })
     })
 }
 
-/// VERA improvement (`TechSiting=`): the site of tech building `ty` a house
-/// VERA AI's commander plays builds ([`read_scene`], [`score`]), the best
-/// that [`OpenSiteTest`] admits within `SITE_REACH` of its base's middle;
-/// `None` for any other building or house, or with no such site.
+/// VERA improvement (`TechSiting=`): the site of tech building `test.ty` a
+/// house VERA AI's commander plays builds ([`read_scene`], [`score`]), the
+/// best that `test` admits within `SITE_REACH` of its base's middle; `None`
+/// for any other building or house, or with no such site.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn tech_site(
-    sim: &Simulation,
+    bounds: Option<PlayfieldBounds>,
+    placement_depth: u32,
+    substrate: &ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    map: &WorldMap,
     rules: &RuleSet,
     owner: InternedId,
     ty: &ObjectType,
 ) -> Option<(i16, i16)> {
-    if !is_tech_building(ty) {
-        return None;
-    }
-    let tuning = tuning(&sim.houses, rules, owner)?;
-    if !tuning.tech_siting {
-        return None;
-    }
-    let walls = tuning.tech_walls;
-    let scene = read_scene(sim, rules, owner, ty)?;
     let test = OpenSiteTest {
-        bounds: sim.playfield_bounds(),
-        placement_depth: sim.object_placement_scope_depth(),
-        substrate: &sim.substrate,
-        interner: &sim.interner,
-        terrain_objects: &sim.terrain_objects,
-        session: &sim.session,
-        debug_tools: &sim.debug_tools,
-        alliances: &sim.house_alliances,
-        houses: &sim.houses,
-        map: &sim.map,
-        terrain: sim.map.resolved_terrain.as_ref()?,
+        bounds,
+        placement_depth,
+        substrate,
+        interner,
+        terrain_objects,
+        session,
+        debug_tools,
+        alliances,
+        houses,
+        map,
+        terrain: map.resolved_terrain.as_ref()?,
         rules,
         owner,
         ty,
     };
+    let test = &test;
+    if !is_tech_building(ty) {
+        return None;
+    }
+    let tuning = tuning(test.houses, test.rules, test.owner)?;
+    if !tuning.tech_siting {
+        return None;
+    }
+    let walls = tuning.tech_walls;
+    let scene = read_scene(test)?;
     let size = foundation_size(ty);
     let center = scene.center;
     let center_level = test.level(center.0, center.1);
@@ -581,7 +604,7 @@ pub(crate) fn tech_site(
                     continue;
                 }
                 let at = (center.0 + dx - size.0 / 2, center.1 + dy - size.1 / 2);
-                let room = walls && room_round(sim, at, size);
+                let room = walls && room_round(test, at, size);
                 sites.push((score(&scene, at, size, room), sites.len(), at));
             }
         }
@@ -662,26 +685,59 @@ pub(crate) fn unplanned_wall(
 /// in line within the wall's fill reach (`GuardRange=`, which would join
 /// it), and it has the ring's cost and `WALL_SPARE` to spare. The walls it
 /// planned, as a count.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn plan_tech_walls(
-    sim: &mut Simulation,
+    bounds: Option<PlayfieldBounds>,
+    placement_depth: u32,
+    substrate: &ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    alliances: &HouseAlliances,
+    houses: &mut Houses,
+    map: &WorldMap,
     rules: &RuleSet,
     owner: InternedId,
     ty: &ObjectType,
     site: (i16, i16),
     node: Option<usize>,
-    registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+    registry: Option<&OverlayTypeRegistry>,
 ) -> usize {
     if !is_tech_building(ty)
-        || !tuning(&sim.houses, rules, owner).is_some_and(|tuning| tuning.tech_walls)
+        || !tuning(houses, rules, owner).is_some_and(|tuning| tuning.tech_walls)
     {
         return 0;
     }
-    let (wall, needed) = match wall_ring(sim, rules, owner, ty, site, registry) {
+    let Some(terrain) = map.resolved_terrain.as_ref() else {
+        return 0;
+    };
+    let ring = wall_ring(
+        &OpenSiteTest {
+            bounds,
+            placement_depth,
+            substrate,
+            interner,
+            terrain_objects,
+            session,
+            debug_tools,
+            alliances,
+            houses,
+            map,
+            terrain,
+            rules,
+            owner,
+            ty,
+        },
+        site,
+        registry,
+    );
+    let (wall, needed) = match ring {
         Ok(ring) => ring,
         Err(reason) => {
             log::debug!(
                 "{} leaves {} at ({}, {}) unwalled: {reason}",
-                sim.interner.resolve(owner),
+                interner.resolve(owner),
                 ty.id,
                 site.0,
                 site.1
@@ -689,7 +745,7 @@ pub(crate) fn plan_tech_walls(
             return 0;
         }
     };
-    let Some(house) = sim.houses.get_mut(&owner) else {
+    let Some(house) = houses.get_mut(&owner) else {
         return 0;
     };
     let plan = house.base_plan_mut();
@@ -711,7 +767,7 @@ pub(crate) fn plan_tech_walls(
     }
     log::info!(
         "{} walls in {} at ({}, {}): {} walls",
-        sim.interner.resolve(owner),
+        interner.resolve(owner),
         ty.id,
         site.0,
         site.1,
@@ -720,18 +776,16 @@ pub(crate) fn plan_tech_walls(
     needed.len()
 }
 
-/// The side's wall type of `owner` and the cells round tech building `ty`
-/// at `site` that take a wall of it ([`plan_tech_walls`]), or why none go
-/// up.
+/// The side's wall type of `test.owner` and the cells round tech building
+/// `test.ty` at `site` that take a wall of it ([`plan_tech_walls`]), or why
+/// none go up.
 fn wall_ring(
-    sim: &Simulation,
-    rules: &RuleSet,
-    owner: InternedId,
-    ty: &ObjectType,
+    test: &OpenSiteTest,
     site: (i16, i16),
-    registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+    registry: Option<&OverlayTypeRegistry>,
 ) -> Result<(i32, Vec<(i32, i32)>), &'static str> {
-    let Some(house) = sim.houses.get(&owner) else {
+    let (rules, owner, ty) = (test.rules, test.owner, test.ty);
+    let Some(house) = test.houses.get(&owner) else {
         return Err("no house");
     };
     let wall = crate::sim::ai_base_building::wall_type(rules, house.side_index());
@@ -749,7 +803,7 @@ fn wall_ring(
     let at = (i32::from(site.0), i32::from(site.1));
     let size = foundation_size(ty);
     let ring = ring_cells(at, size, 1);
-    let overlays = sim.map.overlay_grid.as_ref();
+    let overlays = test.map.overlay_grid.as_ref();
     let walled = |x: i32, y: i32| {
         let (Ok(x), Ok(y)) = (u16::try_from(x), u16::try_from(y)) else {
             return false;
@@ -765,7 +819,7 @@ fn wall_ring(
         let (Ok(x), Ok(y)) = (u16::try_from(x), u16::try_from(y)) else {
             return None;
         };
-        sim.substrate
+        test.substrate
             .occupancy
             .first_building_on_layer(x, y, MovementLayer::Ground)
     };
@@ -794,8 +848,8 @@ fn wall_ring(
         .flat_map(|ring| ring_cells(at, size, ring))
         .any(|(x, y)| {
             building(x, y)
-                .and_then(|id| sim.substrate.entities.get(id))
-                .and_then(|entity| sim.interner.object_type(entity.type_ref(), rules))
+                .and_then(|id| test.substrate.entities.get(id))
+                .and_then(|entity| test.interner.object_type(entity.type_ref(), rules))
                 .is_some_and(|other| {
                     other.construction_yard || other.factory_type().is_some() || other.refinery
                 })
@@ -803,23 +857,22 @@ fn wall_ring(
     if crowds {
         return Err("a factory or refinery door near");
     }
-    let terrain = sim.map.resolved_terrain.as_ref();
     let takes_wall = |(x, y): (i32, i32)| {
         let (Ok(sx), Ok(sy)) = (i16::try_from(x), i16::try_from(y)) else {
             return false;
         };
         crate::sim::build_site::can_place_building_at(
-            sim.playfield_bounds(),
-            sim.object_placement_scope_depth(),
-            &sim.substrate.occupancy,
-            &sim.substrate.raw_cell_occupation,
-            &sim.substrate.entities,
-            &sim.interner,
-            &sim.terrain_objects,
-            &sim.session,
-            &sim.debug_tools,
-            &sim.houses,
-            terrain,
+            test.bounds,
+            test.placement_depth,
+            &test.substrate.occupancy,
+            &test.substrate.raw_cell_occupation,
+            &test.substrate.entities,
+            test.interner,
+            test.terrain_objects,
+            test.session,
+            test.debug_tools,
+            test.houses,
+            Some(test.terrain),
             overlays,
             rules,
             Some(registry),

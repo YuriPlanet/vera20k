@@ -1796,8 +1796,23 @@ pub(crate) fn exit_building(
     // VERA improvement (docs/en/vera-ai.md, `TechSiting=`): a house VERA
     // AI's commander plays puts a tech building where it is safest from what
     // it knows (`sim::ai_tech_sites`).
-    let vera_site =
-        ore_site.or_else(|| crate::sim::ai_tech_sites::tech_site(sim, rules, owner, ty));
+    let vera_site = ore_site.or_else(|| {
+        crate::sim::ai_tech_sites::tech_site(
+            sim.playfield_bounds(),
+            sim.object_placement_scope_depth(),
+            &sim.substrate,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.house_alliances,
+            &sim.houses,
+            &sim.map,
+            rules,
+            owner,
+            ty,
+        )
+    });
     if let Some(open) = vera_site
         && let Some(index) = node
         && let Some(house) = sim.houses.get_mut(&owner)
@@ -1939,7 +1954,24 @@ pub(crate) fn exit_building(
             }
             carry_wall_tower_site(&mut sim.houses, rules, owner, ty, node, site);
             // VERA improvement (docs/en/vera-ai.md, `TechWalls=`).
-            crate::sim::ai_tech_sites::plan_tech_walls(sim, rules, owner, ty, site, node, registry);
+            crate::sim::ai_tech_sites::plan_tech_walls(
+                sim.playfield_bounds(),
+                sim.object_placement_scope_depth(),
+                &sim.substrate,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.debug_tools,
+                &sim.house_alliances,
+                &mut sim.houses,
+                &sim.map,
+                rules,
+                owner,
+                ty,
+                site,
+                node,
+                registry,
+            );
             log::info!(
                 "{} placed {} at ({}, {})",
                 sim.interner.resolve(owner),

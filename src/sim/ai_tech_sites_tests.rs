@@ -8,6 +8,7 @@ use crate::rules::vera_ai::AiProfile;
 use crate::sim::ai_base_building::{BuildingExit, exit_building};
 use crate::sim::commander_state::Remembered;
 use crate::sim::house_state::HouseDifficulty;
+use crate::sim::world::Simulation;
 
 fn tech_rules() -> RuleSet {
     let text = "[AI]\nBuildConst=YARD\nBuildRefinery=REFN\nBuildWeapons=WEAP\nBuildTech=LAB\n\
@@ -165,6 +166,85 @@ fn build(
         i32::from(placed.position.rx()),
         i32::from(placed.position.ry()),
     ))
+}
+
+/// [`super::tech_site`] on the world `sim`.
+fn tech_site(
+    sim: &Simulation,
+    rules: &RuleSet,
+    owner: InternedId,
+    ty: &ObjectType,
+) -> Option<(i16, i16)> {
+    super::tech_site(
+        sim.playfield_bounds(),
+        sim.object_placement_scope_depth(),
+        &sim.substrate,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.debug_tools,
+        &sim.house_alliances,
+        &sim.houses,
+        &sim.map,
+        rules,
+        owner,
+        ty,
+    )
+}
+
+/// [`super::read_scene`] on the world `sim`.
+fn read_scene(
+    sim: &Simulation,
+    rules: &RuleSet,
+    owner: InternedId,
+    ty: &ObjectType,
+) -> Option<Scene> {
+    super::read_scene(&OpenSiteTest {
+        bounds: sim.playfield_bounds(),
+        placement_depth: sim.object_placement_scope_depth(),
+        substrate: &sim.substrate,
+        interner: &sim.interner,
+        terrain_objects: &sim.terrain_objects,
+        session: &sim.session,
+        debug_tools: &sim.debug_tools,
+        alliances: &sim.house_alliances,
+        houses: &sim.houses,
+        map: &sim.map,
+        terrain: sim.map.resolved_terrain.as_ref()?,
+        rules,
+        owner,
+        ty,
+    })
+}
+
+/// [`super::plan_tech_walls`] on the world `sim`.
+fn plan_tech_walls(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    owner: InternedId,
+    ty: &ObjectType,
+    site: (i16, i16),
+    node: Option<usize>,
+    registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+) -> usize {
+    super::plan_tech_walls(
+        sim.playfield_bounds(),
+        sim.object_placement_scope_depth(),
+        &sim.substrate,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.debug_tools,
+        &sim.house_alliances,
+        &mut sim.houses,
+        &sim.map,
+        rules,
+        owner,
+        ty,
+        site,
+        node,
+        registry,
+    )
 }
 
 fn keep(at: (i32, i32), size: (i32, i32)) -> Keep {
