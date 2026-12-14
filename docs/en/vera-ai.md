@@ -374,6 +374,9 @@ fall between two of those think together on the next one.
   garrisons. It fills its own bunkers first, then sends one infantryman to
   take over nearby empty civilian buildings that change hands when occupied
   (`RateGarrisons=`). A mod controlling the house’s Abilities chooses its garrisons.
+  VERA AI (`vera_ai_adaptive.ini`; the historical commanders keep it off)
+  leaves tank bunkers out of its base defenses: it does not drive its
+  vehicles into them, so they would stand empty (`SkipTankBunkers=`).
   Its attack-moving infantry passes empty civilian buildings along the route.
 - **Watches for spies (`SpyWatch=`, the VERA AI seat only).** A disguised
   spy is hidden from the commander and from every unit and defense of its

@@ -182,6 +182,7 @@ pub mod sim {
         };
         pub use teleport_state::{
             ChronoWarp, ChronoWarpDelay, TeleportPhase, TeleportRuntime, TeleportState,
+            WarpInExtraDelay,
         };
         pub use track_state::{TrackFamily, TrackInvocation, TrackProgress, invocation_budget};
     }

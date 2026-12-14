@@ -2,7 +2,7 @@
 
 [简体中文](../../zh-CN/rfcs/0001-wasm-extension-modules-api.md)
 
-Reference appendix to [RFC 0001](0001-wasm-extension-modules.md), version 0.4.3, revised in the same commit as the main text, which takes precedence. Rules are stated only in the main text. Version 1 contents are in [section 9](#9-version-1-inventory) and the tier columns.
+Reference appendix to [RFC 0001](0001-wasm-extension-modules.md), version 0.6.0, revised in the same commit as the main text, which takes precedence. Rules are stated only in the main text. Version 1 contents are in [section 9](#9-version-1-inventory) and the tier columns.
 
 ## Contents
 
@@ -386,7 +386,7 @@ In the availability column, `init` means `vera_init`, `rules` means `on_rules`, 
 | # | Function | Signature | Semantics | Available in |
 | --- | --- | --- | --- | --- |
 | 1 | `frame` | `() -> i32` | Current frame number. Cannot fail, so it returns the value without a status. | all, decide |
-| 2 | `random` | `(lo: i32, hi: i32, out: ptr) -> i32` | Write an `i32` integer in `[lo, hi]` drawn from the module stream. In `on_decide`, use a substream derived from the current request's key ([RFC 4](0001-wasm-extension-modules.md#4-determinism)) without advancing the main stream. `lo > hi` is invalid. In `vera_init` and `on_rules` 0.1.0 writes 0 and returns `Ok` | all, decide |
+| 2 | `random` | `(lo: i32, hi: i32, out: ptr) -> i32` | Write an `i32` integer in `[lo, hi]`, full `i32` spans included, drawn from the module stream. In `on_decide`, use a substream derived from the current request's key ([RFC 4](0001-wasm-extension-modules.md#4-determinism)) without advancing the main stream. `lo > hi` is invalid. In `vera_init` and `on_rules` 0.1.0 writes 0 and returns `Ok` | all, decide |
 | 3 | `log` | `(ptr, len)` | Write one line to the in-game log | init, rules, all, decide |
 | 4 | `has_kind` | `(table: i32, id: i32) -> i32` | 1 if `id` in `table` (`Table`) is available, 0 if unknown or disabled in this match | init, rules, all, decide |
 | 5 | `lookup` | `(kind: i32, ptr, len, out: ptr) -> i32` | Resolve a name and write its `i32` ID (8.1) to `out`, or −1 and `NotFound` | init, rules, all, decide |
@@ -521,7 +521,7 @@ See [RFC 5](0001-wasm-extension-modules.md#5-execution-model), [RFC 6a](0001-was
 
 ### 4.1 Stock events 0..61
 
-Class `R` is delivered, `H` polls a House tag, and `L` polls a Logic tag. Fields `S`, `O` and `Hs` denote subject, other and house. “Persistent” means the event writes persistent state. H and L are global. R defaults to object binding, with exceptions in the table. All are `v1` except `later` events 0, 24, 31, 33, 51, 53, 54 and 59 and have no decision form.
+Class `R` is delivered, `H` polls a House tag, and `L` polls a Logic tag. Fields `S`, `O` and `Hs` denote subject, other and house. “Persistent” means the event writes persistent state. H and L are global. R defaults to object binding, with exceptions in the table. All are `v1` except `later` events 0, 24, 33, 51, 53, 54 and 59 and have no decision form.
 
 | # | API name | Arguments | Class | Fields | Binding exceptions and notes |
 | --- | --- | --- | --- | --- | --- |
@@ -556,7 +556,7 @@ Class `R` is delivered, `H` polls a House tag, and `L` polls a Logic tag. Fields
 | 28 | `GlobalIsClear` | `value` 0..49 | L | — |  |
 | 29 | `DestroyedByAnythingNotInfiltrate` | Ignored | R | S, O |  |
 | 30 | `LowPower` | `value` house | H | Hs |  |
-| 31 | `BridgeDestroyed` | Ignored | R | `cell` | Cell binding |
+| 31 | `BridgeDestroyed` | Ignored | R | `cell` | Cell binding. 0.6.0: raised on each bound cell of the span a collapse walks (high and low bridges), cells that still stand included, after the map's CellTag there; `cell` and `holder` are that cell. It can repeat for one collapse, and a bridge hut's death over a span with a gap raises it again, as for the map's CellTags. A repair raises nothing |
 | 32 | `BuildingExists` | `value` BuildingType index | H | Hs | Persistent |
 | 33 | `SelectedByPlayer` | Ignored | R | S | Disabled online. Client form: `SelectionChanged` (4.6) |
 | 34 | `ComesNearWaypoint` | `value` waypoint | R | S | Within 0x500 leptons |
@@ -1113,6 +1113,7 @@ Properties are grouped by reference kind. A property's ID is its position in the
 | 235..238 | 0.4.0: 7.10 client nodes | 235 `ArtFrame`, 236 `ArtFrames`, 237 `ArtSpeed`, 238 `ArtLoop` |
 | 239 | 0.4.3: 7.1 objects | 239 `OnMap` |
 | 240 | 0.5.0: 7.8 global references (RFC 6j) | 240 `SeatHouse` |
+| 241..242 | 0.6.0: 7.1 objects, 7.6 cells | 241 `OnBridge`, 242 `BridgeDeck` |
 
 `TargetArmor` (7.2, preview) has no ID: it is not implemented in 0.1.0.
 
@@ -1161,6 +1162,7 @@ Properties of a `Techno`. Only the final row supports modifiers.
 | `WeaponReady` | bool | R | own | v1 | Primary weapon cooldown finished |
 | `Deployed` | bool | R | own | v1 | Deployed |
 | `OnMap` | bool | R | seen | v1 | 0.4.3. The object stands on the map: alive (IsAlive) and not in limbo. An object still in its factory, carried by a transport or garrisoning a building reads 0; `find` lists such objects too, so an `OnMap=1` clause keeps only those on the map. An object playing its death sequence, or an infantry corpse, still reads 1 until it is removed: test `HealthPercent` for that |
+| `OnBridge` | bool | R | seen | v1 | 0.6.0. The object stands on a high bridge's deck (the native OnBridge flag). A low bridge lies on the ground, so an object crossing one reads 0; its cell's `BridgeDeck` reads 2 |
 | `UnderConstruction` | bool | R | seen | v1 | Building is in its construction animation |
 | `Parasite` | ref | R | own | v1 | Parasite unit attached to it, or 0 |
 | `ControlGroup` | int | R | Client only | v1 (phase 2) | Local control group number, or −1. `Unsupported` in the simulation |
@@ -1304,6 +1306,7 @@ All are `preview`. A projectile reference is an object handle (kind 0) sharing t
 | `Cell` | ref (cell) | R | all | v1 | The cell's own reference. Read through a waypoint reference, the waypoint's cell (`NotFound` when the map does not set it or sets it off the map): a multiplayer map's start positions are waypoints 0 to 7, or 0 to `[Basic] MaxPlayers`−1 on a map for more than eight players |
 | `Zone.<MovementZone>` | int | R | all | v1 | Connected-area number for this movement zone: two cells with equal numbers are mutually reachable. One per `MovementZone` |
 | `Obstructed` | bool | R | seen | v1 | Occupied by a building, wall or impassable overlay |
+| `BridgeDeck` | int | R | seen | v1 | 0.6.0. The bridge standing on the cell: 1 a high bridge's deck (the cell's structural bridge flag, which a collapse clears and a repair sets again), 2 a low bridge (a wooden or concrete low bridge piece that has not collapsed; the end pieces read 0), 0 none. A high deck answers 1 even over a low bridge piece. Stock event 31 tells a bound cell that a collapse walked its span; read `BridgeDeck` to see what fell |
 
 ### 7.7 Types and rules
 

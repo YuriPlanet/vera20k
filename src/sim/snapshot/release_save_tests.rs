@@ -118,6 +118,8 @@ released_saves! {
     ai_building_queue: "ai-building-queue", 0x9B31_5227, Skirmish;
     classified_cameos: "classified-cameos", 0xDAF7_AA05, Skirmish;
     phobos_grinder_extras: "phobos-grinder-extras", 0xDB84_1A32, Skirmish;
+    phobos_terrain_animation: "phobos-terrain-animation", 0xC3DE_F3C1, Skirmish;
+    phobos_chrono_teleport: "phobos-chrono-teleport", 0xCC17_05D7, Skirmish;
 }
 
 const TUNNEL_FIXTURE: &str = "v0.3.9-tunnel";
@@ -402,7 +404,12 @@ fn resume_and_save_again(release: &str, layout: u32, mode: ScenarioGameMode) {
                 .unwrap();
             let product = factory.object.unwrap();
             assert_eq!(sim.interner().resolve(product.type_id), "APC");
-            assert!(sim.entities().status(product.entity_id.unwrap()).unwrap().in_limbo());
+            assert!(
+                sim.entities()
+                    .status(product.entity_id.unwrap())
+                    .unwrap()
+                    .in_limbo()
+            );
             assert!((1..PRODUCTION_STEPS).contains(&factory.progress));
             assert!((1..900).contains(&sim.houses()[&owner].economy().spent_credits()));
         }

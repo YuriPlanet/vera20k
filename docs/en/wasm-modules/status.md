@@ -47,7 +47,7 @@ content as work lands; do not append a diary.
 | House orders: `order` checks and queues per module slot; `take_due_orders` turns them into player commands | `src/sim/ext_modules/orders.rs`; executed by `Simulation::run_ext_module_orders` (`src/sim/world/command_schedule.rs`) from `run_network_command_tail` in `master_frame.rs` |
 | Cell and global properties, `find` over cells | `src/sim/ext_modules/cells.rs` |
 | House domain claims (RFC 6i): `ControlDomains`, the claim store, "mod AI" seats, `Simulation::module_claims` that the native AI asks | `src/sim/ext_state/claims.rs` (gates listed in its module doc); seats from `SkirmishLaunchSession::mod_ai_slots` in `initialize_skirmish_launch_houses`; tests `ext_modules_claim_tests.rs` |
-| Bot seats (RFC 6j): `ModuleSource::Bot(seat)`, the bot's permissions (`Host::set`, `Host::action`, `order`, `trigger_create`, `order_mission`), `SeatHouse`, a stopped bot's house going to the native AI | `src/sim/ext_modules/mod.rs`; seats in the claim store (`HouseClaim::bot_seat`, `seat_bot_houses`) in `src/sim/ext_state/claims.rs`, called from `initialize_skirmish_launch_houses`; files and digests `src/skirmish_launch/bot_files.rs`, read by `PreparedExtModules::add_launch_bots`; launch `SkirmishLaunchSession::bot_seats` (`src/skirmish_launch/mod.rs`); spawn.ini `[HouseBots]` in `src/app/frontend/cncnet_spawn.rs`; Skirmish `SkirmishAiRowType::Bot` and `BotChoices` (`src/ui/skirmish_shell/state`); tests `src/headless_scenario/ext_module_tests/ext_modules_bot_tests.rs` |
+| Bot seats (RFC 6j): `ModuleSource::Bot(seat)`, the bot's permissions (`Host::set`, `Host::action`, `order`, `trigger_create`, `order_mission`), `SeatHouse`, a stopped bot's house going to the native AI | `src/sim/ext_modules/mod.rs`; seats in the claim store (`HouseClaim::bot_seat`, `seat_bot_houses`) in `src/sim/ext_state/claims.rs`, called from `initialize_skirmish_launch_houses`; files and digests `src/skirmish_launch/bot_files.rs`, read by `PreparedExtModules::add_launch_bots`; launch `SkirmishLaunchSession::bot_seats` (`src/skirmish_launch/mod.rs`); spawn.ini `[HouseBots]` in `src/app/frontend/spawn_ini.rs`; Skirmish `SkirmishAiRowType::Bot` and `BotChoices` (`src/ui/skirmish_shell/state`); tests `src/headless_scenario/ext_module_tests/ext_modules_bot_tests.rs` |
 | Superweapon references, properties and `find` over superweapons | `src/sim/ext_modules/supers.rs` |
 | 6i reads: `Visible` (`Simulation::object_seen_by`, `techno_ai/common_body.rs`), `Engage` (`Simulation::engage_check`, `techno_ai/target_scan.rs`), factories (`FactoryRegistry::owner_view`, `production/factory.rs`); tests | `src/sim/ext_modules/props.rs`; `ext_modules_drive_tests.rs` |
 | Rules stage: `[VeraWasm]` policy, `VeraMinVersion`, `PreparedExtModules` (the `ExtRulesHook`), `RulesHost` for `vera_init`/`on_rules`, `rules_get`/`rules_set` | `src/sim/ext_modules/rules.rs`; hook trait `ExtRulesHook` and the extra pass in `src/rules/native_processing.rs`; entry `NativeRulesProcessOwner::load_scenario_with_ext_rules` (`process_owner.rs`) |
@@ -272,7 +272,7 @@ module (merge timers into one function).
   per implemented atomic kind (`Action::*` holds the kind numbers `ActionDef` uses).
 
 - Event coverage for module triggers: stock object events 1, 4, 6, 7, 29, 34, 35,
-  38..44, 48, 49 (object Tag funnel `0x006E53A0`); cell events 25, 26 (cell binding);
+  38..44, 48, 49 (object Tag funnel `0x006E53A0`); cell events 25, 26, 31 (cell binding; 31 since 0.6.0);
   stock house events 5, 8..12, 15..22, 30, 32, 52, 55..58 (polled every 8th frame) and
   logic events 13, 14, 27, 28, 36, 37, 45..47, 60, 61 (every frame), all through the
   stock predicates map triggers use. New events `Birth` (RecordLastBuilt `0x004FB6B0`),
@@ -456,7 +456,15 @@ seat budgets are separate work).
     (`mcv_deploy::yield_base_hunts`), so Mission_Hunt's deploy arm does not deploy it.
   - `Forces`: team creation and AI triggers (`update_team_creation`), the house's
     teams in `TeamClass::AI` (`team_ai`, the teams stand still), `All_To_Hunt` in the
-    strategy tick, the regroup after an MCV deploys.
+    strategy tick, the regroup after an MCV deploys, `Mission_Capture`'s computer
+    Hunt for a capturer or C4 unit with no target (`mission::capture`, so a
+    `CaptureBuilding` or `PlantC4` order walks to its building), the base defense
+    response (`combat::base_defense_response`, so the house's units keep their
+    orders when its base is attacked), and the computer Hunt (a human house's
+    Guard, Move or nothing instead) for a unit that calms down from berserk
+    (`techno_ai::berserk_step`), the survivors, crew and passengers leaving a
+    destroyed building or vehicle (`crew_survival`) and a vehicle its driver takes
+    (Ares, `vehicle_theft`).
   - `Abilities`: the computer-only unit arms: the AI auto-deploy of `Deployer=`
     infantry, `Mission_Hunt`'s computer undeploy, the computer capture arm
     (engineer capture, spy infiltration, garrisoning).
@@ -465,8 +473,9 @@ seat budgets are separate work).
   draw keep running; a building already in the yard when `Production` is claimed is
   still placed; the production mode still steps at exits; `Abilities` has no
   house-level entry (house AI ability orders mostly come through team scripts);
-  ungarrisoning, the base defense response and a capturer's Hunt after capture are
-  not gated; a claimed house's emptied team is not dissolved until the claim goes.
+  ungarrisoning and other computer Hunt arms (paradrop and unit-delivery riders,
+  Psychic Dominator minions, EMP recovery) are not gated; a claimed house's
+  emptied team is not dissolved until the claim goes.
   The lobby does not offer "mod AI" yet (it must send `mod_ai_slots`; an older
   game refuses such a launch, `deny_unknown_fields`).
 - Demo mod `wasm-sdk/examples/rust/ai-takeover` (`rulesmd.ini` with `Controller=yes`, Chinese
@@ -506,6 +515,13 @@ RFC 0001 section 6i's read surface (claims and orders are separate work):
   House slot factory or, for a computer house, the first building-held one.
 - Cells: `Zone.<MovementZone>` (MapClass::GetZoneID `0x0056D230`), `Obstructed`
   (a building in the cell, or a wall or impassable overlay).
+- Bridges (0.6.0): object `OnBridge` (OnBridge `Object+0x8C`; a low bridge is ground,
+  so 0 there), cell `BridgeDeck` (1 for the structural bit `0x100` of a high deck, 2
+  for an ordinary low bridge overlay short of its collapsed caps, 0 otherwise; in
+  `src/sim/ext_modules/cells.rs`), and stock event 31 for module triggers bound to a
+  cell, raised after the map's CellTag at the collapse's per-cell span walk
+  (`Simulation::dispatch_bridge_cell_tag_event`). A repair raises no event. Tests
+  `src/headless_scenario/ext_module_tests/ext_modules_bridge_tests.rs`.
 - Global `AutomationAllowed` reads 0 until the lobby offers the room switch.
 - Superweapons: references (bit 46, house index and `[SuperWeaponTypes]` index),
   `Type`, `Owner`, `Ready`, `ChargePercent` (writing runs stock action 129), and
@@ -874,11 +890,12 @@ each other while people watch.
   settings folder's `Bots` (the browser's `/bots`, which `import_bot_file` fills) and checks the
   digest. `spawn.ini` `[HouseBots]` with `[HouseBotDigests]` (with `[Relay] Room`, the room's
   `bot_seats` play, `SpawnRoom::apply`); `--probe` `house_bots` and `bots`;
-  Skirmish's computer rows list `BotChoices`; `vera20k-play --bot`; `tools/spawn` `BOTS=`.
+  Skirmish's computer rows list `BotChoices`; `vera20k-play --bot`; `sim-bench --bot` (with a
+  report per seat: stop, operations, domains and help to its own house); `tools/spawn` `BOTS=`.
 - Tests: `ext_modules_bot_tests.rs` (two bots seated on the retail Battle, refusals,
   save/load, a trapped bot; the native AI taking over stopped bots on Normal, Brutal and
   VERA AI seats), `house_bots_seat_a_bot_with_its_digest`
-  (`cncnet_spawn_tests.rs`), the probe key list. Docs: RFC 6j, the
+  (`spawn_ini_tests.rs`), the probe key list. Docs: RFC 6j, the
   [bot tutorial](bot-tutorial.md), the SDK references' Bots sections, `spawn.md`.
 
 ## Residuals
@@ -891,7 +908,7 @@ each other while people watch.
 
 - The stopped-module notice is translated (`VERA:ModuleStopped`), but the fault
   reason inside it is English only.
-- Events not raised: stock 0, 24, 31, 33, 51, 53, 54, 59, Ares 87, 88; 4.3
+- Events not raised: stock 0, 24, 33, 51, 53, 54, 59, Ares 87, 88; 4.3
   `HitByWarhead`, `SpawnFire`, `HitTarget`, `ProjectileIncoming`, `HouseTransfer`,
   `ProductionCancelled`, `MissionChanged` (reasons in `events.rs` and `control.rs`).
   `Birth` misses paradrops, spawned aircraft, crate units and starting objects;

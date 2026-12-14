@@ -515,7 +515,7 @@ mod tests {
     }
 
     /// The session a launcher's spawn.ini gives seat `local` of that room
-    /// (`cncnet_spawn`): people on their SourceIndex, the computer player
+    /// (`spawn_ini`): people on their SourceIndex, the computer player
     /// after them, and the spectator on colour 0.
     fn spawned_seats(room: &SpawnRoom, local: usize) -> SkirmishLaunchSession {
         let mut humans = room.launch.humans.clone();

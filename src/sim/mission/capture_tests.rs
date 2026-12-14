@@ -13,6 +13,7 @@ const RULES: &str = "\
 0=ENGINEER
 1=E1
 2=E3
+3=TANY
 [VehicleTypes]
 0=LTNK
 [BuildingTypes]
@@ -34,6 +35,11 @@ Locomotor={4A582744-9839-11D1-B709-00A024DDAFD1}
 [E3]
 Strength=100
 Speed=4
+Locomotor={4A582744-9839-11D1-B709-00A024DDAFD1}
+[TANY]
+Strength=200
+Speed=5
+C4=yes
 Locomotor={4A582744-9839-11D1-B709-00A024DDAFD1}
 [LTNK]
 Strength=300
@@ -299,6 +305,64 @@ fn a_computer_capturer_without_a_target_hunts_unless_an_occupier() {
     );
     assert_eq!(heading(&sim, occupier), Some(plant));
     assert_eq!(mission(&sim, occupier), (CAPTURE, MissionId::NONE));
+}
+
+/// A computer house whose `Forces` a Wasm module claims (RFC 0001 6i), as a
+/// bot seat's are, places its units by order: an ordered capture heads for
+/// its building with no target (`Command::CaptureBuilding`), and the
+/// computer arm (`0x004D4C14..0x004D4C6B`) leaves it walking, as it does a
+/// player's. The native AI's house, and one whose module claims only the
+/// other domains, still send the capturer hunting.
+#[test]
+fn a_module_driven_capturer_heading_for_a_building_does_not_hunt() {
+    use vera20k_wasm_ext_abi::{DOMAIN_ALL, DOMAIN_FORCES, Status};
+
+    const HUNT: MissionId = MissionId::from_known(MissionType::Hunt);
+    const SABOTAGE: MissionId = MissionId::from_known(MissionType::Sabotage);
+    let rules = rules();
+    for (claim, hunts) in [
+        (0, true),
+        (DOMAIN_ALL & !DOMAIN_FORCES, true),
+        (DOMAIN_FORCES, false),
+        (DOMAIN_ALL, false),
+    ] {
+        let (mut sim, _) = arena(&rules);
+        let plant = spawn(&mut sim, &rules, "GAPOWR", "Americans", 16, 20);
+        if claim != 0 {
+            assert_eq!(
+                sim.claim_for_test("Russians", claim as u8, &rules),
+                Status::Ok
+            );
+        }
+        let engineer = capturer(&mut sim, &rules, "ENGINEER", "Russians", 10);
+        // `Command::PlantC4` gives Sabotage, which dispatches here too.
+        let tanya = spawn(&mut sim, &rules, "TANY", "Russians", 10, 12);
+        let now = sim.session.binary_frame();
+        sim.substrate
+            .mission_assign_exact(tanya, MissionId::from_known(MissionType::Sabotage), now)
+            .unwrap();
+        for id in [engineer, tanya] {
+            head_for(&mut sim, &rules, id, plant);
+        }
+
+        for id in [engineer, tanya] {
+            let _ = capture(&mut sim, &rules, id);
+        }
+
+        for (id, current) in [(engineer, CAPTURE), (tanya, SABOTAGE)] {
+            if hunts {
+                assert_eq!(heading(&sim, id), None, "claim {claim:#b}");
+                assert_eq!(mission(&sim, id), (current, HUNT), "claim {claim:#b}");
+            } else {
+                assert_eq!(heading(&sim, id), Some(plant), "claim {claim:#b}");
+                assert_eq!(
+                    mission(&sim, id),
+                    (current, MissionId::NONE),
+                    "claim {claim:#b}"
+                );
+            }
+        }
+    }
 }
 
 /// A VERA AI commander-controlled engineer whose capture target disappears

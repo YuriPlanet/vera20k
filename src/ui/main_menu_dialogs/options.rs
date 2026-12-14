@@ -1168,14 +1168,16 @@ pub enum LauncherCheckboxId {
     OriginalShape,
     /// The startup splash, the menu movie, the offline Skirmish background
     /// and the LAN/WOL lobby backgrounds use Yuri's Revenge's art instead of
-    /// Red Alert 2's. The music also plays only Yuri's Revenge's own songs,
-    /// without VERA's appended RA2 ones.
+    /// Red Alert 2's.
     ///
     /// User-set scope: this box switches only those surfaces. Every other
     /// shell screen follows gamemd's ordinary asset lookup (see
     /// `render::skirmish_shell_chrome`), whatever the box says. Widening it
     /// needs the user's explicit request.
     YrOriginalStyle,
+    /// The music plays both editions' songs, Red Alert 2's and Yuri's
+    /// Revenge's; off, each edition plays only its own. Takes effect at once.
+    MixEditionPlaylists,
     /// Shift + left click on a mobile build cameo queues several copies.
     ShiftQueue,
     /// The player's damaged buildings are sent the Repair order by themselves.
@@ -1504,6 +1506,7 @@ pub const ROWS: &[Row] = {
             "GUI:VoiceVolume",
             "STT:MainOptSliderVoice"
         ),
+        row!(Audio, Checkbox(MixEditionPlaylists), "MixEditionPlaylists"),
         row!(
             Controls,
             Slider(Scroll),

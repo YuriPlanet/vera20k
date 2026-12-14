@@ -571,58 +571,39 @@ pub(crate) fn curtain_object(
         EntityCategory::Infantry => {
             // Phobos redirects `InfantryClass::IronCurtain` to the Foot path
             // and lets `IronCurtain.Effect` decide: kill, curtain or nothing.
-            #[cfg(feature = "phobos")]
-            {
-                let Some(object) = substrate
-                    .entities
-                    .get(id)
-                    .and_then(|entity| interner.object_type(entity.type_ref(), rules))
-                else {
-                    return;
-                };
-                match organic_curtain_outcome(rules, object, InvulnKind::IronCurtain) {
-                    (crate::rules::invulnerability_rules::IronCurtainEffect::Ignore, _) => {}
-                    (crate::rules::invulnerability_rules::IronCurtainEffect::Invulnerable, _) => {
-                        let frame = binary_frame;
-                        if let Some(entity) = substrate.entities.get_mut(id) {
-                            let object = interner.object_type(entity.type_ref(), rules);
-                            techno_iron_curtain(
-                                entity,
-                                object,
-                                frame,
-                                duration,
-                                InvulnKind::IronCurtain,
-                                rules.ares(),
-                            );
-                        }
-                    }
-                    (crate::rules::invulnerability_rules::IronCurtainEffect::Kill, warhead) => {
-                        receive_strength_as_c4(
-                            &mut *substrate,
-                            &mut *interner,
-                            rules,
-                            id,
-                            warhead.as_deref(),
-                            house,
-                            true,
-                        )
-                    }
-                }
+            if rules.phobos() {
+                foot_iron_curtain(
+                    substrate,
+                    interner,
+                    binary_frame,
+                    rules,
+                    id,
+                    house,
+                    true,
+                    duration,
+                );
+            } else {
+                receive_strength_as_c4(
+                    &mut *substrate,
+                    &mut *interner,
+                    rules,
+                    id,
+                    None,
+                    house,
+                    true,
+                );
             }
-            #[cfg(not(feature = "phobos"))]
-            receive_strength_as_c4(
-                &mut *substrate,
-                &mut *interner,
-                rules,
-                id,
-                None,
-                house,
-                true,
-            )
         }
-        EntityCategory::Unit | EntityCategory::Aircraft => {
-            foot_iron_curtain(substrate, interner, binary_frame, rules, id, duration)
-        }
+        EntityCategory::Unit | EntityCategory::Aircraft => foot_iron_curtain(
+            substrate,
+            interner,
+            binary_frame,
+            rules,
+            id,
+            house,
+            false,
+            duration,
+        ),
         _ => {
             let frame = binary_frame;
             if let Some(entity) = substrate.entities.get_mut(id) {
@@ -643,7 +624,9 @@ pub(crate) fn curtain_object(
 /// FootClass::IronCurtain `0x004DEAE0`, the Unit and Aircraft override
 /// (`vtable__UnitClass`/`vtable__AircraftClass` +0x154). An Organic type
 /// (`+0xD97`, `0x004DEAEE`; retail DLPH and SQD) receives its Strength
-/// instead of the curtain, before the parasite test. Otherwise a parasite
+/// instead of the curtain, before the parasite test. An Infantry type enters
+/// the same Phobos outcome even with `Organic=no`, because the hook's
+/// condition tests `WhatAmI() == Infantry` as well. Otherwise a parasite
 /// eating the Foot (`+0x694`) is forced off (`0x004DEB38..0x004DEB6E`): its
 /// suppression timer runs 50 frames, then ExitUnit `0x0062A4A0` deletes a
 /// drone or releases a squid. Then the paralysis timer (`+0x6A0`) restarts
@@ -655,6 +638,8 @@ fn foot_iron_curtain(
     binary_frame: u32,
     rules: &RuleSet,
     id: u64,
+    house: Option<InternedId>,
+    infantry: bool,
     duration: i32,
 ) {
     let Some(organic) = substrate
@@ -665,48 +650,43 @@ fn foot_iron_curtain(
     else {
         return;
     };
-    if organic {
-        #[cfg(feature = "phobos")]
-        {
-            let Some(object) = substrate
-                .entities
-                .get(id)
-                .and_then(|entity| interner.object_type(entity.type_ref(), rules))
-            else {
-                return;
-            };
-            match organic_curtain_outcome(rules, object, InvulnKind::IronCurtain) {
-                (crate::rules::invulnerability_rules::IronCurtainEffect::Ignore, _) => return,
-                (crate::rules::invulnerability_rules::IronCurtainEffect::Kill, warhead) => {
-                    receive_strength_as_c4(
-                        &mut *substrate,
-                        &mut *interner,
-                        rules,
-                        id,
-                        warhead.as_deref(),
-                        None,
-                        false,
-                    );
-                    return;
-                }
-                // Invulnerable falls through to the parasite/paralysis/curtain
-                // block below, as the hook's MakeInvulnerable arm does.
-                (crate::rules::invulnerability_rules::IronCurtainEffect::Invulnerable, _) => {}
-            }
-        }
-        #[cfg(not(feature = "phobos"))]
-        {
-            receive_strength_as_c4(
-                &mut *substrate,
-                &mut *interner,
-                rules,
-                id,
-                None,
-                None,
-                false,
-            );
+    if rules.phobos() && (organic || infantry) {
+        let Some(object) = substrate
+            .entities
+            .get(id)
+            .and_then(|entity| interner.object_type(entity.type_ref(), rules))
+        else {
             return;
+        };
+        match organic_curtain_outcome(rules, object, InvulnKind::IronCurtain) {
+            (crate::rules::invulnerability_rules::IronCurtainEffect::Ignore, _) => return,
+            (crate::rules::invulnerability_rules::IronCurtainEffect::Kill, warhead) => {
+                receive_strength_as_c4(
+                    &mut *substrate,
+                    &mut *interner,
+                    rules,
+                    id,
+                    warhead.as_deref(),
+                    house,
+                    true,
+                );
+                return;
+            }
+            // Invulnerable falls through to the parasite/paralysis/curtain
+            // block below, as the hook's MakeInvulnerable arm does.
+            (crate::rules::invulnerability_rules::IronCurtainEffect::Invulnerable, _) => {}
         }
+    } else if organic {
+        receive_strength_as_c4(
+            &mut *substrate,
+            &mut *interner,
+            rules,
+            id,
+            None,
+            None,
+            false,
+        );
+        return;
     }
     if let Some(eater) = substrate
         .entities
@@ -745,7 +725,6 @@ fn foot_iron_curtain(
 /// `IronCurtain.Effect`/`ForceShield.Effect` override, else the
 /// `[CombatDamage]` default, and the kill warhead the type/global pair
 /// supplies (else `C4Warhead=`).
-#[cfg(feature = "phobos")]
 fn organic_curtain_outcome(
     rules: &RuleSet,
     object: &crate::rules::object_type::ObjectType,
@@ -780,8 +759,10 @@ fn organic_curtain_outcome(
 /// `[CombatDamage] C4Warhead=` (`Rules+0xFA8`)
 /// ([`super::strength_receiver_event`]). InfantryClass::IronCurtain
 /// (`0x00522600..0x00522632`) ignores defenses and names the launching house;
-/// FootClass's Organic arm (`0x004DEAF8..0x004DEB2B`) does neither. The
-/// shared receiver owns the death, its attribution and its announcement.
+/// FootClass's stock Organic arm (`0x004DEAF8..0x004DEB2B`) does neither.
+/// Phobos' `FootClass_IronCurtain_Organics` kill arm switches the Foot path to
+/// the same ignore-defenses/source-house call as Infantry. The shared
+/// receiver owns the death, its attribution and its announcement.
 ///
 /// Left for the world caller ([`crate::sim::world::DamageNote`]): it is the
 /// last act of [`curtain_object`], whose callers commit it on its return.

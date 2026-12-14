@@ -231,7 +231,7 @@ export function mountGameOptions(host: HTMLElement, ctx: OptionsContext) {
     if (current === 'Quick settings') return quick.flatMap(id => rows.get(id) ?? []);
     const items = [...rows.values()].filter(row => category(row) === current);
     if (current === 'Audio') {
-      const order = ['AudioOutput','InGameMusic','Playback','Score','Sound','Voice'];
+      const order = ['AudioOutput','InGameMusic','MixEditionPlaylists','Playback','Score','Sound','Voice'];
       items.sort((a,b) => order.indexOf(a.id) - order.indexOf(b.id));
     }
     return items;

@@ -2280,7 +2280,11 @@ pub(crate) fn think_keeping(
                         let cargo_range = object
                             .cargo
                             .iter()
-                            .filter_map(|&id| profiles.get(id))
+                            .filter_map(|&id| {
+                                profiles
+                                    .part(Part::Rider(object.type_id, id))
+                                    .or_else(|| profiles.get(id))
+                            })
                             .map(|p| p.range)
                             .max()
                             .unwrap_or(0);
