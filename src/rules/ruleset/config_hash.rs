@@ -1659,9 +1659,9 @@ impl RuleSet {
             // change movement admission, placement and the collapse lifecycle,
             // so a game without them plays differently. The `[General]` pair
             // each type falls back to is part of the same answer.
-            // `CrumblingSound` and `ConditionYellow.Terrain` are presentation
-            // only, and `AnimationLength` / `HasDamagedFrames` are already
-            // hashed with `phobos_terrain_ext` above.
+            // `CrumblingSound`, `ConditionYellow.Terrain` and `MinimapColor`
+            // are presentation only, and `AnimationLength` / `HasDamagedFrames`
+            // are already hashed with `phobos_terrain_ext` above.
             b"phobos-terrain-object-keys-v1".hash(&mut hasher);
             Self::by_upper_id(self.terrain_object_types.iter().map(|(name, terrain)| {
                 (

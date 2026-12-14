@@ -99,7 +99,8 @@ and executes the saved command before it accepts the fixture.
 | `phobos-terrain-objects.sav` | converted from `module-plan-orders` | `skirmish` |
 | `phobos-factory-restrictions.sav` | `93039dfdf0` (Phobos factory restrictions, PR #6299) | `skirmish` |
 | `wide-overlay-ids.sav` | converted from `phobos-factory-restrictions` | `skirmish` |
-| `module-attach-routines.sav` | current writer (converted from `wide-overlay-ids`) | `skirmish` |
+| `module-attach-routines.sav` | converted from `wide-overlay-ids` | `skirmish` |
+| `phobos-terrain-radar-color.sav` | current writer (converted from `module-attach-routines`) | `skirmish` |
 
 The Kratos writer revision is in PR #5080. In a fresh clone, fetch it with
 `git fetch origin pull/5080/head` before checking out `bc55c35e7`. The Wasm
@@ -366,8 +367,16 @@ The `module-attach-routines` fixture is the `wide-overlay-ids` world
 converted through the attach-routines writer's migration, layout `0xA335AD26`.
 It adds `ActionHeld::routines`, storing engine-side micro routines attached by
 Wasm modules (`AttachRoutine` 1043). Every earlier world converts with an empty
-routine map. It is the current writer's frozen player save until the next layout
-change adds another.
+routine map. It was the current writer's frozen player save until the next
+layout change added another.
+
+The `phobos-terrain-radar-color` fixture is the `module-attach-routines` world
+converted through the radar-color writer's migration, layout `0x83E46828`.
+It adds `TerrainObjectType`'s and `TerrainTypeReadState`'s `minimap_color`, each
+live `TerrainObjectState`'s copy, and the same field on every saved
+`ResolvedTerrainCell`. Every earlier world converts with no key, which is the
+stock terrain-object radar color those matches drew. It is the current writer's
+frozen player save until the next layout change adds another.
 
 The `a17a144ca` fixture represents a unit after Chronosphere arrival with a live
 erase head and a clear warp-out flag. The shooter still holds its Attack order.

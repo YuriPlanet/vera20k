@@ -35,6 +35,10 @@ pub(super) fn decode(bytes: &[u8], source: u32) -> Result<GameSnapshot, Snapshot
                 super::migration::AI_BUILDING_QUEUE_FIELDS,
                 super::migration::GRINDING_WEAPON_FIELD,
                 super::migration::OVERLAY_HIGH_FIELD,
+                ("TerrainObjectType", &["minimap_color"]),
+                ("TerrainTypeReadState", &["minimap_color"]),
+                ("TerrainObjectState", &["minimap_color"]),
+                ("ResolvedTerrainCell", &["terrain_object_minimap_color"]),
             ],
             absent_fills: &[("BuildingPart", "grinding_weapon", &[0; 12])],
             removed_fields: &[],
@@ -53,6 +57,10 @@ pub(super) fn decode(bytes: &[u8], source: u32) -> Result<GameSnapshot, Snapshot
                 super::migration::AI_BUILDING_QUEUE_FIELDS,
                 super::migration::GRINDING_WEAPON_FIELD,
                 super::migration::OVERLAY_HIGH_FIELD,
+                ("TerrainObjectType", &["minimap_color"]),
+                ("TerrainTypeReadState", &["minimap_color"]),
+                ("TerrainObjectState", &["minimap_color"]),
+                ("ResolvedTerrainCell", &["terrain_object_minimap_color"]),
             ],
             absent_fills: &[
                 ("PathBatch", "paced", &[0; 8]),
@@ -133,6 +141,10 @@ fn initial_layout() -> save_codec::PreviousLayout {
             super::migration::AI_BUILDING_QUEUE_FIELDS,
             super::migration::GRINDING_WEAPON_FIELD,
             super::migration::OVERLAY_HIGH_FIELD,
+            ("TerrainObjectType", &["minimap_color"]),
+            ("TerrainTypeReadState", &["minimap_color"]),
+            ("TerrainObjectState", &["minimap_color"]),
+            ("ResolvedTerrainCell", &["terrain_object_minimap_color"]),
         ],
         absent_fills: &[
             (

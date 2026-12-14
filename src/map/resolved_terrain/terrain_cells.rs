@@ -318,6 +318,7 @@ pub(super) fn recalc_fields_eq(a: &ResolvedTerrainCell, b: &ResolvedTerrainCell)
         variant: _,
         terrain_object_blocks: _,
         terrain_object_occupation: _,
+        terrain_object_minimap_color: _,
         bridge_facts: _,
         radar_left: _,
         radar_right: _,
