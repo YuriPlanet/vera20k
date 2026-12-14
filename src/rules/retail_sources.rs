@@ -412,7 +412,7 @@ fn select_optional_ini(
 /// order: the language archives (mounted ahead of the expansions), the
 /// YR 1.001 patch `expandmd01.mix` (retail `rulesmd.ini` comes from it) and
 /// the masters. Retail installs ship no other expansion.
-const SHIPPED_ARCHIVES: [&str; 5] = [
+pub(crate) const SHIPPED_ARCHIVES: [&str; 5] = [
     "langmd.mix",
     "language.mix",
     "expandmd01.mix",

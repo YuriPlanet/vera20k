@@ -3069,6 +3069,13 @@ impl RuleSet {
     /// delayed-fire animation, an Ares superweapon's own lists, with its
     /// `Bolts=` image height) with other frames in two games still takes
     /// their battles apart; a mod's files are compared with the mod.
+    ///
+    /// MAINTENANCE: changing what this method folds (or `StateHasher` or any
+    /// folded asset catalog) changes the unmodified retail baseline digests in
+    /// `rules::retail_art_hash::ORIGINAL_THEATER_ART_HASHES`. Update
+    /// those constants and verify
+    /// `rules::retail_art_hash::tests::retail_shipped_art_hashes_match_and_ignore_language_archives`
+    /// with retail assets whenever this digest changes.
     pub fn file_inputs_hash(&self) -> u64 {
         let mut hasher = crate::util::state_hasher::StateHasher::new();
         b"rules-file-inputs-v1".hash(&mut hasher);
