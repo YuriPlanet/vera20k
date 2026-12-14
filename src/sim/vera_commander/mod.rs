@@ -1321,14 +1321,6 @@ fn is_offensive_superweapon_building(
         })
 }
 
-/// The next of a naval yard (where `naval`), a radar and a battle lab
-/// (where `lab`) the house lacks, while its player could build it; none
-/// once it lacks one it cannot build yet. A building that twice found no
-/// place to stand, or a naval one the house may not build, is passed over.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "base tech priority inputs, kept explicit"
-)]
 /// What its standing anti-aircraft defenses cost (`AirDefense=`).
 fn anti_air_defenses(view: &view::View, profiles: &model::Profiles) -> i64 {
     view.own
@@ -1375,6 +1367,14 @@ fn anti_air_defense(
         .map(|building| building.base_plan_type_index)
 }
 
+/// The next of a naval yard (where `naval`), a radar and a battle lab
+/// (where `lab`) the house lacks, while its player could build it; none
+/// once it lacks one it cannot build yet. A building that twice found no
+/// place to stand, or a naval one the house may not build, is passed over.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "base tech priority inputs, kept explicit"
+)]
 fn wanted_building(
     sim: &Simulation,
     rules: &RuleSet,

@@ -366,3 +366,36 @@ fn through_a_think_the_cruisers_stay_home_and_the_destroyers_attack() {
         assert_eq!(sent_to(&commands, ship), vec![target], "{commands:?}");
     }
 }
+
+/// The exact branch: the cruisers it keeps are worth at most a third of
+/// its navy. With two destroyers left, a third of the $4,000 navy is
+/// $1,320: one cruiser stays for the $2,000 Kirov, not both.
+#[test]
+fn the_cruisers_kept_are_worth_at_most_a_third_of_the_navy() {
+    let arena = arena();
+    let mut view = arena.view();
+    view.own.retain(|own| own.id < 7);
+    let memory = arena.kirov_memory((30, 50));
+    let (kept, commands) = arena.guard(&view, &memory, &on());
+    assert_eq!(kept, vec![3]);
+    assert!(sent_to(&commands, 4).is_empty(), "{commands:?}");
+}
+
+/// Through a whole think: with the smaller navy one cruiser keeps to the
+/// water by the plant the Kirov came at, and the other goes with the
+/// destroyers.
+#[test]
+fn through_a_think_a_small_navy_keeps_one_cruiser_home() {
+    let arena = arena();
+    let mut view = arena.view();
+    view.own.retain(|own| own.id < 7);
+    let mut memory = arena.kirov_memory((30, 50));
+    arena.remember_plant(&mut memory);
+    let target = reachable_near(&arena.sim, MovementZone::Water, (44, 40), (54, 20), 6).unwrap();
+    let post = arena.water((46, 16), (26, 40));
+    let commands = arena.think(&view, &memory, &on());
+    assert_eq!(sent_to(&commands, 3), vec![post], "{commands:?}");
+    for ship in [4, 5, 6] {
+        assert_eq!(sent_to(&commands, ship), vec![target], "{commands:?}");
+    }
+}

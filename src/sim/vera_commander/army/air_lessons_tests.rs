@@ -356,3 +356,149 @@ fn through_a_think_a_lost_jet_keeps_the_next_strike_away() {
     assert!(marks.is_empty());
     assert_eq!(struck, Some(20));
 }
+
+/// The least share of the cover's fire (`AirPercent=`) at which its jets
+/// strike the tank, if any below a million.
+fn least_air_percent(strikes: impl Fn(i32) -> bool) -> Option<i32> {
+    let (mut low, mut high) = (1, 1_000_000);
+    if !strikes(high) {
+        return None;
+    }
+    while low < high {
+        let middle = low + (high - low) / 2;
+        if strikes(middle) {
+            high = middle;
+        } else {
+            low = middle + 1;
+        }
+    }
+    Some(low)
+}
+
+/// A mark far from the target, where a drop failed or a jet was lost.
+fn marked() -> ArmyState {
+    ArmyState {
+        drop_fails: vec![((90, 90), 2900)],
+        ..ArmyState::default()
+    }
+}
+
+/// The exact branches: while it holds a mark, even one far from the
+/// target, its strikes need odds better by a step a mark (twice the share
+/// of the cover's fire with one), and go only with every jet ready; with
+/// the key off a mark changes neither.
+#[test]
+fn a_mark_asks_better_odds_and_every_jet() {
+    let arena = arena();
+    let view = arena.view((60, 30));
+    let mut memory = Memory::default();
+    arena.remember(&mut memory, 30, "NASAM", (60, 38));
+    let least = |tuning: &BrainTuning, state: fn() -> ArmyState| {
+        least_air_percent(|air_percent| {
+            let tuning = BrainTuning {
+                air_percent,
+                ..tuning.clone()
+            };
+            arena
+                .strike(&view, &memory, &tuning, &mut state())
+                .is_some()
+        })
+        .unwrap()
+    };
+    let plain = least(&on(), ArmyState::default);
+    assert!(plain > 1, "{plain}");
+    let with_mark = least(&on(), marked);
+    assert!(
+        with_mark == 2 * plain || with_mark == 2 * plain - 1,
+        "{plain} {with_mark}"
+    );
+    let off = BrainTuning::default();
+    assert_eq!(least(&off, marked), least(&off, ArmyState::default));
+
+    // A third jet still in the air: two of three ready strike without a
+    // mark; with one they wait for it.
+    let mut view = arena.view((60, 30));
+    view.own.push(Own {
+        airborne: true,
+        ..arena.own(4, "JET", Kind::Air, (30, 30))
+    });
+    let empty = Memory::default();
+    assert_eq!(
+        arena.strike(&view, &empty, &on(), &mut ArmyState::default()),
+        Some(20)
+    );
+    assert_eq!(arena.strike(&view, &empty, &on(), &mut marked()), None);
+    assert_eq!(arena.strike(&view, &empty, &off, &mut marked()), Some(20));
+}
+
+/// Through a whole think: with an old mark far away, a jet still in the
+/// air holds the strike back, and cover the jets would brave without a
+/// mark holds them back too, until the share of its fire they take on is
+/// twice as high.
+#[test]
+fn through_a_think_a_mark_holds_the_jets_together_and_asks_better_odds() {
+    let arena = arena();
+    let quiet = BrainTuning {
+        keep_scouting: false,
+        search_map: false,
+        hunt_exposed: false,
+        air_lessons: true,
+        ..BrainTuning::default()
+    };
+    let think_with = |view: &View, memory: &Memory, tuning: &BrainTuning, mut state: ArmyState| {
+        let mut orders = Orders::new(view.owner, u64::from(view.frame), view.frame);
+        think(
+            &arena.sim,
+            &arena.rules,
+            view,
+            memory,
+            &arena.profiles,
+            tuning,
+            &mut state,
+            &mut orders,
+            &[],
+            &mut Dice::new(1),
+            &mut Vec::new(),
+        );
+        attacked(
+            &orders
+                .groups
+                .into_iter()
+                .flatten()
+                .map(|e| e.payload)
+                .collect::<Vec<_>>(),
+        )
+    };
+    let mut view = arena.view((60, 30));
+    view.own.push(Own {
+        airborne: true,
+        ..arena.own(4, "JET", Kind::Air, (30, 30))
+    });
+    let empty = Memory::default();
+    assert_eq!(
+        think_with(&view, &empty, &quiet, ArmyState::default()),
+        Some(20)
+    );
+    assert_eq!(think_with(&view, &empty, &quiet, marked()), None);
+
+    let view = arena.view((60, 30));
+    let mut memory = Memory::default();
+    arena.remember(&mut memory, 30, "NASAM", (60, 38));
+    let plain = least_air_percent(|air_percent| {
+        let tuning = BrainTuning {
+            air_percent,
+            ..quiet.clone()
+        };
+        think_with(&view, &memory, &tuning, ArmyState::default()).is_some()
+    })
+    .unwrap();
+    let at = |air_percent: i32| BrainTuning {
+        air_percent,
+        ..quiet.clone()
+    };
+    assert_eq!(think_with(&view, &memory, &at(plain), marked()), None);
+    assert_eq!(
+        think_with(&view, &memory, &at(2 * plain), marked()),
+        Some(20)
+    );
+}
