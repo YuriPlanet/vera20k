@@ -132,7 +132,6 @@ pub mod kratos_freeze;
 pub mod kratos_switch;
 pub(crate) mod npatch_side_features;
 pub mod npatch_switch;
-#[cfg(feature = "phobos")]
 pub mod invulnerability_rules;
 pub mod phobos_parallel_ai_queues;
 pub mod phobos_switch;
