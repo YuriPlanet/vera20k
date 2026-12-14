@@ -572,7 +572,16 @@ pub(crate) fn curtain_object(
             // Phobos redirects `InfantryClass::IronCurtain` to the Foot path
             // and lets `IronCurtain.Effect` decide: kill, curtain or nothing.
             if rules.phobos() {
-                foot_iron_curtain(substrate, interner, binary_frame, rules, id, house, duration);
+                foot_iron_curtain(
+                    substrate,
+                    interner,
+                    binary_frame,
+                    rules,
+                    id,
+                    house,
+                    true,
+                    duration,
+                );
             } else {
                 receive_strength_as_c4(
                     &mut *substrate,
@@ -585,9 +594,16 @@ pub(crate) fn curtain_object(
                 );
             }
         }
-        EntityCategory::Unit | EntityCategory::Aircraft => {
-            foot_iron_curtain(substrate, interner, binary_frame, rules, id, house, duration)
-        }
+        EntityCategory::Unit | EntityCategory::Aircraft => foot_iron_curtain(
+            substrate,
+            interner,
+            binary_frame,
+            rules,
+            id,
+            house,
+            false,
+            duration,
+        ),
         _ => {
             let frame = binary_frame;
             if let Some(entity) = substrate.entities.get_mut(id) {
@@ -608,7 +624,9 @@ pub(crate) fn curtain_object(
 /// FootClass::IronCurtain `0x004DEAE0`, the Unit and Aircraft override
 /// (`vtable__UnitClass`/`vtable__AircraftClass` +0x154). An Organic type
 /// (`+0xD97`, `0x004DEAEE`; retail DLPH and SQD) receives its Strength
-/// instead of the curtain, before the parasite test. Otherwise a parasite
+/// instead of the curtain, before the parasite test. An Infantry type enters
+/// the same Phobos outcome even with `Organic=no`, because the hook's
+/// condition tests `WhatAmI() == Infantry` as well. Otherwise a parasite
 /// eating the Foot (`+0x694`) is forced off (`0x004DEB38..0x004DEB6E`): its
 /// suppression timer runs 50 frames, then ExitUnit `0x0062A4A0` deletes a
 /// drone or releases a squid. Then the paralysis timer (`+0x6A0`) restarts
@@ -621,6 +639,7 @@ fn foot_iron_curtain(
     rules: &RuleSet,
     id: u64,
     house: Option<InternedId>,
+    infantry: bool,
     duration: i32,
 ) {
     let Some(organic) = substrate
@@ -631,45 +650,43 @@ fn foot_iron_curtain(
     else {
         return;
     };
-    if organic {
-        if rules.phobos() {
-            let Some(object) = substrate
-                .entities
-                .get(id)
-                .and_then(|entity| interner.object_type(entity.type_ref(), rules))
-            else {
-                return;
-            };
-            match organic_curtain_outcome(rules, object, InvulnKind::IronCurtain) {
-                (crate::rules::invulnerability_rules::IronCurtainEffect::Ignore, _) => return,
-                (crate::rules::invulnerability_rules::IronCurtainEffect::Kill, warhead) => {
-                    receive_strength_as_c4(
-                        &mut *substrate,
-                        &mut *interner,
-                        rules,
-                        id,
-                        warhead.as_deref(),
-                        house,
-                        true,
-                    );
-                    return;
-                }
-                // Invulnerable falls through to the parasite/paralysis/curtain
-                // block below, as the hook's MakeInvulnerable arm does.
-                (crate::rules::invulnerability_rules::IronCurtainEffect::Invulnerable, _) => {}
-            }
-        } else {
-            receive_strength_as_c4(
-                &mut *substrate,
-                &mut *interner,
-                rules,
-                id,
-                None,
-                None,
-                false,
-            );
+    if rules.phobos() && (organic || infantry) {
+        let Some(object) = substrate
+            .entities
+            .get(id)
+            .and_then(|entity| interner.object_type(entity.type_ref(), rules))
+        else {
             return;
+        };
+        match organic_curtain_outcome(rules, object, InvulnKind::IronCurtain) {
+            (crate::rules::invulnerability_rules::IronCurtainEffect::Ignore, _) => return,
+            (crate::rules::invulnerability_rules::IronCurtainEffect::Kill, warhead) => {
+                receive_strength_as_c4(
+                    &mut *substrate,
+                    &mut *interner,
+                    rules,
+                    id,
+                    warhead.as_deref(),
+                    house,
+                    true,
+                );
+                return;
+            }
+            // Invulnerable falls through to the parasite/paralysis/curtain
+            // block below, as the hook's MakeInvulnerable arm does.
+            (crate::rules::invulnerability_rules::IronCurtainEffect::Invulnerable, _) => {}
         }
+    } else if organic {
+        receive_strength_as_c4(
+            &mut *substrate,
+            &mut *interner,
+            rules,
+            id,
+            None,
+            None,
+            false,
+        );
+        return;
     }
     if let Some(eater) = substrate
         .entities

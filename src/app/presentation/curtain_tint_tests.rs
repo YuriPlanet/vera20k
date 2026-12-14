@@ -316,6 +316,41 @@ fn phobos_curtain_extra_tint_adds_the_documented_thousand_scale() {
     );
 }
 
+/// A spent curtain keeps its state until cleanup, but a unit/aircraft draw
+/// does not read its phase during an airstrike. The building arm does, so
+/// this test stays on the non-building path.
+#[test]
+fn phobos_curtain_extra_tint_does_not_leak_on_a_unit_airstrike() {
+    let expired = InvulnerabilityState::with_tint(
+        CdTimer::from_raw(1000, 0),
+        InvulnKind::IronCurtain,
+        10,
+        CdTimer::default(),
+    );
+    let airstrike = crate::sim::superweapon::airstrike_tint::AirstrikeTintState::default();
+    let light = |curtain: Option<&InvulnerabilityState>| {
+        let state = TintLightState {
+            building: false,
+            custom_before_effects: false,
+            flashed: false,
+            curtain,
+            curtain_extra: 400,
+            airstrike: &airstrike,
+            airstrike_active: true,
+            frame: 1050,
+            custom_intensity: 0,
+        };
+        effect_light([1.; 3], PaletteLight::color_scheme([1000; 3], 1000), state)
+            .1
+            .brightness()
+    };
+    assert_eq!(
+        light(Some(&expired)),
+        light(None),
+        "the expired curtain must not add its extra to the airstrike"
+    );
+}
+
 /// With `ColorAddUse8BitRGB=yes` Phobos runs `Drawing::RGB_To_Int`, so the
 /// `[ColorAdd]` channels are 0..=255 and the RGB565 shifts downscale them.
 #[test]
@@ -900,7 +935,10 @@ fn ordinary_stock_gas_refresh_and_expiry_reach_the_infantry_shp_material() {
                 assert_eq!(sim.interner().resolve(shot.weapon_id), "ChaosAttack");
                 gas_shots.push(step);
             }
-            let (entity, core) = sim.entities().get_with_core(gi).expect("gas does not kill the GI");
+            let (entity, core) = sim
+                .entities()
+                .get_with_core(gi)
+                .expect("gas does not kill the GI");
             assert_eq!(
                 core.health().current(),
                 rules.object("E1").unwrap().strength
@@ -1208,7 +1246,9 @@ fn phobos_only_the_units_deploy_anim_takes_its_tint_word() {
 
     let frame = PresentationFrame::of_test(&sim, &rules);
     let presentation = sim.presentation_copy(sim.session().current_house(), None);
-    assert!(phobos_deploying_anim_unit(presentation.anim(other).unwrap(), &frame, &rules).is_none());
+    assert!(
+        phobos_deploying_anim_unit(presentation.anim(other).unwrap(), &frame, &rules).is_none()
+    );
     assert!(
         phobos_deploying_anim_unit(presentation.anim(infantry_anim).unwrap(), &frame, &rules)
             .is_none(),
