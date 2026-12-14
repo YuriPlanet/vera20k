@@ -250,6 +250,9 @@ pub struct RetailOptionsProfile {
     /// `wide` layouts).
     /// Named for the first of them. Off by default; presentation only.
     wide_main_menu: bool,
+    campaign_wide_layout: bool,
+    campaign_faction_colors: bool,
+    campaign_wait_for_input: bool,
     group_credits_digits: bool,
     /// `[VERA] SkirmishPanelMap=`: the wide Skirmish page has its map preview
     /// in the right panel, not large under the player rows. Its Switch Layout
@@ -639,6 +642,9 @@ impl Default for RetailOptionsProfile {
             smooth_sidebar: false,
             smooth_online_menus: false,
             wide_main_menu: false,
+            campaign_wide_layout: false,
+            campaign_faction_colors: false,
+            campaign_wait_for_input: false,
             group_credits_digits: false,
             skirmish_panel_map: false,
             vsync: true,
@@ -720,7 +726,7 @@ pub struct FormattedProfileSections {
     pub network: [(&'static str, String); 4],
     /// VERA's own section, written after the native ones.
     /// Android also stores the gesture choice and the two targeting offsets.
-    pub vera: [(&'static str, String); 83 + 3 * cfg!(target_os = "android") as usize],
+    pub vera: [(&'static str, String); 86 + 3 * cfg!(target_os = "android") as usize],
 }
 
 impl RetailOptionsLoad {
@@ -1002,6 +1008,12 @@ impl RetailOptionsProfile {
             self.smooth_online_menus =
                 vera.read_bool("SmoothOnlineMenus", self.smooth_online_menus);
             self.wide_main_menu = vera.read_bool("WideMainMenu", self.wide_main_menu);
+            self.campaign_wide_layout =
+                vera.read_bool("CampaignWideLayout", self.campaign_wide_layout);
+            self.campaign_faction_colors =
+                vera.read_bool("CampaignFactionColors", self.campaign_faction_colors);
+            self.campaign_wait_for_input =
+                vera.read_bool("CampaignWaitForInput", self.campaign_wait_for_input);
             self.group_credits_digits =
                 vera.read_bool("GroupCreditsDigits", self.group_credits_digits);
             self.skirmish_panel_map = vera.read_bool("SkirmishPanelMap", self.skirmish_panel_map);
@@ -1335,6 +1347,18 @@ impl RetailOptionsProfile {
                     format_bool(self.smooth_online_menus).to_string(),
                 ),
                 ("WideMainMenu", format_bool(self.wide_main_menu).to_string()),
+                (
+                    "CampaignWideLayout",
+                    format_bool(self.campaign_wide_layout).to_string(),
+                ),
+                (
+                    "CampaignFactionColors",
+                    format_bool(self.campaign_faction_colors).to_string(),
+                ),
+                (
+                    "CampaignWaitForInput",
+                    format_bool(self.campaign_wait_for_input).to_string(),
+                ),
                 (
                     "GroupCreditsDigits",
                     format_bool(self.group_credits_digits).to_string(),
@@ -1770,6 +1794,22 @@ impl RetailOptionsProfile {
     pub fn graphics_api(&self) -> GraphicsApi {
         self.graphics_api
     }
+
+    /// Use the widescreen campaign page when the display and artwork fit.
+    pub fn campaign_wide_layout(&self) -> bool {
+        self.campaign_wide_layout
+    }
+
+    /// Use fixed side colors for campaign objectives, messages and credits.
+    pub fn campaign_faction_colors(&self) -> bool {
+        self.campaign_faction_colors
+    }
+
+    /// Wait for a key or click on the completed offline campaign page.
+    pub fn campaign_wait_for_input(&self) -> bool {
+        self.campaign_wait_for_input
+    }
+
     /// Optional grouping for the player's sidebar money counter.
     pub fn group_credits_digits(&self) -> bool {
         self.group_credits_digits

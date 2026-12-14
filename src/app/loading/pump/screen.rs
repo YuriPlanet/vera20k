@@ -24,7 +24,16 @@ use crate::assets::asset_manager::AssetManager;
 use crate::render::loading_screen_chrome::LoadingScreenAtlas;
 use crate::rules::campaign_loading::CampaignScenarioNames;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CampaignButton {
+    Key(winit::keyboard::PhysicalKey),
+    Mouse(winit::event::MouseButton),
+    Touch(winit::event::DeviceId, u64),
+}
+
 pub(crate) struct LoadingScreen {
+    // A press used on the loading page can be released after installation.
+    consumed_buttons: Vec<CampaignButton>,
     /// The loading attempt, parked here between the loader's steps.
     attempt: Option<LoadingSession>,
     /// Advanced when a frame is presented with no attempt parked, and reset
@@ -35,13 +44,88 @@ pub(crate) struct LoadingScreen {
 impl Default for LoadingScreen {
     fn default() -> Self {
         Self {
+            consumed_buttons: Vec::new(),
             attempt: None,
             progress: LoadingProgressState::standard_skirmish(),
         }
     }
 }
 
+fn is_modifier_button(button: CampaignButton) -> bool {
+    use winit::keyboard::{KeyCode, PhysicalKey};
+    matches!(
+        button,
+        CampaignButton::Key(PhysicalKey::Code(
+            KeyCode::ShiftLeft
+                | KeyCode::ShiftRight
+                | KeyCode::ControlLeft
+                | KeyCode::ControlRight
+                | KeyCode::AltLeft
+                | KeyCode::AltRight
+                | KeyCode::SuperLeft
+                | KeyCode::SuperRight
+        ))
+    )
+}
+
 impl LoadingScreen {
+    /// Drop pending keyboard and mouse releases on focus loss; touch
+    /// contacts stay tracked until they end or are cancelled.
+    pub(crate) fn clear_campaign_focus_buttons(&mut self) {
+        self.consumed_buttons
+            .retain(|button| matches!(button, CampaignButton::Touch(..)));
+    }
+
+    /// A contact belongs to the screen that received its start. Leave an
+    /// older gesture with its mapper, even if it ends on the waiting page.
+    pub(crate) fn campaign_touch(&mut self, touch: &winit::event::Touch) -> bool {
+        use winit::event::TouchPhase;
+        let button = CampaignButton::Touch(touch.device_id, touch.id);
+        match touch.phase {
+            TouchPhase::Started => self.campaign_input(button, true, false, false),
+            TouchPhase::Moved => self.consumed_buttons.contains(&button),
+            TouchPhase::Ended | TouchPhase::Cancelled => {
+                self.consumed_buttons.contains(&button)
+                    && self.campaign_input(button, false, false, false)
+            }
+        }
+    }
+
+    /// Swallow the entire gesture, including repeats after the screen changes.
+    pub(crate) fn campaign_input(
+        &mut self,
+        button: CampaignButton,
+        pressed: bool,
+        synthetic: bool,
+        repeat: bool,
+    ) -> bool {
+        if let Some(index) = self.consumed_buttons.iter().position(|b| *b == button) {
+            if !pressed && !synthetic {
+                self.consumed_buttons.swap_remove(index);
+                log::debug!("Consumed campaign continue release");
+            }
+            return true;
+        }
+        let Some(super::LoadingStage::AwaitingCampaignInput { gate, .. }) =
+            self.attempt.as_mut().map(|s| &mut s.stage)
+        else {
+            return false;
+        };
+        if pressed && !synthetic && !repeat && !is_modifier_button(button) {
+            self.consumed_buttons.push(button);
+            if gate.presented && !gate.released {
+                gate.released = true;
+                let source = match button {
+                    CampaignButton::Key(_) => "keyboard",
+                    CampaignButton::Mouse(_) => "mouse",
+                    CampaignButton::Touch(..) => "touch",
+                };
+                log::debug!("Campaign continue accepted from {source}");
+            }
+        }
+        true
+    }
+
     /// Whether a loading attempt is parked here.
     pub(crate) fn is_loading(&self) -> bool {
         self.attempt.is_some()
