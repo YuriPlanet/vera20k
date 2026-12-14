@@ -434,5 +434,19 @@ pub(crate) fn dispatch_launcher_parent_result(
                 shell_layout,
             );
         }
+        LauncherParentResult::Profiles => {
+            persist_options_profile(config, settings);
+            crate::app::shell_play_profiles::open_play_profiles_page(
+                config.game_config(),
+                &renderer.gpu,
+                &mut frontend.chrome,
+                &mut frontend.main_menu,
+                &mut frontend.play_profiles,
+                dialogs,
+                shell_layout,
+                settings,
+                crate::app::play_profiles::PlayProfilesReturn::Options,
+            );
+        }
     }
 }

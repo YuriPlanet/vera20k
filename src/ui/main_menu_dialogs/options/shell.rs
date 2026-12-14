@@ -1071,6 +1071,9 @@ impl OptionsDialogState {
             | LauncherButton::InGameKeyboard => "GUI:Keyboard",
             LauncherButton::Exit(LauncherParentResult::Back) => "GUI:MainMenu",
             LauncherButton::Exit(LauncherParentResult::Mods) => crate::ui::mods_shell::TITLE_KEY,
+            LauncherButton::Exit(LauncherParentResult::Profiles) => {
+                crate::ui::play_profiles_shell::TITLE_KEY
+            }
             LauncherButton::Exit(LauncherParentResult::Terminal) => return Cow::Borrowed(""),
             LauncherButton::Category(Category::LauncherMain) => "VERA:Previous",
             LauncherButton::Category(category) => layout.page_heading(category),
@@ -1323,6 +1326,9 @@ impl OptionsDialogState {
             LauncherButton::ResetPlacementOffset => "VERA:ResetPlacementOffsetHelp",
             LauncherButton::Exit(LauncherParentResult::Mods) => {
                 crate::ui::mods_shell::BUTTON_HELP_KEY
+            }
+            LauncherButton::Exit(LauncherParentResult::Profiles) => {
+                crate::ui::play_profiles_shell::BUTTON_HELP_KEY
             }
             // The main menu's Esc box has no status line; the in-game
             // menu has.

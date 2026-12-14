@@ -146,6 +146,7 @@ pub mod app {
     }
 
     pub mod phobos_version;
+    pub mod play_profiles;
 
     pub mod presentation {
         pub mod sidebar_surface;

@@ -712,6 +712,8 @@ enum GuiScreen {
     /// The Mods page's name dialog (New Mod, Rename Mod), which focuses its
     /// edit when it opens.
     ModName,
+    /// The Play Profiles page's inline search / rename edit bar.
+    PlayProfiles,
 }
 
 #[cfg(target_os = "android")]
@@ -802,6 +804,11 @@ fn gui_screen(state: &AppState) -> Option<(GuiScreen, &vera20k_gui::Gui)> {
         InputLayer::Screen(ScreenPage::Wol) => Some((GuiScreen::WolPages, shell.gui())),
         InputLayer::Screen(ScreenPage::Mods) if state.frontend.mods.name_dialog().is_some() => {
             Some((GuiScreen::ModName, shell.gui()))
+        }
+        InputLayer::Screen(ScreenPage::PlayProfiles)
+            if state.frontend.play_profiles.shows_edit_box() =>
+        {
+            Some((GuiScreen::PlayProfiles, shell.gui()))
         }
         InputLayer::Screen(ScreenPage::LoadSavedGame) => Some((
             GuiScreen::LoadSavedGame,
@@ -1071,6 +1078,38 @@ fn gui_key(state: &mut AppState, code: Option<winit::keyboard::KeyCode>, text: O
                 code,
                 text,
             );
+        }
+        GuiScreen::PlayProfiles => {
+            if let Some(action) = crate::app::shell_play_profiles::handle_play_profiles_key(
+                &mut state.platform,
+                &state.config,
+                &state.renderer,
+                &mut state.shell_art,
+                &mut state.shell_layout,
+                &mut state.frontend.skirmish_shell_state,
+                &mut state.frontend.play_profiles,
+                &mut state.dialogs,
+                &mut state.process_assets,
+                &state.strings,
+                &mut state.settings,
+                code,
+                text,
+            ) {
+                crate::app::shell_play_profiles::finish_play_profiles_action(
+                    &state.platform,
+                    &state.renderer,
+                    &mut state.shell_art,
+                    &mut state.frontend.chrome,
+                    &mut state.frontend.main_menu,
+                    &mut state.frontend.play_profiles,
+                    &mut state.dialogs,
+                    &state.process_assets,
+                    &state.strings,
+                    &state.audio,
+                    &state.settings,
+                    action,
+                );
+            }
         }
     }
 }

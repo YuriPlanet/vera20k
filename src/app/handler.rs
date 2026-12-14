@@ -500,6 +500,49 @@ impl App {
             },
             ScreenPage::MovieList if left => Self::handle_movie_list_mouse(state, down),
             ScreenPage::Mods if left => Self::handle_mods_mouse(state, down),
+            ScreenPage::PlayProfiles if left => {
+                let rules = crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.chrome.shell_route(),
+                        state.frontend.chrome.screen(),
+                    ),
+                    &state.shell_rules,
+                    state.match_state.sim_runtime.rules(),
+                );
+                if let Some(action) = super::shell_play_profiles::handle_play_profiles_mouse(
+                    &mut state.platform,
+                    &state.config,
+                    &state.renderer,
+                    &mut state.shell_art,
+                    &mut state.frontend.chrome,
+                    &mut state.frontend.skirmish_shell_state,
+                    &mut state.frontend.play_profiles,
+                    &mut state.dialogs,
+                    &mut state.shell_layout,
+                    &state.match_state.input,
+                    rules,
+                    &mut state.process_assets,
+                    &state.strings,
+                    &mut state.audio.sfx_player,
+                    &mut state.settings,
+                    down,
+                ) {
+                    super::shell_play_profiles::finish_play_profiles_action(
+                        &state.platform,
+                        &state.renderer,
+                        &mut state.shell_art,
+                        &mut state.frontend.chrome,
+                        &mut state.frontend.main_menu,
+                        &mut state.frontend.play_profiles,
+                        &mut state.dialogs,
+                        &state.process_assets,
+                        &state.strings,
+                        &state.audio,
+                        &state.settings,
+                        action,
+                    );
+                }
+            }
             ScreenPage::Replays if left => Self::handle_replays_mouse(state, down),
             ScreenPage::Campaign if left => match down {
                 None => {
@@ -1338,6 +1381,7 @@ impl App {
                 | ScreenPage::MovieList
                 | ScreenPage::Replays
                 | ScreenPage::Mods
+                | ScreenPage::PlayProfiles
                 | ScreenPage::Campaign
                 | ScreenPage::LoadSavedGame
                 | ScreenPage::Skirmish
@@ -1482,6 +1526,38 @@ impl App {
                     &state.settings,
                 );
             }),
+            ScreenPage::PlayProfiles => {
+                if let Some(action) = super::shell_play_profiles::handle_play_profiles_key(
+                    &mut state.platform,
+                    &state.config,
+                    &state.renderer,
+                    &mut state.shell_art,
+                    &mut state.shell_layout,
+                    &mut state.frontend.skirmish_shell_state,
+                    &mut state.frontend.play_profiles,
+                    &mut state.dialogs,
+                    &mut state.process_assets,
+                    &state.strings,
+                    &mut state.settings,
+                    KeyCode::Escape,
+                    None,
+                ) {
+                    super::shell_play_profiles::finish_play_profiles_action(
+                        &state.platform,
+                        &state.renderer,
+                        &mut state.shell_art,
+                        &mut state.frontend.chrome,
+                        &mut state.frontend.main_menu,
+                        &mut state.frontend.play_profiles,
+                        &mut state.dialogs,
+                        &state.process_assets,
+                        &state.strings,
+                        &state.audio,
+                        &state.settings,
+                        action,
+                    );
+                }
+            }
             // VERA's campaign catalog closes on Escape; the retail campaign
             // page returns to Single Player.
             ScreenPage::Campaign if state.process_assets.client_campaigns().is_some() => {
@@ -1743,6 +1819,43 @@ impl App {
             state.frontend.chrome.screen(),
         );
         match screen {
+            ScreenPage::PlayProfiles => {
+                if pressed
+                    && let PhysicalKey::Code(code) = event.physical_key
+                    && (fresh_press || code != KeyCode::Escape)
+                    && let Some(action) = super::shell_play_profiles::handle_play_profiles_key(
+                        &mut state.platform,
+                        &state.config,
+                        &state.renderer,
+                        &mut state.shell_art,
+                        &mut state.shell_layout,
+                        &mut state.frontend.skirmish_shell_state,
+                        &mut state.frontend.play_profiles,
+                        &mut state.dialogs,
+                        &mut state.process_assets,
+                        &state.strings,
+                        &mut state.settings,
+                        code,
+                        event.text.as_deref(),
+                    )
+                {
+                    super::shell_play_profiles::finish_play_profiles_action(
+                        &state.platform,
+                        &state.renderer,
+                        &mut state.shell_art,
+                        &mut state.frontend.chrome,
+                        &mut state.frontend.main_menu,
+                        &mut state.frontend.play_profiles,
+                        &mut state.dialogs,
+                        &state.process_assets,
+                        &state.strings,
+                        &state.audio,
+                        &state.settings,
+                        action,
+                    );
+                }
+                return;
+            }
             ScreenPage::CoopScore => return crate::app::online_driver::coop_score_key(state, event),
             ScreenPage::Campaign if state.process_assets.client_campaigns().is_some() => {
                 if pressed
@@ -2286,6 +2399,13 @@ impl App {
                 &state.shell_layout,
                 lines,
             ),
+            ScreenPage::PlayProfiles => super::shell_play_profiles::handle_play_profiles_wheel(
+                &state.renderer.gpu,
+                &state.frontend.play_profiles,
+                &mut state.dialogs,
+                &state.shell_layout,
+                lines,
+            ),
             ScreenPage::Replays => super::shell_movies_credits::handle_replays_wheel(
                 &state.renderer,
                 &state.shell_layout,
@@ -2465,7 +2585,10 @@ impl App {
         sfx_player: &mut Option<SfxPlayer>,
     ) -> Option<Instant> {
         match crate::app::input::precedence::route_page(frontend, saved_games, movies) {
-            ScreenPage::MovieList | ScreenPage::Mods | ScreenPage::Replays => {
+            ScreenPage::MovieList
+            | ScreenPage::Mods
+            | ScreenPage::PlayProfiles
+            | ScreenPage::Replays => {
                 super::shell_movies_credits::poll_family_list(window, dialogs)
             }
             // A mission catalog's or Ares's list, which shows no emblem.
@@ -3924,16 +4047,22 @@ impl ApplicationHandler for App {
                 if active {
                     state.platform.refresh_pointer_in_client();
                     state.platform.apply_cursor_confinement();
-                    // Back from the folder, perhaps with a new mod in it.
-                    let on_mods_page = crate::app::input::precedence::route_page(
+                    // Back from the folder, perhaps with a new mod or Play Profile in it.
+                    let route_page = crate::app::input::precedence::route_page(
                         &state.frontend,
                         &state.saved_games,
                         &state.movies,
-                    ) == ScreenPage::Mods;
+                    );
                     super::shell_mods::refresh_mods_page(
                         state.config.game_config(),
-                        on_mods_page,
+                        route_page == ScreenPage::Mods,
                         &mut state.frontend.mods,
+                        &mut state.dialogs,
+                    );
+                    super::shell_play_profiles::refresh_play_profiles_page(
+                        state.config.game_config(),
+                        route_page == ScreenPage::PlayProfiles,
+                        &mut state.frontend.play_profiles,
                         &mut state.dialogs,
                     );
                 }

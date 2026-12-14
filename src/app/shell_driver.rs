@@ -801,7 +801,8 @@ impl App {
             Some(
                 result @ (LauncherParentResult::Back
                 | LauncherParentResult::Keyboard
-                | LauncherParentResult::Mods),
+                | LauncherParentResult::Mods
+                | LauncherParentResult::Profiles),
             ) => {
                 state.frontend.main_menu.set_options_dialog(Some(dialog));
                 Self::leave_shell_dialog(state, ShellSlideKind::Options, move |state| {
@@ -919,7 +920,9 @@ impl App {
         result: LauncherParentResult,
     ) {
         frontend.main_menu.set_options_reopen_at(match result {
-            LauncherParentResult::Keyboard | LauncherParentResult::Mods => frontend
+            LauncherParentResult::Keyboard
+            | LauncherParentResult::Mods
+            | LauncherParentResult::Profiles => frontend
                 .main_menu
                 .options_dialog()
                 .map(|dialog| dialog.category()),
@@ -3592,6 +3595,19 @@ impl App {
                     &mut state.audio.sfx_player,
                     sounds,
                 );
+                if outcome == super::shell_skirmish::GameOptionsMouseResult::OpenProfiles {
+                    super::shell_play_profiles::open_play_profiles_page(
+                        state.config.game_config(),
+                        &state.renderer.gpu,
+                        &mut state.frontend.chrome,
+                        &mut state.frontend.main_menu,
+                        &mut state.frontend.play_profiles,
+                        &mut state.dialogs,
+                        &state.shell_layout,
+                        &state.settings,
+                        crate::app::play_profiles::PlayProfilesReturn::Skirmish,
+                    );
+                }
                 return outcome != super::shell_skirmish::GameOptionsMouseResult::NotHandled;
             }
             Some(SkirmishShellDialog::SeedBrowser) => match down {

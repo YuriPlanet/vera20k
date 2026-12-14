@@ -1734,6 +1734,8 @@ pub enum LauncherParentResult {
     /// profile is written before it opens, since Use This Mod leaves the game
     /// from there.
     Mods,
+    /// VERA's own: the Play Profiles page, a child of the dialog as Mods is.
+    Profiles,
     Terminal,
 }
 
