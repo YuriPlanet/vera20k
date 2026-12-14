@@ -172,7 +172,7 @@ export function createAuthAndPlayerModals(deps: AuthAndPlayerModalsDeps) {
             <div class="font-bold text-white text-sm">${esc(localizeRoomTitle(w.name, w.nameZh, w.nameDe))}</div>
             ${w.rawMapName ? `<div class="flex justify-between text-[#96bce6]"><span>${esc(L('Map', '地图', 'Karte', 'แผนที่', 'Bản đồ'))}</span><span class="font-mono text-white">${esc(w.rawMapName)}</span></div>` : ''}
             <div class="flex justify-between text-[#96bce6]"><span>${esc(L('Relay Ticket', '中继票据', 'Relay-Ticket', 'ตั๋วรีเลย์', 'Vé Relay'))}</span><span class="font-mono text-white">${esc(L('Protocol v4 WatchGrant', '协议 v4 WatchGrant', 'Protokoll v4 WatchGrant', 'โปรโตคอล v4 WatchGrant', 'Giao thức v4 WatchGrant'))}</span></div>
-            <div class="flex justify-between text-[#96bce6]"><span>${esc(L('Delay', '延迟', 'Verzögerung', 'ดีเลย์', 'Độ trễ'))}</span><span class="font-mono text-white">${w.delaySeconds === 0 ? '0s' : `${w.delaySeconds ?? 120}s`}</span></div>
+            <div class="flex justify-between text-[#96bce6]"><span>${esc(L('Delay', '延迟', 'Verzögerung', 'ดีเลย์', 'Độ trễ'))}</span><span class="font-mono text-white">${(w.delaySeconds ?? 0) === 0 ? '0s' : `${w.delaySeconds}s`}</span></div>
           </div>
           <div class="flex items-center justify-end gap-2">
             <button id="wm-close-btn" class="btn-steel h-8 px-4 rounded-[2px] uppercase cursor-pointer">${esc(tr().modals.close)}</button>

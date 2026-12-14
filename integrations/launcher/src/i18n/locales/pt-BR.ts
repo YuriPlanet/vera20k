@@ -151,7 +151,7 @@ export const PT_BR_LOCALE: ExtraLocaleBundle = {
       inQueue: 'Jogadores na fila',
       searchingCount: (n) => `${n} buscando`,
       streamDelay: 'Atraso da transmissão para espectadores',
-      delayRanked: '120s (Ranqueada)',
+      delayRanked: 'Ao vivo (0s)',
     },
     watch: {
       title: 'ASSISTIR PARTIDAS AO VIVO',

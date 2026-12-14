@@ -365,9 +365,6 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
   if (r.options.bans.stolenTech) activeExtraRoomTags.push(t.banNoStolenTech);
   if (r.options.superweaponLimit >= 2) activeExtraRoomTags.push(`${t.superweaponLimit} ${r.options.superweaponLimit}`);
   if (r.options.upgradeCrateLimit >= 2) activeExtraRoomTags.push(`${t.upgradeCrateLimit} ${r.options.upgradeCrateLimit}`);
-  if (r.watching !== 'live') {
-    activeExtraRoomTags.push(`${t.watchingLabel}: ${r.watching === 'delayed' ? t.watchDelayed : t.watchOff}`);
-  }
   if (r.options.terrainDeformation) activeExtraRoomTags.push(t.optTerrainDeform);
   if (r.options.buildingQueue) activeExtraRoomTags.push(t.optBuildingQueue);
   if (roomMode.observers_allowed && !r.allowSpectators) activeExtraRoomTags.push(L('No Spectators', '禁观战', 'Keine Zuschauer', 'ห้ามผู้ชม', 'Cấm khán giả'));
@@ -829,14 +826,6 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
                     .join('')}
                 </select>
               </label>
-              <label class="sm:col-span-2 flex items-center justify-between gap-2 min-w-0 text-[#8cb4de]">
-                <span class="truncate">${esc(t.watchingLabel)}</span>
-                <select id="room-watching-sel" ${!isHost ? 'disabled' : ''} class="inline-select h-6 pl-1.5 text-xs text-white cursor-pointer shrink-0 ${!isHost ? 'opacity-50' : ''}">
-                  <option value="live" ${r.watching === 'live' ? 'selected' : ''}>${esc(t.watchLive)}</option>
-                  <option value="delayed" ${r.watching === 'delayed' ? 'selected' : ''}>${esc(t.watchDelayed)}</option>
-                  <option value="off" ${r.watching === 'off' ? 'selected' : ''}>${esc(t.watchOff)}</option>
-                </select>
-              </label>
             </div>
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1 pt-0.5">
               ${renderRoomSwitch('data-opt-toggle="terrainDeformation"', t.optTerrainDeform, r.options.terrainDeformation, !isHost)}
@@ -1051,14 +1040,6 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
         if (liveRoom && !isHost) return;
         state.activeRoom.options.upgradeCrateLimit = normalizeUpgradeCrateLimit(sel.value);
         rememberRules({ upgradeCrateLimit: r.options.upgradeCrateLimit });
-        state.activeRoom.revision++;
-        ctx.renderAll();
-        syncAfterRoomEdit(false);
-        return;
-      }
-      if (sel.id === 'room-watching-sel') {
-        if (liveRoom && !isHost) return;
-        state.activeRoom.watching = sel.value;
         state.activeRoom.revision++;
         ctx.renderAll();
         syncAfterRoomEdit(false);
@@ -1409,6 +1390,7 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
       if (target.closest('[data-room-allow-spec]')) {
         if ((liveRoom && !isHost) || !roomMode.observers_allowed) return;
         state.activeRoom.allowSpectators = !state.activeRoom.allowSpectators;
+        state.activeRoom.watching = state.activeRoom.allowSpectators ? 'live' : 'off';
         state.activeRoom.revision++;
         ctx.renderAll();
         syncAfterRoomEdit(false);

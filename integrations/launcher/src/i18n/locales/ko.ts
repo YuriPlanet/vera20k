@@ -151,7 +151,7 @@ export const KO_LOCALE: ExtraLocaleBundle = {
       inQueue: '대기 중인 플레이어',
       searchingCount: (n) => `${n}명 검색 중`,
       streamDelay: '관전 스트림 지연',
-      delayRanked: '120초 (랭크전)',
+      delayRanked: '실시간 (0초)',
     },
     watch: {
       title: '실시간 경기 관전',
