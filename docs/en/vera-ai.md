@@ -325,9 +325,10 @@ fall between two of those think together on the next one.
   Harriers and Black Eagles where their bombs do the most and anti-aircraft
   fire is weak (VERA AI's anti-aircraft units step back from a slower flier
   that bombs the ground, such as a Kirov, when it comes over them, and fire
-  on from their reach, `KiteAir=`), and sends Terror Drones after enemy vehicles and miners. It
-  counts the defenses that stop when it breaks the power plants feeding
-  them (`PowerTargets=`). A building its land army has twice failed to get
+  on from their reach, `KiteAir=`), and sends Terror Drones after enemy
+  vehicles and miners. It counts the defenses that stop when it breaks the
+  power plants feeding them (`PowerTargets=`). A building its land army
+  has twice failed to get
   at, such as a naval yard out in the water, is left to its fliers, ships
   and transports. It weighs the enemy units it saw lately about each target
   and the way there, so its attacks go for the weakly held parts of the

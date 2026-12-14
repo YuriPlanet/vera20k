@@ -804,9 +804,6 @@ impl<'a> AiRules<'a> {
 mod tests {
     use super::*;
 
-    /// Finishing the crossings under way is VERA AI's: the historical
-    /// commanders keep their ferries as they were, so their replays and saves
-    /// stay as they were.
     /// Stepping back from slow fliers is VERA AI's: the historical
     /// commanders keep their anti-aircraft as they were, so their replays
     /// and saves stay as they were.
@@ -831,6 +828,9 @@ mod tests {
         );
     }
 
+    /// Finishing the crossings under way is VERA AI's: the historical
+    /// commanders keep their ferries as they were, so their replays and saves
+    /// stay as they were.
     #[test]
     fn finish_crossings_is_on_for_vera_ai_only() {
         assert!(!BrainTuning::default().finish_crossings);
