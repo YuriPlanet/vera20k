@@ -91,7 +91,7 @@ class CapabilityRegistryTests(unittest.TestCase):
             with self.subTest(member=member):
                 with (ROOT / member / "Cargo.toml").open("rb") as handle:
                     features = tomllib.load(handle).get("features", {})
-                self.assertEqual({"phobos", "verax"}.intersection(features), set())
+                self.assertEqual({"phobos"}.intersection(features), set())
 
     def test_capability_names_are_unique_and_combination_names_known(self):
         names = [spec.name for spec in CAPABILITIES]

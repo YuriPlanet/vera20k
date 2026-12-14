@@ -21,7 +21,6 @@ use crate::sim::cell_kernel::nearest_cell_object_from;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::docking::bunker_link;
 use crate::sim::entity_store::EntityStore;
-#[cfg(all(test, tests_sim_c_g))]
 use crate::sim::intern::StringInterner;
 use crate::sim::movement;
 use crate::sim::movement::ScatterFlags;
@@ -76,7 +75,6 @@ pub struct BunkerRuntime {
 
 impl BunkerRuntime {
     /// The install machine's state; production reads only the transitions.
-    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn state(&self) -> BunkerState {
         self.state
     }
@@ -193,12 +191,16 @@ pub(crate) fn update_bunker(
                 building_id,
                 unit_id,
             ) {
-                if let Some(f) = install_facing(
-                    &sim.substrate.entities,
-                    sim.map.resolved_terrain.as_ref(),
-                    building_id,
-                    unit_id,
-                ) {
+                // Phobos 0x459069: a discrete centre cell needs no turn toward
+                // the building; 0x4590EF is the state write below.
+                if !has_odd_foundation(&sim.substrate.entities, &sim.interner, rules, building_id)
+                    && let Some(f) = install_facing(
+                        &sim.substrate.entities,
+                        sim.map.resolved_terrain.as_ref(),
+                        building_id,
+                        unit_id,
+                    )
+                {
                     turn_unit(&sim.session, &mut sim.substrate, unit_id, f);
                 }
                 set_state(&mut sim.substrate, building_id, BunkerState::TurnToBuilding);
@@ -206,7 +208,20 @@ pub(crate) fn update_bunker(
         }
         // State 2 (0x00459101..0x004591D5).
         BunkerState::TurnToBuilding => {
-            if !is_turning(&sim.substrate.entities, sim.session.binary_frame(), unit_id) {
+            if has_odd_foundation(&sim.substrate.entities, &sim.interner, rules, building_id) {
+                // Phobos 0x459101: with a discrete centre cell, once the unit
+                // has stopped, face it South and enter RotateInBunker (state 4)
+                // directly instead of force-tracking it to a sub-cell point.
+                let moving = sim
+                    .substrate
+                    .entities
+                    .get(unit_id)
+                    .is_some_and(|unit| movement::motion_query::is_moving(unit) == Some(true));
+                if !moving {
+                    turn_unit(&sim.session, &mut sim.substrate, unit_id, SOUTH_FACING);
+                    set_state(&mut sim.substrate, building_id, BunkerState::TurnSouth);
+                }
+            } else if !is_turning(&sim.substrate.entities, sim.session.binary_frame(), unit_id) {
                 start_install_force_track(
                     sim.playfield_bounds(),
                     sim.playfield_size_height(),
@@ -323,6 +338,23 @@ fn bunker_partner(entities: &EntityStore, building_id: u64) -> Option<u64> {
         .get(partner)
         .is_some_and(|unit| unit.category() == EntityCategory::Unit)
         .then_some(partner)
+}
+
+/// Phobos' discrete-centre-cell branch: a tank bunker whose foundation width
+/// is odd uses the foundation centre as its docking coordinate and never
+/// forces the unit onto a track point or turns it toward the building.
+/// Only Phobos fixes odd foundations; stock YR assumes an even width.
+pub(crate) fn has_odd_foundation(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    rules: &RuleSet,
+    building_id: u64,
+) -> bool {
+    rules.phobos()
+        && entities
+            .get(building_id)
+            .and_then(|building| interner.object_type(building.type_ref(), rules))
+            .is_some_and(|object| crate::sim::ai_base_site::foundation_size(object).0 % 2 != 0)
 }
 
 fn set_state(substrate: &mut ObjectSubstrate, building_id: u64, state: BunkerState) {
@@ -460,7 +492,10 @@ fn start_install_force_track(
         building_status.on_bridge(),
         resolved_terrain.as_ref(),
     );
-    let Some(current) = substrate.entities.body_facing_current(unit_id, binary_frame) else {
+    let Some(current) = substrate
+        .entities
+        .body_facing_current(unit_id, binary_frame)
+    else {
         return;
     };
     let track = match ((u32::from(current) >> 7) + 1) & 0x1FE {
@@ -504,13 +539,26 @@ mod tests {
     }
 
     fn rules_with_foundation(foundation: &str) -> RuleSet {
+        rules_with_foundation_general(foundation, "")
+    }
+
+    fn rules_with_foundation_general(foundation: &str, general: &str) -> RuleSet {
+        rules_with_foundation_general_extra(foundation, general, "")
+    }
+
+    fn rules_with_foundation_general_extra(
+        foundation: &str,
+        general: &str,
+        building_extra: &str,
+    ) -> RuleSet {
         RuleSet::from_ini_with_fixed_art_for_test(
-            &crate::rules::ini_parser::IniFile::from_str(
-                "[VehicleTypes]\n0=TANK\n\n[InfantryTypes]\n\n[AircraftTypes]\n\n\
-             [BuildingTypes]\n0=NATBNK\n\n\
-             [TANK]\nStrength=400\nArmor=heavy\nSpeed=6\nBunkerable=yes\nPrimary=120mm\n\n\
-             [NATBNK]\nStrength=1000\nArmor=heavy\nBunker=yes\n",
-            ),
+            &crate::rules::ini_parser::IniFile::from_str(&format!(
+                "[General]\n{general}\
+                 [VehicleTypes]\n0=TANK\n\n[InfantryTypes]\n\n[AircraftTypes]\n\n\
+                 [BuildingTypes]\n0=NATBNK\n\n\
+                 [TANK]\nStrength=400\nArmor=heavy\nSpeed=6\nBunkerable=yes\nPrimary=120mm\n\n\
+                 [NATBNK]\nStrength=1000\nArmor=heavy\nBunker=yes\n{building_extra}\n",
+            )),
             &crate::rules::ini_parser::IniFile::from_str(&format!(
                 "[NATBNK]\nFoundation={foundation}\n"
             )),
@@ -597,7 +645,16 @@ mod tests {
     }
 
     fn prepared_bunker_with_tank_at(rx: u16, ry: u16) -> (Simulation, RuleSet) {
-        let rules = rules_with_foundation("2x2");
+        prepared_bunker_with_tank_at_foundation(rx, ry, "2x2", "")
+    }
+
+    fn prepared_bunker_with_tank_at_foundation(
+        rx: u16,
+        ry: u16,
+        foundation: &str,
+        general: &str,
+    ) -> (Simulation, RuleSet) {
+        let rules = rules_with_foundation_general(foundation, general);
         let mut sim = Simulation::new();
         spawn_bunker(&mut sim.substrate.entities, &mut sim.interner, 2);
         sim.substrate
@@ -606,7 +663,7 @@ mod tests {
             .unwrap()
             .seldom
             .type_facts
-            .set_foundation_for_test("2x2".into());
+            .set_foundation_for_test(foundation.into());
         assert!(matches!(sim.reveal(2), RevealOutcome::Revealed { .. }));
         spawn_tank_on(&mut sim.substrate.entities, &mut sim.interner, 1, rx, ry);
         (sim, rules)
@@ -649,7 +706,10 @@ mod tests {
             BunkerState::TrackStep
         );
         let (unit, unit_status) = sim.substrate.entities.get_with_status(1).unwrap();
-        assert_eq!(object_get_coords(unit, unit_status.on_bridge(), None), centre);
+        assert_eq!(
+            object_get_coords(unit, unit_status.on_bridge(), None),
+            centre
+        );
         assert_eq!(unit.navigation.nav_com(), None);
         assert_eq!(
             unit.locomotor
@@ -708,6 +768,93 @@ mod tests {
         assert_eq!(
             sim.substrate.entities.get(1).unwrap().bunker.link(),
             BunkerLink::None
+        );
+    }
+
+    /// Phobos divides the install turn/force-track by foundation parity: an odd
+    /// width uses the centre cell, so state 1 does not turn the body and state 2
+    /// skips Force_Track, faces South and enters state 4 once stopped.
+    #[test]
+    fn odd_foundation_skips_the_turn_and_the_force_track() {
+        let (mut sim, rules) =
+            prepared_bunker_with_tank_at_foundation(11, 11, "3x3", "BunkerStateUpdateDelay=5");
+        assert!(rules.phobos());
+        {
+            let (_, body_facing) = sim.substrate.entities.get_mut_with_body_facing(1).unwrap();
+            *body_facing = movement::FacingClass::new(0x1234, -1);
+        }
+        prepare_install(&mut sim.substrate, 2, BunkerState::ClearWait);
+
+        update_bunker(&mut sim, &rules, None, 2, &mut FrameEffects::default());
+
+        assert_eq!(
+            rt(&sim.substrate.entities, 2).state(),
+            BunkerState::TurnToBuilding
+        );
+        assert_eq!(
+            sim.substrate
+                .entities
+                .body_facing_current(1, sim.session.binary_frame())
+                .unwrap(),
+            0x1234,
+            "the discrete centre cell needs no turn toward the building"
+        );
+
+        update_bunker(&mut sim, &rules, None, 2, &mut FrameEffects::default());
+
+        assert_eq!(
+            rt(&sim.substrate.entities, 2).state(),
+            BunkerState::TurnSouth
+        );
+        assert_eq!(
+            sim.substrate
+                .entities
+                .body_facing_current(1, sim.session.binary_frame())
+                .unwrap(),
+            SOUTH_FACING
+        );
+        assert!(
+            movement::track_head::committed_track_head(sim.substrate.entities.get(1).unwrap())
+                .is_none(),
+            "an odd foundation must not force-track the unit to a sub-cell point"
+        );
+    }
+
+    /// Phobos 0x44C976 hooks the plain Mission_Repair return. While a tank
+    /// bunker is between Idle and Bunkered the return is the building's
+    /// `BunkerStateUpdateDelay` or the global one; Idle keeps native 15.
+    #[test]
+    fn bunker_update_delay_applies_only_while_installing() {
+        use super::super::building_dock::mission_repair;
+
+        let (mut sim, rules) =
+            prepared_bunker_with_tank_at_foundation(11, 11, "2x2", "BunkerStateUpdateDelay=5");
+        assert!(rules.phobos());
+        prepare_install(&mut sim.substrate, 2, BunkerState::ClearWait);
+        assert_eq!(
+            mission_repair(&mut sim, &rules, 2, None, &mut FrameEffects::default()),
+            Some(5)
+        );
+
+        let (mut idle_sim, rules) =
+            prepared_bunker_with_tank_at_foundation(20, 20, "2x2", "BunkerStateUpdateDelay=5");
+        prepare_install(&mut idle_sim.substrate, 2, BunkerState::Idle);
+        assert_eq!(
+            mission_repair(&mut idle_sim, &rules, 2, None, &mut FrameEffects::default()),
+            Some(15),
+            "a unit that has not arrived leaves the state Idle, which keeps native 15"
+        );
+
+        let rules = rules_with_foundation_general_extra(
+            "2x2",
+            "BunkerStateUpdateDelay=5",
+            "BunkerStateUpdateDelay=7",
+        );
+        prepare_install(&mut sim.substrate, 2, BunkerState::TurnToBuilding);
+        assert_eq!(
+            mission_repair(&mut sim, &rules, 2, None, &mut FrameEffects::default()),
+            Some(7),
+            "a BuildingType value overrides the global delay"
         );
     }
 
@@ -1435,11 +1582,7 @@ mod tests {
         );
         assert_eq!(rt(&sim.substrate.entities, 2).state, BunkerState::TurnSouth);
         assert_eq!(
-            sim.substrate
-                .entities
-                .body_facing(1)
-                .unwrap()
-                .destination(),
+            sim.substrate.entities.body_facing(1).unwrap().destination(),
             SOUTH_FACING
         );
 

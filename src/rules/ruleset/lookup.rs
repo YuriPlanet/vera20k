@@ -1512,6 +1512,18 @@ impl RuleSet {
         self.fixes_original_bugs()
     }
 
+    /// Whether an infantryman's Clear also resets his cell's infantry owner
+    /// once the cell's last infantryman has left (a per-cell count), as
+    /// Phobos's `CellExt::InfantryCount` (hooks `0x52182A`, `0x5218C2`):
+    /// under [`Self::fixes_original_bugs`] alone, as neither Ares nor NPatch
+    /// fixes it. Natively `0x005218C8` resets it only once sub-cells 2..4
+    /// (`0x1C`) are clear, which a tree's own bits never are, so after one
+    /// man crossed a tree's cell no other House's infantry may enter it.
+    #[inline]
+    pub fn counts_cell_infantry_for_owner_reset(&self) -> bool {
+        self.fixes_original_bugs()
+    }
+
     /// Whether an Amphibious, AmphibiousCrusher, AmphibiousDestroyer or
     /// WaterBeach MovementZone floats after a chrono warp onto water, as
     /// Ares's `TeleportLocomotionClass_UnfreezeObject_SinkOrSwim` (`1005D420`,

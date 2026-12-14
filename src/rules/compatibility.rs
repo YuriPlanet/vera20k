@@ -6,17 +6,17 @@
 //! catalogs added later belong to the retained Rules registry, not a second
 //! mutable policy on RuleSet or Simulation.
 //!
-//! The capabilities are orthogonal: Phobos, NPatch and VeraX compile
-//! independently and combine freely, so every combination needs its own wire
-//! variant. A feature added under one capability must keep working when the
-//! others are compiled in — the modes differ in what they read, never in
-//! whether a feature is available.
+//! The capabilities were orthogonal: Phobos, NPatch and the retired VeraX
+//! namespace compiled independently and combined freely, so every combination
+//! has its own wire variant. A feature added under one capability must keep
+//! working when the others are compiled in — the modes differ in what they
+//! read, never in whether a feature is available.
 //!
 //! Ares, NPatch and its NPExt bug-fix chains are per-game switches now
-//! (`RuleSet::ares`, `RuleSet::npatch`): every build carries their code, so
-//! they are not build capabilities. Their variants stay, so a save from an
-//! `ares` or `npatch` build still reads and is refused; no build records
-//! them any more.
+//! (`RuleSet::ares`, `RuleSet::npatch`), and VeraX was folded into the default
+//! engine: every build carries their code, so none of them is a build
+//! capability. Their variants stay, so a save from an `ares`, `npatch` or
+//! `verax` build still reads and is refused; no build records them any more.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum RulesCompatibility {
@@ -41,11 +41,11 @@ pub enum RulesCompatibility {
 
 impl Default for RulesCompatibility {
     fn default() -> Self {
-        // NPatch is a per-game switch now (`rules::npatch_switch`), like Ares:
-        // every build carries its code, so it is not a build capability. The
-        // variants below stay for saves a build with the old `npatch` feature
-        // wrote.
-        Self::from_capabilities(false, super::PHOBOS_ENABLED, false, super::VERAX_ENABLED)
+        // Ares and NPatch are per-game switches now (`rules::ares_switch`,
+        // `rules::npatch_switch`), and VeraX was folded into the engine: every
+        // build carries their code, so none of them is a build capability. The
+        // variants stay for saves older builds wrote.
+        Self::from_capabilities(false, super::PHOBOS_ENABLED, false, false)
     }
 }
 
@@ -121,7 +121,8 @@ impl RulesCompatibility {
         )
     }
 
-    /// Whether this recorded mode includes the VeraX capability.
+    /// Whether this recorded mode includes the retired VeraX capability (only a
+    /// build from before VeraX was folded into the engine records it).
     pub const fn has_verax(self) -> bool {
         matches!(
             self,

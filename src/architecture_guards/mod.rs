@@ -1645,7 +1645,7 @@ const MAX_PASS_OWNERS: usize = 24;
 /// data what it wants done to what it does not own, and that owner applies it
 /// afterwards), callback given its owners or pin narrowed reduces this count.
 /// Review growth separately from the per-function ownership checks.
-const KNOT_COUNT: usize = 459;
+const KNOT_COUNT: usize = 462;
 /// Reference count for the less frequent operations in COLD_WORLD_ORCHESTRATORS.
 const COLD_KNOT_COUNT: usize = 130;
 

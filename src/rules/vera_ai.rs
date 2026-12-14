@@ -120,6 +120,11 @@ pub struct BrainTuning {
     /// next to the rest of the force and turns to what is left; else each
     /// spreads its fire over the other side by health.
     pub focus_fire: bool,
+    /// As it weighs a fight, each side's fire counts by the `Firepower=` and
+    /// `ROF=` its house plays with, as its difficulty and country set them
+    /// (`vera_commander::model::ratio`). Off in the stable profile; on for
+    /// the selectable VERA AI (`vera_ai_adaptive.ini`).
+    pub house_fire: bool,
     /// Credits past which its barracks build infantry whatever share of the
     /// army infantry already is; 0: never.
     pub rich_infantry_credits: i32,
@@ -166,6 +171,21 @@ pub struct BrainTuning {
     /// its army and none taken from an attack under way. 0: none. Off in
     /// the stable profile; on for the selectable VERA AI.
     pub air_guard_percent: i32,
+    /// While an enemy that may build a spy could have one, the most units
+    /// that see through disguises (`DetectDisguise=`: attack dogs, Yuri
+    /// Clones) it keeps home, apart from its army, covering its key
+    /// buildings (battle lab, war factories, barracks, refineries) and the
+    /// ways in; 0: no watch.
+    pub spy_watch: i32,
+    /// The most its watchers may be worth, in percent of its army's worth
+    /// (at least two watchers).
+    pub spy_watch_percent: i32,
+    /// The frame from which it watches for spies without having seen an
+    /// enemy battle lab or spy.
+    pub spy_watch_frames: i32,
+    /// Credits from which it builds a watcher for any post; below them only
+    /// for the far sides of its key buildings.
+    pub spy_watch_credits: i32,
     /// The frame from which a base with its first refineries and a war
     /// factory wants a radar, and the frame from which it wants a battle
     /// lab, while it has money to spare.
@@ -174,6 +194,11 @@ pub struct BrainTuning {
     /// Its transports cross only with a landing force that outweighs the
     /// enemy it knows near the landing by `attack_percent`.
     pub ferry_odds: bool,
+    /// Transports already under way when nothing is left over the water go
+    /// on to their landing and unload, and a trip under way keeps its landing
+    /// place. Off in the stable profile; on for the selectable VERA AI
+    /// (`vera_ai_adaptive.ini`).
+    pub finish_crossings: bool,
     /// Infantry boards its carriers that fire with it aboard (a Battle
     /// Fortress, an IFV) where that adds to the army's edge, and it builds
     /// and weighs those carriers with the infantry they would carry.
@@ -316,6 +341,7 @@ impl Default for BrainTuning {
             prior_enemy: Vec::new(),
             enemy_spend_percent: 60,
             focus_fire: true,
+            house_fire: false,
             rich_infantry_credits: 5000,
             power_targets: true,
             mend_bridges: true,
@@ -329,9 +355,14 @@ impl Default for BrainTuning {
             guard_percent: 100,
             home_guard_percent: 0,
             air_guard_percent: 0,
+            spy_watch: 0,
+            spy_watch_percent: 25,
+            spy_watch_frames: 5400,
+            spy_watch_credits: 1000,
             radar_frames: 4500,
             lab_frames: 9000,
             ferry_odds: true,
+            finish_crossings: false,
             fill_carriers: true,
             air_drops: false,
             drop_lessons: true,
@@ -395,6 +426,7 @@ impl BrainTuning {
                 .unwrap_or_default(),
             enemy_spend_percent: int("EnemySpendPercent", default.enemy_spend_percent).max(0),
             focus_fire: section.read_bool("FocusFire", default.focus_fire),
+            house_fire: section.read_bool("HouseFire", default.house_fire),
             rich_infantry_credits: int("RichInfantryCredits", default.rich_infantry_credits).max(0),
             power_targets: section.read_bool("PowerTargets", default.power_targets),
             mend_bridges: section.read_bool("MendBridges", default.mend_bridges),
@@ -408,9 +440,14 @@ impl BrainTuning {
             guard_percent: int("GuardPercent", default.guard_percent).max(0),
             home_guard_percent: int("HomeGuardPercent", default.home_guard_percent).max(0),
             air_guard_percent: int("AirGuardPercent", default.air_guard_percent).max(0),
+            spy_watch: int("SpyWatch", default.spy_watch).max(0),
+            spy_watch_percent: int("SpyWatchPercent", default.spy_watch_percent).max(0),
+            spy_watch_frames: int("SpyWatchFrames", default.spy_watch_frames).max(0),
+            spy_watch_credits: int("SpyWatchCredits", default.spy_watch_credits).max(0),
             radar_frames: int("RadarFrames", default.radar_frames).max(0),
             lab_frames: int("LabFrames", default.lab_frames).max(0),
             ferry_odds: section.read_bool("FerryOdds", default.ferry_odds),
+            finish_crossings: section.read_bool("FinishCrossings", default.finish_crossings),
             fill_carriers: section.read_bool("FillCarriers", default.fill_carriers),
             air_drops: section.read_bool("AirDrops", default.air_drops),
             drop_lessons: section.read_bool("DropLessons", default.drop_lessons),
@@ -713,6 +750,20 @@ impl<'a> AiRules<'a> {
 mod tests {
     use super::*;
 
+    /// Finishing the crossings under way is VERA AI's: the historical
+    /// commanders keep their ferries as they were, so their replays and saves
+    /// stay as they were.
+    #[test]
+    fn finish_crossings_is_on_for_vera_ai_only() {
+        assert!(!BrainTuning::default().finish_crossings);
+        assert!(!VeraAiRules::built_in().brain_tuning().finish_crossings);
+        assert!(
+            VeraAiRules::adaptive_settings(None)
+                .brain_tuning()
+                .finish_crossings
+        );
+    }
+
     #[test]
     fn vera_seat_respects_the_complete_benchmark_override() {
         let custom =
@@ -820,6 +871,52 @@ mod tests {
             VeraAiRules::adaptive_settings(None)
                 .brain_tuning()
                 .para_drops
+        );
+    }
+
+    /// Weighing each side's fire by its house is VERA AI's: the historical
+    /// commanders keep weighing every house alike, so their replays and
+    /// saves stay as they were.
+    #[test]
+    fn house_fire_is_on_for_vera_ai_only() {
+        assert!(!BrainTuning::default().house_fire);
+        assert!(!VeraAiRules::built_in().brain_tuning().house_fire);
+        assert!(
+            VeraAiRules::adaptive_settings(None)
+                .brain_tuning()
+                .house_fire
+        );
+        assert!(
+            !VeraAiRules::from_text("[VeraAIBrain]\nHouseFire=no\n")
+                .brain_tuning()
+                .house_fire
+        );
+    }
+
+    /// The watch against enemy spies is VERA AI's: the historical commanders
+    /// keep it off, so their replays and saves stay as they were.
+    #[test]
+    fn spy_watch_is_on_for_vera_ai_only() {
+        assert_eq!(BrainTuning::default().spy_watch, 0);
+        assert_eq!(VeraAiRules::built_in().brain_tuning().spy_watch, 0);
+        assert_eq!(
+            VeraAiRules::adaptive_settings(None)
+                .brain_tuning()
+                .spy_watch,
+            12
+        );
+        let negative = VeraAiRules::from_text(
+            "[VeraAIBrain]\nSpyWatch=-2\nSpyWatchPercent=-10\nSpyWatchFrames=-5\nSpyWatchCredits=-1\n",
+        );
+        let tuning = negative.brain_tuning();
+        assert_eq!(
+            (
+                tuning.spy_watch,
+                tuning.spy_watch_percent,
+                tuning.spy_watch_frames,
+                tuning.spy_watch_credits
+            ),
+            (0, 0, 0, 0)
         );
     }
 

@@ -43,6 +43,8 @@ mod move_sound_tests;
 #[cfg(all(test, tests_sim_headless_world))]
 mod ore_spread_oracle_tests;
 #[cfg(all(test, tests_sim_headless_world))]
+mod phobos_limbo_load_tests;
+#[cfg(all(test, tests_sim_headless_world))]
 mod rocket_flight_retail_tests;
 #[cfg(all(test, tests_sim_headless_world))]
 mod sight_cadence_tests;
@@ -50,6 +52,8 @@ mod sight_cadence_tests;
 mod techno_ai;
 #[cfg(all(test, tests_sim_headless_world))]
 mod techno_ai_selfheal_tests;
+#[cfg(all(test, tests_sim_headless_world))]
+mod tree_cell_owner_tests;
 #[cfg(all(test, tests_sim_headless_world))]
 mod voxel_water_expiry_tests;
 #[cfg(all(test, tests_sim_headless_world))]

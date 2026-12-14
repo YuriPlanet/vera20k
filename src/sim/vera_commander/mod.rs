@@ -38,6 +38,7 @@ mod view;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::vera_ai::BrainTuning;
 use crate::sim::command::CommandEnvelope;
+use crate::sim::commander_bridge::house_fire_percent;
 use crate::sim::commander_state::Approach;
 use crate::sim::ext_modules::module_claims;
 use crate::sim::intern::{InternedId, StringInterner};
@@ -223,6 +224,11 @@ pub fn run_vera_commanders(
             forgive_failed_sites(sim, rules, owner, tuning.smart_macro, tuning.multi_tactics);
         }
         profiles.table.focus_fire = tuning.focus_fire;
+        (profiles.table.own_fire, profiles.table.enemy_fire) = if tuning.house_fire {
+            house_fires(sim, owner)
+        } else {
+            (100, 100)
+        };
         let Some(saved) = sim.vera_commander_mut(owner) else {
             continue;
         };
@@ -262,6 +268,45 @@ pub fn run_vera_commanders(
     *sim.commander_profiles_mut()
         .get_or_insert_with(ProfilesCache::default) = cache;
     spawned
+}
+
+/// `owner`'s fire and its enemies' (`HouseFire=`, [`model::Profiles::own_fire`]),
+/// as their houses play. The enemies' is each enemy's by the share of the
+/// objects it remembers that are that enemy's, one at least each: the house
+/// it has seen most of counts most.
+fn house_fires(sim: &Simulation, owner: InternedId) -> (i64, i64) {
+    let houses = sim.houses();
+    let Some(house) = houses.get(&owner) else {
+        return (100, 100);
+    };
+    let own = house_fire_percent(house);
+    let memory = house.vera_commander().map(|state| &state.memory);
+    let (mut weighted, mut weights) = (0_i64, 0_i64);
+    for &id in houses.order() {
+        let Some(other) = houses.get(&id) else {
+            continue;
+        };
+        if id == owner
+            || other.multiplay_passive()
+            || other.is_defeated()
+            || sim.house_alliances().is_allied(sim.interner(), owner, id)
+        {
+            continue;
+        }
+        let seen = memory.map_or(0, |memory| {
+            memory
+                .objects
+                .values()
+                .filter(|object| object.owner == id)
+                .count() as i64
+        });
+        weighted += house_fire_percent(other) * (seen + 1);
+        weights += seen + 1;
+    }
+    if weights == 0 {
+        return (own, 100);
+    }
+    (own, (weighted + weights / 2) / weights)
 }
 
 /// `owner`'s unbuilt refineries, naval yards, radars and battle labs (plus
@@ -359,7 +404,7 @@ fn think(
     mut dice: Dice,
     controls_forces: bool,
 ) -> Vec<Vec<CommandEnvelope>> {
-    let Some(view) = view::View::read_with_memory(
+    let Some(mut view) = view::View::read_with_memory(
         sim,
         rules,
         profiles,
@@ -406,15 +451,6 @@ fn think(
             view.starts, unexplored
         ));
     }
-    let mut orders = army::Orders::new(owner, sim.session().tick(), frame)
-        .with_commander_control(tuning.commander_control)
-        .with_structure_avoidance(army::StructureAvoidance::new(
-            sim,
-            rules,
-            &view,
-            &state.memory,
-            profiles,
-        ));
     // A paradrop that is ready and its own to drop (`ParaDrops=`).
     let paradrop = if controls_forces {
         paradrop::land(&view, &state.memory, profiles, tuning, &mut state.army);
@@ -430,15 +466,15 @@ fn think(
     } else {
         None
     };
-    if tuning.next_gen
+    let plans_strategy = tuning.next_gen
         && controls_forces
         && !module_claims(
             sim.houses(),
             sim.ext_modules(),
             owner,
             vera20k_wasm_ext_abi::DOMAIN_PRODUCTION,
-        )
-    {
+        );
+    if plans_strategy {
         army::strategy::assess(
             sim,
             rules,
@@ -448,36 +484,62 @@ fn think(
             &mut state.army,
             &mut log,
         );
-        if state.army.strategy.approach == Approach::LastStand {
-            state.wanted_building = None;
-            state.plan = army::last_stand::run(
-                sim,
+    }
+    // Units that see through disguises guard its buildings against enemy
+    // spies, apart from the army (`SpyWatch=`); the strategy above still
+    // counts them, and in a last stand every unit fights.
+    let watch = if controls_forces && state.army.strategy.approach != Approach::LastStand {
+        army::spy_watch::plan(
+            sim,
+            rules,
+            &view,
+            &state.memory,
+            profiles,
+            tuning,
+            &state.army,
+        )
+    } else {
+        army::spy_watch::Watch::default()
+    };
+    army::spy_watch::mark(&mut view, &watch);
+    let mut orders = army::Orders::new(owner, sim.session().tick(), frame)
+        .with_commander_control(tuning.commander_control)
+        .with_structure_avoidance(army::StructureAvoidance::new(
+            sim,
+            rules,
+            &view,
+            &state.memory,
+            profiles,
+        ));
+    if plans_strategy && state.army.strategy.approach == Approach::LastStand {
+        state.wanted_building = None;
+        state.plan = army::last_stand::run(
+            sim,
+            rules,
+            &view,
+            &state.memory,
+            profiles,
+            tuning,
+            &mut state.army,
+            &mut orders,
+            &mut log,
+        );
+        if let Some(sw) = paradrop {
+            paradrop::drop(
+                sim.interner(),
                 rules,
                 &view,
                 &state.memory,
                 profiles,
                 tuning,
-                &mut state.army,
+                &state.army,
+                sw,
                 &mut orders,
                 &mut log,
             );
-            if let Some(sw) = paradrop {
-                paradrop::drop(
-                    sim.interner(),
-                    rules,
-                    &view,
-                    &state.memory,
-                    profiles,
-                    tuning,
-                    &state.army,
-                    sw,
-                    &mut orders,
-                    &mut log,
-                );
-            }
-            report(sim, owner, frame, log);
-            return orders.groups;
         }
+        report(sim, owner, frame, log);
+        return orders.groups;
     }
     if controls_forces {
         army::think(
@@ -491,6 +553,15 @@ fn think(
             &mut orders,
             &destroyed_at,
             &mut dice,
+            &mut log,
+        );
+        army::spy_watch::post(
+            sim,
+            &view,
+            profiles,
+            &mut state.army,
+            &mut orders,
+            &watch,
             &mut log,
         );
         if let Some(sw) = paradrop {
@@ -808,6 +879,10 @@ fn think(
         balance: tuning.balance_fronts,
         siege_pressure,
         wants_spy,
+        detector: watch
+            .short()
+            .then(|| army::spy_watch::detector(sim, rules, profiles, owner))
+            .flatten(),
     };
     // More refineries as the match goes on, what an island base needs, and
     // a radar, battle lab and economy multipliers once the base has its

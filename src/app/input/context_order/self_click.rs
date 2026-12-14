@@ -517,6 +517,21 @@ fn self_action(
         // factory primary selection. The tank-bunker link is separate from
         // those containers and does not grant the Building a self action.
         // Repacking is a cell-targeted order.
+        //
+        // Phobos `BuildingClass_ObjectClickedAction_DeployFire` (hook
+        // 0x443459): a non-Factory `DeployFire=` building starts Unload
+        // before the stock self action.
+        if rules.phobos()
+            && entity.building_online()
+            && obj.is_some_and(|object| object.building_deploy_fire_admitted())
+        {
+            let command = Command::DeployMcv {
+                entity_id: target.stable_id,
+            };
+            if sim.can_issue_local_command(&command, rules) {
+                return Some(command);
+            }
+        }
         let command = Command::TogglePrimaryFactory {
             entity_id: target.stable_id,
         };

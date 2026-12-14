@@ -439,6 +439,7 @@ pub(crate) fn handle_death(
                         &world.map.resolved_terrain,
                         &world.map.shared_cell_dummy,
                         world.map.overlay_grid.as_ref(),
+                        world.map.zone_grid.as_ref(),
                         &world.ares_tunnels,
                         world.session.binary_frame(),
                         dead_id,
