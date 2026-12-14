@@ -432,7 +432,7 @@ export function resolveOnlineGameModeForEdition(
 
 /**
  * Returns the selectable online room modes supported by both Protocol v4 and `-SPAWN`
- * network launches (`cncnet_spawn.rs` admits stock modes; Cooperative requires authored
+ * network launches (`src/app/frontend/spawn_ini.rs` admits stock modes; Cooperative requires authored
  * `C0,...` campaign records and is excluded from room hosting until co-op authoring exists).
  */
 export function getAvailableOnlineModes(probe: ProbeResult | null): OnlineGameModeDef[] {

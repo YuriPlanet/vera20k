@@ -220,6 +220,10 @@ pub struct BrainTuning {
     /// `OccupyROFMultiplier=`), behind its armor. Infantry at home also
     /// defends owned bunkers and visible civilian garrisons near the base.
     pub rate_garrisons: bool,
+    /// Its base defenses leave out tank bunkers (`Bunker=`), which it never
+    /// fills and which stand empty. Off in the stable profile; on for the
+    /// selectable VERA AI (`vera_ai_adaptive.ini`).
+    pub skip_tank_bunkers: bool,
     /// Its factories weigh the enemy's fliers as a front of their own, by
     /// their share of the worth of the enemy units it knows, so that
     /// anti-air answers the fliers it has seen.
@@ -368,6 +372,7 @@ impl Default for BrainTuning {
             drop_lessons: true,
             hidden_army: false,
             rate_garrisons: true,
+            skip_tank_bunkers: false,
             air_front: true,
             balance_fronts: true,
             hold_drones: true,
@@ -453,6 +458,7 @@ impl BrainTuning {
             drop_lessons: section.read_bool("DropLessons", default.drop_lessons),
             hidden_army: section.read_bool("HiddenArmy", default.hidden_army),
             rate_garrisons: section.read_bool("RateGarrisons", default.rate_garrisons),
+            skip_tank_bunkers: section.read_bool("SkipTankBunkers", default.skip_tank_bunkers),
             air_front: section.read_bool("AirFront", default.air_front),
             balance_fronts: section.read_bool("BalanceFronts", default.balance_fronts),
             hold_drones: section.read_bool("HoldDrones", default.hold_drones),
@@ -859,6 +865,17 @@ mod tests {
                 .brain_tuning()
                 .refinery_at_ore
         );
+    }
+
+    /// Skipping tank bunkers is VERA AI's: the historical commanders keep
+    /// building them as before, so their replays and saves stay as they were.
+    #[test]
+    fn tank_bunkers_are_skipped_by_vera_ai_only() {
+        assert!(!BrainTuning::default().skip_tank_bunkers);
+        let stable = VeraAiRules::built_in().brain_tuning().clone();
+        assert!(!stable.skip_tank_bunkers);
+        let adaptive = VeraAiRules::adaptive_settings(None).brain_tuning().clone();
+        assert!(adaptive.skip_tank_bunkers);
     }
 
     /// Paradrops are VERA AI's: the historical commanders keep playing
