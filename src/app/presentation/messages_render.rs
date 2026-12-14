@@ -15,6 +15,8 @@ pub(crate) struct ChatBoxScene<'a> {
     pub chat_box: &'a crate::ui::chat_box::ChatBox,
     pub tactical: crate::ui::chat_box::BoxRect,
     pub now_ms: u64,
+    /// The open edit line is the box's input, not a native line.
+    pub owns_edit: bool,
 }
 
 /// The message lines as they stand after this frame's
@@ -47,6 +49,27 @@ pub(crate) fn build_message_instances(
         let (boxes, glyphs) = draw_message_rows(bit_font, &rows, camera_offset, hud);
         return (boxes, glyphs, None);
     };
+    if !scene.owns_edit {
+        // A native line (skirmish, a beacon's label) stays where it was.
+        let rows = message_rows(bit_font, list, composition);
+        hud.begin();
+        push_message_rows(bit_font, &rows, camera_offset, hud);
+        let drawn = crate::app::presentation::chat_box_render::draw_chat_box(
+            bit_font,
+            scene.chat_box,
+            scene.tactical,
+            None,
+            scene.now_ms,
+            camera_offset,
+            hud,
+        );
+        hud.finish(bit_font);
+        return (
+            hud.boxes().copied().collect(),
+            hud.glyphs().copied().collect(),
+            Some(drawn),
+        );
+    }
     let edit = list.edit_line().filter(|edit| !edit.hidden);
     let mut rows = message_rows(bit_font, list, None);
     if edit.is_some() {

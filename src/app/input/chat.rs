@@ -309,6 +309,13 @@ enum SkirmishPost {
 }
 
 impl ChatState {
+    /// Where the open edit's line goes.
+    pub fn target(&self) -> ChatTarget {
+        self.target
+    }
+}
+
+impl ChatState {
     /// The first chunk determines whether this whole input is chat or a slash
     /// command. An overflowing command cannot execute from a partial line.
     fn skirmish_post(&mut self, result: EditInput) -> Option<SkirmishPost> {
@@ -1318,15 +1325,16 @@ pub fn open_box(
         ctx.rules,
         local,
     );
+    if ctx.messages.list().editing() && ctx.messages.chat().target != ChatTarget::Box {
+        // Another line is being typed (a beacon's label): it keeps the keys.
+        return true;
+    }
     let chat_box = ctx.messages.chat_box_mut();
     chat_box.open(tab);
     chat_box.set_players(box_player_names(session));
     let font = ctx.bit_font;
     let (list, chat) = ctx.messages.list_and_chat_mut();
     if list.editing() {
-        if chat.target != ChatTarget::Box {
-            return true;
-        }
         // Already typing: the box's draft replaces the line, as a click on
         // a name or a tab may have changed it.
         let typed = list.edit_typed().map_or(0, <[u16]>::len);
@@ -1337,6 +1345,7 @@ pub fn open_box(
         chat.target = ChatTarget::Box;
         chat.overflow = None;
     } else {
+        ctx.messages.chat_box_mut().cancel(ctx.now_ms);
         return true;
     }
     let draft = ctx.messages.chat_box().draft().to_owned();
@@ -1354,11 +1363,23 @@ pub fn box_pointer(
     ctx: &mut MessageCtx<'_>,
     session: &MatchSession,
     strings: &Strings,
+    session_mode: SessionMode,
     hit: ChatBoxHit,
     x: i32,
     y: i32,
     effects: &mut ChatEffects,
 ) {
+    // Outside a network match the box only shows lines: nothing typed in
+    // it could be sent.
+    if !session_mode.is_network() {
+        match hit {
+            ChatBoxHit::Expand => ctx.messages.chat_box_mut().toggle_tall(),
+            ChatBoxHit::Grip => ctx.messages.chat_box_mut().begin_resize(x, y),
+            ChatBoxHit::Tab(tab) => ctx.messages.chat_box_mut().select_tab(tab),
+            ChatBoxHit::Input | ChatBoxHit::Name(_) | ChatBoxHit::Frame => {}
+        }
+        return;
+    }
     match hit {
         ChatBoxHit::Tab(tab) => {
             open_box(ctx, session, strings, Some(tab), effects);
@@ -1432,7 +1453,9 @@ fn box_input(
             let players = box_players(session);
             let names: Vec<&str> = players.iter().map(|(_, name)| name.as_str()).collect();
             let chat_box = ctx.messages.chat_box_mut();
-            chat_box.set_draft(text.as_str());
+            // The edit ends a sent line with a space; a line that comes back
+            // after an error must not gain one each time.
+            chat_box.set_draft(text.trim_end());
             match chat_box.submit(&names, now_ms) {
                 Ok(line) => {
                     let public = line.to == ChatDestination::All;
@@ -1504,17 +1527,38 @@ fn send_box(
             if !session_mode.is_network() {
                 return;
             }
+            // The native observer gate: a player who is out may not whisper
+            // to one who still plays.
+            if ctx
+                .sim_runtime
+                .runtime()
+                .is_some_and(|runtime| runtime.simulation.local_player_defeated())
+            {
+                crate::app::input::messages::post_observer_refusal(ctx, strings, sounds);
+                return;
+            }
             let recipients: Vec<usize> = players
                 .iter()
                 .filter(|(_, name)| name == to)
                 .map(|(source, _)| *source)
                 .collect();
-            if !recipients.is_empty() {
-                session.request_chat(
+            // A private line goes to exactly one player: none means they
+            // left, two means the name does not say which.
+            match recipients.as_slice() {
+                [_] => session.request_chat(
                     recipients,
                     line.text.clone(),
                     crate::net::lan_messages::ingame::ChatScope::Private,
-                );
+                ),
+                [] => {
+                    box_error(ctx, &ChatBoxError::UnknownPlayer(to.clone()));
+                    return;
+                }
+                _ => {
+                    let text = crate::i18n::tr("VERA:ChatBoxSameName").replace("{name}", to);
+                    box_system_line(ctx, text);
+                    return;
+                }
             }
             let Some(local) = local_house(ctx.sim_runtime) else {
                 return;
@@ -1555,6 +1599,11 @@ fn box_error(ctx: &mut MessageCtx<'_>, error: &ChatBoxError) {
         ChatBoxError::ReadOnly => crate::i18n::tr("VERA:ChatBoxReadOnly"),
         ChatBoxError::Empty => return,
     };
+    box_system_line(ctx, text);
+}
+
+/// A line on the chat box's System tab.
+fn box_system_line(ctx: &mut MessageCtx<'_>, text: String) {
     let clock_min = crate::app::input::messages::local_clock_min();
     ctx.messages
         .chat_box_mut()

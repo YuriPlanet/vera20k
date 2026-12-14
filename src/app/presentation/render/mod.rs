@@ -1351,6 +1351,7 @@ fn upload_to_gpu(
         crate::app::presentation::messages_render::ChatBoxScene {
             chat_box: state.match_state.messages.chat_box(),
             tactical: crate::ui::chat_box::BoxRect::new(x as i32, y as i32, w as i32, h as i32),
+            owns_edit: state.match_state.messages.box_owns_edit(),
             now_ms: state
                 .match_state
                 .match_diagnostics

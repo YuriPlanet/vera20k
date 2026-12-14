@@ -590,6 +590,14 @@ impl ChatBox {
         self.unfocus(now_ms);
     }
 
+    /// The input closed without Enter or Escape (another line took the
+    /// keys, the view changed): the draft stays for the next open.
+    pub fn lose_focus(&mut self, now_ms: u64) {
+        if self.focused {
+            self.unfocus(now_ms);
+        }
+    }
+
     fn unfocus(&mut self, now_ms: u64) {
         self.focused = false;
         self.full_until_ms = Some(now_ms.saturating_add(CHAT_BOX_IDLE_DELAY_MS));

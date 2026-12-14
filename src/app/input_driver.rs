@@ -2003,10 +2003,8 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
         }
         return;
     }
-    if !state.platform.capture.map_picture()
-        && !state.platform.capture.running()
-        && handle_chat_box_pointer(state, button, pressed)
-    {
+    if !pressed && button == MouseButton::Left && state.match_state.messages.chat_box().resizing() {
+        state.match_state.messages.chat_box_mut().end_resize();
         return;
     }
     let handled_watcher_offer = pressed
@@ -2048,6 +2046,14 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
                 button,
                 pressed,
             ));
+    if !handled_left_sw
+        && pressed
+        && !state.platform.capture.map_picture()
+        && !state.platform.capture.running()
+        && handle_chat_box_pointer(state, button)
+    {
+        return;
+    }
     if !handled_left_sw {
         match chrome_mouse_button(
             &mut state.platform,
@@ -2080,13 +2086,22 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
                     && !state.match_state.input.minimap_press_active()
                     && (state
                         .match_state
-                        .match_presentation
-                        .sidebar()
-                        .watcher_offer()
-                        .contains_point(
-                            state.match_state.input.cursor_x(),
-                            state.match_state.input.cursor_y(),
+                        .messages
+                        .chat_box()
+                        .hit(
+                            state.match_state.input.cursor_x() as i32,
+                            state.match_state.input.cursor_y() as i32,
                         )
+                        .is_some()
+                        || state
+                            .match_state
+                            .match_presentation
+                            .sidebar()
+                            .watcher_offer()
+                            .contains_point(
+                                state.match_state.input.cursor_x(),
+                                state.match_state.input.cursor_y(),
+                            )
                         || (state.settings.effective_left_sw_bar()
                             && state
                                 .match_state
@@ -2213,6 +2228,11 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
 /// drag. Otherwise this updates the unit-selection drag rectangle.
 pub(crate) fn handle_cursor_moved_in_game(state: &mut AppState) {
     if state.match_state.messages.chat_box().resizing() {
+        // A release the box never saw (focus lost, a pause) ends the drag.
+        if !state.match_state.input.tactical_mouse().left_held() {
+            state.match_state.messages.chat_box_mut().end_resize();
+            return;
+        }
         let x = state.match_state.input.cursor_x() as i32;
         let y = state.match_state.input.cursor_y() as i32;
         state.match_state.messages.chat_box_mut().drag_resize(x, y);
@@ -2711,27 +2731,16 @@ pub(crate) fn begin_replay_observer_view(
 }
 
 #[allow(clippy::too_many_arguments)]
-/// The experimental chat box's share of a mouse button: true when the box
+/// The experimental chat box's share of a mouse press: true when the box
 /// took it. Over the idle box only the input bar takes clicks; the rest of
-/// it lets them through to the battlefield.
-fn handle_chat_box_pointer(state: &mut AppState, button: MouseButton, pressed: bool) -> bool {
+/// it lets them through to the battlefield. Releases go on to the chrome,
+/// which swallows those over the box with the other overlays'.
+fn handle_chat_box_pointer(state: &mut AppState, button: MouseButton) -> bool {
     if !state.match_state.messages.chat_box_on() {
         return false;
     }
     let x = state.match_state.input.cursor_x() as i32;
     let y = state.match_state.input.cursor_y() as i32;
-    if !pressed {
-        let chat_box = state.match_state.messages.chat_box_mut();
-        if chat_box.resizing() {
-            chat_box.end_resize();
-            return true;
-        }
-        // A release over the box ends nothing of the battlefield's, unless
-        // a drag that started there is under way.
-        return chat_box.hit(x, y).is_some()
-            && state.match_state.input.captured_cursor().is_none()
-            && !state.match_state.input.minimap_press_active();
-    }
     let Some(hit) = state.match_state.messages.chat_box().hit(x, y) else {
         return false;
     };
@@ -2774,6 +2783,7 @@ fn handle_chat_box_pointer(state: &mut AppState, button: MouseButton, pressed: b
             &mut ctx,
             &match_state.session,
             &state.strings,
+            session_mode,
             hit,
             x,
             y,

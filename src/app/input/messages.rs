@@ -248,6 +248,11 @@ impl MatchMessagesState {
         self.chat_box_mode.is_some()
     }
 
+    /// The open edit line is the chat box's input.
+    pub fn box_owns_edit(&self) -> bool {
+        self.list.editing() && self.chat.target() == crate::app::input::chat::ChatTarget::Box
+    }
+
     pub(super) fn list_and_chat_mut(
         &mut self,
     ) -> (
@@ -1919,6 +1924,12 @@ pub fn advance_messages(
 ) {
     if *screen != GameScreen::InGame {
         return;
+    }
+    // The box's input can close without the box hearing (another line took
+    // the keys, the view changed the list): it must not stay focused, or
+    // it would keep taking battlefield clicks.
+    if messages.chat_box.focused() && !messages.box_owns_edit() {
+        messages.chat_box.lose_focus(u64::from(wall_ms));
     }
     let requests = messages.list.advance_reveal(wall_ms);
     if requests > 0 {
