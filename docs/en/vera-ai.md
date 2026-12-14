@@ -288,7 +288,18 @@ fall between two of those think together on the next one.
   (`AirFront=`), and weigh the army's edge on each front by its square
   root, so a front the army is weak on draws more than one it already holds
   (`BalanceFronts=`). It builds Terror Drones up to `DronePercent=` of the
-  enemy vehicles it knows.
+  enemy vehicles it knows. VERA AI (the VERA AI seat only, set in
+  `vera_ai_adaptive.ini`; the historical commanders keep these off) also
+  saves for its best choice once money runs short: a factory leaves out
+  every choice worth less than half the best per credit and waits for the
+  money for the best, and where its war factory and naval yard share one
+  choice, the one whose best is worth less than half the other's waits
+  (`SaveForBest=50`; not while it defends its base or makes its last
+  stand). Its barracks then do not wait for `InfantryCredits=` while their
+  best is worth as much as the best of those factories. Where its
+  transports carry the land army, it counts only the units at home that
+  need them, not Robot Tanks or Navy SEALs that cross by themselves
+  (`FerryWalkers=yes`).
 - **Leads its army.** The army gathers between its base and the enemy and
   sets out when it outweighs the target and what defends it by
   `AttackPercent=` (`FullAttackPercent=` once it is worth
@@ -459,8 +470,9 @@ each retreat, and a report every 900 frames.
 Only the VERA AI seat uses the overrides in `src/rules/vera_ai_adaptive.ini`.
 They enable `NextGen=yes`, move the rally from 14 to 10 cells, lower the
 base attack value from 6,000 to 5,400 credits, shorten the scouting
-interval from 900 to 540 frames and keep up to 12 watchers against enemy
-spies (`SpyWatch=12`). The earlier VERA commander used
+interval from 900 to 540 frames, keep up to 12 watchers against enemy
+spies (`SpyWatch=12`), and save for the best unit once money runs short
+(`SaveForBest=50`, `FerryWalkers=yes`). The earlier VERA commander used
 `src/rules/vera_ai.ini` alone.
 
 The adaptive commander compares the value of building up,

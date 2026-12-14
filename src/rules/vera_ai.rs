@@ -186,6 +186,23 @@ pub struct BrainTuning {
     /// Credits from which it builds a watcher for any post; below them only
     /// for the far sides of its key buildings.
     pub spy_watch_credits: i32,
+    /// Its factories leave out every choice worth less than this percent of
+    /// the best one per credit, so a factory that cannot pay for the best
+    /// waits for the money instead of taking the cheapest it can pay for
+    /// now; where the war factory and the naval yard share one choice, the
+    /// list whose best is worth less than this percent of the other's
+    /// waits. A barracks then does not wait for `infantry_credits` while
+    /// its best is worth as much as the best of those factories. Not while
+    /// it defends its base or makes its last stand. 0: off. Off in the
+    /// stable profile; on for the selectable VERA AI
+    /// (`vera_ai_adaptive.ini`).
+    pub save_for_best: i32,
+    /// The land units waiting at home that its transports must carry
+    /// count only those that cannot cross the water by themselves (not a
+    /// Robot Tank or a Navy SEAL), for how many transports it wants and
+    /// whether they carry too few. Off in the stable profile; on for the
+    /// selectable VERA AI (`vera_ai_adaptive.ini`).
+    pub ferry_walkers: bool,
     /// The frame from which a base with its first refineries and a war
     /// factory wants a radar, and the frame from which it wants a battle
     /// lab, while it has money to spare.
@@ -366,6 +383,8 @@ impl Default for BrainTuning {
             spy_watch_percent: 25,
             spy_watch_frames: 5400,
             spy_watch_credits: 1000,
+            save_for_best: 0,
+            ferry_walkers: false,
             radar_frames: 4500,
             lab_frames: 9000,
             ferry_odds: true,
@@ -452,6 +471,8 @@ impl BrainTuning {
             spy_watch_percent: int("SpyWatchPercent", default.spy_watch_percent).max(0),
             spy_watch_frames: int("SpyWatchFrames", default.spy_watch_frames).max(0),
             spy_watch_credits: int("SpyWatchCredits", default.spy_watch_credits).max(0),
+            save_for_best: int("SaveForBest", default.save_for_best).clamp(0, 100),
+            ferry_walkers: section.read_bool("FerryWalkers", default.ferry_walkers),
             radar_frames: int("RadarFrames", default.radar_frames).max(0),
             lab_frames: int("LabFrames", default.lab_frames).max(0),
             ferry_odds: section.read_bool("FerryOdds", default.ferry_odds),
@@ -940,6 +961,25 @@ mod tests {
             ),
             (0, 0, 0, 0)
         );
+    }
+
+    /// The production changes for maps where money runs out are VERA AI's:
+    /// the historical commanders keep them off, so their replays and saves
+    /// stay as they were.
+    #[test]
+    fn save_for_best_and_ferry_walkers_are_on_for_vera_ai_only() {
+        let default = BrainTuning::default();
+        assert_eq!((default.save_for_best, default.ferry_walkers), (0, false));
+        let built_in = VeraAiRules::built_in();
+        let built_in = built_in.brain_tuning();
+        assert_eq!((built_in.save_for_best, built_in.ferry_walkers), (0, false));
+        let adaptive = VeraAiRules::adaptive_settings(None);
+        let adaptive = adaptive.brain_tuning();
+        assert_eq!((adaptive.save_for_best, adaptive.ferry_walkers), (50, true));
+        let out_of_range = VeraAiRules::from_text("[VeraAIBrain]\nSaveForBest=150\n");
+        assert_eq!(out_of_range.brain_tuning().save_for_best, 100);
+        let negative = VeraAiRules::from_text("[VeraAIBrain]\nSaveForBest=-3\n");
+        assert_eq!(negative.brain_tuning().save_for_best, 0);
     }
 
     #[test]

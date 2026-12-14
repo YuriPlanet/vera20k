@@ -669,6 +669,8 @@ fn think(
         .sum();
     let home_radius =
         model::isqrt(model::distance_sq(state.army.rally, view.base_center)) + tuning.base_radius;
+    // With `FerryWalkers=`, a unit that crosses the water by itself (a Robot
+    // Tank, a Navy SEAL) waits for no transport.
     let waiting: i32 = view
         .army()
         .filter(|object| matches!(object.kind, model::Kind::Infantry | model::Kind::Vehicle))
@@ -676,6 +678,7 @@ fn think(
             model::distance_sq(object.cell, view.base_center) <= home_radius * home_radius
         })
         .filter_map(|object| profiles.get(object.type_id))
+        .filter(|profile| production::waits_for_ferry(profile, tuning.ferry_walkers))
         .map(|profile| profile.size)
         .sum();
     let planned = production::planning_enemy(&state.memory, profiles, tuning, sim);
