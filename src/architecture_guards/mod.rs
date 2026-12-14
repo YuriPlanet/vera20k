@@ -597,6 +597,9 @@ fn engine_platform_and_process_reads_have_pinned_files() {
                 // entry is an asset, parts are sorted by name before they
                 // merge, and copies land at their own names.
                 "util/mod_package.rs",
+                // Play Profiles menu listing (`PlayProfiles/`), sorted by name
+                // and id; never read by simulation state, hashes or checksums.
+                "util/play_profiles.rs",
                 // Player save browser listing (`SaveRepository`); never read by
                 // simulation state, hashes or multiplayer checksums.
                 "sim/snapshot/repository.rs",

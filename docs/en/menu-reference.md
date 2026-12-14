@@ -39,15 +39,20 @@ Launch
     │   │   ├─ Checkboxes: Short Game, MCV Repacks, Crates Appear, Super Weapons, Build Off Ally
     │   │   │     【all of the above in [Skirmish]; the rows in SkirmishSetups.ini】
     │   │   ├─ Quick Team Setup list: Team Starts, Team Colors, Balance teams, Players vs AI, AIs in 2/3/4 teams, No teams;
-    │   │   │     Bulk Seat Actions list: Fill with AI (Easy/Normal/Hard/random), Open closed seats, Remove all AI (VERA)
+    │   │   │     Bulk Seat Actions list: Fill with AI (Easy/Normal/Hard/random), Open closed seats, Remove all AI (VERA);
+    │   │   │     Profile list (`Profile: <active>`): quick-switch any [Play Profile](play-profiles.md) live or open **Customize Profiles…** (VERA)
     │   │   ├─ Map preview (click enlarges)
     │   │   ├─ Start Game / Back
-    │   │   ├─ Game Options box: Superweapon Limit (Off, 2–20)【[VERA] SuperweaponLimit】, Tech Level (1–10), Bases, Fog of War,
-    │   │   │     Multi-Engineer, Harvester Truce【[Skirmish] TechLevel / Bases / FogOfWar / MultiEngineer / HarvesterTruce】,
+    │   │   ├─ Game Options box (controls shown and paginated per the active [Play Profile](play-profiles.md)): Bases, Fog of War,
+    │   │   │     Multi-Engineer, Harvester Truce【[Skirmish] Bases / FogOfWar / MultiEngineer / HarvesterTruce】,
     │   │   │     No Harvester Auto-Attack【[Skirmish] NoHarvesterAutoAttack】, Terrain Deformation【[VERA] TerrainDeformation】,
     │   │   │     Upgrade Crate Limit (Off, 2–1024)【[Skirmish] UpgradeCrateLimit】, Extra Upgrade Crates【[Skirmish] ExtraUpgradeCrates】,
     │   │   │     Allow cheat codes【[VERA] SkirmishCheats】, Fix Original Gameplay Bugs【[VERA] FixOriginalBugs】,
-    │   │   │     VERA20K Pathfinding【[VERA] RetailPathfinding, inverted】, OK
+    │   │   │     VERA20K Pathfinding【[VERA] RetailPathfinding, inverted】, plus optional profile controls
+    │   │   │     (Tech Level (1–10)【[Skirmish] TechLevel】, Superweapon Limit (Off, 2–20)【[VERA] SuperweaponLimit】 with a dedicated final **Superweapons** page for per-weapon limits,
+    │   │   │     Original AI【[VERA] OriginalAI】, Building Production Queue【[VERA] BuildingProductionQueue】, Auto Repair【[VERA] AutoRepair】;
+    │   │   │     any control with a non-default live value is also surfaced automatically);
+    │   │   │     Previous / Next page (or Left/Right/PageUp/PageDown/mouse wheel when multiple pages are active); click outside or press Esc/Enter to save and close
     │   │   └─ Choose Map
     │   │       ├─ Game type list (incl. Favorites and Online Maps on native builds), map list, search field, Add/Remove Favorite【MapFavorites.txt】
     │   │       ├─ Use Map / Cancel
@@ -103,6 +108,9 @@ Launch
     │   ├─ Keyboard: category, command list, shortcut capture, Assign, Reset All【[Hotkey]】
     │   ├─ Mods (not in the web build): mod list, Use This Mod【VERA.INI [Paths] Mod; restarts】,
     │   │   Open Mods Folder, Check Files, New Mod
+    │   ├─ Profiles ([Play Profiles](play-profiles.md)): profile list (Default, Classic YR, Skirmish Sandbox, custom),
+    │   │   Use Profile【[VERA] ActiveProfile】, Customize (Skirmish Menu 1-click Shown/Hidden + Settings searchable 1-click toggles with right-click/Left-Right step, Backspace/Del reset, and Filter),
+    │   │   Copy Profile, Share / Import (clipboard share code or JSON, desktop), Delete / Reset Default (2-click confirm), Rename (custom profiles)【PlayProfiles/*.veraprofile.json】
     │   ├─ Check for Updates → updater dialogs (checking / up to date / new version: Update, Skip Version, Later / download progress)
     │   └─ Main Menu (saves and returns)
     │

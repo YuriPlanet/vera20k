@@ -267,6 +267,7 @@ const CLIENT_LAYERS: &[(&str, Layer)] = &[
     ("app/shell_movies_credits.rs", Layer::Pages),
     ("app/shell_network_setup", Layer::Pages),
     ("app/shell_network_setup/agreement.rs", Layer::Match),
+    ("app/shell_play_profiles.rs", Layer::Pages),
     ("app/shell_random_map.rs", Layer::Pages),
     ("app/shell_saved_games.rs", Layer::Menus),
     ("app/shell_saved_seeds.rs", Layer::Pages),

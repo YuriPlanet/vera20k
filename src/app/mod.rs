@@ -153,6 +153,7 @@ mod random_map_lifecycle_tests;
 #[cfg(all(test, tests_app))]
 mod random_map_ramp_end_tests;
 use vera20k_app_leaf::app::recent_replays;
+pub(crate) use vera20k_app_leaf::app::play_profiles;
 pub(crate) use vera20k_app_leaf::app::renderer_state;
 #[cfg(feature = "video")]
 pub(crate) use vera20k_app_leaf::app::replay_audio;
@@ -179,6 +180,7 @@ pub(crate) use vera20k_app_frontend::app::shell_menu;
 pub(crate) use vera20k_app_frontend::app::shell_mod_import;
 pub(crate) use vera20k_app_frontend::app::shell_mods;
 pub(crate) use vera20k_app_frontend::app::shell_movies_credits;
+pub(crate) use vera20k_app_frontend::app::shell_play_profiles;
 pub(crate) use vera20k_app_online::app::shell_network_setup;
 pub(crate) use vera20k_app_frontend::app::shell_random_map;
 pub(crate) use vera20k_app_leaf::app::shell_route;

@@ -112,6 +112,7 @@ const OUTSIDE_DATA_FILES: &[&str] = &[
     "util/lcw.rs",
     "util/lzo.rs",
     "util/mod_package.rs",
+    "util/play_profiles.rs",
     "util/read_helpers.rs",
     "util/save_codec.rs",
     "util/save_codec/layout.rs",

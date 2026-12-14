@@ -1201,7 +1201,7 @@ pub(crate) fn dispatch_retail_hotkey(
                 .toggles_mut()
                 .toggle_superweapon_building_timers();
             settings.show_superweapon_building_timers(on);
-            crate::app::persistence::options::persist_options_profile(config, settings);
+            crate::app::persistence::options::persist_options_profile_mut(config, settings);
             log::info!(
                 "Super weapon building timers: {}",
                 if on { "shown" } else { "hidden" }
@@ -1213,7 +1213,7 @@ pub(crate) fn dispatch_retail_hotkey(
                 .match_presentation
                 .toggle_convenience_help(&match_state.sim_runtime);
             settings.show_convenience_help(on);
-            crate::app::persistence::options::persist_options_profile(config, settings);
+            crate::app::persistence::options::persist_options_profile_mut(config, settings);
             log::info!("Convenience help: {}", if on { "shown" } else { "hidden" });
         }
         HotkeyCommand::CheatPanel => {
@@ -1326,7 +1326,7 @@ pub(crate) fn dispatch_retail_hotkey(
             }
             let on = !crate::app::presentation::sidebar_surface::hd_art_on(settings).0;
             settings.show_hd_art(on);
-            crate::app::persistence::options::persist_options_profile(config, settings);
+            crate::app::persistence::options::persist_options_profile_mut(config, settings);
             let mut sounds = UiSounds::default();
             let mut ctx = match_state.message_ctx(
                 platform,

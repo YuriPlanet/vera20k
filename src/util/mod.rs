@@ -62,6 +62,7 @@ pub mod npatch_launch;
 pub mod phobos_launch;
 pub mod pixel_conversion;
 pub mod platform_dir;
+pub mod play_profiles;
 pub mod prefetch;
 pub mod ra2_launch;
 pub mod read_helpers;

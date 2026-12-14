@@ -223,7 +223,7 @@ pub const OPTIONS_PAGE: MenuPageSpec = MenuPageSpec {
 /// through the older column.
 pub fn launcher_slide_column(category: Category) -> Option<(u32, bool)> {
     match category {
-        Category::LauncherMain => Some((5, HAS_MODS)),
+        Category::LauncherMain => Some((6, HAS_MODS)),
         Category::Enhancements
         | Category::Experimental
         | Category::Extensions
@@ -1079,6 +1079,9 @@ impl OptionsDialogState {
             | LauncherButton::InGameKeyboard => "GUI:Keyboard",
             LauncherButton::Exit(LauncherParentResult::Back) => "GUI:MainMenu",
             LauncherButton::Exit(LauncherParentResult::Mods) => crate::ui::mods_shell::TITLE_KEY,
+            LauncherButton::Exit(LauncherParentResult::Profiles) => {
+                crate::ui::play_profiles_shell::TITLE_KEY
+            }
             LauncherButton::Exit(LauncherParentResult::Terminal) => return Cow::Borrowed(""),
             LauncherButton::Category(Category::LauncherMain) => "VERA:Previous",
             LauncherButton::Category(category) => layout.page_heading(category),
@@ -1331,6 +1334,9 @@ impl OptionsDialogState {
             LauncherButton::ResetPlacementOffset => "VERA:ResetPlacementOffsetHelp",
             LauncherButton::Exit(LauncherParentResult::Mods) => {
                 crate::ui::mods_shell::BUTTON_HELP_KEY
+            }
+            LauncherButton::Exit(LauncherParentResult::Profiles) => {
+                crate::ui::play_profiles_shell::BUTTON_HELP_KEY
             }
             // The main menu's Esc box has no status line; the in-game
             // menu has.
@@ -2774,6 +2780,34 @@ mod tests {
         ] {
             assert_build_perimeter_layout(&layout);
         }
+    }
+
+    #[test]
+    fn launcher_main_slide_column_matches_top_button_count() {
+        let layout = LauncherOptionsLayout::responsive(800, 600, Category::LauncherMain);
+        let top_count = layout
+            .controls
+            .iter()
+            .filter(|(ctrl, _)| {
+                matches!(
+                    ctrl,
+                    Control::Button(btn)
+                        if !matches!(
+                            btn,
+                            LauncherButton::Exit(
+                                LauncherParentResult::Mods | LauncherParentResult::Back
+                            )
+                        )
+                )
+            })
+            .count() as u32;
+        let has_mods = layout
+            .button_rect(LauncherButton::Exit(LauncherParentResult::Mods))
+            .is_some();
+        assert_eq!(
+            launcher_slide_column(Category::LauncherMain),
+            Some((top_count, has_mods))
+        );
     }
 
     #[test]
