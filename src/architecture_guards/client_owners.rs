@@ -606,6 +606,7 @@ const KEPT_STATICS: &[(&str, &str, usize, Why)] = &[
     ("audio/tap_output.rs", "OnceLock", 1, PROCESS_OUTPUT),
     ("audio/theme.rs", "Mutex", 1, LOG_ONCE),
     ("entry.rs", "Mutex", 1, ANDROID_WORK_DIR),
+    ("i18n/chinese.rs", "LazyLock", 1, BUILT_ONCE),
     ("main.rs", "other", 1, FFI_STATIC),
     ("render/batch.rs", "OnceLock", 1, PROCESS_INPUT),
     ("render/cursor_atlas.rs", "Atomic*", 1, SERIAL),
