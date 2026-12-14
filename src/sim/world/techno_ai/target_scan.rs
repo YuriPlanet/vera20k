@@ -2317,7 +2317,6 @@ mod tests {
             let main = sim.main_rng.state();
             let mapgen = sim.mapgen_rng.state();
             passive_acquire_step(&mut sim, scanner, rules, &mut ctx);
-            let actor = sim.substrate.entities.get(scanner).unwrap();
             let scan = sim.substrate.entities.passive_scan(scanner).unwrap();
             assert_eq!(scan.last_scan_frame(), 100);
             assert_eq!(scan.timer().start_frame(), 100);

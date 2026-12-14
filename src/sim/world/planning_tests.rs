@@ -3456,6 +3456,7 @@ fn planned_harvest_for_two_units_keeps_one_shared_waypoint_after_group_spread() 
     );
 }
 
+#[test]
 fn building_waypoints_refuse_non_attack_planning_orders() {
     let enabled = RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str(
         "[General]\nPhobos=yes\nBuildingWaypoints=yes\n",
@@ -3499,6 +3500,7 @@ fn building_waypoints_refuse_non_attack_planning_orders() {
     );
 }
 
+#[test]
 fn idle_unit_with_completed_path_can_connect_to_another_path() {
     use crate::sim::command::{Command, CommandEnvelope, MegaMissionTarget};
 
@@ -3525,6 +3527,10 @@ fn idle_unit_with_completed_path_can_connect_to_another_path() {
         append(&mut sim, &rules, owner, 2, cell);
     }
     let connect_record = super::encode_house_planning_record(
+        &sim.substrate.entities,
+        &sim.session,
+        &sim.houses,
+        owner,
         &super::HousePlanningEdit::Connect {
             actor: 1,
             target: MegaMissionTarget::Cell { x: 14, y: 15 },

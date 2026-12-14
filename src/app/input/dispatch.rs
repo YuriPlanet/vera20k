@@ -11,7 +11,7 @@
 use crate::app::input::state::MatchInputState;
 use crate::app::match_runtime::sim_host::SimHost;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
-use crate::app::types::{OrderMode, PaintedAnchors};
+use crate::app::types::PaintedAnchors;
 #[cfg(test)]
 use crate::app::input::entity_pick::SelectionMutation;
 #[cfg(test)]

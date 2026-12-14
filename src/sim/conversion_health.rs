@@ -3,7 +3,6 @@
 //! Actual health and Object+70 reset together; source reservations are not copied.
 
 use crate::rules::object_type::ObjectType;
-use crate::sim::game_entity::GameEntity;
 use crate::util::native_x87::X87Chop53;
 
 #[derive(Debug, Clone, Copy)]

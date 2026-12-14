@@ -24,7 +24,7 @@
 //! - Then, for a house whose Production latch is set (`+0x1EE`) and a
 //!   building neither building up nor selling (`Get_Mission` 0x12/0x13; a
 //!   yard whose build-up ends this frame already reads Guard, as the repair
-//!   step does, `GameEntity::constructing_or_selling`): a
+//!   step does, `MissionCom::is_constructing_or_selling`): a
 //!   factory whose wait is over with no rate or stopped is abandoned; with
 //!   no factory, a house holding more than 10 credits makes one for its
 //!   choice (`Suggest_New_Object @ 0x004FBD80`) and starts it
@@ -61,7 +61,6 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::ai_base_building::{self, BuildingExit};
 use crate::sim::ai_unit_choice::UnitChoiceKind;
 use crate::sim::intern::InternedId;
-use crate::sim::timer::CdTimer;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::Simulation;
 

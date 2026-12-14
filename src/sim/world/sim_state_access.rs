@@ -1095,7 +1095,6 @@ impl Simulation {
     #[cfg(any(test, feature = "test-support"))]
     pub fn bomb_defuse_for_test(&mut self, carrier: u64) {
         bomb_defuse_for_test(
-            &mut self.substrate,
             &mut self.sound_events,
             &mut self.bombs,
             carrier,
@@ -1105,12 +1104,11 @@ impl Simulation {
 
 #[cfg(any(test, feature = "test-support"))]
 pub fn bomb_defuse_for_test(
-    substrate: &mut crate::sim::world::ObjectSubstrate,
     sounds: &mut crate::sim::world::FrameChannel<crate::sim::world::SimSoundEvent>,
     bombs: &mut crate::sim::bomb::BombList,
     carrier: u64,
 ) {
-    crate::sim::world::Simulation::bomb_defuse(&mut *substrate, &mut *bombs, &mut *sounds, carrier);
+    crate::sim::world::Simulation::bomb_defuse(&mut *bombs, &mut *sounds, carrier);
 }
 
 impl Simulation {

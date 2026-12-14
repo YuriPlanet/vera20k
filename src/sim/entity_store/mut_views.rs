@@ -106,11 +106,6 @@ impl<'a> HotMut<'a> {
     }
 
     #[inline]
-    pub(crate) fn health_and_mission_mut(&mut self) -> (&mut Health, &mut MissionCom) {
-        (self.health, self.mission)
-    }
-
-    #[inline]
     pub fn body_facing(&self) -> FacingClass {
         *self.body_facing
     }
@@ -365,12 +360,6 @@ impl<'a> EntryMut<'a> {
     #[inline]
     pub(in crate::sim) fn health(&self) -> Health {
         self.store.cols.hot.health(self.slot)
-    }
-
-    /// Read the entry's dense [`MissionCom`] without handing the entity out.
-    #[inline]
-    pub(in crate::sim) fn mission(&self) -> MissionCom {
-        self.store.cols.hot.mission(self.slot)
     }
 
     /// Hand out the entry's cold entity alongside its [`HotMut`] view.

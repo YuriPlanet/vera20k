@@ -306,13 +306,13 @@ fn a_fire_visit_without_a_target_keeps_its_deliveries() {
 #[test]
 fn an_idle_turn_hands_its_object_out_only_on_a_due_timer() {
     let (mut sim, rules, tank, plant) = scene();
-    let mut turn = |sim: &mut Simulation, id| {
+    let turn = |sim: &mut Simulation, id| {
         let before = sim.substrate.entities.hand_outs();
         sim.advance_live_object_turn(id, &rules, &mut techno_ai::ObjectAiCtx::default())
             .unwrap();
         sim.substrate.entities.hand_outs() - before
     };
-    let mut frame = |sim: &mut Simulation| {
+    let frame = |sim: &mut Simulation| {
         let next = sim.session.binary_frame() + 1;
         sim.session.set_binary_frame_for_test(next);
     };

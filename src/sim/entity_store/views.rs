@@ -104,11 +104,6 @@ impl<'a> CombatColumns<'a> {
     }
 
     #[inline]
-    pub(crate) fn is_alive(self, slot: EntitySlot) -> bool {
-        self.core[assert_live_slot(self.generations, slot)].is_alive()
-    }
-
-    #[inline]
     pub(crate) fn mission(self, slot: EntitySlot) -> MissionCom {
         self.missions[assert_live_slot(self.generations, slot)]
     }
@@ -155,11 +150,6 @@ impl<'a> MovementColumns<'a> {
     }
 
     #[inline]
-    pub(crate) fn is_alive(self, slot: EntitySlot) -> bool {
-        self.core[assert_live_slot(self.generations, slot)].is_alive()
-    }
-
-    #[inline]
     pub(crate) fn mission(self, slot: EntitySlot) -> MissionCom {
         self.missions[assert_live_slot(self.generations, slot)]
     }
@@ -194,7 +184,6 @@ pub struct AiColumns<'a> {
     generations: &'a [Option<NonZeroU32>],
     core: &'a [HotCore],
     aux: &'a [HotAux],
-    missions: &'a [MissionCom],
 }
 
 impl<'a> AiColumns<'a> {
@@ -206,16 +195,6 @@ impl<'a> AiColumns<'a> {
     #[inline]
     pub(crate) fn health(self, slot: EntitySlot) -> Health {
         self.core[assert_live_slot(self.generations, slot)].health()
-    }
-
-    #[inline]
-    pub(crate) fn is_alive(self, slot: EntitySlot) -> bool {
-        self.core[assert_live_slot(self.generations, slot)].is_alive()
-    }
-
-    #[inline]
-    pub(crate) fn mission(self, slot: EntitySlot) -> MissionCom {
-        self.missions[assert_live_slot(self.generations, slot)]
     }
 
     #[inline]
@@ -762,7 +741,6 @@ impl EntityStore {
             generations: &self.cols.generations,
             core: self.cols.hot.core_slice(),
             aux: self.cols.hot.aux_slice(),
-            missions: self.cols.hot.missions_slice(),
         }
     }
 

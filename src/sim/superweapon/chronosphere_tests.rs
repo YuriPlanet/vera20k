@@ -12,7 +12,6 @@
 //! commands at the frame's tail, so the warp's first Process frame is the
 //! one after the destination click.
 
-use super::SuperWeaponInstance;
 use crate::map::resolved_terrain::test_grid;
 use crate::rules::locomotor_type::LocomotorKind;
 use crate::rules::ruleset::RuleSet;

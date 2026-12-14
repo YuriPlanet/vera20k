@@ -597,7 +597,7 @@ pub(crate) fn pointer_button_opens_keyboard<R>(
 }
 
 #[cfg(target_os = "horizon")]
-pub(crate) fn cancel_pointer(ime: &mut crate::app::state::platform::ime::ImeState) {
+pub(crate) fn cancel_pointer(ime: &mut crate::app::types::ImeState) {
     ime.set_horizon_pointer_edit(None);
 }
 

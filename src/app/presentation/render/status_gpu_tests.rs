@@ -1288,7 +1288,6 @@ fn native_status_controls(fixture: &'static str, type_name: &str, category: Enti
                 let mut status_miner = None;
                 if actor.get("ore_bales").is_some() || actor.get("gem_bales").is_some() {
                     status_miner = Some(crate::sim::arena_fixture::install_status_miner_cargo(
-                        &entity,
                         object,
                         rules,
                         actor["ore_bales"].as_u64().unwrap_or(0) as usize,

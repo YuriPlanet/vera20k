@@ -9,9 +9,8 @@ use crate::app::persistence::options_profile::{RetailOptionsLoad, RetailOptionsP
 use crate::render::cursor_atlas::{build_ra2_shell_cursor, build_software_cursor};
 
 use super::{
-    ActiveEventLoop, App, AppState, Arc, AssetManager, BasicSection, BitFont, GameConfig,
-    GameScreen, GpuContext, Instant, PhysicalSize, PlatformState,
-    RandomMapGenerationRetention, Result, SidebarChromeLayoutSpec,
+    ActiveEventLoop, App, AppState, Arc, AssetManager, BitFont, GameConfig, GameScreen, GpuContext,
+    Instant, PhysicalSize, PlatformState, Result, SidebarChromeLayoutSpec,
     StartupAudioDisposition, Window, WindowAttributes, frontend::startup_splash,
 };
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]

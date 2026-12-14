@@ -350,7 +350,7 @@ fn vera_ai_puts_its_battle_lab_on_the_far_side_of_its_base_from_the_enemy() {
 fn vera_ai_puts_its_battle_lab_by_its_defences_and_away_from_raiders() {
     let rules = tech_rules();
     // Nothing known of the enemy: the lab goes by its pillbox in the south-east.
-    let (mut sim, owner) = tech_arena(&rules, AiProfile::Adaptive, 0);
+    let (mut sim, _) = tech_arena(&rules, AiProfile::Adaptive, 0);
     sim.spawn_object("PILL", "Russians", 38, 38, 0, &rules)
         .unwrap();
     let at = build(&mut sim, &rules, "LAB", None).expect("the lab stands");

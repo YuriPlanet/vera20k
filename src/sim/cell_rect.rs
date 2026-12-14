@@ -11,8 +11,6 @@
 use std::collections::BTreeMap;
 
 use crate::map::playfield::rect_playfield_corners;
-#[cfg(any(test, feature = "test-support"))]
-use crate::map::resolved_terrain::SharedCellDummySnapshot;
 use crate::map::resolved_terrain::{
     OverlayPassability, ResolvedTerrainGrid, SharedCellDummy, zone_class,
 };

@@ -1618,7 +1618,7 @@ mod tests {
             }
         }
         let linked_at = linked_at.expect("the DrainWeapon shot links the disc to the refinery");
-        let (disc, disc_hot) = sim.substrate.entities.get_with_hot(disk).unwrap();
+        let (_, disc_hot) = sim.substrate.entities.get_with_hot(disk).unwrap();
         // The object-AI stage (promotion + handler dispatch) precedes the
         // combat phase within a tick, so on the linking tick Attack is the
         // committed mission and its no-target exit has not yet run.

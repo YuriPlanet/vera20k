@@ -2727,9 +2727,9 @@ fn prepare_detonate_event(
     carrier: u64,
 ) -> bool {
     // Every entity in the store is a Techno.
-    let Some(entity) = entities.get(carrier) else {
+    if entities.get(carrier).is_none() {
         return false;
-    };
+    }
     let armed = bombs.has_bomb(carrier);
     planning_detach_actor(entities, session, houses, planning, carrier);
     armed

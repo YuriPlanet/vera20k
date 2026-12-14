@@ -478,7 +478,7 @@ pub fn repair_remaining(
 /// `BuildingClass::UpdateRepairAndPower @ 0x00450630`, in the building's
 /// LogicVector visit. A building of an owner whose CurrentIQ (`+0x24C`)
 /// reaches `[IQ] RepairSell=`, on neither Construction nor Selling
-/// ([`GameEntity::constructing_or_selling`]), that the house can repair
+/// (`MissionCom::is_constructing_or_selling`), that the house can repair
 /// ([`can_repair_building`]) takes the computer's low-credit sale while the
 /// owner's available money is below `[AI] CreditReserve=` (`0x00450781`),
 /// else the computer's auto-repair start (`0x004506B2`). Every building then

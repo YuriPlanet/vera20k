@@ -1979,18 +1979,8 @@ impl ObjectRecord {
     }
 
     /// The record of a test-built `entity` alone in an empty world under
-    /// empty rules, with `stage_value` installed in the dense `StageClass`
-    /// column before presentation capture.
-    pub(crate) fn of_test_with_stage_value(entity: &GameEntity, stage_value: i32) -> Self {
-        Self::of_test_with_stage_and_body_facing(
-            entity,
-            stage_value,
-            crate::sim::movement::FacingClass::default(),
-        )
-    }
-
-    /// [`Self::of_test_with_stage_value`] with `body_facing` installed in the
-    /// dense SoA column before presentation capture.
+    /// empty rules, with `stage_value` and `body_facing` installed in the
+    /// dense SoA columns before presentation capture.
     pub(crate) fn of_test_with_stage_and_body_facing(
         entity: &GameEntity,
         stage_value: i32,

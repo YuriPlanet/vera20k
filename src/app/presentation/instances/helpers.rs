@@ -10,10 +10,11 @@ use crate::app::PlatformState;
 #[cfg(any(test, feature = "test-support"))]
 pub use crate::app::match_runtime::tactical_queries::tactical_entity_encounter_order;
 #[cfg(test)]
-use crate::app::match_runtime::tactical_queries::translucent_fog_conceals;
+use crate::app::match_runtime::tactical_queries::{
+    object_shown_to_local_owner, translucent_fog_conceals,
+};
 pub(crate) use crate::app::match_runtime::tactical_queries::{
-    CellVisibilityState, cell_revealed, cell_visibility_for_local_owner,
-    object_shown_to_local_owner, translucent_fog_conceals_cell,
+    cell_revealed, translucent_fog_conceals_cell,
 };
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::frame::ObjectRecord;

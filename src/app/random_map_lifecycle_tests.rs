@@ -1,11 +1,10 @@
-use super::RandomMapGenerationRetention;
 use super::frontend::skirmish_session::{MultiplayerShellRuntime, skirmish_global_defaults};
 use super::loading::pump::{LoadingProgressSink, LoadingRequest};
 use super::shell_random_map::{
-    RandomMapRulesPreparation, RandomMapUpdate, accept_random_map_setup_owners,
-    begin_random_map_generation_owners, cancel_random_map_setup_owners,
-    finish_random_map_generation_owners, prepare_random_map_generation,
-    spawn_random_map_generation_worker,
+    RandomMapGenerationRetention, RandomMapRulesPreparation, RandomMapUpdate,
+    accept_random_map_setup_owners, begin_random_map_generation_owners,
+    cancel_random_map_setup_owners, finish_random_map_generation_owners,
+    prepare_random_map_generation, spawn_random_map_generation_worker,
 };
 use crate::map::rmg::{RmgConstructionPhase, RmgConstructionTrace, RmgOptions, RmgRng};
 use crate::skirmish_launch::{

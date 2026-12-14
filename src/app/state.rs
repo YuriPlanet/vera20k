@@ -11,9 +11,7 @@ use crate::app::frontend::fullscreen_movie::MoviePlayer;
 use crate::app::frontend::movies_page::MoviesPage;
 use crate::app::shell_route::ShellRoute;
 
-pub(crate) use vera20k_app_leaf::app::state::{
-    CapturePresentation, PlatformState, PlatformWindow, platform,
-};
+pub(crate) use vera20k_app_leaf::app::state::{PlatformState, PlatformWindow};
 
 /// All initialized state. Created in `resumed()` when the window is available.
 /// pub(crate) so the app presentation/render paths can access fields.
@@ -277,8 +275,6 @@ pub(crate) fn use_software_cursor(
         settings,
     )
 }
-
-pub(crate) use crate::app::config::ra2_dir;
 
 pub(crate) use crate::app::process_random::process_main_draws;
 

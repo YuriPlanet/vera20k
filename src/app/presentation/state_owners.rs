@@ -1061,7 +1061,6 @@ impl SidebarPresentation {
     }
 
     #[cfg(any(
-        test,
         target_os = "android",
         all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
     ))]

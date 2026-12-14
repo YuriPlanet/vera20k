@@ -5,19 +5,13 @@ use super::{ProductionCategory, STARTING_CREDITS, credits_for_owner};
 use crate::map::resolved_terrain::{ResolvedTerrainCell, ResolvedTerrainGrid};
 use crate::rules::ini_parser::IniFile;
 use crate::rules::ruleset::RuleSet;
-use crate::sim::combat::Health;
 use crate::sim::occupancy::CellListInsertion;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::world::Simulation;
 #[cfg(any(test, feature = "test-support"))]
-use crate::sim::world::append_house_base_building_for_test;
-use crate::sim::world::house_added_to_game;
-#[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::install_fixture_path_grid;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::owned_object_counts;
-#[cfg(any(test, feature = "test-support"))]
-use crate::sim::world::set_next_stable_object_id_for_test;
 use crate::util::save_codec;
 
 pub(super) fn basic_multi_queue_rules() -> RuleSet {

@@ -66,7 +66,6 @@
 //! (`world::techno_ai::building_gattling_tests`).
 
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
-use crate::rules::gattling_type::GattlingStages;
 use crate::sim::combat::fire_error::FireError;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::house_diplomacy::HouseAlliances;

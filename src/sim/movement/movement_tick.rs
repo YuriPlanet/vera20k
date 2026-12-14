@@ -43,8 +43,8 @@ use crate::sim::occupancy::{OccupancyGrid, RawCellOccupationGrid};
 /// inner movement loop. This avoids repeated `entities.get()` calls and keeps
 /// the data available across the mutable/immutable borrow boundary.
 ///
-/// VERA-only: a per-visit copy of the mover's class, locomotor kind, SpeedType,
-/// MovementZone, crusher flags and playfield facts. Nothing writes
+/// VERA-only: a per-visit copy of the mover's class, locomotor kind,
+/// MovementZone and playfield facts. Nothing writes
 /// it back; the entity's records stay the source of truth.
 pub(super) fn snapshot_mover(
     entities: &EntityStore,
@@ -52,18 +52,14 @@ pub(super) fn snapshot_mover(
     playfield_bounds: Option<crate::sim::cell_rect::PlayfieldBounds>,
 ) -> Option<MoverSnapshot> {
     let (slot, e) = entities.get_in_hot_slot(entity_id)?;
-    let mover_facts = entities.mover_facts_at(slot);
     let status = entities.status_at(slot);
     Some(MoverSnapshot {
         category: e.category(),
-        speed_type: e.locomotor.as_ref().map(|l| l.speed_type()),
         movement_zone: e
             .locomotor
             .as_ref()
             .map(|l| l.movement_zone())
             .unwrap_or(MovementZone::Normal),
-        omni_crusher: mover_facts.omni_crusher(),
-        regular_crusher: mover_facts.regular_crusher(),
         locomotor_kind: e.locomotor.as_ref().map(|l| l.active_kind()),
         allow_zone_hierarchy: playfield_bounds.is_none() || status.in_playfield(),
     })

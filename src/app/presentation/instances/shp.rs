@@ -1182,7 +1182,6 @@ pub(crate) fn shp_visitor<'a>(
                     } else {
                         BuildingPieceKind::Body
                     },
-                    z_bias: 0,
                     // Body and buildup go through the same Z-writing body draw.
                     policy: body_policy,
                     target,
@@ -1206,7 +1205,6 @@ pub(crate) fn shp_visitor<'a>(
                 {
                     building_pieces.push(PlannedBuildingPieceInstance {
                         kind: BuildingPieceKind::Shadow,
-                        z_bias: 0,
                         policy: body_policy,
                         target: shadow.target,
                         instance: shadow.instance,
@@ -2136,7 +2134,6 @@ fn emit_building_turret_vxl(
         let policy = BlitPolicy::z_read(SpriteEncoding::Voxel);
         pieces.push(PlannedBuildingPieceInstance {
             kind: BuildingPieceKind::PoweredOrActiveOverlay,
-            z_bias: 0,
             policy,
             target: source.target(),
             instance: SpriteInstance {
@@ -2295,7 +2292,6 @@ fn emit_factory_under_door(
     };
     pieces.push(PlannedBuildingPieceInstance {
         kind: BuildingPieceKind::UnderDoor,
-        z_bias: 0,
         policy,
         target: ObjectTexture::ShpPage(entry.page as usize),
         instance,
@@ -2314,7 +2310,6 @@ fn emit_factory_under_door(
     ) {
         pieces.push(PlannedBuildingPieceInstance {
             kind: BuildingPieceKind::UnderDoor,
-            z_bias: 0,
             policy,
             target: shadow.target,
             instance: shadow.instance,
@@ -2407,7 +2402,6 @@ fn emit_building_bib(
     };
     pieces.push(PlannedBuildingPieceInstance {
         kind: BuildingPieceKind::Bib,
-        z_bias: 0,
         policy,
         target: ObjectTexture::ShpPage(bib_entry.page as usize),
         instance,
@@ -2426,7 +2420,6 @@ fn emit_building_bib(
     ) {
         pieces.push(PlannedBuildingPieceInstance {
             kind: BuildingPieceKind::BibShadow,
-            z_bias: 0,
             policy,
             target: shadow.target,
             instance: shadow.instance,
