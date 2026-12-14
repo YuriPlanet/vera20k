@@ -899,6 +899,12 @@ impl ExtModules {
         self.rules_ini = Some(rules_ini);
     }
 
+    /// The merged rules text kept for `rules_get`, when simulation modules are
+    /// installed.
+    pub fn rules_ini(&self) -> Option<&IniFile> {
+        self.rules_ini.as_ref()
+    }
+
     /// Lends the merged rules text out for one module call, which cannot
     /// read it through `self` while it holds the world;
     /// [`Self::return_rules_ini`] puts it back.

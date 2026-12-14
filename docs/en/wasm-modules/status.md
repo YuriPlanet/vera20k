@@ -973,6 +973,20 @@ each other while people watch.
 - Tests in `src/app/ui_modules/{local,mod}.rs`, `src/sim/ext_modules/orders_plan_tests.rs`,
   and `src/headless_scenario/ext_module_tests/ext_modules_order_tests.rs`.
 
+## Done (client rules reads, RFC 0.6.6)
+
+- `client_rules_get` (`vera:client@1.0`, import 23): `crates/wasm-ext/abi/src/client.rs`,
+  `crates/wasm-ext/src/client_host.rs`, `src/sim/ext_modules/client_reads.rs`,
+  `src/app/ui_modules/{host,mod,reads}.rs`, `src/sim/ext_state/mod.rs`. Reads raw INI
+  values from `Simulation::ext_modules().rules_ini()` when present, falling back to
+  `NativeRulesProcessOwner::saved_scenario_rules().ini()` (working with or without
+  simulation modules and after save restores). Uses a per-match O(1) `ClientRulesGate`
+  built in `UiModules::install` to refuse map-scenario, `VeraDerelicts`, script,
+  team/taskforce/script, house-plan (`RatioTeam*`, `RatioAITriggerTeam`, base nodes,
+  etc.) and embedded pack (`VeraWasmRulesPack`, `VeraWasmUIPack`) sections/keys.
+- Tests in `crates/wasm-ext/src/client_tests.rs`, `src/sim/ext_modules/client_reads_tests.rs`,
+  and `src/app/ui_modules/mod.rs`.
+
 ## Residuals
 
 - `Deployed` and `DeployAllowed` on an MCV and `Birth` for its yard and for building

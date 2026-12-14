@@ -83,6 +83,10 @@ pub const CLIENT_IMPORTS: &[(&str, &str)] = &[
     ),
     ("client_status", "(ptr, len: i32) -> status"),
     ("client_budget_left", "() -> i32"),
+    (
+        "client_rules_get",
+        "(sec: ptr, sec_len: i32, key: ptr, key_len: i32, out: ptr, cap: i32, len_out: ptr) -> status",
+    ),
 ];
 
 /// Client event kinds (appendix 4.6), the `kind` of a [`ClientEventRecord`].
@@ -281,4 +285,9 @@ pub trait ClientHost {
     /// removed when it has no elements. `Refused` over the limits or for a
     /// key the source may not use; `Invalid` for text that does not parse.
     fn status_template(&mut self, text: &str) -> Result<Status, Invalid>;
+    /// Raw INI string value of `[section] key=` from the match's merged rules
+    /// (`client_rules_get`), restricted to non-scenario rules sections.
+    /// `None` with `Ok` answers `NotFound`; hidden scenario/script sections
+    /// answer `Refused`.
+    fn rules_get(&mut self, section: &str, key: &str) -> Result<(Option<String>, Status), Invalid>;
 }

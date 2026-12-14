@@ -768,6 +768,7 @@ a watcher catching up) they don't run.
 | `client::find_page(&mut find, &mut out, after)` | A `Find` page restricted to what this player sees |
 | `ClientVar::new("Name")` | A simulation module's declared variable, read under its visibility: `get()` (global), `get_house(house)` (a private one only for this player's house), `get_object(object)` |
 | `client::var_get(scope, var)` | The raw read; scope 0 for a global variable |
+| `client::rules_get(section, key, buf)` | Raw INI value of `[section] key=` from the match's merged rules (RFC 0.6.6, follow-up wrapper in `YuriPlanet/wasm-sdk`); scenario, script, house-plan and map-pack sections answer `Err(Refused)` |
 
 Allies' objects show their `seen` properties only; a spy shows its disguise as the
 screen does; spectators read according to the room.
