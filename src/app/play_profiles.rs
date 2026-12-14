@@ -11,8 +11,8 @@ use crate::app::persistence::play_profiles::{
 };
 use crate::skirmish_launch::SessionOptions;
 use crate::util::play_profiles::{
-    ActiveModProfile, DEFAULT_PROFILE_ID, FeatureGroup, MenuPlan, PlayProfile, SETTING_SPECS,
-    SettingCategory, SettingSpec, UiElement, is_modified_from_default,
+    ActiveModProfile, DEFAULT_PROFILE_ID, FeatureGroup, MenuPlan, OptionsControlKey, PlayProfile,
+    SETTING_SPECS, SettingCategory, SettingSpec, UiElement, is_modified_from_default,
 };
 
 /// Where closing the Play Profiles page returns the player.
@@ -409,20 +409,25 @@ impl PlayProfiles {
         profile: &PlayProfile,
         options: &RetailOptionsProfile,
     ) -> MenuPlan {
-        if profile.id.eq_ignore_ascii_case(DEFAULT_PROFILE_ID) {
-            return MenuPlan::resolve(options.menu_level(), &[&profile.visible]);
+        let mut plan = if profile.id.eq_ignore_ascii_case(DEFAULT_PROFILE_ID) {
+            MenuPlan::resolve(options.menu_level(), &[&profile.visible])
+        } else {
+            match self
+                .profiles
+                .iter()
+                .find(|p| p.id.eq_ignore_ascii_case(DEFAULT_PROFILE_ID))
+            {
+                Some(default_profile) => MenuPlan::resolve(
+                    options.menu_level(),
+                    &[&default_profile.visible, &profile.visible],
+                ),
+                None => MenuPlan::resolve(options.menu_level(), &[&profile.visible]),
+            }
+        };
+        if cfg!(target_os = "android") {
+            plan.surface_element(UiElement::Options(OptionsControlKey::ExtensionsPage));
         }
-        match self
-            .profiles
-            .iter()
-            .find(|p| p.id.eq_ignore_ascii_case(DEFAULT_PROFILE_ID))
-        {
-            Some(default_profile) => MenuPlan::resolve(
-                options.menu_level(),
-                &[&default_profile.visible, &profile.visible],
-            ),
-            None => MenuPlan::resolve(options.menu_level(), &[&profile.visible]),
-        }
+        plan
     }
 
     /// Base [`MenuPlan`] underneath the currently edited profile.

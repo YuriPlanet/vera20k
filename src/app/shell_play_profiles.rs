@@ -2079,13 +2079,13 @@ fn commit_editing_change(
     settings: &mut RetailOptionsProfile,
     change: persist::EditChange,
     extra_notice: Option<String>,
-) {
+) -> bool {
     let Some(dir) = settings_dir_of(config.game_config()) else {
-        return;
+        return false;
     };
     let was_active = play_profiles.editing_is_active();
     let Some(editing) = play_profiles.editing_mut() else {
-        return;
+        return false;
     };
     let mut session = *skirmish_shell.session();
     match persist::save_edited_profile(
@@ -2128,12 +2128,14 @@ fn commit_editing_change(
             } else if extra_notice.is_some() {
                 play_profiles.set_status_notice(extra_notice);
             }
+            true
         }
         Err(error) => {
             play_profiles.set_status_notice(Some(tr_fill(
                 "VERA:ProfileSaveFailed",
                 &[("error", &error.to_string())],
             )));
+            false
         }
     }
 }
@@ -2297,7 +2299,9 @@ fn reset_selected_setting_to_default(
         persist::EditChange::UnsetSetting { key: spec.key },
         None,
     );
-    let count = filtered_specs_with_strings(play_profiles, settings, &live_session, strings).len();
+    let count =
+        filtered_specs_with_strings(play_profiles, settings, skirmish_shell.session(), strings)
+            .len();
     update_list_rows(dialogs, count, selected_row(dialogs), false);
     true
 }
@@ -2327,6 +2331,7 @@ fn toggle_selected_menu_row(
     let Some(editing) = play_profiles.editing_mut() else {
         return false;
     };
+    let saved_visible = editing.visible.clone();
     match picked {
         MenuRow::Group(group) => {
             let now_visible = !preview_plan.shows_group(group);
@@ -2341,7 +2346,7 @@ fn toggle_selected_menu_row(
                 .set_element_visible(element, base_plan, now_visible);
         }
     }
-    commit_editing_change(
+    let committed = commit_editing_change(
         platform,
         config,
         renderer,
@@ -2357,6 +2362,12 @@ fn toggle_selected_menu_row(
         persist::EditChange::VisibilityOnly,
         None,
     );
+    if !committed {
+        if let Some(editing) = play_profiles.editing_mut() {
+            editing.visible = saved_visible;
+        }
+        return false;
+    }
     true
 }
 

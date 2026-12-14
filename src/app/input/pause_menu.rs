@@ -273,13 +273,15 @@ pub fn options_page_layout(
         rules,
         settings,
     )?;
+    let has_internet_controls =
+        menu.template == PauseMenuTemplate::Internet && !relay_match_speed(live_network);
     Some(
         LauncherOptionsLayout::in_game_with_plan(
             (shell.width, shell.height),
             menu.page_column(),
             page.dialog.category(),
             menu.template,
-            menu.internet.is_some(),
+            menu.internet.is_some() || has_internet_controls,
             page.game_speed_shown,
             (renderer.gpu.config().width, renderer.gpu.config().height),
             page.dialog.menu_plan(),
@@ -618,8 +620,11 @@ pub fn open_controls(
     let saved = menus
         .options_page_category()
         .unwrap_or(Category::GameControls);
+    let has_internet_controls =
+        current_template(menus) == PauseMenuTemplate::Internet && !relay_match_speed(live_network);
     let category = if plan.shows_battle(crate::util::play_profiles::BattleElement::SettingsTabs)
         || saved == Category::GameControls
+        || (has_internet_controls && saved == Category::Gameplay)
         || (cfg!(target_os = "android") && saved == Category::Controls)
     {
         saved

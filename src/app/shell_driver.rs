@@ -827,10 +827,7 @@ impl App {
             ) {
                 dialog.select_category(crate::ui::main_menu_dialogs::options::Category::LauncherMain);
             }
-            crate::app::frontend::shell_chrome::invalidate_main_menu_dialog_instance(
-                &mut state.frontend.chrome,
-                &mut state.dialogs,
-            );
+            dialog.shell_close_list();
             state.platform.window.request_redraw();
         }
         match output.result {

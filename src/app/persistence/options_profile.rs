@@ -3913,4 +3913,28 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
             "default"
         );
     }
+
+    #[test]
+    fn menu_level_defaults_to_simple_and_round_trips() {
+        use crate::util::play_profiles::MenuLevel;
+
+        let startup = RetailStartupOptions::default();
+        let read = |bytes: &[u8]| load_snapshot(&startup, bytes).retained_profile;
+        assert_eq!(read(b"").menu_level(), MenuLevel::Simple);
+        assert_eq!(
+            read(b"[VERA]\nMenuLevel=unexpected\n").menu_level(),
+            MenuLevel::Simple
+        );
+        let mut profile = read(b"[VERA]\nMenuLevel=Full\n");
+        assert_eq!(profile.menu_level(), MenuLevel::Full);
+        assert_eq!(
+            read(&profile.transform_settings(b"")).menu_level(),
+            MenuLevel::Full
+        );
+        profile.set_menu_level(MenuLevel::Simple);
+        assert_eq!(
+            read(&profile.transform_settings(b"")).menu_level(),
+            MenuLevel::Simple
+        );
+    }
 }

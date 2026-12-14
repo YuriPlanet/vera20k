@@ -318,7 +318,10 @@ const IN_GAME_FIRST_ROW_UNDER_FF_GROUP: i32 = IN_GAME_FIRST_ROW + 80;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum OptionsSurface {
     Launcher,
-    InGame(PauseMenuTemplate),
+    InGame {
+        template: PauseMenuTemplate,
+        simple_tabs: bool,
+    },
     /// The settings area above the Esc menu's footer, in device pixels.
     EscMenu(RectPx),
 }
@@ -667,11 +670,21 @@ impl LauncherOptionsLayout {
         }
     }
 
-    /// Local settings share Game Controls' navigation. Network settings keep
-    /// the category column and put the child dialogs on their respective pages.
+    /// Local settings and Simple-mode pause tabs share Game Controls' navigation.
+    /// Full network settings keep the category column and put the child dialogs
+    /// on their respective pages.
     fn has_match_tabs(&self) -> bool {
         self.category == Category::GameControls
-            || self.surface == OptionsSurface::InGame(PauseMenuTemplate::Offline)
+            || matches!(
+                self.surface,
+                OptionsSurface::InGame {
+                    template: PauseMenuTemplate::Offline,
+                    ..
+                } | OptionsSurface::InGame {
+                    simple_tabs: true,
+                    ..
+                }
+            )
     }
 
     pub fn button_on_page(&self, button: LauncherButton) -> bool {
@@ -742,17 +755,22 @@ impl LauncherOptionsLayout {
     ) -> Self {
         let nothing = RectPx::new(0, 0, 0, 0);
         let px = |rect: RectPx| in_game_shell::ordinary_child_rect(rect, width, height);
+        let simple_tabs = !plan.shows_battle(BattleElement::SettingsTabs);
         let mut controls = Vec::new();
         if let Some((&back, rows)) = column.split_last() {
-            let simple_tabs: &[LauncherButton] = &[
-                LauncherButton::InGameSound,
-                LauncherButton::InGameKeyboard,
-                #[cfg(target_os = "android")]
-                LauncherButton::Category(Category::Controls),
-            ];
+            let mut simple_links = Vec::with_capacity(4);
+            simple_links.push(LauncherButton::InGameSound);
+            simple_links.push(LauncherButton::InGameKeyboard);
+            // Non-relay Internet matches host the Connection (latency fudge) and
+            // Internet speed sliders on Gameplay, so keep that tab reachable in Simple.
+            if ff_group {
+                simple_links.push(LauncherButton::Category(Category::Gameplay));
+            }
+            #[cfg(target_os = "android")]
+            simple_links.push(LauncherButton::Category(Category::Controls));
             let categories = Category::ALL.map(LauncherButton::Category);
-            let links: &[LauncherButton] = if !plan.shows_battle(BattleElement::SettingsTabs) {
-                simple_tabs
+            let links: &[LauncherButton] = if simple_tabs {
+                &simple_links
             } else {
                 match (template, category) {
                     (PauseMenuTemplate::Offline, _) => &MATCH_TABS,
@@ -775,7 +793,10 @@ impl LauncherOptionsLayout {
             screen: window,
             battle_frame: window,
             density_percent: 100,
-            surface: OptionsSurface::InGame(template),
+            surface: OptionsSurface::InGame {
+                template,
+                simple_tabs,
+            },
         };
         let controls = &mut layout.controls;
         if category == Category::GameControls {
@@ -851,6 +872,10 @@ impl LauncherOptionsLayout {
                     controls.push((Control::Setting(mix), px(dlu_rect(230, mix_row, 120, 10))));
                 }
             }
+            return layout;
+        }
+        // Simple-mode tabs already place Sound and Keyboard on the rail.
+        if simple_tabs {
             return layout;
         }
         let shortcut = match category {
@@ -1460,7 +1485,7 @@ impl OptionsDialogState {
             Control::Setting(setting) => return Some(setting.text().1),
             Control::Button(id) => id,
         };
-        let in_game = matches!(layout.surface, OptionsSurface::InGame(_));
+        let in_game = matches!(layout.surface, OptionsSurface::InGame { .. });
         Some(match id {
             LauncherButton::Category(category) => return category.help(),
             LauncherButton::InGameBack if self.category == Category::GameControls => {
@@ -3167,6 +3192,41 @@ mod tests {
             }
         }
 
+        // ShowAllVeraOptions stays at the exact same rect between Simple and Full on both 4:3 and Wide.
+        let main_43_simple =
+            LauncherOptionsLayout::new_with_plan(800, 600, Category::LauncherMain, simple, false);
+        let main_43_full = LauncherOptionsLayout::new_with_plan(
+            800,
+            600,
+            Category::LauncherMain,
+            MenuPlan::full(),
+            false,
+        );
+        assert_eq!(
+            main_43_simple.checkbox_rect(LauncherCheckboxId::ShowAllVeraOptions),
+            main_43_full.checkbox_rect(LauncherCheckboxId::ShowAllVeraOptions),
+        );
+        let main_wide_simple = LauncherOptionsLayout::wide_with_plan(
+            1920,
+            1080,
+            Category::LauncherMain,
+            simple,
+            false,
+        )
+        .expect("wide 1920x1080");
+        let main_wide_full = LauncherOptionsLayout::wide_with_plan(
+            1920,
+            1080,
+            Category::LauncherMain,
+            MenuPlan::full(),
+            false,
+        )
+        .expect("wide 1920x1080");
+        assert_eq!(
+            main_wide_simple.checkbox_rect(LauncherCheckboxId::ShowAllVeraOptions),
+            main_wide_full.checkbox_rect(LauncherCheckboxId::ShowAllVeraOptions),
+        );
+
         // Simple in-game pause menu shows retail Sound + Keyboard (+ Android Controls) + Back only.
         let menu = in_game_menu((800, 600), Category::GameControls, PauseMenuTemplate::Offline);
         let pause_simple = LauncherOptionsLayout::in_game_with_plan(
@@ -3186,6 +3246,9 @@ mod tests {
             .button_rect(LauncherButton::Category(Category::Display))
             .is_none());
         assert!(pause_simple
+            .button_rect(LauncherButton::Category(Category::Gameplay))
+            .is_none());
+        assert!(pause_simple
             .button_rect(LauncherButton::Category(Category::General))
             .is_none());
         assert_eq!(
@@ -3194,6 +3257,57 @@ mod tests {
                 .is_some(),
             cfg!(target_os = "android")
         );
+
+        // Network Controls page in Simple mode keeps rail-style Sound/Keyboard with zero duplicates.
+        let net_menu = in_game_menu((800, 600), Category::Controls, PauseMenuTemplate::Network);
+        let net_controls_simple = LauncherOptionsLayout::in_game_with_plan(
+            (800, 600),
+            net_menu.page_column(),
+            Category::Controls,
+            PauseMenuTemplate::Network,
+            false,
+            false,
+            (800, 600),
+            simple,
+        );
+        assert!(!net_controls_simple.button_on_page(LauncherButton::InGameSound));
+        assert!(!net_controls_simple.button_on_page(LauncherButton::InGameKeyboard));
+        let kb_count = net_controls_simple
+            .controls
+            .iter()
+            .filter(|&&(c, _)| c == Control::Button(LauncherButton::InGameKeyboard))
+            .count();
+        assert_eq!(kb_count, 1);
+
+        // Non-relay Internet match keeps Gameplay reachable in Simple so Connection stays accessible;
+        // relay Internet match omits it.
+        let inet_menu = in_game_menu((800, 600), Category::GameControls, PauseMenuTemplate::Internet);
+        let inet_non_relay = LauncherOptionsLayout::in_game_with_plan(
+            (800, 600),
+            inet_menu.page_column(),
+            Category::GameControls,
+            PauseMenuTemplate::Internet,
+            true,
+            false,
+            (800, 600),
+            simple,
+        );
+        assert!(inet_non_relay
+            .button_rect(LauncherButton::Category(Category::Gameplay))
+            .is_some());
+        let inet_relay = LauncherOptionsLayout::in_game_with_plan(
+            (800, 600),
+            inet_menu.page_column(),
+            Category::GameControls,
+            PauseMenuTemplate::Internet,
+            false,
+            false,
+            (800, 600),
+            simple,
+        );
+        assert!(inet_relay
+            .button_rect(LauncherButton::Category(Category::Gameplay))
+            .is_none());
 
         // Simple Esc menu shows Full Screen + Language only (hiding Performance Stats & Set Window Size).
         let esc_simple = LauncherOptionsLayout::esc_menu_with_plan(

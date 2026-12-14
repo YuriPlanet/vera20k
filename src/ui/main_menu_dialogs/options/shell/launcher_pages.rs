@@ -442,8 +442,11 @@ impl WideColumns {
             plan.shows_option(OptionsControlKey::BuildingProductionQueue)
                 .then_some(Check::BuildingProductionQueue),
         ];
-        let y = wide_boxes(row, boxes.into_iter().flatten(), game, y + WIDE_ROW_H) + WIDE_SECTION_GAP;
-        let y = wide_heading(row, Category::Interface, game, y);
+        wide_boxes(row, boxes.into_iter().flatten(), game, y + WIDE_ROW_H);
+        // Pin Interface to its Full-mode vertical slot so toggling `Show all VERA options`
+        // never shifts the checkbox under the player's cursor.
+        let interface_y = y + WIDE_ROW_H + WIDE_BOX_GAP + 2 * WIDE_BOX_H + WIDE_SECTION_GAP;
+        let y = wide_heading(row, Category::Interface, game, interface_y);
         slider(row, Slider::Scroll, game, y, 181);
         let boxes = [
             Check::Tooltips,

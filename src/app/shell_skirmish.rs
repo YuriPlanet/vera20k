@@ -2173,6 +2173,7 @@ pub fn skirmish_page_pointer(
         strings,
     );
     let (x, y) = input.cursor_px();
+    let before_bases = skirmish_shell.session().bases;
     let (cues, action) = crate::ui::skirmish_shell::page::pointer(
         dialogs,
         skirmish_shell,
@@ -2183,6 +2184,14 @@ pub fn skirmish_page_pointer(
         x,
         y,
     );
+    if skirmish_shell.session().bases != before_bases {
+        crate::app::persistence::play_profiles::refresh_skirmish_profile_choices(
+            config.game_config().map(|cfg| cfg.paths.settings_dir()),
+            config.active_mod_profile(),
+            skirmish_shell,
+            options_profile,
+        );
+    }
     sounds.extend(cues.into_iter().map(UiSound::from));
     match skirmish_shell.menu_pick() {
         Some(crate::ui::skirmish_shell::MenuPick::Profile(index)) => {

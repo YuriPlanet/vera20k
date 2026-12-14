@@ -279,7 +279,7 @@ pub fn preview_menu_plan_for_profile(
     profile: &PlayProfile,
     options: &RetailOptionsProfile,
 ) -> MenuPlan {
-    if profile.id.eq_ignore_ascii_case(DEFAULT_PROFILE_ID) {
+    let mut plan = if profile.id.eq_ignore_ascii_case(DEFAULT_PROFILE_ID) {
         MenuPlan::resolve(options.menu_level(), &[&profile.visible])
     } else {
         let default_profile = match settings_dir {
@@ -290,7 +290,11 @@ pub fn preview_menu_plan_for_profile(
             options.menu_level(),
             &[&default_profile.visible, &profile.visible],
         )
+    };
+    if cfg!(target_os = "android") {
+        plan.surface_element(UiElement::Options(OptionsControlKey::ExtensionsPage));
     }
+    plan
 }
 
 /// Whether `spec`'s live value differs from its reference under `active`:

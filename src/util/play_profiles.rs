@@ -234,11 +234,8 @@ impl SkirmishControlKey {
         Self::AutoRepair,
     ];
 
-    /// Controls shown by default in Skirmish Game Options: four everyday
-    /// Skirmish checkboxes on a single clean page (no sliders or pagination).
-    /// Sandbox and power-user controls live in `Skirmish Sandbox`, `Classic YR`,
-    /// or Profiles → Customize → Skirmish Menu, and any non-default live rule
-    /// surfaces automatically.
+    /// Baseline four everyday Skirmish checkboxes used by standalone
+    /// `GameOptionsDialogState::new` when no explicit `MenuPlan` is passed.
     pub const DEFAULT_VISIBLE: [Self; 4] = [
         Self::Bases,
         Self::FogOfWar,
@@ -246,7 +243,7 @@ impl SkirmishControlKey {
         Self::HarvesterTruce,
     ];
 
-    /// Compact retail-only Skirmish controls for the Classic YR starter preset.
+    /// Compact five-control Skirmish subset used in unit tests.
     pub const CLASSIC_VISIBLE: [Self; 5] = [
         Self::Bases,
         Self::FogOfWar,
@@ -333,13 +330,12 @@ impl SkirmishControlKey {
     }
 }
 
-/// Optional Main Menu → Options pages and controls controlled by a Play
-/// Profile's `visible.options_menu` allowlist.
+/// Optional Main Menu → Options pages and controls toggled through [`MenuPlan`].
 ///
 /// Core display/audio/retail controls on the main Options screen, `Language`
-/// and `Check for Updates` on `General`, and the essential rail buttons
-/// (`Keyboard`, `General`, `Profiles`, `Mods`, `Main Menu`) always stay
-/// accessible so no profile can trap a player.
+/// (on Main when `DisplayDevice` is hidden, or on `General` otherwise), the
+/// `Show all VERA options` toggle, and the essential rail buttons (`Keyboard`,
+/// `Profiles`, `Main Menu`) always stay accessible so no profile can trap a player.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum OptionsControlKey {
     /// Optional right-rail `Enhancements` page.
@@ -396,23 +392,6 @@ impl OptionsControlKey {
         Self::SkipIntro,
         Self::ShowStringKeys,
     ];
-
-    /// Optional Main Menu → Options items shown on `Default`: none, keeping the
-    /// starter Options menu uncluttered for beginners (core Display/Game/UI/Audio,
-    /// Keyboard, General with Language + Check for Updates, Profiles, Mods, Back).
-    pub const DEFAULT_VISIBLE: [Self; 0] = [];
-
-    /// Optional Main Menu → Options items shown on `Classic YR`: classic display
-    /// and original style toggles without VERA's advanced subpages.
-    pub const CLASSIC_VISIBLE: [Self; 3] = [
-        Self::OriginalShape,
-        Self::RenderInterpolation,
-        Self::YrOriginalStyle,
-    ];
-
-    pub const fn bit(self) -> u32 {
-        1u32 << (self as u32)
-    }
 
     pub const fn as_str(self) -> &'static str {
         match self {

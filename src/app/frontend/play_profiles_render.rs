@@ -46,8 +46,8 @@ use crate::ui::shell::geom::ShellAlign;
 use crate::ui::shell::menu_page;
 use crate::ui::shell::slide::ShellFrameWave;
 use crate::util::play_profiles::{
-    DEFAULT_PROFILE_ID, MOD_PROFILE_ID, PlayProfile, SettingKind, SettingScope, SettingSpec,
-    SettingValue,
+    BattleElement, DEFAULT_PROFILE_ID, MOD_PROFILE_ID, OptionsControlKey, PlayProfile, SettingKind,
+    SettingScope, SettingSpec, SettingValue, SkirmishControlKey, UiElement,
 };
 use vera20k_gui::{Prop, Value};
 
@@ -172,6 +172,26 @@ fn customize_detail_lines(
     [title, help, footer]
 }
 
+fn menu_row_display_name(item: MenuRow, strings: &Strings) -> String {
+    let base = resolve_text(strings, item.label_key());
+    let scope_key = match item {
+        MenuRow::Element(UiElement::Rule(SkirmishControlKey::BuildingProductionQueue)) => {
+            Some("GUI:Skirmish")
+        }
+        MenuRow::Element(UiElement::Options(
+            OptionsControlKey::BuildingProductionQueue | OptionsControlKey::ExperimentalPage,
+        )) => Some("GUI:Options"),
+        MenuRow::Element(UiElement::Battle(BattleElement::ExperimentalLink)) => {
+            Some("GUI:GameControls")
+        }
+        _ => None,
+    };
+    match scope_key {
+        Some(key) => format!("{base} ({})", resolve_text(strings, key)),
+        None => base,
+    }
+}
+
 fn customize_menus_detail_lines(
     play_profiles: &PlayProfiles,
     row: Option<MenuRow>,
@@ -196,7 +216,7 @@ fn customize_menus_detail_lines(
         return [profile_name, String::new(), footer];
     };
     [
-        resolve_text(strings, row.label_key()),
+        menu_row_display_name(row, strings),
         resolve_text(strings, row.help_key()),
         footer,
     ]
@@ -483,7 +503,7 @@ pub fn render_play_profiles_page(
                         if !shown.contains(&index) {
                             return row;
                         }
-                        let raw_name = resolve_text(strings, item.label_key());
+                        let raw_name = menu_row_display_name(item, strings);
                         let name = if item.is_group() {
                             raw_name
                         } else {
