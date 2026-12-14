@@ -1562,13 +1562,8 @@ impl MultiplayerSetupState {
             return false;
         }
         // Three places a notch of fractional lines, at least one, at most 30.
-        let step = ((lines * 3.0).round() as i32).clamp(-30, 30);
-        let step = if step == 0 {
-            lines.signum() as i32
-        } else {
-            step
-        };
-        if gui.wheel_popup(-step, x, y, now) {
+        let step = crate::ui::shell::page::wheel_rows(lines);
+        if crate::ui::shell::page::wheel_popup(gui, lines, x, y, now) {
             return true;
         }
         // The expanded chat overlays the roster, so it must take wheel input

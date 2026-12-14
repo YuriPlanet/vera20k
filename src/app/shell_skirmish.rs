@@ -1365,7 +1365,20 @@ pub fn choose_map_pointer(
     )
 }
 
-/// The wheel on Choose Map's lists; whether a list moved.
+/// The wheel on an open saved random maps' or Setups' list, which sits
+/// over every other page: whether it moved; none while neither is open.
+fn saved_browser_wheel(skirmish_shell: &mut SkirmishShellState, lines: f32) -> Option<bool> {
+    use crate::ui::shell::saved_file_input::wheel;
+    if let Some(browser) = skirmish_shell.saved_seed_browser_mut() {
+        return Some(wheel(browser, lines));
+    }
+    skirmish_shell
+        .setups_browser_mut()
+        .map(|browser| wheel(browser, lines))
+}
+
+/// The wheel on Choose Map's lists, or a saved random maps' list over
+/// them; whether a list moved.
 pub fn handle_choose_map_wheel(
     renderer: &RendererState,
     chrome: &ShellChromeOwner,
@@ -1374,6 +1387,9 @@ pub fn handle_choose_map_wheel(
     cursor: (i32, i32),
     lines: f32,
 ) -> bool {
+    if let Some(moved) = saved_browser_wheel(skirmish_shell, lines) {
+        return moved;
+    }
     let layout = choose_map_layout(renderer, chrome.screen(), chrome.shell_route(), skirmish_shell);
     let Some(modal) = skirmish_shell.choose_map_modal_mut() else {
         return false;
@@ -2094,14 +2110,13 @@ pub fn handle_skirmish_shell_mouse_wheel(
     cursor: (i32, i32),
     lines: f32,
 ) -> bool {
+    if let Some(moved) = saved_browser_wheel(skirmish_shell, lines) {
+        return moved;
+    }
     if skirmish_shell.choose_map_modal().is_some() {
         return handle_choose_map_wheel(renderer, chrome, skirmish_shell, dialogs, cursor, lines);
     }
-    if skirmish_shell.saved_seed_browser().is_some()
-        || skirmish_shell.setups_browser().is_some()
-        || skirmish_shell.validation_modal().is_some()
-        || skirmish_shell.game_options().is_some()
-    {
+    if skirmish_shell.validation_modal().is_some() || skirmish_shell.game_options().is_some() {
         return true;
     }
     let layout = skirmish_layout(renderer, chrome.screen(), skirmish_shell, maps);

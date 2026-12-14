@@ -766,9 +766,8 @@ pub fn poll(
 
 /// The wheel: a notch moves the computer rows one row, wheel up toward the
 /// first, wherever the pointer is. Not while a combo's list is open, which
-/// takes no wheel (no owner-draw combo, drop-down or scrollbar callback has
-/// a wheel handler), nor while the scrollbar holds the mouse. Returns
-/// whether the rows moved.
+/// owns the wheel (`ui::shell::page::wheel_popup`, ahead of the page), nor
+/// while the scrollbar holds the mouse. Returns whether the rows moved.
 pub fn wheel(
     controller: &mut DialogController,
     state: &mut SkirmishShellState,

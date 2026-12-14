@@ -511,6 +511,23 @@ pub fn handle_replays_mouse(
     }
 }
 
+/// The wheel on the movie list, wherever the pointer is, as on Replays.
+pub fn handle_movie_list_wheel(
+    gpu: &GpuContext,
+    movies: &MoviesPage,
+    dialogs: &mut DialogController,
+    wide_main_menu: bool,
+    lines: f32,
+) {
+    movie_list_sync(gpu, movies, dialogs, wide_main_menu);
+    if let Some(node) = find_family_list(dialogs, MOVIE_LIST_DIALOG) {
+        let now = dialogs.now();
+        let gui = dialogs.gui_mut();
+        gui.wheel_list(node, (lines * 3.0) as i32, now);
+        gui.drain_events();
+    }
+}
+
 pub fn handle_replays_wheel(
     renderer: &RendererState,
     shell_layout: &ShellLayout,

@@ -2236,8 +2236,21 @@ impl App {
     }
 
     /// The wheel on the screen's page. ComboDropWin consumes no mouse-wheel
-    /// selection or scroll; the pages left out have no wheel route.
+    /// selection or scroll; VERA's open drop-down lists take it on every
+    /// shell page (a closed combo takes none). The pages left out have no
+    /// wheel route.
     fn screen_wheel(state: &mut AppState, screen: ScreenPage, lines: f32) {
+        let in_game = matches!(
+            screen,
+            ScreenPage::InGameShell(_) | ScreenPage::InGameCard | ScreenPage::Battlefield
+        );
+        if !in_game {
+            let (x, y) = state.match_state.input.cursor_px();
+            let now = state.dialogs.now();
+            if crate::ui::shell::page::wheel_popup(state.dialogs.gui_mut(), lines, x, y, now) {
+                return;
+            }
+        }
         let chooser_open = state
             .frontend
             .skirmish_shell_state
@@ -2284,6 +2297,22 @@ impl App {
                 &state.frontend.mods,
                 &mut state.dialogs,
                 &state.shell_layout,
+                lines,
+            ),
+            // The saved-game list, on the menu's page and in the game.
+            ScreenPage::LoadSavedGame | ScreenPage::InGameShell(InGameMenuState::SavedGame(_)) => {
+                state.saved_games.wheel(lines);
+            }
+            // The LAN lobby's lists under the pointer.
+            ScreenPage::LanLobby => {
+                let now = state.dialogs.now();
+                crate::ui::shell::page::wheel_hovered_list(state.dialogs.gui_mut(), lines, now);
+            }
+            ScreenPage::MovieList => super::shell_movies_credits::handle_movie_list_wheel(
+                &state.renderer.gpu,
+                &state.movies,
+                &mut state.dialogs,
+                state.settings.wide_main_menu(),
                 lines,
             ),
             ScreenPage::Replays => super::shell_movies_credits::handle_replays_wheel(

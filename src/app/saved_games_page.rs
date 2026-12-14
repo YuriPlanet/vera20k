@@ -79,6 +79,13 @@ impl SavedGamesPage {
         })
     }
 
+    /// The wheel on the browser's list; whether it scrolled.
+    pub fn wheel(&mut self, lines: f32) -> bool {
+        self.browser
+            .as_mut()
+            .is_some_and(|browser| saved_file_input::wheel(browser, lines))
+    }
+
     /// Each frame the page shows: the scrollbar arrow's repeat
     /// (`0x0061C690`), and the name edit keeps its caret in view (`measure`:
     /// text widths in the font's authored units).
