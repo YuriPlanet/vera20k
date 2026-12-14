@@ -404,3 +404,49 @@ fn has_kind_adds_the_client_tables() {
         client_action::HOME_CAMERA
     ));
 }
+
+#[test]
+fn house_money_property_includes_ares_stored_ore() {
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    let ini = crate::sim::arena_fixture::clear_ground_ini(
+        "[General]\nAIVirtualPurifiers=0,0,0\n\
+         [Countries]\n0=Americans\n1=Russians\n\
+         [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
+         [BuildingTypes]\n0=AREFN\n\
+         [AREFN]\nStrength=500\nRefinery=yes\nStorage=30\nRefinery.UseStorage=yes\n\
+         [Tiberiums]\n0=Riparius\n[Riparius]\nValue=25\n",
+    );
+    let rules = RuleSet::from_ini(&ini).expect("ares rules");
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x10C2);
+    intern_rule_type_ids(sim.interner_mut_for_test(), &rules);
+    sim.resolve_type_handles(&rules);
+    let refinery = sim
+        .spawn_object("AREFN", "Americans", 8, 8, 0, &rules)
+        .expect("refinery placed");
+    let americans = sim.interner().get("Americans").expect("Americans");
+    let house_index = sim.houses().index_of(americans).expect("registered");
+    let cash_before = sim.houses()[&americans].economy().credits();
+    sim.pay_refinery_owner_for_test(&rules, refinery, 0, 20);
+    let economy = sim.houses()[&americans].economy();
+    assert_eq!(economy.credits(), cash_before, "Ares deposits to storage");
+    assert_eq!(economy.available_money(), cash_before + 500);
+
+    let runtime = SimRuntime {
+        simulation: sim,
+        resources: std::sync::Arc::new(SimResources::new(rules)),
+    };
+    let view = ClientView {
+        runtime: &runtime,
+        viewer: Viewer {
+            house: house_ref(house_index),
+            spectator: false,
+            sees_whole_map: false,
+        },
+        local: LocalFacts::default(),
+        source: Source::Mod,
+    };
+    assert_eq!(
+        get(&view, house_ref(house_index), prop("Money")).expect("valid"),
+        (i64::from(cash_before + 500), Status::Ok),
+    );
+}

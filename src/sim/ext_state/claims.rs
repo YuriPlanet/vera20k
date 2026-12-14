@@ -571,12 +571,12 @@ pub fn seat_bot_houses(
 /// a release keeps every seat ([`SEAT_SIGHT`]). Returns the houses that
 /// became seats.
 pub fn sync_module_seats(houses: &mut Houses, claims: &DomainClaims) -> Vec<InternedId> {
+    if claims.is_empty() && houses.module_seats().is_empty() && houses.bot_seats().is_empty() {
+        return Vec::new();
+    }
     // The bot seats' houses play the player's economy (RFC 0001 6j); a
     // load has only the claims to say which they are.
     houses.mark_bot_seats(claims.bot_indices());
-    if claims.is_empty() && houses.module_seats().is_empty() {
-        return Vec::new();
-    }
     houses.seat_module_houses(claims.seat_indices())
 }
 

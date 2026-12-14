@@ -1850,6 +1850,14 @@ impl HouseState {
         self.is_controlled_by_human(policy) || self.commander_uses_player_rules(policy)
     }
 
+    /// Economy, capture-keep, disguise, build-limit, crate and repair rules
+    /// shared by a human player, Brutal VERA and a bot seat's house, regardless
+    /// of the launch difficulty on a bot seat. Keeps legacy AI prerequisite
+    /// skipping separate so a stopped bot's native AI handover keeps working.
+    pub(crate) fn uses_player_economy_or_combat_rules(&self, policy: RulePolicy) -> bool {
+        self.uses_player_rules(policy) || self.bot_uses_player_economy(policy)
+    }
+
     /// Select the controller when a new game seats this house. Loading a
     /// save resumes the selection the writer persisted.
     fn select_vera_commander(&mut self, rules: &crate::rules::ruleset::RuleSet) {

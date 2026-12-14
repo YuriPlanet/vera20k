@@ -1764,7 +1764,7 @@ impl Reader<'_> {
         let (output, drain) = power.map_or((0, 0), |p| p.effective_totals());
         let value = match name {
             "Index" => index as i64,
-            "Money" => i64::from(house.economy().credits()),
+            "Money" => i64::from(house.economy().available_money()),
             "PowerOutput" => i64::from(output),
             "PowerDrain" => i64::from(drain),
             "LowPower" => i64::from(power.is_some_and(|p| p.low_power())),

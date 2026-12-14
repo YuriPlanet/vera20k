@@ -427,6 +427,206 @@ fn bot_seats_take_the_players_cash_refunds_harvest_and_combat_row() {
     }
 }
 
+/// A VERA AI difficulty bot seat gets 0 virtual purifiers (not Brutal VERA's 1)
+/// and the player's `[Normal]` combat/repair row, and bot seats of any
+/// difficulty share player capture-keep, disguise, Ares build-limit /
+/// `TechLevel=-1` and crate rules without regressing `sync_module_seats`.
+#[test]
+fn bot_seats_share_player_capture_build_limit_crate_and_vera_seat_rules() {
+    use crate::sim::ext_state::claims::{DomainClaims, sync_module_seats};
+    use crate::sim::production::{CanBuild, buildable_by_player, can_build};
+    use crate::sim::world::FrameEffects;
+    use crate::skirmish_launch::{AiDifficulty, BotSeat, battle_session};
+
+    // 1. AiDifficulty::Vera bot seat keeps 0 virtual purifiers and [Normal] repair delay.
+    let vera_rules = RuleSet::from_ini(&IniFile::from_str(
+        "[General]\nAIVirtualPurifiers=4,2,0\nPurifierBonus=.25\n\
+         [Countries]\n0=Russians\n[Russians]\nSide=Nod\n\
+         [Easy]\nRepairDelay=.01\n[Normal]\nRepairDelay=.02\n\
+         [BuildingTypes]\n0=REF\n[REF]\nStrength=500\nCost=1000\nRefinery=yes\n\
+         [Tiberiums]\n0=Riparius\n[Riparius]\nValue=25\n[Clear]\nBuildable=yes\n",
+    ))
+    .unwrap();
+    let country = LaunchCountry::from_country_index(0);
+    let mut session = battle_session(
+        "test.map",
+        &[(country, AiDifficulty::Vera), (country, AiDifficulty::Vera)],
+    );
+    session
+        .set_bot_seats(vec![BotSeat {
+            raw_slot_index: 1,
+            file: "bot.wasm".to_owned(),
+            sha256: "0".repeat(64),
+        }])
+        .unwrap();
+    let mut slots = super::normalized_launch_slots(&session);
+    for (slot, name) in slots.iter_mut().zip(["Human", "VeraBot", "VeraAi"]) {
+        slot.owner_name = name.to_owned();
+    }
+    let mut sim = launched_under(&vera_rules, &slots, false);
+    crate::sim::arena_fixture::flat_ground(&mut sim, &vera_rules);
+    crate::sim::world::intern_rule_type_ids(&mut sim.interner, &vera_rules);
+    sim.resolve_type_handles(&vera_rules);
+    let vera_bot_id = sim.interner.get("VeraBot").unwrap();
+    let vera_ai_id = sim.interner.get("VeraAi").unwrap();
+    assert_eq!(
+        crate::sim::miner::miner_system::effective_purifier_count(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.session,
+            &sim.houses,
+            &vera_rules,
+            vera_bot_id,
+        ),
+        0,
+        "VERA-difficulty bot seat must not receive Brutal VERA's virtual purifier"
+    );
+    assert_eq!(
+        crate::sim::miner::miner_system::effective_purifier_count(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.session,
+            &sim.houses,
+            &vera_rules,
+            vera_ai_id,
+        ),
+        1
+    );
+    assert_eq!(
+        house(&sim, "VeraBot").repair_delay(),
+        house(&sim, "Human").repair_delay()
+    );
+
+    // 2. sync_module_seats and mark_bot_seats steady state do not bump Houses::writes when unchanged.
+    let empty_claims = DomainClaims::default();
+    let mut empty_sim = launched_under(&vera_rules, &[seat(&vera_rules, "Human", true, false)], false);
+    let writes_before = empty_sim.houses.writes();
+    assert!(sync_module_seats(&mut empty_sim.houses, &empty_claims).is_empty());
+    assert_eq!(empty_sim.houses.writes(), writes_before);
+
+    let bot_index = sim.houses.index_of(vera_bot_id).unwrap();
+    let steady_writes = sim.houses.writes();
+    sim.houses.mark_bot_seats(std::iter::once(bot_index));
+    assert_eq!(sim.houses.writes(), steady_writes);
+    assert_eq!(sim.houses.bot_seats(), &[vera_bot_id]);
+
+    // 3. Normal & Hard bot seats keep Engineer-captured buildings instead of auto-selling.
+    let mut capture_rules = RuleSet::from_ini(&IniFile::from_str(
+        "[Countries]\n0=Russians\n[Russians]\nSide=Nod\n\
+         [BuildingTypes]\n0=POWR\n\
+         [POWR]\nStrength=500\nCost=600\nCapturable=yes\n\
+         [Clear]\nBuildable=yes\n",
+    ))
+    .unwrap();
+    capture_rules.set_buildup_control_for_test("POWR", [0, 4, 1]);
+    let mut bot_norm = seat(&capture_rules, "BotNorm", false, true);
+    bot_norm.difficulty = HouseDifficulty::Normal;
+    bot_norm.bot_seat = true;
+    let mut bot_hard = seat(&capture_rules, "BotHard", false, true);
+    bot_hard.difficulty = HouseDifficulty::Hard;
+    bot_hard.bot_seat = true;
+    let mut comp = seat(&capture_rules, "CompNorm", false, true);
+    comp.difficulty = HouseDifficulty::Normal;
+    let victim = seat(&capture_rules, "Victim", true, false);
+    for legacy in [false, true] {
+        let mut cap_sim = launched_under(
+            &capture_rules,
+            &[victim.clone(), bot_norm.clone(), bot_hard.clone(), comp.clone()],
+            legacy,
+        );
+        crate::sim::arena_fixture::flat_ground(&mut cap_sim, &capture_rules);
+        let mut effects = FrameEffects::default();
+        for (index, (captor, should_sell)) in [
+            ("BotNorm", legacy),
+            ("BotHard", legacy),
+            ("CompNorm", true),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let x = 6 + 6 * index as u16;
+            let bld = cap_sim
+                .spawn_object("POWR", "Victim", x, 8, 0, &capture_rules)
+                .unwrap();
+            let captor_id = cap_sim.interner.get(captor).unwrap();
+            cap_sim.change_owner_with_rules(bld, captor_id, &capture_rules, None, &mut effects);
+            let selling = cap_sim
+                .entities()
+                .mission(bld)
+                .is_some_and(|m| m.effective().known() == Some(crate::sim::mission::MissionType::Selling));
+            assert_eq!(selling, should_sell, "{captor} legacy={legacy}");
+        }
+    }
+
+    // 4. Ares TechLevel=-1 rejection and AllowBypassBuildLimit=yes suppression for bot seats.
+    {
+        let _ares = crate::rules::ares_switch::read_ares_way(true);
+        let ares_rules = RuleSet::from_ini(&IniFile::from_str(
+            "[GlobalControls]\nAllowBypassBuildLimit=yes,yes,yes\n\
+             [Countries]\n0=Russians\n[Russians]\nSide=Nod\n\
+             [BuildingTypes]\n0=YARD\n1=CAPPED\n2=HIDDEN\n\
+             [YARD]\nStrength=500\nFactory=BuildingType\nOwner=Russians\nTechLevel=1\n\
+             [CAPPED]\nStrength=500\nCost=100\nOwner=Russians\nPrerequisite=YARD\nTechLevel=1\nBuildLimit=1\n\
+             [HIDDEN]\nStrength=500\nCost=100\nOwner=Russians\nPrerequisite=YARD\nTechLevel=-1\n\
+             [Clear]\nBuildable=yes\n",
+        ))
+        .unwrap();
+        let mut bot = seat(&ares_rules, "Bot", false, true);
+        bot.difficulty = HouseDifficulty::Hard;
+        bot.bot_seat = true;
+        let mut comp = seat(&ares_rules, "Comp", false, true);
+        comp.difficulty = HouseDifficulty::Hard;
+        let mut ares_sim = launched_under(&ares_rules, &[bot, comp], false);
+        crate::sim::arena_fixture::flat_ground(&mut ares_sim, &ares_rules);
+        crate::sim::world::intern_rule_type_ids(&mut ares_sim.interner, &ares_rules);
+        ares_sim.resolve_type_handles(&ares_rules);
+        for (name, x) in [("Bot", 6), ("Comp", 16)] {
+            ares_sim.spawn_object("YARD", name, x, 8, 0, &ares_rules).unwrap();
+            ares_sim.spawn_object("CAPPED", name, x + 4, 8, 0, &ares_rules).unwrap();
+        }
+        let capped = ares_rules.object("CAPPED").unwrap();
+        let hidden = ares_rules.object("HIDDEN").unwrap();
+        let bot_id = ares_sim.interner.get("Bot").unwrap();
+        let comp_id = ares_sim.interner.get("Comp").unwrap();
+        let check = |owner, obj| {
+            can_build(
+                &ares_sim.substrate.entities,
+                &ares_sim.interner,
+                &ares_sim.type_tech_levels,
+                &ares_sim.production,
+                &ares_sim.session,
+                &ares_sim.debug_tools,
+                &ares_sim.houses,
+                &ares_sim.trigger_runtime,
+                &ares_sim.ext_modules,
+                &ares_rules,
+                owner,
+                obj,
+                false,
+                false,
+            )
+        };
+        assert_eq!(check(bot_id, capped), CanBuild::AtLimit, "bot obeys BuildLimit=1 under Ares");
+        assert_eq!(check(comp_id, capped), CanBuild::Yes, "normal AI still bypasses BuildLimit under Ares");
+        assert_eq!(check(bot_id, hidden), CanBuild::No, "bot rejects TechLevel=-1 under Ares");
+        assert_eq!(check(comp_id, hidden), CanBuild::Yes, "normal AI can build TechLevel=-1 under Ares");
+        assert!(!buildable_by_player(
+            &ares_sim.substrate.entities,
+            &ares_sim.interner,
+            &ares_sim.type_tech_levels,
+            &ares_sim.production,
+            &ares_sim.session,
+            &ares_sim.debug_tools,
+            &ares_sim.houses,
+            &ares_sim.trigger_runtime,
+            &ares_sim.ext_modules,
+            &ares_rules,
+            bot_id,
+            hidden,
+        ));
+    }
+}
+
 /// Bot seats' houses on an Ares map deposit into storage as a player's do,
 /// and the trainer's computer-income percent leaves their deposits alone.
 #[test]

@@ -1009,7 +1009,9 @@ impl<'a> ScanWorld<'a> {
         ScannerStanding {
             house,
             human: house.is_none_or(|house| house.is_controlled_by_human(policy)),
-            player_disguise_rules: house.is_none_or(|house| house.uses_player_rules(policy)),
+            player_disguise_rules: house
+                .is_none_or(|house| house.uses_player_economy_or_combat_rules(policy)),
+            bot_player_economy: house.is_some_and(|house| house.bot_uses_player_economy(policy)),
             requires_player_discovery: campaign_discovery
                 && !self.session.execution_topology().is_lockstep(),
             respects_passive_houses: !campaign_discovery,
@@ -1499,8 +1501,11 @@ struct ScannerStanding<'a> {
     house: Option<&'a crate::sim::house_state::HouseState>,
     /// `HouseClass::IsControlledByHuman @ 0x0050B730` of the owner.
     human: bool,
-    /// Whose units use the player's disguise detection, including Brutal VERA.
+    /// Whose units use the player's disguise detection, including Brutal VERA
+    /// and bot seats on player economy rules.
     player_disguise_rules: bool,
+    /// Whether a bot seat's house takes the player's `[Normal]` combat row.
+    bot_player_economy: bool,
     /// The local player's discovery bytes may filter acquisition.
     requires_player_discovery: bool,
     /// Native passive-owner restrictions and their building exception.
@@ -1519,6 +1524,7 @@ impl<'a> ScannerStanding<'a> {
                 house: None,
                 human: true,
                 player_disguise_rules: true,
+                bot_player_economy: false,
                 requires_player_discovery: false,
                 respects_passive_houses: true,
                 team: None,
@@ -2094,7 +2100,12 @@ pub(crate) fn greatest_threat(
             .house
             .filter(|_| !ctx.standing.human)
             .is_some_and(|house| {
-                ctx.rules.general.difficulty_rows[house.difficulty().table_index()].destroy_walls
+                let row = if ctx.standing.bot_player_economy {
+                    crate::sim::house_state::HouseDifficulty::Normal.table_index()
+                } else {
+                    house.difficulty().table_index()
+                };
+                ctx.rules.general.difficulty_rows[row].destroy_walls
             })
         && ctx.los.overlay_grid.zip(ctx.los.overlay_registry).is_some_and(
             |(grid, registry)| grid.has_any_wall(registry),
@@ -3065,7 +3076,12 @@ fn wall_threat_score(ctx: &ScanContext<'_>, state: &mut ScanState, cell: (i16, i
     let Some(house) = ctx.standing.house.filter(|_| !ctx.standing.human) else {
         return 0;
     };
-    if !ctx.rules.general.difficulty_rows[house.difficulty().table_index()].destroy_walls {
+    let row = if ctx.standing.bot_player_economy {
+        crate::sim::house_state::HouseDifficulty::Normal.table_index()
+    } else {
+        house.difficulty().table_index()
+    };
+    if !ctx.rules.general.difficulty_rows[row].destroy_walls {
         return 0;
     }
     let (Some(grid), Some(registry), Some(world), Some(terrain)) = (

@@ -417,7 +417,7 @@ pub(crate) fn sell_after_owner_change(
         || sim
             .houses
             .get(&owner)
-            .is_none_or(|house| house.uses_player_rules(sim.session.rule_policy()))
+            .is_none_or(|house| house.uses_player_economy_or_combat_rules(sim.session.rule_policy()))
         || sim
             .houses
             .get(&initial_owner)
