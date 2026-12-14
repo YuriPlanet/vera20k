@@ -16,7 +16,7 @@ fn tech_rules() -> RuleSet {
          [Countries]\n0=Americans\n1=Russians\n\
          [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
          [InfantryTypes]\n[AircraftTypes]\n[VehicleTypes]\n\
-         [BuildingTypes]\n0=YARD\n1=REFN\n2=WEAP\n3=LAB\n4=REACTOR\n5=POWR\n6=PILL\n7=DEPOT\n8=WALL\n9=CLON\n\
+         [BuildingTypes]\n0=YARD\n1=REFN\n2=WEAP\n3=LAB\n4=REACTOR\n5=POWR\n6=PILL\n7=DEPOT\n8=WALL\n9=CLON\n10=BARR\n\
          [YARD]\nStrength=1000\nCost=3000\nOwner=Americans,Russians\nConstructionYard=yes\nFactory=BuildingType\nTechLevel=1\n\
          [REFN]\nStrength=1000\nCost=2000\nOwner=Americans,Russians\nRefinery=yes\nTechLevel=1\n\
          [WEAP]\nStrength=1000\nCost=2000\nOwner=Americans,Russians\nFactory=UnitType\nTechLevel=1\n\
@@ -27,6 +27,7 @@ fn tech_rules() -> RuleSet {
          [DEPOT]\nStrength=1200\nCost=800\nPower=-25\nUnitRepair=yes\nOwner=Americans,Russians\nTechLevel=1\n\
          [WALL]\nStrength=300\nCost=100\nWall=yes\nGuardRange=5\nInsignificant=yes\nBaseNormal=no\nOwner=Americans,Russians\nTechLevel=1\n\
          [CLON]\nStrength=600\nCost=2500\nPower=-200\nCloning=yes\nOwner=Americans,Russians\nTechLevel=1\n\
+         [BARR]\nStrength=500\nCost=500\nFactory=InfantryType\nOwner=Americans,Russians\nTechLevel=1\n\
          [NUKEDEATH]\nDamage=600\nRange=1\nWarhead=NUKE\n[NUKE]\nCellSpread=10\n\
          [GUN]\nDamage=10\nRange=5\nWarhead=AP\n[AP]\nCellSpread=0\n";
     RuleSet::from_ini_with_fixed_art_for_test(
@@ -34,7 +35,7 @@ fn tech_rules() -> RuleSet {
         &IniFile::from_str(
             "[YARD]\nFoundation=3x3\n[REFN]\nFoundation=3x3\n[WEAP]\nFoundation=3x3\n\
              [LAB]\nFoundation=3x3\n[REACTOR]\nFoundation=4x4\n[POWR]\nFoundation=2x2\n\
-             [PILL]\nFoundation=1x1\n[DEPOT]\nFoundation=3x3\n[CLON]\nFoundation=3x3\n[WALL]\nFoundation=1x1\nToOverlay=WALL\n",
+             [PILL]\nFoundation=1x1\n[DEPOT]\nFoundation=3x3\n[CLON]\nFoundation=3x3\n[BARR]\nFoundation=2x2\n[WALL]\nFoundation=1x1\nToOverlay=WALL\n",
         ),
     )
     .unwrap()
@@ -245,6 +246,33 @@ fn plan_tech_walls(
         site,
         node,
         registry,
+    )
+}
+
+/// [`super::fill_by_door`] on the world `sim`.
+fn fill_by_door(
+    sim: &Simulation,
+    rules: &RuleSet,
+    registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+    owner: InternedId,
+    ty: &ObjectType,
+    site: (i16, i16),
+) -> bool {
+    super::fill_by_door(
+        sim.playfield_bounds(),
+        sim.object_placement_scope_depth(),
+        &sim.substrate,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.debug_tools,
+        &sim.houses,
+        &sim.map,
+        rules,
+        registry,
+        owner,
+        ty,
+        site,
     )
 }
 
@@ -617,14 +645,121 @@ fn a_wall_whose_cell_is_taken_goes_up_nowhere_else() {
 fn vera_ai_walls_nothing_in_without_the_money_for_the_ring_and_its_spare() {
     let rules = tech_rules();
     let registry = wall_registry();
-    // 16 walls at 100 each and 2000 spare: 3599 is short of it.
-    let (mut sim, owner) = tech_arena(&rules, AiProfile::Adaptive, 3_599);
+    // Its 4 posts at 100 each and 2000 spare: 2399 is short of it.
+    let (mut sim, owner) = tech_arena(&rules, AiProfile::Adaptive, 2_399);
     let before = sim.houses[&owner].base_plan().nodes().len();
     build(&mut sim, &rules, "LAB", Some(&registry)).expect("the lab stands");
     assert_eq!(sim.houses[&owner].base_plan().nodes().len(), before);
-    let (mut sim, owner) = tech_arena(&rules, AiProfile::Adaptive, 3_600);
+    let (mut sim, owner) = tech_arena(&rules, AiProfile::Adaptive, 2_400);
     build(&mut sim, &rules, "LAB", Some(&registry)).expect("the lab stands");
     assert_eq!(sim.houses[&owner].base_plan().nodes().len(), before + 16);
+}
+
+/// The walls of `registry`'s WALL overlay standing anywhere on `sim`'s map.
+fn walls_anywhere(
+    sim: &Simulation,
+    registry: &crate::rules::overlay_types::OverlayTypeRegistry,
+) -> BTreeSet<(i32, i32)> {
+    let wall_overlay = registry.id_for_name("WALL").unwrap();
+    let grid = sim.map.overlay_grid.as_ref().unwrap();
+    (0..grid.height())
+        .flat_map(|y| (0..grid.width()).map(move |x| (x, y)))
+        .filter(|&(x, y)| grid.cell(x, y).overlay_id == Some(wall_overlay))
+        .map(|(x, y)| (i32::from(x), i32::from(y)))
+        .collect()
+}
+
+#[test]
+fn vera_ai_buys_only_its_rings_posts_and_their_fill_closes_it() {
+    let rules = tech_rules();
+    let registry = wall_registry();
+    let (mut sim, owner) = tech_arena(&rules, AiProfile::Adaptive, 10_000);
+    let at = build(&mut sim, &rules, "LAB", Some(&registry)).expect("the lab stands");
+    let ring: BTreeSet<(i32, i32)> = ring_cells(at, (3, 3), 1).into_iter().collect();
+    let corners = BTreeSet::from([
+        (at.0 - 1, at.1 - 1),
+        (at.0 + 3, at.1 - 1),
+        (at.0 - 1, at.1 + 3),
+        (at.0 + 3, at.1 + 3),
+    ]);
+    let mut bought = 0;
+    while walls_anywhere(&sim, &registry) != ring {
+        build(&mut sim, &rules, "WALL", Some(&registry)).expect("each wall goes up");
+        bought += 1;
+        let walls = walls_anywhere(&sim, &registry);
+        assert!(walls.is_subset(&ring), "no wall {walls:?} off the ring");
+        assert!(bought <= corners.len(), "only the posts are bought");
+    }
+    // Four walls of 16 bought, the corners, and no wall node is left open:
+    // the fill put up the other 12 for nothing.
+    assert_eq!(bought, corners.len());
+    let wall = rules.building_type_index("WALL").unwrap();
+    let nodes = sim.houses[&owner].base_plan().nodes();
+    assert_eq!(
+        nodes
+            .iter()
+            .filter(|node| node.type_or_control == wall)
+            .count(),
+        16
+    );
+    assert!(
+        nodes.iter().all(|node| {
+            node.type_or_control != wall
+                || crate::sim::ai_base_building::node_satisfied(
+                    &sim.substrate,
+                    sim.map.overlay_grid.as_ref(),
+                    &rules,
+                    owner,
+                    node,
+                    Some(&registry),
+                )
+        }),
+        "every wall node is met"
+    );
+    assert_eq!(build(&mut sim, &rules, "WALL", Some(&registry)), None);
+}
+
+#[test]
+fn a_tech_walls_fill_leaves_the_door_of_a_factory_that_came_first_open() {
+    let rules = tech_rules();
+    let registry = wall_registry();
+    let (mut sim, owner) = tech_arena(&rules, AiProfile::Adaptive, 10_000);
+    // A reactor's 6x6 ring: a side's corners are 5 apart, the fill's reach.
+    sim.spawn_object("REACTOR", "Russians", 30, 40, 0, &rules)
+        .unwrap();
+    let reactor = rules.object("REACTOR").unwrap();
+    assert_eq!(
+        plan_tech_walls(
+            &mut sim,
+            &rules,
+            owner,
+            reactor,
+            (30, 40),
+            None,
+            Some(&registry)
+        ),
+        20
+    );
+    // A barracks goes up by the middle of the ring's west side, beside
+    // (29, 40..=43), before its walls do; the corners (29, 39) and (29, 44)
+    // are clear of it.
+    sim.spawn_object("BARR", "Russians", 27, 41, 0, &rules)
+        .unwrap();
+    for _ in 0..40 {
+        let _ = build(&mut sim, &rules, "WALL", Some(&registry));
+    }
+    let walls = walls_anywhere(&sim, &registry);
+    let ring = ring_cells((30, 40), (4, 4), 1);
+    for y in 40..=43 {
+        assert!(!walls.contains(&(29, y)), "no wall at the door (29, {y})");
+    }
+    assert!(
+        ring.iter()
+            .filter(|&&(x, _)| x > 29)
+            .all(|cell| walls.contains(cell)),
+        "the ring past its west side stands: {walls:?}"
+    );
+    assert!(walls.iter().all(|cell| ring.contains(cell)));
 }
 
 #[test]
@@ -822,6 +957,99 @@ fn a_wall_beside_its_yard_factory_or_refinery_is_by_a_door_with_tech_walls_only(
         ),
         "beside another house's factory"
     );
+}
+
+#[test]
+fn a_rings_posts_are_its_corners_and_a_cell_every_reach_along_each_side() {
+    // A 3x3 building: corners 4 apart, within the reach of 5.
+    assert_eq!(
+        ring_posts((10, 10), (3, 3), 5),
+        BTreeSet::from([(9, 9), (13, 9), (9, 13), (13, 13)])
+    );
+    // A 4x4 building: corners 5 apart, the reach itself.
+    assert_eq!(
+        ring_posts((10, 10), (4, 4), 5),
+        BTreeSet::from([(9, 9), (14, 9), (9, 14), (14, 14)])
+    );
+    // A 5x5 building: corners 6 apart, so one more post on each side.
+    assert_eq!(
+        ring_posts((10, 10), (5, 5), 5),
+        BTreeSet::from([
+            (9, 9),
+            (14, 9),
+            (15, 9),
+            (9, 14),
+            (15, 14),
+            (9, 15),
+            (14, 15),
+            (15, 15)
+        ])
+    );
+    // A 4x2 building with a reach of 2: every other cell, and the corners.
+    assert_eq!(
+        ring_posts((10, 10), (4, 2), 2),
+        BTreeSet::from([
+            (9, 9),
+            (11, 9),
+            (13, 9),
+            (14, 9),
+            (9, 11),
+            (14, 11),
+            (9, 12),
+            (11, 12),
+            (13, 12),
+            (14, 12)
+        ])
+    );
+    // No fill: every cell of the ring is a post.
+    for reach in [0, 1] {
+        assert_eq!(
+            ring_posts((10, 10), (3, 3), reach),
+            ring_cells((10, 10), (3, 3), 1).into_iter().collect()
+        );
+    }
+}
+
+#[test]
+fn a_wall_whose_fill_reaches_its_yard_factory_or_refinery_fills_by_a_door() {
+    let rules = tech_rules();
+    let registry = wall_registry();
+    let wall = rules.object("WALL").unwrap();
+    for (profile, on) in [(AiProfile::Adaptive, true), (AiProfile::Vera, false)] {
+        // The yard stands at (30, 30), 3x3: (33, 29..=33) lie by it.
+        let (mut sim, owner) = tech_arena(&rules, profile, 0);
+        stamp_walls(&mut sim, owner, &[(33, 30), (36, 31)]);
+        let fills = |site| fill_by_door(&sim, &rules, Some(&registry), owner, wall, site);
+        // (33, 35) fills (33, 34..=31) up to the wall at (33, 30).
+        assert_eq!(fills((33, 35)), on, "{profile:?}: fills by the yard");
+        // (36, 35) fills (36, 34..=32), clear of the yard.
+        assert!(!fills((36, 35)), "{profile:?}: fills clear of it");
+        // (33, 36): the wall is 6 cells off, past the reach.
+        assert!(!fills((33, 36)), "{profile:?}: fills nothing");
+        assert!(
+            !fill_by_door(&sim, &rules, None, owner, wall, (33, 35)),
+            "{profile:?}: no overlay registry, no fill"
+        );
+        assert!(
+            !fill_by_door(
+                &sim,
+                &rules,
+                Some(&registry),
+                owner,
+                rules.object("POWR").unwrap(),
+                (33, 35)
+            ),
+            "{profile:?}: not a wall"
+        );
+        // Another house's wall: no fill.
+        let (mut sim, owner) = tech_arena(&rules, profile, 0);
+        let enemy = sim.interner.get("Americans").unwrap();
+        stamp_walls(&mut sim, enemy, &[(33, 30)]);
+        assert!(
+            !fill_by_door(&sim, &rules, Some(&registry), owner, wall, (33, 35)),
+            "{profile:?}: another house's wall"
+        );
+    }
 }
 
 #[test]

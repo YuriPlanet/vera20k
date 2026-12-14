@@ -28,8 +28,11 @@
 //!
 //! Once it stands, [`plan_tech_walls`] rings it with the side's wall: wall
 //! nodes right after its own in the base plan, each built at its cell as
-//! the original builds any wall node; a wall left over once the ring is
-//! closed is abandoned ([`unplanned_wall`]).
+//! the original builds any wall node. Its posts ([`ring_posts`]) come first:
+//! a wall fills free up to `GuardRange=` cells to another of its own in
+//! line, so the posts close the ring and the other nodes are met already; a
+//! node a fill missed (a unit stood in the way) is built as before. A wall
+//! left over once the ring is closed is abandoned ([`unplanned_wall`]).
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -697,12 +700,85 @@ pub(crate) fn wall_by_door(
     if !ty.wall || !tuning(houses, rules, owner).is_some_and(|tuning| tuning.tech_walls) {
         return false;
     }
+    by_door(
+        substrate,
+        interner,
+        rules,
+        owner,
+        (i32::from(site.0), i32::from(site.1)),
+    )
+}
+
+/// VERA improvement (`TechWalls=`): whether wall `ty` that a house VERA AI's
+/// commander plays with `TechWalls=` on, going up at `site`, would fill a
+/// cell beside one of its construction yards, factories or refineries
+/// ([`wall_by_door`]): the free fill to another wall of its own in line
+/// (`GuardRange=`) would close the door it leaves open. The yard drops such
+/// a wall and its node.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn fill_by_door(
+    bounds: Option<PlayfieldBounds>,
+    placement_depth: u32,
+    substrate: &ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    houses: &Houses,
+    map: &WorldMap,
+    rules: &RuleSet,
+    registry: Option<&OverlayTypeRegistry>,
+    owner: InternedId,
+    ty: &ObjectType,
+    site: (i16, i16),
+) -> bool {
+    if !ty.wall || !tuning(houses, rules, owner).is_some_and(|tuning| tuning.tech_walls) {
+        return false;
+    }
+    let (Some(registry), Ok(x), Ok(y)) = (registry, u16::try_from(site.0), u16::try_from(site.1))
+    else {
+        return false;
+    };
+    crate::sim::production::wall_autofill_preview(
+        bounds,
+        placement_depth,
+        substrate,
+        interner,
+        terrain_objects,
+        session,
+        debug_tools,
+        houses,
+        map,
+        rules,
+        registry,
+        ty,
+        (x, y),
+        owner,
+    )
+    .into_iter()
+    .any(|(x, y)| {
+        by_door(
+            substrate,
+            interner,
+            rules,
+            owner,
+            (i32::from(x), i32::from(y)),
+        )
+    })
+}
+
+/// Whether one of `owner`'s construction yards, factories or refineries
+/// stands on a cell of the eight round `cell` or on it.
+fn by_door(
+    substrate: &ObjectSubstrate,
+    interner: &StringInterner,
+    rules: &RuleSet,
+    owner: InternedId,
+    cell: (i32, i32),
+) -> bool {
     (-1..=1).any(|dy| {
         (-1..=1).any(|dx| {
-            let (Ok(x), Ok(y)) = (
-                u16::try_from(i32::from(site.0) + dx),
-                u16::try_from(i32::from(site.1) + dy),
-            ) else {
+            let (Ok(x), Ok(y)) = (u16::try_from(cell.0 + dx), u16::try_from(cell.1 + dy)) else {
                 return false;
             };
             substrate
@@ -716,6 +792,35 @@ pub(crate) fn wall_by_door(
                 })
         })
     })
+}
+
+/// The posts of the wall ring round a building of `size` at `at` (the cells
+/// of [`ring_cells`] one out), for a wall that fills free up to `reach`
+/// cells to another of its own in line (`GuardRange=`,
+/// [`crate::sim::production::autofill_walls`]): the corners and, along each
+/// side, a cell every `reach` cells from its first corner, so every post
+/// has the next within `reach`. With `reach` 1 or less, every cell.
+pub(crate) fn ring_posts(at: (i32, i32), size: (i32, i32), reach: i32) -> BTreeSet<(i32, i32)> {
+    let (left, top, right, bottom) = (at.0 - 1, at.1 - 1, at.0 + size.0, at.1 + size.1);
+    let step = reach.max(1);
+    let along = |from: i32, to: i32| {
+        let mut cells: Vec<i32> = (0..)
+            .map(|i| from + i * step)
+            .take_while(|&v| v < to)
+            .collect();
+        cells.push(to);
+        cells
+    };
+    let mut posts = BTreeSet::new();
+    for x in along(left, right) {
+        posts.insert((x, top));
+        posts.insert((x, bottom));
+    }
+    for y in along(top, bottom) {
+        posts.insert((left, y));
+        posts.insert((right, y));
+    }
+    posts
 }
 
 /// VERA improvement (`TechWalls=`): a wall a house VERA AI's commander plays
@@ -744,8 +849,9 @@ pub(crate) fn unplanned_wall(
 /// building (a way round), no construction yard, factory or refinery lies
 /// within `CORE_GAP` cells (their doors and docks), no wall of its own lies
 /// in line within the wall's fill reach (`GuardRange=`, which would join
-/// it), and it has the ring's cost and `WALL_SPARE` to spare. The walls it
-/// planned, as a count.
+/// it), and it has its posts' cost and `WALL_SPARE` to spare. The posts'
+/// nodes come first ([`ring_posts`]): their fills put up the rest for
+/// nothing. The walls it planned, as a count.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn plan_tech_walls(
     bounds: Option<PlayfieldBounds>,
@@ -793,7 +899,7 @@ pub(crate) fn plan_tech_walls(
         site,
         registry,
     );
-    let (wall, needed) = match ring {
+    let (wall, needed, posts) = match ring {
         Ok(ring) => ring,
         Err(reason) => {
             log::debug!(
@@ -827,24 +933,26 @@ pub(crate) fn plan_tech_walls(
         }
     }
     log::info!(
-        "{} walls in {} at ({}, {}): {} walls",
+        "{} walls in {} at ({}, {}): {} walls, {} posts",
         interner.resolve(owner),
         ty.id,
         site.0,
         site.1,
-        needed.len()
+        needed.len(),
+        posts
     );
     needed.len()
 }
 
-/// The side's wall type of `test.owner` and the cells round tech building
-/// `test.ty` at `site` that take a wall of it ([`plan_tech_walls`]), or why
+/// The side's wall type of `test.owner`, the cells round tech building
+/// `test.ty` at `site` that take a wall of it, its posts first
+/// ([`ring_posts`]), and how many are posts ([`plan_tech_walls`]), or why
 /// none go up.
 fn wall_ring(
     test: &OpenSiteTest,
     site: (i16, i16),
     registry: Option<&OverlayTypeRegistry>,
-) -> Result<(i32, Vec<(i32, i32)>), &'static str> {
+) -> Result<(i32, Vec<(i32, i32)>, usize), &'static str> {
     let (rules, owner, ty) = (test.rules, test.owner, test.ty);
     // Cloned infantry walk out of a Cloning Vats: a ring would shut them in.
     if ty.cloning {
@@ -888,15 +996,25 @@ fn wall_ring(
             .occupancy
             .first_building_on_layer(x, y, MovementLayer::Ground)
     };
-    let needed: Vec<(i32, i32)> = ring
+    // A wall fills free to another of its own in line up to its
+    // `GuardRange=` (`autofill_walls`): only the posts are bought.
+    let fill = if crate::sim::production::linked_wall_overlay_id(wall_ty, registry).is_some() {
+        wall_ty.guard_range.map_or(0, |range| range.to_num::<i32>())
+    } else {
+        0
+    };
+    let posts = ring_posts(at, size, fill);
+    let (mut needed, rest): (Vec<(i32, i32)>, Vec<(i32, i32)>) = ring
         .iter()
         .copied()
         .filter(|&(x, y)| !walled(x, y))
-        .collect();
+        .partition(|cell| posts.contains(cell));
+    let post_count = needed.len();
+    needed.extend(rest);
     if needed.is_empty() {
         return Err("walled in already");
     }
-    let cost = wall_ty.cost.max(0).saturating_mul(needed.len() as i32);
+    let cost = wall_ty.cost.max(0).saturating_mul(post_count as i32);
     if house.economy().available_money() < cost.saturating_add(WALL_SPARE) {
         return Err("short of money");
     }
@@ -988,7 +1106,7 @@ fn wall_ring(
     if joins {
         return Err("a wall in line would join it");
     }
-    Ok((wall, needed))
+    Ok((wall, needed, post_count))
 }
 
 #[cfg(all(test, tests_sim_a_b))]

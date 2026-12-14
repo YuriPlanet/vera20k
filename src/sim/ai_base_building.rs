@@ -1892,13 +1892,28 @@ pub(crate) fn exit_building(
         site
     };
     // VERA improvement (docs/en/vera-ai.md, `TechWalls=`): a tech wall that
-    // would stand at the door or dock of a building that came beside its
-    // ring first is dropped.
+    // would stand, or fill, at the door or dock of a building that came
+    // beside its ring first is dropped.
     if crate::sim::ai_tech_sites::wall_by_door(
         &sim.substrate,
         &sim.interner,
         &sim.houses,
         rules,
+        owner,
+        ty,
+        site,
+    ) || crate::sim::ai_tech_sites::fill_by_door(
+        sim.playfield_bounds(),
+        sim.object_placement_scope_depth(),
+        &sim.substrate,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.debug_tools,
+        &sim.houses,
+        &sim.map,
+        rules,
+        registry,
         owner,
         ty,
         site,

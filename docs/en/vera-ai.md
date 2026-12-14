@@ -296,10 +296,12 @@ fall between two of those think together on the next one.
   building in its plan, where every cell round it takes a wall, the next ring
   holds no building, no construction yard, factory or refinery lies within
   three cells, no wall of its own lies in line close enough to join the ring,
-  and it has the ring's cost and 2000 to spare; a wall that finds its ring
-  closed already is not put up elsewhere, nor one that would stand beside its
-  construction yard, factory or refinery, and a building it sites itself later
-  keeps a cell free of those walls. An engineer goes for a tech
+  and it has its posts' cost and 2000 to spare. It builds the posts first,
+  the corners and a cell every `GuardRange=` along each side, and their free
+  fill puts up the rest; a cell the fill missed is built after. A wall that
+  finds its ring closed already is not put up elsewhere, nor one that would
+  stand, or fill, beside its construction yard, factory or refinery, and a
+  building it sites itself later keeps a cell free of those walls. An engineer goes for a tech
   building near its base, and mends
   a broken bridge near it, since a bridge can be the way to ore or to the
   enemy (`MendBridges=`), or on the way to the enemy, where the mended
