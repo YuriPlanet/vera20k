@@ -395,6 +395,34 @@ fn fix_original_bugs_keeps_health_through_deploy_and_undeploy() {
             assert_health(&sim, unit, expected[1]);
         }
     }
+    // Phobos also plays the deploy/undeploy health rounding fix without
+    // Fix Original Gameplay Bugs.
+    let mut phobos_rules = with_buildup(
+        RuleSet::from_ini_with_fixed_art_for_test(
+            &IniFile::from_str(
+                "[VehicleTypes]\n0=MCV\n[BuildingTypes]\n0=YARD\n\
+                 [MCV]\nStrength=1000\nSpeed=5\nDeploysInto=YARD\n\
+                 [YARD]\nStrength=1000\nDeployFacing=0\nUndeploysInto=MCV\n\
+                 [Clear]\nBuildable=yes\n",
+            ),
+            &IniFile::from_str(CONVERSION_ART),
+        )
+        .unwrap(),
+    );
+    phobos_rules.general.fix_original_bugs = false;
+    phobos_rules.set_phobos_for_test(true);
+    assert!(phobos_rules.rounds_deploy_health());
+    let mut sim = Simulation::with_seed(123);
+    crate::sim::arena_fixture::flat_ground(&mut sim, &phobos_rules);
+    let mcv = sim
+        .spawn_object_at_height("MCV", "Neutral", 10, 10, 0, 0, &phobos_rules)
+        .unwrap();
+    damage(&mut sim, mcv, 999);
+    let yard = deploy(&mut sim, &phobos_rules, mcv, "YARD");
+    assert_health(&sim, yard, 999);
+    let unit = undeploy(&mut sim, &phobos_rules, yard, "MCV");
+    assert_health(&sim, unit, 999);
+
     // Other Strengths: the nearest point of the share, at least 1.
     use super::{ConversionKind, rounded_health};
     for kind in [ConversionKind::Unit, ConversionKind::Building] {

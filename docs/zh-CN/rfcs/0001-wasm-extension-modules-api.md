@@ -468,6 +468,7 @@ bytes: u32,               // 投递区的字节数
 | 20 | `client_storage_write` | `(key: ptr, key_len, data: ptr, data_len) -> i32` | 写存储；`data_len` 为 0 时删除该键；键 1..64 字节 ASCII，值 ≤ 16 KiB，每个来源 ≤ 256 个键、键和值合计 ≤ 256 KiB；超出为 `Refused`，存储不变 |
 | 21 | `client_status` | `(ptr, len) -> i32` | 注册、替换或移除本来源的一个战场状态模板，内容是它的 INI 段的键，`Name=` 在最前（[状态模板](../wasm-modules/status-templates.md)）。同名模板替换旧的；没有 `ElementN=` 的移除它。键无法解析、名字找不到或超出限制时返回 `Refused` 并记录原因；不是 UTF-8 的文本是无效参数。0.2.0 之前没有 |
 | 22 | `client_budget_left` | `() -> i32` | 扣除本次调用的 50 次运算费用后，当前调用剩余的运算次数（余量不足则触发故障，上限钳制为 `i32::MAX`）。在 `client_init` 与 `client_on_start` 中报告一次性预算余量，在 `client_on_events` 与 `client_on_render` 中报告整个渲染帧共享预算的余量（事件处理需为 `client_on_render` 留出余量）；不会失败，直接返回值，没有状态。0.6.3 之前没有 |
+| 23 | `client_rules_get` | `(sec: ptr, sec_len, key: ptr, key_len, out: ptr, cap: i32, len_out: ptr) -> i32` | 从当前对局合并规则中读取 `[sec] key=` 的原始 INI 字符串（无模拟模块和读档后均可用）。提前校验 `out..out+cap` 边界；长度（`i32`）写进 `len_out`，缺失为 −1 和 `NotFound`，受屏蔽的地图场景/脚本/小队/基地规划/内嵌包段或键为 −1 和 `Refused`，`client_init` 中或对局无合并规则文本时为 −1 和 `Unsupported`（均不写 `out`）。0.6.6 之前没有 |
 
 `client_init` 中只可用 `client_lookup`、`client_name_of`、`client_has_kind`、`client_log`、`client_budget_left`。
 
@@ -1626,7 +1627,7 @@ Ares 和 Phobos 的键尚未分类。
 | --- | --- | --- |
 | 模拟导入 | 全部 25 个（`send_notify` 随阶段 2 加入，`budget_left` 随 0.6.3 加入） | — |
 | 模拟导出 | 全部 7 个（`on_message` 随阶段 2 加入） | — |
-| 客户端导入 | 全部 22 个（`client_status` 随 0.2.0 加入，`client_budget_left` 随 0.6.3 加入） | — |
+| 客户端导入 | 全部 23 个（`client_status` 随 0.2.0 加入，`client_budget_left` 随 0.6.3 加入，`client_rules_get` 随 0.6.6 加入） | — |
 | 原版和 Ares 动作 | 1、2、4、5、7、8、10..12、14、16..18、20..35、41..48、51、53..73、76..80、82..90、92..97、100..110、112、114..118、125、127..129、131..145、148、149 | 其余 |
 | TechnoType 属性 | `Name`、`Category`、`Buildable`、`Strength`、`Cost`、`Points`、`Soylent`、`Speed`、`ROT`、`Crushable`、`Selfhealing`、`Explodes`、`Power`、`Sight`、`Ammo`、`InitialAmmo`、`Storage`、`Passengers`、`SizeLimit`、`TechLevel` | 其余 |
 | Weapon 属性 | `Name`、`Damage`、`ROF`、`Burst`、`MinimumRange`、`Range` | 其余 |

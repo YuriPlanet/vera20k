@@ -71,7 +71,7 @@ impl MenuRow {
 }
 
 /// Ordered list of all Customize → Menus rows: 9 coarse feature groups followed
-/// by all 48 individual control pins.
+/// by every individual control pin.
 pub fn menu_rows() -> Vec<MenuRow> {
     FeatureGroup::ALL
         .into_iter()

@@ -577,6 +577,7 @@ fn open_skirmish_game_options(
         superweapon_limit: options_profile.superweapon_limit(),
         terrain_deformation: options_profile.terrain_deformation(),
         fix_original_bugs: options_profile.fix_original_bugs(),
+        unit_rebalance: options_profile.unit_rebalance(),
         retail_pathfinding: options_profile.retail_pathfinding(),
         skirmish_cheats: options_profile.skirmish_cheats(),
         original_ai: options_profile.original_ai(),
@@ -634,6 +635,7 @@ pub fn close_skirmish_game_options(
         settings.superweapon_limit(),
         settings.terrain_deformation(),
         settings.fix_original_bugs(),
+        settings.unit_rebalance(),
         settings.retail_pathfinding(),
         settings.original_ai(),
         settings.building_production_queue(),
@@ -641,6 +643,7 @@ pub fn close_skirmish_game_options(
         rules.superweapon_limit,
         rules.terrain_deformation,
         rules.fix_original_bugs,
+        rules.unit_rebalance,
         rules.retail_pathfinding,
         rules.original_ai,
         rules.building_production_queue,
@@ -655,6 +658,7 @@ pub fn close_skirmish_game_options(
         rules.retail_pathfinding,
         rules.skirmish_cheats,
     );
+    settings.set_unit_rebalance(rules.unit_rebalance);
     settings.set_skirmish_rule_switches(
         rules.original_ai,
         rules.building_production_queue,
@@ -664,6 +668,7 @@ pub fn close_skirmish_game_options(
         process_assets.set_superweapon_limit(i32::from(rules.superweapon_limit));
         process_assets.set_terrain_deformation(rules.terrain_deformation);
         process_assets.set_fix_original_bugs(rules.fix_original_bugs);
+        process_assets.set_unit_rebalance(rules.unit_rebalance);
         process_assets.set_retail_pathfinding(rules.retail_pathfinding);
         process_assets.set_original_ai(rules.original_ai);
         process_assets.set_building_production_queue(rules.building_production_queue);

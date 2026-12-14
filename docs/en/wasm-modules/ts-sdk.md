@@ -862,6 +862,7 @@ catching up) they don't run.
 | `Client.findFirst(query: Find): i64` | The first match this player sees, or `NO_HANDLE` |
 | `new ClientVar(name)` | A simulation module's declared variable, looked up on first use: `id`, `name`, `get(scope = NO_HANDLE)` with `NO_HANDLE` for a global variable, a house (a private one only for this player's house) or an object; 0 on failure |
 | `Client.varGet(scope, id): i64` | The raw read; scope `NO_HANDLE` for a global variable |
+| `Client.rulesGet(section, key): string` | Raw INI value of `[section] key=` from the match's merged rules (RFC 0.6.6, follow-up wrapper in `YuriPlanet/wasm-sdk`); `""` with `NotFound`, `Refused` (hidden map-scenario, script, house-plan or pack sections/keys), or `Unsupported` |
 
 Allies' objects show their `seen` properties only; a spy shows its disguise as the
 screen does; spectators read according to the room.

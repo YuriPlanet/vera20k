@@ -45,13 +45,13 @@ Launch
     │   │   │     row numbers appear when the player roster scrolls past 8 rows
     │   │   ├─ Map preview (click enlarges)
     │   │   ├─ Start Game / Back
-    │   │   ├─ Game Options button & popup (hidden in `Simple` mode unless a match rule differs from its reference or a [Play Profile](play-profiles.md) enables Skirmish rule groups/pins; all 16 controls in `Full` mode or **Skirmish Sandbox**):
+    │   │   ├─ Game Options button & popup (hidden in `Simple` mode unless a match rule differs from its reference or a [Play Profile](play-profiles.md) enables Skirmish rule groups/pins; all 17 controls in `Full` mode or **Skirmish Sandbox**):
     │   │   │     Tech Level (1–10)【[Skirmish] TechLevel】, Bases, Fog of War, Multi-Engineer, Harvester Truce, No Harvester Auto-Attack
     │   │   │     【[Skirmish] Bases / FogOfWar / MultiEngineer / HarvesterTruce / NoHarvesterAutoAttack】,
     │   │   │     Superweapon Limit (Off, 2–20)【[VERA] SuperweaponLimit】 with a dedicated final **Superweapons** page for per-weapon limits,
     │   │   │     Upgrade Crate Limit (Off, 2–1024)【[Skirmish] UpgradeCrateLimit】, Extra Upgrade Crates【[Skirmish] ExtraUpgradeCrates】,
     │   │   │     Terrain Deformation【[VERA] TerrainDeformation】, Allow cheat codes【[VERA] SkirmishCheats】,
-    │   │   │     Fix Original Gameplay Bugs【[VERA] FixOriginalBugs】, VERA20K Pathfinding【[VERA] RetailPathfinding, inverted】,
+    │   │   │     Fix Original Gameplay Bugs【[VERA] FixOriginalBugs】, Unit Rebalance【[VERA] UnitRebalance】, VERA20K Pathfinding【[VERA] RetailPathfinding, inverted】,
     │   │   │     Original AI【[VERA] OriginalAI】, Building Production Queue【[VERA] BuildingProductionQueue】, Auto Repair【[VERA] AutoRepair】;
     │   │   │     Previous / Next page (or Left/Right/PageUp/PageDown/mouse wheel when multiple pages are active); click outside or press Esc/Enter to save and close
     │   │   └─ Choose Map
@@ -100,7 +100,7 @@ Launch
     │       ├─ speed, credits, unit count, Tech Level, the five retail checkboxes, Bases, Fog of War,
     │       │     Multi-Engineer, Harvester Truce, No Harvester Auto-Attack, VERA20K Pathfinding, More Options
     │       └─ Superweapon Limit, Destroyable Bridges, In-game Allying, No Yuri, No France, No Spy, No Stolen Tech,
-    │             Terrain Deformation, Building Production Queue, Fix Original Gameplay Bugs; Main Options
+    │             Terrain Deformation, Building Production Queue, Fix Original Gameplay Bugs, Unit Rebalance; Main Options
     │       【retail items in [LAN] or [WonlinePref]; VERA's additions this run only】
     │
     ├─ Movies & Credits: Sneak Peeks, Play Movies → movie list (Play Movie/Back), View Credits, Main Menu

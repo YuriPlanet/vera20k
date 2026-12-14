@@ -498,7 +498,7 @@ has an **Auto / On / Off** switch under the main menu's **Options → Extensions
 | Extension | In official builds? | How it turns on (under **Auto**) | Reference |
 | --- | --- | --- | --- |
 | **Ares** | Yes (ported features) | `mod.ini` `[Extensions] Ares=yes`, selected mod's `ares.mix`, client-folder `ares.dll` + `ares.dll.inj`, `[General] Ares=yes`, or Ares-only keys | [ares.md](ares.md) |
-| **Phobos** | Yes (ported subset; unported parts not compiled) | `[General] Phobos=yes` or supported Phobos keys *(note: `Phobos.dll` is ignored)* | [phobos.md](phobos.md) |
+| **Phobos** | Yes (ported subset; unported parts not compiled) | `mod.ini` `[Extensions] Phobos=yes`, `[General] Phobos=yes`, or supported Phobos keys *(note: `Phobos.dll` is ignored)* | [phobos.md](phobos.md) |
 | **NPatch** | Yes (ported features + NPExt bug fixes) | Individual NPatch keys / superweapon actions activate their own features; `[General] NPatch=yes` (or **On**) also enables the NPExt bug fixes | [npatch.md](npatch.md) |
 | **Kratos** | Yes (5 features: `*CrawlingFLH`, `ShowMeTheMoney`, `AAOnly`, `NoMoneyNoTalk`/`DontNeedMoney`, `Wreck`) | `mod.ini` `[Extensions] Kratos=yes`, `[General] Kratos=yes`, or Kratos keys | [kratos.md](kratos.md) |
 | **RA2 Mode** | Yes (desktop & Android) | Main-menu edition toggle (desktop), **Options → Experimental → RA2 Mode** (Android), or `-ra2` CLI flag; classic RA2 mods also auto-detect their INI family | [ra2-mode.md](ra2-mode.md) |
@@ -573,6 +573,7 @@ MoviePrefix=movies_example
 [Extensions]
 Ares=yes
 Kratos=no
+Phobos=no
 ```
 
 - **`[Files]`** selects INI roots and catalogs (`Rules`, `Art`, `AI`, `Sound`, `Eva`,
@@ -584,15 +585,15 @@ Kratos=no
   `Multiplayer`, `Theme`, `MoviePrefix`) while keeping their order and fallback rules. Omitted
   keys keep stock names; it never scans for arbitrary extra archives.
 - **`[Extensions]`** declares startup extension requirements. Currently supported keys are
-  **`Ares`** and **`Kratos`**:
-  - `Ares=yes` or `Kratos=yes` promotes the player's **Auto** setting to **On** for this
-    launch without altering saved options; if the player set that extension to **Off**, VERA20k
-    refuses the mod and explains how to turn it back on.
+  **`Ares`**, **`Kratos`**, and **`Phobos`**:
+  - `Ares=yes`, `Kratos=yes`, or `Phobos=yes` promotes the player's **Auto** setting to **On**
+    for this launch without altering saved options; if the player set that extension to **Off**,
+    VERA20k refuses the mod and explains how to turn it back on.
   - `no` (the default) declares no requirement — it does not force an extension off.
   - **Watch out:** Unlike `[Mod]`, `[Files]`, and `[Archives]` (where unknown keys are
     ignored), every key in `[Extensions]` is checked as a boolean, and **any unrecognized key
-    set to `yes`/`true`/`1` (including `Phobos=yes` or `NPatch=yes`) refuses the mod**.
-    Phobos and NPatch turn on automatically from `[General]` or their INI keys instead.
+    set to `yes`/`true`/`1` (such as `NPatch=yes`) refuses the mod**.
+    NPatch turns on automatically from `[General]` or its INI keys instead.
 - Adding any `[Files]`, `[Archives]`, or `[Extensions]` section disables automatic classic RA2
   and external client folder detection so your manifest has full control. Invalid values refuse
   the mod. Restart VERA20k after changing `mod.ini`.
@@ -826,10 +827,10 @@ list still include presentation files). Also keep `mod.ini` loading declarations
 - **Missing folder or newer `Needs=` version:** VERA20k starts unmodded and explains why on the
   main menu. Pick **No mod → Use This Mod** to clear the notice.
 - **Invalid `mod.ini`:** Fix the reported loading key (remember `[Extensions]` rejects unknown
-  keys set to `yes`, including `Phobos=yes` and `NPatch=yes`) and restart.
-- **Required Ares or Kratos turned Off:** Open **Options → Extensions**, switch Ares or Kratos
-  to **Auto** or **On**, restart, and pick the mod again. Refusal never overwrites your saved
-  preference.
+  keys set to `yes`, such as `NPatch=yes`) and restart.
+- **Required Ares, Kratos, or Phobos turned Off:** Open **Options → Extensions**, switch that
+  extension to **Auto** or **On**, restart, and pick the mod again. Refusal never overwrites your
+  saved preference.
 - **Crash or hang on startup:** If VERA20k cannot finish starting with a mod, the next launch
   automatically skips the mod once so you always get back to the menu. Start once more to retry
   after fixing the mod.

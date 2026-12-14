@@ -37,6 +37,7 @@ pub struct ResourceConfig {
     pub archives: ArchiveNames,
     pub requires_ares: bool,
     pub requires_kratos: bool,
+    pub requires_phobos: bool,
     /// The existing launcher catalog of an imported client folder, shared
     /// with the provider and retained if its archive stack is recovered.
     pub client_install: Option<Arc<ClientInstall>>,
@@ -71,6 +72,24 @@ impl ResourceConfig {
         }
     }
 
+    /// A mod that declares `[Extensions] Phobos=yes` plays with Phobos on for
+    /// this launch. An explicit Off refuses it, as it refuses an Ares or
+    /// Kratos mod.
+    pub fn effective_phobos(
+        &self,
+        setting: crate::util::phobos_launch::PhobosSetting,
+    ) -> Result<crate::util::phobos_launch::PhobosSetting, String> {
+        use crate::util::phobos_launch::PhobosSetting;
+        match (self.requires_phobos, setting) {
+            (true, PhobosSetting::Off) => Err(
+                "This mod requires Phobos. Set Phobos to Auto or On in Options, restart, and choose the mod again."
+                    .into(),
+            ),
+            (true, PhobosSetting::Auto) => Ok(PhobosSetting::On),
+            _ => Ok(setting),
+        }
+    }
+
     pub fn effective_ares(&self, setting: AresSetting) -> Result<AresSetting, String> {
         match (self.requires_ares, setting) {
             (true, AresSetting::Off) => Err(
@@ -95,6 +114,7 @@ pub struct ModDefinition {
     archives: ArchiveNames,
     requires_ares: bool,
     requires_kratos: bool,
+    requires_phobos: bool,
     explicit_loading: bool,
 }
 
@@ -192,6 +212,8 @@ impl ModDefinition {
                         definition.requires_ares = required;
                     } else if key == "kratos" {
                         definition.requires_kratos = required;
+                    } else if key == "phobos" {
+                        definition.requires_phobos = required;
                     } else if required {
                         return Err(format!(
                             "This build does not support required extension '{key}'. Use a compatible build or mod."
@@ -243,6 +265,7 @@ impl ModDefinition {
             archives: self.archives.clone(),
             requires_ares: self.requires_ares,
             requires_kratos: self.requires_kratos,
+            requires_phobos: self.requires_phobos,
             client_install: None,
             mod_folder: None,
         }
@@ -275,6 +298,36 @@ mod tests {
         assert!(ModDefinition::parse("[Extensions]\nOtherEngine=no\n").is_ok());
         let kratos = ModDefinition::parse("[Extensions]\nKratos=yes\n").unwrap();
         assert!(kratos.resources(&IniRootConfig::default()).requires_kratos);
+        let phobos = ModDefinition::parse("[Extensions]\nPhobos=yes\n").unwrap();
+        let phobos_resources = phobos.resources(&IniRootConfig::default());
+        assert!(phobos_resources.requires_phobos);
+        assert_eq!(
+            phobos_resources
+                .effective_phobos(crate::util::phobos_launch::PhobosSetting::Auto)
+                .unwrap(),
+            crate::util::phobos_launch::PhobosSetting::On
+        );
+        assert_eq!(
+            phobos_resources
+                .effective_phobos(crate::util::phobos_launch::PhobosSetting::On)
+                .unwrap(),
+            crate::util::phobos_launch::PhobosSetting::On
+        );
+        assert!(
+            phobos_resources
+                .effective_phobos(crate::util::phobos_launch::PhobosSetting::Off)
+                .unwrap_err()
+                .contains("requires Phobos")
+        );
+        let phobos_no = ModDefinition::parse("[Extensions]\nPhobos=no\n").unwrap();
+        let phobos_no_resources = phobos_no.resources(&IniRootConfig::default());
+        assert!(!phobos_no_resources.requires_phobos);
+        assert_eq!(
+            phobos_no_resources
+                .effective_phobos(crate::util::phobos_launch::PhobosSetting::Off)
+                .unwrap(),
+            crate::util::phobos_launch::PhobosSetting::Off
+        );
         let definition = ModDefinition::parse("[Extensions]\nAres=yes\n").unwrap();
         assert!(
             definition

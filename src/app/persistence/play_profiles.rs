@@ -424,6 +424,7 @@ pub fn sync_process_assets_from_options(
     process_assets.set_superweapon_limits(options.superweapon_limits());
     process_assets.set_terrain_deformation(options.terrain_deformation());
     process_assets.set_fix_original_bugs(options.fix_original_bugs());
+    process_assets.set_unit_rebalance(options.unit_rebalance());
     process_assets.set_retail_pathfinding(options.retail_pathfinding());
     process_assets.set_building_production_queue(options.building_production_queue());
     process_assets.set_original_ai(options.original_ai());
@@ -1533,6 +1534,7 @@ pub fn read_live_setting(
         "ExtraUpgradeCrates" => SettingValue::Bool(skirmish.extra_upgrade_crates),
         "TerrainDeformation" => SettingValue::Bool(options.terrain_deformation()),
         "FixOriginalBugs" => SettingValue::Bool(options.fix_original_bugs()),
+        "UnitRebalance" => SettingValue::Bool(options.unit_rebalance()),
         "VeraPathfinding" => SettingValue::Bool(!options.retail_pathfinding()),
         "Bases" => SettingValue::Bool(skirmish.bases),
         "FogOfWar" => SettingValue::Bool(skirmish.fog_of_war),
@@ -1648,6 +1650,11 @@ pub fn write_live_setting(
                     options.retail_pathfinding(),
                     options.box_ticked(C::AllowCheats),
                 );
+            }
+        }
+        "UnitRebalance" => {
+            if let Some(on) = value.as_bool() {
+                options.set_unit_rebalance(on);
             }
         }
         "VeraPathfinding" => {

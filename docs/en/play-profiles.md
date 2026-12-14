@@ -65,7 +65,7 @@ Three starter profiles are always available:
 - **Skirmish Sandbox** (`skirmish-sandbox`): a read-only preset for chaotic offline
   Skirmish matches (high superweapon and upgrade crate limits, extra upgrade crates,
   terrain deformation, cheat codes, auto repair, and building production queue) that
-  enables the **Skirmish Match Options** and **VERA20k Skirmish Rules** groups so all 16
+  enables the **Skirmish Match Options** and **VERA20k Skirmish Rules** groups so all 17
   Skirmish Game Options controls are available while leaving Main Menu **Options**
   uncluttered.
 
@@ -103,7 +103,7 @@ Choose **Customize** on any profile to open two simple, single-click views:
 - **Menus:** lists 9 coarse **feature groups** (**Skirmish Match Options**, **VERA20k
   Skirmish Rules**, **Skirmish Setup Helpers**, **In-Game Pause Menu Extras**,
   **Hardware & Window Controls**, **General**, **Enhancements**, **Experimental**,
-  **Extensions**) followed by all 48 individual control pins with clear **Shown** /
+  **Extensions**) followed by all 49 individual control pins with clear **Shown** /
   **Hidden** labels reflecting your current menu level (`Simple` or `Full`) plus
   `Default`'s overlay and this profile's overlay. Single-click any row (or press
   **Enter** / **Space**) to toggle it. When pinned Skirmish Game Options span multiple
@@ -165,7 +165,7 @@ using the same JSON v1 format (export or copy any `<slug>.veraprofile.json` from
 Local HUD, widget, visual, and control preferences from your active Play Profile apply
 everywhere, including online matches. Skirmish rule settings apply to offline Skirmish;
 the shared `[VERA]` rule keys (`SuperweaponLimit`, `TerrainDeformation`,
-`BuildingProductionQueue`, and `FixOriginalBugs`) also seed the initial defaults when
+`BuildingProductionQueue`, `FixOriginalBugs`, and `UnitRebalance`) also seed the initial defaults when
 you host a LAN or custom online room (where the host can adjust them in Room Game
 Options). Quick Match always uses standardized rules.
 

@@ -5,7 +5,7 @@
 //! `[General] BuildingTypeSelectable`, live only with Ares, admits every
 //! building. These tests drive the tap that reads that gate, not the gate
 //! alone.
-use crate::app::input::entity_pick::compute_type_select_tap_with_playfield;
+use crate::app::input::entity_pick::compute_type_select_tap;
 use crate::app::types::TypeSelectOutcome;
 use crate::map::entities::EntityCategory;
 use crate::rules::ini_parser::IniFile;
@@ -113,7 +113,7 @@ fn tap(
     rules: &RuleSet,
     interner: &crate::sim::intern::StringInterner,
 ) -> Vec<u64> {
-    let result = compute_type_select_tap_with_playfield(
+    let result = compute_type_select_tap(
         entities,
         order,
         order,
@@ -124,7 +124,6 @@ fn tap(
         Some(interner),
         false,
         true,
-        false,
     );
     assert_eq!(result.outcome, TypeSelectOutcome::Map);
     result.mutation.select
@@ -211,7 +210,7 @@ fn ra2_type_select_takes_the_screens_buildings_then_the_maps() {
     let mut rules = rules("");
     rules.set_ra2_for_test(true);
     let press = |selection: &[u64]| {
-        compute_type_select_tap_with_playfield(
+        compute_type_select_tap(
             sim.entities(),
             &[1, 2],
             &[1, 2, 3],
@@ -220,7 +219,6 @@ fn ra2_type_select_takes_the_screens_buildings_then_the_maps() {
             Some("me"),
             Some(&rules),
             Some(sim.interner()),
-            false,
             false,
             false,
         )
@@ -314,7 +312,7 @@ fn npatch_type_select_keeps_the_mcv_and_the_yard_apart() {
     let order = vec![1u64, 2];
 
     // T with the MCV selected gathers MCVs, not the yard it deploys into.
-    let result = compute_type_select_tap_with_playfield(
+    let result = compute_type_select_tap(
         sim.entities(),
         &order,
         &order,
@@ -325,7 +323,6 @@ fn npatch_type_select_keeps_the_mcv_and_the_yard_apart() {
         Some(sim.interner()),
         false,
         true,
-        false,
     );
     assert_eq!(result.outcome, TypeSelectOutcome::Map);
     assert_eq!(
@@ -335,7 +332,7 @@ fn npatch_type_select_keeps_the_mcv_and_the_yard_apart() {
     );
 
     // T with the yard selected gathers yards, not the MCV it undeploys into.
-    let result = compute_type_select_tap_with_playfield(
+    let result = compute_type_select_tap(
         sim.entities(),
         &order,
         &order,
@@ -346,7 +343,6 @@ fn npatch_type_select_keeps_the_mcv_and_the_yard_apart() {
         Some(sim.interner()),
         false,
         true,
-        false,
     );
     assert_eq!(result.outcome, TypeSelectOutcome::Map);
     assert_eq!(

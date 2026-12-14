@@ -26,6 +26,7 @@ pub(super) fn edit(
         active,
         profile.ares(),
         profile.kratos(),
+        profile.phobos(),
         false,
     )?;
     let assets = process.manager().context("Game assets missing")?;

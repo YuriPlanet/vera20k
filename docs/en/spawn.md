@@ -49,8 +49,8 @@ it lacks the export.
 ## Probe
 
 ```sh
-vera20k --probe [--ra2-dir <dir>] [--map <map-file>] [--mod <folder> | --no-mod] [--ares Auto|On|Off] [--lang <tag>] [--room <room-file> [--service-url <lobby>]]
-vera20k --probe [--ra2-dir <dir>] [--mod <folder> | --no-mod] [--ares Auto|On|Off] (--start <spawn.ini> | --art-check)
+vera20k --probe [--ra2-dir <dir>] [--map <map-file>] [--mod <folder> | --no-mod] [--ares Auto|On|Off] [--phobos Auto|On|Off] [--lang <tag>] [--room <room-file> [--service-url <lobby>]]
+vera20k --probe [--ra2-dir <dir>] [--mod <folder> | --no-mod] [--ares Auto|On|Off] [--phobos Auto|On|Off] (--start <spawn.ini> | --art-check)
 ```
 
 It reports the multiplayer `version` (`[Settings] ExpectedVersion`) and its parts
@@ -81,8 +81,8 @@ installation's Bots folder (`file` and `sha256` of each); a build without them l
 and refuses `[HouseBots]`. `"start_probe": true` and `"art_check": true` say the build has the
 [start probe](#start-probe) and the [art check](#art-check); a build without them lacks the fields.
 The game folder comes from `VERA.INI` unless `--ra2-dir` names one, the mod from `VERA.INI`
-unless `--mod` or `--no-mod` chooses, the Ares setting from VERA.INI unless `--ares` names the
-one `spawn.ini`'s `[Settings] Ares=` will, the interface language (which translates `countries`'s
+unless `--mod` or `--no-mod` chooses, the Ares and Phobos settings from VERA.INI unless `--ares`
+or `--phobos` names the one `spawn.ini`'s `[Settings] Ares=` or `[Settings] Phobos=` will, the interface language (which translates `countries`'s
 labels and `campaigns`'s titles, descriptions and briefings via VERA's language files and mod
 `strings.ini` / `strings.<tag>.ini`) from VERA.INI or the system locale unless `--lang` names a
 language tag such as `zh-CN` (regional/script tags such as `zh-Hans-CN` or `de-DE` match the closest
@@ -126,7 +126,7 @@ agree.
              "ini_roots_stock":true,"mod":null,
              "ini":{"VERA":{"Ares":"Auto","FixOriginalBugs":"no","Kratos":"Auto",
                             "NPatch":"Auto","Phobos":"Auto","RA2Mode":"no","SuperweaponLimit":"0",
-                            "TerrainDeformation":"no","WasmBudget":"0"}}},
+                            "TerrainDeformation":"no","UnitRebalance":"no","WasmBudget":"0"}}},
  "mod_check":null}
 ```
 
@@ -184,9 +184,10 @@ decision.
   While the switch is off, the field is omitted.
   `settings.ini` lists the effective launch settings in VERA.INI form, including defaults.
   The `[VERA]` keys are `Ares`, `Kratos`, `NPatch`, `Phobos`, `RA2Mode`,
-  `TerrainDeformation`, `SuperweaponLimit`, `FixOriginalBugs` and `WasmBudget`. With
+  `TerrainDeformation`, `SuperweaponLimit`, `FixOriginalBugs`, `UnitRebalance` and `WasmBudget`. With
   [Fix Original Gameplay Bugs](original-bug-fixes.md) on, the settings also carry
-  `fix_original_bugs: true`; while it is off, the field is omitted. A launcher can show
+  `fix_original_bugs: true`; with Unit Rebalance on, they carry `unit_rebalance: true`; while
+  off, each field is omitted. A launcher can show
   a difference by section and key.
   To apply the host's settings, use the player's own probe to determine which section and key
   pairs may be written. Ignore unknown pairs. Accept only single-line scalar strings in the
@@ -214,7 +215,7 @@ details.
 ### Start probe
 
 ```sh
-vera20k --probe [--ra2-dir <dir>] [--mod <folder> | --no-mod] [--ares Auto|On|Off] --start <spawn.ini>
+vera20k --probe [--ra2-dir <dir>] [--mod <folder> | --no-mod] [--ares Auto|On|Off] [--phobos Auto|On|Off] --start <spawn.ini>
 ```
 
 A match start certifies more than `rules_digest`: its build, its rules as the match loads them
@@ -227,7 +228,7 @@ leave out. Two games whose `rules_digest`s agree can still be refused at the sta
 room can compare exactly that before anyone launches.
 
 It reads the launch file and the map beside it as the launch reads them, with the same mode,
-seats, computer players, bots and `[Settings] Ares=`, but not its transport: neither `[Relay]` nor
+seats, computer players, bots, `[Settings] Ares=` and `[Settings] Phobos=`, but not its transport: neither `[Relay]` nor
 the `[OtherN]` addresses are read, so a lobby can render the file before it grants a relay. A
 multiplayer launch reads as a network one; `[Relay] Room` is refused. Then it loads the sources
 the launch's game would (`--mod` or `--no-mod` as the launch passes them), binds the match's Rules
@@ -261,7 +262,7 @@ In the browser, import the launch file and its map with `import_spawn_file`, the
 ### Art check
 
 ```sh
-vera20k --probe [--ra2-dir <dir>] [--mod <folder> | --no-mod] [--ares Auto|On|Off] --art-check
+vera20k --probe [--ra2-dir <dir>] [--mod <folder> | --no-mod] [--ares Auto|On|Off] [--phobos Auto|On|Off] --art-check
 ```
 
 It names the game-folder art files that would change what a match start certifies, in any

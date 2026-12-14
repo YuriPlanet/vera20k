@@ -42,6 +42,10 @@ pub struct SpawnRequest {
     /// launch plays instead of VERA.INI's (`util::ares_launch::AresSetting`).
     /// An unknown value reads as Auto.
     pub ares_setting: Option<crate::util::ares_launch::AresSetting>,
+    /// *(VERA)* Optional `[Settings] Phobos=Auto|On|Off`: the Phobos setting
+    /// this launch plays instead of VERA.INI's
+    /// (`util::phobos_launch::PhobosSetting`). An unknown value reads as Auto.
+    pub phobos_setting: Option<crate::util::phobos_launch::PhobosSetting>,
     /// The launch file, read again once the mode roster is loaded
     /// ([`SpawnRequest::admit_loaded_modes`]).
     text: String,
@@ -700,6 +704,15 @@ impl SpawnRequest {
                 Default::default()
             })
         });
+        let phobos_setting = settings.is_present("Phobos").then(|| {
+            let text = settings.read_string("Phobos", "", 32);
+            crate::util::phobos_launch::PhobosSetting::parse(&text).unwrap_or_else(|| {
+                log::warn!(
+                    "[Settings] Phobos={text:?} is not Auto, On or Off; this launch plays Auto"
+                );
+                Default::default()
+            })
+        });
         // A file name beside the launch file, which `read` opens.
         let room_file = match &game {
             SpawnGame::Network(network)
@@ -740,6 +753,7 @@ impl SpawnRequest {
             seed,
             expected,
             ares_setting,
+            phobos_setting,
             text: text.to_owned(),
             room_file,
         })
@@ -1709,3 +1723,34 @@ mod tests;
 #[cfg(all(test, tests_app_services))]
 #[path = "campaign_spawn_tests.rs"]
 mod campaign_tests;
+
+#[cfg(all(test, tests_app_services))]
+mod phobos_tests {
+    use super::*;
+
+    #[test]
+    fn settings_phobos_reads_auto_on_off_and_falls_back_to_auto() {
+        use crate::util::phobos_launch::PhobosSetting;
+
+        let settings = "[Settings]\nScenario=spawnmap.ini\nPlayerCount=1\nAIPlayers=1\n\
+                        GameSpeed=0\nName=Player\nSide=0\nColor=0\nSpecialHouseIsAlly=No\n";
+        let ai = "[HouseHandicaps]\nMulti2=1\n[HouseCountries]\nMulti2=1\n[HouseColors]\nMulti2=1\n";
+        let absent = SpawnRequest::parse(&format!("{settings}{ai}")).unwrap();
+        assert_eq!(absent.phobos_setting, None);
+
+        for (raw, expected) in [
+            ("Auto", PhobosSetting::Auto),
+            ("On", PhobosSetting::On),
+            ("yes", PhobosSetting::On),
+            ("Off", PhobosSetting::Off),
+            ("0", PhobosSetting::Off),
+            ("maybe", PhobosSetting::Auto),
+        ] {
+            let with_setting = format!("{settings}Phobos={raw}\n{ai}");
+            let parsed = SpawnRequest::parse(&with_setting).unwrap();
+            assert_eq!(parsed.phobos_setting, Some(expected), "{raw}");
+            let readmitted = parsed.admit_loaded_modes(&[]).unwrap();
+            assert_eq!(readmitted.phobos_setting, Some(expected), "{raw}");
+        }
+    }
+}

@@ -93,6 +93,16 @@ impl HiddenRun {
         }
     }
 
+    /// The Phobos setting a capture's `--phobos` gives its start, if any.
+    pub(crate) fn phobos_setting(&self) -> Option<crate::util::phobos_launch::PhobosSetting> {
+        match self {
+            Self::Capture(session) => session.request().phobos_setting(),
+            Self::Picture(_) => None,
+            #[cfg(feature = "video")]
+            Self::ReplayVideo(_) => None,
+        }
+    }
+
     /// What the run is called in its failure messages.
     pub(crate) fn name(&self) -> &'static str {
         match self {

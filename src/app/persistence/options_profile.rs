@@ -325,6 +325,10 @@ pub struct RetailOptionsProfile {
     /// ([`crate::rules::personal_rules::PersonalRules::set_fix_original_bugs`]).
     /// Off by default.
     fix_original_bugs: bool,
+    /// `[VERA] UnitRebalance=`: the skirmish and multiplayer Game Options'
+    /// Unit Rebalance box (`PersonalRules::set_unit_rebalance`). Off by
+    /// default.
+    unit_rebalance: bool,
     /// [VERA] RetailPathfinding remembers the skirmish choice only.
     retail_pathfinding: bool,
     /// `[VERA] WasmBudget=`: the Wasm mod module's operations per frame in
@@ -640,6 +644,7 @@ impl Default for RetailOptionsProfile {
             shift_queue_count: DEFAULT_SHIFT_QUEUE_COUNT,
             terrain_deformation: false,
             fix_original_bugs: false,
+            unit_rebalance: false,
             retail_pathfinding: false,
             skirmish_cheats: false,
             superweapon_limit: 0,
@@ -704,7 +709,7 @@ pub struct FormattedProfileSections {
     pub network: [(&'static str, String); 4],
     /// VERA's own section, written after the native ones.
     /// Android also stores the gesture choice and the two targeting offsets.
-    pub vera: [(&'static str, String); 80 + 3 * cfg!(target_os = "android") as usize],
+    pub vera: [(&'static str, String); 81 + 3 * cfg!(target_os = "android") as usize],
 }
 
 impl RetailOptionsLoad {
@@ -1016,6 +1021,7 @@ impl RetailOptionsProfile {
                 &vera.read_string("SuperweaponLimits", "", 512),
             );
             self.fix_original_bugs = vera.read_bool("FixOriginalBugs", self.fix_original_bugs);
+            self.unit_rebalance = vera.read_bool("UnitRebalance", self.unit_rebalance);
             self.retail_pathfinding = vera.read_bool("RetailPathfinding", self.retail_pathfinding);
             self.wasm_budget =
                 u32::try_from(vera.read_int("WasmBudget", self.wasm_budget as i32)).unwrap_or(0);
@@ -1416,6 +1422,10 @@ impl RetailOptionsProfile {
                     format_bool(self.fix_original_bugs).to_string(),
                 ),
                 (
+                    "UnitRebalance",
+                    format_bool(self.unit_rebalance).to_string(),
+                ),
+                (
                     "RetailPathfinding",
                     format_bool(self.retail_pathfinding).to_string(),
                 ),
@@ -1784,6 +1794,7 @@ impl RetailOptionsProfile {
             rules.set_superweapon_limit_for(name, i32::from(*limit));
         }
         rules.set_fix_original_bugs(self.fix_original_bugs());
+        rules.set_unit_rebalance(self.unit_rebalance());
         rules.set_retail_pathfinding(self.retail_pathfinding());
         rules.set_building_production_queue(self.building_production_queue());
         rules.set_original_ai(self.original_ai());
@@ -1815,6 +1826,12 @@ impl RetailOptionsProfile {
     }
     pub fn fix_original_bugs(&self) -> bool {
         self.fix_original_bugs
+    }
+    pub fn unit_rebalance(&self) -> bool {
+        self.unit_rebalance
+    }
+    pub fn set_unit_rebalance(&mut self, on: bool) {
+        self.unit_rebalance = on;
     }
 
     pub fn retail_pathfinding(&self) -> bool {
@@ -3743,25 +3760,31 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
         let defaults = read(b"");
         assert!(!defaults.terrain_deformation && !defaults.skirmish_cheats);
         assert!(!defaults.fix_original_bugs);
+        assert!(!defaults.unit_rebalance);
         assert!(!defaults.retail_pathfinding);
-        let mut profile =
-            read(b"[VERA]\nTerrainDeformation=yes\nFixOriginalBugs=yes\nRetailPathfinding=yes\n");
+        let mut profile = read(
+            b"[VERA]\nTerrainDeformation=yes\nFixOriginalBugs=yes\nUnitRebalance=yes\nRetailPathfinding=yes\n",
+        );
         assert!(profile.personal_rules().retail_pathfinding());
-        assert!(profile.terrain_deformation && profile.fix_original_bugs);
+        assert!(profile.personal_rules().unit_rebalance());
+        assert!(profile.terrain_deformation && profile.fix_original_bugs && profile.unit_rebalance);
         assert!(!profile.skirmish_cheats);
         profile.skirmish_cheats = true;
         let written = profile.transform_settings(b"");
         let enabled = read(&written);
         assert!(enabled.terrain_deformation && enabled.skirmish_cheats);
         assert!(enabled.fix_original_bugs);
+        assert!(enabled.unit_rebalance);
         assert!(enabled.retail_pathfinding);
         profile.terrain_deformation = false;
         profile.fix_original_bugs = false;
+        profile.unit_rebalance = false;
         profile.retail_pathfinding = false;
         profile.skirmish_cheats = false;
         let disabled = read(&profile.transform_settings(&written));
         assert!(!disabled.terrain_deformation && !disabled.skirmish_cheats);
         assert!(!disabled.fix_original_bugs);
+        assert!(!disabled.unit_rebalance);
         assert!(!disabled.retail_pathfinding);
     }
 

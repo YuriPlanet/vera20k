@@ -207,6 +207,7 @@ pub enum SkirmishControlKey {
     SkirmishCheats,
     ExtraUpgradeCrates,
     FixOriginalBugs,
+    UnitRebalance,
     Pathfinding,
     OriginalAi,
     BuildingProductionQueue,
@@ -215,7 +216,7 @@ pub enum SkirmishControlKey {
 
 impl SkirmishControlKey {
     /// Every control Skirmish Game Options knows how to display, in canonical order.
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 17] = [
         Self::SuperweaponLimit,
         Self::TechLevel,
         Self::UpgradeCrateLimit,
@@ -229,6 +230,7 @@ impl SkirmishControlKey {
         Self::ExtraUpgradeCrates,
         Self::FixOriginalBugs,
         Self::Pathfinding,
+        Self::UnitRebalance,
         Self::OriginalAi,
         Self::BuildingProductionQueue,
         Self::AutoRepair,
@@ -266,6 +268,7 @@ impl SkirmishControlKey {
             Self::SkirmishCheats => "SkirmishCheats",
             Self::ExtraUpgradeCrates => "ExtraUpgradeCrates",
             Self::FixOriginalBugs => "FixOriginalBugs",
+            Self::UnitRebalance => "UnitRebalance",
             Self::Pathfinding => "Pathfinding",
             Self::OriginalAi => "OriginalAI",
             Self::BuildingProductionQueue => "BuildingProductionQueue",
@@ -301,6 +304,7 @@ impl SkirmishControlKey {
             Self::SkirmishCheats => "VERA:SkirmishCheats",
             Self::ExtraUpgradeCrates => "VERA:ExtraUpgradeCrates",
             Self::FixOriginalBugs => "VERA:FixOriginalBugs",
+            Self::UnitRebalance => "VERA:UnitRebalance",
             Self::Pathfinding => "VERA:Pathfinding",
             Self::OriginalAi => "VERA:OriginalAI",
             Self::BuildingProductionQueue => "VERA:BuildingProductionQueue",
@@ -322,6 +326,7 @@ impl SkirmishControlKey {
             Self::SkirmishCheats => "VERA:SkirmishCheatsHelp",
             Self::ExtraUpgradeCrates => "VERA:ExtraUpgradeCratesHelp",
             Self::FixOriginalBugs => "VERA:FixOriginalBugsHelp",
+            Self::UnitRebalance => "VERA:UnitRebalanceHelp",
             Self::Pathfinding => "VERA:PathfindingHelp",
             Self::OriginalAi => "VERA:OriginalAIHelp",
             Self::BuildingProductionQueue => "VERA:BuildingProductionQueueHelp",
@@ -660,13 +665,17 @@ pub enum UiElement {
 
 impl UiElement {
     const RULE_SHIFT: u32 = 0;
-    const OPTIONS_SHIFT: u32 = 16;
-    const LOBBY_SHIFT: u32 = 32;
-    const SYSTEM_SHIFT: u32 = 37;
-    const BATTLE_SHIFT: u32 = 45;
-    pub const TOTAL_COUNT: usize = 48;
+    const OPTIONS_SHIFT: u32 = SkirmishControlKey::ALL.len() as u32;
+    const LOBBY_SHIFT: u32 = Self::OPTIONS_SHIFT + OptionsControlKey::ALL.len() as u32;
+    const SYSTEM_SHIFT: u32 = Self::LOBBY_SHIFT + LobbyElement::ALL.len() as u32;
+    const BATTLE_SHIFT: u32 = Self::SYSTEM_SHIFT + SystemElement::ALL.len() as u32;
+    pub const TOTAL_COUNT: usize = SkirmishControlKey::ALL.len()
+        + OptionsControlKey::ALL.len()
+        + LobbyElement::ALL.len()
+        + SystemElement::ALL.len()
+        + BattleElement::ALL.len();
 
-    /// Canonical list of all 48 optional UI elements across every governed menu.
+    /// Canonical list of all optional UI elements across every governed menu.
     pub const ALL: [Self; Self::TOTAL_COUNT] = [
         Self::Rule(SkirmishControlKey::SuperweaponLimit),
         Self::Rule(SkirmishControlKey::TechLevel),
@@ -681,6 +690,7 @@ impl UiElement {
         Self::Rule(SkirmishControlKey::ExtraUpgradeCrates),
         Self::Rule(SkirmishControlKey::FixOriginalBugs),
         Self::Rule(SkirmishControlKey::Pathfinding),
+        Self::Rule(SkirmishControlKey::UnitRebalance),
         Self::Rule(SkirmishControlKey::OriginalAi),
         Self::Rule(SkirmishControlKey::BuildingProductionQueue),
         Self::Rule(SkirmishControlKey::AutoRepair),
@@ -809,6 +819,7 @@ const VERA_RULES_ELEMENTS: &[UiElement] = &[
     UiElement::Rule(SkirmishControlKey::ExtraUpgradeCrates),
     UiElement::Rule(SkirmishControlKey::TerrainDeformation),
     UiElement::Rule(SkirmishControlKey::FixOriginalBugs),
+    UiElement::Rule(SkirmishControlKey::UnitRebalance),
     UiElement::Rule(SkirmishControlKey::Pathfinding),
     UiElement::Rule(SkirmishControlKey::OriginalAi),
     UiElement::Rule(SkirmishControlKey::BuildingProductionQueue),
@@ -977,7 +988,7 @@ impl Default for MenuPlan {
 
 impl MenuPlan {
     pub const ALL_BITS: u64 = (1u64 << UiElement::TOTAL_COUNT) - 1;
-    const RULE_BITS: u64 = (1u64 << 16) - 1;
+    const RULE_BITS: u64 = (1u64 << SkirmishControlKey::ALL.len()) - 1;
 
     pub const fn simple() -> Self {
         Self {
@@ -1281,6 +1292,16 @@ pub const SETTING_SPECS: &[SettingSpec] = &[
         kind: SettingKind::Bool,
         default: SettingDefault::Bool(false),
         skirmish_control: Some(SkirmishControlKey::FixOriginalBugs),
+    },
+    SettingSpec {
+        key: "UnitRebalance",
+        label_key: "VERA:UnitRebalance",
+        help_key: "VERA:UnitRebalanceHelp",
+        category: SettingCategory::SkirmishRules,
+        scope: SettingScope::Skirmish,
+        kind: SettingKind::Bool,
+        default: SettingDefault::Bool(false),
+        skirmish_control: Some(SkirmishControlKey::UnitRebalance),
     },
     SettingSpec {
         key: "VeraPathfinding",
@@ -2316,6 +2337,7 @@ impl PlayProfile {
         settings.insert("SuperweaponLimit".to_owned(), SettingValue::Int(0));
         settings.insert("TerrainDeformation".to_owned(), SettingValue::Bool(false));
         settings.insert("FixOriginalBugs".to_owned(), SettingValue::Bool(false));
+        settings.insert("UnitRebalance".to_owned(), SettingValue::Bool(false));
         settings.insert("SkirmishCheats".to_owned(), SettingValue::Bool(false));
         settings.insert("AutoRepair".to_owned(), SettingValue::Bool(false));
         settings.insert(
@@ -3531,7 +3553,7 @@ mod tests {
         }
         assert_eq!(seen_bits, MenuPlan::ALL_BITS);
 
-        // The 9 FeatureGroups form an exact disjoint partition of all 48 elements.
+        // The 9 FeatureGroups form an exact disjoint partition of all UiElement::TOTAL_COUNT elements.
         let mut group_union = 0u64;
         for group in FeatureGroup::ALL {
             assert_eq!(FeatureGroup::parse(group.as_str()), Some(group));
