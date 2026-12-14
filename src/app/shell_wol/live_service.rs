@@ -418,6 +418,9 @@ pub struct LiveService {
     /// its bearer only polls for `watch_renewed` and `watch_kicked`, and this
     /// service sends no command, report, finish or leave.
     spawned_watch: Option<String>,
+    /// True once this service was configured as a launcher-spawned watcher,
+    /// kept even after `clear_watching()` so exit cleanup never sends `leave`.
+    was_spawned_watch: bool,
     /// Deferred `(notice_key, chat_line)` set when `watch_kicked` arrives while
     /// watching in-game so `live_service::poll` exits back to the lobby after
     /// restoring `LiveService` into `WolVisit`.

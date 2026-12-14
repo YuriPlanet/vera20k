@@ -137,7 +137,7 @@ pub fn begin_spawned_exit_cleanup(
     opponents_left: bool,
     now: Instant,
 ) {
-    if service.spawned_watch.is_some() {
+    if service.spawned_watch.is_some() || service.was_spawned_watch {
         // A watch is no match of this player's: it finishes and leaves
         // nothing (docs/en/spawn.md "Watching").
         return;

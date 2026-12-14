@@ -151,7 +151,7 @@ impl WolMatch {
     /// VERA: a match the player may not watch, whose room they may wait to
     /// join once it ends: the lobby names the room.
     pub fn waitable(&self) -> bool {
-        !self.watchable && !self.room_id.is_empty() && !self.name.is_empty()
+        !self.watchable && !self.other_version && !self.room_id.is_empty() && !self.name.is_empty()
     }
 }
 

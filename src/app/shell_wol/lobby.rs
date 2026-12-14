@@ -544,7 +544,7 @@ struct LobbyVisit {
 impl WolLobby {
     fn watch_refresh_notice(&mut self, refresh: WatchListRefresh) -> Option<&'static str> {
         // Quick Match and the buddy runner have no public watch list.
-        if self.runner != Runner::Lobby || !self.ui.is_modern() {
+        if self.runner != Runner::Lobby {
             return None;
         }
         let stale = matches!(refresh, WatchListRefresh::Failed);
@@ -2156,7 +2156,11 @@ fn admit_row(
         // has a room of their own.
         let waitable = !visiting && watch.is_some_and(service::WolMatch::waitable);
         if !watchable && !waitable && show {
-            let text = crate::i18n::tr(RUNNING_NOT_WATCHABLE);
+            let text = if watch.is_some_and(|watch| watch.other_version) {
+                rt.strings.text("TXT_MISMATCH")
+            } else {
+                crate::i18n::tr(RUNNING_NOT_WATCHABLE)
+            };
             message_line(
                 &mut owners.chat_targets(),
                 rt.dialogs,
@@ -3703,6 +3707,10 @@ pub(super) fn poll(
         return None;
     }
     let now = Instant::now();
+    let online_provider = owners
+        .wol
+        .as_ref()
+        .is_some_and(|visit| visit.provider == super::WolProvider::Online);
     let page_open = super::page::page_dialog(owners.wol.as_ref()).is_some();
     let lobby = lobby_mut(owners.wol.as_mut())?;
     if let Some(wait) = lobby.wait.as_mut() {
@@ -3804,7 +3812,7 @@ pub(super) fn poll(
                 kind: GAME_CHANNEL,
                 flags: 1,
             });
-            if lobby.ui.is_modern() {
+            if online_provider {
                 requests.push(WolServiceRequest::ListMatches);
             }
         }

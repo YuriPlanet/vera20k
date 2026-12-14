@@ -139,6 +139,7 @@ impl LiveService {
             signing_in_launcher: false,
             watching: None,
             spawned_watch: None,
+            was_spawned_watch: false,
             watch_kicked_notice: None,
         }
     }
@@ -496,6 +497,7 @@ impl LiveService {
             // timing vector only sets retry timing, which a watcher's sends
             // never use; no ping is measured or reported.
             self.spawned_watch = Some(match_id.to_owned());
+            self.was_spawned_watch = true;
             // The lobby grants a watch once the match plays, which can be
             // before its players loaded and the relay journals it: until then
             // the relay leaves a watcher's CONFIRM unanswered and the handshake

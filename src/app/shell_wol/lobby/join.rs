@@ -127,7 +127,10 @@ pub(super) fn request_games(mut wol: Option<&mut WolVisit>) {
             flags: 1,
         },
     );
-    if modern_lobby(wol.as_deref()) {
+    if wol
+        .as_deref()
+        .is_some_and(|visit| visit.provider == crate::app::shell_wol::WolProvider::Online)
+    {
         request(wol.as_deref_mut(), WolServiceRequest::ListMatches);
     }
 }

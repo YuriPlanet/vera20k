@@ -223,6 +223,7 @@ pub(super) fn apply_event(
             };
             service.clear_watching();
             if lobby::awaits_watch(state.frontend.wol.as_ref(), &kicked.match_id) {
+                crate::app::shell_wol::hold_problem_line(state.frontend.wol.as_mut(), line);
                 fail_watch(
                     &mut state.shell_art,
                     &mut state.frontend,

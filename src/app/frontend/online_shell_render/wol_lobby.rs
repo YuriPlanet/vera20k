@@ -245,7 +245,7 @@ fn game_cells(
                 -1 => "???".to_owned(),
                 ping => ping.to_string(),
             };
-            let tag = game.tag.as_deref().filter(|_| modern);
+            let tag = game.tag.as_deref();
             let (column, tag) = match game.watch {
                 true => (tag.unwrap_or_default(), None),
                 false => (ping.as_str(), tag),
@@ -257,13 +257,18 @@ fn game_cells(
                 }
                 None => GAME_PING_X - 2,
             };
-            let tag_w = tag.map_or(0, |tag| (font.text_width(tag) as i32).min(name_end - start));
-            let (name_x, name_w) = match (modern, tag) {
+            let modern_tag = tag.filter(|_| modern);
+            let tag_w =
+                modern_tag.map_or(0, |tag| (font.text_width(tag) as i32).min(name_end - start));
+            let (name_x, name_w) = match (modern, modern_tag) {
                 (false, _) => (GAME_NAME_X, GAME_NAME_W),
                 (true, None) => (start, name_end - start),
                 (true, Some(_)) => (start, name_end - start - tag_w - GAME_TAG_GAP),
             };
-            let mut caption = std::borrow::Cow::Borrowed(game.text.as_str());
+            let mut caption = match (!modern, tag) {
+                (true, Some(tag)) => std::borrow::Cow::Owned(format!("{} ({tag})", game.text)),
+                _ => std::borrow::Cow::Borrowed(game.text.as_str()),
+            };
             if modern {
                 let width = name_w.max(1) as u32;
                 if !font.fitted(Fit::TIGHTEST, |font| font.text_width(&game.text) <= width) {
@@ -273,7 +278,7 @@ fn game_cells(
                 }
             }
             row.text(name_x, name_w.max(1), &caption, v, rgb);
-            if let Some(tag) = tag {
+            if let Some(tag) = modern_tag {
                 let (x, right) = (name_end - tag_w, ShellAlign::H_RIGHT | v);
                 row.text(x, tag_w.max(1), tag, right, rgb);
             }

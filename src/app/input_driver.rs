@@ -2003,7 +2003,6 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
         return;
     }
     let handled_watcher_offer = pressed
-        && button == MouseButton::Left
         && !state.platform.capture.map_picture()
         && !state.platform.capture.running()
         && handle_watcher_offer_pointer(
@@ -2016,6 +2015,7 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
             &state.process_assets,
             &mut state.audio,
             &state.settings,
+            button,
         );
     let left_sw_rules_source = crate::app::shell_rules::RulesSource::of(
         state.frontend.chrome.shell_route(),
@@ -2708,6 +2708,7 @@ fn handle_watcher_offer_pointer(
     process_assets: &crate::app::process_assets::ProcessAssets,
     audio: &mut crate::app::audio_runtime::AppAudioRuntime,
     settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
+    button: MouseButton,
 ) -> bool {
     use crate::ui::watcher_offer::WatcherOfferHit;
     let x = match_state.input.cursor_x();
@@ -2720,6 +2721,9 @@ fn handle_watcher_offer_pointer(
     let Some(hit) = hit else {
         return false;
     };
+    if button != MouseButton::Left {
+        return true;
+    }
     let match_id = match_state
         .match_presentation
         .sidebar()

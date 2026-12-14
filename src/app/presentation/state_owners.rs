@@ -857,13 +857,11 @@ impl SidebarPresentation {
         self.sw_sidebar.configure(sw_sidebar_ui, significance);
         self.sidebar_projection.model.reset_sw_sidebar();
         self.left_sw_bar.reset();
-        self.watcher_offer.reset();
     }
 
     pub fn reset_tab_and_bars(&mut self) {
         self.active_sidebar_tab = SidebarTab::default_active_tab();
         self.per_factory_bar.reset();
-        self.watcher_offer.reset();
     }
 
     pub(crate) fn replace_added_parts(&mut self, added: Option<Arc<[AddedPart]>>) {

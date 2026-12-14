@@ -2481,7 +2481,7 @@ pub(super) fn build_sidebar_instances(
             screen,
             match_state.match_presentation.sidebar_layout_spec(),
         );
-        let (tx, _ty, tw, _th) = frame.tactical_rect();
+        let (tx, ty, tw, _th) = frame.tactical_rect();
         crate::app::presentation::watcher_offer::build_instances(
             match_state.match_presentation.sidebar_mut().watcher_offer_mut(),
             crate::app::presentation::watcher_offer::WatcherOfferBuildParams {
@@ -2489,6 +2489,7 @@ pub(super) fn build_sidebar_instances(
                 viewport_w: renderer.render_width(screen) as f32,
                 viewport_h: renderer.render_height(screen) as f32,
                 sidebar_left_x: (tx + tw) as f32,
+                tactical_top_y: ty as f32,
                 ui_scale: frame.scale(),
                 now_ms: crate::app::match_runtime::frame_pacer::wall_clock_ms(),
                 cursor: (match_state.input.cursor_x(), match_state.input.cursor_y()),

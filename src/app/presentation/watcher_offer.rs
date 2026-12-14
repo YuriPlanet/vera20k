@@ -76,6 +76,7 @@ pub(crate) struct WatcherOfferBuildParams<'a> {
     pub(crate) viewport_w: f32,
     pub(crate) viewport_h: f32,
     pub(crate) sidebar_left_x: f32,
+    pub(crate) tactical_top_y: f32,
     pub(crate) ui_scale: f32,
     pub(crate) now_ms: u64,
     pub(crate) cursor: (f32, f32),
@@ -234,6 +235,7 @@ pub(crate) fn build_instances(
         params.viewport_w,
         params.viewport_h,
         params.sidebar_left_x,
+        params.tactical_top_y,
         params.ui_scale,
         params.now_ms,
     );

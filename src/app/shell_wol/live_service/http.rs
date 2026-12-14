@@ -1491,6 +1491,9 @@ macro_rules! serial_driver {
                     probes.reset();
                     client.adopt_session(token, cursor, resume, watch);
                     failed_polls = 0;
+                    if watch {
+                        next_poll = Instant::now() + SPAWNED_MATCH_POLL;
+                    }
                 }
             }
             Some(Request::PollEvents) => {
@@ -1638,6 +1641,23 @@ macro_rules! serial_driver {
         };
         #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
         let streaming = false;
+        if client.token.is_some()
+            && client.watching
+            && !client.abandoned
+            && !client.watch_refused
+            && !streaming
+            && Instant::now() >= next_poll
+        {
+            let result = platform_await!(client
+                .request(&format!("/v1/events?after={}", client.cursor), None))
+                .and_then(|value| client.batch(value, &output));
+            if let Err(error) = result
+                && watch_renewal_refused(&error)
+            {
+                client.watch_refused = true;
+            }
+            next_poll = Instant::now() + SPAWNED_MATCH_POLL;
+        }
         if client.token.is_some()
             && !client.watching
             && !client.abandoned

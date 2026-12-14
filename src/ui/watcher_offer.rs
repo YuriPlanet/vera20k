@@ -12,7 +12,7 @@ use crate::ui::sidebar::Rect;
 /// How long a newly joined spectator's offer card stays expanded automatically
 /// before collapsing back to the compact `Spectators: N` badge.
 pub const WATCHER_TOAST_DURATION_MS: u64 = 25_000;
-const MAX_VISIBLE_ROWS: usize = 6;
+const MAX_VISIBLE_ROWS: usize = 10;
 const EMPTY_RECT: Rect = Rect {
     x: 0.0,
     y: 0.0,
@@ -239,12 +239,14 @@ impl WatcherOfferLayout {
 }
 
 /// Compute screen-space layout for the spectator offer card / badge, docked at
-/// the top-right corner of the tactical battlefield (left of `sidebar_left_x`).
+/// the top-right corner of the tactical battlefield (left of `sidebar_left_x`
+/// and below `tactical_top_y`).
 pub fn compute_layout(
     state: &WatcherOfferState,
     viewport_w: f32,
     viewport_h: f32,
     sidebar_left_x: f32,
+    tactical_top_y: f32,
     ui_scale: f32,
     now_ms: u64,
 ) -> WatcherOfferLayout {
@@ -253,7 +255,7 @@ pub fn compute_layout(
     }
     let s = ui_scale.clamp(0.75, 2.5);
     let margin = (10.0 * s).round();
-    let top_y = (32.0 * s).round();
+    let top_y = (tactical_top_y.max(0.0) + margin).min((viewport_h - 40.0).max(0.0));
     let right_edge = (sidebar_left_x.min(viewport_w) - margin).max(margin + 120.0 * s);
 
     let badge_w = (128.0 * s).round().min((right_edge - margin).max(80.0));
@@ -273,8 +275,14 @@ pub fn compute_layout(
     if state.panel_open() {
         let visible_count = state.watchers().len().min(MAX_VISIBLE_ROWS);
         let panel_w = (268.0 * s).round().min((right_edge - margin).max(180.0));
-        let row_h = (24.0 * s).round();
+        let avail_h = (viewport_h - panel_y - margin).max(40.0);
+        let base_row_h = (24.0 * s).round();
         let row_gap = (4.0 * s).round();
+        let max_row_h = ((avail_h - pad * 2.0 - (visible_count.saturating_sub(1) as f32) * row_gap)
+            / (visible_count.max(1) as f32))
+            .floor()
+            .max(16.0);
+        let row_h = base_row_h.min(max_row_h);
         let panel_h =
             pad * 2.0 + (visible_count as f32) * row_h + (visible_count.saturating_sub(1) as f32) * row_gap;
         let panel_rect = Rect {
@@ -394,8 +402,9 @@ mod tests {
     fn watcher_join_shows_offer_toast_and_hits_buttons() {
         let mut state = WatcherOfferState::default();
         state.on_watcher_joined("m1", "Scout".into(), 1_000);
-        let layout = compute_layout(&state, 1280.0, 720.0, 1112.0, 1.0, 2_000);
+        let layout = compute_layout(&state, 1280.0, 720.0, 1112.0, 32.0, 1.0, 2_000);
         assert!(layout.visible);
+        assert!(layout.badge_rect.y >= 42.0);
         assert_eq!(layout.watcher_count, 1);
         let toast = layout.toast.as_ref().expect("offer toast visible");
         assert_eq!(toast.name, "Scout");
@@ -428,14 +437,14 @@ mod tests {
         let mut state = WatcherOfferState::default();
         state.on_watcher_joined("m1", "Scout".into(), 1_000);
         state.dismiss_watcher("Scout");
-        let layout = compute_layout(&state, 1280.0, 720.0, 1112.0, 1.0, 2_000);
+        let layout = compute_layout(&state, 1280.0, 720.0, 1112.0, 0.0, 1.0, 2_000);
         assert!(layout.visible);
         assert!(layout.toast.is_none());
         assert!(layout.rows.is_empty());
 
         // Clicking badge opens full active-spectators list with Kick/Ban controls.
         state.toggle_panel();
-        let expanded = compute_layout(&state, 1280.0, 720.0, 1112.0, 1.0, 2_000);
+        let expanded = compute_layout(&state, 1280.0, 720.0, 1112.0, 0.0, 1.0, 2_000);
         assert_eq!(expanded.rows.len(), 1);
         assert_eq!(
             expanded.hit_test(
@@ -447,9 +456,19 @@ mod tests {
             })
         );
 
-        // Removing the last watcher hides everything.
+        // Up to all 10 lobby watchers stay visible and clickable in the list.
+        for i in 2..=10 {
+            state.on_watcher_joined("m1", format!("Viewer{i}"), 1_000 + i * 100);
+        }
+        let all_ten = compute_layout(&state, 1280.0, 720.0, 1112.0, 32.0, 1.0, 2_500);
+        assert_eq!(all_ten.rows.len(), 10);
+
+        // Removing all watchers hides everything.
+        for i in 2..=10 {
+            state.on_watcher_left("m1", &format!("Viewer{i}"));
+        }
         state.on_watcher_left("m1", "Scout");
-        let empty = compute_layout(&state, 1280.0, 720.0, 1112.0, 1.0, 3_000);
+        let empty = compute_layout(&state, 1280.0, 720.0, 1112.0, 0.0, 1.0, 3_000);
         assert!(!empty.visible);
     }
 
