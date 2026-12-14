@@ -72,8 +72,7 @@ pub fn regular_file(path: &std::path::Path) -> std::io::Result<std::fs::File> {
 
 /// Flush a file's data to storage. Horizon's `libnx` `fsdev` has no working
 /// per-file `fsync` and returns `EIO`; durability on SD storage goes through
-/// `fsdevCommitDevice("sdmc")` instead.
-#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+/// [`commit_storage`] (`fsdevCommitDevice("sdmc")`) instead.
 pub fn sync_file(file: &std::fs::File) -> std::io::Result<()> {
     #[cfg(target_os = "horizon")]
     {
@@ -83,6 +82,33 @@ pub fn sync_file(file: &std::fs::File) -> std::io::Result<()> {
     #[cfg(not(target_os = "horizon"))]
     {
         file.sync_all()
+    }
+}
+
+/// Flush SD-card metadata after a save or persistence mutation on Horizon
+/// (`fsdevCommitDevice("sdmc")` exported by `vera20k-shell/switch/runtime.c`).
+/// No-op on other targets.
+pub fn commit_storage() -> std::io::Result<()> {
+    #[cfg(target_os = "horizon")]
+    {
+        unsafe extern "C" {
+            fn platform_commit_sdmc() -> u32;
+        }
+        // SAFETY: `platform_commit_sdmc` is an extern "C" function taking no
+        // arguments and returning a Horizon `Result` (`u32`, `0` on success),
+        // provided by `vera20k-shell/switch/runtime.c` on `target_os = "horizon"`.
+        let result = unsafe { platform_commit_sdmc() };
+        if result == 0 {
+            Ok(())
+        } else {
+            Err(std::io::Error::other(format!(
+                "commit SD storage failed: {result:#010x}"
+            )))
+        }
+    }
+    #[cfg(not(target_os = "horizon"))]
+    {
+        Ok(())
     }
 }
 

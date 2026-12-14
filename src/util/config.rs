@@ -290,9 +290,11 @@ fn linux_data_home(xdg_data_home: Option<std::ffi::OsString>, home: &Path) -> Pa
 /// `join_folder` from doubling it into `sdmc:/switch/vera20k/sdmc:/game`.
 fn is_rooted(path: &Path) -> bool {
     path.is_absolute()
-        || path
-            .to_str()
-            .is_some_and(|text| text.to_ascii_lowercase().starts_with("sdmc:"))
+        || path.to_str().is_some_and(|text| {
+            text.as_bytes()
+                .get(..6)
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case(b"sdmc:/"))
+        })
 }
 
 /// Join a rebased path even before a first-run profile directory exists.
@@ -788,7 +790,7 @@ pub fn android_unconfigured_asset_root() -> Result<PathBuf> {
 }
 
 /// Return the directory that retail `WinMain` makes its file-search root.
-#[cfg(any(not(target_os = "android"), test))]
+#[cfg(any(not(any(target_os = "android", target_os = "horizon")), test))]
 fn retail_asset_root_from_executable(executable: &Path) -> Result<PathBuf> {
     executable
         .parent()
@@ -1708,6 +1710,7 @@ mod tests {
     fn sdmc_paths_are_treated_as_rooted_when_joining() {
         assert!(is_rooted(Path::new("sdmc:/game")));
         assert!(is_rooted(Path::new("SDMC:/switch/vera20k")));
+        assert!(!is_rooted(Path::new("sdmc:relative")));
         assert!(!is_rooted(Path::new("saves/slot.bin")));
         assert_eq!(
             join_folder(Path::new("sdmc:/switch/vera20k"), Path::new("sdmc:/game")),

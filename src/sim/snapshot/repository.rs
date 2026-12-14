@@ -245,7 +245,7 @@ impl SaveRepository {
         })?;
         let path = self.directory.join(file_name);
         file_system::write_new(&path, &self.stored(bytes)?).map_err(SaveWriteError::write_file)?;
-        commit_save_storage().map_err(SaveWriteError::write_file)?;
+        file_system::commit_storage().map_err(SaveWriteError::write_file)?;
         Ok(path)
     }
 
@@ -278,7 +278,9 @@ impl SaveRepository {
                 .create_new(true)
                 .open(path)
                 .map_err(SaveWriteError::write_file)?;
-            let result = file.write_all(&stored).and_then(|()| file.sync_all());
+            let result = file
+                .write_all(&stored)
+                .and_then(|()| file_system::sync_file(&file));
             drop(file);
             if let Err(source) = result {
                 let _ = file_system::remove_file(path);
@@ -335,7 +337,7 @@ impl SaveRepository {
                 validate().and_then(|()| std::fs::rename(stage, path))
             })
             .map_err(SaveWriteError::write_file)?;
-            commit_save_storage().map_err(SaveWriteError::write_file)
+            file_system::commit_storage().map_err(SaveWriteError::write_file)
         }
     }
 
@@ -374,7 +376,7 @@ impl SaveRepository {
             self.replace_file(&path, bytes, |_| true)?;
         } else {
             self.create_new_file(&path, bytes)?;
-            commit_save_storage().map_err(SaveWriteError::write_file)?;
+            file_system::commit_storage().map_err(SaveWriteError::write_file)?;
         }
         Ok(path)
     }
@@ -392,7 +394,7 @@ impl SaveRepository {
 
     pub fn delete(&self, path: &Path) -> io::Result<()> {
         file_system::remove_file(path)?;
-        commit_save_storage()
+        file_system::commit_storage()
     }
 
     pub fn exists(&self, path: &Path) -> bool {
@@ -539,6 +541,7 @@ impl SaveRepository {
                         file_system::persist_noclobber(stage, target)
                     })
                 })?;
+                file_system::commit_storage().map_err(SaveMigrationError::Write)?;
                 target.to_owned()
             }
             #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
@@ -557,7 +560,6 @@ impl SaveRepository {
             destination.display(),
             backup.display(),
         );
-        commit_save_storage().map_err(SaveMigrationError::Write)?;
         Ok(destination)
     }
 
@@ -654,32 +656,17 @@ fn horizon_filename_part(trimmed: &str) -> String {
     }
 }
 
-/// Flush SD-card metadata after a save write, overwrite, conversion, or delete
-/// on Horizon (`fsdevCommitDevice("sdmc")` in `vera20k-shell/switch/runtime.c`).
-#[cfg(target_os = "horizon")]
-fn commit_save_storage() -> io::Result<()> {
-    unsafe extern "C" {
-        fn platform_commit_sdmc() -> u32;
-    }
-    let result = unsafe { platform_commit_sdmc() };
-    if result == 0 {
-        Ok(())
-    } else {
-        Err(io::Error::other(format!(
-            "commit SD storage failed: {result:#010x}"
-        )))
-    }
-}
+#[cfg(all(test, tests_sim_snapshot))]
+mod tests {
+    use super::horizon_filename_part;
 
-#[cfg(not(target_os = "horizon"))]
-fn commit_save_storage() -> io::Result<()> {
-    Ok(())
-}
-
-#[cfg(test)]
-#[test]
-fn horizon_filename_part_strips_non_ascii_and_falls_back_to_slot() {
-    assert_eq!(horizon_filename_part("盟军第一关"), "slot");
-    assert_eq!(horizon_filename_part("Mission_01-A!"), "Mission_01-A");
-    assert_eq!(horizon_filename_part("第1关_save"), "1_save");
+    #[test]
+    fn horizon_filename_part_strips_non_ascii_and_falls_back_to_slot() {
+        assert_eq!(horizon_filename_part("盟军第一关"), "slot");
+        assert_eq!(horizon_filename_part("Mission_01-A!"), "Mission_01-A");
+        assert_eq!(horizon_filename_part("第1关_save"), "1_save");
+        assert_eq!(horizon_filename_part("../a/b:c"), "abc");
+        let long = "a".repeat(80);
+        assert_eq!(horizon_filename_part(&long).len(), 48);
+    }
 }
