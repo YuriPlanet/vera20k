@@ -1,5 +1,5 @@
 {
-  "generated": "2026-12-13",
+  "generated": "2026-12-14",
   "schema": 1,
   "translations": {
     "ar/aarch64-linux.md": {
@@ -2126,6 +2126,16 @@
       "source": "en/phobos-sell-buildup-length.md",
       "sourceHash": "68e8e71afdafb22fe5418e317470dec9e9ff48664bf61daa36591c10bf70f17e",
       "translationHash": "8a2a9a6ac973f95717c7719eb56042ecf118e3509edad3c8eb60a5f71519c10e"
+    },
+    "zh-CN/phobos-terrain-animation.md": {
+      "source": "en/phobos-terrain-animation.md",
+      "sourceHash": "02b095a4dcb5722614b0caa5b02812989de8ba627a291741e6c4ed05d31a3032",
+      "translationHash": "68b315977cabea2211340024bef75fea9c798e2218540b5fa2747f220d0223b1"
+    },
+    "de/phobos-terrain-animation.md": {
+      "source": "en/phobos-terrain-animation.md",
+      "sourceHash": "02b095a4dcb5722614b0caa5b02812989de8ba627a291741e6c4ed05d31a3032",
+      "translationHash": "d1c6d31b454ca1025ce175e80a6bc7c05369492cf4c2de53f890cc4bd66d2efa"
     }
   }
 }

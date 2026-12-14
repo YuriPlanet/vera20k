@@ -1468,6 +1468,13 @@ impl RuleSet {
                     .map(|(name, terrain)| (name, &terrain.spawns_tiberium_ext)),
             )
             .hash(&mut hasher);
+            b"phobos-terrain-animation-destroy-v1".hash(&mut hasher);
+            Self::by_upper_id(
+                self.terrain_object_types
+                    .iter()
+                    .map(|(name, terrain)| (name, &terrain.phobos_terrain_ext)),
+            )
+            .hash(&mut hasher);
         }
         // TerrainTypeReadINI71DEA0 retains post-read writes and ReadInt
         // defaults across Process calls. Equal current text can admit

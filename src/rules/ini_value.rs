@@ -615,6 +615,25 @@ impl IniSection {
         })
     }
 
+    /// Phobos `ValueableIdx<Lookuper>::Read`: a found index replaces the
+    /// reference, `none` / `<none>` clears it, and an empty, absent or unknown
+    /// nonblank name retains it. `find` performs the case-insensitive lookup.
+    pub fn read_phobos_index_reference(
+        &self,
+        key: &str,
+        current: Option<String>,
+        mut find: impl FnMut(&str) -> Option<String>,
+    ) -> Option<String> {
+        self.fold_rules_values(key, current, |previous, raw| {
+            let value = strtrim_ascii(truncate_native_bytes(raw, 2047));
+            if is_native_none_type_name(value) {
+                None
+            } else {
+                find(value).or(previous)
+            }
+        })
+    }
+
     /// Ares/Phobos `PartialVector2D<int>` (`Utilities/TemplateDef.h`'s
     /// `read<PartialVector2D<int>>` over `MultiParser<int>::Parse(value, out, 2)`):
     /// ReadString(2048), then at most two comma-separated [`parse_ares_int`]
@@ -2383,8 +2402,14 @@ mod tests {
             section.read_phobos_nullable_leptons("Default", Some(768)),
             None
         );
-        assert_eq!(section.read_phobos_nullable_leptons("Number", None), Some(768));
-        assert_eq!(section.read_phobos_nullable_leptons("None", Some(768)), None);
+        assert_eq!(
+            section.read_phobos_nullable_leptons("Number", None),
+            Some(768)
+        );
+        assert_eq!(
+            section.read_phobos_nullable_leptons("None", Some(768)),
+            None
+        );
         assert_eq!(
             section.read_phobos_nullable_leptons("Angle", Some(768)),
             None
