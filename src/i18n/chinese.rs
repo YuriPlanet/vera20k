@@ -6,7 +6,9 @@
 //! dictionaries (its header gives the source and the license): characters,
 //! and phrases that convert as a whole. At each place
 //! in a text the longest phrase that starts there converts as a whole, else
-//! the character converts alone, as OpenCC's `t2s` does.
+//! the character converts alone, as OpenCC's `t2s` does. A few misspellings
+//! in the game's own Traditional text convert to what they mean
+//! ([`MISSPELLINGS`]), kept apart from the table, which stays as OpenCC's.
 
 // Outside data reaches this module: it refuses bad input, never panics.
 #![cfg_attr(
@@ -66,11 +68,7 @@ impl Table {
                 (None, Some(to)) if simplified_letters.next().is_none() => {
                     table.characters.insert(first, to);
                 }
-                (Some(_), Some(_)) => {
-                    table.phrases.insert(traditional, simplified);
-                    table.phrase_starts.insert(first);
-                    table.longest_phrase = table.longest_phrase.max(traditional.chars().count());
-                }
+                (Some(_), Some(_)) => table.add_phrase(traditional, simplified),
                 _ => {}
             }
         }
@@ -82,9 +80,38 @@ impl Table {
             .collect();
         table
     }
+
+    fn add_phrase(&mut self, traditional: &'static str, simplified: &'static str) {
+        let Some(first) = traditional.chars().next() else {
+            return;
+        };
+        self.phrases.insert(traditional, simplified);
+        self.phrase_starts.insert(first);
+        self.longest_phrase = self.longest_phrase.max(traditional.chars().count());
+    }
 }
 
-static TABLE: LazyLock<Table> = LazyLock::new(|| Table::parse(include_str!("zh-Hant-Hans.tsv")));
+/// Misspellings in the game's own Traditional text, each as the game writes
+/// it and the Simplified text it means. They convert as phrases, so only
+/// where the game writes them so: 纙 alone is another character.
+const MISSPELLINGS: [(&str, &str); 3] = [
+    // The Bay of Pigs map (NAME:WEEK35): 纙 for 玀, which the table has no
+    // entry for.
+    ("豬纙灣", "猪猡湾"),
+    // The same word in a briefing (BRIEF:SOV02): 儸 for 玀, which the table
+    // converts to 㑩.
+    ("豬儸", "猪猡"),
+    // Xinjiang (WDT:ASIA00): 彊 for 疆, which the table leaves as it is.
+    ("新彊", "新疆"),
+];
+
+static TABLE: LazyLock<Table> = LazyLock::new(|| {
+    let mut table = Table::parse(include_str!("zh-Hant-Hans.tsv"));
+    for (traditional, simplified) in MISSPELLINGS {
+        table.add_phrase(traditional, simplified);
+    }
+    table
+});
 
 /// Which script `texts` are written in: the one more of their characters
 /// belong to only, or `None` when as many belong to each, as with none.
@@ -171,6 +198,22 @@ mod tests {
         assert_eq!(to_simplified("%d 個單位，價值 $%d"), "%d 个单位，价值 $%d");
         assert!(matches!(to_simplified("Tank 坦克 %s"), Cow::Borrowed(_)));
         assert_eq!(to_simplified(""), "");
+    }
+
+    /// The game's misspellings convert to the words they mean, only as the
+    /// game writes them: the misspelt characters alone convert as the table
+    /// has them.
+    #[test]
+    fn the_games_misspellings_convert_to_what_they_mean() {
+        assert_eq!(to_simplified("豬纙灣（2-6）"), "猪猡湾（2-6）");
+        assert_eq!(
+            to_simplified("你要向那群資本主義的豬儸發動攻擊"),
+            "你要向那群资本主义的猪猡发动攻击"
+        );
+        assert_eq!(to_simplified("新彊"), "新疆");
+        assert_eq!(to_simplified("纙"), "纙");
+        assert_eq!(to_simplified("儸"), "㑩");
+        assert_eq!(to_simplified("彊"), "彊");
     }
 
     /// A table in Traditional characters reads as Traditional, one in

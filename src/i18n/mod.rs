@@ -1825,6 +1825,20 @@ mod tests {
         assert_eq!(english.text("GUI:MCVRepacks"), "基地车可打包");
     }
 
+    /// The Bay of Pigs map, whose name the game's Traditional text misspells
+    /// (豬纙灣), shows as 猪猡湾 in 简体中文: the map list reads the name from
+    /// its label, NAME:WEEK35, in missionsmd.pkt.
+    #[test]
+    fn the_bay_of_pigs_shows_as_its_simplified_name() {
+        let mut csf = crate::assets::csf_file::test_csf(&[
+            ("NAME:WEEK35", "豬纙灣（2-6）"),
+            ("GUI:ShortGame", "快速遊戲"),
+            ("NAME:MTNK", "灰熊坦克"),
+        ]);
+        apply_catalog(&shipped_catalog("zh-CN"), &mut csf, false);
+        assert_eq!(csf.text("NAME:WEEK35"), "猪猡湾（2-6）");
+    }
+
     /// A mod can rename VERA's own labels too, including counted labels.
     #[test]
     fn mod_strings_rename_veras_own_labels() {
