@@ -92,6 +92,8 @@ and executes the saved command before it accepts the fixture.
 | `adaptive-commander.sav` | `529628ff6f` (selectable VERA AI) | `skirmish` |
 | `ai-building-queue.sav` | `c7645db23c` (AI building queue and runtime structure queue gates) | `skirmish` |
 | `classified-cameos.sav` | `c6f9726e24` (sidebar and factory orders retain their production class) | `skirmish` |
+| `phobos-grinder-extras.sav` | current writer (converted from `classified-cameos`) | `skirmish` |
+| `phobos-terrain-animation.sav` | current writer (converted from `phobos-grinder-extras`) | `skirmish` |
 
 The Kratos writer revision is in PR #5080. In a fresh clone, fetch it with
 `git fetch origin pull/5080/head` before checking out `bc55c35e7`. The Wasm
@@ -306,6 +308,16 @@ object and a factory-specific order, layout `0xDAF7AA05`. Both are appended
 tags. Existing saves keep their original orders, sidebar entries and AI
 building queues. The migration tests also check that the earlier reader
 rejects both new tags.
+
+The `phobos-grinder-extras` fixture is the `classified-cameos` world converted
+through the current writer's migration, which appends one zeroed
+`BuildingPart::grinding_weapon` to every building.
+
+The `phobos-terrain-animation` fixture is the `phobos-grinder-extras` world
+converted through the terrain-animation writer's migration, which adds the
+default `TerrainTypeReadState::phobos_terrain_ext` and the default
+`TerrainAnimationState::animation_length`/`has_damaged_frames`. It is the current
+writer's frozen player save until the next layout change adds another.
 
 The `a17a144ca` fixture represents a unit after Chronosphere arrival with a live
 erase head and a clear warp-out flag. The shooter still holds its Attack order.

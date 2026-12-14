@@ -1322,6 +1322,96 @@ fn an_airfield_puts_each_aircraft_it_builds_on_its_own_pad() {
     }
 }
 
+/// A false effective `AircraftDockingDir.DefaultToPoseDir` reaches the first
+/// `BuildingClass_ExitObject` query (`0x443FC7`, `isProduction=false`) and
+/// faces the unlimboed aircraft with the factory's current facing. The second
+/// query (`0x44402E`, `isProduction=true`) skips that branch and still writes
+/// `PoseDir.Production` to SecondaryFacing.
+#[test]
+fn a_false_docking_default_uses_the_factory_facing_on_unlimbo_only() {
+    let mut rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
+        "[AudioVisual]\nPoseDir=2\nPoseDir.Production=64\n\
+         AircraftDockingDir.DefaultToPoseDir=no\n\
+         [General]\nPhobos=yes\n\
+         [Countries]\n0=Americans\n[InfantryTypes]\n[VehicleTypes]\n[AircraftTypes]\n0=ORCA\n\
+         [BuildingTypes]\n0=GAAIRC\n\
+         [ORCA]\nCost=1200\nStrength=150\nSpeed=14\nTechLevel=1\nOwner=Americans\nAmmo=1\n\
+         Landable=yes\nAirportBound=yes\nFighter=yes\nPrimary=TestGun\nDock=GAAIRC\n\
+         Locomotor={4A582746-9839-11D1-B709-00A024DDAFD1}\n\
+         [GAAIRC]\nOwner=Americans\nStrength=1000\nFactory=AircraftType\nHelipad=yes\n\
+         UnitReload=yes\nNumberOfDocks=1\nStartFacing=32\n\
+         [TestGun]\nDamage=10\nRange=6\nROF=60\nProjectile=TestShot\nWarhead=TestWH\n\
+         [TestShot]\nROT=0\n[TestWH]\nVerses=100%\n",
+    ))
+    .expect("airfield rules");
+    assert!(rules.phobos());
+    assert!(!rules.general.aircraft_docking_dir_default_to_pose_dir);
+    rules.install_art_data(ArtRegistry::from_ini(&IniFile::from_str(
+        "[GAAIRC]\nFoundation=3x2\nDockingOffset0=0,-128,0\n",
+    )));
+    let mut sim = placement_sim();
+    let owner = sim.interner.intern("Americans");
+    sim.houses
+        .register(crate::sim::house_state::HouseState::new(
+            owner, 0, None, true, 50_000, 10,
+        ));
+    let airfield = sim
+        .spawn_object("GAAIRC", "Americans", 20, 20, 32, &rules)
+        .expect("airfield");
+    assert!(
+        super::enqueue_by_type(
+            &mut sim,
+            &rules,
+            "Americans",
+            "ORCA",
+            &mut crate::sim::world::FrameEffects::default(),
+            false,
+        )
+        .is_ok()
+    );
+    let built = super::lifecycle_tests::held_id(&sim, owner, ProductionCategory::Aircraft);
+    let cost = cost_of(
+        &sim.interner,
+        &sim.houses,
+        owner,
+        rules.object("ORCA").unwrap(),
+        &rules,
+    );
+    sim.houses
+        .get_mut(&owner)
+        .unwrap()
+        .economy_mut()
+        .spend_money(cost);
+    assert!(
+        sim.production
+            .factories_mut()
+            .test_arm_ready(owner, ProductionCategory::Aircraft)
+    );
+    assert!(super::dispatch_production_changes_for_tests(
+        &mut sim, &rules
+    ));
+    let (plane, hot) = sim.substrate.entities.get_with_hot(built).unwrap();
+    assert!(!hot.status().in_limbo(), "placed");
+    assert_eq!(
+        sim.substrate
+            .entities
+            .body_facing_current(plane.stable_id(), sim.session.binary_frame())
+            .unwrap(),
+        0x2000,
+        "0x443FC7 uses the factory facing when DefaultToPoseDir is false"
+    );
+    assert_eq!(
+        plane
+            .barrel_facing
+            .as_ref()
+            .expect("SecondaryFacing")
+            .current(sim.session.binary_frame()),
+        0x4000,
+        "0x44402E is production and still uses PoseDir.Production"
+    );
+    assert_eq!(plane.seldom.radio_contacts.slot(0), Some(airfield));
+}
+
 /// GrandOpening 446EE2..446FAA: a `HoverPad=yes` building with
 /// `SeparateAircraft=no` constructs the first `[General] PadAircraft` at its
 /// dock, faces it with the building's `AircraftDockingDir` (or

@@ -1,5 +1,5 @@
 {
-  "generated": "2026-12-13",
+  "generated": "2026-12-14",
   "schema": 1,
   "translations": {
     "ar/aarch64-linux.md": {
@@ -409,8 +409,8 @@
     },
     "de/ini-shp-turret-anims.md": {
       "source": "en/ini-shp-turret-anims.md",
-      "sourceHash": "4ec2469a5f57ac29efe4bbdc333ec66502c8d5e12c4b09706484d74025a8f178",
-      "translationHash": "36a786bda6e8d198d6e1b24167e48c3a2aa6d86dc6bb8d346195d3311a01b37c"
+      "sourceHash": "7e8b7bec5d21f1edce7cf35f24dfa8e5c53dd817713f0d397b445afef3146c1d",
+      "translationHash": "3e3e90e11f70f2225331252e0677cffa71ec6494efba265256de24a46f7c8de8"
     },
     "de/interface-layout.md": {
       "source": "en/interface-layout.md",
@@ -752,11 +752,6 @@
       "sourceHash": "c863206bdaf85756e0802565e19e65797ebbd05237ceedad947ced3bb33f7f9c",
       "translationHash": "69bab9603567bf4024fb00622166f428cbbc5e3cafc42448a9a834d401914d7b"
     },
-    "de/phobos-skirmish-unlimited-colors.md": {
-      "source": "en/phobos-skirmish-unlimited-colors.md",
-      "sourceHash": "3443fc1e6ab636201527f072cf32e73e8e856ea4ec8a0f7e2317d7878ca2086f",
-      "translationHash": "70fceb23062ca66571f440ac39868c09e60473810afeffb2c03ec31882ee05ba"
-    },
     "de/phobos-superweapon-sidebar.md": {
       "source": "en/phobos-superweapon-sidebar.md",
       "sourceHash": "eaa78d61772ef9d873d111dc6d1e8b0ac6c4bd2ee67f531b7566172ad3008c4c",
@@ -899,8 +894,8 @@
     },
     "de/ts-ice.md": {
       "source": "en/ts-ice.md",
-      "sourceHash": "48a991a1bf40c9a7917db3d77db8ec2f39053711861f44564f14c1412da88330",
-      "translationHash": "b3870f8b9313055a075db161d5176d96e88f2969b5e97129ccd02e1072347c23"
+      "sourceHash": "a80fd77d0ba5f6708800fc7f10539a837dcdf3daff1f1a37d5e6725a5727f464",
+      "translationHash": "6a0fd2306ef85b4209513e3a07a20a4fcade46b0e8b42b14975fe69d275d13e8"
     },
     "de/ts-ion-cannon.md": {
       "source": "en/ts-ion-cannon.md",
@@ -927,15 +922,10 @@
       "sourceHash": "72291b6d4ee5e8ce9461dd686b48e6bba533693d02d3db25e3cfae626bdc6c0c",
       "translationHash": "9575d37191bef747e64e35de273d05525d2328ee059e4c8bc1fb6fed5348f820"
     },
-    "de/verax.md": {
-      "source": "en/verax.md",
-      "sourceHash": "9e4a9c37f889ad321f3cedfc836cdbf895ab41cab296206387eabce3d7b2ee5f",
-      "translationHash": "c621ff0ff5ec174109078824f8f9161fc6fbf945adc1d1abc142e27698549691"
-    },
     "de/wasm-net.md": {
       "source": "en/wasm-net.md",
-      "sourceHash": "ae12594ae76cb3e28b6532dccf42c9a3d98770cb9b0f829f6eee7663e1f7b430",
-      "translationHash": "0f3f09ffd05af5b7adc80048235818bd04d7c7556872f03ec0b6a004d4a522b0"
+      "sourceHash": "d74227146cbe1e9685a2191570d1d291bbe4e051f5748a656a7cb88d5dd1fc93",
+      "translationHash": "7cfe8b539be18253b9405069cc3edcd5df84677d15f625851203445cb2603995"
     },
     "de/wasm.md": {
       "source": "en/wasm.md",
@@ -1424,8 +1414,8 @@
     },
     "zh-CN/ini-shp-turret-anims.md": {
       "source": "en/ini-shp-turret-anims.md",
-      "sourceHash": "4ec2469a5f57ac29efe4bbdc333ec66502c8d5e12c4b09706484d74025a8f178",
-      "translationHash": "c9b332f5156a21865b8a60c6bcfff11318afe9d4c6116a04eb704edb5be53cf4"
+      "sourceHash": "7e8b7bec5d21f1edce7cf35f24dfa8e5c53dd817713f0d397b445afef3146c1d",
+      "translationHash": "6385e2bfca974be1cea796f62221ba956d906248936f0399cf62373227ddb0ab"
     },
     "zh-CN/interface-layout.md": {
       "source": "en/interface-layout.md",
@@ -1757,11 +1747,6 @@
       "sourceHash": "c863206bdaf85756e0802565e19e65797ebbd05237ceedad947ced3bb33f7f9c",
       "translationHash": "7ce4d335e10989051d64c552fa8fc89fb7caa9e188b33748b175a14742f51407"
     },
-    "zh-CN/phobos-skirmish-unlimited-colors.md": {
-      "source": "en/phobos-skirmish-unlimited-colors.md",
-      "sourceHash": "3443fc1e6ab636201527f072cf32e73e8e856ea4ec8a0f7e2317d7878ca2086f",
-      "translationHash": "d0d93d44de683fa5dc356e276b7c394af827cede4c8b151a95e4a42a11d2fb43"
-    },
     "zh-CN/phobos-superweapon-sidebar.md": {
       "source": "en/phobos-superweapon-sidebar.md",
       "sourceHash": "eaa78d61772ef9d873d111dc6d1e8b0ac6c4bd2ee67f531b7566172ad3008c4c",
@@ -1919,8 +1904,8 @@
     },
     "zh-CN/ts-ice.md": {
       "source": "en/ts-ice.md",
-      "sourceHash": "48a991a1bf40c9a7917db3d77db8ec2f39053711861f44564f14c1412da88330",
-      "translationHash": "4183636b0ba783f0ee5714f56c5c2838528b6e598cb75805f7dc7322ecad44cf"
+      "sourceHash": "a80fd77d0ba5f6708800fc7f10539a837dcdf3daff1f1a37d5e6725a5727f464",
+      "translationHash": "5795d46e2bf92325d3b38a73b4617a98f1922d2292414fdf443975529cc7f289"
     },
     "zh-CN/ts-ion-cannon.md": {
       "source": "en/ts-ion-cannon.md",
@@ -1946,11 +1931,6 @@
       "source": "en/vera-ai.md",
       "sourceHash": "72291b6d4ee5e8ce9461dd686b48e6bba533693d02d3db25e3cfae626bdc6c0c",
       "translationHash": "0d6eb0847245ff3f31939324807009620c64b6c3def87da87bf92436122b37f0"
-    },
-    "zh-CN/verax.md": {
-      "source": "en/verax.md",
-      "sourceHash": "9e4a9c37f889ad321f3cedfc836cdbf895ab41cab296206387eabce3d7b2ee5f",
-      "translationHash": "b95bb1af3815800d9d1f37dcd551c265f8005febb462b89b11a9bc4f879d3ac6"
     },
     "zh-CN/wasm-modules/README.md": {
       "source": "en/wasm-modules/README.md",
@@ -2004,8 +1984,8 @@
     },
     "zh-CN/wasm-net.md": {
       "source": "en/wasm-net.md",
-      "sourceHash": "ae12594ae76cb3e28b6532dccf42c9a3d98770cb9b0f829f6eee7663e1f7b430",
-      "translationHash": "88227d2435603738936ebb232204e5063e7f79d6623fd6b5dfcbe09be31d9a25"
+      "sourceHash": "d74227146cbe1e9685a2191570d1d291bbe4e051f5748a656a7cb88d5dd1fc93",
+      "translationHash": "53ab9dd85b49517c89383a270d2e4506a9402c6d2d6a283631db7ce437b652a0"
     },
     "zh-CN/wasm.md": {
       "source": "en/wasm.md",
@@ -2126,6 +2106,16 @@
       "source": "en/phobos-sell-buildup-length.md",
       "sourceHash": "68e8e71afdafb22fe5418e317470dec9e9ff48664bf61daa36591c10bf70f17e",
       "translationHash": "8a2a9a6ac973f95717c7719eb56042ecf118e3509edad3c8eb60a5f71519c10e"
+    },
+    "zh-CN/phobos-terrain-animation.md": {
+      "source": "en/phobos-terrain-animation.md",
+      "sourceHash": "02b095a4dcb5722614b0caa5b02812989de8ba627a291741e6c4ed05d31a3032",
+      "translationHash": "68b315977cabea2211340024bef75fea9c798e2218540b5fa2747f220d0223b1"
+    },
+    "de/phobos-terrain-animation.md": {
+      "source": "en/phobos-terrain-animation.md",
+      "sourceHash": "02b095a4dcb5722614b0caa5b02812989de8ba627a291741e6c4ed05d31a3032",
+      "translationHash": "d1c6d31b454ca1025ce175e80a6bc7c05369492cf4c2de53f890cc4bd66d2efa"
     }
   }
 }

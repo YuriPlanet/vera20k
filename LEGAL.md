@@ -116,9 +116,9 @@ own artwork (or remove references to them) before distributing.**
 The desktop branding PNGs and icons compiled into the Rust executables —
 `src/app/title_bar_logo.png` and `src/app/title_bar_logo@2x.png` (copyright © 2026 Halvor
 Nikolai Rusten), `src/app/vera_icon.png` (contributed by jamesulip, incorporating VERA20K's
-brand artwork), and the desktop launcher's `integrations/launcher/public/assets/title_logo.png`,
-`integrations/launcher/public/assets/vera_icon.png` and `integrations/launcher/src-tauri/icons/*`
-(copyright © 2026 Halvor Nikolai Rusten) — remain part of the GPLv3 source tree so the desktop
+brand artwork), and the desktop launcher's `integrations/launcher/public/assets/title_logo.png`
+and `integrations/launcher/public/assets/vera-online-logo.png` (copyright © 2026 Halvor Nikolai
+Rusten) — remain part of the GPLv3 source tree so the desktop
 programs stay cleanly self-contained under the GPLv3. **However, the GPLv3 grants no trademark or
 branding rights** (see [The VERA20K name](#the-vera20k-name) and
 [Additional terms](#additional-terms)): forks and modified desktop builds must replace those files
@@ -140,8 +140,10 @@ GPLv3:
 
 Art you contribute to `art/` (outside `art/branding/`) is licensed on the same terms. The retail
 red-star app icon (`.github/release/icon.png`, `.github/release/windows/vera20k.ico` and the
-Android shell's `ic_launcher_retail*.png`) and game screenshots show
-Electronic Arts' game art and are separate from VERA20K's own branding and art.
+Android shell's `ic_launcher_retail*.png`), the desktop launcher's purple red-star app icon
+(`integrations/launcher/public/assets/vera_icon.png` and `integrations/launcher/src-tauri/icons/*`),
+and game screenshots show or adapt Electronic Arts' game art and are separate from VERA20K's own
+branding and art.
 
 ## Code from Ares
 
@@ -169,6 +171,15 @@ GPLv3 work, which the LGPLv3 allows; keep the credit and
 [its license](LICENSES/KratosPP.txt) when you share it.
 
 This product includes software developed by the Kratos Authors.
+
+## Data from OpenCC
+
+The table that converts a game's Traditional Chinese text to Simplified Chinese
+([`src/i18n/zh-Hant-Hans.tsv`](src/i18n/zh-Hant-Hans.tsv)) is made from
+[OpenCC](https://github.com/BYVoid/OpenCC)'s dictionaries, which the OpenCC contributors
+license under the Apache License 2.0. VERA20K conveys it as part of its GPLv3 work, which the
+Apache License 2.0 allows; keep its notice and [its license](LICENSES/OpenCC.txt) when you
+share it.
 
 ## Game files
 

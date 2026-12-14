@@ -314,6 +314,9 @@ let _ = set(me(), Prop::ControlDomains, 15 & !SUPER_WEAPONS);
 Write 15 again to take it back. Another module cannot claim your house's domains, and
 you cannot claim another house's.
 
+Keep `Forces` while you order engineers to capture or C4 units to plant charges. Without
+it, the game's AI sends such a unit hunting before it sets off.
+
 ## 9. Stay inside the budget
 
 Every bot gets the same budget: 500,000 operations each frame, and 32 MiB of memory.
@@ -428,6 +431,44 @@ vera20k-play --map Dustbowl.mmx --opponents 2 --spectate \
 Send `{"cmd":"tick","ticks":4096}` lines on standard input; the last answer is
 `finished` with `match_ended` when one bot is left. Two runs with the same seed give the
 same `state_hash`. If they do not, the bot is not deterministic.
+
+**Many matches, with a report.** `sim-bench` plays a whole skirmish with no window and no
+input, as fast as the machine allows, which suits evaluations and regression tests. Its
+`--bot N=FILE` puts a bot on computer house N (from 1), and repeats for more seats; every
+bot file must be in one folder, as for `vera20k-play`. Build it optimized from the VERA20K
+source; it reads the game files from `--ra2-dir` or `RA2_DIR`:
+
+```sh
+python3 -m tools.cargo_run -- build --profile fast -p vera20k-core --bin sim-bench
+sim_bench="$(python3 -m tools.cargo_run --resolve sim-bench --profile fast)"
+"$sim_bench" --map amazon.mmx --scenario skirmish --computers 2 \
+  --bot 1=bots/first-bot.wasm --seed 1 --ticks 3000
+```
+
+Here computer 2 plays the game's AI; add `--bot 2=bots/rival.wasm` for bot against
+bot. For whole matches add `--watchers 1`, which ends the run when the match is decided,
+and a larger `--ticks` such as 40000. The seat's `--difficulty`
+chooses the AI that takes over if the bot stops. Every log line comes out as
+`module_log tick=N ...` after its frame, so none is lost unless one frame logs more than
+256 lines, and each bot seat ends the run with two lines:
+
+```text
+bot seat=1 house=Computer1 launch_seat=2 file=first-bot.wasm sha256=<64 hex digits> stopped=no stop_tick=- frames=3000 ops_p50=67 ops_p99=1550 ops_max=15786 domains=0xf domains_seen=0xf reason=-
+bot_audit seat=1 add_money=0 add_money_credits=0 ignore_prerequisites=0 instant_production=0 ignore_prerequisites_end=0 instant_production_end=0x0
+```
+
+- `bot`: the file and its SHA-256; whether the bot stopped, the frame it stopped in and
+  why (a JSON string; `-` while it plays); how many frames it played; the operations its
+  `on_frame` used (median, 99th percentile and most, of the 500,000 a frame); and its
+  house's `ControlDomains` at the end and over the whole run. `launch_seat` is the seat
+  number the game's notices and log lines use.
+- `bot_audit`: how often the bot gave its house money (`AddMoney`, and the credits it
+  asked for in all) and switched `IgnorePrerequisites` or `InstantProduction` on, and
+  those two settings at the end. Bots that compete for a result should all read zero here, or agree on the
+  same help.
+
+Its `final_hash` line is the match's state hash: two runs with the same seed and bots
+print the same one.
 
 **From `spawn.ini`.** A launcher seats bots with `[HouseBots]` and the SHA-256 of each
 file in `[HouseBotDigests]` ([External launches](../spawn.md#bot-seats)). The files go in

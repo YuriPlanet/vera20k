@@ -33,6 +33,9 @@ mod power;
 mod storage;
 #[path = "building_art_super.rs"]
 mod super_anim;
+#[cfg(all(test, tests_sim_a_b))]
+#[path = "building_art_turret_anim_tests.rs"]
+mod turret_anim_tests;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
 use crate::sim::anim_class::AnimStore;
@@ -123,6 +126,14 @@ pub struct BuildingArt {
     /// the rest of that Unload.
     #[serde(skip)]
     factory_unload_roof: Option<bool>,
+    /// Phobos `BuildingExt` turret-animation phase (`TurretAnimIdleFrame`,
+    /// `TurretAnimFiringFrame`, `TurretAnimRateTick`). It is a presentation
+    /// cache advanced by `BuildingClass_AnimationAI_TurretAnim` (`0x451242`)
+    /// and started by `BuildingClass_Mission_Attack_TurretAnim` (`0x44B6C7`);
+    /// it never decides a gameplay rule, so it stays out of saves and the
+    /// world hash. A load starts from the idle block again.
+    #[serde(skip)]
+    turret_anim: TurretAnimState,
     /// Ares BuildingExt `FreeUnits_Done` (`+0xC`): a Place has reached the
     /// free-unit block (BuildingClass_Place_SkipFreeUnits, `10036860`).
     #[serde(default)]
@@ -131,6 +142,117 @@ pub struct BuildingArt {
     /// tint updates. Never read by simulation decisions or the world hash.
     #[serde(default)]
     tint_sample: Option<BuildingTintSample>,
+}
+
+/// Phobos `BuildingExt` turret animation state, copied from
+/// `src/Ext/Building/Body.h` (`TurretAnimIdleFrame`, `TurretAnimFiringFrame`,
+/// `TurretAnimRateTick`; serialized by `BuildingExt::Serialize`, body.cpp).
+/// `firing_frame == None` is Phobos' `-1`. The frame block order and
+/// advancement follow `BuildingExt::GetTurretFrame`
+/// (`src/Ext/Building/Body.cpp`): Idle, LowPowerIdle, Firing,
+/// LowPowerFiring, each block `32 * frames` long.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct TurretAnimState {
+    idle_frame: i32,
+    firing_frame: Option<i32>,
+    rate_tick: i32,
+}
+
+impl Default for TurretAnimState {
+    fn default() -> Self {
+        Self {
+            idle_frame: 0,
+            firing_frame: None,
+            rate_tick: 0,
+        }
+    }
+}
+
+impl TurretAnimState {
+    /// `BuildingClass_Mission_Attack_TurretAnim` starts the firing block when
+    /// the weapon passes the native FireAt call (`0x44B6D0`). An already
+    /// running block is not restarted, matching Phobos' `FiringFrame` test.
+    fn begin_firing(&mut self, frames_per_facing: i32) -> bool {
+        if frames_per_facing <= 0 || self.firing_frame.is_some() {
+            return false;
+        }
+        self.firing_frame = Some(0);
+        self.rate_tick = 0;
+        true
+    }
+
+    /// `BuildingExt::GetTurretFrame`: pick the block from the current phase
+    /// and power state, capture the frame to draw before advancing the
+    /// block's own tick, then advance at most one frame.
+    fn frame(&mut self, shape_facing: i32, low_power: bool, object: &ObjectType) -> i32 {
+        let idle_frames = object.turret_anim_idle_frames.max(0);
+        let low_power_idle_frames = object.turret_anim_low_power_idle_frames.max(0);
+        let firing_frames = object.turret_anim_firing_frames.max(0);
+        let low_power_firing_frames = object.turret_anim_low_power_firing_frames.max(0);
+        let idle_block = 32_i32.saturating_mul(idle_frames);
+        let low_power_idle_block = 32_i32.saturating_mul(low_power_idle_frames);
+        let firing_block = 32_i32.saturating_mul(firing_frames);
+        let firing = self.firing_frame.is_some();
+        let (frames_per_facing, block_base, in_firing) = if low_power {
+            if firing && low_power_firing_frames > 0 {
+                (
+                    low_power_firing_frames,
+                    idle_block
+                        .saturating_add(low_power_idle_block)
+                        .saturating_add(firing_block),
+                    true,
+                )
+            } else if low_power_idle_frames > 0 {
+                (low_power_idle_frames, idle_block, false)
+            } else {
+                (idle_frames, 0, false)
+            }
+        } else if firing && firing_frames > 0 {
+            (
+                firing_frames,
+                idle_block.saturating_add(low_power_idle_block),
+                true,
+            )
+        } else {
+            (idle_frames, 0, false)
+        };
+        if frames_per_facing <= 0 {
+            return block_base;
+        }
+        let anim_frame = if in_firing {
+            self.firing_frame.unwrap_or(0)
+        } else if frames_per_facing > 1 {
+            self.idle_frame
+        } else {
+            0
+        };
+        if in_firing || frames_per_facing > 1 {
+            self.rate_tick = self.rate_tick.saturating_add(1);
+            let rate = if in_firing {
+                object.turret_anim_firing_rate.max(1)
+            } else {
+                object.turret_anim_idle_rate.max(1)
+            };
+            if self.rate_tick >= rate {
+                self.rate_tick = 0;
+                if in_firing {
+                    let next = anim_frame.saturating_add(1);
+                    if next >= frames_per_facing {
+                        self.firing_frame = None;
+                        self.idle_frame = 0;
+                    } else {
+                        self.firing_frame = Some(next);
+                    }
+                } else {
+                    let next = anim_frame.saturating_add(1);
+                    self.idle_frame = if next >= frames_per_facing { 0 } else { next };
+                }
+            }
+        }
+        block_base
+            .saturating_add(shape_facing.saturating_mul(frames_per_facing))
+            .saturating_add(anim_frame)
+    }
 }
 
 /// Inputs to native BuildingClass::UpdateAnimation's relight at 00450A47.
@@ -290,6 +412,24 @@ impl BuildingArt {
         self.damage_state_active = damaged;
         true
     }
+
+    /// Phobos `BuildingClass_Mission_Attack_TurretAnim` hook: begin the
+    /// firing block before the native FireAt call. The caller has already
+    /// established the slot-9 animation and HasTurret; this method applies
+    /// the current power state's frame count. Returns whether it started a
+    /// new block, for tests.
+    pub(crate) fn begin_turret_anim_firing(
+        &mut self,
+        low_power: bool,
+        object: &ObjectType,
+    ) -> bool {
+        let frames = if low_power {
+            object.turret_anim_low_power_firing_frames
+        } else {
+            object.turret_anim_firing_frames
+        };
+        self.turret_anim.begin_firing(frames)
+    }
 }
 
 /// Fixture setup for tests outside this module.
@@ -353,6 +493,7 @@ impl Default for BuildingArt {
             stuff_enabled: true,
             actually_placed: false,
             factory_unload_roof: None,
+            turret_anim: TurretAnimState::default(),
             free_units_done: false,
             tint_sample: None,
         }
@@ -899,14 +1040,16 @@ impl Simulation {
                 self.substrate
                     .entities
                     .get(id)
-                    .and_then(|building| {
+                    .map(|building| {
                         crate::sim::aircraft::landing_base::phobos_dock_direction(
                             building,
                             None,
+                            true,
                             rules,
                             &self.interner,
                         )
                     })
+                    .and_then(|direction| direction.override_dir())
                     .unwrap_or_else(|| rules.pose_dir_production())
             } else {
                 rules.pose_dir_production()
@@ -1785,12 +1928,54 @@ fn open_turret_anim(
         );
     }
     aim_building_turret_anim(
-        &substrate.entities,
+        &mut substrate.entities,
         &mut substrate.anims,
         session.binary_frame(),
         id,
         true,
+        object,
+        false,
+        false,
     );
+}
+
+/// Phobos `BuildingClass_Mission_Attack_TurretAnim` (`0x44B6C7`): the hook
+/// replaces `mov eax, dword ptr [esi + 0x2b4]` immediately before the native
+/// `FireAt` call (`call dword ptr [edx + 0x3cc]`, `0x44B6D0`). Phobos starts
+/// the firing block there, so a delayed-fire weapon (`+0xCD5`) still shows
+/// the pre-fire animation while the native call is skipped; VERA starts it
+/// from `attack_arm`'s `FireError::Ok` branch, immediately before `fire_arm`.
+/// It changes only slot-9 presentation state: no RNG draw, timer write or
+/// detach. The native call at `0x44B6D0` still runs from `fire_arm`.
+pub(crate) fn begin_building_turret_anim_firing(
+    substrate: &mut crate::sim::world::ObjectSubstrate,
+    interner: &StringInterner,
+    rules: &RuleSet,
+    id: u64,
+) {
+    if !rules.phobos() {
+        return;
+    }
+    let Some(entity) = substrate.entities.get(id) else {
+        return;
+    };
+    let Some(object) = interner.object_type(entity.type_ref(), rules) else {
+        return;
+    };
+    if entity.building_art.anim_slots[9].is_none()
+        || !entity
+            .building_upgrades()
+            .has_turret(object, rules, interner)
+    {
+        return;
+    }
+    let low_power = !entity.building_art.stuff_enabled() || !entity.building_online();
+    let Some(entity) = substrate.entities.get_mut(id) else {
+        return;
+    };
+    entity
+        .building_art
+        .begin_turret_anim_firing(low_power, object);
 }
 
 /// A HasTurret building shows its heading on its slot-9 animation: the
@@ -1801,6 +1986,16 @@ fn open_turret_anim(
 /// (`0x00451234..0x0045128C`), write it. No RNG draw, timer write or
 /// detach is involved.
 ///
+/// With Phobos on, the UpdateAnimation write goes through
+/// `BuildingClass_AnimationAI_TurretAnim` (`0x451242`), which calls
+/// `BuildingExt::GetTurretFrame`: the heading selects one frame inside the
+/// configured Idle/LowPowerIdle/Firing/LowPowerFiring block. Grand_Opening
+/// has no Phobos hook and keeps the stock table frame; the first
+/// UpdateAnimation then selects and advances the block. `low_power` is
+/// Phobos' `!StuffEnabled || !IsPowerOnline()` (native `Building+6EA` and
+/// `+660`). Firing begins at the Mission_Attack hook (`0x44B6C7`)
+/// before `FireAt` (`0x44B6D0`), not here.
+///
 /// RESIDUAL: the map's building reader writes it too
 /// (`0x0044FDC5..0x0044FE1D`), and VERA has no call there. Trigger: a
 /// preset building with a slot-9 animation whose heading the reader set
@@ -1810,11 +2005,14 @@ fn open_turret_anim(
 /// The slot is tested before the caller's HasTurret answer: only a
 /// building with a slot-9 animation has anything to write.
 pub(crate) fn aim_building_turret_anim(
-    entities: &EntityStore,
+    entities: &mut EntityStore,
     anims: &mut AnimStore,
     binary_frame: u32,
     id: u64,
     has_turret: bool,
+    object: &ObjectType,
+    low_power: bool,
+    phobos: bool,
 ) {
     let Some(entity) = entities.get(id) else {
         return;
@@ -1828,8 +2026,21 @@ pub(crate) fn aim_building_turret_anim(
     let Some(facing) = entities.body_facing_current(id, binary_frame) else {
         return;
     };
-    let frame = crate::util::direction_tables::DRAGON_FRAME_TABLE
-        [usize::from(crate::util::direction_tables::step32_from_facing16(facing))];
+    let shape_facing = i32::from(
+        crate::util::direction_tables::DRAGON_FRAME_TABLE
+            [usize::from(crate::util::direction_tables::step32_from_facing16(facing))],
+    );
+    let frame = if phobos {
+        let Some(entity) = entities.get_mut(id) else {
+            return;
+        };
+        entity
+            .building_art
+            .turret_anim
+            .frame(shape_facing, low_power, object)
+    } else {
+        shape_facing
+    };
     if let Some(anim) = anims.get_mut(anim_id) {
         anim.hold_at_frame(frame);
     }

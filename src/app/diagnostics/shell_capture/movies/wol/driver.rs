@@ -268,6 +268,7 @@ impl WolCapture {
                                     lobby_visits: true,
                                     campaign_rooms: false,
                                     official_rulesets: false,
+                                    auto_ready_option: false,
                                 })),
                             );
                             self.event(frame, "controlled login accepted");
@@ -557,6 +558,7 @@ impl WolCapture {
                             lobby_visits: true,
                             campaign_rooms: false,
                             official_rulesets: false,
+                            auto_ready_option: false,
                         })),
                     );
                     self.event(frame, "controlled login accepted");

@@ -19,7 +19,7 @@ const SAVED_ELAPSED_BUCKETS: u32 = 180;
 const MISSING_FOLLOW_ID: u64 = 0xBAD_F011;
 
 /// Optional local replay of a player's save with their installed retail assets.
-#[cfg(not(any(feature = "phobos", feature = "verax")))]
+#[cfg(not(feature = "phobos"))]
 #[test]
 #[ignore = "requires VERA20K_VERIFY_PLAYER_SAVE and its matching RA2_DIR"]
 fn external_player_save_resumes_and_saves_again() {
@@ -61,7 +61,7 @@ fn external_player_save_resumes_and_saves_again() {
     });
 }
 
-#[cfg(not(any(feature = "phobos", feature = "verax")))]
+#[cfg(not(feature = "phobos"))]
 fn resume_client_player_file(
     repository: &SaveRepository,
     source: &std::path::Path,
@@ -186,7 +186,7 @@ fn resume_client_player_file(
 /// and client local-view/sidebar/lighting/power-bar/radar-events round-trip
 /// through the shared engine restore owner on the frozen Milestone 2 epoch-3
 /// player save.
-#[cfg(not(any(feature = "phobos", feature = "verax")))]
+#[cfg(not(feature = "phobos"))]
 #[test]
 fn client_prepare_resources_resumes_epoch3_player_save() {
     crate::test_fixture::on_game_stack(|| {
@@ -256,7 +256,7 @@ fn client_prepare_resources_resumes_epoch3_player_save() {
 /// and client local-view/sidebar/lighting/power-bar/radar-events round-trip
 /// through the shared engine restore owner on both a migrated historical save
 /// and a current-layout frozen save.
-#[cfg(not(any(feature = "phobos", feature = "verax")))]
+#[cfg(not(feature = "phobos"))]
 #[test]
 fn client_prepare_resources_resumes_latest_and_migrated_frozen_saves() {
     crate::test_fixture::on_game_stack(|| {

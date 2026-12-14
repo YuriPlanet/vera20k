@@ -151,7 +151,7 @@ export const ZH_TW_LOCALE: ExtraLocaleBundle = {
       inQueue: '佇列中玩家數',
       searchingCount: (n) => `${n} 人搜尋中`,
       streamDelay: '觀戰串流延遲',
-      delayRanked: '120 秒（排位賽）',
+      delayRanked: '即時直播（0 秒）',
     },
     watch: {
       title: '觀戰直播對局',

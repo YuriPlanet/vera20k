@@ -888,12 +888,12 @@ describe('Online Room Studio & protocol parity', () => {
   });
 
   it('provides full VERA Online room parity: Create Room defaults, 15 teams, shared #1+ starts, Bans/HostRules wire round-trip, Host actions, Queue, and Skirmish persistence', async () => {
-    // 1. Create Room modal defaults match VERA Online (Max 30, Live 0s, Allow Spectators, 8 hostable modes excl. Cooperative)
+    // 1. Create Room modal defaults match VERA Online (Max 30, Allow Spectators on, no separate Watching select, 8 hostable modes excl. Cooperative)
     app.openCreateRoomModal();
     assertNoDuplicateIds('create-room-modal-parity');
     expect((document.getElementById('cr-max') as HTMLSelectElement).value).toBe('30');
     expect((document.getElementById('cr-max') as HTMLSelectElement).options.length).toBe(29); // 2..30
-    expect((document.getElementById('cr-watch') as HTMLSelectElement).value).toBe('live');
+    expect(document.getElementById('cr-watch')).toBeNull();
     expect((document.getElementById('cr-allow-spec') as HTMLInputElement).checked).toBe(true);
     expect((document.getElementById('cr-mode') as HTMLSelectElement).options.length).toBe(8);
     expect(Array.from((document.getElementById('cr-mode') as HTMLSelectElement).options).some((o) => o.value === '3')).toBe(false);
@@ -989,14 +989,13 @@ describe('Online Room Studio & protocol parity', () => {
     restoreModeSel.value = '1';
     restoreModeSel.dispatchEvent(new Event('change'));
 
-    // Set Superweapon Limit = 4, No Spy, Watching = off, Fog of War = true inside full-panel More Options
+    // Set Superweapon Limit = 4, No Spy, Allow Spectators = off, Fog of War = true inside full-panel More Options
     document.querySelector<HTMLElement>('.recessed-panel [data-ban-toggle="spy"]')!.click();
     const swSel = document.querySelector<HTMLSelectElement>('.recessed-panel #room-sw-limit-sel')!;
     swSel.value = '4';
     swSel.dispatchEvent(new Event('change'));
-    const watchSel = document.querySelector<HTMLSelectElement>('.recessed-panel #room-watching-sel')!;
-    watchSel.value = 'off';
-    watchSel.dispatchEvent(new Event('change'));
+    expect(document.querySelector('.recessed-panel #room-watching-sel')).toBeNull();
+    document.querySelector<HTMLElement>('.recessed-panel [data-room-allow-spec="1"]')!.click();
     document.querySelector<HTMLElement>('.recessed-panel [data-opt-toggle="fogOfWar"]')!.click();
     document.getElementById('room-more-options-back')!.click();
     expect(document.getElementById('room-mode-sel')).toBeNull();
@@ -1040,7 +1039,7 @@ describe('Online Room Studio & protocol parity', () => {
     expect(launchOpts.fog_of_war).toBe(true);
     expect(launchOpts.bans).toEqual({ yuri: false, france: true, spy: true, stolen_tech: false });
     expect((launchOpts.host_rules as Record<string, unknown>).superweapon_limit).toBe(4);
-    expect(payload.watching).toBeUndefined(); // omitted when 'off' per VERA wire spec
+    expect(payload.watching).toBe('off'); // explicit 'off' overrides live-by-default on the lobby
 
     // Reset and hydrate back
     app.state.activeRoom.options.bans = { yuri: false, france: false, spy: false, stolenTech: false };
@@ -1055,7 +1054,13 @@ describe('Online Room Studio & protocol parity', () => {
     expect(app.state.activeRoom.options.fogOfWar).toBe(true);
     expect(app.state.activeRoom.options.unitCount).toBe(5);
     expect(app.state.activeRoom.options.techLevel).toBe(7);
+    expect(app.state.activeRoom.allowSpectators).toBe(false);
     expect(app.state.activeRoom.watching).toBe('off');
+
+    // Re-enable Spectators -> live watching with 0s delay
+    app.state.activeRoom.allowSpectators = true;
+    app.state.activeRoom.watching = 'live';
+    expect(app.buildHostOptionsPayload().watching).toBe('live');
 
     // 4. Host seat actions (Move to Spectators, Kick & Ban 5m keep_out: true) & FIFO Join Queue auto-promotion
     app.state.activeRoom.maxUsers = app.state.activeRoom.seats.length;
@@ -2649,8 +2654,10 @@ describe('Online Room Studio & protocol parity', () => {
       expect(app.state.online.room.roomEdition).toBe('yr');
       expect(app.state.online.room.officialMapFileName).toBeNull();
       const qmPayload = app.buildHostOptionsPayload() as {
+        watching?: string;
         launch: { humans: { slot: { country: number; country_random: boolean } }[] };
       };
+      expect(qmPayload.watching).toBe('live');
       expect(qmPayload.launch.humans[0].slot.country).toBe(9);
       expect(qmPayload.launch.humans[0].slot.country_random).toBe(false);
       expect(qmPayload.launch.humans[1].slot.country).toBe(2);
@@ -2664,5 +2671,147 @@ describe('Online Room Studio & protocol parity', () => {
       app.state.activeRoom.teamsCount = prevTeamsCount;
       app.state.online.qm.paired = prevPaired;
     }
+  });
+
+  it('lists all active games with version and non-watchable guards, skips other-version auto-join, and handles watch_kicked events', async () => {
+    mocks.isTauriRuntime.mockReturnValue(true);
+    app.state.online.connected = true;
+    app.state.online.initialSnapshotPending = false;
+    app.state.online.room.inRoom = false;
+    app.state.topSection = 'multiplayer';
+    app.state.subTab = 'lobbies';
+    app.state.queuedRunningIds.clear();
+
+    const joinSpy = mocks.joinLobbyRoom;
+    joinSpy.mockClear();
+
+    // Queue a room id that collides with an other_version open channel: snapshot must NOT auto-join it.
+    app.state.queuedRunningIds.add('chan-other-ver');
+    app.applyLobbySnapshot({
+      channels: [
+        {
+          id: 'chan-other-ver',
+          name: 'OtherBuild Room',
+          kind: 41,
+          users: 2,
+          max_users: 4,
+          tournament: 0,
+          flags: 0,
+          game_flags: 0,
+          ping: 25,
+          ex_info: '',
+          other_version: true,
+          version: '0.9.9',
+        },
+        {
+          id: 'chan-other-ver-nov',
+          name: 'UnknownBuild Room',
+          kind: 41,
+          users: 1,
+          max_users: 2,
+          tournament: 0,
+          flags: 0,
+          game_flags: 0,
+          ping: 30,
+          ex_info: '',
+          other_version: true,
+        },
+      ],
+      matches: [
+        {
+          match_id: 'watch-live-1',
+          name: 'Live Watchable Game',
+          room_id: 'room-live-1',
+          map: 'Heck Freezes Over',
+          mode: 'Battle',
+          players: 2,
+          names: ['HostA', 'GuestB'],
+          watchers: 1,
+          max_watchers: 10,
+          delay_seconds: 0,
+        },
+      ],
+      running: [
+        {
+          match_id: 'run-qm-null',
+          name: 'Quick Match Game',
+          room_id: null,
+          map: 'Tour of Egypt',
+          mode: 'Battle',
+          players: 2,
+          names: ['P1', 'P2'],
+        },
+        {
+          match_id: 'run-qm-empty',
+          name: 'Empty RoomId Game',
+          room_id: '',
+          map: 'Tour of Egypt',
+          mode: 'Battle',
+          players: 2,
+          names: ['P3', 'P4'],
+        },
+        {
+          match_id: 'run-passworded',
+          name: 'Locked Private Match',
+          room_id: 'room-locked-1',
+          map: 'Country Swing',
+          mode: 'Battle',
+          players: 4,
+          names: ['L1', 'L2', 'L3', 'L4'],
+          keyed: true,
+        },
+      ],
+      stats: null,
+    });
+    expect(joinSpy).not.toHaveBeenCalled();
+    expect(app.state.queuedRunningIds.has('chan-other-ver')).toBe(true);
+    app.state.queuedRunningIds.clear();
+
+    // 1. Other-version open room: dimmed, version badge shown, Spectate hidden, CTA warns instead of joining.
+    app.state.selectedRoomId = 'chan-other-ver';
+    app.renderAll();
+    const otherRow = document.querySelector<HTMLElement>('[data-lobby-row="chan-other-ver"]')!;
+    expect(otherRow.classList.contains('opacity-75')).toBe(true);
+    expect(otherRow.textContent).toContain('v0.9.9');
+    expect(document.getElementById('cta-spectate-lobby')).toBeNull();
+    expect(document.getElementById('cta-primary-lobby')?.textContent?.trim()).toBe('Other Version');
+    document.getElementById('cta-primary-lobby')!.click();
+    expect(joinSpy).not.toHaveBeenCalled();
+
+    // Fallback badge when version string is omitted.
+    const noVerRow = document.querySelector<HTMLElement>('[data-lobby-row="chan-other-ver-nov"]')!;
+    expect(noVerRow.textContent).toContain('Other version');
+
+    // 2. Non-reopenable running matches (room_id: null and room_id: "") show In Progress and do not queue.
+    for (const id of ['run-qm-null', 'run-qm-empty']) {
+      app.state.selectedRoomId = id;
+      app.renderAll();
+      expect(document.getElementById('cta-primary-lobby')?.textContent?.trim()).toBe('In Progress');
+      document.getElementById('cta-primary-lobby')!.click();
+      expect(app.state.queuedRunningIds.size).toBe(0);
+    }
+
+    // 3. Passworded running match stays non-watchable (`running`), dimmed, with lock icon and non-watch CTA.
+    app.state.selectedRoomId = 'run-passworded';
+    app.renderAll();
+    const lockedRow = document.querySelector<HTMLElement>('[data-lobby-row="run-passworded"]')!;
+    expect(lockedRow.classList.contains('opacity-75')).toBe(true);
+    expect(lockedRow.querySelector('svg rect[x="3"][y="11"]')).not.toBeNull();
+    expect(document.getElementById('cta-primary-lobby')?.textContent?.trim()).not.toBe('Watch Stream');
+
+    // 4. watch_kicked event removes the match from liveMatches immediately and displays a warning toast.
+    expect(app.state.online.liveMatches.some((m) => m.match_id === 'watch-live-1')).toBe(true);
+    app.applyLobbyEvents({
+      cursor: 10,
+      events: [{ kind: 'watch_kicked', payload: { match_id: 'watch-live-1', by: 'HostA', banned: true } }],
+    });
+    expect(app.state.online.liveMatches.some((m) => m.match_id === 'watch-live-1')).toBe(false);
+    expect(document.getElementById('toast-root')?.textContent).toContain("Banned from watching HostA's games");
+
+    app.applyLobbyEvents({
+      cursor: 11,
+      events: [{ kind: 'watch_kicked', payload: { match_id: 'watch-live-2', by: 'HostA', banned: false } }],
+    });
+    expect(document.getElementById('toast-root')?.textContent).toContain('Removed from watching by HostA');
   });
 });

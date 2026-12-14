@@ -2,6 +2,7 @@
 //! render and UI read from a parsed type (weapons, voices and sounds, pips,
 //! factory roles, extension keys), plus the projections `RuleSet` stamps in.
 
+use crate::rules::ini_parser::ini_value::PartialIntPair;
 use crate::rules::ini_parser::{IniSection, is_native_none_type_name};
 use crate::rules::locomotor_type::LocomotorKind;
 use crate::rules::sound_ini::SoundRegistry;
@@ -598,6 +599,27 @@ impl ObjectType {
         self.reveal_to_all_radius
     }
 
+    /// Phobos `BuildingTypeExt::DeployFireDelay`: the configured gap between
+    /// building deploy-fire attempts, or `None` for the native
+    /// `RandomRanged(0, 2) + 14`.
+    pub fn deploy_fire_delay(&self) -> Option<i32> {
+        self.deploy_fire_delay
+    }
+
+    /// Phobos `BuildingClass_Mission_Unload_DeployFire` reaches its arm only
+    /// when the building is neither a `GapGenerator=`, nor a `Factory=` (whose
+    /// primary-factory self action owns the click). Actual passengers keep the
+    /// stock unload arm ahead of it; an empty `Passengers=` capacity does not.
+    pub fn building_deploy_fire_admitted(&self) -> bool {
+        self.deploy_fire && !self.gap_generator && !self.has_factory()
+    }
+
+    /// Phobos `BuildingTypeExt::NoAlphaImageOnBuildup`: the per-type answer,
+    /// or `None` to inherit `[AudioVisual] NoAlphaImageOnBuildup=`.
+    pub fn no_alpha_image_on_buildup(&self) -> Option<bool> {
+        self.no_alpha_image_on_buildup
+    }
+
     /// Ares `SpyEffect.RevealProduction`, which the status text asks.
     pub fn spy_reveals_production(&self) -> bool {
         self.infiltration.reveal_production
@@ -894,6 +916,20 @@ impl ObjectType {
             .or(rules.general.parasite_allow_water_exit)
     }
 
+    /// Phobos `BuildingRadioLink.SyncOwner`: the type's nullable value, else
+    /// `[General]`'s. True keeps the stock take-along. Only a game with Phobos
+    /// switched on reads the key; the stock answer is true.
+    pub fn building_radio_link_sync_owner(
+        &self,
+        rules: &crate::rules::ruleset::RuleSet,
+    ) -> bool {
+        if !rules.phobos() {
+            return true;
+        }
+        self.phobos_building_radio_link_sync_owner
+            .unwrap_or(rules.general.phobos_building_radio_link_sync_owner)
+    }
+
     /// Phobos `TiltsWhenCrushes.Vehicles`: the type's value, else the stock
     /// `TiltsWhenCrushes=` byte. Only a game with Phobos switched on reads the
     /// Phobos key; without it the stock byte answers as before.
@@ -1089,6 +1125,36 @@ impl ObjectType {
         self.bunker_damage_multiplier
     }
 
+    /// Phobos `BuildingTypeExt::BuildingOccupyROFMult`; `None` inherits
+    /// `[CombatDamage] OccupyROFMultiplier=`.
+    pub fn occupy_rof_multiplier(&self) -> Option<f32> {
+        self.occupy_rof_multiplier
+    }
+
+    /// Phobos `BuildingTypeExt::BuildingBunkerROFMult`; `None` inherits
+    /// `[CombatDamage] BunkerROFMultiplier=`.
+    pub fn bunker_rof_multiplier(&self) -> Option<f32> {
+        self.bunker_rof_multiplier
+    }
+
+    /// Phobos `BuildingTypeExt::BunkerWallsUpSound`; `None` inherits
+    /// `[AudioVisual] BunkerWallsUpSound=`.
+    /// `Some(None)` explicitly silences the cue.
+    pub fn bunker_walls_up_sound(&self) -> Option<Option<&str>> {
+        self.bunker_walls_up_sound
+            .as_ref()
+            .map(|cue| cue.as_deref())
+    }
+
+    /// Phobos `BuildingTypeExt::BunkerWallsDownSound`; `None` inherits
+    /// `[AudioVisual] BunkerWallsDownSound=`.
+    /// `Some(None)` explicitly silences the cue.
+    pub fn bunker_walls_down_sound(&self) -> Option<Option<&str>> {
+        self.bunker_walls_down_sound
+            .as_ref()
+            .map(|cue| cue.as_deref())
+    }
+
     /// Phobos `TechnoTypeExt::OpenTopped_DamageMultiplier`; `None` inherits
     /// `[CombatDamage] OpenToppedDamageMultiplier=`.
     pub fn open_topped_damage_multiplier(&self) -> Option<f32> {
@@ -1151,6 +1217,17 @@ impl ObjectType {
     /// Phobos `StartFacing.Random=`; `None` inherits the rules global.
     pub fn start_facing_random(&self) -> Option<bool> {
         self.start_facing_random
+    }
+
+    /// Phobos `GuardRetryDelay=`; `None` inherits
+    /// `[General] BuildingGuardRetryDelay=`, then the stock AARate delay.
+    pub const fn guard_retry_delay(&self) -> Option<PartialIntPair> {
+        self.guard_retry_delay
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_guard_retry_delay_for_test(&mut self, delay: Option<PartialIntPair>) {
+        self.guard_retry_delay = delay;
     }
 
     /// Native fixed-ART ShadowIndex, retained by the ordered Type reader.
@@ -1808,6 +1885,17 @@ impl ObjectType {
         // ctor710FA5=-1. Unknown/empty later reads retain a valid override.
         self.mind_cleared_sound = section
             .and_then(|section| sounds.read_rules_reference(section, "MindClearedSound", None));
+        if self.category == ObjectCategory::Building {
+            let wall_cue = |key| {
+                section.and_then(|section| {
+                    crate::rules::phobos_switch::phobos_read(|| {
+                        SoundRegistry::read_nullable_reference(Some(sounds), section, key)
+                    })
+                })
+            };
+            self.bunker_walls_up_sound = wall_cue("BunkerWallsUpSound");
+            self.bunker_walls_down_sound = wall_cue("BunkerWallsDownSound");
+        }
         // The Ares TypeExt sound keys bind only for Rules read the Ares way.
         if !crate::rules::ares_switch::ares_way() {
             return;
@@ -1911,6 +1999,7 @@ impl ObjectType {
             .promotion_sounds
             .iter()
             .chain(&self.cloak_sounds)
+            .chain([&self.bunker_walls_up_sound, &self.bunker_walls_down_sound])
             .flatten();
         let airstrike_voices = [false, true]
             .into_iter()
@@ -2271,8 +2360,9 @@ impl ObjectType {
     /// an aircraft in dock contact slot `slot`. A slot without its own
     /// `AircraftDockingDirN` falls back to `AircraftDockingDir`/slot 0, as the
     /// documentation defines those keys; an unknown or absent contact also
-    /// reads slot 0. `None` means the building has no override and the
-    /// aircraft's own `LandingDir` applies.
+    /// reads slot 0. `None` means the building has no explicit override and
+    /// the docking-default branch decides between `LandingDir`/`PoseDir` and
+    /// the building's current facing.
     pub fn phobos_aircraft_docking_dir(&self, slot: Option<usize>) -> Option<u8> {
         let slot_zero = self.phobos_aircraft_docking_dirs.first().copied().flatten();
         match slot {
@@ -2284,6 +2374,26 @@ impl ObjectType {
                 .or(slot_zero),
             None => slot_zero,
         }
+    }
+
+    /// Phobos `AircraftDockingDir.DefaultToPoseDir=` (BuildingType ART):
+    /// whether a dock landing with no explicit `AircraftDockingDir*` falls
+    /// through to the aircraft's `LandingDir`/`PoseDir` (`true`, the default)
+    /// instead of the building's current `PrimaryFacing` (`false`). The
+    /// building's ART key overrides the `[AudioVisual]` value in `global`.
+    pub fn phobos_aircraft_docking_dir_default_to_pose_dir(&self, global: bool) -> bool {
+        self.phobos_aircraft_docking_dir_default_to_pose_dir
+            .unwrap_or(global)
+    }
+
+    /// Store this building's ART `AircraftDockingDir.DefaultToPoseDir=` value.
+    pub(crate) fn project_phobos_aircraft_docking_dir_default_to_pose_dir(
+        &mut self,
+        art: &crate::rules::art_data::ArtRegistry,
+    ) {
+        self.phobos_aircraft_docking_dir_default_to_pose_dir = art
+            .resolve_metadata_entry(&self.id, &self.image)
+            .and_then(|entry| entry.phobos_aircraft_docking_dir_default_to_pose_dir);
     }
 
     /// BuildingType virtual used by the Building receive-damage prelude and

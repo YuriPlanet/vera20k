@@ -698,17 +698,28 @@ fn sell_starts_the_selling_mission_or_falls_back_to_kill() {
 /// `BuildingClass::UnloadBunker @ 0x004593A0`, the sell/death release: the
 /// installed unit's reciprocal link is cleared, and no reposition, NavCom or
 /// Move is produced. An empty `AutoDeath.VanishAnimation` draws nothing.
+///
+/// The bunker's art gives it an even `2x2` foundation, and the unit stands
+/// clear of that footprint. `AutoDeath.*` keys turn Phobos on, and Phobos'
+/// odd-foundation release (`0x4593C7`) legitimately ejects the occupant to a
+/// nearby cell and queues Move — the opposite of this stock-path oracle;
+/// `bunker_release_tests` covers that branch.
 #[test]
 fn vanish_unloads_a_bunker_without_repositioning_the_unit() {
-    let (mut sim, mut rules) = arena();
-    rules.install_art_data(crate::rules::art_data::ArtRegistry::empty());
+    let rules = RuleSet::from_ini_with_fixed_art_for_test(
+        &crate::sim::arena_fixture::clear_ground_ini(RULES),
+        &crate::rules::ini_parser::IniFile::from_str("[BUNK]\nFoundation=2x2\n"),
+    )
+    .expect("the arena rules read");
+    let mut sim = Simulation::new();
+    crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
     sim.intern_rule_type_ids(&rules);
     sim.resolve_type_handles(&rules);
     let bunker = sim
         .spawn_object("BUNK", "Americans", 14, 14, 0, &rules)
         .expect("BUNK spawns");
     let unit = sim
-        .spawn_object("TANK", "Americans", 14, 15, 0, &rules)
+        .spawn_object("TANK", "Americans", 14, 17, 0, &rules)
         .expect("TANK spawns");
     sim.install_bunker_link_for_test(bunker, unit, &rules);
     assert_eq!(

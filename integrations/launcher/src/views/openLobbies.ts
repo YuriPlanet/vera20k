@@ -330,8 +330,10 @@ export function renderOpenLobbies(stage: HTMLElement, ctx: OpenLobbiesViewContex
   const isCurrent = hasActiveRoom() && state.activeRoom.id === sel.id;
   const selQueueKey = sel.roomId || sel.id;
   const isQueued = state.queuedRunningIds.has(selQueueKey) || state.queuedRunningIds.has(sel.id);
-  const primaryCtaLabel =
-    sel.status === 'open'
+  const canQueueRunning = sel.status === 'running' && sel.roomId !== null;
+  const primaryCtaLabel = sel.otherVersion
+    ? L('Other Version', '版本不同', 'Andere Version', 'เวอร์ชันอื่น', 'Khác phiên bản')
+    : sel.status === 'open'
       ? sel.isBotTakeover
         ? state.online.botTakeoverPending
           ? L('Taking Over…', '正在接管房主…', 'Übernehme Host…', 'กำลังรับช่วงโฮสต์…', 'Đang nhận quyền chủ…')
@@ -343,9 +345,11 @@ export function renderOpenLobbies(stage: HTMLElement, ctx: OpenLobbiesViewContex
             : t.joinLobby
       : sel.status === 'watch'
         ? t.watchStream
-        : isQueued
-          ? t.leaveQueue
-          : t.queueForMatch;
+        : !canQueueRunning
+          ? L('In Progress', '进行中', 'Läuft', 'กำลังแข่งขัน', 'Đang diễn ra')
+          : isQueued
+            ? t.leaveQueue
+            : t.queueForMatch;
   const primaryCtaDisabled = !rows.length || Boolean(sel.isBotTakeover && state.online.botTakeoverPending);
 
   setHtmlPreservingImages(
@@ -416,7 +420,7 @@ export function renderOpenLobbies(stage: HTMLElement, ctx: OpenLobbiesViewContex
                       allowFeaturedFallback: !r.rawMapName,
                     });
                     return `
-                    <div data-lobby-row="${esc(r.id)}" class="lobby-row ${isSel ? 'selected' : ''} grid grid-cols-12 gap-2 px-3 py-1.5 items-center cursor-pointer text-xs ${r.status === 'running' ? 'opacity-75' : ''}">
+                    <div data-lobby-row="${esc(r.id)}" class="lobby-row ${isSel ? 'selected' : ''} grid grid-cols-12 gap-2 px-3 py-1.5 items-center cursor-pointer text-xs ${r.status === 'running' || r.otherVersion ? 'opacity-75' : ''}">
                       <div class="col-span-4 flex items-center gap-2.5 min-w-0">
                         <img src="${esc(rowPrev.src)}" alt="" decoding="sync" ${rowPrev.isWeb ? 'referrerpolicy="no-referrer"' : ''} data-preview-fallback-src="${esc(rowPrev.fallbackSrc)}" ${rowPrev.isWeb && rowPrev.onlineSha ? `data-preview-online-sha="${esc(rowPrev.onlineSha)}"` : ''} class="w-11 h-7 object-cover rounded-[2px] border border-[#68b6ff]/50 shrink-0 shadow bg-[#040a14]" />
                         <div class="min-w-0">
@@ -429,6 +433,7 @@ export function renderOpenLobbies(stage: HTMLElement, ctx: OpenLobbiesViewContex
                             ${r.isBotTakeover ? `<span class="px-1 py-px rounded-[2px] font-mono text-[10px] font-bold uppercase bg-[#0d284d]/90 border border-[#5cb6ff]/50 text-[#8fd4ff]">BOT</span>` : ''}
                             ${r.ranked ? `<span class="text-[#fbbf24]">★</span>` : ''}
                             ${r.status === 'watch' ? `<span class="text-[#ff6b6b] font-mono font-semibold">${esc(t.badgeLive)}</span>` : ''}
+                            ${r.otherVersion ? `<span class="text-[#f59e0b] font-mono">${esc(r.version ? `v${r.version}` : L('Other version', '其他版本', 'Andere Version', 'เวอร์ชันอื่น', 'Khác phiên bản'))}</span>` : ''}
                             ${qd ? `<span class="text-[#5ee89c] font-semibold">${esc(t.badgeQueued)}</span>` : ''}
                             ${seated ? `<span class="text-[#5ee89c] font-semibold">${esc(t.badgeSeated)}</span>` : ''}
                           </div>
@@ -578,7 +583,7 @@ export function renderOpenLobbies(stage: HTMLElement, ctx: OpenLobbiesViewContex
     <div class="match-actions">
       <button id="cta-primary-lobby" ${primaryCtaDisabled ? 'disabled' : ''} class="btn-amber h-11 px-9 rounded-[3px] text-sm font-bold uppercase ${primaryCtaDisabled ? 'opacity-65 cursor-wait' : 'cursor-pointer'}">${esc(primaryCtaLabel)}</button>
       <button id="cta-create-lobby" ${state.online.botTakeoverPending ? 'disabled' : ''} class="btn-cobalt h-11 px-7 rounded-[3px] text-sm font-bold uppercase ${state.online.botTakeoverPending ? 'opacity-65 cursor-wait' : 'cursor-pointer'}">${esc(t.createLobby)}</button>
-      ${sel.status === 'open' && !sel.isBotTakeover ? `<button id="cta-spectate-lobby" class="btn-steel h-11 px-5 rounded-[3px] text-xs font-semibold uppercase tracking-wider cursor-pointer">${esc(t.spectate)}</button>` : ''}
+      ${sel.status === 'open' && !sel.isBotTakeover && !sel.otherVersion ? `<button id="cta-spectate-lobby" class="btn-steel h-11 px-5 rounded-[3px] text-xs font-semibold uppercase tracking-wider cursor-pointer">${esc(t.spectate)}</button>` : ''}
     </div>
   `
   );

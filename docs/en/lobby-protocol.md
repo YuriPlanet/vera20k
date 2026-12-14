@@ -147,6 +147,8 @@ Commands and their payloads:
 | `renew_relay` | `{match_id}` |
 | `relay_probes` | `{relays:[{address,rtt_ms,jitter_ms?,sent,received}]}` ([Relay probes](#relay-probes)) |
 | `watch` / `renew_watch` / `unwatch` | `{match_id}` ([Watching](#watching)) |
+| `kick_watcher` | `{match_id,name,ban?}` (host removes or bans a live spectator) |
+| `unban_watcher` | `{name}` (host lifts a spectator ban) |
 | `map_upload` | `{digest,byte_length,offset,data,resource?}` |
 | `chat` | `{text,to:[name],action,visit?}` |
 | `ping` | `{}` (accepted and ignored; only older games send it) |
@@ -400,7 +402,8 @@ The client stages a Start click while it publishes the final assignments from
 its existing assignment owner. It does not send `start` with an earlier revision.
 A changed publication clears every prior ready/map acknowledgement, and each
 guest's client accepts the final displayed settings by itself once it has the
-verified map; players never ready up by hand. Only after the matching options
+verified map; players ready up by hand only before Start, in a room whose host
+turned [Auto-ready](#auto-ready) off. Only after the matching options
 revision and every fresh acknowledgement arrive does the retained Start request
 reach the server. A local optimistic choice cannot be accepted before its host
 options echo. While the request is staged, the host's client holds its own
@@ -717,8 +720,8 @@ Where the join could not tell, since one of the games names no build, `VersionMi
 with both agreement `version` strings goes to the room once when a member's `ready` or
 `map_status` names another one than the host's, since such a room cannot start.
 A member on the host's build whose `rules_digest` differs from the host's makes the room
-hear one line naming them (`LobbyRulesMismatch`, which has only `name`). As the CnCNet
-client compares a joining player's files with the host's at once, such a member is named
+hear one line naming them (`LobbyRulesMismatch`, which has only `name`). A joining
+player's rules are compared against the host's at once, so such a member is named
 as soon as they and the host have sent `ready` or `map_status` for the room's settings,
 which every game does when the settings reach it. With a generated map (`random_map`)
 both must also have reported `map_status` 1: before it, its game names the rules without
@@ -749,7 +752,7 @@ six file names, then `LobbyMoreFiles` with the `count` left). A mod or Ares sett
 differs when the other side has another or none; file names compare ignoring case, and
 when the other side changes no files, every file of the named side's `count` differs.
 Games without a key show its English `text`. VERA shows these lines, and the version and
-build lines above, in red, as the CnCNet client shows its modified-files warning; a game
+build lines above, in red to highlight modified-files warnings; a game
 before it shows them as the lobby's other lines.
 
 Each `join` of the public channel gives the joining session one `chat` line from the
@@ -880,12 +883,40 @@ one past its lobby phase refuses it (409 `room_busy`). A lobby from before it li
 `visit_lobby` in the sign-in's `features` and refuses the command as unknown. `locate`
 names the visitor's room, not the lobby.
 
+## Auto-ready
+
+A lobby that lists `auto_ready_option` in the sign-in's `features` takes the host's
+Auto-ready in a room's options: a top-level `auto_ready` boolean beside `watching`. The
+host's game sends `auto_ready:false` while its team bar's Auto-ready is unticked, and no
+field while it is ticked, so its options are the ones it sent before the switch. The
+field stays out of `launch.options`, which games read strictly.
+
+| `auto_ready` | What a guest's game does |
+| --- | --- |
+| missing or `true` | Accepts each revision as soon as it can, as before this switch. Its Accept, in the host's Start place, only shows Accept or Ready, greyed. |
+| `false` | Waits for its player: Accept (or the ready star on its own row) sends `ready`, the button then reads Ready, pressed, and a second click sends `ready:false`. A chat line tells the player once each time the host switches it. |
+
+Nothing the host publishes from Start on carries `auto_ready`, also while its switch is
+off. Start's final settings are a new revision, which clears every ready, and they only
+resolve what the room already agreed to (the Random picks), so each guest's game accepts
+them by itself and the start does not wait for a second click; a guest cannot take its ready
+back while the start is under way. If that start ends with the room still open (the host
+aborts its countdown, the lobby refuses it, or it times out), the host publishes its options
+once more with `auto_ready:false`: the guests are told again and accept by hand again.
+
+The lobby checks only the field's type and passes it on with the options; readiness and the
+start check are the same as in any room. A game from before the field ignores it and accepts
+by itself. A lobby without `auto_ready_option` gets no field, and the host's Auto-ready
+stays ticked and greyed. Quick Match rooms never carry it. A LAN host's Auto-ready rides in
+its options the same way (`auto_ready`, missing is on).
+
 ## Watching
 
 A player in the lobby can watch a match being played. Their game runs it from its first
-frame from the relay's command stream, then follows it some time behind its players. A
-watcher is no part of the match: it has no source, sends nothing into it, and the
-players' games never learn it is there (relay README, "Watchers").
+frame from the relay's command stream and follows it live (0-second delay). A watcher is
+no part of the simulation: it has no source, sends nothing into the match, and does not
+affect determinism or completion (relay README, "Watchers"). The lobby notifies the match
+host (`watcher_joined` / `watcher_left`) so the host can kick or ban spectators mid-match.
 
 `GET /v1/matches` returns
 `{matches:[{match_id,name,room_id,map,mode,players,observers,computers,since,names:[name],watchers,max_watchers,delay_seconds,room_summary?}],running:[…]}`:
@@ -893,10 +924,11 @@ in `matches`, the matches the caller may watch. These are matches in play betwee
 or more humans, at least one of them playing (a watcher's game follows a player), or, to a caller that
 signed in with `Vera-Watch-AI: 1`, where only AI play while every human watches (a
 watcher's game then takes the first observer's seat), one human only when its
-certificate carries VO2C flags bit 1; with watching on, in a
-room without a password, on a relay that lets watchers in and on the caller's version
-(as `kind=41` lists rooms), that the caller plays no part in. Clan rooms, generated maps
-and stock co-op missions are never listed: a watcher's game cannot yet rebuild a start
+certificate carries VO2C flags bit 1; with spectators on (the default — watching is live
+unless `watching:"off"`), in a room without a password, on a relay that lets watchers in
+and on the caller's version, that the caller plays no part in and has not been kicked or
+banned from watching. Clan rooms, generated maps
+and stock co-op missions are never listed in `matches`: a watcher's game cannot yet rebuild a start
 that splits players by squad, comes from the host's map seed or from a stock co-op
 campaign. A lobby that offers `campaign_rooms` may list an authored campaign match: its
 `watch_started` options keep the `campaign` record, which the watcher's game checks
@@ -907,31 +939,37 @@ ends (`null` for a match the matchbot paired, whose players never go back to its
 began, Unix seconds) are as the dashboard shows a match; `names` are the playing humans
 (none where only AI play);
 `watchers` counts who watches now, of at most `max_watchers` (10); and `delay_seconds` is
-how far behind its players a watcher sees it: 120, or 0 when the host chose `live`. Quick
-Match and ranked games are always 120 seconds behind; other rooms follow the host's
-`watching`, and options without it leave watching off. A lobby from before watching
+`0` (live) for all watchable games (custom, Quick Match, and ranked; legacy `watching:"delayed"`
+also runs live). A lobby from before watching
 answers 404 `not_found`, and the game lists no running matches.
 
-`running` lists the other matches in play on the caller's version that it plays no part
-in, so that the game list shows every game being played: each as in `matches` without
-`names`, `watchers`, `max_watchers` and `delay_seconds`, so never who plays, plus
-`keyed`, true for a room with a password. VERA's modern list shows them after the matches
-to watch, greyed and tagged Running, with a room's lock. Join on one waits for its room:
-the row is tagged Queued, and once `kind=41` lists a room with that `room_id`, the game
-joins it as Join on its row would; Join again stops waiting. A lobby from before
-`room_id` names no room, and a pick of its match says it can't be watched. A lobby from
-before `running` sends none, and the game lists the matches to watch alone.
+`running` lists all other active games the caller plays no part in — including passworded
+games (`keyed:true`), spectators-off games, matches in `connecting`/`probing` startup,
+reserved Quick Match rooms, and matches on other versions/builds (`other_version:true`,
+`version`, `room_id:null`) — so the game list shows every active game: each as in `matches`
+without `names`, `watchers`, `max_watchers` and `delay_seconds`, so never who plays, plus
+`keyed`, true for a room with a password. Clients that sign in with `Vera-All-Games: 1`
+also receive open rooms from other versions/builds on `GET /v1/channels?kind=41` marked
+with `other_version:true` and `version`.
 
 `watch` replies `watch_started`: what every player's game got at the start (`revision`,
 `version`, `rules_digest`, `seed`, `users` without `player_id`, and that revision's
 `options`), the room's `staging_digest` (empty for an authored map) and `tournament`
 value, `quick_coop:true` for a Quick Co-op room (a paired room with tournament 0), the
-`pings` of `timing_confirmed`, the delay, `playing_since`, `ranked:true` for a ranked
+`pings` of `timing_confirmed`, `delay_seconds` (0), `playing_since`, `ranked:true` for a ranked
 game, and a WatchGrant. It fails with 409 `unknown_match` when the caller may not watch that match,
-409 `match_active` while the caller plays one, and 409 `watchers_full` when the match has
-its 10 watchers. `match_active` also refuses `create`, `join` and `logout` while the caller
-plays, and a room's commands once its game started. Of the room and match commands, games say
-why only for `watch`; account deletion refuses with it too and shows its message ([Accounts](#accounts)).
+409 `match_active` while the caller plays one, 409 `watchers_full` when the match has
+its 10 watchers, 403 `watch_kicked` if the host kicked the caller from this match, and
+403 `watch_banned` if the host banned the caller from watching their games.
+
+When a spectator starts or stops watching, the match host receives `watcher_joined`
+(`{match_id,name,player_id}`) and `watcher_left` (`{match_id,name,player_id,kicked?,banned?}`).
+While playing, the host may send `kick_watcher` (`{match_id,name,ban?:bool}`): the lobby
+immediately frees the spectator's slot, emits `watch_kicked` (`{match_id,banned,by}`) to
+the spectator so their game disconnects at once, refuses `renew_watch` and future `watch`
+requests for this match (or for all future matches by this host when `ban:true`, stored
+persistently for accounts and liftable via `unban_watcher` `{name}`), and emits
+`watcher_left` to the host.
 Watching the same match again, as after the game restarted, keeps the watcher's place. An account is always the same watcher of a match on a relay, its
 identity there an HMAC of the match and the player under the relay's ticket key, so a
 newer watch ticket replaces the relay session it had rather than taking another place.

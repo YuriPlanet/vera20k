@@ -29,7 +29,7 @@ enemy timings are never shown.
 ## Toggle and persistence / 开关与持久化
 
 - In Options → Interface → **Convenience Help**.
-- Hotkey **Ctrl+Alt+H** (VeraX-registered key `ConvenienceHelp`, rebindable).
+- Hotkey **Ctrl+Alt+H** (VERA-registered key `ConvenienceHelp`, rebindable).
 - Stored as `[VERA] ConvenienceHelp=` in `VERA.INI`; the in-match mirror is
   seeded from the profile at match start.
 

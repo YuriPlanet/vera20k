@@ -1611,6 +1611,50 @@ pub(crate) fn dispatch_command_bar(
             return;
         }
         10 => HotkeyCommand::AllToCheer,
+        // VERA's own buttons (`command_bar::VERA_COMMANDS`): the view back
+        // at its stock zoom, the attack-move mode, no selection.
+        11 => {
+            let (input, world) = match_state.camera_mut();
+            crate::app::input::camera::reset_view_distance(
+                platform,
+                renderer,
+                frontend.chrome.screen(),
+                input,
+                world.sidebar_layout_spec,
+                settings,
+            );
+            return;
+        }
+        12 => {
+            match_state.input.toggle_attack_move_mode();
+            return;
+        }
+        13 => {
+            let mut sounds = UiSounds::default();
+            {
+                let (mut ctx, _, _) = match_state.selection_and_gadgets_ctx(
+                    platform,
+                    renderer,
+                    diag,
+                    frontend,
+                    rules_source,
+                    shell_rules,
+                    settings,
+                );
+                crate::app::input::dispatch::unselect_all(&mut ctx, &mut sounds);
+            }
+            play_ui_sounds(
+                crate::app::shell_rules::active_rules(
+                    rules_source,
+                    shell_rules,
+                    match_state.sim_runtime.rules(),
+                ),
+                process_assets.audio_catalog(),
+                &mut audio.sfx_player,
+                sounds,
+            );
+            return;
+        }
         _ => return,
     };
     dispatch_retail_hotkey(

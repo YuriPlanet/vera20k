@@ -2,7 +2,8 @@
 //! house: a module's orders raise `Commanded` on the units that took them
 //! and `OrderRefused` with the receiver's reason for the ones refused, and
 //! the commands the table gained (`Harvest`, `Enter`, `TakeProduct`,
-//! `SuspendProduction`) reach the receiver.
+//! `SuspendProduction`) reach the receiver. A driven house's capture and C4
+//! orders reach their buildings.
 
 use vera20k_wasm_ext::triggers::{EVENT_COMMANDED, EVENT_ORDER_REFUSED};
 use vera20k_wasm_ext::{NAME_TECHNO_TYPE, refuse_reason};
@@ -12,6 +13,7 @@ use super::tests::{scenario_with_computer, spawn_for_computer};
 use super::{ExtModulesSlotExt, SimExtModulesExt};
 use super::{ModuleSource, cell_ref, house_ref, type_ref};
 use crate::headless_scenario::HeadlessScenario;
+use crate::sim::world::terrain_cell_level;
 
 /// Records `on_events` keeps, from address [`LOG`].
 const KEPT: usize = 32;
@@ -230,4 +232,120 @@ fn module_orders_raise_commanded_and_order_refused() {
     assert_eq!(take.value2, refuse_reason::NOT_READY);
     let suspend = find(EVENT_ORDER_REFUSED, 0, 10);
     assert_eq!((suspend.value2, suspend.id), (refuse_reason::OTHER, -1));
+}
+
+/// A neutral `kind` building on flat, walkable, empty ground 4 to 12 cells
+/// from `near`, clear of `avoid` by 4 cells.
+fn neutral_building_near(
+    scene: &mut HeadlessScenario,
+    kind: &str,
+    near: (u16, u16),
+    avoid: Option<u64>,
+) -> u64 {
+    let rules = &scene.runtime.resources.rules;
+    let sim = &mut scene.runtime.simulation;
+    let avoid = avoid
+        .and_then(|id| sim.entities().get(id))
+        .map(|building| (building.position.rx(), building.position.ry()));
+    for n in 0..625_i32 {
+        let (Ok(x), Ok(y)) = (
+            u16::try_from(i32::from(near.0) + n % 25 - 12),
+            u16::try_from(i32::from(near.1) + n / 25 - 12),
+        ) else {
+            continue;
+        };
+        if x.abs_diff(near.0).max(y.abs_diff(near.1)) < 4
+            || avoid.is_some_and(|(ax, ay)| ax.abs_diff(x).max(ay.abs_diff(y)) < 5)
+        {
+            continue;
+        }
+        let level = terrain_cell_level(sim.resolved_terrain(), x, y);
+        let clear = (x.saturating_sub(1)..=x + 3).all(|cx| {
+            (y.saturating_sub(1)..=y + 3).all(|cy| {
+                terrain_cell_level(sim.resolved_terrain(), cx, cy) == level
+                    && sim
+                        .path_grid()
+                        .is_some_and(|grid| grid.is_walkable_for_infantry(cx, cy))
+                    && sim.occupancy().get(cx, cy).is_none_or(|cell| {
+                        cell.is_empty_on(crate::sim::movement::locomotor::MovementLayer::Ground)
+                    })
+            })
+        });
+        if clear && let Some(id) = sim.spawn_object(kind, "Neutral", x, y, 0, rules) {
+            return id;
+        }
+    }
+    panic!("no ground for {kind} near {near:?}");
+}
+
+/// A computer house a module drives, every domain claimed as a bot seat's
+/// are: its `CaptureBuilding` order walks a Soviet engineer into a neutral
+/// oil derrick, which the house then owns, and its `PlantC4` order walks
+/// Tanya into a neutral power plant, which the charge destroys. Both orders
+/// head for the building with no target, which the computer arm of
+/// `Mission_Capture` (`0x004D4C14..0x004D4C6B`) must not turn into Hunt.
+#[test]
+#[ignore = "slow; CI runs it"]
+fn a_driven_house_captures_and_plants_c4_by_order() {
+    let Some(mut scene) = scenario_with_computer() else {
+        return;
+    };
+    let (house, engineer, at) = spawn_for_computer(&mut scene, "SENGINEER");
+    let (_, tanya, _) = spawn_for_computer(&mut scene, "TANY");
+    let derrick = neutral_building_near(&mut scene, "CAOILD", at, None);
+    let plant = neutral_building_near(&mut scene, "GAPOWR", at, Some(derrick));
+    let owner = scene.sim().houses().order()[house];
+    let name = scene.sim().interner().resolve(owner).to_owned();
+    {
+        let crate::sim::runtime::SimRuntime {
+            simulation: sim,
+            resources,
+        } = &mut scene.runtime;
+        assert_eq!(
+            sim.claim_for_test(&name, vera20k_wasm_ext::DOMAIN_ALL as u8, &resources.rules),
+            vera20k_wasm_ext::Status::Ok
+        );
+        sim.resolve_type_handles(&resources.rules);
+    }
+    let orders = [
+        order(17, derrick as i64, 0, &[engineer]),
+        order(18, plant as i64, 0, &[tanya]),
+    ];
+    let module = module(house_ref(house), &[engineer, tanya], &orders);
+    scene
+        .runtime
+        .simulation
+        .install_ext_module(&scene.runtime.resources.rules, ModuleSource::Map, &module)
+        .expect("module installs");
+    let hunt = crate::sim::mission::MissionId::from_known(crate::sim::mission::MissionType::Hunt);
+    let mut hunted = Vec::new();
+    let (mut captured, mut destroyed) = (false, false);
+    for _ in 0..1800 {
+        scene.tick();
+        let sim = scene.sim();
+        for id in [engineer, tanya] {
+            if sim
+                .entities()
+                .mission(id)
+                .is_some_and(|mission| mission.current() == hunt || mission.queued() == hunt)
+                && !hunted.contains(&id)
+            {
+                hunted.push(id);
+            }
+        }
+        captured = sim.entities().get(derrick).map(|building| building.owner()) == Some(owner);
+        destroyed = sim
+            .entities()
+            .health(plant)
+            .is_none_or(|health| health.current() <= 0);
+        if captured && destroyed {
+            break;
+        }
+    }
+    let m = memory(&scene);
+    let issued: Vec<i32> = (0..orders.len()).map(|i| i32_at(&m, 256 + 4 * i)).collect();
+    assert_eq!(issued, [0; 2], "both orders queue");
+    assert!(hunted.is_empty(), "sent hunting: {hunted:?}");
+    assert!(captured, "the engineer captures the derrick");
+    assert!(destroyed, "Tanya's charge destroys the power plant");
 }

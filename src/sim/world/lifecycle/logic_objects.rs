@@ -1217,6 +1217,50 @@ impl Simulation {
         if !finalizing.contains(&lethal.stable_id) {
             return false;
         }
+        // Phobos `TerrainTypeExt::PlayDestroyEffects` runs from the lethal
+        // `TerrainClass::Take_Damage` arm (`0x0071BB2C`) while the object and
+        // its type are still retained, before the UnInit announcements below.
+        let destroy_effect = self.terrain_objects.get(lethal.stable_id).map(|terrain| {
+            let coord = terrain.world_coord();
+            (
+                self.interner.resolve(terrain.type_ref()).to_string(),
+                crate::sim::anim_class::AnimWorldCoord {
+                    x: coord.x,
+                    y: coord.y,
+                    z: coord.z,
+                },
+            )
+        });
+        if let Some((type_name, coord)) = destroy_effect {
+            let object_placement_scope_depth = self.object_placement_scope_depth();
+            crate::sim::combat::destruction_effects::play_terrain_destroy_effects(
+                object_placement_scope_depth,
+                &mut self.substrate,
+                &mut self.interner,
+                &mut self.terrain_objects,
+                &self.ore_growth_config,
+                &mut self.ore_growth_state,
+                &self.session,
+                &mut self.scenario_rng,
+                &mut self.native_unique_ids,
+                &mut self.lifecycle_test_events,
+                &self.receiver_fixture,
+                &mut self.sound_events,
+                &mut self.projectiles,
+                &mut self.waves,
+                &mut self.houses,
+                &self.effect_anims,
+                &mut self.map.resolved_terrain,
+                &self.map.shared_cell_dummy,
+                &mut self.map.overlay_grid,
+                &mut self.map.smudge_grid,
+                &mut self.dirty_cells,
+                &mut self.alpha_shapes,
+                context.rules(),
+                &type_name,
+                coord,
+            );
+        }
         // 71BB69->5F5311 precedes ordinary UnInit's5F6616/5F4D61.
         // Repeated announcements do not rematch a repaired Bullet.
         self.notify_pointer_expired(lethal.stable_id, context.reborrow());

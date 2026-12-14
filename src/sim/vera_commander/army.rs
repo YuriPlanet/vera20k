@@ -42,12 +42,15 @@ mod cooperation;
 mod formation;
 use formation::{choose_target, gather};
 pub(crate) mod expand;
+mod home_guard;
+use home_guard::post_air_guard;
 pub(super) mod last_stand;
 mod liquidation;
 pub(super) mod strategy;
 mod objective;
 pub(crate) mod obstacles;
 mod scouting;
+pub(crate) mod spy_watch;
 mod superweapons;
 pub(super) mod tactics;
 pub(crate) use obstacles::StructureAvoidance;
@@ -94,6 +97,8 @@ const DEPLOY_MCV: u8 = 8;
 const UNDEPLOY_BUILDING: u8 = 9;
 const PLANT_C4: u8 = 10;
 pub(super) const SIEGE_IDLE: u8 = 11;
+pub(super) const GUARD_AREA: u8 = 12;
+pub(super) const WATCH_MOVE: u8 = 13;
 
 /// Frames after a retreat before the army sets out again.
 const RETREAT_COOLDOWN: u32 = 450;
@@ -474,8 +479,22 @@ impl<'a> Orders<'a> {
     }
 
     pub(crate) fn move_to(&mut self, state: &mut ArmyState, units: &[&Own], cell: (u16, u16)) {
+        self.move_with_kind(state, units, MOVE, cell);
+    }
+
+    pub(super) fn watch_move(&mut self, state: &mut ArmyState, unit: &Own, cell: (u16, u16)) {
+        self.move_with_kind(state, &[unit], WATCH_MOVE, cell);
+    }
+
+    fn move_with_kind(
+        &mut self,
+        state: &mut ArmyState,
+        units: &[&Own],
+        kind: u8,
+        cell: (u16, u16),
+    ) {
         for (dest, group) in self.group_by_snapped_cell(units, cell) {
-            let ids = self.needing(state, &group, MOVE, cell_key(dest), Some(dest));
+            let ids = self.needing(state, &group, kind, cell_key(dest), Some(dest));
             self.push(
                 ids.into_iter()
                     .map(|entity_id| Command::Move {
@@ -2167,7 +2186,11 @@ pub(crate) fn think(
                         let cargo_range = object
                             .cargo
                             .iter()
-                            .filter_map(|&id| profiles.get(id))
+                            .filter_map(|&id| {
+                                profiles
+                                    .part(Part::Rider(object.type_id, id))
+                                    .or_else(|| profiles.get(id))
+                            })
                             .map(|p| p.range)
                             .max()
                             .unwrap_or(0);
@@ -2314,6 +2337,12 @@ pub(crate) fn think(
         ));
     }
 
+    // Anti-aircraft units keep to the base while it remembers enemy
+    // aircraft (`AirGuardPercent=`); they leave the army meanwhile.
+    let air_guard = post_air_guard(
+        sim, view, memory, profiles, tuning, state, orders, &land, &defenders, log,
+    );
+
     // Terror drones go after enemy vehicles.
     let drones: Vec<&Own> = walkers
         .iter()
@@ -2337,6 +2366,7 @@ pub(crate) fn think(
         .iter()
         .copied()
         .filter(|unit| !defenders.iter().any(|defender| defender.id == unit.id))
+        .filter(|unit| !air_guard.contains(&unit.id))
         .filter(|unit| Some(unit.id) != state.scout)
         .collect();
     // Its fast vehicles hunt the enemy caught far from its army and
@@ -2461,6 +2491,7 @@ pub(crate) fn think(
         .iter()
         .copied()
         .filter(|unit| !defenders.iter().any(|defender| defender.id == unit.id))
+        .filter(|unit| !air_guard.contains(&unit.id))
         .filter(|unit| tuning.cheap_scout || Some(unit.id) != state.scout)
         .filter(|unit| !boarding.contains(&unit.id))
         .filter(|unit| !dropping.contains(&unit.id))
@@ -3953,7 +3984,8 @@ fn post_pickets(
 }
 
 /// The units an attack leaves home as its guard (`GuardPercent=`): the
-/// nearest the base, worth that share of the biggest raid lately, at most
+/// nearest the base, worth that share of the biggest raid lately, and at
+/// least `HomeGuardPercent=` of the attack's ground units, at most
 /// `GUARD_MOST_PERCENT` of the attack.
 fn keep_guard(
     view: &View,
@@ -3962,14 +3994,31 @@ fn keep_guard(
     state: &ArmyState,
     group: &[&Own],
 ) -> Vec<u64> {
-    if !tuning.guard
-        || tuning.guard_percent <= 0
-        || state.raid <= 0
-        || view.frame.saturating_sub(state.raid_frame) > GUARD_FRAMES
-    {
+    if !tuning.guard {
         return Vec::new();
     }
     let most = force_of(group, profiles).value * GUARD_MOST_PERCENT / 100;
+    // A guard is made of the units that can stand home: not aircraft.
+    let ground: Vec<&Own> = group
+        .iter()
+        .copied()
+        .filter(|unit| unit.kind != Kind::Air)
+        .collect();
+    let capped = tuning.home_guard_percent > 0;
+    let least = if capped {
+        force_of(&ground, profiles)
+            .value
+            .saturating_mul(i64::from(tuning.home_guard_percent))
+            / 100
+    } else {
+        0
+    };
+    if tuning.guard_percent <= 0
+        || state.raid <= 0
+        || view.frame.saturating_sub(state.raid_frame) > GUARD_FRAMES
+    {
+        return guard_worth(view, profiles, &ground, least.min(most), most, capped);
+    }
     let effective_raid = if tuning.group_forces {
         let defense_radius = tuning.base_radius * 3;
         let home_defenses: Vec<&Own> = view
@@ -3985,15 +4034,27 @@ fn keep_guard(
     } else {
         state.raid
     };
-    let want = (effective_raid * i64::from(tuning.guard_percent) / 100).min(most);
+    let want = (effective_raid * i64::from(tuning.guard_percent) / 100)
+        .max(least)
+        .min(most);
+    guard_worth(view, profiles, &ground, want, most, capped)
+}
+
+/// The units of `ground` nearest the base worth `want`. With `capped`
+/// (`HomeGuardPercent=`), never more than `most` together: a unit that
+/// would take the guard past it stays with the attack.
+fn guard_worth(
+    view: &View,
+    profiles: &Profiles,
+    ground: &[&Own],
+    want: i64,
+    most: i64,
+    capped: bool,
+) -> Vec<u64> {
     if want <= 0 {
         return Vec::new();
     }
-    let mut home: Vec<&Own> = group
-        .iter()
-        .copied()
-        .filter(|unit| unit.kind != Kind::Air)
-        .collect();
+    let mut home = ground.to_vec();
     home.sort_by_key(|unit| (distance_sq(unit.cell, view.base_center), unit.id));
     let mut kept = Vec::new();
     let mut value = 0;
@@ -4001,7 +4062,11 @@ fn keep_guard(
         if value >= want {
             break;
         }
-        value += force_of(&[unit], profiles).value;
+        let worth = force_of(&[unit], profiles).value;
+        if capped && value + worth > most {
+            continue;
+        }
+        value += worth;
         kept.push(unit.id);
     }
     kept

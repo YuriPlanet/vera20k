@@ -21,7 +21,7 @@ Crit.AnimOnAffectedTargets=no       ; play on each affected target instead
 Crit.ActiveChanceAnims=             ; anims shown while the chance is armed
 Crit.ApplyChancePerTarget=no        ; [CombatDamage]
 Crit.SuppressWhenIntercepted=no     ; [CombatDamage]
-ApplyPerTargetEffectsOnDetonate=no  ; [CombatDamage]
+ApplyPerTargetEffectsOnDetonate=yes  ; [CombatDamage]
 
 [TANK]
 ImmuneToCrit=no                     ; TechnoType never takes a critical
@@ -53,15 +53,11 @@ while the effect is held; see [AttachEffect](phobos-attach-effect.md).
   damage, so a target it kills is gone when the main warhead dispatches.
 - `rules/object_type.rs`: `ImmuneToCrit`.
 
+With `ApplyPerTargetEffectsOnDetonate=yes`, special impacts such as mind control apply effects before their main action. A positive `CellSpread` checks each nearby ground or airborne target once.
+
 ## Residuals
 
-- The per-target pass runs only in the ordinary-damage arm of bullet
-  detonation and in `DamageArea`; Phobos runs it before the whole bullet arm,
-  so a warhead on a special arm (Ivan bomb, mind control, temporal,
-  locomotor, ...) skips its critical roll and prefix draws.
 - Of `PossibleCellSpreadDetonate`'s members VERA reads only the AttachEffect
   lists; a warhead setting only an unread member skips the two buffer draws
   native makes per detonation, shifting the scenario RNG stream.
-- The per-target list reuses the area receiver collection instead of
-  Phobos's `getCellSpreadItemsExt` walk, so membership and order can differ
-  (no airborne phase, different cell filters).
+- Ordinary damage still uses its existing receiver list. The order and airborne coverage can differ from special impacts.

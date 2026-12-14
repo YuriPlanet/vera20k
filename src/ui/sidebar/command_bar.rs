@@ -8,7 +8,7 @@
 use super::Rect;
 use crate::rules::ini_parser::IniSection;
 
-pub const COMMAND_NAMES: [&str; 11] = [
+pub const COMMAND_NAMES: [&str; 14] = [
     "Team01",
     "Team02",
     "Team03",
@@ -20,7 +20,26 @@ pub const COMMAND_NAMES: [&str; 11] = [
     "Stop",
     "PlanningMode",
     "Cheer",
+    // VERA's own, past gamemd's eleven ([`VERA_COMMANDS`]); their art is
+    // drawn on the side's Button00 (`render::sidebar_chrome`).
+    "ZoomReset",
+    "AttackMoveToggle",
+    "Deselect",
 ];
+
+/// gamemd's commands, the ones UIMD's ButtonList may name.
+pub const STOCK_COMMANDS: usize = 11;
+/// VERA's own commands after them: the view back at its stock zoom, an
+/// attack-move mode for every new order, and no selection.
+pub const VERA_COMMANDS: std::ops::Range<usize> = STOCK_COMMANDS..COMMAND_NAMES.len();
+/// The command bar's buttons, the thumb last.
+pub const BAR_BUTTONS: usize = COMMAND_NAMES.len() + 1;
+
+/// Whether the bar shows [`VERA_COMMANDS`] after UIMD's buttons: on Android,
+/// where a finger has no keyboard or wheel for them.
+pub const fn vera_buttons_shown() -> bool {
+    cfg!(target_os = "android")
+}
 
 /// UIMD.INI maps command identities to slots, rather than numbering artwork
 /// by slot. `674650` reads `ButtonList` into 0x200 bytes and gives each
@@ -31,7 +50,11 @@ pub fn read_button_list(section: &IniSection) -> Vec<Option<usize>> {
         .read_list("ButtonList", 0x200)
         .unwrap_or_default()
         .into_iter()
-        .map(|name| COMMAND_NAMES.iter().position(|known| *known == name))
+        .map(|name| {
+            COMMAND_NAMES[..STOCK_COMMANDS]
+                .iter()
+                .position(|known| *known == name)
+        })
         .collect();
     // 674650 stores command -> slot; a repeated name replaces its earlier slot.
     for i in 0..slots.len() {

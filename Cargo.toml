@@ -193,9 +193,8 @@ wasm-threads = ["wasm", "vera20k-core/wasm-threads", "vera20k-render/wasm-thread
 default = ["dev-overlays"]
 # Ares and NPatch need no feature: they switch on from a game's data in every
 # build, as does the ported part of Phobos (`rules::phobos_switch`). `phobos`
-# and `verax` are not features: code still behind `cfg(feature = "phobos")` or
-# `cfg(feature = "verax")` is unported and no build compiles it
-# (docs/en/phobos.md, docs/en/verax.md).
+# is not a feature: code still behind `cfg(feature = "phobos")` is unported and
+# no build compiles it (docs/en/phobos.md).
 # The Noto/Unifont fallback fonts (27 MB embedded) for text a retail font
 # lacks. Android only (docs/en/android.md#hd-map-previews): every other build has
 # them whatever its features; on Android the app library turns this on and the
@@ -436,6 +435,10 @@ features = [
     "Win32_UI_Shell_Common",
 ]
 
+[build-dependencies]
+memchr = { workspace = true }
+sha2 = { workspace = true }
+
 # --- Windows program icon and version details ---
 # build.rs compiles them into vera20k.exe with the Windows SDK's resource
 # compiler. A target table for build dependencies matches the host, so other
@@ -468,6 +471,9 @@ naga = { version = "31.0.1", features = ["wgsl-in", "glsl-out"] }
 
 # Dependencies both crates use, declared once so they cannot drift apart.
 [workspace.dependencies]
+# Host build scripts hash the source tree, fonts and terrain data.
+memchr = "2"
+sha2 = { version = "0.11", default-features = false }
 # glam provides fast vector/matrix math for rendering (screen coords, camera).
 glam = "0.29"
 # The GPU API and the window and input layer, shared by the client and the
@@ -509,10 +515,10 @@ unused_must_use = "deny"
 unsafe_op_in_unsafe_fn = "deny"
 # A lifetime parameter equal to another (or to `'static`) is noise to read.
 redundant_lifetimes = "deny"
-# `phobos` and `verax` are no features (see `[features]`): their gates mark
-# unported code that no build compiles, so the values are declared, not warned.
+# `phobos` is no feature (see `[features]`): its gates mark unported code that
+# no build compiles, so the value is declared, not warned.
 # Only the instrumented game in .github/release/pgo.py runs the training scenarios.
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("phobos", "verax"))', 'cfg(vera20k_pgo_train)'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("phobos"))', 'cfg(vera20k_pgo_train)'] }
 
 # --- Build speed ---
 # Optimize all code at opt-level 1 in dev builds. The game rebuilds sprite
@@ -529,17 +535,10 @@ debug = "line-tables-only"
 [profile.dev.package."*"]
 opt-level = 1
 
-# Build scripts, proc macros and build-dependencies from the workspace, optimized:
-# today that is the members' build scripts. The client's build script hashes every
-# file under src/ into VERA20K_NETWORK_BUILD (build.rs) and reruns after any edit
-# there; unoptimized, that took 2.7-3.1 s of every client rebuild on an M4 Mac mini
-# on 2026-12-09. Dependencies' build scripts and proc macros keep the `package."*"`
-# setting above, which takes precedence. `cargo test` inherits this.
-[profile.dev.build-override]
-opt-level = 3
-
+# Cargo can compile the workspace build scripts at its default build settings.
+# Their expensive hashing runs in sha2, covered by the dependency profile above.
 # `cargo test` inherits the dev profile (dependencies stay at opt-level 1) but
-# compiles both workspace crates unoptimized. Measured on an M4 Mac mini on
+# compiles workspace crates unoptimized. Measured on an M4 Mac mini on
 # 2026-09-26: incremental lib test builds fell from 78-117 s to 24-59 s, while
 # the full lib suite's run time rose from 12 s to 55-93 s. Run timing
 # benchmarks with --release.

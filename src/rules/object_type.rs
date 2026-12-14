@@ -28,6 +28,7 @@
 use glam::IVec3;
 
 use crate::rules::ini_parser::IniSection;
+use crate::rules::ini_parser::ini_value::PartialIntPair;
 pub use crate::rules::ini_parser::ini_value::TechnoTypeCategory;
 use crate::rules::jumpjet_params::JumpjetParams;
 use crate::rules::locomotor_type::{LocomotorKind, MovementZone, SpeedType};
@@ -808,6 +809,22 @@ pub struct ObjectType {
     /// (`BunkerDamageMultiplier=`); `None` inherits
     /// `[CombatDamage] BunkerDamageMultiplier=`.
     bunker_damage_multiplier: Option<f32>,
+    /// Phobos `BuildingTypeExt::BuildingOccupyROFMult`
+    /// (`OccupyROFMultiplier=`); `None` inherits
+    /// `[CombatDamage] OccupyROFMultiplier=`.
+    occupy_rof_multiplier: Option<f32>,
+    /// Phobos `BuildingTypeExt::BuildingBunkerROFMult`
+    /// (`BunkerROFMultMultiplier=`); `None` inherits
+    /// `[CombatDamage] BunkerROFMultiplier=`.
+    bunker_rof_multiplier: Option<f32>,
+    /// Phobos `BuildingTypeExt::BunkerWallsUpSound`
+    /// (`BunkerWallsUpSound=`); `None` inherits
+    /// `[AudioVisual] BunkerWallsUpSound=`.
+    bunker_walls_up_sound: Option<Option<String>>,
+    /// Phobos `BuildingTypeExt::BunkerWallsDownSound`
+    /// (`BunkerWallsDownSound=`); `None` inherits
+    /// `[AudioVisual] BunkerWallsDownSound=`.
+    bunker_walls_down_sound: Option<Option<String>>,
     /// Phobos `TechnoTypeExt::OpenTopped_DamageMultiplier`
     /// (`OpenTopped.DamageMultiplier=` on the transport); `None` inherits
     /// `[CombatDamage] OpenToppedDamageMultiplier=`.
@@ -841,6 +858,11 @@ pub struct ObjectType {
     /// Phobos `StartFacing.Random=` (BuildingType). `None` inherits
     /// `[General] BuildingStartFacing.Random=`.
     start_facing_random: Option<bool>,
+    /// Phobos `BuildingTypeExt::GuardRetryDelay` (`GuardRetryDelay=`): the
+    /// armed `Mission_Guard` retry in frames, a single value or a two-value
+    /// range. `None` inherits `[General] BuildingGuardRetryDelay=`, and neither
+    /// keeps the stock `[Guard] AARate` delay.
+    guard_retry_delay: Option<PartialIntPair>,
     /// Canonical Speed percent,0..100 (0 is immobile). TechnoType
     /// ReadINI71464A retains the prior value for -1 across rules passes.
     /// Whole-lepton Type+678 conversion belongs to util::fixed_math.
@@ -1176,7 +1198,6 @@ pub struct ObjectType {
     pub phobos_passengers_by_size: bool,
     /// Phobos `TechnoTypeExt` Iron Curtain / Force Shield overrides
     /// (`IronCurtain.*`, `ForceShield.*`).
-    #[cfg(feature = "phobos")]
     pub phobos_invulnerability: crate::rules::invulnerability_rules::PhobosInvulnerability,
     /// Rules LeptonMindControlOffset: Type+3DC ctor710D28=70, read714145.
     pub lepton_mind_control_offset: i32,
@@ -1469,6 +1490,23 @@ pub struct ObjectType {
     /// Whether the turret anim is a VXL model (TurretAnimIsVoxel=, default false).
     /// When false, the TurretAnim is an SHP animation in the building's slot 9.
     pub turret_anim_is_voxel: bool,
+    /// Phobos `TurretAnim.IdleFrames` (`BuildingTypeExt`): idle frames per
+    /// facing. Default 1; `0` skips the idle block.
+    pub turret_anim_idle_frames: i32,
+    /// Phobos `TurretAnim.LowPowerIdleFrames`: low-power idle frames per
+    /// facing. Default 0; `0` falls back to the idle block.
+    pub turret_anim_low_power_idle_frames: i32,
+    /// Phobos `TurretAnim.FiringFrames`: firing frames per facing. Default 0.
+    pub turret_anim_firing_frames: i32,
+    /// Phobos `TurretAnim.LowPowerFiringFrames`: low-power firing frames per
+    /// facing. Default 0.
+    pub turret_anim_low_power_firing_frames: i32,
+    /// Phobos `TurretAnim.IdleRate`: idle animation frame delay in game
+    /// frames. Default 1.
+    pub turret_anim_idle_rate: i32,
+    /// Phobos `TurretAnim.FiringRate`: firing animation frame delay in game
+    /// frames. Default 1.
+    pub turret_anim_firing_rate: i32,
     /// Pixel X offset for building turret placement (TurretAnimX=).
     pub turret_anim_x: i32,
     /// Pixel Y offset for building turret placement (TurretAnimY=).
@@ -2375,6 +2413,12 @@ pub struct ObjectType {
     /// selected dock, and Jumpjet State 1 (`0x54BC99`) treats the building as a
     /// factory even without the stock factory flags.
     pub phobos_barracks_exit_cell: Option<[i32; 2]>,
+    /// Phobos `BuildingTypeExt::BuildingRadioLink_SyncOwner=`
+    /// (`Ext/BuildingType/Body.cpp:730`): `Nullable<bool>`; `None` inherits
+    /// `[General] BuildingRadioLink.SyncOwner`. `false` makes the
+    /// `BuildingClass::SetOwiningHouse` hook (`0x4485DB`, skip `0x4486C8`)
+    /// leave a ROGER contact in place, then continue with the next contact.
+    pub phobos_building_radio_link_sync_owner: Option<bool>,
 
     // -- Cursor / interaction capability flags --
     // These drive which cursor is shown when hovering this unit/building.
@@ -2577,6 +2621,11 @@ pub struct ObjectType {
     /// (`0x0071113A`).
     pub deploy_fire_weapon: i32,
 
+    /// Phobos `BuildingTypeExt::DeployFireDelay` (`DeployFireDelay=`): frames
+    /// between building deploy-fire attempts. `None` keeps the native
+    /// `RandomRanged(0, 2) + 14`; an explicit value replaces that draw.
+    deploy_fire_delay: Option<i32>,
+
     /// Phobos `InfantryTypeExt::InfantryAutoDeploy`: re-enables the undeployed
     /// `Approach_Target` arm at `0x00522434` for this type. Unset defers to
     /// `[General] InfantryAutoDeploy`.
@@ -2680,6 +2729,29 @@ pub struct ObjectType {
     /// gamemd 0x45E0D8 defaults false; 0x460968..0x460982 reads `Grinding=`.
     /// The Unit cell-entry receiver tests this separately from UnitAbsorb.
     pub grinding: bool,
+    /// Phobos `Grinding.AllowAllies=` (default false): an allied unit may
+    /// enter this grinder.
+    pub grinding_allow_allies: bool,
+    /// Phobos `Grinding.AllowOwner=` (default true): the building's own
+    /// units may enter this grinder.
+    pub grinding_allow_owner: bool,
+    /// Phobos `Grinding.AllowTypes=`: when non-empty, only these unit types
+    /// may enter. Names are matched case-insensitively against `ObjectType::id`.
+    pub grinding_allow_types: Vec<String>,
+    /// Phobos `Grinding.DisallowTypes=`: these unit types may not enter.
+    pub grinding_disallow_types: Vec<String>,
+    /// Phobos `Grinding.PlayDieSound=` (default true): play the victim's
+    /// `VoiceDie` and `DieSound` while it is ground.
+    pub grinding_play_die_sound: bool,
+    /// Phobos `Grinding.Sound=`: a custom sound at the victim's coordinates.
+    /// `None` keeps gamemd's `[AudioVisual] EnterGrinderSound=`.
+    pub grinding_sound: Option<String>,
+    /// Phobos `Grinding.Weapon=`: a weapon the building detonates on itself
+    /// after a grind, subject to its ROF and the accumulated credits.
+    pub grinding_weapon: Option<String>,
+    /// Phobos `Grinding.Weapon.RequiredCredits=` (default 0): refunded
+    /// credits that must accumulate before `Grinding.Weapon` fires.
+    pub grinding_weapon_required_credits: i32,
     /// BuildingType+16C1, ctor45E151=false; ReadBool460AD4..460AFD
     /// exact Hospital key. The treatment lifecycle is a separate mechanism.
     pub hospital: bool,
@@ -2688,6 +2760,13 @@ pub struct ObjectType {
     /// Parsed from `Bunkerable=` in rules.ini. UnitTypeClass entries default
     /// true; other object categories default false.
     pub bunkerable: bool,
+
+    /// Phobos `[VehicleType] BunkerableAnyway=`: skip the hardcoded turret,
+    /// weapon and non-Hover `SpeedType` admission checks for a Vehicle that
+    /// still has `Bunkerable=`. The type's `Locomotor=` must still be one of
+    /// Drive/Walk/Tunnel/Teleport/Jumpjet, and a parasitized unit is still
+    /// refused. Only Phobos reads this key.
+    pub bunkerable_anyway: bool,
 
     /// The native base weapon array (`TechnoTypeClass+0x898`, stride `0x1C`,
     /// `WEAPON_SLOT_COUNT` slots). Always that long; empty slots are `None`.
@@ -2937,6 +3016,10 @@ pub struct ObjectType {
     /// occupied bunkers differently, so this must be data-driven rather than a
     /// NATBNK string check.
     pub bunker: bool,
+    /// Phobos `[BuildingType] BunkerStateUpdateDelay=`: this bunker's Mission_Repair
+    /// visit interval while its install state is past Idle and before Bunkered.
+    /// `None` falls back to `[General] BunkerStateUpdateDelay`. Only Phobos reads it.
+    pub bunker_state_update_delay: Option<i32>,
     /// Whether this building reloads ammo for docked aircraft (UnitReload=yes in rules.ini).
     /// Used by Airfields (GAAIRC, NAAIRC).
     pub unit_reload: bool,
@@ -2970,6 +3053,12 @@ pub struct ObjectType {
     /// falls back to slot 0. The vector is sized by `NumberOfDocks`; it stays
     /// empty for non-buildings and nonpositive dock counts.
     pub phobos_aircraft_docking_dirs: Vec<Option<u8>>,
+    /// Phobos `AircraftDockingDir.DefaultToPoseDir=` (BuildingType ART):
+    /// `None` inherits `[AudioVisual] AircraftDockingDir.DefaultToPoseDir=`;
+    /// `Some(false)` sends an aircraft without an explicit docking direction
+    /// to this building's current `PrimaryFacing` on a non-production landing
+    /// query instead of `PoseDir`.
+    pub phobos_aircraft_docking_dir_default_to_pose_dir: Option<bool>,
 
     /// Whether this building can be toggled on/off by the player.
     /// Parsed from `TogglePower=yes` in rules.ini.
@@ -3082,6 +3171,10 @@ pub struct ObjectType {
     /// `Sight=` (`BuildingTypeExt::RevealToAll_Radius.Get(pType->Sight)`).
     /// Read through `phobos_read`, so the key itself selects Phobos.
     reveal_to_all_radius: Option<i32>,
+
+    /// Phobos `NoAlphaImageOnBuildup=` (`BuildingTypeExt`, nullable): override
+    /// the global `[AudioVisual]` answer for this building. `None` inherits it.
+    no_alpha_image_on_buildup: Option<bool>,
 
     // -- Naval flags --
     /// Building requires water placement (WaterBound=yes in INI).

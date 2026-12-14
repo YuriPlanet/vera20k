@@ -80,9 +80,8 @@ fn read_bounded(
     Some(bytes)
 }
 
-// SyringeDebugger::ParseInjFileHooks reads a hex address, '=' and a
-// symbol. An empty sidecar supplies no hook that would select this DLL.
-// https://github.com/CnCNet/Syringe/blob/9559f7df604eb1f43e202989ea0e7b60ffad0bf0/SyringeDebugger.cpp#L691-L719
+// Syringe `.inj` sidecar files list a hex address, '=' and a symbol.
+// An empty sidecar supplies no hook that would select this DLL.
 fn declares_hook(bytes: &[u8]) -> bool {
     bytes
         .split_inclusive(|&c| c == b'\n')

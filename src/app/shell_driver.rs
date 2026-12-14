@@ -3302,6 +3302,7 @@ impl App {
                     super::shell_skirmish::open_choose_map_from_skirmish(
                         &state.config,
                         &state.renderer,
+                        &mut state.shell_art,
                         &state.frontend.chrome,
                         &mut state.frontend.skirmish_shell_state,
                         &mut state.frontend.multiplayer_shell_runtime,
@@ -3507,7 +3508,7 @@ impl App {
         true
     }
 
-    #[cfg(target_os = "android")]
+    #[cfg(any(target_os = "android", target_os = "horizon"))]
     pub(crate) fn choose_map_search_backspace(state: &mut AppState) -> bool {
         let rules = crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(

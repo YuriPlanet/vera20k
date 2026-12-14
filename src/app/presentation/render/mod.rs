@@ -1538,21 +1538,6 @@ fn upload_to_gpu(
         super_timer_text.extend_from_slice(layout_parts.texts());
     }
 
-    // GScreenClass_DrawText's Phobos build description, the tactical view's
-    // top-right identity box; empty when Phobos does not play in this game.
-    let build_rules = crate::app::shell_rules::active_rules(
-        rules_source,
-        state.shell_rules,
-        state.match_state.sim_runtime.rules(),
-    );
-    let (mut build_text_fill, mut build_text_text) = crate::app::presentation::build_text::build_instances(
-        state.platform,
-        state.renderer,
-        state.frontend.screen,
-        state.match_state.as_view(),
-        build_rules,
-        state.settings,
-    );
     state.renderer.bit_font.set_raster(frame_raster);
     // A subscribed whole-map viewer draws the battlefield alone
     // (`telemetry_map_view`): its picture must carry no screen-anchored UI.
@@ -1573,8 +1558,6 @@ fn upload_to_gpu(
         tooltip_text.clear();
         super_timer_fill.clear();
         super_timer_text.clear();
-        build_text_fill.clear();
-        build_text_text.clear();
     }
     // The experimental bars over the battlefield are screen-anchored too:
     // the left support powers bar (`left_sw_*`) and the per-factory bar
@@ -1582,10 +1565,12 @@ fn upload_to_gpu(
     let no_left_sw_bar = crate::app::presentation::left_sw_bar::LeftSwBarInstances::default();
     let no_per_factory_bar =
         crate::app::presentation::per_factory_bar::PerFactoryBarInstances::default();
-    let (left_sw_bar, per_factory_bar) = if map_picture {
-        (&no_left_sw_bar, &no_per_factory_bar)
+    let no_watcher_offer =
+        crate::app::presentation::watcher_offer::WatcherOfferInstances::default();
+    let (left_sw_bar, per_factory_bar, watcher_offer) = if map_picture {
+        (&no_left_sw_bar, &no_per_factory_bar, &no_watcher_offer)
     } else {
-        (&sidebar.left_sw_bar, &sidebar.per_factory)
+        (&sidebar.left_sw_bar, &sidebar.per_factory, &sidebar.watcher_offer)
     };
     // The client modules' panels and the map's overlay (`ui.wasm`, map
     // `[VeraUI]`): laid out and painted at the frame's pixels, as the
@@ -1604,13 +1589,11 @@ fn upload_to_gpu(
         tooltip_fill,
         tooltip_border,
         super_timer_fill,
-        build_text_fill,
     ] = [
         message_fill,
         tooltip_fill,
         tooltip_border,
         super_timer_fill,
-        build_text_fill,
     ]
     .map(|quads| match window_raster {
         Some(raster) => quads.into_iter().map(|quad| raster.quad(quad)).collect(),
@@ -1758,8 +1741,6 @@ fn upload_to_gpu(
     );
     pool.upload("super_timer_fill", &super_timer_fill);
     pool.upload("super_timer_text", &super_timer_text);
-    pool.upload("build_text_fill", &build_text_fill);
-    pool.upload("build_text_text", &build_text_text);
     if ares {
         pool.upload("bounty_text", &bounty_text);
     }
@@ -1811,6 +1792,8 @@ fn upload_to_gpu(
     pool.upload_following("left_sw_text", &left_sw_bar.text, ui_camera);
     pool.upload_following("left_sw_badge_fill", &left_sw_bar.badge_fill, ui_camera);
     pool.upload_following("left_sw_badge_text", &left_sw_bar.badge_text, ui_camera);
+    pool.upload_following("watcher_offer_fill", &watcher_offer.fill, ui_camera);
+    pool.upload_following("watcher_offer_text", &watcher_offer.text, ui_camera);
     // Phobos SuperWeaponSidebar: screen-fixed, its positions carry the camera.
     // A whole-map picture carries no screen-anchored UI (`map_picture`).
     for (key, lane) in [

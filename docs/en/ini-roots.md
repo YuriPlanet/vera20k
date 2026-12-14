@@ -11,8 +11,7 @@ Select the mod as usual. VERA can read literal filename replacements from a
 `EXPANDMD%02d.MIX` with `ORCH%02d.MIX` and `RULESMD.INI` with `ORCHARD.INI`
 makes VERA look for `orchard.ini` in the usual loose-file and archive order,
 including `orch99.mix` down to `orch00.mix`. VERA reads the records without
-executing the DLL.
-[PETool patch format](https://github.com/CnCNet/petool#patch-section)
+executing the DLL (reading the static PETool patch section format).
 
 The DLL must have a readable patch table and declare hooks, either in the DLL
 or in a matching `.dll.inj` file. In a loose folder VERA considers eligible
@@ -94,7 +93,7 @@ unimplemented gameplay key.
 
 ## Classic Red Alert 2 folder mods
 
-For a selected mod without loading declarations or a CnCNet client catalog,
+For a selected mod without loading declarations or an external client catalog,
 VERA looks for `rules.ini`, `art.ini`, `ai.ini` or `mpmodes.ini` in the
 mod itself, including standard numbered `expandNN.mix` archives. It chooses
 the RA2 family only when the package has no corresponding Yuri’s Revenge

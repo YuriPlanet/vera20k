@@ -1,4 +1,4 @@
-//! VeraX AutoLoad assignment tests: grouping, capacity, range and the
+//! VERA AutoLoad assignment tests: grouping, capacity, range and the
 //! carrier/passenger exclusion.
 
 use super::autoload_orders;

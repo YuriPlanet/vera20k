@@ -236,7 +236,12 @@ fall between two of those think together on the next one.
   of, such as a Battle Bunker or a garrisoned house, counts as a defense:
   each occupant fires its `OccupyWeapon=` at the rules'
   `OccupyDamageMultiplier=` and `OccupyROFMultiplier=`, and the fire stops
-  only when the building falls (`RateGarrisons=`).
+  only when the building falls (`RateGarrisons=`). VERA AI also counts each
+  side's fire by the `Firepower=` and `ROF=` its house plays with, as its
+  difficulty and country set them (`HouseFire=yes` in
+  `vera_ai_adaptive.ini`; the historical commanders keep it off): a Westwood
+  Brutal computer plays the `[Easy]` row, whose `ROF=.8` has it fire a
+  quarter more often, so its units and defenses count a quarter stronger.
 - **Builds.** Its factories build the units that do best against the enemy
   it has seen (`PriorEnemy=` before it has seen any). With `NextGen=yes`
   it limits infantry by headcount and value, including units it started
@@ -263,7 +268,16 @@ fall between two of those think together on the next one.
   finds no place for a building it has built, it puts the building where its
   player could by hand, nearest its base's middle, with room round it for
   units to pass, so a cramped or hilly base still gets its war factory and
-  battle lab. An engineer goes for a tech building near its base, and mends
+  battle lab. VERA AI (`RefineryAtOre=yes` in `vera_ai_adaptive.ini`; the
+  historical commanders keep it off) puts a new refinery by the ore: at the
+  site off the ore, its middle within 20 cells across and down of the middle
+  of one of its construction yards and within 10 of one of its buildings,
+  where it may build, with the most ore within 7 cells of its middle that no
+  refinery of it already serves (ore within 6 cells of a refinery's middle);
+  the ore's worth as it lies now and each ore mine or gem drill there counted
+  as 2000. With no site worth 1500, the original search places it. Yuri's
+  slave miners deploy where they dig, as before. An engineer goes for a tech
+  building near its base, and mends
   a broken bridge near it, since a bridge can be the way to ore or to the
   enemy (`MendBridges=`), or on the way to the enemy, where the mended
   bridge may be a shorter way in (`MendWays=`). An engineer that comes no
@@ -294,7 +308,10 @@ fall between two of those think together on the next one.
   its army home against raiders, carries units over the water in
   transports (as many as two trips need, `FerryTransports=`) once those
   aboard outweigh what it knows near the landing by `AttackPercent=`
-  (`FerryOdds=`), sends its ships against what they can reach, strikes with
+  (`FerryOdds=`; VERA AI's transports already out on the water when its
+  land army comes to reach the enemy, as when a bridge is mended behind
+  them, still land and unload, `FinishCrossings=`), sends its ships
+  against what they can reach, strikes with
   Harriers and Black Eagles where their bombs do the most and anti-aircraft
   fire is weak, and sends Terror Drones after enemy vehicles and miners. It
   counts the defenses that stop when it breaks the power plants feeding
@@ -321,7 +338,16 @@ fall between two of those think together on the next one.
   longer. Its army gathers toward the first, a cheap unit keeps watch at
   each way the army does not watch, and an enemy at one counts as a raid.
   When it attacks, it keeps a guard at home worth as much as the biggest
-  raid lately (`Guard=`, `GuardPercent=`). Where a broken bridge cuts its
+  raid lately (`Guard=`, `GuardPercent=`). VERA AI (`vera_ai_adaptive.ini`;
+  the historical commanders keep both off) also leaves ground units worth at
+  least 15% of the attack's own at home, raided lately or not, those nearest
+  the base, and with the raid guard at most a third of the attack
+  (`HomeGuardPercent=`). While it remembers enemy aircraft it last saw within
+  20 cells of its buildings, it keeps anti-aircraft units at home worth as
+  much as them, at most a third of its army, by the building nearest where
+  it last saw one, and takes none from an attack under way: a Harrier or
+  Black Eagle flies home before anyone sent after it arrives, so they meet
+  the next strike there (`AirGuardPercent=`). Where a broken bridge cuts its
   army off and the enemy guards the bridge's repair hut, the army clears the
   ground there for its engineer first. Each raid is answered apart, by the
   nearest units that beat it by `DefendPercent=`; only the raiders at its
@@ -332,7 +358,53 @@ fall between two of those think together on the next one.
   garrisons. It fills its own bunkers first, then sends one infantryman to
   take over nearby empty civilian buildings that change hands when occupied
   (`RateGarrisons=`). A mod controlling the house’s Abilities chooses its garrisons.
+  VERA AI (`vera_ai_adaptive.ini`; the historical commanders keep it off)
+  leaves tank bunkers out of its base defenses: it does not drive its
+  vehicles into them, so they would stand empty (`SkipTankBunkers=`).
   Its attack-moving infantry passes empty civilian buildings along the route.
+- **Watches for spies (`SpyWatch=`, the VERA AI seat only).** A disguised
+  spy is hidden from the commander and from every unit and defense of its
+  house that does not see through disguises, as from a player's, so neither
+  its army nor its defenses stop one. The original AI's teams answer an
+  enemy that owns a spy with attack dogs guarding its buildings; the
+  commander has no teams. While an enemy's country may build a spy (the
+  lobby shows every country), once that enemy could have one (from
+  `SpyWatchFrames=`, or once it saw an enemy battle lab or spy), it keeps
+  units that see through disguises (`DetectDisguise=`, the cheapest it can
+  build: attack dogs, Yuri Clones for Yuri) at home, apart from its army,
+  scouts, pickets, raids and transport trips, its barracks building them
+  first while it has too few (a barracks that waits for credits still builds
+  them), except while it sees a raid among its buildings (enemies that
+  fight, worth 1000 or more by cost and health, within `BaseRadius=` of
+  one), when what it builds defends the base. A Yuri Clone holding all the
+  units it may control is no watcher.
+  The watchers cover its key buildings, those a spy costs most in (battle
+  lab: the enemy's special unit; war factories and barracks: veteran units;
+  refineries: credits): the fewest posts that bring every cell a spy enters
+  one by (the corners and the middle of each side) within a watcher's
+  reach, the distance from which it still closes on a spy its Area Guard
+  scan finds before the spy gets in (from the guard scan, both speeds and
+  `GuardAreaTargetingDelay=`: 6 cells for an attack dog against a spy; the
+  scan is twice the watcher's `GuardRange=` or else twice its longest weapon
+  range, at most 16 cells).
+  Neighbouring buildings share posts; the posts by the far sides from the
+  base's middle come first, the most worth first. What a disguise-detecting
+  building of its own (a Psychic Sensor's `DetectDisguiseRange=`) sees needs
+  no post. Cheap watchers (attack dogs) next stand close enough to every
+  cell a spy enters by to stop one a transport drops beside the building
+  (4 cells for an attack dog: the spy walks 3 cells in), then on the ways
+  into the base the enemy comes by and on the side of the base towards it,
+  where no post sees; below `SpyWatchCredits=` it builds attack dogs only
+  for the far sides (Yuri Clones for all their posts). A dear watcher (a
+  Yuri Clone) watches only the refineries and war factories, at most two
+  posts a base. It keeps at most `SpyWatch=` watchers, worth at most
+  `SpyWatchPercent=` of its army (at least two). A watcher keeps the post it
+  was sent to and Area Guards it (again, if it stopped, after 150 frames).
+  The commander never targets a spy itself: the watcher's own guard scan
+  (10 cells for a dog) finds the spies that come near and attacks them, and
+  the commander leaves a watcher chasing one within 18 cells of its post to
+  the chase, as Area Guard's own leash brings it back. In a last stand the
+  watchers fight with the rest.
 - **Uses each unit for what it does.** Its GIs and Guardian GIs deploy
   where an enemy their deployed weapon hurts more is in reach (a Guardian
   GI's missiles: vehicles and aircraft), hold there while one is, and
@@ -385,8 +457,9 @@ each retreat, and a report every 900 frames.
 
 Only the VERA AI seat uses the overrides in `src/rules/vera_ai_adaptive.ini`.
 They enable `NextGen=yes`, move the rally from 14 to 10 cells, lower the
-base attack value from 6,000 to 5,400 credits and shorten the scouting
-interval from 900 to 540 frames. The earlier VERA commander used
+base attack value from 6,000 to 5,400 credits, shorten the scouting
+interval from 900 to 540 frames and keep up to 12 watchers against enemy
+spies (`SpyWatch=12`). The earlier VERA commander used
 `src/rules/vera_ai.ini` alone.
 
 The adaptive commander compares the value of building up,
@@ -460,6 +533,20 @@ refinery or factory while the others fight its defenders. They can do
 this even when the building is a target of opportunity. The main attack
 keeps its destination. After a breakthrough the army looks for its next
 objective nearby.
+
+### VERA AI drops its paratroopers
+
+VERA AI (`ParaDrops=yes` in `vera_ai_adaptive.ini`; the historical
+commanders keep it off) drops a free paradrop the moment it is ready: a drop
+held back wastes its recharge. With `MultiTactics=` or `AirDrops=` it drops
+on a clear chance in the enemy's base: the target of an attack under way
+whose army is within 20 cells of it, or an enemy refinery with no base
+defense it knows of in reach and enemy units worth less than 1,000 near it;
+either with no anti-aircraft it knows of within 10 cells. The paratroopers
+that land there go for that building and the ones near it, then rejoin the
+army. Otherwise it drops them at home, by the building nearest an enemy
+raiding its base, else where its army gathers. A paid or draining paradrop,
+or one Ares aims with its own AI targeting, stays with the House AI.
 
 ### VERA AI’s last stand
 
@@ -658,7 +745,9 @@ All eight undecided games against the previous VERA AI were played as Yuri.
   its first team check and `RepairDelay` from VERA AI's values.
 - The consumers: team creation (`ai_team_creation.rs`), base plans
   (`base_plan_generation.rs`), extra war factories (`vera_extra_factory` in
-  `ai_base_building.rs`), superweapon defense (`superweapon/fire.rs`),
+  `ai_base_building.rs`), refinery sites by the ore (`refinery_ore_site` in
+  `ai_base_building.rs`, with `ai_ore_sites.rs`), superweapon defense
+  (`superweapon/fire.rs`),
   disguise detection (`combat/greatest_threat.rs`), infantry auto-deploy
   (`techno_ai/mission_handlers.rs`), the VERA AI commander's virtual ore purifier
   (`effective_purifier_count` in `miner/miner_system.rs`), the war factory
@@ -673,9 +762,13 @@ All eight undecided games against the previous VERA AI were played as Yuri.
   the house sees, `model.rs` weighs forces (`Profile`, `Force`, `ratio`),
   `production.rs` chooses what to build, `army.rs` (with `army/strikes.rs`,
   `army/bridges.rs`, `army/transports.rs`, `army/scouting.rs`, `army/expand.rs`,
-  `army/tactics.rs`, and `army/superweapons.rs`) leads the
-  army, fliers, ships, engineers, superweapons, spies, and MCV expansion/coastal relocation,
+  `army/tactics.rs`, `army/superweapons.rs`, `army/home_guard.rs`, and
+  `army/spy_watch.rs`) leads the army, fliers, ships, engineers, superweapons,
+  spies, the watch against enemy spies, and MCV expansion/coastal relocation,
   `groups.rs` follows the enemy groups it sees and leads its hunts, and
   `mod.rs` runs each think and keeps its `CommanderState` in the house, so a
   save keeps it. The thinks share one table of every type's profile
   (`ProfilesCache`), kept until the rules or the interned types change. `BrainTuning` in `vera_ai.rs` reads `[VeraAIBrain]`.
+- `src/sim/vera_commander/paradrop.rs`: where VERA AI drops its paratroopers
+  (`ParaDrops=`); `commander_bridge::commander_drops_paradrops` keeps the
+  House AI from dropping them too.

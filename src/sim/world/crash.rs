@@ -76,7 +76,7 @@ use crate::sim::world::lifecycle::announce_detach_all;
 use crate::sim::world::lifecycle::logic_objects::destroy_unfired_projectile;
 use crate::sim::world::lifecycle::object_placement_scope_active;
 use crate::sim::world::lifecycle::unmark_entity_remove;
-use crate::sim::world::sim_map_services::map_cell_in_bounds;
+use crate::sim::world::sim_map_services::{map_cell_in_bounds, map_size_diamond};
 use crate::sim::world::sim_object_admission::construct_projectile;
 
 /// `0x007E9280`, the spread of the sideways spin rate.
@@ -417,6 +417,12 @@ pub(super) fn fly_crash_fall(
         return false;
     };
     let counter = runtime.advance_fall(true);
+    if !placed
+        && rules.lands_off_map_fly_wreck()
+        && map_size_diamond(playfield_bounds, playfield_size_height).is_some()
+    {
+        return true;
+    }
     if placed {
         let mut context = UninitContext::new(rules).with_effects(frame_effects);
         substrate.display.remove(id);

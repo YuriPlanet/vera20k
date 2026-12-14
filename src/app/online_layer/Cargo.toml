@@ -177,6 +177,8 @@ wgpu = { workspace = true, features = ["webgl"] }
 winit = { workspace = true, features = ["android-game-activity"] }
 
 [dev-dependencies]
+# The build identity framing tests also exercise CRLF handling.
+memchr = { workspace = true }
 vera20k-sim = { path = "../../sim", features = ["dev-overlays", "test-support"] }
 vera20k-net = { path = "../../net", features = ["test-support"] }
 vera20k-i18n = { path = "../../i18n", features = ["test-support"] }

@@ -52,7 +52,6 @@ pub(crate) use vera20k_app_frontend::app::campaign_victory_plan;
 pub(crate) use vera20k_app_leaf::app::cheat_panel;
 pub(crate) use vera20k_app_input::app::cheat_panel_runtime;
 pub(crate) use vera20k_app_presentation::app::chrono_screen;
-mod cncnet;
 #[cfg(any(
     target_os = "android",
     all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
@@ -136,7 +135,6 @@ pub(crate) use vera20k_app_frontend::app::new_mod;
 pub(crate) mod online_driver;
 pub(crate) use vera20k_app_leaf::app::outcome_banner_art;
 pub(crate) mod persistence;
-pub(crate) use vera20k_app_leaf::app::phobos_version;
 pub(crate) use vera20k_app_presentation::app::presentation;
 mod redraw_policy;
 pub(crate) use vera20k_app_leaf::app::rmg_prep;
@@ -194,6 +192,7 @@ pub(crate) use vera20k_app_online::app::shell_wol;
 pub(crate) mod shell_wol_driver;
 pub(crate) use vera20k_app_presentation::app::sidebar_projection;
 pub(crate) use vera20k_app_leaf::app::spawn_frame_cost;
+mod spawn_launch;
 pub(crate) mod spawn_probe;
 pub(crate) mod start_probe;
 pub(crate) use vera20k_app_services::app::spawn_room;
@@ -233,8 +232,7 @@ pub const WINDOW_TITLE: &str = if crate::rules::PHOBOS_ENABLED {
 };
 
 /// Identity stamp shared by the status screen and the telemetry capture. Not a
-/// retail build string, and not the tactical view's version description —
-/// that one is Phobos's own text ([`phobos_version`]).
+/// retail build string.
 pub(crate) const BUILD_STAMP: &str = concat!("VERA20K ", env!("CARGO_PKG_VERSION"));
 
 /// The build two games must share to play together: the package version and
@@ -267,7 +265,7 @@ pub struct App {
     /// Retained until `resumed()` so the profile's pre-window Video read can
     /// use the command-line screen fields as its current-value defaults.
     startup_options: crate::app::frontend::startup_options::RetailStartupOptions,
-    spawn_request: Option<crate::app::frontend::cncnet_spawn::SpawnRequest>,
+    spawn_request: Option<crate::app::frontend::spawn_ini::SpawnRequest>,
     /// `-SPAWN`: where the launch result is written (docs/en/spawn.md).
     spawn_result_path: Option<std::path::PathBuf>,
     /// `-SPAWN` refused for its `ExpectedRulesDigest`: this game's rules

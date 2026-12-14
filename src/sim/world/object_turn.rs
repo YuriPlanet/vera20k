@@ -1424,20 +1424,38 @@ impl Simulation {
                 )
                 .map_err(|cause| frame_error(sim, cause))?
                 .map(|fresh_budget| {
-                    let speed = if let Some(batch) = sim.path_batch.as_ref() {
-                        batch.deck_budget(
-                            invocation.entity_id,
-                            fresh_budget,
-                            &sim.substrate.entities,
-                            &sim.substrate.occupancy,
-                            movement::SpeedRules::new(rules, &sim.interner, &sim.houses),
+                    let Some(batch) = sim.path_batch.as_ref() else {
+                        return fresh_budget;
+                    };
+                    let id = invocation.entity_id;
+                    let entities = &sim.substrate.entities;
+                    let occupancy = &sim.substrate.occupancy;
+                    let speeds = movement::SpeedRules::new(rules, &sim.interner, &sim.houses);
+                    let speed = batch.deck_budget(id, fresh_budget, entities, occupancy, speeds);
+                    let budget = movement::path_batch::group_pace::limit(Some(batch), id, speed);
+                    if !invocation.retry
+                        && rules.general.astar_corridor
+                        && invocation.family == movement::track_process::TrackFamily::Drive
+                        && let Some((actor, core)) = entities.get_with_core(id)
+                        && (!core.status().on_bridge() || batch.in_file(id))
+                        && let Some(loco) = actor.locomotor.as_ref()
+                        && let Some(progress) = loco.track_progress(invocation.family)
+                        && let Some(head) = loco.track_head(invocation.family)
+                    {
+                        batch.column_budget(
+                            actor,
+                            &progress,
+                            head,
+                            actor.navigation.path_replay().first_direction(),
+                            core.status().on_bridge(),
+                            budget,
+                            entities,
+                            occupancy,
+                            speeds,
                         )
                     } else {
-                        fresh_budget
-                    };
-                    movement::path_batch::group_pace::limit(
-                        sim.path_batch.as_ref(), invocation.entity_id, speed,
-                    )
+                        budget
+                    }
                 })
             };
             let pass = match budget {

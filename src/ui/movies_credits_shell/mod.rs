@@ -19,6 +19,6 @@ pub use movie_list::{
     build_family_list, compute_movie_list_layout, compute_wide_movie_list_layout,
     movie_list_nodes,
     family_list_node, family_list_selected, find_family_list, retained_movie_row,
-    set_family_list,
+    set_family_list, wheel_family_list,
 };
 pub use page::{MOVIES_CREDITS_PAGE, MoviesCreditsAction, action_for_control, compute_layout};

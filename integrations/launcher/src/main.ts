@@ -47,8 +47,17 @@ import { createUpdatesController } from './controllers/updatesController';
 import { initSpinningEarth, type EarthController } from './earth/spinningEarth';
 import { clampAudioVolume } from './features/audioCues';
 import { normalizeAvatarId, saveLocalPreviewAvatarId } from './features/avatars';
-import { closeColorPickerMenuIfDetached } from './features/colorPicker';
-import { closeCustomSelectMenuIfDetached, installCustomSelects } from './features/customSelect';
+import {
+  captureOpenColorPicker,
+  closeColorPickerMenuIfDetached,
+  restoreOrCloseColorPicker,
+} from './features/colorPicker';
+import {
+  captureOpenCustomSelect,
+  closeCustomSelectMenuIfDetached,
+  installCustomSelects,
+  restoreOrCloseCustomSelect,
+} from './features/customSelect';
 import { saveLocalRecentMaps } from './features/mapLibraryTools';
 import { DEFAULT_MENU_MUSIC_VOLUME, clampMenuMusicVolume } from './features/menuMusic';
 import { resolvePageRecipient } from './features/onlineCompat';
@@ -115,7 +124,7 @@ import {
   toggleUiLang as toggleUiLangWithCtx,
   type ChromeViewContext,
 } from './views/chrome';
-import { renderLeaderboard } from './views/leaderboard';
+import { patchLeaderboardStatsDom, renderLeaderboard } from './views/leaderboard';
 import { renderMapLibrary } from './views/mapLibrary';
 import { createAuthAndPlayerModals, type OnlineAuthTab } from './views/modals/authAndPlayerModals';
 import { createCommandAndSettingsModals } from './views/modals/commandAndSettingsModals';
@@ -508,7 +517,39 @@ async function handleDeepLinkAction(action: DeepLinkAction, replayed = false): P
     }
     const existing = getDisplayLobbies().find((x) => x.id === action.matchId);
     if (existing) {
-      authModals.openWatchLaunchModal(existing.id);
+      if (existing.status === 'watch') {
+        authModals.openWatchLaunchModal(existing.id);
+      } else if (existing.otherVersion) {
+        showToast(
+          existing.version
+            ? L(
+                `This game runs VERA20k v${existing.version} (different from your version)`,
+                `该对局运行 VERA20k v${existing.version}（与您的版本不同）`,
+                `Dieses Spiel läuft auf VERA20k v${existing.version} (andere Version)`,
+                `เกมนี้ใช้ VERA20k v${existing.version} (ต่างจากเวอร์ชันของคุณ)`,
+                `Trận này chạy VERA20k v${existing.version} (khác phiên bản của bạn)`
+              )
+            : L(
+                'This game runs a different VERA20k version',
+                '该对局运行不同版本的 VERA20k',
+                'Dieses Spiel läuft auf einer anderen VERA20k-Version',
+                'เกมนี้ใช้ VERA20k คนละเวอร์ชัน',
+                'Trận này chạy phiên bản VERA20k khác'
+              ),
+          'warning'
+        );
+      } else {
+        showToast(
+          L(
+            'This match is not watchable.',
+            '该对局无法观战。',
+            'Dieses Match kann nicht angesehen werden.',
+            'แมตช์นี้ไม่สามารถรับชมได้',
+            'Trận đấu này không thể xem trực tiếp.'
+          ),
+          'info'
+        );
+      }
     } else {
       void onlineCtrl.triggerRealWatchMatch(action.matchId);
     }
@@ -829,9 +870,32 @@ function renderSocialList(q: string): void {
 function applyLiveTickDomPatches(flags: LiveTickDirtyFlags): void {
   const stage = document.getElementById('main-stage');
   let needsFullRender = false;
+  let chromePatched = false;
+  const patchChromeOnce = () => {
+    if (!chromePatched) {
+      chromePatched = true;
+      patchChromeTelemetryDom(chromeCtx);
+    }
+  };
+
+  if (flags.snapshotDirty) {
+    patchChromeOnce();
+    if (state.subTab === 'lobbies' || state.subTab === 'watch') {
+      needsFullRender = true;
+    } else if (state.subTab === 'leaderboard' && stage) {
+      patchLeaderboardStatsDom(stage);
+    }
+  }
+
+  if (flags.membersDirty) {
+    patchChromeOnce();
+    if (state.playersOpen) {
+      renderSocialList((document.getElementById('social-filter') as HTMLInputElement | null)?.value || '');
+    }
+  }
 
   if (flags.roomLiveDirty) {
-    patchChromeTelemetryDom(chromeCtx);
+    patchChromeOnce();
     if (state.subTab === 'room') {
       if (!stage || !patchRoomStudioLiveDom(stage)) {
         needsFullRender = true;
@@ -842,7 +906,7 @@ function applyLiveTickDomPatches(flags: LiveTickDirtyFlags): void {
   }
 
   if (flags.qmLiveDirty) {
-    patchChromeTelemetryDom(chromeCtx);
+    patchChromeOnce();
     if (state.subTab === 'quickmatch') {
       if (!patchQuickMatchLiveDom()) {
         needsFullRender = true;
@@ -851,7 +915,7 @@ function applyLiveTickDomPatches(flags: LiveTickDirtyFlags): void {
   }
 
   if (flags.ladderRatingsDirty) {
-    patchChromeTelemetryDom(chromeCtx);
+    patchChromeOnce();
     if (state.chatOpen) {
       patchChatSenderBadgesDom();
     }
@@ -913,9 +977,17 @@ function renderAll(): void {
     }
     renderChrome();
     const stage = document.getElementById('main-stage');
-    const nextViewKey = `${state.topSection}:${state.subTab}:${state.subTab === 'maps' ? state.mapLibView : ''}`;
+    const nextViewKey = `${state.topSection}:${state.subTab}:${
+      state.subTab === 'maps'
+        ? state.mapLibView
+        : state.subTab === 'room'
+          ? state.activeRoom.id
+          : ''
+    }`;
     const sameView = Boolean(stage && lastRenderedViewKey === nextViewKey);
     const savedScroll = stage && sameView ? snapshotScrollPositions(stage) : null;
+    const openSelectSnap = stage && sameView ? captureOpenCustomSelect(stage) : null;
+    const openColorSnap = stage && sameView ? captureOpenColorPicker(stage) : null;
     lastRenderedViewKey = nextViewKey;
     if (stage) {
       stage.dataset.view = state.subTab;
@@ -1109,8 +1181,8 @@ function renderAll(): void {
         stage.scrollTop = 0;
         stage.scrollLeft = 0;
       }
-      closeCustomSelectMenuIfDetached();
-      closeColorPickerMenuIfDetached();
+      restoreOrCloseCustomSelect(stage, openSelectSnap);
+      restoreOrCloseColorPicker(stage, openColorSnap);
     }
 
     renderChatDrawer();

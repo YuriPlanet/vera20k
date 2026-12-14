@@ -10,7 +10,6 @@ use crate::render::main_menu_shell_chrome::WolPageArt;
 use crate::ui::multiplayer_setup::MultiplayerSetupState;
 use crate::ui::room_limits::RoomLimits;
 use crate::ui::shell::descriptor::DialogResourceId;
-use crate::ui::wol_lobby::RoomWatching;
 use crate::ui::wol_login::WolAccountGlobals;
 use crate::ui::wol_options::WolPreferences;
 
@@ -49,7 +48,9 @@ pub struct OnlineRoomPrefsOwner {
     room_limits: RoomLimits,
     wol_room_name: Option<String>,
     wol_room_unranked: bool,
-    wol_room_watching: RoomWatching,
+    /// The host's last Auto-ready switch in its game room; `None` until it
+    /// switches one, when an online room starts with the lobby's default.
+    auto_ready: Option<bool>,
 }
 
 impl OnlineRoomPrefsOwner {
@@ -85,12 +86,12 @@ impl OnlineRoomPrefsOwner {
         self.wol_room_unranked = unranked;
     }
 
-    pub fn wol_room_watching(&self) -> RoomWatching {
-        self.wol_room_watching
+    pub fn auto_ready(&self) -> Option<bool> {
+        self.auto_ready
     }
 
-    pub fn set_wol_room_watching(&mut self, watching: RoomWatching) {
-        self.wol_room_watching = watching;
+    pub fn set_auto_ready(&mut self, on: bool) {
+        self.auto_ready = Some(on);
     }
 }
 

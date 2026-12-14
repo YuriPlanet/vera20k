@@ -245,7 +245,7 @@ fn game_cells(
                 -1 => "???".to_owned(),
                 ping => ping.to_string(),
             };
-            let tag = game.tag.as_deref().filter(|_| modern);
+            let tag = game.tag.as_deref();
             let (column, tag) = match game.watch {
                 true => (tag.unwrap_or_default(), None),
                 false => (ping.as_str(), tag),
@@ -257,13 +257,18 @@ fn game_cells(
                 }
                 None => GAME_PING_X - 2,
             };
-            let tag_w = tag.map_or(0, |tag| (font.text_width(tag) as i32).min(name_end - start));
-            let (name_x, name_w) = match (modern, tag) {
+            let modern_tag = tag.filter(|_| modern);
+            let tag_w =
+                modern_tag.map_or(0, |tag| (font.text_width(tag) as i32).min(name_end - start));
+            let (name_x, name_w) = match (modern, modern_tag) {
                 (false, _) => (GAME_NAME_X, GAME_NAME_W),
                 (true, None) => (start, name_end - start),
                 (true, Some(_)) => (start, name_end - start - tag_w - GAME_TAG_GAP),
             };
-            let mut caption = std::borrow::Cow::Borrowed(game.text.as_str());
+            let mut caption = match (!modern, tag) {
+                (true, Some(tag)) => std::borrow::Cow::Owned(format!("{} ({tag})", game.text)),
+                _ => std::borrow::Cow::Borrowed(game.text.as_str()),
+            };
             if modern {
                 let width = name_w.max(1) as u32;
                 if !font.fitted(Fit::TIGHTEST, |font| font.text_width(&game.text) <= width) {
@@ -273,7 +278,7 @@ fn game_cells(
                 }
             }
             row.text(name_x, name_w.max(1), &caption, v, rgb);
-            if let Some(tag) = tag {
+            if let Some(tag) = modern_tag {
                 let (x, right) = (name_end - tag_w, ShellAlign::H_RIGHT | v);
                 row.text(x, tag_w.max(1), tag, right, rgb);
             }
@@ -377,13 +382,10 @@ pub fn paint_wol_lobby_popup(
         return paint;
     };
     let modern = ui.is_modern();
-    let dialog = match popup.create {
-        Some(_) => {
-            crate::ui::shell::modal::wol_create_game_layout_on(width, height, modern, scale).dialog
-        }
-        None => {
-            crate::ui::shell::modal::wol_channel_password_layout_on(width, height, scale).dialog
-        }
+    let dialog = if popup.create {
+        crate::ui::shell::modal::wol_create_game_layout_on(width, height, modern, scale).dialog
+    } else {
+        crate::ui::shell::modal::wol_channel_password_layout_on(width, height, scale).dialog
     };
     let background = atlas
         .ra2_dialog_background
@@ -398,13 +400,9 @@ pub fn paint_wol_lobby_popup(
             .zip(TITLE..)
             .find(|((control, _), title)| i32::from(*control) == id || i32::from(*title) == id)
     };
-    // Online, a box shows its value beside it: Yes or No, or Watching's.
+    // Online, a box shows its value beside it: Yes or No.
     let text_of = |id: i32| match u16::try_from(id).ok()? {
         STATUS => Some(status.to_owned()),
-        CREATE_WATCHING if modern => {
-            let key = popup.watching()?.label_key();
-            Some(strings.label(key, key))
-        }
         id if modern && titled(id.into()).is_some_and(|((control, _), _)| *control == id) => {
             let key = if ui.popup_checked(id) {
                 "GUI:Yes"

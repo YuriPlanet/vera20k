@@ -469,6 +469,8 @@ export function mapLiveChannelToRoom(ch: LobbyChannelSummary): RoomSummary {
     locked,
     ranked,
     watching: 'Allowed',
+    otherVersion: Boolean(ch.other_version),
+    version: ch.version ?? null,
     mod: null,
     odds: `${ch.users}/${ch.max_users} seated`,
     oddsZh: `已就座 ${ch.users}/${ch.max_users}`,
@@ -523,7 +525,7 @@ export function mapLiveMatchToRoom(m: LobbyMatchSummary, status: 'watch' | 'runn
   const title = m.name || rawMap || `Match ${m.match_id.slice(0, 6)}`;
   return {
     id: m.match_id,
-    roomId: m.room_id ?? null,
+    roomId: m.room_id?.trim() || null,
     status,
     mapId,
     rawMapName: rawMap || undefined,
@@ -546,25 +548,57 @@ export function mapLiveMatchToRoom(m: LobbyMatchSummary, status: 'watch' | 'runn
     region: 'VERA',
     locked: Boolean(m.keyed),
     ranked: false,
-    watching: status === 'watch' ? 'Live Relay' : 'Private',
+    watching: status === 'watch' ? 'Live Relay' : m.other_version ? 'Other Version' : 'Private',
+    otherVersion: Boolean(m.other_version),
+    version: m.version ?? null,
     mod: null,
     odds: status === 'watch' ? `${m.watchers ?? 0}/${m.max_watchers ?? 16} watching` : 'In Progress',
     oddsZh: status === 'watch' ? `${m.watchers ?? 0}/${m.max_watchers ?? 16} 观战中` : '对战进行中',
     oddsDe: status === 'watch' ? `${m.watchers ?? 0}/${m.max_watchers ?? 16} schauen zu` : 'Läuft',
     rules: [
-      rawMap ? `Map: ${rawMap}` : 'Live Relay Match',
+      rawMap ? `Map: ${rawMap}` : status === 'watch' ? 'Live Relay Match' : 'Match in Progress',
       `Mode: ${m.mode || 'Battle'}`,
-      m.delay_seconds ? `Delay: ${m.delay_seconds}s` : 'Real-Time (0s delay)',
+      status === 'watch'
+        ? m.delay_seconds
+          ? `Delay: ${m.delay_seconds}s`
+          : 'Real-Time (0s delay)'
+        : m.other_version
+          ? m.version
+            ? `Other Version (v${m.version})`
+            : 'Other Version'
+          : m.keyed
+            ? 'Password Required'
+            : 'Watching Off',
     ],
     rulesZh: [
-      rawMap ? `地图：${rawMap}` : '直播中继对局',
+      rawMap ? `地图：${rawMap}` : status === 'watch' ? '直播中继对局' : '进行中的对局',
       `模式：${localizeGameModeLabel(m.mode || 'Battle', 'zh-CN')}`,
-      m.delay_seconds ? `延迟：${m.delay_seconds}秒` : '实时零延迟',
+      status === 'watch'
+        ? m.delay_seconds
+          ? `延迟：${m.delay_seconds}秒`
+          : '实时零延迟'
+        : m.other_version
+          ? m.version
+            ? `不同版本 (v${m.version})`
+            : '不同版本'
+          : m.keyed
+            ? '需要密码'
+            : '关闭观战',
     ],
     rulesDe: [
-      rawMap ? `Karte: ${rawMap}` : 'Live-Relay-Match',
+      rawMap ? `Karte: ${rawMap}` : status === 'watch' ? 'Live-Relay-Match' : 'Laufendes Match',
       `Modus: ${localizeGameModeLabel(m.mode || 'Battle', 'de')}`,
-      m.delay_seconds ? `Verzögerung: ${m.delay_seconds} s` : 'Echtzeit (0 s Verzögerung)',
+      status === 'watch'
+        ? m.delay_seconds
+          ? `Verzögerung: ${m.delay_seconds} s`
+          : 'Echtzeit (0 s Verzögerung)'
+        : m.other_version
+          ? m.version
+            ? `Andere Version (v${m.version})`
+            : 'Andere Version'
+          : m.keyed
+            ? 'Passwort erforderlich'
+            : 'Zuschauen aus',
     ],
     previewTeams: [
       { title: 'Team A', titleZh: '队伍 A', titleDe: 'Team A', slots: teamA },

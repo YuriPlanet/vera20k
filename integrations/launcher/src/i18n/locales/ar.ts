@@ -151,7 +151,7 @@ export const AR_LOCALE: ExtraLocaleBundle = {
       inQueue: 'اللاعبون في الطابور',
       searchingCount: (n) => `${n} يبحثون`,
       streamDelay: 'تأخير بث المشاهدة',
-      delayRanked: '120 ثانية (مصنَّفة)',
+      delayRanked: 'مباشر (0 ث)',
     },
     watch: {
       title: 'مشاهدة المباريات المباشرة',

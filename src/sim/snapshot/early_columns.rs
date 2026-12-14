@@ -25,16 +25,25 @@ pub(super) fn decode(bytes: &[u8], source: u32) -> Result<GameSnapshot, Snapshot
         BEFORE_ADAPTIVE => save_codec::PreviousLayout {
             absent_fields: &[],
             common_absent_fields: &[],
-            always_absent_fields: &[super::migration::AI_BUILDING_QUEUE_FIELDS],
-            absent_fills: &[],
+            always_absent_fields: &[
+                super::migration::AI_BUILDING_QUEUE_FIELDS,
+                super::migration::GRINDING_WEAPON_FIELD,
+            ],
+            absent_fills: &[("BuildingPart", "grinding_weapon", &[0; 12])],
             removed_fields: &[],
             absent_variants: &[],
         },
         BEFORE_PACING => save_codec::PreviousLayout {
             absent_fields: &[("PathBatch", &["paced"])],
             common_absent_fields: &[],
-            always_absent_fields: &[super::migration::AI_BUILDING_QUEUE_FIELDS],
-            absent_fills: &[("PathBatch", "paced", &[0; 8])],
+            always_absent_fields: &[
+                super::migration::AI_BUILDING_QUEUE_FIELDS,
+                super::migration::GRINDING_WEAPON_FIELD,
+            ],
+            absent_fills: &[
+                ("PathBatch", "paced", &[0; 8]),
+                ("BuildingPart", "grinding_weapon", &[0; 12]),
+            ],
             removed_fields: &[],
             absent_variants: &[],
         },
@@ -100,7 +109,10 @@ fn initial_layout() -> save_codec::PreviousLayout {
             ("PathBatch", &["arrivals", "paced", "files"]),
         ],
         common_absent_fields: &[],
-        always_absent_fields: &[super::migration::AI_BUILDING_QUEUE_FIELDS],
+        always_absent_fields: &[
+            super::migration::AI_BUILDING_QUEUE_FIELDS,
+            super::migration::GRINDING_WEAPON_FIELD,
+        ],
         absent_fills: &[
             (
                 "NativeRulesRegistryState",
@@ -110,6 +122,7 @@ fn initial_layout() -> save_codec::PreviousLayout {
             ("PathBatch", "arrivals", &[0; 8]),
             ("PathBatch", "paced", &[0; 8]),
             ("PathBatch", "files", &[0; 8]),
+            ("BuildingPart", "grinding_weapon", &[0; 12]),
             (
                 "TechnoTypeReferences",
                 "deploying_anim_reverse_for_undeploy",

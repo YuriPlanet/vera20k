@@ -470,6 +470,10 @@ pub struct BuildingPart {
     /// [`BuildingDelayedFire`]: crate::sim::world::BuildingDelayedFire
     #[serde(default)]
     pub pending_building_fire: crate::sim::world::BuildingDelayedFire,
+    /// Phobos `Grinding.Weapon`'s ROF stamp and accumulated refunds, owned by
+    /// [`crate::sim::building_entry`].
+    #[serde(default)]
+    pub(crate) grinding_weapon: crate::sim::building_entry::GrindingWeaponState,
     /// The Prism master's recruited supporters (`BuildingClass+0x664`), a
     /// [`PrismSupport`] that `techno_ai::building_missions` owns.
     ///
