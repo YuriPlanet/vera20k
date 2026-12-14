@@ -551,6 +551,13 @@ pub fn anim_class_roots(rules: &RuleSet) -> Vec<String> {
                 insert(name);
             }
         }
+        // Phobos `TerrainTypeExt::DestroyAnim=` constructs one of these on
+        // the lethal path, even when no other producer names the anim.
+        for terrain in rules.terrain_object_types.values() {
+            for name in &terrain.phobos_terrain_ext.destroy_anim {
+                insert(name);
+            }
+        }
     }
     for name in &rules.combat_damage.splash_list {
         insert(name);

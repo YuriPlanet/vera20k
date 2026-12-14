@@ -75,7 +75,9 @@
 //! and `InsigniaType`/`InsigniaType.WeaponN`/`InsigniaType.PassengersN`; the
 //! Ares-compatible base `Insignia`/`InsigniaFrame` keys and
 //! `Insignia.ShowEnemy` turn neither switch on), the custom ore spawners (a
-//! TerrainType's `SpawnsTiberium.*` keys), the custom harvester gather
+//! TerrainType's `SpawnsTiberium.*` keys), `IsAnimated` terrains that do not
+//! spawn Tiberium and their `AnimationLength`/`HasDamagedFrames`, and a
+//! TerrainType's `DestroyAnim`/`DestroySound`, the custom harvester gather
 //! animations (a VehicleType's `OreGathering.Anims`, `OreGathering.Tiberiums`
 //! and `OreGathering.FramesPerDir`), the custom paradrop missions (`[General]`
 //! `ParadropMission`/`AIParadropMission` and a TechnoType's nullable
@@ -110,8 +112,9 @@
 //! `AircraftDockingDir`/`AircraftDockingDirN`, an AircraftType's `LandingDir`,
 //! and `[AudioVisual] AircraftDockingDir.DefaultToPoseDir`, with a BuildingType
 //! ART override of that default), a BuildingType's `DisableDamageSound`,
-//! custom barracks exit
-//! cells (a BuildingType's `BarracksExitCell`), and the power plant
+//! custom barracks exit cells (a BuildingType's `BarracksExitCell`), building
+//! radio-link owner sync (`[General] BuildingRadioLink.SyncOwner` and a
+//! BuildingType's same key), and the power plant
 //! enhancers (a BuildingType's `PowerPlantEnhancer.*` keys and
 //! `PowerPlant.DamageFactor`,
 //! and `[AudioVisual] ShowPowerPlantEnhancerRange`), and the grinder
@@ -145,7 +148,10 @@
 //! (`[General] AllowBeaconHotKeyInSinglePlayer`/`AutoRemoveEarliestBeacon`),
 //! and the custom overpower thresholds (a BuildingType's
 //! `Overpower.KeepOnline`/`Overpower.ChargeWeapon` and a WarheadType's
-//! `ElectricAssaultLevel`). `AllowParallelAIQueues`, which Ares reads too, turns
+//! `ElectricAssaultLevel`), and the Iron Curtain / Force Shield organic
+//! outcomes, extra tint and deploy carry (`[CombatDamage]` and `[AudioVisual]`
+//! curtain keys and a TechnoType's `IronCurtain.*`/`ForceShield.*`
+//! overrides). `AllowParallelAIQueues`, which Ares reads too, turns
 //! neither switch on.
 //! A semantic `Locomotor=` alias is a Phobos input value rather than an INI
 //! key: the shared locomotor resolver notes `[Locomotor] Alias` when it selects

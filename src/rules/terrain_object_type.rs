@@ -113,6 +113,11 @@ pub struct TerrainObjectType {
     /// spawner keeps its own-cell-neighbour spread and Riparius fallback.
     #[serde(default = "PhobosSpawnsTiberium::ctor")]
     pub spawns_tiberium_ext: PhobosSpawnsTiberium,
+    /// Phobos `TerrainTypeExt`'s animated-terrain and destroy-effect fields.
+    /// Read in the same pass as `spawns_tiberium_ext`; the per-game Phobos
+    /// switch decides whether the simulation consumes them.
+    #[serde(default = "PhobosTerrainExt::ctor")]
+    pub phobos_terrain_ext: PhobosTerrainExt,
     /// TerrainType+2B8 is null after71DAF1, independently of index+298.
     /// ReadINI71DF96 and saved Load71E22D bind that index's static list.
     #[serde(default = "legacy_bound_terrain_field")]
@@ -205,6 +210,7 @@ impl TerrainObjectType {
             occupy_list_bound: read_state.has_occupy_list(),
             shape_requested: image.theater() || !image.shp_loads().is_empty(),
             spawns_tiberium_ext: PhobosSpawnsTiberium::ctor(),
+            phobos_terrain_ext: PhobosTerrainExt::ctor(),
         };
         read_state.project_into(&mut terrain, image);
         terrain
@@ -375,6 +381,70 @@ impl PhobosSpawnsTiberium {
     }
 }
 
+/// Phobos `TerrainTypeExt`'s animated-terrain and destroyed-object fields
+/// (`src/Ext/TerrainType/Body.{h,cpp}`). They are read by the same
+/// `TerrainTypeClass_LoadFromINI @ 0x0071E0A6` hook as
+/// [`PhobosSpawnsTiberium`], after the five `SpawnsTiberium.*` reads.
+/// `DestroyAnim` and `DestroySound` default to none; `AnimationLength` is
+/// `Nullable<int>` and has no value until a key names one; damaged frames
+/// default off.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub struct PhobosTerrainExt {
+    /// `DestroyAnim=`: an `AnimTypeClass*` list; Phobos chooses one entry with
+    /// `ScenarioClass::Random.RandomRanged(0, len - 1)` when the object dies.
+    pub destroy_anim: Vec<String>,
+    /// `DestroySound=`: the `VocClass` played at the object's coordinates.
+    /// `None` is Phobos' -1.
+    pub destroy_sound: Option<String>,
+    /// `AnimationLength=`: the frame value at which `TerrainClass_AI_Animated`
+    /// resets. `None` keeps the image-derived default.
+    pub animation_length: Option<i32>,
+    /// `HasDamagedFrames=`: makes the default animation length a quarter of
+    /// the image's frames instead of half. Only the length default is consumed
+    /// here; damaged-frame drawing remains a separate Phobos mechanism.
+    pub has_damaged_frames: bool,
+}
+
+impl PhobosTerrainExt {
+    /// `TerrainTypeExt`'s member initializers for these fields.
+    pub const fn ctor() -> Self {
+        Self {
+            destroy_anim: Vec::new(),
+            destroy_sound: None,
+            animation_length: None,
+            has_damaged_frames: false,
+        }
+    }
+
+    /// The reads in `TerrainTypeExt::LoadFromINI` order after the ore-spawner
+    /// block. `destroy_anim` is the already-resolved list for this pass
+    /// (`None` means the key was absent, so the retained list stays).
+    /// `find_sound` resolves a `VocClass` name without allocating; an unknown
+    /// name retains the previous reference, while an explicit blank sentinel
+    /// clears it.
+    pub fn read_pass(
+        &mut self,
+        section: &IniSection,
+        destroy_anim: Option<Vec<String>>,
+        mut find_sound: impl FnMut(&str) -> Option<String>,
+    ) {
+        crate::rules::phobos_switch::phobos_read(|| {
+            if let Some(destroy_anim) = destroy_anim {
+                self.destroy_anim = destroy_anim;
+            }
+            self.destroy_sound = section.read_phobos_index_reference(
+                "DestroySound",
+                self.destroy_sound.take(),
+                |name| find_sound(name),
+            );
+            self.has_damaged_frames =
+                section.read_bool("HasDamagedFrames", self.has_damaged_frames);
+            self.animation_length =
+                section.read_phobos_nullable_int("AnimationLength", self.animation_length);
+        });
+    }
+}
+
 /// The two relevant native inputs in one admitted TerrainTypeClass::ReadINI
 /// pass. Image is the inherited ObjectTypeClass `+0x1F8` buffer; its asset
 /// color is deferred until the existing terrain asset binding phase.
@@ -405,6 +475,8 @@ pub struct TerrainTypeReadState {
     /// per-pass retention belongs to this state, not the merged section.
     #[serde(default = "PhobosSpawnsTiberium::ctor")]
     spawns_tiberium_ext: PhobosSpawnsTiberium,
+    #[serde(default = "PhobosTerrainExt::ctor")]
+    phobos_terrain_ext: PhobosTerrainExt,
 }
 
 impl TerrainTypeReadState {
@@ -420,6 +492,7 @@ impl TerrainTypeReadState {
             is_veinhole: false,
             legal_target: false,
             spawns_tiberium_ext: PhobosSpawnsTiberium::ctor(),
+            phobos_terrain_ext: PhobosTerrainExt::ctor(),
         }
     }
 
@@ -498,15 +571,25 @@ impl TerrainTypeReadState {
         terrain
             .spawns_tiberium_ext
             .clone_from(&self.spawns_tiberium_ext);
+        terrain
+            .phobos_terrain_ext
+            .clone_from(&self.phobos_terrain_ext);
     }
 
     /// The `TerrainTypeExt::LoadFromINI @ 0x0071E0A6` half of this ReadINI pass.
+    /// `destroy_anim` is resolved once by the caller from this pass's
+    /// `DestroyAnim=` list so the extension retains it with the same per-pass
+    /// order as the other fields.
     pub(crate) fn read_phobos_pass(
         &mut self,
         section: &crate::rules::ini_parser::IniSection,
         find_particle: impl FnMut(&str) -> Option<String>,
+        destroy_anim: Option<Vec<String>>,
+        find_sound: impl FnMut(&str) -> Option<String>,
     ) {
         self.spawns_tiberium_ext.read_pass(section, find_particle);
+        self.phobos_terrain_ext
+            .read_pass(section, destroy_anim, find_sound);
     }
 
     fn has_occupy_list(&self) -> bool {

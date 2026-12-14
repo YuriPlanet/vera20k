@@ -146,7 +146,11 @@ impl TerrainAssetCatalog {
             // VERA-only (docs/en/picture-model-art.md): a type whose art declares
             // `Picture=` counts the picture's frames; its SHP is never opened.
             let picture = terrain.declared_picture(art);
-            let spawner = terrain.spawns_tiberium && terrain.is_animated;
+            // Phobos `AnimationLength` also reads image frames for an
+            // `IsAnimated` type that does not spawn Tiberium. Bind that count
+            // for every animated type so the simulation's default half or
+            // damaged-frame quarter is available when the switch is on.
+            let animated = terrain.is_animated;
             let frame_count = |bytes: &[u8]| ShpFile::frame_count_from_bytes(bytes).ok();
             let count = match picture {
                 Some((section, decl)) => {
@@ -154,9 +158,7 @@ impl TerrainAssetCatalog {
                     let count = facts
                         .as_ref()
                         .map(|facts| facts.frames.clamp(0, i32::from(u16::MAX)) as u16);
-                    // Only a spawner's frame count reaches the simulation:
-                    // named when it is not the retail SHP's.
-                    if spawner {
+                    if animated {
                         folder.note_stand_in(
                             facts.as_ref().map_or(&decl.file, |facts| &facts.file),
                             count,
@@ -168,8 +170,8 @@ impl TerrainAssetCatalog {
                     count
                 }
                 None => {
-                    // Only a spawner's frame count reaches the simulation.
-                    let bytes = if spawner {
+                    // An animated type's frame count reaches the simulation.
+                    let bytes = if animated {
                         folder.read_noting(&filename, frame_count, &mut catalog.folder_files)
                     } else {
                         asset_manager.get_ref(&filename)
@@ -177,9 +179,9 @@ impl TerrainAssetCatalog {
                     bytes.and_then(frame_count)
                 }
             };
-            if spawner && count.is_none() {
+            if animated && count.is_none() {
                 log::warn!(
-                    "Terrain spawner [{name}] has no valid SHP {filename}; no validated midpoint is available"
+                    "Animated terrain [{name}] has no valid SHP {filename}; no validated animation length is available"
                 );
             }
             catalog.bindings.insert(
@@ -189,7 +191,7 @@ impl TerrainAssetCatalog {
                         && terrain.shape_requested()
                         && (phase == TerrainAssetLoadPhase::Fresh || terrain.uses_theater_shape()))
                     .then_some(filename),
-                    frame_count: spawner.then_some(count).flatten(),
+                    frame_count: animated.then_some(count).flatten(),
                 },
             );
         }

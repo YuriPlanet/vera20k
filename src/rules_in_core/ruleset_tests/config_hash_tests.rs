@@ -866,6 +866,75 @@ fn simulation_config_hash_covers_phobos_infantry_auto_deploy() {
     );
 }
 
+#[test]
+fn simulation_config_hash_covers_phobos_curtain_settings() {
+    let make = |combat: &str, audio: &str, infantry: &str| {
+        RuleSet::from_ini(&IniFile::from_str(&format!(
+            "[General]\nPhobos=yes\n[CombatDamage]\n{combat}[AudioVisual]\n{audio}\
+             [InfantryTypes]\n0=GI\n[GI]\nStrength=100\n{infantry}"
+        )))
+        .unwrap()
+    };
+    let base = make("", "", "");
+    let mut effect = make("IronCurtain.EffectOnOrganics=ignore\n", "", "");
+    effect.source_ini_hash = base.source_ini_hash;
+    assert!(effect.phobos(), "the key turns Phobos on");
+    assert_eq!(
+        effect.invulnerability_globals.iron_curtain.effect_on_organics,
+        crate::rules::invulnerability_rules::IronCurtainEffect::Ignore,
+        "the global key is parsed"
+    );
+    assert_ne!(
+        base.simulation_config_hash(),
+        effect.simulation_config_hash(),
+        "an organic effect changes the simulation config"
+    );
+
+    let mut tint = make("", "IronCurtain.ExtraTintIntensity=0.4\n", "");
+    tint.source_ini_hash = base.source_ini_hash;
+    assert_ne!(
+        base.simulation_config_hash(),
+        tint.simulation_config_hash(),
+        "the extra tint changes the presentation config"
+    );
+
+    let mut carry = make("ForceShield.KeptOnDeploy=no\n", "", "");
+    carry.source_ini_hash = base.source_ini_hash;
+    assert_ne!(
+        base.simulation_config_hash(),
+        carry.simulation_config_hash(),
+        "the deploy carry global changes the conversion config"
+    );
+
+    let mut same = make(
+        "IronCurtain.EffectOnOrganics=ignore\n",
+        "",
+        "IronCurtain.Effect=ignore\n",
+    );
+    same.source_ini_hash = effect.source_ini_hash;
+    assert_eq!(
+        effect.simulation_config_hash(),
+        same.simulation_config_hash(),
+        "an explicit type value equal to the global is not a difference"
+    );
+
+    let stock = RuleSet::from_ini(&IniFile::from_str(
+        "[InfantryTypes]\n0=GI\n[GI]\nStrength=100\n",
+    ))
+    .unwrap();
+    let mut stock_changed = stock.clone();
+    stock_changed
+        .invulnerability_globals
+        .iron_curtain
+        .kept_on_deploy = false;
+    stock_changed.source_ini_hash = stock.source_ini_hash;
+    assert_eq!(
+        stock.simulation_config_hash(),
+        stock_changed.simulation_config_hash(),
+        "without Phobos the curtain settings are inert"
+    );
+}
+
 #[cfg(feature = "phobos")]
 #[test]
 fn simulation_config_hash_covers_warhead_jumpjet_overrides() {
@@ -1660,6 +1729,57 @@ fn simulation_config_hash_covers_phobos_barracks_exit_cells() {
         off_hash,
         off.simulation_config_hash(),
         "with Phobos off the stock exit search ignores the key"
+    );
+}
+
+#[test]
+fn simulation_config_hash_covers_building_radio_link_sync_owner() {
+    let make = || {
+        RuleSet::from_ini(&IniFile::from_str(
+            "[General]\nPhobos=yes\n[BuildingTypes]\n0=BARR\n[BARR]\nStrength=1000\n",
+        ))
+        .expect("building radio-link rules")
+    };
+    let base = make();
+    let mut global_off = make();
+    global_off.general.phobos_building_radio_link_sync_owner = false;
+    assert_eq!(base.source_ini_hash(), global_off.source_ini_hash());
+    assert_ne!(
+        base.simulation_config_hash(),
+        global_off.simulation_config_hash(),
+        "the global owner-sync switch enters the Phobos identity"
+    );
+
+    let mut off = make();
+    off.set_phobos_for_test(false);
+    let off_hash = off.simulation_config_hash();
+    off.general.phobos_building_radio_link_sync_owner = false;
+    assert_eq!(
+        off_hash,
+        off.simulation_config_hash(),
+        "with Phobos off the stock owner sync ignores the key"
+    );
+
+    let mut type_only = make();
+    type_only
+        .object_mut_for_test("BARR")
+        .expect("BARR")
+        .phobos_building_radio_link_sync_owner = Some(false);
+    assert_ne!(
+        base.simulation_config_hash(),
+        type_only.simulation_config_hash(),
+        "a BuildingType-only false override enters the Phobos identity"
+    );
+
+    let mut type_stock = make();
+    type_stock
+        .object_mut_for_test("BARR")
+        .expect("BARR")
+        .phobos_building_radio_link_sync_owner = Some(true);
+    assert_eq!(
+        base.simulation_config_hash(),
+        type_stock.simulation_config_hash(),
+        "an explicit true override leaves the stock identity unchanged"
     );
 }
 

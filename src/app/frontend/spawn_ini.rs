@@ -1,11 +1,7 @@
-//! Offline adapter for the CnCNet client/spawner launch contract.
+//! Parser and adapter for the `-SPAWN` (`spawn.ini`) launch contract.
 //!
-//! Input names/defaults come from CnCNet `yrpp-spawner`
-//! `src/Spawner/Spawner.Config.{h,cpp}` (main), not VERA's lobby defaults:
-//! https://github.com/CnCNet/yrpp-spawner/tree/main/src/Spawner
-//! Slot ordering and campaign difficulty come from `xna-cncnet-client` (develop),
-//! `GameLobbyBase.WriteSpawnIni` and `CampaignSelector.LaunchMission`:
-//! https://github.com/CnCNet/xna-cncnet-client/tree/develop/DXMainClient/DXGUI
+//! Input keys, defaults, slot ordering, and campaign difficulty follow the
+//! external `spawn.ini` spawner format rather than VERA's lobby defaults.
 //!
 //! This boundary admits one local human in any row of the MPModesMD.ini the
 //! game loaded, network launches in the stock YR modes, and stock YR
@@ -361,10 +357,10 @@ impl CampaignSpawn {
             );
             (index, None, None)
         } else {
-            // CnCNet/yrpp-spawner de64f070, Spawner.cpp327 passes
-            // StartScenario(ScenarioName,1,0). Original683AB0 keeps index 0
-            // independently of the explicit filename, Side and CampaignID.
-            // This includes a launcher's generated spawnmap.ini beside spawn.ini.
+            // External spawners start the explicit scenario name directly
+            // while keeping campaign record 0 independent of filename, Side
+            // and CampaignID. This includes a launcher's generated
+            // spawnmap.ini beside spawn.ini.
             (0, Some(self.scenario.as_str()), self.scenario_directory)
         };
         crate::app::match_bootstrap::prepare_campaign_startup_at_index(
@@ -406,7 +402,7 @@ impl SpawnRequest {
         // The client writes UTF-8 and the Spawner explicitly decodes player
         // names as UTF-8. Retail IniFile::from_bytes instead widens bytes.
         let text = crate::util::file_system::read_to_string(path)
-            .with_context(|| format!("cannot read CnCNet launch file {}", path.display()))?;
+            .with_context(|| format!("cannot read spawn launch file {}", path.display()))?;
         // The browser's in-memory paths are rooted already, and
         // `std::path::absolute` is unsupported on wasm32-unknown-unknown
         // (where `is_absolute` also requires a Windows-style prefix).
@@ -423,7 +419,7 @@ impl SpawnRequest {
             (peek_ra2_room(&text, directory), transport)
         };
         let mut request = Self::parse_for_edition(&text, ra2_room, read_transport)
-            .with_context(|| format!("invalid CnCNet launch file {}", path.display()))?;
+            .with_context(|| format!("invalid spawn launch file {}", path.display()))?;
         if let Some(file) = request.room_file.take() {
             let SpawnGame::Network(network) = &mut request.game else {
                 unreachable!("[Relay] makes a network launch");
@@ -602,7 +598,7 @@ impl SpawnRequest {
         );
         ensure!(
             !boolean(settings, "LoadSaveGame", false)?,
-            "CnCNet/native saved games are unsupported"
+            "external/native saved games are unsupported"
         );
         ensure!(
             !boolean(settings, "ReadMissionSection", false)?,
@@ -1707,9 +1703,9 @@ fn integer(section: &IniSection, key: &str, default: i32) -> Result<i32> {
 }
 
 #[cfg(all(test, tests_app_services))]
-#[path = "cncnet_spawn_tests.rs"]
+#[path = "spawn_ini_tests.rs"]
 mod tests;
 
 #[cfg(all(test, tests_app_services))]
-#[path = "cncnet_campaign_spawn_tests.rs"]
+#[path = "campaign_spawn_tests.rs"]
 mod campaign_tests;

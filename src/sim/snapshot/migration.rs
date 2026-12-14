@@ -397,6 +397,17 @@ pub(super) const AI_BUILDING_QUEUE_FIELDS: (&str, &[&str]) = (
 // refund accumulator on every building. Every earlier writer lacks the field,
 // so a converted building starts with both at zero.
 const PHOBOS_GRINDING_EXTRAS: u32 = 0xDB84_1A32;
+// The terrain-animation writer stores Phobos' TerrainType extension in the
+// retained read state and each live animation's explicit length and damaged-frame
+// flag. Every earlier writer lacks both: a converted type keeps the constructor
+// (no custom destroy animation/sound, no explicit length, no damaged frames),
+// and a converted animation keeps the image-derived defaults.
+const PHOBOS_TERRAIN_ANIMATION: u32 = 0xC3DE_F3C1;
+const TERRAIN_EXTENSION_FIELDS: (&str, &[&str]) = ("TerrainTypeReadState", &["phobos_terrain_ext"]);
+const TERRAIN_ANIMATION_STATE_FIELDS: (&str, &[&str]) = (
+    "TerrainAnimationState",
+    &["animation_length", "has_damaged_frames"],
+);
 pub(super) const GRINDING_WEAPON_FIELD: (&str, &[&str]) = ("BuildingPart", &["grinding_weapon"]);
 /// `GrindingWeaponState::default()` as the codec writes it: i64 0, i32 0.
 const GRINDING_WEAPON_ZERO: &[u8] = &[0; 12];
@@ -513,7 +524,7 @@ pub fn supports(header: &GameSnapshotHeader) -> bool {
         && previous_layout(header.layout).is_some()
         && header.compatibility().matches_build()
         && SNAPSHOT_ENVELOPE_VERSION == MIGRATION_ENVELOPE_VERSION
-        && snapshot_layout() == PHOBOS_GRINDING_EXTRAS
+        && snapshot_layout() == PHOBOS_TERRAIN_ANIMATION
 }
 
 pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
@@ -2537,7 +2548,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
         | MOVE_TOGETHER
         | ADAPTIVE_COMMANDER
         | AI_BUILDING_QUEUE
-        | CLASSIFIED_CAMEOS => &[],
+        | CLASSIFIED_CAMEOS
+        | PHOBOS_GRINDING_EXTRAS => &[],
         _ => return None,
     };
     // The PipScale writer already has the spawner and weed-storage fields;
@@ -2725,7 +2737,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
         ]
     } else if matches!(
         source,
-        ADAPTIVE_COMMANDER | AI_BUILDING_QUEUE | CLASSIFIED_CAMEOS
+        ADAPTIVE_COMMANDER | AI_BUILDING_QUEUE | CLASSIFIED_CAMEOS | PHOBOS_GRINDING_EXTRAS
     ) {
         &[]
     } else {
@@ -2742,10 +2754,21 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
         ]
     };
     let always_absent_fields: &'static [(&'static str, &'static [&'static str])] =
-        if matches!(source, AI_BUILDING_QUEUE | CLASSIFIED_CAMEOS) {
-            &[GRINDING_WEAPON_FIELD]
+        if source == PHOBOS_GRINDING_EXTRAS {
+            &[TERRAIN_EXTENSION_FIELDS, TERRAIN_ANIMATION_STATE_FIELDS]
+        } else if matches!(source, AI_BUILDING_QUEUE | CLASSIFIED_CAMEOS) {
+            &[
+                GRINDING_WEAPON_FIELD,
+                TERRAIN_EXTENSION_FIELDS,
+                TERRAIN_ANIMATION_STATE_FIELDS,
+            ]
         } else {
-            &[AI_BUILDING_QUEUE_FIELDS, GRINDING_WEAPON_FIELD]
+            &[
+                AI_BUILDING_QUEUE_FIELDS,
+                GRINDING_WEAPON_FIELD,
+                TERRAIN_EXTENSION_FIELDS,
+                TERRAIN_ANIMATION_STATE_FIELDS,
+            ]
         };
     Some(save_codec::PreviousLayout {
         absent_fields,
@@ -2843,7 +2866,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             | MOVE_TOGETHER
             | ADAPTIVE_COMMANDER
             | AI_BUILDING_QUEUE
-            | CLASSIFIED_CAMEOS => &[],
+            | CLASSIFIED_CAMEOS
+            | PHOBOS_GRINDING_EXTRAS => &[],
             _ => &[(
                 "GameEntity",
                 &[
@@ -2909,7 +2933,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             | ASTAR_CORRIDOR
             | MOVE_TOGETHER => BEFORE_ADAPTIVE,
             ADAPTIVE_COMMANDER | AI_BUILDING_QUEUE => BEFORE_CLASSIFIED_CAMEOS,
-            CLASSIFIED_CAMEOS => &[],
+            CLASSIFIED_CAMEOS | PHOBOS_GRINDING_EXTRAS => &[],
             _ => &[
                 ("WeaponSlot", "BunkerAir"),
                 ADAPTIVE_PROFILE,
@@ -2939,7 +2963,8 @@ pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
     crate::sim::game_entity::clear_legacy_miner_decode();
     crate::sim::game_entity::clear_legacy_slave_manager_decode();
     let target = snapshot_layout();
-    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || target != PHOBOS_GRINDING_EXTRAS {
+    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || target != PHOBOS_TERRAIN_ANIMATION
+    {
         return Err(MigrationError::UnsupportedTarget(target));
     }
 
@@ -3076,7 +3101,7 @@ pub fn migrate_named(mut bytes: Vec<u8>, description: &str) -> Result<Vec<u8>, M
         let preamble = GameSnapshot::read_preamble(&bytes)?;
         GameSnapshot::validate_version(preamble.envelope_version)?;
         if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-            || snapshot_layout() != PHOBOS_GRINDING_EXTRAS
+            || snapshot_layout() != PHOBOS_TERRAIN_ANIMATION
         {
             return Err(MigrationError::UnsupportedTarget(snapshot_layout()));
         }
@@ -3181,7 +3206,12 @@ mod tests {
 
     #[test]
     fn the_current_writer_layout_is_the_audited_migration_target() {
-        assert_eq!(snapshot_layout(), PHOBOS_GRINDING_EXTRAS);
+        assert_eq!(snapshot_layout(), PHOBOS_TERRAIN_ANIMATION);
+        let previous = previous_layout(PHOBOS_GRINDING_EXTRAS).expect("the grinder-extras writer");
+        assert_eq!(
+            previous.always_absent_fields,
+            &[TERRAIN_EXTENSION_FIELDS, TERRAIN_ANIMATION_STATE_FIELDS]
+        );
     }
 
     #[test]
@@ -3189,7 +3219,14 @@ mod tests {
         let previous = previous_layout(CLASSIFIED_CAMEOS).expect("the classified-cameos writer");
         assert!(previous.absent_fields.is_empty());
         assert!(previous.common_absent_fields.is_empty());
-        assert_eq!(previous.always_absent_fields, &[GRINDING_WEAPON_FIELD]);
+        assert_eq!(
+            previous.always_absent_fields,
+            &[
+                GRINDING_WEAPON_FIELD,
+                TERRAIN_EXTENSION_FIELDS,
+                TERRAIN_ANIMATION_STATE_FIELDS,
+            ]
+        );
         assert!(previous.removed_fields.is_empty());
         assert!(previous.absent_variants.is_empty());
 
@@ -3199,7 +3236,7 @@ mod tests {
         let converted = migrate_named(source, "converted").unwrap();
         assert_eq!(
             GameSnapshot::read_header(&converted).unwrap().layout,
-            PHOBOS_GRINDING_EXTRAS
+            PHOBOS_TERRAIN_ANIMATION
         );
     }
 
@@ -3209,7 +3246,12 @@ mod tests {
         assert_eq!(previous.absent_fields, &[]);
         assert_eq!(
             previous.always_absent_fields,
-            &[AI_BUILDING_QUEUE_FIELDS, GRINDING_WEAPON_FIELD]
+            &[
+                AI_BUILDING_QUEUE_FIELDS,
+                GRINDING_WEAPON_FIELD,
+                TERRAIN_EXTENSION_FIELDS,
+                TERRAIN_ANIMATION_STATE_FIELDS,
+            ]
         );
         assert!(previous.removed_fields.is_empty());
         assert_eq!(previous.absent_variants, BEFORE_CLASSIFIED_CAMEOS);
@@ -3227,7 +3269,11 @@ mod tests {
         assert!(previous.removed_fields.is_empty());
         assert_eq!(
             previous.always_absent_fields,
-            &[GRINDING_WEAPON_FIELD]
+            &[
+                GRINDING_WEAPON_FIELD,
+                TERRAIN_EXTENSION_FIELDS,
+                TERRAIN_ANIMATION_STATE_FIELDS,
+            ]
         );
         assert_eq!(previous.absent_variants, BEFORE_CLASSIFIED_CAMEOS);
         let id = crate::sim::intern::InternedId::default();
@@ -3263,14 +3309,9 @@ mod tests {
                 "tools/save_compatibility/fixtures/ai-building-queue.sav",
             )
             .to_vec();
-            let original = bytes.clone();
             migrate(&mut bytes).unwrap();
             let header = GameSnapshot::read_header(&bytes).unwrap();
-            assert_eq!(header.layout, PHOBOS_GRINDING_EXTRAS);
-            // Only the envelope layout changes on the immediately prior writer.
-            let preamble = GameSnapshot::read_preamble(&bytes).unwrap();
-            let start = save_codec::serialize(&preamble).unwrap().len();
-            assert_eq!(bytes[start..], original[start..]);
+            assert_eq!(header.layout, PHOBOS_TERRAIN_ANIMATION);
             GameSnapshot::load_with_resources(&bytes).unwrap();
         });
     }
@@ -3290,7 +3331,14 @@ mod tests {
         let previous = previous_layout(AI_BUILDING_QUEUE).expect("the AI-queue writer");
         assert_eq!(previous.absent_fields, &[]);
         assert_eq!(previous.common_absent_fields, &[]);
-        assert_eq!(previous.always_absent_fields, &[GRINDING_WEAPON_FIELD]);
+        assert_eq!(
+            previous.always_absent_fields,
+            &[
+                GRINDING_WEAPON_FIELD,
+                TERRAIN_EXTENSION_FIELDS,
+                TERRAIN_ANIMATION_STATE_FIELDS,
+            ]
+        );
         assert_eq!(
             save_codec::serialize(&GrindingWeaponStateProbe::default()).unwrap(),
             GRINDING_WEAPON_ZERO
@@ -3365,7 +3413,7 @@ mod tests {
             migrate(&mut current).unwrap();
             assert_eq!(
                 GameSnapshot::read_preamble(&current).unwrap().layout,
-                PHOBOS_GRINDING_EXTRAS
+                PHOBOS_TERRAIN_ANIMATION
             );
             let _: GameSnapshot = save_codec::deserialize(&current).unwrap();
             GameSnapshot::load_with_resources(&current).unwrap();
@@ -3709,8 +3757,13 @@ mod tests {
         let (_decoded, rest): (crate::rules::terrain_object_type::TerrainTypeReadState, _) =
             save_codec::deserialize_previous(&old, previous, &mut missing).unwrap();
         assert!(rest.is_empty());
-        assert_eq!(missing.len(), 1, "only the appended extension is absent");
+        assert_eq!(
+            missing.len(),
+            2,
+            "only the appended terrain extensions are absent"
+        );
         assert_eq!(missing[0].1, PHOBOS_SPAWNER_CTOR);
+        assert!(missing[1].1.iter().all(|&byte| byte == 0));
     }
 
     #[test]
@@ -4731,7 +4784,7 @@ mod tests {
             let mut updated = original.to_vec();
             migrate(&mut updated).unwrap();
             let migrated = GameSnapshot::read_preamble(&updated).unwrap();
-            assert_eq!(migrated.layout, PHOBOS_GRINDING_EXTRAS);
+            assert_eq!(migrated.layout, PHOBOS_TERRAIN_ANIMATION);
             GameSnapshot::load_with_resources(&updated).unwrap();
         });
     }
@@ -4823,7 +4876,7 @@ mod tests {
         let error = migrate(&mut bytes).unwrap_err();
         assert_eq!(bytes, original);
         if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-            || snapshot_layout() != PHOBOS_GRINDING_EXTRAS
+            || snapshot_layout() != PHOBOS_TERRAIN_ANIMATION
         {
             assert!(matches!(error, MigrationError::UnsupportedTarget(_)));
             return;
