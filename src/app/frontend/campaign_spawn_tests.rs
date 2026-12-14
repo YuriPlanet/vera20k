@@ -56,10 +56,10 @@ FinalMovie=END1
 ";
 
 #[test]
-fn cncnet_campaign_spawn_explicit_scenario_keeps_first_record_and_physical_identity() {
+fn campaign_spawn_explicit_scenario_keeps_first_record_and_physical_identity() {
     use crate::map::source::test_support::TestDirectory;
     let catalog = catalog(CUSTOM_CATALOG);
-    let client = TestDirectory::new("cncnet-explicit-campaign");
+    let client = TestDirectory::new("spawn-explicit-campaign");
     for scenario in ["other.Map", "second.Map"] {
         client.write(scenario, b"synthetic path identity fixture");
         for side in [0, 1, 2, 3, 255] {
@@ -283,7 +283,7 @@ fn restored_external_source_survives_a_disabled_record_and_a_same_named_package_
 }
 
 #[test]
-fn cncnet_campaign_spawn_native_start_prefix_keeps_filename_index_and_cd_independent() {
+fn campaign_spawn_native_start_prefix_keeps_filename_index_and_cd_independent() {
     let native: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
         "tools/input_oracle/campaign_start_prefix.json",
     ))
@@ -325,7 +325,7 @@ fn cncnet_campaign_spawn_native_start_prefix_keeps_filename_index_and_cd_indepen
 }
 
 #[test]
-fn cncnet_campaign_spawn_keeps_ordinary_named_menu_selection() {
+fn campaign_spawn_keeps_ordinary_named_menu_selection() {
     let catalog = catalog(CUSTOM_CATALOG);
     let mut clock = CountingClock::default();
     let startup = crate::app::match_bootstrap::prepare_campaign_startup(
@@ -339,7 +339,7 @@ fn cncnet_campaign_spawn_keeps_ordinary_named_menu_selection() {
 }
 
 #[test]
-fn cncnet_campaign_spawn_empty_catalog_fails_before_seed() {
+fn campaign_spawn_empty_catalog_fails_before_seed() {
     let catalog = CampaignRegistry::default();
     for side in [0, 1, 2, 3] {
         let parsed = SpawnRequest::parse(&format!(
@@ -364,7 +364,7 @@ fn cncnet_campaign_spawn_empty_catalog_fails_before_seed() {
 }
 
 #[test]
-fn cncnet_campaign_spawn_unlisted_body_does_not_repair_the_native_catalog() {
+fn campaign_spawn_unlisted_body_does_not_repair_the_native_catalog() {
     let catalog = catalog(
         "[Battles]\n0=FIRST\n1=BROKEN\n[FIRST]\nCD=2\nScenario=FIRST.MAP\n[TYPO]\nScenario=OTHER.MAP\n",
     );

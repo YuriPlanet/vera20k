@@ -5,7 +5,7 @@
 use vera20k_wasm_ext::{DOMAIN_ALL, Status};
 
 use super::tests::{ext_hash, install, mem_i32, mem_i64, prop, saved_and_loaded, vars_section};
-use super::{ACTION_ADD_MONEY, ModuleSource, PreparedExtModules, house_ref};
+use super::{ACTION_ADD_MONEY, BotHelp, ModuleSource, PreparedExtModules, house_ref};
 use crate::headless_scenario::HeadlessScenario;
 use crate::skirmish_launch::{AiDifficulty, BotSeat, LaunchCountry};
 
@@ -234,6 +234,19 @@ fn two_bots_each_play_their_own_seat() {
         );
         assert_eq!(scene.sim().ext_modules().claims().mask(own), DOMAIN_ALL);
     }
+    // What each bot did for its own house: the calls on it that returned
+    // `Ok` (`IgnorePrerequisites` and `InstantProduction` twice, `AddMoney`
+    // once), none of the refused ones.
+    let help = BotHelp {
+        add_money: 1,
+        add_money_credits: BONUS,
+        ignore_prerequisites: 2,
+        instant_production: 2,
+    };
+    assert_eq!(
+        scene.sim().ext_modules().bot_help(),
+        [(ModuleSource::Bot(1), help), (ModuleSource::Bot(2), help)]
+    );
 
     let loaded = saved_and_loaded(&scene);
     assert_eq!(ext_hash(&loaded), ext_hash(&scene));

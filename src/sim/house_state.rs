@@ -1764,6 +1764,19 @@ impl HouseState {
                 .is_some_and(|tuning| tuning.smart_macro)
     }
 
+    /// Whether VERA AI's commander leaves tank bunkers (`Bunker=`) out of
+    /// its base defenses (`SkipTankBunkers=`).
+    pub(crate) fn commander_skips_tank_bunkers(
+        &self,
+        rules: &crate::rules::ruleset::RuleSet,
+    ) -> bool {
+        self.plays_commander()
+            && self
+                .ai_rules(rules)
+                .vera_brain_tuning()
+                .is_some_and(|tuning| tuning.skip_tank_bunkers)
+    }
+
     /// Whether VERA AI's commander expands with MCVs, relocates MCVs to reach
     /// water for a Naval Yard, and selects among all live Construction Yards
     /// when placing Naval Yards and expansion Refineries.

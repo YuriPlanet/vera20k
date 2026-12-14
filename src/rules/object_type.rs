@@ -1198,7 +1198,6 @@ pub struct ObjectType {
     pub phobos_passengers_by_size: bool,
     /// Phobos `TechnoTypeExt` Iron Curtain / Force Shield overrides
     /// (`IronCurtain.*`, `ForceShield.*`).
-    #[cfg(feature = "phobos")]
     pub phobos_invulnerability: crate::rules::invulnerability_rules::PhobosInvulnerability,
     /// Rules LeptonMindControlOffset: Type+3DC ctor710D28=70, read714145.
     pub lepton_mind_control_offset: i32,
@@ -1491,6 +1490,23 @@ pub struct ObjectType {
     /// Whether the turret anim is a VXL model (TurretAnimIsVoxel=, default false).
     /// When false, the TurretAnim is an SHP animation in the building's slot 9.
     pub turret_anim_is_voxel: bool,
+    /// Phobos `TurretAnim.IdleFrames` (`BuildingTypeExt`): idle frames per
+    /// facing. Default 1; `0` skips the idle block.
+    pub turret_anim_idle_frames: i32,
+    /// Phobos `TurretAnim.LowPowerIdleFrames`: low-power idle frames per
+    /// facing. Default 0; `0` falls back to the idle block.
+    pub turret_anim_low_power_idle_frames: i32,
+    /// Phobos `TurretAnim.FiringFrames`: firing frames per facing. Default 0.
+    pub turret_anim_firing_frames: i32,
+    /// Phobos `TurretAnim.LowPowerFiringFrames`: low-power firing frames per
+    /// facing. Default 0.
+    pub turret_anim_low_power_firing_frames: i32,
+    /// Phobos `TurretAnim.IdleRate`: idle animation frame delay in game
+    /// frames. Default 1.
+    pub turret_anim_idle_rate: i32,
+    /// Phobos `TurretAnim.FiringRate`: firing animation frame delay in game
+    /// frames. Default 1.
+    pub turret_anim_firing_rate: i32,
     /// Pixel X offset for building turret placement (TurretAnimX=).
     pub turret_anim_x: i32,
     /// Pixel Y offset for building turret placement (TurretAnimY=).
@@ -2397,6 +2413,12 @@ pub struct ObjectType {
     /// selected dock, and Jumpjet State 1 (`0x54BC99`) treats the building as a
     /// factory even without the stock factory flags.
     pub phobos_barracks_exit_cell: Option<[i32; 2]>,
+    /// Phobos `BuildingTypeExt::BuildingRadioLink_SyncOwner=`
+    /// (`Ext/BuildingType/Body.cpp:730`): `Nullable<bool>`; `None` inherits
+    /// `[General] BuildingRadioLink.SyncOwner`. `false` makes the
+    /// `BuildingClass::SetOwiningHouse` hook (`0x4485DB`, skip `0x4486C8`)
+    /// leave a ROGER contact in place, then continue with the next contact.
+    pub phobos_building_radio_link_sync_owner: Option<bool>,
 
     // -- Cursor / interaction capability flags --
     // These drive which cursor is shown when hovering this unit/building.

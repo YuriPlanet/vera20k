@@ -4360,6 +4360,7 @@ dependencies = [
  "vera20k-sim-ext",
  "vera20k-skirmish-launch",
  "vera20k-util",
+ "wat",
  "windows-sys 0.61.2",
 ]
 

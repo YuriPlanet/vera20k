@@ -1,10 +1,9 @@
-//! Read portable CnCNet client catalogs without running their launcher.
+//! Read portable external client catalogs without running their launcher.
 //!
-//! Source: https://github.com/CnCNet/xna-cncnet-client/tree/develop/DXMainClient/Domain/Multiplayer
-//! MapLoader.cs (LoadMultiMapsAsync/LoadGameModes), GameMode.cs (Initialize/
-//! GetMapRulesIniFiles), Map.cs, and GameModeMapBase.cs. These UTF-8 client metadata
-//! files are not gamemd INIs; their plural GameModes and relative paths are
-//! interpreted here, before the existing game readers consume selected files.
+//! These UTF-8 client metadata files (`ClientDefinitions.ini`, `MPMaps.ini`,
+//! `BattleFS.ini`, etc.) are not gamemd INIs; their plural GameModes and
+//! relative paths are interpreted here, before the existing game readers
+//! consume selected files.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -28,12 +27,8 @@ pub enum ResourceDlls {
 }
 
 impl ResourceDlls {
-    // ClientConfiguration.GetGameExecutableName and GameProcessLogic.StartGameProcess:
-    // https://github.com/CnCNet/xna-cncnet-client/blob/6bc55d45/ClientGUI/GameProcessLogic.cs#L74-L89
     // With a separate launcher, the quoted game name comes before any extra
-    // arguments. Syringe reads include flags only before that first quote:
-    // https://github.com/CnCNet/Syringe/blob/9559f7df/Support.h#L24-L46
-    // https://github.com/CnCNet/Syringe/blob/9559f7df/SyringeDebugger.h#L28-L50
+    // arguments. Syringe reads include flags only before that first quote.
     fn from_launch(ini: &ClientIni) -> Self {
         let game = ini.value("Settings", "GameExecutableNames");
         let wrapper = ini.value("Settings", "GameLauncherExecutableName");
@@ -287,9 +282,8 @@ fn theme_entry(value: &str) -> Option<(&str, &str)> {
 }
 
 fn selected_theme_dir<'a>(root: &Path, definitions: &'a ClientIni) -> Option<&'a str> {
-    // CnCNet ClientConfiguration.cs and UserINISettings.cs: [Themes] lists
-    // name,directory pairs. The user's Theme defaults to entry 0.
-    // https://github.com/CnCNet/xna-cncnet-client/tree/0ebe0d60/ClientCore
+    // Client theme catalog: [Themes] lists name,directory pairs. The user's
+    // Theme defaults to entry 0.
     let settings_file = definitions
         .value("Settings", "SettingsFile")
         .unwrap_or("Settings.ini");

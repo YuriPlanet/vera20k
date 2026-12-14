@@ -268,6 +268,8 @@ let _ = set(me(), Prop::ControlDomains, 15 & !SUPER_WEAPONS);
 
 再写 15 就能拿回来。其他模块不能认领你阵营的领域，你也不能认领别的阵营的。
 
+命令工程师占领或命令 C4 单位安放炸药时，要保留 `Forces`。没有它，游戏的 AI 会在单位出发前把它派去 Hunt。
+
 ## 9. 不超出预算
 
 每个机器人的预算都一样：每帧 500,000 次运算，32 MiB 内存。搜索和读取都要花运算；一次调用用完预算或者陷入陷阱的机器人会被停止（第 12 节）。
@@ -345,6 +347,27 @@ vera20k-play --map Dustbowl.mmx --opponents 2 --spectate \
 ```
 
 在标准输入里发送 `{"cmd":"tick","ticks":4096}` 行；只剩一个机器人时，最后的回答是带 `match_ended` 的 `finished`。用同样的种子跑两次，`state_hash` 一样。如果不一样，说明机器人不具备确定性。
+
+**批量对局和报告。** `sim-bench` 不开窗口、不用输入就能打完一整局遭遇战，速度只受机器限制，适合评估和回归测试。它的 `--bot N=FILE` 让机器人操控第 N 个电脑阵营（从 1 开始），可以重复以安排多个座位；和 `vera20k-play` 一样，所有机器人文件必须在同一个文件夹里。在 VERA20K 源码里编译优化版本；它从 `--ra2-dir` 或 `RA2_DIR` 读取游戏文件：
+
+```sh
+python3 -m tools.cargo_run -- build --profile fast -p vera20k-core --bin sim-bench
+sim_bench="$(python3 -m tools.cargo_run --resolve sim-bench --profile fast)"
+"$sim_bench" --map amazon.mmx --scenario skirmish --computers 2 \
+  --bot 1=bots/first-bot.wasm --seed 1 --ticks 3000
+```
+
+这里电脑 2 由游戏 AI 操控；加上 `--bot 2=bots/rival.wasm` 就是机器人对机器人。要打完整局，加上 `--watchers 1`（对局分出胜负时结束运行）和更大的 `--ticks`，例如 40000。座位的 `--difficulty` 决定机器人停止后由哪种 AI 接管。每条日志在它所在的帧之后输出为 `module_log tick=N ...`，除非一帧里超过 256 行，否则不会丢失；每个机器人座位在运行结束时输出两行：
+
+```text
+bot seat=1 house=Computer1 launch_seat=2 file=first-bot.wasm sha256=<64 位十六进制> stopped=no stop_tick=- frames=3000 ops_p50=67 ops_p99=1550 ops_max=15786 domains=0xf domains_seen=0xf reason=-
+bot_audit seat=1 add_money=0 add_money_credits=0 ignore_prerequisites=0 instant_production=0 ignore_prerequisites_end=0 instant_production_end=0x0
+```
+
+- `bot`：文件和它的 SHA-256；机器人是否停止、停在哪一帧、原因（JSON 字符串；还在运行时为 `-`）；它运行了多少帧；它的 `on_frame` 用掉的操作数（中位数、99 百分位和最大值，每帧上限 500,000）；它的阵营在结束时和整局中出现过的 `ControlDomains`。`launch_seat` 是游戏提示和日志里使用的座位号。
+- `bot_audit`：机器人给自己阵营加钱（`AddMoney` 的次数和请求的总金额）以及打开 `IgnorePrerequisites`、`InstantProduction` 的次数，和这两项在结束时的值。争夺成绩的机器人这里都应该是零，或者事先约定同样的帮助。
+
+最后的 `final_hash` 是对局的状态哈希：同样的种子和机器人跑两次，输出相同。
 
 **用 `spawn.ini`。** 启动器用 `[HouseBots]` 安排机器人，并在 `[HouseBotDigests]` 里写每个文件的 SHA-256（[外部启动](../spawn.md#bot-seats)）。文件放在玩家的 Bots 文件夹里：
 

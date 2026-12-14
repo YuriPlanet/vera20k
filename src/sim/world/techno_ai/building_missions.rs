@@ -129,6 +129,7 @@ use crate::sim::anim_class::anim_owner_coords;
 use crate::sim::ares_transports::ares_kick_out_hospital_armory;
 use crate::sim::ares_tunnel::AresTunnels;
 use crate::sim::building_art::aim_building_turret_anim;
+use crate::sim::building_art::begin_building_turret_anim_firing;
 use crate::sim::building_art::clear_building_anim_slot;
 use crate::sim::building_art::set_building_anim_slot;
 use crate::sim::building_art::update_super_weapon_anims;
@@ -379,12 +380,21 @@ pub fn update_animation(
     );
     // 451234..45128C, the tail before the ready admission: the turret
     // animation in slot 9 takes its frame from the heading.
+    // Phobos `BuildingExt::GetTurretFrame` reads the power/stuff state when
+    // the hook runs, after the building body step above.
+    let low_power = substrate
+        .entities
+        .get(id)
+        .is_some_and(|entity| !entity.building_art.stuff_enabled() || !entity.building_online());
     aim_building_turret_anim(
-        &substrate.entities,
+        &mut substrate.entities,
         &mut substrate.anims,
         session.binary_frame(),
         id,
         has_turret,
+        object,
+        low_power,
+        rules.phobos(),
     );
 }
 
@@ -1782,6 +1792,11 @@ pub fn attack_arm(
 ) -> i32 {
     match code {
         FireError::Ok => {
+            // Phobos `BuildingClass_Mission_Attack_TurretAnim` (`0x44B6C7`):
+            // start the firing block before the native FireAt call at
+            // `0x44B6D0`, which `fire_arm` makes. A delayed-fire weapon that
+            // skips FireAt still shows its pre-fire frames.
+            begin_building_turret_anim_firing(&mut sim.substrate, &sim.interner, rules, id);
             fire_arm(
                 &mut sim.substrate,
                 &mut sim.interner,

@@ -118,7 +118,7 @@ colours. A team with no chosen colour keeps the plain text colour.
 - `app/frontend/skirmish_shell_render/controls.rs`: the swatches (`house_color_tint`)
   and a team name's colour (`team_caption_tint`).
 - `ui/team_tools.rs`: Team Colors' ranges (`colors_by_team`), which Skirmish and game rooms use.
-- `app/frontend/cncnet_spawn.rs`: the colours a `spawn.ini` may name (`color`), and
+- `app/frontend/spawn_ini.rs`: the colours a `spawn.ini` may name (`color`), and
   `app/spawn_probe.rs` the list `--probe` reports (`color_names`).
 
 ## Residuals
