@@ -13,19 +13,20 @@
 //! `Queue_Song` `0x00720B20`, `Play_Song` `0x00720BB0`, `Stop` `0x00720EA0`,
 //! `AI` `0x007209D0` (audio pump `0x00406F70`, every screen, > 33 ms).
 //!
-//! VERA presentation extension: append available, normal RA2 `THEME.INI`
-//! entries after the unchanged YR catalog. Native YR never merges that file.
-//! YR keeps every existing index and wins case-insensitive key collisions;
-//! both catalogs use the same native readers, scan, playlist and player.
-//! A larger playlist intentionally changes shuffle ranges and rejection draws
-//! on the existing shared Main RNG; it does not introduce another RNG owner.
-//! User-requested YR parity exception: preserve this expanded gameplay playlist
-//! during future parity work unless the user explicitly asks to change it.
-//! A player who picks Original YR Style (`[VERA] YROriginalStyle=yes`, off by
-//! default) hears only the edition's own songs: the appended entries stay in
-//! the catalog, so `From_Name` and trigger operands resolve the same for every
-//! player, but `Is_Allowed` refuses them and shuffle draws over the native
-//! range ([`ThemeRuntime::set_edition_songs_only`]).
+//! VERA presentation extension: append the other edition's available, normal
+//! theme entries after the unchanged catalog (RA2's `THEME.INI` after YR's
+//! `THEMEMD.INI`, YR's after RA2's in RA2 Mode). Native never merges them.
+//! The edition keeps every existing index and wins case-insensitive key
+//! collisions; both catalogs use the same native readers, scan, playlist and
+//! player. The appended entries always stay in the catalog, so `From_Name`
+//! and trigger operands resolve the same for every player.
+//! By default each edition plays only its own songs, as native does:
+//! `Is_Allowed` refuses the appended entries and shuffle draws over the native
+//! range. A player who ticks Mix Edition Playlists
+//! (`[VERA] MixEditionPlaylists=yes`) hears both editions' songs; the larger
+//! playlist then changes shuffle ranges and rejection draws on the existing
+//! shared Main RNG, without another RNG owner
+//! ([`ThemeRuntime::set_edition_songs_only`]).
 
 use std::collections::BTreeSet;
 use std::ops::Range;
@@ -359,8 +360,9 @@ pub struct ThemeRuntime {
     /// Whether Start_Scenario owns the pending slot (scenario reset cancel).
     scenario_owns_pending: bool,
     allow_context: ThemeAllowContext,
-    /// VERA: leave the appended RA2 songs out of the playlist. Local
-    /// presentation only; set from Original YR Style on every audio pump.
+    /// VERA: leave the other edition's appended songs out of the playlist.
+    /// On by default, as native; local presentation only, set from Mix
+    /// Edition Playlists on every audio pump.
     edition_songs_only: bool,
 }
 
@@ -378,7 +380,7 @@ impl Default for ThemeRuntime {
             shuffle: false,
             scenario_owns_pending: false,
             allow_context: ThemeAllowContext::default(),
-            edition_songs_only: false,
+            edition_songs_only: true,
         }
     }
 }
@@ -408,7 +410,7 @@ impl ThemeRuntime {
     }
 
     /// Catalog load `0x00720590` + scan `0x007207F0`, once per process, with
-    /// the requested RA2 gameplay playlist extension appended afterwards.
+    /// the other edition's songs appended afterwards.
     /// ReadINI, then Scan `0x007207F0` behind the gate every Theme entry
     /// point shares (an output device and no `-X…Q`).
     pub fn initialize_catalog(&mut self, assets: &AssetManager, gates: ThemeGates) {
@@ -513,13 +515,14 @@ impl ThemeRuntime {
         }
     }
 
-    /// Whether only the edition's own songs play (Original YR Style). The
-    /// catalog keeps every entry; this only narrows what may play.
+    /// Whether only the edition's own songs play (Mix Edition Playlists
+    /// off). The catalog keeps every entry; this only narrows what may play.
     pub fn set_edition_songs_only(&mut self, on: bool) {
         self.edition_songs_only = on;
     }
 
-    /// An appended RA2 song the player left out with Original YR Style.
+    /// An appended song of the other edition, left out unless the player
+    /// mixes the editions' playlists.
     fn left_out(&self, index: i32) -> bool {
         self.edition_songs_only
             && self.catalog.as_ref().is_some_and(|catalog| {
@@ -647,7 +650,14 @@ impl ThemeRuntime {
         draw_main: &mut impl FnMut(i32, i32) -> i32,
     ) -> i32 {
         let count = hi - lo;
-        if prev >= lo && (self.entry_repeats(prev) || self.global_repeat) {
+        if count <= 0 {
+            return THEME_NONE;
+        }
+        if prev >= lo
+            && prev < hi
+            && !self.left_out(prev)
+            && (self.entry_repeats(prev) || self.global_repeat)
+        {
             return prev;
         }
         if self.shuffle {
@@ -1333,8 +1343,9 @@ mod tests {
     }
 
     #[test]
-    fn appended_ra2_songs_play_without_original_yr_style() {
-        let theme = edition_and_ra2_runtime();
+    fn mixed_edition_playlists_play_the_appended_songs() {
+        let mut theme = edition_and_ra2_runtime();
+        theme.set_edition_songs_only(false);
         assert_eq!(shuffle_range(&theme), (0, 3));
         let keys: Vec<_> = theme
             .selectable_tracks()
@@ -1344,9 +1355,8 @@ mod tests {
     }
 
     #[test]
-    fn original_yr_style_plays_only_the_editions_songs() {
-        let mut theme = edition_and_ra2_runtime();
-        theme.set_edition_songs_only(true);
+    fn each_edition_plays_only_its_own_songs_by_default() {
+        let theme = edition_and_ra2_runtime();
         // Native's own draw range, and the RA2 songs refused.
         assert_eq!(shuffle_range(&theme), (0, 1));
         let keys: Vec<_> = theme
@@ -1357,6 +1367,52 @@ mod tests {
         assert!(!theme.is_allowed(2));
         // Membership is unchanged, so trigger operands resolve alike.
         assert_eq!(theme.from_name("Tension"), 3);
+    }
+
+    #[test]
+    fn unticking_mix_edition_playlists_does_not_repeat_appended_song() {
+        let mut theme = edition_and_ra2_runtime();
+        theme.set_score_options(true, false);
+        theme.set_edition_songs_only(false);
+        assert_eq!(
+            theme.next_song(2, &mut no_draw),
+            2,
+            "with mixing enabled, repeat replays the appended song"
+        );
+        theme.set_edition_songs_only(true);
+        assert_eq!(
+            theme.next_song(2, &mut no_draw),
+            0,
+            "once mixing is unticked, repeat must not keep replaying a disallowed appended song"
+        );
+    }
+
+    #[test]
+    fn empty_primary_edition_catalog_does_not_play_appended_song() {
+        let song = |key: &str| ThemeEntry {
+            key: key.into(),
+            sound: key.into(),
+            name_key: String::new(),
+            duration_seconds: 0,
+            scenario: 0,
+            normal: true,
+            repeat: false,
+            side_name: None,
+            available: true,
+        };
+        let catalog = ThemeCatalog::from_edition_and_appended_for_test(
+            Vec::new(),
+            vec![song("Grinder"), song("Tension")],
+        );
+        let mut theme = ThemeRuntime {
+            resolved_sides: vec![-1; catalog.entries().len()],
+            catalog: Some(catalog),
+            ..Default::default()
+        };
+        theme.set_score_options(false, true);
+        assert_eq!(theme.next_song(THEME_NONE, &mut no_draw), THEME_NONE);
+        theme.set_edition_songs_only(false);
+        assert_eq!(shuffle_range(&theme), (0, 1));
     }
 
     fn prepared(stem: &str) -> Option<PreparedTrack> {
@@ -1475,6 +1531,11 @@ mod tests {
             "Normal=no omits Name lookup"
         );
         assert_eq!(theme.entries()[2].name_key, "THEME:Grinder");
+        assert!(
+            !theme.is_allowed(2),
+            "YR plays only its own songs by default"
+        );
+        theme.set_edition_songs_only(false);
         assert!(
             theme.is_allowed(2),
             "RA2 reaches the existing playlist owner"

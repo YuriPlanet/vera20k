@@ -809,7 +809,7 @@ fn load_with_inputs(
     }
     // ThemeClass::ReadINI720590 is process data even without an output device.
     // Keep the existing headless archive stack: THEMEMD.MIX and the preserved
-    // RA2 THEME.MIX extension were mounted at startup; this route has no shell
+    // RA2 THEME.MIX (Mix Edition Playlists) were mounted at startup; this route has no shell
     // neutral-archive activation. Resolve before scenario Rules/theater changes.
     let themes = crate::rules::theme_ini::ThemeCatalog::select(&assets);
     let scenario_prefix_plan = slot_launch
