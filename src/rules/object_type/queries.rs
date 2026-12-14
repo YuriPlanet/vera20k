@@ -2,6 +2,7 @@
 //! render and UI read from a parsed type (weapons, voices and sounds, pips,
 //! factory roles, extension keys), plus the projections `RuleSet` stamps in.
 
+use crate::rules::ini_parser::ini_value::PartialIntPair;
 use crate::rules::ini_parser::{IniSection, is_native_none_type_name};
 use crate::rules::locomotor_type::LocomotorKind;
 use crate::rules::sound_ini::SoundRegistry;
@@ -598,6 +599,27 @@ impl ObjectType {
         self.reveal_to_all_radius
     }
 
+    /// Phobos `BuildingTypeExt::DeployFireDelay`: the configured gap between
+    /// building deploy-fire attempts, or `None` for the native
+    /// `RandomRanged(0, 2) + 14`.
+    pub fn deploy_fire_delay(&self) -> Option<i32> {
+        self.deploy_fire_delay
+    }
+
+    /// Phobos `BuildingClass_Mission_Unload_DeployFire` reaches its arm only
+    /// when the building is neither a `GapGenerator=`, nor a `Factory=` (whose
+    /// primary-factory self action owns the click). Actual passengers keep the
+    /// stock unload arm ahead of it; an empty `Passengers=` capacity does not.
+    pub fn building_deploy_fire_admitted(&self) -> bool {
+        self.deploy_fire && !self.gap_generator && !self.has_factory()
+    }
+
+    /// Phobos `BuildingTypeExt::NoAlphaImageOnBuildup`: the per-type answer,
+    /// or `None` to inherit `[AudioVisual] NoAlphaImageOnBuildup=`.
+    pub fn no_alpha_image_on_buildup(&self) -> Option<bool> {
+        self.no_alpha_image_on_buildup
+    }
+
     /// Ares `SpyEffect.RevealProduction`, which the status text asks.
     pub fn spy_reveals_production(&self) -> bool {
         self.infiltration.reveal_production
@@ -1181,6 +1203,17 @@ impl ObjectType {
     /// Phobos `StartFacing.Random=`; `None` inherits the rules global.
     pub fn start_facing_random(&self) -> Option<bool> {
         self.start_facing_random
+    }
+
+    /// Phobos `GuardRetryDelay=`; `None` inherits
+    /// `[General] BuildingGuardRetryDelay=`, then the stock AARate delay.
+    pub const fn guard_retry_delay(&self) -> Option<PartialIntPair> {
+        self.guard_retry_delay
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_guard_retry_delay_for_test(&mut self, delay: Option<PartialIntPair>) {
+        self.guard_retry_delay = delay;
     }
 
     /// Native fixed-ART ShadowIndex, retained by the ordered Type reader.
@@ -2313,8 +2346,9 @@ impl ObjectType {
     /// an aircraft in dock contact slot `slot`. A slot without its own
     /// `AircraftDockingDirN` falls back to `AircraftDockingDir`/slot 0, as the
     /// documentation defines those keys; an unknown or absent contact also
-    /// reads slot 0. `None` means the building has no override and the
-    /// aircraft's own `LandingDir` applies.
+    /// reads slot 0. `None` means the building has no explicit override and
+    /// the docking-default branch decides between `LandingDir`/`PoseDir` and
+    /// the building's current facing.
     pub fn phobos_aircraft_docking_dir(&self, slot: Option<usize>) -> Option<u8> {
         let slot_zero = self.phobos_aircraft_docking_dirs.first().copied().flatten();
         match slot {
@@ -2326,6 +2360,26 @@ impl ObjectType {
                 .or(slot_zero),
             None => slot_zero,
         }
+    }
+
+    /// Phobos `AircraftDockingDir.DefaultToPoseDir=` (BuildingType ART):
+    /// whether a dock landing with no explicit `AircraftDockingDir*` falls
+    /// through to the aircraft's `LandingDir`/`PoseDir` (`true`, the default)
+    /// instead of the building's current `PrimaryFacing` (`false`). The
+    /// building's ART key overrides the `[AudioVisual]` value in `global`.
+    pub fn phobos_aircraft_docking_dir_default_to_pose_dir(&self, global: bool) -> bool {
+        self.phobos_aircraft_docking_dir_default_to_pose_dir
+            .unwrap_or(global)
+    }
+
+    /// Store this building's ART `AircraftDockingDir.DefaultToPoseDir=` value.
+    pub(crate) fn project_phobos_aircraft_docking_dir_default_to_pose_dir(
+        &mut self,
+        art: &crate::rules::art_data::ArtRegistry,
+    ) {
+        self.phobos_aircraft_docking_dir_default_to_pose_dir = art
+            .resolve_metadata_entry(&self.id, &self.image)
+            .and_then(|entry| entry.phobos_aircraft_docking_dir_default_to_pose_dir);
     }
 
     /// BuildingType virtual used by the Building receive-damage prelude and

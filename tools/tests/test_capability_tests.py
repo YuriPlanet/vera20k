@@ -82,6 +82,17 @@ class CapabilityRegistryTests(unittest.TestCase):
             "src/Cargo.toml features no build covers; forward them from a registered client capability",
         )
 
+    def test_workspace_members_do_not_enable_unported_extension_code(self):
+        # The client selects supported extensions from game data. A flag
+        # on just a simulation crate can expose code its rules lack.
+        with MANIFEST.open("rb") as handle:
+            members = tomllib.load(handle)["workspace"]["members"]
+        for member in [".", *members]:
+            with self.subTest(member=member):
+                with (ROOT / member / "Cargo.toml").open("rb") as handle:
+                    features = tomllib.load(handle).get("features", {})
+                self.assertEqual({"phobos"}.intersection(features), set())
+
     def test_capability_names_are_unique_and_combination_names_known(self):
         names = [spec.name for spec in CAPABILITIES]
         self.assertEqual(len(names), len(set(names)), "duplicate capability names")

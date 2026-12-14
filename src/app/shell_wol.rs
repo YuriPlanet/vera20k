@@ -410,6 +410,9 @@ pub struct WolVisit {
     /// `campaign_rooms` and it has refused no campaign room's options since.
     lobby_campaign_rooms: bool,
     lobby_official_rulesets: bool,
+    /// VERA: the lobby takes the host's Auto-ready in a room's options, as
+    /// its sign-in answered (docs/en/lobby-protocol.md "Auto-ready").
+    lobby_auto_ready_option: bool,
     /// `![0xB77DC0]`: connected to a server. A WOLAPI creation
     /// (`0x00786485`) and a failed login clear it, a connect sets it, and a
     /// lost connection outside a match clears it.
@@ -484,6 +487,7 @@ impl WolVisit {
             lobby_visits: false,
             lobby_campaign_rooms: false,
             lobby_official_rulesets: false,
+            lobby_auto_ready_option: false,
             connected: false,
             disconnected: false,
             relogin: None,
@@ -812,6 +816,12 @@ impl WolVisit {
     pub fn lobby_watches(&self) -> Option<bool> {
         self.lobby_watches
     }
+}
+
+/// VERA: whether the online lobby takes the host's Auto-ready in a room's
+/// options (`auto_ready_option`).
+pub fn lobby_auto_ready_option(wol: Option<&WolVisit>) -> bool {
+    wol.is_some_and(|visit| visit.lobby_auto_ready_option)
 }
 
 /// VERA: whether the online lobby takes Multiplayer Campaign rooms.

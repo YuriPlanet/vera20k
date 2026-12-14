@@ -204,6 +204,15 @@ pub(crate) fn acknowledge_notice(state: &mut AppState) {
 /// lets it go when the count runs out.
 pub(crate) fn apply_action(state: &mut AppState, mut action: SetupAction) {
     let mut counting_started = false;
+    let mut too_few_armies = false;
+    // The lobby refuses a match of fewer than two armies (humans and computers).
+    // A campaign room's map brings its own, so its host may start alone.
+    let campaign = state.match_state.session.campaign_room().is_some();
+    let armies = state
+        .match_state
+        .session
+        .network_setup()
+        .map_or(0, |launch| launch.humans.len() + launch.opponents.len());
     if matches!(action, SetupAction::Start) {
         let dialog = shell_network_setup::dialog(
             state.frontend.wol.as_ref(),
@@ -225,22 +234,41 @@ pub(crate) fn apply_action(state: &mut AppState, mut action: SetupAction) {
             if !counting && in_progress {
                 return;
             }
-            ui.toggle_start_countdown(Instant::now());
-            if let Some(protocol) = state.frontend.network_setup_protocol.as_mut() {
+            if !counting && !campaign && armies < 2 {
+                // Say so now, not after the countdown.
+                too_few_armies = true;
+            } else {
+                ui.toggle_start_countdown(Instant::now());
+                if let Some(protocol) = state.frontend.network_setup_protocol.as_mut() {
+                    if counting {
+                        protocol.abort_start();
+                    } else {
+                        // The settings are confirmed and the guests accept while it
+                        // counts; the lobby's `start` waits for its end.
+                        protocol.hold_start(true);
+                    }
+                }
                 if counting {
-                    protocol.abort_start();
+                    let line = crate::i18n::tr("VERA:StartCancelled");
+                    action = SetupAction::Chat(line.encode_utf16().collect());
                 } else {
-                    // The settings are confirmed and the guests accept while it
-                    // counts; the lobby's `start` waits for its end.
-                    protocol.hold_start(true);
+                    counting_started = true;
                 }
             }
-            if counting {
-                let line = crate::i18n::tr("VERA:StartCancelled");
-                action = SetupAction::Chat(line.encode_utf16().collect());
-            } else {
-                counting_started = true;
-            }
+        }
+        if too_few_armies {
+            shell_network_setup::room_notice(
+                &state.renderer,
+                state.frontend.chrome.shell_route(),
+                &mut state.frontend.multiplayer_setup,
+                &mut state.frontend.wol,
+                &mut state.dialogs,
+                &state.shell_layout,
+                &state.match_state.session,
+                state.match_state.session_mode(),
+                &crate::i18n::tr("VERA:StartNeedsTwoArmies"),
+            );
+            return;
         }
     }
     let session_mode = state.match_state.session_mode();

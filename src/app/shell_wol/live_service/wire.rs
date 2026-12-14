@@ -166,6 +166,11 @@ pub struct Options {
     /// lobbies before it refuse the field. Guests have no use for it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub watching: Option<String>,
+    /// The host's Auto-ready (docs/en/lobby-protocol.md "Auto-ready"):
+    /// `false` while each guest accepts by hand, sent only then and only to
+    /// a lobby that lists `auto_ready_option`. Missing is on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_ready: Option<bool>,
 }
 
 impl Options {
@@ -693,7 +698,31 @@ mod tests {
             campaign: None,
             seed: Some(0),
             watching: None,
+            auto_ready: None,
         }
+    }
+
+    /// The host's Auto-ready rides at the top of the options only while off;
+    /// options without it read as on, as before the switch.
+    #[test]
+    fn auto_ready_is_sent_only_while_off() {
+        let mut options = room(
+            1,
+            map("test.map", 4, true, "0".repeat(32)),
+            vec![human(0, LaunchTeam::None), human(1, LaunchTeam::None)],
+            Vec::new(),
+            Default::default(),
+        );
+        let on = serde_json::to_value(&options).unwrap();
+        assert!(on.get("auto_ready").is_none(), "{on}");
+        options.auto_ready = Some(false);
+        let off = serde_json::to_value(&options).unwrap();
+        assert_eq!(off["auto_ready"], serde_json::json!(false));
+        assert!(off["launch"]["options"].get("auto_ready").is_none());
+        let read: Options = serde_json::from_value(off).unwrap();
+        assert_eq!(read.auto_ready, Some(false));
+        let read: Options = serde_json::from_value(on).unwrap();
+        assert_eq!(read.auto_ready, None);
     }
 
     #[test]

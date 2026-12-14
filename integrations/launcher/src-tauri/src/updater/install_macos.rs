@@ -216,7 +216,7 @@ pub(super) fn install_launcher(
         .filter(|b| b.parent().is_some_and(writable_folder));
 
     if let Some(bundle) = running_bundle {
-        match install_app_from_dmg(canon_file, "VERA 20000 LAUNCHER.app", &bundle, true) {
+        match install_app_from_dmg(canon_file, "VERA20K Launcher.app", &bundle, true) {
             Ok(staging) => {
                 let open_bin = Path::new("/usr/bin/open");
                 let dash_dash = Path::new("--");

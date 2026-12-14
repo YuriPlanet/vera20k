@@ -61,4 +61,4 @@ Ctrl+D 发出一条统一的 EVA 提示，受“详细 EVA 文本”选项控制
 - `src/app/input/smart_command.rs` — 模式判定、目标枚举、均摊分配与命令生成。
 - `src/app/input/autoload.rs` — 模式 1 复用的运输装载规划器。
 - `src/app/input/dispatch.rs` — 把 `HotkeyCommand::AutoLoad` 路由到智能命令。
-- 这个热键移出的扩展命名空间见 [VeraX](verax.md)。
+- 自动装车最初的思路参考 Bilibili UP 主 [335956233](https://space.bilibili.com/335956233) 的视频；VERA 自行实现分配、距离与命令策略，没有使用对方的二进制或源码。

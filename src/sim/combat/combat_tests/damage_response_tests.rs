@@ -78,6 +78,7 @@ fn gsi_04_05_building_attack_frame_prelude_obeys_object_and_type_gates() {
     let source_owner = interner.intern("Enemy");
     let wh = interner.intern("HITWH");
     let mut houses = computer_houses(&[victim_owner]);
+    let alliances = crate::sim::house_diplomacy::HouseAlliances::default();
     let frame = |houses: &crate::sim::houses::Houses| {
         houses[&victim_owner]
             .strategy_emergency()
@@ -86,7 +87,15 @@ fn gsi_04_05_building_attack_frame_prelude_obeys_object_and_type_gates() {
 
     let event = EntityDamageEvent::area(2, -7, 0, 1, Some(source_owner), wh);
     assert_eq!(
-        apply_building_receive_prelude(&event, &entities, &rules, &interner, &mut houses, 41),
+        apply_building_receive_prelude(
+            &event,
+            &entities,
+            &rules,
+            &interner,
+            &alliances,
+            &mut houses,
+            41
+        ),
         BuildingReceivePrelude::Respond
     );
     assert_eq!(
@@ -97,7 +106,15 @@ fn gsi_04_05_building_attack_frame_prelude_obeys_object_and_type_gates() {
 
     let event = EntityDamageEvent::area(2, 0, 0, 1, Some(victim_owner), wh);
     assert_eq!(
-        apply_building_receive_prelude(&event, &entities, &rules, &interner, &mut houses, 42),
+        apply_building_receive_prelude(
+            &event,
+            &entities,
+            &rules,
+            &interner,
+            &alliances,
+            &mut houses,
+            42
+        ),
         BuildingReceivePrelude::Respond
     );
     assert_eq!(frame(&houses), 42, "alliance and zero damage are not gates");
@@ -109,6 +126,7 @@ fn gsi_04_05_building_attack_frame_prelude_obeys_object_and_type_gates() {
             &entities,
             &rules,
             &interner,
+            &alliances,
             &mut houses,
             43,
         ),
@@ -127,6 +145,7 @@ fn gsi_04_05_building_attack_frame_prelude_obeys_object_and_type_gates() {
         &entities,
         &rules,
         &interner,
+        &alliances,
         &mut houses,
         43,
     );
@@ -142,6 +161,7 @@ fn gsi_04_05_building_attack_frame_prelude_obeys_object_and_type_gates() {
         &entities,
         &rules,
         &interner,
+        &alliances,
         &mut houses,
         44,
     );
@@ -152,7 +172,15 @@ fn gsi_04_05_building_attack_frame_prelude_obeys_object_and_type_gates() {
     );
 
     let allied = EntityDamageEvent::area(2, 10, 0, 8, Some(victim_owner), wh);
-    apply_building_receive_prelude(&allied, &entities, &rules, &interner, &mut houses, 45);
+    apply_building_receive_prelude(
+        &allied,
+        &entities,
+        &rules,
+        &interner,
+        &alliances,
+        &mut houses,
+        45,
+    );
     assert_eq!(
         frame(&houses),
         45,
@@ -161,7 +189,15 @@ fn gsi_04_05_building_attack_frame_prelude_obeys_object_and_type_gates() {
 
     let modded_skip = EntityDamageEvent::area(3, 10, 0, 1, Some(source_owner), wh);
     assert_eq!(
-        apply_building_receive_prelude(&modded_skip, &entities, &rules, &interner, &mut houses, 46),
+        apply_building_receive_prelude(
+            &modded_skip,
+            &entities,
+            &rules,
+            &interner,
+            &alliances,
+            &mut houses,
+            46
+        ),
         BuildingReceivePrelude::Continue,
         "the vtable +0x80 skip covers +0x54DC and RespondToBaseAttack"
     );
@@ -172,7 +208,15 @@ fn gsi_04_05_building_attack_frame_prelude_obeys_object_and_type_gates() {
     );
 
     let stock_shape = EntityDamageEvent::area(4, 10, 0, 1, Some(source_owner), wh);
-    apply_building_receive_prelude(&stock_shape, &entities, &rules, &interner, &mut houses, 47);
+    apply_building_receive_prelude(
+        &stock_shape,
+        &entities,
+        &rules,
+        &interner,
+        &alliances,
+        &mut houses,
+        47,
+    );
     assert_eq!(
         frame(&houses),
         47,
@@ -180,12 +224,28 @@ fn gsi_04_05_building_attack_frame_prelude_obeys_object_and_type_gates() {
     );
 
     let already_dead = EntityDamageEvent::area(9, 10, 0, 1, Some(source_owner), wh);
-    apply_building_receive_prelude(&already_dead, &entities, &rules, &interner, &mut houses, 48);
+    apply_building_receive_prelude(
+        &already_dead,
+        &entities,
+        &rules,
+        &interner,
+        &alliances,
+        &mut houses,
+        48,
+    );
     assert_eq!(frame(&houses), 48, "Health zero is later than this prelude");
 
     let self_no = EntityDamageEvent::area(5, 10, 0, 5, Some(victim_owner), wh);
     assert_eq!(
-        apply_building_receive_prelude(&self_no, &entities, &rules, &interner, &mut houses, 49,),
+        apply_building_receive_prelude(
+            &self_no,
+            &entities,
+            &rules,
+            &interner,
+            &alliances,
+            &mut houses,
+            49,
+        ),
         BuildingReceivePrelude::ReturnZero
     );
     assert_eq!(frame(&houses), 48);
@@ -197,6 +257,7 @@ fn gsi_04_05_building_attack_frame_prelude_obeys_object_and_type_gates() {
             &entities,
             &rules,
             &interner,
+            &alliances,
             &mut houses,
             0x1_8000_0001,
         ),
@@ -209,7 +270,15 @@ fn gsi_04_05_building_attack_frame_prelude_obeys_object_and_type_gates() {
     );
 
     let unit = EntityDamageEvent::area(7, 10, 0, 1, Some(source_owner), wh);
-    apply_building_receive_prelude(&unit, &entities, &rules, &interner, &mut houses, 47);
+    apply_building_receive_prelude(
+        &unit,
+        &entities,
+        &rules,
+        &interner,
+        &alliances,
+        &mut houses,
+        47,
+    );
     assert_eq!(frame(&houses), i32::MIN + 1, "the wrapper is Building-only");
 
     // Phobos `BuildingClass_ReceiveDamage_DamageSelf @ 0x0044224F` skips the
@@ -218,7 +287,15 @@ fn gsi_04_05_building_attack_frame_prelude_obeys_object_and_type_gates() {
     let allow_wh = interner.intern("SELFWH");
     let allow_self = EntityDamageEvent::area(5, 10, 0, 5, Some(victim_owner), allow_wh);
     assert_eq!(
-        apply_building_receive_prelude(&allow_self, &entities, &rules, &interner, &mut houses, 50,),
+        apply_building_receive_prelude(
+            &allow_self,
+            &entities,
+            &rules,
+            &interner,
+            &alliances,
+            &mut houses,
+            50,
+        ),
         BuildingReceivePrelude::Respond,
         "DamageSelf=no building admits its own AllowDamageOnSelf warhead"
     );
@@ -237,6 +314,7 @@ fn gsi_04_05_building_attack_frame_prelude_obeys_object_and_type_gates() {
             &entities,
             &phobos_off,
             &interner,
+            &alliances,
             &mut houses,
             51,
         ),
@@ -244,6 +322,98 @@ fn gsi_04_05_building_attack_frame_prelude_obeys_object_and_type_gates() {
         "Phobos=no keeps the building self-damage return"
     );
     assert_eq!(frame(&houses), 50);
+}
+
+/// Fix Original Gameplay Bugs
+/// ([`RuleSet::fixes_original_ai_friendly_base_attack`]): a building hit by
+/// its own house or by a house its owner counts an ally records no attack
+/// and calls no RespondToBaseAttack, whether the attacker is live or only
+/// its source house is known. An enemy's hit still records, and so does one
+/// by a house that counts the victim an ally when the victim does not
+/// (RespondToBaseAttack's gate asks the victim's house). Without the switch
+/// every hit records, as natively.
+#[test]
+fn fix_original_bugs_skips_the_base_attack_record_for_own_and_allied_attackers() {
+    let mut entities = EntityStore::new();
+    insert_live(
+        &mut entities,
+        make_entity_owned(1, "SOURCE", 4, 4, 100, "Enemy"),
+    );
+    insert_live(
+        &mut entities,
+        make_entity_owned(3, "SOURCE", 5, 4, 100, "Friend"),
+    );
+    insert_live(
+        &mut entities,
+        make_entity_owned(8, "SOURCE", 11, 4, 100, "Victim"),
+    );
+    insert_live(
+        &mut entities,
+        make_entity_owned(6, "SOURCE", 6, 4, 100, "Stranger"),
+    );
+    let mut target = make_entity_owned(2, "NORMAL", 5, 4, 100, "Victim");
+    target.set_category_for_test(EntityCategory::Structure);
+    insert_live(&mut entities, target);
+
+    let mut interner = test_interner();
+    let victim_owner = interner.intern("Victim");
+    let enemy_owner = interner.intern("Enemy");
+    let friend_owner = interner.intern("Friend");
+    let stranger_owner = interner.intern("Stranger");
+    let wh = interner.intern("HITWH");
+    let mut alliances = crate::sim::house_diplomacy::HouseAlliances::default();
+    alliances.as_map_mut_for_test().insert(
+        "VICTIM".to_owned(),
+        std::collections::BTreeSet::from(["FRIEND".to_owned()]),
+    );
+    // Stranger counts Victim an ally; Victim does not count Stranger one.
+    alliances.as_map_mut_for_test().insert(
+        "STRANGER".to_owned(),
+        std::collections::BTreeSet::from(["VICTIM".to_owned()]),
+    );
+    for fix in [false, true] {
+        let rules = gsi_04_05_attack_frame_rules_with_general(if fix {
+            "FixOriginalBugs=yes"
+        } else {
+            "FixOriginalBugs=no"
+        });
+        assert_eq!(rules.fixes_original_ai_friendly_base_attack(), fix);
+        let mut houses = computer_houses(&[victim_owner]);
+        let mut hit = |attacker: u64, source: InternedId, frame: u64| {
+            let event = EntityDamageEvent::area(2, 10, 0, attacker, Some(source), wh);
+            let answer = apply_building_receive_prelude(
+                &event,
+                &entities,
+                &rules,
+                &interner,
+                &alliances,
+                &mut houses,
+                frame,
+            );
+            let recorded = houses[&victim_owner]
+                .strategy_emergency()
+                .last_building_attack_frame();
+            (answer, recorded)
+        };
+        let respond = BuildingReceivePrelude::Respond;
+        let skip = BuildingReceivePrelude::Continue;
+        assert_eq!(hit(1, enemy_owner, 41), (respond, 41), "fix={fix}: enemy");
+        let own = hit(8, victim_owner, 42);
+        let ally = hit(3, friend_owner, 43);
+        // An attacker no longer in the store answers by its source house.
+        let gone = hit(999, friend_owner, 44);
+        if fix {
+            assert_eq!(own, (skip, 41), "own");
+            assert_eq!(ally, (skip, 41), "ally");
+            assert_eq!(gone, (skip, 41), "ally by source");
+            assert_eq!(hit(6, stranger_owner, 45), (respond, 45), "one-way");
+            assert_eq!(hit(998, enemy_owner, 46), (respond, 46), "gone enemy");
+        } else {
+            assert_eq!(own, (respond, 42), "own");
+            assert_eq!(ally, (respond, 43), "ally");
+            assert_eq!(gone, (respond, 44), "ally by source");
+        }
+    }
 }
 
 #[test]
@@ -292,6 +462,59 @@ fn gsi_04_05_building_attack_frame_precedes_immune_receiver_exit() {
         77,
         "the House write happens before ObjectClass immunity rejects damage"
     );
+}
+
+/// Fix Original Gameplay Bugs through the receiver: a building its own
+/// house's unit hits takes the damage either way, but only without the
+/// switch does the hit write the base-attack record and call
+/// RespondToBaseAttack (which then refuses it, `0x007080DF..0x007080ED`).
+#[test]
+fn fix_original_bugs_own_fire_on_a_building_is_no_base_attack() {
+    for fix in [false, true] {
+        let rules = gsi_04_05_attack_frame_rules_with_general(if fix {
+            "FixOriginalBugs=yes"
+        } else {
+            "FixOriginalBugs=no"
+        });
+        let mut entities = EntityStore::new();
+        insert_live(
+            &mut entities,
+            make_entity_owned(1, "SOURCE", 4, 4, 100, "Victim"),
+        );
+        let mut target = make_entity_owned(2, "NORMAL", 5, 4, 100, "Victim");
+        target.set_category_for_test(EntityCategory::Structure);
+        insert_live(&mut entities, target);
+        let mut interner = test_interner();
+        let victim_owner = interner.intern("Victim");
+        let wh = interner.intern("HITWH");
+        let mut houses = computer_houses(&[victim_owner]);
+        let before = houses[&victim_owner]
+            .strategy_emergency()
+            .last_building_attack_frame();
+        let mut trace_hook = FixtureTrace::default();
+
+        commit_hits(
+            &[EntityDamageEvent::area(2, 10, 0, 1, Some(victim_owner), wh)],
+            &mut entities,
+            &rules,
+            &mut interner,
+            &mut houses,
+            77,
+            Some(&mut trace_hook),
+        );
+
+        assert_eq!(entities.health(2).unwrap().current(), 90, "fix={fix}");
+        let recorded = houses[&victim_owner]
+            .strategy_emergency()
+            .last_building_attack_frame();
+        if fix {
+            assert_eq!(recorded, before, "own fire records no base attack");
+            assert!(trace_hook.entries.is_empty(), "no RespondToBaseAttack");
+        } else {
+            assert_eq!(recorded, 77, "natively own fire records the attack");
+            assert_eq!(trace_hook.entries.len(), 1, "RespondToBaseAttack runs");
+        }
+    }
 }
 
 /// `0x00442358..0x004423A0`: a `LaserFence=` Building returns 0 before

@@ -472,6 +472,11 @@ impl Simulation {
         }
     }
 
+    /// Whether the Phobos limbo hooks count a Limbo or Unlimbo now.
+    pub fn phobos_limbo_hooks_on_for_test(&self) -> bool {
+        self.substrate.phobos_limbo_control.counts_limbo_for_test()
+    }
+
     /// Borrow disjoint mutable views of the world's owners for external test suites
     /// (`vera20k-sim-scenario-tests`, etc.) without opening `Simulation`'s fields.
     pub fn test_parts_mut(&mut self) -> SimTestPartsMut<'_> {

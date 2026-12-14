@@ -3,7 +3,7 @@ use crate::rules::ini_parser::IniFile;
 use crate::rules::native_processing::{ProcessedRulesLayers, RulesLayerStack};
 use crate::rules::ruleset::RuleSet;
 use crate::rules::superweapon_type::SuperWeaponKind;
-use crate::rules::{PHOBOS_ENABLED, VERAX_ENABLED};
+use crate::rules::PHOBOS_ENABLED;
 
 fn processed() -> ProcessedRulesLayers {
     RulesLayerStack::new(IniFile::from_str(
@@ -102,7 +102,7 @@ fn stock_rules_hash_records_the_compiled_capability() {
     // Each build configuration's validation receipts compare this actual
     // production hash for identical stock input. No extension tags decide the mode.
     println!(
-        "BUILD_CAPABILITY_HASH phobos={PHOBOS_ENABLED} verax={VERAX_ENABLED} hash={}",
+        "BUILD_CAPABILITY_HASH phobos={PHOBOS_ENABLED} hash={}",
         rules.simulation_config_hash()
     );
 }
@@ -155,12 +155,11 @@ fn all_capability_combinations_round_trip_and_describe_themselves() {
         !RulesCompatibility::default().has_npatch(),
         "NPatch is a per-game switch, not a build capability"
     );
-    let other = RulesCompatibility::from_capabilities(
-        true,
-        !PHOBOS_ENABLED,
-        true,
-        !VERAX_ENABLED,
+    assert!(
+        !RulesCompatibility::default().has_verax(),
+        "no build records VeraX any more"
     );
+    let other = RulesCompatibility::from_capabilities(true, !PHOBOS_ENABLED, true, true);
     assert!(
         !other.matches_build(),
         "a different combination must be refused"

@@ -341,6 +341,11 @@ pub(super) fn apply_event(
                     .inspect_err(|_| {
                         log::warn!("Online host options roster was not admitted");
                     })?;
+                // The host's Auto-ready first, so these options' own Accept
+                // follows it (missing is on).
+                if let Some(protocol) = state.frontend.network_setup_protocol.as_mut() {
+                    protocol.set_auto_ready(p.options.auto_ready.unwrap_or(true));
+                }
                 let events = p.options.into_setup_events(&local).inspect_err(|_| {
                     log::warn!("Online host options had no admitted local player");
                 })?;

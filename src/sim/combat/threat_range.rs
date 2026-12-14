@@ -658,7 +658,7 @@ pub(crate) fn guard_weapon_range(
 /// game's `GetGuardRange` takes. `current_mission` is the scanner's current
 /// mission, read the same way Phobos' `GetGuardRange` reads
 /// `pThis->CurrentMission`; only Area Guard selects `AreaGuardRange=`.
-pub(crate) fn threat_range_leptons(
+pub fn threat_range_leptons(
     obj: &ObjectType,
     mode: i32,
     weapon_range: i32,

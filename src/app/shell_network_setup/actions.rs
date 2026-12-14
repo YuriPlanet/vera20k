@@ -298,6 +298,40 @@ pub fn apply_action(
             }
             Ok(())
         }
+        SetupAction::ToggleReady => {
+            let ready = session
+                .network_setup()
+                .is_some_and(|launch| session.network_player_ready(launch.local_player_index));
+            if !super::ready_policy::ready_toggle(wol.as_ref(), protocol.as_ref(), dialog) {
+                Ok(())
+            } else if ready {
+                super::ready_policy::withdraw(protocol, session)
+            } else {
+                accept(
+                    renderer,
+                    wol.as_ref(),
+                    wol_lobby_globals,
+                    protocol,
+                    multiplayer_setup.as_ref(),
+                    multiplayer_shell_runtime,
+                    skirmish_shell_state,
+                    dialogs,
+                    shell_layout,
+                    maps,
+                    session,
+                    session_mode,
+                    rules,
+                    process_assets,
+                    strings,
+                )
+            }
+        }
+        SetupAction::Toggle {
+            control: crate::ui::multiplayer_setup::AUTO_READY,
+        } => {
+            super::ready_policy::switch_auto_ready(wol.as_ref(), protocol, room_prefs, dialog);
+            Ok(())
+        }
         SetupAction::Toggle { control } => toggle(
             renderer,
             wol.as_ref(),
@@ -1424,7 +1458,12 @@ pub(super) fn accept(
         )
         .ok_or_else(|| anyhow::anyhow!("no setup"))?
     };
-    anyhow::ensure!(current.enabled(ACCEPT), "Accept is not eligible");
+    // VERA's room greys its Accept where the game accepts by itself, so the
+    // eligibility is the view's, not the button's.
+    anyhow::ensure!(
+        !current.locked && !current.dialog.host && current.accept_enabled,
+        "Accept is not eligible"
+    );
     let index = session
         .network_setup()
         .expect("view has setup")
@@ -1611,6 +1650,7 @@ pub fn open_choose_map(
     crate::app::shell_skirmish::open_choose_map_modal(
         config,
         renderer,
+        None,
         chrome,
         skirmish_shell_state,
         multiplayer_shell_runtime,

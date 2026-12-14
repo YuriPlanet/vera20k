@@ -501,7 +501,6 @@ has an **Auto / On / Off** switch under the main menu's **Options → Extensions
 | **NPatch** | Yes (ported features + NPExt bug fixes) | Individual NPatch keys / superweapon actions activate their own features; `[General] NPatch=yes` (or **On**) also enables the NPExt bug fixes | [npatch.md](npatch.md) |
 | **Kratos** | Yes (5 features: `*CrawlingFLH`, `ShowMeTheMoney`, `AAOnly`, `NoMoneyNoTalk`/`DontNeedMoney`, `Wreck`) | `mod.ini` `[Extensions] Kratos=yes`, `[General] Kratos=yes`, or Kratos keys | [kratos.md](kratos.md) |
 | **RA2 Mode** | Yes (desktop & Android) | Main-menu edition toggle (desktop), **Options → Experimental → RA2 Mode** (Android), or `-ra2` CLI flag; classic RA2 mods also auto-detect their INI family | [ra2-mode.md](ra2-mode.md) |
-| **VeraX** | Not enabled in builds | — | [verax.md](verax.md) |
 
 ### Sandboxed Wasm modules (`0.x` preview)
 
@@ -877,7 +876,7 @@ tell us on [Discord](https://discord.gg/kmjRUn5m5F) or
 
 ### Extensions and Wasm modules
 
-- Extensions & editions: [Ares](ares.md), [Phobos](phobos.md), [NPatch](npatch.md), [Kratos](kratos.md), [VeraX](verax.md), and [RA2 Mode](ra2-mode.md).
+- Extensions & editions: [Ares](ares.md), [Phobos](phobos.md), [NPatch](npatch.md), [Kratos](kratos.md), and [RA2 Mode](ra2-mode.md).
 - [Wasm modules index](wasm-modules/README.md), [guide](wasm-modules/guide.md), [status](wasm-modules/status.md):
   - Rust: [simulation tutorial](wasm-modules/rust-tutorial.md), [UI tutorial](wasm-modules/rust-ui-tutorial.md), [SDK reference](wasm-modules/rust-sdk.md).
   - TypeScript: [simulation tutorial](wasm-modules/ts-tutorial.md), [UI tutorial](wasm-modules/ts-ui-tutorial.md), [SDK reference](wasm-modules/ts-sdk.md).
