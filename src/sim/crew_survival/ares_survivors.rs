@@ -224,7 +224,12 @@ impl Simulation {
                 effects,
             );
             if let Some(entity) = self.substrate.entities.get(id) {
-                let mission = if self.crew_takes_human_mission(entity.owner()) {
+                let mission = if super::crew_takes_human_mission(
+                    &self.session,
+                    &self.houses,
+                    &self.ext_modules,
+                    entity.owner(),
+                ) {
                     super::MissionType::Guard
                 } else {
                     super::MissionType::Hunt

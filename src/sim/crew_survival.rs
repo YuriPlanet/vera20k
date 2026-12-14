@@ -114,7 +114,7 @@ use crate::rules::object_type::FactoryType;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::cell_rect::PlayfieldBounds;
-use crate::sim::ext_modules::{ModuleEvent, module_claims};
+use crate::sim::ext_modules::{ExtModules, ModuleEvent, module_claims};
 use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
@@ -606,7 +606,12 @@ impl Simulation {
             });
             let mission = if enemy_planter.is_some() {
                 MissionType::Attack
-            } else if self.crew_takes_human_mission(owner) {
+            } else if crew_takes_human_mission(
+                &self.session,
+                &self.houses,
+                &self.ext_modules,
+                owner,
+            ) {
                 MissionType::Move
             } else {
                 MissionType::Hunt
@@ -830,7 +835,7 @@ impl Simulation {
                     self.scatter(passenger, None, CREW_SCATTER, rules, registry, effects),
                 );
             }
-            if !self.crew_takes_human_mission(owner) {
+            if !crew_takes_human_mission(&self.session, &self.houses, &self.ext_modules, owner) {
                 self.substrate
                     .queue_crew_mission(passenger, MissionType::Hunt);
             }
@@ -947,11 +952,12 @@ impl Simulation {
             id,
             self.scatter(id, None, CREW_SCATTER, rules, registry, effects),
         );
-        let mission = if self.crew_takes_human_mission(owner) {
-            MissionType::Guard
-        } else {
-            MissionType::Hunt
-        };
+        let mission =
+            if crew_takes_human_mission(&self.session, &self.houses, &self.ext_modules, owner) {
+                MissionType::Guard
+            } else {
+                MissionType::Hunt
+            };
         self.substrate.queue_crew_mission(id, mission);
         if selected_by_player {
             // `0x0073835E`: Select (vt+0x14C) inherits the current voice latch.
@@ -1272,7 +1278,12 @@ impl Simulation {
             );
             // `0x00738143..0x0073816E`: a computer passenger joins the unit's Team
             // (`TeamClass::Add_Member @ 0x006EA500`), or Hunts without one.
-            if !self.crew_takes_human_mission(passenger_owner) {
+            if !crew_takes_human_mission(
+                &self.session,
+                &self.houses,
+                &self.ext_modules,
+                passenger_owner,
+            ) {
                 match self.team_script_vm.team_of(unit_id) {
                     Some(team_id) => {
                         let playfield_bounds = self.playfield_bounds();
@@ -1820,22 +1831,25 @@ fn ares_techno_crew_type(
         .unwrap_or_else(|| rules.general.technician.clone())
 }
 
-impl Simulation {
-    /// Whether `owner`'s survivors, crewmen and escaping passengers take a
-    /// human house's arm (Move, Guard or nothing) instead of the computer's
-    /// Hunt or Team: its house is a human player's, or a Wasm module claims
-    /// its `Forces` (RFC 0001 6i). Such a house places its units by order as
-    /// a player does; sending them hunting is the native AI's decision.
-    /// Without a claim the gate costs one emptiness check.
-    fn crew_takes_human_mission(&self, owner: InternedId) -> bool {
-        owner_is_human(&self.session, &self.houses, owner)
-            || module_claims(
-                &self.houses,
-                &self.ext_modules,
-                owner,
-                vera20k_wasm_ext_abi::DOMAIN_FORCES,
-            )
-    }
+/// Whether `owner`'s survivors, crewmen and escaping passengers take a
+/// human house's arm (Move, Guard or nothing) instead of the computer's
+/// Hunt or Team: its house is a human player's, or a Wasm module claims
+/// its `Forces` (RFC 0001 6i). Such a house places its units by order as
+/// a player does; sending them hunting is the native AI's decision.
+/// Without a claim the gate costs one emptiness check.
+fn crew_takes_human_mission(
+    session: &ScenarioSession,
+    houses: &Houses,
+    ext_modules: &ExtModules,
+    owner: InternedId,
+) -> bool {
+    owner_is_human(session, houses, owner)
+        || module_claims(
+            houses,
+            ext_modules,
+            owner,
+            vera20k_wasm_ext_abi::DOMAIN_FORCES,
+        )
 }
 
 impl crate::sim::world::ObjectSubstrate {
