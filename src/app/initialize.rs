@@ -654,6 +654,24 @@ impl App {
             Some(event_loop) => Some(Arc::new(event_loop.create_window(window_attrs)?)),
             None => None,
         };
+        #[cfg(target_os = "linux")]
+        if let (Some(event_loop), Some(window)) = (host.event_loop(), &window) {
+            use winit::platform::wayland::ActiveEventLoopExtWayland;
+            // Deepin/treeland honors xdg-decoration's server-side mode request
+            // without emitting `zxdg_toplevel_decoration_v1.configure`, leaving
+            // winit's Adwaita CSD frame visible below the compositor's title
+            // bar. Calling `set_decorations(false)` after creation hides only
+            // winit's duplicate frame while keeping treeland's SSD; if a future
+            // treeland release starts sending `configure(Server)`, winit's
+            // `set_decorate(false)` would request client-side mode and remove
+            // both bars, so revisit this workaround on a treeland/winit upgrade.
+            if !capture
+                && event_loop.is_wayland()
+                && super::wayland_decorations::should_hide_client_frame()
+            {
+                window.set_decorations(false);
+            }
+        }
         // A windowed launch opens in the middle of the chosen screen, or of the
         // one the system picked when none is chosen. Full screen already covers
         // it from the attributes above.

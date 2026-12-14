@@ -3922,6 +3922,7 @@ dependencies = [
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "wasm-bindgen-rayon",
+ "wayland-client",
  "web-sys",
  "wgpu",
  "windows",

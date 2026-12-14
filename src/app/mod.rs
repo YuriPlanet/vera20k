@@ -221,6 +221,8 @@ pub(crate) use vera20k_app_presentation::app::ui_modules;
 pub(crate) use vera20k_app_leaf::app::ui_sound;
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 pub(crate) use vera20k_app_frontend::app::updater;
+#[cfg(any(target_os = "linux", all(test, tests_app)))]
+mod wayland_decorations;
 pub(crate) use vera20k_app_leaf::app::web_link;
 use vera20k_app_leaf::app::window_icon;
 pub(crate) use vera20k_app_leaf::app::window_ui_surface;
