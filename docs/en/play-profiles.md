@@ -22,7 +22,7 @@ Three starter profiles are always available:
 
 - **Default** (`default`): matches VERA20k's normal settings with a streamlined
   12-control Skirmish Game Options box (keeping **Superweapon Limit** and the
-  per-superweapon **Superweapons** button tucked away unless pinned). It is writable;
+  per-superweapon **Superweapons** page tucked away unless pinned). It is writable;
   changes you make while it is active are saved into it, and **Reset Default**
   restores its original values.
 - **Classic YR** (`classic-yr`): a read-only preset tuned for original Red Alert 2:

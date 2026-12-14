@@ -48,9 +48,9 @@ Launch
     │   │   │     Upgrade Crate Limit (Off, 2–1024)【[Skirmish] UpgradeCrateLimit】, Extra Upgrade Crates【[Skirmish] ExtraUpgradeCrates】,
     │   │   │     Allow cheat codes【[VERA] SkirmishCheats】, Fix Original Gameplay Bugs【[VERA] FixOriginalBugs】,
     │   │   │     VERA20K Pathfinding【[VERA] RetailPathfinding, inverted】, plus optional pinned controls
-    │   │   │     (Superweapon Limit (Off, 2–20)【[VERA] SuperweaponLimit】 + Superweapons per-weapon limits button,
+    │   │   │     (Superweapon Limit (Off, 2–20)【[VERA] SuperweaponLimit】 with a dedicated final **Superweapons** page for per-weapon limits,
     │   │   │     Original AI【[VERA] OriginalAI】, Building Production Queue【[VERA] BuildingProductionQueue】, Auto Repair【[VERA] AutoRepair】);
-    │   │   │     Previous / Next page (only when >10 checkboxes are pinned); click outside or press Esc/Enter to save and close
+    │   │   │     Previous / Next page (only when multiple pages are active); click outside or press Esc/Enter to save and close
     │   │   └─ Choose Map
     │   │       ├─ Game type list (incl. Favorites and Online Maps on native builds), map list, search field, Add/Remove Favorite【MapFavorites.txt】
     │   │       ├─ Use Map / Cancel

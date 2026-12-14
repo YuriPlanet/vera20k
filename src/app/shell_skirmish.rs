@@ -453,6 +453,7 @@ pub fn handle_skirmish_shell_action(
     dialogs: &mut DialogController,
     maps: &Maps,
     shell_rules: &crate::app::shell_rules::ShellRules,
+    process_assets: &ProcessAssets,
     strings: &Strings,
     options_profile: &RetailOptionsProfile,
     action: SkirmishShellAction,
@@ -475,7 +476,13 @@ pub fn handle_skirmish_shell_action(
         }
         SkirmishShellAction::ChooseMap => Some(SkirmishLeave::ChooseMap),
         SkirmishShellAction::GameOptions => {
-            open_skirmish_game_options(window, config, skirmish_shell, options_profile);
+            open_skirmish_game_options(
+                window,
+                config,
+                skirmish_shell,
+                process_assets,
+                options_profile,
+            );
             None
         }
         SkirmishShellAction::Setups => {
@@ -523,9 +530,11 @@ fn open_skirmish_game_options(
     window: &crate::app::state::PlatformWindow,
     config: &crate::app::config::Config,
     skirmish_shell: &mut SkirmishShellState,
+    process_assets: &ProcessAssets,
     options_profile: &RetailOptionsProfile,
 ) {
     use crate::ui::skirmish_shell::game_options::{GameOptionsBox, MatchRules};
+    use crate::ui::skirmish_shell::superweapons::SuperweaponPage;
     let rules = MatchRules {
         superweapon_limit: options_profile.superweapon_limit(),
         terrain_deformation: options_profile.terrain_deformation(),
@@ -545,7 +554,19 @@ fn open_skirmish_game_options(
         settings_dir,
         options_profile,
     );
-    skirmish_shell.set_game_options(Some(GameOptionsBox::with_visible(rules, visible)));
+    let entries = process_assets.superweapon_entries();
+    let superweapons = (!entries.is_empty()).then(|| {
+        SuperweaponPage::new(
+            &entries,
+            options_profile.superweapon_limits(),
+            rules.superweapon_limit,
+        )
+    });
+    skirmish_shell.set_game_options(Some(GameOptionsBox::with_visible_and_superweapons(
+        rules,
+        visible,
+        superweapons,
+    )));
     window.request_redraw();
 }
 
@@ -582,7 +603,7 @@ pub fn close_skirmish_game_options(
         rules.original_ai,
         rules.building_production_queue,
     );
-    let changed = shared_rules_changed
+    let mut changed = shared_rules_changed
         || settings.skirmish_cheats() != rules.skirmish_cheats
         || settings.auto_repair() != rules.auto_repair;
     settings.keep_skirmish_rules(
@@ -604,6 +625,14 @@ pub fn close_skirmish_game_options(
         process_assets.set_retail_pathfinding(rules.retail_pathfinding);
         process_assets.set_original_ai(rules.original_ai);
         process_assets.set_building_production_queue(rules.building_production_queue);
+    }
+    if let Some(superweapons) = open.superweapons() {
+        let values = superweapons.values();
+        if *settings.superweapon_limits() != values {
+            settings.set_superweapon_limits(values.clone());
+            process_assets.set_superweapon_limits(&values);
+            changed = true;
+        }
     }
     if changed {
         crate::app::persistence::options::persist_options_profile(config, settings);
@@ -669,25 +698,6 @@ pub fn skirmish_game_options_key(
             settings,
         );
     }
-}
-
-fn open_skirmish_superweapons(
-    skirmish_shell: &mut SkirmishShellState,
-    process_assets: &ProcessAssets,
-    options_profile: &RetailOptionsProfile,
-) {
-    use crate::ui::skirmish_shell::superweapons::{SuperweaponBox, SuperweaponPage};
-    let Some(open) = skirmish_shell.game_options_mut() else {
-        return;
-    };
-    open.open_superweapons = false;
-    let followed = open.rules.superweapon_limit;
-    let entries = process_assets.superweapon_entries();
-    if entries.is_empty() {
-        return;
-    }
-    let page = SuperweaponPage::new(&entries, options_profile.superweapon_limits(), followed);
-    skirmish_shell.set_superweapons(Some(SuperweaponBox::new(page)));
 }
 
 /// Close the Superweapons page and persist its limits.
@@ -790,12 +800,6 @@ pub fn route_game_options_mouse(
             process_assets,
             settings,
         );
-    } else if skirmish_shell
-        .game_options()
-        .as_ref()
-        .is_some_and(|open| open.open_superweapons)
-    {
-        open_skirmish_superweapons(skirmish_shell, process_assets, settings);
     }
     platform.window.request_redraw();
     if at != Pointer::Down {
@@ -2030,6 +2034,7 @@ pub fn skirmish_page_pointer(
         dialogs,
         maps,
         shell_rules,
+        process_assets,
         strings,
         options_profile,
         action,

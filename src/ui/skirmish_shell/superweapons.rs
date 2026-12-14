@@ -126,6 +126,11 @@ impl SuperweaponPage {
         self.followed
     }
 
+    /// Updates the global limit that unset rows follow.
+    pub fn set_followed(&mut self, followed: u8) {
+        self.followed = followed;
+    }
+
     /// What row `index`'s value reads: its number, `off` at 0, and `followed`
     /// for a row the page never touched. Both texts are passed in because a
     /// sync reads the whole page and the catalogue lookups are per frame, not
