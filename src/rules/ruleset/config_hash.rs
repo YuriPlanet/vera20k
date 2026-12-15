@@ -2363,6 +2363,23 @@ impl RuleSet {
                 b"phobos-building-guard-retry-delay-v1".hash(&mut hasher);
                 delay.hash(&mut hasher);
             }
+            if self.phobos() && self.phobos_globals.ambient_damage_ignore_target {
+                // A set-key block of its own, like the guard retry delay.
+                b"phobos-ambient-damage-ignore-target-v1".hash(&mut hasher);
+            }
+            if self.phobos()
+                && self.general.rof_random_delay
+                    != (crate::rules::ini_value::PartialIntPair {
+                        low: 0,
+                        high: 2,
+                        values: 2,
+                    })
+            {
+                // `[CombatDamage] ROF.RandomDelay=`: a set-key block of its own
+                // so a game that leaves it unset keeps the old digest.
+                b"phobos-rof-random-delay-v1".hash(&mut hasher);
+                self.general.rof_random_delay.hash(&mut hasher);
+            }
             let trigger_warheads = Self::by_upper_id(
                 self.warhead_entries()
                     .filter(|(_, warhead)| {
@@ -2447,6 +2464,36 @@ impl RuleSet {
                     for (id, targeting) in &weapon_targeting {
                         id.hash(&mut hasher);
                         targeting.hash_state(&mut hasher);
+                    }
+                }
+                if self.phobos() {
+                    let ambient_damage = Self::by_upper_id(
+                        self.weapon_entries()
+                            .filter(|(_, weapon)| {
+                                weapon.rof_random_delay.is_some()
+                                    || weapon.phobos_disk_laser_radius != 240.0
+                                    || weapon.phobos_bolt_disabled != [false; 3]
+                                    || weapon.phobos_bolt_arcs != 8
+                                    || weapon.phobos_ambient_damage_warhead.is_some()
+                                    || weapon.phobos_ambient_damage_ignore_target.is_some()
+                            })
+                            .map(|(id, weapon)| {
+                                (
+                                    id,
+                                    (
+                                        weapon.rof_random_delay,
+                                        weapon.phobos_disk_laser_radius.to_bits(),
+                                        weapon.phobos_bolt_disabled,
+                                        weapon.phobos_bolt_arcs,
+                                        weapon.phobos_ambient_damage_warhead.as_deref(),
+                                        weapon.phobos_ambient_damage_ignore_target,
+                                    ),
+                                )
+                            }),
+                    );
+                    if !ambient_damage.is_empty() {
+                        b"phobos-weapon-combat-settings-v1".hash(&mut hasher);
+                        ambient_damage.hash(&mut hasher);
                     }
                 }
             }

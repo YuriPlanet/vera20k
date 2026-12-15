@@ -831,3 +831,145 @@ fn assert_direct_fatal_death_weapon_starts_crater(bridge: bool) {
         "nested DeathWeapon starts its crater before direct caller returns, without a later effects drain",
     );
 }
+
+/// Phobos `WaveClass_DamageAI_AmbientDamageWarhead` (`0x75F39D`) and
+/// `WaveClass_DamageAI_AmbientDamageIgnoreTarget` (`0x75F415`):
+/// `AmbientDamage.Warhead=` replaces `Warhead=` for every receiver of the
+/// cell, `AmbientDamage.IgnoreTarget=` (weapon, else `[General]`) keeps the
+/// wave's own target out of the ambient damage, and Phobos off leaves both
+/// keys dormant. Returns `(FIRST, SECOND, TARGET)` damage taken.
+#[test]
+fn wave_ambient_damage_warhead_and_ignore_target_follow_the_phobos_keys() {
+    let wave_damage = |general: &str, weapon_extra: &str| {
+        let rules = crate::rules::ruleset::RuleSet::from_ini(
+            &crate::rules::ini_parser::IniFile::from_str(&format!(
+                "{general}[InfantryTypes]\n\
+                     [VehicleTypes]\n0=FIRST\n1=SECOND\n2=TARGET\n3=FIRER\n\
+                     [AircraftTypes]\n[BuildingTypes]\n\
+                     [Warheads]\n0=WH\n1=WH2\n\
+                     [FIRST]\nStrength=100\nArmor=flak\n\
+                     [SECOND]\nStrength=100\nArmor=none\n\
+                     [TARGET]\nStrength=100\nArmor=none\n\
+                     [FIRER]\nStrength=100\nArmor=light\nPrimary=SONIC\n\
+                     [SONIC]\nDamage=4\nAmbientDamage=10\nWarhead=WH\nIsSonic=yes\n\
+                     {weapon_extra}\
+                     [WH]\nCellSpread=0\nPercentAtMax=1\n\
+                     Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+                     [WH2]\nCellSpread=0\nPercentAtMax=1\n\
+                     Verses=0%,0%,0%,0%,0%,0%,0%,0%,0%,0%,0%\n"
+            )),
+        )
+        .expect("Wave ambient damage fixture");
+
+        let mut sim = Simulation::new();
+        let mut place = |name: &str, cell: (u16, u16)| {
+            let id = sim.substrate.allocate_stable_id();
+            insert_entity(&mut sim, id, EntityCategory::Unit);
+            sim.substrate
+                .entities
+                .get_mut(id)
+                .unwrap()
+                .set_type_ref_for_test(sim.interner.intern(name));
+            assert!(matches!(
+                sim.try_reveal_entity(id, common_raw_request(cell.0, cell.1, 0, 128, 128)),
+                RevealOutcome::Revealed { .. }
+            ));
+            id
+        };
+        let second_id = place("SECOND", (4, 5));
+        let first_id = place("FIRST", (4, 5));
+        let target_id = place("TARGET", (5, 5));
+        let firer_id = sim.substrate.allocate_stable_id();
+        insert_entity(&mut sim, firer_id, EntityCategory::Unit);
+        {
+            let firer = sim.substrate.entities.get_mut(firer_id).unwrap();
+            firer.set_type_ref_for_test(sim.interner.intern("FIRER"));
+            sim.substrate
+                .entities
+                .attack_target_mut_for_test(firer_id)
+                .unwrap()
+                .set_for_test(Some(TargetKind::Entity(target_id)));
+        }
+        let wave_id = sim.substrate.allocate_stable_id();
+        let mut wave = Wave::new_owned(
+            0,
+            firer_id,
+            TargetKind::Entity(target_id),
+            ProjectileCoord::new(4 * 256, 5 * 256, 0),
+            ProjectileCoord::new(6 * 256, 5 * 256, 0),
+        );
+        wave.set_active_geometry_for_test(false);
+        wave.set_decaying_for_test(true);
+        wave.set_fade_in_for_test(NativeF64Bits::from_bits(0x3fa9_9999_a000_0000));
+        wave.set_fade_out_for_test(NativeF64Bits::from_bits(0x3fa9_9999_a000_0000));
+        wave.replace_recorded_cells(vec![
+            WaveRecordedCell::real(4, 5),
+            WaveRecordedCell::real(5, 5),
+        ]);
+        admit_wave(
+            &mut sim.substrate,
+            &mut sim.terrain_objects,
+            &mut sim.lifecycle_test_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            sim.map.smudge_grid.as_ref(),
+            wave_id,
+            wave,
+        );
+        sim.active_wave_links.link(firer_id, wave_id);
+        sim.lifecycle_test_events.clear();
+        assert!(sim.object_ai_visit_one(wave_id, Some(&rules), &mut ObjectAiCtx::default()));
+        let damage = |id| 100 - sim.substrate.entities.health(id).unwrap().current();
+        (damage(first_id), damage(second_id), damage(target_id))
+    };
+
+    let stock = wave_damage("[General]\nPhobos=no\n", "");
+    assert!(
+        stock.0 > 0 && stock.1 > 0 && stock.2 > 0,
+        "stock damages both cells: {stock:?}"
+    );
+    let warhead = wave_damage("[General]\nPhobos=yes\n", "AmbientDamage.Warhead=WH2\n");
+    assert_eq!(
+        warhead,
+        (0, 0, 0),
+        "AmbientDamage.Warhead=WH2 (0% verses) replaces WH on every receiver"
+    );
+    assert_eq!(
+        wave_damage("[General]\nPhobos=no\n", "AmbientDamage.Warhead=WH2\n",),
+        stock,
+        "Phobos=no keeps AmbientDamage.Warhead dormant"
+    );
+
+    let ignored = wave_damage(
+        "[General]\nPhobos=yes\n",
+        "AmbientDamage.IgnoreTarget=yes\n",
+    );
+    assert_eq!(
+        (ignored.0 > 0, ignored.1 > 0, ignored.2),
+        (true, true, 0),
+        "the weapon's IgnoreTarget skips the wave's own target"
+    );
+    assert_eq!(
+        wave_damage("[General]\nPhobos=no\n", "AmbientDamage.IgnoreTarget=yes\n",),
+        stock,
+        "Phobos=no keeps AmbientDamage.IgnoreTarget dormant"
+    );
+
+    let global = wave_damage(
+        "[General]\nPhobos=yes\nAmbientDamage.IgnoreTarget=yes\n",
+        "",
+    );
+    assert_eq!(
+        (global.0 > 0, global.1 > 0, global.2),
+        (true, true, 0),
+        "[General] AmbientDamage.IgnoreTarget is the inherited default"
+    );
+    let overridden = wave_damage(
+        "[General]\nPhobos=yes\nAmbientDamage.IgnoreTarget=yes\n",
+        "AmbientDamage.IgnoreTarget=no\n",
+    );
+    assert!(
+        overridden.2 > 0,
+        "a weapon's own IgnoreTarget=no overrides the global yes"
+    );
+}

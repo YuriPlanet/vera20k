@@ -2005,3 +2005,112 @@ fn simulation_config_hash_tracks_phobos_custom_unit_repair_keys() {
         "Phobos=no keeps Units.Repair* out of the stock digest"
     );
 }
+
+/// The Phobos weapon combat keys enter the simulation digest only when set
+/// and only while Phobos plays; leaving them at their constructor values or
+/// turning Phobos off keeps the digest unchanged.
+#[test]
+fn simulation_config_hash_covers_weapon_combat_keys_only_when_phobos_plays() {
+    let make = |general: &str, gun: &str| {
+        RuleSet::from_ini(&IniFile::from_str(&format!(
+            "[General]\nPhobos=yes\n{general}[VehicleTypes]\n0=UNIT\n[UNIT]\nPrimary=GUN\n\
+             [GUN]\nDamage=1\n{gun}"
+        )))
+        .expect("weapon combat rules")
+    };
+    let base = make("", "");
+    let base_hash = base.simulation_config_hash();
+    use crate::rules::ini_value::PartialIntPair as Pair;
+
+    let mut global_rof = base.clone();
+    global_rof.general.rof_random_delay = Pair::single(5);
+    let mut global_ignore = base.clone();
+    global_ignore.phobos_globals.ambient_damage_ignore_target = true;
+    let mut weapon_rof = base.clone();
+    weapon_rof
+        .weapon_mut_for_test("GUN")
+        .unwrap()
+        .rof_random_delay = Some(Pair::single(5));
+    let mut weapon_disk = base.clone();
+    weapon_disk
+        .weapon_mut_for_test("GUN")
+        .unwrap()
+        .phobos_disk_laser_radius = 320.0;
+    let mut weapon_disable = base.clone();
+    weapon_disable
+        .weapon_mut_for_test("GUN")
+        .unwrap()
+        .phobos_bolt_disabled = [true, false, false];
+    let mut weapon_arcs = base.clone();
+    weapon_arcs
+        .weapon_mut_for_test("GUN")
+        .unwrap()
+        .phobos_bolt_arcs = 12;
+    let mut weapon_warhead = base.clone();
+    weapon_warhead
+        .weapon_mut_for_test("GUN")
+        .unwrap()
+        .phobos_ambient_damage_warhead = Some("WH".to_owned());
+    let mut weapon_ignore = base.clone();
+    weapon_ignore
+        .weapon_mut_for_test("GUN")
+        .unwrap()
+        .phobos_ambient_damage_ignore_target = Some(true);
+    for (label, rules) in [
+        ("ROF global", &global_rof),
+        ("ambient ignore global", &global_ignore),
+        ("ROF weapon", &weapon_rof),
+        ("disk radius", &weapon_disk),
+        ("bolt disable", &weapon_disable),
+        ("bolt arcs", &weapon_arcs),
+        ("ambient warhead", &weapon_warhead),
+        ("ambient ignore weapon", &weapon_ignore),
+    ] {
+        assert_ne!(
+            base_hash,
+            rules.simulation_config_hash(),
+            "{label} must change the simulation config hash under Phobos"
+        );
+    }
+
+    let mut off_base = base.clone();
+    off_base.set_phobos_for_test(false);
+    let off_hash = off_base.simulation_config_hash();
+    for (label, rules) in [
+        ("ROF global", &global_rof),
+        ("ambient ignore global", &global_ignore),
+        ("ROF weapon", &weapon_rof),
+        ("disk radius", &weapon_disk),
+        ("bolt disable", &weapon_disable),
+        ("bolt arcs", &weapon_arcs),
+        ("ambient warhead", &weapon_warhead),
+        ("ambient ignore weapon", &weapon_ignore),
+    ] {
+        let mut rules = (*rules).clone();
+        rules.set_phobos_for_test(false);
+        assert_eq!(
+            off_hash,
+            rules.simulation_config_hash(),
+            "{label} stays out of the stock digest with Phobos off"
+        );
+    }
+
+    let mut mutated = base.clone();
+    {
+        let gun = mutated.weapon_mut_for_test("GUN").unwrap();
+        gun.rof_random_delay = Some(Pair::single(5));
+        gun.phobos_disk_laser_radius = 320.0;
+        gun.phobos_bolt_disabled = [true; 3];
+        gun.phobos_bolt_arcs = 12;
+        gun.phobos_ambient_damage_warhead = Some("WH".to_owned());
+        gun.phobos_ambient_damage_ignore_target = Some(true);
+    }
+    mutated.general.rof_random_delay = Pair::single(5);
+    mutated.phobos_globals.ambient_damage_ignore_target = true;
+    mutated.set_phobos_for_test(false);
+    assert_eq!(
+        off_hash,
+        mutated.simulation_config_hash(),
+        "every new weapon combat field stays out of the stock digest with Phobos off"
+    );
+}

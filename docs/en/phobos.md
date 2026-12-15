@@ -60,6 +60,7 @@ Online players agree on it through `settings.phobos` and the agreed INI
 - [Ammo on a simple deployer's deploy and undeploy](phobos-ammo-add-on-deploy.md)
 - [Spawner blackout and missile destination](phobos-spawner-controls.md) (`Powered.KillSpawns` and `MissileSpawnAttackCell`)
 - [Turret and barrel recoil suppression](phobos-turret-recoil.md) (`TurretRecoil.Suppress` on a weapon)
+- [Weapon combat keys](phobos-weapon-keys.md) (`ROF.RandomDelay`, `DiskLaser.Radius`, `Bolt.Disable1..3`, `Bolt.Arcs` and `AmbientDamage.Warhead`/`AmbientDamage.IgnoreTarget`)
 
 ## Supported extensions
 
@@ -172,6 +173,7 @@ Online players agree on it through `settings.phobos` and the agreed INI
 - [Targeting over-optimization switch](phobos-disable-targeting-overoptimization.md) (`DisableOveroptimizationInTargeting` makes a ring scan visit every ring instead of stopping at `radius/4` or `radius/2`)
 - [Pursuing the target during ApproachTarget](phobos-approach-target-pursuit.md) (`ApproachTarget.PursuitTarget` makes the Target itself the destination and `ApproachTarget.StopWhenInRange` stops in range, with their legacy aliases)
 - [Wall chain damage](phobos-adjacent-wall-damage.md) (`[CombatDamage] AdjacentWallDamage=` sets the damage a wall in its penultimate stage passes to its four linked neighbours)
+- [Weapon combat keys](phobos-weapon-keys.md) (`ROF.RandomDelay` range, `DiskLaser.Radius`, `Bolt.Disable1..3`/`Bolt.Arcs` and `AmbientDamage.Warhead`/`AmbientDamage.IgnoreTarget`)
 
 ## Reference only
 

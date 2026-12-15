@@ -51,6 +51,14 @@ pub struct ElectricBoltDraw {
     /// and returned by the colour 1/2/3 hooks (10056190 at 0x4C24BE, 100561B0
     /// at 0x4C25CB, 100561D0 at 0x4C26CF) in place of the palette words.
     pub colors: [Option<[u8; 3]>; 3],
+    /// Phobos `EBoltExt::Disable` (`Bolt.Disable1..3=`): hides the first
+    /// outer, second outer and centre strand (`Ext/EBolt/Hooks.cpp:68-95`).
+    pub disabled: [bool; 3],
+    /// Phobos `EBoltExt::Arcs` (`Bolt.Arcs=`, default 8): the subdivision
+    /// depth limit replacing the hard-coded 8 at `0x4C20BC`
+    /// (`Ext/EBolt/Hooks.cpp:57`). Values above the 8-slot native stack are
+    /// capped at [`ElectricBoltDraw::lines`]'s stack size.
+    pub arcs: i32,
 }
 
 /// Pending second half of a split. Each triplet stores center, side1, side2;
@@ -127,8 +135,13 @@ impl ElectricBoltDraw {
             color(0, outer_color),
             color(1, outer_color),
         ];
+        // `Bolt.Disable1..3=` name colour slots 1..3: the first outer strand
+        // (1), the second outer strand (2) and the centre strand (0).
+        let disabled = [self.disabled[2], self.disabled[0], self.disabled[1]];
         loop {
-            while current.length > 64 && depth < pending.len() {
+            // 4C20B3..4C20C1: split while the piece is longer than 64 and
+            // `depth < 8`; Phobos puts `Bolt.Arcs` in place of 8.
+            while current.length > 64 && depth < pending.len() && (depth as i32) < self.arcs {
                 // The original uses ADD/SAR, including negative odd sums and
                 // signed32 overflow, for all three midpoint coordinates.
                 let mut middle: [[i32; 3]; 3] = std::array::from_fn(|strand| {
@@ -207,6 +220,9 @@ impl ElectricBoltDraw {
             }
             // 4C2512,4C2627,4C270D: both outer strands precede the center.
             for strand in [1, 2, 0] {
+                if disabled[strand] {
+                    continue;
+                }
                 let from = current.from[strand];
                 let to = current.to[strand];
                 emit(SurfaceLine {

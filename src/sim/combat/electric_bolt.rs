@@ -44,6 +44,14 @@ pub struct ElectricBoltBirth {
     /// (bolt `+0x20`/`+0x24`); the app keeps it only while the Unit holds
     /// no other bolt (`+0x6DC`).
     pub owner: Option<ElectricBoltOwner>,
+    /// Phobos `EBoltExt::Disable` (`Bolt.Disable1..3=`, `Ext/EBolt/Body.cpp:19`):
+    /// skips the first outer, second outer and centre strand draws
+    /// (`Ext/EBolt/Hooks.cpp:68-95`, hooks `0x4C24C3`/`0x4C25D0`/`0x4C26D5`).
+    pub disabled: [bool; 3],
+    /// Phobos `EBoltExt::Arcs` (`Bolt.Arcs=`, `Ext/EBolt/Body.cpp:29`): the
+    /// bolt's subdivision limit (`Ext/EBolt/Hooks.cpp:57`, hook `0x4C20BC`).
+    /// Always 8 when the Phobos switch is off.
+    pub arcs: i32,
 }
 
 /// A bolt's owner Unit and the weapon index its FLH is read for.
@@ -373,6 +381,10 @@ fn emit(
     let alternate_color = weapon.is_alternate_color;
     let visuals = ares_ext.then_some(&weapon.ares_visuals);
     let colors = visuals.map_or([None; 3], |visuals| visuals.bolt_colors);
+    // Phobos `EBoltExt::CreateEBolt`: every bolt carries the weapon's strand
+    // hides and subdivision limit while the switch is on.
+    let disabled = weapon.bolt_disabled(rules.phobos());
+    let arcs = weapon.bolt_arcs(rules.phobos());
     // Init4C2AA3 draws from process Main, before constructing SparkSys. The
     // shared RNG owns every rejection retry. EBolt itself allocates no ID.
     let phase = main_rng.next_range_i32_inclusive(0, 256);
@@ -386,6 +398,8 @@ fn emit(
             alternate_color,
             colors,
             owner,
+            disabled,
+            arcs,
         },
     ));
     // Init4C2B30 supplies the copied TARGET, no owner/attachment and static

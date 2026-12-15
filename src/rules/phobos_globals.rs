@@ -62,6 +62,12 @@ pub struct PhobosGlobals {
     /// switch must also be on for the mode to become the default group;
     /// explicit `WeaponGroupAsN` labels still separate modes.
     pub type_select_use_ifv_mode: bool,
+    /// `[General] AmbientDamage.IgnoreTarget=`, constructor default **no**
+    /// (`Ext/Rules/Body.h:187`, read at `Body.cpp:271`): ambient damage skips
+    /// the weapon's main target unless a weapon sets
+    /// `AmbientDamage.IgnoreTarget=` itself (`Ext/Techno/Hooks.WeaponEffects.cpp`,
+    /// hooks `0x70C862`/`0x70CA8B`/`0x75F415`).
+    pub ambient_damage_ignore_target: bool,
 }
 
 impl Default for PhobosGlobals {
@@ -79,6 +85,7 @@ impl Default for PhobosGlobals {
             building_guard_retry_delay: None,
             destroy_anim_random: true,
             type_select_use_ifv_mode: false,
+            ambient_damage_ignore_target: false,
         }
     }
 }
@@ -183,6 +190,15 @@ impl PhobosGlobals {
                     section.read_bool("TypeSelectUseIFVMode", defaults.type_select_use_ifv_mode)
                 },
             ),
+            ambient_damage_ignore_target: general.map_or(
+                defaults.ambient_damage_ignore_target,
+                |section| {
+                    section.read_bool(
+                        "AmbientDamage.IgnoreTarget",
+                        defaults.ambient_damage_ignore_target,
+                    )
+                },
+            ),
         }
     }
 
@@ -212,9 +228,11 @@ impl PhobosGlobals {
         let mut gameplay = *self;
         gameplay.type_select_use_ifv_mode = false;
         gameplay.building_guard_retry_delay = None;
+        gameplay.ambient_damage_ignore_target = false;
         let mut defaults = Self::default();
         defaults.type_select_use_ifv_mode = false;
         defaults.building_guard_retry_delay = None;
+        defaults.ambient_damage_ignore_target = false;
         gameplay == defaults
     }
 }

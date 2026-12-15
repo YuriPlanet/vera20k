@@ -2654,12 +2654,15 @@ fn snapshot_get_rof_for_occupant(
                     entity.attached_rof_multiplier()
                 })
             }),
-            #[cfg(feature = "phobos")]
-            rof_random_delay: Some(
+            // Phobos `TechnoClass_RearmDelay_ROF` (`0x006FD0B5`): a Phobos game
+            // always supplies the resolved range (the global default `{0, 2}`
+            // included), so the hook's own `RandomRanged` draw replaces the
+            // stock jitter while `0x006FD0B0`'s draw stays spent.
+            rof_random_delay: rules.phobos().then(|| {
                 rof_weapon
                     .and_then(|weapon| weapon.rof_random_delay)
-                    .unwrap_or(rules.general.rof_random_delay),
-            ),
+                    .unwrap_or(rules.general.rof_random_delay)
+            }),
             rof_ability: self::veterancy::has_weapon_ability(
                 self::veterancy::rank_from_u16(snap.veterancy),
                 obj,

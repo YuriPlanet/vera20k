@@ -162,6 +162,8 @@ fn visit_lines(row: &Value, index: usize) -> (Vec<SurfaceLine>, Vec<bool>, Vec<u
                 phase: integer(&bolt["phase"]),
                 alternate_color: bolt["alternate"].as_bool().unwrap(),
                 colors: [None; 3],
+                disabled: [false; 3],
+                arcs: 8,
             };
             let admitted = draw.lines(
                 viewport(&row["input"]),
@@ -478,6 +480,8 @@ fn ares_bolt_colors_replace_their_strand_palette_words() {
         phase: 0,
         alternate_color: false,
         colors: [Some([255, 0, 0]), None, Some([0, 0, 255])],
+        disabled: [false; 3],
+        arcs: 8,
     };
     let input = serde_json::json!({ "camera": [0, 0], "clip": [-10000, -10000, 20000, 20000] });
     assert!(
@@ -492,5 +496,76 @@ fn ares_bolt_colors_replace_their_strand_palette_words() {
             crate::render::surface_line::SurfaceLineBlend::Replace(palette().ordinary),
             crate::render::surface_line::SurfaceLineBlend::Replace(0x001F),
         ]
+    );
+}
+
+/// Phobos `EBoltExt::Disable` (`Bolt.Disable1..3=`) skips the matching strand
+/// (`Disable1`=first outer, `Disable2`=second outer, `Disable3`=centre) and
+/// `Bolt.Arcs=` replaces the hard-coded subdivision depth of 8 at `0x4C20BC`.
+#[test]
+fn phobos_bolt_disable_and_arcs_hide_strands_and_limit_subdivision() {
+    let draw_lines = |from: [i32; 3], to: [i32; 3], disabled: [bool; 3], arcs: i32| {
+        let main: MainRng = SimRng::new(31).into();
+        let before = main.native_state_hex();
+        let mut lines = Vec::new();
+        let draw = ElectricBoltDraw {
+            from: ProjectileCoord::new(from[0], from[1], from[2]),
+            to: ProjectileCoord::new(to[0], to[1], to[2]),
+            z_adjust: 0,
+            phase: 0,
+            alternate_color: false,
+            colors: [Some([255, 0, 0]), None, Some([0, 0, 255])],
+            disabled,
+            arcs,
+        };
+        let input = serde_json::json!({ "camera": [0, 0], "clip": [-10000, -10000, 20000, 20000] });
+        assert!(
+            draw.lines(viewport(&input), palette(), &mut main.draws(), |line| lines
+                .push(line.blend))
+        );
+        (lines, main.native_state_hex() == before)
+    };
+    let blend = |word: u16| crate::render::surface_line::SurfaceLineBlend::Replace(word);
+    let red = blend(0xF800);
+    let blue = blend(0x001F);
+    let outer = blend(palette().ordinary);
+
+    // A piece no longer than 64 never splits: one line per strand in native
+    // order, first outer (colour 1), second outer (colour 2), centre.
+    let short = ([0, 0, 0], [40, 0, 0]);
+    assert_eq!(
+        draw_lines(short.0, short.1, [false; 3], 8).0,
+        [red, outer, blue]
+    );
+    assert_eq!(
+        draw_lines(short.0, short.1, [true, false, false], 8).0,
+        [outer, blue],
+        "Disable1 hides the first outer strand"
+    );
+    assert_eq!(
+        draw_lines(short.0, short.1, [false, true, false], 8).0,
+        [red, blue],
+        "Disable2 hides the second outer strand"
+    );
+    assert_eq!(
+        draw_lines(short.0, short.1, [false, false, true], 8).0,
+        [red, outer],
+        "Disable3 hides the centre strand"
+    );
+
+    // Bolt.Arcs=0 never subdivides and spends no Main draw; larger limits
+    // split the long bolt into more pieces.
+    let long = ([0, 0, 0], [2000, 0, 0]);
+    let (no_split, untouched) = draw_lines(long.0, long.1, [false; 3], 0);
+    assert_eq!(no_split.len(), 3);
+    assert!(untouched, "Arcs=0 takes no subdivision draw");
+    let (one_arc, _) = draw_lines(long.0, long.1, [false; 3], 1);
+    let (full, _) = draw_lines(long.0, long.1, [false; 3], 8);
+    assert!(
+        no_split.len() < one_arc.len() && one_arc.len() < full.len(),
+        "0 < 1 < 8 arcs give {} / {} / {} lines",
+        no_split.len(),
+        one_arc.len(),
+        full.len()
     );
 }

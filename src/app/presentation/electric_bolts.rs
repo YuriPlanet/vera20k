@@ -132,6 +132,8 @@ impl ElectricBolts {
                     phase: bolt.phase,
                     alternate_color: bolt.birth.alternate_color,
                     colors: bolt.birth.colors,
+                    disabled: bolt.birth.disabled,
+                    arcs: bolt.birth.arcs,
                 };
                 // EBoltMgr::UpdateAndDrawAll @ 0x004C2830 calls Draw4C1F20
                 // before incrementing phase at4C293D, then shifts decay at

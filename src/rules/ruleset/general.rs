@@ -2143,7 +2143,6 @@ pub struct GeneralRules {
     /// Phobos `[CombatDamage] ROF.RandomDelay` (`RulesExt`,
     /// `PartialVector2D<int>`, default `{0, 2}`): the full rearm's jitter
     /// range for a weapon that leaves its own key unset.
-    #[cfg(feature = "phobos")]
     pub rof_random_delay: crate::rules::ini_value::PartialIntPair,
     /// `[AI] AIForcePredictionFudge=`, the signed DynamicVector at `Rules+0x9A8`
     /// (items `+0x9AC`) indexed Hard/Normal/Easy by the House difficulty:
@@ -2955,7 +2954,6 @@ impl Default for GeneralRules {
             building_start_facing: 0,
             building_start_facing_random: false,
             disable_overoptimization_in_targeting: false,
-            #[cfg(feature = "phobos")]
             rof_random_delay: crate::rules::ini_value::PartialIntPair {
                 low: 0,
                 high: 2,
@@ -4661,8 +4659,7 @@ impl GeneralRules {
             disable_overoptimization_in_targeting: crate::rules::phobos_switch::phobos_read(|| {
                 general.read_bool("DisableOveroptimizationInTargeting", false)
             }),
-            #[cfg(feature = "phobos")]
-            rof_random_delay: crate::rules::ares_switch::not_ares_read(|| {
+            rof_random_delay: crate::rules::phobos_switch::phobos_read(|| {
                 combat_damage.read_ares_partial_int_pair(
                     "ROF.RandomDelay",
                     crate::rules::ini_value::PartialIntPair {

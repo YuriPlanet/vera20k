@@ -44,6 +44,8 @@ fn lifetime_bolt() -> (ElectricBoltBirth, SurfaceLineViewport, ElectricBoltPalet
         alternate_color: source["alternate"].as_bool().unwrap(),
         colors: [None; 3],
         owner: None,
+        disabled: [false; 3],
+        arcs: 8,
     };
     let mut camera = point(&row["input"]["camera"]);
     camera[1] += 15;
@@ -181,6 +183,8 @@ fn native_tactical_visits_own_lifetime_reverse_order_and_clear() {
                 alternate_color: birth["alternate"].as_bool().unwrap(),
                 colors: [None; 3],
                 owner: None,
+                disabled: [false; 3],
+                arcs: 8,
             });
             // These explicit native manager fixtures include retained zero
             // and last-decay values, independent of the normal constructor.
@@ -324,6 +328,8 @@ fn accepted_bolt_composites_preserve_the_next_actual_bullet_identity() {
             alternate_color: birth["alternate"].as_bool().unwrap(),
             colors: [None; 3],
             owner: None,
+            disabled: [false; 3],
+            arcs: 8,
         });
         for visit in row["visits"]
             .as_array()
@@ -413,6 +419,8 @@ fn a_unit_owns_one_bolt_whose_source_follows_it() {
         alternate_color: false,
         colors: [None; 3],
         owner: Some(owner),
+        disabled: [false; 3],
+        arcs: 8,
     };
     let mut bolts = ElectricBolts::default();
     bolts.create(birth(10));
@@ -529,6 +537,8 @@ fn docked_viewport_origin_accepts_electric_bolts_inside_client_top_left_band() {
         alternate_color: false,
         colors: [None; 3],
         owner: None,
+        disabled: [false; 3],
+        arcs: 8,
     });
     let main = crate::sim::rng::MainRng::new(5);
     let lines = bolts.composite(viewport, Some(palette), &mut main.draws(), |_| true);
@@ -552,6 +562,8 @@ fn docked_viewport_origin_accepts_electric_bolts_inside_client_top_left_band() {
         alternate_color: false,
         colors: [None; 3],
         owner: None,
+        disabled: [false; 3],
+        arcs: 8,
     });
     let lines = overflow.composite(overflow_viewport, Some(palette), &mut main.draws(), |_| true);
     assert!(lines.is_empty());

@@ -1110,3 +1110,65 @@ fn ares_bolt_keys_choose_colors_and_spark_system() {
     );
     assert_eq!(fire("OFF"), ([None; 3], Vec::new()));
 }
+
+/// Phobos `EBoltExt::Disable`/`Arcs` (`Ext/EBolt/Body.cpp`, hooks
+/// `0x4C24C3`/`0x4C25D0`/`0x4C26D5`/`0x4C20BC`): every bolt created from a
+/// Phobos weapon carries its strand hides and subdivision limit; with Phobos
+/// off every bolt keeps all three strands and 8 arcs.
+#[test]
+fn phobos_bolt_keys_carry_disable_and_arcs_to_the_bolt_birth() {
+    let rules_for = |general: &str| {
+        RuleSet::from_ini(&IniFile::from_str(&format!(
+            "{general}\
+             [InfantryTypes]\n0=ZAPPER\n1=MARK\n[ZAPPER]\nPrimary=ZAP\nSecondary=OFF\n[MARK]\n\
+             [ZAP]\nIsElectricBolt=yes\nBolt.Disable1=yes\nBolt.Disable3=yes\nBolt.Arcs=3\n\
+             [OFF]\nIsElectricBolt=yes\n"
+        )))
+        .unwrap()
+    };
+    let fire = |rules: &RuleSet, weapon: &str| {
+        let mut sim = crate::sim::arena_fixture::rival_arena(rules, 11);
+        intern_rule_type_ids(&mut sim.interner, rules);
+        sim.resolve_type_handles(rules);
+        let source = sim
+            .spawn_object("ZAPPER", "Americans", 16, 16, 64, rules)
+            .unwrap();
+        let target = sim
+            .spawn_object("MARK", "Russians", 18, 16, 0, rules)
+            .unwrap();
+        sim.lifecycle_outputs.clear_for_test();
+        electric_bolt::create(
+            &mut sim.substrate,
+            &sim.interner,
+            &mut sim.terrain_objects,
+            &mut sim.main_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.lifecycle_outputs,
+            &mut sim.lifecycle_test_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &sim.effect_anims,
+            sim.map.resolved_terrain.as_ref(),
+            &sim.map.shared_cell_dummy,
+            sim.map.smudge_grid.as_ref(),
+            &mut sim.alpha_shapes,
+            sim.session.binary_frame(),
+            rules,
+            source,
+            crate::sim::projectile::ProjectileTarget::Entity(target),
+            rules.weapon(weapon).unwrap(),
+            ProjectileCoord::new(4096, 4096, 0),
+            None,
+        );
+        let [LifecycleOutput::ElectricBoltCreated(birth)] = sim.lifecycle_outputs.as_slice() else {
+            panic!("one bolt");
+        };
+        (birth.disabled, birth.arcs)
+    };
+
+    let on = rules_for("[General]\nPhobos=yes\n");
+    assert_eq!(fire(&on, "ZAP"), ([true, false, true], 3));
+    assert_eq!(fire(&on, "OFF"), ([false; 3], 8));
+    let off = rules_for("[General]\nPhobos=no\n");
+    assert_eq!(fire(&off, "ZAP"), ([false; 3], 8));
+}
