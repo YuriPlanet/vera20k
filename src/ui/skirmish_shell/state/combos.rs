@@ -7,7 +7,9 @@ use crate::skirmish_launch::{
     SKIRMISH_PLAYER_SLOT_COUNT,
 };
 
-use super::super::layout::{PROFILE_MENU, RectPx, SEAT_MENU, SkirmishShellLayout, TEAM_MENU};
+use super::super::layout::{
+    COPILOT_MENU, PROFILE_MENU, RectPx, SEAT_MENU, SkirmishShellLayout, TEAM_MENU,
+};
 use super::{
     SkirmishAiRowType, SkirmishComboId, SkirmishComboItem, SkirmishCountryChoice,
     SkirmishShellOpponent, SkirmishShellState, inactive_ai_team_default, player_row_visible,
@@ -20,36 +22,14 @@ pub fn combo_rect(
     state: &SkirmishShellState,
     id: SkirmishComboId,
 ) -> Option<RectPx> {
-    match id {
-        SkirmishComboId::TeamMenu => {
-            return state
-                .menu_plan()
-                .shows_lobby(crate::util::play_profiles::LobbyElement::TeamMenu)
-                .then(|| layout.statics.get(TEAM_MENU))
-                .flatten();
-        }
-        SkirmishComboId::SeatMenu => {
-            return state
-                .menu_plan()
-                .shows_lobby(crate::util::play_profiles::LobbyElement::SeatMenu)
-                .then(|| layout.statics.get(SEAT_MENU))
-                .flatten();
-        }
-        SkirmishComboId::ProfileMenu => {
-            let plan = state.menu_plan();
-            if !plan.shows_lobby(crate::util::play_profiles::LobbyElement::ProfileMenu) {
-                return None;
-            }
-            // When Quick Team Setup is hidden, place Profile in its upper-left
-            // slot so it does not float below a blank gap.
-            let slot = if !plan.shows_lobby(crate::util::play_profiles::LobbyElement::TeamMenu) {
-                TEAM_MENU
-            } else {
-                PROFILE_MENU
-            };
-            return layout.statics.get(slot);
-        }
-        _ => {}
+    if matches!(
+        id,
+        SkirmishComboId::TeamMenu
+            | SkirmishComboId::SeatMenu
+            | SkirmishComboId::ProfileMenu
+            | SkirmishComboId::CopilotMenu
+    ) {
+        return menu_combo_rect(layout, state, id);
     }
     let slot = state.row_slot(combo_player_row(id)?, layout.shown_rows)?;
     match id {
@@ -58,11 +38,73 @@ pub fn combo_rect(
         SkirmishComboId::Color(_) => layout.color_combos.get(slot),
         SkirmishComboId::Start(_) => layout.rows.start_combos.get(slot),
         SkirmishComboId::Team(_) => layout.rows.team_combos.get(slot),
-        SkirmishComboId::TeamMenu | SkirmishComboId::SeatMenu | SkirmishComboId::ProfileMenu => {
-            None
-        }
+        SkirmishComboId::TeamMenu
+        | SkirmishComboId::SeatMenu
+        | SkirmishComboId::ProfileMenu
+        | SkirmishComboId::CopilotMenu => None,
     }
     .copied()
+}
+
+fn menu_combo_rect(
+    layout: &SkirmishShellLayout,
+    state: &SkirmishShellState,
+    id: SkirmishComboId,
+) -> Option<RectPx> {
+    use crate::util::play_profiles::LobbyElement;
+    let plan = state.menu_plan();
+    let show_team = plan.shows_lobby(LobbyElement::TeamMenu);
+    let show_seat = plan.shows_lobby(LobbyElement::SeatMenu);
+    let show_profile = plan.shows_lobby(LobbyElement::ProfileMenu);
+    let show_copilot = state.shows_copilot_menu();
+
+    if layout.keeps_monitor() {
+        // Wide layout stacks the bottom menus in one vertical column; pack
+        // visible menus contiguously so hiding upper menus leaves no blank gap.
+        const WIDE_SLOTS: [u16; 4] = [TEAM_MENU, SEAT_MENU, PROFILE_MENU, COPILOT_MENU];
+        let visible = [
+            (SkirmishComboId::TeamMenu, show_team),
+            (SkirmishComboId::SeatMenu, show_seat),
+            (SkirmishComboId::ProfileMenu, show_profile),
+            (SkirmishComboId::CopilotMenu, show_copilot),
+        ];
+        let mut slot = 0usize;
+        for (menu_id, shown) in visible {
+            if !shown {
+                continue;
+            }
+            if menu_id == id {
+                return WIDE_SLOTS
+                    .get(slot)
+                    .and_then(|&slot_id| layout.statics.get(slot_id));
+            }
+            slot += 1;
+        }
+        return None;
+    }
+
+    // 4:3 and wide-panel-map layouts arrange the menus as a 2x2 grid:
+    //   [TEAM_MENU]    [SEAT_MENU]
+    //   [PROFILE_MENU] [COPILOT_MENU]
+    // Tuck lower menus up into empty upper slots to avoid floating below gaps.
+    let slot = match id {
+        SkirmishComboId::TeamMenu => show_team.then_some(TEAM_MENU),
+        SkirmishComboId::SeatMenu => show_seat.then_some(SEAT_MENU),
+        SkirmishComboId::ProfileMenu => show_profile.then_some(if show_team {
+            PROFILE_MENU
+        } else {
+            TEAM_MENU
+        }),
+        SkirmishComboId::CopilotMenu => show_copilot.then_some(if show_seat {
+            COPILOT_MENU
+        } else if !show_team && !show_profile {
+            TEAM_MENU
+        } else {
+            SEAT_MENU
+        }),
+        _ => None,
+    }?;
+    layout.statics.get(slot)
 }
 
 pub const fn combo_dropdown_max_visible_rows(id: SkirmishComboId) -> i32 {
@@ -70,7 +112,7 @@ pub const fn combo_dropdown_max_visible_rows(id: SkirmishComboId) -> i32 {
         SkirmishComboId::Side(_) => 7,
         SkirmishComboId::Color(_) | SkirmishComboId::Start(_) => 9,
         SkirmishComboId::AiType(_) | SkirmishComboId::TeamMenu | SkirmishComboId::SeatMenu => 0,
-        SkirmishComboId::ProfileMenu => 8,
+        SkirmishComboId::ProfileMenu | SkirmishComboId::CopilotMenu => 8,
         // VERA: past eight starts the Team list runs A to O, so it scrolls
         // at nine rows instead of running over the status line. gamemd's
         // five rows never reach the cap.
@@ -152,6 +194,9 @@ pub fn combo_items(
         SkirmishComboId::ProfileMenu => (0..state.profile_choices.len())
             .map(SkirmishComboItem::ProfileChoice)
             .chain([SkirmishComboItem::CustomizeProfiles])
+            .collect(),
+        SkirmishComboId::CopilotMenu => std::iter::once(SkirmishComboItem::CopilotOff)
+            .chain((0..state.copilot_files().len()).map(SkirmishComboItem::CopilotChoice))
             .collect(),
     }
 }
@@ -317,9 +362,10 @@ pub fn selected_combo_item(
             .get(row - 1)
             .map(|opponent| SkirmishComboItem::Team(opponent.team)),
         // A menu shows its caption, not a choice.
-        SkirmishComboId::TeamMenu | SkirmishComboId::SeatMenu | SkirmishComboId::ProfileMenu => {
-            None
-        }
+        SkirmishComboId::TeamMenu
+        | SkirmishComboId::SeatMenu
+        | SkirmishComboId::ProfileMenu
+        | SkirmishComboId::CopilotMenu => None,
     }
 }
 
@@ -342,9 +388,10 @@ pub(super) fn combo_player_row(id: SkirmishComboId) -> Option<usize> {
         | SkirmishComboId::Color(row)
         | SkirmishComboId::Start(row)
         | SkirmishComboId::Team(row) => Some(row),
-        SkirmishComboId::TeamMenu | SkirmishComboId::SeatMenu | SkirmishComboId::ProfileMenu => {
-            None
-        }
+        SkirmishComboId::TeamMenu
+        | SkirmishComboId::SeatMenu
+        | SkirmishComboId::ProfileMenu
+        | SkirmishComboId::CopilotMenu => None,
     }
 }
 
@@ -388,9 +435,11 @@ pub fn combo_open(state: &SkirmishShellState, id: SkirmishComboId) -> bool {
                     .get(row.saturating_sub(1))
                     .is_some_and(SkirmishShellOpponent::is_active)
         }
-        // Teams follow the same gate; seats and Play Profiles are always available.
+        // Teams follow the same gate; seats, Play Profiles, and Co-pilot are always available.
         SkirmishComboId::TeamMenu => state.selected_mode_allies_allowed,
-        SkirmishComboId::SeatMenu | SkirmishComboId::ProfileMenu => true,
+        SkirmishComboId::SeatMenu
+        | SkirmishComboId::ProfileMenu
+        | SkirmishComboId::CopilotMenu => true,
     }
 }
 
@@ -640,6 +689,12 @@ pub fn apply_combo_selection(
         }
         (SkirmishComboId::ProfileMenu, SkirmishComboItem::CustomizeProfiles) => {
             state.menu_pick = Some(super::MenuPick::CustomizeProfiles);
+        }
+        (SkirmishComboId::CopilotMenu, SkirmishComboItem::CopilotOff) => {
+            state.menu_pick = Some(super::MenuPick::CopilotOff);
+        }
+        (SkirmishComboId::CopilotMenu, SkirmishComboItem::CopilotChoice(index)) => {
+            state.menu_pick = Some(super::MenuPick::Copilot(index));
         }
         _ => {}
     }

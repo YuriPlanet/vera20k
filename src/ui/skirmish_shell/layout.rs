@@ -135,9 +135,11 @@ pub const SEAT_MENU: u16 = 0x7106;
 pub const LAYOUT_SWITCH: u16 = 0x7107;
 /// VERA's Play Profile quick switcher under Quick Team Setup / Bulk Seat Actions.
 pub const PROFILE_MENU: u16 = 0x7108;
+/// VERA's Co-pilot module switcher beside the Play Profile switcher.
+pub const COPILOT_MENU: u16 = 0x7109;
 /// The options under the player rows, which a longer list moves down: the
 /// option boxes, the sliders and the sliders' headings, and VERA's menus.
-const OPTIONS: [u16; 14] = [
+const OPTIONS: [u16; 15] = [
     0x54E,
     0x693,
     0x696,
@@ -152,6 +154,7 @@ const OPTIONS: [u16; 14] = [
     TEAM_MENU,
     SEAT_MENU,
     PROFILE_MENU,
+    COPILOT_MENU,
 ];
 
 /// VERA's menus under the options: their top, in DLU, the options' next line
@@ -164,19 +167,22 @@ const MENU_W: i32 = 207;
 
 /// Quick Team Setup and Bulk Seat Actions on the options' next line, one
 /// under each of their columns: Quick Team Setup under Short Game's, Bulk
-/// Seat Actions under Build Off Ally's, and the Play Profile switcher directly
-/// underneath Quick Team Setup.
+/// Seat Actions under Build Off Ally's, the Play Profile switcher directly
+/// underneath Quick Team Setup, and the Co-pilot switcher directly underneath
+/// Bulk Seat Actions.
 fn place_menus(statics: &mut crate::ui::shell::layout::RectTable) {
     let top = dlu_rect(0, MENU_TOP_DLU, 0, 0).y;
     for (menu, under) in [(TEAM_MENU, 0x54E), (SEAT_MENU, 0x69D)] {
         let x = statics.get(under).map_or(0, |rect| rect.x);
         statics.insert(menu, RectPx::new(x, top, MENU_W, COMBO_FACE_H));
     }
-    let profile_x = statics.get(0x54E).map_or(0, |rect| rect.x);
-    statics.insert(
-        PROFILE_MENU,
-        RectPx::new(profile_x, top + PROFILE_MENU_DY, MENU_W, COMBO_FACE_H),
-    );
+    for (menu, under) in [(PROFILE_MENU, 0x54E), (COPILOT_MENU, 0x69D)] {
+        let x = statics.get(under).map_or(0, |rect| rect.x);
+        statics.insert(
+            menu,
+            RectPx::new(x, top + PROFILE_MENU_DY, MENU_W, COMBO_FACE_H),
+        );
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -709,7 +715,7 @@ const WIDE_PREVIEW_H: i32 = 273;
 /// two lists.
 const WIDE_BOX_PITCH: i32 = 28;
 const WIDE_SLIDERS_Y: i32 = 215;
-const WIDE_MENUS_Y: [i32; 3] = [312, 344, 376];
+const WIDE_MENUS_Y: [i32; 4] = [312, 344, 376, 408];
 
 /// VERA's wide `0x102` (`[VERA] WideMainMenu=`), eight rows at every map size
 /// ([`SkirmishShellState::shown_rows`](super::SkirmishShellState::shown_rows)):
@@ -752,7 +758,10 @@ pub fn compute_wide_layout(screen_w: u32, screen_h: u32) -> Option<SkirmishShell
     for id in [0x529, 0x511, 0x50C, 0x7505, 0x7506, 0x7507] {
         place(id, &|rect| rect.translate(slide_x, slide_y));
     }
-    for (id, y) in [TEAM_MENU, SEAT_MENU, PROFILE_MENU].into_iter().zip(WIDE_MENUS_Y) {
+    for (id, y) in [TEAM_MENU, SEAT_MENU, PROFILE_MENU, COPILOT_MENU]
+        .into_iter()
+        .zip(WIDE_MENUS_Y)
+    {
         place(id, &|rect| RectPx::new(options, y, rect.w, rect.h));
     }
 

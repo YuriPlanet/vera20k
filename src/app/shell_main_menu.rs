@@ -684,6 +684,7 @@ pub fn enter_native_skirmish_from_single_player(
         skirmish_shell,
         options_profile,
     );
+    super::shell_skirmish::refresh_skirmish_copilots(config, skirmish_shell, options_profile);
     chrome.set_first_paint_slide(None);
 }
 
@@ -715,7 +716,10 @@ pub fn open_launcher_options_dialog(
         platform.window.request_redraw();
         return;
     }
-    let copilots_dir = config.game_config().map(|cfg| cfg.paths.copilots_dir());
+    let copilots_dirs = config
+        .game_config()
+        .map(|cfg| cfg.paths.copilots_dirs())
+        .unwrap_or_default();
     let mut dialog = launcher_options_from_state(
         platform,
         &renderer.performance_overlay,
@@ -723,7 +727,7 @@ pub fn open_launcher_options_dialog(
         strings,
         audio.launcher_audio_available(),
         options_profile,
-        copilots_dir.as_deref(),
+        &copilots_dirs,
     );
     let plan = crate::app::persistence::play_profiles::menu_plan(
         config.game_config().map(|cfg| cfg.paths.settings_dir()),
@@ -759,7 +763,7 @@ pub fn launcher_options_from_state(
     strings: &Strings,
     launcher_audio_available: bool,
     options_profile: &RetailOptionsProfile,
-    copilots_dir: Option<&std::path::Path>,
+    copilots_dirs: &[std::path::PathBuf],
 ) -> crate::ui::main_menu_dialogs::OptionsDialogState {
     crate::app::persistence::options::launcher::launcher_options_from_state(
         platform,
@@ -768,7 +772,7 @@ pub fn launcher_options_from_state(
         strings,
         launcher_audio_available,
         options_profile,
-        copilots_dir,
+        copilots_dirs,
     )
 }
 

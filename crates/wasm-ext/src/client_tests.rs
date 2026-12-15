@@ -736,3 +736,17 @@ fn client_rules_get_reads_rules_enforces_init_bounds_truncation_and_budget() {
         ));
     }
 }
+
+/// Validates a client module on disk through the real `ClientModule::load`
+/// boundary (feature allowlist, `vera:client@1.0` imports, metering rewrite,
+/// and `Limits::PLAYER`) when CI sets `VERA20K_VALIDATE_CLIENT_WASM`.
+#[test]
+fn validate_client_module_from_env() {
+    let Ok(path) = std::env::var("VERA20K_VALIDATE_CLIENT_WASM") else {
+        return;
+    };
+    let bytes = std::fs::read(&path)
+        .unwrap_or_else(|err| panic!("failed to read VERA20K_VALIDATE_CLIENT_WASM ({path}): {err}"));
+    ClientModule::load(&bytes, Limits::PLAYER, crate::client::CLIENT_FRAME_BUDGET)
+        .unwrap_or_else(|err| panic!("bundled client Wasm module {path} rejected by engine: {err}"));
+}

@@ -112,6 +112,8 @@ pub fn combo_item_label(
         }
         SkirmishComboItem::ProfileChoice(_) => String::new(),
         SkirmishComboItem::CustomizeProfiles => tr("VERA:ProfileMenuCustomize"),
+        SkirmishComboItem::CopilotOff => tr("VERA:CopilotOff"),
+        SkirmishComboItem::CopilotChoice(_) => String::new(),
     }
 }
 
@@ -375,6 +377,7 @@ fn label_items(
         SkirmishComboId::TeamMenu,
         SkirmishComboId::SeatMenu,
         SkirmishComboId::ProfileMenu,
+        SkirmishComboId::CopilotMenu,
     ]
     .into_iter()
     .flat_map(|menu| crate::ui::skirmish_shell::combo_items(shell, maps, menu));
@@ -391,11 +394,18 @@ fn label_items(
 
 /// A bot row's word (RFC 0001 6j): its file name without `.wasm`.
 fn bot_label(shell: &crate::ui::skirmish_shell::SkirmishShellState, n: u8) -> String {
-    let name = shell.bots().get(n).map_or("", |bot| {
-        let stem = bot.file.len().saturating_sub(".wasm".len());
-        bot.file.get(..stem).unwrap_or(&bot.file)
-    });
+    let name = shell
+        .bots()
+        .get(n)
+        .map_or("", |bot| strip_wasm_suffix(&bot.file));
     crate::i18n::tr_fill("VERA:BotChoice", &[("name", &name)])
+}
+
+fn strip_wasm_suffix(file: &str) -> &str {
+    file.len()
+        .checked_sub(5)
+        .filter(|&n| file.get(n..).is_some_and(|ext| ext.eq_ignore_ascii_case(".wasm")))
+        .map_or(file, |n| &file[..n])
 }
 
 /// The words `0x102`'s widgets show ([`crate::ui::skirmish_shell::page::sync`]).
@@ -406,6 +416,8 @@ pub fn skirmish_labels(
     strings: &Strings,
 ) -> crate::ui::skirmish_shell::page::SkirmishLabels {
     let entries = maps.catalog().shell_maps();
+    let copilot_files = shell.copilot_files();
+    let selected_copilot = shell.selected_copilot();
     let items = label_items(shell, entries)
         .into_iter()
         .map(|item| {
@@ -422,6 +434,25 @@ pub fn skirmish_labels(
                         }
                     })
                     .unwrap_or_default(),
+                SkirmishComboItem::CopilotOff => {
+                    let off = tr("VERA:CopilotOff");
+                    if selected_copilot.is_empty() {
+                        format!("* {off}")
+                    } else {
+                        off
+                    }
+                }
+                SkirmishComboItem::CopilotChoice(idx) => copilot_files
+                    .get(idx)
+                    .map(|&file| {
+                        let name = crate::bot_files::copilot_display_label(file, &copilot_files);
+                        if file.eq_ignore_ascii_case(selected_copilot) {
+                            format!("* {name}")
+                        } else {
+                            name
+                        }
+                    })
+                    .unwrap_or_default(),
                 item => combo_item_label(rules, strings, item),
             };
             (item, label)
@@ -431,6 +462,11 @@ pub fn skirmish_labels(
         .active_profile_label()
         .map(str::to_owned)
         .unwrap_or_else(|| tr("VERA:ProfileNameDefault"));
+    let active_copilot = if selected_copilot.is_empty() {
+        tr("VERA:CopilotOff")
+    } else {
+        crate::bot_files::copilot_display_label(selected_copilot, &copilot_files)
+    };
     crate::ui::skirmish_shell::page::SkirmishLabels {
         items,
         random_country: strings.label("GUI:RandomEx", "Random"),
@@ -438,6 +474,7 @@ pub fn skirmish_labels(
             tr(crate::ui::team_tools::TEAM_MENU_KEY),
             tr(crate::ui::team_tools::SEAT_MENU_KEY),
             crate::i18n::tr_fill("VERA:ProfileMenuCaption", &[("name", &active_profile)]),
+            crate::i18n::tr_fill("VERA:CopilotMenuCaption", &[("name", &active_copilot)]),
         ],
         // VERA captions the map button "Choose Map", as its room does
         // (`SetupDialog::button_label`): retail's "Customize Battle" reads as

@@ -29,7 +29,7 @@ impl Devices {
         displays: &[Display],
         width: u32,
         height: u32,
-        copilots_dir: &std::path::Path,
+        copilots_dirs: &[std::path::PathBuf],
     ) -> Self {
         let mut monitors = vec![(String::new(), tr("VERA:GraphicsApiAuto"))];
         let mut screens = Vec::new();
@@ -69,7 +69,7 @@ impl Devices {
                 .filter(|o| !o.id.contains(['\r', '\n', '\0']))
                 .map(|o| (o.id, o.name)),
         );
-        let copilots = crate::bot_files::list_wasm_files_in_dir(copilots_dir);
+        let copilots = crate::bot_files::list_wasm_files_in_dirs(copilots_dirs);
         Self {
             screens,
             monitors,
@@ -247,18 +247,32 @@ fn list(id: List, p: &mut Profile, change: Option<&Value>, devices: &Devices) ->
             )
         }
         List::Copilot => {
-            let current = p.copilot().to_owned();
-            let missing = (!current.is_empty()
-                && !devices
-                    .copilots
+            let saved = p.copilot();
+            let current = devices
+                .copilots
+                .iter()
+                .find(|file| file.eq_ignore_ascii_case(saved))
+                .cloned()
+                .unwrap_or_else(|| saved.to_owned());
+            let mut all_files = devices.copilots.clone();
+            if !current.is_empty()
+                && !all_files
                     .iter()
-                    .any(|file| file.eq_ignore_ascii_case(&current)))
-            .then(|| (current.clone(), current.clone()));
+                    .any(|file| file.eq_ignore_ascii_case(&current))
+            {
+                all_files.push(current.clone());
+            }
+            let options = std::iter::once((String::new(), tr("VERA:CopilotOff"))).chain(
+                all_files.iter().map(|f| {
+                    (
+                        f.clone(),
+                        crate::bot_files::copilot_display_label(f, &all_files),
+                    )
+                }),
+            );
             select(
                 (current, String::new()),
-                std::iter::once((String::new(), tr("VERA:CopilotOff")))
-                    .chain(devices.copilots.iter().map(|f| (f.clone(), f.clone())))
-                    .chain(missing),
+                options,
                 change,
                 |v| v.0.clone(),
                 |v| v.1.clone(),

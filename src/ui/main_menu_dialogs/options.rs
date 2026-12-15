@@ -2098,7 +2098,8 @@ impl OptionsDialogState {
         if file.is_empty() {
             crate::i18n::tr("VERA:CopilotOff")
         } else {
-            file.to_owned()
+            let choices = self.copilot_choices();
+            crate::bot_files::copilot_display_label(file, &choices)
         }
     }
 

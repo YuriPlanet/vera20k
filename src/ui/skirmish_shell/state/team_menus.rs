@@ -27,6 +27,8 @@ pub enum MenuPick {
     Seats(SeatAction),
     Profile(usize),
     CustomizeProfiles,
+    CopilotOff,
+    Copilot(usize),
 }
 
 /// How Balance weighs a seat in Skirmish, which has one person and no
