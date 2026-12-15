@@ -848,6 +848,11 @@ const SHARED_STATE_PINS: &[(&str, usize, &str)] = &[
         "old save migration scratch shared by serde field callbacks on the decoding thread; the snapshot takes the decoded managers before play",
     ),
     (
+        "sim/game_entity/legacy_spawn_wire.rs",
+        6,
+        "old save migration scratch shared by serde field callbacks on the decoding thread; the snapshot takes the decoded spawn managers before play",
+    ),
+    (
         "sim/game_entity/save_order.rs",
         8,
         "scoped serde field adapters on the save thread. Only the hot row owns a live timer",
