@@ -71,6 +71,7 @@ Online players agree on it through `settings.phobos` and the agreed INI
 - [Per-aircraft CurleyShuffle](phobos-aircraft-curley-shuffle.md) (an AircraftType's nullable `CurleyShuffle` overrides the global attack-pass shuffle)
 - [Beacon placement](phobos-beacon-placement.md)
 - [Custom water wakes](phobos-custom-wake.md)
+- [Voxel debris limits and VoxelAnim water behaviour](phobos-voxel-debris.md)
 - [Ground units scattering under air attack](phobos-firing-force-scatter.md)
 - [Landing animations and crash spin](phobos-fly-landing-and-crash-spin.md)
 - [Jumpjet climb and turning](phobos-jumpjet-climb.md)

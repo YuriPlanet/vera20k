@@ -3286,6 +3286,16 @@ pub struct ObjectType {
     /// `DebrisMaximums=` CSV, positionally paired with `debris_types`: the cap
     /// on how many of each type may be thrown. 36 stock sections.
     pub debris_maximums: Vec<i32>,
+    /// Phobos `TechnoTypeExt::DebrisMinimums` (`DebrisMinimums=` CSV,
+    /// positionally paired with `debris_maximums`): the floor on how many of
+    /// each type a limited pass throws. Entries past the end read as 0.
+    pub debris_minimums: Vec<i32>,
+    /// Phobos `TechnoTypeExt::DebrisTypes_Limit` (`DebrisTypes.Limit=`): one
+    /// pass over `debris_types` instead of the stock restart, so a type can
+    /// never throw more than its pair allows. Defaults to
+    /// `debris_maximums.len() > 1` — a single-entry list keeps the stock
+    /// restart, which is the extension's compatibility default.
+    pub debris_types_limit: bool,
     /// `DebrisAnims=` CSV of `[Animations]` ids — the SHP half of the debris a
     /// death throws, as distinct from the VXL half above. 166 stock sections,
     /// all of them `[BuildingTypes]`.

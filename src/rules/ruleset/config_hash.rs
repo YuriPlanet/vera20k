@@ -2174,6 +2174,9 @@ impl RuleSet {
                             &object.destroy_particle_systems,
                             &object.debris_types,
                             &object.debris_anims,
+                            &object.debris_maximums,
+                            &object.debris_minimums,
+                            &object.debris_types_limit,
                         ),
                     ),
                 )
@@ -2571,6 +2574,25 @@ impl RuleSet {
                 &voxel_anim.attached_system,
             )
                 .hash(&mut hasher);
+        }
+        // Phobos VoxelAnimTypeExt: the trailer cadence, the water landing's
+        // wake/splash lists and the two expiry switches change what a match
+        // plays, so a Phobos game hashes them. Their defaults never depend on
+        // a key, and games without Phobos stay off the digest.
+        if self.phobos() {
+            b"phobos-voxel-anim-behaviour-v1".hash(&mut hasher);
+            for voxel_anim in &self.voxel_anim_types {
+                (
+                    voxel_anim.trailer_spawn_delay,
+                    voxel_anim.explode_on_water,
+                    voxel_anim.warhead_detonate,
+                    &voxel_anim.wake_anims,
+                    &voxel_anim.splash_anims,
+                    voxel_anim.splash_anims_pick_random,
+                    voxel_anim.extra_shadow,
+                )
+                    .hash(&mut hasher);
+            }
         }
         self.anim_type_references.hash(&mut hasher);
         self.combat_damage.ammo_crate_damage.hash(&mut hasher);

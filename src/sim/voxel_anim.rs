@@ -591,6 +591,13 @@ pub struct DebrisTypeData<'a> {
     pub debris_types: &'a [Option<VoxelAnimTypeId>],
     /// `+0x330` vector, positionally paired with `debris_types`.
     pub debris_maximums: &'a [i32],
+    /// Phobos `TechnoTypeExt::DebrisMinimums`, positionally paired with
+    /// `debris_maximums`. Entries the list does not carry read as 0.
+    pub debris_minimums: &'a [i32],
+    /// Phobos `TechnoTypeExt::DebrisTypes_Limit`: one pass over the typed list
+    /// instead of the stock restart, each entry drawn in
+    /// `[DebrisMinimums[index], DebrisMaximums[index]]`.
+    pub debris_types_limit: bool,
     /// `+0x5C4` vector, count at `+0x5D4`.
     pub debris_anim_count: usize,
     /// `RulesClass+0x14C`.
@@ -611,9 +618,14 @@ pub(crate) fn throw_typed_debris(
     mut budget: i32,
     types: &[Option<VoxelAnimTypeId>],
     maximums: &[i32],
+    minimums: &[i32],
+    limited: bool,
     owner_house: Option<InternedId>,
     host: &mut impl VoxelDebrisHost,
 ) -> Result<i32, NativeX87Error> {
+    if !types.is_empty() && budget > 0 && limited {
+        return throw_typed_debris_limited(budget, types, maximums, minimums, owner_house, host);
+    }
     if !types.is_empty() && budget > 0 {
         let mut well_formed = true;
         let mut can_drain = false;
@@ -669,6 +681,98 @@ pub(crate) fn throw_typed_debris(
                 }
             }
         }
+    }
+
+    Ok(budget)
+}
+
+/// Phobos `VoxelAnimTypeExt::WakeAnim` (`WakeAnim=`, list): a non-meteor water
+/// landing's wake. An empty list keeps the stock `[General] Wake=`; a
+/// multi-entry list picks one entry at random (one draw), a single entry
+/// costs no draw.
+pub(crate) fn pick_water_wake<'a>(
+    wake_anims: &'a [String],
+    general_wake: &'a str,
+    rng: &mut SimRng,
+) -> &'a str {
+    match wake_anims {
+        [] => general_wake,
+        [only] => only.as_str(),
+        many => {
+            let index = rng.next_range_i32_inclusive(0, many.len() as i32 - 1) as usize;
+            many.get(index).map(String::as_str).unwrap_or(general_wake)
+        }
+    }
+}
+
+/// Phobos `VoxelAnimTypeExt::SplashAnims` with
+/// `SplashAnims.PickRandom=`: an authored list plays one entry — the last one
+/// unless `PickRandom=yes`, which draws only for a multi-entry list. An
+/// unauthored list keeps the stock pick: `SplashList[0]` on water, its last
+/// entry for a meteor.
+pub(crate) fn pick_water_splash<'a>(
+    splash_anims: &'a [String],
+    pick_random: bool,
+    splash_list: &'a [String],
+    is_meteor: bool,
+    rng: &mut SimRng,
+) -> Option<&'a str> {
+    if let Some(last) = splash_anims.last() {
+        if pick_random && splash_anims.len() > 1 {
+            let index = rng.next_range_i32_inclusive(0, splash_anims.len() as i32 - 1) as usize;
+            return splash_anims.get(index).map(String::as_str);
+        }
+        return Some(last.as_str());
+    }
+    if is_meteor {
+        splash_list.last().map(String::as_str)
+    } else {
+        splash_list.first().map(String::as_str)
+    }
+}
+
+/// Phobos `TechnoTypeExt::DebrisTypes_Limit` (`DebrisTypes.Limit=`, the
+/// `TechnoClass_ReceiveDamage_Debris` replacement in `src/Ext/Techno/Hooks.cpp`):
+/// one pass over `DebrisTypes`, each entry drawn in
+/// `[DebrisMinimums[index], DebrisMaximums[index]]` and clamped to what is left
+/// of the budget. A pass that cannot spend the whole budget ends the block
+/// instead of restarting the list, so a type never throws more of one entry
+/// than its `DebrisMaximums` pair allows.
+///
+/// The stock loop's modulo draw (`|next| % (max + 1)`) is biased toward zero;
+/// the limited pass uses the native `RandomRanged` helper over the authored
+/// span, which is the only read `DebrisMinimums` has.
+pub(crate) fn throw_typed_debris_limited(
+    mut budget: i32,
+    types: &[Option<VoxelAnimTypeId>],
+    maximums: &[i32],
+    minimums: &[i32],
+    owner_house: Option<InternedId>,
+    host: &mut impl VoxelDebrisHost,
+) -> Result<i32, NativeX87Error> {
+    for (index, entry) in types.iter().enumerate() {
+        if budget <= 0 {
+            break;
+        }
+        // A missing or negative maximum can only throw nothing; the clamp also
+        // keeps a modded `DebrisMinimums=-1` from reaching
+        // `next_range_i32_inclusive` as a negative floor.
+        let maximum = maximums.get(index).copied().unwrap_or(0).max(0);
+        let minimum = minimums.get(index).copied().unwrap_or(0).clamp(0, maximum);
+        // `Random__RandomRanged` consumes no draw when the bounds coincide.
+        let mut count = host.rng().next_range_i32_inclusive(minimum, maximum);
+        if count >= budget {
+            count = budget;
+        }
+        if count > 0
+            && let Some(type_id) = *entry
+        {
+            for _ in 0..count {
+                let origin = host.voxel_origin();
+                host.construct_voxel(type_id, owner_house, origin)?;
+            }
+        }
+        budget = budget.wrapping_sub(count);
     }
 
     Ok(budget)
@@ -785,6 +889,8 @@ pub fn throw_death_debris(
         budget,
         data.debris_types,
         data.debris_maximums,
+        data.debris_minimums,
+        data.debris_types_limit,
         owner_house,
         host,
     )?;
@@ -846,8 +952,29 @@ mod tests {
             min_debris,
             debris_types,
             debris_maximums,
+            debris_minimums: &[],
+            debris_types_limit: false,
             debris_anim_count,
             metallic_debris_count,
+        }
+    }
+
+    fn limited_data<'a>(
+        max_debris: i32,
+        min_debris: i32,
+        debris_types: &'a [Option<VoxelAnimTypeId>],
+        debris_maximums: &'a [i32],
+        debris_minimums: &'a [i32],
+    ) -> DebrisTypeData<'a> {
+        DebrisTypeData {
+            max_debris,
+            min_debris,
+            debris_types,
+            debris_maximums,
+            debris_minimums,
+            debris_types_limit: true,
+            debris_anim_count: 0,
+            metallic_debris_count: 0,
         }
     }
 
@@ -1132,5 +1259,83 @@ mod tests {
         piece.marked_for_deletion = true;
         assert_eq!(piece.begin_ai_visit(), VoxelAnimAiStep::Delete);
         assert_eq!(piece.duration, 150, "the decrement sits below the gate");
+    }
+
+    /// Phobos `DebrisTypes.Limit=`: one pass over the list, so a with-budget
+    /// pass that cannot spend the pool ends the block instead of restarting.
+    #[test]
+    fn phobos_debris_limit_stops_after_one_pass() {
+        let types = [Some(VoxelAnimTypeId(0)), Some(VoxelAnimTypeId(1))];
+        // Budget 5, but each entry may throw at most one piece.
+        let input = limited_data(6, 5, &types, &[1, 1], &[1, 1]);
+        let mut rng = SimRng::new(7);
+        assert_eq!(throw(&input, &mut rng).voxels.len(), 2);
+    }
+
+    /// The limited pass reads `DebrisMinimums` as the floor of the per-entry
+    /// draw, which the stock modulo draw never consults.
+    #[test]
+    fn phobos_debris_limit_draws_between_minimum_and_maximum() {
+        let types = [Some(VoxelAnimTypeId(0))];
+        let input = limited_data(21, 20, &types, &[3], &[2]);
+        for seed in 0..8 {
+            let mut rng = SimRng::new(seed);
+            let thrown = throw(&input, &mut rng).voxels.len();
+            assert!((2..=3).contains(&thrown), "seed {seed} threw {thrown}");
+        }
+    }
+
+    /// The entry that would cross the pool throws only what is left of it, and
+    /// the traversal then ends instead of restarting.
+    #[test]
+    fn phobos_debris_limit_clamps_the_crossing_entry_to_the_budget() {
+        let types = [Some(VoxelAnimTypeId(0)), Some(VoxelAnimTypeId(1))];
+        let input = limited_data(5, 4, &types, &[3, 3], &[3, 3]);
+        for seed in 0..8 {
+            let mut rng = SimRng::new(seed);
+            assert_eq!(throw(&input, &mut rng).voxels.len(), 4, "seed {seed}");
+        }
+    }
+
+    /// Phobos `WakeAnim=`: the stock `[General] Wake=` until a list is
+    /// authored, then the authored entry.
+    #[test]
+    fn phobos_wake_anim_falls_back_to_the_general_wake() {
+        let mut rng = SimRng::new(3);
+        let empty: Vec<String> = Vec::new();
+        assert_eq!(pick_water_wake(&empty, "WAKE1", &mut rng), "WAKE1");
+
+        let single = ["W1".to_owned()];
+        assert_eq!(pick_water_wake(&single, "WAKE1", &mut rng), "W1");
+
+        let many = ["W1".to_owned(), "W2".to_owned()];
+        let picked = pick_water_wake(&many, "WAKE1", &mut rng).to_owned();
+        assert!(many.contains(&picked));
+    }
+
+    /// Phobos `SplashAnims=`/`SplashAnims.PickRandom=`: the stock pick holds
+    /// while the list is unauthored, and an authored list plays its last entry
+    /// unless `PickRandom=yes`.
+    #[test]
+    fn phobos_splash_anims_keep_the_stock_pick_until_a_list_is_authored() {
+        let stock = ["S1".to_owned(), "S2".to_owned()];
+        let empty: Vec<String> = Vec::new();
+        let mut rng = SimRng::new(5);
+        assert_eq!(
+            pick_water_splash(&empty, false, &stock, false, &mut rng),
+            Some("S1")
+        );
+        assert_eq!(
+            pick_water_splash(&empty, false, &stock, true, &mut rng),
+            Some("S2")
+        );
+
+        let authored = ["A1".to_owned(), "A2".to_owned(), "A3".to_owned()];
+        assert_eq!(
+            pick_water_splash(&authored, false, &stock, false, &mut rng),
+            Some("A3")
+        );
+        let picked = pick_water_splash(&authored, true, &stock, false, &mut rng);
+        assert!(authored.iter().any(|name| Some(name.as_str()) == picked));
     }
 }
