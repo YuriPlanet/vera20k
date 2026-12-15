@@ -3803,6 +3803,7 @@ impl EntityStore {
     /// (falling back to `stable_id` lookup if the slot moved) without polluting
     /// the `ExpiryListeners` touch log. Debug builds assert that `f` never
     /// notes any unread pointer-expiry names.
+    #[cfg(any(test, feature = "test-support"))]
     #[inline]
     pub(crate) fn with_non_expiry_mut_at_slot<R>(
         &mut self,

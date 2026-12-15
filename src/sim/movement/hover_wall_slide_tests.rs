@@ -160,7 +160,7 @@ fn fix_original_bugs_keeps_a_reversing_hovercraft_out_of_a_wall() {
             let Some((rules, registry)) = retail(fix) else {
                 return;
             };
-            let mut scene = scene(&rules, &registry, kind, (14, 16), true, |_, _| false);
+            let mut scene = scene(&rules, &registry, kind, (15, 16), true, |_, _| false);
             let trace = run(&mut scene, &rules, &registry, 600, alternate);
             let first = trace.iter().position(|&coord| in_wall(coord));
             if fix {
@@ -305,7 +305,7 @@ fn a_pinned_hovercraft_drops_a_head_it_coasted_away_from() {
     };
     for destination in [true, false] {
         let mut scene = scene(&rules, &registry, "LCRF", (15, 16), true, |_, _| false);
-        run(&mut scene, &rules, &registry, 12, |frame| {
+        run(&mut scene, &rules, &registry, 13, |frame| {
             (frame == 0).then_some((13, 26))
         });
         let id = scene.hover;

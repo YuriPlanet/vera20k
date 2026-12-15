@@ -260,23 +260,6 @@ fn respond_to_base_attack(
 /// `0x0048A15D`, `0x0048A229`, `0x0048A283`) read. Ares
 /// DamageArea_BridgeAbsoluteDestroyer (10053880..10053920) stores the
 /// warhead's `BridgeAbsoluteDestroyer=`, defaulting to that identity.
-/// Ares WarheadTypeExt `Malicious` (+0x75, default yes): whether this hit
-/// raises the victim's under-attack alert (hooks 0x7384BD and 0x4F94A5).
-pub(crate) fn warhead_is_malicious(
-    rules: &RuleSet,
-    interner: &StringInterner,
-    event: &EntityDamageEvent,
-) -> bool {
-    if rules.ares()
-        && let Some(combat) = interner
-            .warhead_type(event.warhead_ref, rules)
-            .and_then(WarheadType::ares_combat)
-    {
-        return combat.malicious();
-    }
-    true
-}
-
 fn bridge_absolute_destroyer(
     warhead: &WarheadType,
     is_ion_cannon_warhead: bool,
@@ -407,7 +390,9 @@ pub(crate) fn collect_area(
                 overlay_grid: world.map.overlay_grid.as_mut(),
                 overlay_registry,
                 scenario_rng: Some(&mut world.scenario_rng),
+                #[cfg(any(test, feature = "test-support"))]
                 air_impact,
+                #[cfg(any(test, feature = "test-support"))]
                 impact_z,
             };
             let buildings = world.substrate.wall_buildings(&world.interner, rules);

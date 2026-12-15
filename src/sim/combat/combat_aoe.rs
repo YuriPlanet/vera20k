@@ -54,7 +54,9 @@ pub(crate) struct AoELayerContext<'a> {
     /// Exact detonation coordinate for receiver distance and object-list
     /// selection. Only callers without this coordinate use the whole-Level
     /// `impact_z` adapter below.
+    #[cfg(any(test, feature = "test-support"))]
     pub air_impact: Option<AoEAirImpact>,
+    #[cfg(any(test, feature = "test-support"))]
     pub impact_z: i32,
 }
 
@@ -70,6 +72,7 @@ pub(crate) struct AoEReadContext<'a> {
     pub impact_z: i32,
 }
 
+#[cfg(any(test, feature = "test-support"))]
 impl AoELayerContext<'_> {
     /// This context's read-only half.
     pub(crate) fn read_only(&self) -> AoEReadContext<'_> {
