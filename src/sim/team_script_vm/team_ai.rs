@@ -365,8 +365,14 @@ impl SimTeamAi for Simulation {
         // `ftol([AI] PatrolScan= * 900)`, found once for the pass.
         let patrol_period = rules.general.patrol_scan_frames();
         self.team_script_vm_mut().vm_mut().sync_action3_cache();
-        let mut prep = self.plan_team_patrols(rules, registry, |world, reads| {
-            super::parallel_team::prepare_live_teams(&world.team_prep_view(rules, &dummy), reads)
+        let mut prep = self.team_script_vm_mut().vm_mut().take_pass_prep();
+        self.plan_team_patrols(rules, registry, |world, reads, patrol_scans| {
+            super::parallel_team::prepare_live_teams_into(
+                &world.team_prep_view(rules, &dummy),
+                reads,
+                patrol_scans,
+                &mut prep,
+            );
         });
         self.team_script_vm_mut().vm_mut().teams.watch_turns();
         let mut entities_clean = self.target_scans_batched();
@@ -425,6 +431,7 @@ impl SimTeamAi for Simulation {
         }
         self.team_script_vm_mut().vm_mut().teams.finish_turns();
         self.team_script_vm_mut().vm_mut().sync_action3_cache();
+        self.team_script_vm_mut().vm_mut().restore_pass_prep(prep);
     }
 
     /// What the team pass's precompute reads ([`super::parallel_team`]).

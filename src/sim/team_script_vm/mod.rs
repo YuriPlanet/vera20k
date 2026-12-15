@@ -834,6 +834,9 @@ pub struct TeamScriptVm {
     /// Scratch for team IDs returned by pointer-expiry and detach queries.
     naming_scratch: Vec<u64>,
     derived: DerivedTeams,
+    /// Reusable per-pass parallel team planning scratch; never saved or
+    /// hashed, and cloned worlds start empty.
+    pass_prep: parallel_team::TeamPassPrep,
 }
 
 /// The live teams as they are saved: [`TeamScriptVm`]'s saved fields, in
@@ -1109,6 +1112,15 @@ impl TeamScriptVm {
         self.member_ids = ids;
     }
 
+    pub(super) fn take_pass_prep(&mut self) -> parallel_team::TeamPassPrep {
+        std::mem::take(&mut self.pass_prep)
+    }
+
+    pub(super) fn restore_pass_prep(&mut self, mut prep: parallel_team::TeamPassPrep) {
+        prep.clear();
+        self.pass_prep = prep;
+    }
+
     /// The team scripts over `registry`'s definitions, with no teams.
     #[cfg(any(test, feature = "test-support"))]
     pub fn from_ini_registry(
@@ -1176,6 +1188,7 @@ impl TeamScriptVm {
             member_ids: Vec::new(),
             naming_scratch: Vec::new(),
             derived: DerivedTeams::default(),
+            pass_prep: parallel_team::TeamPassPrep::default(),
         })
     }
 

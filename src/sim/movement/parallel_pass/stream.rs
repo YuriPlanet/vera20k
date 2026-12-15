@@ -19,15 +19,20 @@ use super::{
 };
 
 pub(super) const WIDTH: usize = 192;
-const _: () = assert!(WIDTH <= u8::MAX as usize + 1);
+const _: () = assert!(WIDTH <= u8::MAX as usize);
 
 const TRACK_HAS_TARGET: u8 = 1 << 0;
 const TRACK_HAS_APPLIED: u8 = 1 << 1;
 const TRACK_CLEAR_BLOCKAGE: u8 = 1 << 2;
 
-pub(crate) struct MovementBatch(Vec<Page>);
+#[derive(Default)]
+pub(crate) struct MovementBatch {
+    pages: Vec<Page>,
+    active_pages: usize,
+}
 
 pub(super) struct Page {
+    page_idx: usize,
     pub(super) actions: Vec<Action>,
     pub(super) local: Vec<GroundUpdate>,
     pub(super) unmarks: Vec<TrackUnmark>,
@@ -372,8 +377,9 @@ impl GroundUpdate {
 }
 
 impl Page {
-    fn new() -> Self {
+    fn new(page_idx: usize) -> Self {
         Self {
+            page_idx,
             actions: Vec::new(),
             local: Vec::new(),
             unmarks: Vec::new(),
@@ -386,6 +392,20 @@ impl Page {
             wait_count: 0,
             deferred_count: 0,
         }
+    }
+
+    fn clear(&mut self) {
+        self.actions.clear();
+        self.local.clear();
+        self.unmarks.clear();
+        self.ordered.clear();
+        self.waits.clear();
+        self.arrivals.clear();
+        self.rests = 0;
+        self.movers_total = 0;
+        self.moved_steps = 0;
+        self.wait_count = 0;
+        self.deferred_count = 0;
     }
 
     #[inline]
@@ -680,44 +700,70 @@ impl Page {
 }
 
 impl MovementBatch {
-    pub(super) fn build(
+    pub(crate) fn clear(&mut self) {
+        for page in &mut self.pages[..self.active_pages] {
+            page.clear();
+        }
+        self.active_pages = 0;
+    }
+
+    pub(super) fn build_into(
+        &mut self,
         candidates: &[super::MoveCandidate],
         dummy: &SharedCellDummy,
         compute: impl Fn(usize) -> Decision + Sync,
-    ) -> Self {
+    ) {
         let count = candidates.len();
-        Self(crate::sim::parallel::map_indices_with_worker_init(
-            count.div_ceil(WIDTH),
-            || dummy.detach(),
-            |detached, page| {
-                let start = page * WIDTH;
-                let end = (start + WIDTH).min(count);
-                let mut out = Page::new();
-                for index in start..end {
-                    let (plan, stamped) = detached.scope_stamps(|| compute(index));
-                    out.push(
-                        (index - start) as u8,
-                        Some(candidates[index].slot),
-                        if stamped {
-                            Decision::Ordered(MovePlan::Deferred)
-                        } else {
-                            plan
-                        },
-                    );
-                }
-                out
-            },
-        ))
+        let needed = count.div_ceil(WIDTH);
+        if self.pages.len() < needed {
+            let old_len = self.pages.len();
+            self.pages.reserve(needed - old_len);
+            for page_idx in old_len..needed {
+                self.pages.push(Page::new(page_idx));
+            }
+        }
+        self.active_pages = needed;
+        crate::sim::parallel::for_each_mut(&mut self.pages[..needed], |out| {
+            out.clear();
+            let start = out.page_idx * WIDTH;
+            let end = (start + WIDTH).min(count);
+            let mut detached = dummy.detach();
+            for index in start..end {
+                let (plan, stamped) = detached.scope_stamps(|| compute(index));
+                out.push(
+                    (index - start) as u8,
+                    Some(candidates[index].slot),
+                    if stamped {
+                        Decision::Ordered(MovePlan::Deferred)
+                    } else {
+                        plan
+                    },
+                );
+            }
+        });
+    }
+
+    #[inline]
+    pub(super) fn pack_local(page_idx: usize, local_idx: u8) -> u32 {
+        debug_assert!(usize::from(local_idx) < WIDTH);
+        ((page_idx as u32) << 8) | u32::from(local_idx)
+    }
+
+    #[inline]
+    pub(super) fn local_at(&self, packed: u32) -> &GroundUpdate {
+        let page_idx = (packed >> 8) as usize;
+        let local_idx = (packed & 0xFF) as usize;
+        &self.pages[page_idx].local[local_idx]
     }
 
     #[inline]
     pub(super) fn pages(&self) -> &[Page] {
-        &self.0
+        &self.pages[..self.active_pages]
     }
 
     /// File ordering permutes the deferred indices, not the pages.
     pub(crate) fn arrival(&self, index: usize) -> Option<&Arrival> {
-        let page = &self.0[index / WIDTH];
+        let page = &self.pages[..self.active_pages][index / WIDTH];
         let offset = (index % WIDTH) as u8;
         page.arrivals
             .iter()
@@ -726,35 +772,39 @@ impl MovementBatch {
 
     #[cfg(test)]
     pub(super) fn pack(plans: &[MovePlan]) -> Self {
-        Self(
-            plans
-                .chunks(WIDTH)
-                .map(|slice| {
-                    let mut page = Page::new();
-                    for (offset, plan) in slice.iter().cloned().enumerate() {
-                        page.push(
-                            offset as u8,
-                            None,
-                            match plan {
-                                MovePlan::Pure {
-                                    slot,
-                                    update: PureMove::TrackActiveSameCell(track),
-                                } => Decision::active(slot, *track, false),
-                                other => Decision::Ordered(other),
-                            },
-                        );
-                    }
-                    page
-                })
-                .collect(),
-        )
+        let pages: Vec<Page> = plans
+            .chunks(WIDTH)
+            .enumerate()
+            .map(|(page_idx, slice)| {
+                let mut page = Page::new(page_idx);
+                for (offset, plan) in slice.iter().cloned().enumerate() {
+                    page.push(
+                        offset as u8,
+                        None,
+                        match plan {
+                            MovePlan::Pure {
+                                slot,
+                                update: PureMove::TrackActiveSameCell(track),
+                            } => Decision::active(slot, *track, false),
+                            other => Decision::Ordered(other),
+                        },
+                    );
+                }
+                page
+            })
+            .collect();
+        let active_pages = pages.len();
+        Self {
+            pages,
+            active_pages,
+        }
     }
 
     #[cfg(test)]
     pub(super) fn ordered_for_test(&self, index: usize) -> &MovePlan {
         static NOT_ADMITTED: MovePlan = MovePlan::NotAdmitted;
         static DEFERRED: MovePlan = MovePlan::Deferred;
-        let page = &self.0[index / WIDTH];
+        let page = &self.pages[..self.active_pages][index / WIDTH];
         let offset = (index % WIDTH) as u8;
         for &action in &page.actions {
             match action {

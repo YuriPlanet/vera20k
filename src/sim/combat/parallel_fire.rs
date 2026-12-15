@@ -18,7 +18,7 @@
 //! `visit_live_object(PostMovement)` corridor.
 
 mod changes;
-pub(crate) use changes::{Deferred, TurnCommit};
+pub(crate) use changes::{Batch, TurnCommit};
 
 use std::collections::BTreeMap;
 
@@ -720,19 +720,21 @@ fn current_plan_switches() -> PlanSwitches {
 
 /// Evaluate Phase 2 post-move (`foot_body_frame_due`, `MoveSound`) and Phase 3
 /// post-turn (`PostTurnPlan`) together in one parallel sweep over `candidates`,
-/// loading each surviving `GameEntity` once instead of twice.
-pub(crate) fn compute_post_move_and_turn_batch(
+/// loading each surviving `GameEntity` once instead of twice and reusing
+/// `batch`'s pre-allocated pages.
+pub(crate) fn compute_post_move_and_turn_batch_into(
     view: &PostTurnView<'_>,
     candidates: &[MoveCandidate],
     admitted: &[bool],
     ended: &[bool],
-) -> changes::Batch {
-    changes::Batch::build(
+    batch: &mut changes::Batch,
+) {
+    batch.build_into(
         view.entities,
         candidates,
         view.dummy,
         post_planner(view, candidates, admitted, ended),
-    )
+    );
 }
 
 fn post_planner<'a>(

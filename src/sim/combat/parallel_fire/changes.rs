@@ -38,10 +38,18 @@ fn members(mut mask: Mask) -> impl Iterator<Item = usize> {
     })
 }
 
-pub(crate) struct Batch(Vec<Page>);
+#[derive(Default)]
+pub(crate) struct Batch {
+    pages: Vec<Page>,
+    active_pages: usize,
+    motion_lists: SlotLists<Motion>,
+    turn_lists: SlotLists<Turn>,
+    deferred: Vec<Deferred>,
+}
 
 #[derive(Default)]
 struct Page {
+    page_idx: usize,
     bodies: Mask,
     /// Members whose moving sound's countdown is updated, one entry each in
     /// `countdowns`, in member order.
@@ -184,20 +192,42 @@ struct SlotLists<T> {
     listed: Vec<u64>,
 }
 
+impl<T> Default for SlotLists<T> {
+    fn default() -> Self {
+        Self {
+            lists: Vec::new(),
+            listed: Vec::new(),
+        }
+    }
+}
+
 impl<T> SlotLists<T> {
-    fn with_estimated_total(entities: &EntityStore, estimated_total: usize) -> Self {
+    fn prepare(&mut self, entities: &EntityStore, estimated_total: usize) -> usize {
         let slots = entities.slot_len();
         let num_buckets = slots.div_ceil(CLOCK_BUCKET_SIZE);
-        let per_bucket = if num_buckets == 0 {
-            0
-        } else {
-            ((estimated_total * 3) / (num_buckets * 2)).max(16)
-        };
-        Self {
-            lists: (0..num_buckets)
-                .map(|_| Vec::with_capacity(per_bucket))
-                .collect(),
-            listed: vec![0; slots.div_ceil(64)],
+        if self.lists.len() < num_buckets {
+            let per_bucket = if num_buckets == 0 {
+                0
+            } else {
+                ((estimated_total * 3) / (num_buckets * 2)).max(16)
+            };
+            self.lists
+                .resize_with(num_buckets, || Vec::with_capacity(per_bucket));
+        }
+        for bucket in &mut self.lists[..num_buckets] {
+            bucket.clear();
+        }
+        let words = slots.div_ceil(64);
+        if self.listed.len() < words {
+            self.listed.resize(words, 0);
+        }
+        self.listed[..words].fill(0);
+        num_buckets
+    }
+
+    fn clear(&mut self) {
+        for bucket in &mut self.lists {
+            bucket.clear();
         }
     }
 
@@ -218,6 +248,33 @@ impl<T> SlotLists<T> {
 }
 
 impl Page {
+    fn new(page_idx: usize) -> Self {
+        Self {
+            page_idx,
+            ..Self::default()
+        }
+    }
+
+    fn clear(&mut self) {
+        self.bodies = 0;
+        self.counts = 0;
+        self.countdowns.clear();
+        self.sounds.clear();
+        self.pure = 0;
+        self.turrets = 0;
+        self.clear_sleep = 0;
+        self.edits = 0;
+        self.infantry = 0;
+        self.latches = 0;
+        self.gattlings = 0;
+        self.actions.clear();
+        self.units.clear();
+        self.tails.clear();
+        self.deferred.clear();
+        self.loops = 0;
+        self.blocked = 0;
+        self.disguisers = 0;
+    }
     #[inline]
     fn push(
         &mut self,
@@ -414,43 +471,71 @@ impl Page {
 }
 
 impl Batch {
+    pub(crate) fn clear(&mut self) {
+        for page in &mut self.pages[..self.active_pages] {
+            page.clear();
+        }
+        self.active_pages = 0;
+        self.motion_lists.clear();
+        self.turn_lists.clear();
+        self.deferred.clear();
+    }
+
+    pub(super) fn build_into(
+        &mut self,
+        entities: &EntityStore,
+        candidates: &[MoveCandidate],
+        dummy: &SharedCellDummy,
+        plan: impl Fn(&mut DetachedRun, usize) -> (PostMovePlan, PostTurnPlan) + Sync,
+    ) {
+        let count = candidates.len();
+        let needed = count.div_ceil(WIDTH);
+        if self.pages.len() < needed {
+            let old_len = self.pages.len();
+            self.pages.reserve(needed - old_len);
+            for page_idx in old_len..needed {
+                self.pages.push(Page::new(page_idx));
+            }
+        }
+        self.active_pages = needed;
+        crate::sim::parallel::for_each_mut(&mut self.pages[..needed], |out| {
+            out.clear();
+            let start = out.page_idx * WIDTH;
+            let end = (start + WIDTH).min(count);
+            let mut detached = dummy.detach();
+            for index in start..end {
+                let (motion, turn) = plan(&mut detached, index);
+                out.push(entities, index, candidates[index], motion, turn);
+            }
+        });
+    }
+
+    #[cfg(test)]
     pub(super) fn build(
         entities: &EntityStore,
         candidates: &[MoveCandidate],
         dummy: &SharedCellDummy,
         plan: impl Fn(&mut DetachedRun, usize) -> (PostMovePlan, PostTurnPlan) + Sync,
     ) -> Self {
-        Self(crate::sim::parallel::map_indices_with_worker_init(
-            candidates.len().div_ceil(WIDTH),
-            || dummy.detach(),
-            |detached, page| {
-                let start = page * WIDTH;
-                let end = (start + WIDTH).min(candidates.len());
-                let mut out = Page::default();
-                for index in start..end {
-                    let (motion, turn) = plan(detached, index);
-                    out.push(entities, index, candidates[index], motion, turn);
-                }
-                out
-            },
-        ))
+        let mut batch = Self::default();
+        batch.build_into(entities, candidates, dummy, plan);
+        batch
     }
 
     /// The Foot body frame ticks and the moving sounds' countdowns, by slot
     /// range when every candidate with one holds a slot of its own, else in
     /// candidate order. Neither enters the hand-out journals.
-    pub(crate) fn apply_motion(&self, entities: &mut EntityStore, candidates: &[MoveCandidate]) {
-        let total_motion: usize = self
-            .0
+    pub(crate) fn apply_motion(&mut self, entities: &mut EntityStore, candidates: &[MoveCandidate]) {
+        let total_motion: usize = self.pages[..self.active_pages]
             .iter()
             .map(|page| (page.bodies | page.counts).count_ones() as usize)
             .sum();
         if total_motion == 0 {
             return;
         }
-        if let Some(lists) = self.motion_lists(entities, candidates, total_motion) {
+        if let Some(num_buckets) = self.fill_motion_lists(entities, candidates, total_motion) {
             entities.commit_slot_buckets(
-                &lists,
+                &self.motion_lists.lists[..num_buckets],
                 |motion| motion.slot,
                 |motion, commit| {
                     if motion.body {
@@ -463,7 +548,10 @@ impl Batch {
             );
             return;
         }
-        for (page, actors) in self.0.iter().zip(candidates.chunks(WIDTH)) {
+        for (page, actors) in self.pages[..self.active_pages]
+            .iter()
+            .zip(candidates.chunks(WIDTH))
+        {
             for offset in members(page.bodies) {
                 let c = actors[offset];
                 if let Some(counter) = entities.body_frame_counter_mut_at_slot(c.slot, c.id) {
@@ -479,16 +567,19 @@ impl Batch {
         }
     }
 
-    /// The post-move writes by bucket of slots, or `None` when the in-order
-    /// commit has to make them.
-    fn motion_lists(
-        &self,
+    /// Populate `self.motion_lists` by bucket of slots, returning `Some(num_buckets)`
+    /// or `None` when the in-order commit has to make them.
+    fn fill_motion_lists(
+        &mut self,
         entities: &EntityStore,
         candidates: &[MoveCandidate],
         total_motion: usize,
-    ) -> Option<Vec<Vec<Motion>>> {
-        let mut lists = SlotLists::with_estimated_total(entities, total_motion);
-        for (page, actors) in self.0.iter().zip(candidates.chunks(WIDTH)) {
+    ) -> Option<usize> {
+        let num_buckets = self.motion_lists.prepare(entities, total_motion);
+        for (page, actors) in self.pages[..self.active_pages]
+            .iter()
+            .zip(candidates.chunks(WIDTH))
+        {
             let active = page.bodies | page.counts;
             if active == 0 {
                 continue;
@@ -509,16 +600,18 @@ impl Batch {
                     body: page.bodies & bit != 0,
                     countdown,
                 };
-                if !lists.list(entities, actors[offset], motion) {
+                if !self.motion_lists.list(entities, actors[offset], motion) {
                     return None;
                 }
             }
         }
-        Some(lists.lists)
+        Some(num_buckets)
     }
 
     pub(crate) fn sounds(&self) -> impl Iterator<Item = (usize, u32)> + '_ {
-        self.0.iter().flat_map(|page| page.sounds.iter().copied())
+        self.pages[..self.active_pages]
+            .iter()
+            .flat_map(|page| page.sounds.iter().copied())
     }
 
     /// The pure plans' writes and the planned Gattling tails' state, after
@@ -529,7 +622,7 @@ impl Batch {
     /// left to run whole ([`TurnCommit::InOrder`]).
     #[must_use = "an in-order commit leaves the Gattling tails to run whole"]
     pub(crate) fn apply_turns(
-        &self,
+        &mut self,
         entities: &mut EntityStore,
         candidates: &[MoveCandidate],
         frame: u32,
@@ -539,7 +632,7 @@ impl Batch {
         let mut total_turns = 0usize;
         let mut any_edits = false;
         let mut any_gattlings = false;
-        for page in &self.0 {
+        for page in &self.pages[..self.active_pages] {
             answers.finished_loops += u64::from(page.loops);
             answers.blocked_men += u64::from(page.blocked);
             answers.disguisers += u64::from(page.disguisers);
@@ -557,23 +650,27 @@ impl Batch {
         if total_turns == 0 {
             return TurnCommit::Bucketed;
         }
-        let Some(lists) = self.turn_lists(entities, candidates, sleep, total_turns) else {
-            for (page, actors) in self.0.iter().zip(candidates.chunks(WIDTH)) {
+        let Some(num_buckets) = self.fill_turn_lists(entities, candidates, sleep, total_turns) else {
+            for (page, actors) in self.pages[..self.active_pages]
+                .iter()
+                .zip(candidates.chunks(WIDTH))
+            {
                 page.apply_turns(entities, actors, frame, sleep);
             }
             return TurnCommit::InOrder;
         };
+        let pages = &self.pages[..self.active_pages];
         // The in-order commit notes the pages' edits, then the serial tails
         // note their stage calls' writes, in candidate order.
         if any_edits {
-            for (page, actors) in self.0.iter().zip(candidates.chunks(WIDTH)) {
+            for (page, actors) in pages.iter().zip(candidates.chunks(WIDTH)) {
                 if page.edits != 0 {
                     page.note_edits(entities, actors);
                 }
             }
         }
         if any_gattlings {
-            for (page, actors) in self.0.iter().zip(candidates.chunks(WIDTH)) {
+            for (page, actors) in pages.iter().zip(candidates.chunks(WIDTH)) {
                 if page.gattlings == 0 {
                     continue;
                 }
@@ -586,25 +683,30 @@ impl Batch {
                 }
             }
         }
+        let buckets = &self.turn_lists.lists[..num_buckets];
         entities.commit_slot_buckets(
-            &lists,
+            buckets,
             |turn| turn.slot,
-            |turn, commit| turn.write_to(&self.0, commit, frame, sleep),
+            |turn, commit| turn.write_to(pages, commit, frame, sleep),
         );
         TurnCommit::Bucketed
     }
 
-    /// The pure turns' writes by bucket of slots, or `None` when the
-    /// in-order commit has to make them.
-    fn turn_lists(
-        &self,
+    /// Populate `self.turn_lists` by bucket of slots, returning `Some(num_buckets)`
+    /// or `None` when the in-order commit has to make them.
+    fn fill_turn_lists(
+        &mut self,
         entities: &EntityStore,
         candidates: &[MoveCandidate],
         sleep: bool,
         total_turns: usize,
-    ) -> Option<Vec<Vec<Turn>>> {
-        let mut lists = SlotLists::with_estimated_total(entities, total_turns);
-        for (page_idx, (page, actors)) in self.0.iter().zip(candidates.chunks(WIDTH)).enumerate() {
+    ) -> Option<usize> {
+        let num_buckets = self.turn_lists.prepare(entities, total_turns);
+        for (page_idx, (page, actors)) in self.pages[..self.active_pages]
+            .iter()
+            .zip(candidates.chunks(WIDTH))
+            .enumerate()
+        {
             let clear = if sleep { page.clear_sleep } else { 0 };
             let active = page.turrets | clear | page.edits | page.gattlings;
             if active == 0 {
@@ -662,16 +764,18 @@ impl Batch {
                     tail_idx: t_idx,
                     flags,
                 };
-                if !lists.list(entities, actors[offset], turn) {
+                if !self.turn_lists.list(entities, actors[offset], turn) {
                     return None;
                 }
             }
         }
-        Some(lists.lists)
+        Some(num_buckets)
     }
 
     pub(crate) fn tails(&self) -> impl Iterator<Item = GattlingTail> + '_ {
-        self.0.iter().flat_map(|page| page.tails.iter().copied())
+        self.pages[..self.active_pages]
+            .iter()
+            .flat_map(|page| page.tails.iter().copied())
     }
 
     /// The pure infantrymen whose turn sets their team's leaving-map byte
@@ -681,26 +785,40 @@ impl Batch {
         &'a self,
         candidates: &'a [MoveCandidate],
     ) -> impl Iterator<Item = u64> + 'a {
-        self.0
+        self.pages[..self.active_pages]
             .iter()
             .zip(candidates.chunks(WIDTH))
             .flat_map(|(page, actors)| members(page.latches).map(move |offset| actors[offset].id))
     }
 
     pub(crate) fn looping_sounds(&self) -> impl Iterator<Item = usize> + '_ {
-        self.0.iter().enumerate().flat_map(|(page, changes)| {
-            members(changes.pure).map(move |offset| page * WIDTH + offset)
-        })
+        self.pages[..self.active_pages]
+            .iter()
+            .enumerate()
+            .flat_map(|(page, changes)| {
+                members(changes.pure).map(move |offset| page * WIDTH + offset)
+            })
     }
 
-    /// The ordered firing visits need lookahead for prefetch. Retain just
-    /// these records when the rest of the batch is released.
-    pub(crate) fn into_deferred(self) -> Vec<Deferred> {
-        let mut deferred = Vec::with_capacity(self.0.iter().map(|p| p.deferred.len()).sum());
-        for page in self.0 {
-            deferred.extend(page.deferred);
+    /// Flatten each page's deferred firing records into `self.deferred` in
+    /// candidate order while retaining both page and deferred capacities.
+    pub(crate) fn collect_deferred(&mut self) {
+        self.deferred.clear();
+        let total: usize = self.pages[..self.active_pages]
+            .iter()
+            .map(|p| p.deferred.len())
+            .sum();
+        self.deferred.reserve(total);
+        for page in &mut self.pages[..self.active_pages] {
+            self.deferred.extend(page.deferred.drain(..));
         }
-        deferred
+    }
+
+    /// Mutable view of the flattened deferred records populated by
+    /// [`Self::collect_deferred`].
+    #[inline]
+    pub(crate) fn deferred_mut(&mut self) -> &mut [Deferred] {
+        &mut self.deferred
     }
 }
 
@@ -818,8 +936,9 @@ mod tests {
         );
         let mut original = sim.substrate.entities.clone();
         let mut changed = sim.substrate.entities.clone();
+        let mut batch = Batch::default();
         for frame in 40..43 {
-            let batch = Batch::build(&changed, &actors, &dummy, |_, i| (motions[i], turns[i].clone()));
+            batch.build_into(&changed, &actors, &dummy, |_, i| (motions[i], turns[i].clone()));
             let sounds = apply_post_move_batch(&mut original, &actors, &motions);
             batch.apply_motion(&mut changed, &actors);
             assert_eq!(batch.sounds().collect::<Vec<_>>(), sounds);
@@ -862,10 +981,11 @@ mod tests {
                     .collect::<Vec<_>>(),
                 loops
             );
+            batch.collect_deferred();
             assert_eq!(
                 batch
-                    .into_deferred()
-                    .into_iter()
+                    .deferred_mut()
+                    .iter()
                     .map(|visit| (visit.index, visit.answer, visit.survived))
                     .collect::<Vec<_>>(),
                 deferred
@@ -873,6 +993,7 @@ mod tests {
                     .map(|(i, a)| (i, a, motions[i].slot.is_some()))
                     .collect::<Vec<_>>()
             );
+            batch.clear();
             assert_eq!(original.hand_outs(), changed.hand_outs());
             for actor in &actors {
                 assert_eq!(
@@ -989,7 +1110,7 @@ mod tests {
                     }
                 })
                 .collect();
-            let batch = Batch::build(&changed, &actors, &dummy, |_, i| (motions[i], turns[i].clone()));
+            let mut batch = Batch::build(&changed, &actors, &dummy, |_, i| (motions[i], turns[i].clone()));
 
             let (_, _, tails) = super::super::apply_pure_post_turn_batch(
                 &mut original,
@@ -1130,10 +1251,10 @@ mod tests {
         );
         let mut original = sim.substrate.entities.clone();
         let mut changed = sim.substrate.entities.clone();
-        let batch = Batch::build(&changed, &actors, &dummy, |_, i| {
+        let mut batch = Batch::build(&changed, &actors, &dummy, |_, i| {
             (motions[i], turns[i].clone())
         });
-        assert!(batch.motion_lists(&changed, &actors, actors.len()).is_none());
+        assert!(batch.fill_motion_lists(&changed, &actors, actors.len()).is_none());
         apply_post_move_batch(&mut original, &actors, &motions);
         batch.apply_motion(&mut changed, &actors);
         let (_, _, tails) = super::super::apply_pure_post_turn_batch(

@@ -2559,32 +2559,36 @@ impl Simulation {
         work: &PathTurn,
         rules: &RuleSet,
         bounds: RepathBounds,
-        beside: (usize, impl Fn(usize) -> Option<B> + Sync),
+        (beside_len, beside): (usize, impl Fn(usize) -> Option<B> + Sync),
     ) -> (PathAnswers, Vec<B>) {
         let rng =
             crate::sim::world::rng_state(&self.scenario_rng, &self.main_rng, &self.mapgen_rng);
+        let mut slots: Vec<(usize, Option<B>)> = (0..beside_len).map(|i| (i, None)).collect();
         let answers = self
             .search_inputs(rules, entry_facts(&self.path_batch))
-            .run_path_turn(self.path_batch.as_ref(), work, bounds, beside);
+            .run_path_turn(self.path_batch.as_ref(), work, bounds, &mut slots, |slot| {
+                slot.1 = beside(slot.0);
+            });
         assert_eq!(
             rng,
             crate::sim::world::rng_state(&self.scenario_rng, &self.main_rng, &self.mapgen_rng)
         );
-        answers
+        (answers, slots.into_iter().filter_map(|(_, v)| v).collect())
     }
 }
 
 impl SearchInputs<'_> {
     /// Give the path executor only a read-only search and an independent
-    /// stream of scan jobs. Neither the executor nor its workers can apply
-    /// results or advance the world's random streams.
+    /// stream of in-place actor work. Neither the executor nor its workers can
+    /// apply results or advance the world's random streams.
     pub(crate) fn run_path_turn<B: Send>(
         &self,
         batch: Option<&PathBatch>,
         work: &PathTurn,
         bounds: RepathBounds,
-        beside: (usize, impl Fn(usize) -> Option<B> + Sync),
-    ) -> (PathAnswers, Vec<B>) {
+        beside_out: &mut [B],
+        beside: impl Fn(&mut B) + Sync,
+    ) -> PathAnswers {
         let reads = self;
         let dummy = reads
             .terrain
@@ -2603,7 +2607,7 @@ impl SearchInputs<'_> {
                 .collect::<Vec<_>>();
             &fallback_fresh
         };
-        execute_searches(
+        execute_searches_in_place(
             requests,
             work.selection.repaths,
             fresh,
@@ -2612,14 +2616,13 @@ impl SearchInputs<'_> {
                 let group = GroupRoute::for_unit(batch, id);
                 dummy.detached(|| batched_search(reads, id, request, group, keep_searching))
             },
+            beside_out,
             beside,
         )
     }
 }
 
-/// Keep long detours and independent scans in flight together. Each
-/// worker returns its own result. Only the ordered prefix sets the cut.
-/// `fresh` holds the facts of the turn's fresh requests, in turn order.
+#[cfg(all(test, tests_sim_movement))]
 fn execute_searches<B: Send>(
     turn: &[(u64, WaitingRequest)],
     repaths: [usize; 2],
@@ -2629,6 +2632,33 @@ fn execute_searches<B: Send>(
     + Sync,
     (beside_len, beside): (usize, impl Fn(usize) -> Option<B> + Sync),
 ) -> (PathAnswers, Vec<B>) {
+    let mut slots: Vec<(usize, Option<B>)> = (0..beside_len).map(|i| (i, None)).collect();
+    let answers = execute_searches_in_place(
+        turn,
+        repaths,
+        fresh,
+        bounds,
+        search_path,
+        &mut slots,
+        |slot| slot.1 = beside(slot.0),
+    );
+    (answers, slots.into_iter().filter_map(|(_, v)| v).collect())
+}
+
+/// Keep long detours and independent scans in flight together. Each
+/// worker writes its own pre-allocated output slot. Only the ordered prefix
+/// sets the cut. `fresh` holds the facts of the turn's fresh requests, in turn
+/// order.
+fn execute_searches_in_place<B: Send>(
+    turn: &[(u64, WaitingRequest)],
+    repaths: [usize; 2],
+    fresh: &[FreshFacts],
+    bounds: RepathBounds,
+    search_path: impl Fn(u64, WaitingRequest, Option<&dyn Fn(u32) -> bool>) -> Option<BatchedSearch>
+    + Sync,
+    beside_out: &mut [B],
+    beside: impl Fn(&mut B) + Sync,
+) -> PathAnswers {
     // Where each lane starts in the turn, then where the last one ends.
     let starts = [0, repaths[0], repaths[0] + repaths[1], turn.len()];
     let lane_of = |index: usize| starts[1..LANES].iter().filter(|&&at| at <= index).count();
@@ -2674,10 +2704,10 @@ fn execute_searches<B: Send>(
     };
     let trips: Vec<u16> = fresh.iter().map(|facts| facts.trip).collect();
     let order = search_order(turn.len(), repaths, &trips, bounds.fresh_floor);
-    let (mut searched, beside) = crate::sim::parallel::map_in_order_then_filter_map_indices(
+    let mut searched = crate::sim::parallel::map_in_order_then_for_each_mut(
         &order,
         |_, &index| search_one(index, &turn[index]),
-        beside_len,
+        beside_out,
         beside,
     );
     let mut result_index = vec![0; turn.len()];
@@ -2739,16 +2769,13 @@ fn execute_searches<B: Send>(
             Some((answer, ..)) => Turn::Searched(answer),
         })
         .collect();
-    (
-        PathAnswers {
-            turns,
-            expanded,
-            repaths_made: [lanes_made[0], lanes_made[1]],
-            largest_search: largest.unwrap_or(0),
-            limits,
-        },
-        beside,
-    )
+    PathAnswers {
+        turns,
+        expanded,
+        repaths_made: [lanes_made[0], lanes_made[1]],
+        largest_search: largest.unwrap_or(0),
+        limits,
+    }
 }
 
 /// `id`'s search as its `request`'s path request would run it now, without

@@ -107,6 +107,9 @@ pub struct PassScratch {
     anim_ids: Vec<u64>,
     stepped_appended_anims: Vec<u64>,
     other_non_entities: Vec<u64>,
+    admission: super::parallel_ai::Batch,
+    movement: movement::parallel_pass::MovementScratch,
+    fire: crate::sim::combat::parallel_fire::Batch,
 }
 
 impl Clone for PassScratch {
@@ -133,6 +136,9 @@ impl PassScratch {
         self.anim_ids.clear();
         self.stepped_appended_anims.clear();
         self.other_non_entities.clear();
+        self.admission.clear();
+        self.movement.clear();
+        self.fire.clear();
     }
 }
 
@@ -1783,15 +1789,18 @@ impl Simulation {
             self.map.resolved_terrain.as_ref(),
             &self.map.shared_cell_dummy,
         );
-        let pre_plans = if self.turn_streams && !self.idle_sleep.check {
+        let mut scratch = std::mem::take(&mut self.pass_scratch);
+        scratch.clear();
+        if self.turn_streams && !self.idle_sleep.check {
             self.prepare_actor_pass(
                 rules,
                 overlay_registry,
                 Some((&dummy, effects.has_sound_boundary())),
-            )
+                &mut scratch.admission,
+            );
         } else {
-            self.prepare_actor_pass(rules, overlay_registry, None)
-        };
+            self.prepare_actor_pass(rules, overlay_registry, None, &mut scratch.admission);
+        }
         let mut object_ctx = techno_ai::ObjectAiCtx {
             effects: effects.reborrow(),
             overlay_registry,
@@ -1887,8 +1896,6 @@ impl Simulation {
             //            + serial deferred shooters/Aircraft/effects
             //   Phase 4: non-Entity LogicVector objects (Bullets, Waves, Effects,
             //            Terrain) plus objects appended during Phases 1-4.
-            let mut scratch = std::mem::take(&mut self.pass_scratch);
-            scratch.clear();
             scratch
                 .initial_logic
                 .extend_from_slice(self.substrate.logic.as_slice());
@@ -1906,7 +1913,7 @@ impl Simulation {
                 .zone_grid
                 .as_ref()
                 .map(|z| z.hierarchy_generation());
-            let pre_plans = pre_plans.expect("parallel actor admission");
+            let pre_plans = &scratch.admission;
             let non_entities = &mut scratch.non_entities;
             let deferred_phase1 = &mut scratch.deferred_phase1;
             pre_plans.publish(
@@ -2414,19 +2421,16 @@ impl Simulation {
                 if let Some(terrain) = self.map.resolved_terrain.as_mut() {
                     terrain.refresh_hot_cells();
                 }
-                let (admitted, ended) = match self.run_movement_phase(
+                if let Err(error) = self.run_movement_phase(
                     candidates,
+                    &mut scratch.movement,
                     &dummy,
                     rules,
                     &mut object_ctx,
                     &mut outcome,
                 ) {
-                    Ok(result) => result,
-                    Err(error) => {
-                        walked = Err(error);
-                        Default::default()
-                    }
-                };
+                    walked = Err(error);
+                }
 
                 // Flush pending overlay/smudge work before the fused post-move +
                 // post-turn parallel pass (neither post-move nor move sounds
@@ -2449,9 +2453,16 @@ impl Simulation {
                     if let Some(terrain) = self.map.resolved_terrain.as_mut() {
                         terrain.refresh_hot_cells();
                     }
-                    let mut deferred_post = self.prepare_combat_phase(
-                        candidates, &admitted, &ended, &dummy, rules, &mut object_ctx,
+                    self.prepare_combat_phase(
+                        candidates,
+                        &scratch.movement.admitted,
+                        &scratch.movement.ended,
+                        &mut scratch.fire,
+                        &dummy,
+                        rules,
+                        &mut object_ctx,
                     );
+                    let deferred_post = scratch.fire.deferred_mut();
                     let deferred_len = deferred_post.len();
                     for turn in 0..deferred_len {
                         let idx = deferred_post[turn].index;
@@ -2991,9 +3002,9 @@ impl Simulation {
             }
             self.substrate.logic.flush_deferred_removals();
             self.substrate.entities.set_defer_compaction(false);
-            scratch.clear();
-            self.pass_scratch = scratch;
         }
+        scratch.clear();
+        self.pass_scratch = scratch;
         if let Some(batch) = self.path_batch.as_mut() {
             use crate::sim::mission::{MissionId, MissionType};
             let now = self.session.binary_frame();

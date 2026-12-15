@@ -154,24 +154,18 @@ pub fn map<T: Sync, R: Send>(items: &[T], work: impl Fn(&T) -> R + Sync) -> Vec<
     items.par_iter().map(&work).collect()
 }
 
-/// [`map`] that starts the items in slice order, each on the next free
-/// thread, and [`filter_map_indices`] below `len`, as one body of work
-/// answered as each would answer alone: every thread starts on the items
-/// and goes on to the indices once no item is left. Starting the costliest
-/// items first keeps the slowest from running alone at the end, the indices
-/// do not wait for it, and a thread whose items were short is not idle while
-/// another's is long. `work` also gets the item's index.
-pub fn map_in_order_then_filter_map_indices<T: Sync, A: Send, B: Send>(
+/// Shared implementation for running `items` one-by-one in order followed by
+/// chunked tail ranges `0..tail_len` across the same worker pool.
+fn run_in_order_then<T: Sync, A: Send, W: Send>(
     items: &[T],
     work: impl Fn(usize, &T) -> A + Sync,
-    len: usize,
-    pick: impl Fn(usize) -> Option<B> + Sync,
-) -> (Vec<A>, Vec<B>) {
+    tail_len: usize,
+    init_tail: impl Fn() -> W + Sync,
+    on_tail: impl Fn(&mut W, Range<usize>) + Sync,
+) -> (Vec<A>, Vec<W>) {
     let item_count = items.len();
-    let takes = Takes::one_by_one(item_count).then_chunked(len);
+    let takes = Takes::one_by_one(item_count).then_chunked(tail_len);
     let next = AtomicUsize::new(0);
-    let worker_est = (rayon::current_num_threads() + 1).max(1);
-    let index_cap = (len / (worker_est * 4)).min(512);
     let mut out_a: Vec<MaybeUninit<A>> = Vec::with_capacity(item_count);
     // SAFETY: `MaybeUninit<A>` requires no initialization.
     unsafe {
@@ -180,10 +174,7 @@ pub fn map_in_order_then_filter_map_indices<T: Sync, A: Send, B: Send>(
     let out_a_ptr = DenseOutPtr(out_a.as_mut_ptr());
     let pull = |(): &mut ()| {
         let mut written_a = WorkerWritten::new(out_a_ptr);
-        let mut taken_b = Taken {
-            answers: Vec::with_capacity(index_cap),
-            takes: Vec::new(),
-        };
+        let mut tail = init_tail();
         while let Some(range) = takes.range(next.fetch_add(1, Ordering::Relaxed)) {
             if range.start < item_count {
                 written_a.begin_range(range.start);
@@ -193,21 +184,13 @@ pub fn map_in_order_then_filter_map_indices<T: Sync, A: Send, B: Send>(
                 written_a.finish_range();
             } else {
                 let start = range.start - item_count;
-                let before = taken_b.answers.len();
-                for index in range {
-                    if let Some(val) = pick(index - item_count) {
-                        taken_b.answers.push(val);
-                    }
-                }
-                let count = taken_b.answers.len() - before;
-                if count > 0 {
-                    taken_b.takes.push((start, count));
-                }
+                let end = range.end - item_count;
+                on_tail(&mut tail, start..end);
             }
         }
-        (written_a, taken_b)
+        (written_a, tail)
     };
-    let pairs: Vec<(WorkerWritten<A>, Taken<B>)> = if caller_takes() {
+    let pairs: Vec<(WorkerWritten<A>, W)> = if caller_takes() {
         side_by_side(
             takes.count(),
             (),
@@ -222,14 +205,86 @@ pub fn map_in_order_then_filter_map_indices<T: Sync, A: Send, B: Send>(
             .collect()
     };
     let mut all_a = Vec::with_capacity(pairs.len());
-    let mut all_b = Vec::with_capacity(pairs.len());
-    for (a, b) in pairs {
+    let mut all_w = Vec::with_capacity(pairs.len());
+    for (a, w) in pairs {
         all_a.push(a);
+        all_w.push(w);
+    }
+    (finalize_dense_out(out_a, all_a), all_w)
+}
+
+/// [`map`] that starts the items in slice order, each on the next free
+/// thread, and [`filter_map_indices`] below `len`, as one body of work
+/// answered as each would answer alone: every thread starts on the items
+/// and goes on to the indices once no item is left. Starting the costliest
+/// items first keeps the slowest from running alone at the end, the indices
+/// do not wait for it, and a thread whose items were short is not idle while
+/// another's is long. `work` also gets the item's index.
+pub fn map_in_order_then_filter_map_indices<T: Sync, A: Send, B: Send>(
+    items: &[T],
+    work: impl Fn(usize, &T) -> A + Sync,
+    len: usize,
+    pick: impl Fn(usize) -> Option<B> + Sync,
+) -> (Vec<A>, Vec<B>) {
+    let worker_est = (rayon::current_num_threads() + 1).max(1);
+    let index_cap = (len / (worker_est * 4)).min(512);
+    let (out_a, taken) = run_in_order_then(
+        items,
+        work,
+        len,
+        || Taken {
+            answers: Vec::with_capacity(index_cap),
+            takes: Vec::new(),
+        },
+        |taken_b, range| {
+            let start = range.start;
+            let before = taken_b.answers.len();
+            for index in range {
+                if let Some(val) = pick(index) {
+                    taken_b.answers.push(val);
+                }
+            }
+            let count = taken_b.answers.len() - before;
+            if count > 0 {
+                taken_b.takes.push((start, count));
+            }
+        },
+    );
+    let mut all_b = Vec::with_capacity(taken.len());
+    for b in taken {
         if !b.answers.is_empty() {
             all_b.push(b);
         }
     }
-    (finalize_dense_out(out_a, all_a), in_index_order(all_b))
+    (out_a, in_index_order(all_b))
+}
+
+/// [`map`] that starts `items` in slice order, each on the next free thread,
+/// and then runs [`for_each_mut`] over `outputs` in place as one shared body
+/// of work without allocating per-worker collection buffers.
+pub fn map_in_order_then_for_each_mut<T: Sync, A: Send, B: Send>(
+    items: &[T],
+    work: impl Fn(usize, &T) -> A + Sync,
+    outputs: &mut [B],
+    fill: impl Fn(&mut B) + Sync,
+) -> Vec<A> {
+    let out_len = outputs.len();
+    let out_ptr = MutSlicePtr(outputs.as_mut_ptr());
+    let (out_a, _) = run_in_order_then(
+        items,
+        work,
+        out_len,
+        || (),
+        |(), range| {
+            // SAFETY: Each `Takes` chunk is handed out at most once, so
+            // `range` lies within `0..out_len` and is strictly disjoint from
+            // every other worker's range. All workers join before `outputs`
+            // is accessed again.
+            let chunk = unsafe { out_ptr.slice_mut(range) };
+            chunk.iter_mut().for_each(&fill);
+        },
+    );
+    out_a
 }
 
 /// [`map`] with scratch: each thread takes its own clone of `init` and keeps
@@ -1213,6 +1268,50 @@ mod tests {
                 dropped.load(Ordering::SeqCst),
                 "on_pool={on_pool}: all initialized items must drop on panic"
             );
+        }
+
+        // 5. `map_in_order_then_for_each_mut`: empty/asymmetric cases, in-place
+        // mutation off-pool and on-pool, and panic cleanup of `out_a`.
+        let mut empty_out: Vec<usize> = Vec::new();
+        assert!(super::map_in_order_then_for_each_mut::<u8, u8, usize>(
+            &[],
+            |_, &x| x,
+            &mut empty_out,
+            |_| panic!("empty outputs must not execute"),
+        )
+        .is_empty());
+        let mut out_only: Vec<usize> = (0..32).collect();
+        assert!(super::map_in_order_then_for_each_mut::<u8, u8, usize>(
+            &[],
+            |_, &x| x,
+            &mut out_only,
+            |slot| *slot = *slot * 4 + 3,
+        )
+        .is_empty());
+        assert!(out_only.into_iter().eq((0..32).map(|i| i * 4 + 3)));
+
+        for on_pool in [false, true] {
+            let run = || {
+                let items: Vec<usize> = (0..20).collect();
+                let mut slots: Vec<usize> = (0..64).collect();
+                let a = super::map_in_order_then_for_each_mut(
+                    &items,
+                    |i, &v| i * 10 + v,
+                    &mut slots,
+                    |slot| *slot = *slot * 2 + 1,
+                );
+                assert!(a.into_iter().eq((0..20).map(|i| i * 11)));
+                assert!(slots.into_iter().eq((0..64).map(|i| i * 2 + 1)));
+            };
+            if on_pool {
+                let pool = rayon::ThreadPoolBuilder::new()
+                    .num_threads(2)
+                    .build()
+                    .expect("pool");
+                pool.install(run);
+            } else {
+                run();
+            }
         }
     }
 }

@@ -14,7 +14,7 @@ use super::{
 use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::entity_store::GroundPoseMut;
-use crate::sim::movement::parallel_pass::{Arrival, MoveCandidate};
+use crate::sim::movement::parallel_pass::{Arrival, MoveCandidate, MovementScratch};
 use crate::sim::world::FrameAdvanceError;
 
 #[cfg(all(test, tests_sim_world_t_z))]
@@ -64,11 +64,12 @@ impl Simulation {
     pub(super) fn run_movement_phase(
         &mut self,
         candidates: &[MoveCandidate],
+        scratch: &mut MovementScratch,
         dummy: &SharedCellDummy,
         rules: &RuleSet,
         object_ctx: &mut techno_ai::ObjectAiCtx<'_>,
         outcome: &mut LiveObjectPassOutcome,
-    ) -> Result<(Vec<bool>, Vec<bool>), FrameAdvanceError> {
+    ) -> Result<(), FrameAdvanceError> {
         let _area = crate::sim::frame_profile::area(crate::sim::frame_profile::phase::MOVEMENT);
         let playfield_bounds = self.playfield_bounds();
         movement::path_batch::sync_entry_facts(
@@ -130,10 +131,10 @@ impl Simulation {
             rules,
             dummy,
         };
-        let plans = movement::parallel_pass::compute_movement_batch(&view, candidates);
+        movement::parallel_pass::compute_movement_batch_into(&view, candidates, &mut scratch.batch);
         let arrival_inputs = self.map.arrival_inputs();
         self.substrate.entities.begin_pass();
-        let (mut admitted, mut deferred) = movement::parallel_pass::apply_pure_movement_batch(
+        movement::parallel_pass::apply_pure_movement_batch_into(
             &mut self.substrate.entities,
             &mut self.substrate.occupancy,
             &self.substrate.hidden_occupation,
@@ -147,12 +148,17 @@ impl Simulation {
             rules.ares_form(),
             self.session.binary_frame(),
             candidates,
-            &plans,
+            scratch,
         );
         if let Some(batch) = &self.path_batch {
-            batch.order_files(&mut deferred, |idx| candidates[idx].id);
+            batch.order_files(&mut scratch.deferred, |idx| candidates[idx].id);
         }
-        let mut ended = vec![false; candidates.len()];
+        let plans = &scratch.batch;
+        let deferred = &scratch.deferred;
+        let admitted = &mut scratch.admitted;
+        let ended = &mut scratch.ended;
+        ended.clear();
+        ended.resize(candidates.len(), false);
         for (turn, &idx) in deferred.iter().enumerate() {
             // VERA-only (sim-scale, results unchanged): ask for the
             // record of the mover a few on.
@@ -260,6 +266,6 @@ impl Simulation {
             }
         }
 
-        Ok((admitted, ended))
+        Ok(())
     }
 }

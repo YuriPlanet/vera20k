@@ -16,7 +16,12 @@ use crate::sim::world::techno_ai::{AdmissionScan, ScanAnswer};
 
 const WIDTH: usize = 128;
 
-pub(in crate::sim::world) struct Batch(Vec<Page>);
+#[derive(Default)]
+pub(in crate::sim::world) struct Batch {
+    pages: Vec<WorkPage>,
+    active_pages: usize,
+    restart: Vec<usize>,
+}
 
 struct Page {
     order: Vec<Entry>,
@@ -79,6 +84,11 @@ impl Page {
         }
     }
 
+    fn clear(&mut self) {
+        self.order.clear();
+        self.exceptions.clear();
+    }
+
     #[inline]
     fn push(&mut self, plan: PreMovePlan) {
         let offset = self.order.len() as u8;
@@ -121,25 +131,40 @@ impl Page {
 /// actually answered. Scan results are still consumed exactly once by
 /// the authority responsible for mission and RNG commits.
 pub(in crate::sim::world) struct WorkPage {
+    chunk: usize,
     page: Page,
     answers: Vec<ScanAnswer>,
 }
+
 impl WorkPage {
+    fn new(chunk: usize) -> Self {
+        Self {
+            chunk,
+            page: Page::new(WIDTH),
+            answers: Vec::new(),
+        }
+    }
+
+    fn clear(&mut self) {
+        self.page.clear();
+        self.answers.clear();
+    }
+
     pub(in crate::sim::world) fn count(len: usize) -> usize {
         len.div_ceil(WIDTH)
     }
-    pub(in crate::sim::world) fn compute(
-        chunk: usize,
+
+    pub(in crate::sim::world) fn compute_in_place(
+        &mut self,
         ids: &[u64],
         slots: &[Option<EntitySlot>],
         dummy: &SharedCellDummy,
         scan: impl Fn(usize) -> Option<ScanAnswer>,
         plan: impl Fn(u64, Option<EntitySlot>, AdmissionScan<'_>) -> PreMovePlan,
-    ) -> Self {
-        let first = chunk * WIDTH;
+    ) {
+        self.clear();
+        let first = self.chunk * WIDTH;
         let end = (first + WIDTH).min(ids.len());
-        let mut page = Page::new(end - first);
-        let mut answers = Vec::new();
         let mut detached = dummy.detach();
         for index in first..end {
             // The scan runs in its own detached scope. A stamp there
@@ -152,34 +177,81 @@ impl WorkPage {
                     AdmissionScan::Fresh(answer.as_ref()),
                 )
             });
-            page.push(if stamped {
+            self.page.push(if stamped {
                 PreMovePlan::Deferred
             } else {
                 decision
             });
             if let Some(answer) = answer {
-                answers.push(answer);
+                self.answers.push(answer);
             }
         }
-        Self { page, answers }
+    }
+
+    pub(in crate::sim::world) fn compute_scans_only(
+        &mut self,
+        len: usize,
+        scan: impl Fn(usize) -> Option<ScanAnswer>,
+    ) {
+        self.clear();
+        let first = self.chunk * WIDTH;
+        let end = (first + WIDTH).min(len);
+        for index in first..end {
+            if let Some(answer) = scan(index) {
+                self.answers.push(answer);
+            }
+        }
     }
 }
+
 impl Batch {
-    pub(in crate::sim::world) fn collect(work: Vec<WorkPage>) -> (Self, Vec<ScanAnswer>) {
-        let mut answers = Vec::with_capacity(work.iter().map(|w| w.answers.len()).sum());
-        let mut pages = Vec::with_capacity(work.len());
-        for actor in work {
-            pages.push(actor.page);
-            answers.extend(actor.answers);
+    pub(in crate::sim::world) fn clear(&mut self) {
+        for work in &mut self.pages[..self.active_pages] {
+            work.clear();
         }
-        (Self(pages), answers)
+        self.active_pages = 0;
+        self.restart.clear();
+    }
+
+    pub(in crate::sim::world) fn prepare_pages(&mut self, count: usize) -> &mut [WorkPage] {
+        if self.pages.len() < count {
+            let old_len = self.pages.len();
+            self.pages.reserve(count - old_len);
+            for chunk in old_len..count {
+                self.pages.push(WorkPage::new(chunk));
+            }
+        }
+        self.active_pages = count;
+        &mut self.pages[..count]
+    }
+
+    pub(in crate::sim::world) fn drain_scan_answers_into(&mut self, out: &mut Vec<ScanAnswer>) {
+        let total: usize = self.pages[..self.active_pages]
+            .iter()
+            .map(|work| work.answers.len())
+            .sum();
+        out.reserve(total);
+        for work in &mut self.pages[..self.active_pages] {
+            out.extend(work.answers.drain(..));
+        }
+    }
+
+    pub(in crate::sim::world) fn take_restart(&mut self) -> Vec<usize> {
+        let mut restart = std::mem::take(&mut self.restart);
+        restart.clear();
+        restart
+    }
+
+    pub(in crate::sim::world) fn restore_restart(&mut self, mut restart: Vec<usize>) {
+        restart.clear();
+        self.restart = restart;
     }
 
     /// The route scheduler can wake a handful of actors at the cutoff.
     /// Replace only those entries. Keep the exception stream ordered so a
     /// newly deferred actor still submits its approach in registration order.
     pub(in crate::sim::world) fn replace(&mut self, index: usize, plan: PreMovePlan) {
-        let page = &mut self.0[index / WIDTH];
+        let page = &mut self.pages[..self.active_pages][index / WIDTH].page;
         let offset = index % WIDTH;
         match page.order[offset] {
             Entry::Exception(i) => page.exceptions[usize::from(i)].1 = plan,
@@ -204,20 +276,20 @@ impl Batch {
         dummy: &SharedCellDummy,
         compute: impl Fn(usize) -> PreMovePlan + Sync,
     ) -> Self {
-        Self(crate::sim::parallel::map_indices_with_worker_init(
-            len.div_ceil(WIDTH),
-            || dummy.detach(),
-            |detached, page| {
-                let first = page * WIDTH;
-                let end = (first + WIDTH).min(len);
-                let mut out = Page::new(end - first);
-                for index in first..end {
-                    let (plan, stamped) = detached.scope_stamps(|| compute(index));
-                    out.push(if stamped { PreMovePlan::Deferred } else { plan });
-                }
-                out
-            },
-        ))
+        let mut batch = Self::default();
+        let pages = batch.prepare_pages(len.div_ceil(WIDTH));
+        crate::sim::parallel::for_each_mut(pages, |work| {
+            work.clear();
+            let first = work.chunk * WIDTH;
+            let end = (first + WIDTH).min(len);
+            let mut detached = dummy.detach();
+            for index in first..end {
+                let (plan, stamped) = detached.scope_stamps(|| compute(index));
+                work.page
+                    .push(if stamped { PreMovePlan::Deferred } else { plan });
+            }
+        });
+        batch
     }
 
     /// Keep publication before the approach searches. An earlier deferred
@@ -229,8 +301,8 @@ impl Batch {
         non_entities: &mut Vec<usize>,
         deferred: &mut Vec<usize>,
     ) {
-        for (page, chunk) in self.0.iter().enumerate() {
-            for &(offset, ref plan) in &chunk.exceptions {
+        for (page, work) in self.pages[..self.active_pages].iter().enumerate() {
+            for &(offset, ref plan) in &work.page.exceptions {
                 let index = page * WIDTH + usize::from(offset);
                 match *plan {
                     PreMovePlan::NonEntity => non_entities.push(index),
@@ -257,10 +329,10 @@ impl Batch {
 
     #[cfg(test)]
     pub(in crate::sim::world) fn ordered(&self) -> impl Iterator<Item = PreMovePlan> + '_ {
-        self.0.iter().flat_map(|page| {
-            page.order.iter().map(|entry| match *entry {
+        self.pages[..self.active_pages].iter().flat_map(|work| {
+            work.page.order.iter().map(|entry| match *entry {
                 Entry::Clock(clock) => Visit::Clock(clock).expand(),
-                Entry::Exception(i) => page.exceptions[usize::from(i)].1,
+                Entry::Exception(i) => work.page.exceptions[usize::from(i)].1,
             })
         })
     }
@@ -288,9 +360,9 @@ impl Batch {
         }
         let has_bombs = !bombs.records().is_empty();
         let has_voices = !voices.is_empty();
-        for (page_idx, page) in self.0.iter().enumerate() {
+        for (page_idx, work) in self.pages[..self.active_pages].iter().enumerate() {
             let base = page_idx * WIDTH;
-            for (offset, entry) in page.order.iter().enumerate() {
+            for (offset, entry) in work.page.order.iter().enumerate() {
                 let Entry::Clock(clock) = *entry else {
                     continue;
                 };
@@ -335,9 +407,9 @@ impl Batch {
         &self,
         serial_fallbacks: &mut Vec<usize>,
     ) {
-        for (page_idx, page) in self.0.iter().enumerate() {
+        for (page_idx, work) in self.pages[..self.active_pages].iter().enumerate() {
             let base = page_idx * WIDTH;
-            for (offset, entry) in page.order.iter().enumerate() {
+            for (offset, entry) in work.page.order.iter().enumerate() {
                 if matches!(*entry, Entry::Clock(_)) {
                     serial_fallbacks.push(base + offset);
                 }
@@ -347,8 +419,8 @@ impl Batch {
 
     #[inline]
     pub(in crate::sim::world) fn clock_at(&self, index: usize) -> Option<Clock> {
-        let page = self.0.get(index / WIDTH)?;
-        match *page.order.get(index % WIDTH)? {
+        let work = self.pages[..self.active_pages].get(index / WIDTH)?;
+        match *work.page.order.get(index % WIDTH)? {
             Entry::Clock(clock) => Some(clock),
             Entry::Exception(_) => None,
         }
@@ -382,8 +454,8 @@ pub(in crate::sim::world) struct SerialVisits<'a> {
 impl<'a> SerialVisits<'a> {
     #[inline]
     fn peek_exception(&mut self) -> Option<(usize, &'a PreMovePlan)> {
-        while let Some(page) = self.batch.0.get(self.page_idx) {
-            while let Some(&(offset, ref plan)) = page.exceptions.get(self.exc_idx) {
+        while let Some(work) = self.batch.pages[..self.batch.active_pages].get(self.page_idx) {
+            while let Some(&(offset, ref plan)) = work.page.exceptions.get(self.exc_idx) {
                 if matches!(plan, PreMovePlan::NonEntity) {
                     self.exc_idx += 1;
                     continue;
@@ -514,18 +586,14 @@ mod tests {
                 }
             })
             .collect();
-        let batch = Batch(
-            plans
-                .chunks(WIDTH)
-                .map(|chunk| {
-                    let mut page = Page::new(chunk.len());
-                    for &plan in chunk {
-                        page.push(plan);
-                    }
-                    page
-                })
-                .collect(),
-        );
+        let mut batch = Batch::default();
+        let work_pages = batch.prepare_pages(plans.len().div_ceil(WIDTH));
+        for (work, chunk) in work_pages.iter_mut().zip(plans.chunks(WIDTH)) {
+            work.clear();
+            for &plan in chunk {
+                work.page.push(plan);
+            }
+        }
         assert_eq!(batch.ordered().collect::<Vec<_>>(), plans);
         let mut deferred = Vec::new();
         let mut other = Vec::new();
@@ -548,5 +616,17 @@ mod tests {
                 assert_eq!(plan, plans[i]);
             }
         }
+        // Reusing `changed` for a smaller batch keeps page capacity and hides old pages.
+        let prev_cap = changed.pages.capacity();
+        let small = changed.prepare_pages(1);
+        small[0].clear();
+        small[0].page.push(PreMovePlan::NonEntity);
+        small[0].page.push(PreMovePlan::Deferred);
+        assert!(changed.pages.capacity() >= prev_cap);
+        assert_eq!(
+            changed.ordered().collect::<Vec<_>>(),
+            vec![PreMovePlan::NonEntity, PreMovePlan::Deferred]
+        );
+        assert!(changed.clock_at(WIDTH).is_none());
     }
 }

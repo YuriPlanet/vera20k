@@ -424,14 +424,38 @@ use stream::{Action, Decision, GroundUpdate, WIDTH};
 /// Ordered commits ahead of the current one whose mover record is prefetched.
 const COMMIT_AHEAD: usize = 4;
 
+/// Reusable scratch buffers for the parallel movement phase so worker pages,
+/// ground-edit tables, and candidate status vectors retain heap capacity
+/// across ticks. Never serialized or hashed.
+#[derive(Default)]
+pub(crate) struct MovementScratch {
+    pub(crate) batch: MovementBatch,
+    pub(crate) admitted: Vec<bool>,
+    pub(crate) ended: Vec<bool>,
+    pub(crate) deferred: Vec<usize>,
+    pub(crate) ground_edits: Vec<u32>,
+    pub(crate) claimed_vehicle_cells: LookupSet<(u16, u16)>,
+}
+
+impl MovementScratch {
+    pub(crate) fn clear(&mut self) {
+        self.batch.clear();
+        self.admitted.clear();
+        self.ended.clear();
+        self.deferred.clear();
+        self.claimed_vehicle_cells.clear();
+    }
+}
+
 /// Evaluate movement plans for all `candidates` in parallel over immutable
-/// narrow component borrows.
-pub(crate) fn compute_movement_batch(
+/// narrow component borrows, reusing `batch`'s pre-allocated pages.
+pub(crate) fn compute_movement_batch_into(
     view: &ParallelMoveView<'_>,
     candidates: &[MoveCandidate],
-) -> MovementBatch {
+    batch: &mut MovementBatch,
+) {
     let admission = EntryReadContext::for_movement(view);
-    MovementBatch::build(candidates, view.dummy, |idx| {
+    batch.build_into(candidates, view.dummy, |idx| {
         if let Some(ahead) = candidates.get(idx + 4) {
             view.entities.warm_at_slot(ahead.slot);
         }
@@ -475,7 +499,61 @@ pub(crate) fn compute_movement_batch(
             return Decision::Enroll(slot, wait, request);
         }
         decision
-    })
+    });
+}
+
+/// Evaluate movement plans for all `candidates` in parallel over immutable
+/// narrow component borrows.
+#[cfg(test)]
+pub(crate) fn compute_movement_batch(
+    view: &ParallelMoveView<'_>,
+    candidates: &[MoveCandidate],
+) -> MovementBatch {
+    let mut batch = MovementBatch::default();
+    compute_movement_batch_into(view, candidates, &mut batch);
+    batch
+}
+
+/// Commit all [`MovePlan::Pure`] updates directly into `entities`,
+/// `raw_cell_occupation`, and `path_batch` in deterministic candidate order,
+/// populating `scratch.admitted` and `scratch.deferred` in place while reusing
+/// `scratch.ground_edits` and `scratch.claimed_vehicle_cells`.
+pub(crate) fn apply_pure_movement_batch_into(
+    entities: &mut EntityStore,
+    occupancy: &mut OccupancyGrid,
+    hidden_occupation: &HiddenOccupationGrid,
+    raw_cell_occupation: &mut RawCellOccupationGrid,
+    path_batch: &mut Option<PathBatch>,
+    locomotor_rests: &mut u64,
+    stats: &mut MovementTickStats,
+    path_grid: Option<&PathGrid>,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    overlay_grid: Option<&OverlayGrid>,
+    ares_form: bool,
+    binary_frame: u32,
+    candidates: &[MoveCandidate],
+    scratch: &mut MovementScratch,
+) {
+    apply_pure_movement_batch_core(
+        entities,
+        occupancy,
+        hidden_occupation,
+        raw_cell_occupation,
+        path_batch,
+        locomotor_rests,
+        stats,
+        path_grid,
+        resolved_terrain,
+        overlay_grid,
+        ares_form,
+        binary_frame,
+        candidates,
+        &scratch.batch,
+        &mut scratch.admitted,
+        &mut scratch.deferred,
+        &mut scratch.ground_edits,
+        &mut scratch.claimed_vehicle_cells,
+    );
 }
 
 /// Commit all [`MovePlan::Pure`] updates directly into `entities`,
@@ -483,8 +561,52 @@ pub(crate) fn compute_movement_batch(
 /// returning the indices of candidates that still need exclusive world
 /// execution (including fresh-claim conflicts) and whether each candidate was
 /// admitted.
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn apply_pure_movement_batch(
+    entities: &mut EntityStore,
+    occupancy: &mut OccupancyGrid,
+    hidden_occupation: &HiddenOccupationGrid,
+    raw_cell_occupation: &mut RawCellOccupationGrid,
+    path_batch: &mut Option<PathBatch>,
+    locomotor_rests: &mut u64,
+    stats: &mut MovementTickStats,
+    path_grid: Option<&PathGrid>,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    overlay_grid: Option<&OverlayGrid>,
+    ares_form: bool,
+    binary_frame: u32,
+    candidates: &[MoveCandidate],
+    plans: &MovementBatch,
+) -> (Vec<bool>, Vec<usize>) {
+    let mut admitted = Vec::new();
+    let mut deferred = Vec::new();
+    let mut ground_edits = Vec::new();
+    let mut claimed_vehicle_cells = LookupSet::default();
+    apply_pure_movement_batch_core(
+        entities,
+        occupancy,
+        hidden_occupation,
+        raw_cell_occupation,
+        path_batch,
+        locomotor_rests,
+        stats,
+        path_grid,
+        resolved_terrain,
+        overlay_grid,
+        ares_form,
+        binary_frame,
+        candidates,
+        plans,
+        &mut admitted,
+        &mut deferred,
+        &mut ground_edits,
+        &mut claimed_vehicle_cells,
+    );
+    (admitted, deferred)
+}
+
+fn apply_pure_movement_batch_core(
     entities: &mut EntityStore,
     occupancy: &mut OccupancyGrid,
     hidden_occupation: &HiddenOccupationGrid,
@@ -499,22 +621,28 @@ pub(crate) fn apply_pure_movement_batch(
     binary_frame: u32,
     candidates: &[MoveCandidate],
     plans: &MovementBatch,
-) -> (Vec<bool>, Vec<usize>) {
-    let mut local = GroundSteps::for_batch(entities, candidates.len());
-    let mut admitted = vec![true; candidates.len()];
+    admitted: &mut Vec<bool>,
+    deferred: &mut Vec<usize>,
+    ground_edits: &mut Vec<u32>,
+    claimed_vehicle_cells: &mut LookupSet<(u16, u16)>,
+) {
+    let mut local = GroundSteps::for_batch(entities, candidates.len(), ground_edits);
+    admitted.clear();
+    admitted.resize(candidates.len(), true);
     let mut total_deferred = 0usize;
     let mut total_waits = 0usize;
     for page in plans.pages() {
         total_deferred += usize::from(page.deferred_count);
         total_waits += usize::from(page.wait_count);
     }
-    let mut deferred = Vec::with_capacity(total_deferred);
+    deferred.clear();
+    deferred.reserve(total_deferred);
     if total_waits > 0
         && let Some(batch) = path_batch.as_mut()
     {
         batch.reserve_pending(total_waits);
     }
-    let mut claimed_vehicle_cells: LookupSet<(u16, u16)> = LookupSet::default();
+    claimed_vehicle_cells.clear();
     for (page_idx, page) in plans.pages().iter().enumerate() {
         *locomotor_rests += u64::from(page.rests);
         stats.movers_total = stats.movers_total.saturating_add(page.movers_total);
@@ -562,10 +690,15 @@ pub(crate) fn apply_pure_movement_batch(
                 }
                 Action::Local(offset, local_idx) => {
                     let candidate = candidates[base + usize::from(offset)];
-                    let step = &page.local[usize::from(local_idx)];
                     if let Some(writes) = local.as_mut() {
-                        writes.stage(entities, candidate.slot, candidate.id, step);
+                        writes.stage(
+                            entities,
+                            candidate.slot,
+                            candidate.id,
+                            MovementBatch::pack_local(page_idx, local_idx),
+                        );
                     } else {
+                        let step = &page.local[usize::from(local_idx)];
                         entities.with_steady_preserving_mut_and_facing_at_slot(
                             candidate.slot,
                             candidate.id,
@@ -595,10 +728,15 @@ pub(crate) fn apply_pure_movement_batch(
                             raw_cell_occupation.clear_ground(at.0, at.1, VEHICLE_OCCUPATION_BIT);
                         }
                     }
-                    let step = &page.local[usize::from(unmark.local_idx)];
                     if let Some(writes) = local.as_mut() {
-                        writes.stage(entities, candidate.slot, candidate.id, step);
+                        writes.stage(
+                            entities,
+                            candidate.slot,
+                            candidate.id,
+                            MovementBatch::pack_local(page_idx, unmark.local_idx),
+                        );
                     } else {
+                        let step = &page.local[usize::from(unmark.local_idx)];
                         entities.with_steady_preserving_mut_and_facing_at_slot(
                             candidate.slot,
                             candidate.id,
@@ -629,7 +767,7 @@ pub(crate) fn apply_pure_movement_batch(
                                 path_batch,
                                 locomotor_rests,
                                 stats,
-                                &mut claimed_vehicle_cells,
+                                claimed_vehicle_cells,
                                 resolved_terrain,
                                 overlay_grid,
                                 ares_form,
@@ -655,11 +793,10 @@ pub(crate) fn apply_pure_movement_batch(
         }
     }
     if let Some(writes) = local {
-        writes.publish(entities, resolved_terrain, |pose, step| {
-            step.apply(pose, binary_frame);
+        writes.publish(entities, resolved_terrain, |pose, packed| {
+            plans.local_at(packed).apply(pose, binary_frame);
         });
     }
-    (admitted, deferred)
 }
 
 /// Parallel post-movement evaluation output for one surviving Foot.

@@ -267,9 +267,11 @@ impl FireReads {
 }
 
 /// Precomputed per-pass team centers and per-`(owner, class)` recruit index.
-#[derive(Default)]
+/// Retained as transient scratch on [`TeamScriptVm`] across passes so worker
+/// pages and scratch vectors keep their heap capacity. Never saved or hashed;
+/// cloned worlds start empty.
+#[derive(Debug, Default)]
 pub(crate) struct TeamPassPrep {
-    #[cfg(all(test, tests_sim_teams))]
     pub(super) patrol_leaders: Vec<u64>,
     recruit_buckets: LookupMap<(InternedId, EntityCategory), RecruitBucket>,
     group_overrides: LookupMap<u64, i32>,
@@ -286,6 +288,14 @@ pub(crate) struct TeamPassPrep {
     valid: bool,
     turns: TeamTurns,
     ops: Vec<MemberOp>,
+    recruits: Vec<u64>,
+    recruit_key_list: Vec<(InternedId, EntityCategory)>,
+}
+
+impl Clone for TeamPassPrep {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
 }
 
 /// Whether each team of the pass updates this frame: on its own turn
@@ -294,7 +304,7 @@ pub(crate) struct TeamPassPrep {
 /// frame nor a house's human control changes within the pass, so an answer
 /// holds while the team's write stamp ([`super::TeamArray::write_stamp`]) and
 /// the definitions it reads ([`can_wait_definition_writes`]) are as they were.
-#[derive(Default)]
+#[derive(Debug, Default)]
 struct TeamTurns {
     orders: Orders,
     definition_writes: (u64, u64),
@@ -310,6 +320,26 @@ struct TeamOrder {
 }
 
 impl TeamPassPrep {
+    pub(super) fn clear(&mut self) {
+        self.patrol_leaders.clear();
+        self.recruit_buckets.clear();
+        self.group_overrides.clear();
+        self.entity_len = 0;
+        self.owner_changes = 0;
+        self.occupancy_gen = 0;
+        self.raw_occ_writes = 0;
+        self.entity_pass = 0;
+        self.binary_frame = 0;
+        self.fire_reads = FireReads::default();
+        self.any_recruited = false;
+        self.valid = false;
+        self.turns.orders.clear();
+        self.turns.definition_writes = (0, 0);
+        self.ops.clear();
+        self.recruits.clear();
+        self.recruit_key_list.clear();
+    }
+
     /// A team that was waiting when planned needs a visit only after a
     /// write to it or to the definitions used to make that decision.
     pub(super) fn next(&self, from: usize, teams: &TeamScriptVm) -> Option<usize> {
@@ -613,19 +643,42 @@ impl TeamPassPrep {
     }
 }
 
-/// Scan the live slots on workers. A team never needs to be looked up by
-/// ID just to bind its own turn, and holes require no scheduling record.
+/// Scan the live slots on workers into reused `prep` and `patrol_scans`
+/// scratch. A team never needs to be looked up by ID just to bind its own
+/// turn, and holes require no scheduling record.
+pub(super) fn prepare_live_teams_into(
+    view: &TeamPrepView<'_>,
+    reads: Option<&PatrolReads<'_>>,
+    patrol_scans: &mut PatrolScans,
+    prep: &mut TeamPassPrep,
+) {
+    let teams = &view.teams.teams;
+    prepare_range_into(
+        view,
+        teams.slot_count(),
+        |at| teams.stamped_at(at),
+        reads,
+        patrol_scans,
+        prep,
+    );
+}
+
+#[cfg(all(test, tests_sim_teams))]
 pub(super) fn prepare_live_teams(
     view: &TeamPrepView<'_>,
     reads: Option<&PatrolReads<'_>>,
-) -> (TeamPassPrep, PatrolScans) {
-    let teams = &view.teams.teams;
-    prepare_range(view, teams.slot_count(), |at| teams.stamped_at(at), reads)
+    patrol_scans: &mut PatrolScans,
+) -> TeamPassPrep {
+    let mut prep = TeamPassPrep::default();
+    prepare_live_teams_into(view, reads, patrol_scans, &mut prep);
+    prep
 }
 
 #[cfg(all(test, tests_sim_teams))]
 pub(super) fn prepare_team_pass(view: &TeamPrepView<'_>, ids: &[u64]) -> TeamPassPrep {
-    prepare_range(
+    let mut prep = TeamPassPrep::default();
+    let mut scans = PatrolScans::default();
+    prepare_range_into(
         view,
         ids.len(),
         |at| {
@@ -634,50 +687,96 @@ pub(super) fn prepare_team_pass(view: &TeamPrepView<'_>, ids: &[u64]) -> TeamPas
             Some((id, team, stamp))
         },
         None,
-    )
-    .0
+        &mut scans,
+        &mut prep,
+    );
+    prep
 }
 
-fn prepare_range<'a>(
+fn prepare_range_into<'a>(
     view: &TeamPrepView<'_>,
     count: usize,
     lookup: impl Fn(usize) -> Option<(u64, &'a super::TeamScriptState, u64)> + Sync,
     reads: Option<&PatrolReads<'_>>,
-) -> (TeamPassPrep, PatrolScans) {
+    patrol_scans: &mut PatrolScans,
+    prep: &mut TeamPassPrep,
+) {
+    prep.clear();
     let binary_frame = view.session.binary_frame();
     let current_frame = binary_frame as i32;
     let patrol_period = view.rules.general.patrol_scan_frames();
-    let planned = Orders::compute(count, reads, |at, page_ops| {
-        let (team_id, team, stamp) = lookup(at)?;
-        let runs = team_own_turn(view.scans_batched, binary_frame, team_id)
-            || !team_update_can_wait(view.session, view.teams, view.houses, team);
-        let patrol_due = view.scans_batched
-            && super::team_ai::patrol_leader_due(
-                team,
-                view.teams,
-                true,
-                binary_frame,
-                patrol_period,
-                team_id,
-            );
-        let mut order = TeamOrder {
-            id: team_id,
-            stamp,
-            runs,
-            recruits: false,
-            patrol_leader: None,
-            center: None,
-        };
-        let blocked = !runs
-            || module_claims(
-                view.houses,
-                view.ext_modules,
-                team.owner,
-                vera20k_wasm_ext_abi::DOMAIN_FORCES,
-            )
-            || team.waits_out_suspension(current_frame);
-        if blocked {
-            if patrol_due {
+    prep.turns.orders.compute_into(
+        count,
+        reads,
+        patrol_scans,
+        &mut prep.ops,
+        &mut prep.recruits,
+        &mut prep.patrol_leaders,
+        |at, page_ops| {
+            let (team_id, team, stamp) = lookup(at)?;
+            let runs = team_own_turn(view.scans_batched, binary_frame, team_id)
+                || !team_update_can_wait(view.session, view.teams, view.houses, team);
+            let patrol_due = view.scans_batched
+                && super::team_ai::patrol_leader_due(
+                    team,
+                    view.teams,
+                    true,
+                    binary_frame,
+                    patrol_period,
+                    team_id,
+                );
+            let mut order = TeamOrder {
+                id: team_id,
+                stamp,
+                runs,
+                recruits: false,
+                patrol_leader: None,
+                center: None,
+            };
+            let blocked = !runs
+                || module_claims(
+                    view.houses,
+                    view.ext_modules,
+                    team.owner,
+                    vera20k_wasm_ext_abi::DOMAIN_FORCES,
+                )
+                || team.waits_out_suspension(current_frame);
+            if blocked {
+                if patrol_due {
+                    order.patrol_leader = super::actions::team_leader(
+                        view.object_placement_scope_depth,
+                        view.entities,
+                        view.interner,
+                        view.teams,
+                        team_id,
+                        view.rules,
+                    );
+                }
+                return Some(order);
+            }
+            order.recruits = team_recruits(view.session, view.teams, view.houses, team);
+            let wants_center = !team.altered
+                && !team.suspended
+                && !(team.formed && team.under_strength)
+                && !(!team.formed && (team.full_strength || team.forced_active))
+                && (team.reforming
+                    || team.formed
+                    || team.zone.is_none()
+                    || team.closest_member.is_none());
+            if wants_center {
+                let (leader, center) = fused_team_plan(
+                    view,
+                    team_id,
+                    team,
+                    binary_frame,
+                    patrol_period,
+                    patrol_due,
+                    order.recruits,
+                    page_ops,
+                );
+                order.patrol_leader = leader;
+                order.center = center;
+            } else if patrol_due {
                 order.patrol_leader = super::actions::team_leader(
                     view.object_placement_scope_depth,
                     view.entities,
@@ -687,122 +786,77 @@ fn prepare_range<'a>(
                     view.rules,
                 );
             }
-            return Some(order);
-        }
-        order.recruits = team_recruits(view.session, view.teams, view.houses, team);
-        let wants_center = !team.altered
-            && !team.suspended
-            && !(team.formed && team.under_strength)
-            && !(!team.formed && (team.full_strength || team.forced_active))
-            && (team.reforming
-                || team.formed
-                || team.zone.is_none()
-                || team.closest_member.is_none());
-        if wants_center {
-            let (leader, center) = fused_team_plan(
-                view,
-                team_id,
-                team,
-                binary_frame,
-                patrol_period,
-                patrol_due,
-                order.recruits,
-                page_ops,
-            );
-            order.patrol_leader = leader;
-            order.center = center;
-        } else if patrol_due {
-            order.patrol_leader = super::actions::team_leader(
-                view.object_placement_scope_depth,
-                view.entities,
-                view.interner,
-                view.teams,
-                team_id,
-                view.rules,
-            );
-        }
-        Some(order)
-    });
-    let mut recruit_key_list: Vec<(InternedId, EntityCategory)> = Vec::new();
-    for id in planned.recruits {
+            Some(order)
+        },
+    );
+    for &id in &prep.recruits {
         if let Some(team) = view.teams.teams.get(&id) {
             let entries = view.teams.task_force_entries(team);
             for (slot, entry) in entries.iter().enumerate() {
                 if entry_short(entry.count, team.slot_counts[slot]) {
                     let class = EntityCategory::from(entry.member_type.category);
                     if class != EntityCategory::Structure
-                        && !recruit_key_list.contains(&(team.owner, class))
+                        && !prep.recruit_key_list.contains(&(team.owner, class))
                     {
-                        recruit_key_list.push((team.owner, class));
+                        prep.recruit_key_list.push((team.owner, class));
                     }
                 }
             }
         }
     }
 
-    let recruit_results = if recruit_key_list.is_empty() {
-        Vec::new()
-    } else {
-        crate::sim::parallel::filter_map_indices(recruit_key_list.len(), |idx| {
-            let (owner, class) = recruit_key_list[idx];
-            let owned = view.entities.owned_ids(owner, class);
-            let mut by_type: RecruitBucket = LookupMap::default();
-            for &id in owned {
-                let Some(entity) = view.entities.get(id) else {
-                    continue;
-                };
-                let key = member_type_identity(entity);
-                let candidate = RecruitCandidate {
-                    id,
-                    xy: position_world_xy(&entity.position),
-                    group: entity.object_group(),
-                    matches: true,
-                };
-                by_type.entry(key).or_default().push(candidate);
-                // Phobos `TeamMember.ConsideredAs=`: the same object is
-                // indexed under every TaskForce type it may satisfy. Its own
-                // type stays first, so a lookup by the exact type still finds
-                // it once.
-                for considered in view.teams.definitions().considered_as(key) {
-                    by_type.entry(*considered).or_default().push(candidate);
+    if !prep.recruit_key_list.is_empty() {
+        let recruit_key_list = &prep.recruit_key_list;
+        let recruit_results = crate::sim::parallel::filter_map_indices(
+            recruit_key_list.len(),
+            |idx| {
+                let (owner, class) = recruit_key_list[idx];
+                let owned = view.entities.owned_ids(owner, class);
+                let mut by_type: RecruitBucket = LookupMap::default();
+                for &id in owned {
+                    let Some(entity) = view.entities.get(id) else {
+                        continue;
+                    };
+                    let key = member_type_identity(entity);
+                    let candidate = RecruitCandidate {
+                        id,
+                        xy: position_world_xy(&entity.position),
+                        group: entity.object_group(),
+                        matches: true,
+                    };
+                    by_type.entry(key).or_default().push(candidate);
+                    // Phobos `TeamMember.ConsideredAs=`: the same object is
+                    // indexed under every TaskForce type it may satisfy. Its own
+                    // type stays first, so a lookup by the exact type still finds
+                    // it once.
+                    for considered in view.teams.definitions().considered_as(key) {
+                        by_type.entry(*considered).or_default().push(candidate);
+                    }
                 }
-            }
-            Some(((owner, class), by_type))
-        })
-    };
-
-    let mut recruit_buckets = LookupMap::default();
-    recruit_buckets.reserve(recruit_results.len());
-    for (key, bucket) in recruit_results {
-        recruit_buckets.insert(key, bucket);
+                Some(((owner, class), by_type))
+            },
+        );
+        prep.recruit_buckets.reserve(recruit_results.len());
+        for (key, bucket) in recruit_results {
+            prep.recruit_buckets.insert(key, bucket);
+        }
     }
 
-    let prepared = TeamPassPrep {
-        #[cfg(all(test, tests_sim_teams))]
-        patrol_leaders: planned.leaders,
-        recruit_buckets,
-        group_overrides: LookupMap::default(),
-        entity_len: view.entities.len(),
-        owner_changes: view.entities.owner_changes(),
-        occupancy_gen: view.occupancy.generation(),
-        raw_occ_writes: view.raw_occupation.writes(),
-        entity_pass: view.entities.current_pass(),
-        binary_frame,
-        fire_reads: FireReads::read(
-            view.houses,
-            view.alliances,
-            view.resolved_terrain,
-            view.overlays,
-        ),
-        any_recruited: false,
-        valid: true,
-        turns: TeamTurns {
-            orders: planned.orders,
-            definition_writes: can_wait_definition_writes(view.teams),
-        },
-        ops: planned.ops,
-    };
-    (prepared, planned.scans)
+    prep.entity_len = view.entities.len();
+    prep.owner_changes = view.entities.owner_changes();
+    prep.occupancy_gen = view.occupancy.generation();
+    prep.raw_occ_writes = view.raw_occupation.writes();
+    prep.entity_pass = view.entities.current_pass();
+    prep.binary_frame = binary_frame;
+    prep.fire_reads = FireReads::read(
+        view.houses,
+        view.alliances,
+        view.resolved_terrain,
+        view.overlays,
+    );
+    prep.any_recruited = false;
+    prep.valid = true;
+    prep.turns.definition_writes = can_wait_definition_writes(view.teams);
 }
 
 #[derive(Clone, Copy)]
@@ -2693,8 +2747,8 @@ mod tests {
         let mut scanned = 0;
         for frame in 0..=period.unsigned_abs().min(1024) + 4 {
             sim.session_mut_for_test().set_binary_frame_for_test(frame);
-            let prep = sim.plan_team_patrols(&rules, None, |world, reads| {
-                prepare_live_teams(&world.team_prep_view(&rules, &dummy), reads)
+            let prep = sim.plan_team_patrols(&rules, None, |world, reads, patrol_scans| {
+                prepare_live_teams(&world.team_prep_view(&rules, &dummy), reads, patrol_scans)
             });
             assert_eq!(
                 (0..prep.turn_count()).filter_map(|at| prep.team_at(at)).collect::<Vec<_>>(),
@@ -2860,8 +2914,8 @@ mod tests {
         use crate::sim::world::FrameEffects;
 
         let dummy = sim.effective_shared_cell_dummy();
-        let mut prep = sim.plan_team_patrols(rules, None, |world, reads| {
-            prepare_live_teams(&world.team_prep_view(rules, &dummy), reads)
+        let mut prep = sim.plan_team_patrols(rules, None, |world, reads, patrol_scans| {
+            prepare_live_teams(&world.team_prep_view(rules, &dummy), reads, patrol_scans)
         });
         let at = (0..prep.turn_count())
             .find(|&at| prep.team_at(at) == Some(id))
@@ -3158,8 +3212,8 @@ mod tests {
             };
             // The plan and its answer before the change and after it.
             let dummy = sim.effective_shared_cell_dummy();
-            let mut prep = sim.plan_team_patrols(&rules, None, |world, reads| {
-                prepare_live_teams(&world.team_prep_view(&rules, &dummy), reads)
+            let mut prep = sim.plan_team_patrols(&rules, None, |world, reads, patrol_scans| {
+                prepare_live_teams(&world.team_prep_view(&rules, &dummy), reads, patrol_scans)
             });
             let at = (0..prep.turn_count())
                 .find(|&at| prep.team_at(at) == Some(id))
@@ -3426,8 +3480,8 @@ mod tests {
         let (mut fast, id, members) = build_move_scene();
         let (mut full, ..) = build_move_scene();
         let dummy = fast.effective_shared_cell_dummy();
-        let prep_check = fast.plan_team_patrols(&rules, None, |world, reads| {
-            prepare_live_teams(&world.team_prep_view(&rules, &dummy), reads)
+        let prep_check = fast.plan_team_patrols(&rules, None, |world, reads, patrol_scans| {
+            prepare_live_teams(&world.team_prep_view(&rules, &dummy), reads, patrol_scans)
         });
         let at = (0..prep_check.turn_count())
             .find(|&at| prep_check.team_at(at) == Some(id))
@@ -3510,8 +3564,8 @@ mod tests {
         let (mut fast, id, objects) = build_attack_scene();
         let (mut full, ..) = build_attack_scene();
         let dummy = fast.effective_shared_cell_dummy();
-        let prep_check = fast.plan_team_patrols(&rules, None, |world, reads| {
-            prepare_live_teams(&world.team_prep_view(&rules, &dummy), reads)
+        let prep_check = fast.plan_team_patrols(&rules, None, |world, reads, patrol_scans| {
+            prepare_live_teams(&world.team_prep_view(&rules, &dummy), reads, patrol_scans)
         });
         let at = (0..prep_check.turn_count())
             .find(|&at| prep_check.team_at(at) == Some(id))

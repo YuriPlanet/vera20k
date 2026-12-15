@@ -2336,7 +2336,7 @@ pub(crate) use scan_batch::finish_batched_scans;
 pub(in crate::sim::world) use scan_batch::install_scan_answers;
 pub(crate) use scan_batch::note_disguise_blink_started;
 pub(in crate::sim::world) use scan_batch::release_batched_scan_pick;
-pub use scan_batch::{PatrolReads, PatrolScans};
+pub use scan_batch::{PatrolReads, PatrolScanSlot, PatrolScans};
 pub use target_scan::engage_check;
 pub(crate) use target_scan::greatest_threat_represented;
 pub use target_scan::selected_weapon_fire_error;

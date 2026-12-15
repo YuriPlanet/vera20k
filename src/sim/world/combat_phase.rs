@@ -8,7 +8,7 @@
 use super::{Simulation, client_world, techno_ai};
 use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::ruleset::RuleSet;
-use crate::sim::combat::parallel_fire::{Deferred, TurnCommit};
+use crate::sim::combat::parallel_fire::{Batch, TurnCommit};
 use crate::sim::movement::parallel_pass::MoveCandidate;
 
 impl Simulation {
@@ -17,16 +17,17 @@ impl Simulation {
         candidates: &[MoveCandidate],
         admitted: &[bool],
         ended: &[bool],
+        changes: &mut Batch,
         dummy: &SharedCellDummy,
         rules: &RuleSet,
         object_ctx: &mut techno_ai::ObjectAiCtx<'_>,
-    ) -> Vec<Deferred> {
+    ) {
         // The plans ask each infantryman's team for its leaving-map byte
         // through the teams' derived tables; bring them up to the teams'
         // writes in the movement phases first.
         self.team_script_vm
             .sync_unlatched_infantry(&self.substrate.entities);
-        let changes = {
+        {
             let _area = crate::sim::frame_profile::area(crate::sim::frame_profile::phase::FIRING);
             let post_view = crate::sim::combat::parallel_fire::PostTurnView {
                 playfield_bounds: self.playfield_bounds(),
@@ -64,10 +65,10 @@ impl Simulation {
                 rules,
                 dummy,
             };
-            crate::sim::combat::parallel_fire::compute_post_move_and_turn_batch(
-                &post_view, candidates, admitted, ended,
-            )
-        };
+            crate::sim::combat::parallel_fire::compute_post_move_and_turn_batch_into(
+                &post_view, candidates, admitted, ended, changes,
+            );
+        }
         {
             let _area = crate::sim::frame_profile::area(crate::sim::frame_profile::phase::MOVEMENT);
             changes.apply_motion(&mut self.substrate.entities, candidates);
@@ -213,6 +214,6 @@ impl Simulation {
                 }
             }
         }
-        changes.into_deferred()
+        changes.collect_deferred();
     }
 }

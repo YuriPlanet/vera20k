@@ -196,6 +196,9 @@ pub struct ScanBatch {
     /// commits scheduled after the scanner can still apply same-frame recovery.
     #[serde(skip)]
     debited_targets: Vec<u64>,
+    /// Reusable patrol-leader scan slots retained across team passes.
+    #[serde(skip)]
+    patrol_scans: PatrolScans,
     /// Answers scans took.
     #[cfg(any(test, feature = "test-support"))]
     #[serde(skip)]
@@ -960,11 +963,11 @@ pub(in crate::sim::world) fn batched_scan_objects(logic: &LogicVector) -> usize 
     logic.as_slice().len()
 }
 
-/// Keep the pass's or step's `answers` ([`PassScans::answer`]) for its
-/// scans without moving their keys and outcomes a second time.
+/// Keep the pass's or step's answered scans inside `ScanBatch`'s existing
+/// slab without dropping and reallocating its buffers each tick.
 pub(in crate::sim::world) fn install_scan_answers(
     scan_batch_slot: &mut Option<crate::sim::world::techno_ai::ScanBatch>,
-    answers: Vec<ScanAnswer>,
+    fill: impl FnOnce(&mut Vec<ScanAnswer>),
     entity_pass: u16,
     houses_writes: u64,
     binary_frame: u32,
@@ -972,13 +975,14 @@ pub(in crate::sim::world) fn install_scan_answers(
     overlays: Option<&OverlayGrid>,
 ) {
     if let Some(batch) = scan_batch_slot.as_mut() {
+        batch.payloads.clear();
+        fill(&mut batch.payloads);
         batch.index.clear();
-        batch.index.reserve(answers.len());
-        for (slot, (id, _)) in answers.iter().enumerate() {
+        batch.index.reserve(batch.payloads.len());
+        for (slot, (id, _)) in batch.payloads.iter().enumerate() {
             debug_assert!(slot < TAKEN_PAYLOAD as usize);
             batch.index.push((*id, slot as u32));
         }
-        batch.payloads = answers;
         batch.index.sort_unstable_by_key(|&(id, _)| id);
         batch.entity_pass = entity_pass;
         batch.houses_writes = houses_writes;
@@ -995,26 +999,85 @@ pub struct PatrolReads<'a> {
     world: TurnScanInputs<'a>,
 }
 
-/// A worker's direct scans in team order. Only the targeting system can
-/// create or consume an individual answer.
-#[derive(Default)]
-pub struct PatrolScans(Vec<ScanAnswer>);
+/// One reusable patrol-leader scan slot, owned by the targeting system so
+/// team workers write answers in place without allocating per leader.
+#[derive(Debug, Default)]
+pub struct PatrolScanSlot {
+    leader: u64,
+    answer: Option<ScanAnswer>,
+}
+
+/// Reusable direct patrol scans in team order. Only the targeting system can
+/// create or consume an individual answer; cloned worlds start empty.
+#[derive(Debug, Default)]
+pub struct PatrolScans {
+    slots: Vec<PatrolScanSlot>,
+    active: usize,
+}
+
+impl Clone for PatrolScans {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
 
 impl PatrolScans {
-    pub fn append(&mut self, mut other: Self) {
-        if self.0.is_empty() {
-            *self = other;
-        } else {
-            self.0.append(&mut other.0);
+    pub fn clear(&mut self) {
+        for slot in &mut self.slots[..self.active] {
+            slot.answer = None;
+        }
+        self.active = 0;
+    }
+
+    pub fn prepare(&mut self, leaders: &[u64]) {
+        self.clear();
+        if self.slots.len() < leaders.len() {
+            self.slots.resize_with(leaders.len(), PatrolScanSlot::default);
+        }
+        for (slot, &leader) in self.slots.iter_mut().zip(leaders.iter()) {
+            slot.leader = leader;
+            slot.answer = None;
+        }
+        self.active = leaders.len();
+    }
+
+    pub fn active_slots_mut(&mut self) -> &mut [PatrolScanSlot] {
+        &mut self.slots[..self.active]
+    }
+
+    fn drain_into(&mut self, out: &mut Vec<ScanAnswer>) {
+        let count = self.slots[..self.active]
+            .iter()
+            .filter(|slot| slot.answer.is_some())
+            .count();
+        out.reserve(count);
+        for slot in &mut self.slots[..self.active] {
+            if let Some(answer) = slot.answer.take() {
+                out.push(answer);
+            }
+        }
+        self.active = 0;
+    }
+
+    #[cfg(all(test, tests_sim_world_techno))]
+    pub(super) fn push_answer_for_test(&mut self, answer: Option<ScanAnswer>) {
+        if let Some(answer) = answer {
+            let leader = answer.0;
+            if self.active == self.slots.len() {
+                self.slots.push(PatrolScanSlot::default());
+            }
+            let slot = &mut self.slots[self.active];
+            slot.leader = leader;
+            slot.answer = Some(answer);
+            self.active += 1;
         }
     }
 }
 
 impl PatrolReads<'_> {
-    pub fn guard(&self, id: u64, out: &mut PatrolScans) {
-        if let Some(answer) = self.direct(id, ScanMission::Guard) {
-            out.0.push(answer);
-        }
+    #[inline]
+    pub fn guard_slot(&self, slot: &mut PatrolScanSlot) {
+        slot.answer = self.direct(slot.leader, ScanMission::Guard);
     }
 
     fn direct(&self, id: u64, mask: ScanMission) -> Option<ScanAnswer> {
@@ -1055,16 +1118,20 @@ impl PatrolReads<'_> {
 impl Simulation {
     /// Share a frozen targeting index with the team planning workers.
     /// No worker changes the scanner, an order, a timer or the live RNG.
-    /// The caller merges pages in team order before the first team update.
+    /// The caller fills the reused `PatrolScans` slots in team order before
+    /// the first team update.
     pub fn plan_team_patrols<T>(
         &mut self,
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
-        prepare: impl FnOnce(&Self, Option<&PatrolReads<'_>>) -> (T, PatrolScans),
+        prepare: impl FnOnce(&Self, Option<&PatrolReads<'_>>, &mut PatrolScans) -> T,
     ) -> T {
-        if self.scan_batch.is_none() {
-            return prepare(self, None).0;
-        }
+        let Some(scan_batch) = self.scan_batch.as_mut() else {
+            let mut empty = PatrolScans::default();
+            return prepare(self, None, &mut empty);
+        };
+        let mut patrol_scans = std::mem::take(&mut scan_batch.patrol_scans);
+        patrol_scans.clear();
         self.substrate.entities.begin_pass();
         let Some(scans) = batched_scans(
             self.scan_batch.as_ref(),
@@ -1073,29 +1140,38 @@ impl Simulation {
             rules,
             registry,
         ) else {
-            return prepare(self, None).0;
+            let out = prepare(self, None, &mut patrol_scans);
+            if let Some(scan_batch) = self.scan_batch.as_mut() {
+                scan_batch.patrol_scans = patrol_scans;
+            }
+            return out;
         };
         self.substrate.occupancy.prepare_target_grid(
             &self.substrate.entities,
             self.map.resolved_terrain.as_ref(),
         );
-        let (prepared, answers) = prepare(
+        let prepared = prepare(
             self,
             Some(&PatrolReads {
                 scans,
                 world: self.turn_scan_inputs(),
             }),
+            &mut patrol_scans,
         );
         self.substrate.occupancy.finish_target_grid();
         install_scan_answers(
             &mut self.scan_batch,
-            answers.0,
+            |payloads| patrol_scans.drain_into(payloads),
             self.substrate.entities.current_pass(),
             self.houses.writes(),
             self.session.binary_frame(),
             self.map.resolved_terrain.as_ref(),
             self.map.overlay_grid.as_ref(),
         );
+        patrol_scans.clear();
+        if let Some(scan_batch) = self.scan_batch.as_mut() {
+            scan_batch.patrol_scans = patrol_scans;
+        }
         prepared
     }
 
@@ -1106,11 +1182,13 @@ impl Simulation {
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
     ) {
-        self.plan_team_patrols(rules, registry, |_, reads| {
-            let answers = crate::sim::parallel::filter_map_indices(leaders.len(), |i| {
-                reads?.direct(leaders[i], ScanMission::Guard)
-            });
-            ((), PatrolScans(answers))
+        self.plan_team_patrols(rules, registry, |_, reads, patrol_scans| {
+            if let Some(reads) = reads {
+                patrol_scans.prepare(leaders);
+                crate::sim::parallel::for_each_mut(patrol_scans.active_slots_mut(), |slot| {
+                    reads.guard_slot(slot);
+                });
+            }
         });
     }
 }
