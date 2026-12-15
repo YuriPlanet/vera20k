@@ -847,7 +847,7 @@ impl App {
                 next,
             ),
             ModalOutcome::LeaveMatch { destruct } => {
-                if destruct {
+                if destruct && !match_state.is_watching() {
                     Self::queue_local_destruct(match_state);
                 }
                 Self::exit_match_to_shell(
@@ -873,8 +873,10 @@ impl App {
                 // 0x0048CAB2: DESTRUCT and the latch clear; no EXIT. The
                 // latch keeps every modal closed until the House is
                 // Defeated, which re-arms it (0x0048C911).
-                Self::queue_local_destruct(match_state);
-                match_state.menus.set_modal_latch(false);
+                if !match_state.is_watching() {
+                    Self::queue_local_destruct(match_state);
+                    match_state.menus.set_modal_latch(false);
+                }
                 Self::enter_in_game_menu_state(
                     platform,
                     config,

@@ -596,13 +596,14 @@ fn health_strip_visibility(
         selected
             || (entity.category() != crate::map::entities::EntityCategory::Aircraft
                 && entity.place.flight_height <= -20
-                && player.is_some_and(|player| {
-                    sim.fog().has_sensor_for_house(
-                        player,
-                        entity.position.rx(),
-                        entity.position.ry(),
-                    )
-                }))
+                && (sim.session().is_observer_view()
+                    || player.is_some_and(|player| {
+                        sim.fog().has_sensor_for_house(
+                            player,
+                            entity.position.rx(),
+                            entity.position.ry(),
+                        )
+                    })))
     } else {
         selected
     };
@@ -2545,9 +2546,12 @@ pub(crate) fn techno_extras_for_parent(
     // admission. Both use the existing per-parent MOUSEPAL N1 material; the
     // clock's886FA0 clip is the tactical viewport, not a sprite's body bounds.
     // `local_owner` is the frame's local player, whom `hud` answers for.
+    let observer_view = sim.session().is_observer_view();
     let bomb = entity.hud.bomb();
     let bomb_visible = bomb.is_some_and(|bomb| {
-        viewport.ignore_visibility || (local_owner.is_some() && bomb.seen_by_observer)
+        viewport.ignore_visibility
+            || observer_view
+            || (local_owner.is_some() && bomb.seen_by_observer)
     });
     let repairing = repair_wrench_admitted(sim, entity, rules, local_owner);
     // Ares 10049FE0 replaces the wrench block (hook 0x6F526C, resuming at
@@ -2772,12 +2776,13 @@ pub(crate) fn techno_extras_for_parent(
             strip.rank_insignia = strip.rank.is_some().then_some(insignia).flatten();
         }
     }
+    let player_viewer_id = (!observer_view).then_some(observer_id).flatten();
     let widened = health_strip_widened(
         sim,
         entity,
         health_bars,
         object.is_some_and(|object| entity.health.is_full(object.strength)),
-        observer_id,
+        player_viewer_id,
         viewport.ignore_visibility,
     );
     let permanent = object.is_some_and(|object| object.health_bar_permanent());
@@ -2785,7 +2790,7 @@ pub(crate) fn techno_extras_for_parent(
         sim,
         entity,
         hovered_id,
-        observer_id,
+        player_viewer_id,
         widened,
         permanent,
         ares,

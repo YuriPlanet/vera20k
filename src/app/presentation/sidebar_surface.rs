@@ -291,20 +291,20 @@ pub fn message_lane_view(
         .message_top()
         .max(renderer.observer_stats_message_top());
     #[cfg(target_os = "android")]
-    let (x, mut y, frame_dy) = {
+    let (x, mut y) = {
         let window = platform.window.inner_size();
         let (dx, dy) = crate::util::display_insets::frame_offset(
             (renderer.render_width(screen), renderer.render_height(screen)),
             (window.width, window.height),
         );
-        (x + dx, y.max(tactical_y as i32 + top + dy), dy)
+        (x + dx, y.max(tactical_y as i32 + top + dy))
     };
     #[cfg(not(target_os = "android"))]
-    let (mut y, frame_dy) = (y.max(tactical_y as i32 + top), 0);
+    let mut y = y.max(tactical_y as i32 + top);
     // Keep at least the chat input and recent rows inside the tactical area on
     // small windows even when a tall observer statistics tab is open.
     if top > 0 && tactical_h > 0 {
-        let max_y = (tactical_y + tactical_h).saturating_sub(48).max(tactical_y) as i32 + frame_dy;
+        let max_y = (tactical_y + tactical_h).saturating_sub(48).max(tactical_y) as i32;
         y = y.min(max_y);
     }
     MessageLaneView {

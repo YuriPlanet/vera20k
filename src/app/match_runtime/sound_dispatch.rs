@@ -737,8 +737,7 @@ pub fn dispatch_sim_sound_events(
                 // published `radar`) and radar insertion `0x00519BB6`
                 // admitted it. A second owner filter here would incorrectly
                 // suppress mode-0 PlayerControl output.
-                let eva_event = radar
-                    .is_some_and(&mut *admit_radar)
+                let eva_event = (!observer_view && radar.is_some_and(&mut *admit_radar))
                     .then(|| "EVA_BridgeRepaired".to_string());
                 if sound_id.is_empty() && eva_event.is_none() {
                     continue;
@@ -974,7 +973,8 @@ pub fn dispatch_sim_sound_events(
                 // Hospital44B93F already admitted House50B6F0. Depot44BD96
                 // defers its local+41A test; both radar insertions gate EVA
                 // (44B973/44BDC5). Do not discard an admitted campaign house.
-                if (!owner_admitted && !owner_is_local(sim.interner(), owner, local_owner_name))
+                if observer_view
+                    || (!owner_admitted && !owner_is_local(sim.interner(), owner, local_owner_name))
                     || !admit_radar(radar)
                 {
                     continue;
@@ -1144,11 +1144,13 @@ pub fn dispatch_sim_sound_events(
             }
             // VoxClass 0x00752700 from MakeAlly/MakeEnemy; the sim chose the
             // local client's line.
-            SimSoundEvent::AllianceChanged { eva: Some(eva), .. } => GameSoundEvent::Eva {
-                event: eva.event().to_string(),
-                type_override: None,
-            },
-            SimSoundEvent::AllianceChanged { eva: None, .. } => continue,
+            SimSoundEvent::AllianceChanged { eva: Some(eva), .. } if !observer_view => {
+                GameSoundEvent::Eva {
+                    event: eva.event().to_string(),
+                    type_override: None,
+                }
+            }
+            SimSoundEvent::AllianceChanged { .. } => continue,
             SimSoundEvent::PlayerDefeated { house } => {
                 let event = if !is_watching && owner_is_local(sim.interner(), house, local_owner_name)
                 {
@@ -2554,6 +2556,10 @@ mod tests {
                 .into_iter()
                 .filter_map(|event| match event {
                     GameSoundEvent::Eva { event, .. } => Some(event),
+                    GameSoundEvent::BridgeRepaired {
+                        eva_event: Some(event),
+                        ..
+                    } => Some(event),
                     _ => None,
                 })
                 .collect::<Vec<_>>()
@@ -2577,6 +2583,30 @@ mod tests {
                 SimSoundEvent::HouseEva {
                     owner: p0,
                     event: crate::sim::house_eva::EVA_LOW_POWER,
+                },
+                SimSoundEvent::UnitRepaired {
+                    owner: p0,
+                    owner_admitted: true,
+                    radar: crate::sim::radar::RadarEventRequest::new(
+                        crate::sim::radar::RadarEventType::UnitReady,
+                        2,
+                        2,
+                    ),
+                },
+                SimSoundEvent::BridgeRepaired {
+                    world: crate::sim::anim_class::AnimWorldCoord { x: 0, y: 0, z: 0 },
+                    radar: Some(crate::sim::radar::RadarEventRequest::new(
+                        crate::sim::radar::RadarEventType::UnitReady,
+                        3,
+                        3,
+                    )),
+                },
+                SimSoundEvent::AllianceChanged {
+                    owner: p0,
+                    other: p1,
+                    formed: true,
+                    line: true,
+                    eva: Some(crate::sim::world::AllianceEva::Formed),
                 },
                 SimSoundEvent::MatchOutcome {
                     owner: p0,
