@@ -115,6 +115,26 @@ impl ChunkedIdVec {
     }
 }
 
+impl PartialEq for ChunkedIdVec {
+    fn eq(&self, other: &Self) -> bool {
+        self.len == other.len && self.iter().eq(other.iter())
+    }
+}
+
+impl Eq for ChunkedIdVec {}
+
+impl PartialEq<[u64]> for ChunkedIdVec {
+    fn eq(&self, other: &[u64]) -> bool {
+        self.len == other.len() && self.iter().eq(other.iter().copied())
+    }
+}
+
+impl<const N: usize> PartialEq<[u64; N]> for ChunkedIdVec {
+    fn eq(&self, other: &[u64; N]) -> bool {
+        self.eq(other.as_slice())
+    }
+}
+
 #[cfg(all(test, tests_sim_c_g))]
 mod tests {
     use super::*;
