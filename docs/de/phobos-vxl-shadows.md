@@ -108,7 +108,7 @@ Lichtvektor an der `0x00753D86`-Push-Stelle und ergänzt die Turmschablonen übe
   Schablone aus mehreren Abschnitten wird zuerst zu einem Sprite zusammengesetzt,
   und die Körpermaskierung schneidet dieses Gesamtbild um die Mitte des ersten
   Abschnitts; Phobos maskiert nur den Abschnitt, der `ShadowIndex=` entspricht.
-- Die Höhenformel nutzt `powf`, Phobos eine Padé-Näherung; über den
+- Die Höhenformel nutzt `libm::pow`, Phobos eine Padé-Näherung; über den
   Einzelhandels-Höhenbereich liegen beide etwa 1e-3 auseinander.
 - Die Höhenskalierung skaliert das projizierte Viereck beim Einbacken in den
   Atlas; bei einer Höhe, die sich pro Frame ändert (Jumpjet), skaliert das

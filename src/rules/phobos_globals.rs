@@ -311,12 +311,12 @@ impl PhobosVisuals {
     /// `-log(min(scale, 1.0))` clamps it: a scale at or above 1 is 1, and the
     /// height arm only runs while the base stays at or below 0.98.
     pub fn effective_air_shadow_base_scale(self) -> f32 {
-        let scale = if self.air_shadow_base_scale.is_finite() {
-            self.air_shadow_base_scale
+        let scale = self.air_shadow_base_scale;
+        if scale.is_finite() && scale > 0.0 {
+            scale.min(1.0)
         } else {
-            0.5
-        };
-        scale.clamp(f32::MIN_POSITIVE, 1.0)
+            Self::default().air_shadow_base_scale
+        }
     }
 
     /// Whether the height-derived arm is live for this base scale.
@@ -334,7 +334,7 @@ impl PhobosVisuals {
         }
         let exponent = f64::from(height) / f64::from(characteristic_height);
         let base = f64::from(self.effective_air_shadow_base_scale());
-        let scale = base.powf(exponent) as f32;
+        let scale = libm::pow(base, exponent) as f32;
         let minimum = if self.height_shadow_scaling_min_scale.is_finite() {
             self.height_shadow_scaling_min_scale.clamp(0.0, 1.0)
         } else {
@@ -445,6 +445,10 @@ mod tests {
         // A non-positive height or characteristic height keeps it unscaled.
         assert_eq!(visuals.height_shadow_scale(0, 2000), 1.0);
         assert_eq!(visuals.height_shadow_scale(500, 0), 1.0);
+        for invalid in [0.0, -0.5, f32::NAN] {
+            visuals.air_shadow_base_scale = invalid;
+            assert_eq!(visuals.effective_air_shadow_base_scale(), 0.5);
+        }
         // Phobos closes the height arm only above a base of 0.98.
         visuals.air_shadow_base_scale = 0.98;
         assert!(visuals.height_scaling_active());

@@ -1689,7 +1689,7 @@ impl UnitModel {
                 // body frame this stencil is keyed at (an aircraft's), or
                 // zero for a unit, whose shadow key carries no body frame
                 // and whose native stencil always sampled frame zero.
-                frame: key.frame,
+                frame: if shadow.aircraft { key.frame } else { 0 },
                 ..params.clone()
             };
             let sprite = vxl_raster::shadow::render_sections(

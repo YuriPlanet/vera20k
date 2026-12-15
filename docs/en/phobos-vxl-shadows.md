@@ -105,7 +105,7 @@ at the `0x00753D86` push, and adds the turret stencil draws through
   multi-section stencil becomes one sprite first, and the body mask cuts that
   composite around the first section's centre; Phobos masks only the section
   that equals `ShadowIndex=`.
-- The height formula uses `powf`; Phobos evaluates a Padé approximation. The
+- The height formula uses `libm::pow`. Phobos evaluates a Padé approximation. The
   two agree to about 1e-3 over the retail height range.
 - Height scaling resizes the baked stencil's projected quad when the atlas
   bakes it, and the draw rescales the sprite for a height that changes per

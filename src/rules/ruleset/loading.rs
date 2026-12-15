@@ -70,6 +70,9 @@ impl RuleSet {
         rules.ares = processed.ares_inputs().decide(ares_global, &reads);
         rules.ares_kept_off = processed.ares_inputs().kept_off(ares_global, &reads);
         rules.phobos = processed.phobos_inputs().decide(phobos_global, &reads);
+        if !rules.phobos {
+            rules.phobos_visuals = Default::default();
+        }
         if rules.phobos
             && !rules
                 .warheads
@@ -2644,6 +2647,17 @@ mod tests {
                 "{id}"
             );
         }
+    }
+
+    #[test]
+    fn disabling_phobos_keeps_the_stock_voxel_light_and_shadow_scale() {
+        let rules = RuleSet::from_ini(&IniFile::from_str(
+            "[General]\nPhobos=no\n[AudioVisual]\nAirShadowBaseScale=0.25\n\
+             HeightShadowScaling=yes\nUseFixedVoxelLighting=yes\nVoxelLightSource=1,2,3\n",
+        ))
+        .unwrap();
+        assert!(!rules.phobos());
+        assert_eq!(rules.phobos_visuals, Default::default());
     }
 
     /// Phobos re-enables `[JumpjetControls]` as the TechnoType seed. With the
