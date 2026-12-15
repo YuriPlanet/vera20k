@@ -9,14 +9,16 @@
 //! Infantry whose firing visit does not discharge a shot, mutate world state,
 //! or trigger a class side effect commit their local state deltas (optional
 //! turret animation advance, pure hull/barrel facing write, ion-blast lift
-//! clear, and infantry sleep update) in one deterministic direct-slot pass;
-//! a Gattling's tail (its stage call, the loop's sound events and any report
-//! draw on Main) runs right after it, in the same order. Active shooters,
-//! Aircraft, and any task that stamps the shared cell Dummy defer to the
-//! serial `visit_live_object(PostMovement)` corridor.
+//! clear, and infantry sleep update) in one deterministic commit, split by
+//! slot range across the workers. A pure Gattling's tail is planned with the
+//! rest ([`TailPlan`]): the commit writes its stage and turret count beside
+//! the other deltas, and the loop's sound events with any report draw on
+//! Main replay right after, in candidate order. Active shooters, Aircraft,
+//! and any task that stamps the shared cell Dummy defer to the serial
+//! `visit_live_object(PostMovement)` corridor.
 
 mod changes;
-pub(crate) use changes::Deferred;
+pub(crate) use changes::{Deferred, TurnCommit};
 
 use std::collections::BTreeMap;
 
@@ -35,7 +37,9 @@ use crate::sim::combat::combat_weapon;
 use crate::sim::combat::combat_weapon::SelectedWeapon;
 use crate::sim::combat::fire_error::FireError;
 use crate::sim::combat::fire_error_world::FireSubject;
-use crate::sim::combat::gattling::{UnitFireOutcome, unit_turret_anim_advances};
+use crate::sim::combat::gattling::{
+    TailPlan, UnitFireOutcome, plan_unit_fire_tail, unit_turret_anim_advances,
+};
 use crate::sim::combat::world_fire::{
     heal_weapon_drops_target, infantry_fire_frame, shot_target, unit_fire_visit_admitted_entity,
     unit_reaches_fire_update_entity,
@@ -217,7 +221,7 @@ impl FireAnswers {
         let charging = tails
             .iter()
             .filter(|tail| {
-                crate::sim::combat::gattling::unit_fire_tail(tail.outcome)
+                crate::sim::combat::gattling::unit_fire_tail(tail.plan.outcome)
                     == crate::sim::combat::gattling::StageCall::Increase
             })
             .count();
@@ -379,14 +383,17 @@ struct PlanSwitches {
     latched_choice_counting: bool,
 }
 
-/// A pure Gattling's firing-update tail (`gattling::unit_fire_update_tail`):
-/// its stage call, with the loop's sound events and any report draw on
-/// Main, and the `+0x148` advance by the value it leaves. The object pass
-/// runs the tails after the pure plans, in candidate order.
+/// A pure Gattling's firing-update tail (`gattling::unit_fire_update_tail`),
+/// planned from the unit as it stood ([`TailPlan`]): its stage call, the
+/// turret animation advance by the value that call leaves, and the loop's
+/// sound calls with any report. The commit writes the state beside the other
+/// pure plans and replays the sound calls after them, in candidate order;
+/// when it cannot split the writes by slot it runs the serial tail on
+/// `plan.outcome` instead ([`TurnCommit::InOrder`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct GattlingTail {
     pub(crate) id: u64,
-    pub(crate) outcome: UnitFireOutcome,
+    pub(crate) plan: TailPlan,
 }
 
 /// Deterministic Phase 3 plan for one surviving `MoveCandidate`.
@@ -402,11 +409,11 @@ pub(crate) enum PostTurnPlan {
         facing_write: Option<PureFacingWrite>,
         /// Phobos: a firing jumpjet's locomotor facing destination.
         jumpjet_facing: Option<u16>,
-        /// A Gattling that reaches its firing update without firing: what
-        /// the update found, for the tail the commit runs after the pure
-        /// plans ([`GattlingTail`]), which charges or winds down the stage
-        /// and advances `+0x148` by the value it leaves.
-        gattling: Option<UnitFireOutcome>,
+        /// A Gattling that reaches its firing update without firing: its
+        /// tail as planned from what the update found ([`GattlingTail`]),
+        /// which charges or winds down the stage and advances the turret
+        /// animation counter by the value it leaves.
+        gattling: Option<TailPlan>,
         /// A `CanDisguise=` Unit, whose disguise update writes nothing.
         disguiser: bool,
     },
@@ -711,10 +718,10 @@ pub(crate) fn apply_pure_post_turn_batch(
                 gattling,
                 disguiser: _,
             } => {
-                if let Some(outcome) = gattling {
+                if let Some(plan) = gattling {
                     gattling_tails.push(GattlingTail {
                         id: candidate.id,
-                        outcome,
+                        plan,
                     });
                 }
                 if collect_sound_ids {
@@ -908,7 +915,15 @@ fn compute_post_turn_one_resolved(
         return PostTurnPlan::Deferred;
     }
     match entity.category() {
-        EntityCategory::Unit => compute_pure_unit(view, stable_id, slot, entity, quiet, switches),
+        EntityCategory::Unit => compute_pure_unit(
+            view,
+            stable_id,
+            slot,
+            entity,
+            quiet,
+            speed_rules,
+            switches,
+        ),
         EntityCategory::Infantry => compute_pure_infantry(
             view,
             stable_id,
@@ -971,6 +986,7 @@ fn compute_pure_unit(
     slot: EntitySlot,
     entity: &GameEntity,
     quiet: bool,
+    speed_rules: SpeedRules<'_>,
     switches: PlanSwitches,
 ) -> PostTurnPlan {
     let combat = view.entities.combat_columns();
@@ -1165,7 +1181,7 @@ fn compute_pure_unit(
                 obj,
                 selected.as_ref(),
                 view.rules,
-                crate::sim::movement::SpeedRules::new(view.rules, view.interner, view.houses),
+                speed_rules,
                 binary_frame,
                 code,
                 (target_rx, target_ry, target_sub_x, target_sub_y),
@@ -1285,18 +1301,26 @@ fn compute_pure_unit(
         }
     }
 
-    let slot0 = combat_weapon::weapon_for_index(obj, entity.veterancy.rank(), 0)
-        .and_then(|record| record.weapon_id)
-        .is_some();
-    let outcome = if slot0 {
-        fire_code.map_or(UnitFireOutcome::NoTarget, UnitFireOutcome::Code)
-    } else {
-        UnitFireOutcome::NoTarget
-    };
     let reaches_update = unit_reaches_fire_update_entity(entity, status, health);
-    // A Gattling's tail advances `+0x148` by the value its stage call
-    // leaves, so the commit's tail decides it.
-    let gattling = (obj.is_gattling && reaches_update).then_some(outcome);
+    // Only a unit that reaches its firing update reads the outcome, and
+    // without a code it takes the no-target arm whatever slot 0 holds, so
+    // slot 0's weapon is looked up only for a code that update reads.
+    let outcome = match fire_code {
+        Some(code)
+            if reaches_update
+                && combat_weapon::weapon_for_index(obj, entity.veterancy.rank(), 0)
+                    .and_then(|record| record.weapon_id)
+                    .is_some() =>
+        {
+            UnitFireOutcome::Code(code)
+        }
+        _ => UnitFireOutcome::NoTarget,
+    };
+    // A Gattling's tail advances the turret animation counter by the value
+    // its stage call leaves, so its plan works out the call on a copy of
+    // the unit's state.
+    let gattling = (obj.is_gattling && reaches_update)
+        .then(|| plan_unit_fire_tail(view.interner, view.rules, entity, outcome));
     let advance_turret_anim =
         !obj.is_gattling && reaches_update && unit_turret_anim_advances(false, outcome, 0);
 
@@ -1435,7 +1459,7 @@ fn compute_pure_infantry(
     // on his turn, is not one: the plan carries the write (`latch_team`).
     let latch_team = view.any_unlatched_team
         && status.in_playfield()
-        && view.teams.member_team_unlatched(stable_id);
+        && view.teams.infantry_team_unlatched(stable_id);
     if (matches!(
         entity.navigation.nav_com(),
         Some(NavTargetRef::Object { .. })
@@ -2013,7 +2037,7 @@ pub(crate) fn view_for_test<'a>(
         active_wave_links: &sim.active_wave_links,
         object_custom_sounds: custom_sounds,
         teams: &*sim.team_script_vm,
-        any_unlatched_team: sim.team_script_vm.has_any_unlatched_leaving_map(),
+        any_unlatched_team: sim.team_script_vm.has_any_unlatched_infantry_team(),
         houses: &sim.houses,
         zone_grid: sim.map.zone_grid.as_ref(),
         resolved_terrain: sim.map.resolved_terrain.as_ref(),
@@ -2072,6 +2096,36 @@ mod tests {
 
     pub(super) fn combat_rules() -> RuleSet {
         combat_rules_with("")
+    }
+
+    /// [`combat_rules`] with `GATL`, a turreted Gattling tank whose stages
+    /// rise every few charges: stage 0 fires `GatA` (two `Report=` loops),
+    /// stage 1 `GatB` (one) and stage 2 `GatC` (none).
+    pub(super) fn gattling_rules() -> RuleSet {
+        let mut patch = String::from(
+            "[VehicleTypes]\n7=GATL\n\
+             [Weapons]\n1=GatA\n2=GatB\n3=GatC\n\
+             [GATL]\nStrength=300\nArmor=heavy\nSpeed=6\nROT=5\nTurret=yes\nIsGattling=yes\n\
+             TurretCount=1\nWeaponCount=6\nWeaponStages=3\nStage1=2\nStage2=4\nStage3=6\n\
+             EliteStage1=1\nEliteStage2=2\nEliteStage3=3\nRateUp=1\nRateDown=1\n\
+             Weapon1=GatA\nWeapon2=GatA\nWeapon3=GatB\nWeapon4=GatB\nWeapon5=GatC\nWeapon6=GatC\n\
+             SpeedType=Track\nMovementZone=Normal\nLocomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\n",
+        );
+        for (weapon, report) in [
+            ("GatA", "Report=GatSpinA,GatSpinB\n"),
+            ("GatB", "Report=GatSpinC\n"),
+            ("GatC", ""),
+        ] {
+            patch.push_str(&format!(
+                "[{weapon}]\nDamage=1\nROF=30\nRange=6\nProjectile=Cannon\nWarhead=AP\nSpeed=40\n{report}"
+            ));
+        }
+        let rules = combat_rules_with(&patch);
+        assert!(
+            rules.object("GATL").is_some_and(|gatl| gatl.is_gattling),
+            "GATL is a Gattling"
+        );
+        rules
     }
 
     /// [`combat_rules`] with `patch`'s keys laid over its sections.
@@ -4029,5 +4083,128 @@ mod tests {
                 .mission_leaf
                 .foot_firing_sequence_latch()
         );
+    }
+
+    /// Each Gattling loop's events in `events`, in order, with the report's
+    /// pick aside: a draw on Main, which the planned tails' replay makes in
+    /// candidate order ahead of the serial walk's draws.
+    fn gattling_loop_events(
+        events: &[crate::sim::world::SimSoundEvent],
+    ) -> BTreeMap<u64, Vec<String>> {
+        let mut loops = BTreeMap::<u64, Vec<String>>::new();
+        for event in events {
+            let (owner, what) = match event {
+                crate::sim::world::SimSoundEvent::GattlingLoop { owner, world, .. } => {
+                    (*owner, format!("loop at {world:?}"))
+                }
+                crate::sim::world::SimSoundEvent::GattlingLoopStop { owner } => {
+                    (*owner, "stop".to_owned())
+                }
+                crate::sim::world::SimSoundEvent::GattlingLoopRelease { owner } => {
+                    (*owner, "release".to_owned())
+                }
+                _ => continue,
+            };
+            loops.entry(owner).or_default().push(what);
+        }
+        loops
+    }
+
+    /// A Gattling that reaches its firing update without firing has its
+    /// tail planned side by side ([`GattlingTail`]): the commit writes its
+    /// stage, value, latch and turret count by slot range and replays its
+    /// loop's sound calls in candidate order. Gattling tanks wind down,
+    /// spin up against a power plant while they turn and rearm, and wind
+    /// down again once their target is cleared; every frame ends as it does
+    /// when each Gattling goes to the serial walk, with the same state hash,
+    /// Gattling states, turret frames and draws on Main, and each loop
+    /// hears the same events.
+    #[test]
+    fn planned_gattling_tails_match_the_serial_walk_frame_by_frame() {
+        let rules = gattling_rules();
+        let run = |serial: bool| {
+            serial_gattling_tail_for_test(serial);
+            let mut sim = rival_arena(&rules, 0x4C);
+            sim.separate_turn_streams(true);
+            let plant = sim
+                .spawn_object("GAPOWR", "Russians", 12, 13, 0, &rules)
+                .expect("spawn the target plant");
+            let tanks: Vec<u64> = (0..6)
+                .map(|n| {
+                    sim.spawn_object("GATL", "Americans", 9 + n, 9, 0, &rules)
+                        .expect("spawn a Gattling tank")
+                })
+                .collect();
+            for (n, &tank) in tanks.iter().enumerate() {
+                let entity = sim.substrate.entities.get_mut(tank).expect("a stored tank");
+                *entity.gattling = crate::sim::combat::gattling::GattlingState::from_fields(
+                    (n % 3) as i32,
+                    6,
+                    n % 2 == 0,
+                );
+                if n % 2 == 1 {
+                    entity.veterancy.set_elite();
+                }
+            }
+            let mut frames = Vec::new();
+            for frame in 0..140 {
+                let order = match frame {
+                    12 => Some(Some(TargetKind::Entity(plant))),
+                    100 => Some(None),
+                    _ => None,
+                };
+                if let Some(target) = order {
+                    for &tank in &tanks {
+                        sim.substrate
+                            .entities
+                            .attack_target_mut_for_test(tank)
+                            .expect("a stored tank")
+                            .set_for_test(target);
+                    }
+                }
+                let events = sim
+                    .advance_app_frame(
+                        &[],
+                        &rules,
+                        33,
+                        crate::sim::world::TickLane::Ordinary,
+                        &mut crate::sim::world::FrameEffects::default(),
+                    )
+                    .expect("advance frame")
+                    .sound_events;
+                let standing: Vec<String> = tanks
+                    .iter()
+                    .map(|&tank| {
+                        format!(
+                            "{:?} {:?}",
+                            sim.substrate.entities.get(tank).map(|entity| *entity.gattling),
+                            sim.substrate.entities.turret_anim_frame(tank)
+                        )
+                    })
+                    .collect();
+                frames.push((
+                    sim.state_hash(),
+                    standing,
+                    sim.main_rng.state(),
+                    gattling_loop_events(&events),
+                ));
+            }
+            serial_gattling_tail_for_test(false);
+            (frames, sim.gattling_tails_planned())
+        };
+        let (planned, (tails, charging)) = run(false);
+        assert!(
+            charging > 0 && tails > charging,
+            "{tails} Gattling tails planned side by side, {charging} of them charging"
+        );
+        let heard: usize = planned
+            .iter()
+            .map(|(.., loops)| loops.values().map(Vec::len).sum::<usize>())
+            .sum();
+        assert!(heard > 0, "{heard} loop events");
+        let (serial, (none, _)) = run(true);
+        assert_eq!(none, 0, "the switch sends every Gattling to the serial walk");
+        let first_apart = planned.iter().zip(&serial).position(|(a, b)| a != b);
+        assert_eq!(first_apart, None, "the first frame that differs");
     }
 }

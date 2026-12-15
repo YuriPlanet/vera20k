@@ -61,7 +61,7 @@ pub use views::{
 
 use crate::map::entities::EntityCategory;
 use crate::sim::animation::{BodyFrameCounter, UnitDeathCounter, UnitFiringCounter};
-use crate::sim::combat::gattling::TurretAnimCounter;
+use crate::sim::combat::gattling::{GattlingState, TurretAnimCounter};
 use crate::sim::combat::rof::RearmTimer;
 use crate::sim::combat::world_fire::LastFireFrame;
 use crate::sim::combat::{TarCom, TargetKind};
@@ -650,6 +650,26 @@ impl SleepCell {
             self.fit_until = 0;
         }
     }
+
+    /// Record a pure post-movement turn's sleep decision and stamp `pass`:
+    /// `None` leaves the object unfit to sleep; `Some((wake_at, note))` makes
+    /// it fit, and puts it to sleep when the turn before already had.
+    #[inline]
+    fn record_turn(&mut self, pass: u16, frame: u32, sleep: Option<(u32, u8)>) {
+        self.written = pass;
+        match sleep {
+            None => self.fit_until = 0,
+            Some((wake_at, note)) => {
+                debug_assert!(wake_at != 0, "wake frame 0 means awake");
+                let rested = self.fit_until == frame;
+                self.fit_until = frame.wrapping_add(1);
+                if rested {
+                    self.wake_at = wake_at;
+                    self.note = note;
+                }
+            }
+        }
+    }
 }
 
 /// A [`SleepCell`] mark: the object is quiet (`world::quiet_units`), its
@@ -675,6 +695,203 @@ const STEADY_IMPOSSIBLE: u8 = 16;
 /// Visit accounting, estimated health recovery and stage clocks do not
 /// affect traffic. Other mutable handouts revoke the record.
 const WAITING_IN_TRAFFIC: u8 = 32;
+
+/// One live slot's columns and record, lent to a pure commit that writes
+/// only that object's own state: the bucketed post-movement commit
+/// ([`EntityStore::commit_slot_buckets`]) and the store's own pure-turn
+/// writers ([`EntityStore::slot_commit`]), which share these writes. Each
+/// writer wakes and stamps the slot as the store's direct-slot writer of the
+/// same state does. A hand-out that a writer's serial counterpart notes in
+/// the touch logs is the caller's to note, in order, before the commit
+/// ([`EntityStore::note_hand_out_at_slot`]).
+pub(crate) struct SlotCommit<'a> {
+    pass: u16,
+    sleep: &'a mut SleepCell,
+    steady: &'a mut SteadySummary,
+    core: &'a mut HotCore,
+    aux: &'a mut components::HotAux,
+    mission: &'a mut crate::sim::mission::MissionCom,
+    entity: &'a mut Option<GameEntity>,
+}
+
+impl SlotCommit<'_> {
+    /// [`EntityStore::wake_slot`] on this slot.
+    #[inline]
+    fn wake(&mut self) {
+        let owed = self.sleep.wake(self.pass);
+        *self.steady = SteadySummary::default();
+        if owed != 0 {
+            self.mission.add_owed_ai_visits(owed);
+        }
+    }
+
+    /// [`EntityStore::wake_slot_preserving_steady`] on this slot.
+    #[inline]
+    fn wake_preserving_steady(&mut self) {
+        let owed = self.sleep.wake_preserving_steady(self.pass);
+        if owed != 0 {
+            self.mission.add_owed_ai_visits(owed);
+        }
+    }
+
+    /// The Foot body frame tick through
+    /// [`EntityStore::body_frame_counter_mut_at_slot`].
+    #[inline]
+    pub(crate) fn tick_body_frame(&mut self) {
+        self.sleep.wake_quiet_only(self.pass);
+        crate::sim::animation::tick_foot_body_frame_counter(
+            self.aux.body_frame_counter_mut(),
+            true,
+        );
+    }
+
+    /// The moving sound's countdown through
+    /// [`EntityStore::move_sound_mut_at_slot`].
+    #[inline]
+    pub(crate) fn update_move_sound_countdown(&mut self, count: i32) {
+        self.sleep.wake_quiet_only(self.pass);
+        self.aux.move_sound_mut().update_countdown(count);
+    }
+
+    /// [`EntityStore::advance_turret_anim_frame_at_slot`] on this slot.
+    #[inline]
+    pub(crate) fn advance_turret_anim_frame(&mut self) {
+        self.sleep.wake_quiet_only(self.pass);
+        self.aux.turret_anim_frame_mut().advance();
+    }
+
+    /// [`EntityStore::record_sleep_after_turn_at_slot`] on this slot.
+    #[inline]
+    pub(crate) fn record_sleep_after_turn(&mut self, frame: u32, sleep: Option<(u32, u8)>) {
+        self.sleep.record_turn(self.pass, frame, sleep);
+    }
+
+    /// [`EntityStore::clear_ion_blast_lift_at_slot`] on this slot.
+    #[inline]
+    pub(crate) fn clear_ion_blast_lift(&mut self) {
+        if self.core.ion_blast_lift() != 0 {
+            self.sleep.wake_quiet_only(self.pass);
+            self.core.clear_ion_blast_lift();
+        }
+    }
+
+    /// The writes of [`EntityStore::apply_pure_unit_facing_at_slot`]: the
+    /// hull, and a turret's barrel, keeping `STEADY` and `QUIET_IMPOSSIBLE`;
+    /// then the rotation latch.
+    pub(crate) fn apply_pure_unit_facing(
+        &mut self,
+        write: crate::sim::world::unit_post::PureFacingWrite,
+    ) {
+        if write.facing_changed() {
+            self.wake_preserving_steady();
+            *self.core.ground_facing_mut() = write.hull();
+            if write.barrel().is_some()
+                && let Some(entity) = self.entity.as_mut()
+            {
+                entity.barrel_facing = write.barrel();
+            }
+        }
+        if write.latch_changed() {
+            self.sleep.wake_quiet_only(self.pass);
+            self.core
+                .turret_rotation_latch_mut()
+                .record_arc_latch(write.latch());
+        }
+    }
+
+    /// The writes of [`EntityStore::apply_pure_infantry_turn_at_slot`]: fear
+    /// decay, firing-latch clear, completion facing snap and a pure action
+    /// with its stage restart, keeping `STEADY` and `QUIET_IMPOSSIBLE`.
+    pub(crate) fn apply_pure_infantry_turn(
+        &mut self,
+        binary_frame: u32,
+        decrement_fear: bool,
+        clear_firing_latch: bool,
+        snap_facing: Option<u8>,
+        action: Option<(i32, i32)>,
+    ) {
+        if !decrement_fear && !clear_firing_latch && snap_facing.is_none() && action.is_none() {
+            return;
+        }
+        self.wake_preserving_steady();
+        let Some(entity) = self.entity.as_mut() else {
+            return;
+        };
+        if decrement_fear && let Some(infantry) = entity.infantry.as_mut() {
+            infantry.decrement_fear_level();
+        }
+        if clear_firing_latch {
+            entity.mission_leaf.set_foot_firing_sequence(0);
+        }
+        if let Some(facing) = snap_facing {
+            crate::sim::animation::snap_completion_facing(
+                self.core.ground_facing_mut(),
+                facing,
+                binary_frame,
+            );
+        }
+        if let Some((new_doing, rate)) = action {
+            let ok = entity
+                .mission_leaf
+                .set_infantry_doing_verified(new_doing)
+                .is_ok();
+            debug_assert!(ok, "a pure infantry action wrote invalid Doing {new_doing}");
+            self.aux.stage_mut().restart(0, binary_frame as i32, rate);
+        }
+    }
+
+    /// A Jumpjet locomotor's aim, through the hand-out its serial commit
+    /// takes ([`EntityStore::get_mut`]).
+    pub(crate) fn aim_jumpjet_facing(&mut self, facing: u16, frame: u32) {
+        self.wake();
+        if let Some(locomotor) = self
+            .entity
+            .as_mut()
+            .and_then(|entity| entity.locomotor.as_mut())
+        {
+            locomotor.aim_jumpjet_facing(facing, frame);
+        }
+    }
+
+    /// A planned Gattling tail's writes (`combat::gattling::TailPlan`): the
+    /// stage call hands the object out, as the serial tail's write does, and
+    /// stores `state` when the call changed it; the turret animation advance
+    /// wakes the object as its serial counter hand-out does.
+    pub(crate) fn commit_gattling_tail(
+        &mut self,
+        stage_call: bool,
+        state: Option<GattlingState>,
+        advance_turret: bool,
+    ) {
+        if stage_call {
+            self.wake();
+            if let Some(state) = state
+                && let Some(entity) = self.entity.as_mut()
+            {
+                entity.gattling = crate::util::sparse::Sparse::from_value(state);
+            }
+        }
+        if advance_turret {
+            self.wake();
+            self.aux.turret_anim_frame_mut().advance();
+        }
+    }
+}
+
+/// One task's share of [`EntityStore::commit_slot_buckets`]: the columns and
+/// records of [`CLOCK_BUCKET_SIZE`] consecutive slots from `base`, and the
+/// work listed for them.
+struct SlotBucket<'a, T> {
+    base: usize,
+    generations: &'a [Option<NonZeroU32>],
+    sleep: &'a mut [SleepCell],
+    steady: &'a mut [SteadySummary],
+    core: &'a mut [HotCore],
+    aux: &'a mut [components::HotAux],
+    missions: &'a mut [crate::sim::mission::MissionCom],
+    entities: &'a mut [Option<GameEntity>],
+    work: &'a [T],
+}
 
 /// A product derived from the entities that re-derives from the touch log.
 /// Each reads its own log, so one reader's take leaves the others' intact.
@@ -1014,20 +1231,8 @@ impl EntityStore {
         if self.slot_matches(slot) {
             let idx = slot.index();
             debug_assert_eq!(self.cols.ids[idx], stable_id);
-            let cell = &mut self.cols.sleep[idx];
-            cell.written = self.pass;
-            match sleep {
-                None => cell.fit_until = 0,
-                Some((wake_at, note)) => {
-                    debug_assert!(wake_at != 0, "wake frame 0 means awake");
-                    let rested = cell.fit_until == frame;
-                    cell.fit_until = frame.wrapping_add(1);
-                    if rested {
-                        cell.wake_at = wake_at;
-                        cell.note = note;
-                    }
-                }
-            }
+            let pass = self.pass;
+            self.cols.sleep[idx].record_turn(pass, frame, sleep);
             return;
         }
         match sleep {
@@ -2819,21 +3024,8 @@ impl EntityStore {
             debug_assert_eq!(self.cols.ids[idx], stable_id);
             if write.facing_changed() {
                 self.note_hand_out_without_expiry(stable_id, idx);
-                self.wake_slot_preserving_steady(idx);
-                *self.cols.hot.body_facing_mut(idx) = write.hull();
-                if write.barrel().is_some()
-                    && let Some(entity) = self.cols.entities[idx].as_mut()
-                {
-                    entity.barrel_facing = write.barrel();
-                }
             }
-            if write.latch_changed() {
-                self.cols.sleep[idx].wake_quiet_only(self.pass);
-                self.cols
-                    .hot
-                    .turret_rotation_latch_mut(idx)
-                    .record_arc_latch(write.latch());
-            }
+            self.slot_commit(idx).apply_pure_unit_facing(write);
             return;
         }
         if write.facing_changed()
@@ -2878,36 +3070,13 @@ impl EntityStore {
             found as usize
         };
         self.note_hand_out_without_expiry(stable_id, idx);
-        self.wake_slot_preserving_steady(idx);
-        if let Some(entity) = self.cols.entities[idx].as_mut() {
-            if decrement_fear && let Some(infantry) = entity.infantry.as_mut() {
-                infantry.decrement_fear_level();
-            }
-            if clear_firing_latch {
-                entity.mission_leaf.set_foot_firing_sequence(0);
-            }
-            if let Some(facing) = snap_facing {
-                crate::sim::animation::snap_completion_facing(
-                    self.cols.hot.body_facing_mut(idx),
-                    facing,
-                    binary_frame,
-                );
-            }
-            if let Some((new_doing, rate)) = action {
-                let ok = entity
-                    .mission_leaf
-                    .set_infantry_doing_verified(new_doing)
-                    .is_ok();
-                debug_assert!(
-                    ok,
-                    "pure infantry Do_Action wrote invalid Doing {new_doing}"
-                );
-                self.cols
-                    .hot
-                    .stage_mut(idx)
-                    .restart(0, binary_frame as i32, rate);
-            }
-        }
+        self.slot_commit(idx).apply_pure_infantry_turn(
+            binary_frame,
+            decrement_fear,
+            clear_firing_latch,
+            snap_facing,
+            action,
+        );
     }
 
     #[inline]
@@ -3908,6 +4077,125 @@ impl EntityStore {
             rejected_all.sort_unstable();
         }
         (total_steady, total_checks, rejected_all)
+    }
+
+    /// Whether `slot` still holds `stable_id`, live.
+    #[inline]
+    pub(crate) fn holds_at_slot(&self, slot: EntitySlot, stable_id: u64) -> bool {
+        self.slot_matches(slot) && self.cols.ids[slot.index()] == stable_id
+    }
+
+    /// Note the mutable hand-out of `stable_id`, live at `slot`, in the touch
+    /// logs as [`Self::get_mut`] notes it, for a write that
+    /// [`Self::commit_slot_buckets`] makes later in the same commit.
+    #[inline]
+    pub(crate) fn note_hand_out_at_slot(&mut self, slot: EntitySlot, stable_id: u64) {
+        debug_assert!(
+            self.holds_at_slot(slot, stable_id),
+            "stale slot {slot:?} for entity {stable_id}"
+        );
+        self.note_hand_out(stable_id, slot.index());
+    }
+
+    /// [`Self::note_hand_out_at_slot`] for every reader but the
+    /// pointer-expiry listeners, as the pure facing and infantry writers note
+    /// theirs ([`Self::apply_pure_unit_facing_at_slot`],
+    /// [`Self::apply_pure_infantry_turn_at_slot`]).
+    #[inline]
+    pub(crate) fn note_hand_out_without_expiry_at_slot(
+        &mut self,
+        slot: EntitySlot,
+        stable_id: u64,
+    ) {
+        debug_assert!(
+            self.holds_at_slot(slot, stable_id),
+            "stale slot {slot:?} for entity {stable_id}"
+        );
+        self.note_hand_out_without_expiry(stable_id, slot.index());
+    }
+
+    /// The columns and record of stored slot `idx`, for the store's own
+    /// pure-turn writers ([`SlotCommit`]).
+    fn slot_commit(&mut self, idx: usize) -> SlotCommit<'_> {
+        let pass = self.pass;
+        let cols = &mut self.cols;
+        let (cores, auxes, missions) = cols.hot.cohorts_mut();
+        SlotCommit {
+            pass,
+            sleep: &mut cols.sleep[idx],
+            steady: &mut cols.steady_summaries[idx],
+            core: &mut cores[idx],
+            aux: &mut auxes[idx],
+            mission: &mut missions[idx],
+            entity: &mut cols.entities[idx],
+        }
+    }
+
+    /// Run `work` on the listed slots, one bucket of [`CLOCK_BUCKET_SIZE`]
+    /// slots per task and in list order within each bucket: `buckets[b]`
+    /// lists the work for slots `b * CLOCK_BUCKET_SIZE` up to the next
+    /// bucket's, and `slot_of` names each item's slot, which the caller has
+    /// checked is live and listed once ([`Self::holds_at_slot`]). A task
+    /// writes only its own slots' columns and records ([`SlotCommit`]), so
+    /// the result is the same in any order and on any number of workers.
+    /// The touch logs are the caller's ([`Self::note_hand_out_at_slot`]).
+    pub(crate) fn commit_slot_buckets<T: Sync>(
+        &mut self,
+        buckets: &[Vec<T>],
+        slot_of: impl Fn(&T) -> EntitySlot + Sync,
+        work: impl Fn(&T, &mut SlotCommit<'_>) + Sync,
+    ) {
+        let pass = self.pass;
+        let cols = &mut self.cols;
+        let (cores, auxes, missions) = cols.hot.cohorts_mut();
+        let mut tasks: Vec<SlotBucket<'_, T>> = cols
+            .generations
+            .chunks(CLOCK_BUCKET_SIZE)
+            .zip(cols.sleep.chunks_mut(CLOCK_BUCKET_SIZE))
+            .zip(cols.steady_summaries.chunks_mut(CLOCK_BUCKET_SIZE))
+            .zip(cores.chunks_mut(CLOCK_BUCKET_SIZE))
+            .zip(auxes.chunks_mut(CLOCK_BUCKET_SIZE))
+            .zip(missions.chunks_mut(CLOCK_BUCKET_SIZE))
+            .zip(cols.entities.chunks_mut(CLOCK_BUCKET_SIZE))
+            .zip(buckets)
+            .enumerate()
+            .filter(|(_, (_, listed))| !listed.is_empty())
+            .map(|(bucket, (columns, listed))| {
+                let ((((((generations, sleep), steady), core), aux), missions), entities) = columns;
+                SlotBucket {
+                    base: bucket << CLOCK_BUCKET_SHIFT,
+                    generations,
+                    sleep,
+                    steady,
+                    core,
+                    aux,
+                    missions,
+                    entities,
+                    work: listed.as_slice(),
+                }
+            })
+            .collect();
+        crate::sim::parallel::for_each_mut(&mut tasks, |task| {
+            for item in task.work {
+                let slot = slot_of(item);
+                let local = slot.index() - task.base;
+                debug_assert_eq!(
+                    task.generations[local],
+                    Some(slot.generation()),
+                    "stale slot {slot:?} in a bucketed commit"
+                );
+                let mut commit = SlotCommit {
+                    pass,
+                    sleep: &mut task.sleep[local],
+                    steady: &mut task.steady[local],
+                    core: &mut task.core[local],
+                    aux: &mut task.aux[local],
+                    mission: &mut task.missions[local],
+                    entity: &mut task.entities[local],
+                };
+                work(item, &mut commit);
+            }
+        });
     }
 
     /// Keep a building's relight light at `frame` for the draw

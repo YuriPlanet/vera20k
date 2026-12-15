@@ -121,11 +121,13 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
     ),
     (
         "sim/entity_store.rs",
-        10,
+        11,
         "defines `par_select`, `par_map`, `par_filter_map` and \
          `par_filter_map_of_owners`, whose closures are their callers' (pinned \
          here), plus `apply_parallel_clocks` (disjoint slot chunks of `sleep` \
-         and `aux` only); its own debug check reads held Anims only",
+         and `aux` only) and `commit_slot_buckets` (disjoint slot chunks of the \
+         dense columns and records, written only through `SlotCommit`, with no \
+         cell lookup); its own debug check reads held Anims only",
     ),
     (
         "sim/entity_store/ground_motion.rs",

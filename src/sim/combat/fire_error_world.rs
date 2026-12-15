@@ -474,6 +474,11 @@ impl<'a> FireSubject<'a> {
             .passenger_role()
             .transporter()
             .and_then(|id| self.entities.get(id));
+        // Only the Phobos and Ares transport checks below read the
+        // transport's type: look it up once for both.
+        let transport_type = transport
+            .filter(|_| self.rules.phobos() || self.rules.ares())
+            .and_then(|transport| self.interner.object_type(transport.type_ref(), self.rules));
         // U5 reads the `+0x418` tether latch (`radio::tether`) and
         // `RadioLinks[0]`, so only look up the contact when tethered.
         let tethered = firer.seldom.tether.partner().is_some();
@@ -513,9 +518,7 @@ impl<'a> FireSubject<'a> {
                 || firer.phobos_disable_weapons(),
             transporter_weapons_disabled: self.rules.phobos()
                 && transport.is_some_and(|transport| {
-                    let check = self
-                        .interner
-                        .object_type(transport.type_ref(), self.rules)
+                    let check = transport_type
                         .and_then(|object| object.open_topped_check_transport_disable_weapons())
                         .unwrap_or_else(|| {
                             self.rules
@@ -559,11 +562,7 @@ impl<'a> FireSubject<'a> {
                 Some(_) => Transporter::Plain,
             },
             transporter_gunner_open_topped: self.rules.ares()
-                && transport.is_some_and(|transport| {
-                    self.interner
-                        .object_type(transport.type_ref(), self.rules)
-                        .is_some_and(|object| object.gunner && object.open_topped)
-                }),
+                && transport_type.is_some_and(|object| object.gunner && object.open_topped),
             transporter_cloaked: self.rules.ares()
                 && transport.is_some_and(|transport| {
                     transport.cloak().is_some_and(|cloak| cloak.state() != 0)
@@ -577,10 +576,7 @@ impl<'a> FireSubject<'a> {
             // FireError reads the actual Techno+314 Railgun pointer too.
             railgun_particles_live: firer.seldom.railgun_particle_system.system().is_some(),
             // T45: the object's own rearm countdown (`+0x2EC`).
-            rearming: firer_core
-                .rearm_timer()
-                .remaining(self.session.binary_frame() as i32)
-                != 0,
+            rearming: firer_core.rearm_timer().remaining(frame as i32) != 0,
             ammo: firer.ammo().map_or(-1, |ammo| ammo.current()),
             firing_frame: firer_aux.unit_firing_counter().get(),
             cloak_state: firer.cloak().map_or(0, |cloak| cloak.state()),

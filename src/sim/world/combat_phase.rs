@@ -8,7 +8,7 @@
 use super::{Simulation, client_world, techno_ai};
 use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::ruleset::RuleSet;
-use crate::sim::combat::parallel_fire::Deferred;
+use crate::sim::combat::parallel_fire::{Deferred, TurnCommit};
 use crate::sim::movement::parallel_pass::MoveCandidate;
 
 impl Simulation {
@@ -24,7 +24,8 @@ impl Simulation {
         // The plans ask each infantryman's team for its leaving-map byte
         // through the teams' derived tables; bring them up to the teams'
         // writes in the movement phases first.
-        self.team_script_vm.sync_action3_cache();
+        self.team_script_vm
+            .sync_unlatched_infantry(&self.substrate.entities);
         let changes = {
             let _area = crate::sim::frame_profile::area(crate::sim::frame_profile::phase::FIRING);
             let post_view = crate::sim::combat::parallel_fire::PostTurnView {
@@ -48,7 +49,7 @@ impl Simulation {
                 active_wave_links: &self.active_wave_links,
                 object_custom_sounds: &self.object_custom_sounds,
                 teams: &*self.team_script_vm,
-                any_unlatched_team: self.team_script_vm.has_any_unlatched_leaving_map(),
+                any_unlatched_team: self.team_script_vm.has_any_unlatched_infantry_team(),
                 houses: &self.houses,
                 zone_grid: self.map.zone_grid.as_ref(),
                 resolved_terrain: self.map.resolved_terrain.as_ref(),
@@ -89,9 +90,9 @@ impl Simulation {
                 );
             }
         }
-        {
+        let commit = {
             let _area = crate::sim::frame_profile::area(crate::sim::frame_profile::phase::FIRING);
-            changes.apply_turns(
+            let commit = changes.apply_turns(
                 &mut self.substrate.entities,
                 candidates,
                 self.session.binary_frame(),
@@ -107,29 +108,69 @@ impl Simulation {
             for id in changes.team_latches(candidates) {
                 self.team_script_vm.mark_member_team_leaving_map(id);
             }
-        }
-        // The pure Gattlings' tails, in candidate order: each stage
-        // call, its loop's sound events and any report draw on Main,
-        // and the `+0x148` advance by the value it leaves.
+            commit
+        };
+        // The pure Gattlings' tails, in candidate order: each stage call's
+        // loop events and any report's draw on Main. A bucketed commit has
+        // written each tail's stage, value, latch and turret count already,
+        // and these replay only the sound calls it planned; nothing the
+        // sound boundary reads is among those writes. After an in-order
+        // commit each tail runs whole.
         {
             let _area = crate::sim::frame_profile::area(crate::sim::frame_profile::phase::FIRING);
-            for tail in changes.tails() {
-                crate::sim::combat::gattling::unit_fire_update_tail(
-                    &mut self.substrate.entities,
-                    &self.interner,
-                    &self.session,
-                    &mut self.main_rng,
-                    &self.fog,
-                    &self.house_alliances,
-                    &mut self.sound_events,
-                    &self.houses,
-                    self.map.resolved_terrain.as_ref(),
-                    &self.super_weapons,
-                    tail.id,
-                    tail.outcome,
-                    rules,
-                    &mut object_ctx.effects,
-                );
+            match commit {
+                TurnCommit::Bucketed => {
+                    let boundary = object_ctx.effects.has_sound_boundary();
+                    for tail in changes.tails() {
+                        crate::sim::combat::gattling::play_planned_tail_sound(
+                            &mut self.main_rng,
+                            &mut self.sound_events,
+                            rules,
+                            tail.id,
+                            tail.plan.sound,
+                            |sounds| {
+                                if boundary {
+                                    object_ctx.effects.flush_sound(
+                                        || {
+                                            client_world(
+                                                &self.session,
+                                                &self.interner,
+                                                &self.houses,
+                                                &self.house_alliances,
+                                                &self.fog,
+                                                self.map.resolved_terrain.as_ref(),
+                                                &self.substrate.entities,
+                                                sounds,
+                                                &self.super_weapons,
+                                            )
+                                        },
+                                        rules,
+                                    );
+                                }
+                            },
+                        );
+                    }
+                }
+                TurnCommit::InOrder => {
+                    for tail in changes.tails() {
+                        crate::sim::combat::gattling::unit_fire_update_tail(
+                            &mut self.substrate.entities,
+                            &self.interner,
+                            &self.session,
+                            &mut self.main_rng,
+                            &self.fog,
+                            &self.house_alliances,
+                            &mut self.sound_events,
+                            &self.houses,
+                            self.map.resolved_terrain.as_ref(),
+                            &self.super_weapons,
+                            tail.id,
+                            tail.plan.outcome,
+                            rules,
+                            &mut object_ctx.effects,
+                        );
+                    }
+                }
             }
         }
         // From here every write of an entity stamps it, so a deferred
