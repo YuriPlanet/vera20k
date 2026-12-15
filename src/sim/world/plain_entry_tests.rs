@@ -1240,3 +1240,144 @@ fn a_batch_prices_an_enemy_house_once_for_every_mover() {
         [seven, five, seven, five, zero, zero, zero],
     );
 }
+
+#[test]
+fn admit_step_fast_occupied_path_matches_full_entry_for_missions_tubes_and_defer_full() {
+    use crate::sim::combat::TargetKind;
+    use crate::sim::mission::MissionId;
+    use crate::sim::mission::state::MissionTestFixture;
+
+    let (mut sim, rules) = fixture();
+    // Place a friendly moving vehicle at TARGET and sync EntryFacts (enabling GroundTraffic).
+    stand(&mut sim, 100, "TRUCK", "Americans", EntityCategory::Unit, |u| {
+        u.navigation
+            .set_nav_com_for_test(Some(NavTargetRef::Cell { rx: 17, ry: 15 }));
+    });
+    sim.substrate
+        .entities
+        .set_foot_occupation_enabled_for_test(100, true);
+    let mut facts = EntryFacts::default();
+    let sync = |facts: &mut EntryFacts, sim: &mut Simulation| {
+        let bounds = sim.playfield_bounds();
+        let frame = sim.session.binary_frame();
+        let terrain = sim.map.resolved_terrain.as_ref().unwrap();
+        facts.sync_for_pass(
+            &mut sim.substrate.entities,
+            &mut sim.substrate.occupancy,
+            &mut sim.substrate.raw_cell_occupation,
+            &sim.terrain_objects,
+            terrain,
+            sim.map.overlay_grid.as_ref(),
+            bounds,
+            frame,
+            &rules,
+        );
+    };
+    sync(&mut facts, &mut sim);
+    assert!(
+        facts.ground_traffic(0, || None).is_some(),
+        "sync_for_pass enables per-pass GroundTraffic"
+    );
+
+    let args = fresh_east(&sim);
+    for id in MOVERS {
+        let (kept, full) = admitted(&sim, &rules, &facts, id, args);
+        assert_eq!(kept, full, "mover {id} with shared GroundTraffic");
+    }
+
+    // AreaGuard without entity ArchiveTarget stays on fast path; with entity ArchiveTarget matches full (7).
+    let set_mission = |sim: &mut Simulation, id: u64, mission: MissionType, archive: Option<u64>, nav: Option<NavTargetRef>| {
+        let frame = sim.session.binary_frame();
+        let (entity, m) = sim.substrate.entities.get_mut_with_mission(id).unwrap();
+        m.apply_test_fixture(MissionTestFixture {
+            current: MissionId::from_known(mission),
+            suspended: MissionId::NONE,
+            queued: MissionId::NONE,
+            movement_bypass_latch: 0,
+            handler_state: 0,
+            mission_start_frame: frame,
+            ai_counter: 0,
+            dispatch_timer: crate::sim::mission::MissionDispatchTimer::at_frame(frame),
+        });
+        entity.set_archive_target(archive.map(TargetKind::Entity));
+        entity.navigation.set_nav_com_for_test(nav);
+    };
+    set_mission(&mut sim, TANK, MissionType::AreaGuard, None, None);
+    set_mission(&mut sim, GI, MissionType::AreaGuard, None, None);
+    sync(&mut facts, &mut sim);
+    for id in [TANK, GI] {
+        let (kept, full) = admitted(&sim, &rules, &facts, id, args);
+        assert_eq!(kept, full, "AreaGuard without entity archive target for mover {id}");
+        let (fast, _) = step_through(&sim, &rules, &facts, id, TARGET, args);
+        assert_eq!(fast.map(Ok), Some(full), "AreaGuard without entity archive target uses plain path");
+    }
+    set_mission(&mut sim, TANK, MissionType::AreaGuard, Some(100), None);
+    set_mission(&mut sim, GI, MissionType::AreaGuard, Some(100), None);
+    sync(&mut facts, &mut sim);
+    for id in [TANK, GI] {
+        let (kept, full) = admitted(&sim, &rules, &facts, id, args);
+        assert_eq!(kept, Ok(7), "AreaGuard guarding blocker must refuse");
+        assert_eq!(kept, full);
+    }
+
+    // Enter without object NavCom stays on fast path; with object NavCom admits the target Unit (0).
+    set_mission(
+        &mut sim,
+        TANK,
+        MissionType::Enter,
+        None,
+        Some(NavTargetRef::Cell { rx: 16, ry: 15 }),
+    );
+    sync(&mut facts, &mut sim);
+    let (kept, full) = admitted(&sim, &rules, &facts, TANK, args);
+    assert_eq!(kept, full);
+    set_mission(
+        &mut sim,
+        TANK,
+        MissionType::Enter,
+        None,
+        Some(NavTargetRef::Object { id: 100 }),
+    );
+    sync(&mut facts, &mut sim);
+    let (kept, full) = admitted(&sim, &rules, &facts, TANK, args);
+    assert_eq!(kept, Ok(0));
+    assert_eq!(kept, full);
+    set_mission(&mut sim, TANK, MissionType::Guard, None, None);
+    set_mission(&mut sim, GI, MissionType::Guard, None, None);
+
+    // Stopping blocker without changing cells must invalidate GroundTraffic on the next sync_for_pass.
+    sim.substrate
+        .entities
+        .get_mut(100)
+        .unwrap()
+        .navigation
+        .set_nav_com_for_test(None);
+    sync(&mut facts, &mut sim);
+    let (kept, full) = admitted(&sim, &rules, &facts, TANK, args);
+    assert_eq!(kept, Ok(6), "stopped friendly unit must switch price from 2 to 6");
+    assert_eq!(kept, full);
+
+    // A map with a tube elsewhere still lets flat non-tube cells take the plain occupied path.
+    tube_at(&mut sim, (5, 5));
+    sync(&mut facts, &mut sim);
+    for id in MOVERS {
+        let (kept, full) = admitted(&sim, &rules, &facts, id, args);
+        assert_eq!(kept, full, "mover {id} on map with distant tube");
+        let (fast, _) = step_through(&sim, &rules, &facts, id, TARGET, args);
+        assert_eq!(fast.map(Ok), Some(full), "distant tube must not disable plain occupied entry");
+    }
+
+    // Adding a structure caches GroundTraffic::DEFER_FULL and still matches full_foot_entry.
+    stand(&mut sim, 101, "CABHUT", "Americans", EntityCategory::Structure, |_| {});
+    sync(&mut facts, &mut sim);
+    for id in MOVERS {
+        let (kept, full) = admitted(&sim, &rules, &facts, id, args);
+        assert_eq!(kept, full, "mover {id} with structure in cell");
+    }
+    let target_idx = sim.map.resolved_terrain.as_ref().unwrap().index(16, 15).unwrap();
+    let cached_traffic = facts.ground_traffic(target_idx, || unreachable!("must already be cached"));
+    assert!(
+        cached_traffic.is_some_and(|gt| gt.is_defer_full()),
+        "structure cell must cache DEFER_FULL sentinel"
+    );
+}

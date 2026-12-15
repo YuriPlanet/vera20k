@@ -187,6 +187,9 @@ pub struct TerrainCells {
     hot_dirty_indices: Vec<usize>,
     /// The recalc's private copy of one cell, by index.
     shadow: Option<(usize, ResolvedTerrainCell)>,
+    /// Lock-free per-cell memo of `recalc_resident_bridge_cell_is_noop`.
+    /// Transient and never synced or cloned; cleared on any terrain cell write.
+    recalc_noop_memo: super::recalc_catalog::RecalcNoopMemo,
 }
 
 impl Default for TerrainCells {
@@ -199,6 +202,7 @@ impl Default for TerrainCells {
             hot_all_dirty: false,
             hot_dirty_indices: Vec::new(),
             shadow: None,
+            recalc_noop_memo: super::recalc_catalog::RecalcNoopMemo::default(),
         }
     }
 }
@@ -220,6 +224,7 @@ impl TerrainCells {
             hot_all_dirty: false,
             hot_dirty_indices: Vec::new(),
             shadow: None,
+            recalc_noop_memo: super::recalc_catalog::RecalcNoopMemo::default(),
         }
     }
 
@@ -237,6 +242,7 @@ impl TerrainCells {
 
     #[inline]
     fn mark_hot_dirty(&mut self, index: usize) {
+        self.recalc_noop_memo.clear();
         self.hot_fast_valid = false;
         if self.hot_all_dirty {
             return;
@@ -349,6 +355,16 @@ impl TerrainCells {
         self.cells.is_empty()
     }
 
+    #[inline]
+    pub(super) fn recalc_noop_memo(&self) -> &super::recalc_catalog::RecalcNoopMemo {
+        &self.recalc_noop_memo
+    }
+
+    #[inline]
+    pub(super) fn clear_recalc_noop_memo(&mut self) {
+        self.recalc_noop_memo.clear();
+    }
+
     pub(super) fn writes(&self) -> u64 {
         self.cells.writes()
     }
@@ -379,6 +395,7 @@ impl TerrainCells {
     /// A write still copies only the chunk it lands in.
     pub(super) fn all_mut(&mut self) -> &mut ChunkedVec<ResolvedTerrainCell> {
         debug_assert!(self.shadow.is_none(), "whole-grid write inside a recalc");
+        self.recalc_noop_memo.clear();
         self.hot_fast_valid = false;
         self.hot_all_dirty = true;
         self.hot_dirty_indices.clear();
@@ -426,6 +443,7 @@ impl TerrainCells {
                 "a recalc wrote a field recalc_fields_eq does not compare"
             );
             if !unchanged {
+                self.recalc_noop_memo.clear();
                 let hot_entry = HotTerrainCell::of(&cell);
                 self.cells[index] = cell;
                 published = true;
@@ -464,8 +482,10 @@ impl TerrainCells {
         mirror.shadow = None;
         mirror.hot_fast_valid = true;
         if replaced_all {
+            mirror.recalc_noop_memo.clear();
             mirror.summary = self.summary;
         } else if synced_ranges {
+            mirror.recalc_noop_memo.clear();
             mirror.summary.merge(self.summary);
         }
     }

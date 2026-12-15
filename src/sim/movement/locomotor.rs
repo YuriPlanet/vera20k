@@ -282,6 +282,7 @@ impl LocomotorState {
         )
     }
 
+    #[inline]
     pub fn fly_runtime(&self) -> Option<&super::fly_height::FlyRuntime> {
         match (self.kind, &self.runtime_payload) {
             (LocomotorKind::Fly, LocomotorRuntimePayload::Fly(state)) => Some(state.as_ref()),
@@ -306,6 +307,7 @@ impl LocomotorState {
         self.fly_runtime_mut()
     }
 
+    #[inline]
     pub fn fly_runtime_mut(&mut self) -> Option<&mut super::fly_height::FlyRuntime> {
         match (self.kind, &mut self.runtime_payload) {
             (LocomotorKind::Fly, LocomotorRuntimePayload::Fly(state)) => Some(state.as_mut()),
@@ -320,6 +322,7 @@ impl LocomotorState {
         }
     }
 
+    #[inline]
     pub fn rocket_runtime(&self) -> Option<&super::rocket_movement::RocketRuntime> {
         match (self.kind, &self.runtime_payload) {
             (LocomotorKind::Rocket, LocomotorRuntimePayload::Rocket(state)) => Some(state.as_ref()),
@@ -327,6 +330,7 @@ impl LocomotorState {
         }
     }
 
+    #[inline]
     pub fn rocket_runtime_mut(&mut self) -> Option<&mut super::rocket_movement::RocketRuntime> {
         match (self.kind, &mut self.runtime_payload) {
             (LocomotorKind::Rocket, LocomotorRuntimePayload::Rocket(state)) => Some(state.as_mut()),
@@ -366,11 +370,13 @@ impl LocomotorState {
     }
 
     /// Whether a piggybacked locomotor is currently displacing the installed one.
+    #[inline]
     pub fn is_overridden(&self) -> bool {
         self.piggyback.is_some()
     }
 
     /// Current active locomotor class.
+    #[inline]
     pub fn active_kind(&self) -> LocomotorKind {
         self.kind
     }
@@ -379,6 +385,7 @@ impl LocomotorState {
     /// the active instance and survives Stop/piggyback/save without sampling
     /// a newly changed ground surface. Native producers75C240/514F70; query
     /// receivers75CA80/517210, tools/spatial_oracle/locomotor_at_coord.
+    #[inline]
     pub fn step_head(&self) -> Option<crate::sim::components::DriveCoord> {
         match (self.kind, &self.runtime_payload) {
             (LocomotorKind::Walk | LocomotorKind::Mech, LocomotorRuntimePayload::Walk(state)) => {
@@ -389,6 +396,7 @@ impl LocomotorState {
         }
     }
 
+    #[inline]
     pub fn set_step_head(&mut self, head: Option<crate::sim::components::DriveCoord>) {
         // Hover's head has one writer, its ProcessMovement (`hover_process`).
         if let (LocomotorKind::Walk | LocomotorKind::Mech, LocomotorRuntimePayload::Walk(state)) =
@@ -404,6 +412,7 @@ impl LocomotorState {
     }
 
     /// The active Hover object's state.
+    #[inline]
     pub fn hover_runtime(&self) -> Option<&super::hover_state::HoverRuntime> {
         match (self.kind, &self.runtime_payload) {
             (LocomotorKind::Hover, LocomotorRuntimePayload::Hover(runtime)) => {
@@ -413,6 +422,7 @@ impl LocomotorState {
         }
     }
 
+    #[inline]
     pub fn hover_runtime_mut(&mut self) -> Option<&mut super::hover_state::HoverRuntime> {
         match (self.kind, &mut self.runtime_payload) {
             (LocomotorKind::Hover, LocomotorRuntimePayload::Hover(runtime)) => {
@@ -423,6 +433,7 @@ impl LocomotorState {
     }
 
     /// The active Tunnel object's state.
+    #[inline]
     pub fn tunnel_runtime(&self) -> Option<&super::tunnel_movement::TunnelRuntime> {
         match (self.kind, &self.runtime_payload) {
             (LocomotorKind::Tunnel, LocomotorRuntimePayload::Tunnel(runtime)) => {
@@ -433,6 +444,7 @@ impl LocomotorState {
     }
 
     /// The active Tunnel object's state, lent to `world::tunnel_process`.
+    #[inline]
     pub fn tunnel_runtime_mut(
         &mut self,
     ) -> Option<&mut super::tunnel_movement::TunnelRuntime> {
@@ -456,6 +468,7 @@ impl LocomotorState {
         self.teleport_runtime()
     }
 
+    #[inline]
     pub fn teleport_runtime(&self) -> Option<&super::teleport_state::TeleportRuntime> {
         match (self.kind, &self.runtime_payload) {
             (LocomotorKind::Teleport, LocomotorRuntimePayload::Teleport(runtime)) => {
@@ -465,6 +478,7 @@ impl LocomotorState {
         }
     }
 
+    #[inline]
     pub fn teleport_runtime_mut(
         &mut self,
     ) -> Option<&mut super::teleport_state::TeleportRuntime> {
@@ -556,6 +570,7 @@ impl LocomotorState {
             .map(|c| ((c.x / 256) as u16, (c.y / 256) as u16))
     }
 
+    #[inline]
     pub fn walk_destination(&self) -> Option<crate::sim::components::DriveCoord> {
         match (self.kind, &self.runtime_payload) {
             (LocomotorKind::Walk | LocomotorKind::Mech, LocomotorRuntimePayload::Walk(state)) => {
@@ -565,6 +580,7 @@ impl LocomotorState {
         }
     }
 
+    #[inline]
     pub fn jumpjet_runtime(&self) -> Option<&super::jumpjet_state::JumpjetRuntime> {
         match (self.active_kind(), &self.runtime_payload) {
             (LocomotorKind::Jumpjet, LocomotorRuntimePayload::Jumpjet(state)) => {
@@ -574,6 +590,7 @@ impl LocomotorState {
         }
     }
 
+    #[inline]
     pub fn jumpjet_runtime_mut(&mut self) -> Option<&mut super::jumpjet_state::JumpjetRuntime> {
         match (self.kind, &mut self.runtime_payload) {
             (LocomotorKind::Jumpjet, LocomotorRuntimePayload::Jumpjet(state)) => {
@@ -593,6 +610,7 @@ impl LocomotorState {
         }
     }
 
+    #[inline]
     pub fn walk_runtime_mut(
         &mut self,
     ) -> Option<&mut piggyback::WalkRuntime> {
@@ -602,6 +620,7 @@ impl LocomotorState {
         }
     }
 
+    #[inline]
     pub fn walk_is_moving(&self) -> Option<bool> {
         match (self.kind, &self.runtime_payload) {
             (LocomotorKind::Walk | LocomotorKind::Mech, LocomotorRuntimePayload::Walk(state)) => {
@@ -613,6 +632,7 @@ impl LocomotorState {
 
     /// MoveTo/Stop keep a paid head. Their IsMoving byte survives a null
     ///destination while that head exists (75AD77 /75ADE9).
+    #[inline]
     pub fn set_walk_destination(
         &mut self,
         coord: Option<crate::sim::components::DriveCoord>,
@@ -626,6 +646,7 @@ impl LocomotorState {
 
     /// Walk's `Is_Really_Moving_Now` (ILocomotion +0xA8 = `0x0075CB20`):
     /// its class byte +0x36. `None` for every other locomotor.
+    #[inline]
     pub fn walk_animation_moving(&self) -> Option<bool> {
         match (self.kind, &self.runtime_payload) {
             (LocomotorKind::Walk, LocomotorRuntimePayload::Walk(state)) => {
@@ -638,6 +659,7 @@ impl LocomotorState {
     /// Original Process75BC2A (a fresh head) and 75BD25 (a paid one), after a
     /// nonnull head is admitted and before testing its remaining distance.
     /// Does not stand for the whole Process.
+    #[inline]
     pub fn begin_walk_motion(&mut self) {
         if let Some(state) = self.walk_runtime_mut() {
             state.begin_motion();
@@ -649,6 +671,7 @@ impl LocomotorState {
     /// every other locomotor's slot is the base `ret 4` (`0x004B4C90`).
     /// Walk's Process makes the same write inline after a failed path search
     /// (`0x0075AFD5`) and on a refused fresh head (`0x0075B6A3`).
+    #[inline]
     pub fn stop_movement_animation(&mut self) {
         if let (LocomotorKind::Walk, LocomotorRuntimePayload::Walk(state)) =
             (self.kind, &mut self.runtime_payload)
@@ -693,6 +716,7 @@ impl LocomotorState {
         }
     }
 
+    #[inline]
     pub fn active_slope_transition(&self) -> Option<&SlopeTransitionState> {
         match (self.active_kind(), &self.runtime_payload) {
             (LocomotorKind::Drive, LocomotorRuntimePayload::Drive(state)) => Some(state.slope()),
@@ -701,6 +725,7 @@ impl LocomotorState {
         }
     }
 
+    #[inline]
     pub fn active_slope_transition_mut(&mut self) -> Option<&mut SlopeTransitionState> {
         match (self.kind, &mut self.runtime_payload) {
             (LocomotorKind::Drive, LocomotorRuntimePayload::Drive(state)) => {
@@ -789,6 +814,7 @@ impl LocomotorState {
     }
 
     /// Whether this locomotor is powered.
+    #[inline]
     pub fn is_powered(&self) -> bool {
         self.powered
     }
@@ -824,11 +850,13 @@ impl LocomotorState {
     }
 
     /// The suspended object a piggyback displaced, with any stash of its own.
+    #[inline]
     pub fn piggyback(&self) -> &Option<StashedLocomotor> {
         &self.piggyback
     }
 
     /// The suspended object, for its typed private-storage operations.
+    #[inline]
     pub fn piggyback_mut(&mut self) -> Option<&mut StashedLocomotor> {
         self.piggyback.as_mut()
     }
@@ -847,6 +875,7 @@ impl LocomotorState {
     }
 
     /// Class-local state of this locomotor object.
+    #[inline]
     pub fn runtime_payload(&self) -> &LocomotorRuntimePayload {
         &self.runtime_payload
     }
@@ -859,6 +888,7 @@ impl LocomotorState {
 
     /// The active Drive object's class state, lent to its class module
     /// (`drive_locomotion`), whose methods alone write it.
+    #[inline]
     pub fn drive_runtime_mut(
         &mut self,
     ) -> Option<&mut super::drive_state::DriveRuntime> {
@@ -870,6 +900,7 @@ impl LocomotorState {
 
     /// The active Ship object's class state, lent to `drive_locomotion`,
     /// whose methods alone write it.
+    #[inline]
     pub fn ship_runtime_mut(&mut self) -> Option<&mut super::drive_state::ShipRuntime> {
         match (self.kind, &mut self.runtime_payload) {
             (LocomotorKind::Ship, LocomotorRuntimePayload::Ship(state)) => Some(state),
@@ -887,6 +918,7 @@ impl LocomotorState {
     /// answers from its State instead (`In_Which_Layer @ 0x0072A1A0`):
     /// underground while it travels below the cells, else the cached ground
     /// layer.
+    #[inline]
     pub fn layer(&self) -> MovementLayer {
         if self
             .tunnel_runtime()
@@ -908,6 +940,7 @@ impl LocomotorState {
     /// [`MovementLayer::Ground`]. gamemd keeps no such field (the layer is
     /// the locomotor's `In_Which_Layer`); a placement or mover that stores
     /// OnBridge stores this with it.
+    #[inline]
     pub fn store_ground_layer(&mut self, on_bridge: bool) {
         self.layer = if on_bridge {
             MovementLayer::Bridge
@@ -917,6 +950,7 @@ impl LocomotorState {
     }
 
     /// The type's `BalloonHover=`.
+    #[inline]
     pub fn balloon_hover(&self) -> bool {
         self.balloon_hover
     }
@@ -928,6 +962,7 @@ impl LocomotorState {
     }
 
     /// The type's `SpeedType=`.
+    #[inline]
     pub fn speed_type(&self) -> SpeedType {
         self.speed_type
     }
@@ -939,6 +974,7 @@ impl LocomotorState {
     }
 
     /// The type's `MovementZone=`.
+    #[inline]
     pub fn movement_zone(&self) -> MovementZone {
         self.movement_zone
     }

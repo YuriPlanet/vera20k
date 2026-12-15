@@ -461,6 +461,7 @@ impl ResolvedTerrainGrid {
             self.ice_catalog = None;
             self.bridge_recalc_catalog = None;
             self.track_recalc_clean.clear();
+            self.cells.clear_recalc_noop_memo();
             return;
         }
         self.native_tmp_draw_heights = load_native_tmp_draw_heights(theater, assets).into();
@@ -482,11 +483,13 @@ impl ResolvedTerrainGrid {
             _ => None,
         };
         self.track_recalc_clean.clear();
+        self.cells.clear_recalc_noop_memo();
     }
 
     /// Rebind a successfully adopted candidate to the retained process table.
     /// Asset bodies remain shared; only the selector handle changes identity.
     pub fn bind_tile_variant_selector(&mut self, selector: TileVariantSelector) {
+        self.cells.clear_recalc_noop_memo();
         if let Some(catalog) = self.bridge_recalc_catalog.as_mut() {
             Arc::make_mut(catalog).bind_selector(selector);
         }

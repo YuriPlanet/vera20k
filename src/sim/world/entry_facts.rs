@@ -202,6 +202,11 @@ impl GroundList {
 impl GroundTraffic {
     const READY: u8 = 0x80;
     const ALLY: u8 = 0x40;
+    /// Cached sentinel (`READY == 0`) proving this cell cannot be answered by
+    /// `plain_occupied_entry` (outside playfield, terrain object, wall/crate,
+    /// structure, aircraft, or retired blocker), so callers jump directly to
+    /// `full_foot_entry` without re-walking the ground list.
+    const DEFER_FULL_FLAG: u8 = 1;
     /// `enemy` holds answers: the list is nonempty.
     const ENEMY: u16 = 1 << 15;
     /// Bits 0..3 of `enemy` hold an armed Infantry's answer unless this is
@@ -218,6 +223,19 @@ impl GroundTraffic {
     const ENEMY_MEETS_OMNI: u16 = 1 << 7;
     /// Bits 8..10 of `enemy`: a crusher's answer when it meets none.
     const ENEMY_PASSED_SHIFT: u32 = 8;
+
+    #[inline]
+    pub(super) fn defer_full() -> Self {
+        Self {
+            prices: Self::DEFER_FULL_FLAG,
+            ..Self::default()
+        }
+    }
+
+    #[inline]
+    pub(super) fn is_defer_full(&self) -> bool {
+        self.prices == Self::DEFER_FULL_FLAG
+    }
 
     pub(super) fn prices(list: GroundList, cell: &CellFacts) -> Option<Self> {
         let (bits, reservation) = cell.ground();
@@ -336,10 +354,20 @@ impl GroundTraffic {
     /// `armed` is whether the mover's weapons let it face an enemy (an
     /// Infantry's positive damage; a Unit's weapon in slot 0, or IsTrain=),
     /// asked only of a mover that is not allied with the listed house.
+    /// Evaluate this cached [`GroundTraffic`] entry from raw mover fields so
+    /// single-step callers (`EntryReadContext::admit_step`) can answer without
+    /// constructing an [`EntryMover`].
+    #[allow(clippy::too_many_arguments)]
     #[inline]
-    pub(super) fn price(
+    pub(super) fn price_raw(
         &self,
-        mover: &super::EntryMover<'_>,
+        infantry: bool,
+        mover_id: u64,
+        speed_row: Option<u32>,
+        tethered_infantry: impl FnOnce() -> bool,
+        is_enemy: impl FnOnce(InternedId) -> bool,
+        mover_dir: impl FnOnce() -> u8,
+        enemy_caps: impl FnOnce() -> (bool, bool),
         armed: impl FnOnce() -> bool,
     ) -> Option<u8> {
         if self.prices & Self::READY == 0 {
@@ -347,41 +375,70 @@ impl GroundTraffic {
         }
         // Only a list or a reservation names a house, and a mover is always
         // allied with its own: an enemy list never lists the mover.
-        let enemy = self.prices & Self::ALLY != 0 && !mover.asker_allies.is_allied(self.owner);
+        let enemy = self.prices & Self::ALLY != 0 && is_enemy(self.owner);
         if enemy {
             if self.enemy & Self::ENEMY == 0 {
                 return None;
             }
-        } else if self.members & (1 << (mover.id & 31)) != 0
-            || (!mover.infantry && self.opposing & (1 << mover.mover_dir) != 0)
+        } else if self.members & (1 << (mover_id & 31)) != 0
+            || (!infantry && self.opposing != 0 && self.opposing & (1 << mover_dir()) != 0)
         {
             return None;
         }
         // Every earlier answer of the walk past an enemy is 7 too.
-        if !(mover.infantry && mover.tethered) {
-            let row = mover.speed_row?;
+        // Only check `tethered_infantry()` when the land row is absent or zero.
+        if let Some(row) = speed_row {
             if self.speeds & (1 << row) == 0 {
-                return None;
-            }
-            if self.speeds & (0x100 << row) == 0 {
+                if !(infantry && tethered_infantry()) {
+                    return None;
+                }
+            } else if self.speeds & (0x100 << row) == 0 && !(infantry && tethered_infantry()) {
                 return Some(7);
             }
+        } else if !(infantry && tethered_infantry()) {
+            return None;
         }
         if enemy {
-            return self.enemy_price(mover, armed);
+            let (crusher, omni_crusher) = if infantry {
+                (false, false)
+            } else {
+                enemy_caps()
+            };
+            return self.enemy_price_raw(infantry, crusher, omni_crusher, armed);
         }
-        Some((self.prices >> if mover.infantry { 0 } else { 3 }) & 7)
+        Some((self.prices >> if infantry { 0 } else { 3 }) & 7)
     }
 
-    /// [`Self::price`] for a mover that is not allied with the listed house,
-    /// past the land row.
-    fn enemy_price(
+    #[inline]
+    pub(super) fn price(
         &self,
         mover: &super::EntryMover<'_>,
         armed: impl FnOnce() -> bool,
     ) -> Option<u8> {
+        self.price_raw(
+            mover.infantry,
+            mover.id,
+            mover.speed_row,
+            || mover.tethered,
+            |house| !mover.asker_allies.is_allied(house),
+            || mover.mover_dir,
+            || (mover.crusher, mover.obj.omni_crusher),
+            armed,
+        )
+    }
+
+    /// [`Self::price_raw`] for a mover that is not allied with the listed
+    /// house, past the land row.
+    #[inline]
+    fn enemy_price_raw(
+        &self,
+        infantry: bool,
+        crusher: bool,
+        omni_crusher: bool,
+        armed: impl FnOnce() -> bool,
+    ) -> Option<u8> {
         let enemy = self.enemy;
-        if mover.infantry {
+        if infantry {
             if !armed() {
                 return Some(if enemy & Self::ENEMY_UNARMED_REFUSED != 0 {
                     7
@@ -394,14 +451,14 @@ impl GroundTraffic {
             }
             return Some((enemy & 7) as u8);
         }
-        let meets = match (mover.crusher, mover.obj.omni_crusher) {
+        let meets = match (crusher, omni_crusher) {
             (false, _) => Self::ENEMY_MEETS,
             (true, false) => Self::ENEMY_MEETS_CRUSHER,
             (true, true) => Self::ENEMY_MEETS_OMNI,
         };
         Some(if enemy & meets != 0 {
             if armed() { 5 } else { 7 }
-        } else if mover.crusher {
+        } else if crusher {
             ((enemy >> Self::ENEMY_PASSED_SHIFT) & 3) as u8
         } else {
             // A list it meets nothing in is wholly cloaked.
@@ -460,8 +517,11 @@ pub struct EntryFacts {
     /// Each real cell's ground (`2 * index`) and deck (`2 * index + 1`)
     /// code-2 chain ([`EntryFacts::code2_chain`]).
     chains: Vec<GenSlot<u64>>,
-    /// Ground lists share the chain lifetime, never the longer lifetime
-    /// of cell facts. A blocker can start moving without changing its cell.
+    /// Current even generation (>= 2) for `traffic`, reset on every
+    /// `sync_for_pass` / `reset_chains` so both parallel movement passes and
+    /// path batches share fresh single-pass ground traffic without ever seeing
+    /// stale motion state from an earlier pass.
+    traffic_generation: u32,
     traffic: Vec<GenSlot<GroundTraffic>>,
     sharing_traffic: bool,
 }
@@ -493,6 +553,7 @@ impl Default for EntryFacts {
             cells_entity_layout: 0,
             chains_generation: 2,
             chains: Vec::new(),
+            traffic_generation: 2,
             traffic: Vec::new(),
             sharing_traffic: false,
         }
@@ -560,11 +621,30 @@ impl EntryFacts {
         }
     }
 
+    fn bump_traffic_generation(&mut self) {
+        let next_gen = self.traffic_generation.wrapping_add(2);
+        if next_gen < 2 {
+            for slot in &mut self.traffic {
+                *slot.state.get_mut() = 0;
+            }
+            self.traffic_generation = 2;
+        } else {
+            self.traffic_generation = next_gen;
+        }
+    }
+
+    fn reset_traffic(&mut self, cells: usize) {
+        self.bump_traffic_generation();
+        self.traffic.resize_with(cells, GenSlot::new);
+        self.sharing_traffic = true;
+    }
+
     /// Forget every kept fact and fit the tables to `cells` real cells and
     /// `slots` entity slots, before a batch. Runs in O(1) via generation bump.
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn reset(&mut self, cells: usize, slots: usize) {
         self.sharing_traffic = false;
+        self.bump_traffic_generation();
         self.bump_cells_generation();
         self.bump_blockers_generation();
         self.cells_synced = false;
@@ -592,8 +672,8 @@ impl EntryFacts {
         binary_frame: u32,
         rules: &RuleSet,
     ) {
-        self.sharing_traffic = false;
         let cells_len = terrain.cells().len();
+        self.reset_traffic(cells_len);
         let slots_len = entities.slot_count();
         let entity_layout = entities.slot_layout_version();
         occupancy.sync_entity_slots(entities);
@@ -710,20 +790,17 @@ impl EntryFacts {
             for slot in &mut self.chains {
                 *slot.state.get_mut() = 0;
             }
-            for slot in &mut self.traffic {
-                *slot.state.get_mut() = 0;
-            }
             self.chains_generation = 2;
         } else {
             self.chains_generation = next_gen;
         }
         self.chains.resize_with(2 * cells, GenSlot::new);
-        self.traffic.resize_with(cells, GenSlot::new);
-        self.sharing_traffic = true;
+        self.reset_traffic(cells);
     }
 
-    /// The movement pass and standalone searches must not reuse a path
-    /// batch's traffic. Within a batch every reader sees the same list.
+    /// Per-pass shared ground-list pricing. Reset on every `sync_for_pass` and
+    /// `reset_chains` so movement passes and path batches each see one
+    /// consistent immutable snapshot and never reuse an earlier pass's traffic.
     #[inline]
     pub(super) fn ground_traffic(
         &self,
@@ -734,7 +811,7 @@ impl EntryFacts {
             return None;
         }
         let slot = &self.traffic[index];
-        let generation = self.chains_generation;
+        let generation = self.traffic_generation;
         if let Some(&known) = slot.get(generation) {
             return Some(known);
         }
@@ -745,6 +822,7 @@ impl EntryFacts {
 
     /// Real cell `index`'s facts, kept from this batch's first ask, lent to
     /// `see`: most asks read a few fields of them.
+    #[inline]
     pub(super) fn cell<R>(
         &self,
         index: usize,
@@ -812,6 +890,21 @@ impl EntryFacts {
             .get()
     }
 
+    #[cold]
+    #[inline(never)]
+    fn record_frame_sensitive(&self, slot_index: usize) {
+        let word = slot_index >> 6;
+        let mask = 1u64 << (slot_index & 63);
+        if let Some(atom) = self.frame_sensitive_slots.get(word)
+            && atom.load(Ordering::Relaxed) & mask == 0
+        {
+            atom.fetch_or(mask, Ordering::Relaxed);
+        }
+        if !self.frame_sensitive_any.load(Ordering::Relaxed) {
+            self.frame_sensitive_any.store(true, Ordering::Relaxed);
+        }
+    }
+
     /// Like [`Self::blocker`], returning a borrowed [`BlockerFactsRef`] so
     /// cached hits never load the cold `GameEntity` record or copy the
     /// 28-byte [`BlockerFacts`] struct.
@@ -833,16 +926,7 @@ impl EntryFacts {
         let facts = read()?;
         if let Some(stored) = slot.try_insert(ready, facts) {
             if facts.is_frame_sensitive() {
-                let word = slot_index >> 6;
-                let mask = 1u64 << (slot_index & 63);
-                if let Some(atom) = self.frame_sensitive_slots.get(word)
-                    && atom.load(Ordering::Relaxed) & mask == 0
-                {
-                    atom.fetch_or(mask, Ordering::Relaxed);
-                }
-                if !self.frame_sensitive_any.load(Ordering::Relaxed) {
-                    self.frame_sensitive_any.store(true, Ordering::Relaxed);
-                }
+                self.record_frame_sensitive(slot_index);
             }
             return Some(BlockerFactsRef::Ref(stored));
         }
@@ -1064,6 +1148,7 @@ impl CellFacts {
 
     /// Real cell `index` as the world holds it now. Reads no lookup, so it
     /// never stamps the shared Dummy.
+    #[inline(never)]
     pub(super) fn of(
         playfield_bounds: Option<PlayfieldBounds>,
         occupancy: &OccupancyGrid,
@@ -1228,6 +1313,7 @@ impl PlainCell {
     /// completely by [`PlainCell`] and never need full [`CellFacts`], avoiding
     /// ~70% of full-cell fills.
     #[allow(clippy::too_many_arguments)]
+    #[inline(never)]
     pub(super) fn of(
         playfield_bounds: Option<PlayfieldBounds>,
         occupancy: &OccupancyGrid,
@@ -1347,18 +1433,22 @@ impl PlainCell {
         )
     }
 
+    #[inline]
     pub(super) fn flat(self) -> bool {
         self.0 & Self::FLAT != 0
     }
 
+    #[inline]
     pub(super) fn empty(self) -> bool {
         self.0 & Self::EMPTY != 0
     }
 
+    #[inline]
     pub(super) fn wall_or_crate(self) -> bool {
         self.0 & Self::WALL_OR_CRATE != 0
     }
 
+    #[inline]
     pub(super) fn level(self) -> i8 {
         self.0 as u8 as i8
     }
@@ -1382,6 +1472,7 @@ impl PlainCell {
 
     /// Whether the land row `n` ([`Self::speed_row`]) is nonzero, when the
     /// cell has one ([`CellFacts::speed_costs`]).
+    #[inline]
     pub(super) fn row_nonzero(self, n: u32) -> Option<bool> {
         (self.0 >> (8 + n) & 1 != 0).then_some(self.0 >> (16 + n) & 1 != 0)
     }
@@ -1511,14 +1602,18 @@ impl BlockerFacts {
         if b.cloak().is_some_and(|s| s.is_fully_cloaked()) {
             flags |= Self::FLAG_FULLY_CLOAKED;
         }
-        if b.seldom.disguise.as_ref().is_some_and(|s| s.is_disguised()) {
+        if crush.category == EntityCategory::Infantry
+            && b.seldom.disguise.as_ref().is_some_and(|s| s.is_disguised())
+        {
             flags |= Self::FLAG_DISGUISED;
         }
-        if b.is_open_gate(mission) {
-            flags |= Self::FLAG_OPEN_GATE;
-        }
-        if b.bunker.occupant().is_some() {
-            flags |= Self::FLAG_BUNKER_OCCUPIED;
+        if crush.category == EntityCategory::Structure {
+            if b.is_open_gate(mission) {
+                flags |= Self::FLAG_OPEN_GATE;
+            }
+            if b.bunker.occupant().is_some() {
+                flags |= Self::FLAG_BUNKER_OCCUPIED;
+            }
         }
         if foot_occupation_enabled {
             flags |= Self::FLAG_FOOT_OCCUPATION;
@@ -1684,7 +1779,10 @@ impl Blocker<'_> {
     pub(super) fn disguised(&self) -> bool {
         match self {
             Self::Kept(facts) => facts.get().flag(BlockerFacts::FLAG_DISGUISED),
-            Self::Live(b, _, _, _) => b.seldom.disguise.as_ref().is_some_and(|s| s.is_disguised()),
+            Self::Live(b, _, _, _) => {
+                b.category() == EntityCategory::Infantry
+                    && b.seldom.disguise.as_ref().is_some_and(|s| s.is_disguised())
+            }
         }
     }
 
@@ -1692,7 +1790,9 @@ impl Blocker<'_> {
     pub(super) fn open_gate(&self) -> bool {
         match self {
             Self::Kept(facts) => facts.get().flag(BlockerFacts::FLAG_OPEN_GATE),
-            Self::Live(b, _, mission, _) => b.is_open_gate(**mission),
+            Self::Live(b, _, mission, _) => {
+                b.category() == EntityCategory::Structure && b.is_open_gate(**mission)
+            }
         }
     }
 
@@ -1700,7 +1800,9 @@ impl Blocker<'_> {
     pub(super) fn bunker_occupied(&self) -> bool {
         match self {
             Self::Kept(facts) => facts.get().flag(BlockerFacts::FLAG_BUNKER_OCCUPIED),
-            Self::Live(b, _, _, _) => b.bunker.occupant().is_some(),
+            Self::Live(b, _, _, _) => {
+                b.category() == EntityCategory::Structure && b.bunker.occupant().is_some()
+            }
         }
     }
 
@@ -2180,6 +2282,7 @@ mod tests {
         facts.reset_chains(1);
         assert_eq!(facts.ground_traffic(0, || None), Some(empty));
         facts.chains_generation = u32::MAX - 1;
+        facts.traffic_generation = u32::MAX - 1;
         facts.reset_chains(1);
         assert_eq!(facts.ground_traffic(0, || Some(occupied)), Some(occupied));
         facts.reset(1, 0);
@@ -2193,10 +2296,12 @@ mod tests {
         facts.blockers_generation = u32::MAX - 1;
         facts.chains_generation = u32::MAX - 1;
         facts.reset(4, 4);
+        facts.traffic_generation = u32::MAX - 1;
         facts.reset_chains(4);
         assert_eq!(facts.cells_generation, 2);
         assert_eq!(facts.blockers_generation, 2);
         assert_eq!(facts.chains_generation, 2);
+        assert_eq!(facts.traffic_generation, 2);
         facts.cell(0, || cell_facts(5), |_| ());
         facts.plain(0, || PlainCell(PlainCell::KNOWN | 5));
         facts.blocker(0, || blocker(1, 5));
@@ -2208,9 +2313,11 @@ mod tests {
         facts.blockers_generation = u32::MAX - 1;
         facts.chains_generation = u32::MAX - 1;
         facts.reset(4, 4);
+        facts.traffic_generation = u32::MAX - 1;
         facts.reset_chains(4);
         assert!(facts.cells[0].get(facts.cells_generation).is_none());
         assert!(facts.blockers[0].get(facts.blockers_generation).is_none());
+        assert!(facts.traffic[0].get(facts.traffic_generation).is_none());
         assert_eq!(
             facts.plain(0, || PlainCell(PlainCell::KNOWN | 9)),
             PlainCell(PlainCell::KNOWN | 9)
