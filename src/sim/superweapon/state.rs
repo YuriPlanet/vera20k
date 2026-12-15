@@ -115,12 +115,32 @@ impl ChronoScreenState {
 pub struct DropPodFlight {
     destination: Option<[i32; 3]>,
     out_of_map: bool,
+    /// The frame the pod locomotor began carrying the Foot. Phobos's Process
+    /// (`0x4B5B70`) counts from `ParalysisTimer.StartTime`; FootClass's
+    /// constructor (`0x004D33F6`) writes that field from the current frame,
+    /// and CreateWithDroppod constructs the Foot immediately before the first
+    /// Move_To, so VERA records the construction frame here.
+    #[serde(default)]
+    start_frame: u32,
 }
 
 impl DropPodFlight {
+    /// A pod that began carrying its Foot at `start_frame`.
+    pub fn starting_at(start_frame: u32) -> Self {
+        Self {
+            start_frame,
+            ..Self::default()
+        }
+    }
+
     /// The landing coordinate stored by Move_To, its Z the ground's.
     pub fn destination(&self) -> Option<DriveCoord> {
         self.destination.map(|[x, y, z]| DriveCoord { x, y, z })
+    }
+
+    /// Frames since the pod began carrying the Foot.
+    pub fn elapsed(&self, frame: u32) -> u32 {
+        frame.wrapping_sub(self.start_frame)
     }
 
     /// Whether the drop-pod entry point started outside the playfield.

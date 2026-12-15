@@ -229,7 +229,7 @@ impl HudFacts {
                                     rules,
                                     display.info_type,
                                     display.info_index,
-                                    at.observer_id,
+                                    at.player_viewer_id,
                                 )
                             })
                             .collect()
@@ -245,13 +245,16 @@ impl HudFacts {
             } else {
                 Vec::new()
             },
-            // Convenience Help's rows: captured only while it is on, and only
-            // for the observer's and its allies' objects, which alone draw them.
+            // Convenience Help's rows: captured only while it is on, for the
+            // viewer's and its allies' objects, or every object in an observer
+            // view.
             info: if at.status_rows
-                && at.observer_id.is_some_and(|viewer| {
-                    sim.house_alliances()
-                        .is_allied(sim.interner(), viewer, entity.owner())
-                }) {
+                && (at.observer_view
+                    || at.player_viewer_id.is_some_and(|viewer| {
+                        sim.house_alliances()
+                            .is_allied(sim.interner(), viewer, entity.owner())
+                    }))
+            {
                 StatusInfo::capture(entity, health, object, rules, at.binary_frame)
             } else {
                 StatusInfo::default()
@@ -593,13 +596,14 @@ fn health_strip_visibility(
         selected
             || (entity.category() != crate::map::entities::EntityCategory::Aircraft
                 && entity.place.flight_height <= -20
-                && player.is_some_and(|player| {
-                    sim.fog().has_sensor_for_house(
-                        player,
-                        entity.position.rx(),
-                        entity.position.ry(),
-                    )
-                }))
+                && (sim.session().is_observer_view()
+                    || player.is_some_and(|player| {
+                        sim.fog().has_sensor_for_house(
+                            player,
+                            entity.position.rx(),
+                            entity.position.ry(),
+                        )
+                    })))
     } else {
         selected
     };
@@ -692,7 +696,10 @@ pub(crate) fn upgrade_symbols_admitted(
     local_owner: Option<&str>,
     ignore_visibility: bool,
 ) -> bool {
-    let local_owner_id = local_owner.and_then(|name| sim.interner().get(name));
+    let observer_view = sim.session().is_observer_view();
+    let local_owner_id = (!observer_view)
+        .then(|| local_owner.and_then(|name| sim.interner().get(name)))
+        .flatten();
     if entity.sinking.is_active()
         || entity.passenger_role.is_inside_transport()
         || entity.in_tube
@@ -703,7 +710,7 @@ pub(crate) fn upgrade_symbols_admitted(
         return false;
     }
     local_owner_id
-        .filter(|viewer| !ignore_visibility && *viewer != entity.owner())
+        .filter(|viewer| !ignore_visibility && !observer_view && *viewer != entity.owner())
         .is_none_or(|viewer| {
             sim.fog().shows_objects_to(
                 viewer,
@@ -731,7 +738,7 @@ fn admitted_techno_observer(
         entity,
         local_owner_id,
         sim.fog(),
-        sim.viewer_is_defeated(local_owner_id),
+        sim.session().is_observer_view() || sim.viewer_is_defeated(local_owner_id),
         sim.session().binary_frame(),
         0,
         observer,
@@ -773,8 +780,11 @@ pub(crate) fn module_status_anchor(
     } else {
         entity.type_ref()
     };
-    admitted_techno_observer(sim, entity, player)?;
-    if let Some(viewer) = player.filter(|viewer| !ignore_visibility && *viewer != entity.owner()) {
+    let observer_view = sim.session().is_observer_view();
+    admitted_techno_observer(sim, entity, (!observer_view).then_some(player).flatten())?;
+    if let Some(viewer) = player
+        .filter(|viewer| !ignore_visibility && !observer_view && *viewer != entity.owner())
+    {
         if !sim.fog().shows_objects_to(
             viewer,
             entity.position.rx(),
@@ -1307,13 +1317,15 @@ pub(crate) fn build_building_status_render_instances(
         // building the player cannot see draws none: a timer over the shroud
         // would give away a silo scouting has not found. The lines were
         // captured with the frame, so this pass reads no simulation state.
-        let visible = sim.fog().shows_objects_to(
-            current_house_id,
-            entity.position.rx(),
-            entity.position.ry(),
-            sim.effective_fog_of_war(Some(current_house_id)),
-            sim.resolved_terrain(),
-        );
+        let observer_view = sim.session().is_observer_view();
+        let visible = observer_view
+            || sim.fog().shows_objects_to(
+                current_house_id,
+                entity.position.rx(),
+                entity.position.ry(),
+                sim.effective_fog_of_war(Some(current_house_id)),
+                sim.resolved_terrain(),
+            );
         let lines: &[crate::sim::superweapon::SuperChargeLine] =
             if superweapon_building_timers && visible && super_shift.is_some() {
                 entity.hud.super_charges()
@@ -1322,11 +1334,9 @@ pub(crate) fn build_building_status_render_instances(
             };
         // VERA's convenience status rows (reload, building repair): the same
         // frozen capture, gated by ConvenienceHelp, drawn for every visible friendly
-        // building like the Super lines. `allied` is true for the local house
-        // as well as allies, so an enemy's row is never shown. Not restricted
-        // to the selected building.
+        // building (and every building in Observer Mode) like the Super lines.
         let info_lines: Vec<String> =
-            if convenience_help && allied && visible && info_shift.is_some() {
+            if convenience_help && (allied || observer_view) && visible && info_shift.is_some() {
                 entity.hud.info_lines().collect()
             } else {
                 Vec::new()
@@ -2451,15 +2461,20 @@ fn repair_wrench_admitted(
     let ares_form = rules.is_some_and(RuleSet::ares_form);
     let repairing = entity.category() == EntityCategory::Structure && entity.repairing.is_on();
     if ares_form {
+        let observer = sim.session().is_observer_view()
+            || local_owner
+                .and_then(|name| sim.interner().get(name))
+                .is_none_or(|viewer| sim.session().is_observer_house(viewer));
         repairing
             && !entity.is_warped_out()
             && !entity.is_warping_in()
-            && (local_owner
-                .and_then(|name| sim.interner().get(name))
-                .is_none_or(|viewer| {
-                    sim.house_alliances()
-                        .is_allied(sim.interner(), viewer, entity.owner())
-                })
+            && (observer
+                || local_owner
+                    .and_then(|name| sim.interner().get(name))
+                    .is_none_or(|viewer| {
+                        sim.house_alliances()
+                            .is_allied(sim.interner(), viewer, entity.owner())
+                    })
                 || (entity.cloak.as_ref().is_none_or(|cloak| cloak.state() == 0)
                     && rules.is_none_or(RuleSet::ares_enemy_wrench)))
     } else {
@@ -2467,21 +2482,12 @@ fn repair_wrench_admitted(
     }
 }
 
-/// Ares TechnoClass_DrawExtras_PowerOff (10049FE0, hook 0x6F526C): the
-/// POWEROFF.SHP marker over a building whose last power toggle switched it
-/// off (BuildingExt `TogglePower_HasPower` +0x51, written by GoOffline
-/// `0x452393` and GoOnline `0x452287`), shown when its owner is the player's
-/// (HouseClass::IsHumanPlayer `0x50B6F0`) or the player is an observer.
+/// Ares power-off marker over a building whose last power toggle switched it
+/// off, shown for the local player's buildings or in any observer view.
 fn power_off_marker_admitted(sim: &crate::sim::world::Simulation, entity: &ObjectRecord) -> bool {
-    let session = sim.session();
     entity.category() == EntityCategory::Structure
         && entity.hud.toggled_off()
-        && (sim.house_is_human_player(entity.owner())
-            || session.watcher_observes()
-            || session.replay_observer()
-            || session
-                .current_house()
-                .is_some_and(|player| session.is_observer_house(player)))
+        && (sim.house_is_human_player(entity.owner()) || sim.session().is_observer_view())
 }
 
 /// The Ares hook's frame for both markers (10049FE0): the shape's own frame
@@ -2540,9 +2546,12 @@ pub(crate) fn techno_extras_for_parent(
     // admission. Both use the existing per-parent MOUSEPAL N1 material; the
     // clock's886FA0 clip is the tactical viewport, not a sprite's body bounds.
     // `local_owner` is the frame's local player, whom `hud` answers for.
+    let observer_view = sim.session().is_observer_view();
     let bomb = entity.hud.bomb();
     let bomb_visible = bomb.is_some_and(|bomb| {
-        viewport.ignore_visibility || (local_owner.is_some() && bomb.seen_by_observer)
+        viewport.ignore_visibility
+            || observer_view
+            || (local_owner.is_some() && bomb.seen_by_observer)
     });
     let repairing = repair_wrench_admitted(sim, entity, rules, local_owner);
     // Ares 10049FE0 replaces the wrench block (hook 0x6F526C, resuming at
@@ -2767,12 +2776,13 @@ pub(crate) fn techno_extras_for_parent(
             strip.rank_insignia = strip.rank.is_some().then_some(insignia).flatten();
         }
     }
+    let player_viewer_id = (!observer_view).then_some(observer_id).flatten();
     let widened = health_strip_widened(
         sim,
         entity,
         health_bars,
         object.is_some_and(|object| entity.health.is_full(object.strength)),
-        observer_id,
+        player_viewer_id,
         viewport.ignore_visibility,
     );
     let permanent = object.is_some_and(|object| object.health_bar_permanent());
@@ -2780,7 +2790,7 @@ pub(crate) fn techno_extras_for_parent(
         sim,
         entity,
         hovered_id,
-        observer_id,
+        player_viewer_id,
         widened,
         permanent,
         ares,
@@ -4787,5 +4797,105 @@ mod tests {
         sim.set_replay_observer(false);
         assert!(!super::ares_insignia_visible(&sim, owner, Some(enemy), false));
         assert!(!super::power_off_marker_admitted(&sim, record));
+    }
+
+    #[test]
+    fn observer_views_reveal_cloaked_enemy_units_and_repair_wrenches() {
+        use crate::app::presentation::frame::PresentationFrame;
+        use crate::rules::ruleset::RuleSet;
+
+        let ini_text = "[General]\nAres=yes\nEnemyWrench=no\n\
+             [BuildingTypes]\n0=PLANT\n\
+             [VehicleTypes]\n0=SUB\n\
+             [PLANT]\nStrength=200\n\
+             [SUB]\nStrength=100\nCloakable=yes\n";
+        let _ares = crate::rules::ares_switch::read_ares_way(true);
+        let rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(ini_text))
+            .expect("observer cloak/wrench rules");
+        let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0xBEEF);
+        let building = sim
+            .spawn_object("PLANT", "Americans", 8, 8, 0, &rules)
+            .expect("building placement");
+        let sub = sim
+            .spawn_object("SUB", "Americans", 10, 10, 0, &rules)
+            .expect("sub placement");
+        sim.entities_mut_for_test()
+            .get_mut(building)
+            .expect("building")
+            .building
+            .repairing
+            .set_for_test(true);
+        let mut cloak = crate::sim::cloak_disguise::CloakRuntime::new(0);
+        cloak.set_state_for_test(2);
+        sim.entities_mut_for_test()
+            .get_mut(sub)
+            .expect("sub")
+            .set_cloak_for_test(Some(Box::new(cloak)));
+
+        let enemy = sim.interner().get("Russians").expect("enemy house");
+        sim.houses_mut_for_test()
+            .get_mut(&enemy)
+            .expect("enemy house")
+            .set_is_human_for_test(true);
+        sim.session_mut_for_test()
+            .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Wol);
+        sim.session_mut_for_test()
+            .set_current_house_for_test(Some(enemy));
+        sim.install_watcher();
+
+        // Following an enemy player hides unsensed cloaked units (5) and
+        // EnemyWrench=no repair wrenches.
+        let frame = PresentationFrame::of_test(&sim, &rules);
+        assert_eq!(frame.object(sub).expect("sub").seen.visual_character, 5);
+        assert!(!super::repair_wrench_admitted(
+            &sim,
+            frame.object(building).expect("building"),
+            Some(&rules),
+            Some("Russians"),
+        ));
+
+        // Live-watch Observer Mode reveals cloaked units as translucent (3)
+        // and admits enemy repair wrenches.
+        assert!(sim.observe());
+        let frame = PresentationFrame::of_test(&sim, &rules);
+        assert_eq!(frame.object(sub).expect("sub").seen.visual_character, 3);
+        assert!(super::repair_wrench_admitted(
+            &sim,
+            frame.object(building).expect("building"),
+            Some(&rules),
+            Some("Russians"),
+        ));
+
+        // Replay Observer Mode matches live-watch Observer Mode.
+        assert!(sim.follow_house(enemy));
+        sim.set_replay_observer(true);
+        let frame = PresentationFrame::of_test(&sim, &rules);
+        assert_eq!(frame.object(sub).expect("sub").seen.visual_character, 3);
+        assert!(super::repair_wrench_admitted(
+            &sim,
+            frame.object(building).expect("building"),
+            Some(&rules),
+            Some("Russians"),
+        ));
+        sim.set_replay_observer(false);
+
+        // Seated multiplayer observer house reveals cloaked units and wrenches
+        // even though it owns no sensors of its own.
+        let obs = sim.intern("Observer");
+        sim.register_house(crate::sim::house_state::HouseState::new(
+            obs, 2, None, true, 0, 10,
+        ));
+        sim.session_mut_for_test()
+            .install_observer_houses_for_test(vec![obs]);
+        sim.session_mut_for_test()
+            .set_current_house_for_test(Some(obs));
+        let frame = PresentationFrame::of_test(&sim, &rules);
+        assert_eq!(frame.object(sub).expect("sub").seen.visual_character, 3);
+        assert!(super::repair_wrench_admitted(
+            &sim,
+            frame.object(building).expect("building"),
+            Some(&rules),
+            Some("Observer"),
+        ));
     }
 }

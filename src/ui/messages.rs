@@ -63,6 +63,17 @@ pub enum NoticeSlot {
     Replay,
 }
 
+/// How a [`NoticeSlot`] responds to state changes in [`MessageList::show_notice_with_cadence`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoticeCadence {
+    /// Wait [`NOTICE_SETTLE_MS`] before showing or changing text (default).
+    Settled,
+    /// Live progress notice (e.g. fast-forward catch-up percentage/clock):
+    /// updates in place without resetting its settle timer, appears immediately
+    /// when `immediate` is true, and clears immediately when catch-up ends.
+    LiveProgress { immediate: bool },
+}
+
 /// One [`NoticeSlot`]: the text the list shows, or showed until its rows
 /// expired, and the text its state asks for, since when.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -70,6 +81,8 @@ struct NoticeState {
     shown: Option<String>,
     wanted: Option<String>,
     wanted_since_ms: u64,
+    wanted_live_progress: bool,
+    shown_live_progress: bool,
 }
 
 /// One live message row.
@@ -478,18 +491,45 @@ impl MessageList {
         now_ms: u64,
         measure: &dyn Fn(&str) -> i32,
     ) {
+        self.show_notice_with_cadence(slot, post, NoticeCadence::Settled, now_ms, measure);
+    }
+
+    /// Like [`Self::show_notice`], with explicit [`NoticeCadence`] so live
+    /// catch-up progress can appear, update in place, and clear cleanly without
+    /// waiting a full second on every percentage tick.
+    pub fn show_notice_with_cadence(
+        &mut self,
+        slot: NoticeSlot,
+        post: Option<&MessagePost>,
+        cadence: NoticeCadence,
+        now_ms: u64,
+        measure: &dyn Fn(&str) -> i32,
+    ) {
         let notice = &mut self.notices[slot as usize];
         let wanted = post.map(|post| post.text);
-        if notice.wanted.as_deref() != wanted {
+        let live_progress = matches!(cadence, NoticeCadence::LiveProgress { .. }) && post.is_some();
+        let immediate = match cadence {
+            NoticeCadence::LiveProgress { immediate } => {
+                post.is_some() && (immediate || notice.shown_live_progress)
+            }
+            NoticeCadence::Settled => post.is_none() && notice.shown_live_progress,
+        };
+        if notice.wanted.as_deref() != wanted || notice.wanted_live_progress != live_progress {
+            let keep_settle_timer = live_progress && notice.wanted_live_progress;
             notice.wanted = wanted.map(str::to_owned);
-            notice.wanted_since_ms = now_ms;
+            notice.wanted_live_progress = live_progress;
+            if !keep_settle_timer {
+                notice.wanted_since_ms = now_ms;
+            }
         }
-        if notice.shown.as_deref() == wanted
-            || now_ms.saturating_sub(notice.wanted_since_ms) < NOTICE_SETTLE_MS
-        {
+        if notice.shown.as_deref() == wanted {
+            return;
+        }
+        if !immediate && now_ms.saturating_sub(notice.wanted_since_ms) < NOTICE_SETTLE_MS {
             return;
         }
         notice.shown = notice.wanted.clone();
+        notice.shown_live_progress = live_progress;
         self.messages.retain(|message| message.notice != Some(slot));
         self.restack();
         if let Some(post) = post {
@@ -945,5 +985,102 @@ mod tests {
         assert!(o.play_sound, "the sound does not depend on the gate");
         assert_eq!(l.advance_reveal(100), 0);
         assert_eq!(l.messages()[0].reveal_count(), 0, "drawn whole");
+    }
+
+    #[test]
+    fn live_progress_notice_updates_in_place_and_clears_immediately() {
+        let mut l = list(6, 1_000);
+        let p0 = post(None, "Catching up - 0% (00:00 / 05:00)", None, true);
+        l.show_notice_with_cadence(
+            NoticeSlot::Network,
+            Some(&p0),
+            NoticeCadence::LiveProgress { immediate: true },
+            100,
+            &mono,
+        );
+        assert_eq!(l.messages().len(), 1);
+        assert_eq!(l.messages()[0].text, p0.text);
+
+        // Progress ticks update immediately even inside the 1 s settle window
+        // and even once `immediate` drops to false for the final seconds.
+        let p99 = post(None, "Catching up - 99% (04:58 / 05:00)", None, true);
+        l.show_notice_with_cadence(
+            NoticeSlot::Network,
+            Some(&p99),
+            NoticeCadence::LiveProgress { immediate: false },
+            220,
+            &mono,
+        );
+        assert_eq!(l.messages().len(), 1);
+        assert_eq!(l.messages()[0].text, p99.text);
+
+        // Reaching live clears immediately without lingering for NOTICE_SETTLE_MS.
+        l.show_notice_with_cadence(
+            NoticeSlot::Network,
+            None,
+            NoticeCadence::Settled,
+            260,
+            &mono,
+        );
+        assert!(l.messages().is_empty());
+
+        // Brief non-immediate progress jitter waits NOTICE_SETTLE_MS without
+        // resetting its settle timer when the percentage text ticks.
+        let j1 = post(None, "Catching up - 95% (05:01 / 05:03)", None, true);
+        let j2 = post(None, "Catching up - 96% (05:02 / 05:03)", None, true);
+        l.show_notice_with_cadence(
+            NoticeSlot::Network,
+            Some(&j1),
+            NoticeCadence::LiveProgress { immediate: false },
+            1_000,
+            &mono,
+        );
+        assert!(l.messages().is_empty());
+        l.show_notice_with_cadence(
+            NoticeSlot::Network,
+            Some(&j2),
+            NoticeCadence::LiveProgress { immediate: false },
+            1_500,
+            &mono,
+        );
+        assert!(l.messages().is_empty());
+        l.show_notice_with_cadence(
+            NoticeSlot::Network,
+            Some(&j2),
+            NoticeCadence::LiveProgress { immediate: false },
+            2_000,
+            &mono,
+        );
+        assert_eq!(l.messages().len(), 1);
+        assert_eq!(l.messages()[0].text, j2.text);
+
+        // Switching from LiveProgress to Settled (e.g. Reconnecting) keeps the
+        // 1 s settle hysteresis, while switching back to immediate LiveProgress
+        // updates right away.
+        let reconnecting = post(None, "Reconnecting...", None, true);
+        l.show_notice_with_cadence(
+            NoticeSlot::Network,
+            Some(&reconnecting),
+            NoticeCadence::Settled,
+            2_200,
+            &mono,
+        );
+        assert_eq!(l.messages()[0].text, j2.text);
+        l.show_notice_with_cadence(
+            NoticeSlot::Network,
+            Some(&reconnecting),
+            NoticeCadence::Settled,
+            3_200,
+            &mono,
+        );
+        assert_eq!(l.messages()[0].text, reconnecting.text);
+        l.show_notice_with_cadence(
+            NoticeSlot::Network,
+            Some(&p0),
+            NoticeCadence::LiveProgress { immediate: true },
+            3_250,
+            &mono,
+        );
+        assert_eq!(l.messages()[0].text, p0.text);
     }
 }

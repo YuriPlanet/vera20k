@@ -1897,6 +1897,12 @@ impl ScenarioSession {
         self.view.watching = true;
     }
 
+    /// Whether this local session is watching a live match as a drop-in
+    /// spectator (either in Observer Mode or following a player's sidebar).
+    pub fn is_watching(&self) -> bool {
+        self.view.watching
+    }
+
     /// VERA watching: the watcher shows the observer's sidebar.
     pub fn watcher_observes(&self) -> bool {
         self.view.observer_sidebar
@@ -1910,6 +1916,27 @@ impl ScenarioSession {
     /// Whether the app is showing this replay through its observer view.
     pub fn replay_observer(&self) -> bool {
         self.view.replay_observer
+    }
+
+    /// Whether the local view is an all-seeing observer view: live watch in
+    /// Observer Mode, replay in Observer Mode, or a seated multiplayer
+    /// observer house.
+    pub fn is_observer_view(&self) -> bool {
+        self.watcher_observes()
+            || self.replay_observer()
+            || self
+                .current_house()
+                .is_some_and(|house| self.is_observer_house(house))
+    }
+
+    /// The playing house the local view represents, or `None` while in any
+    /// observer view (`watcher_observes`, `replay_observer`, or a seated
+    /// observer house).
+    pub fn active_player_view_house(&self) -> Option<InternedId> {
+        (!self.watcher_observes() && !self.replay_observer())
+            .then(|| self.current_house())
+            .flatten()
+            .filter(|&house| !self.is_observer_house(house))
     }
 
     pub(crate) fn enter_replay_observer_view(&mut self) {

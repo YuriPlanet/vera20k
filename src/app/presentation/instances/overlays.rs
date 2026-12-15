@@ -1905,7 +1905,9 @@ pub(crate) fn build_weapon_wave_instances(
     else {
         return;
     };
-    let observer = crate::app::input::commands::preferred_local_owner(&match_state.sim_runtime)
+    let observer = (!sim.session().is_observer_view())
+        .then(|| crate::app::input::commands::preferred_local_owner(&match_state.sim_runtime))
+        .flatten()
         .as_deref()
         .and_then(|owner| sim.interner().get(owner));
     let camera = [match_state.input.camera_x(), match_state.input.camera_y()]

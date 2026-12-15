@@ -586,6 +586,10 @@ pub struct ProcessedType {
     /// existing pointer on empty input, else stores the Weapon factory result.
     #[serde(default)]
     pub(super) airburst_weapon: Option<String>,
+    /// Phobos `DroppodTypeClass` values, created for every non-Building
+    /// TechnoType and read after the stock body.
+    #[serde(default)]
+    pub(super) phobos_drop_pod: crate::rules::object_type::PhobosDropPod,
 }
 
 /// The ObjectType `Image` and TechnoType pointer fields each reached ReadINI
@@ -1149,6 +1153,7 @@ impl ProcessedType {
             tiberium_debris: Vec::new(),
             tiberium_image: Default::default(),
             tiberium_ext: Default::default(),
+            phobos_drop_pod: Default::default(),
             country_side_index: -1,
             country_parent: String::new(),
             country_veterancy: CountryVeterancyState::default(),

@@ -37,8 +37,14 @@ pub(crate) struct Capture<'a> {
     /// The local player drawing reads the frame for, by name and id.
     pub(crate) observer: Option<&'a str>,
     pub(crate) observer_id: Option<InternedId>,
-    /// `Simulation::effective_fog_of_war` for `observer_id`, hoisted once per
-    /// frame capture.
+    /// Whether this capture is rendered from an observer view (live watch in
+    /// Observer Mode, replay in Observer Mode, or a seated observer house).
+    pub(crate) observer_view: bool,
+    /// The playing house the view belongs to, or `None` in any observer view.
+    pub(crate) player_viewer_id: Option<InternedId>,
+    pub(crate) player_viewer: Option<&'a str>,
+    /// `Simulation::effective_fog_of_war` for `player_viewer_id`, hoisted once
+    /// per frame capture.
     pub(crate) observer_fog_of_war: bool,
     /// The object types the local sidebar asks
     /// ([`crate::app::sidebar_projection::SidebarTypes`]).
@@ -458,6 +464,9 @@ pub(crate) struct Place {
     pub(crate) world_z_leptons: i32,
     /// `sim::movement::air_movement::queried_flight_height`.
     pub(crate) flight_height: i32,
+    /// The Foot is riding a DropPod locomotor
+    /// (`GameEntity::ares_drop_pod`), whose draw is the pod SHP.
+    pub(crate) on_drop_pod: bool,
     /// `sim::movement::air_movement::aircraft_landing_base`.
     pub(crate) landing_base: i32,
     /// `sim::movement::hover::hover_draw_slope` with the pose's rocking angles.
@@ -660,6 +669,8 @@ impl Place {
                 status.on_bridge(),
                 at.cells.as_ref(),
             ),
+            on_drop_pod: entity.category() == EntityCategory::Infantry
+                && entity.ares_drop_pod().is_some(),
             landing_base: crate::sim::movement::air_movement::aircraft_landing_base(
                 entity,
                 sim.entities(),
@@ -762,14 +773,14 @@ impl Seen {
         let observer = crate::app::presentation::instances::observer_draw_context(
             sim.client_world(),
             entity,
-            at.observer,
-            at.observer_id,
+            at.player_viewer,
+            at.player_viewer_id,
             Some(rules),
         );
         let visual_character = entity.visual_character(
             observer.cloaking_stages,
             observer.invisible,
-            entity.seldom.discovery.owned_by_current_house(),
+            !at.observer_view && entity.seldom.discovery.owned_by_current_house(),
             crate::sim::cloak_disguise::VisualCharacterQuery::screen(
                 true,
                 observer.observer_present,
@@ -795,8 +806,9 @@ impl Seen {
                 sim.interner(),
             )
         };
-        let translucent_fog_concealed = !observer.owner_is_allied
-            && at.observer_id.is_some_and(|viewer| {
+        let translucent_fog_concealed = !at.observer_view
+            && !observer.owner_is_allied
+            && at.player_viewer_id.is_some_and(|viewer| {
                 crate::app::match_runtime::tactical_queries::translucent_fog_conceals_hostile_entity(
                     sim,
                     viewer,
@@ -807,8 +819,8 @@ impl Seen {
         Self {
             observer,
             visual_character,
-            disguised_to_observer: at.observer_id.is_some_and(disguised_to),
-            disguise_hides_house: at.observer_id.is_some_and(hides_house),
+            disguised_to_observer: at.player_viewer_id.is_some_and(disguised_to),
+            disguise_hides_house: at.player_viewer_id.is_some_and(hides_house),
             translucent_fog_concealed,
         }
     }
@@ -1670,14 +1682,20 @@ impl PresentationFrame {
         let sim = &runtime.simulation;
         let observer_id = sim.session().current_house();
         let observer = observer_id.map(|id| sim.interner().resolve(id));
+        let observer_view = sim.session().is_observer_view();
+        let player_viewer_id = sim.session().active_player_view_house();
+        let player_viewer = player_viewer_id.map(|id| sim.interner().resolve(id));
         let observer_fog_of_war =
-            observer_id.is_some_and(|viewer| sim.effective_fog_of_war(Some(viewer)));
+            player_viewer_id.is_some_and(|viewer| sim.effective_fog_of_war(Some(viewer)));
         let at = Capture {
             runtime,
             sim,
             binary_frame: sim.session().binary_frame(),
             observer,
             observer_id,
+            observer_view,
+            player_viewer_id,
+            player_viewer,
             observer_fog_of_war,
             sidebar_types,
             status_rows,
@@ -1688,7 +1706,7 @@ impl PresentationFrame {
             cells: sim
                 .resolved_terrain()
                 .map(crate::map::resolved_terrain::NativeCellQuery::isolated),
-            psychic: sim.session().current_house().and_then(|viewer| {
+            psychic: player_viewer_id.and_then(|viewer| {
                 let sites: Vec<_> = sim
                     .psychic_detection_sites(viewer, &runtime.resources.rules)
                     .collect();

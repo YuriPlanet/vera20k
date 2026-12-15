@@ -680,8 +680,10 @@ fn engine_per_client_reads_have_pinned_callers() {
                 ("sim/production/production_tech.rs", 1),
                 ("sim/scenario_bootstrap.rs", 3),
                 ("sim/scenario_bootstrap/launch_houses.rs", 2),
-                // Local identity owner, legacy restoration and its accessor.
-                ("sim/scenario_session.rs", 4),
+                // Local identity owner, legacy restoration, accessor, and
+                // observer-view presentation helpers (`is_observer_view`,
+                // `active_player_view_house`).
+                ("sim/scenario_session.rs", 6),
                 // Cheat input reads the local player only in offline skirmish.
                 ("sim/skirmish_cheats.rs", 1),
                 ("sim/snapshot/simulation_restore.rs", 2),
@@ -756,7 +758,9 @@ fn engine_per_client_reads_have_pinned_callers() {
                 // A client module's message from an observer is dropped;
                 // each peer holds the same observer list from the room.
                 ("sim/ext_modules/messages.rs", 1),
-                ("sim/scenario_session.rs", 1),
+                // Accessor plus observer-view presentation helpers
+                // (`is_observer_view`, `active_player_view_house`).
+                ("sim/scenario_session.rs", 3),
                 ("sim/score.rs", 1),
                 // The same offline command refuses a local observer.
                 ("sim/skirmish_cheats.rs", 1),

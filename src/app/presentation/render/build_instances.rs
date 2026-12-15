@@ -535,7 +535,11 @@ pub(super) fn build_world_instances(
                 match_state.match_presentation.sidebar_layout_spec(),
                 settings,
             );
-            let local_owner = crate::app::input::commands::preferred_local_owner_name(match_state.sim_runtime)
+            let local_owner = (!runtime.simulation.session().is_observer_view())
+                .then(|| {
+                    crate::app::input::commands::preferred_local_owner_name(match_state.sim_runtime)
+                })
+                .flatten()
                 .and_then(|name| runtime.simulation.interner().get(&name));
             instances::DisplayEffectInputs {
                 unit_motion: Some(presentation.effects().unit_motion()),
@@ -798,13 +802,14 @@ pub(super) fn build_world_instances(
                 // health-bar visibility admission the pips already passed.
                 // Only the local house and its allies: an enemy's row is
                 // never drawn, even when its body is in view.
-                let viewer_allied = local_owner.as_deref().is_some_and(|viewer| {
-                    crate::map::houses::is_allied_with(
-                        sim.house_alliances().as_map(),
-                        viewer,
-                        sim.interner().resolve(entity.owner()),
-                    )
-                });
+                let viewer_allied = sim.session().is_observer_view()
+                    || local_owner.as_deref().is_some_and(|viewer| {
+                        crate::map::houses::is_allied_with(
+                            sim.house_alliances().as_map(),
+                            viewer,
+                            sim.interner().resolve(entity.owner()),
+                        )
+                    });
                 // Buildings' convenience rows (repair/reload) are drawn once
                 // by build_building_status_instances, which owns the building
                 // status anchor. Drawing them here as well produced two repair
@@ -1476,9 +1481,13 @@ pub(super) fn update_minimap(
             // production transaction includes composition, queue upload, and
             // only then the acknowledgement of the minimap's own backlog.
             let view = runtime.view();
-            let viewer = local_owner.and_then(|owner| view.interner().get(owner));
-            let effective_fog_of_war =
-                view.effective_fog_of_war(viewer.or_else(|| view.session().current_house()));
+            let viewer = (!view.session().is_observer_view())
+                .then_some(local_owner)
+                .flatten()
+                .and_then(|owner| view.interner().get(owner));
+            let effective_fog_of_war = view.effective_fog_of_war(
+                viewer.or_else(|| view.session().active_player_view_house()),
+            );
             Ok::<_, std::convert::Infallible>(
                 minimap.update_unit_dots(
                     renderer.gpu.device(),

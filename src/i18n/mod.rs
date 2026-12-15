@@ -1646,6 +1646,20 @@ mod tests {
         );
     }
 
+    /// The ordered-start action says it assigns the AI starts in order, not
+    /// just that it fills seats with AI.
+    #[test]
+    fn ordered_ai_starts_says_assign_in_order() {
+        let english = language("en", shipped::FILES[0].1);
+        assert_eq!(
+            english
+                .strings
+                .get("VERA:AISTARTSINORDER")
+                .map(String::as_str),
+            Some("Assign AI starts in order")
+        );
+    }
+
     /// A value is never read for names: a player called `{count}` keeps the
     /// name, and a name with no value stays as it is, or leaves no text where
     /// every name needs one. A `{` with no `}` is text.

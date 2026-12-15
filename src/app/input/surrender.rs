@@ -33,7 +33,12 @@ pub enum SurrenderButton {
 /// immediately without self-destructing; an already finished house returns to
 /// gameplay; otherwise open the surrender confirmation box.
 pub fn open_outcome(lan_observer: bool, sim_runtime: &SimHost) -> ModalOutcome {
-    if lan_observer {
+    let observer_or_watcher = lan_observer
+        || sim_runtime.runtime().is_some_and(|rt| {
+            let session = rt.simulation.session();
+            session.is_watching() || session.is_observer_view()
+        });
+    if observer_or_watcher {
         return ModalOutcome::LeaveMatch { destruct: false };
     }
     let finished = sim_runtime

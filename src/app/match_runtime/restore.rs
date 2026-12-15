@@ -462,7 +462,7 @@ pub(crate) fn commit_prepared_load(
     );
     // Apply after the incoming local view, so lock cleanup cannot be undone
     // by the saved targeting/cursor projection.
-    super::sim_tick_driver::apply_trigger_effects(state, &pause_effects);
+    super::sim_tick_driver::apply_trigger_effects(state, &pause_effects, false);
     // A save carries no client module (RFC 0001 section 10): the restored
     // match reads the mod's and the map's again and installs them as a new
     // match does; `client_on_start` comes with its first frame.

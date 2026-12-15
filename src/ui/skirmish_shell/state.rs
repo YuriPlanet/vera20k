@@ -59,7 +59,7 @@ pub use saved_seed_browser::{
 pub use saved_setup::{SkirmishSavedSetup, SkirmishSetupComputer, SkirmishSetupSeat};
 pub use team_menus::{
     MenuPick, apply_seat_action, apply_team_colors, apply_team_preset, apply_team_starts,
-    balance_teams_by_strength, team_start_seats,
+    balance_teams_by_strength, fill_computer_starts, team_start_seats,
 };
 pub use team_starts::starts_by_team;
 pub use trackbars::SkirmishTrackbarBounds;

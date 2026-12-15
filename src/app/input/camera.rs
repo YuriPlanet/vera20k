@@ -1874,6 +1874,10 @@ pub fn commit_camera_scroll(
         )
     });
     *input.pending_camera_scroll_mut() = pending;
+    let (dx, dy) = (point.0 - current.0, point.1 - current.1);
+    if dx != 0.0 || dy != 0.0 {
+        input.offset_zoom_anchor_world(dx, dy);
+    }
     input.set_camera_position(point.0, point.1);
 }
 
@@ -1933,6 +1937,10 @@ pub fn advance_camera_ai(
         },
     );
     *input.pending_camera_scroll_mut() = pending;
+    let (dx, dy) = (point.0 - current.0, point.1 - current.1);
+    if dx != 0.0 || dy != 0.0 {
+        input.offset_zoom_anchor_world(dx, dy);
+    }
     input.set_camera_position(point.0, point.1);
 }
 

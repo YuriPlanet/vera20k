@@ -785,13 +785,16 @@ impl MinimapRenderer {
                     // Radar655F48 asks the disguise's house, and with it
                     // whether the owner allies the observer, only of a
                     // disguised object.
+                    // In an observer view (full visibility with no player
+                    // owner), show disguised units in their real owner's color.
                     let owner_allied_with_observer = disguised
-                        && local_owner.is_some_and(|observer| {
-                            entity.owner() == observer
-                                || interner.is_some_and(|interner| {
-                                    alliances.is_allied(interner, entity.owner(), observer)
-                                })
-                        });
+                        && ((full_visibility && local_owner.is_none())
+                            || local_owner.is_some_and(|observer| {
+                                entity.owner() == observer
+                                    || interner.is_some_and(|interner| {
+                                        alliances.is_allied(interner, entity.owner(), observer)
+                                    })
+                            }));
                     let color = radar_entity_owner_color(
                         entity,
                         interner,

@@ -1410,7 +1410,7 @@ impl MatchState {
             return;
         };
         let sim = &runtime.simulation;
-        let local = if sim.session().replay_observer() || sim.session().watcher_observes() {
+        let local = if sim.session().is_observer_view() {
             None
         } else {
             scenario_local_owner(sim)

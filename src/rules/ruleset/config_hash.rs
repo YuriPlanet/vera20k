@@ -61,6 +61,20 @@ impl RuleSet {
             b"phobos-ai-target-types-v1".hash(&mut hasher);
             self.ai_target_types.hash(&mut hasher);
         }
+        // Phobos per-type DropPod overrides change flight, landing and look.
+        // Stock data authors none, so it adds no tag.
+        if self.phobos() {
+            let custom: BTreeMap<&str, &crate::rules::object_type::PhobosDropPod> = self
+                .object_list
+                .iter()
+                .filter(|object| object.phobos_drop_pod().is_custom())
+                .map(|object| (object.id.as_str(), object.phobos_drop_pod()))
+                .collect();
+            if !custom.is_empty() {
+                b"phobos-drop-pod-v1".hash(&mut hasher);
+                custom.hash(&mut hasher);
+            }
+        }
         // Eager and authored loads recover the same deck, including wooden rims.
         b"independent-high-bridge-deck-v6".hash(&mut hasher);
         // NPatch's side-indexed gate lists, wall overlays and random-country

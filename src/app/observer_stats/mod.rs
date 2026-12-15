@@ -114,6 +114,9 @@ pub(crate) struct ObserverStats {
     cursor: (f32, f32),
     hits: Vec<([f32; 4], Hit)>,
     captured_press: bool,
+    /// Docked bottom edge of the last drawn panel in window pixels (excluding
+    /// any transiently open dropdown menu), or `0.0` when hidden.
+    window_bottom: f32,
     track: Tracker,
     /// The panel's GPU side.
     painter: panel_overlay::PanelPainter,
@@ -149,6 +152,19 @@ impl ObserverStats {
         self.open = None;
         self.hits.clear();
         self.captured_press = false;
+        self.window_bottom = 0.0;
+    }
+
+    /// Battlefield top rows, in frame pixels, that the drawn statistics panel
+    /// occupies (0 when hidden), so `MessageList` starts cleanly underneath it.
+    pub(crate) fn message_top(
+        &self,
+        placement: crate::app::diagnostics::performance_overlay::PanelPlacement,
+    ) -> i32 {
+        if !self.active || self.window_bottom <= 0.0 {
+            return 0;
+        }
+        placement.battlefield_rows(self.window_bottom).max(0)
     }
 
     /// Every frame of a match: keep the statistics while watching (a
@@ -180,6 +196,7 @@ impl ObserverStats {
         self.open = None;
         self.hits.clear();
         self.captured_press = false;
+        self.window_bottom = 0.0;
         self.track = Tracker::default();
         self.painter.drop_device_art();
     }
@@ -906,21 +923,24 @@ const COMBAT: [Column; 8] = [
 ];
 
 impl ObserverStats {
-    /// Draw the panel over `destination` while watching, `top` window
-    /// pixels down (below the performance overlay's rows). Returns `true` when
-    /// a panel was encoded.
+    /// Draw the panel over `destination` while watching, anchored inside
+    /// `placement` and below `perf_bottom` when the performance overlay is
+    /// visible. Returns `true` when a panel was encoded.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn draw(
         &mut self,
         view: MatchView<'_>,
         font: &BitFont,
-        top: f32,
+        placement: crate::app::diagnostics::performance_overlay::PanelPlacement,
+        perf_bottom: f32,
         gpu: &crate::render::gpu::GpuContext,
         batch: &crate::render::batch::BatchRenderer,
         encoder: &mut wgpu::CommandEncoder,
         destination: &wgpu::Texture,
     ) -> bool {
-        let Some(panel) = self.panel(view, font, top, destination.height() as f32) else {
+        let Some(panel) = self.panel(view, font, placement, perf_bottom, destination.height() as f32)
+        else {
+            self.window_bottom = 0.0;
             return false;
         };
         panel_overlay::encode(
@@ -936,13 +956,14 @@ impl ObserverStats {
         true
     }
 
-    /// The statistics panel (OpenRA's `INGAME_OBSERVERSTATS_BG`) at the
-    /// window's top left; `None` while not watching.
+    /// The statistics panel at the battlefield's top left; `None` while not
+    /// watching.
     fn panel(
         &mut self,
         view: MatchView<'_>,
         font: &BitFont,
-        top: f32,
+        placement: crate::app::diagnostics::performance_overlay::PanelPlacement,
+        perf_bottom: f32,
         height: f32,
     ) -> Option<OverlayPanel> {
         let sp = self;
@@ -955,11 +976,16 @@ impl ObserverStats {
         let atlas = view.cameos;
         let houses = playing(view);
         let s = (height / 1080.0).floor().max(1.0);
+        let oy = if perf_bottom > 0.0 {
+            perf_bottom + 5.0 * s
+        } else {
+            placement.top
+        };
         let mut p = Painter {
             font,
             s,
-            ox: 5.0 * s,
-            oy: top + 5.0 * s,
+            ox: placement.left,
+            oy,
             panel: OverlayPanel {
                 scale: s,
                 ..Default::default()
@@ -986,6 +1012,15 @@ impl ObserverStats {
         }
 
         let top = 30.0;
+        let docked_height = match sp.tab {
+            Tab::None => 25.0,
+            Tab::Basic | Tab::Economy | Tab::Combat => top + ROW * (1 + houses.len()) as f32,
+            Tab::Production | Tab::SupportPowers | Tab::Army => {
+                top + ROW + ICON_ROW * houses.len() as f32
+            }
+            Tab::EarningsGraph | Tab::ArmyGraph => top + 240.0,
+        };
+        sp.window_bottom = oy + docked_height * s;
         let frame = sim.session().binary_frame();
         match sp.tab {
             Tab::None => {}
@@ -1574,5 +1609,26 @@ mod tests {
         assert_eq!(stats.open, Some(Dropdown::Stats));
         assert!(stats.release());
         assert!(!stats.release());
+    }
+
+    #[test]
+    fn message_top_clears_docked_panel_and_resets_when_hidden() {
+        use crate::app::diagnostics::performance_overlay::PanelPlacement;
+
+        let placement = PanelPlacement::top_left(0.0, 0.0, 1280.0, 1.0);
+        let mut stats = ObserverStats {
+            active: true,
+            window_bottom: placement.top + 105.0,
+            ..ObserverStats::default()
+        };
+        let rows = stats.message_top(placement);
+        assert!(
+            rows as f32 > stats.window_bottom,
+            "message lane ({rows}) must start strictly below the stats panel ({})",
+            stats.window_bottom
+        );
+
+        stats.clear_hits();
+        assert_eq!(stats.message_top(placement), 0);
     }
 }

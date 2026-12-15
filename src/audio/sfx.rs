@@ -1688,7 +1688,28 @@ impl SfxPlayer {
         if !EntryFacts::from(entry).is_loopable() {
             return false;
         }
+        if self.coordinate_requests.len() >= MAX_COORDINATE_REQUESTS {
+            self.reap_detached_coordinate_requests();
+        }
         self.play_sound_at_coord(sound_id, coordinate, flags, source, None, registry)
+    }
+
+    /// Retire coordinate sound slots whose handles were already detached
+    /// during a muted catch-up slice (when `service_coordinate_sounds` is
+    /// skipped) so long slices never saturate the 200-entry pool.
+    fn reap_detached_coordinate_requests(&mut self) {
+        let mut index = 0;
+        while index < self.coordinate_requests.len() {
+            let owner = HandleOwner::Coordinate(self.coordinate_requests[index].id);
+            if self.arbiter.validate_loop_handle(owner).is_some()
+                || self.arbiter.kept_loop_key(owner).is_some()
+            {
+                index += 1;
+            } else {
+                self.arbiter.clear_loop_handle(owner);
+                self.coordinate_requests.remove(index);
+            }
+        }
     }
 
     /// `VocClass::PlayAtCoord750E20`: retain an independent coordinate
@@ -2967,6 +2988,33 @@ impl SfxPlayer {
         }
         self.pending.clear();
         self.arbiter.clear_for_world_replacement();
+    }
+
+    /// Discard live/pending one-shot SFX, queued unit voices, and queued EVA
+    /// lines when entering or exiting fast-forward restore/catch-up mute, while
+    /// preserving loopable owner handles and active coordinate loop requests so
+    /// surviving ambient and building loops resume cleanly at live speed.
+    pub fn clear_transient_events_for_restore(&mut self) {
+        for event in self.live.keys().copied().collect::<Vec<_>>() {
+            let token = self.output_token(event);
+            if let (Some(observer), Some(token)) = (&mut self.pcm_observer, token) {
+                observer.action(token, "stopped", self.now_ms);
+            }
+        }
+        for (_, output) in std::mem::take(&mut self.live) {
+            output.stop();
+        }
+        for event in self.pending.keys().copied().collect::<Vec<_>>() {
+            let token = self.output_token(event);
+            if let (Some(observer), Some(token)) = (&mut self.pcm_observer, token) {
+                observer.action(token, "stopped", self.now_ms);
+            }
+        }
+        self.pending.clear();
+        self.arbiter.clear_events_preserving_loops();
+        self.voice_queue = VoiceQueue::new();
+        self.stop_eva(true);
+        self.reap_detached_coordinate_requests();
     }
 
     pub fn observe_pcm(&mut self, config: PcmObservationConfig) -> Result<(), &'static str> {

@@ -52,7 +52,11 @@ fn disguise_owner_visible(
     local_owner_id: Option<InternedId>,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     owner_is_allied: bool,
+    observer_view: bool,
 ) -> bool {
+    if observer_view {
+        return true;
+    }
     #[cfg(feature = "phobos")]
     if let Some(rules) = rules {
         use crate::rules::phobos_shields::AffectedHouse;
@@ -99,7 +103,16 @@ pub(crate) fn observer_draw_context(
     let alliances = sim.house_alliances();
     let owner = entity.owner();
     let owner_name = sim.interner().resolve(owner);
-    let observer = local_owner.map(|name| (local_owner_id, name));
+    // In an observer view (live watch Observer Mode, replay Observer Mode, or
+    // a seated observer house), reveal cloaked units as translucent and show
+    // disguised units across all sides rather than borrowing Player 0's eyes.
+    let observer_view = sim.session().is_observer_view()
+        || local_owner_id.is_some_and(|id| sim.session().is_observer_house(id));
+    let player_id = (!observer_view).then_some(local_owner_id).flatten();
+    let observer = (!observer_view)
+        .then_some(local_owner)
+        .flatten()
+        .map(|name| (player_id, name));
     let allied = observer.is_some_and(|observer| match observer {
         (Some(id), _) => alliances.is_allied(sim.interner(), id, owner),
         (None, name) => crate::map::houses::is_allied_with(alliances.as_map(), name, owner_name),
@@ -120,7 +133,8 @@ pub(crate) fn observer_draw_context(
             );
             cells.coord(cell)
         });
-    let disguise_owner_visible = disguise_owner_visible(sim, entity, local_owner_id, rules, allied);
+    let disguise_owner_visible =
+        disguise_owner_visible(sim, entity, player_id, rules, allied, observer_view);
     crate::render::draw_state::ObserverDrawContext {
         owner_is_allied: allied,
         owner_is_mutually_allied: allied
@@ -130,9 +144,10 @@ pub(crate) fn observer_draw_context(
                     crate::map::houses::is_allied_with(alliances.as_map(), owner_name, name)
                 }
             }),
-        observer_present: local_owner_id.is_some(),
-        detects_cloak: local_owner_id
-            .is_some_and(|observer| sim.fog().senses_object_for_house(observer, entity)),
+        observer_present: player_id.is_some(),
+        detects_cloak: observer_view
+            || player_id
+                .is_some_and(|observer| sim.fog().senses_object_for_house(observer, entity)),
         cloaking_stages: rules.map_or_else(
             || crate::rules::ruleset::GeneralRules::default().cloaking_stages,
             |r| {
@@ -146,15 +161,16 @@ pub(crate) fn observer_draw_context(
                 || (entity.category() == EntityCategory::Structure && obj.invisible_in_game)
         }),
         is_campaign: !sim.session().game_mode_nonzero(),
-        owner_is_current_player: sim.house_is_human_player(entity.owner()),
+        owner_is_current_player: !observer_view && sim.house_is_human_player(entity.owner()),
         disguise_owner_visible,
         disguise_cell_present: disguise_cell.is_some(),
-        detects_disguise: local_owner_id
-            .zip(disguise_cell)
-            .is_some_and(|(observer, cell)| {
-                sim.fog()
-                    .detects_disguise_for_house(observer, cell.0 as u16, cell.1 as u16)
-            }),
+        detects_disguise: (observer_view && disguise_cell.is_some())
+            || player_id
+                .zip(disguise_cell)
+                .is_some_and(|(observer, cell)| {
+                    sim.fog()
+                        .detects_disguise_for_house(observer, cell.0 as u16, cell.1 as u16)
+                }),
         drawn_voxel: None,
         double_thick_building: entity.category() == EntityCategory::Structure
             && object.zip(rules).is_some_and(|(obj, rules)| {
@@ -1677,6 +1693,29 @@ mod tests {
             (&sim).object_fog_active(viewer),
         ));
     }
+}
+
+/// The pod SHP an Infantry's DropPod flight draws. `None` inside the outer
+/// option means the type cleared `DropPod.AirImage=`; the outer `None` means
+/// the entity is not in a pod and keeps its normal body draw.
+pub(crate) fn drop_pod_air_image<'a>(
+    entity: &crate::app::presentation::frame::ObjectRecord,
+    rules: Option<&'a crate::rules::ruleset::RuleSet>,
+    interner: &crate::sim::intern::StringInterner,
+) -> Option<Option<&'a str>> {
+    if entity.category() != crate::map::entities::EntityCategory::Infantry
+        || !entity.place.on_drop_pod
+        || entity.place.flight_height <= 0
+    {
+        return None;
+    }
+    if let Some(rules) = rules
+        && rules.phobos()
+        && let Some(object) = rules.object(interner.resolve(entity.type_ref()))
+    {
+        return Some(object.phobos_drop_pod().air_image());
+    }
+    Some(Some("POD"))
 }
 
 #[cfg(all(test, tests_app_presentation_instances))]

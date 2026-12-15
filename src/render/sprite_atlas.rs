@@ -1416,9 +1416,13 @@ impl SpriteAtlas {
         extra_building_types: &[&str],
         anim_remaps: &HashSet<AnimRemapKey>,
         interner: Option<&crate::sim::intern::StringInterner>,
+        rules: Option<&RuleSet>,
     ) -> bool {
         object_pairs(entities, house_colors, extra_building_types, interner)
             .all(|(type_id, color)| self.covers_object(type_id, color))
+            && drop_pod_object_pairs(entities, house_colors, rules, interner)
+                .iter()
+                .all(|(type_id, color)| self.covers_object(type_id, *color))
             && anim_remaps.is_subset(&self.covered_anim_remaps)
             && self.covers_harvest_overlay(has_miners)
     }
@@ -1691,6 +1695,7 @@ pub fn atlas_covers_world(
     extra_building_types: &[&str],
     anim_remaps: &HashSet<AnimRemapKey>,
     interner: Option<&crate::sim::intern::StringInterner>,
+    rules: Option<&RuleSet>,
 ) -> bool {
     match atlas {
         Some(atlas) => atlas.covers_world(
@@ -1700,14 +1705,55 @@ pub fn atlas_covers_world(
             extra_building_types,
             anim_remaps,
             interner,
+            rules,
         ),
         None => {
             object_pairs(entities, house_colors, extra_building_types, interner)
                 .next()
                 .is_none()
+                && drop_pod_object_pairs(entities, house_colors, rules, interner).is_empty()
                 && anim_remaps.is_empty()
         }
     }
+}
+
+/// The pod SHP a Foot draws while a DropPod locomotor carries it. An unset
+/// `DropPod.AirImage=` is `POD`; an explicit clearing token draws nothing.
+fn drop_pod_image<'a>(rules: Option<&'a RuleSet>, type_id: &str) -> Option<&'a str> {
+    match rules {
+        Some(rules) if rules.phobos() => rules
+            .object(type_id)
+            .map_or(Some("POD"), |object| object.phobos_drop_pod().air_image()),
+        _ => Some("POD"),
+    }
+}
+
+/// The (pod image, house colour) pairs the world's descending Infantry draw.
+/// These are not object pairs: the image is a separate SHP, so coverage is
+/// recorded under that image's name.
+fn drop_pod_object_pairs(
+    entities: &crate::sim::entity_store::EntityStore,
+    house_colors: &HouseColorMap,
+    rules: Option<&RuleSet>,
+    interner: Option<&crate::sim::intern::StringInterner>,
+) -> HashSet<(String, HouseColorIndex)> {
+    let Some(interner) = interner else {
+        return HashSet::new();
+    };
+    entities
+        .values()
+        .filter(|entity| {
+            entity.category() == EntityCategory::Infantry && entity.ares_drop_pod().is_some()
+        })
+        .filter_map(|entity| {
+            let image = drop_pod_image(rules, interner.resolve(entity.type_ref()))?;
+            let color = house_colors
+                .get(interner.resolve(entity.owner()))
+                .copied()
+                .unwrap_or(crate::rules::house_colors::NO_REMAP);
+            Some((image.to_ascii_uppercase(), color))
+        })
+        .collect()
 }
 
 /// Every (type, house colour) pair the world's objects draw: each
@@ -2606,6 +2652,7 @@ fn infantry_asset_frames(
 fn insert_new_object_keys(
     needed: &mut HashSet<ShpSpriteKey>,
     new_objects: &HashSet<(String, HouseColorIndex)>,
+    drop_pod_images: &HashSet<(String, HouseColorIndex)>,
     entities: &crate::sim::entity_store::EntityStore,
     interner: Option<&crate::sim::intern::StringInterner>,
     asset_manager: &AssetManager,
@@ -2629,6 +2676,38 @@ fn insert_new_object_keys(
     let mut frame_sets: HashMap<&str, Vec<u16>> = HashMap::new();
     let water_images = ares_shp_water_image_types(rules);
     for (type_str, color_idx) in new_objects {
+        // A pod image is a separate SHP drawn as frame 0 with the Infantry
+        // body's palette, never the type's own sequence.
+        if drop_pod_images.contains(&(type_str.clone(), *color_idx)) {
+            needed.insert(ShpSpriteKey {
+                palette_context: ShpPaletteContext::Legacy,
+                type_id: type_str.as_str().into(),
+                facing: 0,
+                frame: 0,
+                house_color: *color_idx,
+            });
+            sources
+                .entry((ShpImageKind::Object, type_str.clone()))
+                .or_insert_with(|| {
+                    load_shp_source(
+                        asset_manager,
+                        type_str,
+                        None,
+                        theater_ext,
+                        theater_name,
+                        rules,
+                        art,
+                        ShpImageKind::Object,
+                    )
+                });
+            // A pod image is usually its own SHP, drawn only as frame 0.
+            // When a type also appears in the world (a custom `DropPod.AirImage`
+            // naming a real object image), fall through so its own frames are
+            // admitted too.
+            if !categories.contains_key(type_str.as_str()) {
+                continue;
+            }
+        }
         let category = categories
             .get(type_str.as_str())
             .copied()

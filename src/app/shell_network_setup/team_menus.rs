@@ -87,7 +87,8 @@ fn choice(value: i32, text: String, greyed: bool) -> SetupChoice {
 
 /// Quick Team Setup's items: Team Starts and Team Colors while Teams is
 /// set (Team Starts on a map the host has), online Balance Teams, then the
-/// quick teams under their heading.
+/// quick teams under their heading. Assign AI starts in order is Skirmish-only:
+/// rooms seat people's picks and Team Starts around them.
 fn team_items(
     ctx: &SetupViewContext<'_>,
     shell_layout: &ShellLayout,
@@ -271,6 +272,9 @@ pub(super) fn select(
                     options_edited(wol, protocol, shell_layout, session, session_mode)?;
                 }
                 Ok(())
+            }
+            TeamTool::AiStartsInOrder => {
+                anyhow::bail!("Assign AI starts in order is offered only on the Skirmish page")
             }
             TeamTool::Colors => {
                 if super::teams::team_colors(session, rules)? {

@@ -407,12 +407,13 @@ fn opens_skirmish_chat(key: &Key, modifiers: ModifiersState) -> bool {
 }
 
 /// Keys that open live drop-in spectator open chat (Enter, End, or `\`).
+/// Rejects Alt+Enter / Ctrl+Enter so window chords (e.g. fullscreen) never
+/// open chat, while keeping AltGr (Ctrl+Alt) working for `\` on European
+/// layouts.
 fn opens_watcher_chat(logical: &Key, ctrl: bool, alt: bool) -> bool {
     match logical {
-        Key::Named(NamedKey::End) => true,
-        _ if ctrl && !alt => false,
-        Key::Named(NamedKey::Enter) => true,
-        Key::Character(text) if text.as_str() == "\\" => true,
+        Key::Named(NamedKey::End | NamedKey::Enter) => !ctrl && !alt,
+        Key::Character(text) if text.as_str() == "\\" => !(ctrl && !alt),
         _ => false,
     }
 }
@@ -431,6 +432,7 @@ pub fn watcher_key_edge(
     if !list.editing() {
         if !edge.state.is_pressed()
             || edge.repeat
+            || modifiers.super_key()
             || !opens_watcher_chat(edge.logical, modifiers.control_key(), modifiers.alt_key())
         {
             return false;
@@ -1750,7 +1752,10 @@ mod tests {
         assert!(opens_watcher_chat(&Key::Named(NamedKey::Enter), false, false));
         assert!(opens_watcher_chat(&Key::Named(NamedKey::End), false, false));
         assert!(opens_watcher_chat(&Key::Character("\\".into()), false, false));
+        assert!(opens_watcher_chat(&Key::Character("\\".into()), true, true));
         assert!(!opens_watcher_chat(&Key::Named(NamedKey::Enter), true, false));
+        assert!(!opens_watcher_chat(&Key::Named(NamedKey::Enter), false, true));
+        assert!(!opens_watcher_chat(&Key::Named(NamedKey::End), false, true));
         assert!(!opens_watcher_chat(&Key::Named(NamedKey::Backspace), false, false));
 
         let mut chat = ChatState::default();

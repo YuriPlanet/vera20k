@@ -40,6 +40,8 @@ pub(super) fn decode(bytes: &[u8], source: u32) -> Result<GameSnapshot, Snapshot
                 ("TerrainObjectState", &["minimap_color"]),
                 ("ResolvedTerrainCell", &["terrain_object_minimap_color"]),
                 super::migration::COMMANDER_TEAM_FIELD,
+                super::migration::DROP_POD_START_FRAME_FIELD,
+                super::migration::PROCESSED_TYPE_PHOBOS_DROP_POD_FIELD,
             ],
             absent_fills: &[("BuildingPart", "grinding_weapon", &[0; 12])],
             removed_fields: &[],
@@ -63,6 +65,8 @@ pub(super) fn decode(bytes: &[u8], source: u32) -> Result<GameSnapshot, Snapshot
                 ("TerrainObjectState", &["minimap_color"]),
                 ("ResolvedTerrainCell", &["terrain_object_minimap_color"]),
                 super::migration::COMMANDER_TEAM_FIELD,
+                super::migration::DROP_POD_START_FRAME_FIELD,
+                super::migration::PROCESSED_TYPE_PHOBOS_DROP_POD_FIELD,
             ],
             absent_fills: &[
                 ("PathBatch", "paced", &[0; 8]),
@@ -148,6 +152,8 @@ fn initial_layout() -> save_codec::PreviousLayout {
             ("TerrainObjectState", &["minimap_color"]),
             ("ResolvedTerrainCell", &["terrain_object_minimap_color"]),
             super::migration::COMMANDER_TEAM_FIELD,
+            super::migration::DROP_POD_START_FRAME_FIELD,
+            super::migration::PROCESSED_TYPE_PHOBOS_DROP_POD_FIELD,
         ],
         absent_fills: &[
             (

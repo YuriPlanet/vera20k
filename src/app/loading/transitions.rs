@@ -1049,6 +1049,10 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
         );
     }
 
+    let is_replay_startup = matches!(
+        startup,
+        crate::app::match_bootstrap::LoadingStartup::Replay { .. }
+    );
     let mut initial_replay_effects = Vec::new();
     let installation = match startup {
         crate::app::match_bootstrap::LoadingStartup::Campaign(prepared) => {
@@ -1175,7 +1179,10 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
             // Main_Game 0x0048CE7E: State_Machine's admission latch.
             state.match_state.menus.set_modal_latch(true);
             state.frontend.chrome.set_screen(GameScreen::InGame);
-            if state.frontend.replays.playing() {
+            let cli_skirmish_replay = !state.platform.capture.running()
+                && is_replay_startup
+                && state.match_state.match_diagnostics.is_replay_playback();
+            if state.frontend.replays.playing() || cli_skirmish_replay {
                 let rules_source = crate::app::shell_rules::RulesSource::of(
                     state.frontend.chrome.shell_route(),
                     state.frontend.chrome.screen(),
@@ -1219,6 +1226,7 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
                 crate::app::match_runtime::sim_tick_driver::apply_trigger_effects(
                     state,
                     &initial_replay_effects,
+                    false,
                 );
             }
             #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]

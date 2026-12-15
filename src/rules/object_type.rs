@@ -36,8 +36,12 @@ use crate::rules::terrain_rules::LandType;
 use crate::util::fixed_math::SimFixed;
 use crate::util::native_x87::NativeF64Bits;
 
+mod phobos_drop_pod;
 mod queries;
 mod reader;
+
+pub use phobos_drop_pod::PhobosDropPod;
+pub use phobos_drop_pod::ResolvedDropPod;
 
 use crate::rules::threat_coefficients;
 
@@ -3465,6 +3469,8 @@ pub struct ObjectType {
     /// Phobos `FactoryPlant.MaxCount=`: how many buildings of this type may
     /// contribute, `-1` (the default) for no limit.
     factory_plant_max_count: i32,
+    /// Phobos `DroppodTypeClass` overrides for a non-Building type.
+    pub phobos_drop_pod: PhobosDropPod,
 }
 
 /// One entry of the native ability table.
