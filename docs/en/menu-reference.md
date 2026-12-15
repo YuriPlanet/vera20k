@@ -39,7 +39,7 @@ Launch
     │   │   ├─ Checkboxes: Short Game, MCV Repacks, Crates Appear, Super Weapons, Build Off Ally
     │   │   │     【all of the above in [Skirmish]; the rows in SkirmishSetups.ini】
     │   │   ├─ Optional setup helpers (shown in `Full` mode or when enabled by a [Play Profile](play-profiles.md) `lobby-tools` group / pin):
-    │   │   │     Quick Team Setup list (Team Starts, Team Colors, Balance teams, Players vs AI, AIs in 2/3/4 teams, No teams),
+    │   │   │     Quick Team Setup list (Team Starts, Assign AI starts in order, Team Colors, Balance teams, Players vs AI, AIs in 2/3/4 teams, No teams),
     │   │   │     Bulk Seat Actions list (Fill with AI, Open closed seats, Remove all AI),
     │   │   │     Profile list (`Profile: <active>`), Setups button, and wide Switch Layout button;
     │   │   │     row numbers appear when the player roster scrolls past 8 rows

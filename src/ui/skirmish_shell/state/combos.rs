@@ -176,10 +176,7 @@ pub fn combo_items(
         ),
         SkirmishComboId::Start(row) => {
             // VERA lists a map's starts up to SKIRMISH_MAX_SLOT_COUNT.
-            let capacity = maps
-                .get(state.selected_map_idx)
-                .map(|map| map.player_capacity.clamp(0, SKIRMISH_MAX_SLOT_COUNT as i32) as usize)
-                .unwrap_or(SKIRMISH_PLAYER_SLOT_COUNT);
+            let capacity = super::player_name::selected_map_start_rows(state, maps);
             available_start_choices(
                 selected_start_position(state, row),
                 (0..SKIRMISH_MAX_SLOT_COUNT)
