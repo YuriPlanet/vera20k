@@ -27,6 +27,7 @@ use crate::sim::movement::foot_mark::foot_mark_put;
 use crate::sim::movement::foot_mark::foot_mark_remove;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::world::CallFollowUp;
 use crate::sim::world::CallFollowUps;
 use crate::sim::world::FrameEffects;
@@ -768,6 +769,80 @@ pub(crate) fn per_cell_process(
             registry: registry.is_some(),
         });
     }
+}
+
+/// Phobos `TransferMindControlOnDeploy` (`Hooks.DeploysInto.cpp:21..100`,
+/// called by hooks `0x00739956` and `0x0044A03C`): a deploying MCV and a
+/// repacking Construction Yard keep their controller. The replacement object
+/// takes the source's controller, perma-control bit, trigger house and capture
+/// ring; the controller's node names the replacement instead of the source.
+pub(crate) fn transfer_mind_control_on_deploy(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    rules: &RuleSet,
+    from: u64,
+    to: u64,
+    saved: Option<(InternedId, crate::sim::timer::CdTimer)>,
+) -> bool {
+    let Some(source) = substrate.entities.get(from) else {
+        return false;
+    };
+    if !substrate.entities.contains(to) {
+        return false;
+    }
+    let mut link = source.seldom.mind_control;
+    if link.controller().is_none()
+        && !link.permanent()
+        && link.house_controller().is_none()
+        && !link.has_ring_anim()
+    {
+        return false;
+    }
+    if let Some(controller) = link.controller() {
+        let moved = substrate.update_capture_manager(controller, |manager| {
+            manager.retarget_victim(from, to, saved)
+        });
+        if moved != Some(true) {
+            log::warn!("deploy control transfer: controller {controller} has no node for {from}");
+        }
+    }
+    if let Some(anim) = link.ring_anim() {
+        let attached = crate::sim::anim_class::set_anim_owner_object(
+            substrate,
+            interner,
+            terrain_objects,
+            resolved_terrain,
+            anim,
+            Some(to),
+            rules,
+        );
+        if attached {
+            let building = substrate
+                .entities
+                .get(to)
+                .is_some_and(|target| target.category() == EntityCategory::Structure);
+            substrate.set_anim_z_adjust(
+                anim,
+                if building {
+                    crate::sim::capture_manager::BUILDING_RING_Z_ADJUST
+                } else {
+                    0
+                },
+            );
+        } else {
+            log::warn!("deploy control transfer: ring {anim:?} could not follow {from} to {to}");
+            link.clear_ring_anim();
+        }
+    }
+    if let Some(target) = substrate.entities.get_mut(to) {
+        target.seldom.mind_control = link;
+    }
+    if let Some(source) = substrate.entities.get_mut(from) {
+        source.seldom.mind_control = Default::default();
+    }
+    true
 }
 
 #[cfg(all(test, tests_sim_h_o))]

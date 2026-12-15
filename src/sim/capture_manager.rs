@@ -143,7 +143,7 @@ const OVERLOAD_FIRST_CHECK_FRAMES: i32 = 30;
 /// `AnimClass(type, coord, 0, 1, 0x600, 0, 0)` at `0x00471F1D`.
 const RING_ANIM_DRAW_FLAGS: u32 = 0x600;
 /// A building victim's ring ZAdjust (`anim+0x100 = -1024`, `0x00471F66`).
-const BUILDING_RING_Z_ADJUST: i32 = -1024;
+pub(crate) const BUILDING_RING_Z_ADJUST: i32 = -1024;
 
 /// One `ControlNode` (`operator new(0x14)`): the victim and the house it had
 /// before the capture.
@@ -800,6 +800,16 @@ impl MindControlLink {
     /// disguise update sets ([`update_disguise_ring_visibility`]).
     pub(crate) fn has_ring_anim(&self) -> bool {
         self.ring_anim.is_some()
+    }
+
+    /// The ring animation (`+0x2C8`) that follows a deploy or repack.
+    pub(crate) fn ring_anim(&self) -> Option<AnimId> {
+        self.ring_anim
+    }
+
+    /// Drops the ring animation when it cannot follow its victim.
+    pub(crate) fn clear_ring_anim(&mut self) {
+        self.ring_anim = None;
     }
 
     /// Tests: hold `anim` as the ring anim (`+0x2C8`) without spawning it.
@@ -2476,78 +2486,6 @@ impl Simulation {
             target_id,
             rules.ares_form(),
         );
-        true
-    }
-
-    /// Phobos `TransferMindControlOnDeploy` (`Hooks.DeploysInto.cpp:21..100`,
-    /// called by hooks `0x00739956` and `0x0044A03C`): a deploying MCV and a
-    /// repacking Construction Yard keep their controller. The replacement object
-    /// takes the source's controller, perma-control bit, trigger house and capture
-    /// ring; the controller's node names the replacement instead of the source.
-    pub(crate) fn transfer_mind_control_on_deploy(
-        &mut self,
-        from: u64,
-        to: u64,
-        saved: Option<(InternedId, crate::sim::timer::CdTimer)>,
-        rules: &RuleSet,
-    ) -> bool {
-        let Some(source) = self.substrate.entities.get(from) else {
-            return false;
-        };
-        if !self.substrate.entities.contains(to) {
-            return false;
-        }
-        let mut link = source.seldom.mind_control;
-        if link.controller().is_none()
-            && !link.permanent()
-            && link.house_controller().is_none()
-            && !link.has_ring_anim()
-        {
-            return false;
-        }
-        if let Some(controller) = link.controller() {
-            let moved = self
-                .substrate
-                .update_capture_manager(controller, |manager| {
-                    manager.retarget_victim(from, to, saved)
-                });
-            if moved != Some(true) {
-                log::warn!(
-                    "deploy control transfer: controller {controller} has no node for {from}"
-                );
-            }
-        }
-        if let Some(anim) = link.ring_anim {
-            let attached = crate::sim::anim_class::set_anim_owner_object(
-                &mut self.substrate,
-                &self.interner,
-                &mut self.terrain_objects,
-                self.map.resolved_terrain.as_ref(),
-                anim,
-                Some(to),
-                rules,
-            );
-            if attached {
-                let building = self
-                    .substrate
-                    .entities
-                    .get(to)
-                    .is_some_and(|target| target.category() == EntityCategory::Structure);
-                self.substrate
-                    .set_anim_z_adjust(anim, if building { BUILDING_RING_Z_ADJUST } else { 0 });
-            } else {
-                log::warn!(
-                    "deploy control transfer: ring {anim:?} could not follow {from} to {to}"
-                );
-                link.ring_anim = None;
-            }
-        }
-        if let Some(target) = self.substrate.entities.get_mut(to) {
-            target.seldom.mind_control = link;
-        }
-        if let Some(source) = self.substrate.entities.get_mut(from) {
-            source.seldom.mind_control = Default::default();
-        }
         true
     }
 

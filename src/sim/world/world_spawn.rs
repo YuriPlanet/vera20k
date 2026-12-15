@@ -4338,7 +4338,16 @@ impl Simulation {
         }
         // Phobos `UnitClass_Deploy_Transfer` (hook 0x00739956): a
         // mind-controlled MCV keeps its controller on the new yard.
-        self.transfer_mind_control_on_deploy(stable_id, new_sid, None, rules);
+        crate::sim::mcv_deploy::transfer_mind_control_on_deploy(
+            &mut self.substrate,
+            &self.interner,
+            &mut self.terrain_objects,
+            self.map.resolved_terrain.as_ref(),
+            rules,
+            stable_id,
+            new_sid,
+            None,
+        );
         self.transfer_slave_manager(stable_id, new_sid, true, rules, registry, frame_effects);
         // 0x00739971..0x007399B2: the building takes the unit's voice handle
         // and latch, so a line the unit is speaking plays on.
@@ -4677,7 +4686,16 @@ impl Simulation {
         }
         // Phobos `BuildingClass_Mi_Selling_Transfer` (hook 0x0044A03C): a
         // mind-controlled yard keeps its controller on the repacked MCV.
-        self.transfer_mind_control_on_deploy(sid, new_sid, saved_control_node, rules);
+        crate::sim::mcv_deploy::transfer_mind_control_on_deploy(
+            &mut self.substrate,
+            &self.interner,
+            &mut self.terrain_objects,
+            self.map.resolved_terrain.as_ref(),
+            rules,
+            sid,
+            new_sid,
+            saved_control_node,
+        );
         self.transfer_slave_manager(sid, new_sid, false, rules, overlay_registry, frame_effects);
         // Ares hook 0x44A04C (10053D60), right after that handover: the unit
         // takes the building's EMP counter and sparkle.
