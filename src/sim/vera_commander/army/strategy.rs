@@ -181,7 +181,7 @@ pub(super) fn formation_ready(
 
 /// Receipts are observable even when all income is spent between thinks.
 /// A building sale during a last stand is not evidence of working miners.
-pub(super) fn income_active(
+pub(crate) fn income_active(
     view: &View,
     sim: &Simulation,
     rules: &RuleSet,

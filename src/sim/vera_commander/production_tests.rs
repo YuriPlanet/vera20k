@@ -355,3 +355,67 @@ fn ferry_walkers_counts_only_what_waits_for_the_transports() {
         on.plan
     );
 }
+
+#[test]
+fn save_for_best_disables_without_active_income_and_relaxes_after_bounded_wait() {
+    let (rules, mut sim, owner) = arena(700);
+    sim.spawn_object("GAWEAP", "Russians", 6, 6, 0, &rules)
+        .unwrap();
+    sim.spawn_object("GAYARD", "Russians", 12, 6, 0, &rules)
+        .unwrap();
+    for i in 0..4 {
+        sim.spawn_object("GOOD", "Russians", 6 + i, 12, 0, &rules)
+            .unwrap();
+    }
+    let profiles = model::Profiles::new(sim.interner(), &rules);
+    let view = view::View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
+    let factories = Factories::of(&view, &profiles, &rules, &sim);
+    let enemy_units = enemy(&sim, &profiles, "GOOD", 8);
+    let hover = index(&rules, ObjectCategory::Vehicle, "HOVER");
+    let boat = index(&rules, ObjectCategory::Vehicle, "BOAT");
+    let on = BrainTuning {
+        save_for_best: 50,
+        ..BrainTuning::default()
+    };
+
+    // 1. Depleted/island map (!income_active): SaveForBest disables immediately
+    // so War Factory and Naval Yard spend remaining credits on affordable units.
+    let no_income = Situation {
+        land_reach: true,
+        naval_reach: true,
+        enemy: enemy_units.clone(),
+        enemy_units: enemy_units.clone(),
+        income_inactive: true,
+        ..Situation::default()
+    };
+    let (planned, notes) = plan(&sim, &rules, &view, &profiles, &factories, &no_income, &on);
+    assert!(
+        planned.unit.contains(&hover),
+        "without active income, War Factory must not starve waiting for GOOD: {notes:?}"
+    );
+    assert!(
+        planned.naval.contains(&boat),
+        "without active income, Naval Yard must not starve either: {notes:?}"
+    );
+
+    // 2. Bounded-wait relaxation under trickle income / credit drain: once
+    // save_relaxed is active and no kept-for-best unit is affordable with 700
+    // credits, fallback units are restored instead of stalling forever.
+    let relaxed = Situation {
+        land_reach: true,
+        naval_reach: true,
+        enemy: enemy_units.clone(),
+        enemy_units,
+        save_relaxed: true,
+        ..Situation::default()
+    };
+    let (planned, notes) = plan(&sim, &rules, &view, &profiles, &factories, &relaxed, &on);
+    assert!(
+        planned.unit.contains(&hover),
+        "after bounded wait with unaffordable best, War Factory must keep fallback: {notes:?}"
+    );
+    assert!(
+        planned.naval.contains(&boat),
+        "after bounded wait with unaffordable best, Naval Yard must not be truncated: {notes:?}"
+    );
+}

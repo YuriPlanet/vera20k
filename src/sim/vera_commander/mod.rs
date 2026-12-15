@@ -1449,6 +1449,37 @@ fn think_with_cache(
         hold_jets: tuning.air_lessons
             && army::air_marks(&state.army, frame).count() >= army::AIR_LESSON_HOLD,
         stranded_army: stranded_army(tuning, land_reach, factories.naval_yards, has_yard, has_mcv),
+        income_inactive: !army::strategy::income_active(
+            &view,
+            sim,
+            rules,
+            profiles,
+            &state.army.strategy,
+        ),
+        save_relaxed: {
+            let income_active = army::strategy::income_active(
+                &view,
+                sim,
+                rules,
+                profiles,
+                &state.army.strategy,
+            );
+            let unit_factory_busy = sim
+                .production()
+                .factories()
+                .iter_insertion_ordered()
+                .into_iter()
+                .any(|factory| {
+                    factory.owner() == owner
+                        && factory.category() == crate::sim::production::ProductionCategory::Vehicle
+                        && factory.object().is_some()
+                });
+            income_active
+                && !unit_factory_busy
+                && ((state.army.mode == crate::sim::commander_state::Mode::Gather
+                    && frame.saturating_sub(state.army.mode_frame) >= 900)
+                    || frame.saturating_sub(state.army.strategy.last_receipt) >= 600)
+        },
     };
     // More refineries as the match goes on, what an island base needs, and
     // a radar, battle lab and economy multipliers once the base has its

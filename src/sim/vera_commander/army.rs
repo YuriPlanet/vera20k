@@ -2234,7 +2234,8 @@ pub(crate) fn think_keeping(
         outlook.land = Some(land);
     }
     if tuning.mend_routes {
-        outlook.mends = reach::Mends::plan(sim, view, profiles, state, outlook.land.as_ref());
+        outlook.mends =
+            reach::Mends::plan(sim, view, memory, profiles, state, outlook.land.as_ref());
     }
     let land_open = outlook
         .land
