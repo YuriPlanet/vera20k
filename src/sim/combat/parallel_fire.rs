@@ -4556,4 +4556,75 @@ mod tests {
         assert_eq!(taken4, taken1);
         assert_eq!(prepared4, prepared1);
     }
+
+    #[test]
+    fn visit_write_guard_flags_cross_writes_and_exempts_estimated_health_debit() {
+        let rules = RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str(
+            r#"
+[General]
+[Sides]
+GDI=Americans
+Nod=Russians
+[Countries]
+0=Americans
+1=Russians
+[Americans]
+Side=GDI
+[Russians]
+Side=Nod
+[VehicleTypes]
+0=MTNK
+[MTNK]
+Strength=300
+Armor=heavy
+Speed=7
+Primary=105mm
+[105mm]
+Damage=90
+ROF=20
+Range=6
+Projectile=Cannon
+Speed=40
+Warhead=AP
+[Cannon]
+[AP]
+Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
+"#,
+        ))
+        .expect("rules");
+        let mut sim = rival_arena(&rules, 0xD7_99);
+        let a = sim
+            .spawn_object("MTNK", "Americans", 10, 10, 0, &rules)
+            .expect("spawn a");
+        let b = sim
+            .spawn_object("MTNK", "Russians", 12, 10, 0, &rules)
+            .expect("spawn b");
+        let slot_a = sim.substrate.entities.slot_of(a);
+        assert!(slot_a.is_some());
+
+        // Own-slot write and target estimated-health debit leave guard clear.
+        sim.substrate.entities.begin_visit_write_guard(slot_a);
+        let _ = sim.substrate.entities.get_mut(a);
+        sim.substrate.entities.debit_estimated_health(b, 45);
+        assert!(
+            !sim.substrate.entities.end_visit_write_guard(),
+            "own-slot writes and debit_estimated_health must not trigger cross-write guard"
+        );
+
+        // Mutating another entity slot must trip the guard.
+        sim.substrate.entities.begin_visit_write_guard(slot_a);
+        let _ = sim.substrate.entities.get_mut(b);
+        assert!(
+            sim.substrate.entities.end_visit_write_guard(),
+            "cross-slot get_mut must trigger structural write guard"
+        );
+
+        // Waking another entity slot must also trip the guard.
+        sim.substrate.entities.begin_visit_write_guard(slot_a);
+        sim.substrate.entities.wake(b);
+        assert!(
+            sim.substrate.entities.end_visit_write_guard(),
+            "cross-slot wake must trigger structural write guard"
+        );
+    }
 }

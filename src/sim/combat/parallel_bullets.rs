@@ -99,6 +99,13 @@ impl PreparedBulletTurn {
         (self.updated, self.detonations, self.prepared_areas)
     }
 
+    /// Discard pre-collected AoE target lists so commit re-collects live against
+    /// updated world occupancy and entity state.
+    #[inline]
+    pub(crate) fn clear_prepared_areas(&mut self) {
+        self.prepared_areas.clear();
+    }
+
     #[cfg(all(test, tests_sim_combat_d_z))]
     pub(crate) fn prepared_areas(&self) -> &[Option<PreparedArea>] {
         &self.prepared_areas
@@ -1229,5 +1236,99 @@ mod tests {
         assert!(sim_par.projectiles.is_empty());
         assert!(!sim_par.substrate.logic.contains(951));
         assert!(!sim_par.substrate.logic.contains(952));
+    }
+
+    #[test]
+    fn phase4a_clears_prepared_area_when_earlier_detonation_spawns_vehicle_crew() {
+        let rules_ini = clear_ground_ini(
+            "[Clear]\nBuildable=yes\nFoot=100%\nTrack=100%\n\
+             [General]\n\
+             AlliedCrew=E1\nSovietCrew=E1\nTechnician=E1\nEngineer=E1\nCrewEscape=100%\n\
+             [InfantryTypes]\n0=E1\n\
+             [E1]\nStrength=300\nArmor=none\nSpeed=4\nSpeedType=Foot\nMovementZone=Infantry\nLocomotor={4A582744-9839-11D1-B709-00A024DDAFD1}\n\
+             [VehicleTypes]\n0=IFV\n\
+             [IFV]\nStrength=40\nCost=600\nArmor=light\nSpeed=6\nCrewed=yes\nSpeedType=Track\nMovementZone=Normal\nLocomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\n\
+             [Warheads]\n0=SplashWH\n\
+             [Projectiles]\n0=ShellProj\n\
+             [ShellProj]\nInviso=yes\n\
+             [SplashWH]\nCellSpread=2.0\nPercentAtMax=1.0\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+        );
+        let rules = RuleSet::from_ini(&rules_ini).expect("rules");
+
+        let setup = |ids: &[u64]| -> (Simulation, u64) {
+            let mut sim = rival_arena(&rules, 0xD4_77);
+            sim.separate_turn_streams(true);
+            sim.resolve_type_handles(&rules);
+            sim.interner.cover_types(&rules);
+            let veh = sim
+                .spawn_object("IFV", "Americans", 16, 16, 0, &rules)
+                .expect("spawn crewed vehicle");
+            let wh = sim.interner.intern("SplashWH");
+            let proj = sim.interner.intern("ShellProj");
+            let coord = ProjectileCoord::new(16 * 256 + 128, 16 * 256 + 128, 0);
+            for &id in ids {
+                register_test_bullet(
+                    &mut sim,
+                    id,
+                    test_spawn(
+                        coord,
+                        ProjectileTarget::Cell { rx: 16, ry: 16 },
+                        coord,
+                        wh,
+                        proj,
+                        Some(0),
+                    ),
+                );
+            }
+            (sim, veh)
+        };
+
+        // Confirm shell 962 actually starts with a pre-collected PreparedArea
+        // before shell 961 spawns the crewman.
+        {
+            let (sim_check, _) = setup(&[961, 962]);
+            let dummy = effective_shared_cell_dummy(
+                sim_check.map.resolved_terrain.as_ref(),
+                &sim_check.map.shared_cell_dummy,
+            );
+            let view = make_view(&sim_check, &rules, &dummy);
+            let plans = compute_bullet_batch(&view, &[961, 962]);
+            match &plans[1] {
+                BulletPlan::PreparedTurn(prepared) => {
+                    assert!(
+                        prepared.prepared_areas()[0].is_some(),
+                        "shell 962 must pre-collect AoE before shell 961 runs"
+                    );
+                }
+                other => panic!("expected PreparedTurn for shell 962, got {other:?}"),
+            }
+        }
+
+        let crew_summary = |sim: &Simulation| -> (usize, i32) {
+            let hp: Vec<i32> = sim
+                .substrate
+                .entities
+                .iter_sorted()
+                .filter(|(_, e)| sim.interner.resolve(e.type_ref()) == "E1")
+                .map(|(id, _)| sim.substrate.entities.health(id).map_or(0, |h| h.current()))
+                .collect();
+            (hp.len(), hp.iter().sum())
+        };
+
+        let (mut sim_one, veh1) = setup(&[961]);
+        step_one_frame(&mut sim_one, &rules);
+        assert!(sim_one.substrate.entities.get(veh1).is_none());
+        let (crew_one, hp_one) = crew_summary(&sim_one);
+        assert_eq!(crew_one, 1, "first shell must eject one crewman");
+        assert!(hp_one > 0, "ejected crewman must be alive after shell 1 (hp={hp_one})");
+
+        let (mut sim_two, veh2) = setup(&[961, 962]);
+        step_one_frame(&mut sim_two, &rules);
+        assert!(sim_two.substrate.entities.get(veh2).is_none());
+        let (_crew_two, hp_two) = crew_summary(&sim_two);
+        assert!(
+            hp_two < hp_one,
+            "second Phase 4a shell must invalidate its stale PreparedArea and splash newly ejected crew (hp_one={hp_one}, hp_two={hp_two})"
+        );
     }
 }

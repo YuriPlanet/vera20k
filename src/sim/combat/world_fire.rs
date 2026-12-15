@@ -4378,6 +4378,7 @@ pub(super) fn emit_admitted_fire(
         .trigger_runtime
         .module_listens(vera20k_wasm_ext_abi::triggers::EVENT_ATTACKED_BY);
     if fire || attacked {
+        world.fire_answers.note_visit_cross_write();
         let target = match snap.target {
             TargetKind::Entity(id) => id,
             _ => 0,
@@ -4470,6 +4471,7 @@ fn fireat_tail(
             rules,
         )
     {
+        world.fire_answers.note_visit_cross_write();
         world.techno_limbo_with_context(
             snap.stable_id,
             crate::sim::world::UninitContext::new(rules).with_effects(effects),

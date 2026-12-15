@@ -1416,6 +1416,7 @@ impl Simulation {
         rules: &RuleSet,
         frame_effects: &mut FrameEffects<'_>,
     ) {
+        self.fire_answers.note_visit_cross_write();
         let mut pending = self
             .substrate
             .call_follow_ups

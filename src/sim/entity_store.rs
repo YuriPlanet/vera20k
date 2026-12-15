@@ -156,9 +156,19 @@ pub struct EntityStore {
     /// VERA-only monotonic counter bumped whenever [`Self::remove`] removes a
     /// live entity. Never saved or hashed.
     removals: u64,
+    /// VERA-only monotonic counter bumped whenever [`Self::insert_with_hot`]
+    /// inserts or replaces an entity. Never saved or hashed.
+    insertions: u64,
     /// When true, [`Self::remove`] skips eager compaction so live-pass cached
     /// `EntitySlot` handles are never invalidated mid-pass. Flushed at tick end.
     defer_compaction: bool,
+    /// Active Phase 3 visit's own slot (`usize::MAX` outside guarded visits)
+    /// so any mutable write to another slot flags `visit_other_written`.
+    /// Never saved or hashed.
+    visit_guard_slot: usize,
+    /// True if a guarded Phase 3 visit mutated any slot other than
+    /// `visit_guard_slot`. Never saved or hashed.
+    visit_other_written: bool,
 }
 
 /// The stored entities by slot and the indexes derived from them.
@@ -932,7 +942,10 @@ impl Clone for EntityStore {
             pass: 0,
             owner_changes: 0,
             removals: 0,
+            insertions: 0,
             defer_compaction: false,
+            visit_guard_slot: usize::MAX,
+            visit_other_written: false,
         }
     }
 }
@@ -1027,7 +1040,41 @@ impl EntityStore {
     /// Repeated hand-outs from one slot name it once until the log's reader
     /// takes it.
     #[inline]
+    fn note_slot_write(&mut self, slot: usize) {
+        if self.visit_guard_slot != usize::MAX && slot != self.visit_guard_slot {
+            self.visit_other_written = true;
+        }
+    }
+
+    #[inline]
+    fn note_any_other_write(&mut self) {
+        if self.visit_guard_slot != usize::MAX {
+            self.visit_other_written = true;
+        }
+    }
+
+    /// Arm the structural cross-entity write guard for one Phase 3 visit of
+    /// `slot`. Any mutable write to another slot (excluding `debit_estimated_health`)
+    /// is reported by [`Self::end_visit_write_guard`].
+    #[inline]
+    pub(crate) fn begin_visit_write_guard(&mut self, slot: Option<EntitySlot>) {
+        self.visit_guard_slot = slot.map_or(usize::MAX - 1, EntitySlot::index);
+        self.visit_other_written = false;
+    }
+
+    /// Disarm the Phase 3 cross-entity write guard and return whether any slot
+    /// other than the guarded slot was mutably written during the visit.
+    #[inline]
+    pub(crate) fn end_visit_write_guard(&mut self) -> bool {
+        self.visit_guard_slot = usize::MAX;
+        let written = self.visit_other_written;
+        self.visit_other_written = false;
+        written
+    }
+
+    #[inline]
     fn note_hand_out(&mut self, stable_id: u64, slot: usize) {
+        self.note_slot_write(slot);
         self.blocker_changes.mark(slot);
         let broad = self.cols.categories[slot] != EntityCategory::Structure;
         self.touched
@@ -1039,6 +1086,7 @@ impl EntityStore {
     /// pointer-expiry id (`GameEntity::note_names` / `names_unread`) is written.
     #[inline]
     fn note_hand_out_without_expiry(&mut self, stable_id: u64, slot: usize) {
+        self.note_slot_write(slot);
         let broad = self.cols.categories[slot] != EntityCategory::Structure;
         let stored = self.cols.slot_of.len();
         self.touched.note_reader_kind_at(
@@ -1055,6 +1103,7 @@ impl EntityStore {
     #[inline]
     fn note_entry_blocker_at(&mut self, stable_id: u64, slot: usize) {
         debug_assert_eq!(self.cols.ids[slot], stable_id);
+        self.note_slot_write(slot);
         self.blocker_changes.mark(slot);
     }
 
@@ -1603,6 +1652,7 @@ impl EntityStore {
     #[inline]
     fn cell_mut(&mut self, stable_id: u64) -> Option<&mut SleepCell> {
         let slot = self.slot(stable_id)? as usize;
+        self.note_slot_write(slot);
         let cell = &mut self.cols.sleep[slot];
         cell.written = self.pass;
         Some(cell)
@@ -1613,6 +1663,7 @@ impl EntityStore {
     /// `GameEntity` record; stamp it with the pass.
     #[inline]
     fn wake_slot(&mut self, slot: usize) {
+        self.note_slot_write(slot);
         let owed = self.cols.sleep[slot].wake(self.pass);
         self.cols.steady_summaries[slot] = SteadySummary::default();
         if owed == 0 {
@@ -1628,6 +1679,7 @@ impl EntityStore {
     /// dense `MissionCom` column.
     #[inline]
     fn wake_slot_preserving_steady(&mut self, slot: usize) {
+        self.note_slot_write(slot);
         let owed = self.cols.sleep[slot].wake_preserving_steady(self.pass);
         if owed == 0 {
             return;
@@ -1674,7 +1726,10 @@ impl EntityStore {
             pass: 0,
             owner_changes: 0,
             removals: 0,
+            insertions: 0,
             defer_compaction: false,
+            visit_guard_slot: usize::MAX,
+            visit_other_written: false,
         }
     }
 
@@ -1690,6 +1745,13 @@ impl EntityStore {
     #[inline]
     pub(crate) const fn removals(&self) -> u64 {
         self.removals
+    }
+
+    /// Monotonic counter bumped whenever [`Self::insert_with_hot`] inserts or
+    /// replaces an entity.
+    #[inline]
+    pub(crate) const fn insertions(&self) -> u64 {
+        self.insertions
     }
 
     /// The empty store a presentation copy of the world holds in place of
@@ -1739,6 +1801,8 @@ impl EntityStore {
     /// Insert an entity together with its explicitly initialized [`HotRow`]
     /// SoA components, replacing one of the same id. Returns its stable_id.
     pub(crate) fn insert_with_hot(&mut self, mut entity: GameEntity, hot: HotRow) -> u64 {
+        self.insertions = self.insertions.wrapping_add(1);
+        self.note_any_other_write();
         let id = entity.stable_id();
         // The pointer-expiry index reads a stored entity whole, whatever
         // was written to it outside the store.
@@ -1973,6 +2037,7 @@ impl EntityStore {
     /// Drop the empty slots, keeping the order, and re-index. A slot's cell,
     /// generation, and stamp move with it.
     fn compact(&mut self) {
+        self.note_any_other_write();
         let cols = &mut self.cols;
         let mut kept = 0;
         for slot in 0..cols.ids.len() {
@@ -2830,7 +2895,9 @@ impl EntityStore {
         };
         let slot = slot as usize;
         let written = self.cols.sleep[slot].written;
+        let other_written = self.visit_other_written;
         self.wake_slot(slot);
+        self.visit_other_written = other_written;
         self.cols.sleep[slot].written = written;
         self.cols.hot.estimated_health_mut(slot).debit(estimate);
     }
@@ -4516,6 +4583,7 @@ impl EntityStore {
 
     /// Iterate all entities mutably in stable_id order.
     pub(super) fn values_mut(&mut self) -> impl Iterator<Item = &mut GameEntity> {
+        self.note_any_other_write();
         self.touched.note_all();
         self.blocker_changes.invalidate_all();
         self.looks.note_all();

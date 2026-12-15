@@ -1386,6 +1386,11 @@ pub struct OccupancyGrid {
     /// building layout change in O(1). Never serialized or hashed.
     #[serde(skip)]
     building_changes: u64,
+    /// Monotonic counter bumped on every cell-membership addition (`add_with_slot`),
+    /// allowing Phase 4a bullet commits to detect entity spawns, unlimbos, or moves
+    /// separately from deaths/unmarks. Never serialized or hashed.
+    #[serde(skip)]
+    additions: u64,
     /// Monotonic counter bumped on every cell-membership mutation, so callers
     /// can tell whether membership changed between two points. Never serialized,
     /// never part of the state hash.
@@ -1624,6 +1629,7 @@ impl OccupancyGrid {
             spare_list: Vec::new(),
             building_entries: 0,
             building_changes: 0,
+            additions: 0,
             generation: 0,
             entry_dirty: EntryCellTouchLog::everything(),
             synced_layout: None,
@@ -1692,6 +1698,12 @@ impl OccupancyGrid {
         self.generation
     }
 
+    /// Monotonic counter bumped whenever an entity is added to any cell.
+    #[inline]
+    pub(crate) const fn additions(&self) -> u64 {
+        self.additions
+    }
+
     /// Bump `generation` on cell-membership mutation.
     #[inline]
     fn bump_generation(&mut self) {
@@ -1726,6 +1738,7 @@ impl OccupancyGrid {
         insertion: CellListInsertion,
     ) {
         self.bump_generation();
+        self.additions = self.additions.wrapping_add(1);
         self.entry_dirty.note(rx, ry);
         self.targets.note(rx, ry);
         let is_building = insertion == CellListInsertion::AppendBuilding;
@@ -1755,6 +1768,7 @@ impl OccupancyGrid {
     #[cfg(any(test, feature = "test-support"))]
     pub fn remove(&mut self, rx: u16, ry: u16, entity_id: u64) {
         self.bump_generation();
+        self.additions = self.additions.wrapping_add(1);
         self.entry_dirty.note(rx, ry);
         self.targets.note(rx, ry);
         let spare = &mut self.spare_list;
@@ -1793,6 +1807,7 @@ impl OccupancyGrid {
     /// the remove/add halves on the verified independent layers.
     pub fn remove_on_layer(&mut self, rx: u16, ry: u16, entity_id: u64, layer: MovementLayer) {
         self.bump_generation();
+        self.additions = self.additions.wrapping_add(1);
         self.entry_dirty.note(rx, ry);
         self.targets.note(rx, ry);
         let spare = &mut self.spare_list;
@@ -1999,6 +2014,7 @@ impl OccupancyGrid {
             spare_list: _,
             building_entries: _,
             building_changes: _,
+            additions: _,
             generation,
             targets: _,
             entry_dirty: _,

@@ -1293,6 +1293,8 @@ struct PrecheckLevelResult {
 /// and every cost improvement strictly lowers `best[z]`, the last record
 /// pushed for each reachable zone is its unique first-popped record; following
 /// `parents` from any goal back to `start` reproduces the exact route.
+const SPT_NO_PARENT: ZoneId = ZoneId::MAX;
+
 struct Level2Spt {
     start: ZoneId,
     parents: Vec<ZoneId>,
@@ -1305,7 +1307,7 @@ impl Level2Spt {
             return Some(vec![start]);
         }
         let parent = *self.parents.get(goal as usize)?;
-        if parent == ZONE_INVALID {
+        if parent == SPT_NO_PARENT {
             return None;
         }
         let mut path = Vec::with_capacity(32);
@@ -1316,7 +1318,7 @@ impl Level2Spt {
                 break;
             }
             cur = self.parents[cur as usize];
-            debug_assert_ne!(cur, ZONE_INVALID, "broken level-2 SPT parent chain");
+            debug_assert_ne!(cur, SPT_NO_PARENT, "broken level-2 SPT parent chain");
         }
         path.reverse();
         Some(path)
@@ -2191,7 +2193,7 @@ fn search_precheck_level_no_threat_in(
 /// strictly smaller cost, so overwriting in forward order retains every
 /// reachable zone's unique minimum-cost (first-popped) predecessor.
 fn build_level2_spt(start: ZoneId, zone_count: usize, nodes: &[PrecheckNode]) -> Level2Spt {
-    let mut parents = vec![ZONE_INVALID; zone_count + 1];
+    let mut parents = vec![SPT_NO_PARENT; zone_count + 1];
     parents[start as usize] = start;
     for node in nodes.iter().skip(1) {
         parents[node.zone as usize] = nodes[node.parent as usize].zone;
@@ -3252,5 +3254,40 @@ mod tests {
                 assert_eq!(worker, baseline, "mismatch at {threads} threads");
             }
         }
+    }
+
+    #[test]
+    fn level2_spt_reconstructs_one_hop_neighbors_from_zone_zero() {
+        let mut graph = ZoneLevelGraph::new(4);
+        for z in 0..=4u32 {
+            graph.set_record(ZoneRecord::new(z, 0, 0));
+        }
+        graph.push_edge(0, ZoneEdgeRecord::new(1, 0));
+        graph.push_edge(1, ZoneEdgeRecord::new(0, 0));
+        graph.push_edge(1, ZoneEdgeRecord::new(2, 0));
+        graph.push_edge(2, ZoneEdgeRecord::new(1, 0));
+        // Zone 3 is intentionally disconnected.
+        let nodes = vec![
+            PrecheckNode {
+                zone: 0,
+                parent: 0,
+                depth: 0,
+            },
+            PrecheckNode {
+                zone: 1,
+                parent: 0,
+                depth: 1,
+            },
+            PrecheckNode {
+                zone: 2,
+                parent: 1,
+                depth: 2,
+            },
+        ];
+        let spt = build_level2_spt(0, 4, &nodes);
+        assert_eq!(spt.reconstruct(0), Some(vec![0]));
+        assert_eq!(spt.reconstruct(1), Some(vec![0, 1]));
+        assert_eq!(spt.reconstruct(2), Some(vec![0, 1, 2]));
+        assert_eq!(spt.reconstruct(3), None);
     }
 }

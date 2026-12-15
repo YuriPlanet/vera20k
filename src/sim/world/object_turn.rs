@@ -2495,55 +2495,66 @@ impl Simulation {
                         self.fire_answers.begin_visit();
                         let rem_before = self.substrate.logic.removals();
                         let owner_before = self.substrate.entities.owner_changes();
+                        let ins_before = self.substrate.entities.insertions();
+                        let occ_before = self.substrate.occupancy.generation();
                         let pre_flags = (
                             outcome.destroyed_structure,
                             outcome.bridge_state_changed,
                             outcome.ownership_changed,
                         );
-                        let pre_snapshot = self
+                        let pre_slot_hint = self
                             .substrate
                             .entities
-                            .resolve_slot(Some(candidate.slot), stable_id)
-                            .and_then(|slot| {
-                                let cat = self.substrate.entities.category_at(slot);
-                                if !matches!(cat, EntityCategory::Unit | EntityCategory::Infantry) {
-                                    return None;
-                                }
-                                let entity = self.substrate.entities.get_slot(slot)?;
-                                if entity.parasite().eater().is_some()
-                                    || entity.pending_entry().is_some()
-                                    || entity.seldom.disguise.is_some()
-                                {
-                                    return None;
-                                }
-                                Some((
-                                    slot,
-                                    self.substrate.entities.status_at(slot),
-                                    self.substrate.entities.health_at(slot),
-                                    self.substrate.entities.body_facing_at(slot),
-                                    (
-                                        entity.position.rx(),
-                                        entity.position.ry(),
-                                        entity.position.z(),
-                                        entity.position.exact_z_leptons(),
-                                        entity.position.sub_x(),
-                                        entity.position.sub_y(),
-                                    ),
-                                    entity.foot_speed.clone(),
-                                    entity.cloak().map(|c| c.state()),
-                                    entity.infantry.as_ref().is_some_and(|i| i.is_prone()),
-                                    entity.navigation.nav_com().is_some(),
-                                ))
-                            });
-                        if pre_snapshot.is_none() {
-                            self.fire_answers.note_visit_cross_write();
-                        }
+                            .resolve_slot(Some(candidate.slot), stable_id);
+                        let pre_snapshot = pre_slot_hint.and_then(|slot| {
+                            let cat = self.substrate.entities.category_at(slot);
+                            if !matches!(cat, EntityCategory::Unit | EntityCategory::Infantry) {
+                                return None;
+                            }
+                            let entity = self.substrate.entities.get_slot(slot)?;
+                            if entity.has_attachments()
+                                && (entity.parasite().eater().is_some()
+                                    || entity.sinking().is_active()
+                                    || !entity.phobos_attach_effects().is_empty())
+                            {
+                                return None;
+                            }
+                            if entity.pending_entry().is_some()
+                                || entity.seldom.disguise.is_some()
+                                || entity.crash.is_crashing()
+                            {
+                                return None;
+                            }
+                            Some((
+                                slot,
+                                self.substrate.entities.status_at(slot),
+                                self.substrate.entities.health_at(slot),
+                                self.substrate.entities.body_facing_at(slot),
+                                (
+                                    entity.position.rx(),
+                                    entity.position.ry(),
+                                    entity.position.z(),
+                                    entity.position.exact_z_leptons(),
+                                    entity.position.sub_x(),
+                                    entity.position.sub_y(),
+                                ),
+                                entity.foot_speed.clone(),
+                                entity.cloak().map(|c| c.state()),
+                                entity.infantry.as_ref().is_some_and(|i| i.is_prone()),
+                                entity.infantry_deploy_doing(),
+                                entity.navigation.nav_com().is_some(),
+                                crate::sim::movement::motion_query::is_moving(entity),
+                            ))
+                        });
                         self.fire_answers.offer_phase3(
                             &self.substrate.entities,
                             stable_id,
                             fire_answer,
                             prepared_shot,
                         );
+                        self.substrate
+                            .entities
+                            .begin_visit_write_guard(pre_slot_hint);
                         let visited = visit_live_object(
                             self,
                             stable_id,
@@ -2557,6 +2568,7 @@ impl Simulation {
                             &mut object_ctx,
                             &mut outcome,
                         );
+                        let other_written = self.substrate.entities.end_visit_write_guard();
                         self.fire_answers.withdraw();
                         leave_turn_stream(&mut self.scenario_rng, self.turn_streams, stable_id);
                         if let Err(error) = visited {
@@ -2568,8 +2580,11 @@ impl Simulation {
                             outcome.bridge_state_changed,
                             outcome.ownership_changed,
                         );
-                        if self.substrate.logic.removals() != rem_before
+                        if other_written
+                            || self.substrate.logic.removals() != rem_before
                             || self.substrate.entities.owner_changes() != owner_before
+                            || self.substrate.entities.insertions() != ins_before
+                            || self.substrate.occupancy.generation() != occ_before
                             || post_flags != pre_flags
                             || self.fire_answers.visit_had_cross_write()
                         {
@@ -2583,7 +2598,9 @@ impl Simulation {
                             pre_speed,
                             pre_cloak,
                             pre_prone,
+                            pre_deploy_doing,
                             pre_has_nav,
+                            pre_is_moving,
                         )) = pre_snapshot
                             && self
                                 .substrate
@@ -2611,7 +2628,15 @@ impl Simulation {
                                         && entity.seldom.disguise.is_none()
                                         && entity.infantry.as_ref().is_some_and(|i| i.is_prone())
                                             == pre_prone
+                                        && entity.infantry_deploy_doing() == pre_deploy_doing
                                         && entity.navigation.nav_com().is_some() == pre_has_nav
+                                        && crate::sim::movement::motion_query::is_moving(entity)
+                                            == pre_is_moving
+                                        && !entity.crash.is_crashing()
+                                        && (!entity.has_attachments()
+                                            || (entity.parasite().eater().is_none()
+                                                && !entity.sinking().is_active()
+                                                && entity.phobos_attach_effects().is_empty()))
                                 })
                         {
                             self.fire_answers.mark_slot_safe_target(pre_slot);
@@ -2714,6 +2739,18 @@ impl Simulation {
                         )
                     };
                     let mut phase4_bridge_changed = false;
+                    let mut phase4_structure_destroyed = false;
+                    let mut phase4_owner_changed = false;
+                    let phase4_occ_additions_before = self.substrate.occupancy.additions();
+                    let phase4_entity_insertions_before = self.substrate.entities.insertions();
+                    let phase4_owner_changes_before = self.substrate.entities.owner_changes();
+                    let phase4_terrain_objs_before = self.terrain_objects.objects().len();
+                    let phase4_wall_epoch_before = self
+                        .map
+                        .overlay_grid
+                        .as_ref()
+                        .map(|grid| grid.blocker_plane_epoch());
+                    let phase4_interner_len_before = self.interner.len();
                     for step in post_flight_bullets {
                         let stable_id = step.id();
                         if self.substrate.logic.removals() != phase4_removals_before
@@ -2725,17 +2762,38 @@ impl Simulation {
                         {
                             continue;
                         }
+                        let phase4_geometry_changed = phase4_bridge_changed
+                            || phase4_structure_destroyed
+                            || self.terrain_objects.objects().len() != phase4_terrain_objs_before
+                            || self
+                                .map
+                                .overlay_grid
+                                .as_ref()
+                                .map(|grid| grid.blocker_plane_epoch())
+                                != phase4_wall_epoch_before;
                         match step {
                             crate::sim::combat::parallel_bullets::BulletPostFlight::Prepared(
                                 id,
-                                prepared,
-                            ) if !phase4_bridge_changed
+                                mut prepared,
+                            ) if !phase4_geometry_changed
                                 && !self.substrate.entities.contains(id)
                                 && self
                                     .projectiles
                                     .get(id)
                                     .is_some_and(|stored| prepared.matches_stored(stored)) =>
                             {
+                                let phase4_area_stale = self.substrate.occupancy.additions()
+                                    != phase4_occ_additions_before
+                                    || self.substrate.entities.insertions()
+                                        != phase4_entity_insertions_before
+                                    || self.substrate.entities.owner_changes()
+                                        != phase4_owner_changes_before
+                                    || phase4_owner_changed
+                                    || (self.session.harvester_immune()
+                                        && self.interner.len() != phase4_interner_len_before);
+                                if phase4_area_stale {
+                                    prepared.clear_prepared_areas();
+                                }
                                 #[cfg(any(test, feature = "test-support"))]
                                 let _draw_context = crate::sim::rng::observe_logic_object(id);
                                 enter_turn_stream(&mut self.scenario_rng, self.turn_streams, id);
@@ -2752,6 +2810,8 @@ impl Simulation {
                                     self.apply_world_follow_ups(rules, &mut object_ctx.effects);
                                 }
                                 phase4_bridge_changed |= ai.bridge_state_changed;
+                                phase4_structure_destroyed |= ai.destroyed_structure;
+                                phase4_owner_changed |= ai.ownership_changed();
                                 outcome.bridge_state_changed |= ai.bridge_state_changed;
                                 outcome.destroyed_structure |= ai.destroyed_structure;
                                 outcome.ownership_changed |= ai.ownership_changed();
@@ -2765,7 +2825,11 @@ impl Simulation {
                                 id,
                             ) => {
                                 let saved_bridge = outcome.bridge_state_changed;
+                                let saved_structure = outcome.destroyed_structure;
+                                let saved_ownership = outcome.ownership_changed;
                                 outcome.bridge_state_changed = false;
+                                outcome.destroyed_structure = false;
+                                outcome.ownership_changed = false;
                                 let visit = visit_full_turn(
                                     self,
                                     id,
@@ -2774,7 +2838,11 @@ impl Simulation {
                                     &mut outcome,
                                 );
                                 phase4_bridge_changed |= outcome.bridge_state_changed;
+                                phase4_structure_destroyed |= outcome.destroyed_structure;
+                                phase4_owner_changed |= outcome.ownership_changed;
                                 outcome.bridge_state_changed |= saved_bridge;
+                                outcome.destroyed_structure |= saved_structure;
+                                outcome.ownership_changed |= saved_ownership;
                                 if let Err(error) = visit {
                                     walked = Err(error);
                                     break;

@@ -3738,7 +3738,7 @@ fn scan_occupied_cell_for_target(
         }
         let offered = occupancy
             .iter_layer(layer)
-            .next()
+            .find(|occ| ctx.entities.owner_with_slot_hint(occ.slot, occ.entity_id).is_some())
             .map(|occ| (occ.slot, occ.entity_id));
         #[cfg(debug_assertions)]
         {
