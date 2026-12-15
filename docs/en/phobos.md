@@ -120,6 +120,7 @@ Online players agree on it through `settings.phobos` and the agreed INI
 - [Target zone scan](phobos-target-zone.md) (`TargetZoneScanType` lets hunting units and Phobos' attack script actions pick targets outside their movement zone)
 - [Target scan and guard ranges](phobos-guard-range.md) (`AreaGuardRange` replaces `GuardRange` on Area Guard, and `MaxGuardRange` caps the doubled scan range)
 - [Targeting delays and first-scan distribution](phobos-targeting-delay.md) (`[General]` and per-type `...TargetingDelay` by side, and `DistributeTargetingFrame` spreading a spawn's first scans)
+- [Fire particle aim and gas drift](phobos-particle-rotation-gas.md) (`AdjustTargetCoordsOnRotation` on a particle system, and `Gas.MaxDriftSpeed` on the gas ParticleType)
 - [Armed building guard retry delay](phobos-guard-retry-delay.md) (`BuildingGuardRetryDelay` globally and `GuardRetryDelay` per building type replace the armed `Mission_Guard` AARate wait)
 - [Team-member considered-as types](phobos-team-member-considered-as.md) (`TeamMember.ConsideredAs` lets an existing unit fill a listed type's TaskForce slot in AI and `Create Team` recruitment)
 - [Harvester controls](phobos-harvester.md) (`Harvester.CanGuardArea`, `HarvesterDumpAmount`, `HarvesterDumpRate`, `HarvesterLoadRate` and `HarvesterScanAfterUnload` for harvesters)

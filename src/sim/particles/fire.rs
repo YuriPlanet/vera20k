@@ -333,9 +333,12 @@ pub(super) fn tick_system_with(
         return;
     };
     let mut swept = false;
+    // 0x0062FA41: Phobos skips the whole rotating-owner block, including
+    // SetLocation and the "aim swung" byte its spawn cadence reads.
+    let adjust_target_coords = rules.particle_system_adjust_target_coords_on_rotation(sys.type_id);
     match facts {
         Some(OwnerFacts { alive: true, sweep }) => {
-            if let Some(sweep) = sweep {
+            if let Some(sweep) = sweep.filter(|_| adjust_target_coords) {
                 // 0x0062FB66..0x0062FB84, then SetLocation (vt+0x1B4).
                 sys.target_coords = sweep_target(sweep);
                 sys.coords = sweep.flh;
