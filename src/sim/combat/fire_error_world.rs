@@ -31,7 +31,7 @@ use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::movement::ground_pose::{
-    object_center_xy, position_world_coord, query_object_cell,
+    object_center_xy, position_world_xy, query_object_cell,
 };
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::overlay_grid::OverlayGrid;
@@ -77,6 +77,7 @@ pub struct FireSubject<'a> {
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct ProbeWeaponCache {
     slots: [Option<Option<CachedWeaponSlot>>; 2],
+    firer_wave_live: Option<bool>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -117,6 +118,7 @@ pub(crate) struct FirerPart {
 
 impl FirerPart {
     /// The facts against `target`, with the target's half.
+    #[inline]
     fn facts(
         &self,
         target: Option<TargetKind>,
@@ -178,6 +180,7 @@ impl<'a> FireSubject<'a> {
     /// GetFireError when the caller already holds the firer's [`EntitySlot`],
     /// pre-resolved entity target, and/or preselected weapon `(index, weapon,
     /// warhead)` from `select_weapon_against`, avoiding repeat id/type lookups.
+    #[inline]
     pub(crate) fn fire_error_with_resolved_hints(
         &self,
         firer_slot: Option<crate::sim::entity_store::EntitySlot>,
@@ -225,6 +228,7 @@ impl<'a> FireSubject<'a> {
     /// optionally preselected the weapon `(index, weapon, warhead)` and/or
     /// reusable per-scanner [`ProbeWeaponCache`].
     #[allow(clippy::too_many_arguments)]
+    #[inline]
     pub(crate) fn fire_error_with_entity_target(
         &self,
         firer: &FirerPart,
@@ -492,7 +496,7 @@ impl<'a> FireSubject<'a> {
         self.firer_part_with_slot(None)
     }
 
-    fn firer_part_with_slot(
+    pub(crate) fn firer_part_with_slot(
         &self,
         firer_slot_hint: Option<crate::sim::entity_store::EntitySlot>,
     ) -> FirerPart {
@@ -505,14 +509,15 @@ impl<'a> FireSubject<'a> {
             EntityCategory::Aircraft => FirerClass::Aircraft,
             EntityCategory::Structure => FirerClass::Building,
         };
-        // T9 (`0x006FC13F`) compares the target with the firer's `+0x11C`
-        // without testing `+0x82`; T32/T33 test `+0x82` themselves
-        // (`0x006FC57D`, `0x006FC5C7`). A garrison occupant or cargo rider
-        // stores no Transporter (vera20k#3838).
-        let transport = firer
-            .passenger_role()
-            .transporter()
-            .and_then(|id| self.entities.get(id));
+        let has_attachments = firer.has_attachments();
+        let transport = if has_attachments {
+            firer
+                .passenger_role()
+                .transporter()
+                .and_then(|id| self.entities.get(id))
+        } else {
+            None
+        };
         // Only the Phobos and Ares transport checks below read the
         // transport's type: look it up once for both.
         let transport_type = transport
@@ -575,69 +580,150 @@ impl<'a> FireSubject<'a> {
         let firer_mission = self.entities.mission_at(firer_slot);
         let body_facing_now = firer_core.body_facing().current(frame);
         let firer_status = firer_core.status();
+        let (
+            emp_remaining,
+            berserk,
+            falling,
+            sinking,
+            in_open_transport,
+            transporter,
+            transporter_weapons_disabled,
+            transporter_gunner_open_topped,
+            transporter_cloaked,
+            cloak_state,
+            paralyzed,
+            spawns,
+            magnetron_lifted,
+            locomotor_target,
+            temporal_target,
+        ) = if has_attachments {
+            let lift = firer.lift();
+            let temporal = firer.temporal();
+            (
+                firer.emp_remaining(),
+                firer.berserk().is_active(),
+                firer.is_falling_down(),
+                firer.sinking().is_active(),
+                firer.passenger_role().in_open_transport(),
+                match transport {
+                    None => Transporter::None,
+                    Some(transport) if self.entities.is_warped_out(transport.stable_id()) => {
+                        Transporter::WarpedOut
+                    }
+                    Some(transport) if transport.passenger_role().transporter().is_some() => {
+                        Transporter::Nested
+                    }
+                    Some(_) => Transporter::Plain,
+                },
+                self.rules.phobos()
+                    && transport.is_some_and(|transport| {
+                        let check = transport_type
+                            .and_then(|object| object.open_topped_check_transport_disable_weapons())
+                            .unwrap_or_else(|| {
+                                self.rules
+                                    .attach_effect_globals()
+                                    .open_topped_check_transport_disable_weapons
+                            });
+                        check
+                            && (transport.module_weapons_disabled()
+                                || transport.phobos_disable_weapons()
+                                || (self.rules.ares()
+                                    && transport.ares_weapons_disabled(frame as i32)))
+                    }),
+                self.rules.ares()
+                    && transport_type.is_some_and(|object| object.gunner && object.open_topped),
+                self.rules.ares()
+                    && transport.is_some_and(|transport| {
+                        transport.cloak().is_some_and(|cloak| cloak.state() != 0)
+                    }),
+                firer.cloak().map_or(0, |cloak| cloak.state()),
+                firer.parasite().is_paralyzed(frame),
+                firer.spawn_manager().map(|manager| SpawnCounts {
+                    not_regenerating: manager.count_alive_spawns() as i32,
+                    launched_missiles: manager.count_launched_missiles(
+                        self.entities,
+                        self.rules,
+                        self.interner,
+                    ) as i32,
+                }),
+                lift.swap_active(),
+                lift.target(),
+                temporal.has_link().then(|| temporal.warp_target()),
+            )
+        } else {
+            (
+                0,
+                false,
+                false,
+                false,
+                false,
+                Transporter::None,
+                false,
+                false,
+                false,
+                0,
+                false,
+                None,
+                false,
+                None,
+                None,
+            )
+        };
+        let (draining_me, drain_target) = if firer.drain.is_stored() {
+            (firer.drain.draining_me().is_some(), firer.drain.target())
+        } else {
+            (false, None)
+        };
+        let warping_in = firer.locomotor.as_ref().is_some_and(|loco| {
+            loco.active_kind() == crate::rules::locomotor_type::LocomotorKind::Teleport
+                || loco.is_overridden()
+        }) && firer.is_warping_in();
+        let deploying = class == FirerClass::Unit
+            && firer
+                .mission_leaf
+                .as_unit()
+                .is_some_and(|leaf| leaf.deploy_begin_active() != 0 || leaf.deploy_reverse_active() != 0);
+        let delayed_fire_counter = if firer.building.is_stored() {
+            firer.building.pending_building_fire.remaining_ticks()
+        } else {
+            0
+        };
         let firer_facts = FirerFacts {
             enslaved,
             warped_out: firer_status.is_warped_out(),
-            warping_in: firer.is_warping_in(),
+            warping_in,
             robot_offline: firer_status.is_offline(),
             weapons_disabled,
             module_weapons_disabled,
-            transporter_weapons_disabled: self.rules.phobos()
-                && transport.is_some_and(|transport| {
-                    let check = transport_type
-                        .and_then(|object| object.open_topped_check_transport_disable_weapons())
-                        .unwrap_or_else(|| {
-                            self.rules
-                                .attach_effect_globals()
-                                .open_topped_check_transport_disable_weapons
-                        });
-                    check
-                        && (transport.module_weapons_disabled()
-                            || transport.phobos_disable_weapons()
-                            || (self.rules.ares() && transport.ares_weapons_disabled(frame as i32)))
-                }),
-            emp_remaining: firer.emp_remaining(),
+            transporter_weapons_disabled,
+            emp_remaining,
             death_frame_counter: firer_aux.unit_death_counter().get(),
-            webbed: firer.is_webbed(frame as i32),
+            webbed: firer.infantry.is_some() && firer.is_webbed(frame as i32),
             on_bridge: firer_status.on_bridge(),
             // Computed lazily by `WorldQuery::bridge_parasite_z_gap` only when
             // `on_bridge != target.on_bridge && warhead.parasite`.
             z: 0,
-            berserk: firer.berserk().is_active(),
-            falling: firer.is_falling_down(),
+            berserk,
+            falling,
             crashing: firer.crash.is_crashing(),
-            sinking: firer.sinking().is_active(),
-            in_open_transport: firer.passenger_role().in_open_transport(),
-            // The transport being the target (T9) is [`FirerPart::facts`]'s.
-            transporter: match transport {
-                None => Transporter::None,
-                Some(transport) if self.entities.is_warped_out(transport.stable_id()) => {
-                    Transporter::WarpedOut
-                }
-                Some(transport) if transport.passenger_role().transporter().is_some() => {
-                    Transporter::Nested
-                }
-                Some(_) => Transporter::Plain,
-            },
-            transporter_gunner_open_topped: self.rules.ares()
-                && transport_type.is_some_and(|object| object.gunner && object.open_topped),
-            transporter_cloaked: self.rules.ares()
-                && transport.is_some_and(|transport| {
-                    transport.cloak().is_some_and(|cloak| cloak.state() != 0)
-                }),
+            sinking,
+            in_open_transport,
+            // The transport being the target is filled by `FirerPart::facts`.
+            transporter,
+            transporter_gunner_open_topped,
+            transporter_cloaked,
             // Computed lazily by `WorldQuery::firer_wave_live`.
             wave_live: false,
             fire_particles_live: live_particles.fire,
             spark_particles_live: live_particles.spark,
             railgun_particles_live: live_particles.railgun,
-            // T45: the object's own rearm countdown (`+0x2EC`).
             rearming: firer_core.rearm_timer().remaining(frame as i32) != 0,
             ammo,
             firing_frame: firer_aux.unit_firing_counter().get(),
-            cloak_state: firer.cloak().map_or(0, |cloak| cloak.state()),
+            cloak_state,
             current_weapon,
-            draining_me: firer.drain.draining_me().is_some(),
-            // [`FirerPart::facts`] links these to the target.
+            draining_me,
+            // `FirerPart::facts` links these to the target.
             drain_target: Link::None,
             locomotor_target: Link::None,
             temporal: None,
@@ -645,24 +731,16 @@ impl<'a> FireSubject<'a> {
             temporal_gunner_weapon: false,
             // Computed lazily by `WorldQuery::firer_owner_is_human`.
             owner_is_human: false,
-            paralyzed: firer.parasite().is_paralyzed(frame),
-            spawns: firer.spawn_manager().map(|manager| SpawnCounts {
-                not_regenerating: manager.count_alive_spawns() as i32,
-                launched_missiles: manager.count_launched_missiles(
-                    self.entities,
-                    self.rules,
-                    self.interner,
-                ) as i32,
-            }),
-            // `+0x388`: the body, which a Building also turns as its turret.
+            paralyzed,
+            spawns,
             primary_facing: body_facing_now,
             secondary_facing: firer
                 .barrel_facing
                 .map_or(body_facing_now, |facing| facing.current(frame)),
-            magnetron_lifted: firer.lift().swap_active(),
+            magnetron_lifted,
             navcom: firer.navigation.nav_com().is_some(),
             moving_faster_than_tenth: firer.foot_speed.above_tenth(),
-            deploying: firer.unit_deploying(),
+            deploying,
             tethered,
             radio_link: match radio_link {
                 None => RadioLink::None,
@@ -671,16 +749,13 @@ impl<'a> FireSubject<'a> {
                 }
                 Some(_) => RadioLink::Other,
             },
-            // `+0x6AF` as it stood before this frame's `Facing_Update`: Unit AI
-            // runs `Fire_At_Target @ 0x007365E1` first, and VERA commits the
-            // new latch in `apply_unit_facing` after the fire phase.
             turret_rotation_latch: firer_core.turret_rotation_latch().is_set(),
             sequence: firer
                 .mission_leaf
                 .as_infantry()
                 .map_or(-1, |leaf| leaf.doing()),
             effective_mission: firer_mission.effective().raw(),
-            delayed_fire_counter: firer.building.pending_building_fire.remaining_ticks(),
+            delayed_fire_counter,
             building_has_turret: class == FirerClass::Building
                 && firer
                     .building_upgrades()
@@ -706,9 +781,6 @@ impl<'a> FireSubject<'a> {
             no_turret_track_target: self.rules.no_turret_track_target_for(obj),
             fixed_vehicle: self.rules.fixed_vehicle_for(obj),
             can_be_occupied: obj.can_be_occupied,
-            // `+0x157C`, or RA2 Mode's answer: original RA2 has no
-            // CanOccupyFire, and a manned CanBeOccupied building fires its
-            // own gun, where B1 would otherwise answer ILLEGAL forever.
             can_occupy_fire: obj.occupants_fire(),
             emp_pulse_cannon: obj.emp_pulse_cannon,
             turret_anim_is_voxel: obj.turret_anim_is_voxel,
@@ -727,12 +799,9 @@ impl<'a> FireSubject<'a> {
             firer_type,
             firer_status,
             transport: transport.map(GameEntity::stable_id),
-            drain_target: firer.drain.target(),
-            locomotor_target: firer.lift().target(),
-            temporal_target: firer
-                .temporal()
-                .has_link()
-                .then(|| firer.temporal().warp_target()),
+            drain_target,
+            locomotor_target,
+            temporal_target,
         }
     }
 
@@ -743,6 +812,7 @@ impl<'a> FireSubject<'a> {
     }
 
     /// GetFireError's facts: the firer's half and the resolved target's.
+    #[inline]
     fn facts(&self, firer: &FirerPart, resolved: ResolvedTarget<'_>) -> FireFacts {
         let frame = self.frame();
         let (target, target_type) = match self.target {
@@ -763,9 +833,32 @@ impl<'a> FireSubject<'a> {
             Some(TargetKind::Entity(_)) => match (resolved.entity, resolved.obj) {
                 (Some(entity), Some(target_obj)) => {
                     let target_status = resolved.status;
+                    let category = entity.category();
+                    let (sinking, iron_curtained, parasite_lock_until) = if entity.has_attachments()
+                    {
+                        (
+                            entity.sinking().is_active(),
+                            crate::sim::superweapon::invulnerability::is_invulnerable(
+                                entity.invulnerability(),
+                                frame,
+                            ),
+                            entity.parasite().launch_lock() as i32,
+                        )
+                    } else {
+                        (false, false, 0)
+                    };
+                    let chrono_warp_latch = entity.locomotor.as_ref().is_some_and(|loco| {
+                        loco.active_kind()
+                            == crate::rules::locomotor_type::LocomotorKind::Teleport
+                            || loco.is_overridden()
+                    }) && entity.chrono_warp_latch();
+                    let deploying = category == EntityCategory::Unit
+                        && entity.mission_leaf.as_unit().is_some_and(|leaf| {
+                            leaf.deploy_begin_active() != 0 || leaf.deploy_reverse_active() != 0
+                        });
                     (
                         TargetFacts {
-                            kind: match entity.category() {
+                            kind: match category {
                                 EntityCategory::Unit => FireTargetKind::Unit,
                                 EntityCategory::Infantry => FireTargetKind::Infantry,
                                 EntityCategory::Aircraft => FireTargetKind::Aircraft,
@@ -778,26 +871,24 @@ impl<'a> FireSubject<'a> {
                             bomb_fixed: false,
                             in_limbo: target_status.in_limbo(),
                             crashing: entity.crash.is_crashing(),
-                            sinking: entity.sinking().is_active(),
+                            sinking,
                             on_bridge: target_status.on_bridge(),
                             // Computed lazily by `WorldQuery::bridge_parasite_z_gap`.
                             z: 0,
                             mission: resolved.mission.current().raw(),
-                            iron_curtained:
-                                crate::sim::superweapon::invulnerability::is_invulnerable(
-                                    entity.invulnerability(),
-                                    frame,
-                                ),
-                            draining_me: entity.drain.draining_me().is_some(),
+                            iron_curtained,
+                            draining_me: entity.drain.is_stored()
+                                && entity.drain.draining_me().is_some(),
                             warped_out: target_status.is_warped_out(),
-                            chrono_warp_latch: entity.chrono_warp_latch(),
-                            bunkered: entity.bunker.link().installed_in().is_some(),
+                            chrono_warp_latch,
+                            bunkered: entity.bunker.is_stored()
+                                && entity.bunker.link().installed_in().is_some(),
                             // Computed lazily by `WorldQuery::target_tethered`
                             // (only for `balloon_hover` targets).
                             tethered: false,
                             health: resolved.health,
-                            parasite_lock_until: entity.parasite().launch_lock() as i32,
-                            deploying: entity.unit_deploying(),
+                            parasite_lock_until,
+                            deploying,
                             ..TargetFacts::default()
                         },
                         TargetTypeFacts {
@@ -814,7 +905,7 @@ impl<'a> FireSubject<'a> {
                             organic: target_obj.organic,
                             is_simple_deployer: target_obj.is_simple_deployer,
                             non_vehicle: target_obj.non_vehicle,
-                            is_1x1_with_undeploy: entity.category() == EntityCategory::Structure
+                            is_1x1_with_undeploy: category == EntityCategory::Structure
                                 && target_obj.is_1x1_with_undeploy(),
                             allow_airstrike: target_obj.allow_airstrike,
                             can_c4: target_obj.can_c4,
@@ -880,6 +971,10 @@ struct WorldQuery<'s, 'a> {
     preselected: Option<(i32, &'a WeaponType, Option<&'a WarheadType>)>,
     /// Reusable per-scanner weapon-slot cache supplied by `greatest_threat`.
     probe_weapons: Option<&'s mut ProbeWeaponCache>,
+    /// Per-target cached `WeaponFacts` when probing through `probe_weapons`,
+    /// avoiding a repeat warhead armor lookup on the class suffix's second
+    /// `query.weapon(facts.weapon_index)` call.
+    probe_weapon_facts: Option<(i32, Option<WeaponFacts>)>,
     /// GetWeapon of each slot asked, with its facts ([`Self::slot`]).
     weapons: [Option<WeaponSlot<'a>>; 2],
     /// [`FireQuery::target_cell`] and [`FireQuery::firer_cell`], when kept.
@@ -938,6 +1033,7 @@ impl<'s, 'a> WorldQuery<'s, 'a> {
             range: in_range::RangeMemo::default(),
             preselected,
             probe_weapons,
+            probe_weapon_facts: None,
             weapons: [None; 2],
             target_cell: None,
             firer_cell: None,
@@ -945,30 +1041,30 @@ impl<'s, 'a> WorldQuery<'s, 'a> {
     }
 
     /// Resolve and cache target-independent facts for slot `0` or `1` in
-    /// `probe_weapons` when a per-scanner cache is attached.
+    /// `probe_weapons` when a per-scanner cache is attached. Returns a borrowed
+    /// reference to avoid copying the cached slot struct on each query.
     #[inline]
-    fn cached_probe_slot(&mut self, index: i32) -> Option<Option<CachedWeaponSlot>> {
+    fn cached_probe_slot(&mut self, index: i32) -> Option<Option<&CachedWeaponSlot>> {
         let slot_idx = usize::try_from(index).ok().filter(|&i| i < 2)?;
         let cache = self.probe_weapons.as_deref_mut()?;
-        if let Some(entry) = cache.slots[slot_idx] {
-            return Some(entry);
+        if cache.slots[slot_idx].is_none() {
+            let subject = self.subject;
+            let (weapon, warhead) = match self.preselected {
+                Some((hint_index, hint_weapon, hint_warhead)) if hint_index == index => {
+                    (Some(hint_weapon), hint_warhead)
+                }
+                _ => (subject.weapon_at(index), None),
+            };
+            let entry = weapon.map(|weapon| CachedWeaponSlot {
+                base_facts: subject.weapon_facts_base(weapon, warhead),
+                warhead_handle: subject.rules.weapon_warhead_handle(weapon),
+                damage_value: weapon.damage.wrapping_add(weapon.ambient_damage),
+                ammo_cost: weapon.ammo_cost(),
+                has_attach_effect_gates: weapon.has_attach_effect_gates(),
+            });
+            cache.slots[slot_idx] = Some(entry);
         }
-        let subject = self.subject;
-        let (weapon, warhead) = match self.preselected {
-            Some((hint_index, hint_weapon, hint_warhead)) if hint_index == index => {
-                (Some(hint_weapon), hint_warhead)
-            }
-            _ => (subject.weapon_at(index), None),
-        };
-        let entry = weapon.map(|weapon| CachedWeaponSlot {
-            base_facts: subject.weapon_facts_base(weapon, warhead),
-            warhead_handle: subject.rules.weapon_warhead_handle(weapon),
-            damage_value: weapon.damage.wrapping_add(weapon.ambient_damage),
-            ammo_cost: weapon.ammo_cost(),
-            has_attach_effect_gates: weapon.has_attach_effect_gates(),
-        });
-        cache.slots[slot_idx] = Some(entry);
-        Some(entry)
+        Some(cache.slots[slot_idx].as_ref().unwrap().as_ref())
     }
 
     /// GetWeapon of `index` ([`FireSubject::weapon_at`]) and its facts
@@ -1083,11 +1179,20 @@ impl FireQuery for WorldQuery<'_, '_> {
 
     #[inline]
     fn weapon(&mut self, index: i32) -> Option<WeaponFacts> {
+        if let Some((cached_index, cached_facts)) = self.probe_weapon_facts
+            && cached_index == index
+        {
+            return cached_facts;
+        }
         if let Some(entry) = self.cached_probe_slot(index) {
-            let cached = entry?;
+            let Some(cached) = entry else {
+                self.probe_weapon_facts = Some((index, None));
+                return None;
+            };
             let mut facts = cached.base_facts;
+            let warhead_handle = cached.warhead_handle;
             if let (Some(wh_facts), Some(target_obj)) = (&mut facts.warhead, self.target.obj) {
-                let warhead = match cached.warhead_handle {
+                let warhead = match warhead_handle {
                     Some(handle) => Some(self.subject.rules.warhead_by_handle(handle)),
                     None => match self.preselected {
                         Some((hi, _, Some(wh))) if hi == index => Some(wh),
@@ -1108,6 +1213,7 @@ impl FireQuery for WorldQuery<'_, '_> {
                             .map(|w| self.subject.weapon_facts(w, None, self.target.obj)),
                 "ProbeWeaponCache disagreed with live weapon_facts for slot {index}"
             );
+            self.probe_weapon_facts = Some((index, Some(facts)));
             return Some(facts);
         }
         self.slot(index).1
@@ -1307,6 +1413,39 @@ impl FireQuery for WorldQuery<'_, '_> {
         };
         let invisible = obj.invisible
             || target.category() == EntityCategory::Structure && obj.invisible_in_game;
+        // Fast path: an ordinary visible, non-cloaking, non-tunnel target always
+        // reports VisualType 0 without querying fog sensors or reading Box<Seldom>.
+        if !invisible
+            && (!target.has_attachments()
+                || target
+                    .cloak()
+                    .is_none_or(|c| c.state() == 0 && c.building_stage() == 0))
+            && target.locomotor.as_ref().is_none_or(|loco| {
+                loco.active_kind() != crate::rules::locomotor_type::LocomotorKind::Tunnel
+            })
+        {
+            debug_assert!(
+                !live_read_check_enabled()
+                    || target.visual_character(
+                        obj.cloaking_stages(subject.rules.general.cloaking_stages),
+                        invisible,
+                        shared_owned_by_current_house(subject.session, target),
+                        crate::sim::cloak_disguise::VisualCharacterQuery::sensor(
+                            true,
+                            subject.fog.is_some_and(|fog| {
+                                fog.has_sensor_for_house(
+                                    subject.firer.owner(),
+                                    target.position.rx(),
+                                    target.position.ry(),
+                                )
+                            }),
+                            false,
+                        ),
+                    ) == 0,
+                "visual_state fast path disagreed with visual_character"
+            );
+            return 0;
+        }
         let sensed = subject.fog.is_some_and(|fog| {
             fog.has_sensor_for_house(
                 subject.firer.owner(),
@@ -1371,10 +1510,24 @@ impl FireQuery for WorldQuery<'_, '_> {
     /// T39 asks only a Foot target: its vt+0x78 ([`entity_layer`]).
     ///
     /// [`entity_layer`]: crate::sim::world::entity_layer
+    #[inline]
     fn target_layer(&mut self) -> i32 {
         let Some(target) = self.target.entity else {
             return i32::from(crate::sim::world::display_layers::DisplayLayer::GROUND.index());
         };
+        if target.category() != EntityCategory::Structure
+            && target.locomotor.as_ref().is_none_or(|loco| {
+                !matches!(
+                    loco.active_kind(),
+                    crate::rules::locomotor_type::LocomotorKind::Rocket
+                        | crate::rules::locomotor_type::LocomotorKind::Tunnel
+                        | crate::rules::locomotor_type::LocomotorKind::Fly
+                        | crate::rules::locomotor_type::LocomotorKind::Jumpjet
+                )
+            })
+        {
+            return i32::from(crate::sim::world::display_layers::DisplayLayer::GROUND.index());
+        }
         i32::from(
             crate::sim::world::entity_layer(
                 target,
@@ -1387,22 +1540,44 @@ impl FireQuery for WorldQuery<'_, '_> {
     }
 
     /// Kept when the cell is real: both lookups found it, stamping nothing.
+    #[inline]
     fn target_cell(&mut self) -> Option<CellFacts> {
         if let Some(facts) = self.target_cell {
             return facts;
         }
         let cells = self.cells.as_ref()?;
-        let point = if let Some(target) = self.target.entity {
-            position_world_coord(&target.position)
+        let cell = if let Some(target) = self.target.entity {
+            // Non-buildings share one XY for center and physical location, so
+            // an already-resolved real `target_center_cell` skips both world
+            // coordinate conversion and redundant cell lookups without changing
+            // fallback-cell stamps.
+            if target.category() != EntityCategory::Structure
+                && let Some(cell @ NativeCellIdentity::Real(_)) = self.target_center_cell
+            {
+                cell
+            } else {
+                let [x, y] = position_world_xy(&target.position);
+                if let Some(real) = cells.find_world(x, y) {
+                    NativeCellIdentity::Real(real)
+                } else {
+                    query_object_cell(cells, crate::sim::components::DriveCoord { x, y, z: 0 })
+                }
+            }
         } else {
             let point = self.target.terrain?.world_coord();
-            crate::sim::components::DriveCoord {
-                x: point.x,
-                y: point.y,
-                z: point.z,
+            if let Some(real) = cells.find_world(point.x, point.y) {
+                NativeCellIdentity::Real(real)
+            } else {
+                query_object_cell(
+                    cells,
+                    crate::sim::components::DriveCoord {
+                        x: point.x,
+                        y: point.y,
+                        z: point.z,
+                    },
+                )
             }
         };
-        let cell = query_object_cell(cells, point);
         let facts = Some(CellFacts {
             land_type: cells.land_type(cell),
             flags: cells.flags(cell),
@@ -1414,6 +1589,7 @@ impl FireQuery for WorldQuery<'_, '_> {
     }
 
     /// Kept when the firer's cell is real, as [`Self::target_cell`].
+    #[inline]
     fn firer_cell(&mut self) -> FirerCell {
         if let Some(answer) = self.firer_cell {
             return answer;
@@ -1421,7 +1597,12 @@ impl FireQuery for WorldQuery<'_, '_> {
         let Some(cells) = self.cells.as_ref() else {
             return FirerCell::None;
         };
-        let own = query_object_cell(cells, position_world_coord(&self.subject.firer.position));
+        let [x, y] = position_world_xy(&self.subject.firer.position);
+        let own = if let Some(real) = cells.find_world(x, y) {
+            NativeCellIdentity::Real(real)
+        } else {
+            query_object_cell(cells, crate::sim::components::DriveCoord { x, y, z: 0 })
+        };
         let answer = if self
             .subject
             .cell_target_identity()
@@ -1521,13 +1702,13 @@ impl FireQuery for WorldQuery<'_, '_> {
         }
     }
 
+    #[inline]
     fn deploy_cell_ok(&mut self) -> bool {
-        // Unit suffix 0x00741078 resolves physical XYZ on every admitted base
-        // result, before testing DeployToFire. Preserve its Dummy stamp even
-        // though Cell 0x00487C10's deployment verdict remains a dormant residual.
-        if let Some(cells) = self.cells.as_ref() {
-            let point = position_world_coord(&self.subject.firer.position);
-            cells.lookup_world(point.x, point.y);
+        if self.firer_cell.is_none()
+            && let Some(cells) = self.cells.as_ref()
+        {
+            let [x, y] = position_world_xy(&self.subject.firer.position);
+            cells.lookup_world(x, y);
         }
         true
     }
@@ -1567,6 +1748,9 @@ impl FireQuery for WorldQuery<'_, '_> {
             .firer
             .locomotor
             .as_ref()
+            .filter(|loco| {
+                loco.active_kind() == crate::rules::locomotor_type::LocomotorKind::Tunnel
+            })
             .and_then(|locomotor| locomotor.tunnel_runtime())
             .is_some_and(crate::sim::movement::tunnel_movement::TunnelRuntime::blocks_fire);
         if digging {
@@ -1627,10 +1811,22 @@ impl FireQuery for WorldQuery<'_, '_> {
 
     #[inline]
     fn firer_wave_live(&mut self, _fallback: bool) -> bool {
-        self.subject
-            .active_wave_links
-            .wave_of(self.subject.firer.stable_id())
-            .is_some()
+        if let Some(cache) = self.probe_weapons.as_deref_mut() {
+            return *cache.firer_wave_live.get_or_insert_with(|| {
+                !self.subject.active_wave_links.is_empty()
+                    && self
+                        .subject
+                        .active_wave_links
+                        .wave_of(self.subject.firer.stable_id())
+                        .is_some()
+            });
+        }
+        !self.subject.active_wave_links.is_empty()
+            && self
+                .subject
+                .active_wave_links
+                .wave_of(self.subject.firer.stable_id())
+                .is_some()
     }
 
     fn firer_prism_breaks_support(&mut self, _fallback: bool) -> bool {
@@ -1683,11 +1879,7 @@ impl FireQuery for WorldQuery<'_, '_> {
         let any_particles = firer.fire_particles_live
             || firer.railgun_particles_live
             || firer.spark_particles_live;
-        let wave_live = self
-            .subject
-            .active_wave_links
-            .wave_of(self.subject.firer.stable_id())
-            .is_some();
+        let wave_live = self.firer_wave_live(firer.wave_live);
         if !any_particles && !wave_live {
             return false;
         }

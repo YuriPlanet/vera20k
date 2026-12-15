@@ -576,6 +576,15 @@ struct Attachments {
 }
 
 impl GameEntity {
+    /// Whether this entity carries any out-of-line [`Attachments`] storage.
+    /// When `false`, every attachment-backed state (sinking, invulnerability,
+    /// parasite, berserk, cloak, passenger role, lift, temporal, gattling, EMP,
+    /// fall, spawn manager) is guaranteed to hold its default value.
+    #[inline]
+    pub(crate) const fn has_attachments(&self) -> bool {
+        self.attachments.is_some()
+    }
+
     #[inline]
     fn attachments(&self) -> &Attachments {
         static EMPTY: std::sync::LazyLock<Attachments> =

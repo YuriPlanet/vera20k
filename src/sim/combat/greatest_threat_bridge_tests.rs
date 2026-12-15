@@ -316,7 +316,7 @@ fn original_dead_missing_cell_candidate_runs_fire_probe_before_health_rejection(
     let terrain = world.map.resolved_terrain.as_ref().unwrap();
     let dummy = terrain.shared_cell_dummy();
     dummy.stamp_coord(111, -222);
-    let firer = world.substrate.entities.get(1).unwrap();
+    let (firer_slot, firer) = world.substrate.entities.get_in_hot_slot(1).unwrap();
     let candidate = world.substrate.entities.get(2).unwrap();
     let interner = &world.interner;
     let snapshot = super::super::build_attacker_snapshot(
@@ -326,11 +326,37 @@ fn original_dead_missing_cell_candidate_runs_fire_probe_before_health_rejection(
         super::super::TargetKind::Entity(2),
         None,
     );
+    let scanner_status = world.substrate.entities.status(1).unwrap();
+    let scanner_mission = world.substrate.entities.mission(1).unwrap();
+    let scanner_coords = object_get_coords(firer, scanner_status.on_bridge(), Some(terrain));
+    let scanner_world_coord = position_world_coord(&firer.position);
+    let scanner_cell_real = NativeCellQuery::canonical(terrain)
+        .find_world(scanner_world_coord.x, scanner_world_coord.y)
+        .is_some();
+    let scanner_as_target_base = techno_target_facts(
+        firer,
+        scanner_status,
+        obj,
+        Some(terrain),
+        false,
+        0,
+        &rules,
+        interner,
+    );
     let context = ScanContext {
         entities: &world.substrate.entities,
         scanner: firer,
-        scanner_status: world.substrate.entities.status(1).unwrap(),
-        scanner_mission: world.substrate.entities.mission(1).unwrap(),
+        scanner_slot: firer_slot,
+        scanner_status,
+        scanner_mission,
+        scanner_coords,
+        scanner_world_coord,
+        scanner_cell_real,
+        asker_allies: None,
+        scanner_as_target_base,
+        scanner_armed: is_armed(firer, obj, &world.substrate.entities, &rules, interner),
+        scanner_supress: false,
+        no_harvester_auto_attack: false,
         los: Default::default(),
         rules: &rules,
         interner,

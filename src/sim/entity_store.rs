@@ -153,6 +153,9 @@ pub struct EntityStore {
     /// VERA-only monotonic counter bumped whenever [`Self::change_owner`] moves
     /// a live entity to a different house. Never saved or hashed.
     owner_changes: u64,
+    /// VERA-only monotonic counter bumped whenever [`Self::remove`] removes a
+    /// live entity. Never saved or hashed.
+    removals: u64,
     /// When true, [`Self::remove`] skips eager compaction so live-pass cached
     /// `EntitySlot` handles are never invalidated mid-pass. Flushed at tick end.
     defer_compaction: bool,
@@ -928,6 +931,7 @@ impl Clone for EntityStore {
             detached: self.detached,
             pass: 0,
             owner_changes: 0,
+            removals: 0,
             defer_compaction: false,
         }
     }
@@ -1669,6 +1673,7 @@ impl EntityStore {
             detached: false,
             pass: 0,
             owner_changes: 0,
+            removals: 0,
             defer_compaction: false,
         }
     }
@@ -1678,6 +1683,13 @@ impl EntityStore {
     #[inline]
     pub const fn owner_changes(&self) -> u64 {
         self.owner_changes
+    }
+
+    /// Monotonic counter bumped whenever [`Self::remove`] removes a live
+    /// entity.
+    #[inline]
+    pub(crate) const fn removals(&self) -> u64 {
+        self.removals
     }
 
     /// The empty store a presentation copy of the world holds in place of
@@ -1747,6 +1759,9 @@ impl EntityStore {
             )
         }) {
             self.unlist_owned(id, key);
+            if key.0 != owner {
+                self.owner_changes = self.owner_changes.wrapping_add(1);
+            }
             if let Some(entry) = entry {
                 self.cols.airborne.remove(&entry);
             }
@@ -1879,6 +1894,7 @@ impl EntityStore {
     /// Remove an entity by stable_id. Returns the removed entity if it existed.
     pub fn remove(&mut self, stable_id: u64) -> Option<GameEntity> {
         let slot = self.cols.slot_of.get(&stable_id)?.index();
+        self.removals = self.removals.wrapping_add(1);
         self.wake_slot(slot);
         self.blocker_changes.mark(slot);
         self.cols.slot_of.remove(&stable_id);

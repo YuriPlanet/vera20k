@@ -2,84 +2,158 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Additional GPLv3 Section 7 terms apply where applicable; see LEGAL.md.
 
-//! Target acquisition reads both axes of a square ring. Maintain strips
-//! across and down the map so the workers can skip clear runs on either
-//! axis. A strip also records cells containing only one house's units.
-//! A normal scanner can skip its own units without a zone or object lookup.
-//! The lists remain authoritative for all other questions.
+//! Target acquisition reads both axes of a square ring. Maintain row and
+//! column strips with 8-cell house-occupancy bitmasks and 1-byte per-cell
+//! owner tags so workers skip empty and all-allied runs across up to 63
+//! distinct houses (including team allies) without cell-list or entity-store
+//! lookups. The cell lists remain authoritative for all other questions.
 
 use super::{CellOccupancy, EntryCellTouchLog, InternedId, OccupancyGrid};
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::sim::entity_store::EntityStore;
 
-#[derive(Default, Clone, Copy)]
-struct Strip {
-    filled: u64,
-    mine: [u64; 2],
-    house: [u32; 2],
+/// Per-cell owner tag value for a cell with occupants from two or more
+/// distinct houses, a house beyond the 63-house bitmask budget, or an
+/// unresolved occupant. Bit 63 is always set in `non_ally_mask`, so cells with
+/// this tag are never skipped and fall back to the exact cell-list walk.
+const CELL_MIXED_OR_OVERFLOW: u8 = 63;
+
+/// Per-cell owner tag value for an unoccupied cell.
+const CELL_EMPTY: u8 = 0xFF;
+
+/// Upper bound on `InternedId::index()` stored in the flat O(1) lookup table.
+/// Indices at or above this bound fall back to linear lookup over the <= 63
+/// assigned houses so arbitrary synthetic indices never allocate large tables.
+const DIRECT_OWNER_LIMIT: usize = 16_384;
+
+/// Compact per-batch mapping from owner `InternedId` to bit index `0..63`
+/// (with `63` reserved as the conservative mixed/overflow bit).
+#[derive(Default)]
+struct HouseBits {
+    /// Indexed by `InternedId::index()` for `< DIRECT_OWNER_LIMIT`; `CELL_EMPTY`
+    /// means unassigned.
+    id_to_bit: Vec<u8>,
+    /// Assigned house ids for bits `0..bit_to_id.len()` (at most 63 entries).
+    bit_to_id: Vec<InternedId>,
 }
 
-const _: () = assert!(size_of::<Strip>() == 32);
-
-impl Strip {
-    #[inline]
-    fn replace(&mut self, bit: u64, occupied: bool, owner: Option<InternedId>) {
-        self.filled = (self.filled & !bit) | if occupied { bit } else { 0 };
-        self.mine[0] &= !bit;
-        self.mine[1] &= !bit;
-        let Some(owner) = owner.map(InternedId::index) else {
-            return;
-        };
-        // Bounded working set even with many houses. Unrepresented
-        // owners still have a filled bit and use the exact list walk.
-        let lane = if self.house[0] == owner {
-            0
-        } else if self.house[1] == owner {
-            1
-        } else if self.mine[0] == 0 {
-            0
-        } else if self.mine[1] == 0 {
-            1
-        } else {
-            return;
-        };
-        self.house[lane] = owner;
-        self.mine[lane] |= bit;
+impl HouseBits {
+    fn clear(&mut self) {
+        self.id_to_bit.fill(CELL_EMPTY);
+        self.bit_to_id.clear();
     }
 
     #[inline]
-    fn candidates(&self, owner: u32) -> u64 {
-        let own = if self.house[0] == owner {
-            self.mine[0]
-        } else if self.house[1] == owner {
-            self.mine[1]
+    fn get_or_assign(&mut self, owner: InternedId) -> u8 {
+        let idx = owner.index() as usize;
+        if idx < DIRECT_OWNER_LIMIT {
+            if idx < self.id_to_bit.len() {
+                let bit = self.id_to_bit[idx];
+                if bit != CELL_EMPTY {
+                    return bit;
+                }
+            } else {
+                self.id_to_bit.resize(idx + 1, CELL_EMPTY);
+            }
+            let bit = if self.bit_to_id.len() < usize::from(CELL_MIXED_OR_OVERFLOW) {
+                let b = self.bit_to_id.len() as u8;
+                self.bit_to_id.push(owner);
+                b
+            } else {
+                CELL_MIXED_OR_OVERFLOW
+            };
+            self.id_to_bit[idx] = bit;
+            bit
         } else {
-            0
-        };
-        self.filled & !own
+            if let Some(pos) = self.bit_to_id.iter().position(|&h| h == owner) {
+                return pos as u8;
+            }
+            if self.bit_to_id.len() < usize::from(CELL_MIXED_OR_OVERFLOW) {
+                let b = self.bit_to_id.len() as u8;
+                self.bit_to_id.push(owner);
+                b
+            } else {
+                CELL_MIXED_OR_OVERFLOW
+            }
+        }
+    }
+
+    #[inline]
+    fn bit_of(&self, owner: InternedId) -> Option<u8> {
+        let idx = owner.index() as usize;
+        if idx < DIRECT_OWNER_LIMIT {
+            self.id_to_bit
+                .get(idx)
+                .copied()
+                .filter(|&b| b != CELL_EMPTY)
+        } else {
+            self.bit_to_id
+                .iter()
+                .position(|&h| h == owner)
+                .map(|pos| pos as u8)
+        }
     }
 }
 
 #[derive(Default)]
-struct Axis(Vec<Strip>);
+struct Axis {
+    /// One occupancy bit per cell along this axis: `(line << shift) | at`.
+    filled: Vec<u64>,
+    /// One 64-bit house mask per 8-cell segment: `((line << shift) | at) >> 3`.
+    /// Equals `0` iff all 8 cells in the segment are empty.
+    seg_houses: Vec<u64>,
+    /// One byte per cell along this axis: `0..=62` single house bit,
+    /// `63` (`CELL_MIXED_OR_OVERFLOW`), or `0xFF` (`CELL_EMPTY`).
+    tags: Vec<u8>,
+}
 
 impl Axis {
     fn reset(&mut self, words: usize) {
-        self.0.clear();
-        self.0.resize(words, Strip::default());
+        self.filled.clear();
+        self.filled.resize(words, 0);
+        self.seg_houses.clear();
+        self.seg_houses.resize(words * 8, 0);
+        self.tags.clear();
+        self.tags.resize(words * 64, CELL_EMPTY);
     }
 
     #[inline]
-    fn replace(
-        &mut self,
-        shift: u8,
-        line: u16,
-        at: u16,
-        occupied: bool,
-        owner: Option<InternedId>,
-    ) {
+    fn set_occupied(&mut self, shift: u8, line: u16, at: u16, tag: u8, mask: u64) {
+        debug_assert!(tag <= CELL_MIXED_OR_OVERFLOW);
         let index = (usize::from(line) << shift) | usize::from(at);
-        self.0[index >> 6].replace(1u64 << (index & 63), occupied, owner);
+        self.filled[index >> 6] |= 1u64 << (index & 63);
+        self.seg_houses[index >> 3] |= mask;
+        self.tags[index] = tag;
+    }
+
+    #[inline]
+    fn replace_cell(&mut self, shift: u8, line: u16, at: u16, tag: u8) {
+        let index = (usize::from(line) << shift) | usize::from(at);
+        let old_tag = self.tags[index];
+        if old_tag == tag {
+            return;
+        }
+        self.tags[index] = tag;
+        let bit = 1u64 << (index & 63);
+        if tag == CELL_EMPTY {
+            self.filled[index >> 6] &= !bit;
+        } else {
+            self.filled[index >> 6] |= bit;
+        }
+        let seg = index >> 3;
+        if old_tag == CELL_EMPTY {
+            debug_assert!(tag <= CELL_MIXED_OR_OVERFLOW);
+            self.seg_houses[seg] |= 1u64 << tag;
+        } else {
+            let base = seg << 3;
+            let mut mask = 0u64;
+            for &t in &self.tags[base..base + 8] {
+                if t != CELL_EMPTY {
+                    mask |= 1u64 << t;
+                }
+            }
+            self.seg_houses[seg] = mask;
+        }
     }
 }
 
@@ -94,9 +168,11 @@ struct Epoch {
 pub(super) struct TargetGrid {
     epoch: Option<Epoch>,
     dirty: EntryCellTouchLog,
+    house_bits: HouseBits,
     rows: Axis,
     columns: Axis,
-    published: Option<u64>,
+    /// `(occupancy_generation, entity_removals)` at publication time.
+    published: Option<(u64, u64)>,
 }
 
 impl Clone for TargetGrid {
@@ -112,13 +188,25 @@ impl TargetGrid {
     }
 }
 
-fn unambiguous_owner(cell: &CellOccupancy, entities: &EntityStore) -> Option<InternedId> {
-    let mut occupants = cell.iter();
-    let first = occupants.next()?;
-    let owner = entities.owner_with_slot_hint(first.slot, first.entity_id)?;
-    occupants
-        .all(|occ| entities.owner_with_slot_hint(occ.slot, occ.entity_id) == Some(owner))
-        .then_some(owner)
+#[inline]
+fn cell_owner_tag(
+    cell: &CellOccupancy,
+    entities: &EntityStore,
+    house_bits: &mut HouseBits,
+) -> u8 {
+    let slice = cell.as_slice();
+    let Some((first, rest)) = slice.split_first() else {
+        return CELL_EMPTY;
+    };
+    let Some(first_owner) = entities.owner_with_slot_hint(first.slot, first.entity_id) else {
+        return CELL_MIXED_OR_OVERFLOW;
+    };
+    for occ in rest {
+        if entities.owner_with_slot_hint(occ.slot, occ.entity_id) != Some(first_owner) {
+            return CELL_MIXED_OR_OVERFLOW;
+        }
+    }
+    house_bits.get_or_assign(first_owner)
 }
 
 impl OccupancyGrid {
@@ -147,81 +235,174 @@ impl OccupancyGrid {
         };
         let reset = grid.epoch.as_ref() != Some(&epoch) || grid.dirty.all;
         if reset {
+            grid.house_bits.clear();
             grid.rows.reset(filled.len());
             grid.columns.reset(filled.len());
             grid.epoch = Some(epoch);
-        }
-        let mut refresh = |(x, y): (u16, u16), cell: Option<&CellOccupancy>| {
-            if usize::from(x | y) >= side {
-                return;
-            }
-            let owner = cell.and_then(|cell| unambiguous_owner(cell, entities));
-            grid.rows.replace(shift, y, x, cell.is_some(), owner);
-            grid.columns.replace(shift, x, y, cell.is_some(), owner);
-        };
-        if reset {
             grid.dirty.drain(|_| {});
-            for (p, cell) in self.cells.iter() {
-                refresh(p, Some(cell));
+            for ((x, y), cell) in self.cells.iter() {
+                if usize::from(x | y) >= side {
+                    continue;
+                }
+                let tag = cell_owner_tag(cell, entities, &mut grid.house_bits);
+                if tag != CELL_EMPTY {
+                    let mask = 1u64 << tag;
+                    grid.rows.set_occupied(shift, y, x, tag, mask);
+                    grid.columns.set_occupied(shift, x, y, tag, mask);
+                }
             }
         } else {
-            grid.dirty.drain(|p| refresh(p, self.cells.get(&p)));
+            let cells = &self.cells;
+            let house_bits = &mut grid.house_bits;
+            let rows = &mut grid.rows;
+            let columns = &mut grid.columns;
+            grid.dirty.drain(|(x, y)| {
+                if usize::from(x | y) >= side {
+                    return;
+                }
+                let tag = cells
+                    .get(&(x, y))
+                    .map_or(CELL_EMPTY, |cell| cell_owner_tag(cell, entities, house_bits));
+                rows.replace_cell(shift, y, x, tag);
+                columns.replace_cell(shift, x, y, tag);
+            });
         }
-        grid.published = Some(self.generation);
+        grid.published = Some((self.generation, entities.removals()));
     }
 
     pub(crate) fn finish_target_grid(&mut self) {
         self.targets.published = None;
     }
 
+    /// Borrow a ring-edge scanner for `owner` that skips empty cells and cells
+    /// containing only allies (`is_ally`), when `TargetGrid` is published for
+    /// the exact current occupancy and entity state.
     #[inline]
-    pub(crate) fn target_edges(&self, owner: InternedId) -> Option<Edges<'_>> {
+    pub(crate) fn target_edges(
+        &self,
+        entities: &EntityStore,
+        owner: InternedId,
+        no_other_allies: bool,
+        mut is_ally: impl FnMut(InternedId) -> bool,
+    ) -> Option<Edges<'_>> {
         let grid = &self.targets;
-        (grid.published == Some(self.generation)).then_some(Edges {
+        if grid.published != Some((self.generation, entities.removals())) {
+            return None;
+        }
+        let epoch = grid.epoch.as_ref()?;
+        if epoch.owners != entities.owner_changes()
+            || epoch.layout != entities.slot_layout_version()
+        {
+            return None;
+        }
+        let non_ally_mask = if no_other_allies {
+            match grid.house_bits.bit_of(owner) {
+                Some(bit) if bit < CELL_MIXED_OR_OVERFLOW => !(1u64 << bit),
+                _ => u64::MAX,
+            }
+        } else {
+            let mut mask = u64::MAX;
+            for (bit, &house) in grid.house_bits.bit_to_id.iter().enumerate() {
+                if house == owner || is_ally(house) {
+                    mask &= !(1u64 << bit);
+                }
+            }
+            mask
+        };
+        Some(Edges {
             grid,
-            owner: owner.index(),
+            non_ally_mask,
         })
     }
 }
 
-/// Adjacent bits in a strip follow one edge of the ring.
-/// A set bit on each of a pair of edges visits the first edge first.
+/// Adjacent cells in an axis follow one edge of a square ring.
+/// A candidate cell on each of a pair of edges visits the first edge first.
 #[derive(Clone, Copy)]
 pub(crate) struct Edges<'a> {
     grid: &'a TargetGrid,
-    owner: u32,
+    /// Bit `b` (`0..63`) is set iff house `b` is NOT allied to the scanner.
+    /// Bit 63 (`CELL_MIXED_OR_OVERFLOW`) is always set.
+    non_ally_mask: u64,
 }
 
 impl Edges<'_> {
+    /// Walk candidate cells along a paired edge (`lines[0]` then `lines[1]`
+    /// for each `at` in `span[0]..=span[1]`), invoking `visit(at, line,
+    /// single_non_ally)`. When `single_non_ally` is `true`, every occupant in
+    /// that cell belongs to the same non-allied house and is live in
+    /// `EntityStore`, so the first occupant on the cell's active layer is the
+    /// exact target offered by the ordinary cell walk.
     #[inline]
     pub(crate) fn paired<const ROW: bool>(
         self,
         shift: u8,
         lines: [u16; 2],
         span: [u16; 2],
-        mut visit: impl FnMut(u16, u16),
+        mut visit: impl FnMut(u16, u16, bool),
     ) {
+        let span_lo = usize::from(span[0]);
+        let span_hi = usize::from(span[1]);
+        if span_lo > span_hi {
+            return;
+        }
         let axis = if ROW {
             &self.grid.rows
         } else {
             &self.grid.columns
         };
-        let bases = lines.map(|line| usize::from(line) << (shift - 6));
-        for (word, mask) in
-            crate::util::bit_span::span_words(usize::from(span[0]), usize::from(span[1]))
-        {
-            let a = axis.0[bases[0] + word].candidates(self.owner) & mask;
-            let b = axis.0[bases[1] + word].candidates(self.owner) & mask;
-            let mut either = a | b;
+        let non_ally = self.non_ally_mask;
+        let seg_lo = span_lo >> 3;
+        let seg_hi = span_hi >> 3;
+        let seg_base_a = usize::from(lines[0]) << (shift - 3);
+        let seg_base_b = usize::from(lines[1]) << (shift - 3);
+        let fill_base_a = usize::from(lines[0]) << (shift - 6);
+        let fill_base_b = usize::from(lines[1]) << (shift - 6);
+        let tag_base_a = usize::from(lines[0]) << shift;
+        let tag_base_b = usize::from(lines[1]) << shift;
+        for seg in seg_lo..=seg_hi {
+            let has_a = (axis.seg_houses[seg_base_a + seg] & non_ally) != 0;
+            let has_b = (axis.seg_houses[seg_base_b + seg] & non_ally) != 0;
+            if !(has_a || has_b) {
+                continue;
+            }
+            let seg_start = seg << 3;
+            let at_start = seg_start.max(span_lo);
+            let at_end = (seg_start + 7).min(span_hi);
+            let lo_in_seg = at_start & 7;
+            let hi_in_seg = at_end & 7;
+            let span_byte = (((1u16 << (hi_in_seg - lo_in_seg + 1)) - 1) as u8) << lo_in_seg;
+            let word = seg >> 3;
+            let bit_shift = (seg & 7) << 3;
+            let byte_a = if has_a {
+                ((axis.filled[fill_base_a + word] >> bit_shift) as u8) & span_byte
+            } else {
+                0
+            };
+            let byte_b = if has_b {
+                ((axis.filled[fill_base_b + word] >> bit_shift) as u8) & span_byte
+            } else {
+                0
+            };
+            let mut either = byte_a | byte_b;
             while either != 0 {
-                let bit = either.trailing_zeros();
+                let sub = either.trailing_zeros() as usize;
                 either &= either - 1;
-                let at = ((word << 6) | bit as usize) as u16;
-                if a & (1u64 << bit) != 0 {
-                    visit(at, lines[0]);
+                let at = seg_start | sub;
+                let bit = 1u8 << sub;
+                if (byte_a & bit) != 0 {
+                    let tag = axis.tags[tag_base_a + at];
+                    debug_assert!(tag <= CELL_MIXED_OR_OVERFLOW);
+                    if ((non_ally >> tag) & 1) != 0 {
+                        visit(at as u16, lines[0], tag < CELL_MIXED_OR_OVERFLOW);
+                    }
                 }
-                if b & (1u64 << bit) != 0 {
-                    visit(at, lines[1]);
+                if (byte_b & bit) != 0 {
+                    let tag = axis.tags[tag_base_b + at];
+                    debug_assert!(tag <= CELL_MIXED_OR_OVERFLOW);
+                    if ((non_ally >> tag) & 1) != 0 {
+                        visit(at as u16, lines[1], tag < CELL_MIXED_OR_OVERFLOW);
+                    }
                 }
             }
         }
@@ -242,7 +423,7 @@ mod tests {
         for axis in [&mut grid.columns, &mut grid.rows] {
             axis.reset(128 * 128 / 64);
             for (at, line, owner) in [
-                (0, 42, 1),
+                (0, 42, 1u8),
                 (61, 42, 2),
                 (63, 42, 0),
                 (63, 54, 1),
@@ -250,24 +431,29 @@ mod tests {
                 (66, 42, 1),
                 (115, 54, 1),
             ] {
-                axis.replace(7, line, at, true, Some(InternedId::from_index(owner)));
+                axis.replace_cell(7, line, at, owner);
             }
         }
         let edges = Edges {
             grid: &grid,
-            owner: 0,
+            non_ally_mask: !(1u64 << 0),
         };
         let mut result = Vec::new();
-        edges.paired::<true>(7, [42, 54], [1, 115], |x, y| result.push((x, y)));
-        // A third owner can overflow the palette. A redundant lookup is safe.
-        result.retain(|p| *p != (63, 42));
+        edges.paired::<true>(7, [42, 54], [1, 115], |x, y, single| {
+            assert!(single);
+            result.push((x, y));
+        });
+        // House 0 cells (63, 42) and (64, 54) are skipped exactly even with 3+ houses in the strip.
         assert_eq!(result, [(61, 42), (63, 54), (66, 42), (115, 54)]);
         result.clear();
         Edges {
             grid: &grid,
-            owner: 4,
+            non_ally_mask: !(1u64 << 4),
         }
-        .paired::<false>(7, [42, 54], [61, 64], |y, x| result.push((x, y)));
+        .paired::<false>(7, [42, 54], [61, 64], |y, x, single| {
+            assert!(single);
+            result.push((x, y));
+        });
         assert_eq!(result, [(42, 61), (42, 63), (54, 63), (54, 64)]);
     }
 
@@ -302,31 +488,113 @@ mod tests {
             }
         }
         add(&mut grid, 65, 64, 1);
-        let visible = |g: &OccupancyGrid| {
+        let visible = |g: &OccupancyGrid, store: &EntityStore| {
             let mut result = Vec::new();
-            g.target_edges(own)
+            g.target_edges(store, own, true, |_| false)
                 .unwrap()
-                .paired::<true>(7, [64, 68], [61, 71], |x, y| result.push((x, y)));
+                .paired::<true>(7, [64, 68], [61, 71], |x, y, single| {
+                    result.push((x, y, single));
+                });
             result
         };
         grid.prepare_target_grid(&actors, terrain);
-        assert!(visible(&grid).is_empty());
-        assert!(grid.clone().target_edges(own).is_none());
+        assert!(visible(&grid, &actors).is_empty());
+        assert!(grid.clone().target_edges(&actors, own, true, |_| false).is_none());
         add(&mut grid, 65, 64, 2);
-        assert!(grid.target_edges(own).is_none());
+        assert!(grid.target_edges(&actors, own, true, |_| false).is_none());
         grid.prepare_target_grid(&actors, terrain);
-        assert_eq!(visible(&grid), [(65, 64)]);
+        // Mixed cell (both own + other) is visited with single_non_ally == false.
+        assert_eq!(visible(&grid, &actors), [(65, 64, false)]);
         grid.remove(65, 64, 1);
         grid.prepare_target_grid(&actors, terrain);
-        assert_eq!(visible(&grid), [(65, 64)]);
+        // Pure enemy cell is visited with single_non_ally == true.
+        assert_eq!(visible(&grid, &actors), [(65, 64, true)]);
         grid.finish_target_grid();
         actors.change_owner(2, own);
         grid.prepare_target_grid(&actors, terrain);
-        assert!(visible(&grid).is_empty());
+        assert!(visible(&grid, &actors).is_empty());
         grid.remove(65, 64, 2);
         grid.prepare_target_grid(&actors, terrain);
-        assert!(visible(&grid).is_empty());
+        assert!(visible(&grid, &actors).is_empty());
+        // Removing an entity from EntityStore invalidates publication immediately.
+        actors.remove(2);
+        assert!(grid.target_edges(&actors, own, true, |_| false).is_none());
+        grid.prepare_target_grid(&actors, terrain);
+        assert!(grid.target_edges(&actors, own, true, |_| false).is_some());
         grid.finish_target_grid();
-        assert!(grid.target_edges(own).is_none());
+        assert!(grid.target_edges(&actors, own, true, |_| false).is_none());
+    }
+
+    #[test]
+    fn target_grid_skips_many_houses_and_allies_and_handles_64_house_overflow() {
+        let rules = RuleSet::from_ini(&clear_ground_ini(
+            "[VehicleTypes]\n0=MTNK\n[MTNK]\nStrength=300\nSpeed=6\n",
+        ))
+        .unwrap();
+        let sim = rival_arena_with_size(&rules, 11, 128);
+        let terrain = sim.map.resolved_terrain.as_ref();
+        let mut actors = EntityStore::new();
+        let mut grid = OccupancyGrid::new();
+        let mut houses = Vec::new();
+        // 65 distinct houses (> 63 bit budget) across the same row strip!
+        for i in 0..65u32 {
+            let name = format!("House{i:02}");
+            let id = u64::from(i + 1);
+            let x = (i + 10) as u16;
+            actors.insert(GameEntity::test_default(id, "MTNK", &name, x, 64));
+            houses.push(actors.get(id).unwrap().owner());
+            grid.add(
+                x,
+                64,
+                id,
+                MovementLayer::Ground,
+                None,
+                CellListInsertion::PrependNonBuilding,
+            );
+        }
+        // Populate >= 512 occupied cells so TargetGrid activates.
+        for x in 1..=32 {
+            for y in 1..=16 {
+                grid.add(
+                    x,
+                    y,
+                    1,
+                    MovementLayer::Ground,
+                    None,
+                    CellListInsertion::PrependNonBuilding,
+                );
+            }
+        }
+        grid.prepare_target_grid(&actors, terrain);
+
+        // House 30 (well past the old 2-lane limit) skips its own cell (40, 64)
+        // AND its ally house 31 at (41, 64), while still seeing all other houses
+        // including overflow houses 63 and 64 (single_non_ally == false for overflow).
+        let h30 = houses[30];
+        let h31 = houses[31];
+        let mut seen = Vec::new();
+        grid.target_edges(&actors, h30, false, |h| h == h30 || h == h31)
+            .unwrap()
+            .paired::<true>(7, [64, 65], [10, 74], |x, y, single| {
+                seen.push((x, y, single));
+            });
+        assert!(!seen.iter().any(|&(x, y, _)| (x, y) == (40, 64)));
+        assert!(!seen.iter().any(|&(x, y, _)| (x, y) == (41, 64)));
+        // Non-allied houses within 0..63 are visited with single == true.
+        assert!(seen.contains(&(42, 64, true)));
+        // Overflow houses (63, 64) are never skipped and report single == false.
+        assert!(seen.contains(&(73, 64, false)));
+        assert!(seen.contains(&(74, 64, false)));
+        assert_eq!(seen.len(), 63);
+
+        // Overflow house 64 never falsely skips its own or any other cell.
+        let h64 = houses[64];
+        let mut seen_overflow = Vec::new();
+        grid.target_edges(&actors, h64, true, |_| false)
+            .unwrap()
+            .paired::<true>(7, [64, 65], [10, 74], |x, y, _| {
+                seen_overflow.push((x, y));
+            });
+        assert_eq!(seen_overflow.len(), 65);
     }
 }
