@@ -2749,23 +2749,6 @@ fn advance_one_simulation_frame(
             &state.match_state.sim_runtime,
             state.match_state.input.planning().active(),
         );
-        // Sample observer statistics while the full live Simulation (entities
-        // and all houses' fog) is still home, before `prepare_lend` hands it
-        // off to the simulation worker.
-        if state.match_state.is_watching()
-            || state.match_state.match_diagnostics.is_replay_playback()
-        {
-            let match_state = &mut state.match_state;
-            let view = crate::app::observer_stats::MatchView {
-                runtime: match_state.sim_runtime.runtime(),
-                house_colors: match_state.match_presentation.house_color_map(),
-                cameos: match_state
-                    .match_presentation
-                    .atlases()
-                    .sidebar_cameo_atlas(),
-            };
-            match_state.observer_stats.update(view, true, true);
-        }
         let prep = state
             .match_state
             .match_presentation
