@@ -424,6 +424,29 @@ fn handle_hotkey_pressed_inner(
     );
 }
 
+/// Pure presentation and camera hotkeys allowed while watching a live match or
+/// playing back a replay (never issues orders or mutates simulation state).
+pub(crate) fn viewer_presentation_command(
+    resolution: HotkeyResolution,
+) -> Option<HotkeyCommand> {
+    match resolution {
+        HotkeyResolution::Command(
+            command @ (HotkeyCommand::PerformanceStats
+            | HotkeyCommand::ThreadStats
+            | HotkeyCommand::LockCursor
+            | HotkeyCommand::FullScreen
+            | HotkeyCommand::StringKeys
+            | HotkeyCommand::SuperweaponTimers
+            | HotkeyCommand::ConvenienceHelp
+            | HotkeyCommand::RelationColors
+            | HotkeyCommand::TeamColours
+            | HotkeyCommand::ToggleHdArt
+            | HotkeyCommand::CenterOnRadarEvent),
+        ) => Some(command),
+        _ => None,
+    }
+}
+
 pub(crate) fn dispatch_retail_hotkey(
     platform: &mut PlatformState,
     config: &crate::app::config::Config,

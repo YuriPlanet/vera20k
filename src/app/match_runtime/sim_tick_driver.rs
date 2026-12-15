@@ -192,11 +192,17 @@ pub(crate) fn drive_local_player_outcome_exit(state: &mut AppState, wall_ms: u64
     let Some(outcome) = outcome.map(|outcome| outcome.kind) else {
         return;
     };
-    // docs/en/spawn.md "Watching": a launcher's watcher is none of the players,
-    // so the House it stands in deciding ends the watch with no verdict or
-    // score page of that player's, and its launch with no result.
-    if state.external_launch.is_external() && state.match_state.is_watching() {
+    // A watcher is none of the players (whether launched from the Desktop
+    // Launcher or joined from the in-game lobby), so when the match is decided
+    // it leaves cleanly without a player's verdict, score screen, or result.
+    if state.match_state.is_watching() {
         log::info!("The watched match is decided; the watcher leaves it");
+        if !state.external_launch.is_external() {
+            crate::app::shell_wol::hold_problem_line(
+                state.frontend.wol.as_mut(),
+                crate::i18n::tr("VERA:WatchedMatchOver"),
+            );
+        }
         crate::app::App::leave_network_wait_to_main_menu(state);
         return;
     }
@@ -3149,6 +3155,9 @@ fn frame_hud_messages(
     rules: &crate::rules::ruleset::RuleSet,
     local_owner: Option<&str>,
 ) -> Vec<super::hud_message::HudMessage> {
+    let local_owner = (!sim.session().is_observer_view())
+        .then_some(local_owner)
+        .flatten();
     let events = &output.sound_events;
     let mut messages = super::sound_dispatch::hud_messages(events, sim.interner(), local_owner);
     if rules.ares_form() {
@@ -3629,6 +3638,8 @@ fn finish_simulation_frame(
             state.match_state.sim_runtime.rules(),
         )
         .is_some_and(crate::rules::ruleset::RuleSet::ares);
+        let viewer_only = state.match_state.is_watching()
+            || state.match_state.match_diagnostics.is_replay_playback();
         for output in drained_lifecycle_outputs {
             if let Some(cursor_clear) = state
                 .match_state
@@ -3700,7 +3711,7 @@ fn finish_simulation_frame(
                 } => {
                     state.match_state.input.planning_mut().node_deleted(
                         node_id,
-                        if Some(owner) == local_house {
+                        if !viewer_only && Some(owner) == local_house {
                             next_node
                         } else {
                             None
@@ -3727,7 +3738,7 @@ fn finish_simulation_frame(
                         &mut msg_ctx,
                         match_audio,
                         &state.strings,
-                        Some(owner) == local_house,
+                        !viewer_only && Some(owner) == local_house,
                         message,
                         false,
                     );
@@ -3752,21 +3763,18 @@ fn finish_simulation_frame(
                         &mut msg_ctx,
                         match_audio,
                         &state.strings,
-                        Some(owner) == local_house,
+                        !viewer_only && Some(owner) == local_house,
                         message,
                         true,
                     );
                 }
-                // MPlayer_Defeated's local branch deletes PlayerPtr's beacons,
-                // closes the command bar and leaves beacon mode (0x004FC1C6,
-                // 0x004FC1D9, 0x004FC1FA), then sets the chat mask
-                // (0x004FC23E) before the line (0x004FC271) this frame posts.
-                // Any defeat that ends the match reopens the bar (0x004FC591).
+                // Local defeat cleanup only applies to an actual playing client,
+                // never a live watcher or replay viewer.
                 LifecycleOutput::MultiplayerHouseDefeated {
                     owner,
                     match_decided,
                 } => {
-                    if Some(owner) == local_house {
+                    if !viewer_only && Some(owner) == local_house {
                         let mut sounds = UiSounds::default();
                         let rules_source = crate::app::shell_rules::RulesSource::of(
                             state.frontend.chrome.shell_route(),

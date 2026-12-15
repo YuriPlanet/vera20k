@@ -4020,6 +4020,13 @@ impl App {
                     state.match_state.control.frame_stopped(),
                     &state.match_state.sim_runtime,
                 );
+            let panel_placement = battlefield_panel_placement(
+                &state.platform,
+                &state.renderer,
+                state.frontend.chrome.screen(),
+                &state.match_state,
+                &state.settings,
+            );
             let match_state = &mut state.match_state;
             let sim_home = !match_state.sim_runtime.is_lent();
             let view = crate::app::observer_stats::MatchView {
@@ -4032,10 +4039,14 @@ impl App {
             };
             let stats = &mut match_state.observer_stats;
             stats.update(view, watching, sim_home);
-            let drew_observer_panel = if !in_game_overlay_blocked && !modal_open {
+            let drew_observer_panel = if !in_game_overlay_blocked
+                && !modal_open
+                && let Some(placement) = panel_placement
+            {
                 stats.draw(
                     view,
                     &state.renderer.bit_font,
+                    placement,
                     state.renderer.performance_overlay.window_bottom(),
                     &state.renderer.gpu,
                     &state.renderer.batch_renderer,
@@ -4046,6 +4057,19 @@ impl App {
                 stats.clear_hits();
                 false
             };
+            let observer_message_top = if drew_observer_panel
+                && let Some(placement) = panel_placement
+            {
+                stats.message_top(placement)
+            } else {
+                0
+            };
+            if state
+                .renderer
+                .set_observer_stats_message_top(observer_message_top)
+            {
+                state.platform.window.request_redraw();
+            }
             // Re-draw the software cursor on top so mouse.shp never hides
             // underneath the observer panel or its dropdown list.
             if drew_observer_panel
@@ -4066,6 +4090,7 @@ impl App {
             }
         } else {
             state.match_state.observer_stats.update_outside_match();
+            state.renderer.set_observer_stats_message_top(0);
         }
         let rules = crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(
@@ -4712,15 +4737,14 @@ fn performance_match_sample(
 }
 
 #[cfg_attr(target_os = "android", allow(unused_variables))]
-fn performance_match_panel(
+fn battlefield_panel_placement(
     platform: &crate::app::PlatformState,
     renderer: &crate::app::renderer_state::RendererState,
     screen: &GameScreen,
     match_state: &crate::app::match_runtime::state::MatchState,
     settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
-    collect_sample: bool,
-) -> Option<crate::app::diagnostics::performance_overlay::MatchPanel> {
-    use crate::app::diagnostics::performance_overlay::{MatchPanel, PanelPlacement};
+) -> Option<crate::app::diagnostics::performance_overlay::PanelPlacement> {
+    use crate::app::diagnostics::performance_overlay::PanelPlacement;
     if *screen != GameScreen::InGame {
         return None;
     }
@@ -4752,8 +4776,25 @@ fn performance_match_panel(
         origin.0 as f32 + x as f32 * scale,
         origin.1 as f32 + y as f32 * scale,
     );
-    Some(MatchPanel {
-        placement: PanelPlacement::top_left(left, top, width as f32 * scale, scale),
+    Some(PanelPlacement::top_left(
+        left,
+        top,
+        width as f32 * scale,
+        scale,
+    ))
+}
+
+fn performance_match_panel(
+    platform: &crate::app::PlatformState,
+    renderer: &crate::app::renderer_state::RendererState,
+    screen: &GameScreen,
+    match_state: &crate::app::match_runtime::state::MatchState,
+    settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
+    collect_sample: bool,
+) -> Option<crate::app::diagnostics::performance_overlay::MatchPanel> {
+    let placement = battlefield_panel_placement(platform, renderer, screen, match_state, settings)?;
+    Some(crate::app::diagnostics::performance_overlay::MatchPanel {
+        placement,
         sample: collect_sample
             .then(|| {
                 performance_match_sample(

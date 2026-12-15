@@ -197,6 +197,7 @@ impl App {
         state.match_state.menus.set_saved_game_browser(None);
         state.match_state.network_wait = Default::default();
         state.match_state.network_failure = None;
+        let was_watching = state.match_state.is_watching();
         if let Some(report) = crate::app::lan_service::return_transport(
             &state.match_state.sim_runtime,
             &mut state.match_state.live_network,
@@ -210,7 +211,7 @@ impl App {
         // Runtime and presentation resources remain retained in the shell.
         let _ = crate::app::match_runtime::sim_tick_driver::flush_replay_log(state);
         state.match_state.control.set_frame_stopped(false);
-        if !state.match_state.match_diagnostics.is_replay_playback() {
+        if !state.match_state.match_diagnostics.is_replay_playback() && !was_watching {
             Self::capture_returned_multiplayer_scenario(
                 &mut state.frontend,
                 &state.match_state.sim_runtime,
@@ -225,6 +226,11 @@ impl App {
         if let Some(ref mut sfx) = state.audio.sfx_player {
             sfx.stop_all();
         }
+        state.audio.mute_for_restore(
+            false,
+            f64::from(state.settings.sound_volume()),
+            f64::from(state.settings.voice_volume()),
+        );
         state.audio.restore_sound_master();
         state.match_state.match_audio.reset_for_new_match();
         state.match_state.input.set_zoom_immediate(1.0);
@@ -841,7 +847,7 @@ impl App {
                 next,
             ),
             ModalOutcome::LeaveMatch { destruct } => {
-                if destruct {
+                if destruct && !match_state.is_watching() {
                     Self::queue_local_destruct(match_state);
                 }
                 Self::exit_match_to_shell(
@@ -867,8 +873,10 @@ impl App {
                 // 0x0048CAB2: DESTRUCT and the latch clear; no EXIT. The
                 // latch keeps every modal closed until the House is
                 // Defeated, which re-arms it (0x0048C911).
-                Self::queue_local_destruct(match_state);
-                match_state.menus.set_modal_latch(false);
+                if !match_state.is_watching() {
+                    Self::queue_local_destruct(match_state);
+                    match_state.menus.set_modal_latch(false);
+                }
                 Self::enter_in_game_menu_state(
                     platform,
                     config,
@@ -1010,6 +1018,30 @@ impl App {
         // no modal for a player who is not defeated.
         match_state.menus.set_modal_latch(false);
         if match_state.scenario_exit.is_some() {
+            return;
+        }
+        if match_state.is_watching() {
+            if let Some(live) = match_state.live_network.as_mut() {
+                live.keep_running_for_exit();
+            }
+            Self::enter_in_game_menu_state(
+                platform,
+                config,
+                renderer,
+                shell_art,
+                frontend,
+                dialogs,
+                shell_layout,
+                match_state,
+                rules_source,
+                shell_rules,
+                process_assets,
+                strings,
+                audio,
+                persistence,
+                settings,
+                crate::ui::pause_menu::InGameMenuState::Closed,
+            );
             return;
         }
         let Some(owner) =

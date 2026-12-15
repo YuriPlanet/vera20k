@@ -1253,11 +1253,12 @@ fn publish_accepted_house_outcome(
             },
         ]);
     }
-    // VERA watching: on the observer's sidebar a watcher takes no side,
-    // so the House it stands in has no verdict to say to it.
+    // Observer Mode (live watch or replay) takes no side, so the House it
+    // stands in has no personal victory or defeat voice line to speak.
     if (kind == crate::sim::house_state::HouseOutcomeKind::Defeat
         && session.is_observer_house(owner))
         || session.watcher_observes()
+        || session.replay_observer()
     {
         return;
     }
