@@ -452,6 +452,7 @@ fn build_hierarchy_level(
         }
     }
     buckets.drain_into(&mut graph);
+    graph.compact_edges();
     graph
 }
 

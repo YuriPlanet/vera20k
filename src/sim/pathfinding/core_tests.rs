@@ -18,7 +18,7 @@ fn the_held_child_gives_way_to_an_equal_open_root() {
         x,
         y: 0,
         height: 0,
-        on_bridge: false,
+        layer_and_dir: AStarNode::pack_layer_and_dir(false, IN_DIR_NONE),
         deferred: 0,
     };
     let mut open = OpenList::new(OPEN_LIST_SIZE);
@@ -46,7 +46,7 @@ fn open_node(f_cost: f32, x: u16) -> AStarNode {
         x,
         y: 0,
         height: 0,
-        on_bridge: false,
+        layer_and_dir: AStarNode::pack_layer_and_dir(false, IN_DIR_NONE),
         deferred: 0,
     }
 }
@@ -498,4 +498,29 @@ fn path_grid_tracks_structural_bridge_count_across_updates() {
     bridge_cell.bridge_structural = false;
     grid.store_cell(idx, bridge_cell);
     assert!(!grid.has_structural_bridges());
+}
+
+#[test]
+fn packed_path_descriptor_round_trips_full_parent_and_height_range() {
+    assert_eq!(PathDescriptor::UNVISITED.parent_encoded(), u32::MAX);
+    assert_eq!(PathDescriptor::UNVISITED.height(), 0);
+    for height in [-512i16, -128, -1, 0, 1, 127, 131, 135, 511] {
+        let start = PathDescriptor::new(u32::MAX, height);
+        assert_eq!(start.parent_encoded(), u32::MAX);
+        assert_eq!(start.height(), height);
+        for (idx, bridge) in [
+            (0usize, false),
+            (0, true),
+            (12_345, false),
+            (12_345, true),
+            ((1 << 20) - 1, false),
+            ((1 << 20) - 1, true),
+        ] {
+            let encoded = encode_from(idx, bridge);
+            let desc = PathDescriptor::new(encoded, height);
+            assert_eq!(desc.parent_encoded(), encoded);
+            assert_eq!(decode_from(desc.parent_encoded()), (idx, bridge));
+            assert_eq!(desc.height(), height);
+        }
+    }
 }

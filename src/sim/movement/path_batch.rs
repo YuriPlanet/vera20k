@@ -531,10 +531,377 @@ impl GroupRoute {
 
 #[path = "group_pace.rs"]
 pub(crate) mod group_pace;
+#[allow(
+    dead_code,
+    reason = "retained for path_batch_tests comparison and Turn/locate helpers"
+)]
 #[path = "path_schedule.rs"]
 mod path_schedule;
 #[path = "vehicle_files.rs"]
 mod vehicle_files;
+
+/// Tracks whether `PathBatch::pending_slots` still matches `EntityStore`
+/// without needing a full per-entry verification pass.
+#[derive(Debug, Default)]
+struct SlotValidity {
+    version: Option<u64>,
+    all_slotted: bool,
+}
+
+impl Clone for SlotValidity {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
+/// Lean slot-indexed scheduler for the three round-robin path lanes.
+///
+/// Matches `path_schedule::Dispatch` bit-for-bit on every turn selection,
+/// cursor update, left-out recursion set, held code-2 urgency, hash, and
+/// save layout, while avoiding per-tick `IdBuckets` allocations, full-lane
+/// copies of all ~27k waiting entries, and random reads back into `pending`.
+#[derive(Clone, Default)]
+struct FastDispatch {
+    /// Held (or released this pass) code-2 re-paths in ascending id order.
+    held_ids: Vec<u64>,
+    /// Each entry's urgency while held; `None` once released.
+    held_urgency: Vec<Option<u8>>,
+    /// Number of currently held code-2 re-paths.
+    held: usize,
+    /// One-based index into `held_ids` by entity slot; `0` means absent.
+    by_slot: Vec<u32>,
+    /// Dirty slot span in `by_slot` to zero on the next pass.
+    by_slot_dirty: std::ops::Range<usize>,
+    work: FastDispatchWork,
+}
+
+impl std::fmt::Debug for FastDispatch {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_map().entries(self.iter()).finish()
+    }
+}
+
+struct FastDispatchWork {
+    /// Bitset of slots that received at least one registration this pass.
+    seen: Vec<u64>,
+    /// Dirty word range of `seen` touched this pass.
+    seen_dirty: std::ops::Range<usize>,
+    /// Entity id for each seen slot (sequentially scanned in slot order).
+    slot_id: Vec<u64>,
+    /// Last registered request for each seen slot (2 bytes per slot).
+    slot_req: Vec<WaitingRequest>,
+    /// Registrations lacking a store slot, keyed by id.
+    strays: BTreeMap<u64, WaitingRequest>,
+    /// Bounded ring selection per lane: first `limit + 1` entries with `id < cursor`.
+    low: [Vec<(u64, WaitingRequest, u32)>; LANES],
+    /// Bounded ring selection per lane: first `limit + 1` entries with `id >= cursor`.
+    high: [Vec<(u64, WaitingRequest, u32)>; LANES],
+    /// Fresh recursion registrations seen this pass (empty on most ticks).
+    recursions: Vec<(u64, WaitingRequest)>,
+}
+
+impl Default for FastDispatchWork {
+    fn default() -> Self {
+        Self {
+            seen: Vec::new(),
+            seen_dirty: usize::MAX..0,
+            slot_id: Vec::new(),
+            slot_req: Vec::new(),
+            strays: BTreeMap::new(),
+            low: Default::default(),
+            high: Default::default(),
+            recursions: Vec::new(),
+        }
+    }
+}
+
+impl Clone for FastDispatchWork {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
+impl FastDispatch {
+    fn take(
+        &mut self,
+        pending: &mut Vec<(u64, WaitingRequest)>,
+        slots: &mut Vec<u32>,
+        next_repath: &mut [u64; 2],
+        next_turn: &mut u64,
+        retries: &mut BTreeMap<u64, WaitingRequest>,
+        limit: usize,
+    ) -> (path_schedule::Turn, Vec<u32>) {
+        let Self {
+            held_ids,
+            held_urgency,
+            held,
+            by_slot,
+            by_slot_dirty,
+            work,
+        } = self;
+        let FastDispatchWork {
+            seen,
+            seen_dirty,
+            slot_id,
+            slot_req,
+            strays,
+            low,
+            high,
+            recursions,
+        } = work;
+
+        if by_slot_dirty.start < by_slot_dirty.end {
+            let end = by_slot_dirty.end.min(by_slot.len());
+            by_slot[by_slot_dirty.start.min(end)..end].fill(0);
+            *by_slot_dirty = usize::MAX..0;
+        }
+        held_ids.clear();
+        held_urgency.clear();
+        strays.clear();
+        recursions.clear();
+        for lane in 0..LANES {
+            low[lane].clear();
+            high[lane].clear();
+        }
+        *seen_dirty = usize::MAX..0;
+
+        let mut max_slot = 0usize;
+        let mut any_slotted = false;
+        for (at, &(id, request)) in pending.iter().enumerate() {
+            let slot = slots.get(at).copied().unwrap_or(path_schedule::NO_SLOT);
+            if slot == path_schedule::NO_SLOT {
+                strays.insert(id, request);
+                continue;
+            }
+            let s = slot as usize;
+            any_slotted = true;
+            if s > max_slot {
+                max_slot = s;
+            }
+            let word = s >> 6;
+            if seen.len() <= word {
+                seen.resize(word + 1, 0);
+            }
+            if slot_id.len() <= s {
+                slot_id.resize(s + 1, 0);
+                slot_req.resize(s + 1, WaitingRequest::NoQueue);
+            }
+            let bit = 1u64 << (s & 63);
+            debug_assert!(
+                seen[word] & bit == 0 || slot_id[s] == id,
+                "two ids registered at slot {s}"
+            );
+            seen[word] |= bit;
+            seen_dirty.start = seen_dirty.start.min(word);
+            seen_dirty.end = seen_dirty.end.max(word + 1);
+            slot_id[s] = id;
+            slot_req[s] = request;
+            if !strays.is_empty() {
+                // A later slotted registration supersedes any earlier stray for `id`.
+                strays.remove(&id);
+            }
+        }
+        if any_slotted && by_slot.len() <= max_slot {
+            by_slot.resize(max_slot + 1, 0);
+        }
+
+        let cursors = [next_repath[0], next_repath[1], *next_turn];
+        let cap = limit.saturating_add(1);
+        let mut waiting = 0usize;
+        let mut previous = None;
+        let mut emit = |id: u64, request: WaitingRequest, slot: u32| {
+            debug_assert!(previous < Some(id), "slot order is ascending id order");
+            previous = Some(id);
+            waiting += 1;
+            let lane = request.repath_turn().unwrap_or(FRESH);
+            if id < cursors[lane] {
+                if low[lane].len() < cap {
+                    low[lane].push((id, request, slot));
+                }
+            } else if high[lane].len() < cap {
+                high[lane].push((id, request, slot));
+            }
+            if lane == FRESH {
+                if request.is_recursion() {
+                    recursions.push((id, request));
+                }
+                return;
+            }
+            let Some((_, urgency)) = code2_urgency(&(id, request)) else {
+                unreachable!("only re-paths enter the first two lanes");
+            };
+            if slot != path_schedule::NO_SLOT {
+                let index = slot as usize;
+                if by_slot.len() <= index {
+                    by_slot.resize(index + 1, 0);
+                }
+                by_slot[index] = held_ids.len() as u32 + 1;
+                by_slot_dirty.start = by_slot_dirty.start.min(index);
+                by_slot_dirty.end = by_slot_dirty.end.max(index + 1);
+            }
+            held_ids.push(id);
+            held_urgency.push(Some(urgency));
+        };
+
+        let mut by_id = std::mem::take(strays).into_iter().peekable();
+        if seen_dirty.start < seen_dirty.end {
+            let start_word = seen_dirty.start;
+            let end_word = seen_dirty.end.min(seen.len());
+            for (offset, bits_slot) in seen[start_word..end_word].iter_mut().enumerate() {
+                let mut bits = std::mem::take(bits_slot);
+                let base_slot = (start_word + offset) << 6;
+                while bits != 0 {
+                    let s = base_slot + bits.trailing_zeros() as usize;
+                    bits &= bits - 1;
+                    let id = slot_id[s];
+                    let mut req = slot_req[s];
+                    while let Some((stray, stray_req)) = by_id.next_if(|&(stray, _)| stray <= id) {
+                        if stray == id {
+                            // Any surviving stray with `stray == id` was pushed
+                            // after the slotted entry (earlier ones were removed).
+                            req = stray_req;
+                        } else {
+                            emit(stray, stray_req, path_schedule::NO_SLOT);
+                        }
+                    }
+                    emit(id, req, s as u32);
+                }
+            }
+        }
+        for (stray, req) in by_id {
+            emit(stray, req, path_schedule::NO_SLOT);
+        }
+
+        pending.clear();
+        slots.clear();
+        *held = held_ids.len();
+
+        let mut requests = Vec::with_capacity(waiting.min(LANES.saturating_mul(limit)));
+        let mut request_slots = Vec::with_capacity(requests.capacity());
+        let mut select_lane = |lane: usize, next: &mut u64| -> (usize, usize) {
+            let mut order = high[lane].iter().chain(low[lane].iter());
+            let before = requests.len();
+            let mut taken_high = 0usize;
+            for &(id, req, slot) in order.by_ref().take(limit) {
+                requests.push((id, req));
+                request_slots.push(slot);
+                if id >= cursors[lane] {
+                    taken_high += 1;
+                }
+            }
+            if let Some(&(next_id, _, _)) = order.next() {
+                *next = next_id;
+            }
+            (taken_high, requests.len() - before)
+        };
+        let repaths = [
+            select_lane(0, &mut next_repath[0]).1,
+            select_lane(1, &mut next_repath[1]).1,
+        ];
+        let (taken_high, taken_fresh) = select_lane(FRESH, next_turn);
+        let taken_low = taken_fresh - taken_high;
+
+        retries.clear();
+        if !recursions.is_empty() {
+            let high_last = (taken_high > 0).then(|| high[FRESH][taken_high - 1].0);
+            let low_last = (taken_low > 0).then(|| low[FRESH][taken_low - 1].0);
+            for &(id, req) in recursions.iter() {
+                let was_taken = if id >= cursors[FRESH] {
+                    high_last.is_some_and(|last| id <= last)
+                } else {
+                    low_last.is_some_and(|last| id <= last)
+                };
+                if !was_taken {
+                    retries.insert(id, req);
+                }
+            }
+        }
+
+        (
+            path_schedule::Turn {
+                requests,
+                repaths,
+                waiting,
+            },
+            request_slots,
+        )
+    }
+
+    /// Release a code-2 re-path consumed or capped by the pass. Uses the saved
+    /// slot for O(1) lookup, falling back to binary search when unslotted.
+    fn release(&mut self, slot_hint: u32, id: u64, lane: usize) {
+        let at = if slot_hint != path_schedule::NO_SLOT {
+            self.by_slot
+                .get(slot_hint as usize)
+                .and_then(|&mark| (mark as usize).checked_sub(1))
+                .filter(|&at| self.held_ids.get(at) == Some(&id))
+        } else {
+            None
+        }
+        .or_else(|| self.held_ids.binary_search(&id).ok())
+        .expect("the pass holds each re-path it takes");
+        let urgency = self.held_urgency[at].take();
+        debug_assert_eq!(
+            urgency.and_then(|urgency| WaitingRequest::Code2Ladder { urgency }.repath_turn()),
+            Some(lane),
+            "{id} is held in lane {lane}"
+        );
+        if urgency.is_some() {
+            self.held -= 1;
+        }
+    }
+
+    #[inline]
+    fn urgency(&self, hint: Option<EntitySlot>, id: u64) -> Option<u8> {
+        if self.held == 0 {
+            return None;
+        }
+        let at = hint
+            .and_then(|slot| self.by_slot.get(slot.index()))
+            .and_then(|&mark| (mark as usize).checked_sub(1))
+            .filter(|&at| self.held_ids.get(at) == Some(&id))
+            .or_else(|| self.held_ids.binary_search(&id).ok())?;
+        self.held_urgency[at]
+    }
+
+    #[inline]
+    fn len(&self) -> usize {
+        self.held
+    }
+
+    fn iter(&self) -> impl Iterator<Item = (u64, u8)> + '_ {
+        self.held_ids
+            .iter()
+            .zip(&self.held_urgency)
+            .filter_map(|(&id, &urgency)| Some((id, urgency?)))
+    }
+}
+
+impl serde::Serialize for FastDispatch {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        let mut map = serializer.serialize_map(Some(self.held))?;
+        for (id, urgency) in self.iter() {
+            map.serialize_entry(&id, &urgency)?;
+        }
+        map.end()
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for FastDispatch {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let held = BTreeMap::<u64, u8>::deserialize(deserializer)?;
+        let held_ids: Vec<u64> = held.keys().copied().collect();
+        Ok(Self {
+            held_urgency: held.values().map(|&urgency| Some(urgency)).collect(),
+            held: held_ids.len(),
+            held_ids,
+            by_slot: Vec::new(),
+            by_slot_dirty: usize::MAX..0,
+            work: FastDispatchWork::default(),
+        })
+    }
+}
 
 /// The path searches waiting for the next frame, and this frame's answers.
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
@@ -551,14 +918,18 @@ pub struct PathBatch {
     /// Foots whose request waited this frame, and which request each repeats.
     pending: Vec<(u64, WaitingRequest)>,
     /// The slot each of `pending`'s Foots held when it registered, for the
-    /// pass to sort by; the pass checks each against the store
-    /// ([`path_schedule::locate`]). Never saved or hashed.
+    /// pass to sort by; the pass checks each against the store when the store's
+    /// slot layout changed. Never saved or hashed.
     #[serde(skip)]
     pending_slots: Vec<u32>,
+    /// Tracks whether `pending_slots` still matches `EntityStore` without
+    /// rescanning all entries on ticks with no compaction. Never saved or hashed.
+    #[serde(skip)]
+    slot_validity: SlotValidity,
     /// The urgency of each code-2 re-path the last pass left out, which the
     /// Foot's registrations this frame keep.
     #[serde(rename = "left_out_code2")]
-    dispatch: path_schedule::Dispatch,
+    dispatch: FastDispatch,
     /// The recursions the last pass left out, by Foot, which the Foot's
     /// no-queue registrations this frame repeat.
     #[serde(default)]
@@ -1239,8 +1610,8 @@ impl PathBatch {
                 }
             }
             if !moving {
-                // No slot: the pass finds it.
-                self.register(None, actor.stable_id(), WaitingRequest::NoQueue);
+                let slot = entities.slot_of(actor.stable_id());
+                self.register(slot, actor.stable_id(), WaitingRequest::NoQueue);
             }
         }
     }
@@ -1248,9 +1619,11 @@ impl PathBatch {
     /// Queue `id`'s `request` for the next pass, with the slot its Foot holds
     /// now if the caller has it.
     fn register(&mut self, slot: Option<EntitySlot>, id: u64, request: WaitingRequest) {
-        // Keep the slots beside their registrations, whatever else pushed.
-        self.pending_slots
-            .resize(self.pending.len(), path_schedule::NO_SLOT);
+        if slot.is_none() || self.pending_slots.len() != self.pending.len() {
+            self.slot_validity.all_slotted = false;
+            self.pending_slots
+                .resize(self.pending.len(), path_schedule::NO_SLOT);
+        }
         self.pending.push((id, request));
         self.pending_slots
             .push(slot.map_or(path_schedule::NO_SLOT, path_schedule::slot_number));
@@ -1539,6 +1912,10 @@ pub(super) fn claim_and_take_ready_batched_route(
 pub(crate) struct PathTurn {
     started: Instant,
     selection: path_schedule::Turn,
+    /// Entity slot for each entry in `selection.requests`, if known.
+    request_slots: Vec<u32>,
+    /// Pre-collected `FreshFacts` for the fresh lane (empty in synthetic tests).
+    fresh: Vec<FreshFacts>,
 }
 
 #[derive(Default)]
@@ -1623,13 +2000,29 @@ fn prepare_path_turn(
     let mut selection = None;
     let has_requests = !batch.pending.is_empty();
     let split = batch.pending.len() >= 1024;
-    // The map's rebuild below writes the store, so the scheduling beside it
-    // reads the registrations' slots checked here.
-    path_schedule::locate(
-        &batch.pending,
-        &mut batch.pending_slots,
-        entities.slot_ids(),
-    );
+    // Skip re-verifying all waiting slots when every registration carried a
+    // live slot and `EntityStore` has not compacted or shifted slots since the
+    // previous pass.
+    let layout_version = entities.slot_layout_version();
+    let slots_current = batch.slot_validity.version == Some(layout_version)
+        && batch.slot_validity.all_slotted
+        && batch.pending_slots.len() == batch.pending.len();
+    if !slots_current {
+        path_schedule::locate(
+            &batch.pending,
+            &mut batch.pending_slots,
+            entities.slot_ids(),
+        );
+    } else {
+        debug_assert!(
+            batch
+                .pending
+                .iter()
+                .zip(&batch.pending_slots)
+                .all(|(&(id, _), &slot)| entities.slot_ids().get(slot as usize) == Some(&id)),
+            "cached pending_slots diverged from EntityStore while slot_layout_version was unchanged"
+        );
+    }
     let mut dispatch = || {
         selection = Some(batch.dispatch.take(
             &mut batch.pending,
@@ -1678,7 +2071,11 @@ fn prepare_path_turn(
     } else {
         dispatch();
     }
-    let selection = selection.expect("path scheduling ran");
+    batch.slot_validity = SlotValidity {
+        version: Some(entities.slot_layout_version()),
+        all_slotted: true,
+    };
+    let (selection, request_slots) = selection.expect("path scheduling ran");
     if !has_requests {
         batch.stats.finish(
             started.elapsed(),
@@ -1692,7 +2089,12 @@ fn prepare_path_turn(
         );
         return None;
     }
-    let work = PathTurn { started, selection };
+    let mut work = PathTurn {
+        started,
+        selection,
+        request_slots,
+        fresh: Vec::new(),
+    };
     if grid.is_none() || terrain.is_none() || overlays.is_none() {
         commit_path_turn(
             batch,
@@ -1707,38 +2109,64 @@ fn prepare_path_turn(
         return None;
     }
     let turn = &work.selection.requests;
-    // Pre-insert pass-scoped threat-weighted zone precheck memos for active
-    // threat `(owner, threat_gen, movement_zone, threat_coeff)` tuples
-    // present in this batch so parallel path searches share coarse corridor
-    // results (and subsequent `ApproachBatch` calls reuse the same warmed
-    // memos). Zero/below-threshold movers use `ZoneHierarchy::memo` directly.
-    if let Some(zones) = map.zone_grid.as_ref() {
-        let hierarchy_gen = zones.hierarchy_generation();
-        let mut memo_keys = Vec::new();
-        for &(id, _) in turn {
-            let Some(actor) = entities.get(id) else {
-                continue;
-            };
+    let fresh_start = work.selection.repaths[0] + work.selection.repaths[1];
+    work.fresh = Vec::with_capacity(turn.len().saturating_sub(fresh_start));
+    // Single pass over selected requests: collect active threat memo keys and
+    // precompute `FreshFacts` for the fresh lane using cached slot indices.
+    let zones = map.zone_grid.as_ref();
+    let mut memo_keys = Vec::new();
+    for (index, &(id, _)) in turn.iter().enumerate() {
+        let slot_raw = work
+            .request_slots
+            .get(index)
+            .copied()
+            .unwrap_or(path_schedule::NO_SLOT);
+        let actor = if slot_raw != path_schedule::NO_SLOT
+            && let Some((slot, live_id)) = entities.live_slot_at(slot_raw as usize)
+            && live_id == id
+        {
+            entities.get_slot(slot)
+        } else {
+            entities.get(id)
+        };
+        if index >= fresh_start {
+            let facts = actor.map_or_else(FreshFacts::default, |foot| {
+                let trip = no_queue_destination(foot).map_or(0, |destination| {
+                    let goal = ((destination.x / 256) as u16, (destination.y / 256) as u16);
+                    let (x, y) = (foot.position.rx(), foot.position.ry());
+                    x.abs_diff(goal.0).max(y.abs_diff(goal.1))
+                });
+                FreshFacts {
+                    trip,
+                    leads: foot.unit_follower().is_some(),
+                }
+            });
+            work.fresh.push(facts);
+        }
+        if zones.is_some()
+            && let Some(actor) = actor
+        {
             let coeff = actor
                 .navigation
                 .path_threat_coefficient_for_team(teams.member_avoids_threats(id));
-            if !crate::sim::pathfinding::zone_hierarchy::is_active_threat_coefficient(coeff) {
-                continue;
-            }
-            let owner = actor.owner();
-            let threat_gen = houses
-                .get(&owner)
-                .map_or(0, |h| h.spatial_threat_generation());
-            let mz = actor
-                .locomotor
-                .as_ref()
-                .map_or(MovementZone::Normal, |l| l.movement_zone());
-            let key = (owner, threat_gen, mz, coeff.bits());
-            if !memo_keys.contains(&key) {
-                memo_keys.push(key);
+            if crate::sim::pathfinding::zone_hierarchy::is_active_threat_coefficient(coeff) {
+                let owner = actor.owner();
+                let threat_gen = houses
+                    .get(&owner)
+                    .map_or(0, |h| h.spatial_threat_generation());
+                let mz = actor
+                    .locomotor
+                    .as_ref()
+                    .map_or(MovementZone::Normal, |l| l.movement_zone());
+                let key = (owner, threat_gen, mz, coeff.bits());
+                if !memo_keys.contains(&key) {
+                    memo_keys.push(key);
+                }
             }
         }
-        approach_threat_memos.prepare_keys(hierarchy_gen, memo_keys);
+    }
+    if let Some(zones) = zones {
+        approach_threat_memos.prepare_keys(zones.hierarchy_generation(), memo_keys);
     }
     Some(work)
 }
@@ -1756,7 +2184,12 @@ fn commit_path_turn(
     work: PathTurn,
     answers: PathAnswers,
 ) {
-    let PathTurn { started, selection } = work;
+    let PathTurn {
+        started,
+        selection,
+        request_slots,
+        ..
+    } = work;
     let path_schedule::Turn {
         requests: turn,
         waiting,
@@ -1772,12 +2205,16 @@ fn commit_path_turn(
     let searched = turn.len();
     let mut turns = turns.into_iter();
     let mut cut = [false; LANES];
-    for (id, request) in turn {
+    for (index, (id, request)) in turn.into_iter().enumerate() {
         let result = turns.next().unwrap_or(Turn::Searched(None));
         if !matches!(result, Turn::OverBudget)
             && let Some(lane) = request.repath_turn()
         {
-            batch.dispatch.release(id, lane);
+            let slot_hint = request_slots
+                .get(index)
+                .copied()
+                .unwrap_or(path_schedule::NO_SLOT);
+            batch.dispatch.release(slot_hint, id, lane);
         }
         match result {
             Turn::Searched(answer) => {
@@ -2155,14 +2592,21 @@ impl SearchInputs<'_> {
             .shared_cell_dummy();
         let requests = &work.selection.requests;
         let [urgent, normal] = work.selection.repaths;
-        let fresh: Vec<FreshFacts> = requests[urgent + normal..]
-            .iter()
-            .map(|&(id, _)| FreshFacts::of(reads.entities, id))
-            .collect();
+        let fresh_len = requests.len().saturating_sub(urgent + normal);
+        let fallback_fresh;
+        let fresh: &[FreshFacts] = if work.fresh.len() == fresh_len {
+            &work.fresh
+        } else {
+            fallback_fresh = requests[urgent + normal..]
+                .iter()
+                .map(|&(id, _)| FreshFacts::of(reads.entities, id))
+                .collect::<Vec<_>>();
+            &fallback_fresh
+        };
         execute_searches(
             requests,
             work.selection.repaths,
-            &fresh,
+            fresh,
             bounds,
             |id, request, keep_searching| {
                 let group = GroupRoute::for_unit(batch, id);
@@ -2419,7 +2863,9 @@ fn batched_search(
         Some(near) => DriveCoord::from(cell_center(near.into(), 0)),
     };
     let threat_memo = zone_grid.and_then(|zones| {
-        let coeff = foot_path_threat_coefficient(entities, teams, id);
+        let coeff = actor
+            .navigation
+            .path_threat_coefficient_for_team(teams.member_avoids_threats(id));
         if !crate::sim::pathfinding::zone_hierarchy::is_active_threat_coefficient(coeff) {
             return None;
         }

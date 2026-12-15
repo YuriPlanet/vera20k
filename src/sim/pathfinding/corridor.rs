@@ -271,14 +271,23 @@ impl<'a> Refinement<'a> {
     /// on the coarse route. A blocker exemption or a deck cell alone cannot
     /// certify the next stretch.
     #[inline]
-    pub(super) fn reached(&self, node: &AStarNode) -> bool {
-        !node.on_bridge
-            && node.deferred == 0
-            && distance((node.x, node.y), self.goal) <= self.threshold
-            && self
-                .gate
-                .marked_level0
-                .contains(&self.gate.level0_zones.zone_at(node.x, node.y))
+    pub(super) fn reached_at(
+        &self,
+        node: &AStarNode,
+        cell_idx: usize,
+        flat_zones: Option<&[super::ZoneId]>,
+    ) -> bool {
+        if node.on_bridge()
+            || node.deferred != 0
+            || distance((node.x, node.y), self.goal) > self.threshold
+        {
+            return false;
+        }
+        let zone = match flat_zones {
+            Some(zones) => zones[cell_idx],
+            None => self.gate.level0_zones.zone_at(node.x, node.y),
+        };
+        self.gate.marked_level0.contains(&zone)
     }
 
     /// A detour may run backwards for a whole queue before turning
@@ -328,8 +337,13 @@ impl<'a> Partial<'a> {
     /// Consider a node as the search expands it. The nearer one wins, then
     /// the one reached at a lower cost; between equal nodes the first stays.
     #[inline]
-    pub(super) fn settle(&mut self, node: &AStarNode) {
-        if node.on_bridge || node.deferred != 0 {
+    pub(super) fn settle_at(
+        &mut self,
+        node: &AStarNode,
+        cell_idx: usize,
+        flat_zones: Option<&[super::ZoneId]>,
+    ) {
+        if node.on_bridge() || node.deferred != 0 {
             return;
         }
         let near = distance((node.x, node.y), self.goal);
@@ -339,7 +353,10 @@ impl<'a> Partial<'a> {
         {
             return;
         }
-        let zone = self.gate.level0_zones.zone_at(node.x, node.y);
+        let zone = match flat_zones {
+            Some(zones) => zones[cell_idx],
+            None => self.gate.level0_zones.zone_at(node.x, node.y),
+        };
         if self.gate.marked_level0.contains(&zone) {
             self.best = Some((near, *node));
         }

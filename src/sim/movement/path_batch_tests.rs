@@ -2166,6 +2166,8 @@ fn a_search_stopped_at_its_limit_answers_with_what_it_found() {
             repaths: [2, 2],
             waiting: turn.len(),
         },
+        request_slots: Vec::new(),
+        fresh: Vec::new(),
     };
     assert!(answers.restarting(&work).eq([1]));
 }
@@ -3153,4 +3155,147 @@ fn ready_answers_keep_apart_ids_that_share_low_bits() {
     assert!(ready.is_empty());
     assert!(ready.get(&7).is_none() && ready.get(&twin).is_none());
     assert!(ready.filter.iter().all(|&bits| bits == 0));
+}
+
+/// `FastDispatch` matches `path_schedule::Dispatch` across random slotted,
+/// stray, duplicate, wrap-around, recursion, release, and serialization passes.
+#[test]
+fn fast_dispatch_matches_path_schedule_across_random_passes() {
+    let mut store = EntityStore::default();
+    store.set_defer_compaction(true);
+    let mut next_id = 1u64;
+    let mut live_ids = Vec::new();
+    for _ in 0..160 {
+        let entity =
+            crate::sim::game_entity::GameEntity::test_default(next_id, "MTNK", "Allied", 0, 0);
+        store.insert(entity);
+        live_ids.push(next_id);
+        next_id += 3;
+    }
+
+    let mut fast = FastDispatch::default();
+    let mut reference = path_schedule::Dispatch::default();
+    let mut fast_retries = BTreeMap::new();
+    let mut ref_retries = BTreeMap::new();
+    let mut fast_repath = [0u64; 2];
+    let mut ref_repath = [0u64; 2];
+    let mut fast_turn = 0u64;
+    let mut ref_turn = 0u64;
+
+    let mut seed = 0x517C_C1B7_2722_0A95_u64;
+    let mut draw = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed
+    };
+
+    for pass in 0..80 {
+        let limit = [0, 1, 2, 7, 32, 256][pass % 6];
+        // Periodically tombstone and compact the store to exercise slot shifts.
+        if pass % 11 == 5 && live_ids.len() > 60 {
+            for _ in 0..20 {
+                let idx = (draw() as usize) % live_ids.len();
+                let dead = live_ids.swap_remove(idx);
+                store.remove(dead);
+            }
+            store.compact_if_needed();
+        }
+        let mut pending = Vec::new();
+        let mut slots = Vec::new();
+        let count = 1 + (draw() as usize % 220);
+        for _ in 0..count {
+            let (id, slot) = match draw() % 5 {
+                0 => (900_000 + (draw() % 97), path_schedule::NO_SLOT),
+                1 => {
+                    let id = live_ids[(draw() as usize) % live_ids.len()];
+                    (id, path_schedule::NO_SLOT)
+                }
+                _ => {
+                    let id = live_ids[(draw() as usize) % live_ids.len()];
+                    let slot = store
+                        .slot_of(id)
+                        .map_or(path_schedule::NO_SLOT, path_schedule::slot_number);
+                    (id, slot)
+                }
+            };
+            let request = match draw() % 6 {
+                0 => WaitingRequest::NoQueue,
+                1 => CODE2,
+                2 => URGENT,
+                3 => WaitingRequest::RetryRecursion,
+                4 => WaitingRequest::StraightReentry { allow_retry: false },
+                _ => WaitingRequest::StraightReentry { allow_retry: true },
+            };
+            pending.push((id, request));
+            slots.push(slot);
+        }
+        if pass % 3 != 0 {
+            path_schedule::locate(&pending, &mut slots, store.slot_ids());
+        }
+
+        let mut fast_pending = pending.clone();
+        let mut fast_slots = slots.clone();
+        let (fast_selected, fast_req_slots) = fast.take(
+            &mut fast_pending,
+            &mut fast_slots,
+            &mut fast_repath,
+            &mut fast_turn,
+            &mut fast_retries,
+            limit,
+        );
+        let ref_selected = reference.take(
+            &mut pending,
+            &mut slots,
+            &mut ref_repath,
+            &mut ref_turn,
+            &mut ref_retries,
+            limit,
+        );
+
+        assert_eq!(fast_selected.requests, ref_selected.requests, "pass {pass}");
+        assert_eq!(fast_selected.repaths, ref_selected.repaths, "pass {pass}");
+        assert_eq!(fast_selected.waiting, ref_selected.waiting, "pass {pass}");
+        assert_eq!(fast_repath, ref_repath, "pass {pass}");
+        assert_eq!(fast_turn, ref_turn, "pass {pass}");
+        assert_eq!(fast_retries, ref_retries, "pass {pass}");
+        assert_eq!(fast.len(), reference.len(), "pass {pass}");
+        assert_eq!(
+            fast.iter().collect::<Vec<_>>(),
+            reference.iter().collect::<Vec<_>>(),
+            "pass {pass}"
+        );
+
+        // Release a subset of taken code-2 re-paths and verify urgency lookups.
+        for (idx, &(id, req)) in fast_selected.requests.iter().enumerate() {
+            if let Some(lane) = req.repath_turn()
+                && idx % 2 == 0
+            {
+                fast.release(fast_req_slots[idx], id, lane);
+                reference.release(id, lane);
+            }
+        }
+        assert_eq!(fast.len(), reference.len(), "after release pass {pass}");
+        assert_eq!(
+            fast.iter().collect::<Vec<_>>(),
+            reference.iter().collect::<Vec<_>>(),
+            "iter after release pass {pass}"
+        );
+        for &id in &live_ids {
+            let slot = store.slot_of(id);
+            assert_eq!(fast.urgency(slot, id), reference.urgency(slot, id));
+            assert_eq!(fast.urgency(None, id), reference.urgency(None, id));
+        }
+
+        // Serialization format must match `path_schedule::Dispatch` byte-for-byte.
+        let fast_json = serde_json::to_vec(&fast).unwrap();
+        let ref_json = serde_json::to_vec(&reference).unwrap();
+        assert_eq!(fast_json, ref_json, "serde pass {pass}");
+        let restored: FastDispatch = serde_json::from_slice(&fast_json).unwrap();
+        assert_eq!(
+            restored.iter().collect::<Vec<_>>(),
+            reference.iter().collect::<Vec<_>>(),
+            "restored pass {pass}"
+        );
+    }
 }

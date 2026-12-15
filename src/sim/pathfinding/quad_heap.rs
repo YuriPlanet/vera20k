@@ -35,10 +35,16 @@ impl QuadHeap {
         self.pushes = 0;
     }
 
-    /// The root's total, which the next take returns.
+    /// The root's total, which the next take returns. Reads only the hot
+    /// `keys` array so a held child that beats the root avoids touching `nodes`.
     #[inline]
     pub(super) fn first_total(&self) -> Option<f32> {
-        self.nodes.first().map(|root| root.f_cost)
+        let total = self
+            .keys
+            .first()
+            .map(|&key| f32::from_bits((key >> 32) as u32));
+        debug_assert_eq!(total, self.nodes.first().map(|root| root.f_cost));
+        total
     }
 
     /// The key of `node` pushed now, numbering the push.
@@ -62,18 +68,21 @@ impl QuadHeap {
         let mut hole = self.keys.len();
         self.keys.push(key);
         self.nodes.push(node);
+        let len = self.keys.len();
+        let keys = &mut self.keys[..len];
+        let nodes = &mut self.nodes[..len];
         while hole > 0 {
             let parent = (hole - 1) / 4;
-            let parent_key = self.keys[parent];
+            let parent_key = keys[parent];
             if parent_key < key {
                 break;
             }
-            self.keys[hole] = parent_key;
-            self.nodes[hole] = self.nodes[parent];
+            keys[hole] = parent_key;
+            nodes[hole] = nodes[parent];
             hole = parent;
         }
-        self.keys[hole] = key;
-        self.nodes[hole] = node;
+        keys[hole] = key;
+        nodes[hole] = node;
     }
 
     /// Remove the entry with the smallest key.
@@ -107,6 +116,8 @@ impl QuadHeap {
     #[inline]
     fn sift_down(&mut self, key: u64, node: AStarNode) {
         let len = self.keys.len();
+        let keys = &mut self.keys[..len];
+        let nodes = &mut self.nodes[..len];
         let mut hole = 0;
         loop {
             let first = 4 * hole + 1;
@@ -114,7 +125,7 @@ impl QuadHeap {
                 break;
             }
             let (child, child_key) = if first + 3 < len {
-                let run = &self.keys[first..first + 4];
+                let run = &keys[first..first + 4];
                 let low = run[1] < run[0];
                 let (a, key_a) = (
                     std::hint::select_unpredictable(low, first + 1, first),
@@ -131,9 +142,9 @@ impl QuadHeap {
                     std::hint::select_unpredictable(take_b, key_b, key_a),
                 )
             } else {
-                (first + 1..len).fold((first, self.keys[first]), |(best, best_key), at| {
-                    if self.keys[at] < best_key {
-                        (at, self.keys[at])
+                (first + 1..len).fold((first, keys[first]), |(best, best_key), at| {
+                    if keys[at] < best_key {
+                        (at, keys[at])
                     } else {
                         (best, best_key)
                     }
@@ -142,11 +153,11 @@ impl QuadHeap {
             if key < child_key {
                 break;
             }
-            self.keys[hole] = child_key;
-            self.nodes[hole] = self.nodes[child];
+            keys[hole] = child_key;
+            nodes[hole] = nodes[child];
             hole = child;
         }
-        self.keys[hole] = key;
-        self.nodes[hole] = node;
+        keys[hole] = key;
+        nodes[hole] = node;
     }
 }
