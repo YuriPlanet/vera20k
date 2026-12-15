@@ -5331,6 +5331,7 @@ impl ApplicationHandler for App {
                     &state.diag.frame_step,
                     &state.frontend,
                     &state.match_state,
+                    &state.persistence,
                     crate::app::match_runtime::frame_pacer::wall_clock_ms() as u32,
                 );
                 event_loop.set_control_flow(if deferred || watcher_has_backlog {
@@ -5422,6 +5423,7 @@ impl ApplicationHandler for App {
                         &state.diag.frame_step,
                         &state.frontend,
                         &state.match_state,
+                        &state.persistence,
                         crate::app::match_runtime::frame_pacer::wall_clock_ms() as u32,
                     );
                     event_loop.set_control_flow(if watcher_has_backlog {
@@ -5457,6 +5459,7 @@ impl ApplicationHandler for App {
                     &state.diag.frame_step,
                     &state.frontend,
                     &state.match_state,
+                    &state.persistence,
                     crate::app::match_runtime::frame_pacer::wall_clock_ms() as u32,
                 );
                 let pass = (watcher_has_backlog
@@ -5477,6 +5480,7 @@ impl ApplicationHandler for App {
                             &state.diag.frame_step,
                             &state.frontend,
                             &state.match_state,
+                            &state.persistence,
                             crate::app::match_runtime::frame_pacer::wall_clock_ms() as u32,
                         );
                         if watcher_still_has_backlog {

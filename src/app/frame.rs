@@ -47,6 +47,9 @@ pub(super) struct RuntimeServiceResult {
     pub(super) screen_shake_offset: Option<[i32; 2]>,
     pub(super) completed_frames: u32,
     last_frame_completed: bool,
+    /// A watcher catch-up slice flushed its presentation/camera burst, so the
+    /// prepared picture should present instead of being deferred again.
+    watcher_burst_finished: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -370,9 +373,20 @@ impl App {
         let mut attempts = 0;
         loop {
             if attempts > 0 {
-                watcher_catching_up = state.match_state.watcher_catching_up(
+                let now_catching_up = state.match_state.watcher_catching_up(
                     crate::app::match_runtime::frame_pacer::wall_clock_ms() as u32,
                 );
+                if watcher_catching_up && !now_catching_up {
+                    // Catch-up just reached live speed mid-slice: exit cleanly
+                    // so `finish_watcher_catch_up_burst` refreshes fog,
+                    // lighting, atlases, and camera and `mute_for_restore`
+                    // unmutes audio before the first live tick runs.
+                    break;
+                }
+                if !watcher_catching_up && now_catching_up {
+                    state.audio.mute_for_restore(true, sound, voice);
+                }
+                watcher_catching_up = now_catching_up;
                 any_watcher_catch_up |= watcher_catching_up;
             }
             if catch_up_allowed {
@@ -500,6 +514,7 @@ impl App {
                     &state.settings,
                     result.completed_frames > 0,
                 );
+                result.watcher_burst_finished = true;
             }
             let still_catching_up = state.match_state.watcher_catching_up(
                 crate::app::match_runtime::frame_pacer::wall_clock_ms() as u32,
@@ -1554,10 +1569,14 @@ impl App {
         frame_step: &DebugFrameStep,
         frontend: &FrontendState,
         match_state: &MatchState,
+        persistence: &crate::app::persistence::state::PersistenceState,
         now_ms: u32,
     ) -> bool {
         if !match_state.watcher_catching_up(now_ms)
             || *frontend.chrome.screen() != GameScreen::InGame
+            || persistence.pending_load.is_some()
+            || !match_state.startup.admits_ordinary_tick()
+            || match_state.control.frame_stopped()
             || crate::app::state::focus_freeze_active(platform, match_state)
             || match_state.paused()
             || frame_step.requested()
@@ -1566,6 +1585,7 @@ impl App {
             || frontend.quit_cascade.is_some()
             || match_state.scenario_exit.is_some()
             || match_state.scenario_outcome.is_some()
+            || Self::local_outcome_exit_ready(match_state)
             || Self::house_outcome_wait_pending(&match_state.sim_runtime)
             || crate::app::match_runtime::network_failure::pending(
                 frontend.chrome.screen(),
@@ -2396,12 +2416,14 @@ impl App {
                 )
             })
             .flatten();
-        if state.platform.frame_pacer.defer_online_render(
-            Instant::now(),
-            runtime_pass.completed_frames,
-            runtime_pass.last_frame_completed,
-            next_canonical,
-        ) {
+        if !runtime_pass.watcher_burst_finished
+            && state.platform.frame_pacer.defer_online_render(
+                Instant::now(),
+                runtime_pass.completed_frames,
+                runtime_pass.last_frame_completed,
+                next_canonical,
+            )
+        {
             return Ok(FrameRenderOutcome::Deferred);
         }
         #[cfg(feature = "perf")]

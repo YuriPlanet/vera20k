@@ -24,10 +24,15 @@ pub const SERVICE_WAKE: std::time::Duration =
 /// A refresh gap the pacer forgives, so a pass at 60 Hz still finds a
 /// one-bucket (GameSpeed 1, 60 FPS) frame on time.
 const CADENCE_SLACK_BUCKETS: u32 = 2;
-/// Simulation slice a catching-up watcher spends per presented picture (~5 FPS):
-/// long enough to spend nearly all CPU time simulating instead of rendering,
-/// short enough that Escape, Tab and window events still respond promptly.
-const WATCHER_CATCH_UP_SLICE: Duration = Duration::from_millis(200);
+/// Simulation slice a catching-up watcher spends per presented picture:
+/// long enough to spend most CPU time simulating instead of rendering, short
+/// enough that Escape, Tab, and window events respond promptly. On browser
+/// WebAssembly, keep the slice well below the 100 ms watch pull retry window so
+/// WebSocket replies reach Rust before retries fire.
+#[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+const WATCHER_CATCH_UP_SLICE: Duration = Duration::from_millis(40);
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+const WATCHER_CATCH_UP_SLICE: Duration = Duration::from_millis(120);
 /// The shortest time an online continuation may leave the picture standing
 /// (`defer_online_render`).
 const MIN_RENDER_STANDING: Duration = Duration::from_millis(50);
@@ -820,8 +825,7 @@ impl LocalFramePacer {
     /// The catch-up service's budget before the next picture: 8 frames or
     /// 8 ms for normal play. VERA watching: a watcher catching up plays
     /// minutes of a match at fast-forward speed, so it runs up to
-    /// `WATCHER_CATCH_UP_SLICE` (200 ms, ~5 pictures a second) per picture
-    /// (docs/en/Networking.md "Watching").
+    /// `WATCHER_CATCH_UP_SLICE` per picture (docs/en/Networking.md "Watching").
     pub fn permits_catch_up(
         attempts: usize,
         elapsed: std::time::Duration,
@@ -2660,12 +2664,12 @@ mod tests {
         ));
         assert!(LocalFramePacer::permits_catch_up(
             500,
-            Duration::from_millis(199),
+            WATCHER_CATCH_UP_SLICE - Duration::from_millis(1),
             true
         ));
         assert!(!LocalFramePacer::permits_catch_up(
             1,
-            Duration::from_millis(200),
+            WATCHER_CATCH_UP_SLICE,
             true
         ));
     }

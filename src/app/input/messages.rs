@@ -1447,8 +1447,7 @@ pub fn show_status_notices(
         ctx.sim_runtime,
         now_u32,
         pass_lapsed,
-    )
-    .map(crate::i18n::tr);
+    );
     let pause = pause_status.map(crate::i18n::tr);
     let replay_ms = if match_diagnostics.playback_playing() {
         delay_ms
@@ -1460,10 +1459,28 @@ pub fn show_status_notices(
     let now = ctx.now_ms;
     let font = ctx.bit_font;
     let list = &mut ctx.messages.list;
-    for (slot, text, timeout_ms) in [
-        (NoticeSlot::Network, network, None),
-        (NoticeSlot::Pause, pause, None),
-        (NoticeSlot::Replay, replay, replay_ms),
+    let network_cadence = network
+        .as_ref()
+        .map_or(crate::ui::messages::NoticeCadence::Settled, |n| n.cadence);
+    for (slot, text, cadence, timeout_ms) in [
+        (
+            NoticeSlot::Network,
+            network.map(|n| n.text),
+            network_cadence,
+            None,
+        ),
+        (
+            NoticeSlot::Pause,
+            pause,
+            crate::ui::messages::NoticeCadence::Settled,
+            None,
+        ),
+        (
+            NoticeSlot::Replay,
+            replay,
+            crate::ui::messages::NoticeCadence::Settled,
+            replay_ms,
+        ),
     ] {
         let post = text
             .as_deref()
@@ -1474,7 +1491,9 @@ pub fn show_status_notices(
                 timeout_ms,
                 silent: true,
             });
-        list.show_notice(slot, post.as_ref(), now, &|s| font.text_width(s) as i32);
+        list.show_notice_with_cadence(slot, post.as_ref(), cadence, now, &|s| {
+            font.text_width(s) as i32
+        });
     }
 }
 

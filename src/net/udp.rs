@@ -22,7 +22,7 @@ use std::io;
 use std::net::UdpSocket;
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
 use std::ops::{Deref, DerefMut};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle, Thread};
 use std::time::Duration;
@@ -954,12 +954,30 @@ impl LanUdpTransport {
             .map(|route| route.session.link_stats())
     }
 
-    pub fn pull_ordering(&mut self, next_sequence: u64) -> io::Result<()> {
+    /// Active hop generation on the relay route, incremented on hop renewal.
+    pub fn relay_hop_session(&self) -> Option<u32> {
+        self.lock()
+            .relay
+            .as_ref()
+            .map(|route| route.hop_generation)
+    }
+
+    pub fn pull_ordering(&mut self, next_sequence: u64) -> io::Result<Option<(u32, u64)>> {
+        let mut marker = None;
         self.send_ordering(|route, now_ms| {
             route
                 .session
-                .pull_ordering_at(next_sequence, now_ms, &mut route.encoded)
-        })
+                .pull_ordering_at(next_sequence, now_ms, &mut route.encoded)?;
+            marker = vera20k_relay_protocol::envelope::peek(
+                vera20k_relay_protocol::envelope::Direction::Up,
+                &route.encoded,
+            )
+            .ok()
+            .filter(|header| header.session != 0)
+            .map(|header| (route.hop_generation, u64::from(header.sequence)));
+            Ok(())
+        })?;
+        Ok(marker)
     }
 
     pub fn control_ordering_pause(
@@ -1154,11 +1172,19 @@ impl Drop for LanUdpTransport {
     }
 }
 
+static NEXT_RELAY_HOP_GENERATION: AtomicU32 = AtomicU32::new(1);
+
+fn next_relay_hop_generation() -> u32 {
+    NEXT_RELAY_HOP_GENERATION.fetch_add(1, Ordering::Relaxed)
+}
+
 /// Only the physical route changes. Reliable delivery, endpoint lookup and
 /// all game bytes retain their existing owners above this authenticated layer.
 struct RelayRoute {
     address: SocketAddrV4,
     session: ClientSession,
+    /// Monotonic counter incremented on every relay route creation and hop renewal.
+    hop_generation: u32,
     renewing: Option<ClientSession>,
     // `(last_attempt_ms, attempts)` for fast renewal handshake retries while
     // `renewing` is pending, independent of `session`'s keepalive cadence.
@@ -1423,6 +1449,7 @@ impl UdpIo {
         self.relay = Some(RelayRoute {
             address,
             session,
+            hop_generation: next_relay_hop_generation(),
             renewing: None,
             renewing_probe: None,
             encoded: Vec::with_capacity(vera20k_relay_protocol::MAX_DATAGRAM),
@@ -2073,6 +2100,7 @@ fn drain_socket(
                             continue;
                         }
                         route.session = next;
+                        route.hop_generation = next_relay_hop_generation();
                         route.last_response = Some(now_ticks);
                         // The renewed hop subscribes at once (spec §4.7); for
                         // non-ordering routes (raw DATA staging) or pre-start

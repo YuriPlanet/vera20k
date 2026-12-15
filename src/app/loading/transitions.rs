@@ -1226,6 +1226,7 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
                 crate::app::match_runtime::sim_tick_driver::apply_trigger_effects(
                     state,
                     &initial_replay_effects,
+                    false,
                 );
             }
             #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]

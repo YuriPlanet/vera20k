@@ -1688,7 +1688,28 @@ impl SfxPlayer {
         if !EntryFacts::from(entry).is_loopable() {
             return false;
         }
+        if self.coordinate_requests.len() >= MAX_COORDINATE_REQUESTS {
+            self.reap_detached_coordinate_requests();
+        }
         self.play_sound_at_coord(sound_id, coordinate, flags, source, None, registry)
+    }
+
+    /// Retire coordinate sound slots whose handles were already detached
+    /// during a muted catch-up slice (when `service_coordinate_sounds` is
+    /// skipped) so long slices never saturate the 200-entry pool.
+    fn reap_detached_coordinate_requests(&mut self) {
+        let mut index = 0;
+        while index < self.coordinate_requests.len() {
+            let owner = HandleOwner::Coordinate(self.coordinate_requests[index].id);
+            if self.arbiter.validate_loop_handle(owner).is_some()
+                || self.arbiter.kept_loop_key(owner).is_some()
+            {
+                index += 1;
+            } else {
+                self.arbiter.clear_loop_handle(owner);
+                self.coordinate_requests.remove(index);
+            }
+        }
     }
 
     /// `VocClass::PlayAtCoord750E20`: retain an independent coordinate
