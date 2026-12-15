@@ -30,7 +30,7 @@ impl SceneFacts {
                 at.rules(),
                 at.cells.as_ref(),
                 at.binary_frame,
-                at.observer_id,
+                at.player_viewer_id,
             ),
         }
     }
@@ -110,7 +110,12 @@ fn spotlights(at: &Capture<'_>) -> HashMap<u64, crate::sim::world::BuildingSpotl
     let sim = at.sim;
     sim.spotlight_ids()
         .filter(|&id| sim.display_layers().layer_of(id).is_some())
-        .filter_map(|id| Some((id, sim.building_spotlight(id, at.observer_id, at.rules())?)))
+        .filter_map(|id| {
+            Some((
+                id,
+                sim.building_spotlight(id, at.player_viewer_id, at.rules())?,
+            ))
+        })
         .collect()
 }
 
@@ -118,7 +123,7 @@ fn spotlights(at: &Capture<'_>) -> HashMap<u64, crate::sim::world::BuildingSpotl
 fn psi_warnings_detected(at: &Capture<'_>) -> HashSet<u64> {
     let sim = at.sim;
     let rules = at.rules();
-    let Some(viewer) = at.observer_id else {
+    let Some(viewer) = at.player_viewer_id else {
         return HashSet::new();
     };
     // Each type's `PsiWarning=` is asked once, not once per Anim by name.

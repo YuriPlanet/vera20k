@@ -297,27 +297,37 @@ fn tactical_world_tip_text_for_viewer(
     let Some(rules) = source.rules else {
         return String::new();
     };
-    let Some((terrain, viewer)) = view.resolved_terrain().zip(view.session().current_house())
-    else {
+    let Some(terrain) = view.resolved_terrain() else {
         return String::new();
     };
-    if let Some(text) = tactical_cell_tip_text(
-        view.fog(),
-        terrain,
-        viewer,
-        world,
-        cursor_coordinates,
-        |key| {
-            csf.map(|csf| csf.text(key).into_owned())
-                .unwrap_or_default()
-        },
-    ) {
+    let observer_view = view.session().is_observer_view();
+    let viewer = view.session().active_player_view_house();
+    if !observer_view && viewer.is_none() {
+        return String::new();
+    }
+    if cursor_coordinates {
+        let point = crate::map::terrain::screen_to_plane_leptons(world.0, world.1);
+        return format!("({},{})", point.x / 256, point.y / 256);
+    }
+    if let Some(viewer) = viewer
+        && let Some(text) = tactical_cell_tip_text(
+            view.fog(),
+            terrain,
+            viewer,
+            world,
+            false,
+            |key| {
+                csf.map(|csf| csf.text(key).into_owned())
+                    .unwrap_or_default()
+            },
+        )
+    {
         return text;
     }
-    // ProcessClickCoords692300 uses TacticalPick6DA380's Display
-    // registrations, in the frame's draw order. Share the normal click owner,
-    // including live admission and foundation fallback, instead of keeping a
-    // tooltip object pointer.
+    // Share the normal click owner, including live admission and foundation
+    // fallback, instead of keeping a tooltip object pointer. In Observer Mode,
+    // pick without a single player's shroud or cloak filter so all sides show
+    // tooltips.
     let sim = view.simulation();
     let own_order;
     let order = match frame {
@@ -330,53 +340,37 @@ fn tactical_world_tip_text_for_viewer(
     let picked = crate::app::input::entity_pick::pick_entity_at_point(
         source,
         order.iter().map(|(_, id)| id),
-        Some(view.fog()),
-        Some(view.interner().resolve(viewer)),
+        (!observer_view).then_some(view.fog()),
+        viewer.map(|v| view.interner().resolve(v)),
         world.0,
         world.1,
         Some(view.interner()),
         Some(terrain),
     );
-    // RESIDUAL (dormant: retail Tiberiums set no UIName): a non-Techno pick,
-    // a tree, sends Display::GetTooltipText 0x004AE4F0 to CellClass::GetUIName
-    // 0x00484FF0 (call 0x004AE68A), the clicked cell's Tiberium UIName.
-    // AbstractTypeClass::ReadINI 0x00410A60 leaves it the empty string without
-    // a UIName key, so no tip shows either way. A mod's Tiberium UIName would
-    // show over a tree on ore; VERA shows none and does not read that key.
     let Some(entity) = picked.and_then(|id| view.entities().get(id)) else {
         return String::new();
     };
     let Some(object) = rules.object(view.interner().resolve(entity.type_ref())) else {
         return String::new();
     };
-    // DisplayClass tactical tooltip @0x004AE4F0 (4AE616..4AE672) repeats admission
-    // on the chosen object, then calls virtual+90 for every Techno category.
-    // The shared picker already checked cloak/sensors. TypeInvisible
-    // refuses that winner; never pick another object behind it.
-    // The bypass reads retained Techno+41A, not a human/control/alliance flag.
-    if !entity.seldom.discovery.owned_by_current_house() && object.invisible {
+    if (observer_view || !entity.seldom.discovery.owned_by_current_house()) && object.invisible {
         return String::new();
     }
     let ares = rules.ares();
     match entity.category() {
-        // InfantryClass::GetUIName @0x0051F2C0: the shared crew marker
-        // takes precedence over disguise. Type.Nominal alone does not.
         EntityCategory::Infantry if entity.is_nominal_survivor() => {
             return csf.map_or_else(
                 || "TXT_TECHNICIAN".to_owned(),
                 |csf| csf.text("TXT_TECHNICIAN").into_owned(),
             );
         }
-        // Infantry51F2E5..51F319 uses raw IsDisguised(+C4), then the
-        // OWNER's IsAlliedWith(PlayerPtr) @4F9A50, not IsDisguisedTo(+C8).
-        // GetDisguise(1) @522640 supplies a default when retained +518 is null.
-        // Source: `tools.native_inspect disasm 0x51F2C0 --bytes 0x65`.
         EntityCategory::Infantry
-            if entity
-                .seldom
-                .disguise
-                .as_ref()
-                .is_some_and(|d| d.is_disguised())
+            if let Some(viewer) = viewer
+                && entity
+                    .seldom
+                    .disguise
+                    .as_ref()
+                    .is_some_and(|d| d.is_disguised())
                 && !crate::sim::combat::combat_weapon::is_ally_by_object(
                     Some(sim.house_alliances()),
                     view.interner(),
@@ -391,33 +385,24 @@ fn tactical_world_tip_text_for_viewer(
                     crate::assets::csf_file::type_ui_name(disguise.ui_name.as_deref(), csf)
                 });
         }
-        // BuildingClass::GetUIName @459ED0 returns actual Type+60. When Ares
-        // plays in the game (`RuleSet::ares`), Ares BuildingClass_GetUIName
-        // (10015DA0, hook 0x459ED0) shows a player its owner does not count as
-        // an ally the type's EnemyUIName, unless the building's
-        // DisplayProductionTo holds that player.
         EntityCategory::Structure
-            if ares && let Some(label) = ares_enemy_ui_name(sim, entity, object, viewer) =>
+            if ares
+                && let Some(viewer) = viewer
+                && let Some(label) = ares_enemy_ui_name(sim, entity, object, viewer) =>
         {
             return crate::assets::csf_file::type_ui_name(Some(label), csf);
         }
         EntityCategory::Structure | EntityCategory::Infantry => {}
-        // Aircraft41C1D0 returns its actual Type+60 directly, without a
-        // disguise, dock or flight-state name branch. Keep the same picker
-        // and exact-Z projection owner for grounded and flying aircraft.
-        // Source: `tools.native_inspect disasm 0x41C1D0 --bytes 0xA`.
         EntityCategory::Aircraft => {}
         EntityCategory::Unit => {
-            // UnitClass::GetUIName @746B20..746B6A first asks +C8.
-            // A null disguise TYPE falls through to the actual name; a
-            // nonnull type with null HOUSE (a Mirage as terrain) returns null.
-            // Source: `tools.native_inspect disasm 0x746B20 --bytes 0x165`.
-            if entity.is_disguised_to(
-                viewer,
-                Some(view.fog()),
-                Some(sim.house_alliances()),
-                view.interner(),
-            ) && let Some(kind) = sim.forced_disguise_type(entity.stable_id(), rules)
+            if let Some(viewer) = viewer
+                && entity.is_disguised_to(
+                    viewer,
+                    Some(view.fog()),
+                    Some(sim.house_alliances()),
+                    view.interner(),
+                )
+                && let Some(kind) = sim.forced_disguise_type(entity.stable_id(), rules)
             {
                 if entity.disguise_house(true, Some(viewer), false).is_none() {
                     return String::new();
@@ -429,8 +414,6 @@ fn tactical_world_tip_text_for_viewer(
                     },
                 );
             }
-            //746B6B..746C84: TurretCount>0 and HasTurretTooltips select
-            // the formatter; otherwise actual Type+60 (HTNK, SREF, YTNK).
             if object.turret_count > 0 && object.has_turret_tooltips {
                 return unit_turret_tip_text(&view, rules, entity, object, csf);
             }

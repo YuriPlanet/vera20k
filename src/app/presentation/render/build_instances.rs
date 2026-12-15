@@ -1476,9 +1476,13 @@ pub(super) fn update_minimap(
             // production transaction includes composition, queue upload, and
             // only then the acknowledgement of the minimap's own backlog.
             let view = runtime.view();
-            let viewer = local_owner.and_then(|owner| view.interner().get(owner));
-            let effective_fog_of_war =
-                view.effective_fog_of_war(viewer.or_else(|| view.session().current_house()));
+            let viewer = (!view.session().is_observer_view())
+                .then_some(local_owner)
+                .flatten()
+                .and_then(|owner| view.interner().get(owner));
+            let effective_fog_of_war = view.effective_fog_of_war(
+                viewer.or_else(|| view.session().active_player_view_house()),
+            );
             Ok::<_, std::convert::Infallible>(
                 minimap.update_unit_dots(
                     renderer.gpu.device(),

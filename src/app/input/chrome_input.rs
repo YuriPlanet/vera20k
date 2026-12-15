@@ -1086,8 +1086,12 @@ pub fn route_mouse_button(
         effect: ChromeEffect::None,
         hovered_before: None,
     };
-    let replay = frontend.replays_playing;
-    if !replay && match_state.is_input_locked() {
+    let observer_arrows_only = frontend.replays_playing
+        || match_state.sim_runtime.runtime().is_some_and(|rt| {
+            let session = rt.simulation.session();
+            session.is_watching() || session.replay_observer()
+        });
+    if !observer_arrows_only && match_state.is_input_locked() {
         return early(ChromeRoute::Consumed);
     }
     // VERA's radar order owns one button. The retail gadget's sticky byte
@@ -1122,7 +1126,7 @@ pub fn route_mouse_button(
     // The edge is routed as it comes, so the event's point is the live
     // cursor (G6).
     let (x, y) = match_state.input.cursor_px();
-    let replay_arrow = if replay {
+    let replay_arrow = if observer_arrows_only {
         let Some((gui, nodes)) = chrome(&match_state.match_presentation) else {
             return early(ChromeRoute::NotConsumed);
         };
@@ -1432,8 +1436,14 @@ pub fn scroll_sidebar(
         .projection_mut()
         .model;
     let queued = model.queue_scroll(active_tab, down, visible_rows, amount);
-    if queued && frontend.replays_playing {
-        // The final replay frame can remain on screen without another tick.
+    if queued
+        && (frontend.replays_playing
+            || match_state.sim_runtime.runtime().is_some_and(|rt| {
+                let session = rt.simulation.session();
+                session.is_watching() || session.replay_observer()
+            }))
+    {
+        // A paused or final replay/watch frame can remain on screen without another tick.
         model.step_pending_scroll(visible_rows, 1);
         crate::app::presentation::sidebar_render::republish_sidebar_projection(
             platform,
