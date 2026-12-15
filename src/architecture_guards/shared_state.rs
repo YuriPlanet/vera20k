@@ -173,7 +173,11 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
         17,
         "the pool builder configures worker stacks and names; tasks run at their pinned callers",
     ),
-    ("sim/pathfinding/lib.rs", 1, "re-exports `parallel` from vera20k-sim-base"),
+    (
+        "sim/pathfinding/lib.rs",
+        1,
+        "re-exports `parallel` from vera20k-sim-base",
+    ),
     (
         "sim/pathfinding/zone_build.rs",
         2,
@@ -287,9 +291,11 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
     ),
     (
         "sim/world/world_hash.rs",
-        6,
-        "never looks a cell up: the fog and entity digests and the retained-Dummy \
-         scans, which resolve cells with `native_fixed_cell_index`",
+        4,
+        "never looks a cell up: the part, House, fog and entity digests, the \
+         navigation-history warm-up and the retained-Dummy scans, which resolve \
+         cells with `native_fixed_cell_index`. The shared dummy's own digest is \
+         taken on the calling thread",
     ),
     (
         "util/logging.rs",
@@ -611,7 +617,7 @@ const SHARED_STATE_PINS: &[(&str, usize, &str)] = &[
     (
         "sim/world/hash_profile.rs",
         6,
-        "the opt-in `unit-ai-split` benchmark counters for `fold_state`, read only by \
+        "the opt-in `unit-ai-split` benchmark counters for `state_hash`, read only by \
          `sim-bench`; wall time that no simulation state reads",
     ),
     (

@@ -4,23 +4,39 @@
 //! tick counter, RNG state, production queues, fog-of-war, entity components.
 //! Used for replay verification and desync detection in multiplayer.
 //!
+//! The hash is a tree of digests. Each part of the state has a digest of its
+//! own, and the hash folds those in a fixed order
+//! ([`Simulation::state_hash_owners`] lists them). Each House, each viewer's
+//! fog grids and each live entity has a digest that its part folds in turn,
+//! so the worker pool takes the whole tree in one call. Where the tree splits
+//! depends on the state alone, never on the thread count, and so does the
+//! hash.
+//!
 //! Dependency rules: same as sim/ (depends on rules/, map/; never render/ui/audio/net).
 
 use std::hash::{Hash, Hasher};
+use std::ops::Range;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::Simulation;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::overlay_grid::OverlayCell;
 use crate::sim::parallel;
-use crate::util::state_hasher::{self, StateHasher};
+use crate::util::state_hasher::{self, FrameHasher};
+
+/// How many parts [`Simulation::state_hash`] folds. Its owners list one
+/// more, the interner, which the hash leaves out.
+const PART_COUNT: usize = 41;
 
 /// [`Simulation::state_hash_owners`]: each part's name and digest.
-pub type StateHashOwners = [(&'static str, u64); 34];
+pub type StateHashOwners = [(&'static str, u64); PART_COUNT + 1];
+
+/// How many real cells one scan for a bridge anchored on the shared dummy
+/// cell reads: one job of the worker pool.
+const ANCHOR_SCAN_CELLS: usize = 1 << 14;
 
 mod entity;
 
-use crate::map::resolved_terrain::DynamicTerrainCells;
-use crate::map::resolved_terrain::RealCellBridgeFlags0x1180;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::sim::anim_class::AnimStore;
 use crate::sim::ares_firestorm::FirestormHouses;
@@ -28,16 +44,14 @@ use crate::sim::ares_tunnel::AresTunnels;
 use crate::sim::bridge_state::BridgeRuntimeState;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::crates::CrateAuthority;
-use crate::sim::entity_store::EntityStore;
+use crate::sim::entity_store::{EntityStore, LiveSlot};
 use crate::sim::house_diplomacy::HouseAlliances;
-use crate::sim::houses::Houses;
-use crate::sim::intern::StringInterner;
-use crate::sim::kamikaze::KamikazeTracker;
+use crate::sim::house_state::HouseState;
+use crate::sim::intern::{InternedId, StringInterner};
 use crate::sim::ore_growth::OreGrowthConfig;
 use crate::sim::ore_growth::OreGrowthState;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::particles::ParticleSystemStore;
-use crate::sim::pathfinding::zone_map::ZoneGrid;
 use crate::sim::power_system::PowerStates;
 use crate::sim::production::ProductionState;
 use crate::sim::projectile::ProjectileStore;
@@ -53,15 +67,14 @@ use crate::sim::superweapon::psychic_dominator::PsychicDominatorState;
 use crate::sim::superweapon::unit_delivery::UnitDeliveryState;
 use crate::sim::teams::TeamRoster;
 use crate::sim::terrain_object::TerrainObjectStore;
-use crate::sim::vision::FogState;
+use crate::sim::vision::OwnerVisibility;
 use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::wave::{ActiveWaveLinks, WaveStore};
-use crate::sim::world::bridge_orchestrator::PendingBridgeCells;
-use crate::sim::world::ice::CrackedIce;
+#[cfg(feature = "unit-ai-split")]
+use crate::sim::world::hash_profile;
 use crate::sim::world::ice::hash_ice_cracks;
 use crate::sim::world::ion_blast::hash_ion_blasts;
 use crate::sim::world::sim_state_access::effective_shared_cell_dummy;
-use crate::sim::world::terrain_deformation::PendingTerrainDent;
 use crate::sim::world::terrain_deformation::hash_terrain_dent;
 use crate::sim::world::type_tech_levels::hash_type_tech_levels;
 use entity::hash_entity_owed;
@@ -119,116 +132,126 @@ impl Simulation {
     /// differs. `interner` is outside the hash: it tells apart two clients
     /// whose Houses and objects differ only in how names were numbered.
     pub fn state_hash_owners(&self) -> StateHashOwners {
-        fn digest(fold: impl FnOnce(&mut StateHasher)) -> u64 {
-            let mut hasher = StateHasher::new();
-            fold(&mut hasher);
-            hasher.finish()
-        }
-        [
-            ("fold_before_fog", digest(|h| self.fold_before_fog(h))),
+        let parts = self.state_hash_parts();
+        let interner = digest(|h| self.interner.fold_names(h));
+        let mut owners = [("interner", interner); PART_COUNT + 1];
+        owners[..PART_COUNT].copy_from_slice(&parts);
+        owners
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn hash_owner_diagnostics_for_test(&self) -> [(&'static str, u64); 17] {
+        // The snapshot tests' owner selection, houses through projectiles:
+        // the clocks before them and the Scenario RNG after them stay out.
+        self.state_hash_owners()[1..18]
+            .try_into()
+            .expect("17 retained owner groups")
+    }
+
+    /// Deterministic state hash over canonicalized simulation state: the
+    /// digests of the parts [`Self::state_hash_owners`] lists but the
+    /// interner, folded in that order.
+    pub fn state_hash(&self) -> u64 {
+        fold_parts(&self.state_hash_parts())
+    }
+
+    /// Every part of the state hash with its digest, in fold order.
+    ///
+    /// The parts folded whole, each House, each viewer's fog grids, the
+    /// fog's sight and memory, the scans for a real cell anchoring its bridge
+    /// on the shared dummy cell and every live entity are the leaves of one
+    /// call on the worker pool. This thread then folds the Houses, the
+    /// entities, the fog and the shared dummy cell from them.
+    fn state_hash_parts(&self) -> [(&'static str, u64); PART_COUNT] {
+        let terrain = self.map.resolved_terrain.as_ref();
+        let frame = self.session.binary_frame();
+        let parts: [(&'static str, Source<'_>); PART_COUNT] = [
             (
-                "houses",
-                digest(|h| hash_houses(&self.session, &self.houses, h)),
-            ),
-            (
-                "entities",
-                digest(|h| {
-                    Self::hash_entities(
-                        &entity_digests(
-                            &self.substrate.entities,
-                            &self.substrate.slave_managers,
-                            &self.substrate.miners,
-                            &self.bombs,
-                            &self.session,
-                            None,
-                        )
-                        .0,
-                        h,
-                    )
+                "clocks",
+                job(|h| {
+                    self.session.tick().hash(h);
+                    frame.hash(h);
                 }),
             ),
+            ("houses", Source::Houses),
+            ("entities", Source::Entities),
             (
                 "raw_occupation",
-                digest(|h| self.substrate.fold_raw_cell_occupation(h)),
+                job(|h| self.substrate.fold_raw_cell_occupation(h)),
             ),
             (
                 "cell_memberships",
-                digest(|h| self.substrate.occupancy.hash_memberships(h)),
+                job(|h| self.substrate.occupancy.hash_memberships(h)),
             ),
             (
                 "hidden_occupation",
-                digest(|h| self.substrate.fold_hidden_occupation(h)),
+                job(|h| self.substrate.fold_hidden_occupation(h)),
             ),
-            ("air_slots", digest(|h| self.substrate.fold_air_slots(h))),
+            ("air_slots", job(|h| self.substrate.fold_air_slots(h))),
             (
                 "base_reservations",
-                digest(|h| self.substrate.fold_base_reservations(h)),
+                job(|h| self.substrate.fold_base_reservations(h)),
             ),
+            // Local graph updates keep route-selection history even when the
+            // terrain and the Houses' threat values are the same. A load
+            // rebuilds the hierarchy, so its hash may differ from the live
+            // one before the save.
             (
                 "navigation_history",
-                digest(|h| {
+                job(|h| {
                     if let Some(zones) = &self.map.zone_grid {
+                        b"retained-navigation-history-v1".hash(h);
                         zones.fold_navigation_history(h);
                     }
                 }),
             ),
             // The trigger runtime in its four parts, so a start that failed
             // on it says whether locals, globals or the map's definitions
-            // (action operands among them) differed.
+            // (action operands among them) differed. Its latches are save
+            // and lockstep state; their camera and message outcomes stay
+            // with the app and are not hashed.
             (
                 "trigger_globals",
-                digest(|h| self.trigger_runtime.hash_globals(h)),
+                job(|h| self.trigger_runtime.hash_globals(h)),
             ),
             (
                 "trigger_locals",
-                digest(|h| self.trigger_runtime.hash_locals(h)),
+                job(|h| self.trigger_runtime.hash_locals(h)),
             ),
             (
                 "trigger_definitions",
-                digest(|h| self.trigger_runtime.hash_definitions(h)),
+                job(|h| self.trigger_runtime.hash_definitions(h)),
             ),
-            (
-                "trigger_live",
-                digest(|h| self.trigger_runtime.hash_live(h)),
-            ),
+            ("trigger_live", job(|h| self.trigger_runtime.hash_live(h))),
             (
                 "team_script_vm",
-                digest(|h| {
-                    self.team_script_vm
-                        .hash_state(self.session.binary_frame() as i32, h)
-                }),
+                job(|h| self.team_script_vm.hash_state(frame as i32, h)),
             ),
-            (
-                "fog_alliances",
-                digest(|h| {
-                    hash_fog_and_alliances(&self.fog, &self.house_alliances, &self.fog_digests(), h)
-                }),
-            ),
-            (
-                "power",
-                digest(|h| hash_power_states(&self.power_states, h)),
-            ),
-            ("planning", digest(|h| self.planning.hash_state(h))),
+            ("fog_alliances", Source::Fog),
+            ("power", job(|h| hash_power_states(&self.power_states, h))),
+            ("planning", job(|h| self.planning.hash_state(h))),
             (
                 "projectiles",
-                digest(|h| hash_projectiles(&self.interner, &self.projectiles, h)),
+                job(|h| hash_projectiles(&self.interner, &self.projectiles, h)),
             ),
-            ("scenario_rng", digest(|h| self.scenario_rng.hash_state(h))),
+            // The Scenario's RNG; the Main stream is a process global.
+            ("scenario_rng", job(|h| self.scenario_rng.hash_state(h))),
             (
                 "mapgen_rng",
-                digest(|h| hash_network_mapgen(&self.session, &self.mapgen_rng, h)),
+                job(|h| hash_network_mapgen(&self.session, &self.mapgen_rng, h)),
             ),
-            (
-                "native_unique_ids",
-                digest(|h| self.native_unique_ids.hash(h)),
-            ),
+            // The next native unique ids decide the identities of future
+            // objects, and so guided projectile steering; the saved prefix
+            // and phase also decide a fresh map read's continuation. They
+            // are independent of Rust's stable handles.
+            ("native_unique_ids", job(|h| self.native_unique_ids.hash(h))),
             (
                 "tech_levels",
-                digest(|h| hash_type_tech_levels(&self.type_tech_levels, h)),
+                job(|h| hash_type_tech_levels(&self.type_tech_levels, h)),
             ),
             (
                 "playfield",
-                digest(|h| {
+                job(|h| {
                     hash_playfield_authority(
                         self.playfield_bounds(),
                         self.playfield_size_height(),
@@ -237,28 +260,32 @@ impl Simulation {
                     )
                 }),
             ),
+            // The active objects' logic order, which decides the order they
+            // reconcile in, then the display order.
             (
                 "object_order",
-                digest(|h| {
+                job(|h| {
                     self.substrate.logic.as_slice().hash(h);
                     self.substrate.display.fold_hash(h);
                 }),
             ),
-            (
-                "game_options",
-                digest(|h| self.session.fold_game_options(h)),
-            ),
+            ("game_options", job(|h| self.session.fold_game_options(h))),
             (
                 "bridges",
-                digest(|h| {
+                job(|h| {
                     hash_bridge_state(&self.map.bridge_state, h);
                     self.map.pending_bridge_collapses.hash_state(h);
+                    // The resolved terrain is derived and stays out; the
+                    // real cells' saved bridge flags are folded once, from
+                    // their saved owner.
+                    b"real-cell-bridge-flags-v2".hash(h);
                     self.map.real_cell_bridge_flags_0x1180.hash(h);
                 }),
             ),
             (
                 "terrain_cells",
-                digest(|h| {
+                job(|h| {
+                    b"dynamic-terrain-cells-v2".hash(h);
                     self.map.dynamic_terrain_cells.hash_simulation(h);
                     hash_ice_cracks(&self.map.ice_cracks, h);
                     hash_terrain_dent(&self.map.terrain_dent, h);
@@ -266,15 +293,15 @@ impl Simulation {
             ),
             (
                 "burrowing",
-                digest(|h| {
-                    if let Some(terrain) = &self.map.resolved_terrain {
+                job(|h| {
+                    if let Some(terrain) = terrain {
                         terrain.hash_burrowing_permissions(h);
                     }
                 }),
             ),
             (
                 "map_objects",
-                digest(|h| {
+                job(|h| {
                     hash_overlay_grid(&self.map.overlay_grid, h);
                     hash_crate_authority(&self.map.crate_authority, h);
                     hash_smudge_grid(&self.map.smudge_grid, h);
@@ -283,19 +310,21 @@ impl Simulation {
             ),
             (
                 "effects",
-                digest(|h| {
+                job(|h| {
+                    hash_ion_blasts(&self.ion_blasts, h);
+                    // The per-warhead creation-interval counters decide
+                    // later detonations in every build; an untouched
+                    // runtime contributes no bytes.
+                    self.warhead_anim_runtime.hash_state(h);
                     self.kamikaze.fold_hash(h);
                     hash_waves(&self.waves, &self.active_wave_links, h);
                     self.disk_lasers.hash_state(h);
-                    hash_anims(&self.substrate.anims, h);
-                    hash_voxel_anims(&self.substrate.voxel_anims, h);
                     self.substrate.spotlights.hash_state(h);
-                    hash_particle_systems(&self.substrate.particle_systems, h);
                 }),
             ),
             (
                 "super_weapons",
-                digest(|h| {
+                job(|h| {
                     hash_super_weapons(
                         &self.super_weapons,
                         &self.lightning_storm,
@@ -308,165 +337,305 @@ impl Simulation {
                     )
                 }),
             ),
-            (
-                "shared_cell_dummy",
-                digest(|h| {
-                    let retained = cells_anchor_dummy(self.map.resolved_terrain.as_ref())
-                        || entities_target_dummy(
-                            self.map.resolved_terrain.as_ref(),
-                            &self.substrate.entities,
-                        );
-                    hash_shared_cell_dummy(
-                        &self.projectiles,
-                        &*self.team_script_vm,
-                        self.map.resolved_terrain.as_ref(),
-                        &self.map.shared_cell_dummy,
-                        retained,
-                        h,
-                    );
-                }),
-            ),
+            ("shared_cell_dummy", Source::SharedCellDummy),
             (
                 "scenario_identity",
-                digest(|h| {
+                job(|h| {
                     self.session.fold_identity(self.houses.order(), h);
                     self.session.pixel_conversion_bounds().hash(h);
                 }),
             ),
-            ("interner", digest(|h| self.interner.fold_names(h))),
-        ]
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn hash_owner_diagnostics_for_test(&self) -> [(&'static str, u64); 17] {
-        // Preserve the existing snapshot tests' owner selection, houses
-        // through projectiles; the new production prefix additionally
-        // includes clocks and Scenario RNG.
-        self.state_hash_owners()[1..18]
-            .try_into()
-            .expect("17 retained owner groups")
-    }
-
-    /// Deterministic state hash over canonicalized simulation state.
-    ///
-    /// Hashes clocks, Scenario RNG, production, fog, alliances, and all entity
-    /// components in stable-entity-ID order (EntityStore keys_sorted) for determinism.
-    pub fn state_hash(&self) -> u64 {
-        let mut hasher = StateHasher::new();
-        self.fold_state(&mut hasher);
-        hasher.finish()
-    }
-
-    /// Fold everything `state_hash` covers into `hasher`, in a fixed order.
-    ///
-    /// The per-House fog digests, the per-entity digests and the scans for a
-    /// cell or entity that retains the shared dummy cell do not depend on the
-    /// fold before them, so they run on the worker pool while this thread
-    /// folds the parts that come first. The fold order, and so the hash, does
-    /// not change.
-    fn fold_state(&self, hasher: &mut impl Hasher) {
-        // Start the large independent column walk before the serial prefix.
-        // The two folds below still feed the same hasher in the same order.
-        let mut entity_digests = Vec::new();
-        let mut cells_or_entities_retain_dummy = false;
-        parallel::alongside(
-            || {
-                #[cfg(feature = "unit-ai-split")]
-                let _g = crate::sim::world::hash_profile::Guard::new(
-                    crate::sim::world::hash_profile::ENTITY_DIGESTS,
-                );
-                let terrain = self.map.resolved_terrain.as_ref();
-                let anchored = cells_anchor_dummy(terrain);
-                let (digests, targeted) = self::entity_digests(
-                    &self.substrate.entities,
-                    &self.substrate.slave_managers,
-                    &self.substrate.miners,
-                    &self.bombs,
-                    &self.session,
-                    terrain.filter(|_| !anchored),
-                );
-                entity_digests = digests;
-                cells_or_entities_retain_dummy = anchored || targeted;
-            },
-            || {
-                let mut fog_digests = Vec::new();
-                parallel::alongside(
-                    || {
-                        #[cfg(feature = "unit-ai-split")]
-                        let _g = crate::sim::world::hash_profile::Guard::new(
-                            crate::sim::world::hash_profile::FOG_DIGESTS,
-                        );
-                        // Repairs can make the navigation history the longest
-                        // independent read. Publish the digest early and keep
-                        // its position in the world hash after the fog planes.
-                        if let Some(zones) = &self.map.zone_grid {
-                            zones.warm_navigation_history();
+            (
+                "anims",
+                job(|h| {
+                    hash_anims(&self.substrate.anims, h);
+                    hash_voxel_anims(&self.substrate.voxel_anims, h);
+                }),
+            ),
+            (
+                "particles",
+                job(|h| hash_particle_systems(&self.substrate.particle_systems, h)),
+            ),
+            (
+                "type_identities",
+                job(|h| {
+                    if let Some(made_up) = self.ares_made_up_rules.as_ref() {
+                        b"ares-made-up-rules-v1".hash(h);
+                        made_up.hash(h);
+                    }
+                    let mut voxel_damage = self.voxel_type_damage_identity_entries().peekable();
+                    if voxel_damage.peek().is_some() {
+                        b"voxel-type-damage-v1".hash(h);
+                        for (id, name, damage) in voxel_damage {
+                            id.0.hash(h);
+                            name.hash(h);
+                            damage.hash(h);
                         }
-                        fog_digests = self.fog_digests();
-                    },
-                    || {
-                        #[cfg(feature = "unit-ai-split")]
-                        let _g = crate::sim::world::hash_profile::Guard::new(
-                            crate::sim::world::hash_profile::BEFORE_FOG,
-                        );
-                        self.fold_before_fog(hasher)
-                    },
-                );
-                #[cfg(feature = "unit-ai-split")]
-                let _g = crate::sim::world::hash_profile::Guard::new(
-                    crate::sim::world::hash_profile::FOG_THROUGH_PROJECTILES,
-                );
-                fold_fog_through_projectiles(
-                    &self.interner,
-                    &self.fog,
-                    &self.house_alliances,
-                    &self.projectiles,
-                    &self.map.zone_grid,
-                    &self.map.resolved_terrain,
-                    &self.map.real_cell_bridge_flags_0x1180,
-                    &self.map.dynamic_terrain_cells,
-                    &self.map.ice_cracks,
-                    &self.map.terrain_dent,
-                    &self.map.bridge_state,
-                    &self.map.pending_bridge_collapses,
-                    &self.map.overlay_grid,
-                    &self.map.crate_authority,
-                    &self.map.smudge_grid,
-                    &self.radiation,
-                    &self.kamikaze,
-                    &fog_digests,
-                    hasher,
-                )
-            },
+                    }
+                    if !self.building_upgrade_art_names().is_empty() {
+                        b"building-upgrade-type-art-v458".hash(h);
+                        self.building_upgrade_art_names().hash(h);
+                    }
+                }),
+            ),
+            (
+                "object_lifecycle",
+                job(|h| {
+                    self.substrate.next_stable_object_id.hash(h);
+                    self.substrate.next_air_tracker_order.hash(h);
+                    // Each object's custom sound, which a trigger action
+                    // sets and the object's save keeps.
+                    if !self.object_custom_sounds.is_empty() {
+                        b"object-custom-sounds-v1".hash(h);
+                        self.object_custom_sounds.hash(h);
+                    }
+                    if !self.auto_death_objects.is_empty() {
+                        b"phobos-auto-death-objects-v1".hash(h);
+                        self.auto_death_objects.ids().hash(h);
+                    }
+                    // The objects waiting for deletion, in order and with
+                    // duplicates kept, after their count.
+                    self.substrate.pending_delete.hash_state(h);
+                    if !self.substrate.ares_temporal_factory_refresh().is_empty() {
+                        b"ares-temporal-factory-refresh-v1".hash(h);
+                        self.substrate.ares_temporal_factory_refresh().hash(h);
+                    }
+                    self.load_objects.hash_state(h);
+                }),
+            ),
+            (
+                "ext_modules",
+                job(|h| {
+                    // Wasm extension modules; absent from stock play.
+                    if !self.ext_modules.is_empty() {
+                        self.ext_modules.hash_state(h);
+                    }
+                }),
+            ),
+            (
+                "batching",
+                job(|h| {
+                    // Path searches waiting for the next frame's batch.
+                    if let Some(batch) = &self.path_batch {
+                        b"path-batch-v2".hash(h);
+                        batch.hash(h);
+                    }
+                    // Whether target scans are batched, which also spreads
+                    // the patrol scans and updates teams on their own turns;
+                    // the scans' answers live within a pass.
+                    if self.scan_batch.is_some() {
+                        b"scan-batch-v1".hash(h);
+                    }
+                    // Whether turns draw from their own streams
+                    // (`turn_streams`).
+                    if self.turn_streams {
+                        b"turn-streams-v1".hash(h);
+                    }
+                }),
+            ),
+            (
+                "production",
+                job(|h| {
+                    hash_production(
+                        &self.production,
+                        &self.terrain_objects,
+                        &self.ore_growth_config,
+                        &self.ore_growth_state,
+                        h,
+                    )
+                }),
+            ),
+            (
+                "terminal_score",
+                job(|h| hash_terminal_score_snapshot(&self.terminal_score_snapshot, h)),
+            ),
+        ];
+
+        // The leaves, roughly the costliest first, so that none starts last
+        // and runs on alone.
+        let entities = &self.substrate.entities;
+        let cells = terrain.map_or(0, |terrain| terrain.cells().len());
+        let mut leaves = vec![Leaf::FogSight];
+        leaves.extend(self.houses.iter().map(Leaf::House));
+        leaves.extend(
+            parts
+                .iter()
+                .enumerate()
+                .filter_map(|(index, (_, source))| match source {
+                    Source::Job(fold) => Some(Leaf::Part(index, &**fold)),
+                    _ => None,
+                }),
         );
-        hash_shared_cell_dummy(
-            &self.projectiles,
-            &*self.team_script_vm,
-            self.map.resolved_terrain.as_ref(),
-            &self.map.shared_cell_dummy,
-            cells_or_entities_retain_dummy,
-            hasher,
+        leaves.push(Leaf::FogMemory);
+        leaves.extend(self.fog.by_owner().values().map(Leaf::FogPlane));
+        leaves.extend(
+            (0..cells)
+                .step_by(ANCHOR_SCAN_CELLS)
+                .map(|start| Leaf::DummyAnchors(start..cells.min(start + ANCHOR_SCAN_CELLS))),
         );
-        hash_waves(&self.waves, &self.active_wave_links, hasher);
-        self.disk_lasers.hash_state(hasher);
-        hash_super_weapons(
-            &self.super_weapons,
-            &self.lightning_storm,
-            &self.psychic_dominator,
-            &self.unit_deliveries,
-            &self.ares_chrono_warps,
-            &self.ares_firestorm,
-            &self.ares_tunnels,
-            hasher,
-        );
-        Self::hash_entities(&entity_digests, hasher);
-        hash_anims(&self.substrate.anims, hasher);
-        hash_voxel_anims(&self.substrate.voxel_anims, hasher);
-        self.substrate.spotlights.hash_state(hasher);
-        hash_particle_systems(&self.substrate.particle_systems, hasher);
-        self.session.fold_identity(self.houses.order(), hasher);
-        self.session.pixel_conversion_bounds().hash(hasher);
+
+        // Whether a real cell's bridge anchor or an entity's target retains
+        // the shared dummy cell. Each scan only ever raises it, and one
+        // raised spares the scans after it, so the answer after the join is
+        // the same whichever thread found it first.
+        let retained = AtomicBool::new(false);
+        let run = |_: usize, leaf: &Leaf<'_>| {
+            #[cfg(feature = "unit-ai-split")]
+            let _job = hash_profile::Guard::new(match leaf {
+                Leaf::FogPlane(_) => hash_profile::FOG_PLANES,
+                _ => hash_profile::JOBS,
+            });
+            match leaf {
+                Leaf::Part(_, fold) => digest(fold),
+                Leaf::House(house) => digest(|h| hash_houses(&self.session, [*house], h)),
+                Leaf::FogPlane(plane) => plane.cells_digest(),
+                Leaf::FogSight => digest(|h| self.fog.hash_sight(h)),
+                Leaf::FogMemory => digest(|h| self.fog.hash_memory(h)),
+                Leaf::DummyAnchors(range) => {
+                    if let Some(terrain) = terrain
+                        && !retained.load(Ordering::Relaxed)
+                        && range.clone().any(|index| anchors_dummy(terrain, index))
+                    {
+                        retained.store(true, Ordering::Relaxed);
+                    }
+                    0
+                }
+            }
+        };
+        let network = self.session.execution_topology().is_lockstep();
+        let pick = |index| {
+            let slot = entities.live_slot(index)?;
+            let entity = slot.entity()?;
+            if let Some(terrain) = terrain
+                && !retained.load(Ordering::Relaxed)
+                && entity_targets_dummy(terrain, entity, slot.attack_target().target())
+            {
+                retained.store(true, Ordering::Relaxed);
+            }
+            Some(entity_digest(
+                entity,
+                slot,
+                &self.substrate.slave_managers,
+                &self.substrate.miners,
+                &self.bombs,
+                frame,
+                network,
+            ))
+        };
+        let (leaf_digests, entity_digests) = {
+            #[cfg(feature = "unit-ai-split")]
+            let _tree = hash_profile::Guard::new(hash_profile::TREE);
+            // Repairs can make the navigation history the costliest read.
+            // Its regions take the pool first; its part then folds the kept
+            // digest.
+            if let Some(zones) = &self.map.zone_grid {
+                zones.warm_navigation_history();
+            }
+            parallel::map_in_order_then_filter_map_indices(
+                &leaves,
+                run,
+                entities.slot_count(),
+                pick,
+            )
+        };
+
+        #[cfg(feature = "unit-ai-split")]
+        let _compose = hash_profile::Guard::new(hash_profile::COMPOSE);
+        let mut digests = [0; PART_COUNT];
+        let mut house_digests = Vec::with_capacity(self.houses.len());
+        let mut plane_digests = Vec::with_capacity(self.fog.by_owner().len());
+        let (mut sight, mut memory) = (0, 0);
+        for (leaf, digest) in leaves.iter().zip(leaf_digests) {
+            match leaf {
+                Leaf::Part(index, _) => digests[*index] = digest,
+                Leaf::House(..) => house_digests.push(digest),
+                Leaf::FogPlane(_) => plane_digests.push(digest),
+                Leaf::FogSight => sight = digest,
+                Leaf::FogMemory => memory = digest,
+                Leaf::DummyAnchors(_) => {}
+            }
+        }
+        let retained = retained.into_inner();
+        for (index, (_, source)) in parts.iter().enumerate() {
+            digests[index] = match source {
+                Source::Job(_) => continue,
+                Source::Houses => digest(|h| house_digests.hash(h)),
+                Source::Entities => digest(|h| entity_digests.hash(h)),
+                Source::Fog => digest(|h| {
+                    self.fog.hash_planes(&plane_digests, h);
+                    sight.hash(h);
+                    memory.hash(h);
+                    hash_alliances(&self.house_alliances, h);
+                }),
+                // The shared dummy cell may be detached into this thread's
+                // own copy, so its digest is taken here.
+                Source::SharedCellDummy => digest(|h| {
+                    hash_shared_cell_dummy(
+                        &self.projectiles,
+                        &*self.team_script_vm,
+                        terrain,
+                        &self.map.shared_cell_dummy,
+                        retained,
+                        h,
+                    )
+                }),
+            };
+        }
+        std::array::from_fn(|index| (parts[index].0, digests[index]))
     }
+}
+
+/// Where a part of the state hash takes its digest from.
+enum Source<'a> {
+    /// One job of the worker pool folds the part whole.
+    Job(Box<dyn Fn(&mut FrameHasher) + Sync + 'a>),
+    /// Each House's digest, in House order.
+    Houses,
+    /// Each live entity's digest ([`entity_digest`]), in slot order.
+    Entities,
+    /// The map size, each viewer with its fog grids' digest, the fog's sight
+    /// and memory digests, then the alliances.
+    Fog,
+    /// The shared dummy cell ([`hash_shared_cell_dummy`]).
+    SharedCellDummy,
+}
+
+/// A part folded whole by one job of the worker pool.
+fn job<'a>(fold: impl Fn(&mut FrameHasher) + Sync + 'a) -> Source<'a> {
+    Source::Job(Box::new(fold))
+}
+
+/// A leaf of the state hash's tree: one job of the worker pool.
+enum Leaf<'a> {
+    /// The part at this place in the state hash, folded whole.
+    Part(usize, &'a (dyn Fn(&mut FrameHasher) + Sync)),
+    /// One House, after its owner id.
+    House((&'a InternedId, &'a HouseState)),
+    /// One viewer's fog grids.
+    FogPlane(&'a OwnerVisibility),
+    /// The fog's sight sources and admissions.
+    FogSight,
+    /// The fog's remembered objects and its counters.
+    FogMemory,
+    /// The real cells in the range, scanned for a bridge anchored on the
+    /// shared dummy cell.
+    DummyAnchors(Range<usize>),
+}
+
+/// The digest of what `fold` feeds a fresh hasher.
+fn digest(fold: impl FnOnce(&mut FrameHasher)) -> u64 {
+    let mut hasher = FrameHasher::new();
+    fold(&mut hasher);
+    hasher.finish()
+}
+
+/// The state hash: each part's digest, in fold order.
+fn fold_parts(parts: &[(&'static str, u64); PART_COUNT]) -> u64 {
+    digest(|h| {
+        for &(_, part) in parts {
+            h.write_u64(part);
+        }
+    })
 }
 
 /// Offline, ScenarioClass owns the sole synchronized RNG; Main and MapGen
@@ -479,174 +648,6 @@ fn hash_network_mapgen(session: &ScenarioSession, mapgen_rng: &SimRng, hasher: &
         b"network-mapgen-v1".hash(hasher);
         mapgen_rng.hash_state(hasher);
     }
-}
-
-impl Simulation {
-    /// The fold before the fog digests: clocks, RNG, identities, scripts,
-    /// object order, occupation, Houses, production and power.
-    fn fold_before_fog(&self, hasher: &mut impl Hasher) {
-        self.session.tick().hash(hasher);
-        self.session.binary_frame().hash(hasher);
-        self.planning.hash_state(hasher);
-        hash_ion_blasts(&self.ion_blasts, hasher);
-        // The per-warhead creation-interval counters decide later detonations
-        // in every build; an untouched runtime contributes no bytes.
-        self.warhead_anim_runtime.hash_state(hasher);
-        // ScenarioClass's RNG; Main is a process global.
-        self.scenario_rng.hash_state(hasher);
-        hash_network_mapgen(&self.session, &self.mapgen_rng, hasher);
-        // Scenario+214 controls identities of future constructors and therefore
-        // guided Bullet steering. The saved prefix/phase also controls a fresh
-        // map-read continuation. This is independent of Rust stable handles.
-        self.native_unique_ids.hash(hasher);
-        hash_type_tech_levels(&self.type_tech_levels, hasher);
-        if let Some(made_up) = self.ares_made_up_rules.as_ref() {
-            b"ares-made-up-rules-v1".hash(hasher);
-            made_up.hash(hasher);
-        }
-        let mut voxel_damage = self.voxel_type_damage_identity_entries().peekable();
-        if voxel_damage.peek().is_some() {
-            b"voxel-type-damage-v1".hash(hasher);
-            for (id, name, damage) in voxel_damage {
-                id.0.hash(hasher);
-                name.hash(hasher);
-                damage.hash(hasher);
-            }
-        }
-        if !self.building_upgrade_art_names().is_empty() {
-            b"building-upgrade-type-art-v458".hash(hasher);
-            self.building_upgrade_art_names().hash(hasher);
-        }
-        self.substrate.next_stable_object_id.hash(hasher);
-        self.substrate.next_air_tracker_order.hash(hasher);
-        // YR LogicClass trigger latches are save/lockstep state, even though
-        // their camera/message outcomes stay app-owned and are not hashed.
-        self.trigger_runtime.hash_state(hasher);
-        // Wasm extension modules; absent from stock play.
-        if !self.ext_modules.is_empty() {
-            self.ext_modules.hash_state(hasher);
-        }
-        // ObjectClass+0x64, written by trigger action 99 and saved with the object.
-        if !self.object_custom_sounds.is_empty() {
-            b"object-custom-sounds-v1".hash(hasher);
-            self.object_custom_sounds.hash(hasher);
-        }
-        self.team_script_vm
-            .hash_state(self.session.binary_frame() as i32, hasher);
-        if !self.auto_death_objects.is_empty() {
-            b"phobos-auto-death-objects-v1".hash(hasher);
-            self.auto_death_objects.ids().hash(hasher);
-        }
-        hash_playfield_authority(
-            self.playfield_bounds(),
-            self.playfield_size_height(),
-            self.playfield_revision,
-            hasher,
-        );
-
-        // LogicClass active-object order — authoritative (drives reconciliation order).
-        let order = self.substrate.logic.as_slice();
-        order.len().hash(hasher);
-        for id in order {
-            id.hash(hasher);
-        }
-        self.substrate.display.fold_hash(hasher);
-
-        // PendingDeleteList is an independent ordered substrate fact. The
-        // length delimiter distinguishes queue boundaries before the ordered
-        // IDs are folded (duplicates are intentionally preserved here).
-        self.substrate.pending_delete.hash_state(hasher);
-        if !self.substrate.ares_temporal_factory_refresh().is_empty() {
-            b"ares-temporal-factory-refresh-v1".hash(hasher);
-            self.substrate.ares_temporal_factory_refresh().hash(hasher);
-        }
-        self.load_objects.hash_state(hasher);
-        // Path searches waiting for the next frame's batch.
-        if let Some(batch) = &self.path_batch {
-            b"path-batch-v2".hash(hasher);
-            batch.hash(hasher);
-        }
-        // Whether target scans are batched, which also spreads the patrol
-        // scans and updates teams on their own turns; the scans' answers live
-        // within a pass.
-        if self.scan_batch.is_some() {
-            b"scan-batch-v1".hash(hasher);
-        }
-        // Whether turns draw from their own streams (`turn_streams`).
-        if self.turn_streams {
-            b"turn-streams-v1".hash(hasher);
-        }
-
-        self.substrate.fold_raw_cell_occupation(hasher);
-        self.substrate.fold_hidden_occupation(hasher);
-        self.substrate.fold_air_slots(hasher);
-        self.substrate.fold_base_reservations(hasher);
-        self.substrate.occupancy.hash_memberships(hasher);
-
-        self.session.fold_game_options(hasher);
-        hash_houses(&self.session, &self.houses, hasher);
-        hash_terminal_score_snapshot(&self.terminal_score_snapshot, hasher);
-        hash_production(
-            &self.production,
-            &self.terrain_objects,
-            &self.ore_growth_config,
-            &self.ore_growth_state,
-            hasher,
-        );
-        hash_power_states(&self.power_states, hasher);
-    }
-}
-
-/// The fold from the fog digests through projectiles.
-fn fold_fog_through_projectiles(
-    interner: &StringInterner,
-    fog: &FogState,
-    alliances: &HouseAlliances,
-    projectiles: &ProjectileStore,
-    zone_grid_slot: &Option<ZoneGrid>,
-    resolved_terrain: &Option<ResolvedTerrainGrid>,
-    real_cell_bridge_flags_0x1180: &RealCellBridgeFlags0x1180,
-    dynamic_terrain_cells: &DynamicTerrainCells,
-    ice_cracks: &Vec<CrackedIce>,
-    terrain_dent_slot: &Option<PendingTerrainDent>,
-    bridge_state_slot: &Option<BridgeRuntimeState>,
-    pending_bridge_collapses: &PendingBridgeCells,
-    overlay_grid: &Option<OverlayGrid>,
-    crate_authority: &CrateAuthority,
-    smudge_grid_slot: &Option<SmudgeGrid>,
-    radiation: &RadiationState,
-    kamikaze: &KamikazeTracker,
-    fog_digests: &[u64],
-    hasher: &mut impl Hasher,
-) {
-    hash_fog_and_alliances(fog, alliances, fog_digests, hasher);
-    hash_bridge_state(bridge_state_slot, hasher);
-    pending_bridge_collapses.hash_state(hasher);
-    // Native local graph updates retain route-selection history even
-    // when the current terrain and House threat values are identical.
-    // Ordinary native load rebuilds the hierarchy through581F50; its
-    // resulting hash may intentionally differ from the live pre-save hash.
-    if let Some(zones) = zone_grid_slot {
-        b"retained-navigation-history-v1".hash(hasher);
-        zones.fold_navigation_history(hasher);
-    }
-    // `resolved_terrain` is derived/skipped. Fold the exact saved real
-    // CellClass `0x1180` values once through their serialized authority.
-    b"real-cell-bridge-flags-v2".hash(hasher);
-    real_cell_bridge_flags_0x1180.hash(hasher);
-    b"dynamic-terrain-cells-v2".hash(hasher);
-    dynamic_terrain_cells.hash_simulation(hasher);
-    hash_ice_cracks(ice_cracks, hasher);
-    hash_terrain_dent(terrain_dent_slot, hasher);
-    if let Some(terrain) = resolved_terrain {
-        terrain.hash_burrowing_permissions(hasher);
-    }
-    hash_overlay_grid(overlay_grid, hasher);
-    hash_crate_authority(crate_authority, hasher);
-    hash_smudge_grid(smudge_grid_slot, hasher);
-    hash_radiation(radiation, hasher);
-    kamikaze.fold_hash(hasher);
-    hash_projectiles(interner, projectiles, hasher);
 }
 
 /// Whether something retains the shared dummy cell, so that its live
@@ -757,13 +758,16 @@ fn hash_shared_cell_dummy(
 /// cell.
 fn cells_anchor_dummy(resolved_terrain: Option<&ResolvedTerrainGrid>) -> bool {
     resolved_terrain.is_some_and(|terrain| {
-        let cells = terrain.cells();
-        parallel::any_index(cells.len(), |index| {
-            terrain.is_allocated(index)
-                && cells[index].bridge_facts.native_anchor
-                    == Some(crate::map::cell_index::NativeCellIdentity::Dummy)
-        })
+        parallel::any_index(terrain.cells().len(), |index| anchors_dummy(terrain, index))
     })
+}
+
+/// Whether the real cell at `index` is allocated and anchors its bridge on
+/// the shared dummy cell.
+fn anchors_dummy(terrain: &ResolvedTerrainGrid, index: usize) -> bool {
+    terrain.is_allocated(index)
+        && terrain.cells()[index].bridge_facts.native_anchor
+            == Some(crate::map::cell_index::NativeCellIdentity::Dummy)
 }
 
 /// Whether an entity's attack, suspended, archive or navigation target is
@@ -1068,8 +1072,13 @@ pub(crate) fn owned_object_counts(
         })
 }
 
-/// Hash per-player house state (BTreeMap = deterministic order).
-fn hash_houses(session: &ScenarioSession, houses: &Houses, hasher: &mut impl Hasher) {
+/// Hash per-player House state, each House after its owner id, in the order
+/// given. The state hash gives each House a digest of its own.
+fn hash_houses<'a>(
+    session: &ScenarioSession,
+    houses: impl IntoIterator<Item = (&'a InternedId, &'a HouseState)>,
+    hasher: &mut impl Hasher,
+) {
     for (owner, house) in houses {
         owner.hash(hasher);
         if !house.permanent_factory_plans().is_empty() {
@@ -1352,22 +1361,8 @@ fn hash_power_states(power_states: &PowerStates, hasher: &mut impl Hasher) {
     }
 }
 
-impl Simulation {
-    /// One digest per House's fog grids ([`FogState::plane_digests`]).
-    fn fog_digests(&self) -> Vec<u64> {
-        self.fog.plane_digests()
-    }
-}
-
-/// Hash fog-of-war visibility and house alliance data, each House's grids
-/// as its digest from [`Self::fog_digests`].
-fn hash_fog_and_alliances(
-    fog: &FogState,
-    alliances: &HouseAlliances,
-    fog_digests: &[u64],
-    hasher: &mut impl Hasher,
-) {
-    fog.hash_state(fog_digests, hasher);
+/// Hash the alliances: each House's id, then its allies'.
+fn hash_alliances(alliances: &HouseAlliances, hasher: &mut impl Hasher) {
     for (owner, allies) in alliances.as_map() {
         owner.hash(hasher);
         for ally in allies {
@@ -1540,63 +1535,33 @@ fn hash_super_weapons(
     }
 }
 
-/// Hash live rows directly in stable ID order. A hole contributes no word.
-/// The optional target check reads the same row while it is hot. No copy of
-/// the entity store or its hot columns crosses the worker boundary.
-fn entity_digests(
-    store: &EntityStore,
+/// One live entity's digest: its row read in place, then, in network play,
+/// what its discovery tells the other players. The entities part folds
+/// these in stable ID order; a hole in the store contributes none.
+fn entity_digest(
+    entity: &GameEntity,
+    slot: LiveSlot<'_>,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     miners: &crate::sim::miner::MinerStore,
     bombs: &crate::sim::bomb::BombList,
-    session: &ScenarioSession,
-    check_dummy: Option<&ResolvedTerrainGrid>,
-) -> (Vec<u64>, bool) {
-    use std::sync::atomic::{AtomicBool, Ordering};
-    let frame = session.binary_frame();
-    let network = session.execution_topology().is_lockstep();
-    let retained = AtomicBool::new(false);
-    let digest = |index| {
-        let slot = store.live_slot(index)?;
-        let entity = slot.entity()?;
-        let hot = slot.hot();
-        let mut hasher = StateHasher::new();
-        hash_entity_owed(
-            entity,
-            hot,
-            slave_managers,
-            miners,
-            bombs,
-            frame,
-            slot.owed_visits(),
-            &mut hasher,
-        );
-        if network {
-            entity.seldom.discovery.hash_network(&mut hasher);
-        }
-        if let Some(terrain) = check_dummy
-            && !retained.load(Ordering::Relaxed)
-            && entity_targets_dummy(terrain, entity, slot.attack_target().target())
-        {
-            retained.store(true, Ordering::Relaxed);
-        }
-        Some(hasher.finish())
-    };
-    let hashes = if store.len() >= 4096 {
-        parallel::filter_map_indices(store.slot_count(), digest)
-    } else {
-        (0..store.slot_count()).filter_map(digest).collect()
-    };
-    (hashes, retained.into_inner())
-}
-
-impl Simulation {
-    /// Hash all entity components in stable-entity-ID order, as the digests
-    /// from [`Self::entity_digests`].
-    fn hash_entities(entity_digests: &[u64], hasher: &mut impl Hasher) {
-        for digest in entity_digests {
-            digest.hash(hasher);
-        }
+    frame: u32,
+    network: bool,
+) -> u64 {
+    let mut hasher = FrameHasher::new();
+    hash_entity_owed(
+        entity,
+        slot.hot(),
+        slave_managers,
+        miners,
+        bombs,
+        frame,
+        slot.owed_visits(),
+        &mut hasher,
+    );
+    if network {
+        entity.seldom.discovery.hash_network(&mut hasher);
     }
+    hasher.finish()
 }
 
 /// Scheduler-owned ordinary animations in stable-ID order. Render caches and

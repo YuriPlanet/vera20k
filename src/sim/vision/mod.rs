@@ -668,6 +668,14 @@ impl OwnerVisibility {
         self.hash_map_cell_edge_cache(hasher);
     }
 
+    /// The digest of [`Self::hash_cells`] alone: this viewer's leaf of the
+    /// world hash.
+    pub fn cells_digest(&self) -> u64 {
+        let mut hasher = crate::util::state_hasher::FrameHasher::new();
+        self.hash_cells(&mut hasher);
+        std::hash::Hasher::finish(&hasher)
+    }
+
     #[cfg(any(test, feature = "test-support"))]
     fn resized_preserving_state(&self, width: u16, height: u16) -> Self {
         let mut expanded = Self::new(width, height);
@@ -1199,20 +1207,20 @@ impl FogState {
         &self.gap_sources
     }
 
-    /// One digest per viewer's grids, in viewer order, spread over threads
-    /// once the grids are large (30 Houses on a 500x500 map hold millions of
-    /// cells).
+    /// One digest per viewer's grids, in viewer order, as the world hash
+    /// folds them ([`OwnerVisibility::cells_digest`]).
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn plane_digests(&self) -> Vec<u64> {
-        let grids: Vec<_> = self.by_owner.values().collect();
-        let cells = usize::from(self.width) * usize::from(self.height) * grids.len();
-        crate::sim::state_hasher::digests(&grids, cells >= 1 << 20, |grid, hasher| {
-            grid.hash_cells(hasher)
-        })
+        self.by_owner
+            .values()
+            .map(OwnerVisibility::cells_digest)
+            .collect()
     }
 
-    /// The fog's part of the world hash, each viewer's grids folded as its
-    /// digest from [`Self::plane_digests`].
-    pub(crate) fn hash_state(&self, plane_digests: &[u64], hasher: &mut impl std::hash::Hasher) {
+    /// The fog's part of the world hash begins with the map size and each
+    /// viewer with its grids' digest ([`OwnerVisibility::cells_digest`]);
+    /// [`Self::hash_sight`] and [`Self::hash_memory`] digest the rest apart.
+    pub(crate) fn hash_planes(&self, plane_digests: &[u64], hasher: &mut impl std::hash::Hasher) {
         use std::hash::Hash;
         self.width.hash(hasher);
         self.height.hash(hasher);
@@ -1221,9 +1229,21 @@ impl FogState {
             owner.hash(hasher);
             digest.hash(hasher);
         }
+    }
+
+    /// The gap sources, the sight sources and admissions and the whole-map
+    /// reveals, for the world hash.
+    pub(crate) fn hash_sight(&self, hasher: &mut impl std::hash::Hasher) {
+        use std::hash::Hash;
         self.gap_sources.hash(hasher);
         self.hash_sight_admissions(hasher);
         self.hash_whole_map_reveal_state(hasher);
+    }
+
+    /// The fogged objects' footprints and each House's sensor,
+    /// disguise-detect and cloak counters, for the world hash.
+    pub(crate) fn hash_memory(&self, hasher: &mut impl std::hash::Hasher) {
+        use std::hash::Hash;
         b"fogged-object-footprints-v1".hash(hasher);
         self.next_fogged_object_id.hash(hasher);
         self.fogged_object_cells.hash(hasher);
@@ -1237,11 +1257,10 @@ impl FogState {
             b"npatch-building-sensor-deposits-v1".hash(hasher);
             self.npatch_sensor_deposits.hash(hasher);
         }
-        // `CellClass+0xAC[house]` disguise-detect counters.
-        // Behaviour-affecting like their `SensorsOfHouses` sibling above:
-        // `FUN_004870F0` reads them inside `IsDisguisedTo`, which decides
-        // target acquisition and so changes issued commands, not just
-        // presentation.
+        // Each House's disguise-detect counters per cell. Like the sensor
+        // counters above they change play: they decide whether a disguise
+        // holds against that House, so which targets it acquires and which
+        // orders follow, not just what is drawn.
         self.disguise_detect_by_house.hash(hasher);
         self.cloaked_by_houses.hash(hasher);
     }
@@ -3861,7 +3880,8 @@ fn gap_footprint(generator: GapGeneratorSource, width: usize, height: usize) -> 
     }
     let mut cells = Vec::new();
     for y in cy.saturating_sub(radius).max(0)..=cy.saturating_add(radius).min(height as i32 - 1) {
-        for x in cx.saturating_sub(radius).max(0)..=cx.saturating_add(radius).min(width as i32 - 1) {
+        for x in cx.saturating_sub(radius).max(0)..=cx.saturating_add(radius).min(width as i32 - 1)
+        {
             if generator.covers(x, y) {
                 cells.push(y as usize * width + x as usize);
             }

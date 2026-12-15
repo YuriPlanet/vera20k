@@ -5,7 +5,7 @@
 use std::hash::{Hash, Hasher};
 
 use crate::sim::game_entity::GameEntity;
-use crate::util::state_hasher::StateHasher;
+use crate::util::state_hasher::FrameHasher;
 
 /// Fold the `MissionCom` mission component into the state hash.
 ///
@@ -102,7 +102,7 @@ pub(super) fn hash_entity_owed(
     bombs: &crate::sim::bomb::BombList,
     frame: u32,
     owed_visits: u32,
-    hasher: &mut StateHasher,
+    hasher: &mut FrameHasher,
 ) {
     entity.stable_id().hash(hasher);
     if entity.production_start_price() != 0 {
