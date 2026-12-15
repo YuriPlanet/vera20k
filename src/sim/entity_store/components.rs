@@ -258,6 +258,14 @@ impl HotRow {
         self.passive_scan
     }
 
+    /// Re-arm the passive-scan timer a constructor installed, for Phobos'
+    /// `[General]`/TechnoType `DistributeTargetingFrame=` first-scan spread
+    /// (`TechnoClass_Init` `0x006F42F7`).
+    #[inline]
+    pub(in crate::sim) fn arm_passive_scan_timer(&mut self, start: u32, duration: u32) {
+        self.passive_scan.arm_timer(start, duration);
+    }
+
     #[inline]
     pub(crate) const fn produce_cash(self) -> ProduceCash {
         self.produce_cash

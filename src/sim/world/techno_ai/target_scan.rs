@@ -26,6 +26,7 @@ use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
+use crate::rules::targeting_delay::TargetingDelayKind;
 use crate::rules::weapon_type::WeaponType;
 use crate::sim::capture_manager::capture_manager_is_full;
 use crate::sim::cell_rect::PlayfieldBounds;
@@ -69,7 +70,7 @@ const AREA_GUARD_MISSION: i32 = 0xB;
 /// the Techno constructor anchors it at the current frame (`0x006F2C33`) and
 /// writes 45 as its duration (`0x006F2C39`), so a freshly built object waits
 /// that long before its first passive scan.
-const PASSIVE_SCAN_CONSTRUCTION_DELAY_FRAMES: u32 = 45;
+pub(crate) const PASSIVE_SCAN_CONSTRUCTION_DELAY_FRAMES: u32 = 45;
 
 /// The passive target scan's state on the object.
 /// - The targeting timer (`TechnoClass+0x180` start, `+0x188` duration):
@@ -196,8 +197,10 @@ pub(super) trait ScanHost {
     fn committed_area_guard(&self) -> bool;
     /// Scenario `RandomRanged(min, max)`.
     fn random_ranged(&mut self, min: i32, max: i32) -> i32;
-    /// `[General] GuardAreaTargetingDelay=` (`Rules+0xE04`) or
-    /// `NormalTargetingDelay=` (`Rules+0xE08`).
+    /// The cadence the targeting timer re-arms with: the stock
+    /// `[General] GuardAreaTargetingDelay=` (`Rules+0xE04`, Area Guard) or
+    /// `NormalTargetingDelay=` (`Rules+0xE08`), unless a Phobos per-side or
+    /// per-type `…TargetingDelay=` key overrides it.
     fn targeting_delay(&self, area_guard: bool) -> i32;
     /// The targeting timer (`+0x180` start, `+0x188` duration).
     fn arm_targeting_timer(&mut self, start: i32, duration: i32);
@@ -236,7 +239,9 @@ pub(super) trait ScanHost {
 /// `TechnoClass::Retaliate_And_Scan @ 0x00709820(coords, mask)`:
 /// 1. stamp `+0x4FC`, then one unconditional Scenario `RandomRanged(0, 2)`
 ///    and the targeting timer `{Frame, delay + draw}`, the delay by the
-///    committed mission (`0x0070982E..0x007098B6`);
+///    committed mission (`0x0070982E..0x007098B6`); with Phobos on, the delay
+///    is the per-side or per-type key for the mission mode instead of the
+///    stock `[General]` one (`Phobos Hooks.Targeting.cpp`);
 /// 2. a target the passive scan installed is dropped on ILLEGAL (5), CANT (6)
 ///    or RANGE (8); CANT with a SpawnManager clears the spawns' targets and
 ///    keeps it (`0x007098B9..0x00709912`);
@@ -654,6 +659,49 @@ impl PassiveScanWorld<'_> {
     }
 }
 
+/// The cadence this object's passive scan re-arms its targeting timer with.
+///
+/// Phobos `TechnoClass_TargetAndEstimateDamage_TargetingDelay` (`0x70982C`,
+/// resumed at `0x70989C`) picks an attack-mover's key first, then Area
+/// Guard's, then the normal one, by the owner's `IsControlledByHuman`
+/// (`0x0050B730`), and a TechnoType's own value overrides the global
+/// (`src/Ext/Techno/Hooks.Targeting.cpp`). Without Phobos the stock
+/// `NormalTargetingDelay=`/`GuardAreaTargetingDelay=` pair stands, as the
+/// written-back delay in `0x0070982E..0x007098B6`.
+pub(in crate::sim::world) fn resolved_targeting_delay(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    houses: &Houses,
+    rules: &RuleSet,
+    id: u64,
+    area_guard: bool,
+) -> i32 {
+    let general = &rules.general;
+    if !rules.phobos() {
+        return general.native_targeting_delay(if area_guard {
+            TargetingDelayKind::GuardArea
+        } else {
+            TargetingDelayKind::Normal
+        });
+    }
+    let kind = if crate::sim::mission::mega_mission::mega_mission(entities, id).is_attack_move() {
+        TargetingDelayKind::AttackMove
+    } else if area_guard {
+        TargetingDelayKind::GuardArea
+    } else {
+        TargetingDelayKind::Normal
+    };
+    let human = entities
+        .get(id)
+        .is_some_and(|entity| owner_is_human(session, houses, entity.owner()));
+    entities
+        .get(id)
+        .and_then(|entity| entity_object_type(interner, entity, rules))
+        .and_then(|object| object.targeting_delay(kind, human))
+        .unwrap_or_else(|| general.targeting_delay(kind, human))
+}
+
 /// The passive block's writes when its scan's taken answer picked nothing
 /// ([`passive_scan_finds_nothing`]), drawing from `scenario_rng`, the
 /// object's turn stream: Passive_Target_Acquire's and Retaliate_And_Scan's
@@ -664,6 +712,9 @@ impl PassiveScanWorld<'_> {
 /// assigned or debited, and `+0x50C` stays as it is.
 pub(in crate::sim::world) fn commit_empty_passive_scan(
     entities: &mut EntityStore,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    houses: &Houses,
     scenario_rng: &mut SimRng,
     outcome: crate::sim::combat::greatest_threat::ThreatScanOutcome,
     frame: u32,
@@ -674,12 +725,8 @@ pub(in crate::sim::world) fn commit_empty_passive_scan(
         .mission(id)
         .is_some_and(|mission| mission.current().raw() == AREA_GUARD_MISSION);
     let draw = scenario_rng.next_range_i32_inclusive(0, 2);
-    let general = &rules.general;
-    let delay = if area_guard {
-        general.guard_area_targeting_delay
-    } else {
-        general.normal_targeting_delay
-    };
+    let delay =
+        resolved_targeting_delay(entities, interner, session, houses, rules, id, area_guard);
     if let Some(scan) = entities.passive_scan_mut(id) {
         scan.stamp_scan(frame);
         scan.arm_timer(frame, delay.wrapping_add(draw) as u32);
@@ -1520,12 +1567,15 @@ impl<'r> ScanHost for WorldScan<'_, 'r> {
     }
 
     fn targeting_delay(&self, area_guard: bool) -> i32 {
-        let general = &self.rules.general;
-        if area_guard {
-            general.guard_area_targeting_delay
-        } else {
-            general.normal_targeting_delay
-        }
+        resolved_targeting_delay(
+            &self.sim.substrate.entities,
+            &self.sim.interner,
+            &self.sim.session,
+            &self.sim.houses,
+            self.rules,
+            self.id,
+            area_guard,
+        )
     }
 
     fn arm_targeting_timer(&mut self, start: i32, duration: i32) {

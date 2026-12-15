@@ -135,6 +135,7 @@ pub mod npatch_switch;
 pub mod invulnerability_rules;
 pub mod phobos_parallel_ai_queues;
 pub mod phobos_switch;
+pub mod targeting_delay;
 #[cfg(all(test, tests_rules_o_z))]
 #[path = "phobos_ai_base_building_tests.rs"]
 mod phobos_ai_base_building_tests;
@@ -177,6 +178,9 @@ mod phobos_prone_speed_tests;
 #[cfg(all(test, tests_rules_o_z))]
 #[path = "phobos_extended_aircraft_tests.rs"]
 mod phobos_extended_aircraft_tests;
+#[cfg(all(test, tests_rules_o_z))]
+#[path = "phobos_targeting_delay_tests.rs"]
+mod phobos_targeting_delay_tests;
 #[cfg(all(test, tests_rules_o_z))]
 #[path = "phobos_building_keys_tests.rs"]
 mod phobos_building_keys_tests;

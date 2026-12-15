@@ -165,8 +165,10 @@
 //! curtain keys and a TechnoType's `IronCurtain.*`/`ForceShield.*`
 //! overrides), and the custom unit-repair buildings (a BuildingType's
 //! `Units.RepairRate`/`Units.RepairStep`/`Units.RepairPercent`/
-//! `Units.UseRepairCost`). `AllowParallelAIQueues`, which Ares reads too, turns
-//! neither switch on.
+//! `Units.UseRepairCost`), and the per-side/per-type targeting delays with
+//! `DistributeTargetingFrame` (`[General]` and a TechnoType's six
+//! `...TargetingDelay` keys and its own switch). `AllowParallelAIQueues`, which
+//! Ares reads too, turns neither switch on.
 //! A semantic `Locomotor=` alias is a Phobos input value rather than an INI
 //! key: the shared locomotor resolver notes `[Locomotor] Alias` when it selects
 //! one, and the resolver's owner clears the aliases again if the master switch
