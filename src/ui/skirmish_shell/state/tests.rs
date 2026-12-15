@@ -386,6 +386,158 @@ fn quick_teams_and_seat_choices_share_the_map_limit() {
     }
 }
 
+/// Quick Team Setup's Skirmish-only start action fills the working computer
+/// rows in their own order, around the player's pick, and leaves the player
+/// row itself alone.
+#[test]
+fn ordered_computer_starts_skip_the_players_start() {
+    let maps = [test_map_entry_with_starts("ordered.map", 5)];
+    let mut shell = controlled_country_shell();
+    initialize_rows_for_selected_map(&mut shell, &maps);
+    for row in 0..4 {
+        apply_combo_selection_for_test(
+            &mut shell,
+            SkirmishComboId::AiType(row),
+            SkirmishComboItem::AiType(SkirmishAiRowType::Hard),
+        );
+    }
+    apply_combo_selection_for_test(
+        &mut shell,
+        SkirmishComboId::Start(0),
+        SkirmishComboItem::Start(LaunchStartPosition::Position(0)),
+    );
+
+    assert!(fill_computer_starts(&mut shell, &maps, 5));
+    assert_eq!(
+        shell.player_start_position(),
+        LaunchStartPosition::Position(0)
+    );
+    assert_eq!(
+        shell
+            .opponents()
+            .iter()
+            .take(4)
+            .map(|opponent| opponent.start_position)
+            .collect::<Vec<_>>(),
+        (1u8..=4)
+            .map(LaunchStartPosition::Position)
+            .collect::<Vec<_>>()
+    );
+
+    // The player's new pick is still the one left alone; the computers take
+    // the free starts in order, around it.
+    apply_combo_selection_for_test(
+        &mut shell,
+        SkirmishComboId::Start(0),
+        SkirmishComboItem::Start(LaunchStartPosition::Position(2)),
+    );
+    assert!(fill_computer_starts(&mut shell, &maps, 5));
+    assert_eq!(
+        shell.player_start_position(),
+        LaunchStartPosition::Position(2)
+    );
+    assert_eq!(
+        shell
+            .opponents()
+            .iter()
+            .take(4)
+            .map(|opponent| opponent.start_position)
+            .collect::<Vec<_>>(),
+        vec![
+            LaunchStartPosition::Position(0),
+            LaunchStartPosition::Position(1),
+            LaunchStartPosition::Position(3),
+            LaunchStartPosition::Position(4),
+        ]
+    );
+}
+
+/// A computer row that is not playing neither takes a start nor moves its
+/// own.
+#[test]
+fn ordered_computer_starts_leave_closed_rows_alone() {
+    let maps = [test_map_entry_with_starts("ordered-gap.map", 5)];
+    let mut shell = controlled_country_shell();
+    initialize_rows_for_selected_map(&mut shell, &maps);
+    for row in 0..4 {
+        apply_combo_selection_for_test(
+            &mut shell,
+            SkirmishComboId::AiType(row),
+            SkirmishComboItem::AiType(SkirmishAiRowType::None),
+        );
+    }
+    for row in [0, 2] {
+        apply_combo_selection_for_test(
+            &mut shell,
+            SkirmishComboId::AiType(row),
+            SkirmishComboItem::AiType(SkirmishAiRowType::Hard),
+        );
+    }
+    apply_combo_selection_for_test(
+        &mut shell,
+        SkirmishComboId::Start(0),
+        SkirmishComboItem::Start(LaunchStartPosition::Position(0)),
+    );
+
+    assert!(fill_computer_starts(&mut shell, &maps, 5));
+    let opponents = shell.opponents();
+    assert_eq!(
+        opponents[0].start_position,
+        LaunchStartPosition::Position(1)
+    );
+    assert_eq!(opponents[1].start_position, LaunchStartPosition::Auto);
+    assert_eq!(
+        opponents[2].start_position,
+        LaunchStartPosition::Position(2)
+    );
+}
+
+/// The new action sits next to Team Starts, and says why it cannot run when
+/// there is no computer to fill.
+#[test]
+fn quick_team_setup_offers_ordered_computer_starts_next_to_team_starts() {
+    use crate::ui::team_tools::{TeamTool, ToolRefusal};
+
+    let maps = [test_map_entry_with_starts("ordered-menu.map", 4)];
+    let mut shell = controlled_country_shell();
+    initialize_rows_for_selected_map(&mut shell, &maps);
+    let items = combo_items(&shell, &maps, SkirmishComboId::TeamMenu);
+    let starts = items
+        .iter()
+        .position(|item| {
+            *item
+                == SkirmishComboItem::TeamTool {
+                    tool: TeamTool::Starts,
+                    refusal: None,
+                }
+        })
+        .expect("Team Starts is offered");
+    let ordered = items
+        .iter()
+        .position(|item| {
+            *item
+                == SkirmishComboItem::TeamTool {
+                    tool: TeamTool::AiStartsInOrder,
+                    refusal: None,
+                }
+        })
+        .expect("AI starts in order is offered beside Team Starts");
+    assert_eq!(ordered, starts + 1);
+
+    for row in 0..3 {
+        apply_combo_selection_for_test(
+            &mut shell,
+            SkirmishComboId::AiType(row),
+            SkirmishComboItem::AiType(SkirmishAiRowType::None),
+        );
+    }
+    let items = combo_items(&shell, &maps, SkirmishComboId::TeamMenu);
+    assert!(items.contains(&SkirmishComboItem::TeamTool {
+        tool: TeamTool::AiStartsInOrder,
+        refusal: Some(ToolRefusal::NoAi),
+    }));
+}
+
 #[test]
 fn vera_seat_can_share_a_team_with_brutal_and_load_back_into_skirmish() {
     use crate::skirmish_launch::AiDifficulty;

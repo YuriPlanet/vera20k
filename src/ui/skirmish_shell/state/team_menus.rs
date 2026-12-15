@@ -89,15 +89,16 @@ fn seats(rows: &[(usize, Option<AiDifficulty>, LaunchTeam)]) -> Vec<crate::ui::t
         .collect()
 }
 
-/// Quick Team Setup's list: Team Starts, Team Colors and Balance, then the
-/// heading over the quick teams and those, each greyed with why while it
-/// cannot be had.
+/// Quick Team Setup's list: Team Starts, AI starts in order, Team Colors and
+/// Balance, then the heading over the quick teams and those, each greyed with
+/// why while it cannot be had.
 pub(super) fn team_menu_items(
     state: &SkirmishShellState,
     maps: &[MapMenuEntry],
 ) -> Vec<SkirmishComboItem> {
     let rows = playing_rows(state, maps);
     let item = |tool, refusal| SkirmishComboItem::TeamTool { tool, refusal };
+    let no_computers = (!rows.iter().any(|&(row, ..)| row != 0)).then_some(ToolRefusal::NoAi);
     let colors = (teams_in_use(&rows).len() < 2).then_some(ToolRefusal::TwoTeamsNeeded);
     let balance = (rows.len() < 2).then_some(ToolRefusal::NoAi);
     let teams = skirmish_team_count(state, maps);
@@ -113,6 +114,7 @@ pub(super) fn team_menu_items(
     });
     [
         item(TeamTool::Starts, None),
+        item(TeamTool::AiStartsInOrder, no_computers),
         item(TeamTool::Colors, colors),
         item(TeamTool::Balance, balance),
         SkirmishComboItem::TeamHeading,
@@ -265,6 +267,46 @@ pub fn apply_team_starts(state: &mut SkirmishShellState, rows: &[usize], starts:
             SkirmishComboItem::Start(start),
         );
     }
+}
+
+/// Fills the active computers' Start picks, in row order, with the lowest
+/// map starts the player's row does not hold. The player's own Start stays as
+/// it is; a computer past the map's starts takes Random. Returns whether it
+/// filled any computer row.
+pub fn fill_computer_starts(
+    state: &mut SkirmishShellState,
+    maps: &[MapMenuEntry],
+    start_count: usize,
+) -> bool {
+    let computers: Vec<usize> = playing_rows(state, maps)
+        .into_iter()
+        .filter_map(|(row, ..)| (row != 0).then_some(row))
+        .collect();
+    if computers.is_empty() || start_count == 0 {
+        return false;
+    }
+    let mut taken = vec![false; start_count];
+    if !state.player_observer
+        && let LaunchStartPosition::Position(start) = state.player_start_position()
+        && let Some(taken) = taken.get_mut(usize::from(start))
+    {
+        *taken = true;
+    }
+    let mut next = 0;
+    let mut starts = Vec::with_capacity(computers.len());
+    for _ in &computers {
+        while next < start_count && taken[next] {
+            next += 1;
+        }
+        if next < start_count {
+            starts.push(Some(next));
+            next += 1;
+        } else {
+            starts.push(None);
+        }
+    }
+    apply_team_starts(state, &computers, &starts);
+    true
 }
 
 /// A Bulk Seat Actions item: Fill with AI puts an AI in every open row the
