@@ -40,3 +40,9 @@ fn the_limit_key_overrides_the_default_and_the_minimums_are_paired() {
     let kind = object("[TEST]\nDebrisTypes=TIRE\nDebrisMaximums=1\nDebrisTypes.Limit=yes\n");
     assert_eq!(kind.debris_types_limit, Some(true));
 }
+
+#[test]
+fn debris_minimums_skip_invalid_tokens_and_accept_hexadecimal_values() {
+    let kind = object("[TEST]\nDebrisMinimums=2,invalid,0Ah\n");
+    assert_eq!(kind.debris_minimums, [2, 10]);
+}

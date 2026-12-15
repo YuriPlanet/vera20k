@@ -271,7 +271,10 @@ impl VoxelAnimType {
                 .read_phobos_nullable_bool("Warhead.Detonate", None)
                 .unwrap_or(false);
             out.wake_anims = read_anim_name_list(section, "WakeAnim").unwrap_or_default();
-            out.splash_anims = read_anim_name_list(section, "SplashAnims");
+            out.splash_anims = match section.read_name("SplashAnims", 0x800) {
+                Some(value) if value.eq_ignore_ascii_case("<default>") => None,
+                _ => read_anim_name_list(section, "SplashAnims"),
+            };
             out.splash_anims_pick_random = section
                 .read_phobos_nullable_bool("SplashAnims.PickRandom", None)
                 .unwrap_or(false);
@@ -492,5 +495,11 @@ mod tests {
         let vat = VoxelAnimType::from_ini_section("NONE", ini.section("NONE").unwrap());
         assert!(vat.wake_anims.is_empty());
         assert_eq!(vat.splash_anims.as_deref(), Some([].as_slice()));
+
+        for value in ["", "<DeFaUlT>"] {
+            let ini = section(&format!("[RESET]\nDuration=75\nSplashAnims={value}\n"));
+            let vat = VoxelAnimType::from_ini_section("RESET", ini.section("RESET").unwrap());
+            assert!(vat.splash_anims.is_none(), "use the global list for {value:?}");
+        }
     }
 }

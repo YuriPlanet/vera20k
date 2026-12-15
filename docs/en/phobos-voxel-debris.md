@@ -90,17 +90,18 @@ are random, the game picks the splash first and plays the wake first.
   A name with no `[AnimTypes]` entry is dropped at load, so the draw runs only
   over the names that resolved. An empty list keeps the stock rule:
   `[General] Wake=` for a non-meteor, nothing for a meteor.
-- `SplashAnims=` replaces `[CombatDamage] SplashList=` as the splash source:
-  authoring the key — even as an empty list — replaces the fallback whole (an
-  empty list plays nothing), and only an absent key falls back. The pick is the
+- `SplashAnims=` replaces `[CombatDamage] SplashList=`. Use `SplashAnims=none`
+  to suppress splashes. A missing or blank value keeps the global list and
+  `SplashAnims=<default>` restores it. The pick is the
   first entry on water and the last for a meteor, counted over the resolved
   names. `SplashAnims.PickRandom=yes` draws over the list that applies.
 - `ExplodeOnWater=yes` skips the wake and the splash. The piece runs its dry
   expiry instead: the warhead, then `ExpireAnim=`, at the same coordinate.
 
-The wake, the splash and `ExpireAnim=` are all created with the piece's owner
-house (Phobos' `SetAnimOwnerHouseKind`), so a remapped animation takes its
-house's colours.
+The wake, splash and `ExpireAnim=` inherit the piece's owner house. The
+additional `CreateUnit.Owner` and `MakeInfantryOwner` choices and custom
+remapping are not implemented for these effects. SHP fallback debris still
+uses the stock height offset and carries no owner.
 
 `none` and `<none>` tokens are dropped, so a list written as `WakeAnim=none`
 is empty and keeps the stock fallback; an absent key leaves the list empty too.

@@ -116,8 +116,11 @@ impl ObjectType {
             section.read_int_list("DebrisMaximums")
         }
         .unwrap_or_default();
-        let debris_minimums: Vec<i32> =
-            phobos_read(|| section.read_int_list("DebrisMinimums").unwrap_or_default());
+        let debris_minimums = phobos_read(|| {
+            section
+                .read_phobos_int_list("DebrisMinimums")
+                .unwrap_or_default()
+        });
         let debris_types_limit =
             phobos_read(|| section.read_phobos_nullable_bool("DebrisTypes.Limit", None));
         if category == ObjectCategory::Aircraft {

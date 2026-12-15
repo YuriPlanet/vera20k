@@ -53,10 +53,10 @@ VERA20k 根据存档中的剩余寿命计算尾迹间隔。流星的初始寿命
 碎片落在低于甲板的水面时会先播放尾迹、再播放水花，两者都用碎片自己的坐标，不做高度偏移。如果两者都随机选取，则先抽取水花，再抽取尾迹，播放顺序仍是尾迹在前。
 
 - `WakeAnim=` 给出尾迹候选列表：随机取一项（`RandomRanged(0, len - 1)`，只有一项时不消耗随机数），流星同样生效。没有 `[AnimTypes]` 条目的名字在读表时就丢弃，抽取只在能解析的项之间进行；列表为空时沿用原版规则：非流星取 `[General] Wake=`，流星不播放。
-- `SplashAnims=` 替代 `[CombatDamage] SplashList=` 作为水花来源：写入该键——哪怕是空列表——都会整体取代回退列表（空列表即不播放），只有键缺失才回退。选择规则是水面取第一项、流星取最后一项，同样只在能解析的项之间计数。`SplashAnims.PickRandom=yes` 时在生效列表内随机。
+- `SplashAnims=` 替代 `[CombatDamage] SplashList=` 作为水花来源：设为 `none` 可禁用水花。省略该键或留空时沿用全局列表，设为 `<default>` 可恢复全局列表。选择规则是水面取第一项、流星取最后一项，同样只在能解析的项之间计数。`SplashAnims.PickRandom=yes` 时在生效列表内随机。
 - `ExplodeOnWater=yes` 完全跳过尾迹与水花，改为执行陆地上的到期流程：先是弹头，再是 `ExpireAnim=`，坐标不变。
 
-尾迹、水花与 `ExpireAnim=` 都以碎片的所属方创建（Phobos 的 `SetAnimOwnerHouseKind`），所以带阵营配色的动画按所属方取色。
+尾迹、水花与 `ExpireAnim=` 继承碎片的所属方。这些效果暂不支持 `CreateUnit.Owner`、`MakeInfantryOwner` 和自定义阵营配色。回退到 SHP 碎片时仍沿用原版高度偏移，且不设置所属方。
 
 `none` 与 `<none>` 这类标记会被丢弃，所以写成 `WakeAnim=none` 的列表为空，仍走原版回退；键缺失时列表同样为空。
 
