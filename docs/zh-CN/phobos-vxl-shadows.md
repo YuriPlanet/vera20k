@@ -25,13 +25,13 @@ VoxelLightSource=                 ; 浮点 x,y,z，默认原版光源
 TurretShadow=                     ; 布尔，默认继承 DrawTurretShadow
 ShadowIndices=                    ; 整数列表，体素截面索引
 ShadowIndex.Frame=0               ; 整数，默认 0
-ShadowIndices.Frame=              ; 整数列表，默认 -1（当前显示的帧）
+ShadowIndices.Frame=              ; 整数列表，默认 -1（绘制这一帧的机身帧）
 ShadowSizeCharacteristicHeight=   ; 可空整数，默认该类型自身的高度
 ```
 
-`TurretShadow` 会把炮塔与炮管各自的模板阴影画在车身阴影旁，取样关键帧与不透明层一致：炮塔用自身朝向，炮管用炮塔朝向加俯仰。ART 键覆盖全局开关，Phobos 关闭时两者都不生效。
+`TurretShadow` 会把炮塔与炮管各自的模板阴影画在车身阴影旁，朝向来自身的不透明层：炮塔用自身朝向，炮管也用炮塔朝向，且不随炮管抬起，因为模板铺在地面平面上。ART 键覆盖全局开关，Phobos 关闭时两者都不生效。
 
-`ShadowIndices` 用列出的截面取代单个 `ShadowIndex=`；每一项对应的 `ShadowIndices.Frame=` 选取它的 HVA 帧（默认 `-1` 表示当前显示帧）。`ShadowIndex.Frame` 调整单截面路径的帧，原版固定为 0。各截面的模板会按裁剪框的并集合成一张精灵图，这正是原版模板缓冲所在的空间。
+`ShadowIndices` 用列出的截面取代单个 `ShadowIndex=`；每一项对应的 `ShadowIndices.Frame=` 选取它的 HVA 帧（默认 `-1` 表示取绘制这一帧的机身帧，载具的模板键不带机身帧，因此为第 0 帧）。`ShadowIndex.Frame` 调整单截面路径的帧，原版固定为 0。各截面的模板会按裁剪框的并集合成一张精灵图，这正是原版模板缓冲所在的空间。
 
 `AirShadowBaseScale` 取代原版空军阴影调用方乘进观察矩阵的 `0.5`。开启 `HeightShadowScaling=yes` 时改用
 `Max(AirShadowBaseScale ^ (高度 / 特征高度), MinScale)`，特征高度取 `ShadowSizeCharacteristicHeight=`，否则取该类型的 `JumpjetHeight=`/`FlightLevel=`。Phobos 在基准值不小于 0.98 时关闭这条按高度缩放的路径。
@@ -55,10 +55,12 @@ ShadowSizeCharacteristicHeight=   ; 可空整数，默认该类型自身的高�
 ## 残差
 
 - `TurretShadow` 把炮塔与炮管模板追加在车身阴影旁。Phobos 在原版 `UseTurretShadow` 字节置位时改为取代车身阴影；VERA 没有该字节，因此只走追加这条路。
-- `ShadowIndices` 最多保留八项，即每个模型记录的内联容量；更长的列表只画前八个截面。
+- `ShadowIndices.Frame=-1`（默认）取绘制这一帧的机身帧，但地面载具的阴影缓存键不携带机身帧（原版为 0），因此这类单位的模板始终取自 HVA 第 0 帧；飞机的阴影键带机身帧，模板会随动画帧变化。
+- `ShadowIndices` 最多保留八项，即每个模型记录的内联容量；更长的列表只画前八个截面。多截面模板先合成为一张精灵，机身遮罩（`mask_body`）按第一个截面的中心裁切整张合成图；Phobos 只对 `ShadowIndex=` 的那一个截面套遮罩。
 - 高度公式使用 `powf`，Phobos 使用 Padé 近似；在零售高度区间内两者相差约 1e-3。
-- 高度缩放发生在图集烘焙时的投影四边形上；高度逐帧变化（如喷气载具）时由绘制期缩放已烘焙的精灵。结果是模板的最近邻缩放，而不是按缩放后尺寸重新栅格。
+- 高度缩放发生在图集烘焙时的投影四边形上；高度逐帧变化（如喷气载具）时由绘制期缩放已烘焙的精灵。结果是模板的最近邻缩放，而不是按缩放后尺寸重新栅格；被遮罩的喷气载具阴影仍按未缩放的模板中心采样机身遮罩，Phobos 会随缩放后的矩阵取样。
 - `ShadowSizeCharacteristicHeight` 只取代 `JumpjetHeight=`/`FlightLevel=`；Phobos 同时读取的 `CruiseHeight` 分支仍用类型自身值。
-- 炮塔模板只为地面载具绘制：抬升/喷气路径、建筑与飞机仍只有车身阴影。
+- 炮塔模板只为地面载具绘制：抬升/喷气路径、建筑与飞机仍只有车身阴影。模板先按图层烘焙进图集，因此开启后该机型的图集会多出一份炮塔/炮管模板；炮管模板只按水平俯仰烘焙一次，因为模板落在地面平面上，不随炮管抬起。
+- 声明式模型（`model_units` 的 `ModelShadowDraw`）的阴影仍走原版半观察者与 `ModelDraw`，`AirShadowBaseScale=`/`HeightShadowScaling=` 尚未覆盖这条路径。
 - `VoxelLightSource`/`UseFixedVoxelLighting` 已接入单位与建筑的体素图集；弹丸与体素动画仍用原版光源。
 - 仅当 `TurretShadow`/`VoxelLightSource` 等键写进游戏实际加载的 ART 文件时才能单独选中 Phobos：开关通过与 `IsAnimDelayedBurst` 并列的 ART 扫描记录它们。

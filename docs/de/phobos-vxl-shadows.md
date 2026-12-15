@@ -34,14 +34,15 @@ ShadowSizeCharacteristicHeight=   ; Nullable Int, Standard die eigene Höhe
 ```
 
 `TurretShadow` legt die eigene Schablone des Turms und des Rohrs neben den
-Körperschatten, verschlüsselt wie ihre undurchsichtigen Schichten: der Turm in
-seiner Ausrichtung, das Rohr in Turmausrichtung und mit seiner Erhöhung. Der
-ART-Schlüssel überschreibt den globalen Schalter; ohne Phobos gilt keiner von
-beiden.
+Körperschatten, in der Ausrichtung ihrer undurchsichtigen Schichten: der Turm in
+seiner eigenen, das Rohr in Turmausrichtung und waagerecht, weil eine Schablone
+auf der Bodenebene liegt und nicht mit dem Rohr steigt. Der ART-Schlüssel
+überschreibt den globalen Schalter; ohne Phobos gilt keiner von beiden.
 
 `ShadowIndices` ersetzt den einzelnen `ShadowIndex=`-Abschnitt durch die
 gelisteten; der zugehörige `ShadowIndices.Frame=`-Eintrag wählt seinen
-HVA-Frame (`-1`, der Standard, ist der Frame, den der Körper gerade zeigt).
+HVA-Frame (`-1`, der Standard, ist der Frame, für den der Schatten gezeichnet
+wird, bei einem Fahrzeug ohne Körperframe im Schlüssel also Frame 0).
 `ShadowIndex.Frame` verschiebt den Frame des einzelnen Abschnitts, den das
 Original bei 0 lässt. Die Schablonen aller Abschnitte werden über der Vereinigung
 ihrer Ausschnitte zu einem Sprite zusammengesetzt — genau der Raum, den der
@@ -96,18 +97,35 @@ Lichtvektor an der `0x00753D86`-Push-Stelle und ergänzt die Turmschablonen übe
 - `TurretShadow` hängt die Turm- und Rohrschablonen neben den Körperschatten.
   Phobos ersetzt den Körperschatten, wenn das originale `UseTurretShadow`-Byte
   gesetzt ist; VERA hat dieses Byte nicht und spielt nur den Anhänge-Pfad.
+- `ShadowIndices.Frame=-1` (die Vorgabe) nimmt den Frame, für den der Schatten
+  gezeichnet wird; der Schatten-Cache-Schlüssel eines Bodenfahrzeugs trägt
+  aber keinen Körperframe (der originale), also liest derartige Einheiten immer
+  HVA-Frame null; ein Luftfahrzeugschlüssel trägt den Körperframe, dort folgt
+  die Schablone der Animation.
 - `ShadowIndices` behält höchstens acht Einträge, die Inline-Kapazität eines
-  Modellrecords. Eine längere Liste zeichnet ihre ersten acht Abschnitte.
+  Modellrecords. Eine längere Liste zeichnet ihre ersten acht Abschnitte. Eine
+  Schablone aus mehreren Abschnitten wird zuerst zu einem Sprite zusammengesetzt,
+  und die Körpermaskierung schneidet dieses Gesamtbild um die Mitte des ersten
+  Abschnitts; Phobos maskiert nur den Abschnitt, der `ShadowIndex=` entspricht.
 - Die Höhenformel nutzt `powf`, Phobos eine Padé-Näherung; über den
   Einzelhandels-Höhenbereich liegen beide etwa 1e-3 auseinander.
 - Die Höhenskalierung skaliert das projizierte Viereck beim Einbacken in den
   Atlas; bei einer Höhe, die sich pro Frame ändert (Jumpjet), skaliert das
   Zeichnen das gebackene Sprite. Das ergibt eine Nächster-Nachbar-Skalierung der
-  Schablone, kein neues Raster in der skalierten Größe.
+  Schablone, kein neues Raster in der skalierten Größe. Ein maskierter
+  Jumpjet-Schatten tastet die Körpermaskierung weiterhin an der Mitte der
+  gebackenen Schablone ab; Phobos tastet sie über die skalierte Matrix ab.
 - `ShadowSizeCharacteristicHeight` ersetzt nur `JumpjetHeight=`/`FlightLevel=`;
   der `CruiseHeight`-Zweig, den Phobos ebenfalls liest, bleibt beim Typwert.
 - Turmschablonen zeichnen nur Bodenfahrzeuge: der abgehobene/Jumpjet-Pfad,
-  Gebäude und Luftfahrzeuge behalten ihren Körperschatten allein.
+  Gebäude und Luftfahrzeuge behalten ihren Körperschatten allein. Sie werden je
+  Ebene in den Atlas eingebacken, die Taste fügt dem Atlas des Typs also eine
+  Turm- und eine Rohrschablone hinzu; die Rohrschablone wird einmal bei
+  waagerechtem Rohr gebacken, weil eine Schablone auf der Bodenebene liegt und
+  nicht mit dem Rohr steigt.
+- Der Schatten eines deklarierten Modells (`ModelShadowDraw` in `model_units`)
+  zeichnet weiter über `ModelDraw` mit dem nativen halben Betrachter;
+  `AirShadowBaseScale=`/`HeightShadowScaling=` erreichen diesen Pfad nicht.
 - `VoxelLightSource`/`UseFixedVoxelLighting` erreichen den Voxelatlas von
   Einheiten und Gebäuden. Geschosse und Voxelanimationen schattieren weiterhin
   mit dem nativen Licht.

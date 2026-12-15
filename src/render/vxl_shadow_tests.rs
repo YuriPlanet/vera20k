@@ -492,4 +492,80 @@ fn a_section_frame_selects_the_hva_transform() {
         )
         .is_none()
     );
+    // `ShadowIndices.Frame=-1` is `None`: it samples the frame the shadow is
+    // drawn for, so the params' frame reaches the HVA lookup too.
+    let body_frame = VxlRenderParams { frame: 1, ..params };
+    assert!(
+        render_sections(
+            &vxl,
+            Some(&hva),
+            &body_frame,
+            &[ShadowSection {
+                index: 0,
+                frame: None,
+            }],
+            1.0,
+        )
+        .is_none(),
+        "a -1 frame follows the drawn frame into the HVA"
+    );
+    assert!(
+        render_sections(
+            &vxl,
+            Some(&hva),
+            &params,
+            &[ShadowSection {
+                index: 0,
+                frame: None,
+            }],
+            1.0,
+        )
+        .is_some(),
+        "frame zero exists, so the default resolves"
+    );
+}
+
+/// A mod's `ShadowIndices=` can name a section the VXL does not have; that
+/// entry draws nothing without erasing the shadows the other entries give.
+#[test]
+fn a_missing_section_does_not_erase_the_others() {
+    let fixture: Value = serde_json::from_str(crate::test_fixture::text(
+        "tools/voxel_oracle/shadow_fixtures.json",
+    ))
+    .unwrap();
+    let vxl = VxlFile::from_bytes(&bytes(fixture["vxl"].as_str().unwrap())).unwrap();
+    let hva = HvaFile::from_bytes(&bytes(fixture["hva"].as_str().unwrap())).unwrap();
+    let params = VxlRenderParams {
+        facing: 64,
+        ..Default::default()
+    };
+    let only =
+        render_sections(&vxl, Some(&hva), &params, &[ShadowSection::single(0)], 1.0).unwrap();
+    let with_missing = render_sections(
+        &vxl,
+        Some(&hva),
+        &params,
+        &[ShadowSection::single(0), ShadowSection::single(9)],
+        1.0,
+    )
+    .unwrap();
+    assert_eq!(only.palette_indices, with_missing.palette_indices);
+    assert_eq!(
+        [
+            only.offset_x,
+            only.offset_y,
+            only.width as f32,
+            only.height as f32
+        ],
+        [
+            with_missing.offset_x,
+            with_missing.offset_y,
+            with_missing.width as f32,
+            with_missing.height as f32
+        ]
+    );
+    assert!(
+        render_sections(&vxl, Some(&hva), &params, &[ShadowSection::single(9)], 1.0,).is_none(),
+        "a list of nothing but missing sections has no shadow"
+    );
 }

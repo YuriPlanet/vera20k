@@ -311,8 +311,14 @@ pub fn seed_layers_for(
         layers.push((VxlLayer::Body, 0));
     }
     // Phobos `TurretShadow=`: the turret and barrel stencils are baked beside
-    // the body shadow, keyed like their opaque layers.
-    let turret_shadow = rules.is_some_and(|rules| rules.phobos_turret_shadow(type_id));
+    // the body shadow, keyed like their opaque layers. Only ground vehicles
+    // draw them, so only they pay for the extra atlas sprites.
+    let turret_shadow = rules.is_some_and(|rules| {
+        rules.phobos_turret_shadow(type_id)
+            && rules
+                .object(type_id)
+                .is_some_and(|object| object.category == ObjectCategory::Vehicle)
+    });
     let count = indexed_turret_count(type_id, rules);
     if count > 0 {
         for i in 0..model.indexed_count() {

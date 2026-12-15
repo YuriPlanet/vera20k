@@ -1010,7 +1010,9 @@ fn insert_unit_layer_keys(
 ) {
     let (step, buckets) = facing_config_for_layer(layer);
     let slope_range = if is_ground_vehicle { 0..=16 } else { 0..=0 };
-    let pitches: &[i8] = if matches!(layer, VxlLayer::Barrel | VxlLayer::BarrelShadow) {
+    // A stencil is drawn on the ground plane, so a barrel shadow is the same
+    // sprite at every gun pitch; only the opaque barrel needs the pitch steps.
+    let pitches: &[i8] = if matches!(layer, VxlLayer::Barrel) {
         barrel_pitches
     } else {
         &[0]
@@ -1442,11 +1444,11 @@ impl ShadowModel {
         let phobos = rules.phobos();
         // `ShadowIndices=` replaces the single `ShadowIndex=` section list;
         // `ShadowIndex.Frame=` (default 0) and each `ShadowIndices.Frame=`
-        // (default -1, the body's frame) pick the HVA frame per section.
+        // (default -1: the frame the shadow is drawn for) pick the HVA frame
+        // per section.
         let index = object.voxel_shadow_index();
-        let mut sections = [crate::render::vxl_raster::shadow::ShadowSection::single(
-            index,
-        ); MAX_SHADOW_SECTIONS];
+        let mut sections =
+            [crate::render::vxl_raster::shadow::ShadowSection::single(index); MAX_SHADOW_SECTIONS];
         let mut section_count = 1usize;
         if phobos && let Some(art) = art {
             if art.phobos_shadow_indices.is_empty() {
@@ -1566,10 +1568,9 @@ impl UnitModel {
             guns,
             shadow: rules.and_then(|rules| ShadowModel::for_type(rules, type_id)),
             use_buffer,
-            light: rules.map_or_else(
-                crate::render::vxl_normals::VxlLight::default,
-                |rules| crate::render::vxl_normals::VxlLight::for_visuals(rules.phobos_visuals),
-            ),
+            light: rules.map_or_else(crate::render::vxl_normals::VxlLight::default, |rules| {
+                crate::render::vxl_normals::VxlLight::for_visuals(rules.phobos_visuals)
+            }),
         })
     }
 
@@ -1657,8 +1658,7 @@ impl UnitModel {
     ) -> Option<(VxlSprite, Option<[i32; 4]>)> {
         let (turret, barrel) = self.gun_parts(key.turret_index);
         if (matches!(key.layer, VxlLayer::Turret | VxlLayer::TurretShadow) && turret.is_none())
-            || (matches!(key.layer, VxlLayer::Barrel | VxlLayer::BarrelShadow)
-                && barrel.is_none())
+            || (matches!(key.layer, VxlLayer::Barrel | VxlLayer::BarrelShadow) && barrel.is_none())
         {
             return None;
         }
@@ -1684,9 +1684,10 @@ impl UnitModel {
             && let Some(body) = &self.body
         {
             let shadow_params = VxlRenderParams {
-                // Only the fallback for a `ShadowIndices.Frame=-1` section:
-                // each section's own frame reaches the HVA lookup, and the
-                // stock single section carries frame 0.
+                // The frame a `ShadowIndices.Frame=-1` section uses: the
+                // body frame this stencil is keyed at (an aircraft's), or
+                // zero for a unit, whose shadow key carries no body frame
+                // and whose native stencil always sampled frame zero.
                 frame: key.frame,
                 ..params.clone()
             };

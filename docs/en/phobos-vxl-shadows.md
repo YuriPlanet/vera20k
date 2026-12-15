@@ -33,13 +33,15 @@ ShadowSizeCharacteristicHeight=   ; nullable int, default the type's own height
 ```
 
 `TurretShadow` puts the turret's and the barrel's own stencil beside the body
-shadow, keyed like their opaque layers: the turret at its facing, the barrel at
-the turret's facing and its pitch. The ART key overrides the global switch, and
-neither applies with Phobos off.
+shadow, at their opaque layers' facing: the turret at its own, the barrel at the
+turret's and level, because a stencil lies on the ground plane and does not rise
+with the gun. The ART key overrides the global switch, and neither applies with
+Phobos off.
 
 `ShadowIndices` replaces the single `ShadowIndex=` section with the listed
 ones; each entry's `ShadowIndices.Frame=` picks its HVA frame (`-1`, the
-default, is the frame the body shows). `ShadowIndex.Frame` moves the single
+default, is the frame the shadow is drawn for, which is frame 0 for a vehicle
+whose key carries no body frame). `ShadowIndex.Frame` moves the single
 section's frame, which stock leaves at 0. Every section's stencil is composed
 into one sprite over the union of their crops, which is what the native stencil
 buffer already holds.
@@ -93,19 +95,34 @@ at the `0x00753D86` push, and adds the turret stencil draws through
 - `TurretShadow` appends the turret and barrel stencils beside the body shadow.
   Phobos replaces the body shadow when the stock `UseTurretShadow` byte is set;
   VERA has no such byte, so the append path is the only one it plays.
+- `ShadowIndices.Frame=-1` (the default) takes the frame the shadow is drawn
+  for, but a ground vehicle's shadow cache key carries no body frame (the
+  native one), so such units always sample HVA frame zero; an aircraft's key
+  does carry the body frame, so its stencil follows the animation.
 - `ShadowIndices` keeps at most eight entries, the inline capacity of a
-  per-model record. A longer list draws its first eight sections.
+  per-model record. A longer list draws its first eight sections. A
+  multi-section stencil becomes one sprite first, and the body mask cuts that
+  composite around the first section's centre; Phobos masks only the section
+  that equals `ShadowIndex=`.
 - The height formula uses `powf`; Phobos evaluates a Padé approximation. The
   two agree to about 1e-3 over the retail height range.
 - Height scaling resizes the baked stencil's projected quad when the atlas
   bakes it, and the draw rescales the sprite for a height that changes per
   frame (a jumpjet's). The result is a nearest-neighbour resize of the stencil,
-  not a re-raster at the scaled size.
+  not a re-raster at the scaled size. A masked jumpjet shadow still samples the
+  body mask at the baked stencil's centre; Phobos samples it through the scaled
+  matrix.
 - `ShadowSizeCharacteristicHeight` replaces `JumpjetHeight=`/`FlightLevel=`
   only; the `CruiseHeight` arm Phobos also reads stays with the type's own
   value.
 - Turret stencils are drawn for ground vehicles only: the lifted/jumpjet path,
-  buildings and aircraft keep their body shadow alone.
+  buildings and aircraft keep their body shadow alone. They are baked into the
+  atlas per layer, so enabling the key adds a turret and barrel stencil to that
+  type's atlas; the barrel stencil bakes once, at the level pitch, because a
+  stencil lies on the ground plane and does not rise with the gun.
+- A declared model's shadow (`ModelShadowDraw` in `model_units`) still draws
+  through `ModelDraw` with the native half viewer;
+  `AirShadowBaseScale=`/`HeightShadowScaling=` do not reach that path.
 - `VoxelLightSource`/`UseFixedVoxelLighting` reach the unit and building voxel
   atlas. Projectile and voxel-animation draws still shade with the native
   light.

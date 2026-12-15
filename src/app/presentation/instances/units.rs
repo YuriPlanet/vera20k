@@ -2779,8 +2779,9 @@ fn locomotor_shadow_uncached(
 }
 
 /// Phobos `DrawTurretShadow=`/`TurretShadow=`: the turret and barrel stencils
-/// a ground unit draws beside its body shadow, at the turret's own facing and
-/// the barrel's pitch, offset by the turret's screen shift from the hull.
+/// a ground unit draws beside its body shadow, at the turret's own facing (the
+/// barrel level: a stencil lies on the ground plane), offset by the turret's
+/// screen shift from the hull.
 struct TurretShadowKeys {
     turret: UnitSpriteKey,
     barrel: UnitSpriteKey,
@@ -2804,6 +2805,10 @@ impl TurretShadowKeys {
             },
             barrel: UnitSpriteKey {
                 layer: VxlLayer::BarrelShadow,
+                // `753F90` flattens a stencil onto the ground plane: the
+                // barrel shadow does not tilt with the gun, so it is baked
+                // and looked up at the level pitch only.
+                barrel_pitch: 0,
                 ..barrel_key.clone()
             },
             offset,

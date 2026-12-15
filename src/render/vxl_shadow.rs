@@ -11,11 +11,7 @@ use crate::util::native_affine::{ftol, load, matrix_product, store, transform_po
 use crate::util::native_x87::X87Chop53 as Fpu;
 
 pub fn supported(vxl: &VxlFile, params: &VxlRenderParams) -> bool {
-    params.scale == 1.0
-        && params.frame == 0
-        && params.slope_type < 17
-        && params.slope_blend.is_none()
-        && !vxl.limbs.is_empty()
+    raster_gate(params) && params.frame == 0 && !vxl.limbs.is_empty()
 }
 
 /// One VXL section whose stencil belongs to a shadow.
@@ -27,8 +23,10 @@ pub fn supported(vxl: &VxlFile, params: &VxlRenderParams) -> bool {
 pub struct ShadowSection {
     /// The section (VXL limb) index the stencil samples.
     pub index: i32,
-    /// The HVA frame, or `None` for the frame the body currently shows
-    /// (`ShadowIndices.Frame=-1`, the Phobos default).
+    /// The HVA frame, or `None` for the frame the shadow is baked for: the
+    /// body's frame where its cache key carries one (an aircraft's), and frame
+    /// zero for a unit's, which is what the native shadow sampled.
+    /// `ShadowIndices.Frame=-1`, the Phobos default, is `None`.
     pub frame: Option<u32>,
 }
 
@@ -78,20 +76,41 @@ pub fn render_sections(
     sections: &[ShadowSection],
     scale: f32,
 ) -> Option<VxlSprite> {
-    if params.scale != 1.0 || params.slope_type >= 17 || params.slope_blend.is_some() {
+    if !raster_gate(params) {
         return None;
     }
     let mut composed: Option<VxlSprite> = None;
     for section in sections {
-        let matrix = draw_matrix(vxl, hva, params, section.index, section.frame)?;
-        let raster = prepare_matrix(vxl, matrix, section.index, scale)?;
-        let sprite = render_raster(vxl, &raster)?;
+        // A mod's `ShadowIndices=` may name a section the VXL does not have.
+        // Outside data must not erase the shadows it does have, so an entry
+        // that cannot be drawn is skipped.
+        let Some(matrix) = draw_matrix(
+            vxl,
+            hva,
+            params,
+            section.index,
+            section.frame.or(Some(params.frame)),
+        ) else {
+            continue;
+        };
+        let Some(raster) = prepare_matrix(vxl, matrix, section.index, scale) else {
+            continue;
+        };
+        let Some(sprite) = render_raster(vxl, &raster) else {
+            continue;
+        };
         composed = Some(match composed {
             None => sprite,
             Some(current) => compose(current, sprite)?,
         });
     }
     composed
+}
+
+/// What the stencil rasteriser needs from the draw state, shared by
+/// [`supported`] and [`render_sections`] so the two gates cannot drift apart.
+fn raster_gate(params: &VxlRenderParams) -> bool {
+    params.scale == 1.0 && params.slope_type < 17 && params.slope_blend.is_none()
 }
 
 /// Union of two stencil sprites, in the 256-buffer coordinates their offsets
@@ -113,7 +132,8 @@ fn compose(mut left: VxlSprite, right: VxlSprite) -> Option<VxlSprite> {
                 if sprite.palette_indices[source] == 0 {
                     continue;
                 }
-                let target = ((oy - y + row) as usize) * (width as usize) + (ox - x + column) as usize;
+                let target =
+                    ((oy - y + row) as usize) * (width as usize) + (ox - x + column) as usize;
                 pixels[target] = 1;
             }
         }
@@ -338,10 +358,7 @@ pub fn render_matrix(
     shadow_index: i32,
     scale: f32,
 ) -> Option<VxlSprite> {
-    render_raster(
-        vxl,
-        &prepare_matrix(vxl, matrix, shadow_index, scale)?,
-    )
+    render_raster(vxl, &prepare_matrix(vxl, matrix, shadow_index, scale)?)
 }
 
 /// [`render_matrix`] as an image for the GPU raster.

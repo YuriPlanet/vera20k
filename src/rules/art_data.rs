@@ -482,7 +482,8 @@ pub struct ArtEntry {
     pub phobos_shadow_index_frame: i32,
     /// Phobos `ShadowIndices.Frame=` (TechnoType ART): the HVA frame per
     /// `ShadowIndices=` entry, in order. A missing entry, or -1, samples the
-    /// frame the body currently shows.
+    /// frame the shadow is drawn for: the body's on an aircraft, and frame
+    /// zero on a unit, whose stencil the native draw always sampled at zero.
     pub phobos_shadow_indices_frames: Vec<i32>,
     /// Phobos `ShadowSizeCharacteristicHeight=` (TechnoType ART): the flight
     /// height `[AudioVisual] HeightShadowScaling` divides by, in place of the
