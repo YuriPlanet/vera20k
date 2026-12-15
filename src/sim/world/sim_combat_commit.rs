@@ -404,16 +404,32 @@ impl Simulation {
             // The receiver already committed these inline before returning.
             damage_events: _,
             remove_attack: _,
-            spawn_target_updates: _,
-            drain_links: _,
+            spawn_target_updates,
+            drain_links,
         } = emit;
+        let finished_run = run.finish();
+        if !effects.despawned_ids.is_empty()
+            || !effects.immediate_uninit_ids.is_empty()
+            || effects.structure_destroyed
+            || effects.bridge_state_changed
+            || !effects.explosion_effects.is_empty()
+            || !pings.is_empty()
+            || !finished_run.is_empty()
+            || !spawn_target_updates.is_empty()
+            || !drain_links.is_empty()
+        {
+            self.fire_answers.note_visit_cross_write();
+        }
         let receipt = damage_consequences::DamageConsequences::live_fire(
             effects,
             pings,
-            run.finish(),
+            finished_run,
             fire_events,
         )
         .commit(self, rules, frame_effects);
+        if receipt.structure_destroyed || receipt.bridge_state_changed {
+            self.fire_answers.note_visit_cross_write();
+        }
         #[cfg(any(test, feature = "test-support"))]
         if let Some(id) = observed_direct {
             crate::sim::combat::receiver_fixture::observe_fire_visit(self, id, "return");

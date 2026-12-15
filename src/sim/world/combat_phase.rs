@@ -181,6 +181,8 @@ impl Simulation {
         // only its own decision reads, and a pure Gattling has none
         // this pass.
         self.substrate.entities.begin_pass();
+        self.fire_answers
+            .begin_phase3(self.substrate.entities.slot_len());
         if object_ctx.effects.has_sound_boundary() {
             for index in changes.looping_sounds() {
                 let MoveCandidate {

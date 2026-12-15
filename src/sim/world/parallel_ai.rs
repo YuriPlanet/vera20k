@@ -50,10 +50,14 @@ use crate::sim::world::idle_sleep::{IdleSleep, infantry_disturbed, power_note};
 use crate::sim::world::planning::PlanningState;
 #[cfg(debug_assertions)]
 use crate::sim::world::quiet_units::check_quiet;
-use crate::sim::world::steady_ai::{passive_block_due, steady_candidate, steady_visit_acts};
+use crate::sim::game_entity::GameEntity;
+use crate::sim::world::steady_ai::{
+    LOCAL_TICK_FIRING_COUNTER, LOCAL_TICK_FLASHING, LOCAL_TICK_ROCKING, LOCAL_TICK_VOXEL_RECOIL,
+    SteadyOrLocalTicks, passive_block_due, steady_candidate_or_local_ticks, steady_visit_acts,
+};
 use crate::sim::world::techno_ai::{
-    AdmissionScan, PassiveScanWorld, ScanBatch, SteadyHandler, commit_empty_passive_scan,
-    passive_scan_finds_nothing, steady_due_handler,
+    AdmissionScan, PlannedPassiveScan, ScanBatch, SteadyHandler, area_guard_rate_epilogue,
+    commit_planned_passive_scan, plan_passive_scan, steady_due_handler,
 };
 use crate::sim::world::turn_streams::{enter_turn_stream, leave_turn_stream};
 
@@ -202,11 +206,16 @@ pub(super) enum PreMovePlan {
         /// non-dispatch frames, where `steady_visit_acts` checked illegal /
         /// allied / reach drops against it).
         watch_target_id: Option<u64>,
-        /// Its passive block is due and its scan finds nothing
-        /// ([`passive_scan_finds_nothing`]): the commit takes the pass's
-        /// answer, stamps, draws the jitter after any cadence and arms the
-        /// targeting timer, as the visit would.
-        passive_scan: bool,
+        /// Dense slot of `watch_target_id` captured on the Phase 1 worker so
+        /// `try_commit_pure_steady_foot` validates the target in O(1) without
+        /// hashing `watch_target_id`.
+        watch_target_slot: Option<EntitySlot>,
+        /// Pre-evaluated passive block commit plan (empty batched scan or
+        /// held-target timer re-arm) built on the Phase 1 worker.
+        passive_scan: Option<PlannedPassiveScan>,
+        /// Bitmask of safe local visual ticks (`LOCAL_TICK_*`) for non-steady
+        /// Foots handled via the Phase 1 parallel path (`0` for true steady).
+        local_ticks: u8,
     },
     /// Needs serial Phase 1 execution (`visit_live_object(PreMovement)`).
     Deferred,
@@ -235,7 +244,6 @@ pub(super) fn compute_pre_move_batch(
         )
     })
     .ordered()
-    .map(Visit::expand)
     .collect()
 }
 
@@ -458,7 +466,9 @@ fn compute_pre_move_one(
                         due_handler: SteadyHandler::None,
                         plan_deps,
                         watch_target_id: None,
-                        passive_scan: false,
+                        watch_target_slot: None,
+                        passive_scan: None,
+                        local_ticks: 0,
                     };
                 }
             }
@@ -468,19 +478,21 @@ fn compute_pre_move_one(
         return PreMovePlan::NonEntity;
     };
     let mut cached_object = None;
-    let newly_steady = if already_steady {
-        false
+    let (newly_steady, local_ticks) = if already_steady {
+        (false, 0u8)
     } else {
-        let Some(object) = view.interner.object_type(entity.type_ref(), view.rules) else {
+        let Some(type_handle) = view.interner.type_handle(entity.type_ref(), view.rules) else {
             return PreMovePlan::Deferred;
         };
-        if !steady_candidate(
+        let object = view.rules.object_by_handle(type_handle);
+        match steady_candidate_or_local_ticks(
             view.hidden_occupation,
             view.entities,
             view.slave_managers,
             slot,
             entity,
             object,
+            type_handle,
             view.bombs,
             view.interner,
             view.terrain_objects,
@@ -491,12 +503,18 @@ fn compute_pre_move_one(
             stable_id,
             view.rules,
         ) {
-            return PreMovePlan::Deferred;
+            SteadyOrLocalTicks::Steady => {
+                cached_object = Some(object);
+                (true, 0u8)
+            }
+            SteadyOrLocalTicks::LocalTicks(ticks) => {
+                cached_object = Some(object);
+                (false, ticks)
+            }
+            SteadyOrLocalTicks::Deferred => return PreMovePlan::Deferred,
         }
-        cached_object = Some(object);
-        true
     };
-    let entered_quiet = !newly_steady && view.entities.is_quiet_at(slot);
+    let entered_quiet = already_steady && view.entities.is_quiet_at(slot);
     #[cfg(debug_assertions)]
     if entered_quiet {
         check_quiet(
@@ -513,10 +531,11 @@ fn compute_pre_move_one(
     }
     let ai = view.entities.ai_columns();
     let status = ai.status(slot);
-    // `ai_rests` guarantees alive, not dying, not warping/frozen, and no active
-    // tube for every `already_steady || newly_steady` entity; keep a lightweight
-    // guard only for tests that manually call `set_steady` without `SteadySummary`.
-    if !newly_steady && !view.entities.steady_summary_at(slot).is_valid() {
+    // `ai_rests_core` guarantees alive, not dying, not warping/frozen, and no
+    // active tube for every `newly_steady || local_ticks != 0` entity; keep a
+    // lightweight guard only for tests that manually call `set_steady` without
+    // `SteadySummary`.
+    if already_steady && !view.entities.steady_summary_at(slot).is_valid() {
         if status.is_dying()
             || !status.is_object_alive()
             || (!entered_quiet && (entity.ai_frozen(status) || entity.active_tube().is_some()))
@@ -531,17 +550,25 @@ fn compute_pre_move_one(
             "steady entity {stable_id} violated basic ai_rests gates"
         );
     }
-    // A due handler that only arms the dispatch timer (Move, Guard/Sticky, or
-    // no-op Attack) is planned with the visit; any other due handler sends the
-    // object to the serial walk.
+    // A due handler that only arms the dispatch timer (Move, Guard/Sticky,
+    // no-op Attack, or no-op targeted AreaGuard) is planned with the visit;
+    // any other due handler sends the object to the serial walk.
     let due_handler = if view.entities.mission_handler_due_at(slot, frame) {
         if serial_handler {
-            return PreMovePlan::DeferredFullAi;
+            return if already_steady {
+                PreMovePlan::DeferredFullAi
+            } else {
+                PreMovePlan::Deferred
+            };
         }
         let Some(object) =
             cached_object.or_else(|| view.interner.object_type(entity.type_ref(), view.rules))
         else {
-            return PreMovePlan::DeferredFullAi;
+            return if already_steady {
+                PreMovePlan::DeferredFullAi
+            } else {
+                PreMovePlan::Deferred
+            };
         };
         cached_object = Some(object);
         let Some(handler) = steady_due_handler(
@@ -549,6 +576,7 @@ fn compute_pre_move_one(
             view.occupancy,
             view.entities,
             view.slave_managers,
+            view.miners,
             view.voxel_anims,
             view.interner,
             view.type_tech_levels,
@@ -571,7 +599,11 @@ fn compute_pre_move_one(
             observe_fire_visit,
             approach_oracle_active,
         ) else {
-            return PreMovePlan::DeferredFullAi;
+            return if already_steady {
+                PreMovePlan::DeferredFullAi
+            } else {
+                PreMovePlan::Deferred
+            };
         };
         handler
     } else {
@@ -611,11 +643,16 @@ fn compute_pre_move_one(
         stable_id,
         view.rules,
     ) {
-        return PreMovePlan::DeferredFullAi;
+        return if already_steady {
+            PreMovePlan::DeferredFullAi
+        } else {
+            PreMovePlan::Deferred
+        };
     }
-    // A due passive block whose scan finds nothing is planned with the
-    // visit; any other due block sends the object to the serial walk.
-    let passive_scan = passive_block_due(
+    // A due passive block whose batched scan found nothing or whose held target
+    // stays valid is planned on the worker and committed directly without
+    // re-running the acquisition gate on the main thread.
+    let passive_due = passive_block_due(
         view.occupancy,
         view.entities,
         view.bombs,
@@ -636,17 +673,46 @@ fn compute_pre_move_one(
         stable_id,
         view.rules,
     );
-    if passive_scan
-        && (serial_scan
-            || !passive_scan_finds_nothing(
-                entity,
-                view.entities.attack_target_at(slot),
-                scan,
-                view.rules,
-            ))
-    {
-        return PreMovePlan::DeferredFullAi;
-    }
+    let passive_scan = if passive_due {
+        if serial_scan {
+            return if already_steady {
+                PreMovePlan::DeferredFullAi
+            } else {
+                PreMovePlan::Deferred
+            };
+        }
+        let Some(planned) = plan_passive_scan(
+            view.occupancy,
+            view.entities,
+            view.bombs,
+            view.voxel_anims,
+            view.interner,
+            view.terrain_objects,
+            view.session,
+            view.fog,
+            view.alliances,
+            view.active_wave_links,
+            view.houses,
+            view.resolved_terrain,
+            view.overlay_grid,
+            view.power_states,
+            entity,
+            view.entities.mission_at(slot),
+            view.entities.attack_target_at(slot),
+            view.entities.passive_scan_at(slot),
+            scan,
+            view.rules,
+        ) else {
+            return if already_steady {
+                PreMovePlan::DeferredFullAi
+            } else {
+                PreMovePlan::Deferred
+            };
+        };
+        Some(planned)
+    } else {
+        None
+    };
     if view.rules.ares()
         && ares_foot_firestorm_could_apply(
             view.occupancy,
@@ -710,6 +776,7 @@ fn compute_pre_move_one(
         Some(crate::sim::combat::TargetKind::Entity(tid)) => Some(tid),
         _ => None,
     };
+    let watch_target_slot = watch_target_id.and_then(|tid| view.entities.slot_of(tid));
     let target_check_counted = super::techno_ai::illegal_target_drop_frame(frame) && has_target;
     let object_strength = cached_object
         .or_else(|| view.interner.object_type(entity.type_ref(), view.rules))
@@ -722,7 +789,7 @@ fn compute_pre_move_one(
     let owner_only = watch_target_id.is_some_and(|target| {
         !target_check_counted
             && matches!(due_handler, SteadyHandler::None)
-            && !passive_scan
+            && passive_scan.is_none()
             && !view.rules.ares()
             && mission.queued() == MissionId::NONE
             && entity.passenger_role().transporter().is_none()
@@ -748,8 +815,9 @@ fn compute_pre_move_one(
     // loud object's does.
     let body_frame_before_process = if entered_quiet
         && matches!(due_handler, SteadyHandler::None)
-        && !passive_scan
+        && passive_scan.is_none()
         && !recovers
+        && local_ticks == 0
     {
         None
     } else {
@@ -786,7 +854,9 @@ fn compute_pre_move_one(
         due_handler,
         plan_deps,
         watch_target_id,
+        watch_target_slot,
         passive_scan,
+        local_ticks,
     }
 }
 
@@ -916,18 +986,21 @@ pub(super) fn counted_infantry_candidate(
     })
 }
 
-/// What a `PreMovePlan::SteadyFoot` commit needs for the steps its plan
-/// carries beyond the count: the Scenario stream, whose turn stream for the
-/// object gives their draws, the rules, and for a passive scan the world its
-/// answer is checked against.
+/// What a `PreMovePlan::SteadyFoot` commit needs for steps beyond the counter,
+/// stage clock, and health-estimate recovery: due mission handlers, pre-planned
+/// passive scans, and safe local visual ticks.
 pub(super) struct SteadyTurnCommit<'a> {
     pub(super) scenario_rng: &'a mut SimRng,
     pub(super) turn_streams: bool,
     pub(super) rules: &'a RuleSet,
-    /// The due handler planned for this steady Foot (or `SteadyHandler::None`).
+    pub(super) interner: &'a StringInterner,
+    pub(super) scan_batch: &'a mut Option<ScanBatch>,
+    /// The due handler planned for this Foot (or `SteadyHandler::None`).
     pub(super) due_handler: SteadyHandler,
-    /// The plan carries the due passive block's empty scan.
-    pub(super) passive_scan: Option<PassiveScanWorld<'a>>,
+    /// Pre-evaluated passive scan planned on the Phase 1 worker, if any.
+    pub(super) passive_scan: Option<PlannedPassiveScan>,
+    /// Bitmask of safe local visual ticks (`LOCAL_TICK_*`) for non-steady Foots.
+    pub(super) local_ticks: u8,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -947,13 +1020,15 @@ pub(super) fn try_commit_pure_steady_foot(
     target_check_counted: bool,
     plan_deps: u8,
     watch_target_id: Option<u64>,
+    watch_target_slot: Option<EntitySlot>,
     body_frame_before_process: Option<u32>,
     turn: Option<SteadyTurnCommit<'_>>,
 ) -> Option<MoveCandidate> {
-    if bombs.has_bomb(stable_id) {
+    if !bombs.records().is_empty() && bombs.has_bomb(stable_id) {
         entities.wake(stable_id);
         return None;
     }
+    let local_ticks = turn.as_ref().map_or(0, |t| t.local_ticks);
     // Narrowed world invalidation: only fall back when a world change earlier
     // in this Phase 1 pass could actually alter what this Foot's plan read.
     if invalidation.affects(plan_deps)
@@ -961,7 +1036,10 @@ pub(super) fn try_commit_pure_steady_foot(
         || turn.as_ref().is_some_and(|turn| {
             !turn.turn_streams
                 && (turn.passive_scan.is_some()
-                    || matches!(turn.due_handler, SteadyHandler::Cadence { .. }))
+                    || matches!(
+                        turn.due_handler,
+                        SteadyHandler::Cadence { .. } | SteadyHandler::AreaGuardCadence { .. }
+                    ))
         })
     {
         return None;
@@ -1000,11 +1078,22 @@ pub(super) fn try_commit_pure_steady_foot(
         return None;
     }
     let actual_slot = entities.resolve_slot(Some(slot), stable_id)?;
-    if !entities.is_steady_at(actual_slot) {
-        return None;
+    if local_ticks == 0 {
+        if !entities.is_steady_at(actual_slot) {
+            return None;
+        }
+    } else {
+        let status = entities.status_at(actual_slot);
+        if entities.written_this_pass_at(actual_slot)
+            || !status.is_object_alive()
+            || status.is_dying()
+            || status.in_limbo()
+        {
+            return None;
+        }
     }
     if let Some(tid) = watch_target_id {
-        let target = entities.slot_of(tid)?;
+        let target = entities.resolve_slot(watch_target_slot, tid)?;
         if plan_deps & DEP_TARGET_OWNER_ONLY == 0 && entities.written_this_pass_at(target) {
             return None;
         }
@@ -1019,6 +1108,9 @@ pub(super) fn try_commit_pure_steady_foot(
                 reads_approach,
                 ..
             } => (target_id, nav_id, reads_approach),
+            SteadyHandler::AreaGuardCadence {
+                target_id, nav_id, ..
+            } => (target_id, nav_id, true),
         };
         if reads_approach
             && (invalidation.building_entries_changed
@@ -1039,51 +1131,69 @@ pub(super) fn try_commit_pure_steady_foot(
         {
             return None;
         }
-    }
-    let mut turn = turn;
-    let scan = match turn.as_mut() {
-        Some(SteadyTurnCommit {
-            passive_scan: Some(world),
-            rules,
-            ..
-        }) => {
-            // The plan asked the block at the phase's start. At the object's
-            // turn its gate asks again (`TechnoClass::PassiveAcquireGate @
-            // 0x00709290`), with what the visits before it left and on the
-            // shared cell Dummy, as the serial block asks it. If the block no
-            // longer acts, the full visit runs it and the answer stays untaken.
-            if !passive_block_due(
-                world.occupancy,
-                entities,
-                bombs,
-                world.voxel_anims,
-                world.interner,
-                world.terrain_objects,
-                world.session,
-                world.fog,
-                world.alliances,
-                world.active_wave_links,
-                world.teams,
-                world.houses,
-                world.terrain,
-                world.overlays,
-                world.power_states,
-                world.planning,
-                actual_slot,
-                stable_id,
-                rules,
-            ) {
+        if let Some(planned) = turn_ref.passive_scan {
+            if invalidation.ownership_changed {
                 return None;
             }
-            Some(world.take(entities, bombs, rules, stable_id)?)
+            if planned.met_idle_disguise
+                && turn_ref
+                    .scan_batch
+                    .as_ref()
+                    .is_some_and(ScanBatch::blink_started)
+            {
+                return None;
+            }
+            let live_scan = entities.passive_scan_at(actual_slot);
+            let live_target = entities.attack_target_at(actual_slot).target();
+            if !live_scan.timer().due(binary_frame)
+                || live_target.is_some() != planned.requires_held_target
+                || (planned.passively_acquired && !live_scan.acquired())
+            {
+                return None;
+            }
         }
-        _ => None,
-    };
+    }
     if target_check_counted {
         idle_sleep.steady_target_checks += 1;
     }
-    // The estimate's recover (Techno6F9F6E), which clears resting marks when
-    // it moves the estimate, then the counter and the stage clock — all in
+    // Pre-counter local visual ticks (firing counter, rocking, voxel recoil),
+    // matching the serial AI bracket order before the mission counter step.
+    if local_ticks != 0
+        && let Some(turn_ref) = turn.as_ref()
+    {
+        entities.focus_slot(actual_slot, stable_id);
+        if local_ticks & LOCAL_TICK_FIRING_COUNTER != 0
+            && let Some(counter) =
+                entities.unit_firing_counter_mut_if(stable_id, |counter| counter.counting())
+        {
+            crate::sim::animation::tick_unit_firing_counter(counter);
+        }
+        if local_ticks & LOCAL_TICK_ROCKING != 0 {
+            let body_facing = entities.body_facing_at(actual_slot).current(binary_frame);
+            if let Some(entity) = entities.get_mut_if(stable_id, crate::sim::rocking::updates)
+                && let Some(object) = turn_ref
+                    .interner
+                    .object_type(entity.type_ref(), turn_ref.rules)
+            {
+                let needs_damage = crate::sim::rocking::update(
+                    entity,
+                    object,
+                    turn_ref.rules.general.fallback_coefficient,
+                    body_facing,
+                );
+                debug_assert!(
+                    !needs_damage,
+                    "planned local rocking tick for {stable_id} must not require self-damage"
+                );
+            }
+        }
+        if local_ticks & LOCAL_TICK_VOXEL_RECOIL != 0
+            && let Some(entity) = entities.get_mut_if(stable_id, GameEntity::voxel_recoil_moves)
+        {
+            entity.update_voxel_recoil();
+        }
+    }
+    // The estimate's recover, then the counter and the stage clock — all in
     // dense SoA columns without loading the cold `GameEntity`.
     if let Some(actual_health) = recover_health
         && entities.apply_estimated_health_recover_at_slot(
@@ -1104,7 +1214,10 @@ pub(super) fn try_commit_pure_steady_foot(
         scenario_rng,
         turn_streams,
         rules,
+        scan_batch,
         due_handler,
+        passive_scan,
+        local_ticks,
         ..
     }) = turn
     else {
@@ -1116,7 +1229,11 @@ pub(super) fn try_commit_pure_steady_foot(
             body_frame_before_process,
         });
     };
-    let draws_rng = scan.is_some() || matches!(due_handler, SteadyHandler::Cadence { .. });
+    let draws_rng = passive_scan.is_some()
+        || matches!(
+            due_handler,
+            SteadyHandler::Cadence { .. } | SteadyHandler::AreaGuardCadence { .. }
+        );
     if draws_rng {
         enter_turn_stream(scenario_rng, turn_streams, stable_id);
     }
@@ -1129,7 +1246,9 @@ pub(super) fn try_commit_pure_steady_foot(
                 binary_frame as i32,
                 delay,
             );
-            idle_sleep.steady_move_handlers += 1;
+            if local_ticks == 0 {
+                idle_sleep.steady_move_handlers += 1;
+            }
         }
         SteadyHandler::Cadence {
             mission,
@@ -1138,29 +1257,57 @@ pub(super) fn try_commit_pure_steady_foot(
         } => {
             let cadence = rate_epilogue(rules, mission, scenario_rng);
             let delay = if half_cadence { cadence / 2 } else { cadence };
-            // The slot was just read: the hand-out finds the object.
             entities.write_steady_dispatch_epilogue_at_slot(
                 actual_slot,
                 stable_id,
                 binary_frame as i32,
                 delay,
             );
-            idle_sleep.steady_move_handlers += 1;
+            if local_ticks == 0 {
+                idle_sleep.steady_move_handlers += 1;
+            }
+        }
+        SteadyHandler::AreaGuardCadence { sixth_cadence, .. } => {
+            let delay = area_guard_rate_epilogue(rules, scenario_rng, sixth_cadence);
+            entities.write_steady_dispatch_epilogue_at_slot(
+                actual_slot,
+                stable_id,
+                binary_frame as i32,
+                delay,
+            );
+            if local_ticks == 0 {
+                idle_sleep.steady_move_handlers += 1;
+            }
         }
     }
-    if let Some(outcome) = scan {
-        commit_empty_passive_scan(
+    if let Some(planned) = passive_scan {
+        let restore_resting = local_ticks == 0 && matches!(due_handler, SteadyHandler::None);
+        commit_planned_passive_scan(
             entities,
             scenario_rng,
-            outcome,
+            scan_batch,
+            planned,
+            actual_slot,
             binary_frame,
             rules,
             stable_id,
+            restore_resting,
         );
-        idle_sleep.steady_scans += 1;
+        if local_ticks == 0 {
+            idle_sleep.steady_scans += 1;
+        }
     }
     if draws_rng {
         leave_turn_stream(scenario_rng, turn_streams, stable_id);
+    }
+    if local_ticks & LOCAL_TICK_FLASHING != 0 {
+        entities.focus_slot(actual_slot, stable_id);
+        if let Some(flashing) = entities.flashing_mut(stable_id) {
+            flashing.tick();
+        }
+    }
+    if local_ticks == 0 && matches!(due_handler, SteadyHandler::None) && passive_scan.is_none() {
+        idle_sleep.steady += 1;
     }
     Some(MoveCandidate {
         id: stable_id,
@@ -1370,7 +1517,9 @@ mod tests {
             due_handler: SteadyHandler::None,
             plan_deps,
             watch_target_id,
-            passive_scan: false,
+            watch_target_slot,
+            passive_scan: None,
+            local_ticks: 0,
         } = plans[0]
         else {
             panic!("expected SteadyFoot, got {:?}", plans[0]);
@@ -1398,6 +1547,7 @@ mod tests {
             target_check_counted,
             plan_deps,
             watch_target_id,
+            watch_target_slot,
             body_frame_before_process,
             None,
         )
@@ -1466,6 +1616,7 @@ mod tests {
                 None,
                 false,
                 0,
+                None,
                 None,
                 Some(0),
                 None,
@@ -1763,6 +1914,7 @@ mod tests {
                 None,
                 false,
                 0,
+                None,
                 None,
                 Some(0),
                 None,
@@ -2179,6 +2331,7 @@ mod tests {
             false,
             0,
             None,
+            None,
             Some(0),
             None,
         );
@@ -2205,6 +2358,7 @@ mod tests {
             None,
             false,
             DEP_HAS_TARGET,
+            None,
             None,
             Some(0),
             None,
@@ -2234,6 +2388,7 @@ mod tests {
                 false,
                 DEP_HAS_QUEUED,
                 None,
+                None,
                 Some(0),
                 None,
             )
@@ -2262,6 +2417,7 @@ mod tests {
                 false,
                 DEP_HAS_TARGET,
                 None,
+                None,
                 Some(0),
                 None,
             )
@@ -2274,6 +2430,7 @@ mod tests {
         let nav_ent = sim
             .spawn_object("MTNK", "Americans", 16, 12, 0, &rules)
             .expect("spawn nav entity");
+        let foe_slot = sim.substrate.entities.slot_of(foe);
         sim.substrate.entities.begin_pass();
         let _ = sim.substrate.entities.get_mut(foe);
         assert!(
@@ -2293,6 +2450,7 @@ mod tests {
                 false,
                 DEP_HAS_TARGET,
                 Some(foe),
+                foe_slot,
                 Some(0),
                 None,
             )
@@ -2303,6 +2461,7 @@ mod tests {
         // tolerate an unrelated write. It must still reject a capture or
         // the disappearance of that target.
         let mut try_owner_only = |target, ownership_changed| {
+            let target_slot = sim.substrate.entities.slot_of(target);
             try_commit_pure_steady_foot(
                 &mut sim.substrate.entities,
                 &sim.bombs,
@@ -2322,6 +2481,7 @@ mod tests {
                 false,
                 DEP_HAS_TARGET | DEP_TARGET_OWNER_ONLY,
                 Some(target),
+                target_slot,
                 Some(0),
                 None,
             )
@@ -2349,11 +2509,14 @@ mod tests {
                 false,
                 DEP_HAS_TARGET,
                 Some(foe),
+                foe_slot,
                 Some(0),
                 Some(SteadyTurnCommit {
                     scenario_rng: &mut sim.scenario_rng,
                     turn_streams: true,
                     rules: &rules,
+                    interner: &sim.interner,
+                    scan_batch: &mut sim.scan_batch,
                     due_handler: SteadyHandler::Cadence {
                         mission: crate::sim::mission::MissionType::Attack,
                         half_cadence: false,
@@ -2362,6 +2525,7 @@ mod tests {
                         reads_approach: true,
                     },
                     passive_scan: None,
+                    local_ticks: 0,
                 }),
             )
             .is_none(),
@@ -2780,6 +2944,7 @@ mod tests {
             false,
             0,
             None,
+            None,
             Some(0),
             None,
         );
@@ -2805,6 +2970,7 @@ mod tests {
             false,
             DEP_HAS_TARGET,
             Some(target_id),
+            Some(target_slot),
             Some(0),
             None,
         );

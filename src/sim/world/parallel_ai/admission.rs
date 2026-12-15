@@ -63,7 +63,9 @@ impl Visit<'_> {
                 gattling: false,
                 due_handler: SteadyHandler::None,
                 watch_target_id: None,
-                passive_scan: false,
+                watch_target_slot: None,
+                passive_scan: None,
+                local_ticks: 0,
             },
         }
     }
@@ -79,6 +81,7 @@ impl Page {
 
     #[inline]
     fn push(&mut self, plan: PreMovePlan) {
+        let offset = self.order.len() as u8;
         let entry = match plan {
             PreMovePlan::SteadyFoot {
                 slot,
@@ -93,7 +96,9 @@ impl Page {
                 gattling: false,
                 due_handler: SteadyHandler::None,
                 watch_target_id: None,
-                passive_scan: false,
+                watch_target_slot: None,
+                passive_scan: None,
+                local_ticks: 0,
             } => Entry::Clock(Clock {
                 slot,
                 entered_quiet,
@@ -104,7 +109,7 @@ impl Page {
             }),
             other => {
                 let position = self.exceptions.len() as u8;
-                self.exceptions.push((self.order.len() as u8, other));
+                self.exceptions.push((offset, other));
                 Entry::Exception(position)
             }
         };
@@ -251,11 +256,11 @@ impl Batch {
     }
 
     #[cfg(test)]
-    pub(in crate::sim::world) fn ordered(&self) -> impl Iterator<Item = Visit<'_>> {
+    pub(in crate::sim::world) fn ordered(&self) -> impl Iterator<Item = PreMovePlan> + '_ {
         self.0.iter().flat_map(|page| {
             page.order.iter().map(|entry| match *entry {
-                Entry::Clock(clock) => Visit::Clock(clock),
-                Entry::Exception(i) => Visit::Full(&page.exceptions[usize::from(i)].1),
+                Entry::Clock(clock) => Visit::Clock(clock).expand(),
+                Entry::Exception(i) => page.exceptions[usize::from(i)].1,
             })
         })
     }
@@ -502,7 +507,9 @@ mod tests {
                         gattling: false,
                         due_handler: SteadyHandler::None,
                         watch_target_id: None,
-                        passive_scan: false,
+                        watch_target_slot: None,
+                        passive_scan: None,
+                        local_ticks: 0,
                     }
                 }
             })
@@ -519,10 +526,7 @@ mod tests {
                 })
                 .collect(),
         );
-        assert_eq!(
-            batch.ordered().map(Visit::expand).collect::<Vec<_>>(),
-            plans
-        );
+        assert_eq!(batch.ordered().collect::<Vec<_>>(), plans);
         let mut deferred = Vec::new();
         let mut other = Vec::new();
         batch.publish(&vec![1; plans.len()], &mut store, &mut other, &mut deferred);
@@ -537,11 +541,11 @@ mod tests {
         changed.publish(&vec![1; plans.len()], &mut store, &mut other, &mut deferred);
         assert_eq!(deferred, [1, 6, WIDTH - 1, WIDTH + 1, 2 * WIDTH, 3 * WIDTH]);
         assert!(!other.contains(&(WIDTH + 1)));
-        for (i, visit) in changed.ordered().enumerate() {
+        for (i, plan) in changed.ordered().enumerate() {
             if [1, 6, WIDTH + 1, 3 * WIDTH].contains(&i) {
-                assert_eq!(visit.expand(), PreMovePlan::Deferred);
+                assert_eq!(plan, PreMovePlan::Deferred);
             } else {
-                assert_eq!(visit.expand(), plans[i]);
+                assert_eq!(plan, plans[i]);
             }
         }
     }

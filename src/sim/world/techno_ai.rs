@@ -54,6 +54,7 @@ mod mission_handlers;
 mod scan_batch;
 mod target_scan;
 pub(in crate::sim::world) use mission_handlers::SteadyHandler;
+pub(in crate::sim::world) use mission_handlers::area_guard_rate_epilogue;
 pub(crate) use mission_handlers::dispatch_foot_mission;
 pub use mission_handlers::enter_idle_mode;
 pub(crate) use mission_handlers::foot_enter_idle_mode_selection;
@@ -69,7 +70,7 @@ pub(super) use target_scan::passive_block_acts;
 pub(crate) use target_scan::passive_target_acquire;
 pub(crate) use target_scan::scan as retaliate_and_scan;
 pub(super) use target_scan::{
-    PassiveScanWorld, commit_empty_passive_scan, passive_scan_finds_nothing,
+    PlannedPassiveScan, commit_planned_passive_scan, plan_passive_scan,
 };
 pub(crate) use target_scan::{can_fire_at, weapon_at_index};
 

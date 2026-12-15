@@ -196,7 +196,6 @@ mod tests {
     use super::*;
     use crate::sim::arena_fixture::rival_arena;
     use crate::sim::mission::{MissionId, MissionType};
-    use crate::sim::world::parallel_ai::Visit;
     #[test]
     fn actor_pages_match_separate_admission_using_published_answers() {
         let Some(fixture) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
@@ -243,10 +242,7 @@ mod tests {
             &sim.admission_view(rules, None, &dummy, true),
             sim.substrate.logic.as_slice(),
         );
-        assert_eq!(
-            plans.ordered().map(Visit::expand).collect::<Vec<_>>(),
-            expected
-        );
+        assert_eq!(plans.ordered().collect::<Vec<_>>(), expected);
         assert!(expected.len() > 256);
     }
 }

@@ -94,11 +94,18 @@ pub struct PassScratch {
     candidates: Vec<movement::parallel_pass::MoveCandidate>,
     clock_buckets: Vec<Vec<crate::sim::entity_store::ParallelClockEntry>>,
     clock_candidates: Vec<(u32, movement::parallel_pass::MoveCandidate)>,
+    /// Dense slot -> `initial_logic` index for parallel-committed `Entry::Clock`
+    /// entries on recovery frames (`u32::MAX` when absent), reused across ticks.
+    clock_logic_idx_by_slot: Vec<u32>,
+    /// Reverse-sorted `(clock_logic_idx, entity_id)` entries whose estimated
+    /// health was debited by an earlier serial scan on a recovery frame.
+    pending_clock_recovers: Vec<(usize, u64)>,
     serial_clock_fallbacks: Vec<usize>,
     exception_candidates: Vec<(u32, movement::parallel_pass::MoveCandidate)>,
     bullet_ids: Vec<u64>,
     stepped_appended_bullets: Vec<u64>,
     anim_ids: Vec<u64>,
+    stepped_appended_anims: Vec<u64>,
     other_non_entities: Vec<u64>,
 }
 
@@ -118,11 +125,13 @@ impl PassScratch {
             bucket.clear();
         }
         self.clock_candidates.clear();
+        self.pending_clock_recovers.clear();
         self.serial_clock_fallbacks.clear();
         self.exception_candidates.clear();
         self.bullet_ids.clear();
         self.stepped_appended_bullets.clear();
         self.anim_ids.clear();
+        self.stepped_appended_anims.clear();
         self.other_non_entities.clear();
     }
 }
@@ -1932,6 +1941,8 @@ impl Simulation {
             let candidates = &mut scratch.candidates;
             let clock_buckets = &mut scratch.clock_buckets;
             let clock_candidates = &mut scratch.clock_candidates;
+            let clock_logic_idx_by_slot = &mut scratch.clock_logic_idx_by_slot;
+            let pending_clock_recovers = &mut scratch.pending_clock_recovers;
             let serial_clock_fallbacks = &mut scratch.serial_clock_fallbacks;
             let exception_candidates = &mut scratch.exception_candidates;
             #[cfg(feature = "debug-tools")]
@@ -1953,13 +1964,15 @@ impl Simulation {
                     self.substrate.entities.begin_pass();
                 }
                 let firestorm_active = rules.ares() && self.ares_firestorm.any_active();
+                let track_clock_debits = binary_frame & 4 != 0;
                 let mut parallel_clocks_rejected: Vec<usize> = Vec::new();
-                if firestorm_active {
+                if firestorm_active || (track_clock_debits && self.scan_batch.is_none()) {
                     pre_plans.collect_all_clocks_as_fallbacks(serial_clock_fallbacks);
                 } else {
+                    let slot_len = self.substrate.entities.slot_len();
                     pre_plans.collect_parallel_clocks(
                         initial_logic,
-                        self.substrate.entities.slot_len(),
+                        slot_len,
                         &self.bombs,
                         &self.unit_voice_visit_interest,
                         clock_buckets,
@@ -1978,12 +1991,61 @@ impl Simulation {
                         serial_clock_fallbacks.dedup();
                         parallel_clocks_rejected = rejected;
                     }
+                    if track_clock_debits && !clock_candidates.is_empty() {
+                        if clock_logic_idx_by_slot.len() < slot_len {
+                            clock_logic_idx_by_slot.resize(slot_len, u32::MAX);
+                        }
+                        let mut rej_pos = 0usize;
+                        for &(clk_idx, cand) in clock_candidates.iter() {
+                            while rej_pos < parallel_clocks_rejected.len()
+                                && parallel_clocks_rejected[rej_pos] < clk_idx as usize
+                            {
+                                rej_pos += 1;
+                            }
+                            if parallel_clocks_rejected.get(rej_pos).copied()
+                                == Some(clk_idx as usize)
+                            {
+                                rej_pos += 1;
+                                continue;
+                            }
+                            clock_logic_idx_by_slot[cand.slot.index()] = clk_idx;
+                        }
+                        if let Some(batch) = self.scan_batch.as_mut() {
+                            let _ = batch.drain_debited_targets();
+                        }
+                    }
                 }
                 let mut deferred_turn = 0usize;
                 // Only a world visit or a building commit can change these
                 // dependencies. Local clocks and scan claims cannot.
                 let mut changes = None;
                 for (idx, visit) in pre_plans.serial_visits(serial_clock_fallbacks) {
+                    while pending_clock_recovers
+                        .last()
+                        .is_some_and(|&(clk_idx, _)| clk_idx < idx)
+                    {
+                        let (clk_idx, tid) = pending_clock_recovers.pop().unwrap();
+                        if (self.substrate.logic.removals() == logic_removals_before
+                            || self.substrate.logic.survives_at(
+                                clk_idx,
+                                tid,
+                                initial_appended_mark,
+                            ))
+                            && self
+                                .substrate
+                                .entities
+                                .slot_of(tid)
+                                .is_some_and(|slot| {
+                                    self.substrate.entities.status_at(slot).is_object_alive()
+                                })
+                            && self
+                                .substrate
+                                .entities
+                                .recover_estimated_health(tid, binary_frame)
+                        {
+                            self.idle_sleep.steady_recovers += 1;
+                        }
+                    }
                     use super::parallel_ai::{PreMovePlan, Visit};
                     let stable_id = initial_logic[idx];
                     if matches!(visit, Visit::Full(PreMovePlan::NonEntity)) {
@@ -2119,7 +2181,9 @@ impl Simulation {
                             due_handler,
                             plan_deps,
                             watch_target_id,
+                            watch_target_slot,
                             passive_scan,
+                            local_ticks,
                         } => {
                             // A planned due handler or passive scan draws for
                             // this object's turn.
@@ -2140,32 +2204,18 @@ impl Simulation {
                                 });
                             let has_turn_work =
                                 !matches!(due_handler, super::techno_ai::SteadyHandler::None)
-                                    || passive_scan;
+                                    || passive_scan.is_some()
+                                    || local_ticks != 0;
                             let turn =
                                 has_turn_work.then(|| super::parallel_ai::SteadyTurnCommit {
                                     scenario_rng: &mut self.scenario_rng,
                                     turn_streams: self.turn_streams,
                                     rules,
+                                    interner: &self.interner,
+                                    scan_batch: &mut self.scan_batch,
                                     due_handler,
-                                    passive_scan: passive_scan.then(|| {
-                                        super::techno_ai::PassiveScanWorld {
-                                            occupancy: &self.substrate.occupancy,
-                                            voxel_anims: &self.substrate.voxel_anims,
-                                            interner: &self.interner,
-                                            terrain_objects: &self.terrain_objects,
-                                            session: &self.session,
-                                            fog: &self.fog,
-                                            alliances: &self.house_alliances,
-                                            active_wave_links: &self.active_wave_links,
-                                            teams: &*self.team_script_vm,
-                                            houses: &self.houses,
-                                            scan_batch: &mut self.scan_batch,
-                                            terrain: self.map.resolved_terrain.as_ref(),
-                                            overlays: self.map.overlay_grid.as_ref(),
-                                            power_states: &self.power_states,
-                                            planning: &self.planning,
-                                        }
-                                    }),
+                                    passive_scan,
+                                    local_ticks,
                                 });
                             if let Some(candidate) = super::parallel_ai::try_commit_pure_steady_foot(
                                 &mut self.substrate.entities,
@@ -2183,6 +2233,7 @@ impl Simulation {
                                 target_check_counted,
                                 plan_deps,
                                 watch_target_id,
+                                watch_target_slot,
                                 body_frame_before_process,
                                 turn,
                             ) {
@@ -2218,6 +2269,29 @@ impl Simulation {
                         &mut outcome,
                     );
                     leave_turn_stream(&mut self.scenario_rng, self.turn_streams, stable_id);
+                    if track_clock_debits
+                        && !clock_candidates.is_empty()
+                        && self
+                            .scan_batch
+                            .as_ref()
+                            .is_some_and(super::techno_ai::ScanBatch::has_debited_targets)
+                        && let Some(batch) = self.scan_batch.as_mut()
+                    {
+                        for tid in batch.drain_debited_targets() {
+                            if let Some(slot) = self.substrate.entities.slot_of(tid)
+                                && let Some(entry) = clock_logic_idx_by_slot.get_mut(slot.index())
+                            {
+                                let clk_idx = *entry;
+                                if clk_idx != u32::MAX && (clk_idx as usize) > idx {
+                                    *entry = u32::MAX;
+                                    let clk_usize = clk_idx as usize;
+                                    let pos = pending_clock_recovers
+                                        .partition_point(|&(c, _)| c > clk_usize);
+                                    pending_clock_recovers.insert(pos, (clk_usize, tid));
+                                }
+                            }
+                        }
+                    }
                     match visited {
                         Ok(Some(suspended)) => {
                             exception_candidates.push((idx as u32, suspended.candidate));
@@ -2231,7 +2305,34 @@ impl Simulation {
                         }
                     }
                 }
+                if track_clock_debits && !clock_candidates.is_empty() {
+                    for &(_, cand) in clock_candidates.iter() {
+                        clock_logic_idx_by_slot[cand.slot.index()] = u32::MAX;
+                    }
+                }
                 if walked.is_ok() {
+                    while let Some((clk_idx, tid)) = pending_clock_recovers.pop() {
+                        if (self.substrate.logic.removals() == logic_removals_before
+                            || self.substrate.logic.survives_at(
+                                clk_idx,
+                                tid,
+                                initial_appended_mark,
+                            ))
+                            && self
+                                .substrate
+                                .entities
+                                .slot_of(tid)
+                                .is_some_and(|slot| {
+                                    self.substrate.entities.status_at(slot).is_object_alive()
+                                })
+                            && self
+                                .substrate
+                                .entities
+                                .recover_estimated_health(tid, binary_frame)
+                        {
+                            self.idle_sleep.steady_recovers += 1;
+                        }
+                    }
                     if object_ctx.effects.has_sound_boundary() {
                         object_ctx
                             .effects
@@ -2348,13 +2449,15 @@ impl Simulation {
                     if let Some(terrain) = self.map.resolved_terrain.as_mut() {
                         terrain.refresh_hot_cells();
                     }
-                    let deferred_post = self.prepare_combat_phase(
+                    let mut deferred_post = self.prepare_combat_phase(
                         candidates, &admitted, &ended, &dummy, rules, &mut object_ctx,
                     );
-                    for (turn, visit) in deferred_post.iter().enumerate() {
-                        let idx = visit.index;
-                        let fire_answer = visit.answer;
-                        let survived = visit.survived;
+                    let deferred_len = deferred_post.len();
+                    for turn in 0..deferred_len {
+                        let idx = deferred_post[turn].index;
+                        let fire_answer = deferred_post[turn].answer;
+                        let prepared_shot = deferred_post[turn].prepared.take();
+                        let survived = deferred_post[turn].survived;
                         // VERA-only (sim-scale, results unchanged): ask for the
                         // record of the turn a few on.
                         if let Some(ahead) = deferred_post.get(turn + WARM_AHEAD) {
@@ -2375,8 +2478,58 @@ impl Simulation {
                             stable_id,
                             PHASE_POST_MOVE_RNG_SALT,
                         );
-                        self.fire_answers
-                            .offer(&self.substrate.entities, stable_id, fire_answer);
+                        self.fire_answers.begin_visit();
+                        let rem_before = self.substrate.logic.removals();
+                        let owner_before = self.substrate.entities.owner_changes();
+                        let pre_flags = (
+                            outcome.destroyed_structure,
+                            outcome.bridge_state_changed,
+                            outcome.ownership_changed,
+                        );
+                        let pre_snapshot = self
+                            .substrate
+                            .entities
+                            .resolve_slot(Some(candidate.slot), stable_id)
+                            .and_then(|slot| {
+                                let cat = self.substrate.entities.category_at(slot);
+                                if !matches!(cat, EntityCategory::Unit | EntityCategory::Infantry) {
+                                    return None;
+                                }
+                                let entity = self.substrate.entities.get_slot(slot)?;
+                                if entity.parasite().eater().is_some()
+                                    || entity.pending_entry().is_some()
+                                    || entity.seldom.disguise.is_some()
+                                {
+                                    return None;
+                                }
+                                Some((
+                                    slot,
+                                    self.substrate.entities.status_at(slot),
+                                    self.substrate.entities.health_at(slot),
+                                    self.substrate.entities.body_facing_at(slot),
+                                    (
+                                        entity.position.rx(),
+                                        entity.position.ry(),
+                                        entity.position.z(),
+                                        entity.position.exact_z_leptons(),
+                                        entity.position.sub_x(),
+                                        entity.position.sub_y(),
+                                    ),
+                                    entity.foot_speed.clone(),
+                                    entity.cloak().map(|c| c.state()),
+                                    entity.infantry.as_ref().is_some_and(|i| i.is_prone()),
+                                    entity.navigation.nav_com().is_some(),
+                                ))
+                            });
+                        if pre_snapshot.is_none() {
+                            self.fire_answers.note_visit_cross_write();
+                        }
+                        self.fire_answers.offer_phase3(
+                            &self.substrate.entities,
+                            stable_id,
+                            fire_answer,
+                            prepared_shot,
+                        );
                         let visited = visit_live_object(
                             self,
                             stable_id,
@@ -2395,6 +2548,59 @@ impl Simulation {
                         if let Err(error) = visited {
                             walked = Err(error);
                             break;
+                        }
+                        let post_flags = (
+                            outcome.destroyed_structure,
+                            outcome.bridge_state_changed,
+                            outcome.ownership_changed,
+                        );
+                        if self.substrate.logic.removals() != rem_before
+                            || self.substrate.entities.owner_changes() != owner_before
+                            || post_flags != pre_flags
+                            || self.fire_answers.visit_had_cross_write()
+                        {
+                            self.fire_answers.mark_global_cross_write();
+                        } else if let Some((
+                            pre_slot,
+                            pre_status,
+                            pre_health,
+                            pre_body_facing,
+                            pre_pos,
+                            pre_speed,
+                            pre_cloak,
+                            pre_prone,
+                            pre_has_nav,
+                        )) = pre_snapshot
+                            && self
+                                .substrate
+                                .entities
+                                .resolve_slot(Some(pre_slot), stable_id)
+                                == Some(pre_slot)
+                            && self.substrate.entities.status_at(pre_slot) == pre_status
+                            && self.substrate.entities.health_at(pre_slot) == pre_health
+                            && self.substrate.entities.body_facing_at(pre_slot) == pre_body_facing
+                            && self
+                                .substrate
+                                .entities
+                                .get_slot(pre_slot)
+                                .is_some_and(|entity| {
+                                    (
+                                        entity.position.rx(),
+                                        entity.position.ry(),
+                                        entity.position.z(),
+                                        entity.position.exact_z_leptons(),
+                                        entity.position.sub_x(),
+                                        entity.position.sub_y(),
+                                    ) == pre_pos
+                                        && entity.foot_speed == pre_speed
+                                        && entity.cloak().map(|c| c.state()) == pre_cloak
+                                        && entity.seldom.disguise.is_none()
+                                        && entity.infantry.as_ref().is_some_and(|i| i.is_prone())
+                                            == pre_prone
+                                        && entity.navigation.nav_com().is_some() == pre_has_nav
+                                })
+                        {
+                            self.fire_answers.mark_slot_safe_target(pre_slot);
                         }
                     }
                 }
@@ -2566,8 +2772,11 @@ impl Simulation {
 
                 // Phase 4b: parallel pure Anim steps (after bullet detonations so
                 // owner-attached anims observe any PointerExpired inactivation),
-                // then deterministic serial spawning/damaging/retiring anims.
-                if walked.is_ok() && !anim_ids.is_empty() {
+                // batching both initial anims and newly-spawned Phase 1-4a anims
+                // (muzzle flashes, detonations, explosions) before deterministic
+                // serial spawning/damaging/retiring anims.
+                let stepped_appended_anims = &mut scratch.stepped_appended_anims;
+                if walked.is_ok() {
                     if self.substrate.logic.removals() != logic_removals_before {
                         anim_ids.retain(|&id| {
                             self.substrate
@@ -2576,9 +2785,25 @@ impl Simulation {
                                 .is_some_and(|num| num < initial_appended_mark)
                         });
                     }
-                    let deferred_anims = if anim_ids.is_empty() {
-                        Vec::new()
-                    } else {
+                    let mut scan_mark = initial_appended_mark;
+                    let mut scan_cursor = initial_logic.len();
+                    while let Some((stable_id, append_num)) = self
+                        .substrate
+                        .logic
+                        .next_appended_entry_at(&mut scan_mark, &mut scan_cursor)
+                    {
+                        if self.substrate.anims.get(stable_id).is_some()
+                            && !self.substrate.entities.contains(stable_id)
+                        {
+                            anim_ids.push(stable_id);
+                            stepped_appended_anims.push(append_num);
+                        }
+                    }
+                }
+                let phase4b_appended_mark = self.substrate.logic.append_watermark();
+                let phase4b_removals_before = self.substrate.logic.removals();
+                if walked.is_ok() && !anim_ids.is_empty() {
+                    let deferred_anims = {
                         let _area = crate::sim::frame_profile::area(
                             crate::sim::frame_profile::phase::EFFECTS,
                         );
@@ -2604,12 +2829,12 @@ impl Simulation {
                     let has_overlay_registry = object_ctx.overlay_registry.is_some();
                     for deferred in deferred_anims {
                         let stable_id = deferred.id;
-                        if self.substrate.logic.removals() != logic_removals_before
+                        if self.substrate.logic.removals() != phase4b_removals_before
                             && !self
                                 .substrate
                                 .logic
                                 .first_append_number(stable_id)
-                                .is_some_and(|num| num < initial_appended_mark)
+                                .is_some_and(|num| num < phase4b_appended_mark)
                         {
                             continue;
                         }
@@ -2727,21 +2952,33 @@ impl Simulation {
             }
             if walked.is_ok() {
                 let stepped_appended_bullets = &scratch.stepped_appended_bullets;
+                let stepped_appended_anims = &scratch.stepped_appended_anims;
                 let mut cursor = initial_logic.len();
-                let mut stepped_pos = 0usize;
+                let mut bullet_pos = 0usize;
+                let mut anim_pos = 0usize;
                 while let Some((stable_id, append_num)) = self
                     .substrate
                     .logic
                     .next_appended_entry_at(&mut appended_mark, &mut cursor)
                 {
                     while stepped_appended_bullets
-                        .get(stepped_pos)
+                        .get(bullet_pos)
                         .is_some_and(|&skipped| skipped < append_num)
                     {
-                        stepped_pos += 1;
+                        bullet_pos += 1;
                     }
-                    if stepped_appended_bullets.get(stepped_pos) == Some(&append_num) {
-                        stepped_pos += 1;
+                    if stepped_appended_bullets.get(bullet_pos) == Some(&append_num) {
+                        bullet_pos += 1;
+                        continue;
+                    }
+                    while stepped_appended_anims
+                        .get(anim_pos)
+                        .is_some_and(|&skipped| skipped < append_num)
+                    {
+                        anim_pos += 1;
+                    }
+                    if stepped_appended_anims.get(anim_pos) == Some(&append_num) {
+                        anim_pos += 1;
                         continue;
                     }
                     if let Err(error) =

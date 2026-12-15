@@ -191,6 +191,11 @@ pub struct ScanBatch {
     /// ([`Simulation::note_disguise_blink_started`]).
     #[serde(skip)]
     blink_started: bool,
+    /// Entity IDs whose estimated health was debited by a scan during a
+    /// recovery frame (`binary_frame & 4 != 0`), so parallel Phase 1 clock
+    /// commits scheduled after the scanner can still apply same-frame recovery.
+    #[serde(skip)]
+    debited_targets: Vec<u64>,
     /// Answers scans took.
     #[cfg(any(test, feature = "test-support"))]
     #[serde(skip)]
@@ -979,6 +984,7 @@ pub(in crate::sim::world) fn install_scan_answers(
         batch.houses_writes = houses_writes;
         batch.binary_frame = binary_frame;
         batch.surface = ScanSurface::read(terrain, overlays);
+        batch.debited_targets.clear();
     }
 }
 
@@ -1119,6 +1125,7 @@ pub(crate) fn finish_batched_scans(
         batch.entity_pass = 0;
         batch.released.clear();
         batch.blink_started = false;
+        batch.debited_targets.clear();
     }
 }
 
@@ -1499,26 +1506,43 @@ pub(in crate::sim::world) enum AdmissionScan<'a> {
     Installed(Option<&'a ScanBatch>),
 }
 
+/// Pre-evaluated metadata from an empty batched turn scan (`target().is_none()`),
+/// allowing Phase 1 commit to apply the scan's writes directly without re-running
+/// the passive acquisition gate or taking from `ScanBatch` on the main thread.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct EmptyBatchedScan {
+    pub(super) foot_wrapper_entered: bool,
+    pub(super) met_idle_disguise: bool,
+    pub(super) fast_key_ok: bool,
+}
+
 /// Whether this pass answered `id`'s turn scan by `mask` around `scan_coord`
-/// (`None`: its own coordinate) and the answer picked nothing. The answer
-/// stays for the scan to take ([`take_batched_scan`]), which checks that the
-/// scanner still stands as it did.
-pub(super) fn turn_scan_finds_nothing(
+/// (`None`: its own coordinate) and the answer picked nothing, returning its
+/// metadata for fast commit.
+pub(super) fn turn_scan_finds_nothing_details(
     scan: AdmissionScan<'_>,
     id: u64,
     mask: ScanMission,
     scan_coord: Option<[i32; 3]>,
-) -> bool {
+) -> Option<EmptyBatchedScan> {
     let answer = match scan {
         AdmissionScan::Fresh(answer) => answer
             .filter(|(scanner, _)| *scanner == id)
             .map(|(_, answer)| answer),
         AdmissionScan::Installed(batch) => batch.and_then(|batch| batch.answer_for(id)),
-    };
-    answer.is_some_and(|answer| {
-        (answer.call, answer.mask, answer.scan_coord) == (ScanCall::Turn, mask, scan_coord)
-            && answer.outcome.target().is_none()
-    })
+    }?;
+    if (answer.call, answer.mask, answer.scan_coord) == (ScanCall::Turn, mask, scan_coord)
+        && answer.outcome.target().is_none()
+        && !answer.outcome.drew_scenario_rng()
+    {
+        Some(EmptyBatchedScan {
+            foot_wrapper_entered: answer.outcome.foot_wrapper_entered(),
+            met_idle_disguise: answer.outcome.met_idle_disguise(),
+            fast_key_ok: answer.fast_key_ok,
+        })
+    } else {
+        None
+    }
 }
 
 /// Answers scans took.
@@ -1531,6 +1555,37 @@ impl ScanBatch {
     #[cfg(test)]
     pub(super) fn has_answers(&self) -> bool {
         !self.index.is_empty()
+    }
+
+    /// True when any shot started a disguise blink during the current pass.
+    #[inline]
+    pub(in crate::sim::world) const fn blink_started(&self) -> bool {
+        self.blink_started
+    }
+
+    /// Record an entity whose estimated health was debited on a recovery frame.
+    #[inline]
+    pub(in crate::sim::world) fn note_debited_target(&mut self, id: u64) {
+        self.debited_targets.push(id);
+    }
+
+    /// Whether any scan debits are queued for recovery-frame sync.
+    #[inline]
+    pub(in crate::sim::world) fn has_debited_targets(&self) -> bool {
+        !self.debited_targets.is_empty()
+    }
+
+    /// Drain queued scan-debited entity IDs.
+    #[inline]
+    pub(in crate::sim::world) fn drain_debited_targets(&mut self) -> std::vec::Drain<'_, u64> {
+        self.debited_targets.drain(..)
+    }
+
+    /// Record a batched empty passive scan committed via the Phase 1 fast path.
+    #[cfg(any(test, feature = "test-support"))]
+    #[inline]
+    pub(in crate::sim::world) fn note_fast_used(&mut self) {
+        self.used += 1;
     }
 
     pub(super) fn answer_for(&self, id: u64) -> Option<&BatchedScan> {

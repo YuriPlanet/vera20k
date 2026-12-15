@@ -1512,20 +1512,52 @@ pub(in crate::sim::world) enum SteadyHandler {
         /// Phase 1 invalidate it.
         reads_approach: bool,
     },
+    /// Due Area Guard handler holding a live target whose approach is a no-op
+    /// and whose guard post is within leash: draws the Area Guard jitter (1..=5)
+    /// and divides by 6 when in the close cadence band.
+    AreaGuardCadence {
+        sixth_cadence: bool,
+        /// Target entity id read while planning the handler, if any.
+        target_id: Option<u64>,
+        /// NavCom entity id read by `approach_target_is_noop`, if any.
+        nav_id: Option<u64>,
+    },
+}
+
+/// Area Guard mission cadence draw (`base + RandomRanged(1, 5)`, divided by 6
+/// in the close cadence band), shared by the planned steady commit.
+pub(in crate::sim::world) fn area_guard_rate_epilogue(
+    rules: &RuleSet,
+    rng: &mut crate::sim::rng::SimRng,
+    sixth_cadence: bool,
+) -> i32 {
+    let base = mission_cadence(rules, MissionType::AreaGuard);
+    let jitter = rng.next_range_u32_inclusive(
+        AREA_GUARD_CADENCE_JITTER_MIN,
+        AREA_GUARD_CADENCE_JITTER_MAX,
+    ) as i32;
+    let jittered = base.saturating_add(jitter);
+    if sixth_cadence {
+        jittered / 6
+    } else {
+        jittered
+    }
 }
 
 /// Read-only check whether steady Foot `id`'s due mission handler only arms its
 /// dispatch timer (`Some(SteadyHandler)`), or must defer to the serial walk
 /// (`None`). Covers `Move` (while moving or with NavCom), `Guard`/`Sticky`
 /// (plain Unit, or Infantry holding an entity target without auto-deploy or
-/// sabotage), and no-op `Attack` (already in range or already moving toward its
-/// target).
+/// sabotage), no-op `Attack` (already in range or already moving toward its
+/// target), and no-op `AreaGuard` (holding a target within leash with an
+/// established post).
 #[allow(clippy::too_many_arguments)]
 pub(in crate::sim::world) fn steady_due_handler(
     playfield_bounds: Option<PlayfieldBounds>,
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
+    miners: &crate::sim::miner::MinerStore,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
     type_tech_levels: &TypeTechLevels,
@@ -1784,6 +1816,160 @@ pub(in crate::sim::world) fn steady_due_handler(
                 target_id,
                 nav_id,
                 reads_approach: true,
+            })
+        }
+        MissionType::AreaGuard => {
+            if module_mission_step_active
+                || !matches!(
+                    entity.category(),
+                    EntityCategory::Unit | EntityCategory::Infantry
+                )
+            {
+                return None;
+            }
+            if entity.bunker.link().installed_in().is_some()
+                || slave_managers.get(id).is_some()
+                || (entity.category() == EntityCategory::Unit
+                    && (object.harvester || entity.is_harvester(miners.get(id))))
+                || (entity.category() == EntityCategory::Infantry && entity.infantry_deploy_doing())
+            {
+                return None;
+            }
+            let latches = entity.seldom.building_entry;
+            if latches.should_enter_absorber()
+                || latches.should_enter_occupiable()
+                || latches.should_enter_nearest_occupiable()
+            {
+                return None;
+            }
+            let archive = entity.archive_target()?;
+            // Only plan AreaGuard when a live target is held (untargeted AreaGuard
+            // may scan, run infantry idle actions, or check adjacent Tesla coils).
+            let target = entities.attack_target_of(id)?;
+            let target_id = match target {
+                crate::sim::combat::TargetKind::Entity(tid) => {
+                    if !entities.contains(tid) {
+                        return None;
+                    }
+                    Some(tid)
+                }
+                crate::sim::combat::TargetKind::Cell(..) => None,
+            };
+            // Ensure computer navigation-list head and building-post relocation are no-ops.
+            let owner = entity.owner();
+            let human = owner_is_human(session, houses, owner);
+            if !human
+                && entity.navigation.nav_com().is_none()
+                && entity
+                    .navigation
+                    .nav_list()
+                    .first()
+                    .is_some_and(|&head| Some(crate::sim::combat::TargetKind::from(head)) == Some(archive))
+            {
+                return None;
+            }
+            if let crate::sim::combat::TargetKind::Cell(px, py) = archive
+                && !human
+                && !module_claims(
+                    houses,
+                    ext_modules,
+                    owner,
+                    vera20k_wasm_ext_abi::DOMAIN_FORCES,
+                )
+                && !houses
+                    .get(&owner)
+                    .is_some_and(|house| house.commander_controls_units(rules))
+                && occupancy
+                    .first_building_on_layer(
+                        px,
+                        py,
+                        crate::sim::movement::locomotor::MovementLayer::Ground,
+                    )
+                    .and_then(|building| entities.get(building))
+                    .is_some_and(|building| {
+                        crate::sim::combat::combat_weapon::is_ally_by_object(
+                            Some(alliances),
+                            interner,
+                            owner,
+                            building.owner(),
+                        )
+                    })
+            {
+                return None;
+            }
+            if guard_queues_sabotage(entities, interner, session, houses, ext_modules, id, rules) {
+                return None;
+            }
+            // Check leash return condition when stationary and unlatched.
+            let may_return = entity.navigation.nav_com().is_none()
+                && entity.mission_leaf.foot_firing_sequence_latch() == 0;
+            if may_return {
+                let mut leash = scaled_area_guard_leash(
+                    crate::sim::combat::threat_range::object_threat_range(
+                        entities, interner, id, rules,
+                    ),
+                );
+                if let crate::sim::combat::TargetKind::Entity(post) = archive
+                    && entities.get(post).is_some_and(|e| {
+                        matches!(
+                            e.category(),
+                            EntityCategory::Unit
+                                | EntityCategory::Infantry
+                                | EntityCategory::Aircraft
+                        )
+                    })
+                {
+                    leash = rules.general.guard_mode_stray;
+                }
+                if object_distance_to(
+                    entities,
+                    voxel_anims,
+                    terrain_objects,
+                    resolved_terrain,
+                    id,
+                    archive,
+                )
+                .is_none_or(|distance| distance > leash)
+                {
+                    return None;
+                }
+            }
+            if !crate::sim::movement::approach_target_is_noop(
+                occupancy,
+                entities,
+                voxel_anims,
+                interner,
+                terrain_objects,
+                session,
+                alliances,
+                houses,
+                zone_grid,
+                resolved_terrain,
+                overlay_grid,
+                id,
+                rules,
+                overlay_registry,
+                approach_oracle_active,
+            ) {
+                return None;
+            }
+            let nav_id = match entity.navigation.nav_com() {
+                Some(crate::sim::components::NavTargetRef::Object { id: nid }) => Some(nid),
+                _ => None,
+            };
+            let sixth_cadence = foot_dispatch_in_cadence_band(
+                entities,
+                voxel_anims,
+                interner,
+                terrain_objects,
+                resolved_terrain,
+                rules,
+                id,
+            );
+            Some(SteadyHandler::AreaGuardCadence {
+                sixth_cadence,
+                target_id,
+                nav_id,
             })
         }
         _ => None,
