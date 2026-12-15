@@ -18,6 +18,7 @@
 //!   formation and recruitment in this owner.
 
 use crate::sim::team_script_vm::passes::SimTeamActions;
+use crate::sim::team_script_vm::passes::SimTeamAttack;
 use crate::sim::team_script_vm::passes::SimTeamCoordinateMove;
 use crate::sim::team_script_vm::passes::SimTeamMembership;
 use crate::sim::team_script_vm::passes::TeamRosterVm;
@@ -116,24 +117,29 @@ pub(super) struct CenterSample {
 }
 
 /// `Calc_Center`'s member test (`0x006EB1CD..0x006EB21F`): a live joined
-/// member (or aircraft) in the playfield (`+0x3D5`) counts.
+/// member (or aircraft) in the playfield (`+0x3D5`) counts. `weigh` gives
+/// a counted member's [`CenterSample::doubled`] and
+/// [`CenterSample::naval_transport`]; a member that does not count is not
+/// weighed.
 pub(super) fn center_sample(
     entity: &GameEntity,
     status: HotStatus,
     health: crate::sim::combat::Health,
     initiated: bool,
-    doubled: bool,
-    naval_transport: bool,
     placement_scope_active: bool,
+    weigh: impl FnOnce() -> (bool, bool),
 ) -> Option<CenterSample> {
     (member_is_live_joined(entity, status, health, initiated, placement_scope_active)
         && status.in_playfield())
-    .then(|| CenterSample {
+    .then(|| {
+        let (doubled, naval_transport) = weigh();
+        CenterSample {
             id: entity.stable_id(),
             xy: crate::sim::movement::ground_pose::position_world_xy(&entity.position),
             doubled,
             naval_transport,
-        })
+        }
+    })
 }
 
 /// `Calc_Center`'s arithmetic (`0x006EB225..0x006EB31B`): the mean XY of
@@ -445,6 +451,9 @@ impl SimTeamAi for Simulation {
             resolved_terrain: self.resolved_terrain(),
             overlays: self.overlay_grid(),
             ares_firestorm: self.ares_firestorm(),
+            bombs: self.bombs(),
+            active_wave_links: self.active_wave_links(),
+            power_states: self.power_states(),
             rules,
             dummy,
         }
@@ -477,15 +486,16 @@ impl SimTeamAi for Simulation {
         ) {
             return;
         }
-        if let Some(plan) = prep.continuing_patrol(
+        if let Some(plan) = prep.steady_plan(
             at,
             team_id,
             self.team_script_vm().vm(),
             self.entities(),
             self.occupancy(),
             self.raw_cell_occupation(),
+            self.session().binary_frame(),
         ) {
-            continue_patrol(self, team_id, plan, rules, registry, frame_effects);
+            continue_steady(self, team_id, plan, prep, rules, registry, frame_effects);
             return;
         }
         // `0x006E9149..0x006E9174`: a suspended team waits out its timer.
@@ -565,10 +575,6 @@ impl SimTeamAi for Simulation {
                     self.raw_cell_occupation(),
                 )
             {
-                if plan.patrol_continues {
-                    continue_patrol(self, team_id, plan, rules, registry, frame_effects);
-                    return;
-                }
                 self.team_script_vm_mut().vm_mut().teams.publish_center(
                     team_id,
                     plan.zone,
@@ -1068,30 +1074,74 @@ impl SimTeamAi for Simulation {
     }
 }
 
-/// The update of a patrol whose members all hold their orders
-/// (`parallel_team::CenterPlan::patrol_continues`): its center, then the
-/// scan due by its planned leader, if any. Script action 16 would find
-/// the same: the scan runs as it would there, and only a scan that makes a
-/// new mission target gives the members new orders. Without one the
-/// members' orders already serve the focus, so the action's move orders
-/// change nothing and are not given.
-fn continue_patrol(
+/// The update of a team whose members all hold their orders
+/// (`parallel_team::Steady`): its center, then the patrol scan or the
+/// leader's legality check its plan names, if any. The script step would
+/// find the same: the scan and the check run as they would there, and
+/// only a scan that makes a new mission target gives the members new
+/// orders, as a refusal restarts the action on the next update. Without
+/// either, the members' orders already serve the focus, so the action's
+/// orders change nothing and are not given.
+fn continue_steady(
     sim: &mut Simulation,
     team_id: u64,
     plan: super::parallel_team::CenterPlan,
+    prep: &super::parallel_team::TeamPassPrep,
     rules: &RuleSet,
     registry: Option<&OverlayTypeRegistry>,
     frame_effects: &mut FrameEffects<'_>,
 ) {
+    use super::parallel_team::Steady;
+
     sim.team_script_vm_mut()
         .vm_mut()
         .teams
         .publish_center(team_id, plan.zone, plan.closest);
-    let Some(leader) = plan.patrol_scan else {
-        return;
-    };
-    // The plan holds while the team and its members stand as they did, so
-    // the leader is the one the script would pick now.
+    match plan.steady {
+        Steady::No | Steady::Holds => {}
+        Steady::Scan { leader } => {
+            debug_assert_planned_leader(sim, team_id, leader, rules);
+            run_planned_patrol_scan(sim, team_id, leader, rules, registry, frame_effects);
+        }
+        Steady::Check(check) => {
+            debug_assert_planned_leader(sim, team_id, check.leader, rules);
+            let target = TeamTarget::Object(check.target);
+            let planned = prep.planned_refusal(
+                check,
+                sim.entities(),
+                sim.houses(),
+                sim.house_alliances(),
+                sim.resolved_terrain(),
+                sim.overlay_grid(),
+                sim.active_wave_links(),
+            );
+            // Asked again apart from the shared cell, so that the check
+            // leaves the world as it finds it.
+            debug_assert!(
+                !crate::sim::live_read_check_enabled()
+                    || planned.is_none_or(|refuses| {
+                        refuses
+                            == sim
+                                .effective_shared_cell_dummy()
+                                .detached(|| sim.team_leader_refuses(check.leader, target, rules))
+                    }),
+                "team {team_id}'s planned legality answer for {} changed",
+                check.target
+            );
+            let refuses =
+                planned.unwrap_or_else(|| sim.team_leader_refuses(check.leader, target, rules));
+            if refuses
+                && let Some(team) = sim.team_script_vm_mut().vm_mut().teams.get_mut(&team_id)
+            {
+                team.retarget = true;
+            }
+        }
+    }
+}
+
+/// The plan holds while the team and its members stand as they did, so
+/// its leader is the one the script would pick now.
+fn debug_assert_planned_leader(sim: &Simulation, team_id: u64, leader: u64, rules: &RuleSet) {
     debug_assert!(
         !crate::sim::live_read_check_enabled()
             || team_leader(
@@ -1102,8 +1152,20 @@ fn continue_patrol(
                 team_id,
                 rules,
             ) == Some(leader),
-        "team {team_id}'s planned patrol leader {leader} is no longer its leader"
+        "team {team_id}'s planned leader {leader} is no longer its leader"
     );
+}
+
+/// Script action 16's scan by the planned `leader`, and the orders after a
+/// scan that makes a new mission target.
+fn run_planned_patrol_scan(
+    sim: &mut Simulation,
+    team_id: u64,
+    leader: u64,
+    rules: &RuleSet,
+    registry: Option<&OverlayTypeRegistry>,
+    frame_effects: &mut FrameEffects<'_>,
+) {
     let vm = sim.team_script_vm().vm();
     let Some(waypoint) = vm
         .teams
@@ -1363,19 +1425,26 @@ pub(super) fn compute_team_center_readonly(
             focus,
         )
     });
+    let placement_scope_active = object_placement_scope_active(object_placement_scope_depth);
     let samples = team.members.iter().filter_map(|member| {
         let (entity, core) = entities.get_with_core(member.id)?;
-        let naval_transport = interner
-            .object_type(entity.type_ref(), rules)
-            .is_some_and(|object| object.passengers > 0 && object.naval);
         center_sample(
             entity,
             core.status(),
             core.health(),
             member.initiated,
-            guard_slower && guard_slower_weight(interner, type_tech_levels, entity, rules),
-            naval_transport,
-            object_placement_scope_active(object_placement_scope_depth),
+            placement_scope_active,
+            || {
+                // One type lookup serves both weights.
+                interner
+                    .object_type(entity.type_ref(), rules)
+                    .map_or((false, false), |object| {
+                        (
+                            guard_slower && guard_slower_weight(type_tech_levels, object),
+                            object.passengers > 0 && object.naval,
+                        )
+                    })
+            },
         )
     });
     let head = team.members.first().map(|member| member.id);
@@ -1495,18 +1564,12 @@ pub(crate) fn team_calc_center(
 /// of a weapon slot (`0x007177C0`/`0x007177E0`), so an unarmed member is
 /// weighted by those three tests alone.
 fn guard_slower_weight(
-    interner: &StringInterner,
     type_tech_levels: &TypeTechLevels,
-    entity: &GameEntity,
-    rules: &RuleSet,
+    object: &crate::rules::object_type::ObjectType,
 ) -> bool {
-    interner
-        .object_type(entity.type_ref(), rules)
-        .is_some_and(|object| {
-            type_tech_levels.get(object) == -1
-                || object.deploys_into.is_some()
-                || crate::util::fixed_math::ra2_speed_to_leptons_per_frame(object.speed) <= 13
-        })
+    type_tech_levels.get(object) == -1
+        || object.deploys_into.is_some()
+        || crate::util::fixed_math::ra2_speed_to_leptons_per_frame(object.speed) <= 13
 }
 
 /// `vt+0x1AC Can_Enter_Cell(cell, -1, -1, NULL, 1)` is not "move ok"

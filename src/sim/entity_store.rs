@@ -4838,7 +4838,7 @@ impl EntityStore {
 
     /// Current pass number from [`Self::begin_pass`] (`0` before the first pass).
     #[inline]
-    pub(crate) fn current_pass(&self) -> u16 {
+    pub fn current_pass(&self) -> u16 {
         self.pass
     }
 

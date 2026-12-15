@@ -808,11 +808,11 @@ fn answer_reads_only_stamped(
 }
 
 /// Read dependencies shared by the target scan and the combat phase.
-pub(crate) struct PairReads<'a> {
-    pub(crate) entities: &'a EntityStore,
-    pub(crate) interner: &'a StringInterner,
-    pub(crate) session: &'a ScenarioSession,
-    pub(crate) rules: &'a RuleSet,
+pub struct PairReads<'a> {
+    pub entities: &'a EntityStore,
+    pub interner: &'a StringInterner,
+    pub session: &'a ScenarioSession,
+    pub rules: &'a RuleSet,
 }
 
 impl PairReads<'_> {
@@ -823,7 +823,7 @@ impl PairReads<'_> {
     ///
     /// The combat phase samples walls and cliffs at phase start. Target
     /// scans additionally recheck terrain and overlay revisions.
-    pub(crate) fn covers(
+    pub fn covers(
         &self,
         shooter: &GameEntity,
         shooter_on_bridge: bool,

@@ -79,6 +79,7 @@ mod transport;
 #[path = "actions/attack.rs"]
 mod attack;
 pub(crate) use attack::SimTeamAttack;
+pub(super) use attack::team_out_of_ammo;
 pub(crate) use phobos_attack::SimTeamPhobosAttack;
 pub(crate) use phobos_move::SimTeamPhobosMove;
 pub(crate) use transport::SimTeamTransport;
@@ -1748,8 +1749,8 @@ impl SimTeamActions for Simulation {
     /// around the leader's own location: a threat it finds, or with none a
     /// focus that is not the waypoint, becomes the team's mission target.
     /// Returns whether it assigned one; without, the team and the members'
-    /// orders stand as they were. A continuing patrol runs this step alone
-    /// (`team_ai::continue_patrol`).
+    /// orders stand as they were. A steady patrol runs this step alone
+    /// (`team_ai::continue_steady`).
     fn team_patrol_scan(
         &mut self,
         team_id: u64,

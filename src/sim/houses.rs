@@ -60,7 +60,7 @@ impl Houses {
     }
 
     #[inline]
-    pub(crate) fn writes(&self) -> u64 {
+    pub fn writes(&self) -> u64 {
         self.writes
     }
 

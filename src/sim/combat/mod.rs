@@ -59,7 +59,7 @@ pub mod laser;
 pub mod line_of_fire;
 mod object_health;
 pub(crate) mod parallel_bullets;
-pub(crate) mod parallel_fire;
+pub mod parallel_fire;
 pub(crate) mod parasite;
 mod phobos_airburst;
 mod projectile_delivery;

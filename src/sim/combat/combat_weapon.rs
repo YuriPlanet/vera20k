@@ -1502,7 +1502,7 @@ pub fn select_weapon_against_in_query<'a>(
 /// VoiceAttack7090AD..7090C6 consumes the index and raw WeaponType damage;
 /// unlike firing consumers it must not require a resolved Warhead. Both
 /// consumers enter the single class/Techno selection ladder below.
-pub(crate) fn select_weapon_index_against_in_query(
+pub fn select_weapon_index_against_in_query(
     rules: &RuleSet,
     attacker_entity: &GameEntity,
     attacker_obj: &ObjectType,

@@ -198,8 +198,7 @@ mod tests {
                 center: (at % 3 == 0).then_some(CenterPlan {
                     zone: None,
                     closest: Some(at as u64),
-                    patrol_continues: false,
-                    patrol_scan: None,
+                    steady: super::super::Steady::No,
                 }),
             })
         });
