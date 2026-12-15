@@ -674,6 +674,24 @@ setting out. Only allies visible at the fight contribute to the local odds.
 These signals use synchronized commander state and require no extra
 network messages.
 
+With `TeamCommand=yes` (on in `vera_ai_adaptive.ini`; off for historical
+commanders), two or more mutually allied VERA AI seats on the same team run an
+alliance-level team coordinator above their individual commanders (leaving
+humans, Original AI teammates and 1v1 games untouched). Each member publishes
+only high-level intent and status (available force, base distress, coarse front
+pings and its own odds), never enemy object IDs, compositions or fog data. The
+coordinator aligns the alliance through four shared postures: passive `Buildup`
+together (holding premature solo pushes while macroing and scouting), a short
+`Stage` hold, synchronized `Assault` onto a shared focus front (with
+arrival-sync launch delays for unequal march distances, combined Lanchester
+odds scaling, fair-play sector sweeps for allies without personal sightings
+there yet, and dynamic `Flank` or split-front roles when three or more allies
+attack), and mutual `Defend` (anchoring the threatened base while dispatching
+reachable `Responder` relief squads, recalling recent outbound pushes if
+needed, and swinging into a counter-push window once cleared). The alliance's
+canonical leader owns the shared `TeamPlan` inside `CommanderState`, leaving
+empty team state unhashed so 1v1 and historical replay hashes remain unchanged.
+
 The rally point stays near home even after a distant capture. On long
 approaches, reinforcements follow the group at the next waypoint
 even if a detour leaves others behind. Distant units count less when the
@@ -956,3 +974,5 @@ All eight undecided games against the previous VERA AI were played as Yuri.
   House AI from dropping them too.
 - `src/sim/vera_commander/power_margin.rs`: the spare power VERA AI keeps
   (`PowerMargin=`); `need` says when a power plant goes first.
+- `src/sim/vera_commander/team.rs`: alliance-level team coordinator above 2+
+  mutually allied VERA AI commanders (`TeamCommand=`).

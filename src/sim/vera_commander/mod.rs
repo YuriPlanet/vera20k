@@ -36,6 +36,7 @@ pub(crate) mod paradrop;
 mod power_margin;
 mod production;
 mod route;
+mod team;
 mod view;
 
 use std::collections::BTreeMap;
@@ -213,6 +214,10 @@ pub fn run_vera_commanders(
     if due.is_empty() {
         return false;
     }
+    // Alliance-level team coordination runs before individual thinks so all
+    // commanders due this frame read a consistent directive and every house's
+    // CommanderState is intact in `sim`.
+    let team_briefs = team::coordinate(sim, rules, frame);
     // Lent out for the thinks, which need the simulation.
     let mut cache = std::mem::take(
         sim.commander_profiles_mut()
@@ -273,6 +278,7 @@ pub fn run_vera_commanders(
         };
         let memo = cache.reach.entry(owner).or_default();
         let routes = cache.routes.entry(owner).or_default();
+        let team_brief = team_briefs.get(&owner).copied();
         let groups = think_with_cache(
             sim,
             rules,
@@ -286,6 +292,7 @@ pub fn run_vera_commanders(
             cached_ends,
             routes,
             &mut cache.raw_ore,
+            team_brief,
         );
         state.next_think = frame.saturating_add(tuning.think_frames.max(1) as u32);
         let wanted = state.wanted_building;
@@ -619,6 +626,7 @@ fn think_with(
         None,
         &mut harvester_route::Routes::default(),
         &mut None,
+        None,
     )
 }
 
@@ -653,6 +661,7 @@ fn think_and_route(
         None,
         routes,
         &mut None,
+        None,
     )
 }
 
@@ -673,6 +682,7 @@ fn think_with_cache(
     broken_ends: Option<&[army::reach::Fallen]>,
     routes: &mut harvester_route::Routes,
     raw_ore: &mut Option<(u32, Vec<harvester_route::RawOre>)>,
+    team_brief: Option<team::TeamBrief>,
 ) -> Vec<Vec<CommandEnvelope>> {
     let Some(mut view) = view::View::read_with_memory(
         sim,
@@ -752,6 +762,7 @@ fn think_with_cache(
             profiles,
             &state.memory,
             &mut state.army,
+            team_brief,
             &mut log,
         );
     }
@@ -783,6 +794,8 @@ fn think_with_cache(
         ));
     if plans_strategy && state.army.strategy.approach == Approach::LastStand {
         state.wanted_building = None;
+        state.team.report = None;
+        state.team.plan = None;
         state.plan = army::last_stand::run(
             sim,
             rules,
@@ -813,7 +826,7 @@ fn think_with_cache(
     }
     let mut outlook = army::reach::Outlook::default();
     if controls_forces {
-        outlook = army::think_keeping(
+        let (army_outlook, team_report) = army::think_keeping(
             sim,
             rules,
             &view,
@@ -826,8 +839,14 @@ fn think_with_cache(
             &mut dice,
             memo,
             broken_ends,
+            team_brief,
             &mut log,
         );
+        outlook = army_outlook;
+        state.team.report = team_report;
+        if team_brief.is_none() {
+            state.team.plan = None;
+        }
         army::spy_watch::post(
             sim,
             &view,

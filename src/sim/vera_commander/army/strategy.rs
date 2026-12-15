@@ -3,7 +3,8 @@
 
 use super::*;
 use crate::rules::object_type::FactoryType;
-use crate::sim::commander_state::Strategy;
+use crate::sim::commander_state::{Strategy, TeamPosture, TeamRole};
+use crate::sim::vera_commander::team::TeamBrief;
 
 const REASSESS: u32 = 600;
 const CONFIRM_LOSS: u32 = 180;
@@ -230,6 +231,10 @@ fn income_sources(
     income
 }
 
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the think's inputs, kept explicit"
+)]
 pub(in super::super) fn assess(
     sim: &Simulation,
     rules: &RuleSet,
@@ -237,6 +242,7 @@ pub(in super::super) fn assess(
     profiles: &Profiles,
     memory: &Memory,
     state: &mut ArmyState,
+    team_brief: Option<TeamBrief>,
     log: &mut Vec<String>,
 ) {
     let Some(house) = sim.houses().get(&view.owner) else {
@@ -364,6 +370,39 @@ pub(in super::super) fn assess(
     }
     let previous = plan.approach;
     outlook.update(plan, view.frame);
+    if plan.approach != Approach::LastStand
+        && let Some(brief) = team_brief
+    {
+        match (brief.posture, brief.role) {
+            // Only the Anchor (whose own base is under fire) shifts into Defend;
+            // Responders keep their macro, tech, and SaveForBest intact while
+            // their existing field units march over to relieve the Anchor.
+            (TeamPosture::Defend, TeamRole::Anchor) if outlook.force < 20000 => {
+                if plan.approach != Approach::Defend {
+                    plan.approach = Approach::Defend;
+                    plan.since = view.frame;
+                }
+            }
+            // During shared Buildup without local danger, favor Develop over
+            // premature solo Raid/Counter flips so allies macro up together.
+            (TeamPosture::Buildup, _)
+                if outlook.danger < 1500
+                    && matches!(plan.approach, Approach::Raid | Approach::Counter) =>
+            {
+                plan.approach = Approach::Develop;
+                plan.since = view.frame;
+            }
+            // A 3+ ally Flank wing leans into fast pressure when not defending or sieging.
+            (TeamPosture::Assault, TeamRole::Flank)
+                if outlook.danger < 1500
+                    && matches!(plan.approach, Approach::Develop) =>
+            {
+                plan.approach = Approach::Raid;
+                plan.since = view.frame;
+            }
+            _ => {}
+        }
+    }
     if previous != plan.approach {
         log.push(format!(
             "strategy: {:?} to {:?}, army {}, local threat {}, known enemy {}, defenses {}, losses {}, credits {}, income {}",

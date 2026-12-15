@@ -496,6 +496,12 @@ pub struct BrainTuning {
     /// Off in the stable profile; on for the selectable VERA AI
     /// (`vera_ai_adaptive.ini`).
     pub power_margin: bool,
+    /// Coordinates 2+ mutually allied VERA AI commanders with shared strategic
+    /// posture (passive buildup, staged combined assault with dynamic flank/split
+    /// roles for 3+ allies, and mutual defense/relief) using intent/status only,
+    /// never hidden fog-of-war intel (`vera_commander::team`). Off in the stable
+    /// profile; on for the selectable VERA AI (`vera_ai_adaptive.ini`).
+    pub team_command: bool,
     /// For test opponents: the unit types (names) it builds, where a
     /// factory can build one of them; else what the fight model picks.
     /// Empty: no such limit.
@@ -605,6 +611,7 @@ impl Default for BrainTuning {
             virtual_purifiers: 0,
             para_drops: false,
             power_margin: false,
+            team_command: false,
             favor_units: Vec::new(),
             turtle: false,
         }
@@ -717,6 +724,7 @@ impl BrainTuning {
             virtual_purifiers: int("VirtualPurifiers", default.virtual_purifiers).max(0),
             para_drops: section.read_bool("ParaDrops", default.para_drops),
             power_margin: section.read_bool("PowerMargin", default.power_margin),
+            team_command: section.read_bool("TeamCommand", default.team_command),
             favor_units: section
                 .read_list("FavorUnits", 512)
                 .map(|names| {
@@ -1467,6 +1475,23 @@ mod tests {
                 .brain_tuning()
                 .virtual_purifiers,
             2
+        );
+    }
+
+    #[test]
+    fn team_command_is_on_for_vera_ai_only() {
+        assert!(!BrainTuning::default().team_command);
+        assert!(!VeraAiRules::built_in().brain_tuning().team_command);
+        assert!(VeraAiRules::adaptive_settings(None).brain_tuning().team_command);
+        assert!(
+            VeraAiRules::from_text("[VeraAIBrain]\nTeamCommand=yes\n")
+                .brain_tuning()
+                .team_command
+        );
+        assert!(
+            !VeraAiRules::from_text("[VeraAIBrain]\nTeamCommand=no\n")
+                .brain_tuning()
+                .team_command
         );
     }
 }

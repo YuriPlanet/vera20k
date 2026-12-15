@@ -11,6 +11,7 @@ use crate::sim::commander_state::ScoutProgress;
 use crate::sim::intern::InternedId;
 use crate::sim::vera_commander::model::{Profiles, distance_sq, isqrt, toward};
 use crate::sim::vera_commander::route::{self, Dangers, Way};
+use crate::sim::vera_commander::team::TeamBrief;
 use crate::sim::vera_commander::view::{Memory, Own, View};
 use crate::sim::world::Simulation;
 
@@ -407,6 +408,7 @@ pub(super) fn ore_fields(
 /// has seen least lately for its weight, near before far ([`watch_places`]),
 /// by a way around the fire it knows that it lives through. A scout that
 /// dies is replaced `ScoutFrames=` after it set out.
+#[cfg(all(test, tests_sim_commander))]
 #[allow(
     clippy::too_many_arguments,
     reason = "the think's inputs, kept explicit"
@@ -424,6 +426,44 @@ pub(super) fn scout(
     unexplored: &[(u16, u16)],
     enemy_home: Option<(u16, u16)>,
     dangers: Option<&Dangers>,
+    log: &mut Vec<String>,
+) {
+    scout_with_team(
+        sim,
+        view,
+        memory,
+        profiles,
+        tuning,
+        state,
+        orders,
+        land,
+        buildings,
+        unexplored,
+        enemy_home,
+        dangers,
+        None,
+        log,
+    );
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the think's inputs, kept explicit"
+)]
+pub(super) fn scout_with_team(
+    sim: &Simulation,
+    view: &View,
+    memory: &Memory,
+    profiles: &Profiles,
+    tuning: &BrainTuning,
+    state: &mut ArmyState,
+    orders: &mut Orders<'_>,
+    land: &[&Own],
+    buildings: &[(u64, (u16, u16), InternedId)],
+    unexplored: &[(u16, u16)],
+    enemy_home: Option<(u16, u16)>,
+    dangers: Option<&Dangers>,
+    team_brief: Option<TeamBrief>,
     log: &mut Vec<String>,
 ) {
     let frame = view.frame;
@@ -681,8 +721,10 @@ pub(super) fn scout(
                 .copied()
                 .filter(|&cell| unit_reaches(sim, profiles, scout, cell, 5))
                 .collect();
-            // Investigate a teammate's announced front. The scout must
-            // still reach it safely and confirm the enemy for itself.
+            // Investigate a teammate's announced front or the alliance's shared
+            // sector ping. The scout still reaches it safely and confirms the
+            // enemy with its own vision.
+            let team_sector = team_brief.and_then(|b| b.sector);
             let front = tuning
                 .next_gen
                 .then(|| super::cooperation::offensive(sim, view))
@@ -706,7 +748,8 @@ pub(super) fn scout(
                 if !tuning.next_gen {
                     return (0, distance, cell);
                 }
-                let join = front.is_some_and(|(_, site)| distance_sq(cell, site) <= 16 * 16);
+                let join = front.is_some_and(|(_, site)| distance_sq(cell, site) <= 16 * 16)
+                    || team_sector.is_some_and(|site| distance_sq(cell, site) <= 24 * 24);
                 let continuing = alive && state.scout_cell == cell;
                 let claimed = !continuing
                     && (assigned.contains(&cell)
@@ -773,15 +816,25 @@ pub(super) fn scout(
             )
         }
     } else {
-        let mut scored: Vec<(i64, (u16, u16))> = watch_places(
+        let mut watch_list = watch_places(
             view,
             memory,
             state,
             buildings,
             enemy_home,
             tuning.cheap_scout,
-        )
-        .into_iter()
+        );
+        // When the alliance coordinator announces a shared front sector we
+        // have not yet personally scouted, prioritize checking it safely.
+        if let Some(sector) = team_brief.and_then(|b| b.sector)
+            && !buildings
+                .iter()
+                .any(|&(_, site, _)| distance_sq(site, sector) <= 28 * 28)
+        {
+            watch_list.push((sector, 4));
+        }
+        let mut scored: Vec<(i64, (u16, u16))> = watch_list
+            .into_iter()
         .filter(|&(cell, _)| unit_reaches(sim, profiles, scout, cell, 4))
         .filter_map(|(cell, weight)| {
             let seen = memory.seen_frame(cell);
