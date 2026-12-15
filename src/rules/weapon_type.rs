@@ -345,20 +345,39 @@ pub struct WeaponType {
     /// arm (`Ext/Techno/Hooks.Firing.cpp:820-833`, hook `0x6FF0DD`), so the
     /// firer's turret and barrel stay at rest. Only a Phobos game honors it.
     pub phobos_turret_recoil_suppress: bool,
-    /// Phobos `WeaponTypeExt::DiskLaser_Radius` (`DiskLaser.Radius=`,
+/// Phobos `WeaponTypeExt::DiskLaser_Radius` (`DiskLaser.Radius=`,
     /// `Valueable<double>`, constructor default 240.0): the radius of the
     /// rotating disk-laser ring (`Ext/WeaponType/Hooks.DiskLaserRadius.cpp`,
     /// hook `0x4A757B`).
     pub phobos_disk_laser_radius: f64,
-    /// Phobos `WeaponTypeExt::Bolt_Disable` (`Bolt.Disable1..3=`,
-    /// `Valueable<bool>`, default false): skip the first/second/third strand
-    /// of an electric bolt (`Ext/EBolt/Hooks.cpp:68-95`, hooks
-    /// `0x4C24C3`/`0x4C25D0`/`0x4C26D5`).
-    pub phobos_bolt_disabled: [bool; 3],
-    /// Phobos `WeaponTypeExt::Bolt_Arcs` (`Bolt.Arcs=`, `Valueable<int>`,
-    /// default 8): the subdivision limit of an electric bolt's strands
-    /// (`Ext/EBolt/Hooks.cpp:57`, hook `0x4C20BC`).
+    /// Phobos `Bolt.Disable1..3=` (`Ext/WeaponType/Body.cpp:93-97`,
+    /// `Valueable<bool>` default `false`): each entry skips drawing that
+    /// EBolt strand (`Ext/EBolt/Hooks.cpp:67-95`, hooks `0x4C24BE`, `0x4C25CB`
+    /// and `0x4C26CF`).
+    pub phobos_bolt_disable: [bool; 3],
+    /// Phobos `Bolt.Arcs=` (`Ext/WeaponType/Body.cpp:100`,
+    /// `Valueable<int>` default 8): the EBolt subdivision depth compared at
+    /// `Ext/EBolt/Hooks.cpp:57-65` (hook `0x4C20BC`).
     pub phobos_bolt_arcs: i32,
+    /// Phobos `Bolt.Duration=` (`Ext/WeaponType/Body.cpp:101`,
+    /// `Valueable<int>` default 17): clamped to `1..=31` and turned into an
+    /// EBolt lifetime of `1 << (duration - 1)` at bolt creation
+    /// (`Ext/EBolt/Body.cpp:30`).
+    pub phobos_bolt_duration: i32,
+    /// Phobos `Bolt.FollowFLH=` (`Ext/WeaponType/Body.cpp:102`,
+    /// `Nullable<bool>`): when set, overrides whether the bolt follows its
+    /// firer's FLH; otherwise a Unit defaults to true and other units to
+    /// false (`Ext/EBolt/Hooks.cpp:106-145`, hooks `0x4C2BD0`, `0x6FD5D6`).
+    pub phobos_bolt_follow_flh: Option<bool>,
+    /// Phobos `EBoltZAdjust=` (`Ext/WeaponType/Body.cpp:131`,
+    /// `Nullable<int>`): overrides `[AudioVisual] EBoltZAdjust` for this
+    /// weapon's bolts (`Ext/EBolt/Hooks.cpp:208-218`, hook `0x6FD4ED`).
+    pub phobos_ebolt_z_adjust: Option<i32>,
+    /// Phobos `EBoltZAdjust.ClampInitialDepthForBuilding=`
+    /// (`Ext/WeaponType/Body.cpp:132`, `Nullable<bool>`): overrides the global
+    /// clamp of a building's positive initial EBolt depth (`Ext/EBolt/Hooks.cpp:189-205`,
+    /// hook `0x6FD4E4`).
+    pub phobos_ebolt_z_adjust_clamp_initial_depth_for_building: Option<bool>,
     /// Phobos `WeaponTypeExt::AmbientDamage_Warhead` (`AmbientDamage.Warhead=`,
     /// `Nullable<WarheadTypeClass*>`, default unset): the warhead ambient
     /// damage uses instead of `Warhead=` (`Ext/Techno/Hooks.WeaponEffects.cpp`,
@@ -474,22 +493,6 @@ impl WeaponType {
         } else {
             240.0
         }
-    }
-
-    /// Phobos `Bolt.Disable1..3=` by color slot: first outer, second outer,
-    /// centre strand. Only a Phobos game hides strands.
-    pub fn bolt_disabled(&self, phobos: bool) -> [bool; 3] {
-        if phobos {
-            self.phobos_bolt_disabled
-        } else {
-            [false; 3]
-        }
-    }
-
-    /// Phobos `Bolt.Arcs=`: the stock subdivision limit of 8 when the switch
-    /// is off.
-    pub fn bolt_arcs(&self, phobos: bool) -> i32 {
-        if phobos { self.phobos_bolt_arcs } else { 8 }
     }
 
     /// Phobos `AmbientDamage_Warhead.Get(weapon.Warhead)`, read by the
@@ -717,16 +720,32 @@ impl WeaponType {
             phobos_disk_laser_radius: crate::rules::phobos_switch::phobos_read(|| {
                 section.read_phobos_double("DiskLaser.Radius", 240.0)
             }),
-            phobos_bolt_disabled: crate::rules::phobos_switch::phobos_read(|| {
+            phobos_bolt_disable: crate::rules::phobos_switch::phobos_read(|| {
                 [
-                    section.read_phobos_bool("Bolt.Disable1", false),
-                    section.read_phobos_bool("Bolt.Disable2", false),
-                    section.read_phobos_bool("Bolt.Disable3", false),
+                    section.read_bool("Bolt.Disable1", false),
+                    section.read_bool("Bolt.Disable2", false),
+                    section.read_bool("Bolt.Disable3", false),
                 ]
             }),
             phobos_bolt_arcs: crate::rules::phobos_switch::phobos_read(|| {
                 section.read_phobos_int("Bolt.Arcs", 8)
             }),
+            phobos_bolt_duration: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_int("Bolt.Duration", 17)
+            }),
+            phobos_bolt_follow_flh: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_bool("Bolt.FollowFLH", None)
+            }),
+            phobos_ebolt_z_adjust: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_int("EBoltZAdjust", None)
+            }),
+            phobos_ebolt_z_adjust_clamp_initial_depth_for_building:
+                crate::rules::phobos_switch::phobos_read(|| {
+                    section.read_phobos_nullable_bool(
+                        "EBoltZAdjust.ClampInitialDepthForBuilding",
+                        None,
+                    )
+                }),
             phobos_ambient_damage_warhead: crate::rules::phobos_switch::phobos_read(|| {
                 section.read_phobos_nullable_with("AmbientDamage.Warhead", None, |raw| {
                     Some(raw.to_owned())

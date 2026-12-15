@@ -264,6 +264,15 @@ pub struct PhobosVisuals {
     /// `VoxelLightSource=`, default unset (the native 0x00887470 light): the
     /// world-relative light position whose *direction* every voxel shades from.
     pub voxel_light_source: Option<[f32; 3]>,
+    /// `EBoltZAdjust=`, default 0: the depth adjustment added to every electric
+    /// bolt after the building initial-depth clamp (`Ext/Rules/Body.cpp:281`,
+    /// `Ext/EBolt/Hooks.cpp:203-210`, hook `0x6FD4ED`).
+    pub ebolt_z_adjust: i32,
+    /// `EBoltZAdjust.ClampInitialDepthForBuilding=`, default **yes**: whether
+    /// a building's positive initial EBolt depth is clamped to zero
+    /// (`Ext/Rules/Body.cpp:282`, `Ext/EBolt/Hooks.cpp:194-200`, hook
+    /// `0x6FD4E4`).
+    pub ebolt_z_adjust_clamp_initial_depth_for_building: bool,
 }
 
 impl Default for PhobosVisuals {
@@ -275,6 +284,8 @@ impl Default for PhobosVisuals {
             height_shadow_scaling_min_scale: 0.0,
             use_fixed_voxel_lighting: false,
             voxel_light_source: None,
+            ebolt_z_adjust: 0,
+            ebolt_z_adjust_clamp_initial_depth_for_building: true,
         }
     }
 }
@@ -322,6 +333,11 @@ impl PhobosVisuals {
                 defaults.use_fixed_voxel_lighting,
             ),
             voxel_light_source,
+            ebolt_z_adjust: audio.read_phobos_int("EBoltZAdjust", defaults.ebolt_z_adjust),
+            ebolt_z_adjust_clamp_initial_depth_for_building: audio.read_phobos_bool(
+                "EBoltZAdjust.ClampInitialDepthForBuilding",
+                defaults.ebolt_z_adjust_clamp_initial_depth_for_building,
+            ),
         }
     }
 

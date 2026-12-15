@@ -2040,7 +2040,7 @@ fn simulation_config_hash_covers_weapon_combat_keys_only_when_phobos_plays() {
     weapon_disable
         .weapon_mut_for_test("GUN")
         .unwrap()
-        .phobos_bolt_disabled = [true, false, false];
+        .phobos_bolt_disable = [true, false, false];
     let mut weapon_arcs = base.clone();
     weapon_arcs
         .weapon_mut_for_test("GUN")
@@ -2100,7 +2100,7 @@ fn simulation_config_hash_covers_weapon_combat_keys_only_when_phobos_plays() {
         let gun = mutated.weapon_mut_for_test("GUN").unwrap();
         gun.rof_random_delay = Some(Pair::single(5));
         gun.phobos_disk_laser_radius = 320.0;
-        gun.phobos_bolt_disabled = [true; 3];
+        gun.phobos_bolt_disable = [true; 3];
         gun.phobos_bolt_arcs = 12;
         gun.phobos_ambient_damage_warhead = Some("WH".to_owned());
         gun.phobos_ambient_damage_ignore_target = Some(true);

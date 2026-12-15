@@ -429,6 +429,7 @@ pub(crate) fn create_with_options<'w>(
                     source_hot.is_some_and(|hot| hot.status().on_bridge()),
                     from,
                     super::fire_coord::EffectDepthProjection::ClampedBuilding,
+                    true,
                 ),
             )
         };

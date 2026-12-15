@@ -2486,7 +2486,7 @@ impl RuleSet {
                             .filter(|(_, weapon)| {
                                 weapon.rof_random_delay.is_some()
                                     || weapon.phobos_disk_laser_radius != 240.0
-                                    || weapon.phobos_bolt_disabled != [false; 3]
+                                    || weapon.phobos_bolt_disable != [false; 3]
                                     || weapon.phobos_bolt_arcs != 8
                                     || weapon.phobos_ambient_damage_warhead.is_some()
                                     || weapon.phobos_ambient_damage_ignore_target.is_some()
@@ -2497,7 +2497,7 @@ impl RuleSet {
                                     (
                                         weapon.rof_random_delay,
                                         weapon.phobos_disk_laser_radius.to_bits(),
-                                        weapon.phobos_bolt_disabled,
+                                        weapon.phobos_bolt_disable,
                                         weapon.phobos_bolt_arcs,
                                         weapon.phobos_ambient_damage_warhead.as_deref(),
                                         weapon.phobos_ambient_damage_ignore_target,

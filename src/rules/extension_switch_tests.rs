@@ -844,8 +844,8 @@ fn phobos_weapon_combat_keys_are_runtime_phobos_features() {
     );
     assert_eq!(gun.rof_random_delay, None);
     assert_eq!(gun.disk_laser_radius(true), 240.0);
-    assert_eq!(gun.bolt_disabled(true), [false; 3]);
-    assert_eq!(gun.bolt_arcs(true), 8);
+    assert_eq!(gun.phobos_bolt_disable, [false; 3]);
+    assert_eq!(gun.phobos_bolt_arcs, 8);
     assert_eq!(gun.ambient_damage_warhead(&defaults), Some("WH"));
     assert!(!defaults.phobos_globals.ambient_damage_ignore_target);
     assert!(!gun.ambient_damage_ignore_target(true, false));
@@ -882,10 +882,8 @@ fn phobos_weapon_combat_keys_are_runtime_phobos_features() {
     );
     assert_eq!(gun.disk_laser_radius(true), 320.0);
     assert_eq!(gun.disk_laser_radius(false), 240.0);
-    assert_eq!(gun.bolt_disabled(true), [true, false, true]);
-    assert_eq!(gun.bolt_disabled(false), [false; 3]);
-    assert_eq!(gun.bolt_arcs(true), 12);
-    assert_eq!(gun.bolt_arcs(false), 8);
+    assert_eq!(gun.phobos_bolt_disable, [true, false, true]);
+    assert_eq!(gun.phobos_bolt_arcs, 12);
     assert_eq!(gun.ambient_damage_warhead(&rules), Some("WH2"));
     assert!(
         !gun.ambient_damage_ignore_target(true, true),
@@ -942,8 +940,6 @@ fn phobos_weapon_combat_keys_are_runtime_phobos_features() {
     assert!(!off.phobos(), "[General] Phobos=no keeps the keys dormant");
     let gun = off.weapon("GUN").unwrap();
     assert_eq!(gun.disk_laser_radius(off.phobos()), 240.0);
-    assert_eq!(gun.bolt_disabled(off.phobos()), [false; 3]);
-    assert_eq!(gun.bolt_arcs(off.phobos()), 8);
     assert_eq!(gun.ambient_damage_warhead(&off), Some("WH"));
     assert!(!gun.ambient_damage_ignore_target(off.phobos(), true));
 }
