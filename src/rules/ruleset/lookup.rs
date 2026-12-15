@@ -952,6 +952,19 @@ impl RuleSet {
         self.phobos
     }
 
+    /// Phobos `TurretShadow=`: this type's turret and barrel also draw a
+    /// stencil shadow. The art key overrides `[AudioVisual] DrawTurretShadow=`,
+    /// and neither applies without the Phobos switch. The atlas layer list and
+    /// both draw paths read this one answer.
+    pub fn phobos_turret_shadow(&self, type_id: &str) -> bool {
+        self.phobos()
+            && self
+                .art()
+                .get(type_id)
+                .and_then(|entry| entry.phobos_turret_shadow)
+                .unwrap_or(self.phobos_visuals.draw_turret_shadow)
+    }
+
     /// Phobos' `[AITargetTypes]` lists, in key order. Empty unless the rules
     /// carry the section; the Phobos attack actions are their only readers.
     pub fn ai_target_types(&self) -> &[Vec<String>] {

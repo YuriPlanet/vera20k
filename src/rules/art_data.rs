@@ -469,6 +469,26 @@ pub struct ArtEntry {
     /// name is [`AnimTypeRuntimeConfig::double_thick`]. A warping building of
     /// such a type draws at 75% translucency, not 50%.
     pub building_double_thick: bool,
+    /// Phobos `TurretShadow=` (TechnoType ART, default inherits
+    /// `[AudioVisual] DrawTurretShadow`): the type also draws a stencil
+    /// shadow of its turret and barrel.
+    pub phobos_turret_shadow: Option<bool>,
+    /// Phobos `ShadowIndices=` (TechnoType ART): the VXL section indices whose
+    /// stencils make up the body shadow. Empty keeps the stock single
+    /// `ShadowIndex=` section.
+    pub phobos_shadow_indices: Vec<i32>,
+    /// Phobos `ShadowIndex.Frame=` (TechnoType ART, default 0): the HVA frame
+    /// the `ShadowIndex=` section's stencil samples.
+    pub phobos_shadow_index_frame: i32,
+    /// Phobos `ShadowIndices.Frame=` (TechnoType ART): the HVA frame per
+    /// `ShadowIndices=` entry, in order. A missing entry, or -1, samples the
+    /// frame the shadow is drawn for: the body's on an aircraft, and frame
+    /// zero on a unit, whose stencil the native draw always sampled at zero.
+    pub phobos_shadow_indices_frames: Vec<i32>,
+    /// Phobos `ShadowSizeCharacteristicHeight=` (TechnoType ART): the flight
+    /// height `[AudioVisual] HeightShadowScaling` divides by, in place of the
+    /// type's own `JumpjetHeight=`/`FlightLevel=`.
+    pub phobos_shadow_size_characteristic_height: Option<i32>,
 }
 
 impl ArtEntry {
@@ -2011,6 +2031,17 @@ impl ArtRegistry {
                     z_shape_point_move,
                     normal_z_adjust,
                     building_double_thick: section.read_bool("DoubleThick", false),
+                    phobos_turret_shadow: section
+                        .read_phobos_nullable_bool("TurretShadow", None),
+                    phobos_shadow_indices: section
+                        .read_phobos_int_list("ShadowIndices")
+                        .unwrap_or_default(),
+                    phobos_shadow_index_frame: section.read_phobos_int("ShadowIndex.Frame", 0),
+                    phobos_shadow_indices_frames: section
+                        .read_phobos_int_list("ShadowIndices.Frame")
+                        .unwrap_or_default(),
+                    phobos_shadow_size_characteristic_height: section
+                        .read_phobos_nullable_int("ShadowSizeCharacteristicHeight", None),
                 },
             );
         }
@@ -4410,4 +4441,29 @@ mod tests {
         assert_eq!(positions[10], (11, 12));
         assert_eq!(positions[63], (63, 64));
     }
+
+    /// The TechnoType ART keys the VXL shadow and light feature adds: absent
+    /// keys keep their defaults, present ones replace them.
+    #[test]
+    fn phobos_shadow_and_turret_keys_read_with_their_defaults() {
+        let plain = ArtRegistry::from_ini(&IniFile::from_str("[TEST]\nImage=TEST\n"));
+        let entry = plain.get("TEST").expect("TEST art");
+        assert_eq!(entry.phobos_turret_shadow, None);
+        assert!(entry.phobos_shadow_indices.is_empty());
+        assert_eq!(entry.phobos_shadow_index_frame, 0);
+        assert!(entry.phobos_shadow_indices_frames.is_empty());
+        assert_eq!(entry.phobos_shadow_size_characteristic_height, None);
+
+        let tuned = ArtRegistry::from_ini(&IniFile::from_str(
+            "[TEST]\nTurretShadow=yes\nShadowIndices=1,2\nShadowIndex.Frame=4\n\
+             ShadowIndices.Frame=7,-1\nShadowSizeCharacteristicHeight=1200\n",
+        ));
+        let entry = tuned.get("TEST").expect("TEST art");
+        assert_eq!(entry.phobos_turret_shadow, Some(true));
+        assert_eq!(entry.phobos_shadow_indices, vec![1, 2]);
+        assert_eq!(entry.phobos_shadow_index_frame, 4);
+        assert_eq!(entry.phobos_shadow_indices_frames, vec![7, -1]);
+        assert_eq!(entry.phobos_shadow_size_characteristic_height, Some(1200));
+    }
+
 }

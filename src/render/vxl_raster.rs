@@ -88,7 +88,7 @@ pub fn voxel_facing_step_u16(facing16: u16) -> u8 {
 /// rotation — the same convention `glam::Mat4::from_rotation_*` uses — so the two
 /// expressions transcribe one-for-one. This is a pure rotation: there is no scale
 /// anywhere in the camera.
-fn voxel_camera_view() -> Mat4 {
+pub(crate) fn voxel_camera_view() -> Mat4 {
     // Original startup setters 0x00754980/0x007549A0 and the camera block
     // 0x007558CE..0x00755904 produce these bits. Its lookup-table trig is
     // asymmetric; evaluating sin/cos at exact -60/-45 degrees is different.
@@ -328,10 +328,10 @@ pub enum VxlLighting {
 }
 
 impl VxlLighting {
-    fn pages(self, mode: u8, rotation: Mat3) -> [u8; 256] {
+    fn pages(self, mode: u8, rotation: Mat3, light: vxl_normals::VxlLight) -> [u8; 256] {
         match self {
-            Self::BlinnPhong => vxl_normals::blinn_phong_pages(mode, rotation),
-            Self::Diffuse => vxl_normals::diffuse_pages(mode, rotation),
+            Self::BlinnPhong => vxl_normals::blinn_phong_pages(mode, rotation, light),
+            Self::Diffuse => vxl_normals::diffuse_pages(mode, rotation, light),
         }
     }
 }
@@ -670,6 +670,9 @@ pub struct VxlRenderParams {
     /// Original753D00 for ordinary bodies; Bullet46B0C0 and VoxelAnim749B70
     /// choose diffuse753C80 regardless of their matrix/HVA policy.
     pub lighting: VxlLighting,
+    /// The light those pages shade with (Phobos `VoxelLightSource=`,
+    /// `UseFixedVoxelLighting=`). Native 0x00887470 by default.
+    pub light: vxl_normals::VxlLight,
     /// A barrel part's pitch step, `d32 - 8` of the barrel elevation
     /// (`TechnoClass+0x370`); 0 draws it level. Applies to the slope arm
     /// only: no tilting body carries a barrel in retail data.
@@ -715,6 +718,7 @@ impl Default for VxlRenderParams {
             slope_blend: None,
             body_tilt: None,
             lighting: VxlLighting::BlinnPhong,
+            light: vxl_normals::VxlLight::default(),
             barrel_pitch: 0,
             scale: 1.0,
             use_buffer: false,
@@ -1065,7 +1069,10 @@ pub fn prepare_limb_data(
         // camera * locomotor to TechnoClass::Render, so lighting includes
         // the camera but precedes the HVA transform. See the executable
         // vectors in tools/voxel_oracle/lighting.py and vxl_normals.rs.
-        let vpl_pages: [u8; 256] = params.lighting.pages(limb.normals_mode, draw_rotation);
+        let vpl_pages: [u8; 256] =
+            params
+                .lighting
+                .pages(limb.normals_mode, draw_rotation, params.light);
 
         // Section scale: maps grid coordinates to model-space units.
         let sx: f32 = if limb.size_x > 0 {

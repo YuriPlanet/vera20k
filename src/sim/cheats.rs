@@ -587,6 +587,7 @@ impl Simulation {
         target_house: Option<&str>,
         rules: &crate::rules::ruleset::RuleSet,
     ) -> Result<crate::sim::skirmish_cheats::CheatEffect, &'static str> {
+        let _canonical = self.effective_shared_cell_dummy().attach_canonical();
         let (local_owner, recipient) = self.resolve_trainer_spawn_houses(target_house)?;
         self.validate_skirmish_spawn_plan(recipient, type_id, count, at, rules)?;
         self.debug_tools.owner = Some(local_owner);
@@ -770,6 +771,7 @@ impl Simulation {
         sw_id: &str,
         rules: &crate::rules::ruleset::RuleSet,
     ) -> Result<bool, DebugToolsError> {
+        let _canonical = self.effective_shared_cell_dummy().attach_canonical();
         let owner = trainer_write_owner(&self.session, &self.debug_tools, &self.houses)?;
         let Some(type_id) = self.interner.get(sw_id) else {
             return Ok(false);
@@ -812,6 +814,7 @@ impl Simulation {
         &mut self,
         rules: &crate::rules::ruleset::RuleSet,
     ) -> Result<usize, DebugToolsError> {
+        let _canonical = self.effective_shared_cell_dummy().attach_canonical();
         let owner = trainer_write_owner(&self.session, &self.debug_tools, &self.houses)?;
         let granted = std::mem::take(&mut self.debug_tools.granted_supers);
         let count = granted.len();
@@ -844,6 +847,7 @@ impl Simulation {
 
     /// At the existing master-frame boundary; queued actions are consumed once.
     pub fn apply_debug_tools(&mut self, rules: &crate::rules::ruleset::RuleSet) {
+        let _canonical = self.effective_shared_cell_dummy().attach_canonical();
         #[cfg(feature = "debug-tools")]
         Self::refresh_debug_event_selection(&mut self.debug_tools, &mut self.substrate);
         let Ok(owner) = trainer_write_owner(&self.session, &self.debug_tools, &self.houses) else {

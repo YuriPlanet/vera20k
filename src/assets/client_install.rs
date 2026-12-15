@@ -902,3 +902,55 @@ mod tests {
         }
     }
 }
+
+impl ClientInstall {
+    // read-only diagnostic: list declared launcher modes rejected by the
+    // existing unsupported helper (mode=true). declaration order and original
+    // spelling are preserved; empty names and ascii case-insensitive duplicates
+    // are skipped. no new policy lists are introduced.
+    pub fn unsupported_mode_names(root: &Path) -> Result<Vec<String>, String> {
+        // unsafe root path propagates as an error
+        let root = canonical(root)?;
+
+        // missing client definitions means an empty list; errors propagate
+        let Some(definitions_path) = resolve_file(&root, "Resources/ClientDefinitions.ini")? else {
+            return Ok(Vec::new());
+        };
+        let definitions = ClientIni::read(&definitions_path)?;
+
+        // mirror the existing catalog-name policy: empty mpmaps path uses the default
+        let catalog_name = definitions
+            .value("Settings", "MPMapsPath")
+            .filter(|name| !name.is_empty());
+
+        // missing default catalog means an empty list; an explicitly configured
+        // missing catalog is an error; resolve_file errors propagate
+        let Some(catalog_path) = resolve_file(&root, catalog_name.unwrap_or("INI/MPMaps.ini"))?
+        else {
+            return match catalog_name {
+                Some(name) => Err(format!("Client map catalog is unavailable: {name}")),
+                None => Ok(Vec::new()),
+            };
+        };
+        let catalog = ClientIni::read(&catalog_path)?;
+
+        // duplicate tracking only; the returned vec keeps declaration order
+        let mut seen = BTreeSet::new();
+        let mut modes: Vec<String> = Vec::new();
+        // game modes rows are (row key, mode name); the value is the mode name
+        for (_row_key, name) in catalog.entries("GameModes") {
+            if name.trim().is_empty() {
+                continue;
+            }
+            // reuse the existing predicate on the catalog with mode=true
+            if unsupported(&catalog, name, true) && seen.insert(name.to_ascii_lowercase()) {
+                modes.push(name.clone());
+            }
+        }
+        Ok(modes)
+    }
+}
+
+#[cfg(all(test, tests_assets))]
+#[path = "unsupported_mode_tests.rs"]
+mod unsupported_mode_tests;

@@ -270,17 +270,17 @@ impl PhobosInputs {
         Self { keys, setting }
     }
 
-    /// [`Self::from_passes`] plus the Phobos key in the fixed ART file.
+    /// [`Self::from_passes`] plus the Phobos keys in the fixed ART file.
     /// `ArtRegistry` is bound after the Rules projection, so its `phobos_read`
     /// calls are not in the projection's [`KeyReads`]. Scan the ART file here
-    /// so a BuildingType's `IsAnimDelayedBurst` alone still selects Phobos.
+    /// so a type's ART key alone still selects Phobos.
     pub fn from_passes_with_art(
         reads: &KeyReads,
         setting: PhobosSetting,
         art: &crate::rules::ini_parser::IniFile,
     ) -> Self {
         let mut inputs = Self::from_passes(reads, setting);
-        if let Some(key) = art_burst_input(art) {
+        if let Some(key) = art_phobos_input(art) {
             inputs.keys.insert(key);
         }
         inputs
@@ -350,16 +350,74 @@ impl PhobosInputs {
     }
 }
 
-/// The first ART section that declares a BuildingType's
-/// `IsAnimDelayedBurst`, as the `(section, key)` pair the switch records.
-fn art_burst_input(art: &crate::rules::ini_parser::IniFile) -> Option<(String, String)> {
-    art.section_names().into_iter().find_map(|name| {
-        art.section(name)
-            .and_then(|section| {
-                section
-                    .keys()
-                    .find(|key| key.eq_ignore_ascii_case("IsAnimDelayedBurst"))
-            })
-            .map(|key| (name.to_owned(), key.to_owned()))
+/// The Phobos keys this repository reads from the fixed ART file, in the order
+/// the switch prefers naming one in the log. Each is read by the image
+/// registry rather than the Rules passes, so this scan is the only place a
+/// mod's ART-only setting can turn Phobos on.
+const ART_PHOBOS_KEYS: &[&str] = &[
+    // A BuildingType's burst charge.
+    "IsAnimDelayedBurst",
+    // The VXL shadow and light overrides a TechnoType's ART carries.
+    "TurretShadow",
+    "ShadowIndices",
+    "ShadowIndex.Frame",
+    "ShadowIndices.Frame",
+    "ShadowSizeCharacteristicHeight",
+    // A BuildingType ART override of the pose-direction landing default.
+    "AircraftDockingDir.DefaultToPoseDir",
+];
+
+/// The first `(section, key)` in `art` whose key a Phobos ART reader owns.
+fn art_phobos_input(art: &crate::rules::ini_parser::IniFile) -> Option<(String, String)> {
+    ART_PHOBOS_KEYS.iter().find_map(|wanted| {
+        art.section_names().into_iter().find_map(|name| {
+            art.section(&name)
+                .and_then(|section| {
+                    section
+                        .keys()
+                        .find(|key| key.eq_ignore_ascii_case(wanted))
+                })
+                .map(|key| (name.to_string(), key.to_owned()))
+        })
     })
+}
+
+#[cfg(all(test, tests_rules_o_z))]
+mod tests {
+    use super::*;
+    use crate::rules::ini_parser::IniFile;
+
+    /// A mod that writes only a TechnoType's Phobos ART keys still selects the
+    /// extension: `ArtRegistry` is bound after the Rules passes, so the ART
+    /// scan is the only reader that can see them. Stock's own `ShadowIndex=`
+    /// selects nothing.
+    #[test]
+    fn art_only_phobos_keys_select_the_extension() {
+        let art = IniFile::from_str(
+            "[MTNK]\nShadowIndices=1,2\nShadowIndices.Frame=3,-1\nTurretShadow=yes\n",
+        );
+        assert_eq!(
+            art_phobos_input(&art),
+            Some(("MTNK".to_owned(), "TurretShadow".to_owned()))
+        );
+        let inputs = PhobosInputs::from_passes_with_art(
+            &KeyReads::default(),
+            PhobosSetting::Auto,
+            &art,
+        );
+        assert!(inputs.decide(None, &KeyReads::default()));
+
+        let bare = IniFile::from_str("[MTNK]\nShadowIndex=3\n");
+        assert_eq!(art_phobos_input(&bare), None);
+        assert!(
+            !PhobosInputs::from_passes_with_art(&KeyReads::default(), PhobosSetting::Auto, &bare)
+                .decide(None, &KeyReads::default())
+        );
+
+        // The player's Off setting wins over a mod's ART key.
+        assert!(
+            !PhobosInputs::from_passes_with_art(&KeyReads::default(), PhobosSetting::Off, &art)
+                .decide(None, &KeyReads::default())
+        );
+    }
 }

@@ -2797,6 +2797,12 @@ impl App {
             }
             Ok(super::initialize::InitializationStep::Ready(state, events)) => {
                 let mut state = *state;
+                self.canonical_dummy_guard = Some(
+                    state
+                        .process_assets
+                        .shared_cell_dummy
+                        .guard_canonical_writes(),
+                );
                 // Startup built every renderer and its shaders on this device:
                 // its API works here, and a loss from now on is play's
                 // (`persistence::startup_backend`).

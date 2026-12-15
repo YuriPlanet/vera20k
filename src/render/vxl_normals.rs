@@ -230,6 +230,74 @@ pub fn world_light() -> Vec3 {
     YR_WORLD_LIGHT
 }
 
+/// The light a voxel draw shades with (Phobos `VoxelLightSource`,
+/// `UseFixedVoxelLighting`).
+///
+/// `camera` is the normalized light direction carried into the voxel camera's
+/// space, the vector native 0x00887470 holds; [`Default`] is the stock value.
+/// `secondary` is the local `{0, 0, 1}` `VXL_CalcNormals` adds to it when it
+/// builds the Blinn-Phong halfway vector (0x00753D86): stock nudges the light
+/// upward with viewer +Z, and Phobos's `UseFixedVoxelLighting=true` replaces
+/// it with `{0, 0, 0}`, the light itself.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct VxlLight {
+    pub camera: Vec3,
+    pub secondary: Vec3,
+}
+
+impl Default for VxlLight {
+    fn default() -> Self {
+        Self {
+            camera: YR_WORLD_LIGHT,
+            secondary: Vec3::Z,
+        }
+    }
+}
+
+impl VxlLight {
+    /// `VoxelLightSource=` carried into camera space the way Phobos does
+    /// (`Matrix3D::VoxelDefaultMatrix * source.Normalized()`). `None` for a
+    /// zero or non-finite source, which keeps the stock light.
+    pub fn from_world_source(source: Vec3, camera: glam::Mat4) -> Option<Self> {
+        let length = source.length();
+        if !length.is_finite() || length == 0.0 {
+            return None;
+        }
+        let normalized = source / length;
+        if !normalized.is_finite() {
+            return None;
+        }
+        let camera_space = crate::util::native_affine::transform_point(camera, normalized)?;
+        Some(Self {
+            camera: camera_space,
+            secondary: Vec3::Z,
+        })
+    }
+
+    fn secondary(self) -> [X87Value; 3] {
+        self.secondary.to_array().map(fp)
+    }
+
+    /// The light a game's `[AudioVisual]` settings select: `VoxelLightSource=`
+    /// normalized and carried into camera space by the voxel camera matrix,
+    /// and `UseFixedVoxelLighting=` replacing native's `{0, 0, 1}` with
+    /// `{0, 0, 0}`. A rejected source keeps the stock light.
+    pub fn for_visuals(visuals: crate::rules::phobos_globals::PhobosVisuals) -> Self {
+        let mut light = match visuals.voxel_light_source {
+            Some(source) => Self::from_world_source(
+                Vec3::from_array(source),
+                super::vxl_raster::voxel_camera_view(),
+            )
+            .unwrap_or_default(),
+            None => Self::default(),
+        };
+        if visuals.use_fixed_voxel_lighting {
+            light.secondary = Vec3::ZERO;
+        }
+        light
+    }
+}
+
 fn fp(value: f32) -> X87Value {
     Fpu::load_f32(NativeF32Bits::from_bits(value.to_bits()))
         .expect("voxel lighting uses finite normal floats")
@@ -261,13 +329,20 @@ fn positive(value: X87Value) -> X87Value {
 /// and 0x007586F0, including `Sqrt_Approx @ 0x004CAC40`. Native vectors
 /// exercise every flat facing in both normal modes, not every rocking pose
 /// or the final rasterized image. See `tools/voxel_oracle/lighting.py`.
-pub fn blinn_phong_pages(normals_mode: u8, draw_rotation: Mat3) -> [u8; 256] {
+pub fn blinn_phong_pages(normals_mode: u8, draw_rotation: Mat3, light_source: VxlLight) -> [u8; 256] {
     // Native leaves the gap between the mode's table and slot 253 stale.
     // Retail model indices only use the valid table and fixed ambient tail.
     let mut result = [0u8; 256];
-    let light = model_light(draw_rotation);
-    let half_z = Fpu::add(light[2], Fpu::load_i32(1));
-    let half = [light[0], light[1], fp_store(half_z)];
+    let light = model_light(draw_rotation, light_source.camera);
+    let secondary = light_source.secondary();
+    // 0x00753D86 pushes `{0, 0, 1}` before the halfway vector is built;
+    // Phobos `UseFixedVoxelLighting` pushes `{0, 0, 0}` instead.
+    let half_z = Fpu::add(light[2], secondary[2]);
+    let half = [
+        Fpu::add(light[0], secondary[0]),
+        Fpu::add(light[1], secondary[1]),
+        fp_store(half_z),
+    ];
     // Z's sum remains on the x87 stack after FST float; X and Y are reloaded.
     let squared = Fpu::add(
         Fpu::add(Fpu::mul(half_z, half[2]), Fpu::mul(half[0], half[0])),
@@ -325,9 +400,9 @@ pub fn blinn_phong_pages(normals_mode: u8, draw_rotation: Mat3) -> [u8; 256] {
 /// `ftol(16 * ((n.x * l.x + n.z * l.z) + l.y * n.y))` for each normal whose
 /// sum is not negative, zero for the rest, then the ambient tail. Native
 /// execution: `tools/voxel_oracle/lighting.py` `diffuse_cases`.
-pub fn diffuse_pages(normals_mode: u8, draw_rotation: Mat3) -> [u8; 256] {
+pub fn diffuse_pages(normals_mode: u8, draw_rotation: Mat3, light_source: VxlLight) -> [u8; 256] {
     let mut result = [0u8; 256];
-    let light = model_light(draw_rotation);
+    let light = model_light(draw_rotation, light_source.camera);
     let scale = Fpu::load_i32(16); // the float 16.0 at 0x007F6960
     for (index, normal) in normal_table(normals_mode).iter().enumerate() {
         let normal = normal.map(fp);
@@ -351,8 +426,8 @@ pub fn diffuse_pages(normals_mode: u8, draw_rotation: Mat3) -> [u8; 256] {
 /// it: the rigid inverse (`0x005AFC20`) transposes the basis, and
 /// `MatrixVectorMultiply @ 0x005AF4D0` evaluates row 0 as `(y + z) + x` and
 /// rows 1 and 2 as `(y + x) + z`, storing each as a float.
-fn model_light(draw_rotation: Mat3) -> [X87Value; 3] {
-    let world = YR_WORLD_LIGHT.to_array().map(fp);
+fn model_light(draw_rotation: Mat3, world: Vec3) -> [X87Value; 3] {
+    let world = world.to_array().map(fp);
     std::array::from_fn(|axis| {
         let column = draw_rotation.col(axis).to_array().map(fp);
         let products: [X87Value; 3] = std::array::from_fn(|i| Fpu::mul(column[i], world[i]));
@@ -387,11 +462,43 @@ mod tests {
         assert_eq!(get_normal(4, 244), final_native);
         assert_eq!(get_normal(4, 245), Vec3::Z);
 
-        let pages = blinn_phong_pages(4, Mat3::IDENTITY);
+        let pages = blinn_phong_pages(4, Mat3::IDENTITY, VxlLight::default());
         assert_eq!(pages[244], pages[240]);
         assert_ne!(pages[244], 0, "the final native entry must be processed");
         assert_eq!(&pages[245..253], &[0; 8]);
         assert_eq!(&pages[253..=255], &[AMBIENT_PAGE; 3]);
+    }
+
+    /// Phobos `VoxelLightSource=`: the source Phobos documents as the stock
+    /// one, carried through the same camera matrix, reproduces `YR_WORLD_LIGHT`;
+    /// a zero source keeps the stock light, and `UseFixedVoxelLighting=` drops
+    /// the `{0, 0, 1}` native `VXL_CalcNormals` (0x00753D86) adds.
+    #[test]
+    fn voxel_light_source_reproduces_the_native_light() {
+        let camera = super::super::vxl_raster::voxel_camera_view();
+        let stock_source =
+            VxlLight::from_world_source(Vec3::new(0.201, -0.907, -0.362), camera).unwrap();
+        for axis in 0..3 {
+            assert!(
+                (stock_source.camera[axis] - YR_WORLD_LIGHT[axis]).abs() < 1e-3,
+                "axis {axis}: {:?} vs {YR_WORLD_LIGHT:?}",
+                stock_source.camera
+            );
+        }
+        assert_eq!(stock_source.secondary, Vec3::Z);
+        assert!(VxlLight::from_world_source(Vec3::ZERO, camera).is_none());
+        assert!(VxlLight::from_world_source(Vec3::new(f32::NAN, 0.0, 0.0), camera).is_none());
+
+        let fixed = VxlLight::for_visuals(crate::rules::phobos_globals::PhobosVisuals {
+            use_fixed_voxel_lighting: true,
+            ..Default::default()
+        });
+        assert_eq!(fixed.secondary, Vec3::ZERO);
+        assert_ne!(
+            blinn_phong_pages(4, Mat3::IDENTITY, fixed),
+            blinn_phong_pages(4, Mat3::IDENTITY, VxlLight::default()),
+            "the fixed algorithm shades differently from native's upward nudge"
+        );
     }
 
     #[test]
@@ -401,7 +508,7 @@ mod tests {
         // page regardless of mode or facing.
         for facing in [0.0_f32, 1.3, 4.2] {
             for mode in [2u8, 4u8] {
-                let pages = blinn_phong_pages(mode, Mat3::from_rotation_z(facing));
+                let pages = blinn_phong_pages(mode, Mat3::from_rotation_z(facing), VxlLight::default());
                 assert_eq!(pages[253], AMBIENT_PAGE, "mode {mode} facing {facing}");
                 assert_eq!(pages[254], AMBIENT_PAGE, "mode {mode} facing {facing}");
                 assert_eq!(pages[255], AMBIENT_PAGE, "mode {mode} facing {facing}");
@@ -457,7 +564,7 @@ mod tests {
                 Vec3::new(raw[2], raw[6], raw[10]),
             );
             let expected = case["pages"].as_str().unwrap();
-            let actual = diffuse_pages(mode, matrix);
+            let actual = diffuse_pages(mode, matrix, VxlLight::default());
             for normal in 0..256 {
                 let page = u8::from_str_radix(&expected[normal * 2..normal * 2 + 2], 16).unwrap();
                 assert_eq!(actual[normal], page, "{raw:?} mode {mode} normal {normal}");
@@ -496,7 +603,7 @@ mod tests {
                 Vec3::new(raw[2], raw[6], raw[10]),
             );
             let expected = case["pages"].as_str().unwrap();
-            let actual = blinn_phong_pages(mode, matrix);
+            let actual = blinn_phong_pages(mode, matrix, VxlLight::default());
             for normal in 0..256 {
                 let page = u8::from_str_radix(&expected[normal * 2..normal * 2 + 2], 16).unwrap();
                 assert_eq!(

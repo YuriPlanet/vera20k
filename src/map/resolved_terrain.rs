@@ -86,7 +86,7 @@ pub use cell_recalc::{
 };
 use cliffs::DestroyableCliffCatalog;
 pub use ice::IceTiles;
-pub use native_cell::DetachedRun;
+pub use native_cell::{CanonicalAttachRun, CanonicalWriteGuard, DetachedRun};
 pub use native_cell::SavedSharedCellDummy;
 pub use native_cell::{CellClassProjectionView, NativeAllocatedCellCursor, NativeLocalCellCursor};
 pub use native_cell::{NativeCellQuery, SharedCellDummy, SharedCellDummySnapshot};

@@ -37,6 +37,12 @@ pub enum VxlLayer {
     /// flattened onto z = 0 and shifted by the shadow light vector, always at
     /// motion frame 0. See `render::vxl_raster::render_vxl_shadow`.
     Shadow,
+    /// Phobos `TurretShadow=`: the stencil of the turret part at the turret's
+    /// own facing, drawn beside the body shadow.
+    TurretShadow,
+    /// The stencil of the barrel part at the turret's facing and the barrel's
+    /// pitch, drawn beside the body shadow.
+    BarrelShadow,
 }
 
 pub const NO_SPAWN_ALT_SUFFIX: &str = "WO";
@@ -202,8 +208,8 @@ pub fn object_draws_turret_parts(object: Option<&ObjectType>, current: i32) -> b
 /// suffix; positive indices append their decimal value after TUR or BARL.
 pub fn voxel_gun_basename(image: &str, layer: VxlLayer, index: i32) -> String {
     let part = match layer {
-        VxlLayer::Turret => "TUR",
-        VxlLayer::Barrel => "BARL",
+        VxlLayer::Turret | VxlLayer::TurretShadow => "TUR",
+        VxlLayer::Barrel | VxlLayer::BarrelShadow => "BARL",
         _ => unreachable!("only gun layers have a gun basename"),
     };
     if index == 0 {
@@ -304,23 +310,44 @@ pub fn seed_layers_for(
     if model.main().is_some() {
         layers.push((VxlLayer::Body, 0));
     }
+    // Phobos `TurretShadow=`: the turret and barrel stencils are baked beside
+    // the body shadow, keyed like their opaque layers. Only ground vehicles
+    // draw them, so only they pay for the extra atlas sprites.
+    let turret_shadow = rules.is_some_and(|rules| {
+        rules.phobos_turret_shadow(type_id)
+            && rules
+                .object(type_id)
+                .is_some_and(|object| object.category == ObjectCategory::Vehicle)
+    });
     let count = indexed_turret_count(type_id, rules);
     if count > 0 {
         for i in 0..model.indexed_count() {
             let (t, b) = model.indexed_parts(i);
             if t.is_some() {
                 layers.push((VxlLayer::Turret, i as i32));
+                if turret_shadow {
+                    layers.push((VxlLayer::TurretShadow, i as i32));
+                }
             }
             if b.is_some() {
                 layers.push((VxlLayer::Barrel, i as i32));
+                if turret_shadow {
+                    layers.push((VxlLayer::BarrelShadow, i as i32));
+                }
             }
         }
     } else {
         if model.auxiliary().is_some() {
             layers.push((VxlLayer::Turret, 0));
+            if turret_shadow {
+                layers.push((VxlLayer::TurretShadow, 0));
+            }
         }
         if model.barrel().is_some() {
             layers.push((VxlLayer::Barrel, 0));
+            if turret_shadow {
+                layers.push((VxlLayer::BarrelShadow, 0));
+            }
         }
     }
     layers
@@ -349,14 +376,14 @@ pub fn detect_hva_frame_count(
         let indexed = indexed_turret_count(type_id, rules) > 0;
         let part = match layer {
             VxlLayer::Body | VxlLayer::Composite => model.main(),
-            VxlLayer::Turret if indexed => usize::try_from(turret_index)
+            VxlLayer::Turret | VxlLayer::TurretShadow if indexed => usize::try_from(turret_index)
                 .ok()
                 .and_then(|i| model.indexed_parts(i).0),
-            VxlLayer::Barrel if indexed => usize::try_from(turret_index)
+            VxlLayer::Barrel | VxlLayer::BarrelShadow if indexed => usize::try_from(turret_index)
                 .ok()
                 .and_then(|i| model.indexed_parts(i).1),
-            VxlLayer::Turret => model.auxiliary(),
-            VxlLayer::Barrel => model.barrel(),
+            VxlLayer::Turret | VxlLayer::TurretShadow => model.auxiliary(),
+            VxlLayer::Barrel | VxlLayer::BarrelShadow => model.barrel(),
             VxlLayer::Shadow => None,
         };
         return part
@@ -377,7 +404,7 @@ pub fn detect_hva_frame_count(
         let image = voxel_image_id(type_id, rules);
         match layer {
             VxlLayer::Composite | VxlLayer::Body => art_data::voxel_asset_names(&image).1,
-            VxlLayer::Turret | VxlLayer::Barrel => {
+            VxlLayer::Turret | VxlLayer::Barrel | VxlLayer::TurretShadow | VxlLayer::BarrelShadow => {
                 format!("{}.HVA", voxel_gun_basename(&image, layer, turret_index))
             }
             // The shadow is rendered from motion frame 0 regardless of the body's

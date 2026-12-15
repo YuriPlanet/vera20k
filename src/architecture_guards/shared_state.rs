@@ -604,6 +604,73 @@ fn in_game_input_and_local_passes_hold_the_process_dummy_detached() {
     );
 }
 
+/// Every client startup path that installs `AppState` onto `App` must store a
+/// live `guard_canonical_writes()` token on `App::canonical_dummy_guard` inside
+/// its `InitializationStep::Ready` arm before installing `AppState`, so any
+/// unattached live fallback-cell write fails in debug builds and is dropped in
+/// release builds.
+#[test]
+fn client_app_arms_the_canonical_dummy_write_guard() {
+    let compact = |source: &str| -> String {
+        source
+            .chars()
+            .filter(|ch| !ch.is_ascii_whitespace())
+            .collect::<String>()
+            .replace(",)", ")")
+    };
+
+    let mut state_install_files: Vec<&str> = production_files_in(&["app/"])
+        .into_iter()
+        .filter(|(_, raw)| {
+            let stripped = compact(&blank_comments_and_literals(raw));
+            stripped.contains(".state=Some(")
+        })
+        .map(|(file, _)| file)
+        .collect();
+    state_install_files.sort_unstable();
+    assert_eq!(
+        state_install_files,
+        vec!["app/handler.rs", "app/headless.rs"],
+        "any new AppState installation path in src/app/ must also arm App::canonical_dummy_guard"
+    );
+
+    for (path, guard_assign, state_assign) in [
+        (
+            "app/handler.rs",
+            "self.canonical_dummy_guard=Some(state.process_assets.shared_cell_dummy.guard_canonical_writes());",
+            "self.state=Some(state);",
+        ),
+        (
+            "app/headless.rs",
+            "app.canonical_dummy_guard=Some(state.process_assets.shared_cell_dummy.guard_canonical_writes());",
+            "app.state=Some(*state);",
+        ),
+    ] {
+        let files = production_files_in(&[path]);
+        let (_, raw) = files.first().expect(path);
+        let clean = blank_comments_and_literals(raw);
+        let ready = clean
+            .find("InitializationStep::Ready(")
+            .unwrap_or_else(|| panic!("{path} missing InitializationStep::Ready arm"));
+        let arm_open = ready
+            + clean[ready..]
+                .find("=> {")
+                .unwrap_or_else(|| panic!("{path} missing InitializationStep::Ready arm block"))
+            + 3;
+        let arm_compact = compact(extract_braced_block(&clean, arm_open));
+        let guard_pos = top_level_offset(&arm_compact, guard_assign).unwrap_or_else(|| {
+            panic!("{path} must store guard_canonical_writes() on canonical_dummy_guard at top level of InitializationStep::Ready")
+        });
+        let state_pos = top_level_offset(&arm_compact, state_assign).unwrap_or_else(|| {
+            panic!("{path} missing top-level {state_assign} in InitializationStep::Ready")
+        });
+        assert!(
+            guard_pos < state_pos,
+            "{path} must arm canonical_dummy_guard before installing AppState"
+        );
+    }
+}
+
 /// `found` (file -> count) against `pins` (file, count, reason).
 fn assert_pins(found: &BTreeMap<&str, usize>, pins: &[(&str, usize, &str)], rule: &str) {
     let pinned: BTreeMap<&str, usize> =
@@ -700,9 +767,10 @@ const SHARED_STATE_PINS: &[(&str, usize, &str)] = &[
     ),
     (
         "map/resolved_terrain/native_cell.rs",
-        27,
+        31,
         "`SharedCellDummy`, native's one aliased fallback CellClass: lookups through \
-         `&` stamp it, and pooled stamps go to a thread-local copy (`detached`); \
+         `&` stamp it, pooled/client stamps go to a thread-local copy (`detached`), \
+         and the client thread guards canonical writes behind `attach_canonical`; \
          see its doc",
     ),
     (

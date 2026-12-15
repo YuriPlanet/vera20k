@@ -112,6 +112,73 @@ thread_local! {
     /// [`SharedCellDummy::detached`].
     static DETACHED_CELL: std::cell::Cell<Option<DetachedWord>> =
         const { std::cell::Cell::new(None) };
+    /// Optional client-thread write guard for one live process Dummy: writes to
+    /// its canonical state require an explicit [`SharedCellDummy::attach_canonical`]
+    /// scope (or private [`SharedCellDummy::detach`] / [`NativeCellQuery::isolated`]).
+    static CANONICAL_WRITE_GUARD: std::cell::Cell<Option<CanonicalGuardState>> =
+        const { std::cell::Cell::new(None) };
+}
+
+static UNGUARDED_CANONICAL_WRITE_LOGGED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+#[derive(Clone, Copy)]
+struct CanonicalGuardState {
+    address: usize,
+    attach_depth: u32,
+}
+
+/// Active client-thread guard returned by [`SharedCellDummy::guard_canonical_writes`].
+/// While live on this thread, unattached canonical writes to that Dummy trip a
+/// debug assertion in development builds and are dropped in release builds so a
+/// missed client read path cannot diverge multiplayer state.
+#[must_use = "dropping the guard ends client-thread write protection at once"]
+pub struct CanonicalWriteGuard {
+    enclosing: Option<CanonicalGuardState>,
+    /// The guard is this thread's: it never moves to another.
+    _thread: std::marker::PhantomData<*const ()>,
+}
+
+impl Drop for CanonicalWriteGuard {
+    #[inline]
+    fn drop(&mut self) {
+        CANONICAL_WRITE_GUARD.set(self.enclosing);
+    }
+}
+
+/// Explicit simulation-write scope returned by [`SharedCellDummy::attach_canonical`].
+/// Permits canonical writes to the guarded Dummy on this thread until dropped,
+/// temporarily suspending any enclosing [`SharedCellDummy::detach`] run on the
+/// same Dummy so canonical reads and writes target the live fallback cell.
+#[must_use = "dropping the run ends canonical write permission at once"]
+pub struct CanonicalAttachRun {
+    address: usize,
+    attached: bool,
+    suspended_detached: Option<DetachedWord>,
+    /// The run is this thread's: it never moves to another.
+    _thread: std::marker::PhantomData<*const ()>,
+}
+
+impl Drop for CanonicalAttachRun {
+    #[inline]
+    fn drop(&mut self) {
+        if let Some(suspended) = self.suspended_detached {
+            debug_assert!(
+                DETACHED_CELL.get().is_none(),
+                "CanonicalAttachRun dropped while an inner DetachedRun was still active"
+            );
+            DETACHED_CELL.set(Some(suspended));
+        }
+        if self.attached
+            && let Some(state) = CANONICAL_WRITE_GUARD.get()
+            && state.address == self.address
+        {
+            CANONICAL_WRITE_GUARD.set(Some(CanonicalGuardState {
+                attach_depth: state.attach_depth.saturating_sub(1),
+                ..state
+            }));
+        }
+    }
 }
 
 // The engine's tests build this crate with `test-support`, not `cfg(test)`.
@@ -604,7 +671,10 @@ impl SharedCellDummy {
 
     pub fn saved_continuation(&self) -> SavedSharedCellDummy {
         SavedSharedCellDummy {
-            cell: self.cell_word(),
+            // Always persist the live canonical word, never a thread-local
+            // detached scratch copy (for example, a quicksave fired from a
+            // detached hotkey).
+            cell: self.state.cell.load(Ordering::Relaxed),
             land_type: self.land_type(),
             raw_flags: self.raw_flags(),
             native_anchor: self.native_anchor(),
@@ -671,7 +741,10 @@ impl SharedCellDummy {
     /// (`0x0047BD22`). Other constructor-owned fields are not represented by
     /// this handle yet.
     pub fn reconstruct_for_map_resize(&self) {
-        self.update_cell_word(|_| 0);
+        if !self.require_canonical_write("reconstruct_for_map_resize") {
+            return;
+        }
+        self.state.cell.store(0, Ordering::Relaxed);
         self.state.land_type.store(0, Ordering::Relaxed);
         // Constructor47BBF0: AND FF800000 at47BCE1; preserve upper residue.
         self.state
@@ -715,6 +788,9 @@ impl SharedCellDummy {
     }
 
     pub fn adjust_neighbor_count(&self, add: bool) {
+        if !self.require_canonical_write("adjust_neighbor_count") {
+            return;
+        }
         self.state
             .neighbor_count
             .fetch_add(if add { 1 } else { u8::MAX }, Ordering::Relaxed);
@@ -725,6 +801,9 @@ impl SharedCellDummy {
     }
 
     pub fn write_raw_tube_index(&self, index: i16) {
+        if !self.require_canonical_write("write_raw_tube_index") {
+            return;
+        }
         self.state.tube_index.store(index, Ordering::Relaxed);
     }
 
@@ -735,10 +814,13 @@ impl SharedCellDummy {
     }
 
     fn apply_saved_continuation(&self, saved: SavedSharedCellDummy) {
+        if !self.require_canonical_write("apply_saved_continuation") {
+            return;
+        }
         self.state
             .land_type
             .store(saved.land_type, Ordering::Relaxed);
-        self.update_cell_word(|_| saved.cell);
+        self.state.cell.store(saved.cell, Ordering::Relaxed);
         self.state.overlay.store(saved.overlay, Ordering::Relaxed);
         self.state.smudge.store(saved.smudge, Ordering::Relaxed);
         self.write_raw_flags(saved.raw_flags);
@@ -861,6 +943,107 @@ impl SharedCellDummy {
             .is_some_and(|run| run.address == self.address())
     }
 
+    /// Arm the client-thread canonical write guard for this Dummy until the
+    /// returned [`CanonicalWriteGuard`] drops. While armed on this thread,
+    /// canonical writes require an explicit [`Self::attach_canonical`] scope;
+    /// private [`Self::detach`] runs and [`NativeCellQuery::isolated`] forks
+    /// remain permitted.
+    #[inline]
+    pub fn guard_canonical_writes(&self) -> CanonicalWriteGuard {
+        let enclosing = CANONICAL_WRITE_GUARD.replace(Some(CanonicalGuardState {
+            address: self.address(),
+            attach_depth: 0,
+        }));
+        CanonicalWriteGuard {
+            enclosing,
+            _thread: std::marker::PhantomData,
+        }
+    }
+
+    /// Explicitly permit canonical writes to this Dummy on the current thread
+    /// for the duration of a simulation tick, map load/resize, save restore, or
+    /// offline cheat. Temporarily suspends any enclosing [`Self::detach`] run on
+    /// the same Dummy so canonical reads and writes target the live fallback
+    /// cell instead of thread-local scratch, restoring it on drop. Nestable in
+    /// LIFO order.
+    #[inline]
+    pub fn attach_canonical(&self) -> CanonicalAttachRun {
+        let address = self.address();
+        let suspended_detached = match DETACHED_CELL.get() {
+            Some(run) if run.address == address => {
+                DETACHED_CELL.set(None);
+                Some(run)
+            }
+            _ => None,
+        };
+        let attached = match CANONICAL_WRITE_GUARD.get() {
+            Some(state) if state.address == address => {
+                CANONICAL_WRITE_GUARD.set(Some(CanonicalGuardState {
+                    attach_depth: state.attach_depth.saturating_add(1),
+                    ..state
+                }));
+                true
+            }
+            _ => false,
+        };
+        CanonicalAttachRun {
+            address,
+            attached,
+            suspended_detached,
+            _thread: std::marker::PhantomData,
+        }
+    }
+
+    /// Whether this thread currently blocks unattached canonical writes to this
+    /// Dummy.
+    #[inline]
+    pub fn canonical_writes_guarded_on_this_thread(&self) -> bool {
+        !self.canonical_write_permitted()
+    }
+
+    #[inline]
+    fn canonical_write_permitted(&self) -> bool {
+        match CANONICAL_WRITE_GUARD.get() {
+            Some(state) if state.address == self.address() => state.attach_depth > 0,
+            _ => true,
+        }
+    }
+
+    #[inline]
+    fn require_canonical_write(&self, op: &'static str) -> bool {
+        if self.detached_on_this_thread() {
+            debug_assert!(
+                false,
+                "canonical-only SharedCellDummy write ({op}) inside an active \
+                 SharedCellDummy::detach() run; detached runs only isolate the packed \
+                 coord/level/slope word — wrap canonical simulation writes in \
+                 SharedCellDummy::attach_canonical()"
+            );
+            if !UNGUARDED_CANONICAL_WRITE_LOGGED.swap(true, Ordering::Relaxed) {
+                log::warn!(
+                    "Dropped canonical-only SharedCellDummy write ({op}) inside a detached run"
+                );
+            }
+            return false;
+        }
+        if self.canonical_write_permitted() {
+            return true;
+        }
+        debug_assert!(
+            false,
+            "unguarded canonical SharedCellDummy write ({op}) on guarded client thread; \
+             isolate client/render/input queries with NativeCellQuery::isolated or \
+             SharedCellDummy::detach(), or wrap simulation writes in \
+             SharedCellDummy::attach_canonical()"
+        );
+        if !UNGUARDED_CANONICAL_WRITE_LOGGED.swap(true, Ordering::Relaxed) {
+            log::warn!(
+                "Dropped unguarded canonical SharedCellDummy write ({op}) on guarded client thread"
+            );
+        }
+        false
+    }
+
     #[inline]
     fn cell_word(&self) -> u64 {
         match DETACHED_CELL.get() {
@@ -882,6 +1065,9 @@ impl SharedCellDummy {
                 }));
             }
             _ => {
+                if !self.require_canonical_write("update_cell_word") {
+                    return;
+                }
                 let _ =
                     self.state
                         .cell
@@ -901,6 +1087,9 @@ impl SharedCellDummy {
     }
 
     pub fn write_raw_flags(&self, flags: u32) {
+        if !self.require_canonical_write("write_raw_flags") {
+            return;
+        }
         self.state.raw_flags.store(flags, Ordering::Relaxed);
     }
 
@@ -913,6 +1102,9 @@ impl SharedCellDummy {
     }
 
     pub fn write_native_anchor(&self, anchor: Option<NativeCellIdentity>) {
+        if !self.require_canonical_write("write_native_anchor") {
+            return;
+        }
         let encoded = match anchor {
             None => 0,
             Some(NativeCellIdentity::Dummy) => 1,
@@ -928,6 +1120,9 @@ impl SharedCellDummy {
     }
 
     pub fn write_overlay_identity(&self, identity: i32) {
+        if !self.require_canonical_write("write_overlay_identity") {
+            return;
+        }
         let identity = u64::from(identity as u32);
         let _ = self
             .state
@@ -938,6 +1133,9 @@ impl SharedCellDummy {
     }
 
     pub fn write_overlay_state(&self, state: u8) {
+        if !self.require_canonical_write("write_overlay_state") {
+            return;
+        }
         const STATE_MASK: u64 = 0xff << 32;
         let state = u64::from(state) << 32;
         let _ = self
@@ -949,6 +1147,9 @@ impl SharedCellDummy {
     }
 
     pub fn write_overlay_identity_state(&self, identity: i32, state: u8) {
+        if !self.require_canonical_write("write_overlay_identity_state") {
+            return;
+        }
         self.state.overlay.store(
             u64::from(identity as u32) | (u64::from(state) << 32),
             Ordering::Relaxed,
@@ -964,6 +1165,9 @@ impl SharedCellDummy {
 
     /// `SmudgeTypeClass::Place @ 0x006B6080` on the fallback cell.
     pub fn write_smudge_identity_data(&self, identity: i32, data: u8) {
+        if !self.require_canonical_write("write_smudge_identity_data") {
+            return;
+        }
         self.state.smudge.store(
             u64::from(identity as u32) | (u64::from(data) << 32),
             Ordering::Relaxed,
@@ -1021,6 +1225,9 @@ impl SharedCellDummy {
     }
 
     pub(super) fn update_retained_bridge_flags(&self, update: impl Fn(u32) -> u32) {
+        if !self.require_canonical_write("update_retained_bridge_flags") {
+            return;
+        }
         let _ = self
             .state
             .raw_flags
@@ -1051,6 +1258,9 @@ impl SharedCellDummy {
         family: BridgeStampFamily,
         anchor: NativeCellIdentity,
     ) {
+        if !self.require_canonical_write("apply_full_bridge_flag_slot") {
+            return;
+        }
         let mut facts = BridgeCellFacts {
             raw_flags: self.raw_flags(),
             ..Default::default()
@@ -1716,5 +1926,161 @@ mod tests {
             assert!(!touched);
         }
         assert_eq!(dummy.snapshot().coord, (1, 2));
+    }
+
+    #[test]
+    fn canonical_write_guard_enforces_attach_and_allows_detached_and_isolated_queries() {
+        let dummy = SharedCellDummy::default();
+        dummy.stamp_coord(2, 3);
+        let baseline = dummy.snapshot();
+
+        {
+            let _guard = dummy.guard_canonical_writes();
+            assert!(dummy.canonical_writes_guarded_on_this_thread());
+
+            // Unguarded canonical writes fail loudly in debug builds and never
+            // mutate the live canonical word.
+            let unguarded = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                dummy.stamp_coord(9, 10);
+            }));
+            #[cfg(debug_assertions)]
+            assert!(
+                unguarded.is_err(),
+                "unguarded canonical stamp must fail debug_assert on a guarded thread"
+            );
+            #[cfg(not(debug_assertions))]
+            assert!(unguarded.is_ok());
+            assert_eq!(dummy.snapshot(), baseline);
+
+            // Detached runs stay allowed and private; `saved_continuation`
+            // still captures the live canonical word rather than detached scratch.
+            {
+                let _detached = dummy.detach();
+                dummy.stamp_coord(11, 12);
+                assert_eq!(dummy.snapshot().coord, (11, 12));
+                let saved = dummy.saved_continuation();
+                let restored = SharedCellDummy::fresh();
+                restored.apply_saved_continuation(saved);
+                assert_eq!(restored.snapshot().coord, (2, 3));
+            }
+            assert_eq!(dummy.snapshot(), baseline);
+
+            // Forked `isolated` queries own a distinct identity and stamp freely.
+            let fork = dummy.fork_query_identity();
+            fork.stamp_coord(15, 16);
+            assert_eq!(fork.snapshot().coord, (15, 16));
+            assert_eq!(dummy.snapshot(), baseline);
+
+            // Explicit `attach_canonical` scopes permit live writes and nest in LIFO order.
+            {
+                let _outer = dummy.attach_canonical();
+                assert!(!dummy.canonical_writes_guarded_on_this_thread());
+                dummy.stamp_coord(4, 5);
+                assert_eq!(dummy.snapshot().coord, (4, 5));
+                {
+                    let _inner = dummy.attach_canonical();
+                    dummy.stamp_coord(6, 7);
+                    assert_eq!(dummy.snapshot().coord, (6, 7));
+                }
+                // Inner drop leaves outer attach active.
+                assert!(!dummy.canonical_writes_guarded_on_this_thread());
+                dummy.stamp_coord(8, 9);
+                assert_eq!(dummy.snapshot().coord, (8, 9));
+            }
+            assert!(dummy.canonical_writes_guarded_on_this_thread());
+
+            // Explicit lifecycle resets, saved continuations, and field mutators
+            // require `attach_canonical` too.
+            let candidate = SharedCellDummy::fresh();
+            candidate.stamp_coord(21, 22);
+            candidate.write_raw_flags(0x1000);
+            candidate.write_native_anchor(Some(NativeCellIdentity::Dummy));
+            candidate.write_overlay_identity_state(7, 3);
+            candidate.write_smudge_identity_data(5, 2);
+            candidate.write_raw_tube_index(4);
+            candidate.adjust_neighbor_count(true);
+            let saved_candidate = candidate.saved_continuation();
+            let before_unguarded = dummy.state_words();
+
+            let check_rejected = |op: fn(&SharedCellDummy, SavedSharedCellDummy)| {
+                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    op(&dummy, saved_candidate);
+                }));
+                #[cfg(debug_assertions)]
+                assert!(result.is_err());
+                #[cfg(not(debug_assertions))]
+                assert!(result.is_ok());
+                assert_eq!(dummy.state_words(), before_unguarded);
+            };
+            check_rejected(|d, _| d.reconstruct_for_map_resize());
+            check_rejected(|d, s| d.apply_saved_continuation(s));
+            check_rejected(|d, _| d.write_raw_flags(0x1180));
+            check_rejected(|d, _| d.write_native_anchor(Some(NativeCellIdentity::Dummy)));
+            check_rejected(|d, _| d.write_overlay_identity(9));
+            check_rejected(|d, _| d.write_overlay_state(4));
+            check_rejected(|d, _| d.write_overlay_identity_state(9, 4));
+            check_rejected(|d, _| d.write_smudge_identity_data(3, 1));
+            check_rejected(|d, _| d.write_raw_tube_index(6));
+            check_rejected(|d, _| d.adjust_neighbor_count(true));
+            check_rejected(|d, _| d.update_retained_bridge_flags(|_| 0x1180));
+
+            // Nesting `attach_canonical()` inside an active `detach()` run
+            // suspends the outer detached scratch so canonical writes, resize,
+            // and restore apply cleanly to the live Dummy without tearing, and
+            // resumes the outer detached scratch once `attach_canonical()` drops.
+            {
+                let _detached = dummy.detach();
+                dummy.stamp_coord(31, 32);
+                assert_eq!(dummy.snapshot().coord, (31, 32));
+
+                {
+                    let _attach = dummy.attach_canonical();
+                    assert!(!dummy.detached_on_this_thread());
+                    dummy.apply_saved_continuation(saved_candidate);
+                    assert_eq!(dummy.snapshot().coord, (21, 22));
+                    assert_eq!(dummy.raw_flags(), 0x1000);
+                    assert_eq!(dummy.overlay_identity_state(), (7, 3));
+                    assert_eq!(dummy.smudge_identity_data(), (5, 2));
+                    assert_eq!(dummy.raw_tube_index(), 4);
+                    assert_eq!(dummy.neighbor_count(), 1);
+
+                    // Even inside `attach_canonical()`, opening an inner
+                    // `detach()` permits private coord stamps while rejecting
+                    // canonical-only field writes.
+                    {
+                        let _inner_detached = dummy.detach();
+                        dummy.stamp_coord(41, 42);
+                        assert_eq!(dummy.snapshot().coord, (41, 42));
+                        let inner_flag_write =
+                            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                                dummy.write_raw_flags(0x2000);
+                            }));
+                        #[cfg(debug_assertions)]
+                        assert!(inner_flag_write.is_err());
+                        assert_eq!(dummy.raw_flags(), 0x1000);
+                    }
+                    assert_eq!(dummy.snapshot().coord, (21, 22));
+
+                    dummy.reconstruct_for_map_resize();
+                    assert_eq!(dummy.snapshot().coord, (0, 0));
+                    assert_eq!(dummy.raw_flags(), 0);
+                    assert_eq!(dummy.neighbor_count(), 0);
+                    dummy.stamp_coord(55, 56);
+                }
+
+                // Outer detached run resumed with its private scratch intact.
+                assert!(dummy.detached_on_this_thread());
+                assert_eq!(dummy.snapshot().coord, (31, 32));
+            }
+            // Live canonical state retains every attached mutation.
+            assert_eq!(dummy.snapshot().coord, (55, 56));
+            assert_eq!(dummy.raw_flags(), 0);
+            assert_eq!(dummy.neighbor_count(), 0);
+        }
+
+        // Dropping `CanonicalWriteGuard` restores unguarded thread behavior.
+        assert!(!dummy.canonical_writes_guarded_on_this_thread());
+        dummy.stamp_coord(13, 14);
+        assert_eq!(dummy.snapshot().coord, (13, 14));
     }
 }
