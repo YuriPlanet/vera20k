@@ -87,31 +87,61 @@ use crate::sim::world::world_spawn::entity_object_type;
 /// so large per-tick vectors retain heap capacity across ticks instead of
 /// triggering `malloc`/`madvise` churn every frame. Never serialized or hashed.
 #[derive(Default)]
-pub struct PassScratch {
+pub struct PassScratch(Option<Box<PassScratchState>>);
+
+impl Clone for PassScratch {
+    fn clone(&self) -> Self {
+        Self(None)
+    }
+}
+
+#[derive(Default)]
+struct PassScratchState {
     initial_logic: Vec<u64>,
     non_entities: Vec<usize>,
     deferred_phase1: Vec<usize>,
     candidates: Vec<movement::parallel_pass::MoveCandidate>,
+    clock_buckets: Vec<Vec<crate::sim::entity_store::ParallelClockEntry>>,
+    clock_candidates: Vec<(u32, movement::parallel_pass::MoveCandidate)>,
+    /// Dense slot -> `initial_logic` index for parallel-committed `Entry::Clock`
+    /// entries on recovery frames (`u32::MAX` when absent), reused across ticks.
+    clock_logic_idx_by_slot: Vec<u32>,
+    /// Reverse-sorted `(clock_logic_idx, entity_id)` entries whose estimated
+    /// health was debited by an earlier serial scan on a recovery frame.
+    pending_clock_recovers: Vec<(usize, u64)>,
+    serial_clock_fallbacks: Vec<usize>,
+    exception_candidates: Vec<(u32, movement::parallel_pass::MoveCandidate)>,
     bullet_ids: Vec<u64>,
+    stepped_appended_bullets: Vec<u64>,
     anim_ids: Vec<u64>,
+    stepped_appended_anims: Vec<u64>,
     other_non_entities: Vec<u64>,
+    admission: super::parallel_ai::Batch,
+    movement: movement::parallel_pass::MovementScratch,
+    fire: crate::sim::combat::parallel_fire::Batch,
 }
 
-impl Clone for PassScratch {
-    fn clone(&self) -> Self {
-        Self::default()
-    }
-}
-
-impl PassScratch {
+impl PassScratchState {
     fn clear(&mut self) {
         self.initial_logic.clear();
         self.non_entities.clear();
         self.deferred_phase1.clear();
         self.candidates.clear();
+        for bucket in &mut self.clock_buckets {
+            bucket.clear();
+        }
+        self.clock_candidates.clear();
+        self.pending_clock_recovers.clear();
+        self.serial_clock_fallbacks.clear();
+        self.exception_candidates.clear();
         self.bullet_ids.clear();
+        self.stepped_appended_bullets.clear();
         self.anim_ids.clear();
+        self.stepped_appended_anims.clear();
         self.other_non_entities.clear();
+        self.admission.clear();
+        self.movement.clear();
+        self.fire.clear();
     }
 }
 
@@ -446,7 +476,7 @@ impl Simulation {
             .entities
             .get_with_status(stable_id)
             .and_then(|(entity, status)| {
-                let sinking = entity.sinking.is_active();
+                let sinking = entity.sinking().is_active();
                 entity.locomotor.as_ref().and_then(|locomotor| {
                     (!sinking && (quiet || !entity.is_falling_down()) && !status.in_limbo())
                         .then(|| locomotor.active_kind())
@@ -775,7 +805,7 @@ impl Simulation {
                 .substrate
                 .entities
                 .get(stable_id)
-                .and_then(|entity| entity.parasite.eater())
+                .and_then(|entity| entity.parasite().eater())
             {
                 sim.parasite_exit_unit(eater, rules, &mut ctx.effects);
             }
@@ -1747,7 +1777,8 @@ impl Simulation {
             self.turn_streams,
             self.session.binary_frame(),
         );
-        self.team_script_vm.sync_action3_cache();
+        self.team_script_vm
+            .sync_unlatched_infantry(&self.substrate.entities);
         self.substrate
             .occupancy
             .sync_entity_slots(&self.substrate.entities);
@@ -1761,15 +1792,18 @@ impl Simulation {
             self.map.resolved_terrain.as_ref(),
             &self.map.shared_cell_dummy,
         );
-        let pre_plans = if self.turn_streams && !self.idle_sleep.check {
+        let mut scratch = self.pass_scratch.0.take().unwrap_or_default();
+        scratch.clear();
+        if self.turn_streams && !self.idle_sleep.check {
             self.prepare_actor_pass(
                 rules,
                 overlay_registry,
                 Some((&dummy, effects.has_sound_boundary())),
-            )
+                &mut scratch.admission,
+            );
         } else {
-            self.prepare_actor_pass(rules, overlay_registry, None)
-        };
+            self.prepare_actor_pass(rules, overlay_registry, None, &mut scratch.admission);
+        }
         let mut object_ctx = techno_ai::ObjectAiCtx {
             effects: effects.reborrow(),
             overlay_registry,
@@ -1865,11 +1899,10 @@ impl Simulation {
             //            + serial deferred shooters/Aircraft/effects
             //   Phase 4: non-Entity LogicVector objects (Bullets, Waves, Effects,
             //            Terrain) plus objects appended during Phases 1-4.
-            let mut scratch = std::mem::take(&mut self.pass_scratch);
-            scratch.clear();
             scratch
                 .initial_logic
                 .extend_from_slice(self.substrate.logic.as_slice());
+            self.substrate.entities.set_defer_compaction(true);
             self.substrate.logic.begin_deferred_removals();
             let initial_logic = &scratch.initial_logic;
             let initial_appended_mark = self.substrate.logic.append_watermark();
@@ -1883,7 +1916,7 @@ impl Simulation {
                 .zone_grid
                 .as_ref()
                 .map(|z| z.hierarchy_generation());
-            let pre_plans = pre_plans.expect("parallel actor admission");
+            let pre_plans = &scratch.admission;
             let non_entities = &mut scratch.non_entities;
             let deferred_phase1 = &mut scratch.deferred_phase1;
             pre_plans.publish(
@@ -1916,32 +1949,115 @@ impl Simulation {
                 deferred_phase1,
             );
             let candidates = &mut scratch.candidates;
+            let clock_buckets = &mut scratch.clock_buckets;
+            let clock_candidates = &mut scratch.clock_candidates;
+            let clock_logic_idx_by_slot = &mut scratch.clock_logic_idx_by_slot;
+            let pending_clock_recovers = &mut scratch.pending_clock_recovers;
+            let serial_clock_fallbacks = &mut scratch.serial_clock_fallbacks;
+            let exception_candidates = &mut scratch.exception_candidates;
             #[cfg(feature = "debug-tools")]
             let mut debug_before_list: Vec<
                 Option<crate::sim::debug_event_log::DebugObservation>,
             > = Vec::new();
+            #[cfg(feature = "debug-tools")]
+            let mut exception_debug_before: Vec<
+                Option<crate::sim::debug_event_log::DebugObservation>,
+            > = Vec::new();
             {
-                // Every object takes its turn at its own place in Logic order:
-                // a deferred one its visit, a planned one its commit, or the
-                // visit when something woke it since. A count then comes where
-                // the visit it stands for would, with the world work a
-                // building's visit ends with, so idle sleep changes no result
-                // (`world::idle_sleep`). The work still pending runs after the
-                // walk.
+                // Apply counter-only steady-foot Clock commits in parallel over
+                // fixed-width slot buckets before the serial exception walk so
+                // the main thread only visits deferred turns and exceptions.
                 let binary_frame = self.session.binary_frame();
                 let house_heal_due = super::techno_ai::house_heal_frame(binary_frame, rules);
                 let phobos_rules = rules.phobos();
                 if self.scan_batch.is_none() || self.map.resolved_terrain.is_none() {
                     self.substrate.entities.begin_pass();
                 }
+                let firestorm_active = rules.ares() && self.ares_firestorm.any_active();
+                let track_clock_debits = binary_frame & 4 != 0;
+                let mut parallel_clocks_rejected: Vec<usize> = Vec::new();
+                if firestorm_active || (track_clock_debits && self.scan_batch.is_none()) {
+                    pre_plans.collect_all_clocks_as_fallbacks(serial_clock_fallbacks);
+                } else {
+                    let slot_len = self.substrate.entities.slot_len();
+                    pre_plans.collect_parallel_clocks(
+                        initial_logic,
+                        slot_len,
+                        &self.bombs,
+                        &self.unit_voice_visit_interest,
+                        clock_buckets,
+                        clock_candidates,
+                        serial_clock_fallbacks,
+                    );
+                    let (steady_added, checks_added, rejected) = self
+                        .substrate
+                        .entities
+                        .apply_parallel_clocks(clock_buckets, initial_logic, binary_frame as i32);
+                    self.idle_sleep.steady += steady_added;
+                    self.idle_sleep.steady_target_checks += checks_added;
+                    if !rejected.is_empty() {
+                        serial_clock_fallbacks.extend_from_slice(&rejected);
+                        serial_clock_fallbacks.sort_unstable();
+                        serial_clock_fallbacks.dedup();
+                        parallel_clocks_rejected = rejected;
+                    }
+                    if track_clock_debits && !clock_candidates.is_empty() {
+                        if clock_logic_idx_by_slot.len() < slot_len {
+                            clock_logic_idx_by_slot.resize(slot_len, u32::MAX);
+                        }
+                        let mut rej_pos = 0usize;
+                        for &(clk_idx, cand) in clock_candidates.iter() {
+                            while rej_pos < parallel_clocks_rejected.len()
+                                && parallel_clocks_rejected[rej_pos] < clk_idx as usize
+                            {
+                                rej_pos += 1;
+                            }
+                            if parallel_clocks_rejected.get(rej_pos).copied()
+                                == Some(clk_idx as usize)
+                            {
+                                rej_pos += 1;
+                                continue;
+                            }
+                            clock_logic_idx_by_slot[cand.slot.index()] = clk_idx;
+                        }
+                        if let Some(batch) = self.scan_batch.as_mut() {
+                            let _ = batch.drain_debited_targets();
+                        }
+                    }
+                }
                 let mut deferred_turn = 0usize;
                 // Only a world visit or a building commit can change these
                 // dependencies. Local clocks and scan claims cannot.
                 let mut changes = None;
-                for (idx, (&stable_id, visit)) in
-                    initial_logic.iter().zip(pre_plans.ordered()).enumerate()
-                {
+                for (idx, visit) in pre_plans.serial_visits(serial_clock_fallbacks) {
+                    while pending_clock_recovers
+                        .last()
+                        .is_some_and(|&(clk_idx, _)| clk_idx < idx)
+                    {
+                        let (clk_idx, tid) = pending_clock_recovers.pop().unwrap();
+                        if (self.substrate.logic.removals() == logic_removals_before
+                            || self.substrate.logic.survives_at(
+                                clk_idx,
+                                tid,
+                                initial_appended_mark,
+                            ))
+                            && self
+                                .substrate
+                                .entities
+                                .slot_of(tid)
+                                .is_some_and(|slot| {
+                                    self.substrate.entities.status_at(slot).is_object_alive()
+                                })
+                            && self
+                                .substrate
+                                .entities
+                                .recover_estimated_health(tid, binary_frame)
+                        {
+                            self.idle_sleep.steady_recovers += 1;
+                        }
+                    }
                     use super::parallel_ai::{PreMovePlan, Visit};
+                    let stable_id = initial_logic[idx];
                     if matches!(visit, Visit::Full(PreMovePlan::NonEntity)) {
                         continue;
                     }
@@ -1998,9 +2114,9 @@ impl Simulation {
                             stable_id,
                         )
                     {
-                        candidates.push(candidate);
+                        exception_candidates.push((idx as u32, candidate));
                         #[cfg(feature = "debug-tools")]
-                        debug_before_list.push(None);
+                        exception_debug_before.push(None);
                         continue;
                     }
                     let plan = visit.expand();
@@ -2038,9 +2154,9 @@ impl Simulation {
                                             slot,
                                         )
                                     {
-                                        candidates.push(candidate);
+                                        exception_candidates.push((idx as u32, candidate));
                                         #[cfg(feature = "debug-tools")]
-                                        debug_before_list.push(None);
+                                        exception_debug_before.push(None);
                                     }
                                 } else {
                                     // A building's visit is its whole turn, and
@@ -2075,7 +2191,9 @@ impl Simulation {
                             due_handler,
                             plan_deps,
                             watch_target_id,
+                            watch_target_slot,
                             passive_scan,
+                            local_ticks,
                         } => {
                             // A planned due handler or passive scan draws for
                             // this object's turn.
@@ -2096,32 +2214,20 @@ impl Simulation {
                                 });
                             let has_turn_work =
                                 !matches!(due_handler, super::techno_ai::SteadyHandler::None)
-                                    || passive_scan;
+                                    || passive_scan.is_some()
+                                    || local_ticks != 0;
                             let turn =
                                 has_turn_work.then(|| super::parallel_ai::SteadyTurnCommit {
                                     scenario_rng: &mut self.scenario_rng,
                                     turn_streams: self.turn_streams,
                                     rules,
+                                    interner: &self.interner,
+                                    session: &self.session,
+                                    houses: &self.houses,
+                                    scan_batch: &mut self.scan_batch,
                                     due_handler,
-                                    passive_scan: passive_scan.then(|| {
-                                        super::techno_ai::PassiveScanWorld {
-                                            occupancy: &self.substrate.occupancy,
-                                            voxel_anims: &self.substrate.voxel_anims,
-                                            interner: &self.interner,
-                                            terrain_objects: &self.terrain_objects,
-                                            session: &self.session,
-                                            fog: &self.fog,
-                                            alliances: &self.house_alliances,
-                                            active_wave_links: &self.active_wave_links,
-                                            teams: &*self.team_script_vm,
-                                            houses: &self.houses,
-                                            scan_batch: &mut self.scan_batch,
-                                            terrain: self.map.resolved_terrain.as_ref(),
-                                            overlays: self.map.overlay_grid.as_ref(),
-                                            power_states: &self.power_states,
-                                            planning: &self.planning,
-                                        }
-                                    }),
+                                    passive_scan,
+                                    local_ticks,
                                 });
                             if let Some(candidate) = super::parallel_ai::try_commit_pure_steady_foot(
                                 &mut self.substrate.entities,
@@ -2139,6 +2245,7 @@ impl Simulation {
                                 target_check_counted,
                                 plan_deps,
                                 watch_target_id,
+                                watch_target_slot,
                                 body_frame_before_process,
                                 turn,
                             ) {
@@ -2151,9 +2258,9 @@ impl Simulation {
                                         &mut object_ctx.effects,
                                     );
                                 }
-                                candidates.push(candidate);
+                                exception_candidates.push((idx as u32, candidate));
                                 #[cfg(feature = "debug-tools")]
-                                debug_before_list.push(None);
+                                exception_debug_before.push(None);
                                 continue;
                             }
                         }
@@ -2174,11 +2281,34 @@ impl Simulation {
                         &mut outcome,
                     );
                     leave_turn_stream(&mut self.scenario_rng, self.turn_streams, stable_id);
+                    if track_clock_debits
+                        && !clock_candidates.is_empty()
+                        && self
+                            .scan_batch
+                            .as_ref()
+                            .is_some_and(super::techno_ai::ScanBatch::has_debited_targets)
+                        && let Some(batch) = self.scan_batch.as_mut()
+                    {
+                        for tid in batch.drain_debited_targets() {
+                            if let Some(slot) = self.substrate.entities.slot_of(tid)
+                                && let Some(entry) = clock_logic_idx_by_slot.get_mut(slot.index())
+                            {
+                                let clk_idx = *entry;
+                                if clk_idx != u32::MAX && (clk_idx as usize) > idx {
+                                    *entry = u32::MAX;
+                                    let clk_usize = clk_idx as usize;
+                                    let pos = pending_clock_recovers
+                                        .partition_point(|&(c, _)| c > clk_usize);
+                                    pending_clock_recovers.insert(pos, (clk_usize, tid));
+                                }
+                            }
+                        }
+                    }
                     match visited {
                         Ok(Some(suspended)) => {
-                            candidates.push(suspended.candidate);
+                            exception_candidates.push((idx as u32, suspended.candidate));
                             #[cfg(feature = "debug-tools")]
-                            debug_before_list.push(suspended.debug_before);
+                            exception_debug_before.push(suspended.debug_before);
                         }
                         Ok(None) => {}
                         Err(error) => {
@@ -2187,7 +2317,34 @@ impl Simulation {
                         }
                     }
                 }
+                if track_clock_debits && !clock_candidates.is_empty() {
+                    for &(_, cand) in clock_candidates.iter() {
+                        clock_logic_idx_by_slot[cand.slot.index()] = u32::MAX;
+                    }
+                }
                 if walked.is_ok() {
+                    while let Some((clk_idx, tid)) = pending_clock_recovers.pop() {
+                        if (self.substrate.logic.removals() == logic_removals_before
+                            || self.substrate.logic.survives_at(
+                                clk_idx,
+                                tid,
+                                initial_appended_mark,
+                            ))
+                            && self
+                                .substrate
+                                .entities
+                                .slot_of(tid)
+                                .is_some_and(|slot| {
+                                    self.substrate.entities.status_at(slot).is_object_alive()
+                                })
+                            && self
+                                .substrate
+                                .entities
+                                .recover_estimated_health(tid, binary_frame)
+                        {
+                            self.idle_sleep.steady_recovers += 1;
+                        }
+                    }
                     if object_ctx.effects.has_sound_boundary() {
                         object_ctx
                             .effects
@@ -2201,6 +2358,63 @@ impl Simulation {
                         outcome.bridge_state_changed |= receipt.bridge_state_changed;
                         outcome.destroyed_structure |= receipt.structure_destroyed;
                     }
+                    // Merge parallel Clock candidates and serial exception
+                    // candidates back into ascending Logic index order,
+                    // dropping any Clock candidate rejected pre-walk or removed
+                    // from Logic during the walk.
+                    let logic_removed = self.substrate.logic.removals() != logic_removals_before;
+                    candidates.reserve(clock_candidates.len() + exception_candidates.len());
+                    let mut ci = 0usize;
+                    let mut ei = 0usize;
+                    let mut rej_pos = 0usize;
+                    while ci < clock_candidates.len() || ei < exception_candidates.len() {
+                        let take_clock = match (
+                            clock_candidates.get(ci),
+                            exception_candidates.get(ei),
+                        ) {
+                            (Some(&(c_idx, _)), Some(&(e_idx, _))) => c_idx < e_idx,
+                            (Some(_), None) => true,
+                            (None, Some(_)) => false,
+                            (None, None) => break,
+                        };
+                        if take_clock {
+                            let (c_idx, cand) = clock_candidates[ci];
+                            ci += 1;
+                            let c_idx_usize = c_idx as usize;
+                            while parallel_clocks_rejected
+                                .get(rej_pos)
+                                .is_some_and(|&r| r < c_idx_usize)
+                            {
+                                rej_pos += 1;
+                            }
+                            if parallel_clocks_rejected.get(rej_pos) == Some(&c_idx_usize) {
+                                rej_pos += 1;
+                                continue;
+                            }
+                            if logic_removed
+                                && (!self.substrate.logic.survives_at(
+                                    c_idx_usize,
+                                    cand.id,
+                                    initial_appended_mark,
+                                ) || self
+                                    .substrate
+                                    .entities
+                                    .resolve_slot(Some(cand.slot), cand.id)
+                                    .is_none())
+                            {
+                                continue;
+                            }
+                            candidates.push(cand);
+                            #[cfg(feature = "debug-tools")]
+                            debug_before_list.push(None);
+                        } else {
+                            let (_, cand) = exception_candidates[ei];
+                            candidates.push(cand);
+                            #[cfg(feature = "debug-tools")]
+                            debug_before_list.push(exception_debug_before[ei].take());
+                            ei += 1;
+                        }
+                    }
                 }
             }
             self.approach_batch.clear();
@@ -2209,19 +2423,19 @@ impl Simulation {
             // deterministic deferred world commit; then fused Phase 2 post-move
             // & Phase 3 post-turn parallel compute + deterministic commits.
             if walked.is_ok() && !candidates.is_empty() {
-                let (admitted, ended) = match self.run_movement_phase(
+                if let Some(terrain) = self.map.resolved_terrain.as_mut() {
+                    terrain.refresh_hot_cells();
+                }
+                if let Err(error) = self.run_movement_phase(
                     candidates,
+                    &mut scratch.movement,
                     &dummy,
                     rules,
                     &mut object_ctx,
                     &mut outcome,
                 ) {
-                    Ok(result) => result,
-                    Err(error) => {
-                        walked = Err(error);
-                        Default::default()
-                    }
-                };
+                    walked = Err(error);
+                }
 
                 // Flush pending overlay/smudge work before the fused post-move +
                 // post-turn parallel pass (neither post-move nor move sounds
@@ -2241,13 +2455,25 @@ impl Simulation {
                 // followed by deterministic post-move commits, pure Phase 3
                 // commits, Gattling tails, and serial deferred shooters.
                 if walked.is_ok() {
-                    let deferred_post = self.prepare_combat_phase(
-                        candidates, &admitted, &ended, &dummy, rules, &mut object_ctx,
+                    if let Some(terrain) = self.map.resolved_terrain.as_mut() {
+                        terrain.refresh_hot_cells();
+                    }
+                    self.prepare_combat_phase(
+                        candidates,
+                        &scratch.movement.admitted,
+                        &scratch.movement.ended,
+                        &mut scratch.fire,
+                        &dummy,
+                        rules,
+                        &mut object_ctx,
                     );
-                    for (turn, visit) in deferred_post.iter().enumerate() {
-                        let idx = visit.index;
-                        let fire_answer = visit.answer;
-                        let survived = visit.survived;
+                    let deferred_post = scratch.fire.deferred_mut();
+                    let deferred_len = deferred_post.len();
+                    for turn in 0..deferred_len {
+                        let idx = deferred_post[turn].index;
+                        let fire_answer = deferred_post[turn].answer;
+                        let prepared_shot = deferred_post[turn].prepared.take();
+                        let survived = deferred_post[turn].survived;
                         // VERA-only (sim-scale, results unchanged): ask for the
                         // record of the turn a few on.
                         if let Some(ahead) = deferred_post.get(turn + WARM_AHEAD) {
@@ -2268,8 +2494,59 @@ impl Simulation {
                             stable_id,
                             PHASE_POST_MOVE_RNG_SALT,
                         );
-                        self.fire_answers
-                            .offer(&self.substrate.entities, stable_id, fire_answer);
+                        self.fire_answers.begin_visit();
+                        let rem_before = self.substrate.logic.removals();
+                        let owner_before = self.substrate.entities.owner_changes();
+                        let ins_before = self.substrate.entities.insertions();
+                        let occ_before = self.substrate.occupancy.generation();
+                        let pre_flags = (
+                            outcome.destroyed_structure,
+                            outcome.bridge_state_changed,
+                            outcome.ownership_changed,
+                        );
+                        let pre_slot_hint = self
+                            .substrate
+                            .entities
+                            .resolve_slot(Some(candidate.slot), stable_id);
+                        let pre_snapshot = pre_slot_hint.and_then(|slot| {
+                            let cat = self.substrate.entities.category_at(slot);
+                            if !matches!(cat, EntityCategory::Unit | EntityCategory::Infantry) {
+                                return None;
+                            }
+                            let entity = self.substrate.entities.get_slot(slot)?;
+                            if !phase3_entity_eligible_for_safe_target(entity) {
+                                return None;
+                            }
+                            Some((
+                                slot,
+                                self.substrate.entities.status_at(slot),
+                                self.substrate.entities.health_at(slot),
+                                self.substrate.entities.body_facing_at(slot),
+                                (
+                                    entity.position.rx(),
+                                    entity.position.ry(),
+                                    entity.position.z(),
+                                    entity.position.exact_z_leptons(),
+                                    entity.position.sub_x(),
+                                    entity.position.sub_y(),
+                                ),
+                                entity.foot_speed.clone(),
+                                entity.cloak().map(|c| c.state()),
+                                entity.infantry.as_ref().is_some_and(|i| i.is_prone()),
+                                entity.infantry_deploy_doing(),
+                                entity.navigation.nav_com().is_some(),
+                                crate::sim::movement::motion_query::is_moving(entity),
+                            ))
+                        });
+                        self.fire_answers.offer_phase3(
+                            &self.substrate.entities,
+                            stable_id,
+                            fire_answer,
+                            prepared_shot,
+                        );
+                        self.substrate
+                            .entities
+                            .begin_visit_write_guard(pre_slot_hint);
                         let visited = visit_live_object(
                             self,
                             stable_id,
@@ -2283,11 +2560,73 @@ impl Simulation {
                             &mut object_ctx,
                             &mut outcome,
                         );
+                        let other_written = self.substrate.entities.end_visit_write_guard();
                         self.fire_answers.withdraw();
                         leave_turn_stream(&mut self.scenario_rng, self.turn_streams, stable_id);
                         if let Err(error) = visited {
                             walked = Err(error);
                             break;
+                        }
+                        let post_flags = (
+                            outcome.destroyed_structure,
+                            outcome.bridge_state_changed,
+                            outcome.ownership_changed,
+                        );
+                        if other_written
+                            || self.substrate.logic.removals() != rem_before
+                            || self.substrate.entities.owner_changes() != owner_before
+                            || self.substrate.entities.insertions() != ins_before
+                            || self.substrate.occupancy.generation() != occ_before
+                            || post_flags != pre_flags
+                            || self.fire_answers.visit_had_cross_write()
+                        {
+                            self.fire_answers.mark_global_cross_write();
+                        } else if let Some((
+                            pre_slot,
+                            pre_status,
+                            pre_health,
+                            pre_body_facing,
+                            pre_pos,
+                            pre_speed,
+                            pre_cloak,
+                            pre_prone,
+                            pre_deploy_doing,
+                            pre_has_nav,
+                            pre_is_moving,
+                        )) = pre_snapshot
+                            && self
+                                .substrate
+                                .entities
+                                .resolve_slot(Some(pre_slot), stable_id)
+                                == Some(pre_slot)
+                            && self.substrate.entities.status_at(pre_slot) == pre_status
+                            && self.substrate.entities.health_at(pre_slot) == pre_health
+                            && self.substrate.entities.body_facing_at(pre_slot) == pre_body_facing
+                            && self
+                                .substrate
+                                .entities
+                                .get_slot(pre_slot)
+                                .is_some_and(|entity| {
+                                    (
+                                        entity.position.rx(),
+                                        entity.position.ry(),
+                                        entity.position.z(),
+                                        entity.position.exact_z_leptons(),
+                                        entity.position.sub_x(),
+                                        entity.position.sub_y(),
+                                    ) == pre_pos
+                                        && entity.foot_speed == pre_speed
+                                        && entity.cloak().map(|c| c.state()) == pre_cloak
+                                        && entity.infantry.as_ref().is_some_and(|i| i.is_prone())
+                                            == pre_prone
+                                        && entity.infantry_deploy_doing() == pre_deploy_doing
+                                        && entity.navigation.nav_com().is_some() == pre_has_nav
+                                        && crate::sim::movement::motion_query::is_moving(entity)
+                                            == pre_is_moving
+                                        && phase3_entity_eligible_for_safe_target(entity)
+                                })
+                        {
+                            self.fire_answers.mark_slot_safe_target(pre_slot);
                         }
                     }
                 }
@@ -2325,23 +2664,38 @@ impl Simulation {
                     }
                 }
 
-                // Phase 4a: parallel projectile flight & collision probe, then
-                // deterministic serial detonations/trailers/expirations.
+                // Phase 4a: batch initial projectiles plus newly-appended
+                // Phase 1-3 projectiles into one flight and read-only AoE pass,
+                // commit pure flights, then deterministically commit prepared
+                // detonations/expiries and deferred turns in active-object order.
+                let stepped_appended_bullets = &mut scratch.stepped_appended_bullets;
+                self.substrate.logic.collect_appended_projectiles(
+                    initial_appended_mark,
+                    initial_logic.len(),
+                    |id| self.projectiles.get(id).is_some(),
+                    bullet_ids,
+                    stepped_appended_bullets,
+                );
+                let phase4_appended_mark = self.substrate.logic.append_watermark();
+                let phase4_removals_before = self.substrate.logic.removals();
                 if !bullet_ids.is_empty() {
-                    let deferred_bullets = {
+                    let post_flight_bullets = {
                         let _area = crate::sim::frame_profile::area(
                             crate::sim::frame_profile::phase::BULLETS,
                         );
+                        let truce_harvesters =
+                            self.session.truce_harvester_types(rules, &self.interner);
                         let plans = {
                             let view = crate::sim::combat::parallel_bullets::ParallelBulletView {
                                 projectiles: &self.projectiles,
                                 entities: &self.substrate.entities,
                                 occupancy: &self.substrate.occupancy,
-                                terrain_objects: self.terrain_objects.objects(),
+                                terrain_objects: &self.terrain_objects,
                                 interner: &self.interner,
                                 alliances: &self.house_alliances,
                                 terrain: self.map.resolved_terrain.as_ref(),
                                 overlays: self.map.overlay_grid.as_ref(),
+                                overlay_registry,
                                 ares_firestorm: &self.ares_firestorm,
                                 map_size: super::map_size_diamond(
                                     self.playfield_bounds(),
@@ -2353,43 +2707,147 @@ impl Simulation {
                                         &self.trigger_runtime,
                                         &self.ext_modules,
                                     ),
+                                rule_handles: self.resolved_rule_handles(),
+                                scenario_no_damage: self.session.no_damage(),
+                                harvester_immune: self.session.harvester_immune(),
+                                truce_harvesters: &truce_harvesters,
                                 rules,
                                 dummy: &dummy,
                             };
                             crate::sim::combat::parallel_bullets::compute_bullet_batch(
                                 &view,
-                                &bullet_ids,
+                                bullet_ids,
                             )
                         };
                         crate::sim::combat::parallel_bullets::apply_pure_bullet_batch(
                             &mut self.projectiles,
-                            &bullet_ids,
+                            bullet_ids,
                             plans,
                         )
                     };
-                    for stable_id in deferred_bullets {
-                        if self.substrate.logic.removals() != logic_removals_before
+                    let mut phase4_bridge_changed = false;
+                    let mut phase4_structure_destroyed = false;
+                    let mut phase4_owner_changed = false;
+                    let phase4_occ_gen_before = self.substrate.occupancy.generation();
+                    let phase4_entity_insertions_before = self.substrate.entities.insertions();
+                    let phase4_owner_changes_before = self.substrate.entities.owner_changes();
+                    let phase4_terrain_objs_before = self.terrain_objects.objects().len();
+                    let phase4_wall_epoch_before = self
+                        .map
+                        .overlay_grid
+                        .as_ref()
+                        .map(|grid| grid.blocker_plane_epoch());
+                    let phase4_interner_len_before = self.interner.len();
+                    for step in post_flight_bullets {
+                        let stable_id = step.id();
+                        if self.substrate.logic.removals() != phase4_removals_before
                             && !self
                                 .substrate
                                 .logic
                                 .first_append_number(stable_id)
-                                .is_some_and(|num| num < initial_appended_mark)
+                                .is_some_and(|num| num < phase4_appended_mark)
                         {
                             continue;
                         }
-                        if let Err(error) =
-                            visit_full_turn(self, stable_id, rules, &mut object_ctx, &mut outcome)
-                        {
-                            walked = Err(error);
-                            break;
+                        let phase4_geometry_changed = phase4_bridge_changed
+                            || phase4_structure_destroyed
+                            || self.terrain_objects.objects().len() != phase4_terrain_objs_before
+                            || self
+                                .map
+                                .overlay_grid
+                                .as_ref()
+                                .map(|grid| grid.blocker_plane_epoch())
+                                != phase4_wall_epoch_before;
+                        match step {
+                            crate::sim::combat::parallel_bullets::BulletPostFlight::Prepared(
+                                id,
+                                mut prepared,
+                            ) if !phase4_geometry_changed
+                                && !self.substrate.entities.contains(id)
+                                && self
+                                    .projectiles
+                                    .get(id)
+                                    .is_some_and(|stored| prepared.matches_stored(stored)) =>
+                            {
+                                // Any occupancy mutation (spawn, unlimbo, move, or limbo removal of
+                                // an Iron-Curtained unit) invalidates cached PreparedArea snapshots.
+                                let phase4_area_stale = self.substrate.occupancy.generation()
+                                    != phase4_occ_gen_before
+                                    || self.substrate.entities.insertions()
+                                        != phase4_entity_insertions_before
+                                    || self.substrate.entities.owner_changes()
+                                        != phase4_owner_changes_before
+                                    || phase4_owner_changed
+                                    || (self.session.harvester_immune()
+                                        && self.interner.len() != phase4_interner_len_before);
+                                if phase4_area_stale {
+                                    prepared.clear_prepared_areas();
+                                }
+                                #[cfg(any(test, feature = "test-support"))]
+                                let _draw_context = crate::sim::rng::observe_logic_object(id);
+                                enter_turn_stream(&mut self.scenario_rng, self.turn_streams, id);
+                                let ai = self.commit_prepared_logic_bullet(
+                                    id,
+                                    *prepared,
+                                    rules,
+                                    &mut object_ctx,
+                                );
+                                if has_world_follow_ups(
+                                    &self.substrate.anims,
+                                    &self.substrate.discovery_follow_ups,
+                                ) {
+                                    self.apply_world_follow_ups(rules, &mut object_ctx.effects);
+                                }
+                                phase4_bridge_changed |= ai.bridge_state_changed;
+                                phase4_structure_destroyed |= ai.destroyed_structure;
+                                phase4_owner_changed |= ai.ownership_changed();
+                                outcome.bridge_state_changed |= ai.bridge_state_changed;
+                                outcome.destroyed_structure |= ai.destroyed_structure;
+                                outcome.ownership_changed |= ai.ownership_changed();
+                                leave_turn_stream(&mut self.scenario_rng, self.turn_streams, id);
+                            }
+                            crate::sim::combat::parallel_bullets::BulletPostFlight::Prepared(
+                                id,
+                                _,
+                            )
+                            | crate::sim::combat::parallel_bullets::BulletPostFlight::Deferred(
+                                id,
+                            ) => {
+                                let saved_bridge = outcome.bridge_state_changed;
+                                let saved_structure = outcome.destroyed_structure;
+                                let saved_ownership = outcome.ownership_changed;
+                                outcome.bridge_state_changed = false;
+                                outcome.destroyed_structure = false;
+                                outcome.ownership_changed = false;
+                                let visit = visit_full_turn(
+                                    self,
+                                    id,
+                                    rules,
+                                    &mut object_ctx,
+                                    &mut outcome,
+                                );
+                                phase4_bridge_changed |= outcome.bridge_state_changed;
+                                phase4_structure_destroyed |= outcome.destroyed_structure;
+                                phase4_owner_changed |= outcome.ownership_changed;
+                                outcome.bridge_state_changed |= saved_bridge;
+                                outcome.destroyed_structure |= saved_structure;
+                                outcome.ownership_changed |= saved_ownership;
+                                if let Err(error) = visit {
+                                    walked = Err(error);
+                                    break;
+                                }
+                            }
                         }
                     }
                 }
 
                 // Phase 4b: parallel pure Anim steps (after bullet detonations so
                 // owner-attached anims observe any PointerExpired inactivation),
-                // then deterministic serial spawning/damaging/retiring anims.
-                if walked.is_ok() && !anim_ids.is_empty() {
+                // batching both initial anims and newly-spawned Phase 1-4a anims
+                // (muzzle flashes, detonations, explosions) before deterministic
+                // serial spawning/damaging/retiring anims.
+                let stepped_appended_anims = &mut scratch.stepped_appended_anims;
+                if walked.is_ok() {
                     if self.substrate.logic.removals() != logic_removals_before {
                         anim_ids.retain(|&id| {
                             self.substrate
@@ -2398,9 +2856,25 @@ impl Simulation {
                                 .is_some_and(|num| num < initial_appended_mark)
                         });
                     }
-                    let deferred_anims = if anim_ids.is_empty() {
-                        Vec::new()
-                    } else {
+                    let mut scan_mark = initial_appended_mark;
+                    let mut scan_cursor = initial_logic.len();
+                    while let Some((stable_id, append_num)) = self
+                        .substrate
+                        .logic
+                        .next_appended_entry_at(&mut scan_mark, &mut scan_cursor)
+                    {
+                        if self.substrate.anims.get(stable_id).is_some()
+                            && !self.substrate.entities.contains(stable_id)
+                        {
+                            anim_ids.push(stable_id);
+                            stepped_appended_anims.push(append_num);
+                        }
+                    }
+                }
+                let phase4b_appended_mark = self.substrate.logic.append_watermark();
+                let phase4b_removals_before = self.substrate.logic.removals();
+                if walked.is_ok() && !anim_ids.is_empty() {
+                    let deferred_anims = {
                         let _area = crate::sim::frame_profile::area(
                             crate::sim::frame_profile::phase::EFFECTS,
                         );
@@ -2423,14 +2897,97 @@ impl Simulation {
                             &plans,
                         )
                     };
-                    for stable_id in deferred_anims {
-                        if self.substrate.logic.removals() != logic_removals_before
+                    let has_overlay_registry = object_ctx.overlay_registry.is_some();
+                    for deferred in deferred_anims {
+                        let stable_id = deferred.id;
+                        if self.substrate.logic.removals() != phase4b_removals_before
                             && !self
                                 .substrate
                                 .logic
                                 .first_append_number(stable_id)
-                                .is_some_and(|num| num < initial_appended_mark)
+                                .is_some_and(|num| num < phase4b_appended_mark)
                         {
+                            continue;
+                        }
+                        // A plain completion read again at its turn (an
+                        // earlier turn may have changed the anim) retires the
+                        // anim as the full turn would: the same stream, visit
+                        // writes, retirement and follow-ups, without the
+                        // dispatch and the visit's gates, which all pass and
+                        // write nothing for it. Under Ares the visit's light
+                        // step returns at once for such an anim, which has no
+                        // `AlphaImage=`. Any other anim takes the full turn.
+                        let plain_runtime = if deferred.completes_plainly
+                            && !self.substrate.entities.contains(stable_id)
+                        {
+                            crate::sim::anim_class::parallel_anim::ParallelAnimView {
+                                anims: &self.substrate.anims,
+                                pending_delete: &self.substrate.pending_delete,
+                                interner: &self.interner,
+                                rules,
+                                binary_frame: self.session.binary_frame(),
+                                has_overlay_registry,
+                            }
+                            .plain_completion_of(stable_id)
+                        } else {
+                            None
+                        };
+                        if let Some(runtime) = plain_runtime {
+                            #[cfg(any(test, feature = "test-support"))]
+                            let _draw_context = crate::sim::rng::observe_logic_object(stable_id);
+                            enter_turn_stream(
+                                &mut self.scenario_rng,
+                                self.turn_streams,
+                                stable_id,
+                            );
+                            {
+                                let _area = crate::sim::frame_profile::area(
+                                    crate::sim::frame_profile::phase::EFFECTS,
+                                );
+                                crate::sim::anim_class::parallel_anim::mark_plain_completion(
+                                    &mut self.substrate.anims,
+                                    stable_id,
+                                    runtime,
+                                );
+                                crate::sim::anim_class::destroy_anim(
+                                    self.object_placement_scope_depth(),
+                                    &mut self.substrate,
+                                    &mut self.interner,
+                                    &self.building_upgrade_art_names,
+                                    &mut self.terrain_objects,
+                                    &self.ore_growth_config,
+                                    &mut self.ore_growth_state,
+                                    &self.session,
+                                    &mut self.scenario_rng,
+                                    &mut self.native_unique_ids,
+                                    &mut self.fog,
+                                    &mut self.lifecycle_test_events,
+                                    &mut self.sound_events,
+                                    &mut self.projectiles,
+                                    &mut self.waves,
+                                    &mut self.expiry_listeners,
+                                    &mut self.map.resolved_terrain,
+                                    &self.map.shared_cell_dummy,
+                                    &mut self.map.overlay_grid,
+                                    &mut self.map.smudge_grid,
+                                    &mut self.dirty_cells,
+                                    &self.power_states,
+                                    &mut self.alpha_shapes,
+                                    stable_id,
+                                    rules,
+                                );
+                            }
+                            if has_world_follow_ups(
+                                &self.substrate.anims,
+                                &self.substrate.discovery_follow_ups,
+                            ) {
+                                self.apply_world_follow_ups(rules, &mut object_ctx.effects);
+                            }
+                            leave_turn_stream(
+                                &mut self.scenario_rng,
+                                self.turn_streams,
+                                stable_id,
+                            );
                             continue;
                         }
                         if let Err(error) =
@@ -2465,10 +3022,36 @@ impl Simulation {
                 }
             }
             if walked.is_ok() {
+                let stepped_appended_bullets = &scratch.stepped_appended_bullets;
+                let stepped_appended_anims = &scratch.stepped_appended_anims;
                 let mut cursor = initial_logic.len();
-                while let Some(stable_id) =
-                    self.substrate.logic.next_appended_at(&mut appended_mark, &mut cursor)
+                let mut bullet_pos = 0usize;
+                let mut anim_pos = 0usize;
+                while let Some((stable_id, append_num)) = self
+                    .substrate
+                    .logic
+                    .next_appended_entry_at(&mut appended_mark, &mut cursor)
                 {
+                    while stepped_appended_bullets
+                        .get(bullet_pos)
+                        .is_some_and(|&skipped| skipped < append_num)
+                    {
+                        bullet_pos += 1;
+                    }
+                    if stepped_appended_bullets.get(bullet_pos) == Some(&append_num) {
+                        bullet_pos += 1;
+                        continue;
+                    }
+                    while stepped_appended_anims
+                        .get(anim_pos)
+                        .is_some_and(|&skipped| skipped < append_num)
+                    {
+                        anim_pos += 1;
+                    }
+                    if stepped_appended_anims.get(anim_pos) == Some(&append_num) {
+                        anim_pos += 1;
+                        continue;
+                    }
                     if let Err(error) =
                         visit_full_turn(self, stable_id, rules, &mut object_ctx, &mut outcome)
                     {
@@ -2478,9 +3061,10 @@ impl Simulation {
                 }
             }
             self.substrate.logic.flush_deferred_removals();
-            scratch.clear();
-            self.pass_scratch = scratch;
+            self.substrate.entities.set_defer_compaction(false);
         }
+        scratch.clear();
+        self.pass_scratch.0 = Some(scratch);
         if let Some(batch) = self.path_batch.as_mut() {
             use crate::sim::mission::{MissionId, MissionType};
             let now = self.session.binary_frame();
@@ -3639,4 +4223,23 @@ impl Simulation {
         }
         Ok(outcome)
     }
+}
+
+/// Whether a Unit or Infantry entity has no rare/attachment state (pending
+/// entry, disguise, crashing, active Phobos attach effects, parasite eater, or
+/// sinking) that would make Phase 3 safe-target reuse unsafe.
+#[inline]
+pub(crate) fn phase3_entity_eligible_for_safe_target(
+    entity: &crate::sim::game_entity::GameEntity,
+) -> bool {
+    !(entity.pending_entry().is_some()
+        || entity
+            .seldom
+            .disguise
+            .as_ref()
+            .is_some_and(|d| d.is_disguised() || d.type_id().is_some() || d.house().is_some())
+        || entity.crash.is_crashing()
+        || !entity.phobos_attach_effects().is_empty()
+        || (entity.has_attachments()
+            && (entity.parasite().eater().is_some() || entity.sinking().is_active())))
 }

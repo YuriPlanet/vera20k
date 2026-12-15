@@ -521,7 +521,7 @@ fn native_tiberium_cargo_identity_roundtrips_and_changes_miner_and_slave_hashes(
         }];
         let mut miner_record = None;
         if slave {
-            *entity.seldom.slave = crate::sim::slave_manager::SlaveLink::for_test(None, cargo);
+            entity.set_slave_for_test(crate::sim::slave_manager::SlaveLink::for_test(None, cargo));
         } else {
             let mut miner = Miner::new(MinerKind::War, &MinerConfig::default(), 40);
             miner.set_cargo_for_test(cargo);
@@ -556,8 +556,12 @@ fn native_tiberium_cargo_identity_roundtrips_and_changes_miner_and_slave_hashes(
         // Same presentation/value/amount; only the native slot differs.
         cargo[0].tiberium_type = TiberiumTypeId(0);
         if slave {
-            *restored.substrate.entities.get_mut(1).unwrap().seldom.slave =
-                crate::sim::slave_manager::SlaveLink::for_test(None, cargo);
+            restored
+                .substrate
+                .entities
+                .get_mut(1)
+                .unwrap()
+                .set_slave_for_test(crate::sim::slave_manager::SlaveLink::for_test(None, cargo));
         } else {
             restored
                 .substrate
@@ -591,7 +595,10 @@ fn slave_manager_roundtrips_and_hashes_its_nodes_and_links() {
             })
             .into_iter()
             .collect();
-        *slave.seldom.slave = crate::sim::slave_manager::SlaveLink::for_test(Some(1), cargo);
+        slave.set_slave_for_test(crate::sim::slave_manager::SlaveLink::for_test(
+            Some(1),
+            cargo,
+        ));
         sim.substrate.entities.insert(slave);
     }
     super::super::adopt_manager_caches_for_test(&mut sim);
@@ -644,13 +651,15 @@ fn slave_manager_roundtrips_and_hashes_its_nodes_and_links() {
     assert_ne!(changed_order.state_hash(), source_hash);
 
     let mut changed_owner = restored;
-    *changed_owner
+    changed_owner
         .substrate
         .entities
         .get_mut(2)
         .unwrap()
-        .seldom
-        .slave = crate::sim::slave_manager::SlaveLink::for_test(Some(3), Vec::new());
+        .set_slave_for_test(crate::sim::slave_manager::SlaveLink::for_test(
+            Some(3),
+            Vec::new(),
+        ));
     assert_ne!(changed_owner.state_hash(), source_hash);
 }
 
@@ -749,7 +758,7 @@ fn building_anim_slot_restore_rejects_invalid_graph_before_mutation() {
                     .entities
                     .get_mut(owner)
                     .unwrap()
-                    .damage_fires
+                    .damage_fires_mut()
                     .set_slot_for_test(0, Some(999));
                 SnapshotRestoreError::MissingBuildingSlotAnim {
                     owner_id: owner,
@@ -762,7 +771,7 @@ fn building_anim_slot_restore_rejects_invalid_graph_before_mutation() {
                     .entities
                     .get_mut(owner)
                     .unwrap()
-                    .damage_fires
+                    .damage_fires_mut()
                     .set_slot_for_test(0, Some(anim));
                 SnapshotRestoreError::DuplicateBuildingSlotAnim {
                     anim_id: anim,
@@ -775,7 +784,7 @@ fn building_anim_slot_restore_rejects_invalid_graph_before_mutation() {
             _ => {
                 let entity = sim.substrate.entities.get_mut(owner).unwrap();
                 entity.building_art.anim_slots_mut_for_test()[3] = None;
-                entity.damage_fires.set_slot_for_test(0, Some(anim));
+                entity.damage_fires_mut().set_slot_for_test(0, Some(anim));
                 entity.set_category_for_test(crate::map::entities::EntityCategory::Unit);
                 SnapshotRestoreError::InvalidBuildingAnimSlotOwner {
                     owner_id: owner,
@@ -1262,7 +1271,7 @@ fn gsi_04_15_active_tube_detachment_and_exact_z_roundtrip_hash() {
     entity.seldom.in_logic_vector.set_for_test(true);
     entity.position.set_z_for_test(3);
     entity.position.set_exact_z_leptons_for_test(Some(-37));
-    entity.low_bridge_tube_state = Some(Box::new(LowBridgeTubeMovementState::for_test(
+    entity.set_low_bridge_tube_state(Some(LowBridgeTubeMovementState::for_test(
         TubeId(9),
         2,
         DriveCoord {
@@ -1310,7 +1319,7 @@ fn gsi_04_15_active_tube_detachment_and_exact_z_roundtrip_hash() {
     assert_eq!(restored_entity.position.z(), 3);
     assert_eq!(restored_entity.position.exact_z_leptons(), Some(-37));
     assert_eq!(
-        restored_entity.low_bridge_tube_state.as_deref(),
+        restored_entity.low_bridge_tube_state(),
         Some(&LowBridgeTubeMovementState::for_test(
             TubeId(9),
             2,
@@ -1392,8 +1401,8 @@ fn gsi_04_07_damage_v60_air_spatial_armor_berserk_hostile_hit_iq_smoke_capture_a
         .set_armor_multiplier_for_test(crate::util::native_x87::NativeF64Bits::from_bits(
             1.5_f64.to_bits(),
         ));
-    aircraft.berserk.set_active_for_test(true);
-    aircraft.berserk.set_timer_for_test(-17);
+    aircraft.berserk_mut().set_active_for_test(true);
+    aircraft.berserk_mut().set_timer_for_test(-17);
     aircraft
         .seldom
         .ai_sell_repair
@@ -1503,13 +1512,13 @@ fn gsi_04_07_damage_v60_air_spatial_armor_berserk_hostile_hit_iq_smoke_capture_a
         .entities
         .get_mut(entity_id)
         .unwrap()
-        .berserk
+        .berserk_mut()
         .set_timer_for_test(-18);
     assert_ne!(sim.state_hash(), expected_hash, "berserk timer is hashed");
     {
         let entity = sim.substrate.entities.get_mut(entity_id).unwrap();
-        entity.berserk.set_timer_for_test(-17);
-        entity.berserk.set_active_for_test(false);
+        entity.berserk_mut().set_timer_for_test(-17);
+        entity.berserk_mut().set_active_for_test(false);
     }
     assert_ne!(
         sim.state_hash(),
@@ -1520,7 +1529,7 @@ fn gsi_04_07_damage_v60_air_spatial_armor_berserk_hostile_hit_iq_smoke_capture_a
         .entities
         .get_mut(entity_id)
         .unwrap()
-        .berserk
+        .berserk_mut()
         .set_active_for_test(true);
     sim.substrate
         .entities
@@ -1619,8 +1628,8 @@ fn gsi_04_07_damage_v60_air_spatial_armor_berserk_hostile_hit_iq_smoke_capture_a
     assert_eq!(entity.air_spatial_bucket(), Some(143));
     assert_eq!(entity.air_spatial_enter_order(), 91);
     assert_eq!(entity.armor_multiplier().bits(), 1.5_f64.to_bits());
-    assert!(entity.berserk.is_active());
-    assert_eq!(entity.berserk.timer(), -17);
+    assert!(entity.berserk().is_active());
+    assert_eq!(entity.berserk().timer(), -17);
     assert!(entity.seldom.ai_sell_repair.was_attacked_by_enemy());
     assert_eq!(entity.seldom.damage_smoke_system_id.system(), Some(2));
     assert_eq!(
@@ -2000,10 +2009,10 @@ fn exact_mission_schema_round_trips_raw_ids_leaves_archives_and_locomotors() {
     leaves[5].set_infantry_water_state(true);
 
     let mut sim = Simulation::new();
-    for (index, &leaf) in leaves.iter().enumerate() {
+    for (index, leaf) in leaves.iter().enumerate() {
         let id = index as u64 + 1;
         let mut entity = GameEntity::test_default(id, "MTNK", "Americans", 5, 5);
-        entity.mission_leaf = leaf;
+        entity.mission_leaf = leaf.clone();
         entity
             .seldom
             .suspended_attack_target
@@ -2036,7 +2045,7 @@ fn exact_mission_schema_round_trips_raw_ids_leaves_archives_and_locomotors() {
     let bytes = GameSnapshot::save(&sim, 1, 2, "mission-schema", 3);
     let loaded = GameSnapshot::load(&bytes).expect("load exact Mission schema");
 
-    for (index, &leaf) in leaves.iter().enumerate() {
+    for (index, leaf) in leaves.iter().enumerate() {
         let entity = loaded
             .sim
             .substrate
@@ -2049,7 +2058,7 @@ fn exact_mission_schema_round_trips_raw_ids_leaves_archives_and_locomotors() {
         } else {
             TargetKind::Cell(index as u16, (index + 1) as u16)
         });
-        assert_eq!(entity.mission_leaf, leaf);
+        assert_eq!(entity.mission_leaf, *leaf);
         assert_eq!(
             entity.seldom.suspended_attack_target.target(),
             expected_suspended_target,

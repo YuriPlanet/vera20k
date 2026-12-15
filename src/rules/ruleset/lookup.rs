@@ -813,6 +813,21 @@ impl RuleSet {
         Some(&mut self.warhead_types[handle.0 as usize])
     }
 
+    /// Handle of `weapon`'s `Warhead=`, using the pre-resolved handle when
+    /// `weapon` belongs to this `RuleSet`.
+    #[inline]
+    pub fn weapon_warhead_handle(&self, weapon: &WeaponType) -> Option<WarheadHandle> {
+        let parts = weapon.parts();
+        if parts.rules_serial == self.serial {
+            parts.warhead
+        } else {
+            weapon
+                .warhead
+                .as_deref()
+                .and_then(|id| self.warhead_handle(id))
+        }
+    }
+
     /// [`Self::warhead`] of `weapon`'s `Warhead=`, through the handle this
     /// set resolved when it holds `weapon`; debug builds compare the handle
     /// with the name's.

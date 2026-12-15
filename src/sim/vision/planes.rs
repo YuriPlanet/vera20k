@@ -308,6 +308,25 @@ impl Planes {
         });
     }
 
+    /// Fast check for border refresh: returns `true` when `viewer` already has
+    /// a settled plane whose ground edge frames within `bounds` are all current
+    /// interior cells, so refreshing the border is a no-op.
+    #[cfg(not(any(test, feature = "test-support", debug_assertions)))]
+    #[inline]
+    pub(super) fn border_is_noop(
+        &self,
+        viewer: InternedId,
+        bounds: CellBounds,
+        native_cells: Option<&NativeCellQuery<'_>>,
+    ) -> bool {
+        if self.journal.is_some() {
+            return false;
+        }
+        self.planes.get(&viewer).is_some_and(|plane| {
+            plane.waiting.is_empty() && plane.view.frames_current_within(bounds, native_cells)
+        })
+    }
+
     /// Apply `write` over `cells` to `viewer`'s plane, made `width` by
     /// `height` if it has none, or while deferring leave it to wait. A walk
     /// or a border refresh waits only when all its cells are interior

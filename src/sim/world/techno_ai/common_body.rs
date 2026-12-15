@@ -1273,10 +1273,13 @@ pub(super) fn berserk_step(
     id: u64,
     rules: &RuleSet,
 ) {
-    let Some(entity) = entities.get_mut_if(id, |entity| entity.berserk.is_active()) else {
+    let Some(entity) = entities.get_mut_if(id, |entity| entity.berserk().is_active()) else {
         return;
     };
-    if !entity.berserk.count_down() {
+    if !entity
+        .berserk_if_stored_mut()
+        .is_some_and(|berserk| berserk.count_down())
+    {
         return;
     }
     let owner = entity.owner();
@@ -1343,11 +1346,10 @@ pub(super) fn iron_tint_step(
             .entities
             .get_mut_if(id, |entity| {
                 entity
-                    .invulnerability
-                    .as_ref()
+                    .invulnerability()
                     .is_some_and(|curtain| curtain.updates(frame))
             })
-            .and_then(|entity| entity.invulnerability.as_mut())
+            .and_then(|entity| entity.invulnerability_mut())
     {
         curtain.update_tint(frame, scenario_rng);
     }
@@ -1957,7 +1959,7 @@ pub(in crate::sim::world) fn allied_target_drops_entity(
         && target_scan::weapon_at_index(entities, interner, rules, id, 1)
             .and_then(|weapon| rules.weapon_warhead(weapon))
             .is_some_and(|warhead| warhead.electric_assault);
-    !(engineer || overpowers || occupiable || entity.berserk.is_active())
+    !(engineer || overpowers || occupiable || entity.berserk().is_active())
 }
 
 /// The attached manager calls in `TechnoClass::AI_Update` (0x006FA6F5..0x006FA735).
@@ -2057,7 +2059,7 @@ pub(super) fn techno_after_acquisition(
     // Ares 3.0 1004B820 (hook 0x6FA743): a crashing or sinking techno skips
     // both pulses, resuming at the cloak tick (0x6FA941).
     let heals = if rules.ares() {
-        !entity.crash.is_crashing() && !entity.sinking.is_active()
+        !entity.crash.is_crashing() && !entity.sinking().is_active()
     } else {
         !quiet
     };

@@ -194,7 +194,7 @@ fn gsi_04_07_damage_nonfatal_infantry_scatter_precedes_fear() {
                 }));
             }
             victim
-                .lift
+                .lift_mut()
                 .set_swap_active_for_test(case["swap_active"] == true);
             if case["bunker"] == true {
                 victim.bunker.set_bunker_link_for_test(

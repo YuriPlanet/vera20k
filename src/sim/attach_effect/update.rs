@@ -585,7 +585,7 @@ pub(crate) fn phobos_attach_effects_on_owner_change(
     }
     let category = entity.category();
     let type_ref = entity.type_ref();
-    let invulnerability = entity.invulnerability.clone();
+    let invulnerability = entity.invulnerability().copied();
     let old_human = houses
         .get(&old_owner)
         .is_some_and(|house| house.is_controlled_by_human(session.rule_policy()));
@@ -869,7 +869,7 @@ impl Simulation {
             && (entity.category() != crate::map::entities::EntityCategory::Structure
                 || entity.building_online());
         let owner_house = entity.owner();
-        let under_temporal = entity.temporal.is_warped();
+        let under_temporal = entity.temporal().is_warped();
         let mut list = self
             .substrate
             .entities

@@ -233,7 +233,7 @@ fn an_unresolved_warhead_respawn_weapon_falls_back_to_the_shield_type() {
 fn sinking_object_drops_its_shield() {
     let rules = rules("SelfHealing=0.25\nSelfHealing.Rate=0.1", "");
     let (mut sim, _) = scene(&rules);
-    sim.substrate.entities.get_mut(1).unwrap().sinking =
+    *sim.substrate.entities.get_mut(1).unwrap().sinking_mut() =
         crate::sim::world::SinkingState::active_for_test();
     tick_world(&mut sim, &rules, 1);
     assert!(
@@ -417,7 +417,7 @@ fn thawed_target_resumes_shield_recovery_under_a_living_erase_head() {
             .entities
             .get(target)
             .unwrap()
-            .temporal
+            .temporal()
             .chain_head(),
         Some(warper)
     );

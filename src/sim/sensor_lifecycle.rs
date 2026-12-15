@@ -1067,6 +1067,9 @@ pub(crate) fn refresh_unit_sensor_at_per_cell(
     let Some(entity) = entities.get(stable_id) else {
         return;
     };
+    if unit_sensor_parameters(&*entities, interner, stable_id, rules).is_none() {
+        return;
+    }
     let old = if is_jumpjet_unit(entity) {
         let current = (entity.position.rx() as i16, entity.position.ry() as i16);
         match unit_sensor_deposit_cell(&*entities, &*fog, stable_id) {

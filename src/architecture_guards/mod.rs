@@ -2950,12 +2950,6 @@ fn composition_root_slots_are_owner_types() {
         ("Simulation", "lifecycle_test_events", GATED),
         (
             "GameEntity",
-            "damage_fires",
-            "DamageFires' fields are private to the `sim::anim_class` module, whose parts are \
-             separate files: `pub(super)` reaches only that module",
-        ),
-        (
-            "GameEntity",
             "keep_target_on_move",
             "a per-entity latch written by the Move hook and the Unit AI range check; it asks \
              only the type's KeepTargetOnMove rule, and a save without it reads false",
@@ -3436,6 +3430,13 @@ fn mutable_handouts_and_setters_are_owner_operations() {
         ),
         ("sim/anim_class/store.rs", "get_mut", ANIM_OBJECT),
         ("sim/anim_class/store.rs", "values_mut", ANIM_OBJECT),
+        (
+            "sim/game_entity.rs",
+            "damage_fires_mut",
+            "DamageFires' fields are private to the `sim::anim_class` module, whose parts are \
+             separate files: `pub(super)` reaches only that module, so the handout opens \
+             nothing outside it",
+        ),
         ("sim/command.rs", "payload_mut", PAYLOAD),
         ("sim/cell_map.rs", "get_mut", CELL_MAP),
         ("sim/cell_map.rs", "get_or_insert_with", CELL_MAP),
@@ -3488,6 +3489,31 @@ fn mutable_handouts_and_setters_are_owner_operations() {
             "private to the entity store. Its ground motion pass splits the column alongside disjoint actor rows",
         ),
         (
+            "sim/entity_store/components.rs",
+            "aux_mut_slice",
+            "private to the entity store. Its parallel Phase 1 clock commit writes disjoint slot buckets",
+        ),
+        (
+            "sim/entity_store/components.rs",
+            "cohorts_mut",
+            "private to the entity store. Its parallel Phase 3 bucket commit writes disjoint slot ranges",
+        ),
+        (
+            "sim/combat/parallel_fire/changes.rs",
+            "deferred_mut",
+            "crate-private reusable scratch slice populated and drained within one Phase 3 combat pass",
+        ),
+        (
+            "sim/world/parallel_ai/admission.rs",
+            "prepare_pages",
+            "module-private reusable worker page slice filled in parallel and drained within one Phase 1 pass",
+        ),
+        (
+            "sim/world/techno_ai/scan_batch.rs",
+            "active_slots_mut",
+            "crate-private reusable patrol scan scratch slice filled in parallel and consumed within one team pass",
+        ),
+        (
             "util/dense_id_map.rs",
             "get_mut",
             "generic dense ascending-ID container; owning stores (`ProjectileStore`, `AnimStore`) wrap it with touch logs",
@@ -3513,6 +3539,16 @@ fn mutable_handouts_and_setters_are_owner_operations() {
     // parameter. Each stores one native member; the decision to store it
     // lives in the cited native caller, which the Rust caller ports.
     const PINNED_SETTERS: &[(&str, &str, &str)] = &[
+        (
+            "sim/entity_store.rs",
+            "set_defer_compaction",
+            "transient pass-scoped compaction guard keeping live-pass EntitySlot handles valid until tick end",
+        ),
+        (
+            "sim/slave_manager.rs",
+            "set_owner",
+            "closed SlaveSlot owner write updating both the seldom slave link and GameEntity's seldom_fire_flags mask",
+        ),
         (
             "map/resolved_terrain/deformation.rs",
             "set_terrain_deformation",

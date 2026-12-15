@@ -362,7 +362,7 @@ fn drive_ship_slope_production_spawn_unlimbo_snaps_without_manual_rocking_state(
         // production constructor and Reveal, with no preloaded exact pose.
         assert_eq!(entity.position.exact_z_leptons(), Some(native_z));
         assert!(
-            entity.rocking.is_none(),
+            entity.rocking().is_none(),
             "slope state is not manually injected"
         );
         assert_eq!(

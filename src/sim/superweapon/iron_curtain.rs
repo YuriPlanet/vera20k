@@ -691,7 +691,7 @@ fn foot_iron_curtain(
     if let Some(eater) = substrate
         .entities
         .get(id)
-        .and_then(|entity| entity.parasite.eater())
+        .and_then(|entity| entity.parasite().eater())
     {
         #[cfg(any(test, feature = "test-support"))]
         observe(Observed::ExitUnit(eater));
@@ -708,7 +708,7 @@ fn foot_iron_curtain(
     // restart and the curtain (`0x004DEB73..0x004DEB9D`).
     let frame = binary_frame;
     if let Some(entity) = substrate.entities.get_mut(id) {
-        entity.parasite.end_paralysis(frame);
+        entity.parasite_mut().end_paralysis(frame);
         let object = interner.object_type(entity.type_ref(), rules);
         techno_iron_curtain(
             entity,

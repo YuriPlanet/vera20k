@@ -891,8 +891,11 @@ fn brutal_vera_virtual_purifier_applies_to_ore_gems_slaves_ares_and_respects_pol
         ("Human", human_slave, human_smin, 1, ResourceType::Gem, 50, 200),
         ("Brutal", brutal_slave, brutal_smin, 1, ResourceType::Gem, 50, 250),
     ] {
-        *sim.substrate.entities.get_mut(slave).unwrap().seldom.slave =
-            crate::sim::slave_manager::SlaveLink::for_test(
+        sim.substrate
+            .entities
+            .get_mut(slave)
+            .unwrap()
+            .set_slave_for_test(crate::sim::slave_manager::SlaveLink::for_test(
                 Some(master),
                 vec![
                     CargoBale {
@@ -902,7 +905,7 @@ fn brutal_vera_virtual_purifier_applies_to_ore_gems_slaves_ares_and_respects_pol
                     };
                     4
                 ],
-            );
+            ));
         let before = house(&sim, name).economy().available_money();
         crate::sim::slave_manager::slave_deposit(
             &mut sim.substrate,

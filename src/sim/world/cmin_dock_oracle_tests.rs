@@ -230,11 +230,11 @@ pub(super) fn dress_cmin(s: &mut Scene, input: &Value) {
         .setter_force_reassign
         .set_for_test(input["force_reassign"] == true);
     entity
-        .lift
+        .lift_mut()
         .set_swap_active_for_test(input["swap_6ad"] == true);
     if input["locked"] == true {
         entity
-            .parasite
+            .parasite_mut()
             .set_paralysis_for_test(crate::sim::timer::CdTimer::started(frame as i32, 30));
     }
     if input["warp_out"] == true {

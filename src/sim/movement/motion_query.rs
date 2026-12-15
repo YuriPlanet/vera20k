@@ -86,7 +86,7 @@ fn is_moving_with_loco(
         LocomotorKind::Walk | LocomotorKind::Mech => locomotor.walk_is_moving(),
         LocomotorKind::Fly => locomotor
             .fly_runtime()
-            .map(|state| state.moving() || entity.flight_attitude.blocks_landing()),
+            .map(|state| state.moving() || entity.flight_attitude().blocks_landing()),
         LocomotorKind::Jumpjet => locomotor.jumpjet_runtime().map(|state| state.moving()),
         LocomotorKind::Hover => locomotor
             .hover_runtime()
@@ -146,8 +146,8 @@ pub(crate) fn ground_process_rests(
         return false;
     };
     if locomotor.piggyback().is_some()
-        || entity.lift.swap_active()
-        || entity.lift.may_end()
+        || entity.lift().swap_active()
+        || entity.lift().may_end()
         || entity.navigation.nav_com().is_some()
         || entity.navigation.destination_setter_owed()
         || entity.navigation.path_replay().first_direction().is_some()

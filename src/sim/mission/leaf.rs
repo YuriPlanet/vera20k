@@ -8,12 +8,12 @@ use crate::map::entities::EntityCategory;
 
 /// Entity-owned Mission state whose layout depends on the concrete Techno
 /// family.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum MissionLeafState {
     Unit(UnitMissionLeaf),
     Infantry(InfantryMissionLeaf),
     Aircraft(AircraftMissionLeaf),
-    Building(BuildingMissionLeaf),
+    Building(Box<BuildingMissionLeaf>),
 }
 
 /// Unit readiness bytes and its inherited Foot firing byte.
@@ -137,22 +137,22 @@ impl MissionLeafState {
 
     /// Frame-zero constructor used by prepared test fixtures.
     #[cfg(any(test, feature = "test-support"))]
-    pub const fn for_entity_category(category: EntityCategory) -> Self {
+    pub fn for_entity_category(category: EntityCategory) -> Self {
         Self::constructed(category, 0)
     }
 
     /// Each native Building constructs its independent progress timer at Frame.
-    pub const fn constructed(category: EntityCategory, now: i32) -> Self {
+    pub fn constructed(category: EntityCategory, now: i32) -> Self {
         match category {
             EntityCategory::Unit => Self::Unit(UnitMissionLeaf::initial()),
             EntityCategory::Infantry => Self::Infantry(InfantryMissionLeaf::initial()),
             EntityCategory::Aircraft => Self::Aircraft(AircraftMissionLeaf::initial()),
-            EntityCategory::Structure => Self::Building(BuildingMissionLeaf {
+            EntityCategory::Structure => Self::Building(Box::new(BuildingMissionLeaf {
                 ready_latch: 0,
                 repair_progress: crate::sim::stage::StageClass::constructed(now),
                 firing_super_weapon: no_firing_super_weapon(),
                 own_nuke_target: None,
-            }),
+            })),
         }
     }
 
@@ -219,7 +219,7 @@ impl MissionLeafState {
     }
 
     /// Borrow the Building input without permitting mutation.
-    pub const fn as_building(&self) -> Option<&BuildingMissionLeaf> {
+    pub fn as_building(&self) -> Option<&BuildingMissionLeaf> {
         match self {
             Self::Building(leaf) => Some(leaf),
             _ => None,
@@ -591,7 +591,7 @@ mod tests {
     fn mission_leaf_invalid_doing_does_not_mutate() {
         for invalid in [i32::MIN, -2, 43, i32::MAX] {
             let mut leaf = MissionLeafState::infantry_raw_for_test(7, 5);
-            let before = leaf;
+            let before = leaf.clone();
             assert_eq!(
                 leaf.set_infantry_doing_verified(invalid),
                 Err(InvalidInfantryDoing(invalid))
@@ -620,5 +620,30 @@ mod tests {
                 crate::util::save_codec::deserialize(&bytes).expect("deserialize Mission leaf");
             assert_eq!(restored, fixture);
         }
+    }
+
+    #[test]
+    fn mission_leaf_boxed_building_preserves_unboxed_wire_bytes() {
+        #[derive(serde::Serialize, serde::Deserialize)]
+        enum LegacyUnboxedMissionLeafState {
+            Unit(UnitMissionLeaf),
+            Infantry(InfantryMissionLeaf),
+            Aircraft(AircraftMissionLeaf),
+            Building(BuildingMissionLeaf),
+        }
+
+        let mut leaf = MissionLeafState::constructed(EntityCategory::Structure, 42);
+        leaf.set_building_ready_latch(1);
+        leaf.set_building_firing_super_weapon(3);
+        leaf.set_building_own_nuke_target((12, 34));
+
+        let unboxed = LegacyUnboxedMissionLeafState::Building(*leaf.as_building().unwrap());
+        let boxed_bytes = crate::util::save_codec::serialize(&leaf).expect("serialize boxed");
+        let unboxed_bytes =
+            crate::util::save_codec::serialize(&unboxed).expect("serialize unboxed");
+        assert_eq!(boxed_bytes, unboxed_bytes);
+        let restored: MissionLeafState =
+            crate::util::save_codec::deserialize(&unboxed_bytes).expect("deserialize legacy");
+        assert_eq!(restored, leaf);
     }
 }

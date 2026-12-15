@@ -706,7 +706,7 @@ mod tests {
         let mut entity =
             crate::sim::game_entity::GameEntity::test_default(1, "MTNK", "Soviet", 4, 5);
         assert!(enemy_sensed_prefilter(&entity));
-        entity.low_bridge_tube_state = Some(Box::new(LowBridgeTubeMovementState::for_test(
+        entity.set_low_bridge_tube_state(Some(LowBridgeTubeMovementState::for_test(
             TubeId(2),
             0,
             DriveCoord { x: 0, y: 0, z: 0 },
@@ -714,7 +714,7 @@ mod tests {
         assert!(!enemy_sensed_prefilter(&entity));
 
         entity.set_category_for_test(EntityCategory::Aircraft);
-        entity.low_bridge_tube_state = None;
+        entity.set_low_bridge_tube_state(None);
         entity.install_ammo_for_test(Some(TechnoAmmo::new(3)));
         assert!(!enemy_sensed_prefilter(&entity));
         entity.install_ammo_for_test(None);

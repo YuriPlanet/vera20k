@@ -118,7 +118,7 @@ fn aircraft_lift_notice_damage_matches_original_controls() {
         entity
             .position
             .set_exact_z_leptons_for_test(Some(input["z"].as_i64().unwrap() as i32));
-        entity.lift.set_swap_active_for_test(lifted);
+        entity.lift_mut().set_swap_active_for_test(lifted);
         if input["credit"].as_bool().unwrap() {
             entity
                 .seldom
@@ -230,7 +230,7 @@ fn aircraft_drop_landing_uses_original_wheel_controls() {
             .set_foot_occupation_enabled_for_test(falling, false);
         let entity = sim.substrate.entities.get_mut(falling).unwrap();
         entity.position.set_exact_z_leptons_for_test(Some(5));
-        entity.lift.set_swap_active_for_test(true);
+        entity.lift_mut().set_swap_active_for_test(true);
         entity
             .seldom
             .drop_credit
@@ -910,8 +910,7 @@ fn crash_spin_multiplier_scales_the_written_rates_only() {
             .entities
             .get(1)
             .unwrap()
-            .rocking
-            .as_ref()
+            .rocking()
             .expect("Crash writes the spin");
         (
             state.vel_sideways().to_num::<f32>(),
@@ -997,8 +996,7 @@ fn crash_spin_multiplier_does_not_scale_a_ground_crash() {
             .entities
             .get(1)
             .unwrap()
-            .rocking
-            .as_ref()
+            .rocking()
             .expect("Crash writes the spin");
         (
             state.vel_sideways().to_num::<f32>(),
@@ -1035,7 +1033,7 @@ fn crash_spin_multiplier_at_or_below_zero_skips_the_spin_and_draws() {
             &mut crate::sim::world::FrameEffects::default(),
         ));
         assert!(
-            sim.substrate.entities.get(1).unwrap().rocking.is_none(),
+            sim.substrate.entities.get(1).unwrap().rocking().is_none(),
             "{multiplier} skips the spin state"
         );
         assert_eq!(

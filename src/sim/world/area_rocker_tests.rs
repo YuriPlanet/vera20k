@@ -279,7 +279,7 @@ fn stock_kirov_bomb_impact_rocks_its_live_neighbor_then_rolls_it() {
             );
             // Meaningful first red: no receiver result, damage, model gate,
             // flight state, relationship, angle or rate was supplied.
-            let rates = adjacent.rocking.as_ref().map_or([0; 2], |state| {
+            let rates = adjacent.rocking().map_or([0; 2], |state| {
                 let words = state.native_bits();
                 [words[2], words[3]]
             });
@@ -311,7 +311,7 @@ fn stock_kirov_bomb_impact_rocks_its_live_neighbor_then_rolls_it() {
             let (adjacent, adjacent_hot) =
                 sim.substrate.entities.get_with_hot(neighbor).unwrap();
             assert!(adjacent_hot.status().is_object_alive() && adjacent_hot.health().current() > 0);
-            let rock = adjacent.rocking.as_ref().unwrap();
+            let rock = adjacent.rocking().unwrap();
             assert!(
                 [rock.angle_sideways(), rock.angle_forwards()]
                     .iter()
@@ -332,8 +332,7 @@ fn stock_kirov_bomb_impact_rocks_its_live_neighbor_then_rolls_it() {
             let adjacent = sim.substrate.entities.get(neighbor).unwrap();
             assert!(
                 adjacent
-                    .rocking
-                    .as_ref()
+                    .rocking()
                     .unwrap()
                     .native_bits()
                     .iter()
@@ -448,8 +447,7 @@ impl AreaScene {
             .entities
             .get(id)
             .unwrap()
-            .rocking
-            .as_ref()
+            .rocking()
             .map_or([0; 4], |state| state.native_bits())
     }
 
@@ -571,7 +569,7 @@ fn zero_and_scenario_no_damage_stop_before_receivers_and_area_rocking() {
                     .entities
                     .get(id)
                     .unwrap()
-                    .rocking
+                    .rocking()
                     .is_none()
             );
         }
@@ -722,7 +720,7 @@ fn negative_impact_uses_the_original_signed_cell_for_the_live_49_cell_span() {
             .entities
             .get(excluded)
             .unwrap()
-            .rocking
+            .rocking()
             .is_none(),
         "clamping the impact to cell0 incorrectly includes cell3"
     );

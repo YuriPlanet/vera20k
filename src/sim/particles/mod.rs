@@ -31,10 +31,12 @@ use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::Simulation;
 use crate::sim::world::particle_rng;
 use crate::sim::world::unlimbo_particle_alpha_shape;
+use crate::util::lookup_hash::LookupMap;
 use crate::util::native_x87::{NativeF32Bits, NativeF64Bits};
 use glam::IVec3;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use smallvec::SmallVec;
+use std::collections::BTreeMap;
 
 pub mod ares_system;
 pub mod fire;
@@ -981,14 +983,13 @@ struct PresentedSystems {
     /// `TechnoClass+0x310` (`crate::sim::particles::spawn::maintain_damage_smoke_after_receive`).
     /// Like that slot, which the smoke's own Limbo clears, it names the smoke
     /// until the smoke ends, also after the smoke has let go of its owner.
-    damage_smoke: BTreeMap<u64, u64>,
+    damage_smoke: LookupMap<u64, u64>,
     /// Each damage smoke's owner, by smoke, so the smoke's end clears
     /// [`Self::damage_smoke`].
-    damage_smoke_owners: BTreeMap<u64, u64>,
-    /// (object, system) for each object a system names as its target or
-    /// owner, as the listener index lists a shared system, so that object's
-    /// expiry reaches it ([`ParticleSystemStore::presented_pointer_expired`]).
-    names: BTreeSet<(u64, u64)>,
+    damage_smoke_owners: LookupMap<u64, u64>,
+    /// Systems indexed by each object id they name as target or owner, so
+    /// pointer expiry finds affected presentation systems in O(1).
+    names: LookupMap<u64, SmallVec<[u64; 2]>>,
     /// Set while presentation particles are made or run
     /// ([`crate::sim::particles::spawn::begin_presenting_particles`]).
     running: bool,
@@ -1003,9 +1004,9 @@ impl Default for PresentedSystems {
             next_id: PRESENTED_ID_BASE,
             next_unique_id: 1,
             rng: SimRng::new(PRESENTED_RNG_SEED),
-            damage_smoke: BTreeMap::new(),
-            damage_smoke_owners: BTreeMap::new(),
-            names: BTreeSet::new(),
+            damage_smoke: LookupMap::default(),
+            damage_smoke_owners: LookupMap::default(),
+            names: LookupMap::default(),
             running: false,
             walk: Vec::new(),
         }
@@ -1311,26 +1312,30 @@ impl ParticleSystemStore {
             return;
         };
         for object in system.named_objects().into_iter().flatten() {
-            presented.names.remove(&(object, id));
+            if let std::collections::hash_map::Entry::Occupied(mut entry) =
+                presented.names.entry(object)
+            {
+                let ids = entry.get_mut();
+                if let Some(pos) = ids.iter().position(|&existing| existing == id) {
+                    ids.swap_remove(pos);
+                }
+                if ids.is_empty() {
+                    entry.remove();
+                }
+            }
         }
-        // As the Limbo of a shared smoke clears its owner's `+0x310`
-        // (control 1, the expiry `begin_particle_system_retirement` asks for).
+        // Clear the damage-smoke owner link when the smoke ends.
         if let Some(owner) = presented.damage_smoke_owners.remove(&id) {
             presented.damage_smoke.remove(&owner);
         }
     }
 
-    /// VERA-only: object `expired`'s expiry, whatever the control, reaching
-    /// the presentation systems that name it, which no listener index lists,
-    /// through the callback a shared system's listener entry runs
-    /// ([`Self::pointer_expired`]): one that loses its owner ends its
-    /// emission, so a crashing or sinking hull's smoke stops at its kill's
-    /// Destroy callback (`Detach_All`) as a shared smoke does.
+    /// Deliver object `expired`'s expiry to any presentation systems naming it.
     pub(crate) fn presented_pointer_expired(&mut self, expired: u64) {
-        while let Some(&(object, system)) = self.presented.names.range((expired, 0)..).next()
-            && object == expired
-        {
-            self.presented.names.remove(&(object, system));
+        let Some(systems) = self.presented.names.remove(&expired) else {
+            return;
+        };
+        for system in systems {
             self.pointer_expired(system, expired);
         }
     }
@@ -1460,10 +1465,12 @@ impl ParticleSystemStore {
     pub(crate) fn insert(&mut self, sys: ParticleSystem) -> u64 {
         let id = sys.stable_id;
         if is_presented_particle_id(id) {
-            let names = sys.named_objects().into_iter().flatten();
-            self.presented
-                .names
-                .extend(names.map(|object| (object, id)));
+            for object in sys.named_objects().into_iter().flatten() {
+                let ids = self.presented.names.entry(object).or_default();
+                if !ids.contains(&id) {
+                    ids.push(id);
+                }
+            }
         }
         self.put(sys)
     }

@@ -205,7 +205,7 @@ impl HouseAlliances {
 
     /// Monotonic counter bumped whenever the alliance graph mutates.
     #[inline]
-    pub(crate) const fn writes(&self) -> u64 {
+    pub const fn writes(&self) -> u64 {
         self.writes
     }
 

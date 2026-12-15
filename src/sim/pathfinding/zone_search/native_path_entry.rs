@@ -5,11 +5,11 @@ use std::collections::BTreeSet;
 use crate::map::cell_index::NativeCellIdentity;
 use crate::map::resolved_terrain::{NativeCellQuery, ResolvedTerrainGrid};
 use crate::rules::locomotor_type::MovementZone;
+use crate::sim::pathfinding::zone_build;
+use crate::sim::pathfinding::zone_map::{ZoneGrid, ZoneQueryCell};
 use crate::sim::sim_geo::{
     CellRef, PlayfieldBounds, cell_is_in_playfield_height_aware_in_query, native_cell_ref,
 };
-use crate::sim::pathfinding::zone_build;
-use crate::sim::pathfinding::zone_map::{ZoneGrid, ZoneQueryCell};
 
 #[doc(hidden)]
 pub struct NativePathEntry {

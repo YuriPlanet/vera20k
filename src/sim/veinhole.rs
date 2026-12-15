@@ -1688,7 +1688,7 @@ pub(crate) fn trigger_veins_at(world: &mut VeinWorld<'_>, rules: &RuleSet, cell:
         .map
         .resolved_terrain
         .as_ref()
-        .and_then(|terrain| terrain.cell(cell.0, cell.1))
+        .and_then(|terrain| terrain.hot_cell_at(cell.0, cell.1))
         .is_none_or(|data| data.slope_type != 0)
     {
         return;

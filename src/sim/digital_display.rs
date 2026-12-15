@@ -144,8 +144,8 @@ pub fn values_for_display(
                 return None;
             }
             (
-                if entity.gattling.value() != 0 {
-                    entity.gattling.stage() + 1
+                if entity.gattling().value() != 0 {
+                    entity.gattling().stage() + 1
                 } else {
                     0
                 },
@@ -215,9 +215,9 @@ pub fn values_for_display(
             if !object.is_gattling {
                 return None;
             }
-            let stage = entity.gattling.stage();
+            let stage = entity.gattling().stage();
             let elite = entity.veterancy.rank_kind() == VeterancyRank::Elite;
-            let mut value = entity.gattling.value();
+            let mut value = entity.gattling().value();
             let mut maximum = object.gattling_stages.threshold(stage, elite);
             if stage > 0 {
                 let previous = object.gattling_stages.threshold(stage - 1, elite);
@@ -303,7 +303,7 @@ pub fn values_for_display(
         DigitalInfoType::IronCurtain => {
             // `IsIronCurtained` (`0x0041BF40`) only tests the timer, so a Force
             // Shield counts too.
-            let state = entity.invulnerability.as_ref()?;
+            let state = entity.invulnerability()?;
             if !crate::sim::superweapon::invulnerability::is_invulnerable(Some(state), frame as u32)
             {
                 return None;
@@ -313,9 +313,9 @@ pub fn values_for_display(
         DigitalInfoType::TemporalLife => {
             // `TemporalTargetingMe` names the chain head; `WarpRemaining`
             // lives on that attacker's own TemporalClass link.
-            let head = entity.temporal.chain_head()?;
+            let head = entity.temporal().chain_head()?;
             let attacker = sim.entities().get(head)?;
-            let remaining = attacker.temporal.warp_remaining()?;
+            let remaining = attacker.temporal().warp_remaining()?;
             (remaining, object.strength.wrapping_mul(10))
         }
         DigitalInfoType::FactoryProcess => {

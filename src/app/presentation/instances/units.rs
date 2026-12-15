@@ -4302,20 +4302,20 @@ mod tests {
                 continue;
             }
             let mut unit = GameEntity::test_default(1, "HTNK", "Russians", 10, 10);
-            unit.berserk
+            unit.berserk_mut()
                 .set_active_for_test(row["berzerk"].as_bool().unwrap());
             let mut status = crate::sim::entity_store::HotStatus::default();
             status
                 .deactivated_mut_for_test()
                 .set_for_test(row["deactivated"].as_bool().unwrap());
-            unit.invulnerability = Some(
+            unit.set_invulnerability(Some(
                 crate::sim::superweapon::invulnerability::InvulnerabilityState::with_tint(
                     CdTimer::from_raw(int(&row["curtain"][0]), int(&row["curtain"][1])),
                     crate::sim::superweapon::invulnerability::InvulnKind::IronCurtain,
                     u8::try_from(int(&row["stage"])).unwrap(),
                     CdTimer::from_raw(int(&row["tint"][0]), int(&row["tint"][1])),
                 ),
-            );
+            ));
             let record = ObjectRecord::of_test_in_with_hot(
                 &unit,
                 crate::sim::movement::FacingClass::default(),

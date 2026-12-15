@@ -41,16 +41,6 @@ impl Default for RockingState {
     }
 }
 
-impl crate::sim::game_entity::GameEntity {
-    /// The body-rocking state, materialized at its native zero on the first
-    /// producer's write. Native keeps these Techno fields inline from
-    /// construction; sparse Rust storage creates them only when a producer
-    /// first needs them.
-    pub(crate) fn rocking_mut(&mut self) -> &mut RockingState {
-        self.rocking.get_or_insert_with(Box::default)
-    }
-}
-
 impl RockingState {
     /// Both axes at rest: no rate, and a positive-zero angle. The axis step
     /// of an ordinary visit (`0x0070B700`/`0x0070B963`) zeroes the angle of

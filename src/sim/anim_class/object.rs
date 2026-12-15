@@ -144,6 +144,10 @@ pub struct AnimObject {
     /// would hold it.
     #[serde(skip)]
     pub(super) presentation_order: u64,
+    /// Set when a presentation animation attaches to an already-dead owner so
+    /// its first local tick still runs the orphan check.
+    #[serde(skip)]
+    pub(super) owner_dead_on_attach: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
@@ -523,6 +527,7 @@ impl AnimObject {
             owner_terrain: None,
             presentation: None,
             presentation_order: 0,
+            owner_dead_on_attach: false,
         }
     }
 

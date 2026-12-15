@@ -233,7 +233,7 @@ fn go_berzerk_admission_uses_live_trigger_identity_and_the_infantry_array() {
                 .entities
                 .get(actor)
                 .unwrap()
-                .berserk
+                .berserk()
                 .is_active()
         );
         assert_eq!(rng(&sim), before);
@@ -294,7 +294,7 @@ fn ordered_go_berzerk_survives_snapshot_tag_removal_and_reconstruction_starts_cl
             .entities
             .get(actor)
             .unwrap()
-            .berserk
+            .berserk()
             .is_active()
     );
     loaded.bind_shared_cell_dummy(crate::map::resolved_terrain::SharedCellDummy::fresh());

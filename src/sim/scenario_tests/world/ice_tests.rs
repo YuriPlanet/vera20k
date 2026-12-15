@@ -102,7 +102,7 @@ fn heavy_units_crack_then_break_the_ice_and_what_stood_there_sinks() {
     assert_eq!(sim.test_parts().scenario_rng.native_state_hex(), rng);
     assert_eq!(tile(&sim, (5, 5)).0, TILES.ice[0]);
     assert!(sim.map_mut_for_test().ice_cracks_for_test().is_empty());
-    assert!(!sim.test_parts_mut().substrate.entities.get(1).unwrap().sinking.is_active());
+    assert!(!sim.test_parts_mut().substrate.entities.get(1).unwrap().sinking().is_active());
 
     let mut sim = snow(true);
     place(&mut sim, 1, "LIGHT", (5, 5));
@@ -112,7 +112,7 @@ fn heavy_units_crack_then_break_the_ice_and_what_stood_there_sinks() {
         sim.map_for_test().ice_cracks_for_test(),
         [CrackedIce::new_for_test((5, 5), 510)]
     );
-    assert!(!sim.test_parts_mut().substrate.entities.get(1).unwrap().sinking.is_active());
+    assert!(!sim.test_parts_mut().substrate.entities.get(1).unwrap().sinking().is_active());
 
     // Facing north breaks the 2x2 footprint stepping north-east.
     place(&mut sim, 2, "HEAVY", (5, 5));
@@ -125,7 +125,7 @@ fn heavy_units_crack_then_break_the_ice_and_what_stood_there_sinks() {
     }
     assert_eq!(tile(&sim, (4, 5)).1, LandType::Ice.as_index());
     for id in [1, 2] {
-        let sinking = sim.test_parts_mut().substrate.entities.get(id).unwrap().sinking;
+        let sinking = sim.test_parts_mut().substrate.entities.get(id).unwrap().sinking();
         assert!(sinking.is_active() && sinking.is_ice(), "{id}");
     }
 
@@ -156,7 +156,7 @@ fn a_heavy_unit_on_open_water_breaks_no_ice() {
     assert_eq!(sim.test_parts().scenario_rng.native_state_hex(), rng);
     assert_eq!(tile(&sim, (5, 5)).0, TILES.water);
     assert_eq!(tile(&sim, (6, 4)).0, TILES.ice[0]);
-    assert!(!sim.test_parts_mut().substrate.entities.get(1).unwrap().sinking.is_active());
+    assert!(!sim.test_parts_mut().substrate.entities.get(1).unwrap().sinking().is_active());
 }
 
 #[test]
@@ -259,7 +259,7 @@ fn ice_lake_grizzly_cracks_the_crossing_and_rhino_sinks() {
                 .sim()
                 .entities()
                 .get(rhino)
-                .is_some_and(|unit| unit.sinking.is_ice())
+                .is_some_and(|unit| unit.sinking().is_ice())
         {
             break;
         }
@@ -271,9 +271,9 @@ fn ice_lake_grizzly_cracks_the_crossing_and_rhino_sinks() {
             .unwrap()
             .is_cracked(tile(sim, crossing).0)
     );
-    assert!(!sim.entities().get(grizzly).unwrap().sinking.is_active());
+    assert!(!sim.entities().get(grizzly).unwrap().sinking().is_active());
     let rhino = sim.entities().get(rhino).expect("Rhino entering the water");
-    assert!(rhino.sinking.is_ice());
+    assert!(rhino.sinking().is_ice());
     assert_eq!(
         tile(sim, (rhino.position.rx(), rhino.position.ry())).1,
         LandType::Water.as_index()

@@ -75,7 +75,7 @@ pub(crate) fn apply_foot_radiation(
         entity.category(),
         EntityCategory::Unit | EntityCategory::Infantry | EntityCategory::Aircraft
     ) || !status.is_object_alive()
-        || entity.temporal.chain_head().is_some()
+        || entity.temporal().chain_head().is_some()
         || entity.module_immune(Radiation, rad_immune || immune_to_radiation)
         || crate::sim::movement::air_movement::is_high_flying(
             entity,
@@ -439,7 +439,7 @@ pub(crate) fn apply_building_radiation(
             || !status.is_object_alive()
             || status.in_limbo()
             || status.is_warped_out()
-            || entity.temporal.chain_head().is_some()
+            || entity.temporal().chain_head().is_some()
             || entity.ai_frozen(status)
         {
             return None;

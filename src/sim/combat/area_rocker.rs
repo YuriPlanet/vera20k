@@ -172,7 +172,10 @@ pub(super) fn apply(
                 if let Some(request) = request {
                     #[cfg(any(test, feature = "test-support"))]
                     let before = words(&*entities, id);
-                    apply_rocker_impulse(&mut entities.get_mut(id).unwrap().rocking, request);
+                    entities
+                        .get_mut(id)
+                        .unwrap()
+                        .with_rocking_slot(|slot| apply_rocker_impulse(slot, request));
                     #[cfg(any(test, feature = "test-support"))]
                     CALLS.with_borrow_mut(|capture| {
                         let Some(calls) = capture.as_mut() else {
@@ -218,8 +221,7 @@ fn words(entities: &EntityStore, id: u64) -> [u32; 4] {
     entities
         .get(id)
         .unwrap()
-        .rocking
-        .as_ref()
+        .rocking()
         .map_or([0; 4], |state| state.native_bits())
 }
 
@@ -515,7 +517,7 @@ mod tests {
                 .entities
                 .get(outside)
                 .unwrap()
-                .rocking
+                .rocking()
                 .is_none()
         );
         assert!(
@@ -524,7 +526,7 @@ mod tests {
                 .entities
                 .get(infantry)
                 .unwrap()
-                .rocking
+                .rocking()
                 .is_none()
         );
     }
@@ -571,7 +573,7 @@ mod tests {
                 .entities
                 .get(lower)
                 .unwrap()
-                .rocking
+                .rocking()
                 .is_none()
         );
 
@@ -661,7 +663,7 @@ mod tests {
                 .entities
                 .get(target)
                 .unwrap()
-                .rocking
+                .rocking()
                 .is_none()
         );
 
@@ -758,7 +760,7 @@ mod tests {
                 .entities
                 .get(target)
                 .unwrap()
-                .rocking
+                .rocking()
                 .is_none()
         );
     }

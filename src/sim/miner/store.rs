@@ -66,17 +66,16 @@ impl Miner {
         else {
             return;
         };
-        let link = &mut entity.seldom.slave;
         if self.cargo.is_empty() {
             // A type gaining a miner keeps its whole load, even if its new
             // capacity is smaller. This also covers a save with one load.
-            self.cargo = link.take_cargo();
+            self.cargo = entity.take_slave_cargo();
         } else {
             // Old saves could contain a full reinforcement plus extra cuts.
             // Combining those into an overfull load would never satisfy the
             // exact return condition. Keep any excess for the next deposit.
             let room = usize::from(self.capacity_bales()).saturating_sub(self.cargo.len());
-            link.move_bales_to(&mut self.cargo, room);
+            entity.move_slave_bales_to(&mut self.cargo, room);
         }
     }
 }
@@ -114,7 +113,7 @@ impl ObjectSubstrate {
 
     /// Take one load, including any surplus already mined in an old save.
     pub(crate) fn take_storage_bales(&mut self, id: u64) -> Option<Vec<super::CargoBale>> {
-        let carried = self.entities.get_mut(id)?.seldom.slave.take_cargo();
+        let carried = self.entities.get_mut(id)?.take_slave_cargo();
         let Some(mut load) = self.update_miner(id, |miner| std::mem::take(&mut miner.cargo)) else {
             return Some(carried);
         };

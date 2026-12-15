@@ -219,8 +219,14 @@ fn run_native_bridge_response_seams(victim_is_slave: bool) {
             .entities
             .insert_with_hot_for_test(victim, victim_hot);
         if victim_is_slave {
-            *sim.substrate.entities.get_mut(1).unwrap().seldom.slave =
-                crate::sim::slave_manager::SlaveLink::for_test(Some(99), Vec::new());
+            sim.substrate
+                .entities
+                .get_mut(1)
+                .unwrap()
+                .set_slave_for_test(crate::sim::slave_manager::SlaveLink::for_test(
+                    Some(99),
+                    Vec::new(),
+                ));
         }
         let (defender, defender_hot) = native::candidate(input, 3, "DEFENDER");
         sim.substrate

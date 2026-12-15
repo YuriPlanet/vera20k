@@ -206,12 +206,14 @@ pub(super) fn apply_building_receive_prelude(
     houses: &mut crate::sim::houses::Houses,
     current_tick: u64,
 ) -> BuildingReceivePrelude {
+    // The category column answers for every non-building (and a missing
+    // target) without reading its record.
+    if entities.category_of(event.target_id) != Some(EntityCategory::Structure) {
+        return BuildingReceivePrelude::Continue;
+    }
     let Some(target) = entities.get(event.target_id) else {
         return BuildingReceivePrelude::Continue;
     };
-    if target.category() != EntityCategory::Structure {
-        return BuildingReceivePrelude::Continue;
-    }
     let Some(target_type) = interner.object_type(target.type_ref(), rules) else {
         return BuildingReceivePrelude::Continue;
     };
@@ -319,7 +321,7 @@ pub fn receiver_divisors(
 ) -> damage::DefenceDivisors {
     let house_type_armor = houses.get(&target.owner()).map_or(1.0, |house| {
         target_type.map_or(1.0, |object| {
-            rules.country_armor_mult_for_type(interner.resolve(house.house_type_id()), object)
+            interner.country_armor_mult_for_type(house.house_type_id(), object, rules)
         })
     });
     let rank_armor = target_type
@@ -519,9 +521,9 @@ pub(super) fn resolve_receive_damage_with_input(
                 target.bunker.link().installed_in().is_some() && !warhead.penetrates_bunker
             }
         });
-    let active_invulnerability = target.invulnerability.as_ref().filter(|_| {
+    let active_invulnerability = target.invulnerability().filter(|_| {
         crate::sim::superweapon::invulnerability::is_invulnerable(
-            target.invulnerability.as_ref(),
+            target.invulnerability(),
             current_tick as u32,
         )
     });
@@ -713,9 +715,9 @@ fn event_arms_ic_isolation(
             // GameEntity is TechnoClass-derived, so the AbstractFlags +0x14
             // bit-0 identity test before it is inherent in this store.
             crate::sim::superweapon::invulnerability::is_invulnerable(
-                target.invulnerability.as_ref(),
+                target.invulnerability(),
                 current_tick as u32,
-            ) && target.invulnerability.as_ref().is_some_and(|state| {
+            ) && target.invulnerability().is_some_and(|state| {
                 state.kind() == crate::sim::superweapon::invulnerability::InvulnKind::IronCurtain
             })
         })

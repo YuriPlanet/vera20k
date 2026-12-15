@@ -1711,7 +1711,7 @@ fn unit_want_ride(
     if status.is_warped_out() {
         return RadioResponse::None;
     }
-    let in_tube = entity.low_bridge_tube_state.is_some();
+    let in_tube = entity.low_bridge_tube_state().is_some();
     if let Some(terrain) = resolved_terrain
         && let Ok(coord) = navigation_target_coordinate(
             entities,
@@ -1996,7 +1996,7 @@ pub(crate) fn unit_can_enter_radio(
         })
         .is_some()
         || passenger.seldom.mind_control.is_mind_controlled()
-        || passenger.parasite.eater().is_some()
+        || passenger.parasite().eater().is_some()
         || passenger
             .capture_manager()
             .is_some_and(|manager| manager.has_any())
@@ -3572,7 +3572,7 @@ fn techno_repair_tick(
         return RadioResponse::None;
     };
     health.heal(heal);
-    let eater = entity.parasite.eater();
+    let eater = entity.parasite().eater();
     if let Some(est) = substrate.entities.estimated_health_mut(techno) {
         est.add_repair(heal);
     }
@@ -3772,7 +3772,7 @@ fn techno_tether(
         );
     }
     if let Some(entity) = substrate.entities.get_mut(techno) {
-        entity.seldom.tether.attach(from);
+        entity.attach_tether(from);
     }
     transmit_object_message(
         substrate,
@@ -3822,7 +3822,7 @@ fn techno_untether(
             RadioMessage::Untether,
         );
     }
-    entity.seldom.tether.release();
+    entity.release_tether();
     if let Some(from) = sender {
         transmit_object_message(
             substrate,

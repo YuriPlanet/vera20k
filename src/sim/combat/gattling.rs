@@ -258,10 +258,196 @@ pub(crate) fn unit_fire_update_tail(
         }
     }
     if entities.get(id).is_some_and(|entity| {
-        unit_turret_anim_advances(is_gattling, outcome, entity.gattling.value())
+        unit_turret_anim_advances(is_gattling, outcome, entity.gattling().value())
     }) && let Some(counter) = entities.turret_anim_frame_mut(id)
     {
         counter.advance();
+    }
+}
+
+/// [`unit_fire_update_tail`] worked out ahead from the unit as it stands
+/// ([`plan_unit_fire_tail`]), for a commit that makes its writes beside
+/// other objects' and then plays its sound calls in candidate order
+/// ([`play_planned_tail_sound`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct TailPlan {
+    /// What the firing update found ahead of the tail, as the serial tail
+    /// takes it.
+    pub(crate) outcome: UnitFireOutcome,
+    /// The tail makes a stage call, whose write hands the unit out.
+    pub(crate) stage_call: bool,
+    /// The state the stage call leaves, when it differs from the state
+    /// before; an unchanged state is not written again.
+    pub(crate) write: Option<GattlingState>,
+    /// The tail advances the turret animation counter.
+    pub(crate) advance_turret: bool,
+    /// The stage call's sound calls.
+    pub(crate) sound: TailSound,
+}
+
+/// The sound calls of a planned tail's stage call, in order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TailSound {
+    /// No stage call.
+    Silent,
+    /// A wind-down, which releases the loop whether or not one plays.
+    Release,
+    /// A charge: `stops` hard stops of the loop, then any new report.
+    Charge {
+        stops: u8,
+        report: Option<TailReport>,
+    },
+}
+
+/// A charge's new report: a draw on Main picks the item of the stage
+/// weapon's `Report=` list, and the loop starts where the unit stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct TailReport {
+    handle: crate::rules::ruleset::TypeHandle,
+    rank: u16,
+    weapon_index: i32,
+    /// The list's length, which the draw is taken modulo.
+    count: u32,
+    world: crate::sim::anim_class::AnimWorldCoord,
+}
+
+impl TailReport {
+    /// The `Report=` item the pick names, as the serial tail reads it.
+    fn sound<'r>(&self, rules: &'r crate::rules::ruleset::RuleSet, item: u32) -> Option<&'r str> {
+        crate::sim::combat::combat_weapon::weapon_for_index(
+            rules.object_by_handle(self.handle),
+            self.rank,
+            self.weapon_index,
+        )
+        .filter(|record| record.weapon_id.is_some())
+        .and_then(|record| record.weapon(rules))
+        .and_then(|weapon| weapon.report_item(item as usize))
+    }
+}
+
+/// [`unit_fire_update_tail`]'s effects, worked out from `entity` without
+/// writing anything: the type the tail looks up, its slot-0 rule, the stage
+/// call on a copy of the state, the turret counter's advance by the value
+/// that call leaves, and the sound calls with any report's item list. The
+/// tail reads only the unit's type, rank, Gattling state and position,
+/// which nothing between a Phase 3 plan and its commit writes; the report's
+/// draw on Main stays with the replay, which makes it in candidate order.
+pub(crate) fn plan_unit_fire_tail(
+    interner: &StringInterner,
+    rules: &crate::rules::ruleset::RuleSet,
+    entity: &crate::sim::game_entity::GameEntity,
+    outcome: UnitFireOutcome,
+) -> TailPlan {
+    let Some(handle) = interner.type_handle(entity.type_ref(), rules) else {
+        return TailPlan {
+            outcome,
+            stage_call: false,
+            write: None,
+            advance_turret: false,
+            sound: TailSound::Silent,
+        };
+    };
+    let obj = rules.object_by_handle(handle);
+    let rank = entity.veterancy.rank();
+    let slot0 = crate::sim::combat::combat_weapon::weapon_for_index(obj, rank, 0)
+        .and_then(|record| record.weapon_id)
+        .is_some();
+    let tail_outcome = if slot0 {
+        outcome
+    } else {
+        UnitFireOutcome::NoTarget
+    };
+    let before = *entity.gattling();
+    let mut state = before;
+    let sound = if !obj.is_gattling {
+        TailSound::Silent
+    } else {
+        let elite = is_elite(entity);
+        match unit_fire_tail(tail_outcome) {
+            StageCall::Update => {
+                state.update(&obj.gattling_stages, elite, 1, || {});
+                TailSound::Release
+            }
+            StageCall::Increase => {
+                // None for no record or one with no weapon named, as the
+                // serial tail answers.
+                let report_count = |index: i32| {
+                    crate::sim::combat::combat_weapon::weapon_for_index(obj, rank, index)
+                        .filter(|record| record.weapon_id.is_some())
+                        .map(|record| record.weapon(rules).map_or(0, |weapon| weapon.report_count()))
+                };
+                let ares_cycle = rules.ares().then(|| obj.techno_combat().gattling_cyclic());
+                let mut stops = 0u8;
+                let charge = state.increase(
+                    &obj.gattling_stages,
+                    elite,
+                    1,
+                    ares_cycle,
+                    &report_count,
+                    || stops += 1,
+                    || 0,
+                );
+                let report = charge.report.map(|report| TailReport {
+                    handle,
+                    rank,
+                    weapon_index: report.weapon_index,
+                    count: report_count(report.weapon_index)
+                        .and_then(|count| u32::try_from(count).ok())
+                        .unwrap_or(0),
+                    world: crate::sim::world::Simulation::movement_sound_world(entity),
+                });
+                TailSound::Charge { stops, report }
+            }
+        }
+    };
+    TailPlan {
+        outcome,
+        stage_call: obj.is_gattling,
+        write: (state != before).then_some(state),
+        advance_turret: unit_turret_anim_advances(obj.is_gattling, tail_outcome, state.value()),
+        sound,
+    }
+}
+
+/// A planned tail's sound calls ([`TailPlan::sound`]), once the commit has
+/// stored its state: each hard stop or the release, then any report's pick
+/// by a draw on Main and its loop, in the serial tail's order, with `flush`
+/// after each call as the serial tail flushes. The draw is made whether or
+/// not the pick names a sound, as the serial charge draws.
+pub(crate) fn play_planned_tail_sound(
+    main_rng: &mut SimRng,
+    sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
+    rules: &crate::rules::ruleset::RuleSet,
+    id: u64,
+    sound: TailSound,
+    mut flush: impl FnMut(&FrameChannel<crate::sim::world::SimSoundEvent>),
+) {
+    let owner = gattling_sound_owner(id);
+    match sound {
+        TailSound::Silent => {}
+        TailSound::Release => {
+            sounds.emit(crate::sim::world::SimSoundEvent::GattlingLoopRelease { owner });
+            flush(&*sounds);
+        }
+        TailSound::Charge { stops, report } => {
+            for _ in 0..stops {
+                sounds.emit(crate::sim::world::SimSoundEvent::GattlingLoopStop { owner });
+                flush(&*sounds);
+            }
+            if let Some(report) = report
+                && let Some(name) = main_rng
+                    .next_u32()
+                    .checked_rem(report.count)
+                    .and_then(|item| report.sound(rules, item))
+            {
+                sounds.emit(crate::sim::world::SimSoundEvent::GattlingLoop {
+                    owner,
+                    sound_id: rules.sound_name(name),
+                    world: report.world,
+                });
+                flush(&*sounds);
+            }
+        }
     }
 }
 
@@ -320,7 +506,7 @@ pub(crate) fn gattling_increase(
     let veterancy = entity.veterancy.rank();
     let elite = is_elite(entity);
     let world = crate::sim::world::Simulation::movement_sound_world(entity);
-    let mut state = *entity.gattling;
+    let mut state = *entity.gattling();
     // None for no record or one with no weapon named; Some(None) for a
     // name the rules do not hold.
     let weapon = |index: i32| {
@@ -361,7 +547,7 @@ pub(crate) fn gattling_increase(
         || main_rng.next_u32(),
     );
     if let Some(entity) = entities.get_mut(id) {
-        entity.gattling = crate::util::sparse::Sparse::from_value(state);
+        entity.set_gattling(state);
     }
     if let Some(report) = effects.report
         && let Some(sound) = weapon(report.weapon_index)
@@ -443,7 +629,7 @@ pub(crate) fn gattling_update(
         return;
     };
     let elite = is_elite(entity);
-    let mut state = *entity.gattling;
+    let mut state = *entity.gattling();
     state.update(&obj.gattling_stages, elite, ticks, || {
         // Update70E013 reaches Release406060 before latch/value writes,
         // including an already cleared handle. The sound owner validates
@@ -469,7 +655,7 @@ pub(crate) fn gattling_update(
         );
     });
     if let Some(entity) = entities.get_mut(id) {
-        entity.gattling = crate::util::sparse::Sparse::from_value(state);
+        entity.set_gattling(state);
     }
 }
 
@@ -481,7 +667,7 @@ pub(crate) fn gattling_stop_sale_loop(
     sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
     id: u64,
 ) {
-    let Some(mut state) = entities.get(id).map(|entity| *entity.gattling) else {
+    let Some(mut state) = entities.get(id).map(|entity| *entity.gattling()) else {
         return;
     };
     if !state.report_latched() {
@@ -493,7 +679,7 @@ pub(crate) fn gattling_stop_sale_loop(
         });
     });
     if let Some(entity) = entities.get_mut(id) {
-        entity.gattling = crate::util::sparse::Sparse::from_value(state);
+        entity.set_gattling(state);
     }
 }
 
@@ -514,7 +700,7 @@ pub(crate) fn gattling_limbo(
     let Some(entity) = entities.get(id) else {
         return;
     };
-    let mut state = *entity.gattling;
+    let mut state = *entity.gattling();
     state.limbo(|| {
         // TechnoLimbo6F6C6B releases4A4 before6F6C76 clears the latch.
         // Nested cleanup retains the frame rules even when it needs none.
@@ -540,7 +726,7 @@ pub(crate) fn gattling_limbo(
         );
     });
     if let Some(entity) = entities.get_mut(id) {
-        entity.gattling = crate::util::sparse::Sparse::from_value(state);
+        entity.set_gattling(state);
     }
 }
 

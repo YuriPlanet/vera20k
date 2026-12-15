@@ -2576,13 +2576,13 @@ mod tests {
             10,
             EntityCategory::Unit,
         );
-        unit.invulnerability = Some(InvulnerabilityState::with_tint(
+        unit.set_invulnerability(Some(InvulnerabilityState::with_tint(
             CdTimer::from_raw(1050, 1000),
             InvulnKind::IronCurtain,
             2,
             CdTimer::from_raw(1050, 10),
-        ));
-        unit.berserk.set_active_for_test(true);
+        )));
+        unit.berserk_mut().set_active_for_test(true);
         sim.entities_mut_for_test().insert(unit);
 
         let world = AnimWorldCoord {

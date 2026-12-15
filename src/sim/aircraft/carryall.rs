@@ -357,7 +357,7 @@ pub(crate) fn ares_carryall_can_lift(
     ) else {
         return false;
     };
-    if unit.parasite.eater().is_some() {
+    if unit.parasite().eater().is_some() {
         return false;
     }
     let liftable = unit_type

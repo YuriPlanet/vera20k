@@ -117,9 +117,11 @@ impl DriveLocomotionRuntime {
     pub fn set_target_speed_fraction_native_for_test(&mut self, value: NativeF64Bits) {
         self.target_speed_fraction = value;
     }
+    #[inline]
     pub fn end_permitted(&self) -> bool {
         self.end_permitted
     }
+    #[inline]
     pub fn straight(&self) -> bool {
         self.straight
     }
@@ -240,12 +242,15 @@ impl DriveRuntime {
         }
     }
 
+    #[inline]
     pub fn slope(&self) -> &SlopeTransitionState {
         &self.slope
     }
+    #[inline]
     pub fn slope_mut(&mut self) -> &mut SlopeTransitionState {
         &mut self.slope
     }
+    #[inline]
     pub fn retained(&self) -> Option<&DriveLocomotionRuntime> {
         self.retained.as_ref()
     }
@@ -265,17 +270,21 @@ impl ShipRuntime {
         }
     }
 
+    #[inline]
     pub fn slope(&self) -> &SlopeTransitionState {
         &self.slope
     }
+    #[inline]
     pub fn slope_mut(&mut self) -> &mut SlopeTransitionState {
         &mut self.slope
     }
+    #[inline]
     pub fn retained(&self) -> Option<&ShipLocomotionRuntime> {
         self.retained.as_ref()
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
 #[derive(Clone, Copy)]
 enum TrackStorageSelection {
     Installed,
@@ -307,36 +316,42 @@ pub enum TrackStateMutation {
 }
 
 impl TrackRetainedRef<'_> {
+    #[inline]
     fn destination(&self) -> Option<DriveCoord> {
         match self {
             Self::Drive(state) => state.destination,
             Self::Ship(state) => state.destination,
         }
     }
+    #[inline]
     fn head_to(&self) -> Option<DriveCoord> {
         match self {
             Self::Drive(state) => state.head_to,
             Self::Ship(state) => state.head_to,
         }
     }
+    #[inline]
     fn track(&self) -> TrackProgress {
         match self {
             Self::Drive(state) => state.track,
             Self::Ship(state) => state.track,
         }
     }
+    #[inline]
     fn track_valid(&self) -> bool {
         match self {
             Self::Drive(state) => state.track_valid,
             Self::Ship(state) => state.track_valid,
         }
     }
+    #[inline]
     fn turn_latched(&self) -> bool {
         match self {
             Self::Drive(state) => state.turn_latched,
             Self::Ship(state) => state.turn_latched,
         }
     }
+    #[inline]
     fn target_speed_fraction(&self) -> NativeF64Bits {
         match self {
             Self::Drive(state) => state.target_speed_fraction,
@@ -346,6 +361,7 @@ impl TrackRetainedRef<'_> {
 }
 
 impl TrackRetainedMut<'_> {
+    #[inline]
     fn apply(self, mutation: TrackStateMutation) {
         match mutation {
             TrackStateMutation::Destination(value) => match self {
@@ -381,6 +397,7 @@ impl TrackRetainedMut<'_> {
 }
 
 impl LocomotorState {
+    #[cfg(any(test, feature = "test-support"))]
     fn track_storage_selection(&self, family: TrackFamily) -> TrackStorageSelection {
         let kind = match family {
             TrackFamily::Drive => LocomotorKind::Drive,
@@ -401,20 +418,46 @@ impl LocomotorState {
         }
     }
 
-    fn selected_track_runtime(&self, family: TrackFamily) -> Option<TrackRuntimeRef<'_>> {
-        match self.track_storage_selection(family) {
-            TrackStorageSelection::Installed => match &self.runtime_payload() {
-                LocomotorRuntimePayload::Drive(state) => Some(TrackRuntimeRef::Drive(state)),
-                LocomotorRuntimePayload::Ship(state) => Some(TrackRuntimeRef::Ship(state)),
-                _ => None,
-            },
-            TrackStorageSelection::Stashed => {
-                self.piggyback().as_ref()?.selected_track_runtime(family)
+    #[cold]
+    #[inline(never)]
+    fn selected_track_runtime_piggyback(&self, family: TrackFamily) -> Option<TrackRuntimeRef<'_>> {
+        let mut current = self;
+        loop {
+            match (family, current.active_kind(), current.runtime_payload()) {
+                (
+                    TrackFamily::Drive,
+                    LocomotorKind::Drive,
+                    LocomotorRuntimePayload::Drive(state),
+                ) => return Some(TrackRuntimeRef::Drive(state)),
+                (TrackFamily::Ship, LocomotorKind::Ship, LocomotorRuntimePayload::Ship(state)) => {
+                    return Some(TrackRuntimeRef::Ship(state));
+                }
+                (TrackFamily::Drive, LocomotorKind::Drive, _)
+                | (TrackFamily::Ship, LocomotorKind::Ship, _) => return None,
+                _ => current = current.piggyback().as_deref()?,
             }
-            TrackStorageSelection::Absent => None,
         }
     }
 
+    #[inline]
+    fn selected_track_runtime(&self, family: TrackFamily) -> Option<TrackRuntimeRef<'_>> {
+        match (family, self.active_kind(), self.runtime_payload()) {
+            (TrackFamily::Drive, LocomotorKind::Drive, LocomotorRuntimePayload::Drive(state)) => {
+                Some(TrackRuntimeRef::Drive(state))
+            }
+            (TrackFamily::Ship, LocomotorKind::Ship, LocomotorRuntimePayload::Ship(state)) => {
+                Some(TrackRuntimeRef::Ship(state))
+            }
+            (TrackFamily::Drive, LocomotorKind::Drive, _)
+            | (TrackFamily::Ship, LocomotorKind::Ship, _) => None,
+            _ => match self.piggyback().as_deref() {
+                Some(stashed) => stashed.selected_track_runtime_piggyback(family),
+                None => None,
+            },
+        }
+    }
+
+    #[inline]
     fn selected_track_retained(&self, family: TrackFamily) -> Option<TrackRetainedRef<'_>> {
         match self.selected_track_runtime(family)? {
             TrackRuntimeRef::Drive(state) => state.retained.as_ref().map(TrackRetainedRef::Drive),
@@ -422,6 +465,7 @@ impl LocomotorState {
         }
     }
 
+    #[inline]
     fn installed_track_retained_mut(&mut self) -> Option<TrackRetainedMut<'_>> {
         match self.active_kind() {
             LocomotorKind::Drive => self
@@ -453,6 +497,7 @@ impl LocomotorState {
         }
     }
 
+    #[inline]
     pub fn ensure_installed_track_state(&mut self) -> bool {
         if let Some(state) = self.drive_runtime_mut() {
             state.retained.get_or_insert_with(Default::default);
@@ -465,35 +510,43 @@ impl LocomotorState {
         }
     }
 
+    #[inline]
     pub fn has_track_state(&self, family: TrackFamily) -> bool {
         self.selected_track_retained(family).is_some()
     }
+    #[inline]
     pub fn track_destination(&self, family: TrackFamily) -> Option<DriveCoord> {
         self.selected_track_retained(family)
             .and_then(|state| state.destination())
     }
+    #[inline]
     pub fn track_head(&self, family: TrackFamily) -> Option<DriveCoord> {
         self.selected_track_retained(family)
             .and_then(|state| state.head_to())
     }
+    #[inline]
     pub fn track_progress(&self, family: TrackFamily) -> Option<TrackProgress> {
         self.selected_track_retained(family)
             .map(|state| state.track())
     }
+    #[inline]
     pub fn track_valid(&self, family: TrackFamily) -> Option<bool> {
         self.selected_track_retained(family)
             .map(|state| state.track_valid())
     }
+    #[inline]
     pub fn track_turn_latched(&self, family: TrackFamily) -> Option<bool> {
         self.selected_track_retained(family)
             .map(|state| state.turn_latched())
     }
+    #[inline]
     pub fn drive_straight(&self) -> Option<bool> {
         match self.selected_track_retained(TrackFamily::Drive)? {
             TrackRetainedRef::Drive(state) => Some(state.straight()),
             TrackRetainedRef::Ship(_) => None,
         }
     }
+    #[inline]
     pub fn track_target_fraction_native(&self, family: TrackFamily) -> Option<NativeF64Bits> {
         self.selected_track_retained(family)
             .map(|state| state.target_speed_fraction())
@@ -505,6 +558,7 @@ impl LocomotorState {
             .map(|value| SimFixed::from_num(f64::from_bits(value.bits())))
     }
 
+    #[inline]
     pub fn drive_end_permitted(&self) -> bool {
         match (self.active_kind(), &self.runtime_payload()) {
             (LocomotorKind::Drive, LocomotorRuntimePayload::Drive(state)) => state
@@ -515,26 +569,42 @@ impl LocomotorState {
         }
     }
 
+    #[cold]
+    #[inline(never)]
+    fn apply_track_state_mutation_piggyback(
+        &mut self,
+        family: TrackFamily,
+        mutation: TrackStateMutation,
+    ) -> bool {
+        match self.piggyback_mut() {
+            Some(stashed) => stashed.apply_track_state_mutation(family, mutation),
+            None => false,
+        }
+    }
+
+    #[inline]
     pub fn apply_track_state_mutation(
         &mut self,
         family: TrackFamily,
         mutation: TrackStateMutation,
     ) -> bool {
-        match self.track_storage_selection(family) {
-            TrackStorageSelection::Installed => {
-                let Some(state) = self.installed_track_retained_mut() else {
-                    return false;
-                };
-                state.apply(mutation);
-                true
-            }
-            TrackStorageSelection::Stashed => self
-                .piggyback_mut()
-                .unwrap()
-                .apply_track_state_mutation(family, mutation),
-            TrackStorageSelection::Absent => false,
+        let expected = match family {
+            TrackFamily::Drive => LocomotorKind::Drive,
+            TrackFamily::Ship => LocomotorKind::Ship,
+        };
+        if self.active_kind() == expected {
+            let Some(state) = self.installed_track_retained_mut() else {
+                return false;
+            };
+            state.apply(mutation);
+            true
+        } else if self.piggyback().is_some() {
+            self.apply_track_state_mutation_piggyback(family, mutation)
+        } else {
+            false
         }
     }
+    #[inline]
     pub fn store_track_destination(
         &mut self,
         family: TrackFamily,
@@ -542,24 +612,30 @@ impl LocomotorState {
     ) -> bool {
         self.apply_track_state_mutation(family, TrackStateMutation::Destination(value))
     }
+    #[inline]
     pub fn store_track_head(&mut self, family: TrackFamily, value: Option<DriveCoord>) -> bool {
         self.apply_track_state_mutation(family, TrackStateMutation::Head(value))
     }
+    #[inline]
     pub fn store_track_progress(&mut self, family: TrackFamily, value: TrackProgress) -> bool {
         self.apply_track_state_mutation(family, TrackStateMutation::Progress(value))
     }
+    #[inline]
     pub fn store_track_valid(&mut self, family: TrackFamily, value: bool) -> bool {
         self.apply_track_state_mutation(family, TrackStateMutation::Valid(value))
     }
+    #[inline]
     pub fn store_track_turn_latched(&mut self, family: TrackFamily, value: bool) -> bool {
         self.apply_track_state_mutation(family, TrackStateMutation::TurnLatched(value))
     }
+    #[inline]
     pub fn store_drive_straight(&mut self, value: bool) -> bool {
         self.apply_track_state_mutation(
             TrackFamily::Drive,
             TrackStateMutation::DriveStraight(value),
         )
     }
+    #[inline]
     pub fn store_track_target_fraction_native(
         &mut self,
         family: TrackFamily,
@@ -576,6 +652,7 @@ impl LocomotorState {
         )
     }
 
+    #[inline]
     pub fn store_drive_end_permission(&mut self, value: bool) -> bool {
         match self.drive_runtime_mut() {
             Some(state) => {
@@ -626,5 +703,63 @@ impl LocomotorState {
                 .install_ship_state_for_test(retained),
             TrackStorageSelection::Absent => false,
         }
+    }
+}
+
+#[cfg(all(test, tests_sim_world))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn selected_track_runtime_handles_installed_mismatched_and_piggybacked_chains() {
+        let mut drive = LocomotorState::for_test_kind(LocomotorKind::Drive);
+        assert!(drive.ensure_installed_track_state());
+        let dest = DriveCoord {
+            x: 1024,
+            y: 2048,
+            z: 0,
+        };
+        let head = DriveCoord {
+            x: 512,
+            y: 768,
+            z: 0,
+        };
+        let progress = TrackProgress::for_test(4, 2, false, 11);
+        assert!(drive.store_track_destination(TrackFamily::Drive, Some(dest)));
+        assert!(drive.store_track_head(TrackFamily::Drive, Some(head)));
+        assert!(drive.store_track_progress(TrackFamily::Drive, progress));
+        assert!(drive.store_track_valid(TrackFamily::Drive, true));
+        assert!(drive.store_track_turn_latched(TrackFamily::Drive, true));
+        assert!(drive.store_drive_straight(true));
+        assert!(!drive.has_track_state(TrackFamily::Ship));
+        assert_eq!(drive.track_destination(TrackFamily::Drive), Some(dest));
+        assert_eq!(drive.track_head(TrackFamily::Drive), Some(head));
+        assert_eq!(drive.track_progress(TrackFamily::Drive), Some(progress));
+        assert_eq!(drive.track_valid(TrackFamily::Drive), Some(true));
+        assert_eq!(drive.track_turn_latched(TrackFamily::Drive), Some(true));
+        assert_eq!(drive.drive_straight(), Some(true));
+
+        // Suspend Drive beneath Teleport, then beneath Walk (2-level piggyback chain).
+        assert!(drive.begin_piggyback(LocomotorKind::Teleport, 0));
+        assert!(drive.begin_piggyback(LocomotorKind::Walk, 0));
+        assert!(drive.has_track_state(TrackFamily::Drive));
+        assert!(!drive.has_track_state(TrackFamily::Ship));
+        assert_eq!(drive.track_destination(TrackFamily::Drive), Some(dest));
+        assert_eq!(drive.track_head(TrackFamily::Drive), Some(head));
+        assert_eq!(drive.track_progress(TrackFamily::Drive), Some(progress));
+        assert_eq!(drive.track_valid(TrackFamily::Drive), Some(true));
+        assert_eq!(drive.drive_straight(), Some(true));
+
+        // Mutations traverse the piggyback chain to the stashed Drive state.
+        let new_head = DriveCoord {
+            x: 768,
+            y: 1024,
+            z: 0,
+        };
+        assert!(drive.store_track_head(TrackFamily::Drive, Some(new_head)));
+        assert!(drive.store_drive_straight(false));
+        assert!(!drive.store_track_head(TrackFamily::Ship, Some(new_head)));
+        assert_eq!(drive.track_head(TrackFamily::Drive), Some(new_head));
+        assert_eq!(drive.drive_straight(), Some(false));
     }
 }

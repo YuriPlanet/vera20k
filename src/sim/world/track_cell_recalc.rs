@@ -30,6 +30,7 @@ pub(crate) fn track_recalc_stamp(
 /// This reads only live state (never the transient `TrackRecalcClean` memo),
 /// so pure-vs-deferred phase routing is strictly history-independent across
 /// continuous runs, clones, and save/load restores.
+#[inline]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn track_cell_recalc_is_clean(
     playfield_bounds: Option<PlayfieldBounds>,
@@ -85,7 +86,8 @@ fn nav_caches_current_for_cell(
         if path.width() != terrain.width() || path.height() != terrain.height() {
             return false;
         }
-        let structure_blocked = structure_navigation_cells.contains(real_coord);
+        let structure_blocked = !structure_navigation_cells.cells().is_empty()
+            && structure_navigation_cells.contains(real_coord);
         if !path.resolved_cell_is_current(cell, Some(overlays), structure_blocked) {
             return false;
         }
@@ -125,7 +127,13 @@ pub(crate) fn recalculate_track_cell(
     // neighbors are all real (never touching `shared_cell_dummy`) and whose
     // live zone/path caches are already current may skip the recalc.
     if terrain.has_bridge_recalc_catalog()
-        && terrain.is_track_recalc_clean(stamp_before, index, overlay)
+        && (terrain.is_track_recalc_clean(stamp_before, index, overlay)
+            || terrain.recalc_resident_bridge_cell_is_noop(
+                index,
+                overlay,
+                registry,
+                playfield_bounds,
+            ))
         && nav_caches_current_for_cell(
             zone_grid_slot.as_ref(),
             path_grid_slot.as_deref(),
@@ -181,5 +189,175 @@ pub(crate) fn recalculate_track_cell(
     let stamp_after = track_recalc_stamp(playfield_bounds, terrain);
     if neighbors_real && stamp_after == stamp_before && outcome.finalized == overlay {
         terrain.mark_track_recalc_clean(stamp_after, index, overlay);
+    }
+}
+
+#[cfg(all(test, tests_sim_world_t_z))]
+mod tests {
+    use super::*;
+    use crate::rules::ini_parser::IniFile;
+
+    #[test]
+    fn track_cell_recalc_is_clean_matches_bridge_overlay_structure_and_nav_cache_states() {
+        let registry = OverlayTypeRegistry::from_ini(
+            &IniFile::from_str("[OverlayTypes]\n0=WALL0\n[WALL0]\nLand=Wall\nWall=yes\n"),
+            None,
+        );
+        // Without a bridge recalc catalog, cells are immediately clean.
+        let plain_terrain = crate::map::resolved_terrain::test_flat_ground_grid(33);
+        let overlays = OverlayGrid::new(33, 33);
+        let empty_structures = crate::sim::world::StructureNavigationCells::default();
+        assert!(track_cell_recalc_is_clean(
+            None,
+            None,
+            None,
+            &empty_structures,
+            &plain_terrain,
+            &overlays,
+            &registry,
+            (16, 16),
+        ));
+
+        // With a bridge recalc catalog, edge cells touching the dummy are dirty
+        // while reconciled interior cells become clean across repeated hits.
+        let mut terrain_slot = Some(crate::map::resolved_terrain::bridge_constructor_terrain());
+        let mut overlay_slot = Some(OverlayGrid::new(33, 33));
+        let mut path_slot = Some(std::sync::Arc::new(
+            PathGrid::from_resolved_terrain_with_bridges(
+                terrain_slot.as_ref().unwrap(),
+                overlay_slot.as_ref(),
+            ),
+        ));
+        let mut zone_slot = Some(ZoneGrid::build_with_native_map_context(
+            path_slot.as_deref().unwrap(),
+            terrain_slot.as_ref().unwrap(),
+            &[],
+            None,
+            None,
+        ));
+        assert!(
+            !track_cell_recalc_is_clean(
+                None,
+                zone_slot.as_ref(),
+                path_slot.as_deref(),
+                &empty_structures,
+                terrain_slot.as_ref().unwrap(),
+                overlay_slot.as_ref().unwrap(),
+                &registry,
+                (12, 12),
+            ),
+            "edge cell touching off-map dummy must stay dirty"
+        );
+
+        recalculate_track_cell(
+            None,
+            &mut zone_slot,
+            &mut path_slot,
+            &empty_structures,
+            &mut terrain_slot,
+            &mut overlay_slot,
+            (16, 16),
+            Some(&registry),
+        );
+        for _ in 0..2 {
+            assert!(
+                track_cell_recalc_is_clean(
+                    None,
+                    zone_slot.as_ref(),
+                    path_slot.as_deref(),
+                    &empty_structures,
+                    terrain_slot.as_ref().unwrap(),
+                    overlay_slot.as_ref().unwrap(),
+                    &registry,
+                    (16, 16),
+                ),
+                "reconciled interior cell must report clean on cold and cached checks"
+            );
+        }
+
+        // Placing a wall overlay on (16, 16) makes it dirty until recalculated.
+        overlay_slot.as_mut().unwrap().place_overlay(16, 16, 0, 0);
+        assert!(
+            !track_cell_recalc_is_clean(
+                None,
+                zone_slot.as_ref(),
+                path_slot.as_deref(),
+                &empty_structures,
+                terrain_slot.as_ref().unwrap(),
+                overlay_slot.as_ref().unwrap(),
+                &registry,
+                (16, 16),
+            ),
+            "wall overlay mismatch must report dirty"
+        );
+        overlay_slot.as_mut().unwrap().clear_overlay(16, 16);
+        assert!(track_cell_recalc_is_clean(
+            None,
+            zone_slot.as_ref(),
+            path_slot.as_deref(),
+            &empty_structures,
+            terrain_slot.as_ref().unwrap(),
+            overlay_slot.as_ref().unwrap(),
+            &registry,
+            (16, 16),
+        ));
+
+        // A stale PathGrid (missing structure block) must report dirty, while
+        // a matching blocked PathGrid reports clean.
+        let (mut sim, rules, _) = crate::sim::world::entry_test_fixture::fixture();
+        let hut = sim
+            .spawn_object("CABHUT", "Americans", 16, 16, 0, &rules)
+            .expect("spawn structure");
+        assert!(sim.map.structure_navigation_cells.contains((16, 16)));
+        let _ = hut;
+        let with_structure = &sim.map.structure_navigation_cells;
+        assert!(
+            !track_cell_recalc_is_clean(
+                None,
+                zone_slot.as_ref(),
+                path_slot.as_deref(),
+                with_structure,
+                terrain_slot.as_ref().unwrap(),
+                overlay_slot.as_ref().unwrap(),
+                &registry,
+                (16, 16),
+            ),
+            "unblocked PathGrid on a structure-blocked cell must report dirty"
+        );
+        std::sync::Arc::make_mut(path_slot.as_mut().unwrap()).block_structure_cell(16, 16);
+        assert!(
+            track_cell_recalc_is_clean(
+                None,
+                zone_slot.as_ref(),
+                path_slot.as_deref(),
+                with_structure,
+                terrain_slot.as_ref().unwrap(),
+                overlay_slot.as_ref().unwrap(),
+                &registry,
+                (16, 16),
+            ),
+            "blocked PathGrid matching structure cell must report clean"
+        );
+
+        // Stale ZoneGrid base attributes must report dirty.
+        terrain_slot
+            .as_mut()
+            .unwrap()
+            .cell_mut_for_test(16, 16)
+            .unwrap()
+            .level = 9;
+        assert!(
+            !track_cell_recalc_is_clean(
+                None,
+                zone_slot.as_ref(),
+                path_slot.as_deref(),
+                with_structure,
+                terrain_slot.as_ref().unwrap(),
+                overlay_slot.as_ref().unwrap(),
+                &registry,
+                (16, 16),
+            ),
+            "mutated terrain cell and stale nav caches must report dirty"
+        );
     }
 }

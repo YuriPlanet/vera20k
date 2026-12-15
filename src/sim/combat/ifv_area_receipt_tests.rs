@@ -87,13 +87,13 @@ fn original_area_receipt_selects_nullify_after_em_effect_rng_and_before_return()
             target.position.set_sub_y_for_test(SimFixed::from_num(128));
             target.position.set_exact_z_leptons_for_test(Some(624));
             target_health.set_for_test(input["receiver_health"].as_i64().unwrap() as i32);
-            target.invulnerability = Some(InvulnerabilityState::new(
+            target.set_invulnerability(Some(InvulnerabilityState::new(
                 crate::sim::timer::CdTimer::started(
                     input["ic_start"].as_u64().unwrap() as i32,
                     input["ic_duration"].as_u64().unwrap() as i32,
                 ),
                 InvulnKind::IronCurtain,
-            ));
+            )));
             Some(id)
         } else {
             None
@@ -365,7 +365,7 @@ fn native_area_receipt_tracks_dispatch_and_strict_iron_curtain_boundary() {
             status
                 .lifecycle_mut_for_test()
                 .set_in_limbo_for_test(input["limbo"].as_bool().unwrap());
-            entity.invulnerability = (input["ic"] == true).then(|| {
+            entity.set_invulnerability((input["ic"] == true).then(|| {
                 InvulnerabilityState::new(
                     crate::sim::timer::CdTimer::started(
                         input["start"].as_u64().unwrap() as i32,
@@ -377,7 +377,7 @@ fn native_area_receipt_tracks_dispatch_and_strict_iron_curtain_boundary() {
                         InvulnKind::ForceShield
                     },
                 )
-            });
+            }));
             Some(id)
         };
         intern_rule_type_ids(&mut world.interner, &rules);
@@ -536,10 +536,10 @@ fn area_ic_primary_cell_controls_cross_cell_health() {
             target.position.set_exact_z_leptons_for_test(Some(624));
             target_health.set_for_test(100);
             if primary == protected_primary {
-                target.invulnerability = Some(InvulnerabilityState::new(
+                target.set_invulnerability(Some(InvulnerabilityState::new(
                     crate::sim::timer::CdTimer::started(100, 10),
                     InvulnKind::IronCurtain,
-                ));
+                )));
             }
             ids.push((id, primary));
         }

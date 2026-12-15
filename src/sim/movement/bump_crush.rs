@@ -545,7 +545,7 @@ impl CrushTarget {
             deploy_crush_immune: deploy_crush_immune(entity),
             omni_crush_resistant: mover_facts.omni_crush_resistant(),
             iron_curtained: crate::sim::superweapon::invulnerability::is_invulnerable(
-                entity.invulnerability.as_ref(),
+                entity.invulnerability(),
                 current_frame,
             ),
             owner: entity.owner(),

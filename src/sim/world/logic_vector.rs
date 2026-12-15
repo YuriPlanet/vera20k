@@ -483,7 +483,7 @@ impl LogicVector {
     }
 
     /// Monotonic watermark of the next append slot number (`SlotIndex::next`).
-    /// Passing it to [`Self::next_appended_at`] walks objects appended after
+    /// Passing it to [`Self::next_appended_entry_at`] walks objects appended after
     /// this point in exact append order, even as earlier slots are removed.
     #[inline]
     pub(crate) fn append_watermark(&self) -> u64 {
@@ -498,7 +498,17 @@ impl LogicVector {
 
     /// A removal may compact slots between visits. The cursor is still the
     /// lower bound exactly when its two neighbors bracket the watermark.
+    #[cfg(test)]
     pub(super) fn next_appended_at(&self, mark: &mut u64, cursor: &mut usize) -> Option<u64> {
+        self.next_appended_entry_at(mark, cursor).map(|(id, _)| id)
+    }
+
+    /// Next surviving `(id, append_number)` whose append number is at least `*mark`.
+    pub(super) fn next_appended_entry_at(
+        &self,
+        mark: &mut u64,
+        cursor: &mut usize,
+    ) -> Option<(u64, u64)> {
         let numbers = &self.slots.appended;
         let mut index = *cursor;
         if index > numbers.len()
@@ -511,11 +521,45 @@ impl LogicVector {
             *mark = num.wrapping_add(1);
             *cursor = index + 1;
             if self.slots.kinds[index] != SlotKind::Tombstone {
-                return Some(self.order[index]);
+                return Some((self.order[index], num));
             }
             index += 1;
         }
         None
+    }
+
+    /// Collect live slots appended at or after `since_mark` that hold a
+    /// projectile into `bullet_ids`, and record their strictly-ascending append
+    /// numbers in `appended_numbers` so the tail pass can skip them.
+    pub(super) fn collect_appended_projectiles(
+        &self,
+        since_mark: u64,
+        start_cursor: usize,
+        mut is_projectile: impl FnMut(u64) -> bool,
+        bullet_ids: &mut Vec<u64>,
+        appended_numbers: &mut Vec<u64>,
+    ) {
+        let numbers = &self.slots.appended;
+        let mut index = start_cursor;
+        if index > numbers.len()
+            || (index != 0 && numbers[index - 1] >= since_mark)
+            || (index < numbers.len() && numbers[index] < since_mark)
+        {
+            index = numbers.partition_point(|&num| num < since_mark);
+        }
+        while index < self.order.len() {
+            let id = self.order[index];
+            let is_bullet = match self.slots.kinds[index] {
+                SlotKind::Live(ObjectKind::Projectile) => true,
+                SlotKind::Unknown => is_projectile(id),
+                SlotKind::Tombstone | SlotKind::Live(_) => false,
+            };
+            if is_bullet {
+                bullet_ids.push(id);
+                appended_numbers.push(numbers[index]);
+            }
+            index += 1;
+        }
     }
 
     /// Test-only: force a specific order (e.g. opposite stable-id order).

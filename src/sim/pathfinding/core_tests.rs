@@ -3,9 +3,9 @@
 //! Extracted from pathfinding.rs to stay under the 400-line limit.
 
 use super::*;
-use crate::sim::sim_geo::MovementLayer;
 use crate::sim::pathfinding::zone_hierarchy::{MarkedZones, ZoneLevelGraph, ZoneRecord};
 use crate::sim::pathfinding::zone_map::ZoneId;
+use crate::sim::sim_geo::MovementLayer;
 
 /// An expansion's cheapest child is held out of the open list; on a tie the
 /// open list's root is expanded first and the held child takes its place
@@ -18,7 +18,7 @@ fn the_held_child_gives_way_to_an_equal_open_root() {
         x,
         y: 0,
         height: 0,
-        on_bridge: false,
+        layer_and_dir: AStarNode::pack_layer_and_dir(false, IN_DIR_NONE),
         deferred: 0,
     };
     let mut open = OpenList::new(OPEN_LIST_SIZE);
@@ -36,6 +36,194 @@ fn the_held_child_gives_way_to_an_equal_open_root() {
         next_node(Some(node(1.0, 4)), &mut open).map(|n| n.x),
         Some(4)
     );
+}
+
+/// An open-list node told apart by its column.
+fn open_node(f_cost: f32, x: u16) -> AStarNode {
+    AStarNode {
+        f_cost,
+        g_cost: 0.0,
+        x,
+        y: 0,
+        height: 0,
+        layer_and_dir: AStarNode::pack_layer_and_dir(false, IN_DIR_NONE),
+        deferred: 0,
+    }
+}
+
+/// The columns of every entry left in `open`, in the order it takes them.
+fn drain_corridor_open(open: &mut QuadHeap) -> Vec<u16> {
+    let mut columns = Vec::new();
+    while let Some(node) = open.pop() {
+        columns.push(node.x);
+    }
+    columns
+}
+
+/// The corridor search's open list takes the cheapest total first and equal
+/// totals in the order they came in.
+#[test]
+fn the_corridor_open_list_takes_equal_totals_in_push_order() {
+    let mut open = QuadHeap::default();
+    let totals = [5.0, 3.0, 3.0, 7.0, 3.0, 1.0, 3.0, 0.0];
+    for (x, f_cost) in (0..).zip(totals) {
+        open.push(open_node(f_cost, x));
+    }
+    assert_eq!(open.first_total(), Some(0.0));
+    assert_eq!(drain_corridor_open(&mut open), [7, 5, 1, 2, 4, 6, 0, 3]);
+    assert_eq!(open.first_total(), None);
+
+    // A cleared list keeps nothing and numbers its pushes afresh.
+    open.push(open_node(2.0, 0));
+    open.clear();
+    assert!(open.pop().is_none());
+    for x in 0..40 {
+        open.push(open_node(1.0, x));
+    }
+    let in_push_order: Vec<u16> = (0..40).collect();
+    assert_eq!(drain_corridor_open(&mut open), in_push_order);
+}
+
+/// Swapping the root out takes the cheapest entry and files the new one as
+/// the latest push, after every equal total already waiting.
+#[test]
+fn swapping_the_corridor_root_files_the_entry_as_the_latest_push() {
+    let mut open = QuadHeap::default();
+    for (x, f_cost) in [(0, 2.0), (1, 4.0), (2, 4.0), (3, 6.0), (4, 4.0)] {
+        open.push(open_node(f_cost, x));
+    }
+    assert_eq!(open.replace_first(open_node(4.0, 5)).x, 0);
+    // A total below every waiting one becomes the root.
+    assert_eq!(open.replace_first(open_node(1.0, 6)).x, 1);
+    assert_eq!(open.first_total(), Some(1.0));
+    open.push(open_node(4.0, 7));
+    assert_eq!(drain_corridor_open(&mut open), [6, 2, 4, 5, 7, 3]);
+}
+
+/// The held child gives way to an equal root of the corridor's open list as
+/// it does to the stock list's, and then waits behind every equal total
+/// already there.
+#[test]
+fn the_held_child_gives_way_to_an_equal_corridor_root() {
+    let mut open = QuadHeap::default();
+    let mut held = None;
+    for (x, f_cost) in [(1, 5.0), (2, 3.0), (3, 3.0)] {
+        offer_child(&mut held, &mut open, open_node(f_cost, x));
+    }
+    assert_eq!(held.map(|n| n.x), Some(2));
+    assert_eq!(next_node(held, &mut open).map(|n| n.x), Some(3));
+    // A held child cheaper than the root goes next, leaving the list alone.
+    assert_eq!(
+        next_node(Some(open_node(1.0, 4)), &mut open).map(|n| n.x),
+        Some(4)
+    );
+    assert_eq!(drain_corridor_open(&mut open), [2, 1]);
+    assert!(next_node(None, &mut open).is_none());
+}
+
+/// Any run of pushes, takes and root swaps leaves the corridor's open list
+/// in the order a sorted set of (total, push number) keys gives, whatever
+/// shape the heap has reached.
+#[test]
+fn the_corridor_open_list_orders_as_its_sorted_keys() {
+    let mut open = QuadHeap::default();
+    let mut model = std::collections::BTreeSet::new();
+    let mut pushes = 0u32;
+    let mut state = 0x2545_F491_u32;
+    for step in 0..30_000u32 {
+        state ^= state << 13;
+        state ^= state >> 17;
+        state ^= state << 5;
+        // Sixteen totals, so equal totals are common.
+        let total = (state >> 8 & 15) as f32 * 0.5;
+        let x = step as u16;
+        match state % 8 {
+            // Push more often than take, so the heap grows deep.
+            0..=3 => {
+                open.push(open_node(total, x));
+                model.insert((total.to_bits(), pushes, x));
+                pushes += 1;
+            }
+            4 | 5 => {
+                let expected = model.pop_first().map(|(_, _, x)| x);
+                assert_eq!(open.pop().map(|node| node.x), expected, "step {step}");
+            }
+            _ => {
+                let Some((_, _, expected)) = model.pop_first() else {
+                    continue;
+                };
+                model.insert((total.to_bits(), pushes, x));
+                pushes += 1;
+                assert_eq!(
+                    open.replace_first(open_node(total, x)).x,
+                    expected,
+                    "step {step}"
+                );
+            }
+        }
+        assert_eq!(
+            open.first_total().map(f32::to_bits),
+            model.first().map(|&(bits, _, _)| bits),
+            "step {step}"
+        );
+    }
+    let entries = model.len();
+    assert!(entries > 1_000, "the heap reached only {entries} entries");
+    let expected: Vec<u16> = model.iter().map(|&(_, _, x)| x).collect();
+    assert_eq!(drain_corridor_open(&mut open), expected);
+}
+
+/// Without bridges, an expansion's closed runs ask about the same neighbours
+/// as one test per direction: at every cell, on grids whose rows start at
+/// many places in a closed-list word (widths 63, 64, 65 and 250 among
+/// them), with the goal beside the cell in each direction, at the cell, or
+/// away from it.
+#[test]
+fn closed_runs_ask_about_the_same_neighbours_as_tests_per_direction() {
+    let mut state = 0x6C07_8965_u32;
+    for (width, height) in [
+        (63u16, 7u16),
+        (64, 6),
+        (65, 7),
+        (250, 5),
+        (63, 3),
+        (64, 3),
+        (3, 3),
+        (2, 5),
+        (1, 4),
+    ] {
+        let grid = PathGrid::new(width, height);
+        let cells = usize::from(width) * usize::from(height);
+        let mut ground = ClosedLayer::default();
+        // Eighths of the cells closed: none, a quarter, half and all.
+        for closed_eighths in [0u32, 2, 4, 8] {
+            ground.begin(cells, PathDescriptor::UNVISITED);
+            for index in 0..cells {
+                state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                if state >> 29 < closed_eighths {
+                    ground.set(index, PathDescriptor::UNVISITED);
+                }
+            }
+            for cy in 0..height {
+                for cx in 0..width {
+                    let cell = (cx, cy);
+                    let mut goals = vec![cell, (width - 1 - cx, 0), (cx, height + 1)];
+                    for (dx, dy) in DIRECTION_DELTAS {
+                        let x = cx.wrapping_add_signed(dx as i16);
+                        goals.push((x, cy.wrapping_add_signed(dy as i16)));
+                    }
+                    for goal in goals {
+                        assert_eq!(
+                            expansion_neighbours_flat(&grid, &ground, cell, goal),
+                            expansion_neighbours_flat_scalar(&grid, &ground, cell, goal),
+                            "{width}x{height}, cell {cell:?}, goal {goal:?}, \
+                             {closed_eighths}/8 closed"
+                        );
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// Admits the goal only from one neighbour, at class 5 (base 20), and refuses
@@ -310,4 +498,29 @@ fn path_grid_tracks_structural_bridge_count_across_updates() {
     bridge_cell.bridge_structural = false;
     grid.store_cell(idx, bridge_cell);
     assert!(!grid.has_structural_bridges());
+}
+
+#[test]
+fn packed_path_descriptor_round_trips_full_parent_and_height_range() {
+    assert_eq!(PathDescriptor::UNVISITED.parent_encoded(), u32::MAX);
+    assert_eq!(PathDescriptor::UNVISITED.height(), 0);
+    for height in [-512i16, -128, -1, 0, 1, 127, 131, 135, 511] {
+        let start = PathDescriptor::new(u32::MAX, height);
+        assert_eq!(start.parent_encoded(), u32::MAX);
+        assert_eq!(start.height(), height);
+        for (idx, bridge) in [
+            (0usize, false),
+            (0, true),
+            (12_345, false),
+            (12_345, true),
+            ((1 << 20) - 1, false),
+            ((1 << 20) - 1, true),
+        ] {
+            let encoded = encode_from(idx, bridge);
+            let desc = PathDescriptor::new(encoded, height);
+            assert_eq!(desc.parent_encoded(), encoded);
+            assert_eq!(decode_from(desc.parent_encoded()), (idx, bridge));
+            assert_eq!(desc.height(), height);
+        }
+    }
 }

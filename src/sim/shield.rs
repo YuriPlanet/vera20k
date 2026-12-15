@@ -769,11 +769,10 @@ fn shield_stage(
         return None;
     }
     let (target, target_status) = entities.get_with_status(event.target_id)?;
-    let target_type = interner.object_type(target.type_ref(), rules)?;
-    let warhead = rules.warhead(interner.resolve(event.warhead_ref))?;
-    let frame = session.binary_frame() as i32;
-
     let mut state = target.seldom.shield.clone()?;
+    let target_type = interner.object_type(target.type_ref(), rules)?;
+    let warhead = interner.warhead_type(event.warhead_ref, rules)?;
+    let frame = session.binary_frame() as i32;
     let ty = rules.shield_type(state.type_name())?;
     let shield_was_active = state.is_active();
 
@@ -816,15 +815,12 @@ fn shield_stage(
         // `CanAffectInvulnerable`: an active curtain the warhead cannot penetrate
         // leaves the hit untouched (the stock IC gate owns it downstream). VERA
         // has no Ares `PenetratesIronCurtain` reader, so any active curtain blocks.
-        let invulnerable = target
-            .invulnerability
-            .as_ref()
-            .is_some_and(|invuln| {
-                crate::sim::superweapon::invulnerability::is_invulnerable(
-                    Some(invuln),
-                    session.binary_frame(),
-                )
-            });
+        let invulnerable = target.invulnerability().is_some_and(|invuln| {
+            crate::sim::superweapon::invulnerability::is_invulnerable(
+                Some(invuln),
+                session.binary_frame(),
+            )
+        });
         if invulnerable {
             return remaining;
         }
@@ -1701,11 +1697,11 @@ pub(crate) fn tick(
     if status.in_limbo()
         || !health.is_alive()
         || !status.is_object_alive()
-        || entity.sinking.is_active()
+        || entity.sinking().is_active()
     {
         if !health.is_alive()
             || !status.is_object_alive()
-            || entity.sinking.is_active()
+            || entity.sinking().is_active()
         {
             // The shield pointer is gone; its attached idle animation still
             // belongs to this object's animation owner until `UnInit`.

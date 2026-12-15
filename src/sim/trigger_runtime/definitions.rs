@@ -324,15 +324,31 @@ impl RuntimeDefinitions {
         false
     }
 
+    pub(super) fn any_trigger_has_event(&self, kind: i32) -> bool {
+        self.trigger_types
+            .iter()
+            .any(|typ| typ.events.iter().any(|event| event.condition.kind == kind))
+    }
+
     pub(super) fn has_event(&self, tag_type: usize, kind: i32) -> bool {
-        // Line/zone getters6E6250/6280/62B0 walk linked TriggerTypes and
-        // scan their Event nodes at726F80/6F50/6FB0. Enabled/difficulty and
-        // live-instance state do not gate this definition query.
         let mut next = self.tag_types[tag_type].trigger;
-        let mut visited = BTreeSet::new();
+        let mut inline_visited = [0usize; 8];
+        let mut inline_len = 0usize;
+        let mut overflow: Option<BTreeSet<usize>> = None;
         while let Some(index) = next {
-            if !visited.insert(index) {
+            if let Some(set) = overflow.as_mut() {
+                if !set.insert(index) {
+                    break;
+                }
+            } else if inline_visited[..inline_len].contains(&index) {
                 break;
+            } else if inline_len < inline_visited.len() {
+                inline_visited[inline_len] = index;
+                inline_len += 1;
+            } else {
+                let mut set: BTreeSet<usize> = inline_visited.into_iter().collect();
+                set.insert(index);
+                overflow = Some(set);
             }
             let typ = &self.trigger_types[index];
             if typ.events.iter().any(|event| event.condition.kind == kind) {

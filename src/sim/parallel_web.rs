@@ -15,6 +15,20 @@ pub fn map_in_order_then_filter_map_indices<T: Sync, A: Send, B: Send>(
         .collect();
     (of_items, filter_map_indices(len, pick))
 }
+pub fn map_in_order_then_for_each_mut<T: Sync, A: Send, B: Send>(
+    items: &[T],
+    work: impl Fn(usize, &T) -> A + Sync,
+    outputs: &mut [B],
+    fill: impl Fn(&mut B) + Sync,
+) -> Vec<A> {
+    let of_items = items
+        .iter()
+        .enumerate()
+        .map(|(index, item)| work(index, item))
+        .collect();
+    for_each_mut(outputs, fill);
+    of_items
+}
 pub fn map_with<T: Sync, S: Clone + Send, R: Send>(
     items: &[T],
     mut init: S,
@@ -73,6 +87,15 @@ mod tests {
             native::map_in_order_then_filter_map_indices(&input, joined, 17, |x| (x % 3 == 0)
                 .then_some(x * 2))
         );
+        let mut serial_out: Vec<usize> = (0..17).collect();
+        let mut native_out: Vec<usize> = (0..17).collect();
+        assert_eq!(
+            map_in_order_then_for_each_mut(&input, joined, &mut serial_out, |x| *x = *x * 3 + 1),
+            native::map_in_order_then_for_each_mut(&input, joined, &mut native_out, |x| {
+                *x = *x * 3 + 1
+            }),
+        );
+        assert_eq!(serial_out, native_out);
         let work = |scratch: &mut Vec<i32>, x: &i32| {
             scratch.clear();
             scratch.push(x * x);

@@ -17,19 +17,11 @@ fn live_column_digests_match_individual_reads_with_holes_and_unsettled_clocks() 
         store.remove(id);
     }
     let store = &sim.substrate.entities;
-    let (observed, retained) = entity_digests(
-        store,
-        &sim.substrate.slave_managers,
-        &sim.substrate.miners,
-        &sim.bombs,
-        &sim.session,
-        None,
-    );
-    let expected: Vec<_> = store
+    let expected: Vec<u64> = store
         .values()
         .map(|entity| {
             let id = entity.stable_id();
-            let mut hasher = StateHasher::new();
+            let mut hasher = FrameHasher::new();
             hash_entity_owed(
                 entity,
                 store.hot_of(id).unwrap(),
@@ -46,8 +38,37 @@ fn live_column_digests_match_individual_reads_with_holes_and_unsettled_clocks() 
             hasher.finish()
         })
         .collect();
-    assert!(!retained);
-    assert_eq!(observed, expected);
+    assert_eq!(expected.len(), store.len());
+    let owners = sim.state_hash_owners();
+    let (_, entities) = owners
+        .iter()
+        .find(|(name, _)| *name == "entities")
+        .expect("the entities part");
+    assert_eq!(*entities, digest(|h| expected.hash(h)));
+}
+
+/// The state hash folds exactly the parts its owners list, in that order;
+/// the interner, listed last, stays out.
+#[test]
+fn the_state_hash_folds_its_owners_in_order() {
+    let mut sim = Simulation::new();
+    for id in 1..=40 {
+        sim.substrate
+            .entities
+            .insert(GameEntity::test_default(id, "MTNK", "Americans", 8, 8));
+    }
+    let owners = sim.state_hash_owners();
+    let (last, parts) = owners.split_last().expect("owners");
+    assert_eq!(last.0, "interner");
+    let parts: &[(&'static str, u64); PART_COUNT] = parts.try_into().expect("every part");
+    assert_eq!(sim.state_hash(), fold_parts(parts));
+    let names: std::collections::BTreeSet<_> = owners.iter().map(|(name, _)| *name).collect();
+    assert_eq!(names.len(), owners.len(), "each owner has its own name");
+    assert_eq!(
+        sim.state_hash(),
+        sim.state_hash(),
+        "hashing changes nothing"
+    );
 }
 
 #[cfg(all(test, tests_sim_world_t_z))]
@@ -334,7 +355,7 @@ mod hash_owner_attribution_tests {
             .filter(|(left, right)| left != right)
             .map(|(left, _)| left.0)
             .collect();
-        assert_eq!(differing, ["fold_before_fog", "scenario_rng"]);
+        assert_eq!(differing, ["scenario_rng"]);
     }
 
     /// The causes of the failed 0.3.5 starts: carried trigger locals and
@@ -402,10 +423,7 @@ mod hash_owner_attribution_tests {
             .filter(|(left, right)| left != right)
             .map(|(left, _)| left.0)
             .collect();
-        assert_eq!(
-            differing,
-            ["fold_before_fog", "trigger_locals", "mapgen_rng"]
-        );
+        assert_eq!(differing, ["trigger_locals", "mapgen_rng"]);
     }
 }
 
@@ -839,9 +857,13 @@ mod lifecycle_hash_tests {
             let assert_status_mutation_changes_hash =
                 |mutate: fn(&mut crate::sim::entity_store::HotStatus)| {
                     let mut sim = Simulation::new();
-                    sim.substrate
-                        .entities
-                        .insert(GameEntity::test_default(1, "E1", "Americans", 5, 5));
+                    sim.substrate.entities.insert(GameEntity::test_default(
+                        1,
+                        "E1",
+                        "Americans",
+                        5,
+                        5,
+                    ));
                     let before = sim.state_hash();
                     mutate(sim.substrate.entities.status_mut_for_test(1).unwrap());
                     assert_ne!(sim.state_hash(), before);
@@ -1087,8 +1109,8 @@ mod mission_authority_hash_tests {
         }
         {
             let base = MissionLeafState::infantry_raw_for_test(7, 12);
-            let base_hash = hash_leaf(base);
-            let mut water = base;
+            let base_hash = hash_leaf(base.clone());
+            let mut water = base.clone();
             water.set_infantry_water_state(false);
             let mut land = base;
             land.set_infantry_water_state(true);
@@ -1098,8 +1120,8 @@ mod mission_authority_hash_tests {
                     MissionLeafState::infantry_raw_for_test(8, 12),
                 ),
                 ("Doing", MissionLeafState::infantry_raw_for_test(7, 13)),
-                ("water state", water),
-                ("land state", land),
+                ("water state", water.clone()),
+                ("land state", land.clone()),
             ] {
                 assert_ne!(
                     base_hash,
@@ -1931,7 +1953,10 @@ mod radio_contact_hash_tests {
         let unrelated_b = vehicle_entity(&mut sim_b.interner, 2);
 
         contacted.mark_live_contact_with(100);
-        sim_a.substrate.entities.insert_pair((contacted, contacted_hot));
+        sim_a
+            .substrate
+            .entities
+            .insert_pair((contacted, contacted_hot));
         sim_a.substrate.entities.insert_pair(unrelated);
         sim_b.substrate.entities.insert_pair(contacted_b);
         sim_b.substrate.entities.insert_pair(unrelated_b);
@@ -2558,7 +2583,7 @@ mod rocking_hash_tests {
             // Mutate only the rocking state of one — hashes must diverge.
             let mut a = a;
             let id = a.substrate.entities.values().next().unwrap().stable_id();
-            a.substrate.entities.get_mut(id).unwrap().rocking = Some(Box::new({
+            a.substrate.entities.get_mut(id).unwrap().set_rocking(Some({
                 let mut value = RockingState::default();
                 value.set_angle_sideways(SimFixed::lit("0.1"));
                 value
@@ -2569,7 +2594,11 @@ mod rocking_hash_tests {
             let mut a = make_sim_with_one_vehicle();
             let b = make_sim_with_one_vehicle();
             let id = a.substrate.entities.values().next().unwrap().stable_id();
-            a.substrate.entities.get_mut(id).unwrap().rocking = Some(Box::default());
+            a.substrate
+                .entities
+                .get_mut(id)
+                .unwrap()
+                .set_rocking(Some(RockingState::default()));
             // a has Some(default), b has None — hashes must diverge.
             assert_ne!(a.state_hash(), b.state_hash());
         }

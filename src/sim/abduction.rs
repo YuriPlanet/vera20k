@@ -133,7 +133,9 @@ impl Simulation {
         );
         if let Some((entity, mission)) = self.substrate.entities.get_mut_with_mission(target) {
             mission.clear_ai_counter();
-            entity.gattling.set_stage(0);
+            if let Some(gattling) = entity.gattling_if_stored_mut() {
+                gattling.set_stage(0);
+            }
         }
         // TeamClass::LiberateMember (0x006EA870).
         if let Some(team) = self.team_script_vm.team_of(target) {
@@ -167,7 +169,7 @@ impl Simulation {
             .substrate
             .entities
             .get(target)
-            .and_then(|entity| entity.temporal.chain_head())
+            .and_then(|entity| entity.temporal().chain_head())
         {
             temporal_clear_linked_list(&mut self.substrate, head, rules, context.effects());
             self.apply_call_follow_ups(rules, context.effects());
@@ -357,7 +359,7 @@ fn ares_abduction_admits(
     }
     // IsIronCurtained (vt+0x160).
     if crate::sim::superweapon::invulnerability::is_invulnerable(
-        victim.invulnerability.as_ref(),
+        victim.invulnerability(),
         binary_frame,
     ) {
         return false;

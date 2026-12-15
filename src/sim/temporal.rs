@@ -284,9 +284,9 @@ impl GameEntity {
         state: TemporalState,
     ) {
         let _ = self.note_names();
-        self.temporal = crate::util::sparse::Sparse::from_value(state);
-        status.set_warped_out_for_test(self.temporal.is_warped());
-        self.set_building_online_for_test(!self.temporal.is_warped());
+        self.set_temporal(state);
+        status.set_warped_out_for_test(self.temporal().is_warped());
+        self.set_building_online_for_test(!self.temporal().is_warped());
     }
 
     /// The frozen branch of every class's AI while the object is warped
@@ -305,7 +305,7 @@ impl GameEntity {
             || (matches!(
                 self.category(),
                 EntityCategory::Unit | EntityCategory::Aircraft
-            ) && self.temporal.chain_head().is_some()
+            ) && self.temporal().chain_head().is_some()
                 && self.is_warping_in())
     }
 
@@ -313,7 +313,7 @@ impl GameEntity {
     /// turn may skip this prologue only when it has no warp work at all.
     #[inline]
     pub(crate) fn needs_warp_ai(&self, status: crate::sim::entity_store::HotStatus) -> bool {
-        self.temporal.chain_head().is_some()
+        self.temporal().chain_head().is_some()
             || status.is_warped_out()
             || self.seldom.warp_in_extra_delay.get() > 0
             || self.is_warping_in()
@@ -361,7 +361,7 @@ impl Simulation {
         substrate
             .entities
             .get(attacker)
-            .and_then(|entity| entity.temporal.link.as_deref())
+            .and_then(|entity| entity.temporal().link.as_deref())
     }
 
     /// The Temporal arm of `BulletClass::DetonateAtCoord` (`0x00469423..
@@ -554,13 +554,13 @@ impl Simulation {
             .substrate
             .entities
             .get(attacker)
-            .is_none_or(|entity| entity.temporal.head.is_some())
+            .is_none_or(|entity| entity.temporal().head.is_some())
         {
             return;
         }
         let Some((existing_head, strength)) = self.substrate.entities.get(target).map(|entity| {
             (
-                entity.temporal.head,
+                entity.temporal().head,
                 self.object_type(entity.type_ref(), rules)
                     .map_or(0, |object| object.strength),
             )
@@ -825,7 +825,7 @@ fn can_warp_target(
         return false;
     }
     if crate::sim::superweapon::invulnerability::is_invulnerable(
-        entity.invulnerability.as_ref(),
+        entity.invulnerability(),
         binary_frame,
     ) {
         return false;
@@ -869,7 +869,7 @@ impl Simulation {
                 .substrate
                 .entities
                 .get(target)
-                .is_some_and(|entity| entity.temporal.head == Some(head))
+                .is_some_and(|entity| entity.temporal().head == Some(head))
         {
             self.substrate.clear_temporal_target(target);
             temporal_clear_linked_list(&mut self.substrate, head, rules, effects);
@@ -1552,7 +1552,7 @@ impl Simulation {
         if substrate
             .entities
             .get(attacker)
-            .is_some_and(|entity| entity.temporal.is_warping_someone())
+            .is_some_and(|entity| entity.temporal().is_warping_someone())
         {
             Self::temporal_let_go(substrate, houses, power_states, attacker, ares);
         }
@@ -1981,7 +1981,7 @@ impl Simulation {
             .substrate
             .entities
             .get(id)
-            .and_then(|entity| entity.temporal.head)
+            .and_then(|entity| entity.temporal().head)
         {
             self.temporal_update_head(head, rules, registry, &mut ctx.effects);
         }
@@ -2406,13 +2406,15 @@ impl crate::sim::world::ObjectSubstrate {
     fn temporal_link_mut(&mut self, attacker: u64) -> Option<&mut TemporalLink> {
         self.entities.get_mut(attacker).and_then(|entity| {
             let _ = entity.note_names();
-            entity.temporal.link.as_deref_mut()
+            entity
+                .temporal_if_stored_mut()
+                .and_then(|temporal| temporal.link.as_deref_mut())
         })
     }
     // Reparenting (71ABDF) and IFV link transfers change the head alone.
     fn set_temporal_head(&mut self, target: u64, head: u64) {
         if let Some(entity) = self.entities.get_mut(target) {
-            entity.temporal.head = Some(head);
+            entity.temporal_mut().head = Some(head);
         }
     }
 
@@ -2420,7 +2422,9 @@ impl crate::sim::world::ObjectSubstrate {
     // ClearLinkedList clear both fields (71A78A, 71AC17, 71AD4D, 71ADE9).
     fn clear_temporal_target(&mut self, target: u64) {
         if let Some((entity, status)) = self.entities.get_mut_with_status(target) {
-            entity.temporal.head = None;
+            if let Some(temporal) = entity.temporal_if_stored_mut() {
+                temporal.head = None;
+            }
             status.exit_warp_out();
         }
     }
@@ -2446,7 +2450,8 @@ impl crate::sim::world::ObjectSubstrate {
         let Some(link) = self
             .entities
             .get_mut(from)
-            .and_then(|entity| entity.temporal.link.take())
+            .and_then(|entity| entity.temporal_if_stored_mut())
+            .and_then(|temporal| temporal.link.take())
         else {
             return false;
         };
@@ -2454,7 +2459,7 @@ impl crate::sim::world::ObjectSubstrate {
             && self
                 .entities
                 .get(target)
-                .is_some_and(|entity| entity.temporal.head == Some(from))
+                .is_some_and(|entity| entity.temporal().head == Some(from))
         {
             self.set_temporal_head(target, to);
         }
@@ -2471,7 +2476,7 @@ impl crate::sim::world::ObjectSubstrate {
         if let Some(entity) = self.entities.get_mut(to) {
             // The moved link's target is a name the pointer-expiry index reads.
             let _ = entity.note_names();
-            entity.temporal.link = Some(link);
+            entity.temporal_mut().link = Some(link);
         }
         true
     }

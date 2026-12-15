@@ -88,10 +88,7 @@ impl RenderPose {
             body,
             barrel: entity.barrel_elevation().current(frame),
             fly_bank_direction: fly_bank_direction(entity, frame),
-            angles: entity
-                .rocking
-                .as_ref()
-                .map_or([0.; 2], |r| r.angles_native()),
+            angles: entity.rocking().map_or([0.; 2], |r| r.angles_native()),
             rocket_pitch: entity
                 .locomotor
                 .as_ref()

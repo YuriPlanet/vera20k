@@ -414,7 +414,7 @@ fn place_slave(
             });
         }
     }
-    *entity.seldom.slave = SlaveLink::for_test(Some(master), cargo);
+    entity.set_slave_for_test(SlaveLink::for_test(Some(master), cargo));
     sim.substrate
         .entities
         .estimated_health_mut_for_test(id)

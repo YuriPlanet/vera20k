@@ -1058,7 +1058,7 @@ impl Simulation {
                         .substrate
                         .entities
                         .get(*entity_id)
-                        .is_some_and(|entity| entity.lift.target().is_some())
+                        .is_some_and(|entity| entity.lift().target().is_some())
                 {
                     self.release_locomotor(
                         *entity_id,
@@ -2371,7 +2371,7 @@ impl Simulation {
                             return None;
                         }
                         if crate::sim::superweapon::invulnerability::is_invulnerable(
-                            b.invulnerability.as_ref(),
+                            b.invulnerability(),
                             self.session.binary_frame(),
                         ) {
                             return None;

@@ -466,7 +466,7 @@ fn fresh_arm_rows_match_the_original_responses() {
         runtime.set_retries_left_for_test(input["retries"].as_u64().unwrap_or(10) as u32);
         // FootClass ParalysisTimer (+6A0).
         if let Some(paralysis) = input["paralysis"].as_array() {
-            e.parasite
+            e.parasite_mut()
                 .set_paralysis_for_test(crate::sim::timer::CdTimer::started(
                     paralysis[0].as_i64().unwrap() as i32,
                     paralysis[1].as_i64().unwrap() as i32,

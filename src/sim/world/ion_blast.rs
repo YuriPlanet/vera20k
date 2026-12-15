@@ -519,13 +519,15 @@ fn apply_ion_blast_forces(
                                 .set_speed_fraction(crate::util::fixed_math::SIM_ZERO);
                         }
                         if sample >= 0 && loaded {
-                            ion_blast::apply(
-                                &mut entity.rocking,
-                                blast.coord,
-                                position,
-                                facing,
-                                blast.frame,
-                            );
+                            entity.with_rocking_slot(|rocking| {
+                                ion_blast::apply(
+                                    rocking,
+                                    blast.coord,
+                                    position,
+                                    facing,
+                                    blast.frame,
+                                );
+                            });
                         }
                     }
                 }

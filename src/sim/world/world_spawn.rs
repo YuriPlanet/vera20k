@@ -3387,8 +3387,7 @@ fn curtain_to_carry(
     let source = entities.get(from)?;
     let frame = binary_frame as i32;
     let state = source
-        .invulnerability
-        .as_ref()
+        .invulnerability()
         .filter(|state| state.is_active(frame))?;
     let object = interner.object_type(source.type_ref(), rules)?;
     let globals = rules.invulnerability_globals();
@@ -4056,13 +4055,13 @@ impl Simulation {
         if let Some(source) = self.substrate.entities.get(stable_id) {
             crate::sim::limpet::carry(source, &mut destination);
         }
-        destination.invulnerability = curtain_to_carry(
+        destination.set_invulnerability(curtain_to_carry(
             &self.substrate.entities,
             &self.interner,
             self.session.binary_frame(),
             stable_id,
             rules,
-        );
+        ));
         // RESIDUAL: native Selects the placed building (vt+0x14C,
         // `0x007399D4`) after its Unlimbo with the voice latch cleared
         // (`0x007399BD`) and before the MCV's tag moves over (`0x007399F8`),
@@ -4514,13 +4513,13 @@ impl Simulation {
             return;
         };
         let mut unit = unit;
-        unit.invulnerability = curtain_to_carry(
+        unit.set_invulnerability(curtain_to_carry(
             &self.substrate.entities,
             &self.interner,
             self.session.binary_frame(),
             sid,
             rules,
-        );
+        ));
         if let Some(building) = self.substrate.entities.get(sid) {
             crate::sim::limpet::carry(building, &mut unit);
         }

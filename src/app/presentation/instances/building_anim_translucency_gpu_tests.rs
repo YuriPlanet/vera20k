@@ -323,7 +323,7 @@ impl SlotScene {
                 actor_hot.status().in_limbo(),
                 &actor.position,
                 actor_hot.mission(),
-                actor.temporal.warp_target()
+                actor.temporal().warp_target()
             ))
         );
         if let Some((actor, _)) = actor {
@@ -514,7 +514,7 @@ impl SlotScene {
         self.assert_slot(released_slot, false);
         let sim = self.scene.sim();
         let plant = sim.entities().get(self.plant).unwrap();
-        assert_eq!(plant.temporal.chain_head(), None);
+        assert_eq!(plant.temporal().chain_head(), None);
         // The sample is a transparent saved bool; its accessor is core-private.
         assert_eq!(
             serde_json::to_value(plant.building.building_last_operational).unwrap(),
@@ -591,7 +591,7 @@ impl SlotScene {
                 .entities()
                 .get(attacker)
                 .unwrap()
-                .temporal
+                .temporal()
                 .warp_target(),
             None
         );
@@ -716,7 +716,7 @@ fn retail_cleg_attack_freezes_and_releases_power_plant_slot() {
             .entities()
             .get(attacker)
             .unwrap()
-            .temporal
+            .temporal()
             .warp_target()
             == Some(fixture.plant)
     });
@@ -728,7 +728,7 @@ fn retail_cleg_attack_freezes_and_releases_power_plant_slot() {
             .entities()
             .get(fixture.plant)
             .unwrap()
-            .temporal
+            .temporal()
             .chain_head(),
         Some(attacker)
     );
@@ -769,7 +769,7 @@ fn retail_cleg_attack_freezes_and_releases_power_plant_slot() {
                 .entities()
                 .get(attacker)
                 .unwrap()
-                .temporal
+                .temporal()
                 .warp_target()
                 .is_none()
         },
@@ -782,7 +782,7 @@ fn retail_cleg_attack_freezes_and_releases_power_plant_slot() {
             .entities()
             .get(fixture.plant)
             .unwrap()
-            .temporal
+            .temporal()
             .chain_head(),
         None
     );

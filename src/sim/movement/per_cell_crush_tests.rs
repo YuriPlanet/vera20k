@@ -382,8 +382,7 @@ fn a_battle_fortress_crushing_a_tank_plays_its_death_explosion() {
         .entities
         .get(fortress)
         .unwrap()
-        .rocking
-        .as_ref()
+        .rocking()
         .unwrap();
     assert_eq!(rocking.native_bits()[3], 0xbd4c_cccd);
 }

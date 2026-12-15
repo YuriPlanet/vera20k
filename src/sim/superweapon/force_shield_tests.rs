@@ -305,7 +305,7 @@ fn retail_force_shield_shields_allied_buildings_and_fades() {
             sim.substrate
                 .entities
                 .get(id)
-                .and_then(|entity| entity.invulnerability.as_ref())
+                .and_then(|entity| entity.invulnerability())
                 .map(|state| (state.kind(), state.timer().duration()))
         };
         let shielded = Some((InvulnKind::ForceShield, 500));
@@ -388,7 +388,7 @@ fn a_bridge_cell_walks_from_the_ground_centre() {
         sim.substrate
             .entities
             .get(plant)
-            .and_then(|entity| entity.invulnerability.as_ref())
+            .and_then(|entity| entity.invulnerability())
             .map(|state| state.kind()),
         Some(InvulnKind::ForceShield)
     );
@@ -601,8 +601,7 @@ mod sound_reference_history {
                 .entities
                 .get(provider)
                 .unwrap()
-                .invulnerability
-                .as_ref()
+                .invulnerability()
                 .unwrap()
                 .kind(),
             crate::sim::superweapon::invulnerability::InvulnKind::ForceShield

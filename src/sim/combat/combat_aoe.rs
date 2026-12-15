@@ -54,8 +54,35 @@ pub(crate) struct AoELayerContext<'a> {
     /// Exact detonation coordinate for receiver distance and object-list
     /// selection. Only callers without this coordinate use the whole-Level
     /// `impact_z` adapter below.
+    #[cfg(any(test, feature = "test-support"))]
+    pub air_impact: Option<AoEAirImpact>,
+    #[cfg(any(test, feature = "test-support"))]
+    pub impact_z: i32,
+}
+
+/// The read-only half of [`AoELayerContext`]: everything choosing and
+/// measuring an area's receivers reads. A worker thread can build one from
+/// shared borrows.
+#[derive(Clone, Copy)]
+pub(crate) struct AoEReadContext<'a> {
+    pub occupancy: Option<&'a OccupancyGrid>,
+    pub terrain: Option<&'a ResolvedTerrainGrid>,
+    /// As [`AoELayerContext::air_impact`].
     pub air_impact: Option<AoEAirImpact>,
     pub impact_z: i32,
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl AoELayerContext<'_> {
+    /// This context's read-only half.
+    pub(crate) fn read_only(&self) -> AoEReadContext<'_> {
+        AoEReadContext {
+            occupancy: self.occupancy,
+            terrain: self.terrain.as_deref(),
+            air_impact: self.air_impact,
+            impact_z: self.impact_z,
+        }
+    }
 }
 
 /// Native per-spread-cell side effects that run before wall routing and before
@@ -597,7 +624,7 @@ impl AoECollector {
         interner: &StringInterner,
         handles: Option<crate::sim::type_handle_table::ResolvedRuleHandles>,
         origin: AoEDamageOrigin,
-        layer_context: &AoELayerContext<'_>,
+        layer_context: &AoEReadContext<'_>,
         scenario_no_damage: bool,
         truce_harvesters: Vec<crate::sim::intern::InternedId>,
     ) -> Option<Self> {
@@ -647,7 +674,7 @@ impl AoECollector {
             .air_impact
             .or_else(|| {
                 air_impact_from_layer_z(
-                    layer_context.terrain.as_deref(),
+                    layer_context.terrain,
                     impact_rx,
                     impact_ry,
                     CELL_CENTER_LEPTON,
@@ -665,7 +692,6 @@ impl AoECollector {
 
         result.object_list_layer = layer_context
             .terrain
-            .as_deref()
             .map_or(ListLayer::Ground, |terrain| {
                 select_object_damage_layer(terrain, impact_rx, impact_ry, exact_impact)
             });
@@ -679,7 +705,7 @@ impl AoECollector {
             // this gate outside bucket materialization: equality observes no air
             // vector at all.
             if let Some(air_impact) = layer_context.air_impact
-                && layer_context.terrain.as_deref().is_some_and(|terrain| {
+                && layer_context.terrain.is_some_and(|terrain| {
                     impact_is_above_ground(
                         terrain, impact_rx, impact_ry, air_impact, warhead, rules,
                     )
@@ -690,7 +716,7 @@ impl AoECollector {
                 // so walls still mutate during the later cell walk before any
                 // receiver runs.
                 let center = crate::sim::cell_rect::get_cellclass_fallback(
-                    layer_context.terrain.as_deref(),
+                    layer_context.terrain,
                     i32::from(impact_rx as i16),
                     i32::from(impact_ry as i16),
                 );
@@ -699,13 +725,11 @@ impl AoECollector {
                     cell_spread::whole_cells(cell_spread),
                     layer_context
                         .terrain
-                        .as_deref()
                         .map(|terrain| (terrain.width(), terrain.height()))
                         .expect("checked terrain Apply_area_damage context"),
                 ) {
                     let terrain = layer_context
                         .terrain
-                        .as_deref()
                         .expect("checked terrain Apply_area_damage context");
                     push_airborne_aoe_damage(
                         &mut result,
@@ -831,7 +855,7 @@ impl AoECollector {
         &mut self,
         cell: &AoESpreadCell,
         entities: &EntityStore,
-        context: &AoELayerContext<'_>,
+        context: &AoEReadContext<'_>,
         terrain_objects: Option<TerrainCollectionView<'_>>,
     ) {
         let Some(occupancy) = context.occupancy.filter(|_| self.native_occupancy) else {
@@ -877,7 +901,7 @@ impl AoECollector {
                     ry,
                     cell.center,
                     self.exact_impact,
-                    context.terrain.as_deref(),
+                    context.terrain,
                     self.spread_leptons,
                     self.base_damage,
                     self.origin.source_id,
@@ -909,7 +933,7 @@ impl AoECollector {
     pub fn finish(
         mut self,
         entities: &EntityStore,
-        context: &AoELayerContext<'_>,
+        context: &AoEReadContext<'_>,
         warhead: &WarheadType,
     ) -> AoEDamageResult {
         if self.native_occupancy {
@@ -923,7 +947,7 @@ impl AoECollector {
                 || crate::sim::occupancy::cell_list_layer_for_entity(
                     entity,
                     status,
-                    context.terrain.as_deref(),
+                    context.terrain,
                 )
                 .is_none()
             {
@@ -946,7 +970,7 @@ impl AoECollector {
                 entity.position.ry(),
                 entity.position.rx() == self.impact_rx && entity.position.ry() == self.impact_ry,
                 self.exact_impact,
-                context.terrain.as_deref(),
+                context.terrain,
                 self.spread_leptons,
                 self.base_damage,
                 self.origin.source_id,
@@ -960,6 +984,156 @@ impl AoECollector {
         limit_records_per_object(&mut self.result, warhead, self.ares);
         finalize_receiver_isolation_metadata(self.result, warhead)
     }
+}
+
+/// The inputs a detonation's area receivers were gathered for. Receivers
+/// gathered ahead of a commit stand in for the commit's own collection only
+/// while every one of these still matches.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct AreaDamageKey {
+    pub cell: (u16, u16),
+    pub air_impact: AoEAirImpact,
+    pub damage: i32,
+    pub origin: AoEDamageOrigin,
+    pub scenario_no_damage: bool,
+    pub harvester_immune: bool,
+}
+
+/// One detonation's area receivers gathered off the owner thread by
+/// [`collect_area_read_only`], with the inputs they were gathered for.
+#[derive(Debug)]
+pub(crate) struct PreparedArea {
+    pub key: AreaDamageKey,
+    pub result: AoEDamageResult,
+}
+
+/// Whether collecting `warhead`'s area around `cell` leaves the map as it
+/// is: every spread cell lies on the map, none holds tiberium the warhead
+/// would reduce and none holds a wall it would damage. An Ares game always
+/// answers no, as its collection can collapse a cliff or set off a chain
+/// reaction. This only reads; it never stamps the shared off-map cell.
+pub(crate) fn area_collection_reads_only(
+    terrain: &ResolvedTerrainGrid,
+    overlay_grid: Option<&OverlayGrid>,
+    overlay_registry: Option<&OverlayTypeRegistry>,
+    cell: (u16, u16),
+    damage: i32,
+    warhead: &WarheadType,
+    affects_tiberium: bool,
+    scenario_no_damage: bool,
+    ares: bool,
+) -> bool {
+    if ares {
+        return false;
+    }
+    // The test the full collection's tiberium step makes before any cell.
+    let reduces_tiberium =
+        !scenario_no_damage && affects_tiberium && warhead.tiberium && damage / 10 > 0;
+    cell_spread::area_damage_cells(warhead.cell_spread_f64, false).all(|(dx, dy)| {
+        let Some((_, (rx, ry))) = real_spread_cell(terrain, cell, dx, dy) else {
+            return false;
+        };
+        let damages_wall = match (overlay_grid, overlay_registry) {
+            (Some(grid), Some(registry)) => grid
+                .cell(rx, ry)
+                .overlay_id
+                .and_then(|id| registry.flags(id))
+                .is_some_and(|flags| flags.wall && warhead_damages_wall(warhead, flags)),
+            _ => false,
+        };
+        !damages_wall
+            && !(reduces_tiberium
+                && tiberium_reduction_cell_admitted(overlay_grid, overlay_registry, rx, ry))
+    })
+}
+
+/// The real cell `(dx, dy)` away from `cell` and its canonical coordinate,
+/// or `None` when that offset leaves the map. Unlike a cell lookup, it
+/// never stamps the shared off-map cell.
+fn real_spread_cell(
+    terrain: &ResolvedTerrainGrid,
+    cell: (u16, u16),
+    dx: i16,
+    dy: i16,
+) -> Option<(NativeCellIdentity, (u16, u16))> {
+    let x = (cell.0 as i16).wrapping_add(dx);
+    let y = (cell.1 as i16).wrapping_add(dy);
+    let identity = NativeCellIdentity::Real(terrain.native_fixed_cell_index(x, y)?);
+    let (rx, ry) = terrain.native_cell_coord(identity);
+    Some((identity, (rx as u16, ry as u16)))
+}
+
+/// The receivers the full collection gathers for an area that
+/// [`area_collection_reads_only`] admits, read from shared borrows so a
+/// worker thread can gather them ahead of the commit. With nothing to
+/// change on the map, the full collection is exactly its read-only steps:
+/// the airborne query, then each spread cell's residents. `None` when the
+/// collection could change the map; the owner thread then collects as usual.
+pub(crate) fn collect_area_read_only(
+    entities: &EntityStore,
+    context: AoEReadContext<'_>,
+    overlay_grid: Option<&OverlayGrid>,
+    overlay_registry: Option<&OverlayTypeRegistry>,
+    terrain_objects: TerrainCollectionView<'_>,
+    cell: (u16, u16),
+    damage: i32,
+    warhead: &WarheadType,
+    affects_tiberium: bool,
+    rules: &RuleSet,
+    interner: &StringInterner,
+    handles: Option<crate::sim::type_handle_table::ResolvedRuleHandles>,
+    origin: AoEDamageOrigin,
+    scenario_no_damage: bool,
+    truce_harvesters: Vec<crate::sim::intern::InternedId>,
+) -> Option<AoEDamageResult> {
+    let terrain = context.terrain?;
+    if !area_collection_reads_only(
+        terrain,
+        overlay_grid,
+        overlay_registry,
+        cell,
+        damage,
+        warhead,
+        affects_tiberium,
+        scenario_no_damage,
+        rules.ares(),
+    ) {
+        return None;
+    }
+    let Some(mut collector) = AoECollector::begin(
+        entities,
+        cell.0,
+        cell.1,
+        damage,
+        warhead,
+        rules,
+        interner,
+        handles,
+        origin,
+        &context,
+        scenario_no_damage,
+        truce_harvesters,
+    ) else {
+        return Some(AoEDamageResult::default());
+    };
+    for (dx, dy) in cell_spread::area_damage_cells(warhead.cell_spread_f64, false) {
+        let (identity, (rx, ry)) = real_spread_cell(terrain, cell, dx, dy)?;
+        // A cell that keeps its overlay and loses no wall.
+        let spread_cell = AoESpreadCell {
+            identity: Some(identity),
+            real_coord: Some((rx, ry)),
+            requested: (
+                (cell.0 as i16).wrapping_add(dx) as u16,
+                (cell.1 as i16).wrapping_add(dy) as u16,
+            ),
+            target: WallPointerTarget::Real(rx, ry),
+            initial_overlay_present: false,
+            center: dx == 0 && dy == 0,
+            wall_destroyed_cells: Vec::new(),
+        };
+        collector.capture_cell(&spread_cell, entities, &context, Some(terrain_objects));
+    }
+    Some(collector.finish(entities, &context, warhead))
 }
 
 /// Ares DamageArea_Damage_MaxAffect (10053400, hook 0x4899DA), after the
@@ -1068,7 +1242,7 @@ pub(crate) fn apply_aoe_damage_with_terrain_and_scenario<O: Into<AoEDamageOrigin
         interner,
         handles,
         origin.into(),
-        &layer_context,
+        &layer_context.read_only(),
         scenario_no_damage,
         Vec::new(),
     ) else {
@@ -1092,9 +1266,9 @@ pub(crate) fn apply_aoe_damage_with_terrain_and_scenario<O: Into<AoEDamageOrigin
             &mut layer_context,
             &mut cell_prelude,
         );
-        collector.capture_cell(&cell, entities, &layer_context, terrain_objects);
+        collector.capture_cell(&cell, entities, &layer_context.read_only(), terrain_objects);
     }
-    collector.finish(entities, &layer_context, warhead)
+    collector.finish(entities, &layer_context.read_only(), warhead)
 }
 
 fn route_wall_before_cell_objects(

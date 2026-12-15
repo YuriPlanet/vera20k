@@ -2230,7 +2230,7 @@ pub fn gattling_idle(
     }) else {
         return;
     };
-    if obj.is_gattling && entity.gattling.value() > 0 {
+    if obj.is_gattling && entity.gattling().value() > 0 {
         advance_anim_steps += 1;
     }
     // Building Update43FE8E..43FEB8: after TechnoAI/mission and the first
@@ -2250,9 +2250,11 @@ pub fn gattling_idle(
         let since = now.wrapping_sub(last_fire_frame as i32);
         if since > rules.general.guard_area_targeting_delay.wrapping_add(5) {
             let elite = is_elite(entity);
-            entity.gattling.idle_decay(&obj.gattling_stages, elite);
+            let mut gattling = *entity.gattling();
+            gattling.idle_decay(&obj.gattling_stages, elite);
+            entity.set_gattling(gattling);
         }
-        if entity.gattling.value() > 0 {
+        if entity.gattling().value() > 0 {
             advance_anim_steps += 1;
         }
     }

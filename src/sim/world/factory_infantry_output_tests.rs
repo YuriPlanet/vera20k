@@ -436,7 +436,9 @@ fn ground_command_fixture(
             .set_cell_entry_blocked_for_test(state["entry_blocked"] != 0);
     }
     if let Some(context) = context {
-        actor.berserk.set_active_for_test(context["berserk"] != 0);
+        actor
+            .berserk_mut()
+            .set_active_for_test(context["berserk"] != 0);
     }
     *actor_hot.stage_mut() = StageClass::from_native_fixture(
         state["stage_words"][0].as_i64().unwrap() as i32,

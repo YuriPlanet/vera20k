@@ -188,7 +188,7 @@ fn gsi_04_15_active_tube_leaf_preempts_unit_and_infantry_mission_host() {
         for _ in 0..41 {
             entity_hot.mission_mut_for_test().count_ai_visit();
         }
-        entity.low_bridge_tube_state = Some(Box::new(LowBridgeTubeMovementState::for_test(
+        entity.set_low_bridge_tube_state(Some(LowBridgeTubeMovementState::for_test(
             TubeId(0),
             1,
             DriveCoord {
@@ -296,7 +296,7 @@ fn gsi_04_15_active_tube_leaf_preempts_unit_and_infantry_mission_host() {
                 "{category:?}"
             );
             assert_eq!(hot.mission().queued(), MissionId::NONE, "{category:?}");
-            assert!(entity.low_bridge_tube_state.is_none(), "{category:?}");
+            assert!(entity.low_bridge_tube_state().is_none(), "{category:?}");
             assert!(status.cell_marked(), "{category:?}");
             assert!(
                 sim.substrate

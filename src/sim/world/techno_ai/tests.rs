@@ -149,7 +149,11 @@ fn rocking_tipover_uses_real_c4_receiver_before_the_alive_guard() {
         "vel_forwards": word("forward_velocity_bits"),
     }))
     .unwrap();
-    sim.substrate.entities.get_mut(victim).unwrap().rocking = Some(Box::new(prior));
+    sim.substrate
+        .entities
+        .get_mut(victim)
+        .unwrap()
+        .set_rocking(Some(prior));
     sim.object_ai_visit_one(victim, Some(&rules), &mut ObjectAiCtx::default());
     assert!(
         sim.substrate
@@ -188,8 +192,7 @@ fn rocking_crash_birth_respects_the_victims_live_logic_slot() {
                     .entities
                     .get(victim)
                     .unwrap()
-                    .rocking
-                    .as_deref()
+                    .rocking()
                     .unwrap();
                 rates = Some((rocking.vel_sideways(), rocking.vel_forwards()));
             }
@@ -202,8 +205,7 @@ fn rocking_crash_birth_respects_the_victims_live_logic_slot() {
             .entities
             .get(victim)
             .unwrap()
-            .rocking
-            .as_deref()
+            .rocking()
             .unwrap();
         let expected = if earlier {
             rates
@@ -223,8 +225,7 @@ fn rocking_crash_birth_respects_the_victims_live_logic_slot() {
             .entities
             .get(victim)
             .unwrap()
-            .rocking
-            .as_deref()
+            .rocking()
             .unwrap();
         assert_eq!(
             (rocking.angle_sideways(), rocking.angle_forwards()),
@@ -242,7 +243,11 @@ fn rocking_skips_unloaded_temporal_tube_and_limbo_entries() {
         let (mut sim, mut rules, _, victim) = rocking_phase_fixture();
         let mut rocking = RockingState::default();
         rocking.set_angle_sideways(SimFixed::lit("0.1"));
-        sim.substrate.entities.get_mut(victim).unwrap().rocking = Some(Box::new(rocking));
+        sim.substrate
+            .entities
+            .get_mut(victim)
+            .unwrap()
+            .set_rocking(Some(rocking));
         match gate {
             "unloaded" => {
                 // Replacing ART invalidates the previously supplied model.
@@ -270,15 +275,15 @@ fn rocking_skips_unloaded_temporal_tube_and_limbo_entries() {
                     .entities
                     .get_mut(victim)
                     .unwrap()
-                    .low_bridge_tube_state = Some(Box::new(LowBridgeTubeMovementState::for_test(
-                    TubeId(0),
-                    0,
-                    DriveCoord {
-                        x: 9 * 256 + 128,
-                        y: 5 * 256 + 128,
-                        z: 0,
-                    },
-                )));
+                    .set_low_bridge_tube_state(Some(LowBridgeTubeMovementState::for_test(
+                        TubeId(0),
+                        0,
+                        DriveCoord {
+                            x: 9 * 256 + 128,
+                            y: 5 * 256 + 128,
+                            z: 0,
+                        },
+                    )));
             }
             "limbo" => {
                 sim.techno_limbo_with_context(victim, super::super::UninitContext::new(&rules));
@@ -301,8 +306,7 @@ fn rocking_skips_unloaded_temporal_tube_and_limbo_entries() {
                 .entities
                 .get(victim)
                 .unwrap()
-                .rocking
-                .as_ref()
+                .rocking()
                 .unwrap()
                 .angle_sideways(),
             SimFixed::lit("0.1"),
@@ -597,8 +601,8 @@ fn a_berserk_object_calms_down_when_its_time_runs_out() {
         hot.mission_mut().apply_test_fixture(fixture);
         hot.attack_target_mut()
             .set_for_test(Some(TargetKind::Entity(2)));
-        actor.berserk.set_active_for_test(true);
-        actor.berserk.set_timer_for_test(2);
+        actor.berserk_mut().set_active_for_test(true);
+        actor.berserk_mut().set_timer_for_test(2);
         let step = |sim: &mut Simulation| {
             berserk_step(
                 &mut sim.substrate.entities,
@@ -618,8 +622,8 @@ fn a_berserk_object_calms_down_when_its_time_runs_out() {
             sim.apply_call_follow_ups_for_test(&rules);
             let (actor, actor_hot) = sim.substrate.entities.get_with_hot(1).unwrap();
             (
-                actor.berserk.is_active(),
-                actor.berserk.timer(),
+                actor.berserk().is_active(),
+                actor.berserk().timer(),
                 actor_hot.attack_target().target().is_some(),
                 actor_hot.mission().queued().known(),
             )
@@ -673,8 +677,8 @@ fn a_module_driven_berserk_object_calms_down_into_guard() {
         let (actor, mut hot) = sim.substrate.entities.hot_slot_mut_for_test(1).unwrap();
         let fixture = fixture_with_current(&hot.mission(), MissionType::Move);
         hot.mission_mut().apply_test_fixture(fixture);
-        actor.berserk.set_active_for_test(true);
-        actor.berserk.set_timer_for_test(1);
+        actor.berserk_mut().set_active_for_test(true);
+        actor.berserk_mut().set_timer_for_test(1);
         berserk_step(
             &mut sim.substrate.entities,
             &mut sim.substrate.call_follow_ups,
@@ -692,7 +696,7 @@ fn a_module_driven_berserk_object_calms_down_into_guard() {
         );
         sim.apply_call_follow_ups_for_test(&rules);
         let (actor, actor_hot) = sim.substrate.entities.get_with_hot(1).unwrap();
-        assert!(!actor.berserk.is_active(), "claim {claim:#b}");
+        assert!(!actor.berserk().is_active(), "claim {claim:#b}");
         assert_eq!(
             actor_hot.mission().queued().known(),
             Some(calm),

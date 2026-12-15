@@ -1097,12 +1097,7 @@ impl MatchScenario {
                             && !house.known.contains(&entity.stable_id())
                             && selectable(entity.type_ref())
                     })
-                    .map(|(sid, entity, _)| {
-                        (
-                            sid,
-                            entity.category() == EntityCategory::Aircraft,
-                        )
-                    })
+                    .map(|(sid, entity, _)| (sid, entity.category() == EntityCategory::Aircraft))
                     .collect();
                 if !fresh.is_empty() {
                     self.reinforcements += fresh.len();

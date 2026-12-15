@@ -21,9 +21,11 @@
 //!   building's owner's power (the note compared at each visit); a ground
 //!   building in an infantryman's cell, and radiation there on the frames it
 //!   applies (both read at each visit); and nothing it writes outside itself
-//!   has been undone: its team's leaving-map byte, which an infantryman sets
-//!   every visit (`Assign_Mission_Target`, the one writer that clears it,
-//!   wakes the members).
+//!   has been undone: its team's leaving-map byte, which an infantryman in
+//!   the playfield sets every visit. The one writer that clears it is the
+//!   team's new mission target on the playfield, and a counted visit sets
+//!   it again as the turn would, so the sleeper sleeps on
+//!   (`Simulation::visit_sleeper`).
 //!
 //! The sleeper keeps its Logic slot, so the pass's cursor and its
 //! removal-closes-the-gap rule are unchanged, and the world work each turn
@@ -279,6 +281,13 @@ impl Simulation {
     pub fn disguisers_planned(&self) -> u64 {
         self.fire_answers.disguisers()
     }
+
+    /// How many infantrymen whose turn set their team's leaving-map byte
+    /// Phase 3 of the object pass planned side by side so far, instead of
+    /// leaving the turn to the serial walk (`combat::parallel_fire`).
+    pub fn team_latches_planned(&self) -> u64 {
+        self.fire_answers.team_latches()
+    }
 }
 
 /// How many steady objects' AI visits were counted instead of run so far
@@ -343,10 +352,11 @@ impl Simulation {
             return SleepVisit::Awake;
         };
         let frame = self.session.binary_frame();
+        let category = self.substrate.entities.category_of(id);
         let sleeps_on = frame < wake_at
             && !self.bombs.has_bomb(id)
             && !self.unit_voice_visit_interest.contains(&id)
-            && match self.substrate.entities.category_of(id) {
+            && match category {
                 Some(EntityCategory::Structure) => {
                     self.substrate.entities.owner_of(id).is_some_and(|owner| {
                         power_note(&self.power_states, self.session.binary_frame(), owner) == note
@@ -379,6 +389,17 @@ impl Simulation {
         if !sleeps_on {
             self.substrate.entities.wake(id);
             return SleepVisit::Awake;
+        }
+        // The one write a resting infantryman's turn makes outside himself:
+        // in the playfield, his team's leaving-map byte, which a new mission
+        // target on the playfield clears. The visit stands for that turn, so
+        // it sets the byte, before a checked turn's state is taken.
+        if category == Some(EntityCategory::Infantry)
+            && self.team_script_vm.has_any_unlatched_infantry_team()
+            && self.substrate.entities.in_playfield(id)
+            && self.team_script_vm.infantry_team_unlatched(id)
+        {
+            self.team_script_vm.mark_member_team_leaving_map(id);
         }
         self.idle_sleep.counted += 1;
         if self.idle_sleep.check {
@@ -774,24 +795,24 @@ fn building_sleep(
         // the power health sample (`0x00440042`), the damage fire
         // cache (`0x0043FC92`) and the relight sample (`0x00450A47`).
         && entity.building_power_health_sample() == Some(health)
-        && !entity.damage_fires.is_active()
-        && entity.damage_fires.anim_ids().iter().all(Option::is_none)
+        && !entity.damage_fires().is_active()
+        && entity.damage_fires().anim_ids().iter().all(Option::is_none)
         && airstrike_tint == Default::default()
         // Its building's airstrike flag reads `airstrike_link`, empty
         // below.
         && entity.building_art.tint_sample_is_current(
             entities.flashing_at(slot).flashed(),
-            entity.invulnerability.as_ref(),
+            entity.invulnerability(),
             &airstrike_tint,
             false,
         )
         && entities.stage_at(slot).rate() == 0
         && !entities.stage_at(slot).changed()
-        && entity.invulnerability.is_none()
+        && entity.invulnerability().is_none()
         && entity.airstrike_link().is_none()
         && entity.emp_remaining() == 0
         && !entity.needs_warp_ai(status)
-        && !entity.temporal.is_warping_someone()
+        && !entity.temporal().is_warping_someone()
         && !bombs.has_bomb(id)
         && !mission.is_constructing_or_selling()
         && entity.building.pending_c4_detonation.pending().is_none()
@@ -800,16 +821,16 @@ fn building_sleep(
         && entity.spawn_manager().is_none()
         && slave_managers.get(id).is_none()
         && entity.cloak().is_none()
-        && entity.rocking.is_none()
+        && entity.rocking().is_none()
         && entity.passenger_role().occupants().is_empty()
         && entity.passenger_role().passenger_count() == 0
-        && !entity.berserk.is_active()
+        && !entity.berserk().is_active()
         && !status.is_offline()
         && entity.building.tesla_charge.chargers().is_empty()
         && entity.drain.draining_me().is_none()
         && entity.drain.target().is_none()
         && !entity.building.repairing.is_on()
-        && entity.parasite.eater().is_none()
+        && entity.parasite().eater().is_none()
         && entity.pending_entry().is_none()
         && !object_custom_sounds.contains_key(&id)
         && !crate::sim::combat::combat_weapon::is_armed(
@@ -1048,11 +1069,11 @@ pub(crate) fn infantry_sleep_at_slot(
         && entities.ion_blast_lift_pixels_at(slot) == 0
         && entities.flashing_at(slot).frames() == 0
         && entity.emp_remaining() == 0
-        && !entity.temporal.is_warping_someone()
-        && !entity.berserk.is_active()
+        && !entity.temporal().is_warping_someone()
+        && !entity.berserk().is_active()
         && !entities.status_at(slot).is_offline()
         && entity.airstrike_link().is_none()
-        && entity.invulnerability.is_none()
+        && entity.invulnerability().is_none()
         && !object_custom_sounds.contains_key(&id)
         && !extension_ai_acts(entity, health_val, object, rules)
         && (!rules.ares()
@@ -1161,5 +1182,5 @@ fn infantry_rests(
         && entities.stage_at(slot).rests()
         && entity.mission_leaf.foot_idle_entry_latch() == 0
         && entity.pending_entry().is_none()
-        && entity.parasite.eater().is_none()
+        && entity.parasite().eater().is_none()
 }

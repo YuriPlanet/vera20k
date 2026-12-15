@@ -52,7 +52,7 @@ pub use vera20k_sim_base::sim::{
     ion_blast_ripple, live_read_check_enabled, parallel, rng, timer, type_handle_table,
 };
 pub(crate) use vera20k_sim_base::sim::{
-    cell_map, estimated_health, object_fall, sim_geo, stage, state_hasher, touch_log,
+    cell_map, estimated_health, object_fall, sim_geo, stage, touch_log,
 };
 
 pub mod attach_effect;

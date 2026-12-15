@@ -23,7 +23,6 @@ use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::SimSoundEvent;
 use crate::sim::world::gated::DebugTools;
 use crate::sim::world::gated::LifecycleTestEvents;
-use crate::sim::world::path_grid_snapshot;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::trace_lifecycle_for_test;
 use crate::sim::{
@@ -70,7 +69,7 @@ pub(crate) fn raw_at(
 
 /// The Cell, plane and sub-cell bit an infantryman's Mark (`put`) or Clear
 /// at `coord` writes ([`raw_at`]).
-fn raw_receiver(
+pub(super) fn raw_receiver(
     coord: DriveCoord,
     put: bool,
     terrain: Option<&ResolvedTerrainGrid>,
@@ -304,7 +303,7 @@ pub(crate) fn walk_find_sub_cell_dest(
             registry,
         );
     }
-    let grid = path_grid_snapshot(path_grid_slot);
+    let grid = path_grid_slot.as_deref();
     let selection = select_step_head_at(
         &mut substrate.entities,
         &substrate.slave_managers,
@@ -312,7 +311,7 @@ pub(crate) fn walk_find_sub_cell_dest(
         &substrate.occupancy,
         &mut substrate.raw_cell_occupation,
         resolved_terrain.as_ref(),
-        grid.as_deref(),
+        grid,
         rules,
         interner,
         &mut *rng,
@@ -346,7 +345,7 @@ pub(crate) fn walk_find_sub_cell_dest(
         id,
         &mut substrate.raw_cell_occupation,
         resolved_terrain.as_ref(),
-        grid.as_deref(),
+        grid,
     ))
 }
 
@@ -572,7 +571,10 @@ mod tests {
                 0,
                 Some((3, 4)),
             ));
-        *slave.seldom.slave = crate::sim::slave_manager::SlaveLink::for_test(Some(1), Vec::new());
+        slave.set_slave_for_test(crate::sim::slave_manager::SlaveLink::for_test(
+            Some(1),
+            Vec::new(),
+        ));
         let current = super::super::ground_pose::position_world_coord(&slave.position);
         entities.insert(slave);
         let terrain = ResolvedTerrainGrid::from_cells(

@@ -157,7 +157,7 @@ impl FogState {
     fn sight_caches(&self, id: u64, viewer: InternedId) -> SightCaches {
         let key = (id, viewer);
         (
-            self.sight_sources.get(&key).copied(),
+            self.sight_sources.get(id, viewer),
             self.sight_admissions.get(&key).cloned(),
             self.alternate_sight_admissions.get(&key).cloned(),
         )

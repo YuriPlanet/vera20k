@@ -624,7 +624,7 @@ impl View {
                             .is_some_and(|house| house != owner && !relations.allied(house))
                 }),
                 invulnerable: crate::sim::superweapon::invulnerability::is_invulnerable(
-                    entity.invulnerability.as_ref(),
+                    entity.invulnerability(),
                     binary_frame,
                 ),
             });
@@ -843,7 +843,7 @@ impl View {
                     Vec::new()
                 },
                 invulnerable: crate::sim::superweapon::invulnerability::is_invulnerable(
-                    entity.invulnerability.as_ref(),
+                    entity.invulnerability(),
                     binary_frame,
                 ),
             })

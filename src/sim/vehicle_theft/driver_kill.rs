@@ -53,7 +53,7 @@ pub(crate) fn update_ares_driver_killed_mission(
     };
     if !actor.driver_killed()
         || actor_hot.mission().current().known() == Some(MissionType::Harmless)
-        || (actor.category().is_foot() && actor.lift.swap_active())
+        || (actor.category().is_foot() && actor.lift().swap_active())
     {
         return;
     }
@@ -356,13 +356,9 @@ impl AftermathTail {
         }
         if self.disable_weapons > 0
             && let Some(entity) = substrate.entities.get_mut(target)
-            && entity.seldom.ares.ares_disable_weapons.remaining(frame) < self.disable_weapons
+            && entity.ares_disable_weapons().remaining(frame) < self.disable_weapons
         {
-            entity
-                .seldom
-                .ares
-                .ares_disable_weapons
-                .start(frame, self.disable_weapons);
+            entity.start_ares_disable_weapons(frame, self.disable_weapons);
         }
         if self.flash > 0
             && substrate
@@ -412,7 +408,7 @@ pub(crate) fn ares_can_kill_driver(
         && (kind.airport_bound || !kind.dock.is_empty())
         || status.is_warped_out()
         || crate::sim::superweapon::invulnerability::is_invulnerable(
-            actor.invulnerability.as_ref(),
+            actor.invulnerability(),
             binary_frame,
         )
     {

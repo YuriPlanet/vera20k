@@ -464,7 +464,7 @@ fn iron_curtain_command_selects_deck_members_and_overlapping_foundation() {
                 .entities
                 .get(id)
                 .unwrap()
-                .invulnerability
+                .invulnerability()
                 .is_some(),
             "selected member {id}"
         );
@@ -475,7 +475,7 @@ fn iron_curtain_command_selects_deck_members_and_overlapping_foundation() {
                 .entities
                 .get(id)
                 .unwrap()
-                .invulnerability
+                .invulnerability()
                 .is_none(),
             "excluded member {id}"
         );
@@ -656,7 +656,7 @@ fn iron_curtain_command_observes_native_deck_order_after_nested_bridge_drop_in()
     let (recipient, recipient_core) = sim.substrate.entities.get_with_core(tank).unwrap();
     assert!(!recipient_core.status().on_bridge() && recipient_core.health().current() > 0);
     assert!(
-        recipient.invulnerability.is_none(),
+        recipient.invulnerability().is_none(),
         "native deck traversal prepends tank after boomer; current boomer then has no successor"
     );
     let ground = sim

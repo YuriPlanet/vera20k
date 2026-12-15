@@ -1631,7 +1631,7 @@ fn aircraft_landed(
     terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
 ) -> bool {
     crate::sim::movement::air_movement::current_fly_height(entity, on_bridge, terrain) == 0
-        && entity.flight_attitude.is_level()
+        && entity.flight_attitude().is_level()
 }
 
 /// The Aircraft Unload slot `0x004151E0`, for a `Passengers > 0` aircraft;

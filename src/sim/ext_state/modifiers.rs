@@ -494,7 +494,7 @@ impl ModifierTerms {
 
 impl GameEntity {
     fn module_terms(&self) -> Option<&ModifierTerms> {
-        self.seldom.module_modifiers.as_deref()
+        self.module_modifiers()
     }
 
     /// Active modifiers on this object from `origin` in `group`,
@@ -885,12 +885,12 @@ impl ModifierStore {
             terms.added = added as f64 / scale;
         }
         let rot_held = !stats[Stat::Rot as usize].is_none();
-        entity.seldom.module_modifiers = (!group_counts.is_empty()).then(|| {
+        entity.set_module_modifiers((!group_counts.is_empty()).then(|| {
             Box::new(ModifierTerms {
                 stats,
                 group_counts,
             })
-        });
+        }));
         self.apply_rot(entity, body_facing, target, rot_held);
     }
 

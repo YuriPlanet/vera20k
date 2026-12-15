@@ -195,7 +195,7 @@ impl Simulation {
                 .substrate
                 .entities
                 .get(stable_id)
-                .is_some_and(|entity| entity.lift.target().is_some())
+                .is_some_and(|entity| entity.lift().target().is_some())
         {
             self.release_locomotor(
                 stable_id,
@@ -1622,6 +1622,7 @@ impl Simulation {
                 LifecycleTestEvent::PendingDeleteDrainStarted,
             );
         }
+        self.substrate.entities.set_defer_compaction(true);
         let mut index = resume.unwrap_or(0);
         while let Some(ticket) = self.substrate.pending_delete.ticket(index) {
             if !pending_ticket_is_ready(
@@ -1651,9 +1652,12 @@ impl Simulation {
             );
             self.dispatch_pending_delete(ticket, rules, effects, game_state, started);
             if self.trigger_movie_waiting() {
+                self.substrate.entities.set_defer_compaction(false);
                 return Some(index);
             }
         }
+        self.substrate.entities.set_defer_compaction(false);
+        self.substrate.entities.compact_if_needed();
         finish_pending_delete_drain(
             &mut self.substrate.anims,
             &mut self.substrate.pending_delete,

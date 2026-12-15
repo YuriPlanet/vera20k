@@ -640,7 +640,9 @@ impl Simulation {
             self.substrate.restore_move_sound_state_after_load(id);
             if let Some(entity) = self.substrate.entities.get_mut(id) {
                 entity.clear_distributed_fire_after_load();
-                entity.parasite.restart_timers_after_load(frame);
+                if let Some(parasite) = entity.parasite_if_stored_mut() {
+                    parasite.restart_timers_after_load(frame);
+                }
             }
         }
         self.kamikaze.restart_after_load(frame);

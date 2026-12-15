@@ -905,7 +905,7 @@ fn a_temporal_attack_on_a_slave_erases_it_or_lets_it_go_when_freed() {
                 .substrate
                 .entities
                 .get(slave)
-                .is_some_and(|entity| entity.temporal.chain_head() == Some(cleg))
+                .is_some_and(|entity| entity.temporal().chain_head() == Some(cleg))
         };
         let mut warping = false;
         for _ in 0..120 {
@@ -939,7 +939,7 @@ fn a_temporal_attack_on_a_slave_erases_it_or_lets_it_go_when_freed() {
             // erased, and holds no warp.
             let (entity, status) = target.expect("the freed slave");
             assert!(!erased, "the freed slave lives");
-            assert_eq!(entity.temporal.chain_head(), None);
+            assert_eq!(entity.temporal().chain_head(), None);
             assert!(!status.is_warped_out());
         } else {
             assert!(erased, "the warp erases the slave");
@@ -954,7 +954,7 @@ fn a_temporal_attack_on_a_slave_erases_it_or_lets_it_go_when_freed() {
         let (attacker, attacker_status) = sim.substrate.entities.get_with_status(cleg).unwrap();
         assert!(attacker_status.is_object_alive());
         assert!(
-            attacker.temporal.references().next().is_none(),
+            attacker.temporal().references().next().is_none(),
             "free_mid_warp={free_mid_warp}: no link outlives the warp"
         );
     }

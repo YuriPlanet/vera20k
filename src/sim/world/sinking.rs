@@ -57,6 +57,13 @@ impl std::hash::Hash for SinkingState {
 }
 
 impl SinkingState {
+    /// Not sinking, and no edge seen. Equal to the `Default` value.
+    pub const AFLOAT: Self = Self {
+        active: false,
+        sound_edge_seen: false,
+        ice: false,
+    };
+
     pub fn is_active(self) -> bool {
         self.active
     }
@@ -123,7 +130,7 @@ pub fn begin_ship_sinking(
     let (status, health) = hot.status_and_health_mut();
     health.set(1);
     status.lifecycle_mut().restore_alive();
-    entity.sinking.active = true;
+    entity.sinking_mut().active = true;
     // The Stun is this start's last act: left for the world caller
     // ([`CallFollowUp::Stun`]), which makes it when its call returns.
     call_follow_ups.push(CallFollowUp::Stun { id });
@@ -147,7 +154,7 @@ pub(crate) fn begin_living_ship_sinking(
     let Some(entity) = entities.get_mut(id) else {
         return;
     };
-    entity.sinking.active = true;
+    entity.sinking_mut().active = true;
     // Squid629C69..629C80 announces after +3CD and before Stun.
     // Warp718968/718ABF has no announcement. Neither rewrites health,
     // Alive, marking or loss accounting as the fatal receiver does.
@@ -181,8 +188,9 @@ pub(crate) fn begin_ice_sinking(
     let Some(entity) = entities.get_mut(id) else {
         return;
     };
-    entity.sinking.active = true;
-    entity.sinking.ice = true;
+    let sinking = entity.sinking_mut();
+    sinking.active = true;
+    sinking.ice = true;
     call_follow_ups.push(CallFollowUp::Stun { id });
 }
 
@@ -201,7 +209,7 @@ impl Simulation {
         let Some(entity) = substrate.entities.get(id) else {
             return;
         };
-        let state = entity.sinking;
+        let state = entity.sinking();
         if state.active == state.sound_edge_seen {
             return;
         }
@@ -244,7 +252,7 @@ impl Simulation {
             sound_events.emit(SimSoundEvent::ObjectSoundReleased { owner: id });
         }
         if let Some(entity) = substrate.entities.get_mut(id) {
-            entity.sinking.sound_edge_seen = state.active;
+            entity.sinking_mut().sound_edge_seen = state.active;
         }
     }
 
@@ -268,11 +276,11 @@ impl Simulation {
         if !matches!(
             entity.category(),
             EntityCategory::Unit | EntityCategory::Aircraft
-        ) || !entity.sinking.active
+        ) || !entity.sinking().active
         {
             return false;
         }
-        if entity.sinking.ice {
+        if entity.sinking().ice {
             return self.tick_ice_sinking(id, rules, registry, frame_effects);
         }
         let mut coord = position_world_coord(&entity.position);

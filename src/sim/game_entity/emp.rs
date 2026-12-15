@@ -542,7 +542,7 @@ mod receiver {
                 || (victim.bunker.link().installed_in().is_some() && !warhead.penetrates_bunker)
                 || status.is_warped_out()
                 || crate::sim::superweapon::invulnerability::is_invulnerable(
-                    victim.invulnerability.as_ref(),
+                    victim.invulnerability(),
                     self.session.binary_frame(),
                 )
                 || status.in_limbo()
@@ -797,7 +797,7 @@ mod receiver {
             ) && entity.parachute_animation().is_none()
                 && !entity.crash.is_crashing()
                 && (!entity.category().is_foot()
-                    || (!entity.lift.may_end() && !entity.lift.swap_active())))
+                    || (!entity.lift().may_end() && !entity.lift().swap_active())))
     }
 
     impl Simulation {
@@ -823,8 +823,8 @@ mod receiver {
                     status.on_bridge(),
                     self.map.resolved_terrain.as_ref(),
                 ) > 0
-                && !entity.lift.may_end()
-                && !entity.lift.swap_active()
+                && !entity.lift().may_end()
+                && !entity.lift().swap_active()
             {
                 return true;
             }
@@ -876,7 +876,7 @@ mod receiver {
                 .substrate
                 .entities
                 .get(target)
-                .is_some_and(|entity| entity.lift.target().is_some())
+                .is_some_and(|entity| entity.lift().target().is_some())
             {
                 self.release_locomotor(
                     target,

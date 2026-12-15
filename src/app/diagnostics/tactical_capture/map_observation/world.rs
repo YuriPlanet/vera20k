@@ -196,9 +196,9 @@ pub(super) fn temporal_observation(entity: &crate::sim::game_entity::GameEntity)
     let inside = entity.passenger_role().inside_transport().map(
         |(transport, open_topped)| json!({"transport": transport, "open_topped": open_topped}),
     );
-    json!({"has_link": entity.temporal.has_link(),
-        "warp_target": entity.temporal.warp_target(),
-        "chain_head": entity.temporal.chain_head(),
+    json!({"has_link": entity.temporal().has_link(),
+        "warp_target": entity.temporal().warp_target(),
+        "chain_head": entity.temporal().chain_head(),
         "inside_transport": inside, "cargo": cargo})
 }
 

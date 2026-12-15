@@ -220,8 +220,12 @@ fn attached_effect_sharing_canopy_art_keeps_its_lighting() {
     assert_eq!(effect[0].pieces[0].instance.tint, [0.5, 0.625, 0.75]);
 
     // Decode the production entity payload with Object+88 holding this anim.
-    let mut saved = serde_json::to_value(sim.entities().get(9001).unwrap()).unwrap();
-    saved["fall"]["parachute_animation"] = serde_json::json!(id);
+    // The fall state is one of the rare states stored apart; give them storage
+    // so the payload lists the fall state with every other field.
+    let mut owner = sim.entities().get(9001).unwrap().clone();
+    owner.parasite_mut();
+    let mut saved = serde_json::to_value(&owner).unwrap();
+    saved["attachments"]["fall"]["parachute_animation"] = serde_json::json!(id);
     sim.entities_mut_for_test()
         .insert(serde_json::from_value::<GameEntity>(saved).unwrap());
     let canopy = emit_with_lighting(&sim, &rules, id, &atlas, &Default::default(), &light, None);

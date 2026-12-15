@@ -118,8 +118,12 @@ fn native_sink_suffix_preserves_cadence_coordinates_and_complete_rng_states() {
         sim.main_rng = SimRng::new(seed);
         sim.scenario_rng = SimRng::new(seed);
         sim.mapgen_rng = SimRng::new(seed);
-        sim.substrate.entities.get_mut(id).unwrap().sinking.active =
-            input["sinking"].as_u64().unwrap_or(1) != 0;
+        sim.substrate
+            .entities
+            .get_mut(id)
+            .unwrap()
+            .sinking_mut()
+            .active = input["sinking"].as_u64().unwrap_or(1) != 0;
         let terminal = sim.tick_ship_sinking(
             id,
             &rules,
@@ -237,7 +241,7 @@ fn sinking_state_is_hashed_and_survives_snapshot() {
             .entities
             .get(id)
             .unwrap()
-            .sinking
+            .sinking()
             .sound_edge_seen()
     );
     for frame in 1..=60 {
@@ -364,8 +368,8 @@ fn native_sinking_sound_readers_and_reachable_edges_match() {
         ));
         rules.bind_type_sound_references(&reader_input, &sounds);
         let hull = sim.substrate.entities.get_mut(id).unwrap();
-        hull.sinking.active = input["sinking"].as_u64().unwrap() != 0;
-        hull.sinking.sound_edge_seen = input["seen"].as_u64().unwrap() != 0;
+        hull.sinking_mut().active = input["sinking"].as_u64().unwrap() != 0;
+        hull.sinking_mut().sound_edge_seen = input["seen"].as_u64().unwrap() != 0;
         *sim.substrate.entities.move_sound_mut_for_test(id).unwrap() =
             crate::sim::world::MoveSoundState::from_raw_for_test(
                 input["move_sound"].as_u64().unwrap_or(0) != 0,
@@ -424,7 +428,7 @@ fn native_sinking_sound_readers_and_reachable_edges_match() {
                 .entities
                 .get(id)
                 .unwrap()
-                .sinking
+                .sinking()
                 .sound_edge_seen,
             row["output"]["seen"].as_u64().unwrap() != 0,
             "{name}"
@@ -464,7 +468,7 @@ fn load_preserves_sinking_edge_and_resets_shared_foot_sound_bytes() {
         );
         sim.session.set_map_name_for_test("SINK.MAP".to_owned());
         let hull = sim.substrate.entities.get_mut(id).unwrap();
-        hull.sinking.sound_edge_seen = seen;
+        hull.sinking_mut().sound_edge_seen = seen;
         *sim.substrate.entities.move_sound_mut_for_test(id).unwrap() =
             crate::sim::world::MoveSoundState::from_raw_for_test(
                 input["saved_move_sound"].as_i64().unwrap() != 0,
@@ -486,8 +490,8 @@ fn load_preserves_sinking_edge_and_resets_shared_foot_sound_bytes() {
         loaded.restore_after_snapshot_load().unwrap();
         resolve_type_handles(&mut loaded.interner, &mut loaded.rule_handles, &rules);
         let hull = loaded.substrate.entities.get(id).unwrap();
-        assert_eq!(hull.sinking.is_active(), row["after_noinit"][0] == 1);
-        assert_eq!(hull.sinking.sound_edge_seen, row["after_noinit"][1] == 1);
+        assert_eq!(hull.sinking().is_active(), row["after_noinit"][0] == 1);
+        assert_eq!(hull.sinking().sound_edge_seen, row["after_noinit"][1] == 1);
         let sound = loaded.substrate.entities.move_sound(id).unwrap();
         assert_eq!(sound.is_active(), row["after_tail"]["move_sound"] == 1);
         assert_eq!(
@@ -513,7 +517,7 @@ fn load_preserves_sinking_edge_and_resets_shared_foot_sound_bytes() {
                 .entities
                 .get(id)
                 .unwrap()
-                .sinking
+                .sinking()
                 .sound_edge_seen,
             row["after_edge_seen"] == 1
         );
@@ -589,7 +593,7 @@ fn retained_health_one_ship_is_illegal_as_firer_and_target() {
         .entities
         .get_mut(target_id)
         .unwrap()
-        .sinking
+        .sinking_mut()
         .active = false;
     assert_eq!(
         query(&sim),
@@ -605,7 +609,7 @@ fn retained_health_one_ship_is_illegal_as_firer_and_target() {
         .entities
         .get_mut(firer_id)
         .unwrap()
-        .sinking
+        .sinking_mut()
         .active = true;
     assert_eq!(query(&sim), FireError::Illegal, "native firer+3CD6FC125");
 }
@@ -680,5 +684,5 @@ fn retained_ship_skips_process_but_keeps_its_head_and_runs_sinking_ai() {
             .get(),
         0
     );
-    assert!(hull.sinking.sound_edge_seen());
+    assert!(hull.sinking().sound_edge_seen());
 }

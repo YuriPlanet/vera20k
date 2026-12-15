@@ -145,6 +145,68 @@ impl Simulation {
     }
 }
 
+/// Fast retirement for pure presentation local animations that have no shared
+/// holders, slots, terrain owners, or Ares alpha lights. Returns `true` when
+/// handled (including already-queued or missing local ids).
+pub(super) fn try_destroy_presentation_anim(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    id: AnimId,
+    rules: &RuleSet,
+    mark_completed: bool,
+) -> bool {
+    if !is_local_anim_id(id) {
+        return false;
+    }
+    if substrate.anims.local_delete_queued(id) {
+        return true;
+    }
+    let Some(anim) = substrate.anims.get(id) else {
+        return true;
+    };
+    if !anim.is_presentation()
+        || anim.owner_terrain.is_some()
+        || anim.attached_bullet.is_some()
+        || anim.building_slot.is_some()
+        || anim.damage_fire_slot.is_some()
+        || anim.in_logic_vector
+        || (rules.ares()
+            && interner
+                .anim_type_config(anim.type_id, rules)
+                .is_some_and(|config| !config.alpha_image.is_empty()))
+    {
+        return false;
+    }
+    let world = if anim.owner_entity.is_some() {
+        anim_world_coords(anim, &substrate.entities, resolved_terrain)
+    } else {
+        anim.world_coord
+    };
+    let stop_sound = (!anim.no_effects()).then_some(anim.stop_sound_id).flatten();
+    let detached = anim.owner_entity.map(|_| {
+        (
+            world,
+            anim.display
+                .marked_on_map
+                .then(|| substrate.display.unshared_order()),
+        )
+    });
+    substrate
+        .anims
+        .retire_presentation(id, detached, mark_completed);
+    sounds.emit(SimSoundEvent::ObjectSoundReleased { owner: id });
+    if let Some(stop_sound_id) = stop_sound {
+        sounds.emit(SimSoundEvent::AnimationStopped {
+            anim_id: id,
+            stop_sound_id: Some(stop_sound_id),
+            world,
+        });
+    }
+    true
+}
+
 pub fn destroy_anim_with_context(
     object_placement_scope_depth: u32,
     substrate: &mut ObjectSubstrate,
@@ -172,7 +234,19 @@ pub fn destroy_anim_with_context(
     id: AnimId,
     rules: &RuleSet,
 ) {
-    if substrate.pending_delete.contains_object(&id) || substrate.anims.local_delete_queued(id) {
+    if is_local_anim_id(id) {
+        if try_destroy_presentation_anim(
+            substrate,
+            interner,
+            sounds,
+            resolved_terrain.as_ref(),
+            id,
+            rules,
+            false,
+        ) {
+            return;
+        }
+    } else if substrate.pending_delete.contains_object(&id) {
         return;
     }
     // `AnimClass::GetCoords @ 0x00422BE0` — the sound plays at the anim's
@@ -420,6 +494,7 @@ pub(crate) fn set_anim_owner_object(
         substrate.anims.set_owner_entity(id, None);
         let anim = substrate.anims.get_mut(id).expect("live Anim");
         anim.world_coord = absolute;
+        anim.owner_dead_on_attach = false;
         if marked {
             submit_anim_display(substrate, interner, id, rules);
         }
@@ -445,23 +520,25 @@ pub(crate) fn set_anim_owner_object(
         substrate.display.remove(id);
         // A presentation anim leaves the owner's flag alone
         // (`AnimConstructorInput::Presentation`).
-        if !substrate
+        let presentation = substrate
             .anims
             .get(id)
-            .is_some_and(AnimObject::is_presentation)
-        {
+            .is_some_and(AnimObject::is_presentation);
+        if !presentation {
             substrate
                 .entities
                 .get_mut(owner_id)
                 .expect("the resolved Anim owner remains stored")
                 .set_attached_anim_flag(true);
         }
+        let owner_dead_on_attach = presentation && !substrate.entities.is_object_alive(owner_id);
         let anim = substrate.anims.get_mut(id).expect("live Anim");
         anim.world_coord = AnimWorldCoord {
             x: anim.world_coord.x.wrapping_sub(owner_coord.x),
             y: anim.world_coord.y.wrapping_sub(owner_coord.y),
             z: anim.world_coord.z.wrapping_sub(owner_coord.z),
         };
+        anim.owner_dead_on_attach = owner_dead_on_attach;
         substrate.anims.set_owner_entity(id, Some(owner_id));
         submit_anim_display(substrate, interner, id, rules);
     }
@@ -925,9 +1002,9 @@ impl crate::sim::world::ObjectSubstrate {
             .and_then(|anim| anim.damage_fire_slot.take());
         if let Some((owner, slot)) = link
             && let Some(entity) = self.entities.get_mut(owner)
-            && entity.damage_fires.anim_ids[usize::from(slot)] == Some(id)
+            && entity.damage_fires().anim_ids[usize::from(slot)] == Some(id)
         {
-            entity.damage_fires.anim_ids[usize::from(slot)] = None;
+            entity.damage_fires_mut().anim_ids[usize::from(slot)] = None;
         }
     }
     pub(crate) fn mark_anim_display(&mut self, id: AnimId, marked: bool) {

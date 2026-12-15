@@ -336,6 +336,7 @@ impl Simulation {
     /// 51A51C use this same funnel.
     /// Returns whether the caller had a nonnull Tag, independently of whether
     /// an action fired. Pickup481A7F skips its Alive reread without a Tag.
+    #[inline]
     pub(crate) fn dispatch_object_tag_event(
         &mut self,
         subject: u64,
@@ -344,6 +345,11 @@ impl Simulation {
         source: Option<u64>,
         context: crate::sim::world::UninitContext<'_>,
     ) -> bool {
+        if self.trigger_runtime.object_tag(subject).is_none()
+            && !self.trigger_runtime.has_any_module_listener()
+        {
+            return false;
+        }
         self.dispatch_object_tag_input(
             subject,
             TagEventInput {
@@ -362,11 +368,10 @@ impl Simulation {
         input: TagEventInput,
         mut context: crate::sim::world::UninitContext<'_>,
     ) -> bool {
-        let tag = self
-            .trigger_runtime
-            .attachments
-            .get(&TagAttachment::Object(subject))
-            .copied();
+        let tag = self.trigger_runtime.object_tag(subject);
+        if tag.is_none() && !self.trigger_runtime.has_any_module_listener() {
+            return false;
+        }
         if let Some(tag) = tag {
             let mut effects = Vec::new();
             self.dispatch_live_tag_event(
@@ -600,6 +605,22 @@ impl Simulation {
         let Some(terrain) = context.terrain().or(self.map.resolved_terrain.as_ref()) else {
             return;
         };
+        let trigger_count = self.trigger_runtime.definitions.trigger_types.len();
+        let has_event24 = match self.trigger_runtime.has_event24_cache {
+            Some((len, has)) if len == trigger_count => has,
+            _ => {
+                let has = self.trigger_runtime.definitions.any_trigger_has_event(24);
+                self.trigger_runtime.has_event24_cache = Some((trigger_count, has));
+                has
+            }
+        };
+        if self.trigger_runtime.cell_tags.is_empty()
+            && !has_event24
+            && terrain.native_fixed_cell_index(cell.0, cell.1).is_some()
+        {
+            self.trigger_runtime.map_cursor = self.trigger_runtime.map_tags.len() as i32;
+            return;
+        }
         let mut identity = NativeCellQuery::canonical(terrain).lookup(cell);
         let direct_tag = (terrain.native_cell_flags(identity) & 0x500 == 0 || status.on_bridge())
             .then(|| self.trigger_runtime.cell_tags.get(&identity).copied())
@@ -737,6 +758,10 @@ impl Simulation {
         // A83DBC cursor. Actions may detach a tag, destroy one (adjusting this
         // cursor), or enter another cell synchronously. Neither a snapshot of
         // the vector nor a local index preserves those callbacks' behavior.
+        if !has_event24 {
+            self.trigger_runtime.map_cursor = self.trigger_runtime.map_tags.len() as i32;
+            return;
+        }
         self.trigger_runtime.map_cursor = 0;
         while let Some(&tag) = self
             .trigger_runtime
@@ -1100,12 +1125,7 @@ impl<'a, 'frame> TriggerDispatch<'a, 'frame> {
         let cell = input.cell;
         if cursor.detach_attachment {
             if let Some(object) = object
-                && self
-                    .world
-                    .trigger_runtime
-                    .attachments
-                    .get(&TagAttachment::Object(object))
-                    == Some(&index)
+                && self.world.trigger_runtime.object_tag(object) == Some(index)
             {
                 self.world
                     .trigger_runtime

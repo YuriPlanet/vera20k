@@ -539,18 +539,18 @@ fn retained_stock_grizzly_berserk_material_matches_original_pixels() {
             assert_eq!(row["z_unchanged"], true);
             assert_eq!(row["a_unchanged"], true);
             let mut unit = GameEntity::test_default(1, "MTNK", "Computer1", 50, 48);
-            unit.berserk
+            unit.berserk_mut()
                 .set_active_for_test(arm["berzerk"].as_bool().unwrap());
             let mut status = crate::sim::entity_store::HotStatus::default();
             status
                 .deactivated_mut_for_test()
                 .set_for_test(arm["deactivated"].as_bool().unwrap());
-            unit.invulnerability = Some(InvulnerabilityState::with_tint(
+            unit.set_invulnerability(Some(InvulnerabilityState::with_tint(
                 CdTimer::from_raw(int(&arm["curtain"][0]), int(&arm["curtain"][1])),
                 InvulnKind::IronCurtain,
                 arm["stage"].as_u64().unwrap() as u8,
                 CdTimer::from_raw(int(&arm["tint"][0]), int(&arm["tint"][1])),
-            ));
+            )));
             let record = ObjectRecord::of_test_in_with_hot(
                 &unit,
                 crate::sim::movement::FacingClass::default(),

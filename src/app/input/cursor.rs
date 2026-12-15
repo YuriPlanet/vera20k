@@ -1256,7 +1256,7 @@ pub(super) fn capability_cursor_for_hover(
     if selected == [hover.stable_id]
         && let (Some(rules), Some(entity), Some(viewer)) = (rules, hovered_entity, viewer)
         && super::transport_orders::can_order_self(&control, entity, viewer)
-        && !entity.berserk.is_active()
+        && !entity.berserk().is_active()
         && !sim.entities().is_warped_out(hover.stable_id)
     {
         if super::context_order::self_click_command(
@@ -2027,7 +2027,7 @@ pub fn select_best_for_action(
             continue;
         };
         let obj = rules.and_then(|r| sim.interner().object_type(entity.type_ref(), r));
-        let priority = if entity.berserk.is_active() {
+        let priority = if entity.berserk().is_active() {
             0
         } else if sim
             .entities()
@@ -3093,7 +3093,7 @@ Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
         assert_eq!(best(&sim), Some(tank));
         sim.entity_mut_for_test(tank)
             .unwrap()
-            .berserk
+            .berserk_mut()
             .set_active_for_test(true);
         assert_eq!(best(&sim), Some(truck));
     }

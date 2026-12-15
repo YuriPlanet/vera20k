@@ -297,7 +297,7 @@ pub(crate) fn update_damage_spark_after_ai(
     );
     if let Some(entity) = substrate.entities.get_mut(id) {
         let note = entity.note_names();
-        entity.seldom.spark_particle_system.bind(system, note);
+        entity.bind_spark_particle_system(system, note);
     }
 }
 
@@ -875,6 +875,44 @@ impl Simulation {
                         self.substrate.particle_systems.finish_smoke_drift(id);
                         continue;
                     }
+                    super::smoke::PresentedVisit::DriftPrune(id) => {
+                        self.substrate
+                            .particle_systems
+                            .finish_smoke_drift_and_prune(id);
+                        continue;
+                    }
+                    super::smoke::PresentedVisit::Emit(id) => {
+                        super::smoke::finish_smoke_emit(
+                            &mut self.substrate,
+                            &mut self.scenario_rng,
+                            &mut self.native_unique_ids,
+                            self.map.resolved_terrain.as_ref(),
+                            &mut self.alpha_shapes,
+                            rules,
+                            id,
+                            false,
+                            false,
+                        );
+                        continue;
+                    }
+                    super::smoke::PresentedVisit::DriftEmit { id, prune } => {
+                        super::smoke::finish_smoke_emit(
+                            &mut self.substrate,
+                            &mut self.scenario_rng,
+                            &mut self.native_unique_ids,
+                            self.map.resolved_terrain.as_ref(),
+                            &mut self.alpha_shapes,
+                            rules,
+                            id,
+                            true,
+                            prune,
+                        );
+                        continue;
+                    }
+                    super::smoke::PresentedVisit::Retire(id) => {
+                        self.substrate.particle_systems.retire_presented(id);
+                        continue;
+                    }
                     super::smoke::PresentedVisit::Full(id) => id,
                 };
                 super::system_ai::tick_particle_system(
@@ -1043,6 +1081,19 @@ pub(crate) fn maintain_damage_smoke_after_receive(
     let Some((entity, core)) = substrate.entities.get_with_core(stable_id) else {
         return;
     };
+    let smoking = entity.seldom.damage_smoke_system_id.system().is_some()
+        || substrate
+            .particle_systems
+            .presented_damage_smoke(stable_id)
+            .is_some();
+    let yellow_or_red = matches!(
+        state,
+        crate::sim::combat::damage::DamageState::Yellow
+            | crate::sim::combat::damage::DamageState::Red
+    );
+    if !smoking && !yellow_or_red {
+        return;
+    }
     let Some(object) = interner.object_type(entity.type_ref(), rules) else {
         return;
     };
@@ -1050,45 +1101,27 @@ pub(crate) fn maintain_damage_smoke_after_receive(
         .health()
         .compare_ratio(object.strength, rules.general.condition_yellow)
         == crate::util::native_x87::MaskedX87Ordering::Greater;
-    // A presentation smoke holds the presentation's side of the slot, so
-    // an object whose type changed keeps one smoke, as `+0x310` keeps one.
-    let smoking = entity.seldom.damage_smoke_system_id.system().is_some()
-        || substrate
-            .particle_systems
-            .presented_damage_smoke(stable_id)
-            .is_some();
 
     if above_yellow {
-        substrate.retire_attached_damage_smoke(stable_id);
+        if smoking {
+            substrate.retire_attached_damage_smoke(stable_id);
+        }
         return;
     }
 
-    if smoking
-        || !matches!(
-            state,
-            crate::sim::combat::damage::DamageState::Yellow
-                | crate::sim::combat::damage::DamageState::Red
-        )
-    {
+    if smoking || !yellow_or_red {
         return;
     }
 
-    let Some((coords, owner_entity, system_types)) =
-        substrate.entities.get(stable_id).and_then(|entity| {
-            let object = interner.object_type(entity.type_ref(), rules)?;
-            let offset = damage_particle_offset(object);
-            let raw = crate::sim::movement::ground_pose::position_world_coord(&entity.position);
-            let coords = IVec3::new(
-                raw.x.wrapping_add(offset.x),
-                raw.y.wrapping_add(offset.y),
-                raw.z.wrapping_add(offset.z),
-            );
-            let smoke = smoke_types_last_first(&object.damage_particle_systems, rules);
-            Some((coords, stable_id, smoke))
-        })
-    else {
-        return;
-    };
+    let offset = damage_particle_offset(object);
+    let raw = crate::sim::movement::ground_pose::position_world_coord(&entity.position);
+    let coords = IVec3::new(
+        raw.x.wrapping_add(offset.x),
+        raw.y.wrapping_add(offset.y),
+        raw.z.wrapping_add(offset.z),
+    );
+    let owner_entity = stable_id;
+    let system_types = smoke_types_last_first(&object.damage_particle_systems, rules);
     if system_types.is_empty() {
         return;
     }

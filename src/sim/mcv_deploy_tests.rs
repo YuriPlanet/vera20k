@@ -207,12 +207,7 @@ fn deploy_carries_the_curtain_only_when_kept_on_deploy_allows_it() {
             kind,
         );
         assert!(is_invulnerable(
-            sim.substrate
-                .entities
-                .get(id)
-                .unwrap()
-                .invulnerability
-                .as_ref(),
+            sim.substrate.entities.get(id).unwrap().invulnerability(),
             frame
         ));
         tick(&mut sim, &rules, Some(Command::DeployMcv { entity_id: id }));
@@ -235,8 +230,8 @@ fn deploy_carries_the_curtain_only_when_kept_on_deploy_allows_it() {
             .entities
             .get(yard)
             .unwrap()
-            .invulnerability
-            .clone();
+            .invulnerability()
+            .copied();
         assert_eq!(
             carried_state.is_some(),
             carried,
@@ -309,12 +304,7 @@ fn undeploy_carries_the_curtain_only_when_kept_on_deploy_allows_it() {
             kind,
         );
         assert!(is_invulnerable(
-            sim.substrate
-                .entities
-                .get(yard)
-                .unwrap()
-                .invulnerability
-                .as_ref(),
+            sim.substrate.entities.get(yard).unwrap().invulnerability(),
             frame
         ));
         assert!(sim.undeploy_building(
@@ -339,8 +329,8 @@ fn undeploy_carries_the_curtain_only_when_kept_on_deploy_allows_it() {
             .entities
             .get(mcv)
             .unwrap()
-            .invulnerability
-            .clone();
+            .invulnerability()
+            .copied();
         assert_eq!(
             carried_state.is_some(),
             carried,

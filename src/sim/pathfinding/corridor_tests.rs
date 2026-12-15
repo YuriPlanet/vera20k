@@ -775,6 +775,115 @@ fn widening_keeps_the_budget_and_does_not_restart_a_cancelled_search() {
     assert_eq!(search_steps() - before, u64::from(PROGRESS_STRIDE));
 }
 
+/// A bounded corridor search that its limit stops answers with the stretch
+/// to the cell nearest the goal it has expanded on its coarse route, when
+/// that cell is at least four cells nearer the goal than the start. Without
+/// a window, without a bound, or short of that progress, it fails as any
+/// stopped search does.
+#[test]
+fn a_stopped_corridor_search_answers_with_its_nearest_stretch() {
+    struct Bounded {
+        window: Option<u16>,
+        bounded: bool,
+    }
+    impl SearchFootEntry for Bounded {
+        fn corridor_window(&self) -> Option<u16> {
+            self.window
+        }
+        fn classify(&self, query: SearchEntryQuery) -> Result<u8, String> {
+            Ok(match query.candidate {
+                SearchEntryCandidate::CopiedCoord((40, _)) => 7,
+                _ => 0,
+            })
+        }
+        fn keeps_searching(&self, expanded: u32) -> bool {
+            assert_eq!(expanded, PROGRESS_STRIDE);
+            false
+        }
+        fn bounded_search(&self) -> bool {
+            self.bounded
+        }
+    }
+    // A wall as high as the map stands between the start and the goal, so
+    // the search floods its own side until its limit stops it. The trip is
+    // too short for a refined window to end the search first, and only the
+    // start's row lies on the coarse route.
+    let grid = PathGrid::new(64, 64);
+    let goal = (45, 32);
+    let stop = |start, window, bounded| {
+        let before = search_steps();
+        let found = search(&grid, start, goal, &Bounded { window, bounded });
+        assert_eq!(search_steps() - before, u64::from(PROGRESS_STRIDE));
+        found
+    };
+    let path = stop((2, 32), Some(24), true).expect("the stretch to the wall");
+    assert_eq!(path.first().map(|s| (s.rx, s.ry)), Some((2, 32)));
+    assert_eq!(path.last().map(|s| (s.rx, s.ry)), Some((39, 32)));
+    assert!(
+        path.iter()
+            .all(|s| s.ry == 32 && s.layer == MovementLayer::Ground)
+    );
+    assert_eq!(stop((2, 32), None, true), Err(PathSearchFailure::Stopped));
+    assert_eq!(
+        stop((2, 32), Some(24), false),
+        Err(PathSearchFailure::Stopped)
+    );
+    // The wall is three cells nearer the goal than this start.
+    assert_eq!(
+        stop((36, 32), Some(24), true),
+        Err(PathSearchFailure::Stopped)
+    );
+}
+
+/// A re-path that takes its route a queue at a time follows a moving
+/// friendly more than a positioning radius ahead whatever its trip's length,
+/// where a search without a window, or one with that friendly nearer, goes
+/// the long way round. The trip here is too short for a refined window.
+#[test]
+fn a_short_corridor_repath_queues_behind_distant_traffic() {
+    struct Traffic<'a> {
+        grid: &'a PathGrid,
+        window: Option<u16>,
+    }
+    impl SearchFootEntry for Traffic<'_> {
+        fn corridor_window(&self) -> Option<u16> {
+            self.window
+        }
+        fn classify(&self, query: SearchEntryQuery) -> Result<u8, String> {
+            match query.candidate {
+                SearchEntryCandidate::CopiedCoord((14, 4)) => Ok(2),
+                _ => WalkableEntry::new(self.grid).classify(query),
+            }
+        }
+    }
+    // A wall across the map with a moving friendly in its near gap and a
+    // far gap the long way round.
+    let mut grid = PathGrid::new(30, 34);
+    for y in 0..34 {
+        if y != 4 && y != 30 {
+            grid.set_blocked(14, y, true);
+        }
+    }
+    let goal = (22, 4);
+    let through = |start, window| {
+        let path = search(
+            &grid,
+            start,
+            goal,
+            &Traffic {
+                grid: &grid,
+                window,
+            },
+        )
+        .unwrap();
+        assert_eq!(path.last().map(|s| (s.rx, s.ry)), Some(goal));
+        path.iter().any(|s| (s.rx, s.ry) == (14, 4))
+    };
+    assert!(through((2, 4), Some(24)), "the friendly twelve cells ahead");
+    assert!(!through((2, 4), None), "no window");
+    assert!(!through((8, 4), Some(24)), "the friendly six cells ahead");
+}
+
 #[test]
 fn an_open_corridor_defers_lane_exits_without_asking_the_mover() {
     struct OnlyRow(Cell<usize>);
@@ -1495,4 +1604,32 @@ fn an_alley_behind_a_solid_row_does_not_redirect_the_approach() {
     let path = search(&grid, (7, 26), (31, 3), &entry).unwrap();
     assert!(entry.scanned.get());
     assert!(path.iter().all(|p| grid.is_walkable(p.rx, p.ry)));
+}
+
+/// On flat grids whose rows start anywhere in a closed-list word, the
+/// corridor opens around a wall to its one gap, each step to a free
+/// neighbour, and a repeated search takes the same route.
+#[test]
+fn the_corridor_finds_the_gap_on_rows_of_any_width() {
+    for width in [63, 64, 65, 250] {
+        let mut grid = PathGrid::new(width, 17);
+        let wall = width / 2;
+        for y in 0..16 {
+            grid.set_blocked(wall, y, true);
+        }
+        let (start, goal) = ((2, 8), (width - 3, 8));
+        let path = route(&grid, start, goal).unwrap();
+        let cells: Vec<_> = path.iter().map(|step| (step.rx, step.ry)).collect();
+        assert_eq!(cells.first(), Some(&start), "width {width}");
+        assert_eq!(cells.last(), Some(&goal), "width {width}");
+        assert!(cells.contains(&(wall, 16)), "width {width}: the gap");
+        for step in cells.windows(2) {
+            let dx = step[0].0.abs_diff(step[1].0);
+            let dy = step[0].1.abs_diff(step[1].1);
+            assert_eq!(dx.max(dy), 1, "width {width}: {step:?}");
+            let (x, y) = step[1];
+            assert!(grid.is_walkable(x, y), "width {width}: {step:?}");
+        }
+        assert_eq!(path, route(&grid, start, goal).unwrap(), "width {width}");
+    }
 }

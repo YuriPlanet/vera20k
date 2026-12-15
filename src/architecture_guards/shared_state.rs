@@ -121,10 +121,13 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
     ),
     (
         "sim/entity_store.rs",
-        9,
+        11,
         "defines `par_select`, `par_map`, `par_filter_map` and \
          `par_filter_map_of_owners`, whose closures are their callers' (pinned \
-         here); its own debug check reads held Anims only",
+         here), plus `apply_parallel_clocks` (disjoint slot chunks of `sleep` \
+         and `aux` only) and `commit_slot_buckets` (disjoint slot chunks of the \
+         dense columns and records, written only through `SlotCommit`, with no \
+         cell lookup); its own debug check reads held Anims only",
     ),
     (
         "sim/entity_store/ground_motion.rs",
@@ -173,7 +176,11 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
         17,
         "the pool builder configures worker stacks and names; tasks run at their pinned callers",
     ),
-    ("sim/pathfinding/lib.rs", 1, "re-exports `parallel` from vera20k-sim-base"),
+    (
+        "sim/pathfinding/lib.rs",
+        1,
+        "re-exports `parallel` from vera20k-sim-base",
+    ),
     (
         "sim/pathfinding/zone_build.rs",
         2,
@@ -225,9 +232,10 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
     ),
     (
         "sim/team_script_vm/parallel_team/pages.rs",
-        1,
-        "Team center reads and patrol target scans run inside independent detached scopes. \
-         Stamped answers fall back to ordered processing.",
+        2,
+        "Team center reads run inside independent detached scopes on the page workers, \
+         and the due patrol leaders' target scans inside their own on a work list of \
+         their own. Stamped answers fall back to ordered processing.",
     ),
     (
         "sim/commander_bridge.rs",
@@ -287,9 +295,11 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
     ),
     (
         "sim/world/world_hash.rs",
-        6,
-        "never looks a cell up: the fog and entity digests and the retained-Dummy \
-         scans, which resolve cells with `native_fixed_cell_index`",
+        4,
+        "never looks a cell up: the part, House, fog and entity digests, the \
+         navigation-history warm-up and the retained-Dummy scans, which resolve \
+         cells with `native_fixed_cell_index`. The shared dummy's own digest is \
+         taken on the calling thread",
     ),
     (
         "util/logging.rs",
@@ -696,6 +706,12 @@ const SHARED_STATE_PINS: &[(&str, usize, &str)] = &[
          see its doc",
     ),
     (
+        "map/resolved_terrain/recalc_catalog.rs",
+        2,
+        "transient lock-free `RecalcNoopTable` atomic cell memo on `TerrainCells`; \
+         cleared on terrain mutation or clone and never saved or hashed",
+    ),
+    (
         "map/rmg/build.rs",
         1,
         "one generation's VERA urban draw stream, shared by its two closures",
@@ -839,7 +855,7 @@ const SHARED_STATE_PINS: &[(&str, usize, &str)] = &[
     (
         "sim/world/hash_profile.rs",
         6,
-        "the opt-in `unit-ai-split` benchmark counters for `fold_state`, read only by \
+        "the opt-in `unit-ai-split` benchmark counters for `state_hash`, read only by \
          `sim-bench`; wall time that no simulation state reads",
     ),
     (

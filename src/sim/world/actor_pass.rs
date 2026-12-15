@@ -18,17 +18,17 @@ use crate::sim::world::{
     techno_ai::{AdmissionScan, batched_scan_objects, batched_scans, install_scan_answers},
 };
 
-fn with_routes<T: Send>(
+fn with_routes_in_place<T: Send>(
     paths: Option<(&PathTurn, SearchInputs<'_>)>,
     batch: Option<&PathBatch>,
-    count: usize,
-    actor: impl Fn(usize) -> Option<T> + Sync,
-) -> (Option<PathAnswers>, Vec<T>) {
+    pages: &mut [T],
+    actor: impl Fn(&mut T) + Sync,
+) -> Option<PathAnswers> {
     if let Some((work, reads)) = paths {
-        let (routes, actors) = reads.run_path_turn(batch, work, RepathBounds::PASS, (count, actor));
-        (Some(routes), actors)
+        Some(reads.run_path_turn(batch, work, RepathBounds::PASS, pages, actor))
     } else {
-        (None, crate::sim::parallel::filter_map_indices(count, actor))
+        crate::sim::parallel::for_each_mut(pages, actor);
+        None
     }
 }
 
@@ -68,7 +68,8 @@ impl Simulation {
         rules: &RuleSet,
         overlay_registry: Option<&OverlayTypeRegistry>,
     ) {
-        self.prepare_actor_pass(rules, overlay_registry, None);
+        let mut plans = Batch::default();
+        self.prepare_actor_pass(rules, overlay_registry, None, &mut plans);
     }
 
     pub(super) fn prepare_actor_pass(
@@ -76,7 +77,8 @@ impl Simulation {
         rules: &RuleSet,
         overlay_registry: Option<&OverlayTypeRegistry>,
         admission: Option<(&SharedCellDummy, bool)>,
-    ) -> Option<Batch> {
+        plans: &mut Batch,
+    ) {
         self.substrate
             .logic
             .sync_entity_slots(&self.substrate.entities);
@@ -113,22 +115,20 @@ impl Simulation {
             crate::sim::world::rng_state(&self.scenario_rng, &self.main_rng, &self.mapgen_rng);
         let scan = |index| scans.as_ref()?.answer(&reads, index);
         let logic = &self.substrate.logic;
-        let (answers, scanned, mut plans) = if let Some((dummy, sound)) = admission {
+        let answers = if let Some((dummy, sound)) = admission {
             let view = self.admission_view(rules, overlay_registry, dummy, sound);
             let plan = parallel_ai::planner(&view);
             let ids = logic.as_slice();
             let slots = logic.entity_slots();
-            let (answers, pages) = with_routes(
-                paths,
-                self.path_batch.as_ref(),
-                WorkPage::count(ids.len()),
-                |page| Some(WorkPage::compute(page, ids, slots, view.dummy, scan, &plan)),
-            );
-            let (plans, scanned) = Batch::collect(pages);
-            (answers, scanned, Some(plans))
+            let pages = plans.prepare_pages(WorkPage::count(ids.len()));
+            with_routes_in_place(paths, self.path_batch.as_ref(), pages, |page| {
+                page.compute_in_place(ids, slots, view.dummy, scan, &plan);
+            })
         } else {
-            let (answers, scanned) = with_routes(paths, self.path_batch.as_ref(), objects, scan);
-            (answers, scanned, None)
+            let pages = plans.prepare_pages(WorkPage::count(objects));
+            with_routes_in_place(paths, self.path_batch.as_ref(), pages, |page| {
+                page.compute_scans_only(objects, scan);
+            })
         };
         #[cfg(any(test, feature = "test-support"))]
         assert_eq!(
@@ -136,9 +136,9 @@ impl Simulation {
             crate::sim::world::rng_state(&self.scenario_rng, &self.main_rng, &self.mapgen_rng),
             "batched searches draw no RNG"
         );
-        let mut restart = Vec::new();
+        let mut restart = plans.take_restart();
         if let (Some(work), Some(answers)) = (work, answers) {
-            if plans.is_some() {
+            if admission.is_some() {
                 for id in answers.restarting(&work) {
                     logic.collect_positions(id, &mut restart);
                 }
@@ -151,7 +151,7 @@ impl Simulation {
             self.substrate.entities.begin_pass();
             install_scan_answers(
                 &mut self.scan_batch,
-                scanned,
+                |payloads| plans.drain_scan_answers_into(payloads),
                 self.substrate.entities.current_pass(),
                 self.houses.writes(),
                 self.session.binary_frame(),
@@ -160,7 +160,7 @@ impl Simulation {
             );
         }
         if !restart.is_empty()
-            && let (Some((dummy, sound)), Some(plans)) = (admission, &mut plans)
+            && let Some((dummy, sound)) = admission
         {
             // A capped re-path has just woken its mover. Reconsider
             // that admission with the published scan, without drawing RNG
@@ -169,7 +169,7 @@ impl Simulation {
             let decide = parallel_ai::planner(&view);
             let logic = &self.substrate.logic;
             let mut detached = dummy.detach();
-            for index in restart {
+            for &index in &restart {
                 let (plan, stamped) = detached.scope_stamps(|| {
                     decide(
                         logic.as_slice()[index],
@@ -187,7 +187,10 @@ impl Simulation {
                 );
             }
         }
-        plans
+        plans.restore_restart(restart);
+        if admission.is_none() {
+            plans.clear();
+        }
     }
 }
 
@@ -196,7 +199,6 @@ mod tests {
     use super::*;
     use crate::sim::arena_fixture::rival_arena;
     use crate::sim::mission::{MissionId, MissionType};
-    use crate::sim::world::parallel_ai::Visit;
     #[test]
     fn actor_pages_match_separate_admission_using_published_answers() {
         let Some(fixture) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
@@ -236,17 +238,13 @@ mod tests {
             sim.map.resolved_terrain.as_ref(),
             &sim.map.shared_cell_dummy,
         );
-        let plans = sim
-            .prepare_actor_pass(rules, None, Some((&dummy, true)))
-            .unwrap();
+        let mut plans = Batch::default();
+        sim.prepare_actor_pass(rules, None, Some((&dummy, true)), &mut plans);
         let expected = parallel_ai::compute_pre_move_batch(
             &sim.admission_view(rules, None, &dummy, true),
             sim.substrate.logic.as_slice(),
         );
-        assert_eq!(
-            plans.ordered().map(Visit::expand).collect::<Vec<_>>(),
-            expected
-        );
+        assert_eq!(plans.ordered().collect::<Vec<_>>(), expected);
         assert!(expected.len() > 256);
     }
 }

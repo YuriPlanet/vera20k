@@ -94,6 +94,12 @@ pub(super) trait ObjectHealthHost {
     fn decide_damage(&mut self, damage: i32) -> i32 {
         damage
     }
+    /// Whether non-lethal damage can trigger any tag or extension-module
+    /// callback. When false, positive non-lethal hits write health and verify
+    /// survival once without running empty callback passes.
+    fn has_damage_callbacks(&self) -> bool {
+        true
+    }
     fn invoke(&mut self, callback: HealthCallback);
 }
 
@@ -185,6 +191,12 @@ pub(super) fn commit(
     host.health_mut()
         .expect("represented receive target")
         .set(post);
+    if post > 0 && !host.has_damage_callbacks() {
+        if !host.is_object_alive() {
+            return DamageState::AlreadyDead;
+        }
+        return result;
+    }
     host.committed(*packet);
     //5F55F5..5643: Yellow's combat visit comes before its first Alive gate.
     if result == DamageState::Yellow {

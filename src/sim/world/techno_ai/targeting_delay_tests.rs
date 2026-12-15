@@ -5,14 +5,13 @@
 //! (`TechnoClass_Init @ 0x006F42F7`, `src/Ext/Techno/Hooks.cpp`).
 use super::ObjectAiCtx;
 use super::target_scan::{
-    PASSIVE_SCAN_CONSTRUCTION_DELAY_FRAMES, commit_empty_passive_scan, resolved_targeting_delay,
-    scan,
+    PASSIVE_SCAN_CONSTRUCTION_DELAY_FRAMES, PlannedPassiveScan, commit_planned_passive_scan,
+    resolved_targeting_delay, scan,
 };
 use crate::rules::ini_parser::IniFile;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::arena_fixture::{clear_ground_ini, rival_arena};
 use crate::sim::combat::ScanMission;
-use crate::sim::combat::greatest_threat::ThreatScanOutcome;
 use crate::sim::mission::mega_mission::MegaMission;
 use crate::sim::world::Simulation;
 
@@ -249,16 +248,26 @@ fn the_planned_empty_passive_scan_arms_the_same_configured_delay() {
     let mut sim = rival_arena(&rules, 626);
     let human = spawn(&mut sim, &rules, "Americans", 10, 10);
 
-    commit_empty_passive_scan(
+    let slot = sim.substrate.entities.slot_of(human).expect("human slot");
+    commit_planned_passive_scan(
         &mut sim.substrate.entities,
         &sim.interner,
         &sim.session,
         &sim.houses,
         &mut sim.scenario_rng,
-        ThreatScanOutcome::default(),
+        &mut sim.scan_batch,
+        PlannedPassiveScan {
+            area_guard: false,
+            clears_retarget_after_stop: false,
+            met_idle_disguise: false,
+            requires_held_target: false,
+            passively_acquired: false,
+        },
+        slot,
         200,
         &rules,
         human,
+        false,
     );
     let (start, duration) = timer(&sim, human);
     assert_eq!(start, 200);

@@ -720,6 +720,14 @@ pub(crate) trait FireQuery {
         self.weapon(index)
             .map(|weapon| weapon.damage.wrapping_add(weapon.ambient_damage))
     }
+    /// Whether the alternate weapon slot `index` still has a live continuous
+    /// effect (fire/railgun/spark particle system or active sonic wave link).
+    /// World queries short-circuit before looking up `index` when the firer
+    /// has no live particle systems or active waves.
+    fn other_weapon_effect_live(&mut self, index: i32, firer: &FirerFacts) -> bool {
+        self.weapon(index)
+            .is_some_and(|other| effect_live(&other, firer, self))
+    }
     /// `|firer.z - target.z|` in leptons (`T59`, only asked for `Parasite=`
     /// warheads across different bridge levels).
     fn bridge_parasite_z_gap(&mut self, firer_z: i32, target_z: i32) -> i32 {
@@ -1280,10 +1288,7 @@ fn techno(facts: &FireFacts, query: &mut impl FireQuery, check_range: bool) -> F
     }
     // T37 `0x006FC689`: the OTHER slot still has a live continuous effect.
     let other_index = if facts.weapon_index == 0 { 1 } else { 0 };
-    if query
-        .weapon(other_index)
-        .is_some_and(|other| effect_live(&other, firer, query))
-    {
+    if query.other_weapon_effect_live(other_index, firer) {
         return Cant;
     }
     // T38 `0x006FC705`. Its REARM arm needs `+0x2AC == target`, which T4
@@ -1510,7 +1515,11 @@ fn bridge_cells_between(query: &mut impl FireQuery) -> bool {
 }
 
 /// A weapon's continuous effect is still alive on the firer (T37, T46).
-fn effect_live(weapon: &WeaponFacts, firer: &FirerFacts, query: &mut impl FireQuery) -> bool {
+fn effect_live(
+    weapon: &WeaponFacts,
+    firer: &FirerFacts,
+    query: &mut (impl FireQuery + ?Sized),
+) -> bool {
     (weapon.use_fire_particles && firer.fire_particles_live)
         || (weapon.is_railgun && firer.railgun_particles_live)
         || (weapon.use_spark_particles && firer.spark_particles_live)

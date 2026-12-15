@@ -688,8 +688,7 @@ fn retail_unit_per_cell_removes_authored_fence_before_returning() {
                         sim.entities()
                             .get(1376)
                             .unwrap()
-                            .rocking
-                            .as_ref()
+                            .rocking()
                             .map_or(0, |r| r.native_bits()[3]),
                         0,
                         "recoil follows sound/damage"
@@ -1407,7 +1406,7 @@ fn retail_mtnk_move_crushes_fences_through_per_cell_with_body_rocking() {
         {
             crossed_before_callback = true;
         }
-        if let Some(ref rocking) = actor.rocking {
+        if let Some(rocking) = actor.rocking() {
             tilted |= rocking.native_bits()[3] & 0x8000_0000 != 0;
         }
         for (index, &(x, y)) in cells.iter().enumerate() {

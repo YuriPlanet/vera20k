@@ -529,7 +529,7 @@ impl Simulation {
                 .substrate
                 .entities
                 .get(id)
-                .and_then(|v| v.parasite.eater())
+                .and_then(|v| v.parasite().eater())
             {
                 let _ = credit_grinder_refund(
                     &self.substrate.entities,

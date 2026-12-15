@@ -1816,7 +1816,7 @@ impl Simulation {
             return saved_base_return;
         }
         // 0x007389B1..0x007389BF: a Magnetron lets go of what it holds.
-        if entity.lift.target().is_some() {
+        if entity.lift().target().is_some() {
             self.release_locomotor(id, true, rules, Some(rules.overlay_registry()), effects);
         }
         // 0x007389C4..0x00738A27: a Unit on Move (vt+0x184) with no NavCom,

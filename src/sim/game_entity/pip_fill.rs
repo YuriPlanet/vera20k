@@ -116,7 +116,7 @@ impl crate::sim::world::ObjectSubstrate {
         if self.has_miner(id) {
             self.update_miner(id, |miner| miner.add_bales(bale, amount));
         } else if let Some(entity) = self.entities.get_mut(id) {
-            entity.seldom.slave.add_bales(bale, amount);
+            entity.add_slave_bales(bale, amount);
         }
     }
 }

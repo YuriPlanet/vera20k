@@ -51,21 +51,94 @@ pub(crate) struct ListenerStores<'a> {
     pub(crate) spawn_managers: &'a SpawnManagerStore,
 }
 
+/// Sorted, deduplicated IDs held by a single listener: inline up to 2 IDs
+/// (zero heap allocations for the common case of 0–2 targets/links),
+/// overflowing to a sorted `Vec<u64>` only when 3+ distinct IDs are held.
+#[derive(Debug, Clone)]
+enum HeldNames {
+    Inline { ids: [u64; 2], len: u8 },
+    Heap(Vec<u64>),
+}
+
+impl HeldNames {
+    #[inline]
+    fn as_slice(&self) -> &[u64] {
+        match self {
+            Self::Inline { ids, len } => &ids[..usize::from(*len)],
+            Self::Heap(vec) => vec.as_slice(),
+        }
+    }
+
+    #[inline]
+    fn from_sorted_dedup(names: &[u64]) -> Self {
+        match names {
+            [] => Self::Inline { ids: [0, 0], len: 0 },
+            &[a] => Self::Inline { ids: [a, 0], len: 1 },
+            &[a, b] => Self::Inline { ids: [a, b], len: 2 },
+            more => Self::Heap(more.to_vec()),
+        }
+    }
+
+    /// Replace contents in place, reusing an existing heap allocation when
+    /// both old and new lists hold 3+ IDs.
+    #[inline]
+    fn assign_sorted_dedup(&mut self, names: &[u64]) {
+        match (self, names) {
+            (Self::Heap(vec), more) if more.len() > 2 => {
+                vec.clear();
+                vec.extend_from_slice(more);
+            }
+            (slot, other) => {
+                *slot = Self::from_sorted_dedup(other);
+            }
+        }
+    }
+}
+
+impl PartialEq for HeldNames {
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        self.as_slice() == other.as_slice()
+    }
+}
+
+impl Eq for HeldNames {}
+
 /// What one listener holds that an expiry can change.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Holds {
     /// The ids its compared fields name, ascending, without repeats.
-    names: Vec<u64>,
+    names: HeldNames,
     /// It holds an object a forward reaches whatever expires.
     every: bool,
 }
 
 impl Holds {
     /// The ids `holds` names: none for a listener an expiry passes over.
+    #[inline]
     fn names_of(holds: Option<&Self>) -> &[u64] {
         match holds {
-            Some(holds) => &holds.names,
+            Some(holds) => holds.names.as_slice(),
             None => &[],
+        }
+    }
+}
+
+/// Sort and deduplicate `names` with a branch-light fast path for 0–2 entries.
+#[inline]
+fn normalize_names(names: &mut Vec<u64>) {
+    match names.len() {
+        0 | 1 => {}
+        2 => {
+            if names[0] > names[1] {
+                names.swap(0, 1);
+            } else if names[0] == names[1] {
+                names.pop();
+            }
+        }
+        _ => {
+            names.sort_unstable();
+            names.dedup();
         }
     }
 }
@@ -84,6 +157,12 @@ pub struct ExpiryListeners {
     projectiles: StoreIndex,
     waves: StoreIndex,
     terrain: StoreIndex,
+    /// Scratch buffer reused across `reached_by` calls to avoid per-broadcast
+    /// `Vec` allocations when collecting entity listeners.
+    found_scratch: Vec<u64>,
+    /// Scratch buffer reused by `broadcast_pointer_expired` to receive the
+    /// acting listener list without a per-expiry heap allocation.
+    reached_scratch: Vec<(u64, ObjectKind)>,
     /// Test builds: the fixture notes taken when the entities were last read
     /// ([`Self::after_fixture_notes`]).
     #[cfg(any(test, feature = "test-support"))]
@@ -133,15 +212,48 @@ impl ExpiryListeners {
         );
     }
 
+    /// Take the reusable acting-listener scratch buffer, empty.
+    #[inline]
+    pub(crate) fn take_reached_scratch(&mut self) -> Vec<(u64, ObjectKind)> {
+        let mut buf = std::mem::take(&mut self.reached_scratch);
+        buf.clear();
+        buf
+    }
+
+    /// Return a previously taken acting-listener scratch buffer, keeping the
+    /// larger allocation across re-entrant broadcasts.
+    #[inline]
+    pub(crate) fn restore_reached_scratch(&mut self, mut buf: Vec<(u64, ObjectKind)>) {
+        if buf.capacity() > self.reached_scratch.capacity() {
+            buf.clear();
+            self.reached_scratch = buf;
+        }
+    }
+
     /// The listeners `expired`'s expiry reaches, ascending, each with its
     /// store: the entity itself while stored, those naming it, and those any
     /// expiry reaches. The listeners that [`Self::asked_of_every`] selects.
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn reached_by(
         &mut self,
         stores: ListenerStores<'_>,
         expired: u64,
     ) -> Vec<(u64, ObjectKind)> {
+        let mut reached = Vec::new();
+        self.reached_by_into(stores, expired, &mut reached);
+        reached
+    }
+
+    /// Populate `reached` with the listeners `expired`'s expiry reaches,
+    /// ascending without repeats, reusing `reached`'s allocation.
+    pub(crate) fn reached_by_into(
+        &mut self,
+        stores: ListenerStores<'_>,
+        expired: u64,
+        reached: &mut Vec<(u64, ObjectKind)>,
+    ) {
         self.check_attached();
+        reached.clear();
         let ListenerStores {
             entities,
             anims,
@@ -156,72 +268,92 @@ impl ExpiryListeners {
         // A full scan visits shared anims. The touch log also names local
         // anims, including VERA's presentation anims, which keep their owner
         // link until UnInit. Use the same membership for incremental updates.
-        let touched = match anims.take_touched(AnimTouchReader::ExpiryListeners) {
-            Touched::Ids(ids) => Touched::Ids(
-                ids.into_iter()
-                    .filter(|&id| !is_local_anim_id(id))
-                    .collect(),
-            ),
-            touched => touched,
-        };
-        let ids = self.anims.rereads(touched, anims.len(), usize::MAX, || {
-            anims.iter().map(|(&id, _)| id).collect()
-        });
-        self.anims.reread(&ids, |id, names| {
-            anims.get(id).map(|anim| named(names, anim.expiry_names()))
-        });
-        self.refresh_projectiles(projectiles);
-        let ids = self
-            .waves
-            .rereads(waves.take_touched(), waves.len(), usize::MAX, || {
-                waves.iter().map(|(&id, _)| id).collect()
+        let mut touched = anims.take_touched(AnimTouchReader::ExpiryListeners);
+        if let Touched::Ids(ids) = &mut touched {
+            ids.retain(|&id| !is_local_anim_id(id));
+        }
+        if anims.len() == 0 && self.anims.holds.is_empty() {
+            self.anims.built = true;
+        } else if !self.anims.built || !matches!(&touched, Touched::Ids(ids) if ids.is_empty()) {
+            let ids = self.anims.rereads(touched, anims.len(), PARALLEL_FROM, || {
+                anims.iter().map(|(&id, _)| id).collect()
             });
-        self.waves.reread(&ids, |id, names| {
-            waves.get(id).map(|wave| named(names, wave.expiry_names()))
-        });
-        let ids = self.terrain.rereads(
-            terrain.take_touched(),
-            terrain.objects().len(),
-            usize::MAX,
-            || terrain.objects().keys().copied().collect(),
-        );
-        self.terrain.reread(&ids, |id, names| {
-            terrain
-                .get(id)
-                .map(|_| named(names, [terrain.next_in_cell(id)]))
-        });
+            self.anims.reread(&ids, |id, names| {
+                anims.get(id).map(|anim| named(names, anim.expiry_names()))
+            });
+        }
+        self.refresh_projectiles(projectiles);
+        let touched = waves.take_touched();
+        if waves.len() == 0 && self.waves.holds.is_empty() {
+            self.waves.built = true;
+        } else if !self.waves.built || !matches!(&touched, Touched::Ids(ids) if ids.is_empty()) {
+            let ids = self
+                .waves
+                .rereads(touched, waves.len(), usize::MAX, || {
+                    waves.iter().map(|(&id, _)| id).collect()
+                });
+            self.waves.reread(&ids, |id, names| {
+                waves.get(id).map(|wave| named(names, wave.expiry_names()))
+            });
+        }
+        let touched = terrain.take_touched();
+        if terrain.objects().is_empty() && self.terrain.holds.is_empty() {
+            self.terrain.built = true;
+        } else if !self.terrain.built || !matches!(&touched, Touched::Ids(ids) if ids.is_empty()) {
+            let ids = self.terrain.rereads(
+                touched,
+                terrain.objects().len(),
+                usize::MAX,
+                || terrain.objects().keys().copied().collect(),
+            );
+            self.terrain.reread(&ids, |id, names| {
+                terrain
+                    .get(id)
+                    .map(|_| named(names, [terrain.next_in_cell(id)]))
+            });
+        }
 
         // A clear takes no note, so the index may still hold a name an entity
         // dropped: each entity it finds is asked, and one that no longer acts
         // is re-read, so the index forgets what it no longer holds.
-        let mut found = self.entities.reaching(expired);
-        found.sort_unstable();
-        found.dedup();
-        let mut reached: Vec<(u64, ObjectKind)> = Vec::with_capacity(found.len() + 1);
-        for id in found {
-            if entities.get_in_hot_slot(id).is_some_and(|(slot, entity)| {
-                Simulation::entity_expiry_listener_acts(
-                    entity,
-                    entities.attack_target_at(slot),
-                    id,
-                    expired,
-                    spawn_managers,
-                )
-            }) {
-                reached.push((id, ObjectKind::Entity));
-            } else {
-                self.entities.reread(&[id], |id, names| {
-                    entities.get_in_hot_slot(id).map(|(slot, entity)| {
-                        Simulation::entity_expiry_holds(
-                            entity,
-                            entities.attack_target_at(slot),
-                            id,
-                            spawn_managers,
-                            |name| names.push(name),
-                        )
-                    })
-                });
+        let has_entity_listeners = !self.entities.every.is_empty()
+            || (!self.entities.named_by.is_empty()
+                && self.entities.named_by.contains_key(&expired));
+        if has_entity_listeners {
+            let mut found = std::mem::take(&mut self.found_scratch);
+            found.clear();
+            self.entities.extend_reaching_ids(expired, &mut found);
+            if found.len() > 1 {
+                found.sort_unstable();
+                found.dedup();
             }
+            for &id in &found {
+                if entities.get_in_hot_slot(id).is_some_and(|(slot, entity)| {
+                    Simulation::entity_expiry_listener_acts(
+                        entity,
+                        entities.attack_target_at(slot),
+                        id,
+                        expired,
+                        spawn_managers,
+                    )
+                }) {
+                    reached.push((id, ObjectKind::Entity));
+                } else {
+                    self.entities.reread_one(id, |id, names| {
+                        entities.get_in_hot_slot(id).map(|(slot, entity)| {
+                            Simulation::entity_expiry_holds(
+                                entity,
+                                entities.attack_target_at(slot),
+                                id,
+                                spawn_managers,
+                                |name| names.push(name),
+                            )
+                        })
+                    });
+                }
+            }
+            found.clear();
+            self.found_scratch = found;
         }
         if entities.contains(expired) {
             reached.push((expired, ObjectKind::Entity));
@@ -232,21 +364,24 @@ impl ExpiryListeners {
             (&self.waves, ObjectKind::Wave),
             (&self.terrain, ObjectKind::Terrain),
         ] {
-            index.extend_reaching(expired, kind, &mut reached);
+            index.extend_reaching(expired, kind, reached);
         }
         // The global broadcast has resolved a separately stored body.
         // Attached particles only participate in their system's local
         // removal callback. Their IDs cannot alias a live external object.
-        reached.extend(
-            particle_systems
-                .external_listeners(expired)
-                .map(|id| (id, ObjectKind::ParticleSystem)),
-        );
+        if !particle_systems.is_empty() {
+            reached.extend(
+                particle_systems
+                    .external_listeners(expired)
+                    .map(|id| (id, ObjectKind::ParticleSystem)),
+            );
+        }
         // Object ids are unique across stores; an entity can be reached more
         // than one way.
-        reached.sort_unstable_by_key(|&(id, _)| id);
-        reached.dedup_by_key(|&mut (id, _)| id);
-        reached
+        if reached.len() > 1 {
+            reached.sort_unstable_by_key(|&(id, _)| id);
+            reached.dedup_by_key(|&mut (id, _)| id);
+        }
     }
 
     /// The listeners `expired`'s expiry reaches, found by asking every stored
@@ -314,6 +449,9 @@ impl ExpiryListeners {
         let unread = entities.take_unread_names();
         #[cfg(any(test, feature = "test-support"))]
         let unread = self.after_fixture_notes(unread);
+        if self.entities.built && matches!(&unread, Touched::Ids(ids) if ids.is_empty()) {
+            return;
+        }
         // The ids the worker pool takes stay as logged: sorting thousands
         // of them costs more than re-reading the few that repeat.
         let ids = self
@@ -361,10 +499,18 @@ impl ExpiryListeners {
     }
 
     fn refresh_projectiles(&mut self, projectiles: &mut ProjectileStore) {
+        let touched = projectiles.take_touched();
+        if projectiles.len() == 0 && self.projectiles.holds.is_empty() {
+            self.projectiles.built = true;
+            return;
+        }
+        if self.projectiles.built && matches!(&touched, Touched::Ids(ids) if ids.is_empty()) {
+            return;
+        }
         let ids = self.projectiles.rereads(
-            projectiles.take_touched(),
+            touched,
             projectiles.len(),
-            usize::MAX,
+            PARALLEL_FROM,
             || projectiles.iter().map(|(&id, _)| id).collect(),
         );
         self.projectiles.reread(&ids, |id, names| {
@@ -391,8 +537,10 @@ impl StoreIndex {
         stored_ids: impl FnOnce() -> Vec<u64>,
     ) -> Vec<u64> {
         match touched {
-            Touched::Ids(mut ids) if self.built && ids.len() < stored => {
-                if ids.len() < sort_below {
+            Touched::Ids(mut ids)
+                if self.built && (ids.is_empty() || ids.len() <= stored.saturating_mul(2).max(64)) =>
+            {
+                if ids.len() > 1 && ids.len() < sort_below {
                     ids.sort_unstable();
                     ids.dedup();
                 }
@@ -400,34 +548,138 @@ impl StoreIndex {
             }
             _ => {
                 self.built = true;
-                let ids = stored_ids();
-                let mut gone: Vec<u64> = self
-                    .holds
-                    .keys()
-                    .copied()
-                    .filter(|id| ids.binary_search(id).is_err())
-                    .collect();
-                gone.sort_unstable();
-                for id in gone {
-                    self.replace(id, None);
+                let ids = if stored == 0 {
+                    Vec::new()
+                } else {
+                    stored_ids()
+                };
+                if !self.holds.is_empty() {
+                    let mut gone: Vec<u64> = self
+                        .holds
+                        .keys()
+                        .copied()
+                        .filter(|id| ids.binary_search(id).is_err())
+                        .collect();
+                    gone.sort_unstable();
+                    for id in gone {
+                        self.replace(id, None);
+                    }
                 }
                 ids
             }
         }
     }
 
+    /// Re-read a single listener `id` with `read` using one map entry lookup.
+    fn reread_one(&mut self, id: u64, read: impl FnOnce(u64, &mut Vec<u64>) -> Option<bool>) {
+        let mut names = std::mem::take(&mut self.names);
+        self.reread_into_entry(id, &mut names, |names| read(id, names));
+        names.clear();
+        self.names = names;
+    }
+
     /// Re-read `ids` with `read`, which pushes the ids a stored listener
     /// names (repeats possible) and says whether any expiry reaches it, or
     /// answers `None` for a removed one, and record what changed.
     fn reread(&mut self, ids: &[u64], read: impl Fn(u64, &mut Vec<u64>) -> Option<bool>) {
+        if ids.is_empty() {
+            return;
+        }
         let mut names = std::mem::take(&mut self.names);
         for &id in ids {
-            if let Some(now) = self.change(id, &mut names, |names| read(id, names)) {
-                self.replace(id, now);
-            }
+            self.reread_into_entry(id, &mut names, |names| read(id, names));
         }
         names.clear();
         self.names = names;
+    }
+
+    /// Re-read listener `id` and update `self.holds`, `self.named_by`, and
+    /// `self.every` in a single `self.holds` lookup, without allocating when
+    /// holdings are unchanged or fit inline.
+    fn reread_into_entry(
+        &mut self,
+        id: u64,
+        names: &mut Vec<u64>,
+        read: impl FnOnce(&mut Vec<u64>) -> Option<bool>,
+    ) {
+        names.clear();
+        let every = read(names);
+        normalize_names(names);
+        let new_holds = every.filter(|&every| every || !names.is_empty());
+        match self.holds.entry(id) {
+            Entry::Occupied(mut entry) => {
+                let old = entry.get();
+                if let Some(new_every) = new_holds {
+                    if old.every == new_every && old.names.as_slice() == names.as_slice() {
+                        return;
+                    }
+                    Self::sync_named_by(&mut self.named_by, id, old.names.as_slice(), names);
+                    match (old.every, new_every) {
+                        (true, false) => {
+                            self.every.remove(&id);
+                        }
+                        (false, true) => {
+                            self.every.insert(id);
+                        }
+                        _ => {}
+                    }
+                    let slot = entry.get_mut();
+                    slot.names.assign_sorted_dedup(names);
+                    slot.every = new_every;
+                } else {
+                    Self::sync_named_by(&mut self.named_by, id, old.names.as_slice(), &[]);
+                    if old.every {
+                        self.every.remove(&id);
+                    }
+                    entry.remove();
+                }
+            }
+            Entry::Vacant(entry) => {
+                if let Some(new_every) = new_holds {
+                    for &named in names.iter() {
+                        self.named_by.entry(named).or_default().add(id);
+                    }
+                    if new_every {
+                        self.every.insert(id);
+                    }
+                    entry.insert(Holds {
+                        names: HeldNames::from_sorted_dedup(names),
+                        every: new_every,
+                    });
+                }
+            }
+        }
+    }
+
+    /// Update `named_by` for the symmetric difference of sorted, deduplicated
+    /// `old` and `new` name slices for listener `id`.
+    fn sync_named_by(
+        named_by: &mut LookupMap<u64, SmallIds<2>>,
+        id: u64,
+        mut left: &[u64],
+        mut came: &[u64],
+    ) {
+        loop {
+            match (left.first(), came.first()) {
+                (None, None) => break,
+                (Some(&was), Some(&is)) if was == is => {
+                    left = &left[1..];
+                    came = &came[1..];
+                }
+                (Some(&was), Some(&is)) if was < is => {
+                    Self::unname(named_by, was, id);
+                    left = &left[1..];
+                }
+                (Some(&was), None) => {
+                    Self::unname(named_by, was, id);
+                    left = &left[1..];
+                }
+                (_, Some(&is)) => {
+                    named_by.entry(is).or_default().add(id);
+                    came = &came[1..];
+                }
+            }
+        }
     }
 
     /// [`Self::reread`], on the worker pool when there are many.
@@ -470,12 +722,11 @@ impl StoreIndex {
     ) -> Option<Option<Holds>> {
         names.clear();
         let every = read(names);
-        names.sort_unstable();
-        names.dedup();
+        normalize_names(names);
         let held = self.holds.get(&id);
         let unchanged = match every {
             Some(every) => held.map_or(!every && names.is_empty(), |held| {
-                held.every == every && held.names == *names
+                held.every == every && held.names.as_slice() == names.as_slice()
             }),
             None => held.is_none(),
         };
@@ -483,7 +734,7 @@ impl StoreIndex {
             every
                 .filter(|&every| every || !names.is_empty())
                 .map(|every| Holds {
-                    names: names.clone(),
+                    names: HeldNames::from_sorted_dedup(names),
                     every,
                 })
         })
@@ -494,11 +745,26 @@ impl StoreIndex {
     fn reaching(&self, expired: u64) -> Vec<u64> {
         let mut reaching: Vec<u64> = self.every.iter().copied().collect();
         let every = reaching.len();
-        if let Some(named) = self.named_by.get(&expired) {
+        if !self.named_by.is_empty()
+            && let Some(named) = self.named_by.get(&expired)
+        {
             reaching.extend(named.iter());
         }
-        reaching[every..].sort_unstable();
+        if reaching.len() > every + 1 {
+            reaching[every..].sort_unstable();
+        }
         reaching
+    }
+
+    fn extend_reaching_ids(&self, expired: u64, out: &mut Vec<u64>) {
+        if !self.every.is_empty() {
+            out.extend(self.every.iter().copied());
+        }
+        if !self.named_by.is_empty()
+            && let Some(named) = self.named_by.get(&expired)
+        {
+            out.extend(named.iter());
+        }
     }
 
     /// [`Self::reaching`] onto the end of `reached`, each with `kind`,
@@ -509,11 +775,17 @@ impl StoreIndex {
         kind: ObjectKind,
         reached: &mut Vec<(u64, ObjectKind)>,
     ) {
-        reached.extend(self.every.iter().map(|&id| (id, kind)));
-        if let Some(named) = self.named_by.get(&expired) {
-            let every = reached.len();
+        if !self.every.is_empty() {
+            reached.extend(self.every.iter().map(|&id| (id, kind)));
+        }
+        let named_start = reached.len();
+        if !self.named_by.is_empty()
+            && let Some(named) = self.named_by.get(&expired)
+        {
             reached.extend(named.iter().map(|id| (id, kind)));
-            reached[every..].sort_unstable_by_key(|&(id, _)| id);
+        }
+        if reached.len() > named_start + 1 {
+            reached[named_start..].sort_unstable_by_key(|&(id, _)| id);
         }
     }
 
@@ -535,50 +807,48 @@ impl StoreIndex {
     /// Record that listener `id` holds `now`, changing only the names and
     /// the flag that differ from what it held.
     fn replace(&mut self, id: u64, now: Option<Holds>) {
-        let old = self.holds.get(&id);
-        if old == now.as_ref() {
-            return;
-        }
-        let every = |holds: Option<&Holds>| holds.is_some_and(|holds| holds.every);
-        // Both lists ascend without repeats, so one pass finds the names
-        // that left and the names that came.
-        let (mut left, mut came) = (Holds::names_of(old), Holds::names_of(now.as_ref()));
-        loop {
-            match (left.first(), came.first()) {
-                (None, None) => break,
-                (Some(&was), Some(&is)) if was == is => {
-                    left = &left[1..];
-                    came = &came[1..];
+        match self.holds.entry(id) {
+            Entry::Occupied(mut entry) => {
+                if Some(entry.get()) == now.as_ref() {
+                    return;
                 }
-                (Some(&was), Some(&is)) if was < is => {
-                    Self::unname(&mut self.named_by, was, id);
-                    left = &left[1..];
+                let old = entry.get();
+                Self::sync_named_by(
+                    &mut self.named_by,
+                    id,
+                    old.names.as_slice(),
+                    Holds::names_of(now.as_ref()),
+                );
+                let new_every = now.as_ref().is_some_and(|holds| holds.every);
+                match (old.every, new_every) {
+                    (true, false) => {
+                        self.every.remove(&id);
+                    }
+                    (false, true) => {
+                        self.every.insert(id);
+                    }
+                    _ => {}
                 }
-                (Some(&was), None) => {
-                    Self::unname(&mut self.named_by, was, id);
-                    left = &left[1..];
-                }
-                (_, Some(&is)) => {
-                    self.named_by.entry(is).or_default().add(id);
-                    came = &came[1..];
+                match now {
+                    Some(now) => {
+                        *entry.get_mut() = now;
+                    }
+                    None => {
+                        entry.remove();
+                    }
                 }
             }
-        }
-        match (every(old), every(now.as_ref())) {
-            (true, false) => {
-                self.every.remove(&id);
-            }
-            (false, true) => {
-                self.every.insert(id);
-            }
-            _ => {}
-        }
-        match now {
-            Some(now) => {
-                self.holds.insert(id, now);
-            }
-            None => {
-                self.holds.remove(&id);
+            Entry::Vacant(entry) => {
+                let Some(now) = now else {
+                    return;
+                };
+                for &named in now.names.as_slice() {
+                    self.named_by.entry(named).or_default().add(id);
+                }
+                if now.every {
+                    self.every.insert(id);
+                }
+                entry.insert(now);
             }
         }
     }
@@ -733,7 +1003,7 @@ mod tests {
         docked.mark_live_contact_with(3);
         entities.insert_with_hot_for_test(docked, docked_hot);
         let mut infested = GameEntity::test_default(6, "HTNK", "Russians", 16, 16);
-        infested.parasite.set_eater_for_test(Some(8));
+        infested.parasite_mut().set_eater_for_test(Some(8));
         entities.insert(infested);
         let mut stores = Stores {
             entities,
@@ -760,7 +1030,9 @@ mod tests {
         // A walk over every entity makes it re-read them all.
         for entity in stores.entities.values_mut() {
             entity.clear_capture_manager();
-            entity.parasite.set_eater_for_test(None);
+            if let Some(parasite) = entity.parasite_if_stored_mut() {
+                parasite.set_eater_for_test(None);
+            }
         }
         assert_eq!(reach(&mut index, &mut stores, 3), [3, 5]);
         assert_eq!(reach(&mut index, &mut stores, 4), [1]);
@@ -862,7 +1134,7 @@ mod tests {
         let mut index = StoreIndex::default();
         let holds = |names: &[u64], every| {
             Some(Holds {
-                names: names.to_vec(),
+                names: HeldNames::from_sorted_dedup(names),
                 every,
             })
         };
@@ -899,7 +1171,7 @@ mod tests {
         let mut index = StoreIndex::default();
         let holds = |names: &[u64], every| {
             Some(Holds {
-                names: names.to_vec(),
+                names: HeldNames::from_sorted_dedup(names),
                 every,
             })
         };

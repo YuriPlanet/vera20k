@@ -574,100 +574,134 @@ pub(crate) fn passive_target_acquire(
 /// side, and Phase 1's plan reads and takes that answer.
 const PASSIVE_SCAN: (ScanMission, Option<[i32; 3]>) = (ScanMission::Guard, None);
 
-/// Whether the passive block that [`passive_block_acts`] says acts for
-/// `entity` only stamps, draws and arms: it runs Passive_Target_Acquire, not
-/// an attack-mover's Arrival_Target_Handler; no target is held, so
-/// Retaliate_And_Scan's drop step has none to drop; no Kratos freeze returns
-/// before the scan; and this pass answered the scan, mask 1 around its own
-/// coordinate, with no pick. No answer is made for a `DistributedFire=` type,
-/// whose empty scan still hands off to DistributeFire. The commit takes the
-/// answer ([`PassiveScanWorld::take`]) and makes the writes
-/// ([`commit_empty_passive_scan`]); `world::parallel_ai` plans them.
-pub(in crate::sim::world) fn passive_scan_finds_nothing(
+/// Pre-evaluated passive-scan commit plan built on a Phase 1 worker.
+/// Covers both empty batched scans (no target held, batched scan found nothing)
+/// and held-target timer re-arms (target kept without scanning).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::sim::world) struct PlannedPassiveScan {
+    /// True when the committed mission is Area Guard (selects the Area Guard
+    /// targeting delay rather than the normal targeting delay).
+    pub(in crate::sim::world) area_guard: bool,
+    /// True when the empty scan must clear the retarget-after-stop latch.
+    pub(in crate::sim::world) clears_retarget_after_stop: bool,
+    /// True when the batched empty scan encountered an unblinking disguised
+    /// candidate, requiring fallback if a disguise blink starts earlier in the pass.
+    pub(in crate::sim::world) met_idle_disguise: bool,
+    /// True when the unit already holds a target and only re-arms its passive
+    /// targeting timer; false when consuming an empty batched scan result.
+    pub(in crate::sim::world) requires_held_target: bool,
+    /// True when `requires_held_target` and the target was passively acquired.
+    pub(in crate::sim::world) passively_acquired: bool,
+}
+
+/// Plan a due passive block on a Phase 1 worker without committing any state.
+/// Returns `Some(PlannedPassiveScan)` when the passive block only stamps the
+/// last-scan frame, draws the targeting-delay jitter, re-arms the targeting
+/// timer, and (at most) clears the retarget-after-stop latch.
+#[allow(clippy::too_many_arguments)]
+pub(in crate::sim::world) fn plan_passive_scan(
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    bombs: &crate::sim::bomb::BombList,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    active_wave_links: &ActiveWaveLinks,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&crate::sim::overlay_grid::OverlayGrid>,
+    power_states: &PowerStates,
     entity: &crate::sim::game_entity::GameEntity,
+    mission: crate::sim::mission::MissionCom,
     attack_target: crate::sim::combat::TarCom,
+    passive_scan: PassiveScan,
     scan_batch: super::scan_batch::AdmissionScan<'_>,
     rules: &RuleSet,
-) -> bool {
-    !rules.kratos()
-        && !entity.seldom.mega_mission.is_attack_move()
-        && attack_target.target().is_none()
-        && super::scan_batch::turn_scan_finds_nothing(
-            scan_batch,
-            entity.stable_id(),
-            PASSIVE_SCAN.0,
-            PASSIVE_SCAN.1,
-        )
-}
-
-/// What a planned passive scan's commit asks the block's gate and checks its
-/// answer against: the world [`passive_block_acts`] and [`take_batched_scan`]
-/// read, but for the entity store and the bombs the commit holds.
-pub(in crate::sim::world) struct PassiveScanWorld<'a> {
-    pub(in crate::sim::world) occupancy: &'a OccupancyGrid,
-    pub(in crate::sim::world) voxel_anims: &'a VoxelAnimStore,
-    pub(in crate::sim::world) interner: &'a StringInterner,
-    pub(in crate::sim::world) terrain_objects: &'a TerrainObjectStore,
-    pub(in crate::sim::world) session: &'a ScenarioSession,
-    pub(in crate::sim::world) fog: &'a FogState,
-    pub(in crate::sim::world) alliances: &'a HouseAlliances,
-    pub(in crate::sim::world) active_wave_links: &'a ActiveWaveLinks,
-    pub(in crate::sim::world) teams: &'a dyn TeamRoster,
-    pub(in crate::sim::world) houses: &'a Houses,
-    pub(in crate::sim::world) scan_batch: &'a mut Option<ScanBatch>,
-    pub(in crate::sim::world) terrain: Option<&'a ResolvedTerrainGrid>,
-    pub(in crate::sim::world) overlays: Option<&'a crate::sim::overlay_grid::OverlayGrid>,
-    pub(in crate::sim::world) power_states: &'a PowerStates,
-    pub(in crate::sim::world) planning: &'a PlanningState,
-}
-
-impl PassiveScanWorld<'_> {
-    /// Take `id`'s answer to its passive block's scan as the block's
-    /// Greatest_Threat would ([`take_batched_scan`]); `None` when it no
-    /// longer holds. The answer is taken either way, so a full visit after
-    /// `None` scans live, as the block would have.
-    pub(in crate::sim::world) fn take(
-        &mut self,
-        entities: &EntityStore,
-        bombs: &crate::sim::bomb::BombList,
-        rules: &RuleSet,
-        id: u64,
-    ) -> Option<crate::sim::combat::greatest_threat::ThreatScanOutcome> {
-        take_batched_scan(
-            self.occupancy,
-            entities,
-            bombs,
-            self.voxel_anims,
-            self.interner,
-            self.terrain_objects,
-            self.session,
-            self.fog,
-            self.alliances,
-            self.active_wave_links,
-            self.teams,
-            self.houses,
-            self.scan_batch,
-            self.terrain,
-            self.overlays,
-            self.power_states,
-            ScanCall::Turn,
-            rules,
-            id,
-            PASSIVE_SCAN.0,
-            PASSIVE_SCAN.1,
-        )
+) -> Option<PlannedPassiveScan> {
+    if rules.kratos() || entity.seldom.mega_mission.is_attack_move() {
+        return None;
+    }
+    let area_guard = mission.current().raw() == AREA_GUARD_MISSION;
+    let id = entity.stable_id();
+    match attack_target.target() {
+        None => {
+            let details = super::scan_batch::turn_scan_finds_nothing_details(
+                scan_batch,
+                id,
+                PASSIVE_SCAN.0,
+                PASSIVE_SCAN.1,
+            )?;
+            if !details.fast_key_ok {
+                return None;
+            }
+            Some(PlannedPassiveScan {
+                area_guard,
+                clears_retarget_after_stop: details.foot_wrapper_entered
+                    && entity.seldom.foot_retarget_after_stop.get(),
+                met_idle_disguise: details.met_idle_disguise,
+                requires_held_target: false,
+                passively_acquired: false,
+            })
+        }
+        Some(target) => {
+            if passive_scan.acquired() {
+                let weapon = select_weapon(
+                    entities,
+                    interner,
+                    terrain_objects,
+                    alliances,
+                    terrain,
+                    overlays,
+                    session.binary_frame(),
+                    rules,
+                    id,
+                    Some(target),
+                );
+                let code = fire_subject(
+                    occupancy,
+                    entities,
+                    bombs,
+                    voxel_anims,
+                    interner,
+                    terrain_objects,
+                    session,
+                    fog,
+                    alliances,
+                    active_wave_links,
+                    houses,
+                    terrain,
+                    overlays,
+                    power_states,
+                    rules,
+                    id,
+                    Some(target),
+                    weapon,
+                )?
+                .fire_error(true);
+                if matches!(code, FireError::Cant | FireError::Illegal | FireError::Range) {
+                    return None;
+                }
+            }
+            Some(PlannedPassiveScan {
+                area_guard,
+                clears_retarget_after_stop: false,
+                met_idle_disguise: false,
+                requires_held_target: true,
+                passively_acquired: passive_scan.acquired(),
+            })
+        }
     }
 }
 
 /// The cadence this object's passive scan re-arms its targeting timer with.
 ///
-/// Phobos `TechnoClass_TargetAndEstimateDamage_TargetingDelay` (`0x70982C`,
-/// resumed at `0x70989C`) picks an attack-mover's key first, then Area
-/// Guard's, then the normal one, by the owner's `IsControlledByHuman`
-/// (`0x0050B730`), and a TechnoType's own value overrides the global
-/// (`src/Ext/Techno/Hooks.Targeting.cpp`). Without Phobos the stock
-/// `NormalTargetingDelay=`/`GuardAreaTargetingDelay=` pair stands, as the
-/// written-back delay in `0x0070982E..0x007098B6`.
+/// Under Phobos, picks an attack-mover's key first, then Area Guard's, then
+/// the normal one by whether the owner is human-controlled, with TechnoType
+/// values overriding global `[General]` values. Without Phobos, falls back to
+/// stock `NormalTargetingDelay=` / `GuardAreaTargetingDelay=`.
 pub(in crate::sim::world) fn resolved_targeting_delay(
     entities: &EntityStore,
     interner: &StringInterner,
@@ -702,37 +736,75 @@ pub(in crate::sim::world) fn resolved_targeting_delay(
         .unwrap_or_else(|| general.targeting_delay(kind, human))
 }
 
-/// The passive block's writes when its scan's taken answer picked nothing
-/// ([`passive_scan_finds_nothing`]), drawing from `scenario_rng`, the
-/// object's turn stream: Passive_Target_Acquire's and Retaliate_And_Scan's
-/// stamp of `+0x4FC`, the RandomRanged(0, 2) and the targeting timer
-/// {Frame, delay + draw}, the delay by the committed mission
-/// ([`retaliate_and_scan`]), then the scan's writes to its scanner
-/// ([`Simulation::commit_threat_scan`]: Foot `+0x688`'s clear). Nothing is
-/// assigned or debited, and `+0x50C` stays as it is.
-pub(in crate::sim::world) fn commit_empty_passive_scan(
+/// Commit a worker-planned passive scan directly at `slot` without re-evaluating
+/// the passive acquisition gate or searching `ScanBatch` on the main thread.
+/// When `restore_resting` is true (a steady unit whose mission handler did not
+/// modify its dispatch timer), restores the steady/quiet marks and cached
+/// steady summary so `mark_resting_after_pass` does not need to reload the
+/// cold entity record.
+#[allow(clippy::too_many_arguments)]
+pub(in crate::sim::world) fn commit_planned_passive_scan(
     entities: &mut EntityStore,
     interner: &StringInterner,
     session: &ScenarioSession,
     houses: &Houses,
     scenario_rng: &mut SimRng,
-    outcome: crate::sim::combat::greatest_threat::ThreatScanOutcome,
+    #[cfg(any(test, feature = "test-support"))] scan_batch: &mut Option<ScanBatch>,
+    #[cfg(not(any(test, feature = "test-support")))] _scan_batch: &mut Option<ScanBatch>,
+    planned: PlannedPassiveScan,
+    slot: crate::sim::entity_store::EntitySlot,
     frame: u32,
     rules: &RuleSet,
     id: u64,
+    restore_resting: bool,
 ) {
-    let area_guard = entities
-        .mission(id)
-        .is_some_and(|mission| mission.current().raw() == AREA_GUARD_MISSION);
+    // Save steady metadata before `passive_scan_mut` wakes the slot. Never
+    // restore `QUIET` here: Phase 1 already cleared `QUIET` (and captured
+    // `body_frame_before_process = Some(...)`) for Phase 2/3, so only `STEADY`
+    // and its cached summary may be preserved for next frame's Phase 1.
+    let saved_resting = restore_resting.then(|| {
+        (
+            entities.is_quiet_impossible_at(slot),
+            entities.steady_summary_at(slot),
+        )
+    });
     let draw = scenario_rng.next_range_i32_inclusive(0, 2);
-    let delay =
-        resolved_targeting_delay(entities, interner, session, houses, rules, id, area_guard);
+    entities.focus_slot(slot, id);
+    let delay = resolved_targeting_delay(
+        entities,
+        interner,
+        session,
+        houses,
+        rules,
+        id,
+        planned.area_guard,
+    );
     if let Some(scan) = entities.passive_scan_mut(id) {
         scan.stamp_scan(frame);
         scan.arm_timer(frame, delay.wrapping_add(draw) as u32);
     }
-    let found = Simulation::commit_threat_scan(scenario_rng, entities, id, outcome);
-    debug_assert!(found.is_none(), "a planned passive scan finds nothing");
+    if planned.clears_retarget_after_stop
+        && let Some(entity) = entities.get_mut(id)
+    {
+        entity.seldom.foot_retarget_after_stop.finish_scan(false);
+    }
+    #[cfg(any(test, feature = "test-support"))]
+    if !planned.requires_held_target
+        && let Some(batch) = scan_batch.as_mut()
+    {
+        batch.note_fast_used();
+    }
+    if let Some((quiet_imp, summary)) = saved_resting {
+        entities.publish_resting_marks_at_slot(
+            slot,
+            id,
+            None,
+            true,
+            quiet_imp,
+            false,
+            summary.is_valid().then_some(summary),
+        );
+    }
 }
 
 /// `TechnoClass::PassiveAcquireGate @ 0x00709290`, in native order:
@@ -931,7 +1003,7 @@ pub(super) fn can_acquire_target(
     let Some(entity) = entities.get(id) else {
         return false;
     };
-    if entity.temporal.is_warping_someone() {
+    if entity.temporal().is_warping_someone() {
         return false;
     }
     // Ares7091D6 ->10049F70 returns70927D before the remaining passive gates.
@@ -1759,6 +1831,11 @@ impl<'r> ScanHost for WorldScan<'_, 'r> {
             && let Some(estimated) = self.sim.substrate.entities.estimated_health_mut(target_id)
         {
             estimated.debit(amount);
+            if self.sim.session.binary_frame() & 4 != 0
+                && let Some(batch) = self.sim.scan_batch.as_mut()
+            {
+                batch.note_debited_target(target_id);
+            }
         }
     }
 }

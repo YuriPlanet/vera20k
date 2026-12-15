@@ -859,10 +859,10 @@ fn replay_category_history(
                 let entity = sim
                     .entity_mut_for_test(step["id"].as_u64().unwrap())
                     .unwrap();
-                *entity.seldom.slave = crate::sim::slave_manager::SlaveLink::for_test(
-                    None,
-                    entity.seldom.slave.cargo().to_vec(),
-                );
+                let cargo = entity.seldom.slave.cargo().to_vec();
+                entity.set_slave_for_test(crate::sim::slave_manager::SlaveLink::for_test(
+                    None, cargo,
+                ));
             }
             "reset_selection_mode" => input.type_select_mut().note_successful_selection_mutation(false),
             "object_detach_all" | "object_conceal" => {
@@ -1891,7 +1891,9 @@ fn fixture(inputs: &Inputs, selected: &[u64]) -> (Simulation, RuleSet) {
                 .veterancy
                 .set_raw_for_test(crate::util::native_x87::NativeF32Bits::from_bits(bits));
         }
-        entity.lift.set_swap_active_for_test(actor.locomotor_swap);
+        entity
+            .lift_mut()
+            .set_swap_active_for_test(actor.locomotor_swap);
         if actor.mission_only {
             entity.seldom.mission_only.mark();
         }
@@ -1902,8 +1904,10 @@ fn fixture(inputs: &Inputs, selected: &[u64]) -> (Simulation, RuleSet) {
             );
         }
         if actor.slave {
-            *entity.seldom.slave =
-                crate::sim::slave_manager::SlaveLink::for_test(Some(999), Vec::new());
+            entity.set_slave_for_test(crate::sim::slave_manager::SlaveLink::for_test(
+                Some(999),
+                Vec::new(),
+            ));
         }
         if actor.bunker {
             entity

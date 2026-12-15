@@ -18,6 +18,7 @@
 //!   formation and recruitment in this owner.
 
 use crate::sim::team_script_vm::passes::SimTeamActions;
+use crate::sim::team_script_vm::passes::SimTeamAttack;
 use crate::sim::team_script_vm::passes::SimTeamCoordinateMove;
 use crate::sim::team_script_vm::passes::SimTeamMembership;
 use crate::sim::team_script_vm::passes::TeamRosterVm;
@@ -116,24 +117,29 @@ pub(super) struct CenterSample {
 }
 
 /// `Calc_Center`'s member test (`0x006EB1CD..0x006EB21F`): a live joined
-/// member (or aircraft) in the playfield (`+0x3D5`) counts.
+/// member (or aircraft) in the playfield (`+0x3D5`) counts. `weigh` gives
+/// a counted member's [`CenterSample::doubled`] and
+/// [`CenterSample::naval_transport`]; a member that does not count is not
+/// weighed.
 pub(super) fn center_sample(
     entity: &GameEntity,
     status: HotStatus,
     health: crate::sim::combat::Health,
     initiated: bool,
-    doubled: bool,
-    naval_transport: bool,
     placement_scope_active: bool,
+    weigh: impl FnOnce() -> (bool, bool),
 ) -> Option<CenterSample> {
     (member_is_live_joined(entity, status, health, initiated, placement_scope_active)
         && status.in_playfield())
-    .then(|| CenterSample {
+    .then(|| {
+        let (doubled, naval_transport) = weigh();
+        CenterSample {
             id: entity.stable_id(),
             xy: crate::sim::movement::ground_pose::position_world_xy(&entity.position),
             doubled,
             naval_transport,
-        })
+        }
+    })
 }
 
 /// `Calc_Center`'s arithmetic (`0x006EB225..0x006EB31B`): the mean XY of
@@ -252,6 +258,7 @@ pub(crate) trait SimTeamAi {
         dummy: &'a crate::map::resolved_terrain::SharedCellDummy,
     ) -> super::parallel_team::TeamPrepView<'a>;
 
+    #[cfg(test)]
     fn team_ai(
         &mut self,
         at: usize,
@@ -358,10 +365,17 @@ impl SimTeamAi for Simulation {
         // `ftol([AI] PatrolScan= * 900)`, found once for the pass.
         let patrol_period = rules.general.patrol_scan_frames();
         self.team_script_vm_mut().vm_mut().sync_action3_cache();
-        let mut prep = self.plan_team_patrols(rules, registry, |world, reads| {
-            super::parallel_team::prepare_live_teams(&world.team_prep_view(rules, &dummy), reads)
+        let mut prep = self.team_script_vm_mut().vm_mut().take_pass_prep();
+        self.plan_team_patrols(rules, registry, |world, reads, patrol_scans| {
+            super::parallel_team::prepare_live_teams_into(
+                &world.team_prep_view(rules, &dummy),
+                reads,
+                patrol_scans,
+                &mut prep,
+            );
         });
         self.team_script_vm_mut().vm_mut().teams.watch_turns();
+        let mut entities_clean = self.target_scans_batched();
         let mut first = 0;
         while let Some(at) = prep.next(first, self.team_script_vm().vm()) {
             first = at + 1;
@@ -373,7 +387,7 @@ impl SimTeamAi for Simulation {
             if answer == Some(false) && !crate::sim::live_read_check_enabled() {
                 continue;
             }
-            let Some(team) = self.team_script_vm().vm().teams.get(&team_id) else {
+            let Some(team) = self.team_script_vm().vm().teams.get_by_hint(at, team_id) else {
                 continue;
             };
             let runs_now = || {
@@ -401,7 +415,8 @@ impl SimTeamAi for Simulation {
                 None => runs_now(),
             };
             if runs {
-                self.team_ai(
+                team_ai_in(
+                    self,
                     at,
                     team_id,
                     rules,
@@ -410,11 +425,13 @@ impl SimTeamAi for Simulation {
                     unfilled_team_timeout,
                     patrol_period,
                     &mut prep,
+                    &mut entities_clean,
                 );
             }
         }
         self.team_script_vm_mut().vm_mut().teams.finish_turns();
         self.team_script_vm_mut().vm_mut().sync_action3_cache();
+        self.team_script_vm_mut().vm_mut().restore_pass_prep(prep);
     }
 
     /// What the team pass's precompute reads ([`super::parallel_team`]).
@@ -445,12 +462,15 @@ impl SimTeamAi for Simulation {
             resolved_terrain: self.resolved_terrain(),
             overlays: self.overlay_grid(),
             ares_firestorm: self.ares_firestorm(),
+            bombs: self.bombs(),
+            active_wave_links: self.active_wave_links(),
+            power_states: self.power_states(),
             rules,
             dummy,
         }
     }
 
-    /// `TeamClass::AI @ 0x006E9140` up to its action dispatch.
+    #[cfg(test)]
     fn team_ai(
         &mut self,
         at: usize,
@@ -462,173 +482,19 @@ impl SimTeamAi for Simulation {
         patrol_period: i32,
         prep: &mut super::parallel_team::TeamPassPrep,
     ) {
-        let current_frame = self.session().binary_frame() as i32;
-        // VERA: the teams of a house whose `Forces` a Wasm module claimed
-        // stand as they are until the claim goes (RFC 0001 6i,
-        // `sim::ext_modules::claims`).
-        let Some(team) = self.team_script_vm().vm().teams.get(&team_id) else {
-            return;
-        };
-        if module_claims(
-            self.houses(),
-            self.ext_modules(),
-            team.owner,
-            vera20k_wasm_ext_abi::DOMAIN_FORCES,
-        ) {
-            return;
-        }
-        if let Some(plan) = prep.continuing_patrol(
+        let mut entities_clean = false;
+        team_ai_in(
+            self,
             at,
             team_id,
-            self.team_script_vm().vm(),
-            self.entities(),
-            self.occupancy(),
-            self.raw_cell_occupation(),
-        ) {
-            self.team_script_vm_mut().vm_mut().teams.publish_center(
-                team_id,
-                plan.zone,
-                plan.closest,
-            );
-            return;
-        }
-        // `0x006E9149..0x006E9174`: a suspended team waits out its timer.
-        if team.waits_out_suspension(current_frame) {
-            return;
-        }
-        // Taken for writing only to wake it: a team taken so is one the
-        // teams' index of named objects reads again.
-        if team.suspended
-            && let Some(team) = self.team_script_vm_mut().vm_mut().teams.get_mut(&team_id)
-        {
-            team.suspended = false;
-        }
-        let Some(team) = self.team_script_vm().vm().teams.get(&team_id) else {
-            return;
-        };
-        let center_eligible = !team.altered
-            && !(team.formed && team.under_strength)
-            && !(!team.formed && (team.full_strength || team.forced_active));
-        // `0x006E917B`: a changed membership is recounted; an emptied team
-        // that has been full is destroyed there.
-        if team.altered {
-            match self.team_recalc(team_id, rules, registry, frame_effects) {
-                TeamRecalcOutcome::Alive => {}
-                TeamRecalcOutcome::DestroyedCleanEmpty => return,
-                TeamRecalcOutcome::DestroyedWithEffects => {
-                    prep.invalidate();
-                    return;
-                }
-            }
-        }
-        let Some(team) = self.team_script_vm().vm().teams.get(&team_id) else {
-            return;
-        };
-        if team.formed && team.under_strength {
-            self.team_under_strength_retreat(team_id, rules, registry, frame_effects);
-            prep.invalidate();
-        }
-        let Some(team) = self.team_script_vm().vm().teams.get(&team_id) else {
-            return;
-        };
-        // `0x006E91AD..0x006E91F5`: a full team forms: its members are
-        // initiated when it was reforming, and its script starts over.
-        // Only borrow mutably when forming so `write_stamp` stays intact for
-        // `take_precomputed_center` below.
-        if !team.formed && (team.full_strength || team.forced_active) {
-            let team = self
-                .team_script_vm_mut()
-                .vm_mut()
-                .teams
-                .get_mut(&team_id)
-                .expect("resolved above");
-            team.formed = true;
-            team.has_been_full = true;
-            team.under_strength = false;
-            if team.reforming || team.forced_active {
-                for member in &mut team.members {
-                    member.initiated = true;
-                }
-            }
-            team.cursor = -1;
-            team.advance_pending = true;
-        }
-        let Some(team) = self.team_script_vm().vm().teams.get(&team_id) else {
-            return;
-        };
-        if team.reforming || team.formed || team.zone.is_none() || team.closest_member.is_none() {
-            let is_action_10 = team.current_action(self.team_script_vm().vm()) == 10;
-            if center_eligible
-                && let Some(plan) = prep.take_precomputed_center(
-                    at,
-                    team_id,
-                    is_action_10,
-                    self.team_script_vm().vm(),
-                    self.entities(),
-                    self.occupancy(),
-                    self.raw_cell_occupation(),
-                )
-            {
-                self.team_script_vm_mut().vm_mut().teams.publish_center(
-                    team_id,
-                    plan.zone,
-                    plan.closest,
-                );
-                if plan.patrol_continues {
-                    return;
-                }
-            } else {
-                self.team_calc_center(team_id, rules);
-            }
-        }
-        self.team_recruit_short_entries(team_id, rules, frame_effects, prep);
-
-        let Some(team) = self.team_script_vm().vm().teams.get(&team_id) else {
-            return;
-        };
-        // `0x006E929B..0x006E9339`: an empty team that has been full, or
-        // that could not fill before `DissolveUnfilledTeamDelay=` in a
-        // multiplayer game, is destroyed.
-        if team.dissolves(current_frame, unfilled_team_timeout) {
-            let was_empty = team.members.is_empty();
-            let was_leaving_map = team.leaving_map;
-            // TeamClass::AI @0x006E9140, retail gamemd.exe:6E92D0..6E9320
-            // raises23 while the empty Team still exists for HasOccurred23.
-            let tag_effects = was_leaving_map
-                && self.raise_team_left_map_tags(
-                    TeamTagOrder::Forward,
-                    rules,
-                    registry,
-                    frame_effects,
-                );
-            self.destroy_team(team_id, rules);
-            let had_follow_ups = self.has_call_follow_ups();
-            self.apply_call_follow_ups(rules, frame_effects);
-            if !was_empty || tag_effects || had_follow_ups {
-                prep.invalidate();
-            }
-            return;
-        }
-        // The head member's warp-in (`vt+0x1D8`, Techno `+0x271`).
-        let warping = team
-            .members
-            .first()
-            .and_then(|head| self.entities().get(head.id))
-            .is_some_and(GameEntity::is_warping_in);
-        if !team.formed {
-            self.team_coordinate_move(team_id, rules, registry, frame_effects);
-            return;
-        }
-        if team.reforming || team.under_strength || warping {
-            let regrouped = self.team_regroup(team_id, rules, frame_effects);
-            if let Some(team) = self.team_script_vm_mut().vm_mut().teams.get_mut(&team_id) {
-                team.reforming = !regrouped;
-            }
-            return;
-        }
-        if self.team_step_script_in(team_id, patrol_period, rules, registry, frame_effects) {
-            prep.invalidate();
-        }
+            rules,
+            registry,
+            frame_effects,
+            unfilled_team_timeout,
+            patrol_period,
+            prep,
+            &mut entities_clean,
+        );
     }
 
     /// `0x006E9227..0x006E9299`: a team that recruits
@@ -784,26 +650,42 @@ impl SimTeamAi for Simulation {
         let members = self.team_script_vm_mut().vm_mut().copy_members(team_id);
         let mut regrouped = true;
         for (position, &member) in members.iter().enumerate() {
-            let Some(zone) = self
+            let Some((zone, mut initiated)) = self
                 .team_script_vm()
                 .vm()
                 .teams
                 .get(&team_id)
-                .map(|team| team.zone)
+                .map(|team| (team.zone, team.member_initiated(position, member)))
             else {
                 break;
             };
-            if !self.entities().is_object_alive(member) {
-                continue;
-            }
-            self.team_member_join_up(team_id, position, member, rules);
-            self.apply_call_follow_ups(rules, frame_effects);
-            let Some((entity, core, mission)) = self.entities().get_with_core_and_mission(member)
+            let Some((mut entity, mut core, mut mission)) =
+                self.entities().get_with_core_and_mission(member)
             else {
                 continue;
             };
-            let initiated =
-                team_member_initiated(self.team_script_vm().vm(), team_id, position, member);
+            if !core.status().is_object_alive() {
+                continue;
+            }
+            if member_awaits_join_up(
+                core.status(),
+                core.health(),
+                initiated,
+                self.object_placement_scope_active(),
+            ) {
+                self.team_member_join_up(team_id, position, member, rules);
+                self.apply_call_follow_ups(rules, frame_effects);
+                let Some(joined) = self.entities().get_with_core_and_mission(member) else {
+                    continue;
+                };
+                (entity, core, mission) = joined;
+                initiated = team_member_initiated(
+                    self.team_script_vm().vm(),
+                    team_id,
+                    position,
+                    member,
+                );
+            }
             if !member_is_live_joined(
                 entity,
                 core.status(),
@@ -1071,6 +953,613 @@ impl SimTeamAi for Simulation {
     }
 }
 
+fn team_ai_in(
+    sim: &mut Simulation,
+    at: usize,
+    team_id: u64,
+    rules: &RuleSet,
+    registry: Option<&OverlayTypeRegistry>,
+    frame_effects: &mut FrameEffects<'_>,
+    unfilled_team_timeout: Option<i32>,
+    patrol_period: i32,
+    prep: &mut super::parallel_team::TeamPassPrep,
+    entities_clean: &mut bool,
+) {
+    let current_frame = sim.session().binary_frame() as i32;
+    let Some(team) = sim.team_script_vm().vm().teams.get_by_hint(at, team_id) else {
+        return;
+    };
+    if module_claims(
+        sim.houses(),
+        sim.ext_modules(),
+        team.owner,
+        vera20k_wasm_ext_abi::DOMAIN_FORCES,
+    ) {
+        return;
+    }
+    if let Some(plan) = prep.pass_plan(
+        at,
+        team_id,
+        sim.team_script_vm().vm(),
+        sim.entities(),
+        sim.occupancy(),
+        sim.raw_cell_occupation(),
+        sim.session().binary_frame(),
+        *entities_clean,
+    ) {
+        continue_planned(
+            sim,
+            at,
+            team_id,
+            plan,
+            prep,
+            entities_clean,
+            rules,
+            registry,
+            frame_effects,
+        );
+        return;
+    }
+    if team.waits_out_suspension(current_frame) {
+        return;
+    }
+    if team.suspended
+        && let Some(team) = sim.team_script_vm_mut().vm_mut().teams.get_mut(&team_id)
+    {
+        team.suspended = false;
+    }
+    let Some(team) = sim.team_script_vm().vm().teams.get_by_hint(at, team_id) else {
+        return;
+    };
+    let center_eligible = !team.altered
+        && !(team.formed && team.under_strength)
+        && !(!team.formed && (team.full_strength || team.forced_active));
+    if team.altered {
+        match sim.team_recalc(team_id, rules, registry, frame_effects) {
+            TeamRecalcOutcome::Alive => {}
+            TeamRecalcOutcome::DestroyedCleanEmpty => return,
+            TeamRecalcOutcome::DestroyedWithEffects => {
+                *entities_clean = false;
+                prep.invalidate();
+                return;
+            }
+        }
+    }
+    let Some(team) = sim.team_script_vm().vm().teams.get_by_hint(at, team_id) else {
+        return;
+    };
+    if team.formed && team.under_strength {
+        *entities_clean = false;
+        sim.team_under_strength_retreat(team_id, rules, registry, frame_effects);
+        prep.invalidate();
+    }
+    let Some(team) = sim.team_script_vm().vm().teams.get_by_hint(at, team_id) else {
+        return;
+    };
+    if !team.formed && (team.full_strength || team.forced_active) {
+        let team = sim
+            .team_script_vm_mut()
+            .vm_mut()
+            .teams
+            .get_mut(&team_id)
+            .expect("resolved above");
+        team.formed = true;
+        team.has_been_full = true;
+        team.under_strength = false;
+        if team.reforming || team.forced_active {
+            for member in &mut team.members {
+                member.initiated = true;
+            }
+        }
+        team.cursor = -1;
+        team.advance_pending = true;
+    }
+    let Some(team) = sim.team_script_vm().vm().teams.get_by_hint(at, team_id) else {
+        return;
+    };
+    if team.reforming || team.formed || team.zone.is_none() || team.closest_member.is_none() {
+        let is_action_10 = team.current_action(sim.team_script_vm().vm()) == 10;
+        if center_eligible
+            && let Some(plan) = prep.take_precomputed_center(
+                at,
+                team_id,
+                is_action_10,
+                sim.team_script_vm().vm(),
+                sim.entities(),
+                sim.occupancy(),
+                sim.raw_cell_occupation(),
+            )
+        {
+            if !plan.center_unchanged {
+                sim.team_script_vm_mut()
+                    .vm_mut()
+                    .teams
+                    .publish_center_by_hint(at, team_id, plan.zone, plan.closest);
+            }
+        } else {
+            sim.team_calc_center(team_id, rules);
+        }
+    }
+    let recruits = sim
+        .team_script_vm()
+        .vm()
+        .teams
+        .get_by_hint(at, team_id)
+        .is_some_and(|team| {
+            team_recruits(sim.session(), sim.team_script_vm().vm(), sim.houses(), team)
+        });
+    if recruits {
+        *entities_clean = false;
+        sim.team_recruit_short_entries(team_id, rules, frame_effects, prep);
+    }
+
+    let Some(team) = sim.team_script_vm().vm().teams.get_by_hint(at, team_id) else {
+        return;
+    };
+    if team.dissolves(current_frame, unfilled_team_timeout) {
+        let was_empty = team.members.is_empty();
+        let was_leaving_map = team.leaving_map;
+        let tag_effects = was_leaving_map
+            && sim.raise_team_left_map_tags(
+                TeamTagOrder::Forward,
+                rules,
+                registry,
+                frame_effects,
+            );
+        sim.destroy_team(team_id, rules);
+        let had_follow_ups = sim.has_call_follow_ups();
+        sim.apply_call_follow_ups(rules, frame_effects);
+        if !was_empty || tag_effects || had_follow_ups {
+            *entities_clean = false;
+            prep.invalidate();
+        }
+        return;
+    }
+    let warping = team
+        .members
+        .first()
+        .and_then(|head| sim.entities().get(head.id))
+        .is_some_and(GameEntity::is_warping_in);
+    if !team.formed {
+        *entities_clean = false;
+        sim.team_coordinate_move(team_id, rules, registry, frame_effects);
+        return;
+    }
+    if team.reforming || team.under_strength || warping {
+        *entities_clean = false;
+        let regrouped = sim.team_regroup(team_id, rules, frame_effects);
+        if let Some(team) = sim.team_script_vm_mut().vm_mut().teams.get_mut(&team_id) {
+            team.reforming = !regrouped;
+        }
+        return;
+    }
+    *entities_clean = false;
+    if sim.team_step_script_in(team_id, patrol_period, rules, registry, frame_effects) {
+        prep.invalidate();
+    }
+}
+
+/// Apply a precomputed steady or per-member order delta plan for `team_id`.
+fn continue_planned(
+    sim: &mut Simulation,
+    at: usize,
+    team_id: u64,
+    plan: super::parallel_team::CenterPlan,
+    prep: &super::parallel_team::TeamPassPrep,
+    entities_clean: &mut bool,
+    rules: &RuleSet,
+    registry: Option<&OverlayTypeRegistry>,
+    frame_effects: &mut FrameEffects<'_>,
+) {
+    use super::parallel_team::{OrderPlan, Steady};
+
+    if !plan.center_unchanged {
+        sim.team_script_vm_mut()
+            .vm_mut()
+            .teams
+            .publish_center_by_hint(at, team_id, plan.zone, plan.closest);
+    }
+    match plan.steady {
+        Steady::Holds => return,
+        Steady::Check(check) => {
+            debug_assert_planned_leader(sim, team_id, check.leader, rules);
+            let target = TeamTarget::Object(check.target);
+            let planned = prep.planned_refusal_with_clean(
+                check,
+                sim.entities(),
+                sim.houses(),
+                sim.house_alliances(),
+                sim.resolved_terrain(),
+                sim.overlay_grid(),
+                sim.active_wave_links(),
+                *entities_clean,
+            );
+            debug_assert!(
+                !crate::sim::live_read_check_enabled()
+                    || planned.is_none_or(|refuses| {
+                        refuses
+                            == sim
+                                .effective_shared_cell_dummy()
+                                .detached(|| sim.team_leader_refuses(check.leader, target, rules))
+                    }),
+                "team {team_id}'s planned legality answer for {} changed",
+                check.target
+            );
+            let refuses =
+                planned.unwrap_or_else(|| sim.team_leader_refuses(check.leader, target, rules));
+            if refuses
+                && let Some(team) = sim.team_script_vm_mut().vm_mut().teams.get_mut(&team_id)
+            {
+                team.retarget = true;
+            }
+            return;
+        }
+        Steady::Scan { leader } => {
+            debug_assert_planned_leader(sim, team_id, leader, rules);
+            let same_target = match plan.orders {
+                OrderPlan::PatrolAttackScan { same_target, .. } => Some(same_target),
+                _ => None,
+            };
+            run_planned_patrol_scan(
+                sim,
+                at,
+                team_id,
+                leader,
+                same_target,
+                prep,
+                entities_clean,
+                rules,
+                registry,
+                frame_effects,
+            );
+            return;
+        }
+        Steady::No => {}
+    }
+    match plan.orders {
+        OrderPlan::None => {}
+        OrderPlan::Move(move_plan) => {
+            if move_plan.assign_waypoint {
+                sim.team_assign_mission_target(team_id, Some(move_plan.focus.target_kind()), rules);
+                if sim.has_call_follow_ups() {
+                    *entities_clean = false;
+                    sim.apply_call_follow_ups(rules, frame_effects);
+                }
+            }
+            apply_move_plan(
+                sim,
+                team_id,
+                move_plan,
+                prep,
+                entities_clean,
+                rules,
+                registry,
+                frame_effects,
+            );
+        }
+        OrderPlan::Attack(attack_plan) => {
+            apply_attack_plan(
+                sim,
+                team_id,
+                attack_plan,
+                prep,
+                entities_clean,
+                rules,
+                frame_effects,
+            );
+        }
+        OrderPlan::PatrolMoveScan {
+            leader,
+            fallback_move,
+        } => {
+            debug_assert_planned_leader(sim, team_id, leader, rules);
+            if fallback_move.assign_waypoint {
+                sim.team_assign_mission_target(
+                    team_id,
+                    Some(fallback_move.focus.target_kind()),
+                    rules,
+                );
+                if sim.has_call_follow_ups() {
+                    *entities_clean = false;
+                    sim.apply_call_follow_ups(rules, frame_effects);
+                }
+            }
+            let scanned_assigned = sim.team_patrol_scan(
+                team_id,
+                leader,
+                fallback_move.focus,
+                rules,
+                registry,
+                frame_effects,
+            );
+            // Patrol threat scans may update scanner/target state in EntityStore
+            // even when no reassignment occurs.
+            *entities_clean = false;
+            if scanned_assigned {
+                sim.team_patrol_orders(team_id, rules, registry, frame_effects);
+            } else {
+                apply_move_plan(
+                    sim,
+                    team_id,
+                    fallback_move,
+                    prep,
+                    entities_clean,
+                    rules,
+                    registry,
+                    frame_effects,
+                );
+            }
+        }
+        OrderPlan::PatrolAttackScan {
+            leader,
+            same_target,
+        } => {
+            debug_assert_planned_leader(sim, team_id, leader, rules);
+            run_planned_patrol_scan(
+                sim,
+                at,
+                team_id,
+                leader,
+                Some(same_target),
+                prep,
+                entities_clean,
+                rules,
+                registry,
+                frame_effects,
+            );
+        }
+    }
+}
+
+fn apply_move_plan(
+    sim: &mut Simulation,
+    team_id: u64,
+    plan: super::parallel_team::MovePlan,
+    prep: &super::parallel_team::TeamPassPrep,
+    entities_clean: &mut bool,
+    rules: &RuleSet,
+    registry: Option<&OverlayTypeRegistry>,
+    frame_effects: &mut FrameEffects<'_>,
+) {
+    use super::parallel_team::MemberOp;
+    use crate::sim::mission::MissionType;
+
+    let ops = prep.member_ops(plan.ops);
+    let mut finished = plan.can_finish;
+    if !ops.is_empty() {
+        *entities_clean = false;
+        for &op in ops {
+            match op {
+                MemberOp::MoveIdle { member } => {
+                    sim.team_member_set_destination(member, None, rules);
+                    sim.apply_call_follow_ups(rules, frame_effects);
+                    crate::sim::world::enter_idle_mode(
+                        sim,
+                        member,
+                        rules,
+                        registry,
+                        frame_effects,
+                    );
+                    if sim
+                        .entities()
+                        .get(member)
+                        .is_some_and(|entity| entity.navigation.nav_com().is_some())
+                    {
+                        finished = false;
+                    }
+                }
+                MemberOp::MoveSend {
+                    member,
+                    need_move_mission,
+                } => {
+                    if need_move_mission {
+                        sim.team_member_queue_mission(member, MissionType::Move, rules);
+                        sim.team_member_commence(member, rules);
+                    }
+                    if sim
+                        .entities()
+                        .get(member)
+                        .is_some_and(|entity| entity.navigation.nav_com().is_none())
+                    {
+                        sim.team_member_set_destination(member, Some(plan.focus), rules);
+                        sim.apply_call_follow_ups(rules, frame_effects);
+                    }
+                }
+                MemberOp::AttackAssignTarget { .. } | MemberOp::AttackBreakAndAssign { .. } => {
+                    unreachable!("attack op in move plan");
+                }
+            }
+        }
+    }
+    if finished
+        && let Some(team) = sim.team_script_vm_mut().vm_mut().teams.get_mut(&team_id)
+        && team.formed
+    {
+        team.advance_pending = true;
+    }
+}
+
+fn apply_attack_plan(
+    sim: &mut Simulation,
+    team_id: u64,
+    plan: super::parallel_team::AttackPlan,
+    prep: &super::parallel_team::TeamPassPrep,
+    entities_clean: &mut bool,
+    rules: &RuleSet,
+    frame_effects: &mut FrameEffects<'_>,
+) {
+    use super::parallel_team::MemberOp;
+    use crate::sim::mission::MissionType;
+
+    if let Some(check) = plan.check {
+        debug_assert_planned_leader(sim, team_id, check.leader, rules);
+        let check_target = TeamTarget::Object(check.target);
+        let planned = prep.planned_refusal_with_clean(
+            check,
+            sim.entities(),
+            sim.houses(),
+            sim.house_alliances(),
+            sim.resolved_terrain(),
+            sim.overlay_grid(),
+            sim.active_wave_links(),
+            *entities_clean,
+        );
+        debug_assert!(
+            !crate::sim::live_read_check_enabled()
+                || planned.is_none_or(|refuses| {
+                    refuses
+                        == sim
+                            .effective_shared_cell_dummy()
+                            .detached(|| sim.team_leader_refuses(check.leader, check_target, rules))
+                }),
+            "team {team_id}'s planned legality answer for {} changed",
+            check.target
+        );
+        let refuses =
+            planned.unwrap_or_else(|| sim.team_leader_refuses(check.leader, check_target, rules));
+        if refuses
+            && let Some(team) = sim.team_script_vm_mut().vm_mut().teams.get_mut(&team_id)
+        {
+            team.retarget = true;
+        }
+    }
+    let ops = prep.member_ops(plan.ops);
+    if ops.is_empty() {
+        return;
+    }
+    *entities_clean = false;
+    let target = TeamTarget::Object(plan.target);
+    for &op in ops {
+        match op {
+            MemberOp::AttackAssignTarget { member } => {
+                sim.team_member_assign_target(member, target, rules);
+                sim.apply_call_follow_ups(rules, frame_effects);
+            }
+            MemberOp::AttackBreakAndAssign { member } => {
+                sim.transmit_object_message_to_contact(
+                    member,
+                    crate::sim::radio::RadioMessage::Break,
+                    rules,
+                );
+                sim.team_member_queue_mission(member, MissionType::Attack, rules);
+                sim.team_member_clear_target(member, rules);
+                sim.apply_call_follow_ups(rules, frame_effects);
+                sim.team_member_set_destination(member, None, rules);
+                sim.apply_call_follow_ups(rules, frame_effects);
+                if sim.entities().get(member).is_some()
+                    && sim.entities().attack_target_of(member).is_none()
+                {
+                    sim.team_member_assign_target(member, target, rules);
+                    sim.apply_call_follow_ups(rules, frame_effects);
+                }
+            }
+            MemberOp::MoveIdle { .. } | MemberOp::MoveSend { .. } => {
+                unreachable!("move op in attack plan");
+            }
+        }
+    }
+}
+
+/// The plan holds while the team and its members stand as they did, so
+/// its leader is the one the script would pick now.
+fn debug_assert_planned_leader(sim: &Simulation, team_id: u64, leader: u64, rules: &RuleSet) {
+    debug_assert!(
+        !crate::sim::live_read_check_enabled()
+            || team_leader(
+                sim.object_placement_scope_depth(),
+                sim.entities(),
+                sim.interner(),
+                sim.team_script_vm().vm(),
+                team_id,
+                rules,
+            ) == Some(leader),
+        "team {team_id}'s planned leader {leader} is no longer its leader"
+    );
+}
+
+/// Script action 16's scan by the planned `leader`, and the orders after a
+/// scan that makes a new mission target. When an engaged patrol's scan picks
+/// the exact same target it already holds as both mission target and focus,
+/// reuse the precomputed attack plan without reassigning or re-walking members.
+fn run_planned_patrol_scan(
+    sim: &mut Simulation,
+    at: usize,
+    team_id: u64,
+    leader: u64,
+    same_target_attack: Option<super::parallel_team::AttackPlan>,
+    prep: &super::parallel_team::TeamPassPrep,
+    entities_clean: &mut bool,
+    rules: &RuleSet,
+    registry: Option<&OverlayTypeRegistry>,
+    frame_effects: &mut FrameEffects<'_>,
+) {
+    let vm = sim.team_script_vm().vm();
+    let Some(waypoint) = vm
+        .teams
+        .get_by_hint(at, team_id)
+        .and_then(|team| script_action_at(vm.definitions.script(team.script_id), team.cursor))
+        .map(|action| action.argument)
+    else {
+        return;
+    };
+    let waypoint_target = super::actions::canonical_team_cell(
+        sim.resolved_terrain(),
+        sim.session().waypoint_cell(waypoint).unwrap_or((0, 0)),
+    );
+    if let Some(attack_plan) = same_target_attack {
+        let threat = sim.direct_greatest_threat(
+            rules,
+            registry,
+            leader,
+            crate::sim::combat::ScanMission::Guard,
+        );
+        // Threat scans may write scanner/target state in EntityStore.
+        *entities_clean = false;
+        let expected = TeamTarget::Object(attack_plan.target);
+        if threat == Some(crate::sim::combat::TargetKind::Entity(attack_plan.target))
+            && sim
+                .team_script_vm()
+                .vm()
+                .teams
+                .get_by_hint(at, team_id)
+                .is_some_and(|team| {
+                    team.mission_target == Some(expected) && team.focus == Some(expected)
+                })
+        {
+            apply_attack_plan(
+                sim,
+                team_id,
+                attack_plan,
+                prep,
+                entities_clean,
+                rules,
+                frame_effects,
+            );
+            return;
+        }
+        sim.team_assign_mission_target(
+            team_id,
+            threat.map(TeamTarget::from).map(TeamTarget::target_kind),
+            rules,
+        );
+        sim.apply_call_follow_ups(rules, frame_effects);
+        sim.team_patrol_orders(team_id, rules, registry, frame_effects);
+        return;
+    }
+    let scanned_assigned = sim.team_patrol_scan(
+        team_id,
+        leader,
+        waypoint_target,
+        rules,
+        registry,
+        frame_effects,
+    );
+    *entities_clean = false;
+    if scanned_assigned {
+        sim.team_patrol_orders(team_id, rules, registry, frame_effects);
+    }
+}
+
 /// The frames between a team's own turns ([`Simulation::team_ai_pass`]):
 /// `None`, every frame as natively, unless target scans are batched.
 pub(super) fn team_update_period(scans_batched: bool) -> Option<u32> {
@@ -1312,19 +1801,26 @@ pub(super) fn compute_team_center_readonly(
             focus,
         )
     });
+    let placement_scope_active = object_placement_scope_active(object_placement_scope_depth);
     let samples = team.members.iter().filter_map(|member| {
         let (entity, core) = entities.get_with_core(member.id)?;
-        let naval_transport = interner
-            .object_type(entity.type_ref(), rules)
-            .is_some_and(|object| object.passengers > 0 && object.naval);
         center_sample(
             entity,
             core.status(),
             core.health(),
             member.initiated,
-            guard_slower && guard_slower_weight(interner, type_tech_levels, entity, rules),
-            naval_transport,
-            object_placement_scope_active(object_placement_scope_depth),
+            placement_scope_active,
+            || {
+                // One type lookup serves both weights.
+                interner
+                    .object_type(entity.type_ref(), rules)
+                    .map_or((false, false), |object| {
+                        (
+                            guard_slower && guard_slower_weight(type_tech_levels, object),
+                            object.passengers > 0 && object.naval,
+                        )
+                    })
+            },
         )
     });
     let head = team.members.first().map(|member| member.id);
@@ -1443,25 +1939,19 @@ pub(crate) fn team_calc_center(
 /// `0x0070E140` returns NULL only for index -1 and otherwise the address
 /// of a weapon slot (`0x007177C0`/`0x007177E0`), so an unarmed member is
 /// weighted by those three tests alone.
-fn guard_slower_weight(
-    interner: &StringInterner,
+pub(super) fn guard_slower_weight(
     type_tech_levels: &TypeTechLevels,
-    entity: &GameEntity,
-    rules: &RuleSet,
+    object: &crate::rules::object_type::ObjectType,
 ) -> bool {
-    interner
-        .object_type(entity.type_ref(), rules)
-        .is_some_and(|object| {
-            type_tech_levels.get(object) == -1
-                || object.deploys_into.is_some()
-                || crate::util::fixed_math::ra2_speed_to_leptons_per_frame(object.speed) <= 13
-        })
+    type_tech_levels.get(object) == -1
+        || object.deploys_into.is_some()
+        || crate::util::fixed_math::ra2_speed_to_leptons_per_frame(object.speed) <= 13
 }
 
 /// `vt+0x1AC Can_Enter_Cell(cell, -1, -1, NULL, 1)` is not "move ok"
 /// (non-zero) for `member`, by its class's own answer
 /// ([`Simulation::mover_can_enter`]). An answer VERA cannot read admits.
-fn team_member_refuses_cell(
+pub(super) fn team_member_refuses_cell(
     playfield_bounds: Option<PlayfieldBounds>,
     object_placement_scope_depth: u32,
     occupancy: &OccupancyGrid,

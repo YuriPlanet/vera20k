@@ -12,7 +12,6 @@ use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
-use crate::sim::movement::foot_coordinate::foot_navigation_coordinate;
 use crate::sim::movement::foot_mark::foot_mark_put;
 use crate::sim::movement::foot_mark::foot_mark_remove;
 use crate::sim::movement::mech::mech_crush_ahead;
@@ -135,7 +134,7 @@ pub(crate) fn finish_walk_navigation(
         // Foot+4C may supply a retained head or Tube exit after PerCell;
         // the physical XYZ alone is not the navigation coordinate owner.
         let current =
-            foot_navigation_coordinate(&substrate.entities, resolved_terrain.as_ref(), id)?;
+            super::foot_coordinate::navigation_coordinate(actor, resolved_terrain.as_ref())?;
         let position = if loco.active_kind() == crate::rules::locomotor_type::LocomotorKind::Mech {
             // 5B12FF tests the physical cell before the Foot's navigation Z.
             ground_pose::position_world_coord(&actor.position)
@@ -354,48 +353,95 @@ impl Simulation {
             rules,
             registry,
         );
-        let Some(e) = self.substrate.entities.get_mut(id) else {
-            return Ok(false);
+        let (mech, deferred_followers) = {
+            let Some((e, status)) = self.substrate.entities.get_mut_with_status(id) else {
+                return Ok(false);
+            };
+            let head = e
+                .locomotor
+                .as_ref()
+                .and_then(|l| l.step_head())
+                .unwrap_or(head);
+            super::path_markers::consume_walk_path_replay(e.navigation.path_replay_mut());
+            // Update position at the completed head; only split the borrow when a
+            // parasite eater or open-topped riders must follow before updating height.
+            let changed = ground_pose::position_world_coord(&e.position) != head;
+            e.position.put_location(head);
+            let eater = (changed && rules.parasite_follows_set_location())
+                .then(|| e.parasite().eater())
+                .flatten();
+            let has_passengers = changed
+                && e.passenger_role()
+                    .cargo()
+                    .is_some_and(|cargo| !cargo.passengers().is_empty());
+            if eater.is_some() || has_passengers {
+                (false, Some((head, eater, has_passengers)))
+            } else {
+                e.navigation
+                    .path_replay_mut()
+                    .rebase((e.position.rx() as i16, e.position.ry() as i16));
+                let on_bridge = status.on_bridge();
+                e.position.set_height(
+                    on_bridge,
+                    0,
+                    self.map.resolved_terrain.as_ref(),
+                    self.map.path_grid.as_deref(),
+                );
+                e.navigation.path_runtime_mut().clear_blockage();
+                let mech = e.locomotor.as_ref().is_some_and(|l| {
+                    l.active_kind() == crate::rules::locomotor_type::LocomotorKind::Mech
+                });
+                if !mech {
+                    let (sub_x, sub_y) = (e.position.sub_x(), e.position.sub_y());
+                    e.seldom.sub_cell.hold_offset(sub_x, sub_y);
+                }
+                (mech, None)
+            }
         };
-        let head = e
-            .locomotor
-            .as_ref()
-            .and_then(|l| l.step_head())
-            .unwrap_or(head);
-        super::path_markers::consume_walk_path_replay(e.navigation.path_replay_mut());
-        //75BDC0: SetLocation (vt+0x1B4) at the completed head.
-        ground_pose::foot_set_location(
-            &mut self.substrate.entities,
-            id,
-            head,
-            rules,
-            &self.interner,
-        );
-        let Some((e, status)) = self.substrate.entities.get_mut_with_status(id) else {
-            return Ok(false);
+        let mech = if let Some((head, eater, has_passengers)) = deferred_followers {
+            if let Some(eater) = eater {
+                ground_pose::foot_set_location(
+                    &mut self.substrate.entities,
+                    eater,
+                    head,
+                    rules,
+                    &self.interner,
+                );
+            }
+            if has_passengers {
+                crate::sim::passenger::open_topped_riders_follow(
+                    &mut self.substrate.entities,
+                    id,
+                    rules,
+                    &self.interner,
+                );
+            }
+            let Some((e, status)) = self.substrate.entities.get_mut_with_status(id) else {
+                return Ok(false);
+            };
+            e.navigation
+                .path_replay_mut()
+                .rebase((e.position.rx() as i16, e.position.ry() as i16));
+            let on_bridge = status.on_bridge();
+            e.position.set_height(
+                on_bridge,
+                0,
+                self.map.resolved_terrain.as_ref(),
+                self.map.path_grid.as_deref(),
+            );
+            e.navigation.path_runtime_mut().clear_blockage();
+            let mech = e
+                .locomotor
+                .as_ref()
+                .is_some_and(|l| l.active_kind() == crate::rules::locomotor_type::LocomotorKind::Mech);
+            if !mech {
+                let (sub_x, sub_y) = (e.position.sub_x(), e.position.sub_y());
+                e.seldom.sub_cell.hold_offset(sub_x, sub_y);
+            }
+            mech
+        } else {
+            mech
         };
-        e.navigation
-            .path_replay_mut()
-            .rebase((e.position.rx() as i16, e.position.ry() as i16));
-        //Infantry+1CC=5F5FA0; marked is already false, so the SetHeight0
-        //receiver samples current ground+OnBridge without nested Mark calls.
-        let on_bridge = status.on_bridge();
-        e.position.set_height(
-            on_bridge,
-            0,
-            self.map.resolved_terrain.as_ref(),
-            self.map.path_grid.as_deref(),
-        );
-        //75BE11 clears only the paid-step latch before head retirement/PerCell.
-        e.navigation.path_runtime_mut().clear_blockage();
-        let mech = e
-            .locomotor
-            .as_ref()
-            .is_some_and(|l| l.active_kind() == crate::rules::locomotor_type::LocomotorKind::Mech);
-        if !mech {
-            let (sub_x, sub_y) = (e.position.sub_x(), e.position.sub_y());
-            e.seldom.sub_cell.hold_offset(sub_x, sub_y);
-        }
         //75BE18: FindSubCellDest(null) retires the head, clearing its raw
         //bits and marking the Foot's own.
         walk_find_sub_cell_dest(
@@ -419,13 +465,17 @@ impl Simulation {
             entity_id: id,
             cause,
         })?;
-        self.apply_call_follow_ups(rules, effects);
+        if !self.substrate.call_follow_ups.is_empty() {
+            self.apply_call_follow_ups(rules, effects);
+        }
         //75BE20..75BE2F calls Foot4D3710(0.0) for the -1 path head BEFORE
         //PerCell can conceal a boarding passenger and skip the finish suffix.
         //An intermediate head retains its fraction. Native execution controls:
         //tools/spatial_oracle/foot_speed_owner.walk_arrival.json (Steam gamemd).
-        if let Some(e) = self.substrate.entities.get_mut(id)
-            && e.navigation.path_replay().remaining_directions().is_empty()
+        if let Some(e) = self
+            .substrate
+            .entities
+            .get_mut_if(id, |e| e.navigation.path_replay().remaining_directions().is_empty())
         {
             e.foot_speed
                 .set_speed_fraction(crate::util::fixed_math::SIM_ZERO);
@@ -461,7 +511,9 @@ impl Simulation {
                 id,
                 rules,
             );
-            self.apply_call_follow_ups(rules, effects);
+            if !self.substrate.call_follow_ups.is_empty() {
+                self.apply_call_follow_ups(rules, effects);
+            }
             finished.map_err(|cause| crate::sim::world::FrameAdvanceError {
                 tick: self.session.tick(),
                 binary_frame: self.session.binary_frame(),
@@ -518,7 +570,9 @@ impl Simulation {
                 id,
                 rules,
             );
-            self.apply_call_follow_ups(rules, effects);
+            if !self.substrate.call_follow_ups.is_empty() {
+                self.apply_call_follow_ups(rules, effects);
+            }
             finished.map_err(|cause| crate::sim::world::FrameAdvanceError {
                 tick: self.session.tick(),
                 binary_frame: self.session.binary_frame(),
@@ -548,7 +602,11 @@ impl Simulation {
         );
         //75BF77 follows the final Mark(PUT). The earlier post-PerCell exits
         //jump to75C1F1 and must retain the byte on a surviving object.
-        if let Some(e) = self.substrate.entities.get_mut(id) {
+        if let Some(e) = self
+            .substrate
+            .entities
+            .get_mut_if(id, |e| e.navigation.path_runtime().scold_latch_raw() != 0)
+        {
             e.navigation.path_runtime_mut().clear_scold_latch();
         }
         Ok(changed)

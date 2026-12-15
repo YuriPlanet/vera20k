@@ -615,7 +615,7 @@ fn paid_moon_amcv_on_concrete_wall_sinks_alive_then_cleans_up() {
                 hot.health().current() > 0 && hot.status().is_object_alive(),
                 "AMCV took C4 instead of living sink"
             );
-            entity.sinking.is_active()
+            entity.sinking().is_active()
         },
     );
     let sim = scene.sim();

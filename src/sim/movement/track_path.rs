@@ -185,7 +185,7 @@ fn teleporter_unit(interner: &StringInterner, entity: &GameEntity, rules: &RuleS
 /// (`+0x6E0`) unless a Magnetron holds it (`+0x2B0`, `0x00741AC3`).
 fn deployment_refuses_destination(actor: &GameEntity) -> bool {
     match actor.mission_leaf.as_unit() {
-        Some(leaf) if leaf.deployed() != 0 => actor.lift.source().is_none(),
+        Some(leaf) if leaf.deployed() != 0 => actor.lift().source().is_none(),
         _ => actor.is_deployed(),
     }
 }
@@ -2532,8 +2532,8 @@ pub(crate) fn unit_teleporter_arm(
     };
     if !teleporter_unit(&*interner, actor, rules)
         || actor.chrono_warp_latch()
-        || actor.lift.source().is_some()
-        || actor.lift.swap_active()
+        || actor.lift().source().is_some()
+        || actor.lift().swap_active()
     {
         return false;
     }
@@ -2929,7 +2929,7 @@ fn unit_factory_exit_arm(
         return FactoryExitArm::Passes;
     }
     // game.exe's arm (`0x00706601..0x007066E4`) has no Magnetron test.
-    if !rules.ra2() && actor.lift.source().is_some() {
+    if !rules.ra2() && actor.lift().source().is_some() {
         crate::sim::radio::transmit_object_message_to_contact(
             &mut *substrate,
             interner,

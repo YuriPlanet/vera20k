@@ -664,7 +664,9 @@ fn unit_body_counter_matches_original_foot_cadence() {
                     flags[2].as_u64().unwrap() != 0,
                 );
             }
-            entity.lift.set_swap_active_for_test(flag("locomotor_swap"));
+            entity
+                .lift_mut()
+                .set_swap_active_for_test(flag("locomotor_swap"));
             // BeingWarpedOut (`+0x270`) through a Temporal chain's head,
             // WarpingIn (`+0x271`) through the teleport's warp-in.
             if flag("warp_out") {
@@ -778,7 +780,9 @@ fn foot_body_counter_matches_original_concrete_classes() {
         };
         let mut body_frame_counter = crate::sim::animation::BodyFrameCounter::default();
         body_frame_counter.set_for_test(integer("counter", 0) as u32);
-        entity.lift.set_swap_active_for_test(flag("locomotor_swap"));
+        entity
+            .lift_mut()
+            .set_swap_active_for_test(flag("locomotor_swap"));
         if flag("warp_out") {
             entity.set_temporal_for_test(
                 &mut status,

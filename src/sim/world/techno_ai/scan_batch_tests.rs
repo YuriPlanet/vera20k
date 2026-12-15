@@ -612,9 +612,8 @@ fn guard_range_pick_beyond_weapon_range_reuses_batched_scan_while_unmoved() {
     // Negative control: Hunt picks beyond weapon range by design
     // (`check_range == false`), so a rearming Foot Hunt scan still reuses its
     // out-of-range batched pick even if the pick moves further away.
-    sim.plan_team_patrols(&rules, None, |_, reads| {
-        let answer = reads.unwrap().direct(scanner, ScanMission::Hunt);
-        ((), PatrolScans(answer.into_iter().collect()))
+    sim.plan_team_patrols(&rules, None, |_, reads, scans| {
+        scans.push_answer_for_test(reads.unwrap().direct(scanner, ScanMission::Hunt));
     });
     sim.substrate
         .entities

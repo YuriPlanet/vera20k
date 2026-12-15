@@ -66,6 +66,8 @@ pub(crate) trait SimTeamAttack {
         rules: &RuleSet,
         frame_effects: &mut FrameEffects<'_>,
     );
+
+    fn team_leader_refuses(&self, leader: u64, target: TeamTarget, rules: &RuleSet) -> bool;
 }
 
 impl SimTeamAttack for Simulation {
@@ -536,26 +538,7 @@ impl SimTeamAttack for Simulation {
         // game.exe's Coordinate_Attack (`0x006B9BB0`) has no such check.
         if check_attack
             && let (Some(leader), Some(target)) = (leader, focus)
-            && selected_weapon_fire_error(
-                self.occupancy(),
-                self.entities(),
-                self.bombs(),
-                self.voxel_anims(),
-                self.interner(),
-                self.terrain_objects(),
-                self.session(),
-                self.fog(),
-                self.house_alliances(),
-                self.active_wave_links(),
-                self.houses(),
-                self.resolved_terrain(),
-                self.overlay_grid(),
-                self.power_states(),
-                rules,
-                leader,
-                target.target_kind(),
-                true,
-            ) == FireError::Illegal
+            && self.team_leader_refuses(leader, target, rules)
             && let Some(team) = self.team_script_vm_mut().vm_mut().teams.get_mut(&team_id)
         {
             team.retarget = true;
@@ -627,6 +610,9 @@ impl SimTeamAttack for Simulation {
                     busy |= droppod && status.in_limbo();
                     continue;
                 }
+                // Whether the member holds a target, as read with it; an
+                // order given below reads it again.
+                let mut aimed = core.attack_target().target().is_some();
                 let infiltrates = action == 15
                     && entity.category() == EntityCategory::Infantry
                     && self
@@ -641,6 +627,7 @@ impl SimTeamAttack for Simulation {
                         continue;
                     };
                     entity = capturing;
+                    aimed = self.entities().attack_target_of(member).is_some();
                 } else if ![
                     MissionType::Attack,
                     MissionType::Enter,
@@ -664,8 +651,9 @@ impl SimTeamAttack for Simulation {
                         continue;
                     };
                     entity = attacking;
+                    aimed = self.entities().attack_target_of(member).is_some();
                 }
-                if self.entities().attack_target_of(member).is_none() {
+                if !aimed {
                     self.team_member_assign_target(member, target, rules);
                     self.apply_call_follow_ups(rules, frame_effects);
                     let Some(aimed) = self.entities().get(member) else {
@@ -694,6 +682,33 @@ impl SimTeamAttack for Simulation {
         self.team_script_vm_mut()
             .vm_mut()
             .restore_member_ids(members);
+    }
+
+    /// The leader check of [`Self::team_coordinate_attack`]: the fire check
+    /// of `target`, with the weapon `leader` would select and the range
+    /// test, answers [`FireError::Illegal`]. A steady team's update asks it
+    /// apart from the routine (`team_ai::continue_steady`).
+    fn team_leader_refuses(&self, leader: u64, target: TeamTarget, rules: &RuleSet) -> bool {
+        selected_weapon_fire_error(
+            self.occupancy(),
+            self.entities(),
+            self.bombs(),
+            self.voxel_anims(),
+            self.interner(),
+            self.terrain_objects(),
+            self.session(),
+            self.fog(),
+            self.house_alliances(),
+            self.active_wave_links(),
+            self.houses(),
+            self.resolved_terrain(),
+            self.overlay_grid(),
+            self.power_states(),
+            rules,
+            leader,
+            target.target_kind(),
+            true,
+        ) == FireError::Illegal
     }
 }
 
@@ -739,7 +754,7 @@ fn team_waypoint_blocker(
 /// (`0x006ECA11..0x006ECA3E`),59 (`0x006ECAF6..0x006ECB1A`) and46
 /// (`0x006EE396..0x006EE3BC`) walk the members from the first and stop
 /// attacking only then.
-fn team_out_of_ammo(
+pub(in crate::sim::team_script_vm) fn team_out_of_ammo(
     entities: &EntityStore,
     interner: &StringInterner,
     teams: &TeamScriptVm,

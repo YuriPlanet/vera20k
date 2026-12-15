@@ -1355,8 +1355,12 @@ struct PathTotals {
     /// Passes that left any registration for a later one.
     left_out_passes: u64,
     peak_left_out: u32,
-    /// Urgency-2 re-paths stopped at their limit.
+    /// Re-paths stopped at their limit with no route.
     capped: u64,
+    /// Bounded searches that answered with a partial corridor route.
+    partial: u64,
+    /// Fresh searches stopped with no route and handed back to the Foot.
+    handed_back: u64,
     steps: u64,
     /// The most cells one pass's searches expanded, and one search.
     peak_steps: u64,
@@ -1375,6 +1379,8 @@ impl PathTotals {
         self.left_out_passes += u64::from(pass.left_out > 0);
         self.peak_left_out = self.peak_left_out.max(pass.left_out);
         self.capped += u64::from(pass.capped);
+        self.partial += u64::from(pass.partial);
+        self.handed_back += u64::from(pass.handed_back);
         self.steps += pass.steps;
         self.peak_steps = self.peak_steps.max(pass.steps);
         self.peak_search = self.peak_search.max(pass.largest_search);
@@ -1893,8 +1899,8 @@ pub fn run(argv: impl Iterator<Item = String>) -> Result<(), String> {
     if paths.passes > 0 {
         println!(
             "path_batch passes={} waiting={} answered={} left_out={} left_out_passes={} \
-             peak_left_out={} capped={} steps={} peak_steps={} peak_search={} \
-             urgency2_steps={} urgency1_steps={} peak_pass_ms={:.2}",
+             peak_left_out={} capped={} partial={} handed_back={} steps={} peak_steps={} \
+             peak_search={} urgency2_steps={} urgency1_steps={} peak_pass_ms={:.2}",
             paths.passes,
             paths.waiting,
             paths.answered,
@@ -1902,6 +1908,8 @@ pub fn run(argv: impl Iterator<Item = String>) -> Result<(), String> {
             paths.left_out_passes,
             paths.peak_left_out,
             paths.capped,
+            paths.partial,
+            paths.handed_back,
             paths.steps,
             paths.peak_steps,
             paths.peak_search,

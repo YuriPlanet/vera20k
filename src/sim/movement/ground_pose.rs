@@ -332,15 +332,21 @@ pub(crate) fn foot_set_location(
     let changed = position_world_coord(&entity.position) != coord;
     entity.position.put_location(coord);
     if changed {
-        // Ares 3.0 FootClass_SetLocation_Parasite (1005CA50, hook 0x4DB87E),
-        // ahead of the riders: the parasite eating this Foot takes the new
-        // Location through its own SetLocation.
-        if rules.parasite_follows_set_location()
-            && let Some(eater) = entities.get(id).and_then(|victim| victim.parasite.eater())
-        {
+        let eater = rules
+            .parasite_follows_set_location()
+            .then(|| entity.parasite().eater())
+            .flatten();
+        let has_passengers = entity
+            .passenger_role()
+            .cargo()
+            .is_some_and(|cargo| !cargo.passengers().is_empty());
+        // A parasite eating this unit follows its updated position before riders.
+        if let Some(eater) = eater {
             foot_set_location(entities, eater, coord, rules, interner);
         }
-        crate::sim::passenger::open_topped_riders_follow(entities, id, rules, interner);
+        if has_passengers {
+            crate::sim::passenger::open_topped_riders_follow(entities, id, rules, interner);
+        }
     }
 }
 

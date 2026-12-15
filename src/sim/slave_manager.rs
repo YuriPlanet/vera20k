@@ -425,6 +425,10 @@ impl SlaveLink {
         self.owner
     }
 
+    pub(crate) fn set_owner(&mut self, owner: Option<u64>) {
+        self.owner = owner;
+    }
+
     /// The Storage levels the slave carries, in the order it cut them.
     pub fn cargo(&self) -> &[CargoBale] {
         &self.cargo
@@ -609,7 +613,7 @@ impl SlaveManagerPlan<'_> {
     /// keeps its node ([`SlaveManager::new`]).
     pub(crate) fn add_slave(&mut self, entities: &mut EntityStore, slave: Option<u64>) {
         if let Some(entity) = slave.and_then(|slave| entities.get_mut(slave)) {
-            entity.seldom.slave.owner = Some(self.master);
+            entity.set_slave_owner(Some(self.master));
         }
         self.slaves.push(slave);
     }
@@ -2656,7 +2660,7 @@ fn adopt_regrown_slave(
     // node's state are written.
     limbo_slave(&mut substrate.call_follow_ups, slave);
     if let Some(entity) = substrate.entities.get_mut(slave) {
-        entity.seldom.slave.owner = Some(master);
+        entity.set_slave_owner(Some(master));
     }
     node.state = SlaveState::Ready;
     node.timer.start(Simulation::now_frame(session), 0);
@@ -2940,7 +2944,7 @@ impl Simulation {
         let Some(master) = substrate
             .entities
             .get(slave)
-            .and_then(|entity| entity.seldom.slave.owner)
+            .and_then(|entity| entity.seldom.slave.owner())
         else {
             return;
         };
@@ -2959,7 +2963,7 @@ impl Simulation {
             }
         });
         if let Some(entity) = substrate.entities.get_mut(slave) {
-            entity.seldom.slave.owner = None;
+            entity.set_slave_owner(None);
         }
     }
 
@@ -3030,7 +3034,7 @@ impl Simulation {
             let Some((entity, status)) = self.substrate.entities.get_mut_with_status(slave) else {
                 continue;
             };
-            entity.seldom.slave.owner = None;
+            entity.set_slave_owner(None);
             if status.in_limbo() {
                 self.slave_dies_inside(slave, killer, rules, frame_effects);
                 continue;
@@ -3135,7 +3139,7 @@ impl Simulation {
             if let Some(slave) = node.slave.take()
                 && let Some(entity) = self.substrate.entities.get_mut(slave)
             {
-                entity.seldom.slave.owner = None;
+                entity.set_slave_owner(None);
             }
             node.state = SlaveState::Dead;
             node.timer.start(now, manager.regen_rate);
@@ -3242,7 +3246,7 @@ impl Simulation {
         self.free_slaves(to, None, None, rules, registry, frame_effects);
         for slave in manager.slaves() {
             if let Some(entity) = self.substrate.entities.get_mut(slave) {
-                entity.seldom.slave.owner = Some(to);
+                entity.set_slave_owner(Some(to));
             }
         }
         self.substrate.install_slave_manager_record(to, manager);

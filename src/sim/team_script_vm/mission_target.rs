@@ -36,20 +36,28 @@ pub fn team_assign_mission_target(
         return;
     };
     let old = team.mission_target;
-    // The walk reads a copy: a member's join or move can change the list.
-    let members = teams.copy_members(team_id);
+    // A non-cell reassignment to the exact target already held as both mission
+    // target and focus changes neither member orders nor team state.
+    if !matches!(target, Some(TeamTarget::Cell { .. })) && old == target && team.focus == target {
+        return;
+    }
+    let release_old = old.filter(|old| {
+        !target.is_some_and(|new| {
+            NavTargetRef::from(old.target_kind())
+                .same_pointer(new.target_kind().into(), resolved_terrain)
+        })
+    });
+    let mut members = if release_old.is_some() {
+        Some(teams.copy_members(team_id))
+    } else {
+        None
+    };
     'walk: {
-        if let Some(old) = old
-            && !target.is_some_and(|new| {
-                NavTargetRef::from(old.target_kind())
-                    .same_pointer(new.target_kind().into(), resolved_terrain)
-            })
-        {
-            for &member in &members {
+        if let (Some(old), Some(members_slice)) = (release_old, members.as_deref()) {
+            for &member in members_slice {
                 let Some(entity) = entities.get(member) else {
                     continue;
                 };
-                //6E907B/6E9080 compare the retained allocation, not XYZ.
                 let aimed = entities.attack_target_of(member).is_some_and(|attack| {
                     NavTargetRef::from(attack)
                         .same_pointer(old.target_kind().into(), resolved_terrain)
@@ -110,7 +118,6 @@ pub fn team_assign_mission_target(
         let Some(team) = teams.teams.get_mut(&team_id) else {
             break 'walk;
         };
-        //6E90D3 reloads the old pointer after the member setters return.
         if team.focus.is_none()
             || team
                 .focus
@@ -124,8 +131,6 @@ pub fn team_assign_mission_target(
         }
         team.mission_target = target;
         if let Some(cell @ TeamTarget::Cell { x, y }) = target {
-            //6E90FD -> Map578540 reads the retained Cell, even when the
-            //new/old pointers matched. It does not restamp Map's Dummy.
             let in_playfield = resolved_terrain.map_or_else(
                 || {
                     crate::sim::cell_rect::cell_is_in_playfield_height_aware(
@@ -146,8 +151,14 @@ pub fn team_assign_mission_target(
                 },
             );
             team.leaving_map = !in_playfield;
+            // On the playfield the byte stays clear until an infantry
+            // member's next turn there sets it again. No member is woken for
+            // that: a pure post-movement plan carries the write
+            // (`parallel_fire::PostTurnPlan::PureInfantry`), and a sleeping
+            // infantryman's counted visit makes it (`world::idle_sleep`).
             if !in_playfield {
-                for &member in &members {
+                let members_slice = members.get_or_insert_with(|| teams.copy_members(team_id));
+                for &member in members_slice.iter() {
                     team_member_set_destination(
                         &*entities,
                         &mut *call_follow_ups,
@@ -164,15 +175,12 @@ pub fn team_assign_mission_target(
                         rules,
                     );
                 }
-            } else {
-                // Every visit of an infantry member in the playfield sets the
-                // byte again (`InfantryClass::AI @ 0x0051BE3E`); a sleeping
-                // one must take that visit (`world::idle_sleep`).
-                crate::sim::teams::team_members_wake(entities, &members);
             }
         }
     }
-    teams.restore_member_ids(members);
+    if let Some(members) = members {
+        teams.restore_member_ids(members);
+    }
 }
 
 /// FireAt's FireOnce team branch (`0x006FF905..0x006FF91C`): release
@@ -277,12 +285,8 @@ pub(crate) fn team_scan_limit(
         None,
         rules,
     );
-    let members: Vec<u64> = teams
-        .teams
-        .get(&team_id)
-        .map(|team| team.members().collect())
-        .unwrap_or_default();
-    for member in members {
+    let members = teams.copy_members(team_id);
+    for &member in &members {
         team_member_clear_target(
             &*entities,
             &mut *call_follow_ups,
@@ -299,4 +303,5 @@ pub(crate) fn team_scan_limit(
         );
         crate::sim::teams::team_member_stopped_cannot_fire(entities, member);
     }
+    teams.restore_member_ids(members);
 }

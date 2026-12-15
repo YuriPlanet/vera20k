@@ -53,6 +53,23 @@ impl<T: Copy> SearchTable<T> {
         self.written[index / 64] >> (index % 64) & 1 != 0
     }
 
+    /// [`Self::contains`] of `left`, `left + 1` and `left + 2` as bits 0, 1
+    /// and 2: one A* closed-list row of three neighbours. All three indices
+    /// must lie in the table. One word load answers unless the three
+    /// straddle a word boundary, which takes the next word too.
+    #[inline(always)]
+    pub(super) fn triple_closed(&self, left: usize) -> u8 {
+        let word = left / 64;
+        let bit = left % 64;
+        let low = self.written[word] >> bit;
+        let bits = if bit <= 61 {
+            low
+        } else {
+            low | (self.written[word + 1] << (64 - bit))
+        };
+        (bits & 0b111) as u8
+    }
+
     /// The running search's entry at `index`, if it wrote one.
     #[inline]
     pub(super) fn get(&self, index: usize) -> Option<T> {
@@ -103,6 +120,30 @@ mod tests {
         assert!((0..64).all(|index| !table.contains(index)));
         table.begin(200, 0);
         assert!((0..200).all(|index| !table.contains(index)));
+    }
+
+    /// Every run of three, the ones straddling a word boundary included,
+    /// reads as its three single tests do.
+    #[test]
+    fn a_run_of_three_reads_as_its_three_tests_across_word_boundaries() {
+        const LEN: usize = 64 * 40 + 5;
+        let mut table = SearchTable::default();
+        table.begin(LEN, 0u8);
+        // Every word gets its own pattern, so the straddling runs meet
+        // every combination of bits on both sides of a boundary.
+        let mut state = 0x9E37_79B9_u32;
+        for index in 0..LEN {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            if state >> 29 & 1 != 0 {
+                table.set(index, 1);
+            }
+        }
+        for left in 0..LEN - 2 {
+            let expected = (0..3).fold(0u8, |bits, offset| {
+                bits | u8::from(table.contains(left + offset)) << offset
+            });
+            assert_eq!(table.triple_closed(left), expected, "{left}");
+        }
     }
 
     /// A search clears only the words the last one wrote, and a table built

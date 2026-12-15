@@ -52,6 +52,7 @@ mod mission_handlers;
 mod scan_batch;
 mod target_scan;
 pub(in crate::sim::world) use mission_handlers::SteadyHandler;
+pub(in crate::sim::world) use mission_handlers::area_guard_rate_epilogue;
 pub(crate) use mission_handlers::dispatch_foot_mission;
 pub use mission_handlers::enter_idle_mode;
 pub(crate) use mission_handlers::foot_enter_idle_mode_selection;
@@ -68,7 +69,7 @@ pub(super) use target_scan::passive_block_acts;
 pub(crate) use target_scan::passive_target_acquire;
 pub(crate) use target_scan::scan as retaliate_and_scan;
 pub(super) use target_scan::{
-    PassiveScanWorld, commit_empty_passive_scan, passive_scan_finds_nothing,
+    PlannedPassiveScan, commit_planned_passive_scan, plan_passive_scan,
 };
 pub(crate) use target_scan::{can_fire_at, weapon_at_index};
 
@@ -792,10 +793,36 @@ impl Simulation {
                 impact,
             );
         }
-        outcome.bridge_state_changed |= self.commit_logic_projectile_detonations(
+        self.finish_logic_bullet(
+            id,
+            &result.detonations,
+            Vec::new(),
+            terminal,
+            rules,
+            ctx,
+            &mut outcome,
+        );
+        outcome
+    }
+
+    /// The end of every Bullet slot once its flight is stepped: the
+    /// detonations commit while the bullet is still registered, then a
+    /// detonated or expired (`terminal`) bullet retires.
+    fn finish_logic_bullet(
+        &mut self,
+        id: u64,
+        detonations: &[crate::sim::projectile::ProjectileDetonation],
+        prepared_areas: Vec<Option<crate::sim::combat::combat_aoe::PreparedArea>>,
+        terminal: bool,
+        rules: &RuleSet,
+        ctx: &mut ObjectAiCtx<'_>,
+        outcome: &mut ObjectAiOutcome,
+    ) {
+        outcome.bridge_state_changed |= self.commit_logic_projectile_detonations_with_areas(
             rules,
             ctx.overlay_registry,
-            &result.detonations,
+            detonations,
+            prepared_areas,
             &mut ctx.effects,
         );
         if terminal {
@@ -805,6 +832,34 @@ impl Simulation {
             );
             debug_assert!(retired);
         }
+    }
+
+    /// One Bullet slot whose flight a parallel worker already stepped to a
+    /// detonation or expiry: store the stepped bullet, then end the slot as
+    /// [`Self::visit_logic_bullet`] does, without flying the bullet again.
+    /// The caller checks first that the stored bullet is still the one the
+    /// worker read.
+    pub(super) fn commit_prepared_logic_bullet(
+        &mut self,
+        id: u64,
+        prepared: crate::sim::combat::parallel_bullets::PreparedBulletTurn,
+        rules: &RuleSet,
+        ctx: &mut ObjectAiCtx<'_>,
+    ) -> ObjectAiOutcome {
+        let _area = crate::sim::frame_profile::area(crate::sim::frame_profile::phase::BULLETS);
+        let mut outcome = ObjectAiOutcome::visited();
+        let (updated, detonations, prepared_areas) = prepared.into_commit();
+        self.projectiles.commit_pure_flight(id, updated);
+        // A prepared turn always detonated or expired.
+        self.finish_logic_bullet(
+            id,
+            &detonations,
+            prepared_areas,
+            true,
+            rules,
+            ctx,
+            &mut outcome,
+        );
         outcome
     }
 
@@ -865,7 +920,7 @@ impl Simulation {
                 self.substrate
                     .entities
                     .get(owner)
-                    .and_then(|entity| entity.lift.target())
+                    .and_then(|entity| entity.lift().target())
                     .map(|target| (owner, target))
             })
             .flatten();
@@ -893,7 +948,7 @@ impl Simulation {
                     .substrate
                     .entities
                     .get(owner)
-                    .is_some_and(|entity| entity.lift.target() == Some(target))
+                    .is_some_and(|entity| entity.lift().target() == Some(target))
             {
                 self.release_locomotor(owner, true, rules, ctx.overlay_registry, &mut ctx.effects);
             }
@@ -2282,7 +2337,7 @@ pub(crate) use scan_batch::finish_batched_scans;
 pub(in crate::sim::world) use scan_batch::install_scan_answers;
 pub(crate) use scan_batch::note_disguise_blink_started;
 pub(in crate::sim::world) use scan_batch::release_batched_scan_pick;
-pub use scan_batch::{PatrolReads, PatrolScans};
+pub use scan_batch::{PatrolReads, PatrolScanSlot, PatrolScans};
 pub use target_scan::engage_check;
 pub(crate) use target_scan::greatest_threat_represented;
 pub use target_scan::selected_weapon_fire_error;

@@ -271,23 +271,113 @@ impl<'a> Refinement<'a> {
     /// on the coarse route. A blocker exemption or a deck cell alone cannot
     /// certify the next stretch.
     #[inline]
-    pub(super) fn reached(&self, node: &AStarNode) -> bool {
-        !node.on_bridge
-            && node.deferred == 0
-            && distance((node.x, node.y), self.goal) <= self.threshold
-            && self
-                .gate
-                .marked_level0
-                .contains(&self.gate.level0_zones.zone_at(node.x, node.y))
+    pub(super) fn reached_at(
+        &self,
+        node: &AStarNode,
+        cell_idx: usize,
+        flat_zones: Option<&[super::ZoneId]>,
+    ) -> bool {
+        if node.on_bridge()
+            || node.deferred != 0
+            || distance((node.x, node.y), self.goal) > self.threshold
+        {
+            return false;
+        }
+        let zone = match flat_zones {
+            Some(zones) => zones[cell_idx],
+            None => self.gate.level0_zones.zone_at(node.x, node.y),
+        };
+        self.gate.marked_level0.contains(&zone)
     }
 
     /// A detour may run backwards for a whole queue before turning
     /// towards the goal. In that case plan the complete trip, so a partial
     /// result cannot keep sending the unit back into the same dead end.
     pub(super) fn advances(&self, path: &[LayeredPathStep]) -> bool {
-        path.get(usize::from(self.window)).is_none_or(|step| {
-            distance((step.rx, step.ry), self.goal) < self.threshold + self.window
-        })
+        advances(path, self.goal, self.window, self.threshold + self.window)
+    }
+}
+
+/// Whether a stretch ends its first queue of `window` directions nearer the
+/// goal than `trip`, the start's distance from it. A shorter stretch does.
+fn advances(path: &[LayeredPathStep], goal: Point, window: u16, trip: u16) -> bool {
+    path.get(usize::from(window))
+        .is_none_or(|step| distance((step.rx, step.ry), goal) < trip)
+}
+
+/// The fewest cells nearer the goal a stretch must end for a search
+/// stopped at its limit to answer with it.
+pub(super) const PARTIAL_PROGRESS: u16 = 4;
+
+/// Where a corridor search that is stopped at its expansion limit can end
+/// its answer. Of the cells the search has expanded, it keeps the one
+/// nearest the goal that a refined window could also end on: on the
+/// ground, not a boundary entry, and on the coarse route. The unit drives
+/// that stretch and plans again as it runs out, as after a refined window.
+pub(super) struct Partial<'a> {
+    gate: HierarchyGate<'a>,
+    start: Point,
+    goal: Point,
+    window: u16,
+    /// The best node so far, with its distance from the goal.
+    best: Option<(u16, AStarNode)>,
+}
+
+impl<'a> Partial<'a> {
+    pub(super) fn new(gate: HierarchyGate<'a>, start: Point, goal: Point, window: u16) -> Self {
+        Self {
+            gate,
+            start,
+            goal,
+            window,
+            best: None,
+        }
+    }
+
+    /// Consider a node as the search expands it. The nearer one wins, then
+    /// the one reached at a lower cost; between equal nodes the first stays.
+    #[inline]
+    pub(super) fn settle_at(
+        &mut self,
+        node: &AStarNode,
+        cell_idx: usize,
+        flat_zones: Option<&[super::ZoneId]>,
+    ) {
+        if node.on_bridge() || node.deferred != 0 {
+            return;
+        }
+        let near = distance((node.x, node.y), self.goal);
+        if self
+            .best
+            .is_some_and(|(best, kept)| near > best || (near == best && node.g_cost >= kept.g_cost))
+        {
+            return;
+        }
+        let zone = match flat_zones {
+            Some(zones) => zones[cell_idx],
+            None => self.gate.level0_zones.zone_at(node.x, node.y),
+        };
+        if self.gate.marked_level0.contains(&zone) {
+            self.best = Some((near, *node));
+        }
+    }
+
+    /// The node the answer ends at: the best one, when it lies at least
+    /// [`PARTIAL_PROGRESS`] cells nearer the goal than the start.
+    pub(super) fn end(&self) -> Option<AStarNode> {
+        let (near, node) = self.best?;
+        (distance(self.start, self.goal).saturating_sub(near) >= PARTIAL_PROGRESS).then_some(node)
+    }
+
+    /// Whether the stretch to [`Self::end`] keeps heading for the goal, as
+    /// a refined window must.
+    pub(super) fn advances(&self, path: &[LayeredPathStep]) -> bool {
+        advances(
+            path,
+            self.goal,
+            self.window,
+            distance(self.start, self.goal),
+        )
     }
 }
 

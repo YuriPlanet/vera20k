@@ -111,7 +111,7 @@ fn a_tanks_turn_and_a_load_store_no_building_state() {
     for tank in [tank, &loaded_tank] {
         assert!(!tank.building.is_stored());
         assert!(!tank.building_art.is_stored());
-        assert!(!tank.damage_fires.is_stored());
+        assert!(!tank.damage_fires_is_stored());
         assert!(!tank.seldom.crate_multipliers.is_stored());
         assert!(!tank.phobos_attach_effects_is_stored());
     }
@@ -336,5 +336,126 @@ fn an_idle_turn_hands_its_object_out_only_on_a_due_timer() {
         writing_turns[0] <= 6 && writing_turns[1] <= 6,
         "turns of 60 that handed the object out (tank, plant): {writing_turns:?}, \
          hand-outs {handed_out:?}"
+    );
+}
+
+/// Phase 1 local visual ticks, held-target passive scans, targeted AreaGuard
+/// cadence, and Phase 4b parallel stepping of mid-pass appended muzzle anims
+/// must match full serial Phase 1 bit-for-bit and stay identical across worker
+/// thread counts.
+#[test]
+fn phase1_local_ticks_held_target_scan_and_phase4b_appended_anims_match_serial() {
+    use crate::sim::combat::TargetKind;
+    use crate::sim::mission::{MissionId, MissionType};
+
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[AnimTypes]\n0=MUZFLASH\n\
+         [MUZFLASH]\nLoopCount=1\nRate=450\n\
+         [Warheads]\n0=AP\n\
+         [AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         [Projectiles]\n0=Cannon\n\
+         [Cannon]\nSpeed=40\n\
+         [Weapons]\n0=105mm\n\
+         [105mm]\nDamage=15\nROF=18\nRange=6\nProjectile=Cannon\nWarhead=AP\nSpeed=40\nAnim=MUZFLASH\n\
+         [VehicleTypes]\n0=MTNK\n\
+         [InfantryTypes]\n0=E1\n\
+         [BuildingTypes]\n0=GAPOWR\n\
+         [GAPOWR]\nStrength=750\nArmor=wood\nFoundation=2x2\nPower=100\n\
+         [MTNK]\nStrength=400\nArmor=heavy\nSpeed=6\nROT=5\nTurret=yes\nPrimary=105mm\n\
+         SpeedType=Track\nMovementZone=Normal\nLocomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\n\
+         [E1]\nStrength=150\nArmor=none\nSpeed=4\nPrimary=105mm\n\
+         Locomotor={4A582744-9839-11D1-B709-00A024DDAFD1}\n",
+    ))
+    .expect("parse rules");
+
+    let run = |sleep: bool, threads: usize| {
+        let pool = crate::sim::parallel::worker_pool()
+            .num_threads(threads)
+            .build()
+            .expect("worker pool");
+        pool.install(|| {
+            let mut sim = rival_arena(&rules, 0xD7_01);
+            resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
+            sim.session_mut_for_test()
+                .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Skirmish);
+            for (house, cell) in [("Americans", 2u16), ("Russians", 24u16)] {
+                sim.spawn_object("GAPOWR", house, cell, cell, 0, &rules)
+                    .expect("spawn plant");
+            }
+            sim.separate_turn_streams(true);
+            sim.sleep_idle_objects(sleep);
+            let mut allies = Vec::new();
+            let mut soviets = Vec::new();
+            for n in 0..6u16 {
+                let kind = if n < 4 { "MTNK" } else { "E1" };
+                allies.push(
+                    sim.spawn_object(kind, "Americans", 8 + n, 9, 0, &rules)
+                        .expect("spawn ally"),
+                );
+                soviets.push(
+                    sim.spawn_object(kind, "Russians", 8 + n, 13, 0, &rules)
+                        .expect("spawn soviet"),
+                );
+            }
+            for (i, (&a, &s)) in allies.iter().zip(&soviets).enumerate() {
+                sim.substrate
+                    .entities
+                    .attack_target_mut_for_test(a)
+                    .expect("ally")
+                    .set_for_test(Some(TargetKind::Entity(s)));
+                sim.substrate
+                    .entities
+                    .attack_target_mut_for_test(s)
+                    .expect("soviet")
+                    .set_for_test(Some(TargetKind::Entity(a)));
+                if i % 2 == 0 {
+                    sim.substrate
+                        .entities
+                        .passive_scan_mut_for_test(a)
+                        .expect("scan")
+                        .set_passively_acquired_target_for_test(true);
+                    sim.substrate
+                        .entities
+                        .flashing_mut_for_test(a)
+                        .expect("flashing")
+                        .start(6);
+                } else {
+                    sim.substrate
+                        .entities
+                        .mission_mut(a)
+                        .expect("mission")
+                        .set_current_for_test(MissionId::from_known(MissionType::AreaGuard), 0);
+                }
+            }
+            let mut hashes = Vec::with_capacity(90);
+            for _ in 0..90 {
+                sim.advance_app_frame(
+                    &[],
+                    &rules,
+                    33,
+                    crate::sim::world::TickLane::Ordinary,
+                    &mut crate::sim::world::FrameEffects::default(),
+                )
+                .expect("advance frame");
+                hashes.push(sim.state_hash());
+            }
+            (hashes, sim.steady_ai_visits())
+        })
+    };
+
+    let (serial_hashes, serial_steady) = run(false, 1);
+    assert_eq!(serial_steady, 0);
+    let (par1_hashes, steady1) = run(true, 1);
+    assert!(steady1 > 0, "expected steady Phase 1 visits (got {steady1})");
+    assert_eq!(
+        par1_hashes.iter().zip(&serial_hashes).position(|(a, b)| a != b),
+        None,
+        "Phase 1 local ticks, held-target scans, and Phase 4b appended anims must match serial bit-for-bit"
+    );
+    let (par4_hashes, _) = run(true, 4);
+    assert_eq!(
+        par4_hashes.iter().zip(&par1_hashes).position(|(a, b)| a != b),
+        None,
+        "Phase 1 and Phase 4b must be deterministic across 1 vs 4 worker threads"
     );
 }

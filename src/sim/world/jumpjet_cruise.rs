@@ -530,14 +530,14 @@ impl JumpjetFlightHost for CruiseHost<'_> {
     }
     /// `Foot+0x6AD`: a Magnetron lifted the owner.
     fn piggyback_active(&self) -> bool {
-        self.owner().lift.swap_active()
+        self.owner().lift().swap_active()
     }
     /// `Foot+0x2B0`: the Magnetron holding the owner.
     fn locomotor_source(&self) -> bool {
-        self.owner().lift.source().is_some()
+        self.owner().lift().source().is_some()
     }
     fn piggyback_arrival(&mut self, runtime: &mut JumpjetRuntime) {
-        let Some(holder) = self.owner().lift.source() else {
+        let Some(holder) = self.owner().lift().source() else {
             return;
         };
         let id = self.stable_id;
@@ -959,7 +959,7 @@ impl JumpjetFlightHost for CruiseHost<'_> {
         }
         let deploy_to_land = self.owner_kind() == FlightOwnerKind::Unit && self.type_flag_6ad();
         let owner = self.sim.substrate.entities.get_mut(id).unwrap();
-        owner.lift.allow_end();
+        owner.lift_mut().allow_end();
         owner.seldom.drop_credit.land();
         owner.crash.lower();
         if deploy_to_land {
