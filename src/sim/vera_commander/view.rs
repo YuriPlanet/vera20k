@@ -379,7 +379,7 @@ impl FrameWorldIndex {
     }
 
     #[inline]
-    fn owner_slots(&self, owner: InternedId) -> &[u32] {
+    pub(crate) fn owner_slots(&self, owner: InternedId) -> &[u32] {
         self.by_owner
             .get(owner.index() as usize)
             .map_or(&[], Vec::as_slice)

@@ -49,6 +49,7 @@ use super::army::{Reach, reach_of};
 use super::model::{Kind, Part, Profiles, distance_sq, isqrt};
 use super::view::{Memory, Own, View};
 use crate::map::bridge_facts::BRIDGE_FLAG_STRUCTURAL;
+use crate::map::entities::EntityCategory;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::terrain_rules::LandType;
 use crate::sim::combat::TargetKind;
@@ -961,6 +962,117 @@ fn actively_working(harvester: &Harvester<'_>) -> bool {
         )
 }
 
+/// Shared or lazily populated map-wide raw ore snapshot passed to
+/// [`route_with_ore`]. Single-house ticks pass [`RawOreSource::Mutable`] so
+/// `read_raw_ore` runs lazily only after confirming at least one harvester is
+/// due; multi-house parallel ticks pass [`RawOreSource::Shared`] after
+/// pre-refreshing once when any due house needs it.
+pub(crate) enum RawOreSource<'a> {
+    Mutable(&'a mut Option<(u32, Vec<RawOre>)>),
+    Shared(Option<(u32, &'a [RawOre])>),
+}
+
+/// Fast read-only pre-check for multi-house ticks: whether `owner` has any
+/// harvester that may need field routing at `frame`, avoiding eager map-wide
+/// ore scans when every harvester is mid-trip or docked.
+pub(crate) fn house_has_due_harvester(
+    sim: &Simulation,
+    rules: &RuleSet,
+    owner_slots: &[u32],
+    routes: Option<&Routes>,
+    frame: u32,
+) -> bool {
+    let entities = sim.entities();
+    let interner = sim.interner();
+    let mut live_harvesters = 0usize;
+    for &slot_idx in owner_slots {
+        let Some(object) = entities.live_slot(slot_idx as usize) else {
+            continue;
+        };
+        if object.status().in_limbo() || !object.hot().is_alive() {
+            continue;
+        }
+        let Some(entity) = object.entity() else {
+            continue;
+        };
+        let id = entity.stable_id();
+        let Some(miner) = sim.miner(id) else {
+            continue;
+        };
+        if !entity.is_harvester(Some(miner)) {
+            continue;
+        }
+        let Some(ty) = interner.object_type(entity.type_ref(), rules) else {
+            continue;
+        };
+        if !ty.harvester || ty.weeder {
+            continue;
+        }
+        live_harvesters += 1;
+        let docked = entity.seldom.tether.partner().is_some()
+            || entity
+                .seldom
+                .radio_contacts
+                .slot(0)
+                .and_then(|contact| entities.get(contact))
+                .is_some_and(|contact| contact.category() == EntityCategory::Structure);
+        if docked {
+            continue;
+        }
+        let hot_mission = object.hot().mission();
+        let mission = hot_mission.effective().known();
+        let state = entity.miner_state(Some(miner), hot_mission);
+        let cargo = miner.cargo().len() as i64;
+        let capacity = i64::from(miner.capacity_bales());
+        let cell = (entity.position.rx(), entity.position.ry());
+        let tracked = routes.and_then(|r| r.harvesters.get(&id).copied());
+        let moved = tracked.is_none_or(|t| t.cell != cell);
+        let harvesting = mission == Some(MissionType::Harvest);
+        let in_trips = routes.is_some_and(|r| r.trips.contains_key(&id));
+        if harvesting && state == Some(MinerState::SearchOre) && cargo == 0 && !in_trips {
+            return true;
+        }
+        let rested = tracked
+            .and_then(|t| t.sent)
+            .is_none_or(|sent| frame.saturating_sub(sent) >= REORDER_FRAMES);
+        if rested {
+            let idle_now = match mission {
+                Some(MissionType::Harvest) => match state {
+                    Some(MinerState::WaitNoOre) => true,
+                    Some(MinerState::SearchOre) => !moved,
+                    _ => false,
+                },
+                Some(MissionType::Guard | MissionType::AreaGuard | MissionType::Sleep) | None => {
+                    true
+                }
+                _ => false,
+            };
+            let idle_since = if idle_now {
+                tracked
+                    .and_then(|t| t.idle_since)
+                    .filter(|_| !moved)
+                    .or(Some(frame))
+            } else {
+                None
+            };
+            if cargo < capacity
+                && state != Some(MinerState::WaitNoOre)
+                && idle_since.is_some_and(|since| frame.saturating_sub(since) >= IDLE_FRAMES)
+            {
+                return true;
+            }
+            if harvesting
+                && matches!(state, Some(MinerState::SearchOre | MinerState::Harvest))
+                && cargo > 0
+                && cargo * 2 < capacity
+            {
+                return true;
+            }
+        }
+    }
+    routes.is_some_and(|r| !r.trips.is_empty() && r.harvesters.len() > live_harvesters)
+}
+
 /// Every think: note its harvesters lost since the last, and send each that
 /// sets out empty, stood idle `IDLE_FRAMES`, works a spent field or heads for
 /// a field where harvesters were just lost, to the best field for its trip
@@ -979,34 +1091,31 @@ pub(crate) fn route(
     groups: &mut Vec<Vec<CommandEnvelope>>,
     log: &mut Vec<String>,
 ) {
-    let frame = view.frame;
-    if routes.fields_stale(frame)
-        && raw_ore
-            .as_ref()
-            .is_none_or(|&(at, _)| frame.saturating_sub(at) >= FIELD_FRAMES)
-    {
-        *raw_ore = Some((frame, read_raw_ore(sim, rules)));
-    }
-    let shared = raw_ore
-        .as_ref()
-        .map(|(at, cells)| (*at, cells.as_slice()));
-    route_with_shared_ore(
-        sim, rules, view, memory, profiles, routes, shared, opens, groups, log,
+    route_with_ore(
+        sim,
+        rules,
+        view,
+        memory,
+        profiles,
+        routes,
+        RawOreSource::Mutable(raw_ore),
+        opens,
+        groups,
+        log,
     );
 }
 
-/// Read-only shared-ore variant of harvester routing for parallel per-house
-/// analysis: consumes a pre-refreshed map ore slice when fresh, falling back to
-/// a local scan if absent or stale.
+/// Harvester routing accepting either a mutable lazy raw-ore slot (single-house
+/// ticks) or a pre-refreshed read-only slice (parallel multi-house ticks).
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn route_with_shared_ore(
+pub(crate) fn route_with_ore(
     sim: &Simulation,
     rules: &RuleSet,
     view: &View,
     memory: &Memory,
     profiles: &Profiles,
     routes: &mut Routes,
-    shared_raw_ore: Option<(u32, &[RawOre])>,
+    raw_ore: RawOreSource<'_>,
     opens: Opens<'_>,
     groups: &mut Vec<Vec<CommandEnvelope>>,
     log: &mut Vec<String>,
@@ -1098,12 +1207,23 @@ pub(crate) fn route_with_shared_ore(
             Some(cached) if frame.saturating_sub(cached.frame) < FIELD_FRAMES => cached,
             _ => {
                 let owned_local: Vec<RawOre>;
-                let (scan_frame, shared) = match shared_raw_ore {
-                    Some((at, cells)) if frame.saturating_sub(at) < FIELD_FRAMES => (at, cells),
-                    _ => {
-                        owned_local = read_raw_ore(sim, rules);
-                        (frame, owned_local.as_slice())
-                    }
+                let (scan_frame, shared) = match raw_ore {
+                    RawOreSource::Mutable(slot) => match slot {
+                        Some((at, cells)) if frame.saturating_sub(*at) < FIELD_FRAMES => {
+                            (*at, cells.as_slice())
+                        }
+                        _ => {
+                            *slot = Some((frame, read_raw_ore(sim, rules)));
+                            (frame, slot.as_ref().expect("just populated").1.as_slice())
+                        }
+                    },
+                    RawOreSource::Shared(shared_raw_ore) => match shared_raw_ore {
+                        Some((at, cells)) if frame.saturating_sub(at) < FIELD_FRAMES => (at, cells),
+                        _ => {
+                            owned_local = read_raw_ore(sim, rules);
+                            (frame, owned_local.as_slice())
+                        }
+                    },
                 };
                 let fields =
                     cluster_fields(shared.iter().copied().filter(|entry| {

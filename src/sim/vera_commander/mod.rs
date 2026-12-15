@@ -293,7 +293,8 @@ pub fn run_vera_commanders(
         .raw_ore
         .as_ref()
         .is_none_or(|&(at, _)| frame.saturating_sub(at) >= harvester_route::FIELD_FRAMES);
-    if raw_ore_stale
+    if prepared.len() > 1
+        && raw_ore_stale
         && prepared.iter().any(|(owner, forces, _, tuning)| {
             *forces
                 && tuning.harvester_route
@@ -302,6 +303,13 @@ pub fn run_vera_commanders(
                     .routes
                     .get(owner)
                     .is_none_or(|routes| routes.fields_stale(frame))
+                && harvester_route::house_has_due_harvester(
+                    sim,
+                    rules,
+                    world_index.owner_slots(*owner),
+                    cache.routes.get(owner),
+                    frame,
+                )
         })
     {
         cache.raw_ore = Some((frame, harvester_route::read_raw_ore(sim, rules)));
@@ -376,12 +384,9 @@ pub fn run_vera_commanders(
     // Phase 2 (independent per-house analysis on immutable `&Simulation`):
     // hold the shared fallback cell detached unconditionally so single-house
     // and multi-house ticks produce bit-identical results across thread counts.
-    let shared_raw_ore = cache
-        .raw_ore
-        .as_ref()
-        .map(|(at, cells)| (*at, cells.as_slice()));
     let broken_slice = broken_ends.as_deref();
-    let analyze = |job: &mut HouseJob| {
+    if jobs.len() == 1 {
+        let job = &mut jobs[0];
         let _detached = sim
             .resolved_terrain()
             .map(|terrain| terrain.detach_cell_dummy());
@@ -398,17 +403,43 @@ pub fn run_vera_commanders(
             &mut job.memo,
             broken_slice,
             &mut job.routes,
-            shared_raw_ore,
+            harvester_route::RawOreSource::Mutable(&mut cache.raw_ore),
             &mut job.spy_cache,
             &mut job.dangers,
             Some(&world_index),
         );
         job.groups = groups;
         job.log = log;
-    };
-    if jobs.len() == 1 {
-        analyze(&mut jobs[0]);
     } else if jobs.len() > 1 {
+        let shared_raw_ore = cache
+            .raw_ore
+            .as_ref()
+            .map(|(at, cells)| (*at, cells.as_slice()));
+        let analyze = |job: &mut HouseJob| {
+            let _detached = sim
+                .resolved_terrain()
+                .map(|terrain| terrain.detach_cell_dummy());
+            let dice = std::mem::replace(&mut job.dice, Dice::new(0));
+            let (groups, log) = think_with_cache(
+                sim,
+                rules,
+                &job.house_profiles,
+                &job.tuning,
+                job.owner,
+                &mut job.state,
+                dice,
+                job.forces,
+                &mut job.memo,
+                broken_slice,
+                &mut job.routes,
+                harvester_route::RawOreSource::Shared(shared_raw_ore),
+                &mut job.spy_cache,
+                &mut job.dangers,
+                Some(&world_index),
+            );
+            job.groups = groups;
+            job.log = log;
+        };
         // Schedule the largest houses first to cut tail stragglers, then
         // restore exact house order for the serial commit phase.
         jobs.sort_unstable_by_key(|job| (std::cmp::Reverse(job.own_count), job.due_order));
@@ -782,7 +813,7 @@ fn think_with(
         memo,
         None,
         &mut harvester_route::Routes::default(),
-        None,
+        harvester_route::RawOreSource::Shared(None),
         &mut army::spy_watch::SpyWatchCache::default(),
         &mut route::Dangers::default(),
         None,
@@ -821,7 +852,7 @@ fn think_and_route(
         &mut army::reach::Memo::default(),
         None,
         routes,
-        None,
+        harvester_route::RawOreSource::Shared(None),
         &mut army::spy_watch::SpyWatchCache::default(),
         &mut route::Dangers::default(),
         None,
@@ -846,7 +877,7 @@ fn think_with_cache(
     memo: &mut army::reach::Memo,
     broken_ends: Option<&[army::reach::Fallen]>,
     routes: &mut harvester_route::Routes,
-    shared_raw_ore: Option<(u32, &[harvester_route::RawOre])>,
+    raw_ore: harvester_route::RawOreSource<'_>,
     spy_cache: &mut army::spy_watch::SpyWatchCache,
     dangers_buf: &mut route::Dangers,
     world_index: Option<&view::FrameWorldIndex>,
@@ -1061,14 +1092,14 @@ fn think_with_cache(
     // Where its harvesters mine, weighed for each trip (`HarvesterRoute=`).
     // Nothing commits it yet to open a way it cannot drive.
     if controls_forces && tuning.harvester_route {
-        harvester_route::route_with_shared_ore(
+        harvester_route::route_with_ore(
             sim,
             rules,
             &view,
             &state.memory,
             profiles,
             routes,
-            shared_raw_ore,
+            raw_ore,
             &|_, _| false,
             &mut orders.groups,
             &mut log,
