@@ -2174,9 +2174,6 @@ impl RuleSet {
                             &object.destroy_particle_systems,
                             &object.debris_types,
                             &object.debris_anims,
-                            &object.debris_maximums,
-                            &object.debris_minimums,
-                            &object.debris_types_limit,
                         ),
                     ),
                 )
@@ -2581,6 +2578,17 @@ impl RuleSet {
         // a key, and games without Phobos stay off the digest.
         if self.phobos() {
             b"phobos-voxel-anim-behaviour-v1".hash(&mut hasher);
+            Self::by_upper_id(self.object_list.iter().map(|object| {
+                (
+                    &object.id,
+                    (
+                        &object.debris_maximums,
+                        &object.debris_minimums,
+                        object.debris_types_limit,
+                    ),
+                )
+            }))
+            .hash(&mut hasher);
             for voxel_anim in &self.voxel_anim_types {
                 (
                     voxel_anim.trailer_spawn_delay,

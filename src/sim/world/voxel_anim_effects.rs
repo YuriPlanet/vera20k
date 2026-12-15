@@ -366,68 +366,41 @@ impl Simulation {
             VoxelAnimAiStep::Flight => {}
         }
 
-        // Trailer74A70E: the type's `TrailerAnim=` plays on the first flight
-        // visit and then every `Trailer.SpawnDelay=` ticks. Phobos
-        // (`src/Ext/VoxelAnim/Hooks.cpp`) keeps a per-piece `CDTimerClass`,
-        // which YRpp defines as `TimerStruct<FrameTimer>` — time left is
-        // `TimeLeft - (CurrentFrame - StartTime)`, so the timer expires with
-        // no Process call and the restart arms the next one `delay` ticks
-        // later. RESIDUAL: VERA derives that phase from the type's `Duration=`
-        // and the piece's remaining ticks instead of a per-piece timer; with
-        // retail rules no `[VoxelAnims]` entry authors `TrailerAnim=`, so this
-        // only runs for modded types.
-        // RESIDUAL: Trailer74A70E's distinct height conversion is not ported —
-        // the spawn uses the shared anim coordinate.
-        let trailer_spawn = {
-            let kind = rules.voxel_anim_type(type_id);
-            let delay = if rules.phobos() {
-                kind.trailer_spawn_delay.max(1)
-            } else {
-                crate::rules::voxel_anim_type::DEFAULT_TRAILER_SPAWN_DELAY
-            };
-            let remaining = self.substrate.voxel_anims.get(id).unwrap().duration();
-            let elapsed = kind.duration.wrapping_sub(remaining);
-            elapsed > 0 && (elapsed - 1) % delay == 0
-        };
-        if trailer_spawn {
-            let location = self.substrate.voxel_anims.get(id).unwrap().world_coord();
-            let owner_house = self
-                .substrate
-                .voxel_anims
-                .get(id)
-                .and_then(|d| d.owner_house());
-            let trailer = rules.voxel_anim_type(type_id).trailer_anim.as_deref();
-            if let Some(trailer) = trailer {
-                let type_name = self.interner.intern(trailer);
-                // Phobos' hook is `GameCreate<AnimClass>(pAnimType,
-                // pThis->Location, 1, 1)` plus `SetAnimOwnerHouseKind(...,
-                // pThis->OwnerHouse, ...)`; stock 0x74A70E keeps delay0.
-                let delay = if rules.phobos() { 1 } else { 0 };
-                spawn_voxel_effect_anim(
-                    &self.object_placement_scope,
-                    &mut self.substrate,
-                    &mut self.interner,
-                    &mut self.terrain_objects,
-                    &self.ore_growth_config,
-                    &mut self.ore_growth_state,
-                    &self.session,
-                    &mut self.scenario_rng,
-                    &mut self.native_unique_ids,
-                    &mut self.lifecycle_test_events,
-                    &mut self.sound_events,
-                    &mut self.projectiles,
-                    &mut self.waves,
-                    &mut self.map,
-                    &mut self.dirty_cells,
-                    &mut self.alpha_shapes,
-                    rules,
-                    type_name,
-                    anim_coord(location),
-                    delay,
-                    0x600,
-                    owner_house,
-                );
-            }
+        let kind = rules.voxel_anim_type(type_id);
+        if let Some(trailer) = kind.trailer_anim.as_deref()
+            && debris.trailer_due(
+                self.session.binary_frame(),
+                rules.phobos(),
+                kind.trailer_spawn_delay,
+            )
+        {
+            let location = debris.world_coord();
+            let owner_house = debris.owner_house();
+            let type_name = self.interner.intern(trailer);
+            spawn_voxel_effect_anim(
+                &self.object_placement_scope,
+                &mut self.substrate,
+                &mut self.interner,
+                &mut self.terrain_objects,
+                &self.ore_growth_config,
+                &mut self.ore_growth_state,
+                &self.session,
+                &mut self.scenario_rng,
+                &mut self.native_unique_ids,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &mut self.projectiles,
+                &mut self.waves,
+                &mut self.map,
+                &mut self.dirty_cells,
+                &mut self.alpha_shapes,
+                rules,
+                type_name,
+                anim_coord(location),
+                u16::from(rules.phobos()),
+                0x600,
+                owner_house,
+            );
         }
 
         // Copy only the numeric body for the terrain query. The live object
@@ -599,145 +572,34 @@ impl Simulation {
                 &self.map.shared_cell_dummy,
                 location,
             );
-        // The landing effects' owner: Phobos hands `pThis->OwnerHouse` to
-        // `SetAnimOwnerHouseKind` for every anim `HandleDebrisImpact`
-        // constructs.
-        let owner_house = self
-            .substrate
-            .voxel_anims
-            .get(id)
-            .and_then(|d| d.owner_house());
+        let owner_house = debris.owner_house();
         if water && !above && !(rules.phobos() && kind.explode_on_water) {
-            if rules.phobos() {
-                // `AnimExt::HandleDebrisImpact` water branch: the wake (custom
-                // list or the stock one, never for a meteor without a list)
-                // then the splash, both at the retained `Location` with no
-                // height adjustment. `Warhead.Detonate=` never applies here.
-                if let Some(wake) =
-                    voxel_water_wake(&mut self.interner, &mut self.scenario_rng, rules, kind)
-                {
-                    spawn_voxel_effect_anim(
-                        &self.object_placement_scope,
-                        &mut self.substrate,
-                        &mut self.interner,
-                        &mut self.terrain_objects,
-                        &self.ore_growth_config,
-                        &mut self.ore_growth_state,
-                        &self.session,
-                        &mut self.scenario_rng,
-                        &mut self.native_unique_ids,
-                        &mut self.lifecycle_test_events,
-                        &mut self.sound_events,
-                        &mut self.projectiles,
-                        &mut self.waves,
-                        &mut self.map,
-                        &mut self.dirty_cells,
-                        &mut self.alpha_shapes,
-                        rules,
-                        wake,
-                        anim_coord(location),
-                        0,
-                        0x600,
-                        owner_house,
-                    );
-                }
-                if let Some(splash) =
-                    voxel_water_splash(&mut self.interner, &mut self.scenario_rng, rules, kind)
-                {
-                    spawn_voxel_effect_anim(
-                        &self.object_placement_scope,
-                        &mut self.substrate,
-                        &mut self.interner,
-                        &mut self.terrain_objects,
-                        &self.ore_growth_config,
-                        &mut self.ore_growth_state,
-                        &self.session,
-                        &mut self.scenario_rng,
-                        &mut self.native_unique_ids,
-                        &mut self.lifecycle_test_events,
-                        &mut self.sound_events,
-                        &mut self.projectiles,
-                        &mut self.waves,
-                        &mut self.map,
-                        &mut self.dirty_cells,
-                        &mut self.alpha_shapes,
-                        rules,
-                        splash,
-                        anim_coord(location),
-                        0,
-                        0x600,
-                        owner_house,
-                    );
-                }
-                return false;
-            }
-            let splash =
-                voxel_water_splash(&mut self.interner, &mut self.scenario_rng, rules, kind);
-            if kind.is_meteor {
-                //74A035..099: the last SplashList entry at Location+5.
-                if let Some(splash) = splash {
-                    spawn_voxel_effect_anim(
-                        &self.object_placement_scope,
-                        &mut self.substrate,
-                        &mut self.interner,
-                        &mut self.terrain_objects,
-                        &self.ore_growth_config,
-                        &mut self.ore_growth_state,
-                        &self.session,
-                        &mut self.scenario_rng,
-                        &mut self.native_unique_ids,
-                        &mut self.lifecycle_test_events,
-                        &mut self.sound_events,
-                        &mut self.projectiles,
-                        &mut self.waves,
-                        &mut self.map,
-                        &mut self.dirty_cells,
-                        &mut self.alpha_shapes,
-                        rules,
-                        splash,
-                        AnimWorldCoord {
-                            z: location.z.wrapping_add(5),
-                            ..anim_coord(location)
-                        },
-                        0,
-                        0x600,
-                        owner_house,
-                    );
-                }
-                return false;
-            }
-            // Phobos `WakeAnim=` defaults to `[General] Wake=`; a list picks
-            // one entry at random.
-            let Some(wake) =
-                voxel_water_wake(&mut self.interner, &mut self.scenario_rng, rules, kind)
-            else {
-                return false;
+            // Phobos selects the splash before drawing the wake. Constructing
+            // the wake may itself consume random numbers.
+            let (wake, splash) = if rules.phobos() {
+                let splash =
+                    voxel_water_splash(&mut self.interner, &mut self.scenario_rng, rules, kind);
+                let wake =
+                    voxel_water_wake(&mut self.interner, &mut self.scenario_rng, rules, kind);
+                (wake, splash)
+            } else {
+                let wake =
+                    voxel_water_wake(&mut self.interner, &mut self.scenario_rng, rules, kind);
+                let splash =
+                    voxel_water_splash(&mut self.interner, &mut self.scenario_rng, rules, kind);
+                (wake, splash)
             };
-            spawn_voxel_effect_anim(
-                &self.object_placement_scope,
-                &mut self.substrate,
-                &mut self.interner,
-                &mut self.terrain_objects,
-                &self.ore_growth_config,
-                &mut self.ore_growth_state,
-                &self.session,
-                &mut self.scenario_rng,
-                &mut self.native_unique_ids,
-                &mut self.lifecycle_test_events,
-                &mut self.sound_events,
-                &mut self.projectiles,
-                &mut self.waves,
-                &mut self.map,
-                &mut self.dirty_cells,
-                &mut self.alpha_shapes,
-                rules,
-                wake,
-                anim_coord(location),
-                0,
-                0x600,
-                owner_house,
-            );
-            if let Some(splash) = splash {
+            let lift = if rules.phobos() {
+                0
+            } else if kind.is_meteor {
+                5
+            } else {
+                10
+            };
+            for (name, offset) in [(wake, 0), (splash, lift)] {
+                let Some(name) = name else { continue };
+                let mut coord = anim_coord(location);
+                coord.z = coord.z.wrapping_add(offset);
                 spawn_voxel_effect_anim(
                     &self.object_placement_scope,
                     &mut self.substrate,
@@ -756,11 +618,8 @@ impl Simulation {
                     &mut self.dirty_cells,
                     &mut self.alpha_shapes,
                     rules,
-                    splash,
-                    AnimWorldCoord {
-                        z: location.z.wrapping_add(10),
-                        ..anim_coord(location)
-                    },
+                    name,
+                    coord,
                     0,
                     0x600,
                     owner_house,
@@ -773,8 +632,8 @@ impl Simulation {
             // Phobos `AnimExt::HandleDebrisImpact` dry branch: the warhead
             // first — released whole through `Warhead.Detonate=`, which does
             // not require `Bright=yes`, or as plain area damage plus flash —
-            // then the ExpireAnim, both at the retained `Location`. The damage
-            // is dealt for the piece's owner house.
+            // then the ExpireAnim, both at the retained `Location`. Plain area damage
+            // is credited to the piece's owner house.
             let warhead = kind.warhead.as_deref().and_then(|name| rules.warhead(name));
             let changed = match warhead {
                 Some(warhead) => {
@@ -814,7 +673,7 @@ impl Simulation {
                             area.coord,
                             area.damage,
                             area.warhead,
-                            true,
+                            area.warhead.tiberium,
                             (RAD_NO_ATTACKER, owner_house, area.warhead_ref),
                             effects,
                         )

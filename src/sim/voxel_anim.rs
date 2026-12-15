@@ -46,6 +46,10 @@ pub struct VoxelAnimObject {
     /// decrements it while non-zero and runs the expiry arm once it is not
     /// positive.
     duration: i32,
+    /// The Phobos trailer timer starts expired, even for a meteor whose
+    /// randomized lifetime differs from the type's duration.
+    #[serde(default)]
+    last_trailer_frame: Option<u32>,
     /// `+0x110`. Queued for removal; the AI deletes on its next visit.
     marked_for_deletion: bool,
     /// Owner house, or `None` — Bullet debris passes null; Techno death
@@ -173,6 +177,24 @@ impl VoxelAnimObject {
         } else {
             VoxelAnimAiStep::Expire
         }
+    }
+
+    pub(crate) fn last_trailer_frame(&self) -> Option<u32> {
+        self.last_trailer_frame
+    }
+
+    pub(crate) fn trailer_due(&mut self, frame: u32, phobos: bool, delay: i32) -> bool {
+        if !phobos {
+            return frame.is_multiple_of(2);
+        }
+        if self
+            .last_trailer_frame
+            .is_some_and(|last| frame.wrapping_sub(last) < delay.max(1) as u32)
+        {
+            return false;
+        }
+        self.last_trailer_frame = Some(frame);
+        true
     }
 
     pub(crate) fn replace_bounce(&mut self, body: BounceState) {
@@ -391,6 +413,7 @@ pub fn spawn_debris_piece(
             native_unique_id,
             type_id,
             duration: launch.duration,
+            last_trailer_frame: None,
             marked_for_deletion: false,
             owner_house,
             location: launch.start.to_array(),
@@ -452,6 +475,7 @@ pub fn spawn_debris_piece(
         native_unique_id,
         type_id,
         duration: voxel_anim_type.duration,
+        last_trailer_frame: None,
         marked_for_deletion: false,
         owner_house,
         location: origin.to_array(),
@@ -745,10 +769,10 @@ pub(crate) fn throw_typed_debris_phobos(
         // VERA keeps its recovery bound: an authored `DebrisMaximums` entry of
         // 0 or less still draws over `0..=1`, so this only stops a stream that
         // would never drain.
-        iterations += 1;
         if iterations >= DEBRIS_LOOP_ITERATION_CEILING {
             break;
         }
+        iterations += 1;
         let maximum = maximums[index].max(1);
         let minimum = match minimums.len() {
             0 => 0,
@@ -908,7 +932,10 @@ pub fn throw_death_debris(
     // ("Fix the debris count to be in range of Min, Max instead of Min, Max-1");
     // stock keeps native's `MaxDebris - 1` top.
     let mut budget = if data.phobos {
+        // Bound actual constructors too. A single oversized entry or an
+        // animation-only list would bypass the typed iteration limit.
         debris_budget_phobos(data.min_debris, data.max_debris, host.rng())
+            .min(DEBRIS_LOOP_ITERATION_CEILING as i32)
     } else {
         debris_budget(data.min_debris, data.max_debris, host.rng())
     };
@@ -1348,6 +1375,31 @@ mod tests {
             piece.bounce().position_leptons(),
             IVec3::new(1280, 2560, 106)
         );
+    }
+
+    #[test]
+    fn trailer_timing_uses_stock_even_frames_or_a_per_piece_phobos_timer() {
+        let mut piece = spawn_debris_piece(
+            1,
+            0,
+            VoxelAnimTypeId(0),
+            &tire(),
+            None,
+            IVec3::ZERO,
+            &mut SimRng::new(3),
+        )
+        .expect("in domain");
+        assert!(!piece.trailer_due(11, false, 1));
+        assert!(piece.trailer_due(12, false, 1));
+        assert_eq!(piece.last_trailer_frame(), None);
+        piece.duration = 137;
+        assert!(piece.trailer_due(13, true, 3));
+        assert!(!piece.trailer_due(15, true, 3));
+        assert!(piece.trailer_due(16, true, 3));
+        assert!(piece.trailer_due(17, true, 0));
+        assert!(piece.trailer_due(u32::MAX, true, 2));
+        assert!(!piece.trailer_due(0, true, 2));
+        assert!(piece.trailer_due(1, true, 2));
     }
 
     #[test]

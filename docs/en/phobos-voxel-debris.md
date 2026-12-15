@@ -59,6 +59,9 @@ spends one draw per surviving piece and drops the out-of-range index. A techno
 that dies inside its transport skips the block whole (`pThis->Transporter`):
 no pieces and no draws.
 
+VERA20k caps Phobos debris at 4,096 pieces per death and 4,096 selection
+attempts so an oversized entry or a run of empty draws cannot stall play.
+
 ## Trailer cadence
 
 `Trailer.SpawnDelay` is the number of game frames between `TrailerAnim=`
@@ -75,8 +78,8 @@ it, so a stock game spawns nothing.
 ## Water landing
 
 A piece that comes down on water below the deck plays a wake and then a splash,
-both at the piece's own coordinate with no height adjustment. Three keys change
-that:
+both at the piece's own coordinate with no height adjustment. When both
+are random, the game picks the splash first and plays the wake first.
 
 - `WakeAnim=` lists the wake candidates. A random entry plays
   (`RandomRanged(0, len - 1)`; a single entry costs no draw), meteors included.
@@ -100,8 +103,8 @@ is empty and keeps the stock fallback; an absent key leaves the list empty too.
 
 ## Expiry warhead
 
-A dry expiry runs the warhead before `ExpireAnim=`, and credits the damage to
-the piece's owner house. `Warhead.Detonate=yes` releases the warhead whole —
+A dry expiry runs the warhead before `ExpireAnim=`. Plain area damage uses
+the piece's owner house and respects the warhead's `Tiberium=` setting. `Warhead.Detonate=yes` releases the warhead whole —
 its `AnimList=`, light and damage — instead of the plain area damage plus
 flash. It does not require `Bright=yes`; `Bright` only decides whether the
 detonation makes a flash. An absent or `no` value keeps the damage-and-flash

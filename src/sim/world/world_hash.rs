@@ -1606,6 +1606,10 @@ fn hash_voxel_anims(voxel_anims: &VoxelAnimStore, hasher: &mut impl Hasher) {
         debris.lifecycle().in_limbo().hash(hasher);
         debris.lifecycle().cell_marked().hash(hasher);
         debris.duration().hash(hasher);
+        if let Some(frame) = debris.last_trailer_frame() {
+            b"trailer".hash(hasher);
+            frame.hash(hasher);
+        }
         debris.marked_for_deletion().hash(hasher);
         debris.owner_house().hash(hasher);
         debris.bounce().hash_bits(hasher);
