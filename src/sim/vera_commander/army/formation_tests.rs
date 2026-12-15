@@ -1240,6 +1240,106 @@ fn team_command_island_bypass_and_sweep_route_preservation() {
     );
     assert_eq!(island_state.mode, Mode::Advance);
 
+    // 1b. Split-landmass ally (`land_open = true`, local enemy reachable, shared
+    //     sector across water with an unreachable remembered building) is NOT
+    //     frozen by `sector_reachable` falling back to unreachable buildings.
+    let mut split_sim = rival_arena_with_size(&rules, 91, 64);
+    crate::sim::arena_fixture::flood(
+        &mut split_sim,
+        &rules,
+        64,
+        (0..64u16).flat_map(|y| (30..34u16).map(move |x| (x, y))),
+    );
+    split_sim.intern_rule_type_ids(&rules);
+    split_sim.resolve_type_handles(&rules);
+    let split_profiles = Profiles::new(split_sim.interner(), &rules);
+    let split_owner = split_sim.interner().get("Americans").unwrap();
+    let split_enemy = split_sim.interner().get("Russians").unwrap();
+    let split_tank_ty = split_sim.interner().get("TANK").unwrap();
+    let split_powr_ty = split_sim.interner().get("POWR").unwrap();
+    let split_tanks: Vec<Own> = (0..6u64)
+        .map(|i| Own {
+            type_id: split_tank_ty,
+            kind: Kind::Vehicle,
+            hp: 400,
+            category: crate::map::entities::EntityCategory::Unit,
+            ..engineer_at(400 + i, (10 + (i as u16 % 3), 10 + (i as u16 / 3)))
+        })
+        .collect();
+    let split_refs: Vec<&Own> = split_tanks.iter().collect();
+    let split_bands = bands(&split_sim, &split_profiles, &split_refs);
+    let mut split_view = huts_view(3800, split_tanks.clone(), vec![]);
+    split_view.owner = split_owner;
+    split_view.base_center = (10, 10);
+    // Local reachable building at (18, 48) on west landmass, plus unreachable
+    // building at (52, 52) on east landmass across the water channel.
+    split_view.seen.push(crate::sim::vera_commander::view::Seen {
+        id: 700,
+        owner: split_enemy,
+        type_id: split_powr_ty,
+        kind: Kind::Building,
+        cell: (18, 48),
+        hp: 600,
+        on_bridge: false,
+        cargo: Vec::new(),
+        invulnerable: false,
+    });
+    split_view.seen.push(crate::sim::vera_commander::view::Seen {
+        id: 701,
+        owner: split_enemy,
+        type_id: split_powr_ty,
+        kind: Kind::Building,
+        cell: (52, 52),
+        hp: 600,
+        on_bridge: false,
+        cargo: Vec::new(),
+        invulnerable: false,
+    });
+    let mut split_mem = Memory::default();
+    let _ = split_view.remember(&split_sim, &split_profiles, &mut split_mem, 9000, &mut Vec::new());
+    let (se_units, se_def) = split_view.known_enemy(&split_mem, &split_profiles);
+    let split_buildings = vec![
+        (700, (18, 48), split_powr_ty),
+        (701, (52, 52), split_powr_ty),
+    ];
+    let mut split_state = ArmyState {
+        mode: Mode::Gather,
+        mode_frame: 2000,
+        rally: (10, 10),
+        lean: 1,
+        ..ArmyState::default()
+    };
+    let mut split_orders = Orders::new(split_owner, 3800, 3800);
+    let split_buildup = TeamBrief {
+        sector: Some((52, 52)),
+        ..buildup
+    };
+    gather_with_team(
+        &split_sim,
+        &rules,
+        &split_view,
+        &split_mem,
+        &split_profiles,
+        &tuning,
+        &mut split_state,
+        &mut split_orders,
+        true,
+        &split_refs,
+        &split_bands,
+        &[],
+        &split_buildings,
+        &se_units,
+        &se_def,
+        &Force::default(),
+        &[],
+        false,
+        None,
+        Some(split_buildup),
+        &mut log,
+    );
+    assert_eq!(split_state.mode, Mode::Advance);
+    assert_eq!(split_state.target, Some(700));
+
     // 2. During a team sector sweep toward (15, 50), `advance_with_team` keeps
     //    `state.via` and `state.route` intact when only a distant building (> 32
     //    cells away) is known, and locks onto a nearby building once sighted.

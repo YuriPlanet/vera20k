@@ -100,7 +100,8 @@ and executes the saved command before it accepts the fixture.
 | `phobos-factory-restrictions.sav` | `93039dfdf0` (Phobos factory restrictions, PR #6299) | `skirmish` |
 | `wide-overlay-ids.sav` | converted from `phobos-factory-restrictions` | `skirmish` |
 | `module-attach-routines.sav` | converted from `wide-overlay-ids` | `skirmish` |
-| `phobos-terrain-radar-color.sav` | current writer (converted from `module-attach-routines`) | `skirmish` |
+| `phobos-terrain-radar-color.sav` | converted from `module-attach-routines` | `skirmish` |
+| `vera-team-command.sav` | current writer (converted from `phobos-terrain-radar-color`) | `skirmish` |
 
 The Kratos writer revision is in PR #5080. In a fresh clone, fetch it with
 `git fetch origin pull/5080/head` before checking out `bc55c35e7`. The Wasm
@@ -375,8 +376,15 @@ converted through the radar-color writer's migration, layout `0x83E46828`.
 It adds `TerrainObjectType`'s and `TerrainTypeReadState`'s `minimap_color`, each
 live `TerrainObjectState`'s copy, and the same field on every saved
 `ResolvedTerrainCell`. Every earlier world converts with no key, which is the
-stock terrain-object radar color those matches drew. It is the current writer's
-frozen player save until the next layout change adds another.
+stock terrain-object radar color those matches drew. It was the current writer's
+frozen player save until the next layout change added another.
+
+The `vera-team-command` fixture is the `phobos-terrain-radar-color` world
+converted through the team-command writer's migration, layout `0xE3FE9F4A`.
+It adds `CommanderState::team`, storing each VERA AI commander's alliance
+coordination report and canonical leader plan. Every earlier world converts with
+empty team coordination state (`report: None, plan: None`). It is the current
+writer's frozen player save until the next layout change adds another.
 
 The `a17a144ca` fixture represents a unit after Chronosphere arrival with a live
 erase head and a clear warp-out flag. The shooter still holds its Attack order.

@@ -636,19 +636,32 @@ pub struct TeamReport {
     pub front_score: i64,
     /// Member's current land army mode.
     pub mode: Mode,
+    /// Frame when the current land army mode started (`ArmyState::mode_frame`).
+    #[serde(default)]
+    pub mode_frame: u32,
+    /// Coarse centroid of this member's mobile land force (for recall distance).
+    #[serde(default)]
+    pub army_centroid: (u16, u16),
     /// Frame when this member last retreated from an assault.
     pub retreat_frame: u32,
     /// True while this member's active advance has a live progressing wave.
     pub advancing: bool,
 }
 
+/// Per-member assignment in a [`TeamPlan`]: house id, role, and target sector cell.
+pub type TeamAssignment = (InternedId, TeamRole, Option<(u16, u16)>);
+
 /// Alliance-wide strategic directive owned solely by the alliance's canonical
 /// leader (lowest house-order living eligible VERA AI member).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct TeamPlan {
     pub posture: TeamPosture,
-    /// Frame when the current posture began.
+    /// Frame when the current posture began (preserved across `Buildup -> Stage`
+    /// so cancelled/timed-out staging never resets buildup timers).
     pub since: u32,
+    /// Frame when the current `Stage` hold began (0 outside `Stage`).
+    #[serde(default)]
+    pub stage_since: u32,
     /// Frame when the coordinator last evaluated this plan.
     pub updated: u32,
     /// Last frame any member of the alliance reported active distress.
@@ -665,7 +678,7 @@ pub struct TeamPlan {
     /// Combined army value committed across assigned attackers.
     pub committed_value: i64,
     /// Per-member role and target sector assignments for this operation.
-    pub assignments: Vec<(InternedId, TeamRole, Option<(u16, u16)>)>,
+    pub assignments: Vec<TeamAssignment>,
     /// Frame until which a new offensive stage waits after an ended assault.
     pub cooldown_until: u32,
     /// True right after cleanly repelling a `Defend` crisis to invite a counter-push.

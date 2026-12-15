@@ -3230,6 +3230,8 @@ pub(crate) fn think_keeping(
             front_raw_odds: proposal.raw_odds,
             front_score: proposal.score,
             mode: state.mode,
+            mode_frame: state.mode_frame,
+            army_centroid: centroid(&land).unwrap_or(state.rally),
             retreat_frame: state.retreat_frame,
             advancing,
         }

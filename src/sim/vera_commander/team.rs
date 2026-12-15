@@ -27,7 +27,7 @@ use super::army::ground_connected;
 use super::model::{distance_sq, isqrt};
 use crate::rules::ruleset::RuleSet;
 use crate::sim::commander_state::{
-    Approach, Mode, TeamPlan, TeamPosture, TeamReport, TeamRole,
+    Approach, Mode, TeamAssignment, TeamPlan, TeamPosture, TeamReport, TeamRole,
 };
 use crate::sim::ext_modules::module_claims;
 use crate::sim::intern::InternedId;
@@ -371,7 +371,7 @@ fn can_respond(
     {
         return false;
     }
-    if other.report.army_value < 1800 || other.report.mobile_count < 2 {
+    if other.report.army_value < 1800 || other.report.mobile_count < 3 {
         return false;
     }
     let dist = isqrt(distance_sq(other.report.base, anchor.report.distress_cell));
@@ -423,7 +423,7 @@ fn choose_fronts(
                 .collect();
         }
         dists.sort_unstable();
-        let spear_count = dists.len().min(SPEARHEAD_CAP).max(1);
+        let spear_count = dists.len().clamp(1, SPEARHEAD_CAP);
         let avg_dist = dists.iter().take(spear_count).sum::<i64>() / spear_count as i64;
         let max_dist = dists.iter().take(spear_count).copied().max().unwrap_or(0);
         let convergence = 100 + 35 * (c.proposers.min(3) - 1);
@@ -497,7 +497,7 @@ fn assign_offensive_roles(
     primary: (u16, u16),
     flank: Option<(u16, u16)>,
     connected: &impl Fn((u16, u16), (u16, u16)) -> bool,
-) -> Vec<(InternedId, TeamRole, Option<(u16, u16)>)> {
+) -> Vec<TeamAssignment> {
     let mut ordered = qualified.to_vec();
     ordered.sort_by_key(|s| {
         (
@@ -594,13 +594,18 @@ fn evaluate_plan(
                     return false;
                 }
                 // Only count an advancing ally as a viable Responder if it will
-                // actually recall under `army.rs`'s recall rule (or was just
-                // assigned Responder and is waiting for its next think tick).
+                // actually recall under `army.rs`'s exact recall rule (or was
+                // just assigned Responder and is waiting for its next think tick).
                 if other.report.mode == Mode::Advance || other.report.advancing {
-                    let near = distance_sq(other.report.rally, anchor.report.distress_cell)
-                        <= 85 * 85;
-                    let just_launched = plan.posture == TeamPosture::Assault
-                        && frame.saturating_sub(plan.since) < 450;
+                    let centroid = if other.report.army_centroid == (0, 0) {
+                        other.report.rally
+                    } else {
+                        other.report.army_centroid
+                    };
+                    let near =
+                        distance_sq(centroid, anchor.report.distress_cell) <= 85 * 85;
+                    let just_launched =
+                        frame.saturating_sub(other.report.mode_frame) < 450;
                     let awaiting_recall = plan.posture == TeamPosture::Defend
                         && frame.saturating_sub(plan.since) < 90
                         && plan
@@ -646,6 +651,7 @@ fn evaluate_plan(
             if plan.posture != TeamPosture::Defend {
                 plan.posture = TeamPosture::Defend;
                 plan.since = frame;
+                plan.stage_since = 0;
             }
             plan.last_distress = frame;
             plan.defend_ally = Some(anchor.id);
@@ -829,11 +835,16 @@ fn evaluate_plan(
             } else {
                 min_atk * 2
             };
-            // Evaluate combined Lanchester combat odds ONLY for members whose
-            // scouted `front_ping` is on `primary`'s base/front, scaled by
-            // `primary_ready` so split fronts never cross-inflate odds.
-            let scaled_odds: Vec<i64> = assault_pool
+            // Evaluate combined Lanchester combat odds strictly for members
+            // assigned to `primary.cell` whose scouted `front_ping` is on
+            // `primary`'s base/front, scaled by `primary_ready`.
+            let scaled_odds: Vec<i64> = primary_assignments
                 .iter()
+                .filter(|&&(_, role, sector)| {
+                    matches!(role, TeamRole::Spearhead | TeamRole::Flank)
+                        && sector.is_some_and(|c| distance_sq(c, primary.cell) <= 20 * 20)
+                })
+                .filter_map(|&(id, _, _)| assault_pool.iter().find(|s| s.id == id))
                 .filter_map(|s| {
                     let ping = s.report.front_ping?;
                     (distance_sq(ping, primary.cell) <= 40 * 40).then(|| {
@@ -899,7 +910,9 @@ fn evaluate_plan(
 
             if multi_ready || wait_for_partner || solo_overflow {
                 plan.posture = TeamPosture::Stage;
-                plan.since = frame;
+                // Keep `plan.since` at the Buildup start frame so cancelled or
+                // timed-out staging cycles never starve buildup timers.
+                plan.stage_since = frame;
                 plan.focus_cell = Some(primary.cell);
                 plan.flank_cell = flank_cell;
                 plan.counter_window = false;
@@ -923,6 +936,7 @@ fn evaluate_plan(
         TeamPosture::Stage => {
             let Some(primary) = primary_cluster else {
                 plan.posture = TeamPosture::Buildup;
+                plan.stage_since = 0;
                 plan.cooldown_until = frame.saturating_add(300);
                 plan.focus_cell = None;
                 plan.flank_cell = None;
@@ -936,6 +950,7 @@ fn evaluate_plan(
             };
             if assault_pool.is_empty() && staging_candidates.is_empty() {
                 plan.posture = TeamPosture::Buildup;
+                plan.stage_since = 0;
                 plan.cooldown_until = frame.saturating_add(300);
                 plan.focus_cell = Some(primary.cell);
                 plan.flank_cell = flank_cell;
@@ -949,7 +964,12 @@ fn evaluate_plan(
             }
             plan.focus_cell = Some(primary.cell);
             plan.flank_cell = flank_cell;
-            let staged = frame.saturating_sub(plan.since);
+            let stage_start = if plan.stage_since > 0 {
+                plan.stage_since
+            } else {
+                plan.since
+            };
+            let staged = frame.saturating_sub(stage_start);
             // Small hysteresis on solo readiness during Stage so a 1-frame odds
             // flicker (e.g. 86% -> 82%) does not cancel a committed staging hold.
             let solo_ready = assault_pool.len() == 1
@@ -967,6 +987,7 @@ fn evaluate_plan(
                 && !solo_ready
             {
                 plan.posture = TeamPosture::Buildup;
+                plan.stage_since = 0;
                 plan.cooldown_until = frame.saturating_add(300);
                 plan.relaxed = false;
                 plan.assignments = members
@@ -997,12 +1018,14 @@ fn evaluate_plan(
             if launch_now {
                 plan.posture = TeamPosture::Assault;
                 plan.since = frame;
+                plan.stage_since = 0;
                 plan.had_retreat = false;
             } else if staged >= STAGE_MAX_FRAMES {
                 // Timed out in Stage with no viable launch group: return to
                 // Buildup with a cooldown so wait_for_partner cannot livelock,
                 // while keeping `plan.since` intact so long buildup doesn't reset.
                 plan.posture = TeamPosture::Buildup;
+                plan.stage_since = 0;
                 plan.cooldown_until = frame.saturating_add(300);
                 plan.relaxed = false;
                 plan.assignments = members
@@ -1013,6 +1036,15 @@ fn evaluate_plan(
             }
         }
         TeamPosture::Assault => {
+            // Prune departed members (e.g. defeated or LastStand former leader)
+            // so they never occupy SPEARHEAD_CAP slots or inflate `attackers`,
+            // and ensure every current member has an assignment entry.
+            plan.assignments.retain(|&(id, _, _)| members.contains(&id));
+            for &id in members {
+                if !plan.assignments.iter().any(|&(m, _, _)| m == id) {
+                    plan.assignments.push((id, TeamRole::Hold, plan.focus_cell));
+                }
+            }
             let elapsed = frame.saturating_sub(plan.since);
             // Any attacker that already retreated during this Assault steps down
             // to Hold so it regroups instead of trickling back into the fight,
@@ -1028,8 +1060,8 @@ fn evaluate_plan(
                 }
             }
             // Dynamically promote a rested `Hold` ally that finished building a
-            // real wave while teammates are still actively pushing, so a booming
-            // ally never sits frozen for the entire Assault window.
+            // real wave while teammates are still actively pushing, provided it
+            // can actually reach the active Assault focus.
             let any_active_now = plan.assignments.iter().any(|&(id, role, _)| {
                 matches!(role, TeamRole::Spearhead | TeamRole::Flank)
                     && snapshots
@@ -1057,6 +1089,15 @@ fn evaluate_plan(
                         continue;
                     };
                     if s.report.retreat_frame >= plan.since && s.report.retreat_frame > 0 {
+                        continue;
+                    }
+                    let reaches_focus = plan.focus_cell.is_none_or(|f| {
+                        connected(s.report.rally, f)
+                            || s.report.front_ping.is_some_and(|p| {
+                                distance_sq(p, f) <= FRONT_CLUSTER_CELLS * FRONT_CLUSTER_CELLS
+                            })
+                    });
+                    if !reaches_focus {
                         continue;
                     }
                     if primary_spears < SPEARHEAD_CAP {
@@ -1095,13 +1136,28 @@ fn evaluate_plan(
                 })
             {
                 let old_focus = plan.focus_cell;
+                let old_flank = plan.flank_cell;
                 plan.focus_cell = Some(primary.cell);
                 plan.flank_cell = flank_cell;
-                for &mut (_, role, ref mut sector) in &mut plan.assignments {
-                    if role == TeamRole::Spearhead && *sector == old_focus {
-                        *sector = Some(primary.cell);
-                    } else if role == TeamRole::Flank {
-                        *sector = Some(flank_cell.unwrap_or(primary.cell));
+                for &mut (id, role, ref mut sector) in &mut plan.assignments {
+                    let rally = snapshots.iter().find(|s| s.id == id).map(|s| s.report.rally);
+                    let reachable_flank = flank_cell.filter(|&sec| {
+                        rally.is_none_or(|r| connected(r, sec))
+                    });
+                    match role {
+                        TeamRole::Spearhead if *sector == old_focus => {
+                            *sector = Some(primary.cell);
+                        }
+                        TeamRole::Spearhead if old_flank.is_some() && *sector == old_flank => {
+                            *sector = Some(reachable_flank.unwrap_or(primary.cell));
+                        }
+                        TeamRole::Flank => {
+                            *sector = Some(reachable_flank.unwrap_or(primary.cell));
+                        }
+                        TeamRole::Hold => {
+                            *sector = Some(primary.cell);
+                        }
+                        _ => {}
                     }
                 }
             }
@@ -1256,6 +1312,8 @@ mod tests {
                 front_raw_odds: 90,
                 front_score: 1000,
                 mode: Mode::Gather,
+                mode_frame: 0,
+                army_centroid: base,
                 retreat_frame: 0,
                 advancing: false,
             },
@@ -1660,34 +1718,40 @@ mod tests {
         sb.report.front_raw_odds = 50;
         sb.report.ready_to_push = false;
         // Enters Stage via wait_for_partner (`a` full, `b` >= 2/3 min_attack).
+        // `plan.since` must remain at the Buildup start frame (1000) while
+        // `plan.stage_since` tracks Stage duration (4000).
         evaluate_plan(&mut plan, &members, &[sa, sb], 4000, |_, _| true);
         assert_eq!(plan.posture, TeamPosture::Stage);
+        assert_eq!(plan.since, 1000);
+        assert_eq!(plan.stage_since, 4000);
 
         // At STAGE_MAX_FRAMES with `b` still not full-ready and `a` unable to
-        // solo-break (raw_odds = 60 < 85), Stage cancels to Buildup with cooldown.
-        sa.report.frame = 4000 + STAGE_MAX_FRAMES;
-        sb.report.frame = 4000 + STAGE_MAX_FRAMES;
-        evaluate_plan(
-            &mut plan,
-            &members,
-            &[sa, sb],
-            4000 + STAGE_MAX_FRAMES,
-            |_, _| true,
-        );
+        // solo-break (raw_odds = 60 < 70), Stage cancels to Buildup with cooldown
+        // and keeps `plan.since == 1000` so buildup age never starves.
+        let t_out = 4000 + STAGE_MAX_FRAMES;
+        sa.report.frame = t_out;
+        sb.report.frame = t_out;
+        evaluate_plan(&mut plan, &members, &[sa, sb], t_out, |_, _| true);
         assert_eq!(plan.posture, TeamPosture::Buildup);
-        assert!(plan.cooldown_until > 4000 + STAGE_MAX_FRAMES);
+        assert_eq!(plan.since, 1000);
+        assert_eq!(plan.stage_since, 0);
+        assert!(plan.cooldown_until > t_out);
 
         // Next evaluation inside cooldown stays in Buildup (no Stage<->Buildup livelock).
-        sa.report.frame = 4000 + STAGE_MAX_FRAMES + 30;
-        sb.report.frame = 4000 + STAGE_MAX_FRAMES + 30;
-        evaluate_plan(
-            &mut plan,
-            &members,
-            &[sa, sb],
-            4000 + STAGE_MAX_FRAMES + 30,
-            |_, _| true,
-        );
+        sa.report.frame = t_out + 30;
+        sb.report.frame = t_out + 30;
+        evaluate_plan(&mut plan, &members, &[sa, sb], t_out + 30, |_, _| true);
         assert_eq!(plan.posture, TeamPosture::Buildup);
+
+        // After cooldown expires, re-entering Stage STILL preserves original
+        // `plan.since == 1000` so `waited` continues advancing past 2400+.
+        let after_cd = plan.cooldown_until + 30;
+        sa.report.frame = after_cd;
+        sb.report.frame = after_cd;
+        evaluate_plan(&mut plan, &members, &[sa, sb], after_cd, |_, _| true);
+        assert_eq!(plan.posture, TeamPosture::Stage);
+        assert_eq!(plan.since, 1000);
+        assert_eq!(plan.stage_since, after_cd);
     }
 
     #[test]
@@ -1727,16 +1791,18 @@ mod tests {
         assert_eq!(plan.cooldown_until, 5180 + REGROUP_COOLDOWN_REPELLED);
         assert!(!plan.had_retreat);
 
-        // Mid-Assault dynamic promotion: a rested Hold ally that finishes a
-        // real wave while a teammate is advancing joins as Spearhead (while a
-        // retreated Hold ally stays Hold).
-        let (a2, b2, c2, _) = make_ids();
+        // Mid-Assault dynamic promotion + departed-leader pruning: a former
+        // leader no longer in `members` is pruned from `assignments` so it
+        // doesn't occupy a SPEARHEAD_CAP slot, letting rested `b2` promote to
+        // Spearhead while retreated `c2` stays Hold.
+        let (gone, a2, b2, c2) = make_ids();
         let mut promote = TeamPlan {
             posture: TeamPosture::Assault,
             since: 5000,
             focus_cell: Some((100, 100)),
-            committed_value: 6500,
+            committed_value: 12000,
             assignments: vec![
+                (gone, TeamRole::Spearhead, Some((100, 100))),
                 (a2, TeamRole::Spearhead, Some((100, 100))),
                 (b2, TeamRole::Hold, Some((100, 100))),
                 (c2, TeamRole::Hold, Some((100, 100))),
@@ -1751,6 +1817,7 @@ mod tests {
         pc.report.retreat_frame = 5100;
         evaluate_plan(&mut promote, &[a2, b2, c2], &[pa, pb, pc], 5300, |_, _| true);
         assert_eq!(promote.posture, TeamPosture::Assault);
+        assert!(!promote.assignments.iter().any(|&(id, _, _)| id == gone));
         assert!(promote
             .assignments
             .contains(&(b2, TeamRole::Spearhead, Some((100, 100)))));
@@ -1759,27 +1826,42 @@ mod tests {
             .contains(&(c2, TeamRole::Hold, Some((100, 100)))));
 
         // Separately, when focus shifts > FRONT_CLUSTER_CELLS before anyone
-        // advances during Assault, assignment sectors refresh in lockstep.
+        // advances during Assault (including 4-ally split fronts), assignment
+        // sectors refresh cleanly across Spearhead, secondary Spearhead, and Hold.
+        let (f1, f2, f3, f4) = make_ids();
         let mut refresh = TeamPlan {
             posture: TeamPosture::Assault,
             since: 6000,
             focus_cell: Some((40, 40)),
-            committed_value: 12000,
+            flank_cell: Some((40, 110)),
+            committed_value: 24000,
             assignments: vec![
-                (a, TeamRole::Spearhead, Some((40, 40))),
-                (b, TeamRole::Spearhead, Some((40, 40))),
+                (f1, TeamRole::Spearhead, Some((40, 40))),
+                (f2, TeamRole::Hold, Some((40, 40))),
+                (f3, TeamRole::Flank, Some((40, 110))),
+                (f4, TeamRole::Spearhead, Some((40, 110))),
             ],
             ..Default::default()
         };
-        let r_a = snap(a, (20, 20), 6000, Some((110, 110)), 6060);
-        let r_b = snap(b, (25, 40), 6000, Some((112, 108)), 6060);
-        evaluate_plan(&mut refresh, &members, &[r_a, r_b], 6060, |_, _| true);
+        let mut r1 = snap(f1, (20, 20), 6000, Some((110, 110)), 6060);
+        r1.report.alt_front_ping = Some((110, 30));
+        let r2 = snap(f2, (25, 40), 6000, Some((112, 108)), 6060);
+        let r3 = snap(f3, (25, 60), 6000, Some((110, 110)), 6060);
+        let r4 = snap(f4, (25, 80), 6000, Some((110, 110)), 6060);
+        evaluate_plan(
+            &mut refresh,
+            &[f1, f2, f3, f4],
+            &[r1, r2, r3, r4],
+            6060,
+            |_, _| true,
+        );
         assert_eq!(refresh.posture, TeamPosture::Assault);
         assert_eq!(refresh.focus_cell, Some((110, 110)));
-        assert!(refresh
-            .assignments
-            .iter()
-            .all(|&(_, _, sector)| sector == Some((110, 110))));
+        assert_eq!(refresh.flank_cell, Some((110, 30)));
+        assert!(refresh.assignments.contains(&(f1, TeamRole::Spearhead, Some((110, 110)))));
+        assert!(refresh.assignments.contains(&(f2, TeamRole::Hold, Some((110, 110)))));
+        assert!(refresh.assignments.contains(&(f3, TeamRole::Flank, Some((110, 30)))));
+        assert!(refresh.assignments.contains(&(f4, TeamRole::Spearhead, Some((110, 30)))));
     }
 
     #[test]
@@ -1800,11 +1882,31 @@ mod tests {
         evaluate_plan(&mut plan, &[a, b], &[sa, sb], 4500, |_, _| false);
         assert_eq!(plan.posture, TeamPosture::Buildup);
 
-        // With 3 allies where closer `b` is advancing on a distant front and
+        // Ally with only 2 mobile units cannot satisfy `reinforce_team`'s 3-unit
+        // dispatch floor, so do NOT enter a zero-relief Defend.
+        let mut sb_two = sb;
+        sb_two.report.mobile_count = 2;
+        evaluate_plan(&mut plan, &[a, b], &[sa, sb_two], 4500, |_, _| true);
+        assert_eq!(plan.posture, TeamPosture::Buildup);
+
+        // Advancing ally whose home rally is nearby but whose wave centroid is
+        // > 85 cells away and `mode_frame` is old (>= 450f) will not recall, so
+        // do NOT count it as a phantom Responder.
+        let mut sb_far_wave = sb;
+        sb_far_wave.report.mode = Mode::Advance;
+        sb_far_wave.report.advancing = true;
+        sb_far_wave.report.mode_frame = 3800;
+        sb_far_wave.report.army_centroid = (120, 120);
+        evaluate_plan(&mut plan, &[a, b], &[sa, sb_far_wave], 4500, |_, _| true);
+        assert_eq!(plan.posture, TeamPosture::Buildup);
+
+        // With 3 allies where closer `b` is advancing (even if recallable) and
         // farther `c` is idle at home, prefer idle `c` as the single Responder.
         let mut sb_adv = sb;
         sb_adv.report.mode = Mode::Advance;
         sb_adv.report.advancing = true;
+        sb_adv.report.mode_frame = 4300;
+        sb_adv.report.army_centroid = (40, 22);
         let sc_idle = snap(c, (60, 22), 5500, Some((100, 100)), 4500);
         evaluate_plan(
             &mut plan,
@@ -1985,6 +2087,143 @@ mod tests {
     }
 
     #[test]
+    fn run_vera_commanders_preserves_and_hands_off_plan_when_leader_enters_last_stand() {
+        use crate::run_vera_commanders;
+        use crate::rules::vera_ai::AiProfile;
+        use crate::sim::arena_fixture::{clear_ground_ini, rival_arena};
+        use crate::sim::commander_state::Remembered;
+        use crate::sim::house_state::{HouseDifficulty, HouseState, MatchStatistics};
+        use crate::sim::world::FrameEffects;
+
+        let rules = RuleSet::from_ini(&clear_ground_ini(
+            "[General]\nVeraAI=yes\n\
+             [Countries]\n0=Americans\n1=Russians\n2=French\n3=Germans\n\
+             [Warheads]\n0=AP\n[AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+             [Gun]\nDamage=60\nROF=40\nRange=5\nWarhead=AP\nProjectile=SHELL\n[SHELL]\nAG=yes\n\
+             [InfantryTypes]\n0=E1\n\
+             [E1]\nStrength=125\nCost=200\nSpeed=4\nSight=6\nOwner=Americans,Russians,French,Germans\nPrimary=Gun\n\
+             [VehicleTypes]\n0=HTNK\n\
+             [HTNK]\nStrength=400\nCost=1000\nSpeed=6\nSight=6\nOwner=Germans\nPrimary=Gun\n",
+        ))
+        .unwrap();
+        let mut sim = rival_arena(&rules, 31);
+        sim.intern_rule_type_ids(&rules);
+        sim.resolve_type_handles(&rules);
+        let c = sim.interner_mut_for_test().intern("French");
+        let enemy = sim.interner_mut_for_test().intern("Germans");
+        for (slot, id) in [(2u8, c), (3u8, enemy)] {
+            let mut house = HouseState::new(id, slot, None, false, 0, 10);
+            house.set_difficulty_for_test(HouseDifficulty::Hard);
+            house.set_current_iq_for_test(rules.general.max_iq_levels);
+            sim.houses_mut_for_test().register(house);
+        }
+
+        let a = sim.interner().get("Americans").unwrap();
+        let b = sim.interner().get("Russians").unwrap();
+        for (slot, id) in [a, b, c].into_iter().enumerate() {
+            let house = sim.houses_mut_for_test().get_mut(&id).unwrap();
+            house.set_is_human_for_test(false);
+            house.set_difficulty_for_test(HouseDifficulty::Hard);
+            house.play_ai_profile(AiProfile::Adaptive, &rules, slot as i32, 0);
+        }
+        sim.house_alliances_mut_for_test()
+            .insert("AMERICANS".into(), ["RUSSIANS".into(), "FRENCH".into()].into());
+        sim.house_alliances_mut_for_test()
+            .insert("RUSSIANS".into(), ["AMERICANS".into(), "FRENCH".into()].into());
+        sim.house_alliances_mut_for_test()
+            .insert("FRENCH".into(), ["AMERICANS".into(), "RUSSIANS".into()].into());
+
+        // `leader` (`Russians`) has no yard/factories, 1 E1, prior building losses,
+        // a remembered enemy HTNK (> own force), and collapse_since already elapsed.
+        let leader = sim.houses().order()[0];
+        let next_leader = sim.houses().order()[1];
+        assert_eq!(leader, b);
+        let _e1 = sim
+            .spawn_object("E1", "Russians", 4, 4, 0, &rules)
+            .unwrap();
+        let htnk = sim
+            .spawn_object("HTNK", "Germans", 20, 20, 0, &rules)
+            .unwrap();
+        let htnk_ty = sim.interner().get("HTNK").unwrap();
+        sim.houses_mut_for_test()
+            .get_mut(&leader)
+            .unwrap()
+            .set_stats_for_test(MatchStatistics::from_totals_for_test(0, 0, 0, 2, 0));
+
+        let seeded = TeamPlan {
+            posture: TeamPosture::Assault,
+            since: 2150,
+            updated: 2170,
+            focus_cell: Some((20, 20)),
+            committed_value: 15000,
+            assignments: vec![
+                (b, TeamRole::Spearhead, Some((20, 20))),
+                (a, TeamRole::Spearhead, Some((20, 20))),
+                (c, TeamRole::Flank, Some((20, 20))),
+            ],
+            ..Default::default()
+        };
+        {
+            let cmd = sim.vera_commander_mut(leader).unwrap();
+            cmd.next_think = 2200;
+            cmd.army.strategy.collapse_since = Some(1900);
+            cmd.memory.objects.insert(
+                htnk,
+                Remembered {
+                    owner: enemy,
+                    type_id: htnk_ty,
+                    cell: (20, 20),
+                    hp: 400,
+                    seen: 2100,
+                    building: false,
+                    lost: false,
+                    cargo: Vec::new(),
+                },
+            );
+            cmd.team.plan = Some(seeded);
+        }
+        {
+            let cmd_a = sim.vera_commander_mut(a).unwrap();
+            cmd_a.next_think = 2300;
+            cmd_a.team.report = Some(snap(a, (6, 6), 6000, Some((20, 20)), 2180).report);
+        }
+        {
+            let cmd_c = sim.vera_commander_mut(c).unwrap();
+            cmd_c.next_think = 2300;
+            cmd_c.team.report = Some(snap(c, (8, 8), 6000, Some((20, 20)), 2180).report);
+        }
+
+        // Tick 2200: leader thinks, transitions into LastStand inside think_with_cache.
+        // Its team.report clears immediately, while its owned team.plan stays intact
+        // for handoff on the next coordinator tick.
+        sim.session_mut_for_test().set_binary_frame_for_test(2200);
+        run_vera_commanders(&mut sim, &rules, &mut FrameEffects::default());
+        let after_collapse = sim.houses()[&leader].vera_commander().unwrap();
+        assert_eq!(after_collapse.army.strategy.approach, Approach::LastStand);
+        assert!(after_collapse.team.report.is_none());
+        assert!(
+            after_collapse.team.plan.is_some(),
+            "LastStand transition must preserve owned team.plan for next-tick handoff"
+        );
+
+        // Tick 2300: remaining allies think; team::coordinate hands off the live
+        // Assault plan to next_leader, prunes leader, and clears leader's team state.
+        sim.session_mut_for_test().set_binary_frame_for_test(2300);
+        run_vera_commanders(&mut sim, &rules, &mut FrameEffects::default());
+        assert!(sim.houses()[&leader].vera_commander().unwrap().team.plan.is_none());
+        let handed = sim.houses()[&next_leader]
+            .vera_commander()
+            .unwrap()
+            .team
+            .plan
+            .as_ref()
+            .expect("next canonical leader must inherit active Assault plan");
+        assert_eq!(handed.posture, TeamPosture::Assault);
+        assert_eq!(handed.focus_cell, Some((20, 20)));
+        assert!(!handed.assignments.iter().any(|&(id, _, _)| id == leader));
+    }
+
+    #[test]
     fn team_coord_state_snapshot_roundtrip_and_legacy_serde_compat() {
         use crate::rules::vera_ai::AiProfile;
         use crate::sim::arena_fixture::{clear_ground_ini, rival_arena};
@@ -2033,12 +2272,15 @@ mod tests {
                     front_raw_odds: 95,
                     front_score: 1200,
                     mode: Mode::Gather,
+                    mode_frame: 3800,
+                    army_centroid: (16, 18),
                     retreat_frame: 3600,
                     advancing: false,
                 }),
                 plan: Some(TeamPlan {
                     posture: TeamPosture::Defend,
                     since: 4150,
+                    stage_since: 0,
                     updated: 4200,
                     last_distress: 4200,
                     focus_cell: Some((26, 26)),

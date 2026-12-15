@@ -213,15 +213,19 @@ pub(super) fn gather_with_team(
             && matches!(b.role, TeamRole::Spearhead | TeamRole::Flank)
     });
     // Island allies (`!land_open`) or split-land allies that cannot reach the
-    // shared sector (and have no personally reachable building there) are never
-    // held back by land team coordination.
+    // shared sector (and have no personally land-reachable building there) are
+    // never held back by land team coordination.
     let sector_reachable = |sector: Option<(u16, u16)>| {
         land_open
             && sector.is_none_or(|c| {
                 ground_connected(sim, state.rally, c)
-                    || buildings
-                        .iter()
-                        .any(|&(_, site, _)| distance_sq(site, c) <= 28 * 28)
+                    || buildings.iter().any(|&(id, site, _)| {
+                        distance_sq(site, c) <= 28 * 28
+                            && !state.unreachable.contains(&id)
+                            && bands
+                                .iter()
+                                .any(|b| b.value > 0 && reaches(sim, b.reach, site, 5))
+                    })
             })
     };
     let team_hold = team_brief.is_some_and(|b| {

@@ -797,7 +797,12 @@ fn think_with_cache(
     if plans_strategy && state.army.strategy.approach == Approach::LastStand {
         state.wanted_building = None;
         state.team.report = None;
-        state.team.plan = None;
+        // If this house was in an active alliance, leave any owned `team.plan`
+        // intact until the next `team::coordinate` tick hands it off to the new
+        // canonical leader (and clears this house's team state).
+        if team_brief.is_none() {
+            state.team.plan = None;
+        }
         state.plan = army::last_stand::run(
             sim,
             rules,
