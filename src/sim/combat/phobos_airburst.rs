@@ -1397,6 +1397,15 @@ fn admit_firing_effects(
         );
     }
     if context.weapon.is_electric_bolt {
+        // Phobos `SimulatedFiringElectricBolt` (`Ext/Bullet/Body.cpp:257-280`)
+        // reads the child bullet's owner type; the child carries its source
+        // Techno, so a Building owner is the firing Building.
+        let owner_is_building = substrate
+            .entities
+            .get(context.source_id)
+            .is_some_and(|entity| {
+                entity.category() == crate::map::entities::EntityCategory::Structure
+            });
         super::electric_bolt::create_effect(
             substrate,
             &*interner,
@@ -1418,6 +1427,7 @@ fn admit_firing_effects(
             effect_to,
             context.weapon,
             None,
+            owner_is_building,
         );
     }
     if context.weapon.is_rad_beam {

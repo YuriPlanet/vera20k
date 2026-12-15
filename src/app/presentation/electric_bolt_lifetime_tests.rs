@@ -43,6 +43,10 @@ fn lifetime_bolt() -> (ElectricBoltBirth, SurfaceLineViewport, ElectricBoltPalet
         phase: int(&source["phase"]),
         alternate_color: source["alternate"].as_bool().unwrap(),
         colors: [None; 3],
+        disable: [false; 3],
+        arcs: 8,
+        lifetime: 0x10000,
+        one_owner_per_techno: true,
         owner: None,
     };
     let mut camera = point(&row["input"]["camera"]);
@@ -180,6 +184,10 @@ fn native_tactical_visits_own_lifetime_reverse_order_and_clear() {
                 phase: int(&birth["phase"]),
                 alternate_color: birth["alternate"].as_bool().unwrap(),
                 colors: [None; 3],
+                disable: [false; 3],
+                arcs: 8,
+                lifetime: 0x10000,
+                one_owner_per_techno: true,
                 owner: None,
             });
             // These explicit native manager fixtures include retained zero
@@ -323,6 +331,10 @@ fn accepted_bolt_composites_preserve_the_next_actual_bullet_identity() {
             phase: int(&birth["phase"]),
             alternate_color: birth["alternate"].as_bool().unwrap(),
             colors: [None; 3],
+            disable: [false; 3],
+            arcs: 8,
+            lifetime: 0x10000,
+            one_owner_per_techno: true,
             owner: None,
         });
         for visit in row["visits"]
@@ -403,6 +415,7 @@ fn a_unit_owns_one_bolt_whose_source_follows_it() {
     let owner = ElectricBoltOwner {
         unit: 7,
         weapon_index: 0,
+        burst_index: 0,
     };
     let birth = |x| ElectricBoltBirth {
         frame: 0,
@@ -412,6 +425,10 @@ fn a_unit_owns_one_bolt_whose_source_follows_it() {
         phase: 0,
         alternate_color: false,
         colors: [None; 3],
+        disable: [false; 3],
+        arcs: 8,
+        lifetime: 0x10000,
+        one_owner_per_techno: true,
         owner: Some(owner),
     };
     let mut bolts = ElectricBolts::default();
@@ -471,6 +488,7 @@ fn an_owned_bolt_follows_the_committed_muzzle_beside_a_lent_tick() {
     let owner = ElectricBoltOwner {
         unit,
         weapon_index: 0,
+        burst_index: 0,
     };
     let (mut birth, _, _) = lifetime_bolt();
     birth.owner = Some(owner);
@@ -528,6 +546,10 @@ fn docked_viewport_origin_accepts_electric_bolts_inside_client_top_left_band() {
         phase: 0,
         alternate_color: false,
         colors: [None; 3],
+        disable: [false; 3],
+        arcs: 8,
+        lifetime: 0x10000,
+        one_owner_per_techno: true,
         owner: None,
     });
     let main = crate::sim::rng::MainRng::new(5);
@@ -551,8 +573,49 @@ fn docked_viewport_origin_accepts_electric_bolts_inside_client_top_left_band() {
         phase: 0,
         alternate_color: false,
         colors: [None; 3],
+        disable: [false; 3],
+        arcs: 8,
+        lifetime: 0x10000,
+        one_owner_per_techno: true,
         owner: None,
     });
-    let lines = overflow.composite(overflow_viewport, Some(palette), &mut main.draws(), |_| true);
+    let lines = overflow.composite(overflow_viewport, Some(palette), &mut main.draws(), |_| {
+        true
+    });
     assert!(lines.is_empty());
+}
+
+/// Phobos `Bolt.Duration` lifetime and TechnoExt owner list: lifetime 16
+/// (`Duration=5`) draws five composites and then expires; two bolts of one
+/// Techno both keep their owner when `one_owner_per_techno` is false.
+#[test]
+fn phobos_bolt_lifetime_and_multiple_owners() {
+    use crate::sim::combat::electric_bolt::ElectricBoltOwner;
+    let (mut birth, viewport, palette) = lifetime_bolt();
+    birth.lifetime = 16;
+    let owner = ElectricBoltOwner {
+        unit: 9,
+        weapon_index: 0,
+        burst_index: 1,
+    };
+    birth.owner = Some(owner);
+    birth.one_owner_per_techno = false;
+    let mut bolts = ElectricBolts::default();
+    let mut second = birth;
+    second.from = ProjectileCoord::new(birth.from.x.wrapping_add(32), birth.from.y, birth.from.z);
+    bolts.create(birth);
+    bolts.create(second);
+    let owners: Vec<_> = bolts.live.iter().map(|b| b.birth.owner).collect();
+    assert_eq!(owners, [Some(owner), Some(owner)]);
+    assert_eq!(bolts.live[0].decay, 16);
+    let main = MainRng::new(7);
+    let mut ticks = 0;
+    while !bolts.live.is_empty() {
+        ticks += 1;
+        bolts.composite(viewport, Some(palette), &mut main.draws(), |_| true);
+    }
+    assert_eq!(
+        ticks, 5,
+        "lifetime 16 (Duration=5) lives five composite ticks"
+    );
 }

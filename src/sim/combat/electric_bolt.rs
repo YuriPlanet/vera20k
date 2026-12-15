@@ -38,19 +38,41 @@ pub struct ElectricBoltBirth {
     /// Ares `Bolt.Color1..3` of the weapon that made the bolt
     /// (EBolt_Draw_Colors, Ares.dll 100561F0, hook 0x4C1F33): each set colour
     /// replaces the palette colour of the first outer, second outer and
-    /// centre strand. Always `None` when Ares does not play.
+    /// centre strand. Also carried under Phobos (`Ext/EBolt/Body.cpp:7-32`),
+    /// which reads the same keys through its own WeaponTypeExt.
     pub colors: [Option<[u8; 3]>; 3],
+    /// Phobos `Bolt.Disable1..3=` (`Ext/EBolt/Hooks.cpp:67-95`): a set entry
+    /// skips drawing that strand while subdivision and RNG stay unchanged.
+    pub disable: [bool; 3],
+    /// Phobos `Bolt.Arcs=` (`Ext/EBolt/Hooks.cpp:57-65`, hook `0x4C20BC`):
+    /// subdivision depth compared like native's hard-coded 8. Negative values
+    /// draw the straight line; values above the native stack's 8 entries are
+    /// clamped to 8 to keep the pending stack in bounds.
+    pub arcs: i32,
+    /// `EBolt::Lifetime` (`0x4C1E21` in the `4C1E10` constructor sets `0x10000`;
+    /// Phobos `Ext/EBolt/Body.cpp:30` sets `1 << (clamp(Duration, 1, 31) - 1)`):
+    /// the app registry shifts this once per tactical composite.
+    pub lifetime: i32,
+    /// Stock SpawnElectricBoltEffect links only into the Unit's single
+    /// `+0x6DC` slot (`0x006FD5F2..0x006FD606`); Phobos's `_SetOwner` hook
+    /// (`0x6FD5D6`, `Ext/EBolt/Hooks.cpp:106-145`) tracks a list on TechnoExt
+    /// instead, so several live bolts of one Techno stay owned.
+    pub one_owner_per_techno: bool,
     /// The firer [`fired`] names for `EBolt::SetOwner @ 0x004C2BD0`
-    /// (bolt `+0x20`/`+0x24`); the app keeps it only while the Unit holds
-    /// no other bolt (`+0x6DC`).
+    /// (bolt `+0x20`/`+0x24`); under stock the app keeps it only while the
+    /// Unit holds no other bolt (`+0x6DC`).
     pub owner: Option<ElectricBoltOwner>,
 }
 
-/// A bolt's owner Unit and the weapon index its FLH is read for.
+/// A bolt's owner Techno and the weapon index its FLH is read for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ElectricBoltOwner {
     pub unit: u64,
     pub weapon_index: i32,
+    /// `CurrentBurstIndex` when the bolt was created (Phobos hook `0x6FD494`),
+    /// restored around the tactical pass's GetFLH (`0x4C285D`) so a following
+    /// bolt keeps the burst index it fired with.
+    pub burst_index: i32,
 }
 
 /// The source a bolt fired by `source`'s weapon `index` starts at: GetFLH
@@ -66,6 +88,7 @@ fn bolt_source(
     source: &crate::sim::game_entity::GameEntity,
     object: &crate::rules::object_type::ObjectType,
     index: i32,
+    burst_index: i32,
 ) -> ProjectileCoord {
     let source_hot = entities.hot_of(source.stable_id());
     super::fire_coord::fire_coordinate(
@@ -82,7 +105,7 @@ fn bolt_source(
         ),
         object,
         index,
-        source.seldom.weapon_burst.index(),
+        burst_index,
         Default::default(),
     )
     .coord
@@ -102,6 +125,14 @@ pub fn owner_source(
 ) -> Option<ProjectileCoord> {
     let source = entities.get(owner.unit)?;
     let object = interner.object_type(source.type_ref(), rules)?;
+    // Phobos `EBolt_DrawAll_BurstIndex` (`0x4C285D`,
+    // `Ext/EBolt/Hooks.cpp:150-163`) restores the burst index saved at bolt
+    // creation around GetFLH; stock reads the current index.
+    let burst_index = if rules.phobos() {
+        owner.burst_index
+    } else {
+        source.seldom.weapon_burst.index()
+    };
     Some(bolt_source(
         entities,
         interner,
@@ -112,6 +143,7 @@ pub fn owner_source(
         source,
         object,
         owner.weapon_index,
+        burst_index,
     ))
 }
 
@@ -168,6 +200,7 @@ pub(crate) fn fired(
     ) else {
         return;
     };
+    let burst_index = source.seldom.weapon_burst.index();
     let from = bolt_source(
         &substrate.entities,
         interner,
@@ -178,21 +211,48 @@ pub(crate) fn fired(
         source,
         object,
         index,
+        burst_index,
     );
-    // `0x006FD5E2..0x006FD5FA` admits a live Unit (its `+0x6DC` slot is the
-    // app registry's); SetOwner (`0x004C2BF2`) then refuses one in Limbo.
-    // RESIDUAL: native has already stored the bolt in `+0x6DC` by then
-    // (`0x006FD600`), so a Limbo Unit's slot stays taken by an unowned bolt
-    // and its later bolts never follow; here the slot stays free. Trigger: a
-    // Limbo Unit firing an IsElectricBolt weapon; no retail case is known.
     let source_status = substrate.entities.status(source_id).unwrap_or_default();
-    let owner = (source.category() == crate::map::entities::EntityCategory::Unit
-        && source_status.is_object_alive()
-        && !source_status.in_limbo())
-    .then_some(ElectricBoltOwner {
-        unit: source_id,
-        weapon_index: index,
-    });
+    let owner = if rules.phobos() {
+        // Phobos `Ext/EBolt/Hooks.cpp:106-145`: `_SetOwner` (called for every
+        // Techno by hook 0x6FD5D6) admits a live Techno with Health > 0 that
+        // is not sinking, then honors `Bolt.FollowFLH` (default: Unit true,
+        // other units false). It replaces the stock `+0x6DC` single-bolt slot,
+        // so a Techno may own several bolts at once.
+        let follow = selected
+            .weapon
+            .phobos_bolt_follow_flh
+            .unwrap_or(source.category() == crate::map::entities::EntityCategory::Unit);
+        (follow
+            && source_status.is_object_alive()
+            && substrate
+                .entities
+                .health(source_id)
+                .is_some_and(|health| health.current() > 0)
+            && !source.sinking().is_active())
+        .then_some(ElectricBoltOwner {
+            unit: source_id,
+            weapon_index: index,
+            burst_index,
+        })
+    } else {
+        // Stock `0x006FD5E2..0x006FD606`: only a live Unit is named (its
+        // `+0x6DC` slot is the app registry's); SetOwner (`0x004C2BF2`) then
+        // refuses one in Limbo. RESIDUAL: native has already stored the bolt
+        // in `+0x6DC` by then (`0x006FD600`), so a Limbo Unit's slot stays
+        // taken by an unowned bolt and its later bolts never follow; here the
+        // slot stays free. Trigger: a Limbo Unit firing an IsElectricBolt
+        // weapon; no retail case is known.
+        (source.category() == crate::map::entities::EntityCategory::Unit
+            && source_status.is_object_alive()
+            && !source_status.in_limbo())
+        .then_some(ElectricBoltOwner {
+            unit: source_id,
+            weapon_index: index,
+            burst_index,
+        })
+    };
     create(
         substrate,
         interner,
@@ -247,13 +307,34 @@ pub(crate) fn create(
     let Some((source, source_status)) = substrate.entities.get_with_status(source_id) else {
         return;
     };
+    // Phobos `Ext/EBolt/Hooks.cpp:189-218`: hooks 0x6FD4E4/0x6FD4ED make the
+    // building initial-depth clamp conditional and add the weapon's (or
+    // `[AudioVisual]`) EBoltZAdjust after it. Stock always clamps and adds 0.
+    let (clamp_positive, ebolt_z_adjust) = if rules.phobos() {
+        (
+            weapon
+                .phobos_ebolt_z_adjust_clamp_initial_depth_for_building
+                .unwrap_or(
+                    rules
+                        .phobos_visuals
+                        .ebolt_z_adjust_clamp_initial_depth_for_building,
+                ),
+            weapon
+                .phobos_ebolt_z_adjust
+                .unwrap_or(rules.phobos_visuals.ebolt_z_adjust),
+        )
+    } else {
+        (true, 0)
+    };
     let z_adjust = super::fire_coord::effect_z_adjust(
         terrain,
         source,
         source_status.on_bridge(),
         from,
         super::fire_coord::EffectDepthProjection::ClampedBuilding,
-    );
+        clamp_positive,
+    )
+    .wrapping_add(ebolt_z_adjust);
     let Some(to) = super::fire_coord::effect_target_coordinate(
         &substrate.entities,
         interner,
@@ -318,7 +399,30 @@ pub(crate) fn create_effect(
     to: ProjectileCoord,
     weapon: &crate::rules::weapon_type::WeaponType,
     owner: Option<ElectricBoltOwner>,
+    owner_is_building: bool,
 ) {
+    // Phobos `Ext/Bullet/Body.cpp:257-280`: the simulated bolt carries the
+    // weapon's (or global) EBoltZAdjust; a Building bullet owner clamps that
+    // value itself to zero when the clamp switch is on.
+    let z_adjust = if rules.phobos() {
+        let z_adjust = weapon
+            .phobos_ebolt_z_adjust
+            .unwrap_or(rules.phobos_visuals.ebolt_z_adjust);
+        let clamp = weapon
+            .phobos_ebolt_z_adjust_clamp_initial_depth_for_building
+            .unwrap_or(
+                rules
+                    .phobos_visuals
+                    .ebolt_z_adjust_clamp_initial_depth_for_building,
+            );
+        if owner_is_building && clamp && z_adjust > 0 {
+            0
+        } else {
+            z_adjust
+        }
+    } else {
+        0
+    };
     emit(
         substrate,
         interner,
@@ -338,7 +442,7 @@ pub(crate) fn create_effect(
         rules,
         from,
         to,
-        0,
+        z_adjust,
         weapon,
         owner,
         false,
@@ -370,9 +474,25 @@ fn emit(
     owner: Option<ElectricBoltOwner>,
     ares_ext: bool,
 ) {
+    // Phobos `EBoltExt::CreateEBolt` (`Ext/EBolt/Body.cpp:7-32`) reads the
+    // weapon's Bolt.Color (shared Ares keys), Disable, Arcs and Duration for
+    // every bolt it creates, including airburst children; stock uses the
+    // palette colours, draws all strands, depth 8 and lifetime 0x10000.
+    let phobos = rules.phobos();
     let alternate_color = weapon.is_alternate_color;
-    let visuals = ares_ext.then_some(&weapon.ares_visuals);
+    let visuals = (ares_ext || phobos).then_some(&weapon.ares_visuals);
     let colors = visuals.map_or([None; 3], |visuals| visuals.bolt_colors);
+    let disable = if phobos {
+        weapon.phobos_bolt_disable
+    } else {
+        [false; 3]
+    };
+    let arcs = if phobos { weapon.phobos_bolt_arcs } else { 8 };
+    let lifetime = if phobos {
+        1_i32 << (weapon.phobos_bolt_duration.clamp(1, 31) - 1)
+    } else {
+        0x10000
+    };
     // Init4C2AA3 draws from process Main, before constructing SparkSys. The
     // shared RNG owns every rejection retry. EBolt itself allocates no ID.
     let phase = main_rng.next_range_i32_inclusive(0, 256);
@@ -385,6 +505,10 @@ fn emit(
             phase,
             alternate_color,
             colors,
+            disable,
+            arcs,
+            lifetime,
+            one_owner_per_techno: !phobos,
             owner,
         },
     ));
