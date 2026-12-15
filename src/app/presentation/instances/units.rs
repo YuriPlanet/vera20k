@@ -1495,7 +1495,6 @@ pub(crate) fn unit_visitor<'a>(
                                 draw_state,
                                 shadow_slope,
                                 band,
-                                None,
                                 pieces,
                             );
                         }
@@ -1591,7 +1590,6 @@ pub(crate) fn unit_visitor<'a>(
                                 draw_state,
                                 shadow_slope,
                                 band,
-                                None,
                                 pieces,
                             );
                         }
@@ -2834,7 +2832,6 @@ fn emit_unit_shadow_sprite(
     draw_state: DrawState,
     shadow_slope: u8,
     band: EntityDrawBand,
-    turret_shadow: Option<&TurretShadowKeys>,
     pieces: &mut Vec<ObjectPieceInstance>,
 ) {
     // Original Unit73C1D2 also skips its shadow suffix while sinking +3CD.
@@ -2898,34 +2895,58 @@ fn emit_unit_shadow_sprite(
         1.0,
         pieces,
     );
-    // Phobos `TurretShadow=`: the gun stencils follow the body's, at the same
-    // ground anchor shifted by the turret's screen offset. Each is unmasked,
-    // like the original's turret shadow draw (707280 with a NULL body mask).
-    if let Some(guns) = turret_shadow {
-        for key in [&guns.turret, &guns.barrel] {
-            let Some((selected, entry)) = atlas_get_with_frame_fallback(atlas, key) else {
-                continue;
-            };
-            let key = selected.as_ref();
-            let image = (!shadow_uncached).then(|| {
-                crate::render::voxel_image_cache::VoxelImageKey::new(
-                    crate::render::voxel_image_cache::VoxelCache::Shadow,
-                    key.clone(),
-                )
-            });
-            let uncached = draw_voxel_shadow(presentation, atlas, drawer, image, key);
-            emit_shadow_stencil(
-                entry,
-                UnitTextureSource::Stable(entry.page),
-                [center_x + guns.offset[0], center_y + guns.offset[1]],
-                depth,
-                voxel_adjust,
-                draw_state,
-                uncached,
-                1.0,
-                pieces,
-            );
-        }
+}
+
+/// Phobos `TurretShadow=`: unmasked turret and barrel stencil shadows must be
+/// emitted before the unit's own body, turret, and barrel sprites because
+/// ground units composite with `RenderZPolicy::ReadOnly` (emission order at
+/// equal depth).
+#[allow(clippy::too_many_arguments)]
+fn emit_turret_shadow_sprites(
+    presentation: &MatchPresentationState,
+    drawer: VoxelDrawer,
+    shadow_uncached: bool,
+    no_shadow: bool,
+    voxel_adjust: f32,
+    atlas: &crate::render::unit_atlas::UnitAtlas,
+    entity: &crate::app::presentation::frame::ObjectRecord,
+    center_x: f32,
+    center_y: f32,
+    depth: f32,
+    draw_state: DrawState,
+    band: EntityDrawBand,
+    turret_shadow: Option<&TurretShadowKeys>,
+    pieces: &mut Vec<ObjectPieceInstance>,
+) {
+    let Some(guns) = turret_shadow else {
+        return;
+    };
+    if !unit_shadow_admitted(entity, no_shadow, band) || has_lifted_unit_shadow(entity) {
+        return;
+    }
+    for key in [&guns.turret, &guns.barrel] {
+        let Some((selected, entry)) = atlas_get_with_frame_fallback(atlas, key) else {
+            continue;
+        };
+        let key = selected.as_ref();
+        let image = (!shadow_uncached).then(|| {
+            crate::render::voxel_image_cache::VoxelImageKey::new(
+                crate::render::voxel_image_cache::VoxelCache::Shadow,
+                key.clone(),
+            )
+        });
+        let uncached = draw_voxel_shadow(presentation, atlas, drawer, image, key);
+        emit_shadow_stencil(
+            entry,
+            UnitTextureSource::Stable(entry.page),
+            [center_x + guns.offset[0], center_y + guns.offset[1]],
+            depth,
+            voxel_adjust,
+            draw_state,
+            uncached,
+            1.0,
+            pieces,
+        );
     }
 }
 
@@ -3435,9 +3456,13 @@ fn shadow_height_scale(
         return 1.0;
     }
     let object = rules.object(type_id);
+    let art_id = object
+        .map(|object| object.image.as_str())
+        .filter(|image| !image.is_empty())
+        .unwrap_or(type_id);
     let art_height = rules
         .art()
-        .get(type_id)
+        .get(art_id)
         .and_then(|entry| entry.phobos_shadow_size_characteristic_height);
     match arm {
         ShadowHeightArm::Fly => {
@@ -3917,6 +3942,16 @@ fn emit_turret_unit_sprites(
             .chain(turret_layers()),
     );
     let shadow_uncached = locomotor_shadow_uncached(entity, slope_state, geometry.pose.angles);
+    let turret_shadow = ground_shadow.as_ref().and_then(|_| {
+        TurretShadowKeys::for_type(rules, type_id, &turret_key, &barrel_key, || {
+            if ground_pose.is_some() {
+                let (ox, oy) = turret_screen_offset(art_offset, body_facing, slope_state);
+                [ox, oy]
+            } else {
+                [tur_ox, tur_oy]
+            }
+        })
+    });
     if matches!(ground_shadow, Some(GroundUnitShadow::UnmaskedFallback)) {
         emit_unit_shadow_sprite(
             &match_state.match_presentation,
@@ -3936,7 +3971,27 @@ fn emit_turret_unit_sprites(
             draw_state,
             shadow_slope,
             band,
-            None,
+            pieces,
+        );
+    }
+    // Emit unmasked Phobos TurretShadow/BarrelShadow stencils before body/turret/
+    // barrel sprites on every ground shadow path (Retained, PoseMasked, and
+    // UnmaskedFallback) so ReadOnly depth never paints shadows over the unit.
+    if ground_shadow.is_some() {
+        emit_turret_shadow_sprites(
+            &match_state.match_presentation,
+            drawer,
+            shadow_uncached,
+            no_shadow,
+            voxel_adjust,
+            atlas,
+            entity,
+            center_x,
+            center_y,
+            entity_depth,
+            draw_state,
+            band,
+            turret_shadow.as_ref(),
             pieces,
         );
     }
@@ -4013,20 +4068,6 @@ fn emit_turret_unit_sprites(
     if let Some(shadow @ (GroundUnitShadow::Retained | GroundUnitShadow::PoseMasked(_))) =
         ground_shadow
     {
-        let turret_shadow = TurretShadowKeys::for_type(
-            rules,
-            type_id,
-            &turret_key,
-            &barrel_key,
-            || {
-                if ground_pose.is_some() {
-                    let (ox, oy) = turret_screen_offset(art_offset, body_facing, slope_state);
-                    [ox, oy]
-                } else {
-                    [tur_ox, tur_oy]
-                }
-            },
-        );
         emit_unit_shadow_sprite(
             &match_state.match_presentation,
             drawer,
@@ -4045,7 +4086,6 @@ fn emit_turret_unit_sprites(
             draw_state,
             shadow_slope,
             band,
-            turret_shadow.as_ref(),
             pieces,
         );
     }
@@ -5167,5 +5207,147 @@ mod tests {
             ),
             Some(GroundUnitShadow::PoseMasked(_))
         ));
+    }
+
+    #[test]
+    fn phobos_shadow_characteristic_height_resolves_via_object_image() {
+        let rules_ini = crate::rules::ini_parser::IniFile::from_str(
+            "[General]\nPhobos=yes\n\
+             [AudioVisual]\nAirShadowBaseScale=0.5\nHeightShadowScaling=yes\nHeightShadowScaling.MinScale=0.25\n\
+             [VehicleTypes]\n0=MTNK\n\
+             [MTNK]\nImage=GTNK\nStrength=300\n\
+             Locomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\n",
+        );
+        let art_ini = crate::rules::ini_parser::IniFile::from_str(
+            "[GTNK]\nVoxel=yes\nShadowSizeCharacteristicHeight=1200\n",
+        );
+        let mut rules =
+            crate::rules::ruleset::RuleSet::from_ini_with_fixed_art_for_test(&rules_ini, &art_ini)
+                .unwrap();
+        rules.install_art_data(crate::rules::art_data::ArtRegistry::from_ini(&art_ini));
+        assert!(rules.phobos());
+        let expected = rules.phobos_visuals.lifted_height_shadow_scale(600, 1200);
+        let fallback_default = rules
+            .phobos_visuals
+            .lifted_height_shadow_scale(600, rules.general.display_cruise_height);
+        assert_ne!(
+            expected, fallback_default,
+            "fixture must distinguish [GTNK] characteristic height 1200 from default cruise height"
+        );
+        assert_eq!(
+            shadow_height_scale(Some(&rules), "MTNK", 600, ShadowHeightArm::Lifted),
+            expected,
+            "shadow_height_scale must read ShadowSizeCharacteristicHeight from [GTNK] via Image=GTNK"
+        );
+    }
+
+    #[test]
+    fn unmasked_turret_and_barrel_shadows_emit_independently_before_body_sprites() {
+        use crate::render::unit_atlas::UnitAtlas;
+        let key = |layer| UnitSpriteKey {
+            type_id: "MTNK".into(),
+            turret_index: 0,
+            facing: 0,
+            layer,
+            frame: 0,
+            slope_type: 0,
+            barrel_pitch: 0,
+        };
+        let turret_key = key(VxlLayer::Turret);
+        let barrel_key = key(VxlLayer::Barrel);
+        let atlas = UnitAtlas::from_test_pixel_sprites(vec![
+            (key(VxlLayer::Body), vec![33; 16], 4, 4),
+            (key(VxlLayer::Shadow), vec![1; 36], 6, 6),
+            (key(VxlLayer::TurretShadow), vec![1; 16], 4, 4),
+            (key(VxlLayer::BarrelShadow), vec![1; 16], 4, 4),
+        ]);
+        let mut unit = GameEntity::test_default(1, "MTNK", "Americans", 10, 10);
+        unit.set_category_for_test(EntityCategory::Unit);
+        unit.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Drive));
+        let record = ObjectRecord::of_test(&unit);
+        let rules_ini = crate::rules::ini_parser::IniFile::from_str(
+            "[General]\nPhobos=yes\n[AudioVisual]\nDrawTurretShadow=yes\n\
+             [VehicleTypes]\n0=MTNK\n[MTNK]\nStrength=300\nTurret=yes\n",
+        );
+        let rules = crate::rules::ruleset::RuleSet::from_ini(&rules_ini).unwrap();
+        let turret_shadow = TurretShadowKeys::for_type(
+            Some(&rules),
+            "MTNK",
+            &turret_key,
+            &barrel_key,
+            || [2.0, -3.0],
+        )
+        .expect("turret shadow keys");
+        let presentation = MatchPresentationState::new(
+            crate::app::presentation::state::MatchPresentationInit {
+                high_terrain_lift: crate::render::locomotor_visual::HighTerrainLift::Native,
+                sidebar_layout_spec: Default::default(),
+                tooltips: Default::default(),
+                in_game_options: Default::default(),
+                target_lines: Default::default(),
+                digital_display_enabled: false,
+                show_placement_preview: false,
+                #[cfg(feature = "phobos")]
+                show_flash_on_selecting: false,
+                show_power_plant_enhancer_range: false,
+                show_weeds_counter: false,
+                type_select_use_ifv_mode: false,
+                superweapon_sidebar_required_significance: 0,
+                software_cursor: None,
+                ra2_shell_cursor: None,
+            },
+        );
+        let drawer = VoxelDrawer::default();
+        let mut pieces = Vec::new();
+        // Pre-body emission emits both TurretShadow and BarrelShadow stencils.
+        emit_turret_shadow_sprites(
+            &presentation,
+            drawer,
+            false,
+            false,
+            0.0,
+            &atlas,
+            &record,
+            100.0,
+            100.0,
+            0.5,
+            DrawState::default(),
+            EntityDrawBand::Ground,
+            Some(&turret_shadow),
+            &mut pieces,
+        );
+        assert_eq!(
+            pieces.len(),
+            2,
+            "pre-body turret shadow emitter must emit both turret and barrel shadows"
+        );
+        // Post-body masked shadow emitter emits ONLY the body shadow (1 piece),
+        // never re-emitting unmasked turret/barrel shadows over the unit body.
+        let body_shadow_start = pieces.len();
+        emit_unit_shadow_sprite(
+            &presentation,
+            drawer,
+            false,
+            false,
+            GroundUnitShadow::Retained,
+            false,
+            0.0,
+            &atlas,
+            &record,
+            "MTNK",
+            0,
+            100.0,
+            100.0,
+            0.5,
+            DrawState::default(),
+            0,
+            EntityDrawBand::Ground,
+            &mut pieces,
+        );
+        assert_eq!(
+            pieces.len() - body_shadow_start,
+            1,
+            "post-body emit_unit_shadow_sprite must emit only the body shadow"
+        );
     }
 }

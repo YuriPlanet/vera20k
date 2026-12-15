@@ -1440,7 +1440,12 @@ impl ShadowModel {
         if !(aircraft || own_jumpjet || lifted || ground_vehicle) {
             return None;
         }
-        let art = rules.art().get(type_id);
+        let art_id = if object.image.is_empty() {
+            type_id
+        } else {
+            object.image.as_str()
+        };
+        let art = rules.art().get(art_id);
         let visuals = rules.phobos_visuals;
         let phobos = rules.phobos();
         // `ShadowIndices=` replaces the single `ShadowIndex=` section list;
