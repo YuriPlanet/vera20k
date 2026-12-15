@@ -546,19 +546,11 @@ impl View {
                 cell,
                 hp: hot.health().current(),
                 on_bridge: status.on_bridge(),
-                cargo: if profile.occupy_fire
-                    && garrisons
-                    && interner
-                        .object_type(entity.type_ref(), rules)
-                        .is_some_and(|ty| {
-                            ty.show_occupant_pips
-                                && ty.pip_scale != crate::rules::object_type::PipScale::Tiberium
-                        })
-                {
+                cargo: if profile.occupy_fire && garrisons && profile.show_occupant_pips {
                     occupants(entities, entity)
                         .filter_map(|rider| {
                             let pip = interner.object_type(rider, rules)?.occupy_pip();
-                            profiles.occupant_by_pip.get(&pip).copied()
+                            profiles.occupant_for_pip(pip)
                         })
                         .collect()
                 } else {

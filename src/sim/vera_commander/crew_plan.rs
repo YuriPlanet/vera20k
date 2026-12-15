@@ -26,9 +26,9 @@
 //! nothing either way may be weighed differently.
 
 use super::model::{Force, Part, Profiles, carried_hp, edge};
-use super::production::buildable;
 use crate::rules::object_type::ObjectCategory;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::commander_bridge::PlayerBuildRoster;
 use crate::sim::intern::InternedId;
 use crate::sim::world::{Simulation, cost_of};
 
@@ -191,11 +191,12 @@ pub(crate) fn boarding_crew(
 
 /// Infantry the barracks of `owner` may build for the carriers that fire
 /// with it aboard, and what each costs: what it may build many of.
-pub(crate) fn crew_types(
+pub(crate) fn crew_types_with_roster(
     sim: &Simulation,
     rules: &RuleSet,
     owner: InternedId,
     profiles: &Profiles,
+    roster: &PlayerBuildRoster<'_>,
 ) -> Vec<(InternedId, i32)> {
     rules
         .type_array_ids(ObjectCategory::Infantry)
@@ -205,7 +206,7 @@ pub(crate) fn crew_types(
             let type_id = sim.interner().get(&object.id)?;
             (profiles.get(type_id)?.kind == super::model::Kind::Infantry
                 && object.build_limit > CREW_BUILD_LIMIT
-                && buildable(sim, rules, owner, object))
+                && roster.can_build(sim, rules, object))
             .then(|| {
                 (
                     type_id,

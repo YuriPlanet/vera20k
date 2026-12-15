@@ -386,7 +386,14 @@ pub(super) fn gather(
                     guard.len(),
                     main.iter()
                         .filter(|unit| guard.contains(&unit.id))
-                        .map(|unit| force_of(&[*unit], profiles).value)
+                        .map(|unit| {
+                            crate::sim::vera_commander::model::unit_value(
+                                profiles,
+                                unit.type_id,
+                                unit.hp,
+                                &unit.cargo,
+                            )
+                        })
                         .sum::<i64>(),
                     state.raid,
                     frame.saturating_sub(state.raid_frame)

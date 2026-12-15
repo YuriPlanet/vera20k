@@ -372,7 +372,12 @@ pub(super) fn manage_flank_wing(
             if !unit_reaches(sim, profiles, unit, cell, 5) {
                 continue;
             }
-            let unit_val = force_of(&[unit], profiles).value;
+            let unit_val = crate::sim::vera_commander::model::unit_value(
+                profiles,
+                unit.type_id,
+                unit.hp,
+                &unit.cargo,
+            );
             if !chosen.is_empty() && chosen_value + unit_val > max_budget {
                 continue;
             }

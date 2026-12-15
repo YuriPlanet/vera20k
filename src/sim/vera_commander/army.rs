@@ -3530,7 +3530,7 @@ fn advance(
             state.wave.push(unit.id);
             if let Some(record) = state.attack.as_mut() {
                 record.units.push(unit.id);
-                record.value += force_of(&[unit], profiles).value;
+                record.value += super::model::unit_value(profiles, unit.type_id, unit.hp, &unit.cargo);
             }
             group.push(unit);
         } else if state.relief.contains(&unit.id) {
@@ -4260,7 +4260,7 @@ fn guard_worth(
         if value >= want {
             break;
         }
-        let worth = force_of(&[unit], profiles).value;
+        let worth = super::model::unit_value(profiles, unit.type_id, unit.hp, &unit.cargo);
         if capped && value + worth > most {
             continue;
         }
