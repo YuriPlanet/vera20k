@@ -269,42 +269,23 @@ pub fn apply_team_starts(state: &mut SkirmishShellState, rows: &[usize], starts:
     }
 }
 
-/// Fills the active computers' Start picks, in row order, with the lowest
-/// map starts the player's row does not hold. The player's own Start stays as
-/// it is; a computer past the map's starts takes Random. Returns whether it
-/// filled any computer row.
-pub fn fill_computer_starts(
-    state: &mut SkirmishShellState,
-    maps: &[MapMenuEntry],
-    start_count: usize,
-) -> bool {
+/// Give active computers the lowest free Start picks in row order. Use the
+/// Start list's capacity even when the map has gaps in its waypoint numbers.
+pub fn fill_computer_starts(state: &mut SkirmishShellState, maps: &[MapMenuEntry]) -> bool {
     let computers: Vec<usize> = playing_rows(state, maps)
         .into_iter()
         .filter_map(|(row, ..)| (row != 0).then_some(row))
         .collect();
-    if computers.is_empty() || start_count == 0 {
+    if computers.is_empty() {
         return false;
     }
-    let mut taken = vec![false; start_count];
-    if !state.player_observer
-        && let LaunchStartPosition::Position(start) = state.player_start_position()
-        && let Some(taken) = taken.get_mut(usize::from(start))
-    {
-        *taken = true;
-    }
-    let mut next = 0;
-    let mut starts = Vec::with_capacity(computers.len());
-    for _ in &computers {
-        while next < start_count && taken[next] {
-            next += 1;
-        }
-        if next < start_count {
-            starts.push(Some(next));
-            next += 1;
-        } else {
-            starts.push(None);
-        }
-    }
+    let reserved = match state.player_start_position() {
+        LaunchStartPosition::Position(start) if !state.player_observer => Some(usize::from(start)),
+        _ => None,
+    };
+    let capacity = super::player_name::selected_map_start_rows(state, maps);
+    let mut free = (0..capacity).filter(|&start| Some(start) != reserved);
+    let starts: Vec<_> = computers.iter().map(|_| free.next()).collect();
     apply_team_starts(state, &computers, &starts);
     true
 }

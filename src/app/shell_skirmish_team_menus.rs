@@ -37,12 +37,9 @@ pub fn run_skirmish_menu_pick(
             );
         }
         MenuPick::Team(TeamTool::AiStartsInOrder) => {
-            let map = skirmish_shell.selected_map_idx();
-            let starts = super::shell_skirmish::map_start_cells(skirmish_aux, maps, map);
             crate::ui::skirmish_shell::fill_computer_starts(
                 skirmish_shell,
                 maps.catalog().shell_maps(),
-                starts.len(),
             );
         }
         MenuPick::Team(TeamTool::Colors) => {
