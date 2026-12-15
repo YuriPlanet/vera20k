@@ -259,6 +259,11 @@ fn make_art_entry(walk: Option<u16>, firing: Option<u16>) -> ArtEntry {
         z_shape_point_move: (0, 0),
         normal_z_adjust: 0,
         building_double_thick: false,
+        phobos_turret_shadow: None,
+        phobos_shadow_indices: Vec::new(),
+        phobos_shadow_index_frame: 0,
+        phobos_shadow_indices_frames: Vec::new(),
+        phobos_shadow_size_characteristic_height: None,
     }
 }
 

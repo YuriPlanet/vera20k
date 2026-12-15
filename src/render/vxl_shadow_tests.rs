@@ -391,7 +391,7 @@ fn plain_sprite(offset: [f32; 2], width: u32, height: u32, marked: &[(u32, u32)]
 fn shadow_sections_compose_the_union_of_their_crops() {
     let left = plain_sprite([10.0, 20.0], 3, 2, &[(0, 0), (2, 1)]);
     let right = plain_sprite([12.0, 18.0], 2, 4, &[(1, 0), (0, 3)]);
-    let composed = compose(left, right).unwrap();
+    let composed = compose(left, right);
     assert_eq!(
         [
             composed.offset_x as i32,
@@ -413,6 +413,19 @@ fn shadow_sections_compose_the_union_of_their_crops() {
     // Untouched pixels stay transparent.
     assert_eq!(mark(11, 18), 0);
     assert!(composed.depth.is_empty(), "stencils carry no depth buffer");
+}
+
+#[test]
+fn distant_shadow_sections_cannot_exceed_the_stencil_buffer() {
+    let point = |x, y| plain_sprite([x, y], 1, 1, &[(0, 0)]);
+    let full = compose(point(0.0, 0.0), point(255.0, 255.0));
+    assert_eq!((full.width, full.height), (256, 256));
+    for (x, y) in [(256.0, 0.0), (0.0, -256.0), (i32::MAX as f32, 0.0)] {
+        let kept = compose(point(0.0, 0.0), point(x, y));
+        assert_eq!((kept.width, kept.height), (1, 1));
+        assert_eq!((kept.offset_x, kept.offset_y), (0.0, 0.0));
+        assert_eq!(kept.palette_indices, [1]);
+    }
 }
 
 #[test]
