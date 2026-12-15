@@ -137,7 +137,7 @@ fn visit(type_id: &str, nav: NavTargetRef, case: Case) -> Option<bool> {
         let (man, stage) = sim.substrate.entities.get_mut_with_stage(id).unwrap();
         man.mission_leaf.set_infantry_doing_verified(0).unwrap();
         stage.set_value(-1);
-        crate::sim::combat::parallel_fire::plan_post_turns_for_test(&sim, &rules, &[id])[0]
+        crate::sim::combat::parallel_fire::plan_post_turns_for_test(&sim, &rules, &[id]).into_iter().next().unwrap()
     });
     let dummy = sim.effective_shared_cell_dummy().state_words();
     sim.infantry_movement_actions(id, &rules, None, &mut FrameEffects::default());
