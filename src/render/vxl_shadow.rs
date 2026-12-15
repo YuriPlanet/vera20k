@@ -101,7 +101,7 @@ pub fn render_sections(
         };
         composed = Some(match composed {
             None => sprite,
-            Some(current) => compose(current, sprite)?,
+            Some(current) => compose(current, sprite),
         });
     }
     composed
@@ -115,7 +115,7 @@ fn raster_gate(params: &VxlRenderParams) -> bool {
 
 /// Union of two stencil sprites, in the 256-buffer coordinates their offsets
 /// measure, keeping one opaque byte per marked pixel.
-fn compose(mut left: VxlSprite, right: VxlSprite) -> Option<VxlSprite> {
+fn compose(mut left: VxlSprite, right: VxlSprite) -> VxlSprite {
     let [lx, ly] = [left.offset_x as i32, left.offset_y as i32];
     let [rx, ry] = [right.offset_x as i32, right.offset_y as i32];
     let x = lx.min(rx);
@@ -127,9 +127,13 @@ fn compose(mut left: VxlSprite, right: VxlSprite) -> Option<VxlSprite> {
         let size = end - i64::from(a.min(b));
         (1..=256).contains(&size).then_some(size as u32)
     };
-    let width = extent(lx, left.width, rx, right.width)?;
-    let height = extent(ly, left.height, ry, right.height)?;
-    let mut pixels = vec![0u8; (width as usize).checked_mul(height as usize)?];
+    let (Some(width), Some(height)) = (
+        extent(lx, left.width, rx, right.width),
+        extent(ly, left.height, ry, right.height),
+    ) else {
+        return left;
+    };
+    let mut pixels = vec![0u8; (width * height) as usize];
     for (sprite, ox, oy) in [(&left, lx, ly), (&right, rx, ry)] {
         for row in 0..sprite.height as i32 {
             for column in 0..sprite.width as i32 {
@@ -148,7 +152,7 @@ fn compose(mut left: VxlSprite, right: VxlSprite) -> Option<VxlSprite> {
     left.height = height;
     left.offset_x = x as f32;
     left.offset_y = y as f32;
-    Some(left)
+    left
 }
 
 fn draw_matrix(
