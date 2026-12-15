@@ -13,7 +13,9 @@ lang: zh-CN
 <a id="the-phobos-switch"></a>
 ## Phobos开关
 
-在**选项 → 游戏选项 → 扩展 → Phobos** 中设置开关，对应 VERA.INI 中的 `[VERA] Phobos=`。选择**开启**会启用受此开关控制的功能及其默认值，选择**关闭**会停用这些功能。`CenterPauseMenuBackground` 和 `BuildingProductionQueue` 等设置独立生效。
+在**选项 → 游戏选项 → 扩展 → Phobos** 中设置开关，对应 VERA.INI 中的 `[VERA] Phobos=`。选择**开启**会启用受此开关控制的功能、其默认值以及 [Fix Original Gameplay Bugs](../en/original-bug-fixes.md) 中列出的 Phobos 引擎修复，选择**关闭**会停用这些功能。`CenterPauseMenuBackground` 和 `BuildingProductionQueue` 等设置独立生效。
+
+模组也可以在 `mod.ini` 中声明 `[Extensions] Phobos=yes`。玩家设置为**自动**时，本次启动会启用 Phobos；若设置为**关闭**，VERA20K 会拒绝该模组并说明如何重新开启，不会修改已保存的选项。`-SPAWN` 启动文件中的 `[Settings] Phobos=Auto|On|Off` 会替换本次启动的设置，`vera20k --probe --phobos <setting>` 会报告对应的规则摘要。
 
 默认的**自动**模式按以下顺序判断。
 
@@ -110,6 +112,7 @@ lang: zh-CN
 - [单位耗电](phobos-unit-power.md)（`UnitPowerDrain`让在场的步兵、载具和飞机用各自的`Power=`参与所属玩家的电力）
 - [Target zone scan](phobos-target-zone.md)（`TargetZoneScanType`让狩猎单位和 Phobos 攻击脚本动作在其移动区域外挑选目标）
 - [目标扫描与警戒范围](phobos-guard-range.md)（`AreaGuardRange` 在区域警戒时替换 `GuardRange`，`MaxGuardRange` 为加倍后的扫描范围封顶）
+- [索敌延迟与首帧分散](phobos-targeting-delay.md)（`[General]` 与各类型的 `...TargetingDelay` 按阵营取值，`DistributeTargetingFrame` 分散出生单位的首次索敌）
 - [武装建筑警戒重试延迟](phobos-guard-retry-delay.md)（`BuildingGuardRetryDelay` 全局与 `GuardRetryDelay` 按建筑类型替换武装 `Mission_Guard` 的 AARate 等待）
 - [小队成员视为其他类型](phobos-team-member-considered-as.md)（`TeamMember.ConsideredAs` 让地图上已有的单位在 AI 与“创建作战小队”招募时顶替列表类型的 TaskForce 条目）
 - [矿车控制](phobos-harvester.md)（`Harvester.CanGuardArea`、`HarvesterDumpAmount`、`HarvesterDumpRate`、`HarvesterLoadRate`、`HarvesterScanAfterUnload` 控制矿车的警戒、卸矿与采矿）

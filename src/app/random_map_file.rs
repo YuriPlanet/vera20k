@@ -217,6 +217,7 @@ pub(crate) fn generate_from_game(
         // The game's files decide, whatever the player's own setting.
         crate::util::ares_launch::AresSetting::Auto,
         crate::util::kratos_launch::KratosSetting::Auto,
+        crate::util::phobos_launch::PhobosSetting::Auto,
         false,
     )?;
     let (assets, rules, _) = process.manager_and_rules_with_tile_cache();
@@ -310,6 +311,7 @@ mod tests {
             None,
             crate::util::ares_launch::AresSetting::Auto,
             crate::util::kratos_launch::KratosSetting::Auto,
+            crate::util::phobos_launch::PhobosSetting::Auto,
             false,
         )
         .unwrap();
@@ -403,6 +405,7 @@ mod tests {
                 crate::app::mods::launch_mod(&config.paths, None).unwrap(),
                 crate::util::ares_launch::AresSetting::Auto,
                 crate::util::kratos_launch::KratosSetting::Auto,
+                crate::util::phobos_launch::PhobosSetting::Auto,
                 false,
             )
             .unwrap()

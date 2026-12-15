@@ -123,7 +123,6 @@ impl Simulation {
         // ObjectClass::UnInit's first statement (`0x005F65F3`) defuses a
         // carried bomb silently: sold, crushed, erased.
         Self::bomb_defuse(
-            &mut self.substrate,
             &mut self.bombs,
             &mut self.sound_events,
             stable_id,
@@ -1239,7 +1238,7 @@ fn release_common_destructor_runtime_state(
     context: &mut UninitContext<'_>,
 ) {
     // The ObjectClass destructor's defensive Defuse (`0x005F3BA6`).
-    Simulation::bomb_defuse(&mut *substrate, &mut *bombs, &mut *sounds, stable_id);
+    Simulation::bomb_defuse(&mut *bombs, &mut *sounds, stable_id);
     teams.object_deleted(stable_id);
     Simulation::release_house_base_tracking(&*substrate, &mut *houses, stable_id);
     // Selected original Foot destructor4D3632..4D366E clears only its

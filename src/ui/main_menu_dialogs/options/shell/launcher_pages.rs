@@ -3,14 +3,46 @@ use crate::ui::main_menu_dialogs::options::{
     HAS_AUDIO_OUTPUT, HAS_GRAPHICS_API, HAS_HD_MAP_PREVIEWS, HAS_VSYNC,
 };
 use crate::ui::shell::geom::{SDBTNANM_CELL_H, SDBTNANM_CELL_W_NARROW};
+use crate::util::play_profiles::{MenuPlan, OptionsControlKey, SystemElement};
 use LauncherCheckboxId as Check;
 use LauncherComboId as Combo;
 use LauncherTrackbarId as Slider;
+
+fn general_setting_visible(setting: Setting, plan: MenuPlan) -> bool {
+    match setting {
+        Setting::List(Combo::Language) => true,
+        Setting::List(Combo::Font) => plan.shows_option(OptionsControlKey::Font),
+        Setting::List(Combo::HdLook) => plan.shows_option(OptionsControlKey::HdLook),
+        Setting::Checkbox(Check::YrOriginalStyle) => {
+            plan.shows_option(OptionsControlKey::YrOriginalStyle)
+        }
+        Setting::Checkbox(Check::RenderInterpolation) => {
+            plan.shows_option(OptionsControlKey::RenderInterpolation)
+        }
+        Setting::Checkbox(Check::SmoothOnlineMenus) => {
+            plan.shows_option(OptionsControlKey::SmoothOnlineMenus)
+        }
+        Setting::Checkbox(Check::WideMainMenu) => {
+            plan.shows_option(OptionsControlKey::WideMainMenu)
+        }
+        Setting::Checkbox(Check::HdMapPreviews) => {
+            plan.shows_option(OptionsControlKey::HdMapPreviews)
+        }
+        Setting::Checkbox(Check::VeraIcon) => plan.shows_option(OptionsControlKey::VeraIcon),
+        Setting::Checkbox(Check::SkipIntro) => plan.shows_option(OptionsControlKey::SkipIntro),
+        Setting::Checkbox(Check::ShowStringKeys) => {
+            plan.shows_option(OptionsControlKey::ShowStringKeys)
+        }
+        _ => true,
+    }
+}
 
 pub(super) fn controls(
     category: Category,
     panel: &menu_page::MenuPageLayout,
     wide: Option<&WideColumns>,
+    plan: MenuPlan,
+    has_mods: bool,
     px: impl Fn(RectPx) -> RectPx,
 ) -> Option<Vec<(Control, RectPx)>> {
     use LauncherButton::{Category as Link, Exit};
@@ -28,12 +60,25 @@ pub(super) fn controls(
     match category {
         Category::LauncherMain => {
             column(KEYBOARD_BUTTON, Exit(Keyboard));
-            column(CATEGORY_BUTTONS[0], Link(Category::Enhancements));
-            column(CATEGORY_BUTTONS[1], Link(Category::Experimental));
-            column(CATEGORY_BUTTONS[2], Link(Category::Extensions));
-            column(CATEGORY_BUTTONS[3], Link(Category::General));
-            column(CATEGORY_BUTTONS[4], Exit(Profiles));
-            if HAS_MODS {
+            let mut slot = 0usize;
+            let mut next_slot = |button| {
+                column(CATEGORY_BUTTONS[slot], button);
+                slot += 1;
+            };
+            if plan.shows_option(OptionsControlKey::EnhancementsPage) {
+                next_slot(Link(Category::Enhancements));
+            }
+            if plan.shows_option(OptionsControlKey::ExperimentalPage) {
+                next_slot(Link(Category::Experimental));
+            }
+            if plan.shows_option(OptionsControlKey::ExtensionsPage) {
+                next_slot(Link(Category::Extensions));
+            }
+            if plan.shows_general_page() {
+                next_slot(Link(Category::General));
+            }
+            next_slot(Exit(Profiles));
+            if show_mods_button(plan, has_mods) {
                 let rail = panel.right_panel;
                 let rect =
                     rail.row_cell(rail.tile_count - 2, SDBTNANM_CELL_W_NARROW, SDBTNANM_CELL_H);
@@ -50,13 +95,20 @@ pub(super) fn controls(
         _ => return None,
     }
     if category == Category::General {
-        let end = page_rows(&mut controls, &category.settings(), FIRST_ROW, &px);
-        controls.extend(page_button(category, end, px));
+        let settings: Vec<Setting> = category
+            .settings()
+            .into_iter()
+            .filter(|setting| general_setting_visible(*setting, plan))
+            .collect();
+        let end = page_rows(&mut controls, &settings, FIRST_ROW, &px);
+        if plan.shows_system(SystemElement::CheckForUpdates) {
+            controls.extend(page_button(category, end, px));
+        }
         return Some(controls);
     }
     let mut row = |control, rect| controls.push((control, px(rect)));
     if let (Category::LauncherMain, Some(columns)) = (category, wide) {
-        columns.main(&mut row);
+        columns.main(plan, &mut row);
         return Some(controls);
     }
     match category {
@@ -67,20 +119,55 @@ pub(super) fn controls(
             slider(&mut row, Slider::Detail, x, 67, 181);
             combo(&mut row, Combo::Zoom, right, 67);
             check(&mut row, Check::FullScreen, x, 128);
-            if HAS_VSYNC {
+            let show_language_here = plan.shows_main_page_language();
+            let show_display_device =
+                HAS_VSYNC && plan.shows_system(SystemElement::DisplayDevice);
+            let show_graphics_api =
+                HAS_GRAPHICS_API && plan.shows_system(SystemElement::GraphicsApi);
+            if show_language_here {
+                combo(&mut row, Combo::Language, right, 125);
+            } else if show_display_device {
                 combo(&mut row, Combo::Display, right, 125);
-                check(&mut row, Check::VSync, x, 152);
             }
-            if HAS_GRAPHICS_API {
+            if show_graphics_api {
                 combo(&mut row, Combo::GraphicsApi, right, 180);
             }
-            check(&mut row, Check::LockCursor, x, 176);
-            check(&mut row, Check::OriginalShape, x, 200);
-            check_with_width(&mut row, Check::RenderInterpolation, x, 222, 390);
+            let mut left_y = 152;
+            if HAS_VSYNC && plan.shows_system(SystemElement::VSync) {
+                check(&mut row, Check::VSync, x, left_y);
+                left_y += 24;
+            }
+            if plan.shows_system(SystemElement::LockCursor) {
+                check(&mut row, Check::LockCursor, x, left_y);
+                left_y += 24;
+            }
+            if plan.shows_option(OptionsControlKey::OriginalShape) {
+                check(&mut row, Check::OriginalShape, x, left_y);
+                left_y += 22;
+            }
+            if plan.shows_option(OptionsControlKey::RenderInterpolation) {
+                // RenderInterpolation spans both columns (width 390); keep it
+                // clear of GraphicsApi (y=180..225) and Language/Display (y=125..176).
+                let right_clear_y = if show_graphics_api {
+                    225
+                } else if show_language_here || show_display_device {
+                    176
+                } else {
+                    152
+                };
+                let interp_y = left_y.max(right_clear_y);
+                check_with_width(&mut row, Check::RenderInterpolation, x, interp_y, 390);
+            }
 
             section(&mut row, Category::Gameplay, 243);
-            check(&mut row, Check::ShiftQueue, x, 271);
-            check(&mut row, Check::BuildingProductionQueue, x, 298);
+            let mut gameplay_extra_y = 271;
+            if plan.shows_option(OptionsControlKey::ShiftQueue) {
+                check(&mut row, Check::ShiftQueue, x, gameplay_extra_y);
+                gameplay_extra_y += 27;
+            }
+            if plan.shows_option(OptionsControlKey::BuildingProductionQueue) {
+                check(&mut row, Check::BuildingProductionQueue, x, gameplay_extra_y);
+            }
             slider(&mut row, Slider::Difficulty, right, 266, 181);
 
             section(&mut row, Category::Interface, 324);
@@ -88,16 +175,18 @@ pub(super) fn controls(
             check(&mut row, Check::TargetLines, x, 380);
             check(&mut row, Check::ShowHidden, x, 404);
             slider(&mut row, Slider::Scroll, right, 357, 181);
+            check_with_width(&mut row, Check::ShowAllVeraOptions, right, 404, 240);
 
             section(&mut row, Category::Audio, 440);
-            // VERA's Output Device list stands above the volumes, which move
-            // down from retail's 473/495 to make room for it.
-            let volumes_y = if HAS_AUDIO_OUTPUT {
-                combo(&mut row, Combo::AudioOutput, x, 458);
-                510
-            } else {
-                473
-            };
+            // VERA's Output Device list stands above the volumes when shown,
+            // shifting them down from retail's 473/495 to make room for it.
+            let volumes_y =
+                if HAS_AUDIO_OUTPUT && plan.shows_system(SystemElement::AudioOutput) {
+                    combo(&mut row, Combo::AudioOutput, x, 458);
+                    510
+                } else {
+                    473
+                };
             for (index, id) in [Slider::Score, Slider::Sound, Slider::Voice]
                 .into_iter()
                 .enumerate()
@@ -203,16 +292,18 @@ pub(super) fn controls(
             check_with_width(&mut row, Check::BuildPerimeter, x, next_y + 118, 420);
         }
         Category::Extensions => {
-            let upper = 50;
-            let lower = 204;
-            // NPatch's three-row dropdown ends below `lower`'s label; the next
-            // combo in the column starts under it.
-            let under_npatch = lower + 126;
+            let upper = 46;
+            let lower = 166;
+            // Each three-row dropdown ends below its own label; the next combo
+            // in the column starts under it with clear headroom.
+            let under_npatch = lower + 120;
+            let under_phobos = under_npatch + 120;
             for (heading, id, column, y) in [
                 ("VERA:ExtensionsAresHeading", Combo::Ares, x, upper),
                 ("VERA:KratosSetting", Combo::Kratos, right, upper),
                 ("VERA:NPatchSetting", Combo::Npatch, x, lower),
                 ("VERA:PhobosSetting", Combo::Phobos, x, under_npatch),
+                ("VERA:Copilot", Combo::Copilot, x, under_phobos),
             ] {
                 row(
                     Control::Label(PageLabel::Localized(heading)),
@@ -233,6 +324,7 @@ pub(super) fn controls(
                 Check::CustomEndGameScore,
                 Check::CustomEndGameMovie,
                 Check::OriginalAi,
+                Check::AutomationAllowed,
                 #[cfg(target_os = "android")]
                 Check::TouchControls,
                 #[cfg(target_os = "android")]
@@ -256,9 +348,9 @@ pub(super) fn controls(
             #[cfg(target_os = "android")]
             {
                 // Leave the HD Art dropdown two full rows and keep the
-                // checkbox hit area clear of the reset button.
+                // checkbox hit area clear of the reset button and Copilot list.
                 let reset_x = right + 50;
-                let reset_y = hd_y + 98;
+                let reset_y = hd_y + 104;
                 check_with_width(
                     &mut row,
                     Check::ClassicTouch,
@@ -316,14 +408,17 @@ impl WideColumns {
     }
 
     /// The main page's controls, each once, as the 4:3 page has them.
-    fn main(&self, row: &mut impl FnMut(Control, RectPx)) {
+    fn main(&self, plan: MenuPlan, row: &mut impl FnMut(Control, RectPx)) {
         let [display, game, audio] = self.0;
         let y = wide_heading(row, Category::Display, display, WIDE_TOP);
         slider(row, Slider::Detail, display, y, 181);
         let lists = [
             Some(Combo::Zoom),
-            HAS_VSYNC.then_some(Combo::Display),
-            HAS_GRAPHICS_API.then_some(Combo::GraphicsApi),
+            plan.shows_main_page_language().then_some(Combo::Language),
+            (HAS_VSYNC && plan.shows_system(SystemElement::DisplayDevice))
+                .then_some(Combo::Display),
+            (HAS_GRAPHICS_API && plan.shows_system(SystemElement::GraphicsApi))
+                .then_some(Combo::GraphicsApi),
         ];
         let mut y = y + WIDE_ROW_H;
         for id in lists.into_iter().flatten() {
@@ -332,24 +427,40 @@ impl WideColumns {
         }
         let boxes = [
             Some(Check::FullScreen),
-            HAS_VSYNC.then_some(Check::VSync),
-            Some(Check::LockCursor),
-            Some(Check::OriginalShape),
-            Some(Check::RenderInterpolation),
+            (HAS_VSYNC && plan.shows_system(SystemElement::VSync)).then_some(Check::VSync),
+            plan.shows_system(SystemElement::LockCursor)
+                .then_some(Check::LockCursor),
+            plan.shows_option(OptionsControlKey::OriginalShape)
+                .then_some(Check::OriginalShape),
+            plan.shows_option(OptionsControlKey::RenderInterpolation)
+                .then_some(Check::RenderInterpolation),
         ];
         wide_boxes(row, boxes.into_iter().flatten(), display, y);
 
         let y = wide_heading(row, Category::Gameplay, game, WIDE_TOP);
         slider(row, Slider::Difficulty, game, y, 181);
-        let boxes = [Check::ShiftQueue, Check::BuildingProductionQueue];
-        let y = wide_boxes(row, boxes, game, y + WIDE_ROW_H) + WIDE_SECTION_GAP;
-        let y = wide_heading(row, Category::Interface, game, y);
+        let boxes = [
+            plan.shows_option(OptionsControlKey::ShiftQueue)
+                .then_some(Check::ShiftQueue),
+            plan.shows_option(OptionsControlKey::BuildingProductionQueue)
+                .then_some(Check::BuildingProductionQueue),
+        ];
+        wide_boxes(row, boxes.into_iter().flatten(), game, y + WIDE_ROW_H);
+        // Pin Interface to its Full-mode vertical slot so toggling `Show all VERA options`
+        // never shifts the checkbox under the player's cursor.
+        let interface_y = y + WIDE_ROW_H + WIDE_BOX_GAP + 2 * WIDE_BOX_H + WIDE_SECTION_GAP;
+        let y = wide_heading(row, Category::Interface, game, interface_y);
         slider(row, Slider::Scroll, game, y, 181);
-        let boxes = [Check::Tooltips, Check::TargetLines, Check::ShowHidden];
+        let boxes = [
+            Check::Tooltips,
+            Check::TargetLines,
+            Check::ShowHidden,
+            Check::ShowAllVeraOptions,
+        ];
         wide_boxes(row, boxes, game, y + WIDE_ROW_H);
 
         let mut y = wide_heading(row, Category::Audio, audio, WIDE_TOP);
-        if HAS_AUDIO_OUTPUT {
+        if HAS_AUDIO_OUTPUT && plan.shows_system(SystemElement::AudioOutput) {
             combo(row, Combo::AudioOutput, audio, y);
             y += WIDE_ROW_H;
         }

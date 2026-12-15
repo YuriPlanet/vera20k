@@ -350,7 +350,6 @@ pub fn install_status_self_heal(
 /// Explicit drawing-consumer prior, using the existing private cargo setter.
 /// It establishes no harvesting, movement, deposit or full native lifecycle.
 pub fn install_status_miner_cargo(
-    entity: &crate::sim::game_entity::GameEntity,
     object: &crate::rules::object_type::ObjectType,
     rules: &RuleSet,
     ore: usize,

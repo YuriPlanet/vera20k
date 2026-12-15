@@ -850,6 +850,12 @@ impl NativeRulesProcessOwner {
         self.sources.personal_rules.set_per_factory_queues(on);
     }
 
+    /// The Allow Automation switch (`AutomationAllowed`, RFC 0001 6i), read by
+    /// the next scenario.
+    pub fn set_automation_allowed(&mut self, on: bool) {
+        self.sources.personal_rules.set_automation_allowed(on);
+    }
+
     /// The root every scenario's Rules start from: the selected root with the
     /// Options switches applied, and for a root the selected mod supplies
     /// VERA AI's default (`rules::vera_ai::mod_scenario_root`).

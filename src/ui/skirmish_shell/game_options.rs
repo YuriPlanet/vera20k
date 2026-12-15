@@ -75,6 +75,8 @@ pub const BUILDING_PRODUCTION_QUEUE_LABEL: &str = "VERA:BuildingProductionQueue"
 pub const BUILDING_PRODUCTION_QUEUE_HELP: &str = "VERA:BuildingProductionQueueHelp";
 pub const AUTO_REPAIR_LABEL: &str = "VERA:AutoRepair";
 pub const AUTO_REPAIR_HELP: &str = "VERA:AutoRepairHelp";
+pub const ALLOW_AUTOMATION_LABEL: &str = "VERA:AllowAutomation";
+pub const ALLOW_AUTOMATION_HELP: &str = "VERA:AllowAutomationHelp";
 pub const PAGE_NAV_HELP: &str = "VERA:ProfilesPageHelp";
 /// Static text showing `"Page X/Y"` when pinned controls span multiple pages.
 pub const PAGE_INDICATOR_ID: i32 = 25;
@@ -193,6 +195,7 @@ pub struct MatchRules {
     pub original_ai: bool,
     pub building_production_queue: bool,
     pub auto_repair: bool,
+    pub automation_allowed: bool,
     /// `SkirmishShellState::session`.
     pub session: SessionOptions,
     /// The page's Short Game, which unticking Bases unticks.
@@ -220,6 +223,7 @@ impl MatchRules {
                 Some(&mut self.building_production_queue)
             }
             GameOptionsControl::AutoRepair => Some(&mut self.auto_repair),
+            GameOptionsControl::AutomationAllowed => Some(&mut self.automation_allowed),
             GameOptionsControl::SuperweaponsReset
             | GameOptionsControl::PrevPage
             | GameOptionsControl::NextPage
@@ -281,13 +285,14 @@ pub enum GameOptionsControl {
     OriginalAi,
     BuildingProductionQueue,
     AutoRepair,
+    AutomationAllowed,
     /// Pager buttons shown when more than one page of controls is pinned.
     PrevPage,
     NextPage,
 }
 
 /// Every control in paint order: the sliders, the checkboxes, pager, then superweapons reset.
-const CONTROLS: [GameOptionsControl; 20] = [
+const CONTROLS: [GameOptionsControl; 21] = [
     GameOptionsControl::Slider(GameOptionsSlider::SuperweaponLimit),
     GameOptionsControl::Slider(GameOptionsSlider::TechLevel),
     GameOptionsControl::Slider(GameOptionsSlider::UpgradeCrateLimit),
@@ -305,6 +310,7 @@ const CONTROLS: [GameOptionsControl; 20] = [
     GameOptionsControl::OriginalAi,
     GameOptionsControl::BuildingProductionQueue,
     GameOptionsControl::AutoRepair,
+    GameOptionsControl::AutomationAllowed,
     GameOptionsControl::PrevPage,
     GameOptionsControl::NextPage,
     GameOptionsControl::SuperweaponsReset,
@@ -344,6 +350,7 @@ impl GameOptionsControl {
             SkirmishControlKey::OriginalAi => Self::OriginalAi,
             SkirmishControlKey::BuildingProductionQueue => Self::BuildingProductionQueue,
             SkirmishControlKey::AutoRepair => Self::AutoRepair,
+            SkirmishControlKey::AutomationAllowed => Self::AutomationAllowed,
         }
     }
 
@@ -369,6 +376,7 @@ impl GameOptionsControl {
             Self::UnitRebalance => 22,
             Self::PrevPage => 23,
             Self::NextPage => 24,
+            Self::AutomationAllowed => 26,
             Self::SuperweaponsReset => 31,
         }
     }
@@ -403,7 +411,7 @@ impl GameOptionsControl {
     ];
 
     /// Every checkbox control Skirmish Game Options can display across pages.
-    pub const ALL_CHECKBOXES: [Self; 14] = [
+    pub const ALL_CHECKBOXES: [Self; 15] = [
         Self::Bases,
         Self::FogOfWar,
         Self::MultiEngineer,
@@ -418,6 +426,7 @@ impl GameOptionsControl {
         Self::OriginalAi,
         Self::BuildingProductionQueue,
         Self::AutoRepair,
+        Self::AutomationAllowed,
     ];
 
     /// The text beside it; OK draws its own.
@@ -441,6 +450,7 @@ impl GameOptionsControl {
             Self::OriginalAi => ORIGINAL_AI_LABEL,
             Self::BuildingProductionQueue => BUILDING_PRODUCTION_QUEUE_LABEL,
             Self::AutoRepair => AUTO_REPAIR_LABEL,
+            Self::AutomationAllowed => ALLOW_AUTOMATION_LABEL,
             Self::PrevPage => "VERA:Previous",
             Self::NextPage => "VERA:Next",
         })
@@ -467,6 +477,7 @@ impl GameOptionsControl {
             Self::OriginalAi => ORIGINAL_AI_HELP,
             Self::BuildingProductionQueue => BUILDING_PRODUCTION_QUEUE_HELP,
             Self::AutoRepair => AUTO_REPAIR_HELP,
+            Self::AutomationAllowed => ALLOW_AUTOMATION_HELP,
             Self::PrevPage | Self::NextPage => PAGE_NAV_HELP,
         })
     }
@@ -1337,9 +1348,12 @@ mod tests {
     struct Open(DialogController, SkirmishShellState);
 
     impl Open {
-        fn new(rules: MatchRules) -> Self {
+        fn all_visible(rules: MatchRules) -> Self {
             let mut state = SkirmishShellState::default();
-            state.set_game_options(Some(GameOptionsBox::new(rules)));
+            state.set_game_options(Some(GameOptionsBox::with_visible(
+                rules,
+                SkirmishControlKey::ALL.to_vec(),
+            )));
             Open(DialogController::default(), state)
         }
         fn at(&mut self, at: Pointer, x: i32, y: i32) -> (Vec<PageCue>, bool) {
@@ -1360,7 +1374,7 @@ mod tests {
 
     #[test]
     fn pathfinder_checkbox_starts_checked_and_toggles_from_its_lamp_or_label() {
-        let mut open = Open::new(MatchRules::default());
+        let mut open = Open::all_visible(MatchRules::default());
         let control = GameOptionsControl::Pathfinding;
         let rect = layout()
             .placement_for(open.1.game_options().unwrap())
@@ -1521,7 +1535,7 @@ mod tests {
                 .iter()
                 .all(|rect| rect.y + rect.h <= layout.upgrade_crate_limit.y)
         );
-        let mut open = Open::new(MatchRules::default());
+        let mut open = Open::all_visible(MatchRules::default());
         let bar = layout
             .placement_for(open.1.game_options().unwrap())
             .slider_rect(GameOptionsSlider::UpgradeCrateLimit)
@@ -1546,7 +1560,9 @@ mod tests {
     #[test]
     fn clicking_outside_or_pressing_escape_or_enter_closes_the_box() {
         let box_rect = layout().dialog;
-        let mut open = Open::new(MatchRules::default());
+        let mut state = SkirmishShellState::default();
+        state.set_game_options(Some(GameOptionsBox::new(MatchRules::default())));
+        let mut open = Open(DialogController::default(), state);
         // Pressing inside blank area of the dialog keeps it open.
         assert!(!open.at(Pointer::Down, box_rect.x + 6, box_rect.y + 6).1);
         assert!(!open.at(Pointer::Up, box_rect.x + 6, box_rect.y + 6).1);
@@ -1691,6 +1707,7 @@ mod tests {
             GameOptionsControl::OriginalAi,
             GameOptionsControl::BuildingProductionQueue,
             GameOptionsControl::AutoRepair,
+            GameOptionsControl::AutomationAllowed,
         ] {
             let rect = placement.checkbox_rect(control).unwrap();
             let check = checkbox_icon_rect(rect, layout.scale);
@@ -1701,6 +1718,7 @@ mod tests {
         assert!(open.rules().original_ai);
         assert!(open.rules().building_production_queue);
         assert!(open.rules().auto_repair);
+        assert!(open.rules().automation_allowed);
 
         // Click Next again to reach page 3 of 3 (Superweapons).
         open.mouse_down(layout.next_page.x + 5, layout.next_page.y + 5);
@@ -1766,8 +1784,16 @@ mod tests {
     }
 
     #[test]
-    fn default_visibility_stays_single_page_and_toggles_unit_rebalance() {
-        let mut open = Open::new(MatchRules::default());
+    fn unit_rebalance_checkbox_fits_single_page_and_toggles_cleanly() {
+        let mut visible = SkirmishControlKey::DEFAULT_VISIBLE.to_vec();
+        visible.push(SkirmishControlKey::UnitRebalance);
+        visible.push(SkirmishControlKey::AutomationAllowed);
+        let mut state = SkirmishShellState::default();
+        state.set_game_options(Some(GameOptionsBox::with_visible(
+            MatchRules::default(),
+            visible,
+        )));
+        let mut open = Open(DialogController::default(), state);
         assert_eq!(open.1.game_options().unwrap().page_count(), 1);
         let rect = layout()
             .placement_for(open.1.game_options().unwrap())
@@ -1784,6 +1810,22 @@ mod tests {
         assert_eq!(open.mouse_down(x, y), [PageCue::Checkbox]);
         assert!(!open.mouse_up(x, y));
         assert!(open.rules().unit_rebalance);
+
+        let auto_rect = layout()
+            .placement_for(open.1.game_options().unwrap())
+            .checkbox_rect(GameOptionsControl::AutomationAllowed)
+            .unwrap();
+        let auto_check = checkbox_icon_rect(auto_rect, layout().scale);
+        let (ax, ay) = (auto_check.x + 2, auto_check.y + 2);
+        open.at(Pointer::Move, ax, ay);
+        assert_eq!(
+            hovered(open.0.gui()).and_then(GameOptionsControl::status_help_key),
+            Some(ALLOW_AUTOMATION_HELP),
+        );
+        assert!(!open.rules().automation_allowed);
+        assert_eq!(open.mouse_down(ax, ay), [PageCue::Checkbox]);
+        assert!(!open.mouse_up(ax, ay));
+        assert!(open.rules().automation_allowed);
     }
 
     #[test]
@@ -1801,5 +1843,41 @@ mod tests {
             controller.gui().get(node, Prop::Visible).unwrap(),
             Some(&Value::Bool(true))
         );
+    }
+
+    #[test]
+    fn default_visibility_shows_four_core_checkboxes_on_one_clean_page() {
+        let mut state = SkirmishShellState::default();
+        state.set_game_options(Some(GameOptionsBox::new(MatchRules::default())));
+        let mut controller = DialogController::default();
+        let layout = layout();
+        let open = state.game_options().unwrap();
+        assert_eq!(open.page_count(), 1);
+        assert!(open.page_sliders().is_empty());
+        assert_eq!(
+            open.page_checkboxes(),
+            vec![
+                GameOptionsControl::Bases,
+                GameOptionsControl::FogOfWar,
+                GameOptionsControl::MultiEngineer,
+                GameOptionsControl::HarvesterTruce,
+            ]
+        );
+        let root = sync(&mut controller, open, &layout).unwrap();
+        let gui = controller.gui();
+        for hidden_id in [
+            GameOptionsControl::PrevPage.id(),
+            GameOptionsControl::NextPage.id(),
+            GameOptionsControl::SuperweaponsReset.id(),
+            PAGE_INDICATOR_ID,
+            SUPERWEAPONS_TITLE_ID,
+        ] {
+            let node = gui.find_id(root, hidden_id).unwrap();
+            assert_eq!(
+                gui.get(node, Prop::Visible).unwrap(),
+                Some(&Value::Bool(false)),
+                "default single-page layout must hide control id {hidden_id}"
+            );
+        }
     }
 }

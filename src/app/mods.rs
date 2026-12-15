@@ -252,12 +252,21 @@ impl Mods {
         media_mode: MediaArchiveMode,
         setting: AresSetting,
         kratos: crate::util::kratos_launch::KratosSetting,
+        phobos: crate::util::phobos_launch::PhobosSetting,
     ) -> (
         ResourceConfig,
         AresSetting,
         crate::util::kratos_launch::KratosSetting,
+        crate::util::phobos_launch::PhobosSetting,
     ) {
-        match resources_for(self.active.as_ref(), base, media_mode, setting, kratos) {
+        match resources_for(
+            self.active.as_ref(),
+            base,
+            media_mode,
+            setting,
+            kratos,
+            phobos,
+        ) {
             Ok(selected) => selected,
             Err(error) => {
                 self.notice = Some(format!("{error}\n\nThis start uses the original game."));
@@ -265,7 +274,12 @@ impl Mods {
                 if let Some(record) = self.record.take() {
                     record.clear();
                 }
-                (ResourceConfig::from_ini(base.clone()), setting, kratos)
+                (
+                    ResourceConfig::from_ini(base.clone()),
+                    setting,
+                    kratos,
+                    phobos,
+                )
             }
         }
     }
@@ -462,11 +476,13 @@ pub fn resources_for(
     media_mode: MediaArchiveMode,
     setting: AresSetting,
     kratos: crate::util::kratos_launch::KratosSetting,
+    phobos: crate::util::phobos_launch::PhobosSetting,
 ) -> Result<
     (
         ResourceConfig,
         AresSetting,
         crate::util::kratos_launch::KratosSetting,
+        crate::util::phobos_launch::PhobosSetting,
     ),
     String,
 > {
@@ -492,7 +508,13 @@ pub fn resources_for(
             Some(active) => format!("{}: {error}", active.title),
             None => error,
         })?;
-    Ok((resources, setting, kratos))
+    let phobos = resources
+        .effective_phobos(phobos)
+        .map_err(|error| match active {
+            Some(active) => format!("{}: {error}", active.title),
+            None => error,
+        })?;
+    Ok((resources, setting, kratos, phobos))
 }
 
 /// One line of the Mods screen: a folder in `Mods`, or the original game.
@@ -1056,11 +1078,12 @@ mod tests {
         )
         .unwrap();
         let mut selected = begin(&paths, None, false);
-        let (resources, setting, _) = selected.select_resources(
+        let (resources, setting, _, _) = selected.select_resources(
             &base,
             MediaArchiveMode::STOCK_DIGITAL,
             AresSetting::Off,
             crate::util::kratos_launch::KratosSetting::Auto,
+            crate::util::phobos_launch::PhobosSetting::Auto,
         );
         assert!(selected.active.is_none());
         assert!(
@@ -1074,12 +1097,13 @@ mod tests {
         assert_eq!(resources, ResourceConfig::from_ini(base.clone()));
         assert_eq!(setting, AresSetting::Off);
         let selected = launch_mod(&paths, None).unwrap();
-        let (resources, setting, _) = resources_for(
+        let (resources, setting, _, _) = resources_for(
             selected.as_ref(),
             &base,
             MediaArchiveMode::STOCK_DIGITAL,
             AresSetting::Auto,
             crate::util::kratos_launch::KratosSetting::Auto,
+            crate::util::phobos_launch::PhobosSetting::Auto,
         )
         .unwrap();
         assert_eq!(setting, AresSetting::On);
@@ -1087,18 +1111,51 @@ mod tests {
             resources.ini.sound, None,
             "a declared Files section starts from stock"
         );
+        std::fs::write(&manifest, "[Extensions]\nPhobos=yes\n").unwrap();
+        let mut phobos_selected = begin(&paths, None, false);
+        let (resources, _, _, phobos) = phobos_selected.select_resources(
+            &base,
+            MediaArchiveMode::STOCK_DIGITAL,
+            AresSetting::Auto,
+            crate::util::kratos_launch::KratosSetting::Auto,
+            crate::util::phobos_launch::PhobosSetting::Off,
+        );
+        assert!(phobos_selected.active.is_none());
+        assert!(
+            phobos_selected
+                .notice
+                .as_deref()
+                .unwrap()
+                .contains("requires Phobos")
+        );
+        assert_eq!(resources, ResourceConfig::from_ini(base.clone()));
+        assert_eq!(phobos, crate::util::phobos_launch::PhobosSetting::Off);
+        let phobos_active = launch_mod(&paths, None).unwrap();
+        let (resources, _, _, phobos) = resources_for(
+            phobos_active.as_ref(),
+            &base,
+            MediaArchiveMode::STOCK_DIGITAL,
+            AresSetting::Auto,
+            crate::util::kratos_launch::KratosSetting::Auto,
+            crate::util::phobos_launch::PhobosSetting::Auto,
+        )
+        .unwrap();
+        assert!(resources.requires_phobos);
+        assert_eq!(phobos, crate::util::phobos_launch::PhobosSetting::On);
         let mut original = begin(&paths, Some(&ModSwitch::NoMod), true);
         assert_eq!(
             original.select_resources(
                 &base,
                 MediaArchiveMode::STOCK_DIGITAL,
                 AresSetting::Auto,
-                crate::util::kratos_launch::KratosSetting::Auto
+                crate::util::kratos_launch::KratosSetting::Auto,
+                crate::util::phobos_launch::PhobosSetting::Auto,
             ),
             (
                 ResourceConfig::from_ini(base.clone()),
                 AresSetting::Auto,
-                crate::util::kratos_launch::KratosSetting::Auto
+                crate::util::kratos_launch::KratosSetting::Auto,
+                crate::util::phobos_launch::PhobosSetting::Auto,
             )
         );
         std::fs::write(&manifest, "[Mod]\nName=Metadata only\n").unwrap();
@@ -1109,7 +1166,8 @@ mod tests {
                 &base,
                 MediaArchiveMode::STOCK_DIGITAL,
                 AresSetting::Auto,
-                crate::util::kratos_launch::KratosSetting::Auto
+                crate::util::kratos_launch::KratosSetting::Auto,
+                crate::util::phobos_launch::PhobosSetting::Auto,
             )
             .unwrap()
             .0

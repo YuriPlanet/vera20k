@@ -11,7 +11,9 @@ use crate::sim::ares_firestorm::FirestormHouses;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::components::{DriveCoord, NavTargetRef};
 use crate::sim::entity_store::{EntityStore, HotStatus};
-use crate::sim::game_entity::{GameEntity, NameNote};
+use crate::sim::game_entity::GameEntity;
+#[cfg(test)]
+use crate::sim::game_entity::NameNote;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::movement::jumpjet_movement::jumpjet_stop_moving;

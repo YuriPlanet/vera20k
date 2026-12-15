@@ -273,15 +273,18 @@ pub fn options_page_layout(
         rules,
         settings,
     )?;
+    let has_internet_controls =
+        menu.template == PauseMenuTemplate::Internet && !relay_match_speed(live_network);
     Some(
-        LauncherOptionsLayout::in_game(
+        LauncherOptionsLayout::in_game_with_plan(
             (shell.width, shell.height),
             menu.page_column(),
             page.dialog.category(),
             menu.template,
-            menu.internet.is_some(),
+            menu.internet.is_some() || has_internet_controls,
             page.game_speed_shown,
             (renderer.gpu.config().width, renderer.gpu.config().height),
+            page.dialog.menu_plan(),
         )
         .with_battle_frame((battle.src_width, battle.src_height))
         .with_screen_density(platform.window.scale_factor()),
@@ -597,6 +600,7 @@ pub fn on_open(session: &MatchSession, sim_runtime: &SimHost, menus: &mut MatchM
 /// Open Game Controls or restore the page that opened Keyboard or Themes.
 pub fn open_controls(
     platform: &PlatformState,
+    config: &crate::app::config::Config,
     performance_overlay: &PerformanceOverlay,
     shell_route: ShellRoute,
     session: &MatchSession,
@@ -608,9 +612,25 @@ pub fn open_controls(
     launcher_audio_available: bool,
     options_profile: &RetailOptionsProfile,
 ) {
-    let category = menus
+    let plan = crate::app::persistence::play_profiles::menu_plan(
+        config.game_config().map(|cfg| cfg.paths.settings_dir()),
+        config.active_mod_profile(),
+        options_profile,
+    );
+    let saved = menus
         .options_page_category()
         .unwrap_or(Category::GameControls);
+    let has_internet_controls =
+        current_template(menus) == PauseMenuTemplate::Internet && !relay_match_speed(live_network);
+    let category = if plan.shows_battle(crate::util::play_profiles::BattleElement::SettingsTabs)
+        || saved == Category::GameControls
+        || (has_internet_controls && saved == Category::Gameplay)
+        || (cfg!(target_os = "android") && saved == Category::Controls)
+    {
+        saved
+    } else {
+        Category::GameControls
+    };
     let mode = held_session_mode(session, sim_runtime.runtime().map(|rt| rt.simulation.session()));
     let relay_speed = live_network.and_then(|live| live.match_speed());
     let world = sim_runtime.runtime().map(|runtime| &runtime.simulation);
@@ -631,7 +651,9 @@ pub fn open_controls(
         strings,
         launcher_audio_available,
         options_profile,
+        None,
     );
+    dialog.set_menu_plan(plan);
     dialog.set_in_game_controls(speed_caption, speed_names, speed_position);
     dialog.select_category(category);
     let opened = dialog.pack();

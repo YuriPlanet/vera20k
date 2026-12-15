@@ -95,6 +95,8 @@ fn unit_draw_clock(
             .live_network
             .as_ref()
             .is_some_and(|live| live.restoring_match())
+        && !match_state
+            .watcher_catching_up(crate::app::match_runtime::frame_pacer::wall_clock_ms() as u32)
         && (!match_state.match_diagnostics.is_replay_playback()
             || match_state.match_diagnostics.playback_can_advance())
     {
@@ -349,9 +351,10 @@ impl App {
         let mut result = RuntimeServiceResult::default();
         // A watcher catching up plays minutes of its match at once, muted,
         // with a longer budget a picture (`LocalFramePacer::permits_catch_up`).
-        let watcher_catching_up = state
+        let mut watcher_catching_up = state
             .match_state
             .watcher_catching_up(crate::app::match_runtime::frame_pacer::wall_clock_ms() as u32);
+        let mut any_watcher_catch_up = watcher_catching_up;
         let restoring = state
             .match_state
             .live_network
@@ -366,6 +369,12 @@ impl App {
         state.audio.mute_for_restore(restoring, sound, voice);
         let mut attempts = 0;
         loop {
+            if attempts > 0 {
+                watcher_catching_up = state.match_state.watcher_catching_up(
+                    crate::app::match_runtime::frame_pacer::wall_clock_ms() as u32,
+                );
+                any_watcher_catch_up |= watcher_catching_up;
+            }
             if catch_up_allowed {
                 // The pass decides from this whether its frame is the
                 // service's last (`LocalFramePacer::another_pass_follows`).
@@ -381,7 +390,9 @@ impl App {
                     runtime.simulation.session().binary_frame(),
                 )
             });
-            let pass = Self::service_match_runtime_once(state, run, simulation_allowed);
+            let fast_catch_up_pass = watcher_catching_up && attempts > 0;
+            let pass =
+                Self::service_match_runtime_once(state, run, simulation_allowed, fast_catch_up_pass);
             result.main_tick_admitted |= pass.main_tick_admitted;
             result.screen_shake_offset = pass.screen_shake_offset;
             result.quit_requested |= pass.quit_requested;
@@ -472,7 +483,58 @@ impl App {
                 }
             }
         }
+        let deferred_visual_tail = state.platform.frame_pacer.take_watcher_tail_deferred();
         state.platform.frame_pacer.end_service();
+        if any_watcher_catch_up {
+            if deferred_visual_tail {
+                sim_tick_driver::finish_watcher_catch_up_burst(
+                    &state.platform,
+                    &state.renderer,
+                    &state.diag,
+                    &state.frontend,
+                    &mut state.match_state,
+                    &state.shell_rules,
+                    &state.process_assets,
+                    &state.strings,
+                    &mut state.audio,
+                    &state.settings,
+                    result.completed_frames > 0,
+                );
+            }
+            let still_catching_up = state.match_state.watcher_catching_up(
+                crate::app::match_runtime::frame_pacer::wall_clock_ms() as u32,
+            );
+            let still_restoring = state
+                .match_state
+                .live_network
+                .as_ref()
+                .is_some_and(|live| live.restoring_match())
+                || still_catching_up;
+            let profile = &state.settings;
+            state.audio.mute_for_restore(
+                still_restoring,
+                f64::from(profile.sound_volume()),
+                f64::from(profile.voice_volume()),
+            );
+            if !still_restoring
+                && *state.frontend.chrome.screen() == GameScreen::InGame
+                && !state.match_state.sim_runtime.is_lent()
+                && state.match_state.sim_runtime.is_installed()
+            {
+                // Catch-up just reached live speed and audio is unmuted:
+                // redrive surviving loop handles (ambients, bomb ticks) on the
+                // final captured presentation frame and reap vanished owners.
+                crate::app::presentation::building_anim::drain_sound_events(
+                    &state.platform,
+                    &state.renderer,
+                    state.frontend.chrome.screen(),
+                    &mut state.match_state.presentation_mut(),
+                    &state.process_assets,
+                    &mut state.audio.sfx_player,
+                    &state.settings,
+                );
+            }
+        }
         crate::app::match_runtime::network_quality::observe_pass(
             &state.platform,
             state.frontend.chrome.screen(),
@@ -490,6 +552,7 @@ impl App {
         state: &mut AppState,
         run: &dyn crate::app::RunHost,
         simulation_allowed: bool,
+        fast_catch_up_pass: bool,
     ) -> RuntimeServiceResult {
         // A tick the simulation thread ran since the last pass ends here,
         // before anything in this pass reads or routes its result.
@@ -530,11 +593,13 @@ impl App {
             None
         };
         #[cfg(feature = "telemetry-dashboard")]
-        crate::app::telemetry_capture::synchronize_observer(
-            &mut state.diag,
-            &mut state.match_state,
-        );
-        {
+        if !fast_catch_up_pass {
+            crate::app::telemetry_capture::synchronize_observer(
+                &mut state.diag,
+                &mut state.match_state,
+            );
+        }
+        if !fast_catch_up_pass {
             let tactical_viewport = crate::app::input::camera::tactical_viewport_px(
                 &state.platform,
                 &state.renderer,
@@ -597,7 +662,7 @@ impl App {
             );
         }
         #[cfg(feature = "debug-tools")]
-        {
+        if !fast_catch_up_pass {
             let scenario_exit_or_outcome = state.match_state.scenario_exit.is_some()
                 || state.match_state.scenario_outcome.is_some();
             let live_network_present = state.match_state.live_network.is_some();
@@ -630,6 +695,7 @@ impl App {
             // outcomes into live teardown. Keep the final battlefield visible.
             #[cfg(target_os = "android")]
             {
+                let _mobile_hud = state.process_assets.shared_cell_dummy.detach();
                 loop {
                     let step = {
                         let frontend = state
@@ -802,6 +868,7 @@ impl App {
             all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
         ))]
         {
+            let _mobile_hud = state.process_assets.shared_cell_dummy.detach();
             loop {
                 let step = {
                     let frontend = state
@@ -1216,61 +1283,63 @@ impl App {
             &state.match_state,
             simulation_allowed,
         );
-        if main_tick_pumps_audio {
-            crate::app::match_runtime::sim_tick_driver::service_audio_outputs(
+        if !fast_catch_up_pass {
+            if main_tick_pumps_audio {
+                crate::app::match_runtime::sim_tick_driver::service_audio_outputs(
+                    state.frontend.chrome.screen(),
+                    &state.match_state,
+                    &mut state.audio,
+                    scenario_now_ms,
+                );
+            } else {
+                crate::app::match_runtime::sim_tick_driver::pump_audio_service(
+                    &state.platform,
+                    &state.renderer,
+                    &state.frontend,
+                    &state.movie_player,
+                    &state.match_state,
+                    &state.process_assets,
+                    state.loading.leased_assets(),
+                    &mut state.audio,
+                    &state.settings,
+                    &state.random,
+                    scenario_now_ms,
+                    None,
+                );
+            }
+            let rules_source = crate::app::shell_rules::RulesSource::of(
+                state.frontend.chrome.shell_route(),
                 state.frontend.chrome.screen(),
-                &state.match_state,
-                &mut state.audio,
-                scenario_now_ms,
             );
-        } else {
-            crate::app::match_runtime::sim_tick_driver::pump_audio_service(
+            let frontend_view = state
+                .frontend
+                .presentation_view(state.match_state.session_mode());
+            crate::app::radar_movie::service(
                 &state.platform,
                 &state.renderer,
-                &state.frontend,
-                &state.movie_player,
-                &state.match_state,
+                &state.diag,
+                frontend_view,
+                &mut state.match_state.presentation_mut(),
+                rules_source,
+                &state.shell_rules,
                 &state.process_assets,
-                state.loading.leased_assets(),
+                &state.strings,
                 &mut state.audio,
                 &state.settings,
-                &state.random,
                 scenario_now_ms,
-                None,
+            );
+            crate::app::commander_feedback::service(
+                &state.renderer,
+                state.frontend.chrome.screen(),
+                &mut state.match_state.presentation_mut(),
+                rules_source,
+                &state.shell_rules,
+                &state.process_assets,
+                &mut state.audio,
+                &state.settings,
+                scenario_now_ms,
             );
         }
-        let rules_source = crate::app::shell_rules::RulesSource::of(
-            state.frontend.chrome.shell_route(),
-            state.frontend.chrome.screen(),
-        );
-        let frontend_view = state
-            .frontend
-            .presentation_view(state.match_state.session_mode());
-        crate::app::radar_movie::service(
-            &state.platform,
-            &state.renderer,
-            &state.diag,
-            frontend_view,
-            &mut state.match_state.presentation_mut(),
-            rules_source,
-            &state.shell_rules,
-            &state.process_assets,
-            &state.strings,
-            &mut state.audio,
-            &state.settings,
-            scenario_now_ms,
-        );
-        crate::app::commander_feedback::service(
-            &state.renderer,
-            state.frontend.chrome.screen(),
-            &mut state.match_state.presentation_mut(),
-            rules_source,
-            &state.shell_rules,
-            &state.process_assets,
-            &mut state.audio,
-            &state.settings,
-            scenario_now_ms,
-        );
 
         // Deactivated windows do not simulate when `pause_on_focus_loss` is
         // configured. gamemd parks its main tick in a sleep-and-network-only
@@ -1384,18 +1453,20 @@ impl App {
             Self::drive_scenario_exit(state, now_ms);
         }
         #[cfg(feature = "telemetry-dashboard")]
-        crate::app::telemetry_capture::publish_if_due(
-            &state.platform,
-            &state.renderer,
-            &mut state.diag,
-            &mut state.match_state,
-            state.frontend.chrome.screen(),
-            crate::app::shell_rules::RulesSource::of(
-                state.frontend.chrome.shell_route(),
+        if !fast_catch_up_pass {
+            crate::app::telemetry_capture::publish_if_due(
+                &state.platform,
+                &state.renderer,
+                &mut state.diag,
+                &mut state.match_state,
                 state.frontend.chrome.screen(),
-            ),
-            &state.shell_rules,
-        );
+                crate::app::shell_rules::RulesSource::of(
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
+                ),
+                &state.shell_rules,
+            );
+        }
         RuntimeServiceResult {
             quit_requested: false,
             main_tick_admitted,
@@ -1470,6 +1541,65 @@ impl App {
             return None;
         }
         (frame > 0).then_some((frame, frontier))
+    }
+
+    /// Whether a catching-up watcher has at least one committed online frame
+    /// waiting to simulate, outside every modal, focus-freeze, exact-step and
+    /// terminal path. Unlike [`Self::next_online_render_frame`], this stays
+    /// true while hidden/minimised and across a pull's final turn frames whose
+    /// steady-state playout deadline lies in the future, so the event loop
+    /// keeps polling catch-up slices without sleeping between them.
+    pub(super) fn watcher_has_catch_up_frame(
+        platform: &PlatformState,
+        frame_step: &DebugFrameStep,
+        frontend: &FrontendState,
+        match_state: &MatchState,
+        now_ms: u32,
+    ) -> bool {
+        if !match_state.watcher_catching_up(now_ms)
+            || *frontend.chrome.screen() != GameScreen::InGame
+            || crate::app::state::focus_freeze_active(platform, match_state)
+            || match_state.paused()
+            || frame_step.requested()
+            || frontend.main_menu.keyboard_dialog().is_some()
+            || frontend.main_menu.shell_message_box().is_some()
+            || frontend.quit_cascade.is_some()
+            || match_state.scenario_exit.is_some()
+            || match_state.scenario_outcome.is_some()
+            || Self::house_outcome_wait_pending(&match_state.sim_runtime)
+            || crate::app::match_runtime::network_failure::pending(
+                frontend.chrome.screen(),
+                match_state.control.frame_stopped(),
+                &match_state.sim_runtime,
+            )
+            || match_state.network_wait.dialog_open()
+            || match_state.match_diagnostics.is_replay_playback()
+        {
+            return false;
+        }
+        let Some(live) = match_state
+            .live_network
+            .as_ref()
+            .filter(|live| live.uses_sequenced_lockstep() && !live.has_terminal_network_error())
+        else {
+            return false;
+        };
+        let Some(sim) = match_state
+            .sim_runtime
+            .runtime()
+            .map(|rt| &rt.simulation)
+        else {
+            return false;
+        };
+        if sim.session().scenario_paused()
+            || sim.pending_network_wait()
+            || sim.pending_network_interruption().is_some()
+            || sim.pending_network_failure().is_some()
+        {
+            return false;
+        }
+        let frame = sim.session().binary_frame();
+        frame > 0 && frame <= live.committed_frontier()
     }
 
     /// The installed online transport still needs its RTT, load and Ready
@@ -2073,46 +2203,51 @@ impl App {
         // Client extension modules (`ui.wasm`): their events and render call
         // follow the frame's service, so the picture judged below shows what
         // they changed and their console lines join this frame's messages.
-        let module_commands = {
-            let frontend = state
-                .frontend
-                .presentation_view(state.match_state.session_mode());
-            let mut ctx = crate::app::ui_modules::UiModuleCtx {
-                platform: &state.platform,
-                config: &state.config,
-                renderer: &state.renderer,
-                diag: &state.diag,
-                frontend,
-                match_state: state.match_state.presentation_mut(),
-                shell_rules: &state.shell_rules,
-                process_assets: &state.process_assets,
-                strings: &state.strings,
-                sfx_player: &mut state.audio.sfx_player,
-                settings: &state.settings,
+        // Hold the fallback cell detached so local UI-module queries, effects,
+        // and button commands never stamp canonical simulation state.
+        {
+            let _ui_modules = state.process_assets.shared_cell_dummy.detach();
+            let module_commands = {
+                let frontend = state
+                    .frontend
+                    .presentation_view(state.match_state.session_mode());
+                let mut ctx = crate::app::ui_modules::UiModuleCtx {
+                    platform: &state.platform,
+                    config: &state.config,
+                    renderer: &state.renderer,
+                    diag: &state.diag,
+                    frontend,
+                    match_state: state.match_state.presentation_mut(),
+                    shell_rules: &state.shell_rules,
+                    process_assets: &state.process_assets,
+                    strings: &state.strings,
+                    sfx_player: &mut state.audio.sfx_player,
+                    settings: &state.settings,
+                };
+                crate::app::ui_modules::render_frame(&mut ctx)
             };
-            crate::app::ui_modules::render_frame(&mut ctx)
-        };
-        for command in module_commands {
-            crate::app::in_game_dispatch::run_button_command(
-                &mut state.platform,
-                &state.config,
-                &mut state.renderer,
-                &mut state.diag,
-                &mut state.shell_art,
-                &mut state.frontend,
-                &mut state.dialogs,
-                &state.shell_layout,
-                &mut state.maps,
-                &mut state.match_state,
-                &state.shell_rules,
-                &state.process_assets,
-                &mut state.strings,
-                &mut state.audio,
-                &mut state.persistence,
-                &mut state.settings,
-                command,
-                false,
-            );
+            for command in module_commands {
+                crate::app::in_game_dispatch::run_button_command(
+                    &mut state.platform,
+                    &state.config,
+                    &mut state.renderer,
+                    &mut state.diag,
+                    &mut state.shell_art,
+                    &mut state.frontend,
+                    &mut state.dialogs,
+                    &state.shell_layout,
+                    &mut state.maps,
+                    &mut state.match_state,
+                    &state.shell_rules,
+                    &state.process_assets,
+                    &mut state.strings,
+                    &mut state.audio,
+                    &mut state.persistence,
+                    &mut state.settings,
+                    command,
+                    false,
+                );
+            }
         }
         // Native polls timed pause before Logic, then Manage55DDA5 afterwards.
         // Retain that admission: Action110 can enter a new hold during Logic.

@@ -16,9 +16,16 @@ stehen die verfügbaren Schlüssel und die jeweiligen Einschränkungen.
 ## Der Phobos-Schalter
 
 Unter **Optionen → Spieloptionen → Erweiterungen → Phobos** (`[VERA] Phobos=` in VERA.INI)
-aktiviert **Ein** die von diesem Schalter gesteuerten Funktionen samt ihren Standardwerten.
+aktiviert **Ein** die von diesem Schalter gesteuerten Funktionen samt ihren Standardwerten sowie
+die unter [Fix Original Gameplay Bugs](../en/original-bug-fixes.md) aufgeführten Phobos-Korrekturen.
 **Aus** deaktiviert diese Funktionen. Andere Einstellungen wie `CenterPauseMenuBackground`
 und `BuildingProductionQueue` funktionieren unabhängig davon.
+
+Ein Mod kann außerdem `[Extensions] Phobos=yes` in seiner `mod.ini` deklarieren. Bei der
+Einstellung **Auto** startet das Spiel dann mit Phobos; bei **Aus** lehnt VERA20K den Mod ab
+und erklärt, wie Phobos wieder eingeschaltet wird, ohne die gespeicherte Einstellung zu ändern.
+Ein `[Settings] Phobos=Auto|On|Off` in einer `-SPAWN`-Startdatei ersetzt die Starteinstellung
+für diesen Start, und `vera20k --probe --phobos <setting>` meldet den entsprechenden Digest.
 
 In der Standardeinstellung **Auto** gilt folgende Reihenfolge.
 
@@ -113,6 +120,7 @@ Phobos funktioniert eigenständig und zusammen mit [Ares](ares.md) und
 - [Einheitenstromversorgung](phobos-unit-power.md) (`UnitPowerDrain` lässt anwesende Infanterie, Fahrzeuge und Flugzeuge ihr `Power=` zum Hausstrom beitragen)
 - [Target zone scan](phobos-target-zone.md) (`TargetZoneScanType` lässt Jagdeinheiten und Phobos-Angriffsskriptaktionen Ziele außerhalb ihrer Bewegungszone auswählen)
 - [Zielsuch- und Wachreichweiten](phobos-guard-range.md) (`AreaGuardRange` ersetzt `GuardRange` auf Area Guard, und `MaxGuardRange` begrenzt die verdoppelte Suchreichweite)
+- [Zielerfassungs-Verzögerungen und Verteilung des ersten Scans](phobos-targeting-delay.md) (`[General]` und `...TargetingDelay` je Typ nach Seite, und `DistributeTargetingFrame` verteilt die ersten Scans eines Spawns)
 - [Wiederholungsverzögerung bewaffneter Gebäude auf Wache](phobos-guard-retry-delay.md) (`BuildingGuardRetryDelay` global und `GuardRetryDelay` je Gebäudetyp ersetzen die AARate-Wartezeit des bewaffneten `Mission_Guard`)
 - [Techno-Typen als andere Teammitglieder](phobos-team-member-considered-as.md) (`TeamMember.ConsideredAs` lässt eine vorhandene Einheit den TaskForce-Platz eines aufgelisteten Typs bei KI- und `Create Team`-Rekrutierung füllen)
 - [Unterdrückung von Turm- und Rohr-Rückstoß](phobos-turret-recoil.md) (`TurretRecoil.Suppress` hält eine abgefeuerte Waffe aus dem nativen Rückstoßarm; die Rückstoßschlüssel selbst sind nativ)

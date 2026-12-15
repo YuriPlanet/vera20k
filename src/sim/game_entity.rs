@@ -22,7 +22,7 @@ use crate::sim::animation::Animation;
 use crate::sim::cloak_disguise::{CloakRuntime, DisguiseRuntime, StealthAbility};
 use crate::sim::combat::base_defense_response::BaseDefenseResponseState;
 use crate::sim::combat::gattling::GattlingState;
-use crate::sim::combat::parasite::{FootParasite, ParasiteState};
+use vera20k_sim_world::sim::combat::parasite_state::{FootParasite, ParasiteState};
 use crate::sim::combat::{BerserkState, Health};
 use crate::sim::components::{NavigationState, Position};
 use crate::sim::entity_store::HotStatus;
@@ -2313,6 +2313,7 @@ impl GameEntity {
 
     /// The frame this entity was constructed at, used by [`EntityStore::insert`]
     /// when seeding default SoA hot columns for fixture-constructed entities.
+    #[cfg(any(test, feature = "test-support"))]
     pub(in crate::sim) fn construction_frame_hint(&self) -> u32 {
         self.seldom.radar_combat_flash.start_frame().max(0) as u32
     }
@@ -3992,12 +3993,6 @@ impl GameEntity {
     pub(crate) fn set_infantry_deploy_crush_immunity(&mut self, raw: u8) {
         assert_eq!(self.category, EntityCategory::Infantry);
         self.seldom.native_crush_immunity = crate::sim::deploy::CrushImmunity::from_raw(raw);
-    }
-
-    /// Effective construction or sale mission check.
-    #[inline]
-    pub(crate) fn constructing_or_selling(mission: MissionCom) -> bool {
-        mission.is_constructing_or_selling()
     }
 
     /// Native Building+534 is0, independent of mission status and ready byte.

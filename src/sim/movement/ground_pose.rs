@@ -32,7 +32,6 @@ use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::lifecycle::mark_entity_put_leaving_discovery;
 use crate::sim::world::lifecycle::unmark_entity_remove;
 use crate::sim::world::{FrameEffects, Simulation};
-use crate::util::fixed_math::SimFixed;
 use crate::util::lepton::{
     BRIDGE_DECK_HEIGHT_LEPTONS, GROUND_LEVEL_HEIGHT_LEPTONS, ground_height_leptons,
 };

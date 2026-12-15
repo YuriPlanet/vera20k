@@ -107,6 +107,7 @@ pub struct HotRow {
 impl HotRow {
     /// Initial hot component row for a freshly constructed object at
     /// `construction_frame` with admitted `actual_health` and facing 0.
+    #[cfg(any(test, feature = "test-support"))]
     pub(in crate::sim) fn constructed(construction_frame: u32, actual_health: i32) -> Self {
         Self::constructed_with_facing(construction_frame, actual_health, 0)
     }
@@ -255,6 +256,14 @@ impl HotRow {
     #[inline]
     pub const fn passive_scan(self) -> PassiveScan {
         self.passive_scan
+    }
+
+    /// Re-arm the passive-scan timer a constructor installed, for Phobos'
+    /// `[General]`/TechnoType `DistributeTargetingFrame=` first-scan spread
+    /// (`TechnoClass_Init` `0x006F42F7`).
+    #[inline]
+    pub(in crate::sim) fn arm_passive_scan_timer(&mut self, start: u32, duration: u32) {
+        self.passive_scan.arm_timer(start, duration);
     }
 
     #[inline]

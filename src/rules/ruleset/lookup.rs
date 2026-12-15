@@ -1129,15 +1129,13 @@ impl RuleSet {
 
     /// Whether a computer house's unit already attacking an object refuses
     /// to retaliate against an attacker whose threat score equals the
-    /// target's, as Phobos's `TechnoClass_CanRetaliate_CheckThreat` (hook
-    /// `0x708A81`) does: under [`Self::fixes_original_bugs`] alone, as that
-    /// Phobos fix is not ported for Phobos games. Natively
-    /// `0x00708A9F..0x00708AA8` refuses only a lower score, so a unit fired
-    /// on by several equal attackers turns on each one that hits it, while
-    /// the threat scan keeps its pick on a strictly greater score only.
+    /// target's: when Phobos plays, or under [`Self::fixes_original_bugs`].
+    /// Natively retaliation refuses only a lower score, so a unit fired on by
+    /// several equal attackers turns on each one that hits it, while the
+    /// threat scan keeps its pick on a strictly greater score only.
     #[inline]
     pub fn retaliation_keeps_equal_threat_target(&self) -> bool {
-        self.fixes_original_bugs()
+        self.phobos || self.fixes_original_bugs()
     }
 
     /// Whether a Prism Tower under construction or being sold (body state 0,
@@ -1290,35 +1288,27 @@ impl RuleSet {
     /// Whether a unit that deploys into a building (`DeploysInto=`) or a
     /// building that undeploys into a unit (`UndeploysInto=`) keeps its
     /// share of Strength rounded to the nearest point
-    /// ([`crate::sim::conversion_health::rounded_health`]): under
-    /// [`Self::fixes_original_bugs`] alone, as neither Ares nor NPatch fixes
-    /// it (Phobos does, hooks `0x5F5C80`, `0x44A010`, `0x73992B`). Natively
-    /// `UnitClass::Deploy` (`0x0073992B..0x00739953`) and
-    /// `BuildingClass::Mission_Selling` (`0x00449E64..0x00449E74`,
-    /// `0x0044A010..0x0044A039`) scale Health by the ratio of the Strengths
-    /// under the chop control word and truncate, so a damaged MCV, Slave
-    /// Miner or Construction Yard loses a point at nearly every conversion.
+    /// ([`crate::sim::conversion_health::rounded_health`]): when Phobos plays,
+    /// or under [`Self::fixes_original_bugs`]. Natively deploy and undeploy
+    /// scale health by the ratio of Strengths and truncate, so a damaged MCV,
+    /// Slave Miner or Construction Yard loses a point at nearly every
+    /// conversion.
     #[inline]
     pub fn rounds_deploy_health(&self) -> bool {
-        self.fixes_original_bugs()
+        self.phobos || self.fixes_original_bugs()
     }
 
     /// Whether a shot-down Fly wreck whose cell lies outside the map's
-    /// `Size=` diamond (`MapClass::In_Bounds @ 0x00568300`) meets its impact
-    /// at once: under [`Self::fixes_original_bugs`] alone, as neither Ares
-    /// nor NPatch fixes it (Phobos does, hook `0x4CD797`). Natively the fall
-    /// block of `0x004CD600` drops the wreck only over a cell `In_Bounds`
-    /// admits (`0x004CD748`), so a wreck that stays past the map's edge
-    /// never reaches the ground; `AircraftClass::AI`'s map-leave removal
-    /// spares a shot-down combat aircraft, and the wreck stays for good,
-    /// counted toward its house's aircraft (`CheckBuildLimit`). As Phobos's
-    /// fix, a wreck outside meets its impact at once, also one that would
-    /// have drifted back over the map or that the map-leave removal would
-    /// have taken quietly. A map with no `Size=` (a headless fixture) is left
-    /// alone, as that removal leaves it.
+    /// `Size=` diamond meets its impact at once: when Phobos plays, or under
+    /// [`Self::fixes_original_bugs`]. Natively a crashing aircraft drops only
+    /// over in-bounds cells, so a wreck past the map's edge never reaches the
+    /// ground and stays counted toward its house's aircraft build limit. With
+    /// this fix, a wreck outside the map meets its impact at once, also one
+    /// that would have drifted back over the map or been quietly removed at
+    /// the map edge. A map with no `Size=` (a headless fixture) is left alone.
     #[inline]
     pub fn lands_off_map_fly_wreck(&self) -> bool {
-        self.fixes_original_bugs()
+        self.phobos || self.fixes_original_bugs()
     }
 
     /// Whether a naval factory's rally point accepts only a water cell, as
@@ -1353,18 +1343,15 @@ impl RuleSet {
 
     /// Whether an `IsLocomotor=` detonation (the Magnetron's beam) refuses a
     /// unit installed in a Tank Bunker as it refuses one still in its war
-    /// factory: under [`Self::fixes_original_bugs`] alone, as neither Ares
-    /// nor NPatch fixes it (Phobos does, hook `0x46954C`). Natively
-    /// Assign_Target turns an IsLocomotor weapon's bunkered target into its
-    /// bunker (`0x006FCE4B..0x006FCEB5`), but the detonation's arm refuses
-    /// only the war factory (`0x0046953E..0x004695E6`). Installing a tank
-    /// in a bunker leaves those aiming at it on it, so a Magnetron that was
-    /// aiming at the tank before it drove in lifts it out with its bunker
-    /// link kept. A Magnetron still aiming at it keeps firing to no effect,
-    /// as under Phobos's fix.
+    /// factory: when Phobos plays, or under [`Self::fixes_original_bugs`].
+    /// Natively target assignment redirects to the bunker, but the beam's
+    /// detonation refuses only a vehicle still in its war factory, so a
+    /// Magnetron already aiming at a tank before it drove in lifts it out
+    /// while keeping its bunker link. With this fix, a Magnetron still aiming
+    /// at the bunkered tank keeps firing to no effect.
     #[inline]
     pub fn refuses_lift_from_bunker(&self) -> bool {
-        self.fixes_original_bugs()
+        self.phobos || self.fixes_original_bugs()
     }
 
     /// Whether an ordinary capture of a mind-controlled building ends the
@@ -1389,22 +1376,15 @@ impl RuleSet {
     }
 
     /// Whether every wall cell that a blast, a crusher or a sonic wave
-    /// destroys runs the cell-target detach sweep (`0x0070D4A0`,
-    /// `Simulation::stop_all_targeting_target`): under
-    /// [`Self::fixes_original_bugs`] alone, as neither Ares nor NPatch fixes
-    /// it (Phobos does, hooks `0x480EF6` and
-    /// `0x4808A9`..`0x480952`). Natively only `MapClass::DamageArea` sweeps,
-    /// and only its own spread cells (`0x004896B2..0x004896BA`);
-    /// `CellClass::DestroyOverlay` (`0x00480EF3..0x00480F03`) and the
-    /// isolated-wall removal of `PostDestructionWallCleanup`
-    /// (`0x004808A2..0x0048095F`) clear the overlay without it, so a unit
-    /// force-firing a wall that a neighbour's destruction, a crusher or a
-    /// wave removed keeps firing at the empty ground. AreaDamage's own sweep
-    /// stays (Phobos drops it), as it also covers a non-wall overlay that
-    /// vanishes.
+    /// destroys runs the cell-target detach sweep
+    /// (`Simulation::stop_all_targeting_target`): when Phobos plays, or under
+    /// [`Self::fixes_original_bugs`]. Natively only area damage sweeps its own
+    /// spread cells, so a wall cleared by a neighbour's collapse, a crusher or
+    /// a sonic wave leaves units force-firing at the empty ground. Area
+    /// damage's own sweep stays so vanishing non-wall overlays are covered too.
     #[inline]
     pub fn detaches_destroyed_wall_targets(&self) -> bool {
-        self.fixes_original_bugs()
+        self.phobos || self.fixes_original_bugs()
     }
 
     /// `[CombatDamage] AdjacentWallDamage=` — the damage a destroyed wall
@@ -1421,19 +1401,15 @@ impl RuleSet {
     }
 
     /// Whether Stop leaves an aircraft its pad: an aircraft on Sleep, Guard
-    /// or Enter whose dock (`+0x6CC`) is its first radio contact keeps that
-    /// contact. One still coming down onto the pad on Enter loses it anyway,
-    /// as the Fly Stop's move (`0x0041ACC0..0x0041ADA6`) sends the pad
-    /// OVER_OUT, and asks again and lands as natively. Under
-    /// [`Self::fixes_original_bugs`] alone, as neither Ares nor NPatch fixes
-    /// it (Phobos does, hook `0x4C75DA`).
-    /// Natively Stop (`EventClass::RespondTo`, IDLE) sends BREAK to every
-    /// contact (`0x004C75E0`), so an aircraft on its pad loses the pad while
-    /// it stays there, and another aircraft waiting for a pad lands on top of
-    /// it.
+    /// or Enter whose dock is its first radio contact keeps that contact. One
+    /// still coming down onto the pad on Enter loses it anyway, as the stop
+    /// move sends the pad `OVER_OUT`, and asks again and lands as natively.
+    /// Active when Phobos plays, or under [`Self::fixes_original_bugs`].
+    /// Natively Stop breaks every radio contact, so a landed aircraft loses
+    /// its pad while staying on it and another aircraft can land on top of it.
     #[inline]
     pub fn stop_keeps_aircraft_pad(&self) -> bool {
-        self.fixes_original_bugs()
+        self.phobos || self.fixes_original_bugs()
     }
 
     /// Whether a built Psychic Sensor stamps its detection circles and its
@@ -1558,28 +1534,25 @@ impl RuleSet {
         self.ares || self.fixes_original_bugs()
     }
 
-    /// Whether the Teleport's Update_Position tail leaves out its raw put
-    /// (`0x0071872C..0x00718789`) for an owner that is dead, in Limbo or
-    /// sinking, as Phobos's `TeleportLocomotionClass_MakeRoom_OccupationFix`
-    /// (hook `0x71872C`): under [`Self::fixes_original_bugs`] alone, as
-    /// neither Ares nor NPatch fixes it. Natively the tail puts it after the
-    /// walk killed the owner on an Iron-Curtained object (`0x0071840F`), and
-    /// nothing takes it off: the cell stays marked.
+    /// Whether a teleporting unit's position-update tail skips re-marking its
+    /// departed cell when the owner is dead, in Limbo or sinking: when Phobos
+    /// plays, or under [`Self::fixes_original_bugs`]. Natively the tail stamps
+    /// the departed cell even after the warp killed the owner on an
+    /// Iron-Curtained object, leaving an invisible blocked cell behind.
     #[inline]
     pub fn chrono_walk_skips_dead_owner_mark(&self) -> bool {
-        self.fixes_original_bugs()
+        self.phobos || self.fixes_original_bugs()
     }
 
-    /// Whether an infantryman's Clear also resets his cell's infantry owner
-    /// once the cell's last infantryman has left (a per-cell count), as
-    /// Phobos's `CellExt::InfantryCount` (hooks `0x52182A`, `0x5218C2`):
-    /// under [`Self::fixes_original_bugs`] alone, as neither Ares nor NPatch
-    /// fixes it. Natively `0x005218C8` resets it only once sub-cells 2..4
-    /// (`0x1C`) are clear, which a tree's own bits never are, so after one
-    /// man crossed a tree's cell no other House's infantry may enter it.
+    /// Whether an infantryman leaving a cell also resets that cell's infantry
+    /// owner once the last infantryman has left (tracked via a per-cell
+    /// count): when Phobos plays, or under [`Self::fixes_original_bugs`].
+    /// Natively the owner resets only once sub-cells 2..4 are clear, which a
+    /// tree's own occupation bits never are, so after one soldier crosses a
+    /// tree's cell no other house's infantry can enter it.
     #[inline]
     pub fn counts_cell_infantry_for_owner_reset(&self) -> bool {
-        self.fixes_original_bugs()
+        self.phobos || self.fixes_original_bugs()
     }
 
     /// Whether an Amphibious, AmphibiousCrusher, AmphibiousDestroyer or

@@ -756,6 +756,7 @@ impl Simulation {
                     &mut self.interner,
                     &self.session,
                     &self.houses,
+                    &mut self.scenario_rng,
                     &mut ge,
                     &mut hot,
                     authored_health::map_object_type(map_ent.category, &map_ent.type_id, rules),

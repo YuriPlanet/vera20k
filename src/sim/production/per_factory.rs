@@ -28,7 +28,6 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::ai_base_building::BuildingExit;
 use crate::sim::command::CommandRefusal;
 use crate::sim::ext_modules::ModuleEvent;
-use crate::sim::game_entity::GameEntity;
 use crate::sim::intern::{InternKey, InternedId};
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::production::ProductionState;

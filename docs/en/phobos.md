@@ -7,9 +7,16 @@ supports and any limitations.
 ## The Phobos switch
 
 Choose **Options → Game Options → Extensions → Phobos** (`[VERA] Phobos=` in VERA.INI).
-**On** enables the features controlled by this switch, including their defaults.
+**On** enables the features controlled by this switch, including their defaults and the Phobos
+engine bugfixes listed in [Fix Original Gameplay Bugs](original-bug-fixes.md).
 **Off** disables those features. Other settings work independently, including
 `CenterPauseMenuBackground` and `BuildingProductionQueue`.
+
+A mod can also declare `[Extensions] Phobos=yes` in its `mod.ini`. That makes the launch play
+Phobos when the player's setting is **Auto**; with the player's setting **Off**, VERA20K refuses
+the mod and explains how to turn Phobos back on without changing saved options. A `-SPAWN`
+launch file's `[Settings] Phobos=Auto|On|Off` replaces the launch setting for that launch, and
+`vera20k --probe --phobos <setting>` reports the digest such a launch checks against.
 
 **Auto** is the default. It checks the game data in this order.
 
@@ -111,6 +118,7 @@ Online players agree on it through `settings.phobos` and the agreed INI
 - [Unit power](phobos-unit-power.md) (`UnitPowerDrain` lets present infantry, vehicles and aircraft contribute their `Power=` to house power)
 - [Target zone scan](phobos-target-zone.md) (`TargetZoneScanType` lets hunting units and Phobos' attack script actions pick targets outside their movement zone)
 - [Target scan and guard ranges](phobos-guard-range.md) (`AreaGuardRange` replaces `GuardRange` on Area Guard, and `MaxGuardRange` caps the doubled scan range)
+- [Targeting delays and first-scan distribution](phobos-targeting-delay.md) (`[General]` and per-type `...TargetingDelay` by side, and `DistributeTargetingFrame` spreading a spawn's first scans)
 - [Armed building guard retry delay](phobos-guard-retry-delay.md) (`BuildingGuardRetryDelay` globally and `GuardRetryDelay` per building type replace the armed `Mission_Guard` AARate wait)
 - [Team-member considered-as types](phobos-team-member-considered-as.md) (`TeamMember.ConsideredAs` lets an existing unit fill a listed type's TaskForce slot in AI and `Create Team` recruitment)
 - [Harvester controls](phobos-harvester.md) (`Harvester.CanGuardArea`, `HarvesterDumpAmount`, `HarvesterDumpRate`, `HarvesterLoadRate` and `HarvesterScanAfterUnload` for harvesters)

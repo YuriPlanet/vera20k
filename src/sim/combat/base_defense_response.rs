@@ -16,7 +16,6 @@ use crate::sim::mission::authority::queue_entity_mission_deferred;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::ground_pose;
 use crate::sim::pathfinding::zone_map::ZoneQueryCell;
-use crate::sim::timer::CdTimer;
 #[cfg(all(test, tests_sim_combat_a_c))]
 use crate::sim::world::Simulation;
 use crate::util::fixed_math::ra2_speed_to_leptons_per_frame;

@@ -895,9 +895,9 @@ pub use techno_ai::selected_weapon_fire_error;
 pub use techno_ai::target_check;
 pub(crate) use terrain_deformation::dig_meteor_craters;
 pub(crate) use terrain_deformation::roll_terrain_deformation;
-pub(crate) use track_cell_recalc::{
-    recalculate_track_cell, track_cell_recalc_is_clean, track_recalc_stamp,
-};
+#[cfg(test)]
+pub(crate) use track_cell_recalc::track_recalc_stamp;
+pub(crate) use track_cell_recalc::{recalculate_track_cell, track_cell_recalc_is_clean};
 pub(crate) use trigger_camera::trigger_cell_coord;
 pub(crate) use trigger_camera::trigger_waypoint_coord;
 pub use trigger_camera::trigger_waypoint_location;

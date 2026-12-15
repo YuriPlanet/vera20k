@@ -142,6 +142,8 @@ impl Scene {
             viewer,
             local: LocalFacts::default(),
             source: Source::Mod,
+            rules_ini: None,
+            rules_gate: None,
         }
     }
 
@@ -444,9 +446,219 @@ fn house_money_property_includes_ares_stored_ore() {
         },
         local: LocalFacts::default(),
         source: Source::Mod,
+        rules_ini: None,
+        rules_gate: None,
     };
     assert_eq!(
         get(&view, house_ref(house_index), prop("Money")).expect("valid"),
         (i64::from(cash_before + 500), Status::Ok),
+    );
+}
+
+#[test]
+fn client_rules_get_reads_merged_rules_and_hides_scenario_and_house_state() {
+    use crate::map::ext_module_pack::{RULES_PACK, UI_PACK, pack_lines};
+    use crate::rules::ini_parser::IniFile;
+
+    let mut scene = scene();
+    let rules_pack_lines = pack_lines(b"\0asm\x01\x00\x00\x00dummy-rules-wasm")
+        .iter()
+        .map(|(k, v)| format!("{k}={v}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let ui_pack_lines = pack_lines(b"\0asm\x01\x00\x00\x00dummy-ui-wasm")
+        .iter()
+        .map(|(k, v)| format!("{k}={v}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let base = IniFile::from_str(
+        "[General]\nBuildSpeed=.7\n\
+         [AI]\nBuildPower=GAPOWR,NAPOWR,YAPOWR\n\
+         [Countries]\n0=Americans\n1=Russians\n\
+         [Americans]\nSide=GDI\nCostUnitsMult=0.9\n\
+         [MTNK]\nPrerequisite=GAWEAP\nHarvester=no\n\
+         [CustomModSection]\nMode=Coop\n",
+    );
+    let map_patch = IniFile::from_str(&format!(
+        "[Houses]\n0=Americans\n1=USSR\n2=HouseNameLongerThanTwentyChars\n\
+         [Americans]\nCredits=2500\nNodeCount=1\n000=GAPOWR,10,10\nAllies=Americans\n\
+         PlayerControl=yes\nRatioTeamAircraft=0.2\nRatioTeamInfantry=0.3\n\
+         RatioTeamUnits=0.5\nRatioAITriggerTeam=0.4\nDegrades=no\n\
+         [USSR]\nSide=Nod\nCredits=9999\nNodeCount=2\n000=NAPOWR,20,20\n\
+         [HouseNameLongerThan]\nCredits=777\n\
+         [Units]\n0=USSR,MTNK,256,40,40,0,Guard\n\
+         [Structures]\n0=USSR,NAPOWR,256,42,42\n\
+         [VeraDerelicts]\n0=yes\n\
+         [Triggers]\n01000000=USSR,<none>,Ambush,0,1,1,1,0\n\
+         [TeamTypes]\n0=01000001-G\n1=VeryLongTeamIdentifier123456\n2=GhostTeamNoBody\n\
+         [01000001-G]\nName=SecretAmbush\nHouse=USSR\n\
+         [VeryLongTeamIdentifier12]\nName=TruncatedTeam\n\
+         [TaskForces]\n0=01000002-G\n\
+         [01000002-G]\n0=5,APOC\n\
+         [ScriptTypes]\n0=01000003-G\n\
+         [01000003-G]\n0=0,12\n\
+         [Waypoints]\n0=12345\n\
+         [IsoMapPack5]\n1=AAAA\n\
+         [{RULES_PACK}]\n{rules_pack_lines}\n\
+         [{UI_PACK}]\n{ui_pack_lines}\n"
+    ));
+    // Exercise merged (projection/exact-lookup) INI mode as production uses.
+    let mut merged = base;
+    merged.merge(&map_patch);
+    let gate = ClientRulesGate::from_ini(&merged);
+
+    // Without rules_ini anywhere, client_rules_get answers Unsupported.
+    let empty_view = scene.player();
+    assert_eq!(
+        rules_get(&empty_view, "MTNK", "Prerequisite").unwrap(),
+        (None, Status::Unsupported)
+    );
+
+    // Works through ClientView.rules_ini + precomputed O(1) ClientRulesGate
+    // with NO simulation modules installed.
+    assert!(scene.runtime.simulation.ext_modules().is_empty());
+    let view = ClientView {
+        rules_ini: Some(&merged),
+        rules_gate: Some(&gate),
+        ..scene.player()
+    };
+    assert_eq!(
+        rules_get(&view, "MTNK", "Prerequisite").unwrap(),
+        (Some("GAWEAP".into()), Status::Ok)
+    );
+    assert_eq!(
+        rules_get(&view, "AI", "BuildPower").unwrap(),
+        (Some("GAPOWR,NAPOWR,YAPOWR".into()), Status::Ok)
+    );
+    assert_eq!(
+        rules_get(&view, "CustomModSection", "Mode").unwrap(),
+        (Some("Coop".into()), Status::Ok)
+    );
+    assert_eq!(
+        rules_get(&view, "MTNK", "NoSuchKey").unwrap(),
+        (None, Status::Ok)
+    );
+    // An unlisted or bodyless team ID returns NotFound (no membership oracle).
+    assert_eq!(
+        rules_get(&view, "GhostTeamNoBody", "Name").unwrap(),
+        (None, Status::Ok)
+    );
+
+    // Country rules stay readable even when a House shares the Country name,
+    // while scenario-house keys, team ratios, base nodes and NUL-padded keys are refused.
+    assert_eq!(
+        rules_get(&view, "Americans", "Side").unwrap(),
+        (Some("GDI".into()), Status::Ok)
+    );
+    assert_eq!(
+        rules_get(&view, "Americans", "CostUnitsMult").unwrap(),
+        (Some("0.9".into()), Status::Ok)
+    );
+    for hidden_key in [
+        "Credits",
+        "credits",
+        "Credits\0x",
+        "NodeCount",
+        "000",
+        "Allies",
+        "PlayerControl",
+        "RatioTeamAircraft",
+        "RatioTeamInfantry",
+        "RatioTeamUnits",
+        "RatioAITriggerTeam",
+        "Degrades",
+    ] {
+        assert_eq!(
+            rules_get(&view, "Americans", hidden_key).unwrap(),
+            (None, Status::Refused),
+            "Americans.{hidden_key} must be refused"
+        );
+    }
+
+    // Pure scenario house (including 20-char native truncation), team/taskforce/script
+    // bodies (including 24-char truncated team ID), embedded module packs, VeraDerelicts,
+    // and map-scenario sections are refused for both players and sees_whole_map spectators.
+    let spectator_view = ClientView {
+        rules_ini: Some(&merged),
+        rules_gate: Some(&gate),
+        ..scene.view(Viewer {
+            house: 0,
+            spectator: true,
+            sees_whole_map: true,
+        })
+    };
+    for (sec, key) in [
+        ("Units", "0"),
+        ("units", "999"),
+        ("Structures", "0"),
+        ("VeraDerelicts", "0"),
+        ("Infantry", "0"),
+        ("Aircraft", "0"),
+        ("Terrain", "0"),
+        ("Smudge", "0"),
+        ("IsoMapPack5", "1"),
+        ("OverlayPack", "1"),
+        ("OverlayDataPack", "1"),
+        ("Triggers", "01000000"),
+        ("Events", "01000000"),
+        ("Actions", "01000000"),
+        ("Tags", "01000000"),
+        ("CellTags", "0"),
+        ("TeamTypes", "0"),
+        ("01000001-G", "Name"),
+        ("VeryLongTeamIdentifier12", "Name"),
+        ("TaskForces", "0"),
+        ("01000002-G", "0"),
+        ("ScriptTypes", "0"),
+        ("01000003-G", "0"),
+        ("AITriggerTypes", "0"),
+        ("AITriggerTypesEnable", "0"),
+        ("VariableNames", "0"),
+        ("Houses", "0"),
+        ("USSR", "Credits"),
+        ("USSR", "Side"),
+        ("HouseNameLongerThan", "Credits"),
+        ("Waypoints", "0"),
+        ("Digest", "1"),
+        (RULES_PACK, "1"),
+        (UI_PACK, "1"),
+    ] {
+        assert_eq!(
+            rules_get(&view, sec, key).unwrap(),
+            (None, Status::Refused),
+            "player read of [{sec}] {key} must be refused"
+        );
+        assert_eq!(
+            rules_get(&spectator_view, sec, key).unwrap(),
+            (None, Status::Refused),
+            "spectator read of [{sec}] {key} must be refused"
+        );
+    }
+
+    // Also verify fresh-mode INI (CRC key lookup) blocks NUL-padded house keys.
+    let fresh_view = ClientView {
+        rules_ini: Some(&map_patch),
+        rules_gate: None,
+        ..scene.player()
+    };
+    assert_eq!(
+        rules_get(&fresh_view, "Americans", "Credits\0x").unwrap(),
+        (None, Status::Refused)
+    );
+    assert_eq!(
+        rules_get(&fresh_view, RULES_PACK, "1").unwrap(),
+        (None, Status::Refused)
+    );
+
+    // Fallback to Simulation::ext_modules().rules_ini() when ClientView.rules_ini is None.
+    scene.sim_mut().ext_modules_mut().keep_rules_ini(merged);
+    let fallback_view = scene.player();
+    assert_eq!(
+        rules_get(&fallback_view, "General", "BuildSpeed").unwrap(),
+        (Some(".7".into()), Status::Ok)
+    );
+    assert_eq!(
+        rules_get(&fallback_view, RULES_PACK, "1").unwrap(),
+        (None, Status::Refused)
     );
 }

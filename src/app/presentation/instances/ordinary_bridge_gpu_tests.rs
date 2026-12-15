@@ -220,6 +220,7 @@ impl Probe {
             rules,
             None,
             &[],
+            &[],
         )
         .expect("production preloads the physical low-bridge variants");
         let live_a = native.then(|| {
@@ -352,6 +353,9 @@ impl Probe {
                 origin_y: view.world_origin_y,
                 world_height: view.world_height,
                 viewer: None,
+                local_house: None,
+                house_colors: None,
+                fallback_house_colors: None,
                 fog: None,
                 fog_of_war: false,
             },
@@ -1181,6 +1185,7 @@ fn assert_retail_cell_body_then_shadow(packet: &Value) {
             rules,
             None,
             &rubble_arts,
+            &[],
         )
         .expect("physical rubble body atlas");
         let shadow_atlas = build_bridge_atlas(
@@ -1217,6 +1222,9 @@ fn assert_retail_cell_body_then_shadow(packet: &Value) {
                 origin_y: view.world_origin_y,
                 world_height: view.world_height,
                 viewer: None,
+                local_house: None,
+                house_colors: None,
+                fallback_house_colors: None,
                 fog: None,
                 fog_of_war: false,
             },

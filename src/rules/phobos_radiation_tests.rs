@@ -99,7 +99,7 @@ fn an_unknown_site_warhead_resolves_to_the_reserved_default() {
 #[test]
 fn the_inert_building_damage_max_count_does_not_hash() {
     use std::hash::{Hash, Hasher};
-    let mut plain = RadiationTypeCatalog::default();
+    let plain = RadiationTypeCatalog::default();
     let mut counted = plain.clone();
     counted.types[0].building_damage_max_count = Some(7);
     assert_ne!(plain, counted, "the retained value still differs");

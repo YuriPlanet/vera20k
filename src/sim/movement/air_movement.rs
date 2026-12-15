@@ -11,7 +11,8 @@ use crate::map::entities::EntityCategory;
 use crate::sim::components::DriveCoord;
 #[cfg(test)]
 use crate::util::fixed_math::SimFixed;
-use crate::util::native_x87::{NativeF64Bits, X87Chop53 as X};
+#[cfg(test)]
+use crate::util::native_x87::NativeF64Bits;
 
 pub use vera20k_sim_world::sim::movement::state::{
     FlySlowFacts, FlySpeedFacts, MIN_CREEP_SPEED, current_fly_speed, fly_may_slow,

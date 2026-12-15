@@ -158,6 +158,7 @@ Ares=yes
 - `[Files]` 命名 INI 根和目录。该段一旦出现，就从原版默认值开始；省略的键保留这些默认值，而不是继承宿主自定义的文件名。没有该段时，mod 继承宿主的 `[INI]` 设置。
 - `[Archives]` 替换现有启动槽中的名称，保留其顺序和回退规则。省略的键保留原版名称。它不会扫描其他档案。
 - `[Extensions] Kratos=yes` 让本次启动启用 Kratos，如同 mod 自带它一样。玩家的 Kratos 设置关闭时，VERA20k 会拒绝该 mod 并说明如何重新开启 Kratos。
+- `[Extensions] Phobos=yes` 在玩家的 Phobos 设置处于 Auto 时为本次启动启用 Phobos，而不改动已保存的设置。处于 Off 时，VERA20k 会拒绝该 mod 并说明如何重新开启 Phobos。
 - `[Extensions] Ares=yes` 要求启动时就读取 Ares。玩家的 Ares 设置处于 Auto 时，它为本次启动启用该读取，而不改动已保存的设置。处于 Off 时，VERA20k 会拒绝该 mod 并告诉玩家如何启用。默认的 `Ares=no` 声明没有需求；它不会强制关闭 Ares。
 
 [完整文件名表](ini-roots.md#a-mods-files) 还包括声音、EVA、地形、主题和战役文件。名称是普通的基本文件名，不是路径或通配符。模式和地图目录仍使用原生的 MPModes 和 PKT 格式。这些声明既不运行 DLL，也不实现不支持的扩展键。未知键会被忽略；已识别但无效的加载值会让 mod 被拒绝。改动后重新启动。

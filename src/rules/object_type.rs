@@ -1090,6 +1090,11 @@ pub struct ObjectType {
     pub forbid_parallel_ai_queues: bool,
     /// Phobos `TargetZoneScanType=` ([`TargetZoneScanType`]).
     pub target_zone_scan_type: TargetZoneScanType,
+    /// Phobos per-type targeting cadence: the six `AI*`/`Player*` delay keys
+    /// and `DistributeTargetingFrame=`
+    /// ([`TargetingDelayOverrides`](crate::rules::targeting_delay::TargetingDelayOverrides)).
+    /// A set delay wins over the global one; an unset key inherits it.
+    pub targeting_delays: crate::rules::targeting_delay::TargetingDelayOverrides,
     /// `[BuildingTypes] AIPlanningCount=` — the NPSE count of plan nodes a
     /// computer house's base plan gives this building. The techno reader
     /// extension chain reads it with the current field as its default and

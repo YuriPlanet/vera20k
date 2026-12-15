@@ -1,7 +1,8 @@
 //! Client reads (`client_get`, `client_get_many`, `client_find`,
 //! `client_var_get`, `client_lookup`, `client_name_of`,
-//! `client_has_kind`): only what this player's own interface can show
-//! (RFC 10, "Client reads"; appendix 7 "client" column, 8.2, RFC 6e).
+//! `client_has_kind`, `client_rules_get`): only what this player's own
+//! interface can show (RFC 10, "Client reads"; appendix 7 "client" column,
+//! 8.2, RFC 6e).
 //!
 //! The values come from the simulation's own readers
 //! ([`crate::sim::ext_modules::Reader`]); this module only decides what may
@@ -56,11 +57,14 @@
 //! - A spectator in a room that shows a house's details is not modelled:
 //!   spectators read no house's `own` properties.
 
+use std::collections::HashSet;
+
 use vera20k_wasm_ext::client::{client_action, client_event, node_kind};
 use vera20k_wasm_ext::{
     Clause, ClauseSubject, FindPage, Invalid, NAME_ACTION_KIND, NAME_KINDS, NAME_PROPERTY,
-    NAME_TECHNO_TYPE, Op, Query, SCOPE_MODIFIERS, SCOPE_OBJECTS, Status, TABLE_NAME_KIND,
-    TABLE_PROPERTY, Visibility, action_kind_id, action_kind_name, property_id, property_name,
+    NAME_TECHNO_TYPE, NAME_VARIABLE, Op, Query, SCOPE_MODIFIERS, SCOPE_OBJECTS, Status,
+    TABLE_NAME_KIND, TABLE_PROPERTY, Visibility, action_kind_id, action_kind_name, property_id,
+    property_name,
 };
 
 use super::vars::FIRST_DECLARED_VAR;
@@ -69,6 +73,8 @@ use super::{
     techno_type, type_ref,
 };
 use crate::map::entities::EntityCategory;
+use crate::map::ext_module_pack::{RULES_PACK, UI_PACK};
+use crate::rules::ini_parser::{IniFile, IniSection};
 use crate::sim::game_entity::GameEntity;
 use crate::sim::intern::InternedId;
 use crate::sim::projectile::Projectile;
@@ -178,6 +184,170 @@ const CLIENT_PROPERTIES: &[&str] = &[
     "CaptureMapClick",
 ];
 
+/// Map-scenario, script, and embedded-pack sections in merged scenario INI
+/// that `client_rules_get` refuses unconditionally (anti-maphack / sim-only
+/// boundary).
+const CLIENT_HIDDEN_RULES_SECTIONS: &[&str] = &[
+    // Placed map entities and packed geometry/overlay layers.
+    "Units",
+    "Infantry",
+    "Structures",
+    "Aircraft",
+    "Terrain",
+    "Smudge",
+    "VeraDerelicts",
+    "IsoMapPack5",
+    "OverlayPack",
+    "OverlayDataPack",
+    "Preview",
+    "PreviewPack",
+    "Tubes",
+    // Sim-only triggers, scripts, teams, AI triggers, locals, houses, waypoints.
+    "Triggers",
+    "Events",
+    "Actions",
+    "Tags",
+    "CellTags",
+    "TeamTypes",
+    "TaskForces",
+    "ScriptTypes",
+    "AITriggerTypes",
+    "AITriggerTypesEnable",
+    "VariableNames",
+    "Houses",
+    "Waypoints",
+    // Embedded map packs and integrity metadata.
+    "Digest",
+    RULES_PACK,
+    UI_PACK,
+];
+
+/// Scenario-house keys refused when a section is listed in both `[Houses]`
+/// and `[Countries]` (so Country rules stay readable without leaking map
+/// house starting state, team ratios, or AI base plans). All-digit base-node
+/// keys (`000`, `001`, ...) are refused alongside these.
+const CLIENT_HIDDEN_HOUSE_KEYS: &[&str] = &[
+    "IQ",
+    "Edge",
+    "Allies",
+    "Country",
+    "Credits",
+    "PlayerControl",
+    "TechLevel",
+    "PercentBuilt",
+    "NodeCount",
+    "RatioTeamAircraft",
+    "RatioTeamInfantry",
+    "RatioTeamUnits",
+    "RatioAITriggerTeam",
+    "Degrades",
+];
+
+/// Precomputed O(1) lookup sets for `client_rules_get`'s dynamic hidden
+/// sections (team/taskforce/script bodies and scenario houses), built once
+/// per match when client modules are installed.
+#[derive(Default)]
+pub struct ClientRulesGate {
+    /// Lowercased section names listed in `[TeamTypes]`, `[TaskForces]`,
+    /// `[ScriptTypes]`, or `[Houses]` (when not also in `[Countries]`).
+    hidden_dynamic_sections: HashSet<String>,
+    /// Lowercased section names listed in both `[Houses]` and `[Countries]`,
+    /// where Country rules remain readable while scenario-house keys are refused.
+    shared_house_sections: HashSet<String>,
+}
+
+impl ClientRulesGate {
+    /// Builds the per-match dynamic section sets from the merged scenario INI.
+    pub fn from_ini(ini: &IniFile) -> Self {
+        let mut hidden_dynamic_sections = HashSet::new();
+        let mut shared_house_sections = HashSet::new();
+        if let Some(section) = ini.section("TeamTypes") {
+            collect_list_names(section, 0x20, Some(24), &mut hidden_dynamic_sections);
+        }
+        if let Some(section) = ini.section("TaskForces") {
+            collect_list_names(section, 0x18, None, &mut hidden_dynamic_sections);
+        }
+        if let Some(section) = ini.section("ScriptTypes") {
+            collect_list_names(section, 0x18, None, &mut hidden_dynamic_sections);
+        }
+        if let Some(houses) = ini.section("Houses") {
+            let mut countries = HashSet::new();
+            if let Some(section) = ini.section("Countries") {
+                collect_list_names(section, 256, None, &mut countries);
+            }
+            let mut house_names = HashSet::new();
+            collect_list_names(houses, 20, None, &mut house_names);
+            for name in house_names {
+                if countries.contains(&name) {
+                    shared_house_sections.insert(name);
+                } else {
+                    hidden_dynamic_sections.insert(name);
+                }
+            }
+        }
+        Self {
+            hidden_dynamic_sections,
+            shared_house_sections,
+        }
+    }
+
+    fn check(&self, section_lower: &str, key: &str) -> bool {
+        if self.hidden_dynamic_sections.contains(section_lower) {
+            return true;
+        }
+        if self.shared_house_sections.contains(section_lower) {
+            return is_hidden_house_key(key);
+        }
+        false
+    }
+}
+
+/// Inserts ASCII-lowercased member names from a registry/list section using
+/// both the engine's native read capacity (plus optional truncated ID length)
+/// and the full name up to 256 bytes so long IDs cannot slip past the gate.
+fn collect_list_names(
+    section: &IniSection,
+    native_cap: usize,
+    truncated_len: Option<usize>,
+    out: &mut HashSet<String>,
+) {
+    for key in section.keys() {
+        for cap in [native_cap, 256] {
+            if let Some(value) = section.read_name(key, cap) {
+                let lower = value.to_ascii_lowercase();
+                if let Some(limit) = truncated_len
+                    && lower.len() > limit
+                {
+                    let mut end = limit;
+                    while !lower.is_char_boundary(end) {
+                        end -= 1;
+                    }
+                    if end > 0 {
+                        out.insert(lower[..end].to_owned());
+                    }
+                }
+                if !lower.is_empty() {
+                    out.insert(lower);
+                }
+            }
+        }
+    }
+}
+
+/// Whether `key` names a scenario-house key or base-plan node on a section
+/// shared by `[Houses]` and `[Countries]`. Also inspects the NUL-terminated
+/// prefix in case a fresh-mode INI resolves keys via NUL-stopped hashing.
+fn is_hidden_house_key(key: &str) -> bool {
+    if key.contains('\0') {
+        return true;
+    }
+    let key_trimmed = key.trim();
+    CLIENT_HIDDEN_HOUSE_KEYS
+        .iter()
+        .any(|hidden| hidden.eq_ignore_ascii_case(key_trimmed))
+        || (!key_trimmed.is_empty() && key_trimmed.bytes().all(|b| b.is_ascii_digit()))
+}
+
 /// What a hidden property reads: an empty value and `Refused`.
 const HIDDEN: (i64, Status) = (0, Status::Refused);
 
@@ -199,6 +369,12 @@ pub struct ClientView<'a> {
     /// The calling module's source: variable names without a `mod.` or
     /// `map.` prefix are its own (RFC 2, "Names").
     pub source: Source,
+    /// The match's merged rules text (`client_rules_get`), when available.
+    /// Falls back to `Simulation::ext_modules().rules_ini()` when `None`.
+    pub rules_ini: Option<&'a IniFile>,
+    /// Precomputed dynamic hidden-section gate for `client_rules_get`, built
+    /// once per match by `UiModules::install` so calls stay O(1).
+    pub rules_gate: Option<&'a ClientRulesGate>,
 }
 
 /// This player's house: array index and id; `None` for a spectator.
@@ -786,11 +962,18 @@ pub fn lookup(view: &ClientView<'_>, kind: i32, name: &str) -> Result<(i32, Stat
         NAME_NOTIFY | NAME_HOTKEY => (-1, Status::Unsupported),
         NAME_PROPERTY => found(property_id(name)),
         NAME_ACTION_KIND => found(action_kind_id(name)),
+        NAME_VARIABLE => found(
+            view.runtime
+                .simulation
+                .ext_modules()
+                .vars()
+                .find_opt(module_source(view.source), name),
+        ),
         _ => lookup_name(
             view.runtime.simulation.trigger_runtime(),
             view.runtime.simulation.ext_modules(),
             &view.runtime.resources.rules,
-            module_source(view.source),
+            module_source(view.source).unwrap_or(ModuleSource::Mod),
             kind,
             name,
         ),
@@ -851,10 +1034,66 @@ pub fn has_kind(view: &ClientView<'_>, table: i32, id: i32) -> bool {
     }
 }
 
-const fn module_source(source: Source) -> ModuleSource {
+/// `client_rules_get`: raw INI value of `[section] key=` from the match's
+/// merged rules, refusing map-scenario, script, house-plan and embedded-pack
+/// sections so client modules cannot bypass fog or sim-only boundaries.
+pub fn rules_get(
+    view: &ClientView<'_>,
+    section: &str,
+    key: &str,
+) -> Result<(Option<String>, Status), Invalid> {
+    let Some(ini) = view
+        .rules_ini
+        .or_else(|| view.runtime.simulation.ext_modules().rules_ini())
+    else {
+        return Ok((None, Status::Unsupported));
+    };
+    if is_static_hidden_section(section) {
+        return Ok((None, Status::Refused));
+    }
+    // An absent non-static section answers NotFound without touching dynamic
+    // script/house lists, avoiding both wasted work and list-membership oracles.
+    let Some(ini_section) = ini.section(section) else {
+        return Ok((None, Status::Ok));
+    };
+    if is_static_hidden_section(&ini_section.name) {
+        return Ok((None, Status::Refused));
+    }
+    let dynamic_hidden = match view.rules_gate {
+        Some(gate) => check_dynamic_gate(gate, section, &ini_section.name, key),
+        None => {
+            let gate = ClientRulesGate::from_ini(ini);
+            check_dynamic_gate(&gate, section, &ini_section.name, key)
+        }
+    };
+    if dynamic_hidden {
+        return Ok((None, Status::Refused));
+    }
+    Ok((ini_section.raw_value(key).map(str::to_owned), Status::Ok))
+}
+
+fn is_static_hidden_section(section: &str) -> bool {
+    let trimmed = section.trim();
+    !trimmed.is_empty()
+        && CLIENT_HIDDEN_RULES_SECTIONS
+            .iter()
+            .any(|hidden| hidden.eq_ignore_ascii_case(trimmed))
+}
+
+fn check_dynamic_gate(gate: &ClientRulesGate, requested: &str, resolved: &str, key: &str) -> bool {
+    let req_lower = requested.trim().to_ascii_lowercase();
+    if !req_lower.is_empty() && gate.check(&req_lower, key) {
+        return true;
+    }
+    let res_lower = resolved.trim().to_ascii_lowercase();
+    !res_lower.is_empty() && res_lower != req_lower && gate.check(&res_lower, key)
+}
+
+const fn module_source(source: Source) -> Option<ModuleSource> {
     match source {
-        Source::Mod => ModuleSource::Mod,
-        Source::Map => ModuleSource::Map,
+        Source::Mod => Some(ModuleSource::Mod),
+        Source::Map => Some(ModuleSource::Map),
+        Source::Player => None,
     }
 }
 

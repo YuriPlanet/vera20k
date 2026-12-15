@@ -179,7 +179,6 @@ pub(super) fn emit_building_gun_model(
     let policy = BlitPolicy::z_read(SpriteEncoding::Voxel);
     pieces.push(PlannedBuildingPieceInstance {
         kind: BuildingPieceKind::PoweredOrActiveOverlay,
-        z_bias: 0,
         policy,
         target: ObjectTexture::ShpPage(entry.page),
         instance: SpriteInstance {

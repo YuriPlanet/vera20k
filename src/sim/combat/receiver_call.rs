@@ -151,7 +151,7 @@ pub enum BaseDefenseResponseCallSite {
     ProtectedTechno,
 }
 
-/// [`resolve_receive_damage`]'s result for one receiver record.
+/// `resolve_receive_damage`'s result for one receiver record.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct ResolvedReceiveDamage {
     pub(super) outcome: damage::DamageOutcome,
@@ -350,6 +350,7 @@ pub fn receiver_divisors(
 /// Build the native ReceiveDamage value ABI for one ordered area or direct
 /// receiver record and run the shared receiver exactly once. The returned
 /// signed HP delta is the only health input consumed by `commit_damage_events`.
+#[cfg(test)]
 pub(super) fn resolve_receive_damage(
     event: &EntityDamageEvent,
     entities: &EntityStore,
@@ -380,7 +381,7 @@ pub(super) fn resolve_receive_damage(
     )
 }
 
-/// [`resolve_receive_damage`] with the Phobos shield stage's surviving damage
+/// `resolve_receive_damage` with the Phobos shield stage's surviving damage
 /// substituted for the caller-owned receiver input. `skip_low_damage_check`
 /// mirrors `0x7019D8` when the shield wrote a zero packet.
 pub(super) fn resolve_receive_damage_with_input(

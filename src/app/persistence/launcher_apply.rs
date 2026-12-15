@@ -115,6 +115,8 @@ pub(crate) fn dispatch_launcher_preview_event(
                 persist_options_profile(config, settings);
             }
         }
+        // Loaded when the next match installs client modules (`ui_modules::install`).
+        E::CopilotSelected(file) => settings.choose_copilot(file),
         E::SetWindowSizeRequested => platform.restore_launch_window(),
         // The in-game menu opens these dialogs, and starts the layout edit
         // mode, itself (`app::input::pause_menu`).
@@ -238,10 +240,24 @@ fn apply_box(
         // VERA improvement (docs/en/vera-ai.md): a rule switch as the Building
         // Production Queue is; the next offline scenario reads it.
         C::OriginalAi => process_assets.set_original_ai(on),
+        // Allow Wasm client automation in offline skirmish; online rooms decide
+        // this per room (`HostRules::automation_allowed`).
+        C::AutomationAllowed => process_assets.set_automation_allowed(on),
         // Experimental, a rule switch as Original AI is: the next offline
         // scenario reads it, and only while its master switch is on.
         C::ExperimentalMaster | C::PerFactoryQueues => {
             process_assets.set_per_factory_queues(settings.effective_per_factory_queues());
+        }
+        // Persist `[VERA] MenuLevel=` right away so quitting or returning to
+        // Skirmish keeps the player's Simple/Full toggle immediately.
+        C::ShowAllVeraOptions => {
+            crate::app::persistence::options::persist_options_profile(config, settings);
+            crate::app::persistence::play_profiles::refresh_skirmish_profile_choices(
+                config.game_config().map(|cfg| cfg.paths.settings_dir()),
+                config.active_mod_profile(),
+                &mut frontend.skirmish_shell_state,
+                settings,
+            );
         }
         _ => {}
     }
@@ -384,6 +400,12 @@ pub(crate) fn dispatch_launcher_parent_result(
     match result {
         LauncherParentResult::Back | LauncherParentResult::Terminal => {
             persist_options_profile_mut(config, settings);
+            crate::app::persistence::play_profiles::refresh_skirmish_profile_choices(
+                config.game_config().map(|cfg| cfg.paths.settings_dir()),
+                config.active_mod_profile(),
+                &mut frontend.skirmish_shell_state,
+                settings,
+            );
         }
         LauncherParentResult::Keyboard => {
             use crate::ui::shell::keyboard::KeyboardParent;
@@ -410,6 +432,7 @@ pub(crate) fn dispatch_launcher_parent_result(
             if frontend.main_menu.keyboard_dialog().is_none() {
                 crate::app::shell_main_menu::open_launcher_options_dialog(
                     platform,
+                    config,
                     renderer,
                     shell_art,
                     &mut frontend.chrome,

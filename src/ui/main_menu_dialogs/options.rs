@@ -1009,6 +1009,8 @@ pub enum LauncherComboId {
     LeftSupportPowerLayout,
     /// Experimental: cameo icon scale for the Left Support Powers sidebar (`75%` / `100%`).
     LeftSupportPowerScale,
+    /// Player-installed co-pilot client module (`[VERA] Copilot=`, `Copilots/`).
+    Copilot,
 }
 
 /// The retail captions of [`LAUNCHER_LABEL_SPECS`], read from the string table
@@ -1289,10 +1291,17 @@ pub enum LauncherCheckboxId {
     /// Cheat Panel in offline Skirmish and Campaign. Default off; never
     /// admitted in online matches or replays.
     AllowCheats,
+    /// `[VERA] MenuLevel=`: show every VERA20k page, hardware control, and
+    /// power-user tool (`Full`) or keep menus retail-clean (`Simple`).
+    ShowAllVeraOptions,
+    /// `[VERA] AutomationAllowed=`: allow Wasm client modules (including a
+    /// player co-pilot) to send automated orders in offline Skirmish. Online
+    /// rooms decide this per room (`HostRules::automation_allowed`).
+    AutomationAllowed,
 }
 
 impl LauncherCheckboxId {
-    pub const COUNT: usize = Self::AllowCheats as usize + 1;
+    pub const COUNT: usize = Self::AutomationAllowed as usize + 1;
 
     /// Whether the box is an experimental feature under `ExperimentalMaster`.
     pub const fn is_experimental(self) -> bool {
@@ -1331,6 +1340,9 @@ impl Setting {
     pub fn text(self) -> (&'static str, &'static str) {
         if self == Self::Slider(LauncherTrackbarId::SidebarColumns) {
             return ("VERA:SidebarColumns", "VERA:SidebarColumnsHelp");
+        }
+        if self == Self::Checkbox(LauncherCheckboxId::ShowAllVeraOptions) {
+            return ("VERA:ShowAllVeraOptions", "VERA:ShowAllVeraOptionsHelp");
         }
         ROWS.iter()
             .find(|row| row.setting == self)
@@ -1438,6 +1450,13 @@ pub const ROWS: &[Row] = {
         row!(Gameplay, List(Kratos), "KratosSetting"),
         row!(Extensions, List(Npatch), "NPatchSetting"),
         row!(Extensions, List(Phobos), "PhobosSetting"),
+        row!(Extensions, List(Copilot), "Copilot"),
+        row!(
+            Gameplay,
+            Checkbox(AutomationAllowed),
+            "VERA:AllowAutomation",
+            "VERA:AllowAutomationHelp"
+        ),
         row!(
             Gameplay,
             Checkbox(CustomEndGameBanner),
@@ -1706,6 +1725,8 @@ pub enum LauncherOptionsEvent {
     AudioOutputSelected(String),
     /// A language tag.
     LanguageSelected(String),
+    /// A player co-pilot `.wasm` file name in `Copilots/`, or empty for Off.
+    CopilotSelected(String),
     /// A VERA box's new state ([`LauncherCheckboxId::publishes`]).
     Toggled(LauncherCheckboxId, bool),
     /// The Esc menu's Set Window Size button, applied to the window at once.
@@ -1915,6 +1936,10 @@ pub struct OptionsDialogState {
     /// use. Set by [`Self::set_languages`]; empty until then.
     languages: Vec<crate::i18n::LanguageChoice>,
     language: String,
+    /// The `.wasm` files in `Copilots/`, and the selected file name (empty: Off).
+    /// Set by [`Self::set_copilots`]; empty until then.
+    copilots: Vec<String>,
+    copilot: String,
     /// The playback devices the Output Device list offers, the system
     /// default's name, and the saved pick (empty: the default). Set by
     /// [`Self::set_audio_outputs`]; empty until then.
@@ -1939,6 +1964,10 @@ pub struct OptionsDialogState {
     pending_result: Option<LauncherParentResult>,
     /// The category whose page shows.
     category: Category,
+    /// Resolved menu visibility governing Options, Pause, and Esc menus.
+    menu_plan: crate::util::play_profiles::MenuPlan,
+    /// Whether any mod is installed or active (shows the Mods button in Simple).
+    has_installed_mods: bool,
     pending_update_check: bool,
     /// The controls on the GUI tree: hit tests, captures, hover, the open
     /// list and the status help.
@@ -1996,6 +2025,8 @@ impl OptionsDialogState {
             display,
             languages: Vec::new(),
             language: String::new(),
+            copilots: Vec::new(),
+            copilot: String::new(),
             audio_outputs: Vec::new(),
             audio_output_default: None,
             audio_output: String::new(),
@@ -2009,6 +2040,8 @@ impl OptionsDialogState {
             pending_events: Vec::new(),
             pending_result: None,
             category: Category::ALL[0],
+            menu_plan: crate::util::play_profiles::MenuPlan::full(),
+            has_installed_mods: true,
             pending_update_check: false,
             shell: shell::ShellGui::default(),
         }
@@ -2018,6 +2051,59 @@ impl OptionsDialogState {
     pub fn set_languages(&mut self, languages: Vec<crate::i18n::LanguageChoice>, language: String) {
         self.languages = languages;
         self.language = language;
+    }
+
+    /// Resolved menu visibility governing Options, Pause, and Esc menus.
+    pub fn menu_plan(&self) -> crate::util::play_profiles::MenuPlan {
+        self.menu_plan
+    }
+
+    /// Update the resolved menu visibility governing Options, Pause, and Esc menus.
+    pub fn set_menu_plan(&mut self, plan: crate::util::play_profiles::MenuPlan) {
+        self.menu_plan = plan;
+    }
+
+    /// Whether any mod is installed or active (used to show `Mods` in Simple mode).
+    pub fn has_installed_mods(&self) -> bool {
+        self.has_installed_mods
+    }
+
+    /// Update whether any mod is installed or active.
+    pub fn set_has_installed_mods(&mut self, has_mods: bool) {
+        self.has_installed_mods = has_mods;
+    }
+
+    /// What the Co-pilot list offers (`Copilots/*.wasm`), and the saved pick (empty: Off).
+    pub fn set_copilots(&mut self, copilots: Vec<String>, selected: String) {
+        self.copilots = copilots;
+        self.copilot = selected;
+    }
+
+    /// The Co-pilot list's rows: Off (empty), discovered `.wasm` files, and
+    /// any saved selection whose file is currently absent from `Copilots/`.
+    pub fn copilot_choices(&self) -> Vec<String> {
+        let missing = (!self.copilot.is_empty()
+            && !self
+                .copilots
+                .iter()
+                .any(|file| file.eq_ignore_ascii_case(&self.copilot)))
+        .then(|| self.copilot.clone());
+        std::iter::once(String::new())
+            .chain(self.copilots.iter().cloned())
+            .chain(missing)
+            .collect()
+    }
+
+    pub fn copilot_label(&self, file: &str) -> String {
+        if file.is_empty() {
+            crate::i18n::tr("VERA:CopilotOff")
+        } else {
+            file.to_owned()
+        }
+    }
+
+    pub fn copilot(&self) -> &str {
+        &self.copilot
     }
 
     /// What the Output Device list offers: the playback devices, the name of
@@ -2342,6 +2428,8 @@ impl OptionsDialogState {
             E::AudioOutputSelected(id) => self.audio_output = id.clone(),
             E::LanguageSelected(tag) if *tag == self.language => return,
             E::LanguageSelected(tag) => self.language = tag.clone(),
+            E::CopilotSelected(file) if *file == self.copilot => return,
+            E::CopilotSelected(file) => self.copilot = file.clone(),
             _ => {}
         }
         self.pending_events.push(event);
@@ -2687,7 +2775,10 @@ mod tests {
             .flat_map(|page| page.settings())
             .collect();
         let count = |kind: fn(&Setting) -> bool| placed.iter().filter(|s| kind(s)).count();
+        // Every checkbox except `ShowAllVeraOptions`, which lives exclusively on
+        // the launcher's main Options screen (`shell::launcher_pages`).
         let boxes = LauncherCheckboxId::COUNT
+            - 1
             - 2 * usize::from(!HAS_VSYNC)
             - usize::from(!HAS_HD_MAP_PREVIEWS);
         assert_eq!(count(|s| matches!(s, Setting::Checkbox(_))), boxes);

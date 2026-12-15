@@ -619,6 +619,12 @@ impl ObjectSubstrate {
             }
             entity.install_cloak(cloak.map(Box::new));
         }
+        #[cfg(debug_assertions)]
+        {
+            self.debug_assert_capture_managers();
+            self.debug_assert_spawn_managers();
+            self.debug_assert_cloaks();
+        }
     }
 }
 

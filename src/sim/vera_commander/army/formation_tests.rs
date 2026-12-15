@@ -901,3 +901,537 @@ fn next_gen_final_plan_keeps_payable_fighters_and_discards_rebuilding() {
     assert_eq!(plan.infantry, [0]);
     assert!(plan.unit.is_empty());
 }
+
+#[test]
+fn team_command_holds_in_buildup_and_stage_then_launches_on_assault_and_sweeps_unseen_sector() {
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
+    use crate::sim::commander_state::{TeamPosture, TeamRole};
+    use crate::sim::vera_commander::team::TeamBrief;
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[Warheads]\n0=AP\n[AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         [Shell]\nAG=yes\n[Gun]\nDamage=50\nROF=40\nRange=5\nWarhead=AP\nProjectile=Shell\n\
+         [VehicleTypes]\n0=TANK\n[TANK]\nCost=1000\nStrength=400\nSpeed=6\nPrimary=Gun\n\
+         [BuildingTypes]\n0=POWR\n[POWR]\nCost=800\nStrength=600\nPower=200\n",
+    ))
+    .unwrap();
+    let mut sim = rival_arena_with_size(&rules, 81, 64);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let profiles = Profiles::new(sim.interner(), &rules);
+    let owner = sim.interner().get("Americans").unwrap();
+    let enemy = sim.interner().get("Russians").unwrap();
+    let tank_ty = sim.interner().get("TANK").unwrap();
+    let powr_ty = sim.interner().get("POWR").unwrap();
+    let tanks: Vec<Own> = (0..6u64)
+        .map(|i| Own {
+            type_id: tank_ty,
+            kind: Kind::Vehicle,
+            hp: 400,
+            category: crate::map::entities::EntityCategory::Unit,
+            ..engineer_at(100 + i, (10 + (i as u16 % 3), 10 + (i as u16 / 3)))
+        })
+        .collect();
+    let tank_refs: Vec<&Own> = tanks.iter().collect();
+    let army_bands = bands(&sim, &profiles, &tank_refs);
+    let mut view = huts_view(4800, tanks.clone(), vec![]);
+    view.owner = owner;
+    view.base_center = (10, 10);
+    view.seen.push(crate::sim::vera_commander::view::Seen {
+        id: 500,
+        owner: enemy,
+        type_id: powr_ty,
+        kind: Kind::Building,
+        cell: (48, 48),
+        hp: 600,
+        on_bridge: false,
+        cargo: Vec::new(),
+        invulnerable: false,
+    });
+    let mut mem = Memory::default();
+    let _ = view.remember(&sim, &profiles, &mut mem, 9000, &mut Vec::new());
+    let (e_units, e_def) = view.known_enemy(&mem, &profiles);
+    let buildings = vec![(500, (48, 48), powr_ty)];
+    let tuning = BrainTuning {
+        next_gen: true,
+        team_command: true,
+        min_attack_value: 5400,
+        full_attack_value: 24000,
+        ..BrainTuning::default()
+    };
+
+    let run = |brief: TeamBrief, frame: u32, known_buildings: &[(u64, (u16, u16), InternedId)]| {
+        let mut v = huts_view(frame, tanks.clone(), vec![]);
+        v.owner = owner;
+        v.base_center = (10, 10);
+        v.seen = view.seen.clone();
+        let mut state = ArmyState {
+            mode: Mode::Gather,
+            mode_frame: 2000,
+            rally: (10, 10),
+            lean: 1,
+            ..ArmyState::default()
+        };
+        let mut orders = Orders::new(owner, u64::from(frame), frame);
+        let mut log = Vec::new();
+        gather_with_team(
+            &sim,
+            &rules,
+            &v,
+            &mem,
+            &profiles,
+            &tuning,
+            &mut state,
+            &mut orders,
+            true,
+            &tank_refs,
+            &army_bands,
+            &[],
+            known_buildings,
+            &e_units,
+            &e_def,
+            &Force::default(),
+            &[],
+            false,
+            None,
+            Some(brief),
+            &mut log,
+        );
+        state
+    };
+
+    let buildup = TeamBrief {
+        posture: TeamPosture::Buildup,
+        role: TeamRole::Hold,
+        since: 3000,
+        sector: Some((48, 48)),
+        defend_ally: None,
+        defend_cell: (0, 0),
+        defend_need: 0,
+        combined_value: 6000,
+        attackers: 0,
+        launch_delay: 0,
+        partner_advancing: false,
+        relaxed: false,
+    };
+    // During fresh Buildup (< 1200f), hold even a solo-ready army to sync with teammates.
+    assert_eq!(run(buildup, 3800, &buildings).mode, Mode::Gather);
+    // After a long Buildup stall (>= 1200f) with crushing solo odds, the escape
+    // valve prevents an ally from freezing indefinitely if its partner is stuck.
+    assert_eq!(run(buildup, 4800, &buildings).mode, Mode::Advance);
+
+    let stage = TeamBrief {
+        posture: TeamPosture::Stage,
+        role: TeamRole::Spearhead,
+        since: 4700,
+        attackers: 2,
+        combined_value: 12000,
+        ..buildup
+    };
+    assert_eq!(run(stage, 4800, &buildings).mode, Mode::Gather);
+
+    // Arrival-sync delay holds closer Spearhead until elapsed >= launch_delay.
+    let delayed = TeamBrief {
+        posture: TeamPosture::Assault,
+        role: TeamRole::Spearhead,
+        since: 4800,
+        launch_delay: 180,
+        attackers: 2,
+        combined_value: 12000,
+        ..buildup
+    };
+    assert_eq!(run(delayed, 4860, &buildings).mode, Mode::Gather);
+    let launched = run(delayed, 4980, &buildings);
+    assert_eq!(launched.mode, Mode::Advance);
+    assert_eq!(launched.target, Some(500));
+
+    // Fair-play sector sweep: no personal building sighted near (15, 50) waits
+    // briefly for partner launch, then marches to the pinged sector with target = None.
+    let sweep = TeamBrief {
+        sector: Some((15, 50)),
+        launch_delay: 0,
+        partner_advancing: false,
+        ..delayed
+    };
+    assert_eq!(run(sweep, 4830, &buildings).mode, Mode::Gather);
+    let sweep_go = TeamBrief {
+        partner_advancing: true,
+        ..sweep
+    };
+    let swept = run(sweep_go, 4830, &buildings);
+    assert_eq!(swept.mode, Mode::Advance);
+    assert_eq!(swept.target, None);
+    assert_eq!(swept.target_cell, (15, 50));
+}
+
+#[test]
+fn team_command_responder_dispatches_real_relief_force_while_keeping_home_guard() {
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
+    use crate::sim::commander_state::{TeamPosture, TeamRole};
+    use crate::sim::vera_commander::team::TeamBrief;
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[Warheads]\n0=AP\n[AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         [Shell]\nAG=yes\n[Gun]\nDamage=50\nROF=40\nRange=5\nWarhead=AP\nProjectile=Shell\n\
+         [VehicleTypes]\n0=TANK\n[TANK]\nCost=1000\nStrength=400\nSpeed=6\nPrimary=Gun\n",
+    ))
+    .unwrap();
+    let mut sim = rival_arena_with_size(&rules, 83, 64);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let profiles = Profiles::new(sim.interner(), &rules);
+    let owner = sim.interner().get("Americans").unwrap();
+    let ally = sim.interner().get("Russians").unwrap();
+    let tank_ty = sim.interner().get("TANK").unwrap();
+    let tanks: Vec<Own> = (0..10u64)
+        .map(|i| Own {
+            type_id: tank_ty,
+            kind: Kind::Vehicle,
+            hp: 400,
+            category: crate::map::entities::EntityCategory::Unit,
+            ..engineer_at(200 + i, (10 + (i as u16 % 5), 10 + (i as u16 / 5)))
+        })
+        .collect();
+    let tank_refs: Vec<&Own> = tanks.iter().collect();
+    let mut view = huts_view(4000, tanks.clone(), vec![]);
+    view.owner = owner;
+    view.base_center = (10, 10);
+    let mut state = ArmyState::default();
+    let mut orders = Orders::new(owner, 4000, 4000);
+    let mut log = Vec::new();
+    let brief = TeamBrief {
+        posture: TeamPosture::Defend,
+        role: TeamRole::Responder,
+        since: 3980,
+        sector: Some((30, 12)),
+        defend_ally: Some(ally),
+        defend_cell: (30, 12),
+        defend_need: 5000,
+        combined_value: 10000,
+        attackers: 0,
+        launch_delay: 0,
+        partner_advancing: false,
+        relaxed: false,
+    };
+    let sent = cooperation::reinforce_team(
+        &sim,
+        &view,
+        &profiles,
+        None,
+        &mut state,
+        &mut orders,
+        &tank_refs,
+        brief,
+        &mut log,
+    );
+    // 65% cap of 10 tanks = 6 sent, 4 kept home as guard.
+    assert_eq!(sent.len(), 6);
+    assert!(!orders.groups.is_empty());
+    // `keep_heading` recognizes TEAM_RELIEF orders so a routine regroup in the
+    // opposite direction does not yank an outbound relief column around.
+    let moving = Own {
+        mission: Some(MissionType::Move),
+        ..(*sent[0]).clone()
+    };
+    assert_eq!(state.orders[&moving.id].kind, TEAM_RELIEF);
+    assert!(keep_heading(&state, &moving, (2, 10), 4030));
+}
+
+#[test]
+fn team_command_island_bypass_and_sweep_route_preservation() {
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
+    use crate::sim::commander_state::{TeamPosture, TeamRole};
+    use crate::sim::vera_commander::team::TeamBrief;
+
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[Warheads]\n0=AP\n[AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         [Shell]\nAG=yes\n[Gun]\nDamage=50\nROF=40\nRange=5\nWarhead=AP\nProjectile=Shell\n\
+         [VehicleTypes]\n0=TANK\n[TANK]\nCost=1000\nStrength=400\nSpeed=6\nPrimary=Gun\n\
+         [BuildingTypes]\n0=POWR\n[POWR]\nCost=600\nStrength=600\n",
+    ))
+    .unwrap();
+    let mut sim = rival_arena_with_size(&rules, 89, 64);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let profiles = Profiles::new(sim.interner(), &rules);
+    let owner = sim.interner().get("Americans").unwrap();
+    let enemy = sim.interner().get("Russians").unwrap();
+    let tank_ty = sim.interner().get("TANK").unwrap();
+    let powr_ty = sim.interner().get("POWR").unwrap();
+
+    let tanks: Vec<Own> = (0..6u64)
+        .map(|i| Own {
+            type_id: tank_ty,
+            kind: Kind::Vehicle,
+            hp: 400,
+            category: crate::map::entities::EntityCategory::Unit,
+            ..engineer_at(300 + i, (10 + (i as u16 % 3), 10 + (i as u16 / 3)))
+        })
+        .collect();
+    let tank_refs: Vec<&Own> = tanks.iter().collect();
+    let army_bands = bands(&sim, &profiles, &tank_refs);
+    let mut view = huts_view(3800, tanks.clone(), vec![]);
+    view.owner = owner;
+    view.base_center = (10, 10);
+    // Distant enemy building at (58, 58) — far from sweep sector (15, 50) (> 32 cells).
+    view.seen.push(crate::sim::vera_commander::view::Seen {
+        id: 600,
+        owner: enemy,
+        type_id: powr_ty,
+        kind: Kind::Building,
+        cell: (58, 58),
+        hp: 600,
+        on_bridge: false,
+        cargo: Vec::new(),
+        invulnerable: false,
+    });
+    let mut mem = Memory::default();
+    let _ = view.remember(&sim, &profiles, &mut mem, 9000, &mut Vec::new());
+    let (e_units, e_def) = view.known_enemy(&mem, &profiles);
+    let distant_buildings = vec![(600, (58, 58), powr_ty)];
+    let tuning = BrainTuning {
+        next_gen: true,
+        team_command: true,
+        min_attack_value: 5400,
+        full_attack_value: 24000,
+        ..BrainTuning::default()
+    };
+
+    // 1. Island ally (`land_open = false`) is never frozen by team_hold during Buildup.
+    let mut island_state = ArmyState {
+        mode: Mode::Gather,
+        mode_frame: 2000,
+        rally: (10, 10),
+        lean: 1,
+        ..ArmyState::default()
+    };
+    let mut orders = Orders::new(owner, 3800, 3800);
+    let mut log = Vec::new();
+    let buildup = TeamBrief {
+        posture: TeamPosture::Buildup,
+        role: TeamRole::Hold,
+        since: 3500,
+        sector: Some((58, 58)),
+        defend_ally: None,
+        defend_cell: (0, 0),
+        defend_need: 0,
+        combined_value: 6000,
+        attackers: 0,
+        launch_delay: 0,
+        partner_advancing: false,
+        relaxed: false,
+    };
+    gather_with_team(
+        &sim,
+        &rules,
+        &view,
+        &mem,
+        &profiles,
+        &tuning,
+        &mut island_state,
+        &mut orders,
+        false,
+        &tank_refs,
+        &army_bands,
+        &[],
+        &distant_buildings,
+        &e_units,
+        &e_def,
+        &Force::default(),
+        &[],
+        false,
+        None,
+        Some(buildup),
+        &mut log,
+    );
+    assert_eq!(island_state.mode, Mode::Advance);
+
+    // 1b. Split-landmass ally (`land_open = true`, local enemy reachable, shared
+    //     sector across water with an unreachable remembered building) is NOT
+    //     frozen by `sector_reachable` falling back to unreachable buildings.
+    let mut split_sim = rival_arena_with_size(&rules, 91, 64);
+    crate::sim::arena_fixture::flood(
+        &mut split_sim,
+        &rules,
+        64,
+        (0..64u16).flat_map(|y| (30..34u16).map(move |x| (x, y))),
+    );
+    split_sim.intern_rule_type_ids(&rules);
+    split_sim.resolve_type_handles(&rules);
+    let split_profiles = Profiles::new(split_sim.interner(), &rules);
+    let split_owner = split_sim.interner().get("Americans").unwrap();
+    let split_enemy = split_sim.interner().get("Russians").unwrap();
+    let split_tank_ty = split_sim.interner().get("TANK").unwrap();
+    let split_powr_ty = split_sim.interner().get("POWR").unwrap();
+    let split_tanks: Vec<Own> = (0..6u64)
+        .map(|i| Own {
+            type_id: split_tank_ty,
+            kind: Kind::Vehicle,
+            hp: 400,
+            category: crate::map::entities::EntityCategory::Unit,
+            ..engineer_at(400 + i, (10 + (i as u16 % 3), 10 + (i as u16 / 3)))
+        })
+        .collect();
+    let split_refs: Vec<&Own> = split_tanks.iter().collect();
+    let split_bands = bands(&split_sim, &split_profiles, &split_refs);
+    let mut split_view = huts_view(3800, split_tanks.clone(), vec![]);
+    split_view.owner = split_owner;
+    split_view.base_center = (10, 10);
+    // Local reachable building at (18, 48) on west landmass, plus unreachable
+    // building at (52, 52) on east landmass across the water channel.
+    split_view.seen.push(crate::sim::vera_commander::view::Seen {
+        id: 700,
+        owner: split_enemy,
+        type_id: split_powr_ty,
+        kind: Kind::Building,
+        cell: (18, 48),
+        hp: 600,
+        on_bridge: false,
+        cargo: Vec::new(),
+        invulnerable: false,
+    });
+    split_view.seen.push(crate::sim::vera_commander::view::Seen {
+        id: 701,
+        owner: split_enemy,
+        type_id: split_powr_ty,
+        kind: Kind::Building,
+        cell: (52, 52),
+        hp: 600,
+        on_bridge: false,
+        cargo: Vec::new(),
+        invulnerable: false,
+    });
+    let mut split_mem = Memory::default();
+    let _ = split_view.remember(&split_sim, &split_profiles, &mut split_mem, 9000, &mut Vec::new());
+    let (se_units, se_def) = split_view.known_enemy(&split_mem, &split_profiles);
+    let split_buildings = vec![
+        (700, (18, 48), split_powr_ty),
+        (701, (52, 52), split_powr_ty),
+    ];
+    let mut split_state = ArmyState {
+        mode: Mode::Gather,
+        mode_frame: 2000,
+        rally: (10, 10),
+        lean: 1,
+        ..ArmyState::default()
+    };
+    let mut split_orders = Orders::new(split_owner, 3800, 3800);
+    let split_buildup = TeamBrief {
+        sector: Some((52, 52)),
+        ..buildup
+    };
+    gather_with_team(
+        &split_sim,
+        &rules,
+        &split_view,
+        &split_mem,
+        &split_profiles,
+        &tuning,
+        &mut split_state,
+        &mut split_orders,
+        true,
+        &split_refs,
+        &split_bands,
+        &[],
+        &split_buildings,
+        &se_units,
+        &se_def,
+        &Force::default(),
+        &[],
+        false,
+        None,
+        Some(split_buildup),
+        &mut log,
+    );
+    assert_eq!(split_state.mode, Mode::Advance);
+    assert_eq!(split_state.target, Some(700));
+
+    // 2. During a team sector sweep toward (15, 50), `advance_with_team` keeps
+    //    `state.via` and `state.route` intact when only a distant building (> 32
+    //    cells away) is known, and locks onto a nearby building once sighted.
+    let sweep_brief = TeamBrief {
+        posture: TeamPosture::Assault,
+        role: TeamRole::Spearhead,
+        since: 4800,
+        sector: Some((15, 50)),
+        attackers: 2,
+        combined_value: 12000,
+        partner_advancing: true,
+        ..buildup
+    };
+    let mut sweep_state = ArmyState {
+        mode: Mode::Advance,
+        mode_frame: 4800,
+        rally: (10, 10),
+        target: None,
+        target_cell: (15, 50),
+        via: Some((12, 30)),
+        route: vec![(12, 30), (14, 42)],
+        wave: tanks.iter().map(|t| t.id).collect(),
+        progress_frame: 4800,
+        progress_distance: 40,
+        step_frame: 4800,
+        step: (11, 20),
+        ..ArmyState::default()
+    };
+    let mut adv_view = huts_view(4860, tanks.clone(), vec![]);
+    adv_view.owner = owner;
+    adv_view.base_center = (10, 10);
+    adv_view.seen = view.seen.clone();
+    let mut orders2 = Orders::new(owner, 4860, 4860);
+    advance_with_team(
+        &sim,
+        &rules,
+        &adv_view,
+        &mem,
+        &profiles,
+        &tuning,
+        &mut sweep_state,
+        &mut orders2,
+        &tank_refs,
+        &army_bands,
+        &[],
+        &distant_buildings,
+        &[],
+        None,
+        Some(sweep_brief),
+        &mut log,
+    );
+    assert_eq!(sweep_state.target, None);
+    assert_eq!(sweep_state.via, Some((12, 30)));
+    assert_eq!(sweep_state.route, vec![(12, 30), (14, 42)]);
+
+    // Once a building inside 32 cells of the sweep sector is sighted, lock onto it.
+    adv_view.seen.push(crate::sim::vera_commander::view::Seen {
+        id: 601,
+        owner: enemy,
+        type_id: powr_ty,
+        kind: Kind::Building,
+        cell: (18, 48),
+        hp: 600,
+        on_bridge: false,
+        cargo: Vec::new(),
+        invulnerable: false,
+    });
+    let _ = adv_view.remember(&sim, &profiles, &mut mem, 9000, &mut Vec::new());
+    let with_nearby = vec![(600, (58, 58), powr_ty), (601, (18, 48), powr_ty)];
+    let mut orders3 = Orders::new(owner, 4890, 4890);
+    advance_with_team(
+        &sim,
+        &rules,
+        &adv_view,
+        &mem,
+        &profiles,
+        &tuning,
+        &mut sweep_state,
+        &mut orders3,
+        &tank_refs,
+        &army_bands,
+        &[],
+        &with_nearby,
+        &[],
+        None,
+        Some(sweep_brief),
+        &mut log,
+    );
+    assert_eq!(sweep_state.target, Some(601));
+    assert_eq!(sweep_state.target_cell, (18, 48));
+}

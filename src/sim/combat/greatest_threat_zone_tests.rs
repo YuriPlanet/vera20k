@@ -136,7 +136,7 @@ fn phobos_attack_distance_orders_keep_the_nearest_and_farthest() {
     let Some(phobos) = phobos_rules() else {
         return;
     };
-    let (nearest, near, far) = attack_takes_ship(&phobos.rules, ThreatOrder::Nearest);
+    let (nearest, near, _) = attack_takes_ship(&phobos.rules, ThreatOrder::Nearest);
     assert_eq!(nearest, Some(near));
     let (farthest, _, far) = attack_takes_ship(&phobos.rules, ThreatOrder::Farthest);
     assert_eq!(farthest, Some(far));

@@ -2228,7 +2228,7 @@ pub fn object_coords_cell(
     terrain: Option<&ResolvedTerrainGrid>,
     target: u64,
 ) -> Option<(u16, u16)> {
-    let cells = terrain.map(NativeCellQuery::canonical);
+    let cells = terrain.map(NativeCellQuery::isolated);
     let coords = ground_pose::target_get_coords(
         TargetKind::Entity(target),
         entities,

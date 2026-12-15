@@ -210,7 +210,7 @@ dev-overlays = ["vera20k-core/dev-overlays", "vera20k-app-leaf/dev-overlays", "v
 # code. Build it with `cargo build --features video`.
 video = ["vera20k-audio/video", "vera20k-app-leaf/video", "vera20k-app-input/video", "vera20k-app-presentation/video", "vera20k-app-menus/video", "vera20k-app-frontend/video", "vera20k-app-online/video", "vera20k-app-tactical-capture/video", "vera20k-app-shell-capture/video"]
 # Optional read-only local browser dashboard, absent from default/shipping builds.
-telemetry-dashboard = ["vera20k-core/telemetry", "vera20k-app-leaf/telemetry-dashboard", "vera20k-app-match/telemetry-dashboard", "vera20k-app-services/telemetry-dashboard", "vera20k-app-input/telemetry-dashboard", "vera20k-app-presentation/telemetry-dashboard", "vera20k-app-menus/telemetry-dashboard", "vera20k-app-frontend/telemetry-dashboard", "vera20k-app-online/telemetry-dashboard", "vera20k-app-tactical-capture/telemetry-dashboard", "vera20k-app-shell-capture/telemetry-dashboard", "dep:sha1"]
+telemetry-dashboard = ["vera20k-core/telemetry", "vera20k-render/telemetry-dashboard", "vera20k-app-leaf/telemetry-dashboard", "vera20k-app-match/telemetry-dashboard", "vera20k-app-services/telemetry-dashboard", "vera20k-app-input/telemetry-dashboard", "vera20k-app-presentation/telemetry-dashboard", "vera20k-app-menus/telemetry-dashboard", "vera20k-app-frontend/telemetry-dashboard", "vera20k-app-online/telemetry-dashboard", "vera20k-app-tactical-capture/telemetry-dashboard", "vera20k-app-shell-capture/telemetry-dashboard", "dep:sha1"]
 # Explicit offline trainer and per-unit event hooks. Never enabled by the
 # dashboard alone or the default/shipping feature set.
 debug-tools = ["telemetry-dashboard", "dev-overlays", "vera20k-core/debug-tools", "vera20k-app-leaf/debug-tools", "vera20k-app-match/debug-tools", "vera20k-app-services/debug-tools", "vera20k-app-input/debug-tools", "vera20k-app-presentation/debug-tools", "vera20k-app-menus/debug-tools", "vera20k-app-frontend/debug-tools", "vera20k-app-online/debug-tools", "vera20k-app-tactical-capture/debug-tools", "vera20k-app-shell-capture/debug-tools"]
@@ -382,6 +382,10 @@ libc = "0.2"
 [target.'cfg(target_os = "linux")'.dependencies]
 # Read X11 input focus independently of keyboard grabs. Already used by winit.
 x11-dl = "2.21"
+# Probe Wayland compositor globals for server-side decoration quirks
+# (`src/app/wayland_decorations.rs`). Default features are off so winit's
+# `wayland-dlopen` linkage is preserved and zero new crates are added.
+wayland-client = { version = "0.31", default-features = false }
 
 # --- Android ---
 # The client crate also builds for Android, where winit refuses to compile

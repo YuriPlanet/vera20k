@@ -3,7 +3,6 @@
 //! from it.
 
 use super::{AnimId, AnimWorldCoord, flaming_guy};
-use crate::rules::house_colors::HouseColorIndex;
 use crate::sim::bounce::BounceState;
 use crate::sim::intern::InternedId;
 use crate::sim::timer::CdTimer;

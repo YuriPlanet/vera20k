@@ -297,7 +297,7 @@ mod tests {
     #[test]
     fn removing_world_retires_cached_presentation_frame() {
         let mut host = SimHost::without_drivers_for_test();
-        let mut cache = PresentationFrameCache::default();
+        let cache = PresentationFrameCache::default();
         host.install(Some(SimRuntime::from_simulation(Simulation::with_seed(1))));
         let first = cache.frame(&host).expect("frame captured for home world");
         let weak = Arc::downgrade(&first);

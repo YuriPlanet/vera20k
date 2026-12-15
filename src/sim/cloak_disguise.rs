@@ -696,7 +696,7 @@ impl ObjectSubstrate {
     }
 
     #[cfg(debug_assertions)]
-    fn debug_assert_cloaks(&self) {
+    pub(crate) fn debug_assert_cloaks(&self) {
         for (id, entity) in self.entities.iter_sorted() {
             debug_assert_eq!(
                 entity.cloak().copied(),
@@ -1259,7 +1259,14 @@ pub(crate) fn disguise_as(
                             target.stable_id(),
                             rules,
                         ),
-                        disguise.house().or(session.current_house()),
+                        // In lockstep multiplayer each peer has its own local
+                        // current house, so only offline games fall back to it
+                        // when a disguised target holds no disguise house.
+                        disguise.house().or_else(|| {
+                            (!session.execution_topology().is_lockstep())
+                                .then(|| session.current_house())
+                                .flatten()
+                        }),
                     ),
                     None => (Some(target.type_ref()), Some(target.owner())),
                 },
@@ -1808,5 +1815,56 @@ mod tests {
         cloak.tick(facts(152, true), &mut rng);
         assert_eq!(cloak.state(), 2, "cloak completed after 150 frames");
         assert_eq!(body(&cloak), 3, "completed cloak is a sensed ghost again");
+    }
+
+    /// In lockstep multiplayer, copying a disguised infantryman whose disguise
+    /// holds no explicit house must not fall back to each peer's local
+    /// `current_house()` and diverge the `entities` state hash.
+    #[test]
+    fn disguise_as_does_not_leak_local_current_house_in_lockstep() {
+        let ini = crate::sim::arena_fixture::clear_ground_ini(
+            "[InfantryTypes]\n0=SPY\n1=E1\n\
+             [SPY]\nStrength=100\nAgent=yes\n\
+             [E1]\nStrength=100\n\
+             [Clear]\nBuildable=yes\nFoot=100%\n",
+        );
+        let rules = crate::rules::ruleset::RuleSet::from_ini(&ini).unwrap();
+        let run_peer = |local_house_name: &str| {
+            let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0xD159);
+            sim.session
+                .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Wol);
+            sim.intern_rule_type_ids(&rules);
+            sim.resolve_type_handles(&rules);
+            let local = sim.interner().get(local_house_name).unwrap();
+            sim.session.install_current_house(Some(local));
+            let spy = sim.spawn_object("SPY", "Americans", 5, 5, 0, &rules).unwrap();
+            let target = sim.spawn_object("E1", "Russians", 6, 5, 0, &rules).unwrap();
+            // Disguised infantryman with no explicit disguise house (e.g. bare raise).
+            sim.entity_mut_for_test(target)
+                .unwrap()
+                .disguise_mut(0)
+                .raise(0);
+            disguise_as(
+                &mut sim.substrate.entities,
+                &sim.interner,
+                &sim.session,
+                &sim.houses,
+                spy,
+                Some(target),
+                true,
+                &rules,
+            );
+            let worn_house = sim
+                .entities()
+                .get(spy)
+                .and_then(|e| e.seldom.disguise.as_ref())
+                .and_then(DisguiseRuntime::house);
+            (worn_house, sim.state_hash())
+        };
+        let (house_a, hash_a) = run_peer("Americans");
+        let (house_b, hash_b) = run_peer("Russians");
+        assert_eq!(house_a, None);
+        assert_eq!(house_b, None);
+        assert_eq!(hash_a, hash_b);
     }
 }

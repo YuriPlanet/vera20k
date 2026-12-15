@@ -706,6 +706,13 @@ impl Simulation {
     pub fn hash_state_every(&mut self, frames: std::num::NonZeroU64) {
         hash_state_every(&mut self.state_hash_interval, frames)
     }
+
+    /// Skip periodic full-world replay hashing until [`Self::hash_state_every`]
+    /// is called again, while keeping terminal-frame hashes and multiplayer
+    /// checksums intact (used while a live watcher fast-forwards through history).
+    pub fn skip_periodic_state_hashing(&mut self) {
+        self.state_hash_interval = None;
+    }
 }
 
 /// From the next frame on, hash the state for the TickResult only after

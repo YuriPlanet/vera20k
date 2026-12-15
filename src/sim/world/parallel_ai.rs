@@ -994,6 +994,8 @@ pub(super) struct SteadyTurnCommit<'a> {
     pub(super) turn_streams: bool,
     pub(super) rules: &'a RuleSet,
     pub(super) interner: &'a StringInterner,
+    pub(super) session: &'a ScenarioSession,
+    pub(super) houses: &'a Houses,
     pub(super) scan_batch: &'a mut Option<ScanBatch>,
     /// The due handler planned for this Foot (or `SteadyHandler::None`).
     pub(super) due_handler: SteadyHandler,
@@ -1214,11 +1216,13 @@ pub(super) fn try_commit_pure_steady_foot(
         scenario_rng,
         turn_streams,
         rules,
+        interner,
+        session,
+        houses,
         scan_batch,
         due_handler,
         passive_scan,
         local_ticks,
-        ..
     }) = turn
     else {
         idle_sleep.steady += 1;
@@ -1284,6 +1288,9 @@ pub(super) fn try_commit_pure_steady_foot(
         let restore_resting = local_ticks == 0 && matches!(due_handler, SteadyHandler::None);
         commit_planned_passive_scan(
             entities,
+            interner,
+            session,
+            houses,
             scenario_rng,
             scan_batch,
             planned,
@@ -2516,6 +2523,8 @@ mod tests {
                     turn_streams: true,
                     rules: &rules,
                     interner: &sim.interner,
+                    session: &sim.session,
+                    houses: &sim.houses,
                     scan_batch: &mut sim.scan_batch,
                     due_handler: SteadyHandler::Cadence {
                         mission: crate::sim::mission::MissionType::Attack,

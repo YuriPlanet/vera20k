@@ -681,6 +681,17 @@ impl EdgeScrollState {
         view_held: bool,
         game_frame: bool,
     ) -> ScrollSteps {
+        self.take_scroll_steps_capped(now_us, admitted, view_held, game_frame, MAX_SCROLL_CATCH_UP_STEPS)
+    }
+
+    pub fn take_scroll_steps_capped(
+        &mut self,
+        now_us: u64,
+        admitted: bool,
+        view_held: bool,
+        game_frame: bool,
+        max_steps: u32,
+    ) -> ScrollSteps {
         let last = self.last_scroll_pass.replace(now_us);
         if !admitted {
             return ScrollSteps::None;
@@ -696,8 +707,7 @@ impl EdgeScrollState {
             return ScrollSteps::Whole;
         };
         let to = now_us as f64 / SCROLL_STEP_US as f64;
-        let from =
-            (last as f64 / SCROLL_STEP_US as f64).max(to - f64::from(MAX_SCROLL_CATCH_UP_STEPS));
+        let from = (last as f64 / SCROLL_STEP_US as f64).max(to - f64::from(max_steps));
         if to > from {
             ScrollSteps::Span { from, to }
         } else {
@@ -1586,12 +1596,31 @@ pub fn take_scroll_steps(
     frames_running: bool,
     game_frame: bool,
 ) -> ScrollSteps {
+    take_scroll_steps_capped(
+        input,
+        admitted,
+        frames_running,
+        game_frame,
+        MAX_SCROLL_CATCH_UP_STEPS,
+    )
+}
+
+/// Same as [`take_scroll_steps`] with a caller-specified step cap, used at the
+/// end of a watcher's 200 ms fast-forward slice so arrow-key and edge-scroll
+/// velocity stays faithful to wall time instead of truncating at 128 ms.
+pub fn take_scroll_steps_capped(
+    input: &mut crate::app::input::state::MatchInputState,
+    admitted: bool,
+    frames_running: bool,
+    game_frame: bool,
+    max_steps: u32,
+) -> ScrollSteps {
     let view_held = frames_running
         && (input.follow_target().is_some() || input.pending_camera_scroll().focus_running());
     let now_us = input.edge_scroll().clock_us();
     input
         .edge_scroll_mut()
-        .take_scroll_steps(now_us, admitted, view_held, game_frame)
+        .take_scroll_steps_capped(now_us, admitted, view_held, game_frame, max_steps)
 }
 
 /// Whether the mouse or the arrow keys scrolled the view in the last pass or
@@ -3987,4 +4016,63 @@ fn horizon_touch_pan_scales_and_inverts_window_delta() {
         .pending_camera_scroll_mut()
         .commit(next, (0.0, 0.0), |p| p);
     assert_eq!(unchanged, next);
+}
+
+#[cfg(test)]
+#[test]
+fn watcher_catch_up_slice_preserves_arrow_scroll_and_wheel_zoom() {
+    use crate::app::input::state::MatchInputState;
+    use winit::keyboard::KeyCode;
+
+    let mut input = MatchInputState::new(Default::default());
+    // Seed the scroll clock at t = 0 and advance by one full 200 ms catch-up slice.
+    assert_eq!(
+        input.edge_scroll_mut().take_scroll_steps_capped(0, true, false, true, 16),
+        ScrollSteps::Whole
+    );
+    let steps = input
+        .edge_scroll_mut()
+        .take_scroll_steps_capped(200_000, true, false, true, 16);
+    assert!(
+        steps.owed() >= 12.0 && steps.owed() <= 13.0,
+        "200 ms slice must not be truncated at the 8-step cap (got {})",
+        steps.owed()
+    );
+
+    // Holding ArrowRight across the slice queues proportional horizontal camera scroll.
+    input.press_held_key(KeyCode::ArrowRight);
+    let sim_runtime = crate::app::match_runtime::sim_host::SimHost::without_drivers_for_test();
+    let sidebar_layout_spec = Default::default();
+    let world = CameraWorld {
+        sim_runtime: &sim_runtime,
+        sidebar_layout_spec: &sidebar_layout_spec,
+        terrain_rect: None,
+        scroll_rate: 3,
+        is_replay: false,
+        cheat_panel_dragging: false,
+    };
+    queue_keyboard_scroll(&mut input, world, false, steps);
+    let moved = input
+        .pending_camera_scroll_mut()
+        .commit((100.0, 200.0), (0.0, 0.0), |p| p);
+    assert!(
+        moved.0 > 100.0,
+        "held ArrowRight during catch-up slice must move camera right (got {moved:?})"
+    );
+    assert!((moved.1 - 200.0).abs() < 1e-4);
+
+    // Wheel zoom during catch-up updates zoom_target and easing over the slice moves zoom_level.
+    let initial_zoom = input.zoom_level();
+    wheel_zoom(&mut input, 2.0);
+    assert!(input.zoom_target() > initial_zoom);
+    let zoom_steps = steps.owed().ceil().clamp(1.0, 16.0) as usize;
+    for _ in 0..zoom_steps {
+        let diff = input.zoom_target() - input.zoom_level();
+        input.set_zoom_level(input.zoom_level() + diff * ZOOM_EASE);
+    }
+    assert!(
+        input.zoom_level() > initial_zoom + 0.1,
+        "wheel zoom must advance promptly during catch-up slice (start={initial_zoom}, now={})",
+        input.zoom_level()
+    );
 }

@@ -2222,6 +2222,8 @@ impl Simulation {
                                     turn_streams: self.turn_streams,
                                     rules,
                                     interner: &self.interner,
+                                    session: &self.session,
+                                    houses: &self.houses,
                                     scan_batch: &mut self.scan_batch,
                                     due_handler,
                                     passive_scan,

@@ -299,12 +299,20 @@ pub struct GameEntityWire {
     #[serde(default)]
     on_bridge: crate::sim::movement::movement_bridge::OnBridge,
     animation: Option<Animation>,
+    #[expect(
+        dead_code,
+        reason = "serde deserialize_with hook captures legacy save layout"
+    )]
     #[serde(
         rename = "miner",
         default,
         deserialize_with = "legacy_miner_wire::deserialize"
     )]
     legacy_miner_wire: legacy_miner_wire::Slot,
+    #[expect(
+        dead_code,
+        reason = "serde deserialize_with hook captures legacy save layout"
+    )]
     #[serde(
         rename = "slave_manager",
         default,
@@ -331,6 +339,10 @@ pub struct GameEntityWire {
     temporal: Sparse<crate::sim::temporal::TemporalState>,
     #[serde(default, deserialize_with = "save_order::read_warp")]
     being_warped_out: Option<bool>,
+    #[expect(
+        dead_code,
+        reason = "serde deserialize_with hook captures legacy save layout"
+    )]
     #[serde(
         rename = "bomb",
         default,

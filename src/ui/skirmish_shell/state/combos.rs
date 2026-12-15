@@ -21,9 +21,34 @@ pub fn combo_rect(
     id: SkirmishComboId,
 ) -> Option<RectPx> {
     match id {
-        SkirmishComboId::TeamMenu => return layout.statics.get(TEAM_MENU),
-        SkirmishComboId::SeatMenu => return layout.statics.get(SEAT_MENU),
-        SkirmishComboId::ProfileMenu => return layout.statics.get(PROFILE_MENU),
+        SkirmishComboId::TeamMenu => {
+            return state
+                .menu_plan()
+                .shows_lobby(crate::util::play_profiles::LobbyElement::TeamMenu)
+                .then(|| layout.statics.get(TEAM_MENU))
+                .flatten();
+        }
+        SkirmishComboId::SeatMenu => {
+            return state
+                .menu_plan()
+                .shows_lobby(crate::util::play_profiles::LobbyElement::SeatMenu)
+                .then(|| layout.statics.get(SEAT_MENU))
+                .flatten();
+        }
+        SkirmishComboId::ProfileMenu => {
+            let plan = state.menu_plan();
+            if !plan.shows_lobby(crate::util::play_profiles::LobbyElement::ProfileMenu) {
+                return None;
+            }
+            // When Quick Team Setup is hidden, place Profile in its upper-left
+            // slot so it does not float below a blank gap.
+            let slot = if !plan.shows_lobby(crate::util::play_profiles::LobbyElement::TeamMenu) {
+                TEAM_MENU
+            } else {
+                PROFILE_MENU
+            };
+            return layout.statics.get(slot);
+        }
         _ => {}
     }
     let slot = state.row_slot(combo_player_row(id)?, layout.shown_rows)?;

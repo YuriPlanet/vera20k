@@ -2,7 +2,6 @@
 //! under `app/`. GPU initialization remains deferred to `resumed()`.
 
 use crate::util::time::Instant;
-use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use anyhow::Result;
@@ -33,13 +32,10 @@ use crate::app::presentation::render;
 use crate::assets::asset_manager::AssetManager;
 use crate::audio::music::MusicPlayer;
 use crate::audio::sfx::SfxPlayer;
-use crate::map::basic::BasicSection;
-use crate::map::houses::HouseRoster;
 use crate::render::bit_font::BitFont;
 use crate::render::gpu::GpuContext;
 use crate::ui::game_screen::GameScreen;
-use crate::ui::sidebar::{SidebarChromeLayoutSpec, SidebarTab};
-use crate::ui::skirmish_shell::{SavedSeedBrowserState, SavedSeedMode};
+use crate::ui::sidebar::SidebarChromeLayoutSpec;
 use crate::util::config::GameConfig;
 
 pub use vera20k_app_leaf::app::app_bundle;
@@ -102,10 +98,8 @@ pub use input::android_stylus;
 pub(crate) use vera20k_app_services::app::lan_service;
 pub(crate) mod lan_service_driver;
 pub(crate) mod loading;
-pub(crate) use vera20k_app_leaf::app::lobby_http;
 #[cfg(target_os = "macos")]
 use vera20k_app_leaf::app::mac_title_bar;
-pub(crate) use vera20k_app_leaf::app::map_library;
 pub(crate) mod map_picture_session;
 pub mod map_picture {
     pub(crate) use super::map_picture_session as session;
@@ -120,33 +114,23 @@ pub(crate) use vera20k_app_match::app::match_protocol;
 pub(crate) mod match_runtime;
 pub(crate) mod menus_driver;
 pub(crate) use vera20k_app_leaf::app::mod_additions;
-pub(crate) use vera20k_app_leaf::app::mod_files;
-#[cfg(any(
-    windows,
-    target_os = "macos",
-    target_os = "linux",
-    target_os = "android"
-))]
-use vera20k_app_leaf::app::mod_import_picker;
 pub(crate) use vera20k_app_leaf::app::mods;
 pub(crate) use vera20k_app_leaf::app::movie_playback;
 pub(crate) use vera20k_app_leaf::app::movie_subtitles;
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 mod network_goodbye;
-pub(crate) use vera20k_app_frontend::app::new_mod;
 pub(crate) mod online_driver;
 pub(crate) use vera20k_app_leaf::app::outcome_banner_art;
 pub(crate) mod persistence;
 pub(crate) use vera20k_app_presentation::app::presentation;
 mod redraw_policy;
-pub(crate) use vera20k_app_leaf::app::rmg_prep;
 pub(crate) use vera20k_app_leaf::app::session_types;
 pub(crate) use vera20k_app_leaf::app::process_assets;
 #[cfg(all(test, tests_app_leaf_host))]
 mod process_assets_session_tests;
 pub(crate) use vera20k_app_leaf::app::process_exit;
 use vera20k_app_leaf::app::process_random;
-#[cfg(any(feature = "telemetry-dashboard", feature = "perf"))]
+#[cfg(feature = "telemetry-dashboard")]
 pub(crate) use vera20k_app_leaf::app::process_stats;
 pub(crate) use vera20k_app_presentation::app::radar_movie;
 pub(crate) mod random_map_file;
@@ -191,7 +175,6 @@ pub(crate) use vera20k_app_menus::app::shell_saved_games;
 pub(crate) use vera20k_app_frontend::app::shell_saved_seeds;
 pub(crate) use vera20k_app_frontend::app::shell_skirmish;
 pub(crate) use vera20k_app_frontend::app::shell_skirmish_setups;
-pub(crate) use vera20k_app_frontend::app::shell_skirmish_team_menus;
 pub(crate) use vera20k_app_online::app::shell_wol;
 pub(crate) mod shell_wol_driver;
 pub(crate) use vera20k_app_presentation::app::sidebar_projection;
@@ -215,16 +198,15 @@ pub(crate) mod telemetry_capture;
 pub(crate) mod telemetry_map_view;
 #[cfg(feature = "telemetry-dashboard")]
 pub(crate) use vera20k_app_leaf::app::telemetry_server;
-pub(crate) use vera20k_app_leaf::app::terrain_picture;
 pub(crate) use vera20k_app_leaf::app::types;
 pub(crate) use vera20k_app_presentation::app::ui_modules;
 pub(crate) use vera20k_app_leaf::app::ui_sound;
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 pub(crate) use vera20k_app_frontend::app::updater;
+#[cfg(any(target_os = "linux", all(test, tests_app)))]
+mod wayland_decorations;
 pub(crate) use vera20k_app_leaf::app::web_link;
 use vera20k_app_leaf::app::window_icon;
-pub(crate) use vera20k_app_leaf::app::window_ui_surface;
-pub(crate) use vera20k_app_leaf::app::worker;
 
 /// Main window title. The single-instance gate finds a running copy's window by
 /// this exact title, so `main` hands the same constant to
@@ -251,7 +233,6 @@ pub(crate) fn network_build_version() -> String {
     .to_owned()
 }
 
-pub(crate) use shell_random_map::RandomMapGenerationRetention;
 pub(crate) use state::{
     AppState, PlatformState, reset_scenario_exit_runtime, should_reset_scenario_screen_shake,
 };

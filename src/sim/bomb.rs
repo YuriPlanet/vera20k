@@ -40,7 +40,7 @@
 //!   CanDetonateTimeBomb=`/`CanDetonateDeathBomb=` allow its kind, both no in
 //!   retail ([`Simulation::bomb_detonate_action`]); the click sends DETONATE
 //!   with the bomb's house, whose Execute sets it off
-//!   ([`Simulation::execute_detonate_event`]).
+//!   ([`Simulation::bomb_detonate`]).
 //! - Who sees it (`BombListClass::UpdateAll @ 0x00438BF0`, every frame before
 //!   the object AI): every 46th call, and the second call after an attach, the
 //!   carrier's `+0x68` becomes "the local player owns the planter's house or a
@@ -99,7 +99,6 @@ use crate::sim::combat::world_receiver::{
 use crate::sim::combat::{DeathEffects, UnderAttackEvent};
 use crate::sim::components::DriveCoord;
 use crate::sim::entity_store::EntityStore;
-use crate::sim::game_entity::GameEntity;
 use crate::sim::game_entity::ares_cell_spread_technos;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
@@ -370,6 +369,7 @@ impl Bomb {
     /// and its second frame in the blink half of `2 * rate`. A rate below 1
     /// counts `elapsed / (delay / frames)` over single frames, capped at the
     /// last stage's index. `None` where native divides by zero.
+    #[cfg(test)]
     fn ares_clock_frame(&self, frame: i32, frames: i32, delay: i32, rate: i32) -> Option<i32> {
         ares_clock_frame(
             self.start_frame,
@@ -1039,7 +1039,6 @@ impl Simulation {
     /// Every UnInit asks it, so the sound channel is written only for a
     /// carrier.
     pub(crate) fn bomb_defuse(
-        substrate: &mut ObjectSubstrate,
         bombs: &mut BombList,
         sound_events: &mut FrameChannel<SimSoundEvent>,
         carrier: u64,
@@ -1055,7 +1054,7 @@ impl Simulation {
     /// `BombListClass::PointerGotInvalid @ 0x00439150`: bombs planted by the
     /// expired object lose their source.
     pub(crate) fn bomb_planter_expired(bombs: &mut BombList, expired: u64) {
-        for (&carrier, bomb) in bombs.records.iter_mut() {
+        for bomb in bombs.records.values_mut() {
             // Every object's expiry comes here, so a carrier whose bomb
             // another object planted is only read: a hand-out would wake it
             // and enter the store's touch logs.
@@ -1133,6 +1132,7 @@ impl Simulation {
     /// The fuse check in `TechnoClass::AI_Update` (`0x006FA6F5..0x006FA717`),
     /// in the carrier's own object visit. The blast runs outside any damage
     /// transaction ([`apply_area_damage`]). Returns whether a bridge changed.
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn bomb_fuse_step(
         &mut self,
         carrier: u64,
@@ -1223,34 +1223,6 @@ pub fn bomb_detonate_action(
 }
 
 impl Simulation {
-    /// The DETONATE arm of `EventClass::Execute @ 0x004C6CB0`
-    /// (`0x004C7823..0x004C7850`): the event's object as a Techno
-    /// (`TargetClass::As_Techno`) drops its planning tokens
-    /// (`TechnoClass::ClearPlanningTokens`, [`Self::planning_detach_actor`]),
-    /// then its bomb, if any, goes off ([`Self::bomb_detonate`]). The event's
-    /// house and the carrier's owner are not asked here; online, the VERA
-    /// network gate (`network_command_actor_foreign`) has already refused
-    /// another House's bomb. Answers whether a bomb went off.
-    pub(crate) fn execute_detonate_event(
-        &mut self,
-        carrier: u64,
-        rules: &RuleSet,
-        overlay_registry: Option<&OverlayTypeRegistry>,
-        frame_effects: &mut FrameEffects<'_>,
-    ) -> bool {
-        // Every entity in the store is a Techno.
-        let Some(entity) = self.substrate.entities.get(carrier) else {
-            return false;
-        };
-        let armed = self.bombs.has_bomb(carrier);
-        self.planning_detach_actor(carrier);
-        if !armed {
-            return false;
-        }
-        self.bomb_detonate(carrier, rules, overlay_registry, frame_effects);
-        true
-    }
-
     /// `BombClass::Detonate @ 0x00438720` outside any damage transaction
     /// ([`apply_area_damage`]): the fuse, a player's DETONATE event and
     /// Ares's sale detonation. Returns whether a bridge changed.
@@ -1462,7 +1434,7 @@ impl BombBlast {
 #[path = "bomb_tests.rs"]
 mod tests;
 
-/// [`Bomb::ares_clock_frame`] of a bomb started at `start_frame`.
+/// `Bomb::ares_clock_frame` of a bomb started at `start_frame`.
 fn ares_clock_frame(
     start_frame: i32,
     death_bomb: bool,

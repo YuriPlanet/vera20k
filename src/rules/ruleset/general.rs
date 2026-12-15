@@ -5,6 +5,7 @@ use crate::rules::ini_parser::{IniFile, IniSection};
 use crate::rules::jumpjet_params::{JumpjetDefaults, JumpjetParams};
 use crate::rules::object_type::AircraftEdgeMode;
 use crate::rules::phobos_switch::phobos_read;
+use crate::rules::targeting_delay::{TargetingDelayGlobals, TargetingDelayKind};
 use crate::util::fixed_math::SimFixed;
 use crate::util::native_random::unit_draw_threshold;
 use crate::util::native_x87::{NativeF32Bits, NativeF64Bits};
@@ -1031,6 +1032,11 @@ pub struct GeneralRules {
     /// shot before a unit's idle turret returns (`0x00736B45`) and before a
     /// Gattling building's idle decay starts (`0x0043FEE9`), each plus 5.
     pub guard_area_targeting_delay: i32,
+    /// Phobos' per-side and per-type targeting cadence: the six
+    /// `AI*`/`Player*` delay keys and the two `DistributeTargetingFrame`
+    /// switches (`crate::rules::targeting_delay`). Unset keys keep the stock
+    /// `NormalTargetingDelay=`/`GuardAreaTargetingDelay=` values above.
+    pub targeting_delays: TargetingDelayGlobals,
     /// SFX played when the first occupant enters a CanBeOccupied building.
     /// Parsed from [AudioVisual] BuildingGarrisonedSound (typically "BuildingGarrisoned").
     /// None = no sound configured. Resolved at app layer to a sound.ini entry.
@@ -2700,6 +2706,7 @@ impl Default for GeneralRules {
             normal_targeting_delay: 27,
             dead_bodies: Vec::new(),
             guard_area_targeting_delay: 36,
+            targeting_delays: TargetingDelayGlobals::default(),
             building_garrisoned_sound: None,
             building_abandoned_sound: None,
             sell_sound: None,
@@ -3090,6 +3097,29 @@ fn read_anim_name(section: &IniSection, key: &str, default: &Option<String>) -> 
 }
 
 impl GeneralRules {
+    /// The stock cadence a passive scan re-arms its timer with: Area Guard uses
+    /// `GuardAreaTargetingDelay=`, everything else (an attack-mover included,
+    /// whose Phobos key falls back here) `NormalTargetingDelay=`.
+    pub const fn native_targeting_delay(&self, kind: TargetingDelayKind) -> i32 {
+        match kind {
+            TargetingDelayKind::GuardArea => self.guard_area_targeting_delay,
+            TargetingDelayKind::Normal | TargetingDelayKind::AttackMove => {
+                self.normal_targeting_delay
+            }
+        }
+    }
+
+    /// The cadence `kind` re-arms with for a human or computer owner: the
+    /// Phobos per-side key when set, else the stock value. Phobos'
+    /// `TechnoClass_TargetAndEstimateDamage_TargetingDelay` hook at `0x70982C`
+    /// makes this choice before it adds the `RandomRanged(0, 2)` draw.
+    pub fn targeting_delay(&self, kind: TargetingDelayKind, human: bool) -> i32 {
+        self.targeting_delays
+            .delays
+            .delay(kind, human)
+            .unwrap_or_else(|| self.native_targeting_delay(kind))
+    }
+
     /// Phobos `[AudioVisual] ConditionYellow.Terrain=`, falling back to the
     /// stock `ConditionYellow`.
     pub fn condition_yellow_terrain(&self) -> f64 {
@@ -3769,6 +3799,10 @@ impl GeneralRules {
                 "GuardAreaTargetingDelay",
                 defaults.guard_area_targeting_delay,
             ),
+            // Phobos `RulesExt::ExtData::LoadFromINIFile` reads the six
+            // `AI*`/`Player*` delays and the two distribution switches from
+            // `[General]`; each key's presence is a Phobos input.
+            targeting_delays: phobos_read(|| TargetingDelayGlobals::read(general)),
             veteran_sight: general.read_double("VeteranSight", defaults.veteran_sight),
             veteran_combat: general.read_double("VeteranCombat", defaults.veteran_combat),
             veteran_speed: general.read_double("VeteranSpeed", defaults.veteran_speed),

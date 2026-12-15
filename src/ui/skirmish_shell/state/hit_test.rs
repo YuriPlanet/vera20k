@@ -90,6 +90,10 @@ pub fn status_help_key_for_hover(target: SkirmishHoverTarget) -> Option<&'static
             id: id @ SkirmishComboId::Color(_),
             item,
         } => status_help_key_for_color_item(item).or_else(|| status_help_key_for_combo(id)),
+        SkirmishHoverTarget::ComboItem {
+            id: SkirmishComboId::ProfileMenu,
+            item: SkirmishComboItem::CustomizeProfiles,
+        } => Some("VERA:ProfilesHelp"),
         SkirmishHoverTarget::ComboItem { id, .. } => status_help_key_for_combo(id),
     }
 }

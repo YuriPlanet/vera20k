@@ -352,8 +352,17 @@ mod tests {
             (draws[8] == 0).then_some("JOSH")
         );
         assert_eq!(made_up.crew(MadeUpCrew::Soviet, Some("E1")), Some("E1"));
+        assert_eq!(made_up.crew(MadeUpCrew::Third, Some("E1")), Some("E1"));
         assert_eq!(made_up.deploy_dir(), draws[19]);
         assert_eq!(made_up.gravity(6), 6 + draws[20]);
+        assert_eq!(
+            made_up.player_flag(MadeUpPlayerFlag::AutoCrush),
+            draws[22] == 0
+        );
+        assert_eq!(
+            made_up.player_flag(MadeUpPlayerFlag::ReturnFire),
+            draws[23] == 0
+        );
         assert_eq!(
             made_up.player_flag(MadeUpPlayerFlag::Scatter),
             draws[24] == 0

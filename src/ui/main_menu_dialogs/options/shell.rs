@@ -20,6 +20,7 @@ use vera20k_gui::{
 };
 
 use crate::i18n::tr;
+use crate::util::play_profiles::{BattleElement, MenuPlan, OptionsControlKey, SystemElement};
 use crate::ui::shell::descriptor::DialogResourceId;
 use crate::ui::shell::geom::ShellAlign;
 use crate::ui::shell::geom::{
@@ -218,17 +219,49 @@ pub const OPTIONS_PAGE: MenuPageSpec = MenuPageSpec {
     .returning(0x05CB),
 };
 
+/// Whether the `Mods` button appears above `Main Menu` on `LauncherMain`:
+/// always on `Full` (on platforms with mods), and on `Simple` only when a mod
+/// is installed or active.
+pub const fn show_mods_button(plan: MenuPlan, has_mods: bool) -> bool {
+    HAS_MODS && (plan.level().is_full() || has_mods)
+}
+
 /// The launcher page's slide column: its top buttons, and whether a button
 /// stands on the tile above Back. None for a page the launcher reaches only
 /// through the older column.
 pub fn launcher_slide_column(category: Category) -> Option<(u32, bool)> {
+    launcher_slide_column_for(category, MenuPlan::full(), true)
+}
+
+/// Same as [`launcher_slide_column`], reflecting the active [`MenuPlan`]'s
+/// visible right-rail subpages (`Keyboard`, visible optional subpages, `Profiles`)
+/// and whether `Mods` stands above `Main Menu`.
+pub fn launcher_slide_column_for(
+    category: Category,
+    plan: MenuPlan,
+    has_mods: bool,
+) -> Option<(u32, bool)> {
     match category {
-        Category::LauncherMain => Some((6, HAS_MODS)),
+        Category::LauncherMain => Some((
+            2 + plan.optional_options_subpage_count(),
+            show_mods_button(plan, has_mods),
+        )),
         Category::Enhancements
         | Category::Experimental
         | Category::Extensions
         | Category::General => Some((0, false)),
         _ => None,
+    }
+}
+
+/// Whether `category` is reachable from Main Menu → Options under `plan`.
+pub const fn launcher_category_visible(category: Category, plan: MenuPlan) -> bool {
+    match category {
+        Category::Enhancements => plan.shows_option(OptionsControlKey::EnhancementsPage),
+        Category::Experimental => plan.shows_option(OptionsControlKey::ExperimentalPage),
+        Category::Extensions => plan.shows_option(OptionsControlKey::ExtensionsPage),
+        Category::General => plan.shows_general_page(),
+        _ => true,
     }
 }
 
@@ -285,7 +318,10 @@ const IN_GAME_FIRST_ROW_UNDER_FF_GROUP: i32 = IN_GAME_FIRST_ROW + 80;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum OptionsSurface {
     Launcher,
-    InGame(PauseMenuTemplate),
+    InGame {
+        template: PauseMenuTemplate,
+        simple_tabs: bool,
+    },
     /// The settings area above the Esc menu's footer, in device pixels.
     EscMenu(RectPx),
 }
@@ -442,12 +478,23 @@ impl LauncherOptionsLayout {
     /// `RETAIL_SCALE`, or fitted where the panel is too short for the
     /// column ([`retail_column_fits`]).
     pub fn new(width: i32, height: i32, category: Category) -> Self {
+        Self::new_with_plan(width, height, category, MenuPlan::full(), true)
+    }
+
+    /// Same as [`Self::new`], applying the active [`MenuPlan`] and mod state.
+    pub fn new_with_plan(
+        width: i32,
+        height: i32,
+        category: Category,
+        plan: MenuPlan,
+        has_mods: bool,
+    ) -> Self {
         let scale = if retail_column_fits(width, height) {
             crate::ui::shell::geom::RETAIL_SCALE
         } else {
             crate::ui::shell::geom::shell_scale(width, height)
         };
-        Self::build(width, height, scale, category)
+        Self::build(width, height, scale, category, plan, has_mods)
     }
 
     /// VERA's wide launcher page (`[VERA] WideMainMenu=`): the right panel at
@@ -457,7 +504,18 @@ impl LauncherOptionsLayout {
     /// panel moves. All four pages go wide together. None in a window that
     /// cannot hold the columns, and for a page the launcher does not show.
     pub fn wide(width: i32, height: i32, category: Category) -> Option<Self> {
-        launcher_slide_column(category)?;
+        Self::wide_with_plan(width, height, category, MenuPlan::full(), true)
+    }
+
+    /// Same as [`Self::wide`], applying the active [`MenuPlan`] and mod state.
+    pub fn wide_with_plan(
+        width: i32,
+        height: i32,
+        category: Category,
+        plan: MenuPlan,
+        has_mods: bool,
+    ) -> Option<Self> {
+        launcher_slide_column_for(category, plan, has_mods)?;
         let scale = crate::ui::shell::geom::shell_scale(width, height).anchored_right();
         let docked = scale.dialog_rect().x;
         let spare = (docked as f32 / scale.factor()).floor() as i32;
@@ -468,9 +526,14 @@ impl LauncherOptionsLayout {
             _ => -(spare / 2),
         };
         let panel = menu_page::compute_layout_on(&OPTIONS_PAGE, scale);
-        let controls = launcher_pages::controls(category, &panel, Some(&columns), |rect| {
-            scale.scale_rect(rect.translate(dx, 0))
-        })?;
+        let controls = launcher_pages::controls(
+            category,
+            &panel,
+            Some(&columns),
+            plan,
+            has_mods,
+            |rect| scale.scale_rect(rect.translate(dx, 0)),
+        )?;
         let size = (width.max(0) as u32, height.max(0) as u32);
         Some(Self {
             category,
@@ -506,11 +569,29 @@ impl LauncherOptionsLayout {
 
     /// The same dialog scaled to fit the window.
     pub fn responsive(width: i32, height: i32, category: Category) -> Self {
-        let scale = crate::ui::shell::geom::shell_scale(width, height);
-        Self::build(width, height, scale, category)
+        Self::responsive_with_plan(width, height, category, MenuPlan::full(), true)
     }
 
-    fn build(width: i32, height: i32, scale: ShellScale, category: Category) -> Self {
+    /// Same as [`Self::responsive`], applying the active [`MenuPlan`] and mod state.
+    pub fn responsive_with_plan(
+        width: i32,
+        height: i32,
+        category: Category,
+        plan: MenuPlan,
+        has_mods: bool,
+    ) -> Self {
+        let scale = crate::ui::shell::geom::shell_scale(width, height);
+        Self::build(width, height, scale, category, plan, has_mods)
+    }
+
+    fn build(
+        width: i32,
+        height: i32,
+        scale: ShellScale,
+        category: Category,
+        plan: MenuPlan,
+        has_mods: bool,
+    ) -> Self {
         // The scale centres a scaled page itself, so it takes no centring
         // offset of its own and every authored rect goes through the one scale.
         let stretch = !scale.is_unscaled();
@@ -526,7 +607,7 @@ impl LauncherOptionsLayout {
         } else {
             menu_page::compute_layout(&OPTIONS_PAGE, width as u32, height as u32)
         };
-        if let Some(controls) = launcher_pages::controls(category, &panel, None, px) {
+        if let Some(controls) = launcher_pages::controls(category, &panel, None, plan, has_mods, px) {
             let size = (width.max(0) as u32, height.max(0) as u32);
             return Self {
                 category,
@@ -589,11 +670,21 @@ impl LauncherOptionsLayout {
         }
     }
 
-    /// Local settings share Game Controls' navigation. Network settings keep
-    /// the category column and put the child dialogs on their respective pages.
+    /// Local settings and Simple-mode pause tabs share Game Controls' navigation.
+    /// Full network settings keep the category column and put the child dialogs
+    /// on their respective pages.
     fn has_match_tabs(&self) -> bool {
         self.category == Category::GameControls
-            || self.surface == OptionsSurface::InGame(PauseMenuTemplate::Offline)
+            || matches!(
+                self.surface,
+                OptionsSurface::InGame {
+                    template: PauseMenuTemplate::Offline,
+                    ..
+                } | OptionsSurface::InGame {
+                    simple_tabs: true,
+                    ..
+                }
+            )
     }
 
     pub fn button_on_page(&self, button: LauncherButton) -> bool {
@@ -628,7 +719,7 @@ impl LauncherOptionsLayout {
     /// settings, with Back pinned to the bottom. On the Game Options page,
     /// allow room for Internet controls where the relay does not own speed.
     pub fn in_game(
-        (width, height): (i32, i32),
+        size: (i32, i32),
         column: &[RectPx],
         category: Category,
         template: PauseMenuTemplate,
@@ -636,15 +727,56 @@ impl LauncherOptionsLayout {
         game_speed: bool,
         window: (u32, u32),
     ) -> Self {
+        Self::in_game_with_plan(
+            size,
+            column,
+            category,
+            template,
+            ff_group,
+            game_speed,
+            window,
+            MenuPlan::full(),
+        )
+    }
+
+    /// Same as [`Self::in_game`], applying `plan` so Simple mode keeps the
+    /// uncluttered retail pause menu (Game Controls, Sound, Keyboard, Back;
+    /// plus Android Controls).
+    #[allow(clippy::too_many_arguments)]
+    pub fn in_game_with_plan(
+        (width, height): (i32, i32),
+        column: &[RectPx],
+        category: Category,
+        template: PauseMenuTemplate,
+        ff_group: bool,
+        game_speed: bool,
+        window: (u32, u32),
+        plan: MenuPlan,
+    ) -> Self {
         let nothing = RectPx::new(0, 0, 0, 0);
         let px = |rect: RectPx| in_game_shell::ordinary_child_rect(rect, width, height);
+        let simple_tabs = !plan.shows_battle(BattleElement::SettingsTabs);
         let mut controls = Vec::new();
         if let Some((&back, rows)) = column.split_last() {
+            let mut simple_links = Vec::with_capacity(4);
+            simple_links.push(LauncherButton::InGameSound);
+            simple_links.push(LauncherButton::InGameKeyboard);
+            // Non-relay Internet matches host the Connection (latency fudge) and
+            // Internet speed sliders on Gameplay, so keep that tab reachable in Simple.
+            if ff_group {
+                simple_links.push(LauncherButton::Category(Category::Gameplay));
+            }
+            #[cfg(target_os = "android")]
+            simple_links.push(LauncherButton::Category(Category::Controls));
             let categories = Category::ALL.map(LauncherButton::Category);
-            let links: &[LauncherButton] = match (template, category) {
-                (PauseMenuTemplate::Offline, _) => &MATCH_TABS,
-                (_, Category::GameControls) => &MATCH_TABS[..5],
-                _ => &categories,
+            let links: &[LauncherButton] = if simple_tabs {
+                &simple_links
+            } else {
+                match (template, category) {
+                    (PauseMenuTemplate::Offline, _) => &MATCH_TABS,
+                    (_, Category::GameControls) => &MATCH_TABS[..5],
+                    _ => &categories,
+                }
             };
             for (&button, &rect) in links.iter().zip(rows) {
                 controls.push((Control::Button(button), rect));
@@ -661,7 +793,10 @@ impl LauncherOptionsLayout {
             screen: window,
             battle_frame: window,
             density_percent: 100,
-            surface: OptionsSurface::InGame(template),
+            surface: OptionsSurface::InGame {
+                template,
+                simple_tabs,
+            },
         };
         let controls = &mut layout.controls;
         if category == Category::GameControls {
@@ -690,9 +825,19 @@ impl LauncherOptionsLayout {
             })
             .collect();
         let end = page_rows(controls, &settings, first_row, px);
-        let action = page_button(category, end, px);
+        let show_page_button = match category {
+            Category::General => plan.shows_system(SystemElement::CheckForUpdates),
+            Category::Interface => plan.shows_battle(BattleElement::EditLayout),
+            _ => true,
+        };
+        let action = show_page_button
+            .then(|| page_button(category, end, px))
+            .flatten();
         controls.extend(action);
-        if category == Category::Display && HAS_SET_WINDOW_SIZE {
+        if category == Category::Display
+            && HAS_SET_WINDOW_SIZE
+            && plan.shows_system(SystemElement::SetWindowSize)
+        {
             // Reserve a second column beside Zoom even at 640x480.
             let caption = Control::Label(PageLabel::Localized(SET_WINDOW_SIZE_LABEL));
             controls.push((caption, px(dlu_rect(230, first_row, 130, 10))));
@@ -702,8 +847,10 @@ impl LauncherOptionsLayout {
             ));
         }
         // The experimental features' page, beside Check for Updates.
-        if category == Category::General {
-            let x = ROW_X + 90 * i32::from(HAS_CHECK_FOR_UPDATES);
+        if category == Category::General && plan.shows_battle(BattleElement::ExperimentalLink) {
+            let has_updates =
+                HAS_CHECK_FOR_UPDATES && plan.shows_system(SystemElement::CheckForUpdates);
+            let x = ROW_X + 90 * i32::from(has_updates);
             let link = Control::Button(LauncherButton::InGameExperimental);
             controls.push((link, px(dlu_rect(x, end + 6, 83, 15))));
         }
@@ -725,6 +872,10 @@ impl LauncherOptionsLayout {
                     controls.push((Control::Setting(mix), px(dlu_rect(230, mix_row, 120, 10))));
                 }
             }
+            return layout;
+        }
+        // Simple-mode tabs already place Sound and Keyboard on the rail.
+        if simple_tabs {
             return layout;
         }
         let shortcut = match category {
@@ -752,21 +903,35 @@ impl LauncherOptionsLayout {
         scale: ShellScale,
         text_width: impl Fn(&str) -> u32,
     ) -> Self {
+        Self::esc_menu_with_plan(width, height, scale, MenuPlan::full(), text_width)
+    }
+
+    /// Same as [`Self::esc_menu`], applying `plan` so Simple hides
+    /// `Performance Stats` and `Set Window Size` until enabled.
+    pub fn esc_menu_with_plan(
+        width: i32,
+        height: i32,
+        scale: ShellScale,
+        plan: MenuPlan,
+        text_width: impl Fn(&str) -> u32,
+    ) -> Self {
         use LauncherCheckboxId::{FullScreen, PerformanceStats};
         let modal = template_on(FOOTER_TEMPLATE, width, height, scale);
         let dialog = scale.base_rect(modal.dialog);
         let action = scale.base_rect(modal.button(0));
         let inset = action.x - dialog.x;
         let available = dialog.w - 2 * inset;
-        let rows = [
-            Setting::Checkbox(FullScreen),
-            Setting::Checkbox(PerformanceStats),
-            Setting::List(LauncherComboId::Language),
-        ];
+        let mut rows = vec![Setting::Checkbox(FullScreen)];
+        if plan.shows_system(SystemElement::PerformanceStats) {
+            rows.push(Setting::Checkbox(PerformanceStats));
+        }
+        rows.push(Setting::List(LauncherComboId::Language));
+        let show_window_size =
+            HAS_SET_WINDOW_SIZE && plan.shows_system(SystemElement::SetWindowSize);
         let captions = rows
+            .iter()
             .map(|setting| setting.text().0)
-            .into_iter()
-            .chain(HAS_SET_WINDOW_SIZE.then_some(SET_WINDOW_SIZE_LABEL))
+            .chain(show_window_size.then_some(SET_WINDOW_SIZE_LABEL))
             .collect::<Vec<_>>();
         // Place the controls beside the longest caption in the active language.
         // A long translation can borrow space from the list down to the button's width.
@@ -801,13 +966,17 @@ impl LauncherOptionsLayout {
                 (label, cell(row, body.x, offset, 17))
             })
             .collect();
-        for (row, setting) in rows.into_iter().enumerate() {
-            let h = if row == 2 { COMBO_FACE_H } else { 18 };
+        for (row, &setting) in rows.iter().enumerate() {
+            let h = if matches!(setting, Setting::List(_)) {
+                COMBO_FACE_H
+            } else {
+                18
+            };
             controls.push((Control::Setting(setting), cell(row, value_x, control_w, h)));
         }
-        if HAS_SET_WINDOW_SIZE {
+        if show_window_size {
             let button = Control::Button(LauncherButton::SetWindowSize);
-            controls.push((button, cell(3, value_x, action.w, action.h)));
+            controls.push((button, cell(rows.len(), value_x, action.w, action.h)));
         }
         let nothing = RectPx::new(0, 0, 0, 0);
         let size = (width.max(0) as u32, height.max(0) as u32);
@@ -1284,6 +1453,12 @@ impl OptionsDialogState {
                 |scale| scale.label(),
                 E::LeftSupportPowerScaleSelected,
             ),
+            LauncherComboId::Copilot => LauncherList::new(
+                self.copilot_choices(),
+                &self.copilot().to_owned(),
+                |file| self.copilot_label(file),
+                E::CopilotSelected,
+            ),
         }
     }
 
@@ -1316,7 +1491,7 @@ impl OptionsDialogState {
             Control::Setting(setting) => return Some(setting.text().1),
             Control::Button(id) => id,
         };
-        let in_game = matches!(layout.surface, OptionsSurface::InGame(_));
+        let in_game = matches!(layout.surface, OptionsSurface::InGame { .. });
         Some(match id {
             LauncherButton::Category(category) => return category.help(),
             LauncherButton::InGameBack if self.category == Category::GameControls => {
@@ -1916,18 +2091,21 @@ mod tests {
 
     #[test]
     fn launcher_extensions_align_each_group_and_keep_dropdowns_clear() {
-        use LauncherComboId::{Ares, HdLook, Kratos, Npatch, Phobos};
+        use LauncherComboId::{Ares, Copilot, HdLook, Kratos, Npatch, Phobos};
 
         for (w, h) in [(800, 600), (1920, 1080)] {
             let layout = LauncherOptionsLayout::responsive(w, h, Category::Extensions);
-            let [ares, kratos, npatch, phobos, hd] =
-                [Ares, Kratos, Npatch, Phobos, HdLook].map(|id| layout.combo_rect(id).unwrap());
+            let [ares, kratos, npatch, phobos, copilot, hd] =
+                [Ares, Kratos, Npatch, Phobos, Copilot, HdLook]
+                    .map(|id| layout.combo_rect(id).unwrap());
             assert_eq!((ares.x, ares.w), (npatch.x, npatch.w));
             assert_eq!((npatch.x, npatch.w), (phobos.x, phobos.w));
+            assert_eq!((phobos.x, phobos.w), (copilot.x, copilot.w));
             assert_eq!((kratos.x, kratos.w), (hd.x, hd.w));
             assert_eq!((ares.y, ares.w), (kratos.y, kratos.w));
             assert!(ares.x + ares.w < kratos.x && ares.y + ares.h < npatch.y);
             assert!(npatch.y + npatch.h < phobos.y);
+            assert!(phobos.y + phobos.h < copilot.y);
             let checks: Vec<_> = layout
                 .settings()
                 .filter_map(|(setting, rect)| match setting {
@@ -1937,13 +2115,13 @@ mod tests {
                 .collect();
             assert_eq!(
                 checks.len(),
-                5 + 4 * usize::from(cfg!(target_os = "android"))
+                6 + 4 * usize::from(cfg!(target_os = "android"))
             );
             for (id, rect) in checks {
                 #[cfg(target_os = "android")]
                 if id == LauncherCheckboxId::ClassicTouch {
-                    assert_eq!(rect.x, phobos.x);
-                    assert!(rect.y >= phobos.y + phobos.h);
+                    assert_eq!(rect.x, copilot.x);
+                    assert!(rect.y >= copilot.y + copilot.h);
                     assert!(disjoint(
                         rect,
                         button(&layout, LauncherButton::ResetPlacementOffset)
@@ -1963,11 +2141,16 @@ mod tests {
                 (Kratos, kratos),
                 (Npatch, npatch),
                 (Phobos, phobos),
+                (Copilot, copilot),
                 (HdLook, hd),
             ] {
                 let mut dialog = state();
                 dialog.select_category(Category::Extensions);
                 dialog.values.hd_look_available = true;
+                dialog.set_copilots(
+                    vec!["autoplay_copilot.wasm".to_owned()],
+                    "autoplay_copilot.wasm".to_owned(),
+                );
                 dialog.shell_mouse_down(face.x + face.w / 2, face.y + face.h / 2, &layout);
                 let popup = dialog.shell_popup(&layout).unwrap();
                 assert_eq!(popup.combo, id);
@@ -2807,6 +2990,371 @@ mod tests {
         assert_eq!(
             launcher_slide_column(Category::LauncherMain),
             Some((top_count, has_mods))
+        );
+    }
+
+    #[test]
+    fn menu_plan_streamlines_options_pause_and_esc_menus() {
+        use crate::util::play_profiles::{FeatureGroup, UiElement};
+
+        let simple = MenuPlan::simple();
+        for (layout, has_mods) in [
+            (
+                LauncherOptionsLayout::responsive_with_plan(
+                    800,
+                    600,
+                    Category::LauncherMain,
+                    simple,
+                    false,
+                ),
+                false,
+            ),
+            (
+                LauncherOptionsLayout::wide_with_plan(
+                    1920,
+                    1080,
+                    Category::LauncherMain,
+                    simple,
+                    true,
+                )
+                .expect("wide layout at 1920x1080"),
+                true,
+            ),
+        ] {
+            // Simple rail keeps only Keyboard + Profiles (+ Mods when installed) + Back.
+            let kb = layout
+                .button_rect(LauncherButton::Exit(LauncherParentResult::Keyboard))
+                .expect("Keyboard");
+            let profiles = layout
+                .button_rect(LauncherButton::Exit(LauncherParentResult::Profiles))
+                .expect("Profiles");
+            assert!(kb.y < profiles.y);
+            assert!(layout
+                .button_rect(LauncherButton::Category(Category::General))
+                .is_none());
+            assert!(layout
+                .button_rect(LauncherButton::Category(Category::Enhancements))
+                .is_none());
+            assert!(layout
+                .button_rect(LauncherButton::Category(Category::Experimental))
+                .is_none());
+            assert!(layout
+                .button_rect(LauncherButton::Category(Category::Extensions))
+                .is_none());
+            assert_eq!(
+                layout
+                    .button_rect(LauncherButton::Exit(LauncherParentResult::Mods))
+                    .is_some(),
+                HAS_MODS && has_mods
+            );
+            assert_eq!(
+                launcher_slide_column_for(Category::LauncherMain, simple, has_mods),
+                Some((2, HAS_MODS && has_mods))
+            );
+            // Language sits right on LauncherMain, ShowAllVeraOptions is always present,
+            // and hardware/enhancement extras stay hidden in Simple.
+            assert!(layout.combo_rect(LauncherComboId::Language).is_some());
+            assert!(layout.combo_rect(LauncherComboId::Display).is_none());
+            assert!(layout.combo_rect(LauncherComboId::GraphicsApi).is_none());
+            assert!(layout.combo_rect(LauncherComboId::AudioOutput).is_none());
+            assert!(layout.checkbox_rect(LauncherCheckboxId::VSync).is_none());
+            assert!(layout.checkbox_rect(LauncherCheckboxId::LockCursor).is_none());
+            assert!(layout.checkbox_rect(LauncherCheckboxId::OriginalShape).is_none());
+            assert!(layout
+                .checkbox_rect(LauncherCheckboxId::RenderInterpolation)
+                .is_none());
+            assert!(layout.checkbox_rect(LauncherCheckboxId::ShiftQueue).is_none());
+            assert!(layout
+                .checkbox_rect(LauncherCheckboxId::BuildingProductionQueue)
+                .is_none());
+            assert!(layout
+                .checkbox_rect(LauncherCheckboxId::ShowAllVeraOptions)
+                .is_some());
+            assert!(layout.checkbox_rect(LauncherCheckboxId::FullScreen).is_some());
+            assert!(layout.checkbox_rect(LauncherCheckboxId::Tooltips).is_some());
+            assert!(layout.trackbar_rect(LauncherTrackbarId::Difficulty).is_some());
+        }
+
+        // Full restores Display, Audio Output, General/Enhancements/Experimental/Extensions,
+        // and keeps ShowAllVeraOptions in the same slot on 4:3.
+        let simple_43 = LauncherOptionsLayout::responsive_with_plan(
+            800,
+            600,
+            Category::LauncherMain,
+            simple,
+            false,
+        );
+        let full_43 = LauncherOptionsLayout::responsive_with_plan(
+            800,
+            600,
+            Category::LauncherMain,
+            MenuPlan::full(),
+            false,
+        );
+        assert_eq!(
+            simple_43.checkbox_rect(LauncherCheckboxId::ShowAllVeraOptions),
+            full_43.checkbox_rect(LauncherCheckboxId::ShowAllVeraOptions),
+            "Show all VERA options must stay in the exact same slot across Simple and Full"
+        );
+        assert!(full_43.combo_rect(LauncherComboId::Language).is_none());
+        assert_eq!(
+            full_43.combo_rect(LauncherComboId::Display).is_some(),
+            crate::ui::main_menu_dialogs::options::HAS_VSYNC
+        );
+        assert_eq!(
+            full_43.combo_rect(LauncherComboId::AudioOutput).is_some(),
+            crate::ui::main_menu_dialogs::options::HAS_AUDIO_OUTPUT
+        );
+        assert!(full_43
+            .button_rect(LauncherButton::Category(Category::General))
+            .is_some());
+        assert_eq!(
+            full_43
+                .button_rect(LauncherButton::Exit(LauncherParentResult::Mods))
+                .is_some(),
+            HAS_MODS
+        );
+        assert_eq!(
+            launcher_slide_column_for(Category::LauncherMain, MenuPlan::full(), false),
+            Some((6, HAS_MODS))
+        );
+
+        // Pinning only System::DisplayDevice on Simple moves Language off LauncherMain
+        // and surfaces General on the rail so Language stays reachable.
+        let display_only =
+            MenuPlan::simple().with_element(UiElement::System(SystemElement::DisplayDevice));
+        let display_main = LauncherOptionsLayout::responsive_with_plan(
+            800,
+            600,
+            Category::LauncherMain,
+            display_only,
+            false,
+        );
+        assert!(display_main.combo_rect(LauncherComboId::Language).is_none());
+        assert!(display_main
+            .button_rect(LauncherButton::Category(Category::General))
+            .is_some());
+        let display_general = LauncherOptionsLayout::responsive_with_plan(
+            800,
+            600,
+            Category::General,
+            display_only,
+            false,
+        );
+        assert!(display_general.combo_rect(LauncherComboId::Language).is_some());
+        assert!(display_general
+            .button_rect(LauncherButton::CheckForUpdates)
+            .is_none());
+
+        // Pinning RenderInterpolation on Simple stays clear of Language, GraphicsApi, and Gameplay.
+        let interp_only =
+            MenuPlan::simple().with_element(UiElement::Options(OptionsControlKey::RenderInterpolation));
+        let interp_with_gfx = interp_only.with_group(FeatureGroup::System);
+        for plan in [interp_only, interp_with_gfx] {
+            for layout in [
+                LauncherOptionsLayout::responsive_with_plan(
+                    800,
+                    600,
+                    Category::LauncherMain,
+                    plan,
+                    false,
+                ),
+                LauncherOptionsLayout::new_with_plan(
+                    640,
+                    480,
+                    Category::LauncherMain,
+                    plan,
+                    false,
+                ),
+                LauncherOptionsLayout::wide_with_plan(
+                    1920,
+                    1080,
+                    Category::LauncherMain,
+                    plan,
+                    false,
+                )
+                .expect("wide 1920x1080"),
+            ] {
+                let interp = layout
+                    .checkbox_rect(LauncherCheckboxId::RenderInterpolation)
+                    .expect("RenderInterpolation");
+                for obstacle in [
+                    layout.combo_rect(LauncherComboId::Language),
+                    layout.combo_rect(LauncherComboId::Display),
+                    layout.combo_rect(LauncherComboId::GraphicsApi),
+                ]
+                .into_iter()
+                .flatten()
+                {
+                    assert!(
+                        interp.y >= obstacle.y + obstacle.h
+                            || interp.y + interp.h <= obstacle.y
+                            || interp.x + interp.w <= obstacle.x
+                            || interp.x >= obstacle.x + obstacle.w,
+                        "RenderInterpolation {interp:?} must not overlap {obstacle:?}"
+                    );
+                }
+                let gameplay_heading = layout
+                    .rect(Control::Label(PageLabel::Section(Category::Gameplay)))
+                    .expect("Gameplay section heading");
+                if !layout.is_wide() {
+                    assert!(
+                        interp.y + interp.h <= gameplay_heading.y,
+                        "RenderInterpolation {interp:?} must stay above Gameplay heading {gameplay_heading:?}"
+                    );
+                }
+            }
+        }
+
+        // ShowAllVeraOptions stays at the exact same rect between Simple and Full on both 4:3 and Wide.
+        let main_43_simple =
+            LauncherOptionsLayout::new_with_plan(800, 600, Category::LauncherMain, simple, false);
+        let main_43_full = LauncherOptionsLayout::new_with_plan(
+            800,
+            600,
+            Category::LauncherMain,
+            MenuPlan::full(),
+            false,
+        );
+        assert_eq!(
+            main_43_simple.checkbox_rect(LauncherCheckboxId::ShowAllVeraOptions),
+            main_43_full.checkbox_rect(LauncherCheckboxId::ShowAllVeraOptions),
+        );
+        let main_wide_simple = LauncherOptionsLayout::wide_with_plan(
+            1920,
+            1080,
+            Category::LauncherMain,
+            simple,
+            false,
+        )
+        .expect("wide 1920x1080");
+        let main_wide_full = LauncherOptionsLayout::wide_with_plan(
+            1920,
+            1080,
+            Category::LauncherMain,
+            MenuPlan::full(),
+            false,
+        )
+        .expect("wide 1920x1080");
+        assert_eq!(
+            main_wide_simple.checkbox_rect(LauncherCheckboxId::ShowAllVeraOptions),
+            main_wide_full.checkbox_rect(LauncherCheckboxId::ShowAllVeraOptions),
+        );
+
+        // Simple in-game pause menu shows retail Sound + Keyboard (+ Android Controls) + Back only.
+        let menu = in_game_menu((800, 600), Category::GameControls, PauseMenuTemplate::Offline);
+        let pause_simple = LauncherOptionsLayout::in_game_with_plan(
+            (800, 600),
+            menu.page_column(),
+            Category::GameControls,
+            PauseMenuTemplate::Offline,
+            false,
+            true,
+            (800, 600),
+            simple,
+        );
+        assert!(pause_simple.button_rect(LauncherButton::InGameSound).is_some());
+        assert!(pause_simple.button_rect(LauncherButton::InGameKeyboard).is_some());
+        assert!(pause_simple.button_rect(LauncherButton::InGameBack).is_some());
+        assert!(pause_simple
+            .button_rect(LauncherButton::Category(Category::Display))
+            .is_none());
+        assert!(pause_simple
+            .button_rect(LauncherButton::Category(Category::Gameplay))
+            .is_none());
+        assert!(pause_simple
+            .button_rect(LauncherButton::Category(Category::General))
+            .is_none());
+        assert_eq!(
+            pause_simple
+                .button_rect(LauncherButton::Category(Category::Controls))
+                .is_some(),
+            cfg!(target_os = "android")
+        );
+
+        // Network Controls page in Simple mode keeps rail-style Sound/Keyboard with zero duplicates.
+        let net_menu = in_game_menu((800, 600), Category::Controls, PauseMenuTemplate::Network);
+        let net_controls_simple = LauncherOptionsLayout::in_game_with_plan(
+            (800, 600),
+            net_menu.page_column(),
+            Category::Controls,
+            PauseMenuTemplate::Network,
+            false,
+            false,
+            (800, 600),
+            simple,
+        );
+        assert!(!net_controls_simple.button_on_page(LauncherButton::InGameSound));
+        assert!(!net_controls_simple.button_on_page(LauncherButton::InGameKeyboard));
+        let kb_count = net_controls_simple
+            .controls
+            .iter()
+            .filter(|&&(c, _)| c == Control::Button(LauncherButton::InGameKeyboard))
+            .count();
+        assert_eq!(kb_count, 1);
+
+        // Non-relay Internet match keeps Gameplay reachable in Simple so Connection stays accessible;
+        // relay Internet match omits it.
+        let inet_menu = in_game_menu((800, 600), Category::GameControls, PauseMenuTemplate::Internet);
+        let inet_non_relay = LauncherOptionsLayout::in_game_with_plan(
+            (800, 600),
+            inet_menu.page_column(),
+            Category::GameControls,
+            PauseMenuTemplate::Internet,
+            true,
+            false,
+            (800, 600),
+            simple,
+        );
+        assert!(inet_non_relay
+            .button_rect(LauncherButton::Category(Category::Gameplay))
+            .is_some());
+        let inet_relay = LauncherOptionsLayout::in_game_with_plan(
+            (800, 600),
+            inet_menu.page_column(),
+            Category::GameControls,
+            PauseMenuTemplate::Internet,
+            false,
+            false,
+            (800, 600),
+            simple,
+        );
+        assert!(inet_relay
+            .button_rect(LauncherButton::Category(Category::Gameplay))
+            .is_none());
+
+        // Simple Esc menu shows Full Screen + Language only (hiding Performance Stats & Set Window Size).
+        let esc_simple = LauncherOptionsLayout::esc_menu_with_plan(
+            800,
+            600,
+            crate::ui::shell::geom::RETAIL_SCALE,
+            simple,
+            |s| s.len() as u32 * 8,
+        );
+        assert!(esc_simple.checkbox_rect(LauncherCheckboxId::FullScreen).is_some());
+        assert!(esc_simple.combo_rect(LauncherComboId::Language).is_some());
+        assert!(esc_simple
+            .checkbox_rect(LauncherCheckboxId::PerformanceStats)
+            .is_none());
+        assert!(esc_simple
+            .button_rect(LauncherButton::SetWindowSize)
+            .is_none());
+
+        let esc_full = LauncherOptionsLayout::esc_menu_with_plan(
+            800,
+            600,
+            crate::ui::shell::geom::RETAIL_SCALE,
+            MenuPlan::full(),
+            |s| s.len() as u32 * 8,
+        );
+        assert!(esc_full
+            .checkbox_rect(LauncherCheckboxId::PerformanceStats)
+            .is_some());
+        assert_eq!(
+            esc_full
+                .button_rect(LauncherButton::SetWindowSize)
+                .is_some(),
+            HAS_SET_WINDOW_SIZE
         );
     }
 

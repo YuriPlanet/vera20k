@@ -958,7 +958,6 @@ impl Simulation {
                 .is_some_and(|object| object.can_be_occupied)
         {
             Self::bomb_defuse(
-                &mut self.substrate,
                 &mut self.bombs,
                 &mut self.sound_events,
                 stable_id,

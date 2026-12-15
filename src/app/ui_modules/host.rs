@@ -18,6 +18,7 @@
 //! | `lookup` | `Notify` | [`crate::sim::ext_modules::notify_id`] |
 //! | `lookup` | `Hotkey` | [`LocalState::hotkey_id`] |
 //! | `lookup` | any other kind | [`super::reads::lookup`] |
+//! | `rules_get` | non-scenario merged rules | [`super::reads::rules_get`] |
 //! | `storage_*` | — | the source's [`Storage`] |
 
 use vera20k_gui::Gui;
@@ -302,6 +303,10 @@ impl ClientHost for FrameHost<'_, '_> {
                 Status::Refused
             }
         })
+    }
+
+    fn rules_get(&mut self, section: &str, key: &str) -> Result<(Option<String>, Status), Invalid> {
+        reads::rules_get(self.view, section, key)
     }
 }
 

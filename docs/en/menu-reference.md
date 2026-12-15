@@ -38,20 +38,21 @@ Launch
     │   │   ├─ Sliders: Game Speed (incl. 90 ticks/s and Unlimited), Credits (5000–10000, plus 30000 and 100000), Unit Count
     │   │   ├─ Checkboxes: Short Game, MCV Repacks, Crates Appear, Super Weapons, Build Off Ally
     │   │   │     【all of the above in [Skirmish]; the rows in SkirmishSetups.ini】
-    │   │   ├─ Quick Team Setup list: Team Starts, Team Colors, Balance teams, Players vs AI, AIs in 2/3/4 teams, No teams;
-    │   │   │     Bulk Seat Actions list: Fill with AI (Easy/Normal/Hard/random), Open closed seats, Remove all AI (VERA);
-    │   │   │     Profile list (`Profile: <active>`): quick-switch any [Play Profile](play-profiles.md) live or open **Customize Profiles…** (VERA)
+    │   │   ├─ Optional setup helpers (shown in `Full` mode or when enabled by a [Play Profile](play-profiles.md) `lobby-tools` group / pin):
+    │   │   │     Quick Team Setup list (Team Starts, Team Colors, Balance teams, Players vs AI, AIs in 2/3/4 teams, No teams),
+    │   │   │     Bulk Seat Actions list (Fill with AI, Open closed seats, Remove all AI),
+    │   │   │     Profile list (`Profile: <active>`), Setups button, and wide Switch Layout button;
+    │   │   │     row numbers appear when the player roster scrolls past 8 rows
     │   │   ├─ Map preview (click enlarges)
     │   │   ├─ Start Game / Back
-    │   │   ├─ Game Options box (controls shown and paginated per the active [Play Profile](play-profiles.md)): Bases, Fog of War,
-    │   │   │     Multi-Engineer, Harvester Truce【[Skirmish] Bases / FogOfWar / MultiEngineer / HarvesterTruce】,
-    │   │   │     No Harvester Auto-Attack【[Skirmish] NoHarvesterAutoAttack】, Terrain Deformation【[VERA] TerrainDeformation】,
+    │   │   ├─ Game Options button & popup (hidden in `Simple` mode unless a match rule differs from its reference or a [Play Profile](play-profiles.md) enables Skirmish rule groups/pins; all 17 controls in `Full` mode or **Skirmish Sandbox**):
+    │   │   │     Tech Level (1–10)【[Skirmish] TechLevel】, Bases, Fog of War, Multi-Engineer, Harvester Truce, No Harvester Auto-Attack
+    │   │   │     【[Skirmish] Bases / FogOfWar / MultiEngineer / HarvesterTruce / NoHarvesterAutoAttack】,
+    │   │   │     Superweapon Limit (Off, 2–20)【[VERA] SuperweaponLimit】 with a dedicated final **Superweapons** page for per-weapon limits,
     │   │   │     Upgrade Crate Limit (Off, 2–1024)【[Skirmish] UpgradeCrateLimit】, Extra Upgrade Crates【[Skirmish] ExtraUpgradeCrates】,
-    │   │   │     Allow cheat codes【[VERA] SkirmishCheats】, Fix Original Gameplay Bugs【[VERA] FixOriginalBugs】,
-    │   │   │     Unit Rebalance【[VERA] UnitRebalance】, VERA20K Pathfinding【[VERA] RetailPathfinding, inverted】, plus optional profile controls
-    │   │   │     (Tech Level (1–10)【[Skirmish] TechLevel】, Superweapon Limit (Off, 2–20)【[VERA] SuperweaponLimit】 with a dedicated final **Superweapons** page for per-weapon limits,
+    │   │   │     Terrain Deformation【[VERA] TerrainDeformation】, Allow cheat codes【[VERA] SkirmishCheats】,
+    │   │   │     Fix Original Gameplay Bugs【[VERA] FixOriginalBugs】, Unit Rebalance【[VERA] UnitRebalance】, VERA20K Pathfinding【[VERA] RetailPathfinding, inverted】,
     │   │   │     Original AI【[VERA] OriginalAI】, Building Production Queue【[VERA] BuildingProductionQueue】, Auto Repair【[VERA] AutoRepair】;
-    │   │   │     any control with a non-default live value is also surfaced automatically);
     │   │   │     Previous / Next page (or Left/Right/PageUp/PageDown/mouse wheel when multiple pages are active); click outside or press Esc/Enter to save and close
     │   │   └─ Choose Map
     │   │       ├─ Game type list (incl. Favorites and Online Maps on native builds), map list, search field, Add/Remove Favorite【MapFavorites.txt】
@@ -104,12 +105,12 @@ Launch
     │
     ├─ Movies & Credits: Sneak Peeks, Play Movies → movie list (Play Movie/Back), View Credits, Main Menu
     │
-    ├─ Options (6 pages, see the table below)
+    ├─ Options (governed by `Show all VERA options`【[VERA] MenuLevel=Simple|Full】 plus [Play Profile](play-profiles.md) menu overlays; `Simple` starts retail-clean with Visual Details, Zoom, Full Screen, **Language** on the main page, Difficulty, Tooltips, Target Lines, See Hidden Objects, Scroll Rate, `Show all VERA options`, 3 volumes, **Keyboard**, **Profiles**, **Mods** when a mod is installed/active, and **Main Menu**; `Full` reveals hardware/window controls and the **Enhancements**, **Experimental**, **Extensions**, and **General** subpages)
     │   ├─ Keyboard: category, command list, shortcut capture, Assign, Reset All【[Hotkey]】
     │   ├─ Mods (not in the web build): mod list, Use This Mod【VERA.INI [Paths] Mod; restarts】,
     │   │   Open Mods Folder, Check Files, New Mod
-    │   ├─ Profiles ([Play Profiles](play-profiles.md)): profile list (Default, Classic YR, Skirmish Sandbox, custom),
-    │   │   Use Profile【[VERA] ActiveProfile】, Customize (Skirmish Menu 1-click Shown/Hidden + Settings searchable 1-click toggles with right-click/Left-Right step, Backspace/Del reset, and Filter),
+    │   ├─ Profiles ([Play Profiles](play-profiles.md)): profile list (Default, Classic YR, Skirmish Sandbox, mod preset, custom),
+    │   │   Use Profile【[VERA] ActiveProfile】, Customize (`Menus` 1-click Shown/Hidden for feature groups & individual controls + `Settings` searchable 1-click toggles with right-click/Left-Right step, Backspace/Del reset, and `All / Changed / Skirmish / HUD / Visuals / Controls` filter),
     │   │   Copy Profile, Share / Import (clipboard share code or JSON, desktop), Delete / Reset Default (2-click confirm), Rename (custom profiles)【PlayProfiles/*.veraprofile.json】
     │   ├─ Check for Updates → updater dialogs (checking / up to date / new version: Update, Skip Version, Later / download progress)
     │   └─ Main Menu (saves and returns)
@@ -117,7 +118,7 @@ Launch
     ├─ Exit Game → confirmation (OK saves then quits / Cancel)
     │
     └─ Front-end Esc menu (VERA's own; Esc on the main menu, Single Player, Skirmish, Choose Map and similar pages)
-        Options, Exit Game (quits at once, no confirmation), Cancel, Full Screen, Performance Stats, Language, Set Window Size (desktop only)
+        Options, Exit Game (quits at once, no confirmation), Cancel, Full Screen, Language; `Full` (or `system` group) adds Performance Stats and Set Window Size (desktop only)
 ```
 
 ### Options window (shared by the main menu and the match)
@@ -141,7 +142,7 @@ The Audio page's Output Device list picks where the music and sound play. Its fi
 
 ## 2. In a match
 
-In campaign and skirmish, open **Game Controls** to see all seven tabs on the right. You can switch directly between settings. **Sound** opens Themes and the volume sliders. Choose the output device beside Language in **General** on supported platforms. Network matches keep the five shortcuts and the full Options pages.
+In `Simple` mode, **Game Controls** keeps retail's **Sound**, **Keyboard**, and **Back** buttons (plus **Controls** on Android). In `Full` mode (or with the `battle-menu` group enabled), campaign and skirmish show all seven tabs on the right and network matches keep the five shortcuts and full Options pages. **Sound** opens Themes and the volume sliders. Choose the output device beside Language in **General** on supported platforms.
 
 ```
 In a match

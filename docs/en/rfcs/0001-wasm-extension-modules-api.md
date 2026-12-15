@@ -72,7 +72,7 @@ Property values, variables and integer record payloads use `i64`. Interpret them
 - Pass strings and byte buffers as a pointer into module memory and a length. Strings use UTF-8. Each interface specifies its byte layout. Names use ASCII case-insensitive comparison ([RFC 4](0001-wasm-extension-modules.md#4-determinism)).
 - Count-returning functions write into a module buffer (`out`, `cap`) and write the number written through their trailing out pointer.
 - `len` always counts bytes. For strings and bytes, `cap` counts bytes. For reference buffers (`out` in `find` and `client_find`), it counts `i64` entries. The written count uses the same unit. The output of `get_many` and `client_get_many` must hold at least `n × m` entries of type `i64`.
-- `name_of`, `rules_get` and `client_storage_read` write the full length to `len_out` and write nothing to `out` if it exceeds `cap`.
+- `name_of`, `rules_get`, `client_rules_get` and `client_storage_read` write the full length to `len_out` and write nothing to `out` if it exceeds `cap`.
 - A paged call returns its status and writes `count` and `next` to a `FindResult` (fixed layouts). Start with `after=0`. Reuse the query on subsequent pages, taking only entries with sort key ≥ `after`. [8.2](#82-search-scopes-find) specifies creation serial, house or cell index, type ID, or stable modifier insertion serial. If the per-call scan limit (main text 15.4) ends the page, `next` is the first key not examined, and `count` may be below capacity or 0. On a full page, `next=last key+1` and the following page may be empty. Otherwise `next=0`. Only `next=0` marks the last page. A valid zero-capacity query writes `count=0`, `next=0` and returns `Ok` without scanning.
 
 ### Status
@@ -462,6 +462,7 @@ Reads expose only what the current player's UI can show (Client column in sectio
 | 20 | `client_storage_write` | `(key: ptr, key_len, data: ptr, data_len) -> i32` | Write storage. `data_len` of 0 deletes the key. ASCII keys of 1..64 bytes, values ≤ 16 KiB, ≤ 256 keys and ≤ 256 KiB total keys plus values per origin. Exceeding a limit returns `Refused` and preserves storage. |
 | 21 | `client_status` | `(ptr, len) -> i32` | Register, replace or remove one of this source's status templates over the battlefield, given as the keys of its INI section with `Name=` first ([status templates](../wasm-modules/status-templates.md)). A template of a name the source already has replaces it; one without `ElementN=` removes it. A key that does not parse, a name that does not resolve or a limit passed returns `Refused` and logs why; text that is not UTF-8 is an invalid argument. Not implemented before 0.2.0 |
 | 22 | `client_budget_left` | `() -> i32` | Operations remaining in the running call (clamped to `i32::MAX`) after charging this call's 50-operation cost (faults if less remains). Reports the one-time budget in `client_init` and `client_on_start`, and the remaining shared render-frame budget in `client_on_events` and `client_on_render` (so event handlers must leave headroom for `client_on_render`). Cannot fail, so it returns the value without a status. Not implemented before 0.6.3. |
+| 23 | `client_rules_get` | `(sec: ptr, sec_len, key: ptr, key_len, out: ptr, cap: i32, len_out: ptr) -> i32` | Raw INI string for `[sec] key=` from the match's merged rules (available even without simulation modules and after loading a save). Validates `out..out+cap` up front; writes its length (`i32`) to `len_out`, or −1 (and nothing to `out`) on `NotFound`, `Refused` (hidden map-scenario, script, team/taskforce/script, house-plan or pack sections/keys), or `Unsupported` (`client_init`, or when no merged rules INI is available). Not implemented before 0.6.6. |
 
 Only `client_lookup`, `client_name_of`, `client_has_kind`, `client_log` and `client_budget_left` are available in `client_init`.
 
@@ -1629,7 +1630,7 @@ Tables with a tier column follow that column. This section covers the rest. Each
 | --- | --- | --- |
 | Simulation imports | All 25 (`send_notify` came with phase 2, `budget_left` with 0.6.3) | — |
 | Simulation exports | All 7 (`on_message` came with phase 2) | — |
-| Client imports | All 22 (`client_status` came with 0.2.0, `client_budget_left` with 0.6.3) | — |
+| Client imports | All 23 (`client_status` came with 0.2.0, `client_budget_left` with 0.6.3, `client_rules_get` with 0.6.6) | — |
 | Stock and Ares actions | 1, 2, 4, 5, 7, 8, 10..12, 14, 16..18, 20..35, 41..48, 51, 53..73, 76..80, 82..90, 92..97, 100..110, 112, 114..118, 125, 127..129, 131..145, 148, 149 | The rest |
 | TechnoType properties | `Name`, `Category`, `Buildable`, `Strength`, `Cost`, `Points`, `Soylent`, `Speed`, `ROT`, `Crushable`, `Selfhealing`, `Explodes`, `Power`, `Sight`, `Ammo`, `InitialAmmo`, `Storage`, `Passengers`, `SizeLimit`, `TechLevel` | The rest |
 | Weapon properties | `Name`, `Damage`, `ROF`, `Burst`, `MinimumRange`, `Range` | The rest |

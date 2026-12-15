@@ -18,7 +18,6 @@ use crate::util::lookup_hash::LookupMap;
 #[derive(Clone)]
 pub(crate) struct PlannedBuildingPieceInstance {
     pub kind: BuildingPieceKind,
-    pub z_bias: i32,
     pub policy: BlitPolicy,
     pub target: ObjectTexture,
     pub instance: SpriteInstance,
@@ -1618,7 +1617,6 @@ mod tests {
             order.object_draw(30, SpriteEncoding::Plain).unwrap(),
             [PlannedBuildingPieceInstance {
                 kind: BuildingPieceKind::Body,
-                z_bias: 0,
                 policy: BlitPolicy::opaque(SpriteEncoding::Plain),
                 target: ObjectTexture::ShpPage(0),
                 instance: marked_piece(ObjectTexture::ShpPage(0), 30).instance,
@@ -1649,7 +1647,6 @@ mod tests {
         let order = NativeDisplayOrder::new(&[1, 2, 3]);
         let building_piece = |kind, target, marker| PlannedBuildingPieceInstance {
             kind,
-            z_bias: 0,
             policy: BlitPolicy::opaque(SpriteEncoding::Plain),
             target,
             instance: marked_piece(target, marker).instance,

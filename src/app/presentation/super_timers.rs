@@ -663,7 +663,9 @@ pub(crate) fn update_super_timers(
     });
     let scenario = sim.session().scenario_timer_view();
     let grouped = settings.grouped_super_timers();
-    let local = sim.session().current_house();
+    let local = (!sim.session().watcher_observes() && !sim.session().replay_observer())
+        .then(|| sim.session().current_house())
+        .flatten();
     // Teams are the match's REAL launch teams, kept for the whole game in the
     // app-owned SkirmishLaunchSession. Do not infer them from
     // sim.house_alliances(): MakeAlly/MakeEnemy, triggers and the Paranoid AI

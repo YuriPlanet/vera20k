@@ -639,7 +639,8 @@ fn build_score_screen_model(
     // 0x0082FEBC "SCORE". It keeps that literal when the local player is the
     // Observer house (`Player [0xA83D4C] == Observer [0xAC1198]`,
     // 0x1002F4B8..0x1002F4C7).
-    let observing = local_owner.is_some_and(|owner| sim.session().is_observer_house(owner));
+    let observing = local_owner.is_some_and(|owner| sim.session().is_observer_house(owner))
+        || sim.session().watcher_observes();
     let theme = (!observing)
         .then(|| {
             process_assets.side_score_theme(
@@ -1019,6 +1020,7 @@ fn advance_in_game_runtime_mode(
             None,
             FrameResume::OutcomeWait,
             false,
+            CatchUpPass::None,
         );
         state
             .match_state
@@ -1048,7 +1050,7 @@ fn advance_in_game_runtime_mode(
     {
         return false;
     }
-    if !replaying {
+    if !replaying && !state.match_state.is_watching() {
         let mut sounds = UiSounds::default();
         let rules_source = crate::app::shell_rules::RulesSource::of(
             state.frontend.chrome.shell_route(),
@@ -1253,19 +1255,37 @@ fn advance_in_game_runtime_mode(
         }
     }
 
+    let watcher_catching_up =
+        decision.run_sim && !replaying && state.match_state.watcher_catching_up(wall_ms as u32);
+    // Defer the per-picture presentation/camera tail only inside a watcher's
+    // active `service_match_runtime_pass` slice, where `finish_watcher_catch_up_burst`
+    // is guaranteed to run once after the slice exits.
+    let defer_visual_tail =
+        watcher_catching_up && state.platform.frame_pacer.in_watcher_service_slice();
+    if defer_visual_tail {
+        state.platform.frame_pacer.mark_watcher_tail_deferred();
+    }
+
     // Scrolling runs on the camera's own clock so its speed never follows the
     // game speed. A diagnostic step is one exact poll and reads no wall clock.
-    let scroll_steps = match mode {
-        RuntimeAdvanceMode::WallClock { .. } => crate::app::input::camera::take_scroll_steps(
-            &mut state.match_state.input,
-            decision.camera_scroll,
-            decision.frames_running,
-            decision.run_sim,
-        ),
-        RuntimeAdvanceMode::ExactOneStep if decision.scroll_input => {
-            crate::app::input::camera::ScrollSteps::Whole
+    // On intermediate watcher catch-up ticks, leave the scroll clock unstamped
+    // so `finish_watcher_catch_up_burst` applies the full slice's arrow-key,
+    // edge-scroll and wheel-zoom movement once per presented picture.
+    let scroll_steps = if defer_visual_tail {
+        crate::app::input::camera::ScrollSteps::None
+    } else {
+        match mode {
+            RuntimeAdvanceMode::WallClock { .. } => crate::app::input::camera::take_scroll_steps(
+                &mut state.match_state.input,
+                decision.camera_scroll,
+                decision.frames_running,
+                decision.run_sim,
+            ),
+            RuntimeAdvanceMode::ExactOneStep if decision.scroll_input => {
+                crate::app::input::camera::ScrollSteps::Whole
+            }
+            RuntimeAdvanceMode::ExactOneStep => crate::app::input::camera::ScrollSteps::None,
         }
-        RuntimeAdvanceMode::ExactOneStep => crate::app::input::camera::ScrollSteps::None,
     };
     // Sample the gesture once, before simulation. Apply its request at the
     // native Tactical__AI/pre-follow seam, after this frame's bounds writers.
@@ -1273,7 +1293,9 @@ fn advance_in_game_runtime_mode(
         state.frontend.chrome.shell_route(),
         state.frontend.chrome.screen(),
     );
-    let mouse_scroll = {
+    let mouse_scroll = if defer_visual_tail {
+        None
+    } else {
         let (input, world) = state.match_state.camera_mut();
         crate::app::input::camera::sample_mouse_scroll(
             &state.platform,
@@ -1355,13 +1377,22 @@ fn advance_in_game_runtime_mode(
             ),
         };
         let inline = frame_ticks_inline(
-            frame_stepping || matches!(mode, RuntimeAdvanceMode::ExactOneStep),
+            frame_stepping || matches!(mode, RuntimeAdvanceMode::ExactOneStep) || watcher_catching_up,
             super::sim_host::sim_thread_always(),
             hashes_state,
             another_pass_follows,
             state.match_state.sim_runtime.lend_cost(),
             pacer.expected_frame_cost(),
         );
+        let catch_up_pass = if watcher_catching_up {
+            if defer_visual_tail {
+                CatchUpPass::Intermediate
+            } else {
+                CatchUpPass::Final
+            }
+        } else {
+            CatchUpPass::None
+        };
         let debug_frames = if !frame_stepping
             && !replaying
             && debug_speed_allowed(
@@ -1378,6 +1409,7 @@ fn advance_in_game_runtime_mode(
             mouse_scroll,
             resume,
             inline || debug_frames > 0,
+            catch_up_pass,
         );
         // Debug speed runs further frames in this paced pass, each through
         // the same frame transaction; the pacer interval is unchanged.
@@ -1398,6 +1430,7 @@ fn advance_in_game_runtime_mode(
                 None,
                 FrameResume::None,
                 inline || frame < debug_frames,
+                CatchUpPass::None,
             );
         }
         if pending_trigger_movie(&state.match_state.sim_runtime) {
@@ -1457,6 +1490,7 @@ fn advance_in_game_runtime_mode(
                 &mut state.audio,
                 &state.settings,
                 frame_committed,
+                defer_visual_tail,
             );
         }
     } else if let Some(request) = mouse_scroll {
@@ -1470,6 +1504,14 @@ fn advance_in_game_runtime_mode(
             &state.settings,
             request,
         );
+    }
+    if defer_visual_tail {
+        // Intermediate ticks of a watcher's fast-forward slice skip the
+        // per-picture presentation/UI/audio pass (which captures a full
+        // presentation frame via `ensure_frame`); `finish_watcher_catch_up_burst`
+        // refreshes presentation once right before the next presented picture.
+        let _ = state.match_state.match_audio.sound_events_mut().drain();
+        return decision.run_sim;
     }
     let rules_source = crate::app::shell_rules::RulesSource::of(
         state.frontend.chrome.shell_route(),
@@ -1515,6 +1557,7 @@ fn after_frame(
     audio: &mut AppAudioRuntime,
     settings: &RetailOptionsProfile,
     frame_committed: bool,
+    defer_visual_tail: bool,
 ) {
     // What the frame sent client modules waits for the next render frame
     // (`ui_modules`); taken first, before a draw captures the frame again.
@@ -1528,13 +1571,35 @@ fn after_frame(
     }
     if frame_committed {
         // House4F92E2's strip pass reaches this frame as a pending
-        // recheck; membership must not wait for the next player input.
+        // recheck; membership must not wait for the next player input. Keep
+        // pending membership rechecks live even on deferred watcher catch-up
+        // ticks so `ProductionFactoryLinked` for a newly unlocked cameo is
+        // never dropped when following a player across a 200 ms burst.
         let recheck = match_state
             .match_presentation
             .sidebar()
             .projection()
             .model
             .cameo_recheck_pending();
+        if defer_visual_tail {
+            if recheck {
+                let frontend_view = frontend.presentation_view(match_state.session_mode());
+                crate::app::presentation::sidebar_render::refresh_sidebar_projection(
+                    platform,
+                    renderer,
+                    diag,
+                    frontend_view,
+                    &mut match_state.presentation_mut(),
+                    rules_source,
+                    shell_rules,
+                    process_assets,
+                    strings,
+                    audio,
+                    settings,
+                );
+            }
+            return;
+        }
         // Native Strip AI6A8CF3 requests redraw throughout the authored
         // flash window, even with no input. Reuse the one projection owner
         // only in these windows; ordinary idle ticks do not enumerate cameos.
@@ -1616,6 +1681,7 @@ fn finish_frame_pass(state: &mut AppState, frame_committed: bool) {
         &mut state.audio,
         &state.settings,
         frame_committed,
+        false,
     );
     // What the pass that admitted the frame left to its result: the
     // Main_Tick's tactical composite, and its audio pump after Logic
@@ -2003,6 +2069,316 @@ pub(crate) fn online_pacing_inputs(
     Some((timing, live.recovery_status(now_ms as u32, frame).is_some()))
 }
 
+/// Whether the current tick is part of a watcher's fast-forward catch-up slice.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CatchUpPass {
+    None,
+    /// More catch-up ticks will follow before the next drawn picture.
+    Intermediate,
+    /// Catching up, and this tick may be followed by a drawn picture.
+    Final,
+}
+
+impl CatchUpPass {
+    fn is_catching_up(self) -> bool {
+        !matches!(self, Self::None)
+    }
+
+    fn defer_visual_tail(self) -> bool {
+        matches!(self, Self::Intermediate)
+    }
+}
+
+/// Complete presentation, camera and audio refreshes deferred during a
+/// watcher's fast-forward catch-up slice so the picture about to be drawn has
+/// fresh atlases, fog generation, cell lighting, relation colours, sidebar
+/// projection, pointer, arrow-key/mouse-scroll camera motion and wheel zoom.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn finish_watcher_catch_up_burst(
+    platform: &PlatformState,
+    renderer: &RendererState,
+    diag: &DiagnosticsState,
+    frontend: &FrontendState,
+    match_state: &mut MatchState,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    process_assets: &ProcessAssets,
+    strings: &Strings,
+    audio: &mut AppAudioRuntime,
+    settings: &RetailOptionsProfile,
+    frame_committed: bool,
+) {
+    if *frontend.chrome.screen() != GameScreen::InGame
+        || match_state.sim_runtime.is_lent()
+        || !match_state.sim_runtime.is_installed()
+    {
+        return;
+    }
+    // Keep off-map cell lookups during the watcher's deferred presentation and
+    // camera refresh private so they never stamp the simulation fallback cell.
+    let _burst = process_assets.shared_cell_dummy.detach();
+    if let Some(owner) = preferred_local_owner_name(&match_state.sim_runtime)
+        && let Some((rt, _)) = match_state.sim_runtime.tick_parts()
+    {
+        rt.simulation.prepare_fog_view_for(&owner);
+    }
+    let asked = match_state
+        .match_presentation
+        .sidebar()
+        .projection()
+        .model
+        .asked_types(&[]);
+    match_state
+        .match_presentation
+        .effects_mut()
+        .frame_cache_mut()
+        .ask_sidebar_types(&match_state.sim_runtime, &asked);
+    refresh_cell_lighting(&match_state.sim_runtime, &mut match_state.match_presentation);
+    if match_state
+        .match_presentation
+        .colors()
+        .recolor_active()
+    {
+        match_state.refresh_relation_colors();
+    }
+    if match_state
+        .match_presentation
+        .atlases()
+        .atlas_refresh_owed()
+        || atlas_check_finds_miss(&match_state.sim_runtime, &mut match_state.match_presentation)
+    {
+        refresh_entity_atlases(
+            renderer,
+            &match_state.sim_runtime,
+            &mut match_state.match_presentation,
+            process_assets,
+        );
+    }
+    let rules_source = crate::app::shell_rules::RulesSource::of(
+        frontend.chrome.shell_route(),
+        frontend.chrome.screen(),
+    );
+    let modal_holding_frame =
+        crate::app::App::house_outcome_wait_pending(&match_state.sim_runtime)
+            || super::network_failure::pending(
+                frontend.chrome.screen(),
+                match_state.control.frame_stopped(),
+                &match_state.sim_runtime,
+            )
+            || pending_trigger_movie(&match_state.sim_runtime);
+    if !modal_holding_frame {
+        after_frame(
+            platform,
+            renderer,
+            diag,
+            frontend,
+            match_state,
+            rules_source,
+            shell_rules,
+            process_assets,
+            strings,
+            audio,
+            settings,
+            frame_committed,
+            false,
+        );
+    }
+    let wall_ms = crate::app::diagnostics::state::radar_presentation_ms(
+        diag,
+        match_state.sim_runtime.committed_tick(),
+    );
+    match_state
+        .match_presentation
+        .detail_mut()
+        .throttle_tail(wall_ms);
+    let sidebar_visits = crate::app::presentation::sidebar_gadgets::current_sidebar_action_visits(
+        match_state.presentation_view(),
+        true,
+    );
+    crate::app::presentation::building_anim::update_power_bar_anim(
+        platform,
+        renderer,
+        frontend.chrome.screen(),
+        &mut match_state.presentation_mut(),
+        settings,
+        wall_ms,
+        sidebar_visits,
+    );
+    crate::app::presentation::sidebar_render::advance_sidebar_credits(
+        &mut match_state.presentation_mut(),
+        rules_source,
+        shell_rules,
+        sidebar_visits,
+    );
+    let left_sw_active = !platform.capture.map_picture()
+        && !platform.capture.running()
+        && settings.effective_left_sw_bar();
+    crate::app::presentation::sidebar_gadgets::update_sidebar_gadget_state(
+        &mut match_state.presentation_mut(),
+        rules_source,
+        shell_rules,
+        sidebar_visits,
+        left_sw_active,
+    );
+    if match_state
+        .match_presentation
+        .sidebar()
+        .projection()
+        .view()
+        .is_some()
+        && !match_state.is_input_locked()
+    {
+        let frontend_view = frontend.presentation_view(match_state.session_mode());
+        crate::app::presentation::sidebar_render::republish_sidebar_projection(
+            platform,
+            renderer,
+            diag,
+            frontend_view,
+            &mut match_state.presentation_mut(),
+            rules_source,
+            shell_rules,
+            process_assets,
+            strings,
+            audio,
+            settings,
+        );
+        crate::app::input::chrome_input::refresh_pointer(
+            platform,
+            renderer,
+            frontend_view,
+            &mut match_state.presentation_mut(),
+            rules_source,
+            shell_rules,
+            strings,
+            settings,
+        );
+    }
+    // Apply arrow-key scrolling, edge scrolling, right-drag scrolling and
+    // wheel zoom once per ~200 ms slice so watcher camera controls stay
+    // responsive throughout catch-up without wasting per-tick work.
+    let replaying = match_state.match_diagnostics.is_replay_playback();
+    let scenario_paused = match_state
+        .sim_runtime
+        .runtime()
+        .is_some_and(|rt| rt.simulation.session().scenario_paused());
+    let camera_decision = decide_runtime_pass(RuntimePassInputs {
+        exact_step: false,
+        window_active: platform.focus.window_active(),
+        focus_frozen: crate::app::state::focus_freeze_active(platform, match_state),
+        startup_admitted: match_state.startup.admits_ordinary_tick(),
+        frame_stepping: false,
+        paused: match_state.paused(),
+        scenario_paused: scenario_paused && !replaying,
+        menu_open: match_state.menus.is_open(),
+        session_mode: match_state.session_mode(),
+        pacer_timing_admits: false,
+        network_wait: match_state.network_wait.waiting(),
+        network_dialog_open: match_state.network_wait.dialog_open(),
+    });
+    let messages_editing = match_state.messages.editing();
+    apply_watcher_catch_up_camera(
+        platform,
+        renderer,
+        frontend.chrome.screen(),
+        match_state,
+        rules_source,
+        shell_rules,
+        settings,
+        messages_editing,
+        camera_decision.camera_scroll,
+        camera_decision.scroll_input,
+        camera_decision.frames_running,
+        camera_decision.tactical_mutation || replaying,
+    );
+    let _ = match_state.match_audio.sound_events_mut().drain();
+    #[cfg(feature = "video")]
+    let music_now_ms = renderer
+        .video
+        .audio_clock_ms()
+        .unwrap_or_else(crate::app::match_runtime::frame_pacer::wall_clock_ms);
+    #[cfg(not(feature = "video"))]
+    let music_now_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms();
+    audio.main_tick_theme(settings.in_game_music(), music_now_ms);
+}
+
+/// Apply one fast-forward slice's camera movement (arrow keys, edge/right-drag
+/// scroll and smooth wheel zoom) onto the live camera state.
+#[allow(clippy::too_many_arguments)]
+fn apply_watcher_catch_up_camera(
+    platform: &PlatformState,
+    renderer: &RendererState,
+    screen: &GameScreen,
+    match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    settings: &RetailOptionsProfile,
+    messages_editing: bool,
+    camera_scroll: bool,
+    scroll_input: bool,
+    frames_running: bool,
+    zoom_allowed: bool,
+) {
+    // 16 steps x 16 ms = 256 ms covers a full 200 ms watcher catch-up slice
+    // without truncating scroll distance at the normal 8-step (128 ms) cap.
+    const WATCHER_SLICE_MAX_SCROLL_STEPS: u32 = 16;
+    let scroll_steps = crate::app::input::camera::take_scroll_steps_capped(
+        &mut match_state.input,
+        camera_scroll,
+        frames_running,
+        true,
+        WATCHER_SLICE_MAX_SCROLL_STEPS,
+    );
+    let mouse_scroll = {
+        let (input, world) = match_state.camera_mut();
+        crate::app::input::camera::sample_mouse_scroll(
+            platform,
+            renderer,
+            screen,
+            input,
+            world,
+            rules_source,
+            shell_rules,
+            settings,
+            scroll_input,
+            scroll_steps,
+        )
+    };
+    {
+        let (input, world) = match_state.camera_mut();
+        crate::app::input::camera::queue_keyboard_scroll(
+            input,
+            world,
+            messages_editing,
+            scroll_steps,
+        );
+    }
+    if mouse_scroll.is_some()
+        || scroll_steps != crate::app::input::camera::ScrollSteps::None
+    {
+        let (input, world) = match_state.camera_mut();
+        crate::app::input::camera::commit_camera_scroll(
+            platform,
+            renderer,
+            screen,
+            input,
+            world,
+            settings,
+            mouse_scroll.unwrap_or((0.0, 0.0)),
+        );
+    }
+    if zoom_allowed {
+        let zoom_steps = scroll_steps
+            .owed()
+            .ceil()
+            .clamp(1.0, WATCHER_SLICE_MAX_SCROLL_STEPS as f32) as usize;
+        let (input, world) = match_state.camera_mut();
+        for _ in 0..zoom_steps {
+            crate::app::input::camera::animate_zoom(
+                platform, renderer, screen, input, world, settings,
+            );
+        }
+    }
+}
+
 fn advance_one_simulation_frame(
     state: &mut AppState,
     tick_lane: TickLane,
@@ -2011,6 +2387,7 @@ fn advance_one_simulation_frame(
     // Whether the frame must end inside the call: an exact step or a debug
     // frame step never goes to the simulation thread.
     inline: bool,
+    catch_up_pass: CatchUpPass,
 ) -> bool {
     // docs/en/sim-thread.md phase 4: the tick the simulation thread ran since
     // the last pass finishes first, so this frame starts from its results.
@@ -2066,16 +2443,24 @@ fn advance_one_simulation_frame(
     // Input QueueVoice requests precede this Logic pass. This shared consumer
     // only admits queued requests; positional redrive/EVA service remain at
     // their existing owners, and voices wait for actual Techno-head markers.
+    // While a watcher catches up, audio is muted and intermediate frames are
+    // not drawn: drop queued sound events instead of capturing a full
+    // presentation frame (`ensure_frame`) and decoding silent WAVs every tick.
+    let watcher_catching_up = catch_up_pass.is_catching_up();
     if !resuming {
-        crate::app::presentation::building_anim::drain_pending_sound_events(
-            &state.platform,
-            &state.renderer,
-            state.frontend.chrome.screen(),
-            &mut state.match_state.presentation_mut(),
-            &state.process_assets,
-            &mut state.audio.sfx_player,
-            &state.settings,
-        );
+        if watcher_catching_up {
+            let _ = state.match_state.match_audio.sound_events_mut().drain();
+        } else {
+            crate::app::presentation::building_anim::drain_pending_sound_events(
+                &state.platform,
+                &state.renderer,
+                state.frontend.chrome.screen(),
+                &mut state.match_state.presentation_mut(),
+                &state.process_assets,
+                &mut state.audio.sfx_player,
+                &state.settings,
+            );
+        }
     }
 
     sim_tick::prepare_replay_recording(
@@ -2093,12 +2478,16 @@ fn advance_one_simulation_frame(
         &state.process_assets,
     );
 
-    let unit_voice_owners = state
-        .audio
-        .sfx_player
-        .as_ref()
-        .map(|sfx| sfx.pending_unit_voice_owners())
-        .unwrap_or_default();
+    let unit_voice_owners = if watcher_catching_up {
+        Default::default()
+    } else {
+        state
+            .audio
+            .sfx_player
+            .as_ref()
+            .map(|sfx| sfx.pending_unit_voice_owners())
+            .unwrap_or_default()
+    };
     // Compute local owner before mutable borrow of simulation.
     let local_owner_for_fog = preferred_local_owner_name(&state.match_state.sim_runtime);
     // Cache local owner name before mutable sim borrow (avoids borrow conflict).
@@ -2138,10 +2527,11 @@ fn advance_one_simulation_frame(
     let fps_panel_shown = state.renderer.performance_overlay.is_visible();
     let observing_commands = state.match_state.match_diagnostics.observes_commands();
     // docs/en/sim-thread.md: a network frame lent to the simulation thread runs
-    // there up to Queue_AI. A restore replays many frames per pass, each
-    // waiting for the last, so it stays inline.
+    // there up to Queue_AI. Restoring players and catching-up watchers replay
+    // many frames per pass inline without lending or copying the world.
     let queue_handoff = state.match_state.sim_runtime.thread_enabled()
         && !inline
+        && !watcher_catching_up
         && resume == FrameResume::None
         && tick_lane == TickLane::Ordinary
         && !replaying
@@ -2206,12 +2596,16 @@ fn advance_one_simulation_frame(
         sim.prepare_unit_voice_visits(unit_voice_owners);
     }
     // Normal play hashes its state once every `play_hash_interval` frames
-    // and on the frame that ends the match, for the replay log.
-    sim.hash_state_every(if replaying {
-        std::num::NonZeroU64::MIN
+    // and on the frame that ends the match, for the replay log. While a
+    // watcher catches up, skip periodic full-world replay hashing; watcher
+    // sync still checks every agreed multiplayer checksum (`check_watch_samples`).
+    if replaying {
+        sim.hash_state_every(std::num::NonZeroU64::MIN);
+    } else if watcher_catching_up {
+        sim.skip_periodic_state_hashing();
     } else {
-        hash_interval
-    });
+        sim.hash_state_every(hash_interval);
+    }
     // Report points need the ledger whether or not a dashboard is
     // attached; `publish_if_due` only runs with a client. Elsewhere
     // the performance panel's Most CPU row reads it while the panel shows.
@@ -2252,9 +2646,10 @@ fn advance_one_simulation_frame(
         local_owner_for_fog,
         local_owner_name,
         defer_verdict_to_clip,
-        detailed_eva_text,
+        detailed_eva_text: detailed_eva_text && !watcher_catching_up,
         prefix_eva_text,
         deferred,
+        catch_up_pass,
     };
     if threaded {
         let job = move |rt: &mut crate::sim::runtime::SimRuntime| -> super::sim_host::SimJobResult {
@@ -2441,20 +2836,24 @@ fn advance_one_simulation_frame(
                     elapsed_clock,
                 );
             };
-        let playback = match (
-            state.audio.sfx_player.as_mut(),
-            state.process_assets.manager(),
-            state.process_assets.audio_catalog(),
-        ) {
-            (Some(sfx), Some(assets), Some(catalog)) => Some((
-                sfx,
-                crate::app::presentation::building_anim::SoundPlaybackInputs {
-                    assets,
-                    catalog,
-                    listener: sound_listener,
-                },
-            )),
-            _ => None,
+        let playback = if watcher_catching_up {
+            None
+        } else {
+            match (
+                state.audio.sfx_player.as_mut(),
+                state.process_assets.manager(),
+                state.process_assets.audio_catalog(),
+            ) {
+                (Some(sfx), Some(assets), Some(catalog)) => Some((
+                    sfx,
+                    crate::app::presentation::building_anim::SoundPlaybackInputs {
+                        assets,
+                        catalog,
+                        listener: sound_listener,
+                    },
+                )),
+                _ => None,
+            }
         };
         let tick_parts = state
             .match_state
@@ -2468,7 +2867,8 @@ fn advance_one_simulation_frame(
         };
         let has_radar = tick_parts.has_radar;
         let mut radar_anim = tick_parts.radar_anim;
-        let replay_observer = rt.simulation.session().replay_observer();
+        let observer_radar = rt.simulation.session().replay_observer()
+            || rt.simulation.session().watcher_observes();
         let mut set_tactical_radar =
             |available: bool,
              sfx: Option<&mut crate::audio::sfx::SfxPlayer>,
@@ -2478,7 +2878,7 @@ fn advance_one_simulation_frame(
                     radar_anim.as_deref_mut(),
                     sfx,
                     rules,
-                    available || replay_observer,
+                    available || observer_radar,
                 )
             };
         // Only Ares bounty or ProduceCashDisplay sums emit text, so this runs in every game.
@@ -2516,7 +2916,8 @@ fn advance_one_simulation_frame(
         .with_replay_playback(replaying)
         .with_deferred_verdict(defer_verdict_to_clip)
         .with_eva_text(detailed_eva_text.then_some(&mut finish.prefix_eva_text))
-        .with_quiet_sounds(quiet_sounds);
+        .with_quiet_sounds(quiet_sounds)
+        .with_catch_up_muted(watcher_catching_up);
         let effects = FrameEffects::for_client(&mut boundary)
             .with_trigger_movie_hold(!replaying)
             .with_production_strip(&production_visits)
@@ -2588,6 +2989,7 @@ struct FrameFinish {
     /// VERA-only EVA rows the frame's synchronous sound prefix posted.
     prefix_eva_text: Vec<super::hud_message::HudMessage>,
     deferred: Option<super::deferred_effects::DeferredClientEffects>,
+    catch_up_pass: CatchUpPass,
 }
 
 /// A tick the simulation thread ran, back with what its tail needs.
@@ -2683,6 +3085,7 @@ fn finish_threaded_output(
         None,
         FrameResume::QueueHandoff,
         true,
+        CatchUpPass::None,
     ) | committed
 }
 
@@ -2712,6 +3115,7 @@ pub(crate) fn resume_interrupted_frame(
         None,
         FrameResume::Client(source),
         movie,
+        CatchUpPass::None,
     );
     if movie {
         finish_frame_pass(state, committed);
@@ -2780,7 +3184,10 @@ fn finish_simulation_frame(
         detailed_eva_text,
         mut prefix_eva_text,
         deferred,
+        catch_up_pass,
     } = finish;
+    let watcher_catching_up = catch_up_pass.is_catching_up();
+    let defer_visual_tail = catch_up_pass.defer_visual_tail();
     let mut frame_committed = false;
     let mut drained_lifecycle_outputs: Vec<LifecycleOutput> = Vec::new();
     let mut drained_combat_lights = Vec::new();
@@ -2806,12 +3213,14 @@ fn finish_simulation_frame(
                 .effects_mut()
                 .screen_shake_mut()
                 .apply_updates(&output.screen_shake_updates);
-            hud_messages = frame_hud_messages(
-                &output,
-                &rt.simulation,
-                &rt.resources.rules,
-                local_owner_name.as_deref(),
-            );
+            if !watcher_catching_up || output.outcome_waiting || output.trigger_movie_waiting {
+                hud_messages = frame_hud_messages(
+                    &output,
+                    &rt.simulation,
+                    &rt.resources.rules,
+                    local_owner_name.as_deref(),
+                );
+            }
             if output.outcome_waiting || output.trigger_movie_waiting {
                 // House4F860B/4F8732 pauses after MPlayer_Defeated has
                 // already posted its text (4FC271/4FC34F). The sim handed
@@ -2993,7 +3402,7 @@ fn finish_simulation_frame(
             frame_overlay_updates = overlay_updates;
             frame_overlay_removals = overlay_removals;
             frame_committed = tick_result.frame_committed;
-            if tick_result.frame_committed {
+            if tick_result.frame_committed && !defer_visual_tail {
                 drained_combat_lights =
                     crate::app::presentation::combat_lights::materialize_combat_lights(
                         combat_lights,
@@ -3018,7 +3427,7 @@ fn finish_simulation_frame(
             // Mark the local owner's fog view prepared; render dirty-gates on its
             // generation.
             // F10: sim owns the write; the app only names the owner.
-            if let Some(owner) = &local_owner_for_fog {
+            if !defer_visual_tail && let Some(owner) = &local_owner_for_fog {
                 if sim.session().tick() == 1 {
                     log::info!("Fog view prepared for local owner: '{}'", owner);
                 }
@@ -3028,70 +3437,82 @@ fn finish_simulation_frame(
             // match without a minimap renderer has no such client, so nothing
             // is admitted and the radar-gated EVA lines stay silent.
             let radar_frame = sim.session().tick();
-            state.match_state.input.follow_super_selection_writes(
-                &frame_sound_events,
-                sim,
-                &resources.rules,
-                local_owner_name.as_deref(),
-            );
+            if !watcher_catching_up {
+                state.match_state.input.follow_super_selection_writes(
+                    &frame_sound_events,
+                    sim,
+                    &resources.rules,
+                    local_owner_name.as_deref(),
+                );
+            }
             assert!(
                 sound_events_delivered <= frame_sound_events.len(),
                 "frame delivered more sound facts than it produced"
             );
-            let minimap = state
-                .match_state
-                .match_presentation
-                .radar_mut()
-                .minimap_slot_mut();
-            let mut admit_radar = |request: crate::sim::radar::RadarEventRequest| {
-                minimap.as_mut().is_some_and(|minimap| {
-                    minimap.admit_radar_event(request, radar_frame, Some(&resources.rules))
-                })
-            };
-            // VERA-only accessibility text: collect the EVA rows only when the
-            // option is on. A disabled switch passes None, so the dispatch
-            // never builds a fact and no rules/CSF lookup follows.
-            let mut eva_text_messages = Vec::new();
-            let (sound_events, quiet) = state.match_state.match_audio.parts_mut();
-            super::sound_dispatch::dispatch_sim_sound_events(
-                frame_sound_events
-                    .into_iter()
-                    .skip(sound_events_delivered)
-                    // The same rules as the frame boundary's, for the facts
-                    // that arrived after that boundary's last pass.
-                    .filter(|event| {
-                        !(defer_verdict_to_clip
-                            && matches!(
-                                event,
-                                crate::sim::world::SimSoundEvent::MatchOutcome { .. }
-                            ))
-                            && quiet.admit(event, radar_frame)
-                    }),
-                sim.client_world(),
-                &resources.rules,
-                local_owner_name.as_deref(),
-                &mut admit_radar,
-                sound_events,
-                detailed_eva_text.then_some(&mut eva_text_messages),
-            );
-            // Frame order: the synchronously delivered prefix precedes the
-            // frame-tail suffix. Both passes follow the same voice gates.
-            hud_messages.extend(prefix_eva_text.drain(..));
-            hud_messages.extend(eva_text_messages);
-            super::super_selection::hide_placement_anims(
-                state
+            if watcher_catching_up {
+                crate::app::presentation::building_anim::sync_catch_up_looping_sounds(
+                    &frame_sound_events,
+                    sim.client_world(),
+                    &resources.rules,
+                    &state.process_assets,
+                    &mut state.audio.sfx_player,
+                );
+            } else {
+                let minimap = state
                     .match_state
                     .match_presentation
-                    .super_timers_mut()
-                    .hidden_super_anims_mut(),
-                sim,
-                super::super_selection::chrono_warp_selected(
-                    state.match_state.input.targeting_mode(),
+                    .radar_mut()
+                    .minimap_slot_mut();
+                let mut admit_radar = |request: crate::sim::radar::RadarEventRequest| {
+                    minimap.as_mut().is_some_and(|minimap| {
+                        minimap.admit_radar_event(request, radar_frame, Some(&resources.rules))
+                    })
+                };
+                // VERA-only accessibility text: collect the EVA rows only when the
+                // option is on. A disabled switch passes None, so the dispatch
+                // never builds a fact and no rules/CSF lookup follows.
+                let mut eva_text_messages = Vec::new();
+                let (sound_events, quiet) = state.match_state.match_audio.parts_mut();
+                super::sound_dispatch::dispatch_sim_sound_events(
+                    frame_sound_events
+                        .into_iter()
+                        .skip(sound_events_delivered)
+                        // The same rules as the frame boundary's, for the facts
+                        // that arrived after that boundary's last pass.
+                        .filter(|event| {
+                            !(defer_verdict_to_clip
+                                && matches!(
+                                    event,
+                                    crate::sim::world::SimSoundEvent::MatchOutcome { .. }
+                                ))
+                                && quiet.admit(event, radar_frame)
+                        }),
+                    sim.client_world(),
                     &resources.rules,
-                ),
-                local_owner_name.as_deref(),
-                state.match_state.match_audio.sound_events_mut(),
-            );
+                    local_owner_name.as_deref(),
+                    &mut admit_radar,
+                    sound_events,
+                    detailed_eva_text.then_some(&mut eva_text_messages),
+                );
+                // Frame order: the synchronously delivered prefix precedes the
+                // frame-tail suffix. Both passes follow the same voice gates.
+                hud_messages.extend(prefix_eva_text.drain(..));
+                hud_messages.extend(eva_text_messages);
+                super::super_selection::hide_placement_anims(
+                    state
+                        .match_state
+                        .match_presentation
+                        .super_timers_mut()
+                        .hidden_super_anims_mut(),
+                    sim,
+                    super::super_selection::chrono_warp_selected(
+                        state.match_state.input.targeting_mode(),
+                        &resources.rules,
+                    ),
+                    local_owner_name.as_deref(),
+                    state.match_state.match_audio.sound_events_mut(),
+                );
+            }
         }
         // The client writes a deferred frame recorded, in order, now that the
         // world is no longer borrowed.
@@ -3103,12 +3524,16 @@ fn finish_simulation_frame(
             );
         }
         if frame_committed {
-            state
+            let combat_lights = state
                 .match_state
                 .match_presentation
                 .effects_mut()
-                .combat_lights_mut()
-                .commit_frame(drained_combat_lights);
+                .combat_lights_mut();
+            if defer_visual_tail {
+                combat_lights.commit_frame(std::iter::empty());
+            } else {
+                combat_lights.commit_frame(drained_combat_lights);
+            }
         }
         crate::app::input::dispatch::reconcile_selection_order_after_sim(
             &mut state.match_state.input,
@@ -3441,6 +3866,7 @@ fn finish_simulation_frame(
                         .record_logic_visit();
                 }
                 LifecycleOutput::LaserUpdate { frame } => {
+                    let _laser = state.process_assets.shared_cell_dummy.detach();
                     let runtime = state.match_state.sim_runtime.runtime();
                     let lasers = state
                         .match_state
@@ -3524,83 +3950,91 @@ fn finish_simulation_frame(
         // The sidebar's next membership pass reads the House pass's AddCameo
         // attempts from the frame: ask them before it is captured, also when
         // the next tick is lent with it.
-        let asked = state
-            .match_state
-            .match_presentation
-            .sidebar()
-            .projection()
-            .model
-            .asked_types(&[]);
-        state
-            .match_state
-            .match_presentation
-            .effects_mut()
-            .frame_cache_mut()
-            .ask_sidebar_types(&state.match_state.sim_runtime, &asked);
+        if !defer_visual_tail {
+            let asked = state
+                .match_state
+                .match_presentation
+                .sidebar()
+                .projection()
+                .model
+                .asked_types(&[]);
+            state
+                .match_state
+                .match_presentation
+                .effects_mut()
+                .frame_cache_mut()
+                .ask_sidebar_types(&state.match_state.sim_runtime, &asked);
+        }
         // Main_Tick runs PlanMgr_Process_Frame after the frame's events
         // (0x0055DEA4); its input tail follows their lifecycle outputs.
         if frame_committed {
-            let mut sounds = UiSounds::default();
-            let rules_source = crate::app::shell_rules::RulesSource::of(
-                state.frontend.chrome.shell_route(),
-                state.frontend.chrome.screen(),
-            );
-            let mut ctx = state.match_state.selection_ctx(
-                &state.platform,
-                &state.renderer,
-                &state.diag,
-                &state.frontend,
-                rules_source,
-                &state.shell_rules,
-                &state.settings,
-            );
-            crate::app::input::planning_mode::frame_pass(&mut ctx, &state.strings, &mut sounds);
-            play_ui_sounds(
-                crate::app::shell_rules::active_rules(
-                    crate::app::shell_rules::RulesSource::of(
-                        state.frontend.chrome.shell_route(),
-                        state.frontend.chrome.screen(),
-                    ),
+            // Local post-tick input policies (planning, ferry, guard zone,
+            // auto repair, primary rotation) read the live world and queue
+            // ordinary commands; keep off-map lookups private to this pass.
+            let _input = state.process_assets.shared_cell_dummy.detach();
+            if !state.match_state.is_watching() {
+                let mut sounds = UiSounds::default();
+                let rules_source = crate::app::shell_rules::RulesSource::of(
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
+                );
+                let mut ctx = state.match_state.selection_ctx(
+                    &state.platform,
+                    &state.renderer,
+                    &state.diag,
+                    &state.frontend,
+                    rules_source,
                     &state.shell_rules,
-                    state.match_state.sim_runtime.rules(),
-                ),
-                state.process_assets.audio_catalog(),
-                &mut state.audio.sfx_player,
-                sounds,
-            );
-            // VERA ferry: the routes' orders, as ordinary input for a later
-            // frame.
-            crate::app::input::ferry::frame_pass(
-                &mut state.match_state.input,
-                &mut state.match_state.sim_runtime,
-                &state.match_state.match_diagnostics,
-                state.match_state.live_network.as_ref(),
-            );
-            // VERA guard zone: ground area defense and air patrol/rearm orders.
-            crate::app::input::guard_zone::frame_pass(
-                &mut state.match_state.input,
-                &mut state.match_state.sim_runtime,
-                &state.match_state.match_diagnostics,
-                state.match_state.live_network.as_ref(),
-            );
-            // VERA Auto Repair: Repair orders for damaged buildings, the same
-            // way.
-            crate::app::input::auto_repair::frame_pass(
-                &mut state.match_state.input,
-                &mut state.match_state.sim_runtime,
-                &mut state.match_state.match_audio,
-                &state.match_state.match_diagnostics,
-                state.match_state.live_network.as_ref(),
-                &state.settings,
-            );
-            // VERA primary rotation: the factory groups' turns.
-            crate::app::input::primary_rotation::frame_pass(
-                &mut state.match_state.input,
-                &mut state.match_state.sim_runtime,
-                &state.match_state.match_diagnostics,
-                state.match_state.live_network.as_ref(),
-                &mut state.match_state.match_audio,
-            );
+                    &state.settings,
+                );
+                crate::app::input::planning_mode::frame_pass(&mut ctx, &state.strings, &mut sounds);
+                play_ui_sounds(
+                    crate::app::shell_rules::active_rules(
+                        crate::app::shell_rules::RulesSource::of(
+                            state.frontend.chrome.shell_route(),
+                            state.frontend.chrome.screen(),
+                        ),
+                        &state.shell_rules,
+                        state.match_state.sim_runtime.rules(),
+                    ),
+                    state.process_assets.audio_catalog(),
+                    &mut state.audio.sfx_player,
+                    sounds,
+                );
+                // VERA ferry: the routes' orders, as ordinary input for a later
+                // frame.
+                crate::app::input::ferry::frame_pass(
+                    &mut state.match_state.input,
+                    &mut state.match_state.sim_runtime,
+                    &state.match_state.match_diagnostics,
+                    state.match_state.live_network.as_ref(),
+                );
+                // VERA guard zone: ground area defense and air patrol/rearm orders.
+                crate::app::input::guard_zone::frame_pass(
+                    &mut state.match_state.input,
+                    &mut state.match_state.sim_runtime,
+                    &state.match_state.match_diagnostics,
+                    state.match_state.live_network.as_ref(),
+                );
+                // VERA Auto Repair: Repair orders for damaged buildings, the same
+                // way.
+                crate::app::input::auto_repair::frame_pass(
+                    &mut state.match_state.input,
+                    &mut state.match_state.sim_runtime,
+                    &mut state.match_state.match_audio,
+                    &state.match_state.match_diagnostics,
+                    state.match_state.live_network.as_ref(),
+                    &state.settings,
+                );
+                // VERA primary rotation: the factory groups' turns.
+                crate::app::input::primary_rotation::frame_pass(
+                    &mut state.match_state.input,
+                    &mut state.match_state.sim_runtime,
+                    &state.match_state.match_diagnostics,
+                    state.match_state.live_network.as_ref(),
+                    &mut state.match_state.match_audio,
+                );
+            }
         }
         // Black-cell census, on a schedule rather than a keypress: nobody hits a debug key
         // at the exact moment they notice the artifact. Spread-out ticks give a time series,
@@ -3610,7 +4044,9 @@ fn finish_simulation_frame(
         // Early sample, then once a minute for as long as the match runs. A fixed set of
         // early ticks missed the symptom entirely: the interesting state is a mostly-explored
         // map with holes left in it, which only appears well into a session.
-        if census_tick.is_some_and(|tick| tick == 150 || (tick > 150 && tick % 900 == 0)) {
+        if !watcher_catching_up
+            && census_tick.is_some_and(|tick| tick == 150 || (tick > 150 && tick % 900 == 0))
+        {
             crate::app::input::dispatch::report_black_cell_causes(
                 state
                     .match_state
@@ -3682,7 +4118,7 @@ fn finish_simulation_frame(
         }
     }
 
-    if frame_committed && state.settings.render_interpolation() {
+    if frame_committed && !watcher_catching_up && state.settings.render_interpolation() {
         let (speed, network_fps) = local_pacing_inputs(
             &state.match_state.sim_runtime,
             state.match_state.live_network.as_ref(),
@@ -3711,6 +4147,7 @@ fn finish_simulation_frame(
     // broken recolours that house before the atlas check below. Team colours
     // are fixed for the match, but sharing this refresh keeps one path.
     if frame_committed
+        && !defer_visual_tail
         && state
             .match_state
             .match_presentation
@@ -3723,16 +4160,20 @@ fn finish_simulation_frame(
     // draw: a new object, owner, type or disguise, an anim's new colour remap
     // (Unit deploy Anim+D4, 739C1A/739DFE, installs one after construction),
     // a new FoggedObject record. A miss, or a refresh asked beside a lent
-    // tick (`refresh_entity_atlases`), runs the full refresh here.
-    if state
-        .match_state
-        .match_presentation
-        .atlases()
-        .atlas_refresh_owed()
-        || atlas_check_finds_miss(
-            &state.match_state.sim_runtime,
-            &mut state.match_state.match_presentation,
-        )
+    // tick (`refresh_entity_atlases`), runs the full refresh here. During a
+    // watcher's fast-forward catch-up slice, `finish_watcher_catch_up_burst`
+    // runs this once at the end of the slice instead of rebuilding atlases
+    // for transient intermediate frames.
+    if !defer_visual_tail
+        && (state
+            .match_state
+            .match_presentation
+            .atlases()
+            .atlas_refresh_owed()
+            || atlas_check_finds_miss(
+                &state.match_state.sim_runtime,
+                &mut state.match_state.match_presentation,
+            ))
     {
         refresh_entity_atlases(
             &state.renderer,

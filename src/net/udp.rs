@@ -99,6 +99,9 @@ use crate::util::time::Instant;
 pub(super) struct ReceivedOrderEvent {
     pub event: vera20k_relay_protocol::OrderEvent,
     pub received_at: Instant,
+    /// True on the final entry unpacked from one `PACK` datagram, so a
+    /// catching-up watcher can count how many `PACK`s answered its `PULL`.
+    pub pack_end: bool,
 }
 
 /// Original UDP port data at841F30/841F38. The alternate socket is a separate
@@ -1187,7 +1190,10 @@ enum RelayClock {
 }
 
 // One relay datagram may pack a turn's or a whole repair page's entries.
-const ORDERING_INBOX_EVENTS: usize = 1024;
+/// Holds up to four full watcher `PULL` replies (each up to 1,021 events:
+/// one `STATUS` plus 4×255 `PACK` entries) without dropping records while a
+/// catch-up simulation slice runs.
+const ORDERING_INBOX_EVENTS: usize = 4096;
 
 impl RelayRoute {
     /// `at` on the session's millisecond clock.
@@ -1202,10 +1208,18 @@ impl RelayRoute {
         self.clock_ms(Instant::now())
     }
 
-    fn push_ordering(&mut self, event: vera20k_relay_protocol::OrderEvent, received_at: Instant) {
+    fn push_ordering(
+        &mut self,
+        event: vera20k_relay_protocol::OrderEvent,
+        received_at: Instant,
+        pack_end: bool,
+    ) {
         if self.ordering_inbox.len() < ORDERING_INBOX_EVENTS {
-            self.ordering_inbox
-                .push_back(ReceivedOrderEvent { event, received_at });
+            self.ordering_inbox.push_back(ReceivedOrderEvent {
+                event,
+                received_at,
+                pack_end,
+            });
         }
     }
 }
@@ -2107,13 +2121,14 @@ fn drain_socket(
             match route.session.receive_at(&bytes[..length], received_ms) {
                 Ok(ServerEvent::Ordering(event)) => {
                     route.last_response = Some(now_ticks);
-                    route.push_ordering(event, received_at);
+                    route.push_ordering(event, received_at, false);
                     continue;
                 }
                 Ok(ServerEvent::OrderingPack(events)) => {
                     route.last_response = Some(now_ticks);
-                    for event in events {
-                        route.push_ordering(event, received_at);
+                    let len = events.len();
+                    for (index, event) in events.into_iter().enumerate() {
+                        route.push_ordering(event, received_at, index + 1 == len);
                     }
                     continue;
                 }
@@ -2439,6 +2454,7 @@ impl LanUdpTransport {
             route.ordering_inbox.push_back(ReceivedOrderEvent {
                 event,
                 received_at: Instant::now(),
+                pack_end: false,
             });
         }
     }

@@ -18,7 +18,7 @@
 //! `[ParasiteDog]`, `[Parasite]`, `[BadTeeth]`, `[DroneJump]`.
 //!
 //! Each Foot's parasite fields are one [`FootParasite`]: the owner holds its
-//! [`ParasiteState`], the victim the back-link to its eater.
+//! `ParasiteState`, the victim the back-link to its eater.
 //!
 //! Forced releases ported: Sonic hits, third-party damage suppression and
 //! heals (FootClass::ReceiveDamage `0x004D7330`), repair-depot steps (Radio
@@ -95,7 +95,6 @@ use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::teams::TeamRoster;
 use crate::sim::terrain_object::TerrainObjectStore;
-use crate::sim::timer::CdTimer;
 use crate::sim::vision::FogState;
 use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
@@ -128,7 +127,7 @@ mod grapple;
 
 pub use vera20k_sim_world::sim::combat::parasite_state::{
     CHRONO_WARP_SUPPRESSION_FRAMES, FORCED_RELEASE_SUPPRESSION_FRAMES, FootParasite,
-    LAUNCH_LOCK_FRAMES, ParasiteState, owner_uses_grapple,
+    owner_uses_grapple,
 };
 
 /// `TechnoClass::Init_Managers @ 0x006F40FC..0x006F412A`: non-buildings whose

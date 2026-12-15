@@ -24,7 +24,7 @@
 //!   keeps a building's build-up in `building_up`
 //!   (`sim::building_construction`) without publishing the Construction
 //!   mission or a BState, so both gates read it with the Selling mission
-//!   (`GameEntity::constructing_or_selling`, `in_construction_bstate`).
+//!   (`MissionCom::is_constructing_or_selling`, `in_construction_bstate`).
 //! - A slave looks for ore within `SlaveMinerSlaveScan` (the Foot
 //!   Scan_For_Tiberium), walks there, digs one level per `HarvestRate` frames
 //!   (`InfantryClass::Mission_Harvest @ 0x00522E70`), carries its full load to

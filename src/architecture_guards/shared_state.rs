@@ -387,6 +387,223 @@ fn the_questions_before_a_lend_hold_the_process_dummy_detached() {
     );
 }
 
+/// Client presentation, radar, and input code must never construct a canonical
+/// `NativeCellQuery` directly: any missing-cell lookup would stamp the
+/// simulation's shared fallback cell on only the local peer.
+#[test]
+fn app_and_render_never_construct_canonical_cell_queries() {
+    let violations: Vec<&str> = production_files_in(&["app/", "render/"])
+        .into_iter()
+        .filter(|(_, production)| {
+            blank_comments_and_literals(production).contains("NativeCellQuery::canonical")
+        })
+        .map(|(file, _)| file)
+        .collect();
+    assert!(
+        violations.is_empty(),
+        "use NativeCellQuery::isolated in client/render code instead of canonical: {violations:#?}"
+    );
+}
+
+/// Extract a balanced `{ ... }` block from comment-and-literal-blanked source
+/// starting at the byte offset of its opening `{`.
+fn extract_braced_block(clean: &str, open_brace: usize) -> &str {
+    assert_eq!(clean.as_bytes()[open_brace], b'{');
+    let mut depth = 0usize;
+    for (offset, ch) in clean[open_brace..].char_indices() {
+        match ch {
+            '{' => depth += 1,
+            '}' => {
+                depth -= 1;
+                if depth == 0 {
+                    return &clean[open_brace..=open_brace + offset];
+                }
+            }
+            _ => {}
+        }
+    }
+    panic!("unbalanced braces starting at offset {open_brace}");
+}
+
+/// First non-empty statement line immediately inside a balanced `{ ... }` block
+/// (from comment-and-literal-blanked source).
+fn first_block_stmt(block: &str) -> &str {
+    block[1..block.len() - 1]
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .expect("non-empty block body")
+}
+
+/// Byte offset of `needle` at the top level (`depth == 1`) of a balanced
+/// `{ ... }` block (never matching inside nested blocks or comments).
+fn top_level_offset(block: &str, needle: &str) -> Option<usize> {
+    let mut depth = 0usize;
+    for (offset, ch) in block.char_indices() {
+        if depth == 1 && block[offset..].starts_with(needle) {
+            return Some(offset);
+        }
+        match ch {
+            '{' => depth += 1,
+            '}' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Live in-game cursor, mouse, gameplay key, post-tick local input policy,
+/// laser tracking, and client UI-module passes read the live world on only the
+/// local peer, so each holds the process's fallback cell detached just as
+/// `render_game` and pre-lend queries do.
+#[test]
+fn in_game_input_and_local_passes_hold_the_process_dummy_detached() {
+    const INPUT_DETACH: &str = "let _input = state.process_assets.shared_cell_dummy.detach();";
+    const LASER_DETACH: &str = "let _laser = state.process_assets.shared_cell_dummy.detach();";
+    const UI_MOD_DETACH: &str =
+        "let _ui_modules = state.process_assets.shared_cell_dummy.detach();";
+
+    let input_files = production_files_in(&["app/input_driver.rs"]);
+    let (_, raw_input) = input_files.first().expect("app/input_driver.rs");
+    let input_clean = blank_comments_and_literals(raw_input);
+
+    let cursor_sig = input_clean
+        .find("pub(crate) fn handle_cursor_moved_in_game(")
+        .expect("cursor fn");
+    let cursor_open = cursor_sig + input_clean[cursor_sig..].find('{').expect("cursor open");
+    let cursor_body = extract_braced_block(&input_clean, cursor_open);
+    assert_eq!(
+        first_block_stmt(cursor_body),
+        INPUT_DETACH,
+        "handle_cursor_moved_in_game must open with shared_cell_dummy.detach()"
+    );
+
+    let mouse_sig = input_clean
+        .find("fn handle_mouse_input_inner(")
+        .expect("mouse fn");
+    let mouse_open = mouse_sig + input_clean[mouse_sig..].find('{').expect("mouse open");
+    let mouse_body = extract_braced_block(&input_clean, mouse_open);
+    let ui_btn_call = mouse_body
+        .find("crate::app::ui_modules::pointer_button(")
+        .expect("ui_modules::pointer_button call");
+    let detached_before_ui_btn = mouse_body[..ui_btn_call]
+        .rfind("state.process_assets.shared_cell_dummy.detached(|| {")
+        .expect("ui_modules::pointer_button must run detached");
+    let ui_btn_block = extract_braced_block(
+        mouse_body,
+        detached_before_ui_btn
+            + mouse_body[detached_before_ui_btn..]
+                .find('{')
+                .expect("detached closure brace"),
+    );
+    assert!(
+        ui_btn_block.contains("crate::app::ui_modules::pointer_button("),
+        "ui_modules::pointer_button must remain inside shared_cell_dummy.detached(...)"
+    );
+    let skirmish_pos = top_level_offset(
+        mouse_body,
+        "if skirmish_spawn_mouse(state, button, pressed)",
+    )
+    .expect("top-level skirmish_spawn_mouse gate");
+    let mouse_detach = top_level_offset(mouse_body, INPUT_DETACH)
+        .expect("top-level detach in handle_mouse_input_inner");
+    let tactical_pos = mouse_body
+        .find("tactical_mouse(")
+        .expect("tactical_mouse dispatch");
+    assert!(
+        skirmish_pos < mouse_detach && mouse_detach < tactical_pos,
+        "handle_mouse_input_inner must detach at top level after skirmish_spawn_mouse and before tactical_mouse"
+    );
+
+    let key_sig = input_clean
+        .find("pub(crate) fn in_game_key_edge(")
+        .expect("key fn");
+    let key_open = key_sig + input_clean[key_sig..].find('{').expect("key open");
+    let key_body = extract_braced_block(&input_clean, key_open);
+    let chat_pos = top_level_offset(key_body, "if chat_key_edge(state, &edge)")
+        .expect("top-level chat_key_edge gate");
+    let key_detach = top_level_offset(key_body, INPUT_DETACH)
+        .expect("top-level detach in in_game_key_edge");
+    let hotkey_pos = key_body
+        .find("handle_hotkey_pressed(")
+        .expect("handle_hotkey_pressed dispatch");
+    assert!(
+        chat_pos < key_detach && key_detach < hotkey_pos,
+        "in_game_key_edge must detach at top level after chat_key_edge and before handle_hotkey_pressed"
+    );
+
+    let tick_files = production_files_in(&["app/match_runtime/sim_tick_driver.rs"]);
+    let (_, raw_tick) = tick_files
+        .first()
+        .expect("app/match_runtime/sim_tick_driver.rs");
+    let tick_clean = blank_comments_and_literals(raw_tick);
+
+    let laser_arm = tick_clean
+        .find("LifecycleOutput::LaserUpdate")
+        .expect("LaserUpdate lifecycle arm");
+    let laser_open = laser_arm + tick_clean[laser_arm..].find("=> {").expect("laser arm body") + 3;
+    let laser_body = extract_braced_block(&tick_clean, laser_open);
+    assert_eq!(
+        first_block_stmt(laser_body),
+        LASER_DETACH,
+        "LifecycleOutput::LaserUpdate must open with shared_cell_dummy.detach()"
+    );
+    assert!(
+        laser_body.contains("laser_tracking_update("),
+        "laser_tracking_update must stay inside the detached LaserUpdate arm"
+    );
+
+    let planning_pass = tick_clean
+        .find("crate::app::input::planning_mode::frame_pass(")
+        .expect("post-tick planning_mode::frame_pass");
+    let post_tick_if = tick_clean[..planning_pass]
+        .rfind("if frame_committed {")
+        .expect("post-tick if frame_committed block");
+    let post_tick_open = post_tick_if + tick_clean[post_tick_if..].find('{').expect("if brace");
+    let post_tick_block = extract_braced_block(&tick_clean, post_tick_open);
+    assert_eq!(
+        first_block_stmt(post_tick_block),
+        INPUT_DETACH,
+        "post-tick local input policy block must open with shared_cell_dummy.detach()"
+    );
+    for pass in [
+        "crate::app::input::planning_mode::frame_pass(",
+        "crate::app::input::ferry::frame_pass(",
+        "crate::app::input::guard_zone::frame_pass(",
+        "crate::app::input::auto_repair::frame_pass(",
+        "crate::app::input::primary_rotation::frame_pass(",
+    ] {
+        assert!(
+            post_tick_block.contains(pass),
+            "{pass} must stay inside the detached post-tick frame_committed block"
+        );
+    }
+
+    let frame_files = production_files_in(&["app/frame.rs"]);
+    let (_, raw_frame) = frame_files.first().expect("app/frame.rs");
+    let frame_clean = blank_comments_and_literals(raw_frame);
+    let ui_detach = frame_clean
+        .find(UI_MOD_DETACH)
+        .expect("ui_modules detach in app/frame.rs");
+    let ui_block_open = frame_clean[..ui_detach]
+        .rfind('{')
+        .expect("ui_modules block opening brace");
+    let ui_block = extract_braced_block(&frame_clean, ui_block_open);
+    assert_eq!(
+        first_block_stmt(ui_block),
+        UI_MOD_DETACH,
+        "ui_modules render/command block must open with shared_cell_dummy.detach()"
+    );
+    assert!(
+        ui_block.contains("crate::app::ui_modules::render_frame("),
+        "ui_modules::render_frame must stay inside the detached ui_modules block"
+    );
+    assert!(
+        ui_block.contains("crate::app::in_game_dispatch::run_button_command("),
+        "module command dispatch must stay inside the detached ui_modules block"
+    );
+}
+
 /// `found` (file -> count) against `pins` (file, count, reason).
 fn assert_pins(found: &BTreeMap<&str, usize>, pins: &[(&str, usize, &str)], rule: &str) {
     let pinned: BTreeMap<&str, usize> =

@@ -128,13 +128,14 @@ rules. Numbered map and movie media keep their base `mapsNN.mix` and
 `moviesNN.mix` fallbacks, and VERA still adds `theme.mix` after the selected
 expansion theme archive. No directory-wide archive scan is added.
 
-`[Extensions] Ares=yes` declares a requirement before startup reads any game
-INI. With the player's Ares setting on Auto, it uses Ares reading for this
-launch. Off refuses the mod and explains how to enable it. The saved player
-setting is unchanged. See [Ares](ares.md#the-ares-setting). A declaration does
-not load a DLL or supply missing files.
-Ares is currently the supported declaration. Any other extension marked as
-required is refused instead of being silently ignored.
+`[Extensions]` declares extension requirements before startup reads any game
+INI (`Ares=yes`, `Kratos=yes`, or `Phobos=yes`). With the player's setting for
+that extension on Auto, it turns that extension on for this launch. Off refuses
+the mod and explains how to enable it. The saved player setting is unchanged.
+See [Ares](ares.md#the-ares-setting), [Kratos](kratos.md), and
+[Phobos](phobos.md#the-phobos-switch). A declaration does not load a DLL or
+supply missing files. Any other extension marked as required is refused instead
+of being silently ignored.
 
 The process asset owner freezes the chosen files and archive names. Recovery
 uses that same choice rather than rereading a changed manifest or guessing

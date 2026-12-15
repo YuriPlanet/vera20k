@@ -11,8 +11,6 @@
 use std::collections::BTreeMap;
 
 use crate::map::playfield::rect_playfield_corners;
-#[cfg(any(test, feature = "test-support"))]
-use crate::map::resolved_terrain::SharedCellDummySnapshot;
 use crate::map::resolved_terrain::{
     OverlayPassability, ResolvedTerrainGrid, SharedCellDummy, zone_class,
 };
@@ -34,8 +32,9 @@ pub use crate::map::playfield::PlayfieldBounds;
 pub use crate::sim::sim_geo::{
     CellRef, NativeStartBounds, canonical_cell_ref, cell_is_in_playfield_height_aware,
     cell_is_in_playfield_height_aware_in_query, cell_is_in_playfield_leptons,
-    clamp_cell_to_playfield, get_cellclass_fallback, get_cellclass_fallback_leptons,
-    get_cellclass_in_query, native_cell_ref, retained_cell_is_in_playfield,
+    cell_is_in_playfield_leptons_in_query, clamp_cell_to_playfield, get_cellclass_fallback,
+    get_cellclass_fallback_leptons, get_cellclass_in_query, native_cell_ref,
+    retained_cell_is_in_playfield,
 };
 #[cfg(any(test, feature = "test-support"))]
 pub use crate::sim::sim_geo::cell_is_in_playfield_geometry_only;

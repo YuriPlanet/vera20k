@@ -105,6 +105,10 @@ mod tests {
     struct Decoded {
         #[serde(deserialize_with = "super::super::legacy_bomb_wire::deserialize_stable_id")]
         stable_id: u64,
+        #[expect(
+            dead_code,
+            reason = "serde deserialize_with hook captures legacy save layout"
+        )]
         #[serde(
             rename = "slave_manager",
             default,

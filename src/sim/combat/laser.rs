@@ -543,6 +543,10 @@ impl crate::sim::world::Simulation {
         rules: &RuleSet,
         follow: &LaserFollow,
     ) -> LaserTrackingUpdate {
+        // Presentation-only laser tracking reads the live simulation; keep any
+        // off-map lookups off the simulation's canonical fallback cell.
+        let dummy = self.effective_shared_cell_dummy();
+        let _detached = dummy.detach();
         let mut clear_shooter = false;
         let from = follow.shooter.and_then(|id| {
             let (slot, source) = self.substrate.entities.get_in_hot_slot(id)?;
@@ -586,7 +590,7 @@ impl crate::sim::world::Simulation {
                 &self.interner,
                 &self.terrain_objects,
                 self.map.resolved_terrain.as_ref(),
-                &self.map.shared_cell_dummy,
+                &dummy,
                 rules,
                 target,
             )

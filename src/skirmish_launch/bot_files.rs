@@ -93,6 +93,40 @@ pub fn read_verified(seat: &BotSeat) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
+/// Lists valid `.wasm` module file names directly inside `dir` (ASCII
+/// case-insensitive sort), skipping subdirectories, invalid file names, and
+/// files exceeding [`MAX_BOT_BYTES`]. Returns empty if `dir` does not exist.
+pub fn list_wasm_files_in_dir(dir: &Path) -> Vec<String> {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut files: Vec<String> = entries
+        .filter_map(Result::ok)
+        .filter_map(|entry| {
+            let file = entry.file_name().into_string().ok()?;
+            if !valid_bot_file_name(&file) {
+                return None;
+            }
+            let meta = fs::metadata(&entry.path()).ok()?;
+            if !meta.is_file() || meta.len() > MAX_BOT_BYTES as u64 {
+                return None;
+            }
+            Some(file)
+        })
+        .collect();
+    files.sort_by_key(|file| file.to_ascii_lowercase());
+    files
+}
+
+/// Reads the named `.wasm` module from `dir`, checking [`valid_bot_file_name`]
+/// and [`MAX_BOT_BYTES`].
+pub fn read_wasm_in_dir(dir: &Path, file: &str) -> Result<Vec<u8>, String> {
+    if !valid_bot_file_name(file) {
+        return Err(format!("{file:?} is not a valid module file name"));
+    }
+    read_bounded(&dir.join(file)).map_err(|error| format!("{file} in {}: {error}", dir.display()))
+}
+
 fn read_named(file: &str) -> Result<Vec<u8>, String> {
     if !valid_bot_file_name(file) {
         return Err(format!("{file:?} is not a bot file name"));
@@ -113,4 +147,34 @@ fn read_bounded(path: &Path) -> Result<Vec<u8>, String> {
         return Err(format!("larger than {MAX_BOT_BYTES} bytes"));
     }
     fs::read(path).map_err(|error| error.to_string())
+}
+
+#[cfg(all(test, tests_skirmish_launch))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn list_and_read_wasm_files_in_dir_filters_invalid_and_oversized() {
+        let dir = std::env::temp_dir().join(format!(
+            "vera20k-copilot-files-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("nested.wasm")).unwrap();
+        std::fs::write(dir.join("Zeta.wasm"), b"\0asm\x01\0\0\0").unwrap();
+        std::fs::write(dir.join("alpha.wasm"), b"\0asm\x01\0\0\0").unwrap();
+        std::fs::write(dir.join("notes.txt"), b"ignore").unwrap();
+
+        let listed = list_wasm_files_in_dir(&dir);
+        assert_eq!(listed, vec!["alpha.wasm".to_owned(), "Zeta.wasm".to_owned()]);
+        assert_eq!(
+            read_wasm_in_dir(&dir, "alpha.wasm").unwrap(),
+            b"\0asm\x01\0\0\0"
+        );
+        assert!(read_wasm_in_dir(&dir, "../alpha.wasm").is_err());
+        assert!(read_wasm_in_dir(&dir, "nested.wasm").is_err());
+        assert!(read_wasm_in_dir(&dir, "missing.wasm").is_err());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

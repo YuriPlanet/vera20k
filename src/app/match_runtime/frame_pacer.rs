@@ -24,6 +24,10 @@ pub const SERVICE_WAKE: std::time::Duration =
 /// A refresh gap the pacer forgives, so a pass at 60 Hz still finds a
 /// one-bucket (GameSpeed 1, 60 FPS) frame on time.
 const CADENCE_SLACK_BUCKETS: u32 = 2;
+/// Simulation slice a catching-up watcher spends per presented picture (~5 FPS):
+/// long enough to spend nearly all CPU time simulating instead of rendering,
+/// short enough that Escape, Tab and window events still respond promptly.
+const WATCHER_CATCH_UP_SLICE: Duration = Duration::from_millis(200);
 /// The shortest time an online continuation may leave the picture standing
 /// (`defer_online_render`).
 const MIN_RENDER_STANDING: Duration = Duration::from_millis(50);
@@ -167,6 +171,9 @@ pub struct LocalFramePacer {
     /// has a catching-up watcher's budget. `None` outside the loop and when
     /// the service may not catch up.
     service_pass: Option<(Instant, usize, bool)>,
+    /// Whether any pass in the active watcher service slice deferred its
+    /// presentation/camera tail so `finish_watcher_catch_up_burst` is owed.
+    watcher_tail_deferred: bool,
     /// The last frame's tick time: one ticked inline, and one ticked on the
     /// simulation thread, whose time includes the copies its published frame
     /// forces.
@@ -811,8 +818,9 @@ impl LocalFramePacer {
     }
 
     /// The catch-up service's budget before the next picture: 8 frames or
-    /// 8 ms. VERA watching: a watcher catching up plays minutes of a match,
-    /// so it runs 50 ms of them a picture, about 20 pictures a second
+    /// 8 ms for normal play. VERA watching: a watcher catching up plays
+    /// minutes of a match at fast-forward speed, so it runs up to
+    /// `WATCHER_CATCH_UP_SLICE` (200 ms, ~5 pictures a second) per picture
     /// (docs/en/Networking.md "Watching").
     pub fn permits_catch_up(
         attempts: usize,
@@ -820,7 +828,7 @@ impl LocalFramePacer {
         watcher: bool,
     ) -> bool {
         if watcher {
-            elapsed < std::time::Duration::from_millis(50)
+            elapsed < WATCHER_CATCH_UP_SLICE
         } else {
             attempts < 8 && elapsed < std::time::Duration::from_millis(8)
         }
@@ -839,6 +847,7 @@ impl LocalFramePacer {
             online: None,
             debug_speed: 1,
             service_pass: None,
+            watcher_tail_deferred: false,
             inline_frame_cost: None,
             lent_frame_cost: None,
             counts: LoopCounts {
@@ -853,11 +862,35 @@ impl LocalFramePacer {
     /// `finished`-th, in a service that began at `started`, with a catching-up
     /// watcher's budget when `watcher`.
     pub fn begin_service_pass(&mut self, started: Instant, finished: usize, watcher: bool) {
+        if finished == 0 {
+            self.watcher_tail_deferred = false;
+        }
         self.service_pass = Some((started, finished, watcher));
     }
 
     pub fn end_service(&mut self) {
         self.service_pass = None;
+        self.watcher_tail_deferred = false;
+    }
+
+    /// Record that a pass inside the current watcher service slice deferred its
+    /// presentation/camera tail to `finish_watcher_catch_up_burst`.
+    pub fn mark_watcher_tail_deferred(&mut self) {
+        self.watcher_tail_deferred = true;
+    }
+
+    /// Take and clear whether any pass in the current service slice deferred
+    /// its presentation/camera tail.
+    pub fn take_watcher_tail_deferred(&mut self) -> bool {
+        std::mem::take(&mut self.watcher_tail_deferred)
+    }
+
+    /// Whether the current service pass is inside a catching-up watcher's
+    /// fast-forward slice (`finish_watcher_catch_up_burst` runs after the
+    /// slice exits).
+    pub fn in_watcher_service_slice(&self) -> bool {
+        self.service_pass
+            .is_some_and(|(_, _, watcher)| watcher)
     }
 
     /// Record a frame's tick time, for [`Self::another_pass_follows`], and
@@ -2606,5 +2639,34 @@ mod tests {
         assert_eq!(pacer.last_frame_start(start + 120), Some(start + 100));
         pacer.reset_for_immediate_frame();
         assert_eq!(pacer.last_frame_start(start + 140), None);
+    }
+
+    #[test]
+    fn permits_catch_up_gives_watchers_full_fast_forward_slice() {
+        assert!(LocalFramePacer::permits_catch_up(
+            7,
+            Duration::from_millis(7),
+            false
+        ));
+        assert!(!LocalFramePacer::permits_catch_up(
+            8,
+            Duration::from_millis(1),
+            false
+        ));
+        assert!(!LocalFramePacer::permits_catch_up(
+            1,
+            Duration::from_millis(8),
+            false
+        ));
+        assert!(LocalFramePacer::permits_catch_up(
+            500,
+            Duration::from_millis(199),
+            true
+        ));
+        assert!(!LocalFramePacer::permits_catch_up(
+            1,
+            Duration::from_millis(200),
+            true
+        ));
     }
 }

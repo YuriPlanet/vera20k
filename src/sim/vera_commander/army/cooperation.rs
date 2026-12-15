@@ -3,6 +3,8 @@
 //! Derive these short-lived signals from existing synchronized orders.
 
 use super::*;
+use crate::sim::commander_state::{TeamPosture, TeamRole};
+use crate::sim::vera_commander::team::TeamBrief;
 
 fn partners<'a>(
     sim: &'a Simulation,
@@ -204,6 +206,114 @@ pub(super) fn reinforce<'a>(
     }
     orders.attack_move(state, &available, rally);
     available
+}
+
+/// Coordinated alliance relief (`TeamCommand=`): when the team coordinator
+/// assigns this commander as a [`TeamRole::Responder`] during
+/// [`TeamPosture::Defend`], commit a real relief force (vehicles, nearby combat
+/// infantry, and combat fliers—up to 65% of free units, keeping a home guard)
+/// to stabilize the threatened [`TeamRole::Anchor`].
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the relief selection inputs, kept explicit"
+)]
+pub(super) fn reinforce_team<'a>(
+    sim: &Simulation,
+    view: &View,
+    profiles: &Profiles,
+    dangers: Option<&Dangers>,
+    state: &mut ArmyState,
+    orders: &mut Orders<'_>,
+    units: &[&'a Own],
+    brief: TeamBrief,
+    log: &mut Vec<String>,
+) -> Vec<&'a Own> {
+    if brief.posture != TeamPosture::Defend || brief.role != TeamRole::Responder {
+        return Vec::new();
+    }
+    let Some(ally) = brief.defend_ally else {
+        return Vec::new();
+    };
+    let dest = brief.defend_cell;
+    let dist_to_dest = isqrt(distance_sq(view.base_center, dest));
+    let sent = |unit: &Own| {
+        state.orders.get(&unit.id).is_some_and(|last| {
+            last.kind == TEAM_RELIEF
+                && distance_sq(decode_cell_key(last.target), dest) <= 24 * 24
+        })
+    };
+    let mut available: Vec<&'a Own> = units
+        .iter()
+        .copied()
+        .filter(|unit| {
+            !unit.deployed
+                && !unit.in_team
+                && !orders.held(unit.id)
+                && state.scout != Some(unit.id)
+                && !state
+                    .hunt
+                    .as_ref()
+                    .is_some_and(|hunt| hunt.units.contains(&unit.id))
+                && fighting_profile(profiles, unit).is_some_and(|p| {
+                    !p.parasite
+                        && !p.airport_bound
+                        && (unit.kind == Kind::Vehicle
+                            || unit.kind == Kind::Air
+                            || (unit.kind == Kind::Infantry && dist_to_dest <= 55))
+                        && (unit.kind == Kind::Air || unit_reaches(sim, profiles, unit, dest, 5))
+                })
+        })
+        .collect();
+    if available.len() < 3 {
+        return Vec::new();
+    }
+    available.sort_by_key(|u| {
+        (
+            !sent(u),
+            u.kind == Kind::Infantry,
+            distance_sq(u.cell, dest),
+            u.id,
+        )
+    });
+    // Commit up to 65% of available fighters (at least 3) until we match the
+    // Anchor's requested relief need with a 25% safety margin, leaving >= 35%
+    // at home so we never expose our own base completely.
+    let max_send = (available.len() * 65 / 100).max(3).min(available.len());
+    let target_value = brief.defend_need * 125 / 100;
+    let mut chosen: Vec<&'a Own> = Vec::new();
+    let mut value = 0i64;
+    for &unit in available.iter().take(max_send) {
+        let uval = force_of(&[unit], profiles).value;
+        chosen.push(unit);
+        value += uval;
+        if chosen.len() >= 3 && value >= target_value {
+            break;
+        }
+    }
+    if chosen.len() < 3 {
+        return Vec::new();
+    }
+    let move_to = match (dangers, centroid(&chosen)) {
+        (Some(dangers), Some(from)) if distance_sq(from, dest) > 24 * 24 => {
+            army_way(sim, profiles, dangers, &chosen, from, dest)
+                .and_then(|way| way.next_from(from, 16))
+                .unwrap_or(dest)
+        }
+        _ => dest,
+    };
+    let newly_sent = chosen.iter().filter(|u| !sent(u)).count();
+    if newly_sent >= 2 || (newly_sent > 0 && chosen.iter().all(|u| !sent(u))) {
+        log.push(format!(
+            "team defense (Responder): {} units worth {} reinforce {} at {:?} (need {})",
+            chosen.len(),
+            value,
+            sim.interner().resolve(ally),
+            dest,
+            brief.defend_need,
+        ));
+    }
+    orders.team_relief_move(state, &chosen, move_to, dest);
+    chosen
 }
 
 #[cfg(all(test, tests_sim_commander))]

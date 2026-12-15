@@ -1270,6 +1270,21 @@ impl MoviesCapture {
                         // in on its page (`handle_launcher_options_mouse`).
                         {
                             let owners = host.owners_mut();
+                            let (plan, has_mods) = if let Some(dialog) =
+                                owners.frontend.main_menu.options_dialog_mut()
+                            {
+                                if !crate::ui::main_menu_dialogs::options::shell::launcher_category_visible(
+                                    category,
+                                    dialog.menu_plan(),
+                                ) {
+                                    dialog.set_menu_plan(
+                                        crate::util::play_profiles::MenuPlan::full(),
+                                    );
+                                }
+                                (dialog.menu_plan(), dialog.has_installed_mods())
+                            } else {
+                                (crate::util::play_profiles::MenuPlan::full(), true)
+                            };
                             let layout =
                                 crate::app::frontend::shell_layout::launcher_options_layout(
                                     owners.platform,
@@ -1277,6 +1292,8 @@ impl MoviesCapture {
                                     owners.frontend.chrome.screen(),
                                     owners.settings,
                                     showing,
+                                    plan,
+                                    has_mods,
                                 );
                             let rect = layout
                                 .button_rect(LauncherButton::Category(category))
@@ -1565,12 +1582,25 @@ impl MoviesCapture {
                     };
                     {
                         let owners = host.owners_mut();
+                        let (plan, has_mods) = if let Some(dialog) =
+                            owners.frontend.main_menu.options_dialog_mut()
+                        {
+                            if result == LauncherParentResult::Mods && !dialog.has_installed_mods()
+                            {
+                                dialog.set_has_installed_mods(true);
+                            }
+                            (dialog.menu_plan(), dialog.has_installed_mods())
+                        } else {
+                            (crate::util::play_profiles::MenuPlan::full(), true)
+                        };
                         let layout = crate::app::frontend::shell_layout::launcher_options_layout(
                             owners.platform,
                             owners.renderer,
                             owners.frontend.chrome.screen(),
                             owners.settings,
                             showing,
+                            plan,
+                            has_mods,
                         );
                         let rect = layout
                             .button_rect(LauncherButton::Exit(result))

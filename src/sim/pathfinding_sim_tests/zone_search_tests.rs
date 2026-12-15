@@ -11,8 +11,8 @@ use crate::sim::pathfinding::zone_search::native_path_entry::{
 };
 use crate::sim::pathfinding::zone_search::*;
 use crate::sim::pathfinding::{
-    BlockerNeighborCounts, HierarchyGate, MoverSearchFacts, RouteProgress, SearchEntryQuery,
-    SearchFootEntry, SearchMarkerOverlay, WalkableEntry, find_layered_path_marker,
+    BlockerNeighborCounts, HierarchyGate, MoverSearchFacts, RouteProgress, SearchMarkerOverlay,
+    find_layered_path_marker,
 };
 use crate::map::bridge_facts::{
     BRIDGE_FLAG_DIRECTION_ZERO, BRIDGE_FLAG_STRUCTURAL, BRIDGE_FLAG_TRANSITION,

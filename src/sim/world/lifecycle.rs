@@ -700,19 +700,6 @@ pub fn object_placement_scope_active(object_placement_scope_depth: u32) -> bool 
 }
 
 impl Simulation {
-    /// `operation` with the placement scope suspended
-    /// ([`ObjectPlacementScope::suspend`]).
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn without_object_placement_scope<R>(
-        &mut self,
-        operation: impl FnOnce(&mut Self) -> R,
-    ) -> R {
-        let suspended = self.object_placement_scope.suspend();
-        let result = operation(self);
-        self.object_placement_scope.resume(suspended);
-        result
-    }
-
     /// Raise VERA's analog of native `0xA8ED6B` around `operation`: an initial
     /// building Unlimbo inside it takes Enter_Idle_Mode's Idle arm
     /// (`0x0044D6A0`) and stands finished, with no build-up. Native sets the

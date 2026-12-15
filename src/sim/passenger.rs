@@ -1064,13 +1064,20 @@ impl PassengerRole {
 
 impl Simulation {
     /// `can_enter_transport` for the client, which holds the world.
+    /// Isolates playfield cell lookups so local cursor/hover/input queries
+    /// never stamp the simulation's shared fallback cell.
     pub fn can_enter_transport(
         &self,
         rules: &RuleSet,
         passenger_id: u64,
         transport_id: u64,
     ) -> bool {
-        can_enter_transport(
+        let cells = self
+            .map
+            .resolved_terrain
+            .as_ref()
+            .map(crate::map::resolved_terrain::NativeCellQuery::isolated);
+        can_enter_transport_in_query(
             self.playfield_bounds(),
             &self.substrate.occupancy,
             &self.substrate.entities,
@@ -1079,6 +1086,7 @@ impl Simulation {
             &self.house_alliances,
             &self.houses,
             self.map.resolved_terrain.as_ref(),
+            cells.as_ref(),
             &self.ares_tunnels,
             rules,
             passenger_id,
@@ -1095,6 +1103,10 @@ impl Simulation {
 /// of a `CanBeOccupied=` building, and a spy's Capture click leaves a building
 /// it may enter to the entry rows. The entry click and cursor ask the full
 /// passenger rows instead ([`crate::sim::world::Simulation::entry_click_action`]).
+#[allow(
+    dead_code,
+    reason = "internal canonical entry point alongside the isolated client wrapper"
+)]
 pub(crate) fn can_enter_transport(
     playfield_bounds: Option<PlayfieldBounds>,
     occupancy: &OccupancyGrid,
@@ -1104,6 +1116,38 @@ pub(crate) fn can_enter_transport(
     alliances: &HouseAlliances,
     houses: &Houses,
     terrain: Option<&ResolvedTerrainGrid>,
+    ares_tunnels: &AresTunnels,
+    rules: &RuleSet,
+    passenger_id: u64,
+    transport_id: u64,
+) -> bool {
+    can_enter_transport_in_query(
+        playfield_bounds,
+        occupancy,
+        entities,
+        interner,
+        type_tech_levels,
+        alliances,
+        houses,
+        terrain,
+        None,
+        ares_tunnels,
+        rules,
+        passenger_id,
+        transport_id,
+    )
+}
+
+fn can_enter_transport_in_query(
+    playfield_bounds: Option<PlayfieldBounds>,
+    occupancy: &OccupancyGrid,
+    entities: &crate::sim::entity_store::EntityStore,
+    interner: &StringInterner,
+    type_tech_levels: &TypeTechLevels,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    cells: Option<&crate::map::resolved_terrain::NativeCellQuery<'_>>,
     ares_tunnels: &AresTunnels,
     rules: &RuleSet,
     passenger_id: u64,
@@ -1135,7 +1179,7 @@ pub(crate) fn can_enter_transport(
         let Some(transport_mission) = entities.mission(transport_id) else {
             return false;
         };
-        return can_dock_occupier_garrison(
+        return can_dock_occupier_garrison_in_query(
             passenger,
             transport,
             transport_status,
@@ -1151,6 +1195,7 @@ pub(crate) fn can_enter_transport(
             alliances,
             houses,
             terrain,
+            cells,
         );
     }
     // The receiver asks its own alliance too (Building 0x0043C2D0, Unit
@@ -1176,6 +1221,8 @@ pub(crate) fn can_enter_transport(
 
 impl Simulation {
     /// [`can_dock_occupier_garrison`] for the client, which holds the world.
+    /// Isolates playfield cell lookups so local input queries never stamp the
+    /// simulation's shared fallback cell.
     pub fn can_dock_occupier_garrison(
         &self,
         passenger: &GameEntity,
@@ -1195,7 +1242,12 @@ impl Simulation {
             .entities
             .mission(building.stable_id())
             .unwrap_or_default();
-        can_dock_occupier_garrison(
+        let cells = self
+            .map
+            .resolved_terrain
+            .as_ref()
+            .map(crate::map::resolved_terrain::NativeCellQuery::isolated);
+        can_dock_occupier_garrison_in_query(
             passenger,
             building,
             core.status(),
@@ -1211,6 +1263,7 @@ impl Simulation {
             &self.house_alliances,
             &self.houses,
             self.map.resolved_terrain.as_ref(),
+            cells.as_ref(),
         )
     }
 }
@@ -1248,6 +1301,44 @@ pub(crate) fn can_dock_occupier_garrison(
     houses: &Houses,
     terrain: Option<&ResolvedTerrainGrid>,
 ) -> bool {
+    can_dock_occupier_garrison_in_query(
+        passenger,
+        building,
+        building_status,
+        building_health,
+        building_mission,
+        passenger_obj,
+        building_obj,
+        occupants,
+        rules,
+        playfield_bounds,
+        interner,
+        type_tech_levels,
+        alliances,
+        houses,
+        terrain,
+        None,
+    )
+}
+
+fn can_dock_occupier_garrison_in_query(
+    passenger: &GameEntity,
+    building: &GameEntity,
+    building_status: crate::sim::entity_store::HotStatus,
+    building_health: crate::sim::combat::Health,
+    building_mission: crate::sim::mission::MissionCom,
+    passenger_obj: &ObjectType,
+    building_obj: &ObjectType,
+    occupants: &BuildingOccupants,
+    rules: &RuleSet,
+    playfield_bounds: Option<PlayfieldBounds>,
+    interner: &StringInterner,
+    type_tech_levels: &TypeTechLevels,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    cells: Option<&crate::map::resolved_terrain::NativeCellQuery<'_>>,
+) -> bool {
     if !building_obj.can_be_occupied {
         return false;
     }
@@ -1259,10 +1350,11 @@ pub(crate) fn can_dock_occupier_garrison(
         building_status.on_bridge(),
         terrain,
     );
-    if !crate::sim::cell_rect::cell_is_in_playfield_leptons(
+    if !crate::sim::cell_rect::cell_is_in_playfield_leptons_in_query(
         (coord.x, coord.y, coord.z),
         playfield_bounds,
         terrain,
+        cells,
     ) {
         return false;
     }
@@ -2784,5 +2876,62 @@ ConditionYellow=50%
             }
         }
         assert!(services > 0, "retail has depots and refineries");
+    }
+
+    /// Client-side garrison queries (`Simulation::can_enter_transport` and
+    /// `Simulation::can_dock_occupier_garrison`) isolate playfield lookups so
+    /// hovering or running smart/ferry checks on an off-map building never
+    /// stamps the simulation's live fallback cell or alters `state_hash()`.
+    #[test]
+    fn client_garrison_queries_leave_shared_cell_dummy_untouched() {
+        let ini = crate::sim::arena_fixture::clear_ground_ini(
+            "[InfantryTypes]\n0=E1\n\
+             [BuildingTypes]\n0=CAGARD\n\
+             [E1]\nStrength=100\nOccupier=yes\nSpeed=4\n\
+             [CAGARD]\nStrength=600\nCanBeOccupied=yes\nMaxNumberOccupants=6\n\
+             [Clear]\nBuildable=yes\nFoot=100%\nTrack=100%\nWheel=100%\n",
+        );
+        let rules = RuleSet::from_ini(&ini).unwrap();
+        let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x51A7);
+        sim.intern_rule_type_ids(&rules);
+        sim.resolve_type_handles(&rules);
+        let gi = sim.spawn_object("E1", "Americans", 10, 10, 0, &rules).unwrap();
+        let bld = sim
+            .spawn_object("CAGARD", "Americans", 1, 1, 0, &rules)
+            .unwrap();
+        let side = 32u16;
+        let allocated: Vec<_> = (0..side)
+            .flat_map(|y| (0..side).map(move |x| (x, y)))
+            .filter(|&(x, y)| x >= 4 || y >= 4)
+            .collect();
+        sim.resolved_terrain_mut_for_test()
+            .as_mut()
+            .unwrap()
+            .test_set_native_allocated_cells(&allocated);
+        sim.entity_mut_for_test(gi)
+            .unwrap()
+            .navigation
+            .set_nav_com_for_test(Some(crate::sim::components::NavTargetRef::cell(2, 0)));
+        sim.effective_shared_cell_dummy().stamp_coord(2, 0);
+
+        let dummy_before = sim.effective_shared_cell_dummy().snapshot();
+        let hash_before = sim.state_hash();
+
+        assert!(sim.can_enter_transport(&rules, gi, bld));
+        let passenger = sim.entities().get(gi).unwrap();
+        let building = sim.entities().get(bld).unwrap();
+        let p_obj = rules.object("E1").unwrap();
+        let b_obj = rules.object("CAGARD").unwrap();
+        assert!(sim.can_dock_occupier_garrison(
+            passenger,
+            building,
+            p_obj,
+            b_obj,
+            building.passenger_role().occupants(),
+            &rules,
+        ));
+
+        assert_eq!(sim.effective_shared_cell_dummy().snapshot(), dummy_before);
+        assert_eq!(sim.state_hash(), hash_before);
     }
 }

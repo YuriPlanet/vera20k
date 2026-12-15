@@ -9,9 +9,8 @@ use crate::app::persistence::options_profile::{RetailOptionsLoad, RetailOptionsP
 use crate::render::cursor_atlas::{build_ra2_shell_cursor, build_software_cursor};
 
 use super::{
-    ActiveEventLoop, App, AppState, Arc, AssetManager, BasicSection, BitFont, GameConfig,
-    GameScreen, GpuContext, Instant, PhysicalSize, PlatformState,
-    RandomMapGenerationRetention, Result, SidebarChromeLayoutSpec,
+    ActiveEventLoop, App, AppState, Arc, AssetManager, BitFont, GameConfig, GameScreen, GpuContext,
+    Instant, PhysicalSize, PlatformState, Result, SidebarChromeLayoutSpec,
     StartupAudioDisposition, Window, WindowAttributes, frontend::startup_splash,
 };
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
@@ -297,6 +296,9 @@ impl App {
         // A `-SPAWN` launch file's `[Settings] Ares=`, which this launch plays
         // instead of VERA.INI's.
         spawn_ares: Option<crate::util::ares_launch::AresSetting>,
+        // A `-SPAWN` launch file's `[Settings] Phobos=`, which this launch
+        // plays instead of VERA.INI's.
+        spawn_phobos: Option<crate::util::phobos_launch::PhobosSetting>,
         // An online room's pinned edition (`[Relay] Room`), which this launch
         // plays instead of `-ra2` or VERA.INI's `[VERA] RA2Mode=`.
         spawn_ra2: Option<bool>,
@@ -460,7 +462,7 @@ impl App {
         }
         // The Phobos setting holds for the whole launch too; the rules the
         // manager selects carry it into every game (`RuleSet::phobos`).
-        let phobos_setting = options_profile.phobos();
+        let phobos_setting = spawn_phobos.unwrap_or(options_profile.phobos());
         if phobos_setting != crate::util::phobos_launch::PhobosSetting::Auto {
             log::info!(
                 "Phobos setting for this start: {}",
@@ -489,11 +491,12 @@ impl App {
             .as_ref()
             .map(|config| config.ini.clone())
             .unwrap_or_default();
-        let (resources, ares_setting, kratos_setting) = mods.select_resources(
+        let (resources, ares_setting, kratos_setting, phobos_setting) = mods.select_resources(
             &base_ini,
             startup_options.media_archive_mode,
             ares_setting,
             kratos_setting,
+            phobos_setting,
         );
         // VERARULES.INI is no longer read: a file that still holds settings
         // is named once the main menu is up, in the language just chosen.
@@ -654,6 +657,24 @@ impl App {
             Some(event_loop) => Some(Arc::new(event_loop.create_window(window_attrs)?)),
             None => None,
         };
+        #[cfg(target_os = "linux")]
+        if let (Some(event_loop), Some(window)) = (host.event_loop(), &window) {
+            use winit::platform::wayland::ActiveEventLoopExtWayland;
+            // Deepin/treeland honors xdg-decoration's server-side mode request
+            // without emitting `zxdg_toplevel_decoration_v1.configure`, leaving
+            // winit's Adwaita CSD frame visible below the compositor's title
+            // bar. Calling `set_decorations(false)` after creation hides only
+            // winit's duplicate frame while keeping treeland's SSD; if a future
+            // treeland release starts sending `configure(Server)`, winit's
+            // `set_decorate(false)` would request client-side mode and remove
+            // both bars, so revisit this workaround on a treeland/winit upgrade.
+            if !capture
+                && event_loop.is_wayland()
+                && super::wayland_decorations::should_hide_client_frame()
+            {
+                window.set_decorations(false);
+            }
+        }
         // A windowed launch opens in the middle of the chosen screen, or of the
         // one the system picked when none is chosen. Full screen already covers
         // it from the attributes above.

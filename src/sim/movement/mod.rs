@@ -37,7 +37,7 @@ use crate::map::entities::EntityCategory;
 #[cfg(any(test, feature = "test-support"))]
 use crate::map::houses::HouseAllianceMap;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
-use crate::rules::locomotor_type::{LocomotorKind, MovementZone, SpeedType};
+use crate::rules::locomotor_type::{LocomotorKind, MovementZone};
 use crate::sim::cell_rect::PlayfieldBounds;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::entity_store::EntityStore;
@@ -260,10 +260,7 @@ pub(super) struct PathfindingContext<'a> {
 /// the borrow for `&EntityStore` lookups).
 pub(super) struct MoverSnapshot {
     pub category: EntityCategory,
-    pub speed_type: Option<SpeedType>,
     pub movement_zone: MovementZone,
-    pub omni_crusher: bool,
-    pub regular_crusher: bool,
     /// The installed locomotor's active kind.
     pub locomotor_kind: Option<LocomotorKind>,
     /// Native AStar hierarchy admission reads the stored TechnoClass+0x3D5

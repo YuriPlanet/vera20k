@@ -87,7 +87,9 @@
 pub mod native_path_entry;
 mod precheck_retry;
 
-use super::{BlockerNeighborCounts, MoverSearchFacts, RouteProgress, SearchMarkerOverlay};
+#[cfg(any(test, feature = "test-support"))]
+use super::MoverSearchFacts;
+use super::{BlockerNeighborCounts, RouteProgress, SearchMarkerOverlay};
 
 use super::zone_hierarchy::{
     ThreatPrecheckMemo, ZoneHierarchy, ZoneLevelGraph, ZonePrecheckExclusions, ZonePrecheckOutcome,

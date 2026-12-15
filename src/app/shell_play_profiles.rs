@@ -3,8 +3,8 @@
 //!
 //! Handles switching profiles live, copying/renaming/deleting (with two-click
 //! confirmation), clipboard share/import, and entering the two-view Customize
-//! page (`Skirmish Menu` 1-click Show/Hide and `Settings` 1-click forward /
-//! right-click or Left-arrow backward value stepping).
+//! page (`Menus` 1-click Show/Hide for feature groups and individual controls,
+//! and `Settings` 1-click forward / right-click or Left-arrow backward stepping).
 
 use crate::app::PlatformState;
 use crate::app::audio_runtime::AppAudioRuntime;
@@ -17,7 +17,7 @@ use crate::app::input::state::MatchInputState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::persistence::play_profiles as persist;
 use crate::app::play_profiles::{
-    CustomizeTab, PlayProfiles, PlayProfilesMode, PlayProfilesReturn,
+    CustomizeTab, MenuRow, PlayProfiles, PlayProfilesMode, PlayProfilesReturn, menu_rows,
 };
 use crate::app::presentation::state::MatchPresentationState;
 use crate::app::process_assets::ProcessAssets;
@@ -162,10 +162,17 @@ pub fn finish_play_profiles_action(
     action: PlayProfilesAction,
 ) {
     close_play_profiles_page(chrome, main_menu, play_profiles, dialogs);
+    persist::refresh_skirmish_profile_choices(
+        settings_dir_of(config.game_config()),
+        config.active_mod_profile(),
+        skirmish_shell,
+        settings,
+    );
     match action {
         PlayProfilesAction::BackToOptions => {
             super::shell_main_menu::open_launcher_options_dialog(
                 platform,
+                config,
                 renderer,
                 shell_art,
                 chrome,
@@ -178,12 +185,6 @@ pub fn finish_play_profiles_action(
             );
         }
         PlayProfilesAction::BackToSkirmish => {
-            persist::refresh_skirmish_profile_choices(
-                settings_dir_of(config.game_config()),
-                config.active_mod_profile(),
-                skirmish_shell,
-                settings,
-            );
             chrome.set_shell_route(ShellRoute::Skirmish);
             dialogs.reset_to(crate::ui::skirmish_shell::page::DIALOG);
             skirmish_shell.statics_mut().reset();
@@ -458,21 +459,21 @@ pub fn button_states(
             ]
         }
         PlayProfilesMode::Customize => {
-            let on_skirmish = play_profiles.customize_tab() == CustomizeTab::SkirmishMenu;
+            let tab = play_profiles.customize_tab();
             [
                 ProfileButtonState::shown(
                     BTN_PRIMARY,
-                    "VERA:ProfileTabSkirmishMenu",
-                    "VERA:ProfileTabSkirmishMenuHelp",
-                    !on_skirmish,
+                    "VERA:ProfileTabMenus",
+                    "VERA:ProfileTabMenusHelp",
+                    tab != CustomizeTab::Menus,
                 ),
                 ProfileButtonState::shown(
                     BTN_CUSTOMIZE,
                     "VERA:ProfileTabSettings",
                     "VERA:ProfileTabSettingsHelp",
-                    on_skirmish,
+                    tab != CustomizeTab::Settings,
                 ),
-                if !on_skirmish {
+                if tab == CustomizeTab::Settings {
                     ProfileButtonState::shown(
                         BTN_COPY,
                         play_profiles.category().label_key(),
@@ -493,9 +494,25 @@ pub fn button_states(
 
 pub fn filtered_specs_with_strings(
     play_profiles: &PlayProfiles,
+    settings: &RetailOptionsProfile,
+    skirmish: &crate::skirmish_launch::SessionOptions,
     strings: &Strings,
 ) -> Vec<&'static SettingSpec> {
-    play_profiles.filtered_specs(|key| resolve_text(strings, key))
+    play_profiles.filtered_specs(settings, skirmish, |key| resolve_text(strings, key))
+}
+
+pub fn customize_row_count(
+    play_profiles: &PlayProfiles,
+    settings: &RetailOptionsProfile,
+    skirmish: &crate::skirmish_launch::SessionOptions,
+    strings: &Strings,
+) -> usize {
+    match play_profiles.customize_tab() {
+        CustomizeTab::Menus => menu_rows().len(),
+        CustomizeTab::Settings => {
+            filtered_specs_with_strings(play_profiles, settings, skirmish, strings).len()
+        }
+    }
 }
 
 /// Resolve a `VERA:` / `GUI:` / `STT:` key cleanly using VERA's i18n table or retail CSF.
@@ -791,7 +808,7 @@ pub fn handle_play_profiles_mouse(
 ) -> Option<PlayProfilesAction> {
     let layout = sync_page(&renderer.gpu, play_profiles, dialogs, shell_layout, None, false);
     if play_profiles.mode() == PlayProfilesMode::Customize {
-        let count = filtered_specs_with_strings(play_profiles, strings).len();
+        let count = customize_row_count(play_profiles, settings, skirmish_shell.session(), strings);
         update_list_rows(dialogs, count, selected_row(dialogs), false);
     }
     let selected = selected_row(dialogs);
@@ -954,7 +971,9 @@ pub fn handle_play_profiles_right_click(
     let Some((row, _)) = hit_list_row(dialogs, cx, cy) else {
         return;
     };
-    let count = filtered_specs_with_strings(play_profiles, strings).len();
+    let count =
+        filtered_specs_with_strings(play_profiles, settings, skirmish_shell.session(), strings)
+            .len();
     update_list_rows(dialogs, count, Some(row), false);
     if step_selected_value(
         platform,
@@ -1021,7 +1040,12 @@ pub fn handle_play_profiles_key(
                 // First Escape clears an active search query; second Escape leaves Customize.
                 if !play_profiles.search().is_empty() {
                     play_profiles.set_search(String::new());
-                    let count = filtered_specs_with_strings(play_profiles, strings).len();
+                    let count = customize_row_count(
+                        play_profiles,
+                        settings,
+                        skirmish_shell.session(),
+                        strings,
+                    );
                     let _ = sync_page(
                         &renderer.gpu,
                         play_profiles,
@@ -1210,7 +1234,9 @@ pub fn handle_play_profiles_key(
         {
             let count = match play_profiles.mode() {
                 PlayProfilesMode::List => play_profiles.profiles().len(),
-                PlayProfilesMode::Customize => filtered_specs_with_strings(play_profiles, strings).len(),
+                PlayProfilesMode::Customize => {
+                    customize_row_count(play_profiles, settings, skirmish_shell.session(), strings)
+                }
             };
             if count > 0 {
                 let page_step = find_family_list(dialogs, play_profiles_shell::DIALOG)
@@ -1237,7 +1263,13 @@ pub fn handle_play_profiles_key(
                     let filtered: String = clip.chars().filter(|c| !c.is_control()).collect();
                     if !filtered.is_empty() {
                         dialogs.on_input(vera20k_gui::InputEvent::Text(filtered));
-                        sync_edit_text_after_input(play_profiles, dialogs, strings);
+                        sync_edit_text_after_input(
+                            play_profiles,
+                            dialogs,
+                            settings,
+                            skirmish_shell.session(),
+                            strings,
+                        );
                         platform.window.request_redraw();
                     }
                 }
@@ -1271,7 +1303,13 @@ pub fn handle_play_profiles_key(
             }
         }
         if forwarded {
-            sync_edit_text_after_input(play_profiles, dialogs, strings);
+            sync_edit_text_after_input(
+                play_profiles,
+                dialogs,
+                settings,
+                skirmish_shell.session(),
+                strings,
+            );
             platform.window.request_redraw();
         }
     }
@@ -1281,13 +1319,15 @@ pub fn handle_play_profiles_key(
 fn sync_edit_text_after_input(
     play_profiles: &mut PlayProfiles,
     dialogs: &mut DialogController,
+    settings: &RetailOptionsProfile,
+    skirmish: &crate::skirmish_launch::SessionOptions,
     strings: &Strings,
 ) {
     dialogs.drain_events();
     let updated = read_edit_text(dialogs);
     if play_profiles.mode() == PlayProfilesMode::Customize {
         play_profiles.set_search(updated);
-        let count = filtered_specs_with_strings(play_profiles, strings).len();
+        let count = filtered_specs_with_strings(play_profiles, settings, skirmish, strings).len();
         update_list_rows(dialogs, count, (count > 0).then_some(0), true);
     } else if play_profiles.renaming_id().is_some() {
         play_profiles.set_rename_draft(updated);
@@ -1380,7 +1420,12 @@ fn dispatch_button(
                             .is_some_and(|p| p.id.eq_ignore_ascii_case(&active_id));
                         if play_profiles.enter_customize(row, is_active) {
                             blur_edit_box(dialogs);
-                            let count = filtered_specs_with_strings(play_profiles, strings).len();
+                            let count = customize_row_count(
+                                play_profiles,
+                                settings,
+                                skirmish_shell.session(),
+                                strings,
+                            );
                             let _ = sync_page(
                                 &renderer.gpu,
                                 play_profiles,
@@ -1467,21 +1512,24 @@ fn dispatch_button(
         }
         PlayProfilesMode::Customize => match id {
             BTN_PRIMARY => {
-                play_profiles.set_customize_tab(CustomizeTab::SkirmishMenu);
+                play_profiles.set_customize_tab(CustomizeTab::Menus);
                 blur_edit_box(dialogs);
-                let count = filtered_specs_with_strings(play_profiles, strings).len();
+                let count =
+                    customize_row_count(play_profiles, settings, skirmish_shell.session(), strings);
                 let _ = sync_page(&renderer.gpu, play_profiles, dialogs, shell_layout, Some(0), true);
                 update_list_rows(dialogs, count, (count > 0).then_some(0), true);
             }
             BTN_CUSTOMIZE => {
                 play_profiles.set_customize_tab(CustomizeTab::Settings);
-                let count = filtered_specs_with_strings(play_profiles, strings).len();
+                let count =
+                    customize_row_count(play_profiles, settings, skirmish_shell.session(), strings);
                 let _ = sync_page(&renderer.gpu, play_profiles, dialogs, shell_layout, Some(0), true);
                 update_list_rows(dialogs, count, (count > 0).then_some(0), true);
             }
             BTN_COPY if play_profiles.customize_tab() == CustomizeTab::Settings => {
                 play_profiles.cycle_category();
-                let count = filtered_specs_with_strings(play_profiles, strings).len();
+                let count =
+                    customize_row_count(play_profiles, settings, skirmish_shell.session(), strings);
                 update_list_rows(dialogs, count, (count > 0).then_some(0), true);
             }
             _ => {}
@@ -2031,13 +2079,13 @@ fn commit_editing_change(
     settings: &mut RetailOptionsProfile,
     change: persist::EditChange,
     extra_notice: Option<String>,
-) {
+) -> bool {
     let Some(dir) = settings_dir_of(config.game_config()) else {
-        return;
+        return false;
     };
     let was_active = play_profiles.editing_is_active();
     let Some(editing) = play_profiles.editing_mut() else {
-        return;
+        return false;
     };
     let mut session = *skirmish_shell.session();
     match persist::save_edited_profile(
@@ -2080,12 +2128,14 @@ fn commit_editing_change(
             } else if extra_notice.is_some() {
                 play_profiles.set_status_notice(extra_notice);
             }
+            true
         }
         Err(error) => {
             play_profiles.set_status_notice(Some(tr_fill(
                 "VERA:ProfileSaveFailed",
                 &[("error", &error.to_string())],
             )));
+            false
         }
     }
 }
@@ -2109,7 +2159,7 @@ fn toggle_customize_row(
     forward: bool,
 ) -> bool {
     match play_profiles.customize_tab() {
-        CustomizeTab::SkirmishMenu => toggle_selected_pin(
+        CustomizeTab::Menus => toggle_selected_menu_row(
             platform,
             config,
             renderer,
@@ -2121,7 +2171,6 @@ fn toggle_customize_row(
             play_profiles,
             dialogs,
             process_assets,
-            strings,
             settings,
             row,
         ),
@@ -2163,12 +2212,12 @@ fn step_selected_value(
     row: usize,
     forward: bool,
 ) -> bool {
-    let specs = filtered_specs_with_strings(play_profiles, strings);
+    let live_session = *skirmish_shell.session();
+    let specs = filtered_specs_with_strings(play_profiles, settings, &live_session, strings);
     let Some(spec) = specs.get(row).copied() else {
         return false;
     };
     let is_active = play_profiles.editing_is_active();
-    let live_session = *skirmish_shell.session();
     let Some(editing) = play_profiles.editing() else {
         return false;
     };
@@ -2217,13 +2266,13 @@ fn reset_selected_setting_to_default(
     settings: &mut RetailOptionsProfile,
     row: usize,
 ) -> bool {
-    let specs = filtered_specs_with_strings(play_profiles, strings);
+    let live_session = *skirmish_shell.session();
+    let specs = filtered_specs_with_strings(play_profiles, settings, &live_session, strings);
     let Some(spec) = specs.get(row).copied() else {
         return false;
     };
     let default_val = spec.default.to_value();
     let is_active = play_profiles.editing_is_active();
-    let live_session = *skirmish_shell.session();
     let Some(editing) = play_profiles.editing() else {
         return false;
     };
@@ -2250,11 +2299,15 @@ fn reset_selected_setting_to_default(
         persist::EditChange::UnsetSetting { key: spec.key },
         None,
     );
+    let count =
+        filtered_specs_with_strings(play_profiles, settings, skirmish_shell.session(), strings)
+            .len();
+    update_list_rows(dialogs, count, selected_row(dialogs), false);
     true
 }
 
 #[allow(clippy::too_many_arguments)]
-fn toggle_selected_pin(
+fn toggle_selected_menu_row(
     platform: &mut PlatformState,
     config: &crate::app::config::Config,
     renderer: &mut RendererState,
@@ -2266,22 +2319,34 @@ fn toggle_selected_pin(
     play_profiles: &mut PlayProfiles,
     dialogs: &mut DialogController,
     process_assets: &mut ProcessAssets,
-    strings: &Strings,
     settings: &mut RetailOptionsProfile,
     row: usize,
 ) -> bool {
-    let specs = filtered_specs_with_strings(play_profiles, strings);
-    let Some(control) = specs.get(row).and_then(|spec| spec.skirmish_control) else {
+    let rows = menu_rows();
+    let Some(&picked) = rows.get(row) else {
         return false;
     };
+    let base_plan = play_profiles.editing_base_menu_plan(settings);
+    let preview_plan = play_profiles.editing_preview_menu_plan(settings);
     let Some(editing) = play_profiles.editing_mut() else {
         return false;
     };
-    let now_visible = !editing.visible.shows_skirmish_control(control);
-    editing
-        .visible
-        .set_skirmish_control_visible(control, now_visible);
-    commit_editing_change(
+    let saved_visible = editing.visible.clone();
+    match picked {
+        MenuRow::Group(group) => {
+            let now_visible = !preview_plan.shows_group(group);
+            editing
+                .visible
+                .set_group_visible(group, base_plan, now_visible);
+        }
+        MenuRow::Element(element) => {
+            let now_visible = !preview_plan.shows(element);
+            editing
+                .visible
+                .set_element_visible(element, base_plan, now_visible);
+        }
+    }
+    let committed = commit_editing_change(
         platform,
         config,
         renderer,
@@ -2297,5 +2362,40 @@ fn toggle_selected_pin(
         persist::EditChange::VisibilityOnly,
         None,
     );
+    if !committed {
+        if let Some(editing) = play_profiles.editing_mut() {
+            editing.visible = saved_visible;
+        }
+        return false;
+    }
     true
+}
+
+#[cfg(all(test, tests_app_frontend_pages))]
+mod tests {
+    use super::*;
+    use crate::skirmish_launch::SessionOptions;
+
+    #[test]
+    fn customize_button_states_reflect_menus_and_settings_tabs() {
+        let mut play_profiles = PlayProfiles::default();
+        let settings = RetailOptionsProfile::default();
+        let skirmish = SessionOptions::default();
+        play_profiles.open(None, None, &settings, &skirmish, PlayProfilesReturn::Options);
+        assert!(play_profiles.enter_customize(0, true));
+
+        // Customize starts on the unified Menus tab.
+        let menu_buttons = button_states(&play_profiles, &settings, Some(0));
+        assert!(menu_buttons[0].visible && !menu_buttons[0].enabled); // Menus (active)
+        assert!(menu_buttons[1].visible && menu_buttons[1].enabled); // Settings
+        assert!(!menu_buttons[2].visible); // Filter hidden outside Settings
+        assert!(!menu_buttons[3].visible);
+
+        play_profiles.set_customize_tab(CustomizeTab::Settings);
+        let set_buttons = button_states(&play_profiles, &settings, Some(0));
+        assert!(set_buttons[0].visible && set_buttons[0].enabled); // Menus
+        assert!(set_buttons[1].visible && !set_buttons[1].enabled); // Settings (active)
+        assert!(set_buttons[2].visible && set_buttons[2].enabled); // Filter shown on Settings
+        assert!(!set_buttons[3].visible);
+    }
 }

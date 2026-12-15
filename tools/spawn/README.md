@@ -164,9 +164,11 @@ countries as the game does.
 Even without these keys, players whose builds or rules differ cannot play together.
 A relay launch ends at its start with `agreement_mismatch`. The launcher notes
 below cover direct launches.
-`[Settings] Ares=Auto|On|Off` replaces the player's [Ares setting](../../docs/en/ares.md#the-ares-setting)
-for that launch (an unknown value plays Auto); the probe does not read spawn.ini, so
-pass the same with `--ares <Auto|On|Off>`, or it reports VERA.INI's.
+`[Settings] Ares=Auto|On|Off` and `[Settings] Phobos=Auto|On|Off` replace the player's
+[Ares setting](../../docs/en/ares.md#the-ares-setting) and
+[Phobos setting](../../docs/en/phobos.md#the-phobos-switch) for that launch (an unknown value
+plays Auto); the probe does not read spawn.ini, so pass the same with `--ares <Auto|On|Off>`
+and `--phobos <Auto|On|Off>`, or it reports VERA.INI's.
 `[Settings] GameMode` selects an `MPModesMD.ini` row by id (default 1): a network
 launch takes a stock row, and a one-human launch any row of the `MPModesMD.ini` the
 game loaded, or row 1 when the id has none, so a

@@ -1969,6 +1969,7 @@ pub fn unit_self_deploy_site_refused(
     else {
         return false;
     };
+    let cells = resolved_terrain.map(crate::map::resolved_terrain::NativeCellQuery::isolated);
     if let Some(yard) = crate::sim::mcv_deploy::deploys_into(interner, entity, rules) {
         let origin = super::world_spawn::deploy_origin_from_unit_cell(
             entity.position.rx(),
@@ -1993,7 +1994,7 @@ pub fn unit_self_deploy_site_refused(
             yard,
             origin,
             None,
-            None,
+            cells.as_ref(),
             Some(&crate::sim::build_site::LiftedUnit::read(
                 substrate,
                 path_grid,
@@ -2020,11 +2021,10 @@ pub fn unit_self_deploy_site_refused(
     else {
         return false;
     };
-    let terrain = resolved_terrain;
-    let stranded = terrain
+    let stranded = cells
+        .as_ref()
         .zip(interner.object_type(first.type_ref(), rules))
-        .is_some_and(|(terrain, passenger)| {
-            let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
+        .is_some_and(|(cells, passenger)| {
             let coord = crate::sim::movement::ground_pose::position_world_coord(&entity.position);
             let land = cells.land_type(cells.lookup_world(coord.x, coord.y));
             land != i32::from(crate::rules::terrain_rules::LandType::Water.as_index())
@@ -2046,10 +2046,10 @@ pub fn unit_self_deploy_site_refused(
         });
     stranded
         || (object.speed_type != SpeedType::Hover
-            && crate::sim::movement::air_movement::current_fly_height(
+            && crate::sim::movement::air_movement::queried_flight_height(
                 entity,
                 status.on_bridge(),
-                terrain,
+                cells.as_ref(),
             ) != 0)
 }
 

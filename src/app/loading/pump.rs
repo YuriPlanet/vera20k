@@ -13,17 +13,12 @@
 mod screen;
 use super::render;
 pub(crate) use super::progress_state::{
-    EarlyCountryLoading, FALLBACK_BACKING_RGB, FALLBACK_PROGRESS_RAMP, FTOL_EPSILON,
-    LoadingProgressState, NativeLoadingArt, NativeLoadingProgressCadence, NativeLoadingScreenState,
-    PERCENT_DISPLAY_SCALE, PROGRESS_PERCENT_SCALE, STANDARD_SKIRMISH_PROGRESS_MAX,
-    gamemd_ftol_positive_domain, loading_art_variant_from_launch_country, normalize_rgb,
+    EarlyCountryLoading, LoadingProgressState, NativeLoadingArt, NativeLoadingProgressCadence,
+    NativeLoadingScreenState, gamemd_ftol_positive_domain,
+    loading_art_variant_from_launch_country, normalize_rgb,
 };
-use crate::app::frontend::fullscreen_movie::MoviePlayer;
-use crate::app::frontend::movies_page::MoviesPage;
 use crate::app::frontend::shell_art::ShellArt;
-use crate::app::shell_driver::MovieReturn;
 use crate::app::ui_sound::{UiSounds, play_ui_sounds};
-pub(crate) use render::push_progress_meter;
 pub(crate) use screen::LoadingScreen;
 
 #[cfg(all(test, tests_app))]
@@ -50,7 +45,6 @@ use crate::app::loading::progress_row::LoadingProgressRowSnapshot;
 use crate::app::match_bootstrap::{LoadingStartup, PreparedMatchStartup};
 use crate::app::match_runtime::sim_host::SimWrite;
 use crate::assets::asset_manager::AssetManager;
-use crate::assets::pal_file::Color;
 use crate::assets::pcx_file::PcxFile;
 use crate::map::preview::DecodedPreview;
 use crate::render::batch::BatchRenderer;
@@ -61,10 +55,12 @@ use crate::render::loading_screen_chrome::{
     MmpbMarkerRemap, PreparedLoadingPreviewRgba, build_loading_screen_atlas_with_composition,
 };
 use crate::render::shell_surface_present::ShellSurfacePresenter;
-use crate::rules::color_scheme::{
-    ColorSchemeEntry, hsv_to_rgb, scheme_entry_by_name, scheme_hsv_by_entry,
-};
-use crate::rules::house_colors::{HouseColorIndex, HouseColorRamps};
+#[cfg(all(test, tests_app))]
+use crate::rules::color_scheme::ColorSchemeEntry;
+use crate::rules::color_scheme::{hsv_to_rgb, scheme_entry_by_name, scheme_hsv_by_entry};
+use crate::rules::house_colors::HouseColorIndex;
+#[cfg(all(test, tests_app))]
+use crate::rules::house_colors::HouseColorRamps;
 use crate::rules::skirmish_colors::SkirmishColorMode;
 use crate::sim::scenario_bootstrap::StockOfflinePrefixProjection;
 use crate::skirmish_launch::{LaunchCountry, SkirmishLaunchSession};
@@ -1194,6 +1190,7 @@ fn play_startup_personal_rules(
             let mut rules = process_assets.personal_rules().clone();
             rules.set_retail_pathfinding(false);
             rules.set_unit_rebalance(false);
+            rules.set_automation_allowed(false);
             rules
         }
         LoadingStartup::Replay { launch, .. } => {

@@ -11,7 +11,7 @@ use crate::rules::overlay_types::OverlayId;
 use crate::sim::rng::SimRng;
 use crate::util::native_random::RANDOM_RANGED_UNIT_SCALE;
 use crate::util::native_x87::{
-    NativeF32Bits, NativeF64Bits, NativeX87Error, X87Chop53, X87Ordering, X87Value,
+    NativeF32Bits, NativeF64Bits, NativeX87Error, X87Chop53, X87Ordering,
 };
 
 const ASCENDING_BRIDGE_DELETE_OFFSET: i32 = 20;
