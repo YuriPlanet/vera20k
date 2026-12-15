@@ -1675,6 +1675,14 @@ impl ResolvedTerrainGrid {
         self.cells.hot_cell(index)
     }
 
+    /// Checked 8-byte hot terrain projection for allocated `(rx, ry)`,
+    /// returning `None` on out-of-bounds or sparse/partial terrain grids.
+    #[inline]
+    pub fn hot_cell_at(&self, rx: u16, ry: u16) -> Option<HotTerrainCell> {
+        let index = self.index(rx, ry)?;
+        self.cells.get_hot(index)
+    }
+
     /// Hot `(level, slope_type)` lookup for allocated `(rx, ry)` without
     /// touching the cold ~256-byte `ResolvedTerrainCell` record.
     #[inline]
@@ -2045,6 +2053,15 @@ mod mutation_epoch_tests {
         assert_eq!(grid.cell(0, 0).unwrap().zone_type, zone_class::BUILDING);
         grid.set_terrain_object_occupation((0, 0), Some(7));
         assert_eq!(grid.cell(0, 0).unwrap().zone_type, zone_class::WALL);
+    }
+
+    #[test]
+    fn hot_cell_at_returns_none_on_partial_grid_without_panicking() {
+        let grid =
+            ResolvedTerrainGrid::from_cells(4, 4, vec![ResolvedTerrainCell::clear_for_test(0, 0)]);
+        assert!(grid.hot_cell_at(0, 0).is_some());
+        assert!(grid.hot_cell_at(3, 3).is_none());
+        assert!(grid.hot_cell_at(4, 0).is_none());
     }
 }
 

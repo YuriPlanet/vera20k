@@ -371,12 +371,11 @@ pub(crate) fn read_raw_ore(sim: &Simulation, rules: &RuleSet) -> Vec<RawOre> {
     let mut raw = Vec::new();
     for y in 0..max_y {
         for x in 0..max_x {
-            let Some(idx) = terrain.index(x, y) else {
-                continue;
-            };
             // Filter via the dense 8-byte hot terrain column before touching
             // the 256-byte cold `ResolvedTerrainCell` or overlay grid.
-            let hot = terrain.hot_cell(idx);
+            let Some(hot) = terrain.hot_cell_at(x, y) else {
+                continue;
+            };
             if hot.land_type != ore_land || (hot.raw_flags & BRIDGE_FLAG_STRUCTURAL) != 0 {
                 continue;
             }
@@ -1014,7 +1013,6 @@ pub(crate) fn house_has_due_harvester(
 ) -> bool {
     let entities = sim.entities();
     let interner = sim.interner();
-    let mut live_harvesters = 0usize;
     for &slot_idx in owner_slots {
         let Some(object) = entities.live_slot(slot_idx as usize) else {
             continue;
@@ -1026,6 +1024,9 @@ pub(crate) fn house_has_due_harvester(
             continue;
         };
         let id = entity.stable_id();
+        if crate::sim::commander_bridge::in_team(sim, id) {
+            continue;
+        }
         let Some(miner) = sim.miner(id) else {
             continue;
         };
@@ -1038,7 +1039,6 @@ pub(crate) fn house_has_due_harvester(
         if !ty.harvester || ty.weeder {
             continue;
         }
-        live_harvesters += 1;
         let docked = entity.seldom.tether.partner().is_some()
             || entity
                 .seldom
@@ -1100,7 +1100,14 @@ pub(crate) fn house_has_due_harvester(
             }
         }
     }
-    routes.is_some_and(|r| !r.trips.is_empty() && r.harvesters.len() > live_harvesters)
+    routes.is_some_and(|r| {
+        !r.trips.is_empty()
+            && r.harvesters.keys().any(|&tracked_id| {
+                !entities
+                    .get_with_hot(tracked_id)
+                    .is_some_and(|(_, hot)| !hot.status().in_limbo() && hot.is_alive())
+            })
+    })
 }
 
 /// Every think: note its harvesters lost since the last, and send each that

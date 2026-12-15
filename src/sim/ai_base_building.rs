@@ -2517,10 +2517,24 @@ fn open_site(
         let expansion = ty.adjacent.max(0).saturating_add(1);
         let cx = i32::from(center.0);
         let cy = i32::from(center.1);
-        let min_x = cx - OPEN_SITE_REACH - width / 2 - expansion;
-        let min_y = cy - OPEN_SITE_REACH - height / 2 - expansion;
-        let max_x = cx + OPEN_SITE_REACH - width / 2 + width.saturating_sub(1) + expansion;
-        let max_y = cy + OPEN_SITE_REACH - height / 2 + height.saturating_sub(1) + expansion;
+        let min_x = cx
+            .saturating_sub(OPEN_SITE_REACH)
+            .saturating_sub(width / 2)
+            .saturating_sub(expansion);
+        let min_y = cy
+            .saturating_sub(OPEN_SITE_REACH)
+            .saturating_sub(height / 2)
+            .saturating_sub(expansion);
+        let max_x = cx
+            .saturating_add(OPEN_SITE_REACH)
+            .saturating_sub(width / 2)
+            .saturating_add(width.saturating_sub(1))
+            .saturating_add(expansion);
+        let max_y = cy
+            .saturating_add(OPEN_SITE_REACH)
+            .saturating_sub(height / 2)
+            .saturating_add(height.saturating_sub(1))
+            .saturating_add(expansion);
         (min_x, min_y, max_x, max_y)
     });
     let providers = crate::sim::production::BuildAreaProviders::of_in_bounds(
@@ -3009,11 +3023,23 @@ fn safe_factory_site(
         ty,
     };
     let expansion = ty.adjacent.max(0).saturating_add(1);
+    let cx = i32::from(center.0);
+    let cy = i32::from(center.1);
     let provider_bounds = (
-        i32::from(center.0) - OPEN_SITE_REACH - width / 2 - expansion,
-        i32::from(center.1) - OPEN_SITE_REACH - height / 2 - expansion,
-        i32::from(center.0) + OPEN_SITE_REACH - width / 2 + width.saturating_sub(1) + expansion,
-        i32::from(center.1) + OPEN_SITE_REACH - height / 2 + height.saturating_sub(1) + expansion,
+        cx.saturating_sub(OPEN_SITE_REACH)
+            .saturating_sub(width / 2)
+            .saturating_sub(expansion),
+        cy.saturating_sub(OPEN_SITE_REACH)
+            .saturating_sub(height / 2)
+            .saturating_sub(expansion),
+        cx.saturating_add(OPEN_SITE_REACH)
+            .saturating_sub(width / 2)
+            .saturating_add(width.saturating_sub(1))
+            .saturating_add(expansion),
+        cy.saturating_add(OPEN_SITE_REACH)
+            .saturating_sub(height / 2)
+            .saturating_add(height.saturating_sub(1))
+            .saturating_add(expansion),
     );
     let providers = crate::sim::production::BuildAreaProviders::of_in_bounds(
         &substrate.occupancy,

@@ -62,9 +62,7 @@ pub(super) fn ferry(
             .iter()
             .any(|transport| transport.id == trip.transport)
     });
-    if transports.is_empty()
-        && (tuning.finish_crossings || (state.landing.is_none() && state.landing_target.is_none()))
-    {
+    if transports.is_empty() && state.landing.is_none() && state.landing_target.is_none() {
         return Vec::new();
     }
     for trip in &mut state.trips {
@@ -2148,5 +2146,49 @@ mod departure_tests {
         };
         assert!(departure(&old, 300, true, false, 30));
         assert!(!departure(&old, 6100, false, true, 600));
+    }
+
+    #[test]
+    fn ferry_clears_stale_landing_when_transports_are_gone_and_finish_crossings_is_on() {
+        let rules = RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str("")).unwrap();
+        let mut sim = crate::sim::arena_fixture::rival_arena_with_size(&rules, 5, 32);
+        let owner = sim.interner().get("Russians").unwrap();
+        sim.houses_mut_for_test()
+            .get_mut(&owner)
+            .unwrap()
+            .set_base_center_for_test(Some((10, 10)));
+        let profiles = Profiles::new(sim.interner(), &rules);
+        let view = View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
+        let memory = Memory::default();
+        let tuning = BrainTuning {
+            finish_crossings: true,
+            ..Default::default()
+        };
+        let mut state = ArmyState {
+            landing: Some((20, 20)),
+            landing_target: Some(99),
+            ..Default::default()
+        };
+        let mut orders = Orders::new(owner, 0, 300);
+        let mut log = Vec::new();
+        let reserved = ferry(
+            &sim,
+            &rules,
+            &view,
+            &memory,
+            &profiles,
+            &tuning,
+            &mut state,
+            &mut orders,
+            &[],
+            &[],
+            &[],
+            &[],
+            &[],
+            &mut log,
+        );
+        assert!(reserved.is_empty());
+        assert_eq!(state.landing, None);
+        assert_eq!(state.landing_target, None);
     }
 }

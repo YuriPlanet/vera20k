@@ -247,8 +247,8 @@ impl OreSites {
                     let ux = x as u16;
                     let is_ore = world
                         .terrain
-                        .index(ux, uy)
-                        .is_some_and(|idx| world.terrain.hot_cell(idx).land_type == ore_land);
+                        .hot_cell_at(ux, uy)
+                        .is_some_and(|hot| hot.land_type == ore_land);
                     if is_ore {
                         row_ore += 1;
                         let worth = world

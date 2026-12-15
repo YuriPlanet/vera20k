@@ -1836,10 +1836,12 @@ impl<'a> FactoryRoster<'a> {
             if count == 0 {
                 continue;
             }
-            let Some(ty) = interner.object_type(type_id, rules) else {
+            let Some(ty) =
+                interner.object_type_in_category(type_id, ObjectCategory::Building, rules)
+            else {
                 continue;
             };
-            if ty.category != ObjectCategory::Building || ty.base_plan_type_index < 0 {
+            if ty.base_plan_type_index < 0 {
                 continue;
             }
             let idx = ty.base_plan_type_index as usize;
