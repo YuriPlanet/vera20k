@@ -178,6 +178,7 @@ fn status_help_key_for_combo(id: SkirmishComboId) -> Option<&'static str> {
         SkirmishComboId::TeamMenu => Some("VERA:QuickTeamSetupHelp"),
         SkirmishComboId::SeatMenu => Some("VERA:BulkSeatActionsHelp"),
         SkirmishComboId::ProfileMenu => Some("VERA:ProfileMenuHelp"),
+        SkirmishComboId::CopilotMenu => Some("VERA:CopilotHelp"),
     }
 }
 

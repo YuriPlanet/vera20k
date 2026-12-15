@@ -116,7 +116,12 @@ pub(crate) fn dispatch_launcher_preview_event(
             }
         }
         // Loaded when the next match installs client modules (`ui_modules::install`).
-        E::CopilotSelected(file) => settings.choose_copilot(file),
+        E::CopilotSelected(file) => {
+            settings.choose_copilot(file);
+            frontend
+                .skirmish_shell_state
+                .set_selected_copilot(settings.copilot().to_owned());
+        }
         E::SetWindowSizeRequested => platform.restore_launch_window(),
         // The in-game menu opens these dialogs, and starts the layout edit
         // mode, itself (`app::input::pause_menu`).
@@ -255,6 +260,11 @@ fn apply_box(
             crate::app::persistence::play_profiles::refresh_skirmish_profile_choices(
                 config.game_config().map(|cfg| cfg.paths.settings_dir()),
                 config.active_mod_profile(),
+                &mut frontend.skirmish_shell_state,
+                settings,
+            );
+            crate::app::shell_skirmish::refresh_skirmish_copilots(
+                config,
                 &mut frontend.skirmish_shell_state,
                 settings,
             );
@@ -403,6 +413,11 @@ pub(crate) fn dispatch_launcher_parent_result(
             crate::app::persistence::play_profiles::refresh_skirmish_profile_choices(
                 config.game_config().map(|cfg| cfg.paths.settings_dir()),
                 config.active_mod_profile(),
+                &mut frontend.skirmish_shell_state,
+                settings,
+            );
+            crate::app::shell_skirmish::refresh_skirmish_copilots(
+                config,
                 &mut frontend.skirmish_shell_state,
                 settings,
             );

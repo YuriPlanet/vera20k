@@ -227,11 +227,12 @@ pub(super) fn run(
     crate::map::source::set_mod_dir(active.as_ref().map(|m| m.dir.to_path_buf()));
     crate::render::hd_art::refresh_pack_available();
     let window = player_launch_window_size(loaded.startup_shell_screen);
+    let copilots_dirs = config.paths.copilots_dirs();
     let devices = controls::Devices::new(
         &request.displays,
         window.width as u32,
         window.height as u32,
-        &config.paths.copilots_dir(),
+        &copilots_dirs,
     );
     let (mut after, rows) = controls::edit(&before, &request.changes, &devices)?;
     // Snapshot optional mod profile context read-only before `keyboard::edit`

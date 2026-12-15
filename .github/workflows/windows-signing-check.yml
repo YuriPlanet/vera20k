@@ -107,6 +107,7 @@ jobs:
         if: inputs.reuse_run_id == ''
         with:
           toolchain: stable
+          targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         if: inputs.reuse_run_id == ''
       - uses: taiki-e/install-action@86f7a0ffb25f40114606501a311ebcfaf882ea32 # v2.88.0
@@ -117,6 +118,14 @@ jobs:
         if: inputs.reuse_run_id == ''
         shell: pwsh
         run: .github/release/windows/install-inno.ps1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: inputs.reuse_run_id == ''
+        with:
+          repository: YuriPlanet/wasm-sdk
+          ref: 83129cced530fd10d73e11f31b44b332a2d1ce11
+          path: wasm-sdk
+          fetch-depth: 1
+          persist-credentials: false
       - name: Build Windows game and notices
         if: inputs.reuse_run_id == ''
         shell: bash
@@ -125,9 +134,14 @@ jobs:
           VERA20K_LANGUAGE_FOLDER: '1'
         run: |
           set -euo pipefail
-          mkdir -p dist
+          mkdir -p dist/Copilots
           cargo about generate --locked --fail -c .github/release/about.toml \
             -o dist/THIRD_PARTY_LICENSES.html .github/release/about.hbs
+          (cd wasm-sdk/examples/rust/autoplay-copilot && cargo build --release --locked)
+          cp wasm-sdk/examples/rust/autoplay-copilot/target/wasm32-unknown-unknown/release/autoplay_copilot.wasm \
+            dist/Copilots/autoplay_copilot.wasm
+          VERA20K_VALIDATE_CLIENT_WASM="$GITHUB_WORKSPACE/dist/Copilots/autoplay_copilot.wasm" \
+            cargo test --locked --lib -p vera20k-wasm-ext -- client_tests::validate_client_module_from_env --exact
           cargo build --profile shipping --locked -p vera20k --no-default-features --bin vera20k
       - name: Prepare the game and uninstaller for signing
         if: inputs.reuse_run_id == ''
@@ -137,11 +151,12 @@ jobs:
           version="$(python -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')"
           stamp="$(date -u +%Y%m%d-%H%M%S)"
           name="vera20k-${version}-windows-x64-${stamp}-${GITHUB_SHA:0:7}"
-          mkdir -p dist/package/Maps dist/package/Terrain
+          mkdir -p dist/package/Maps dist/package/Terrain dist/package/Copilots
           cp target/shipping/vera20k.exe VERA.INI.example LICENSE-GPL \
             dist/THIRD_PARTY_LICENSES.html dist/package/
           cp data/Maps/Arctic_Circle_16_Ice_Passages.map dist/package/Maps/
           cp data/Terrain/vera_ice.mix data/Terrain/vera_ice_tiles.ini dist/package/Terrain/
+          cp dist/Copilots/autoplay_copilot.wasm dist/package/Copilots/
           bash .github/release/languages.sh dist/package
           pwsh -File .github/release/windows/fetch-dxc.ps1 -Package dist/package
           sed -e "s/@VERSION@/${version}/" -e "s/@BUILD@/${stamp}/" -e "s/@COMMIT@/${GITHUB_SHA}/" \

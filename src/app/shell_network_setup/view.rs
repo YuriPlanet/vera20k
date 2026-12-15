@@ -67,7 +67,10 @@ pub fn choice(
         SkirmishComboItem::TeamTool { tool, .. } => tool.code(),
         SkirmishComboItem::TeamHeading => -1,
         SkirmishComboItem::SeatAction { action, .. } => action.code(),
-        SkirmishComboItem::ProfileChoice(_) | SkirmishComboItem::CustomizeProfiles => -1,
+        SkirmishComboItem::ProfileChoice(_)
+        | SkirmishComboItem::CustomizeProfiles
+        | SkirmishComboItem::CopilotOff
+        | SkirmishComboItem::CopilotChoice(_) => -1,
     };
     SetupChoice {
         value,

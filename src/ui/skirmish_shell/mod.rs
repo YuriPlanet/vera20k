@@ -17,7 +17,7 @@ pub use statics::SkirmishStatics;
 pub use layout::{
     AdvancedField, CHOOSE_MAP_AUTHOR, CHOOSE_MAP_TITLE_KEY,
     COMBO_ARROW_RESERVE_W, COMBO_DROPDOWN_ROW_H, COMBO_FACE_H,
-    COMBO_TEXT_LEFT_INSET, ChooseMapModalButton, ChooseMapModalLayout, PROFILE_MENU,
+    COMBO_TEXT_LEFT_INSET, COPILOT_MENU, ChooseMapModalButton, ChooseMapModalLayout, PROFILE_MENU,
     RANDOM_MAP_TITLE_KEY, RIGHT_PANEL_WIDTH, RandomMapSetupControl,
     RandomMapSetupLayout, RectPx, SKIRMISH_LONG_ROW_COUNT, SKIRMISH_ROW_COUNT, SavedSeedLayout,
     SavedSeedMode, SkirmishCheckboxId,

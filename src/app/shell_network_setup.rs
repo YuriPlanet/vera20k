@@ -867,8 +867,12 @@ pub fn open_host_setup(
     // change in the room's Game Options. Each room starts on VERA20K
     // pathfinding. Quick Match skips all personal overrides.
     if !(dialog.wol() && crate::app::shell_wol::lobby::quick_match_runner(wol)) {
-        launch.options.host_rules =
+        let mut host_rules =
             crate::skirmish_launch::HostRules::from_own(process_assets.personal_rules());
+        // Offline Skirmish automation never carries silently into hosted rooms;
+        // a host opts in explicitly through the room's Game Options.
+        host_rules.automation_allowed = false;
+        launch.options.host_rules = host_rules;
     }
     if let Err(error) = install_setup(
         platform,

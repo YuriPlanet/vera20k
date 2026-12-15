@@ -778,9 +778,9 @@ pub fn install(ctx: &mut UiModuleCtx<'_>, mod_key: &str, sources: UiModuleSource
         match ctx
             .config
             .game_config()
-            .map(|cfg| cfg.paths.copilots_dir())
+            .map(|cfg| cfg.paths.copilots_dirs())
         {
-            Some(dir) => match crate::bot_files::read_wasm_in_dir(&dir, copilot_file)
+            Some(dirs) => match crate::bot_files::read_wasm_in_dirs(&dirs, copilot_file)
             {
                 Ok(bytes) => {
                     let copilot_root = storage_root.join("copilots");

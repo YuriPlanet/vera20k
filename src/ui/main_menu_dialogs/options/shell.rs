@@ -1453,12 +1453,21 @@ impl OptionsDialogState {
                 |scale| scale.label(),
                 E::LeftSupportPowerScaleSelected,
             ),
-            LauncherComboId::Copilot => LauncherList::new(
-                self.copilot_choices(),
-                &self.copilot().to_owned(),
-                |file| self.copilot_label(file),
-                E::CopilotSelected,
-            ),
+            LauncherComboId::Copilot => {
+                let choices = self.copilot_choices();
+                let saved = self.copilot();
+                let shown = choices
+                    .iter()
+                    .find(|file| file.eq_ignore_ascii_case(saved))
+                    .cloned()
+                    .unwrap_or_else(|| saved.to_owned());
+                LauncherList::new(
+                    choices,
+                    &shown,
+                    |file| self.copilot_label(file),
+                    E::CopilotSelected,
+                )
+            }
         }
     }
 
