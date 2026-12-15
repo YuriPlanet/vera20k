@@ -496,6 +496,26 @@ impl<'a> Orders<'a> {
     }
 
     pub(crate) fn attack_move(&mut self, state: &mut ArmyState, units: &[&Own], cell: (u16, u16)) {
+        if units.is_empty() {
+            return;
+        }
+        if self
+            .avoid
+            .as_ref()
+            .is_none_or(|avoid| !avoid.cell_has_ground_structure(cell))
+        {
+            let ids = self.needing(state, units, ATTACK_MOVE, cell_key(cell), Some(cell));
+            self.push(
+                ids.into_iter()
+                    .map(|entity_id| Command::AttackMove {
+                        entity_id,
+                        target: None,
+                        destination: Some(TargetKind::Cell(cell.0, cell.1)),
+                    })
+                    .collect(),
+            );
+            return;
+        }
         for (dest, group) in self.group_by_snapped_cell(units, cell) {
             let ids = self.needing(state, &group, ATTACK_MOVE, cell_key(dest), Some(dest));
             self.push(
@@ -588,6 +608,26 @@ impl<'a> Orders<'a> {
         kind: u8,
         cell: (u16, u16),
     ) {
+        if units.is_empty() {
+            return;
+        }
+        if self
+            .avoid
+            .as_ref()
+            .is_none_or(|avoid| !avoid.cell_has_ground_structure(cell))
+        {
+            let ids = self.needing(state, units, kind, cell_key(cell), Some(cell));
+            self.push(
+                ids.into_iter()
+                    .map(|entity_id| Command::Move {
+                        entity_id,
+                        target_rx: cell.0,
+                        target_ry: cell.1,
+                    })
+                    .collect(),
+            );
+            return;
+        }
         for (dest, group) in self.group_by_snapped_cell(units, cell) {
             let ids = self.needing(state, &group, kind, cell_key(dest), Some(dest));
             self.push(
@@ -1154,22 +1194,9 @@ fn unpowering(unpowers: i64) -> String {
 
 /// What a building is worth breaking: factories and the construction
 /// yard most, defenses next, the rest by cost.
-fn building_worth(sim: &Simulation, rules: &RuleSet, type_id: InternedId) -> i64 {
-    let Some(object) = sim.interner().object_type(type_id, rules) else {
-        return 0;
-    };
-    let cost = i64::from(object.cost.max(100));
-    if object.construction_yard {
-        cost * 4
-    } else if object.factory_type().is_some() {
-        cost * 3
-    } else if super::model::is_refinery(rules, object) || object.is_base_defense {
-        cost * 2
-    } else if object.wall {
-        0
-    } else {
-        cost
-    }
+#[inline]
+fn building_worth(profiles: &Profiles, type_id: InternedId) -> i64 {
+    profiles.get(type_id).map_or(0, |p| p.building_worth)
 }
 
 /// The enemy force within `radius` cells of `cell`, as remembered.
@@ -1199,6 +1226,46 @@ fn enemy_near(
 
 /// The enemy defenses, as remembered, within `radius` cells of the way from
 /// `from` to `to`, a straight line: what an attack meets on its way in.
+/// Pre-filtered list of remembered defenses and occupied buildings with their
+/// credit-weighted force value, for repeated segment checks without rescanning
+/// `memory.objects` or allocating a `Force`.
+fn memory_defense_values(memory: &Memory, profiles: &Profiles) -> Vec<((u16, u16), i64)> {
+    memory
+        .objects
+        .values()
+        .filter_map(|object| {
+            let profile = profiles.get(object.type_id)?;
+            if profile.kind == Kind::Defense {
+                Some((
+                    object.cell,
+                    super::model::unit_value(profiles, object.type_id, object.hp, &[]),
+                ))
+            } else if super::view::is_garrisoned(object, profile) {
+                Some((
+                    object.cell,
+                    super::model::unit_value(profiles, object.type_id, object.hp, &object.cargo),
+                ))
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
+fn defense_value_on_way(
+    defenses: &[((u16, u16), i64)],
+    from: (u16, u16),
+    to: (u16, u16),
+    radius: i32,
+) -> i64 {
+    let radius_sq = radius * radius;
+    defenses
+        .iter()
+        .filter(|&&(cell, _)| distance_to_way_sq(cell, from, to) <= radius_sq)
+        .map(|&(_, value)| value)
+        .sum()
+}
+
 fn defenses_on_way(
     memory: &Memory,
     profiles: &Profiles,
@@ -1574,6 +1641,18 @@ fn army_way(
     )
 }
 
+fn army_way_with_fire(
+    sim: &Simulation,
+    dangers: &Dangers,
+    fire: &[i64],
+    hp: i64,
+    reach: Option<Reach>,
+    from: (u16, u16),
+    to: (u16, u16),
+) -> Option<Way> {
+    route::find(sim, dangers, fire, hp, reach, from, to, &[])
+}
+
 /// The way's turns before its end: the cells an attack passes on its way.
 fn turns_before_end(way: &Way) -> Vec<(u16, u16)> {
     way.turns[..way.turns.len().saturating_sub(1)].to_vec()
@@ -1781,6 +1860,7 @@ pub(crate) fn think(
         dice,
         &mut reach::Memo::default(),
         None,
+        &mut Dangers::default(),
         None,
         log,
     );
@@ -1809,6 +1889,7 @@ pub(crate) fn think_keeping(
     dice: &mut Dice,
     memo: &mut reach::Memo,
     broken_ends: Option<&[reach::Fallen]>,
+    dangers_buf: &mut Dangers,
     team_brief: Option<TeamBrief>,
     log: &mut Vec<String>,
 ) -> (reach::Outlook, Option<TeamReport>) {
@@ -1858,10 +1939,12 @@ pub(crate) fn think_keeping(
     } else {
         state.repulses.clear();
     }
-    let dangers = tuning
-        .routes
-        .then(|| Dangers::new(view, memory, profiles, &state.repulses));
-    let dangers = dangers.as_ref();
+    let dangers = if tuning.routes {
+        dangers_buf.rebuild(view, memory, profiles, &state.repulses);
+        Some(&*dangers_buf)
+    } else {
+        None
+    };
     // The enemy groups it sees, followed from think to think.
     if tuning.read_groups || tuning.strike_away || tuning.hunt_exposed {
         state.groups = groups::track(view, profiles, &state.groups);
@@ -1916,9 +1999,9 @@ pub(crate) fn think_keeping(
         .iter()
         .filter(|(_, object)| object.building)
         .filter(|(_, object)| {
-            sim.interner()
-                .object_type(object.type_id, rules)
-                .is_some_and(|ty| !ty.wall && !ty.insignificant)
+            profiles
+                .get(object.type_id)
+                .is_some_and(|p| !p.is_wall && !p.is_insignificant)
         })
         .map(|(&id, object)| (id, object.cell, object.type_id))
         .collect();
@@ -2750,7 +2833,12 @@ pub(crate) fn think_keeping(
         .collect();
     // Flying transports drop combat infantry behind enemy lines in coordinated
     // teams of up to 3 Nighthawks.
-    let barracks = super::production::Factories::of(view, profiles, rules, sim).barracks > 0;
+    let barracks = view.own.iter().any(|object| {
+        object.kind.building()
+            && profiles
+                .get(object.type_id)
+                .is_some_and(|p| p.factory == Some(crate::rules::object_type::FactoryType::InfantryType))
+    });
     let lifts: Vec<&Own> = view
         .own
         .iter()
@@ -3435,7 +3523,8 @@ fn flank(
         .find(|unit| unit.kind == Kind::Vehicle)
         .or(group.iter().find(|unit| unit.kind != Kind::Air))
         .and_then(|unit| reach_of(sim, profiles, unit));
-    let straight = defenses_on_way(memory, profiles, center, target, tuning.guard_radius).value;
+    let defenses = memory_defense_values(memory, profiles);
+    let straight = defense_value_on_way(&defenses, center, target, tuning.guard_radius);
     let middle = toward(center, target, length / 2);
     let bend = (length / 4).min(FLANK_MOST);
     let mut choices = vec![None];
@@ -3447,15 +3536,9 @@ fn flank(
         }) else {
             continue;
         };
-        let mut defense = defenses_on_way(memory, profiles, center, cell, tuning.guard_radius);
-        defense.merge(&defenses_on_way(
-            memory,
-            profiles,
-            cell,
-            target,
-            tuning.guard_radius,
-        ));
-        if defense.value * 100 <= straight * FLANK_PERCENT {
+        let defense_value = defense_value_on_way(&defenses, center, cell, tuning.guard_radius)
+            + defense_value_on_way(&defenses, cell, target, tuning.guard_radius);
+        if defense_value * 100 <= straight * FLANK_PERCENT {
             choices.push(Some(cell));
         }
     }
@@ -3867,7 +3950,7 @@ fn advance_with_team(
             state.wave.push(unit.id);
             if let Some(record) = state.attack.as_mut() {
                 record.units.push(unit.id);
-                record.value += force_of(&[unit], profiles).value;
+                record.value += super::model::unit_value(profiles, unit.type_id, unit.hp, &unit.cargo);
             }
             group.push(unit);
         } else if state.relief.contains(&unit.id) {
@@ -4606,7 +4689,7 @@ fn guard_worth(
         if value >= want {
             break;
         }
-        let worth = force_of(&[unit], profiles).value;
+        let worth = super::model::unit_value(profiles, unit.type_id, unit.hp, &unit.cargo);
         if capped && value + worth > most {
             continue;
         }

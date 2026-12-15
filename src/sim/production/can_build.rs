@@ -331,6 +331,230 @@ pub(crate) fn player_factory_for_new_order(
     )
 }
 
+/// [`player_factory_for_new_order`] reusing a prebuilt [`FactoryRoster`] for
+/// `owner` across multiple candidate checks.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn player_factory_for_new_order_among(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    type_tech_levels: &TypeTechLevels,
+    production: &ProductionState,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    houses: &Houses,
+    triggers: &TriggerRuntime,
+    ext_modules: &ExtModules,
+    rules: &RuleSet,
+    owner: InternedId,
+    roster: &FactoryRoster<'_>,
+    obj: &ObjectType,
+) -> Option<u64> {
+    if !rules.ares_form() {
+        let double_owned = session.rule_policy().double_owned();
+        if get_ownable(obj, rules, double_owned) & roster.online_ownable_for(obj, double_owned) == 0
+        {
+            return None;
+        }
+    }
+    if can_build_with_roster(
+        entities,
+        interner,
+        type_tech_levels,
+        production,
+        session,
+        debug_tools,
+        houses,
+        triggers,
+        ext_modules,
+        rules,
+        owner,
+        roster,
+        obj,
+        false,
+        false,
+    ) != CanBuild::Yes
+    {
+        return None;
+    }
+    find_factory_among(
+        entities,
+        interner,
+        type_tech_levels,
+        production,
+        session,
+        debug_tools,
+        houses,
+        triggers,
+        ext_modules,
+        rules,
+        owner,
+        roster,
+        obj,
+        false,
+        true,
+        true,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn can_build_with_roster(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    type_tech_levels: &TypeTechLevels,
+    production: &ProductionState,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    houses: &Houses,
+    triggers: &TriggerRuntime,
+    ext_modules: &ExtModules,
+    rules: &RuleSet,
+    owner: InternedId,
+    roster: &FactoryRoster<'_>,
+    obj: &ObjectType,
+    skip_tech: bool,
+    count_in_production: bool,
+) -> CanBuild {
+    if rules.ares_form() {
+        return can_build(
+            entities,
+            interner,
+            type_tech_levels,
+            production,
+            session,
+            debug_tools,
+            houses,
+            triggers,
+            ext_modules,
+            rules,
+            owner,
+            obj,
+            skip_tech,
+            count_in_production,
+        );
+    }
+    if brutal_vera_bans_civilian(houses, session.rule_policy(), owner, obj) {
+        return CanBuild::No;
+    }
+    let trainer = debug_flags_for(session, debug_tools, houses, owner);
+    if trainer.tech_all {
+        return build_limit(
+            entities,
+            interner,
+            production,
+            session,
+            houses,
+            rules,
+            owner,
+            obj,
+            count_in_production,
+        );
+    }
+    if session.game_options().bans.bans_type(obj) {
+        return CanBuild::No;
+    }
+    if module_refuses_production(houses, triggers, rules, owner, obj)
+        || ext_module_forbids(houses, ext_modules, rules, owner, obj)
+    {
+        return CanBuild::No;
+    }
+    if skip_tech
+        || ext_module_ignores_prerequisites(houses, ext_modules, owner)
+        || module_grants_production(houses, triggers, rules, owner, obj)
+    {
+        return build_limit(
+            entities,
+            interner,
+            production,
+            session,
+            houses,
+            rules,
+            owner,
+            obj,
+            count_in_production,
+        );
+    }
+    let Some(house) = houses.get(&owner) else {
+        return CanBuild::No;
+    };
+    let player_rules = house.uses_player_rules(session.rule_policy());
+    let override_on_map = obj.prerequisite_override.iter().any(|&entry| match entry {
+        Prerequisite::Building(index) => roster.has_active_building(index),
+        Prerequisite::Group(_) | Prerequisite::GenericGroup(_) => false,
+    });
+    if override_on_map
+        || crate::sim::secret_lab::house_grants(entities, interner, rules, house, obj)
+    {
+        return build_limit(
+            entities,
+            interner,
+            production,
+            session,
+            houses,
+            rules,
+            owner,
+            obj,
+            count_in_production,
+        );
+    }
+    let type_tech_level = type_tech_levels.get(obj);
+    if type_tech_level == -1 || !house.has_stolen_tech_for(obj) {
+        return CanBuild::No;
+    }
+    let house_bit = roster.house_bit;
+    let required = obj.required_houses_mask(rules);
+    if required != u32::MAX && required & house_bit == 0 {
+        return CanBuild::No;
+    }
+    let forbidden = obj.forbidden_houses_mask(rules);
+    if forbidden != u32::MAX && forbidden & house_bit != 0 {
+        return CanBuild::No;
+    }
+    if !session.game_options().super_weapons
+        && obj.category == ObjectCategory::Building
+        && let Some(super_weapon) = obj.super_weapon.as_deref()
+        && !rules.is_build_tech(&obj.id)
+        && rules
+            .super_weapon(super_weapon)
+            .is_some_and(|super_weapon| super_weapon.disableable_from_shell)
+    {
+        return CanBuild::No;
+    }
+    if type_tech_level > house.tech_level() && !trainer.tech_boost {
+        return CanBuild::No;
+    }
+    if !player_rules {
+        return CanBuild::Yes;
+    }
+    let has_prereqs = obj.prerequisite.iter().all(|&entry| match entry {
+        Prerequisite::Group(group) => roster.prereq_group_met(group),
+        Prerequisite::GenericGroup(_) => false,
+        Prerequisite::Building(index) => {
+            let Some(building_type) = rules.building_type_at(index) else {
+                return false;
+            };
+            if building_type.building_upgrade().host().is_none() {
+                roster.has_nonzero_building(index)
+            } else {
+                specific_prerequisite_on_map(entities, interner, rules, house, index)
+            }
+        }
+    });
+    if !has_prereqs {
+        return CanBuild::No;
+    }
+    build_limit(
+        entities,
+        interner,
+        production,
+        session,
+        houses,
+        rules,
+        owner,
+        obj,
+        count_in_production,
+    )
+}
+
 /// VERA, for a Wasm module's house order (RFC 0001 6g): whether `owner`'s
 /// player could choose `obj`, as [`can_build`]'s human arm asks it. A house
 /// no human controls is answered Yes there without its prerequisites, so a
@@ -1532,13 +1756,48 @@ fn factory_candidates<'a>(
         })
 }
 
-/// VERA-only: one house's [`factory_candidates`], kept for a caller that asks
-/// FindFactory of many types in a row ([`find_factory_among`]) while the
-/// world stands, so each question walks the factories and not every building
-/// of the house. It borrows the world, which therefore cannot change under it.
-pub(crate) struct FactoryRoster<'a>(Vec<FactoryCandidate<'a>>);
+/// VERA-only: one house's [`factory_candidates`] and cached on-map building
+/// prerequisite bitsets, kept for a caller that asks FindFactory / CanBuild of
+/// many types in a row while the world stands. It borrows the world, which
+/// therefore cannot change under it.
+pub(crate) struct FactoryRoster<'a> {
+    candidates: Vec<FactoryCandidate<'a>>,
+    house_bit: u32,
+    /// Online factory ownable masks by slot:
+    /// `0=Building`, `1=Infantry`, `2=Unit`, `3=NavalUnit`, `4=Aircraft`.
+    online_ownable_owner: [u32; 5],
+    online_ownable_all: [u32; 5],
+    /// Bitset of `BuildingType` indices with `active_count > 0`.
+    active_building_bits: Vec<u64>,
+    /// Bitset of `BuildingType` indices with `active_count != 0`.
+    nonzero_building_bits: Vec<u64>,
+    /// Bitmask over `PrerequisiteGroup::ALL` (6 groups).
+    prereq_groups_met: u8,
+}
 
 impl<'a> FactoryRoster<'a> {
+    #[inline]
+    fn slot_index(factory_type: FactoryType, naval_unit: bool) -> Option<usize> {
+        match factory_type {
+            FactoryType::BuildingType => (!naval_unit).then_some(0),
+            FactoryType::InfantryType => (!naval_unit).then_some(1),
+            FactoryType::UnitType => Some(if naval_unit { 3 } else { 2 }),
+            FactoryType::AircraftType => Some(4),
+        }
+    }
+
+    #[inline]
+    fn prereq_group_bit(group: PrerequisiteGroup) -> u8 {
+        match group {
+            PrerequisiteGroup::Power => 1 << 0,
+            PrerequisiteGroup::Factory => 1 << 1,
+            PrerequisiteGroup::Barracks => 1 << 2,
+            PrerequisiteGroup::Radar => 1 << 3,
+            PrerequisiteGroup::Tech => 1 << 4,
+            PrerequisiteGroup::Proc => 1 << 5,
+        }
+    }
+
     /// `None` for an owner without a House: its every search is empty.
     pub(crate) fn of(
         entities: &'a EntityStore,
@@ -1548,9 +1807,130 @@ impl<'a> FactoryRoster<'a> {
         owner: InternedId,
     ) -> Option<Self> {
         let house = houses.get(&owner)?;
-        Some(Self(
-            factory_candidates(entities, interner, rules, house).collect(),
-        ))
+        let candidates: Vec<FactoryCandidate<'a>> =
+            factory_candidates(entities, interner, rules, house).collect();
+        let house_bit = crate::sim::ai_buildable::house_country_bit(
+            rules,
+            interner.resolve(house.house_type_id()),
+        );
+        let mut online_ownable_owner = [0u32; 5];
+        let mut online_ownable_all = [0u32; 5];
+        for cand in &candidates {
+            if !cand.building.building_online() {
+                continue;
+            }
+            let slot = match cand.factory_type {
+                FactoryType::AircraftType => Some(4),
+                _ => Self::slot_index(cand.factory_type, cand.building_type.naval),
+            };
+            if let Some(slot) = slot {
+                online_ownable_owner[slot] |=
+                    get_ownable(cand.building_type, rules, DoubleOwnedPolicy::OwnerMask);
+                online_ownable_all[slot] |=
+                    get_ownable(cand.building_type, rules, DoubleOwnedPolicy::AllCountries);
+            }
+        }
+        let mut active_building_bits: Vec<u64> = Vec::new();
+        let mut nonzero_building_bits: Vec<u64> = Vec::new();
+        for (type_id, count) in house.tracking().active_type_counts(EntityCategory::Structure) {
+            if count == 0 {
+                continue;
+            }
+            let Some(ty) =
+                interner.object_type_in_category(type_id, ObjectCategory::Building, rules)
+            else {
+                continue;
+            };
+            if ty.base_plan_type_index < 0 {
+                continue;
+            }
+            let idx = ty.base_plan_type_index as usize;
+            let word = idx / 64;
+            let bit = 1u64 << (idx % 64);
+            if nonzero_building_bits.len() <= word {
+                nonzero_building_bits.resize(word + 1, 0);
+                active_building_bits.resize(word + 1, 0);
+            }
+            nonzero_building_bits[word] |= bit;
+            if count > 0 {
+                active_building_bits[word] |= bit;
+            }
+        }
+        let has_active = |bits: &[u64], index: i32| -> bool {
+            let Ok(idx) = usize::try_from(index) else {
+                return false;
+            };
+            bits.get(idx / 64)
+                .is_some_and(|&w| (w & (1u64 << (idx % 64))) != 0)
+        };
+        let proc_alt = rules
+            .general
+            .prerequisite_proc_alternate
+            .as_deref()
+            .and_then(|unit| rules.object_in_category(ObjectCategory::Vehicle, unit))
+            .and_then(|unit| interner.get(&unit.id))
+            .is_some_and(|unit| house.tracking().active_count(EntityCategory::Unit, unit) > 0);
+        let mut prereq_groups_met = 0u8;
+        for group in PrerequisiteGroup::ALL {
+            let met = rules
+                .prerequisite_list(group)
+                .iter()
+                .any(|member| match *member {
+                    Prerequisite::Building(index) => has_active(&active_building_bits, index),
+                    Prerequisite::Group(_) | Prerequisite::GenericGroup(_) => false,
+                })
+                || (group == PrerequisiteGroup::Proc && proc_alt);
+            if met {
+                prereq_groups_met |= Self::prereq_group_bit(group);
+            }
+        }
+        Some(Self {
+            candidates,
+            house_bit,
+            online_ownable_owner,
+            online_ownable_all,
+            active_building_bits,
+            nonzero_building_bits,
+            prereq_groups_met,
+        })
+    }
+
+    #[inline]
+    fn online_ownable_for(&self, obj: &ObjectType, policy: DoubleOwnedPolicy) -> u32 {
+        let factory_type = FactoryType::for_category(obj.category);
+        let naval_unit = obj.category == ObjectCategory::Vehicle && obj.naval;
+        let Some(slot) = Self::slot_index(factory_type, naval_unit) else {
+            return 0;
+        };
+        match policy {
+            DoubleOwnedPolicy::OwnerMask => self.online_ownable_owner[slot],
+            DoubleOwnedPolicy::AllCountries => self.online_ownable_all[slot],
+        }
+    }
+
+    #[inline]
+    fn has_active_building(&self, index: i32) -> bool {
+        let Ok(idx) = usize::try_from(index) else {
+            return false;
+        };
+        self.active_building_bits
+            .get(idx / 64)
+            .is_some_and(|&w| (w & (1u64 << (idx % 64))) != 0)
+    }
+
+    #[inline]
+    fn has_nonzero_building(&self, index: i32) -> bool {
+        let Ok(idx) = usize::try_from(index) else {
+            return false;
+        };
+        self.nonzero_building_bits
+            .get(idx / 64)
+            .is_some_and(|&w| (w & (1u64 << (idx % 64))) != 0)
+    }
+
+    #[inline]
+    fn prereq_group_met(&self, group: PrerequisiteGroup) -> bool {
+        (self.prereq_groups_met & Self::prereq_group_bit(group)) != 0
     }
 }
 
@@ -1585,7 +1965,7 @@ pub(crate) fn find_factory_among(
         ext_modules,
         rules,
         owner,
-        roster.0.iter().copied(),
+        roster.candidates.iter().copied(),
         obj,
         skip_busy_airfield,
         require_online,
@@ -1692,6 +2072,7 @@ fn scan_factories<'a>(
     let double_owned = session.rule_policy().double_owned();
     let ownable = get_ownable(obj, rules, double_owned);
     let naval_unit = obj.category == ObjectCategory::Vehicle && obj.naval;
+    let mut cached_non_ares_limit: Option<bool> = None;
     let mut candidate = FactorySearch::Missing;
     for FactoryCandidate {
         id,
@@ -1705,22 +2086,43 @@ fn scan_factories<'a>(
             && (rules.ares_form() || !require_online || building.building_online())
             && (rules.ares_form()
                 || !require_can_build
-                || can_build(
-                    entities,
-                    interner,
-                    type_tech_levels,
-                    production,
-                    session,
-                    debug_tools,
-                    houses,
-                    triggers,
-                    ext_modules,
-                    rules,
-                    building.owner(),
-                    obj,
-                    true,
-                    true,
-                ) == CanBuild::Yes)
+                || if building.owner() == owner {
+                    *cached_non_ares_limit.get_or_insert_with(|| {
+                        can_build(
+                            entities,
+                            interner,
+                            type_tech_levels,
+                            production,
+                            session,
+                            debug_tools,
+                            houses,
+                            triggers,
+                            ext_modules,
+                            rules,
+                            owner,
+                            obj,
+                            true,
+                            true,
+                        ) == CanBuild::Yes
+                    })
+                } else {
+                    can_build(
+                        entities,
+                        interner,
+                        type_tech_levels,
+                        production,
+                        session,
+                        debug_tools,
+                        houses,
+                        triggers,
+                        ext_modules,
+                        rules,
+                        building.owner(),
+                        obj,
+                        true,
+                        true,
+                    ) == CanBuild::Yes
+                })
             && ownable & get_ownable(building_type, rules, double_owned) != 0
             && if !skip_busy_airfield
                 && obj.category == ObjectCategory::Aircraft

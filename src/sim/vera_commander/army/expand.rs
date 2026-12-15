@@ -832,10 +832,9 @@ pub(super) fn manage_mcv(
         .iter()
         .filter(|object| {
             object.kind.building()
-                && sim
-                    .interner()
-                    .object_type(object.type_id, rules)
-                    .is_some_and(|ty| ty.construction_yard)
+                && profiles
+                    .get(object.type_id)
+                    .is_some_and(|p| p.construction_yard)
         })
         .collect();
     let mcvs: Vec<&Own> = view
@@ -878,20 +877,16 @@ pub(super) fn manage_mcv(
         let yard = yards[0];
         let has_war_factory = view.own.iter().any(|object| {
             object.kind.building()
-                && sim
-                    .interner()
-                    .object_type(object.type_id, rules)
-                    .is_some_and(|ty| {
-                        ty.factory_type() == Some(crate::rules::object_type::FactoryType::UnitType)
-                            && !ty.naval
-                    })
+                && profiles.get(object.type_id).is_some_and(|p| {
+                    p.factory == Some(crate::rules::object_type::FactoryType::UnitType)
+                        && !p.naval_factory
+                })
         });
         let has_refinery = view.own.iter().any(|object| {
             object.kind.building()
-                && sim
-                    .interner()
-                    .object_type(object.type_id, rules)
-                    .is_some_and(|ty| model::is_refinery(rules, ty))
+                && profiles
+                    .get(object.type_id)
+                    .is_some_and(|p| p.refinery)
         });
         let has_harvester = view.own.iter().any(|object| object.kind == Kind::Harvester);
         let building_busy = sim
@@ -1080,10 +1075,12 @@ pub(super) fn manage_mcv(
                 || (!needs_coastal_yard && d_sq <= 6 * 6)
                 || (needs_coastal_yard && here_reaches_water && d_sq <= 6 * 6));
         if ready_to_deploy {
-            log.push(format!(
-                "mcv {} deploys at {:?} ({})",
-                mcv.id, mcv.cell, reason
-            ));
+            if super::super::logging_enabled() {
+                log.push(format!(
+                    "mcv {} deploys at {:?} ({})",
+                    mcv.id, mcv.cell, reason
+                ));
+            }
             orders.deploy_mcv(state, mcv);
             continue;
         }
@@ -1091,7 +1088,9 @@ pub(super) fn manage_mcv(
             .and_then(|dangers| army_way(sim, profiles, dangers, &[mcv], mcv.cell, dest))
             .and_then(|way| turns_before_end(&way).first().copied())
             .unwrap_or(dest);
-        if view.frame % 300 < tuning.think_frames.max(1) as u32 {
+        if super::super::logging_enabled()
+            && view.frame % 300 < tuning.think_frames.max(1) as u32
+        {
             log.push(format!(
                 "mcv {} moves toward {:?} ({})",
                 mcv.id, dest, reason

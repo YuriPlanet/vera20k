@@ -54,7 +54,7 @@ pub(super) struct StrikePlan<'a> {
 )]
 pub(super) fn plan<'a>(
     sim: &Simulation,
-    rules: &RuleSet,
+    _rules: &RuleSet,
     view: &'a View,
     memory: &Memory,
     profiles: &Profiles,
@@ -100,7 +100,7 @@ pub(super) fn plan<'a>(
         let raider = intruders.iter().any(|enemy| enemy.id == object.id);
         let mut worth = match profile.kind {
             Kind::Harvester => i64::from(profile.cost) * 3,
-            Kind::Defense | Kind::Building => building_worth(sim, rules, object.type_id) / 2,
+            Kind::Defense | Kind::Building => building_worth(profiles, object.type_id) / 2,
             _ => i64::from(profile.cost),
         } * if raider { 4 } else { 1 };
         if tuning.multi_tactics

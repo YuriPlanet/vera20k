@@ -237,11 +237,11 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
          its type's Sight and its position",
     ),
     (
-        "sim/vera_commander/view.rs",
+        "sim/vera_commander/mod.rs",
         1,
-        "never looks a cell up: the parallel non-owner visibility scan reads \
-         each entity's owner, position, profile, fog, and alliances without \
-         calling `NativeCellQuery`",
+        "detached: each due house's commander analysis runs inside \
+         `terrain.detach_cell_dummy()` unconditionally on an immutable \
+         `&Simulation` and commits results serially in house order",
     ),
     (
         "sim/vision/planes.rs",
@@ -810,6 +810,17 @@ const SHARED_STATE_PINS: &[(&str, usize, &str)] = &[
         "`MainRng`, the app's process cell of the unsynced stream outside the hash \
          and saves, drawn on the main and audio output threads; the simulation owns \
          its Main as a plain `SimRng`",
+    ),
+    (
+        "sim/vera_commander/model.rs",
+        4,
+        "this thread's Lanchester battle scratch: reset before each fight, never hashed",
+    ),
+    (
+        "sim/vera_commander/route.rs",
+        4,
+        "this thread's commander route A* scratch: generation-stamped and reset before \
+         each search, never hashed",
     ),
     (
         "sim/world/world_hash.rs",
