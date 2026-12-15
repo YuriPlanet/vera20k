@@ -476,12 +476,15 @@ pub(super) fn manage_flank_wing(
     clippy::too_many_arguments,
     reason = "route evaluation inputs, kept explicit"
 )]
-pub(super) fn maybe_flank_way(
+pub(super) fn maybe_flank_way_with_fire(
     sim: &Simulation,
     memory: &Memory,
     profiles: &Profiles,
     tuning: &BrainTuning,
     dangers: &Dangers,
+    fire: &[i64],
+    hp: i64,
+    reach: Option<Reach>,
     lean: u32,
     group: &[&Own],
     center: (u16, u16),
@@ -494,16 +497,23 @@ pub(super) fn maybe_flank_way(
     let Some(bend) = flank(sim, memory, profiles, tuning, lean, group, center, target) else {
         return direct;
     };
-    let Some(leg1) = army_way(sim, profiles, dangers, group, center, bend) else {
+    let direct_len = isqrt(distance_sq(center, target)).max(1);
+    let bent_len = isqrt(distance_sq(center, bend)) + isqrt(distance_sq(bend, target));
+    if bent_len * 100 > direct_len * 145 {
+        return direct;
+    }
+    let max_loss = direct.lost.saturating_add(150);
+    let Some(leg1) = army_way_with_fire(sim, dangers, fire, hp, reach, center, bend) else {
         return direct;
     };
-    let Some(leg2) = army_way(sim, profiles, dangers, group, bend, target) else {
+    if leg1.lost > max_loss {
+        return direct;
+    }
+    let Some(leg2) = army_way_with_fire(sim, dangers, fire, hp, reach, bend, target) else {
         return direct;
     };
     let combined_loss = leg1.lost.saturating_add(leg2.lost);
-    let direct_len = isqrt(distance_sq(center, target)).max(1);
-    let bent_len = isqrt(distance_sq(center, bend)) + isqrt(distance_sq(bend, target));
-    if combined_loss <= direct.lost.saturating_add(150) && bent_len * 100 <= direct_len * 145 {
+    if combined_loss <= max_loss {
         let mut turns = leg1.turns;
         if turns.last().copied() != Some(bend) {
             turns.push(bend);
@@ -514,11 +524,9 @@ pub(super) fn maybe_flank_way(
             }
         }
         let mut passes = leg1.passes;
-        for threat in leg2.passes {
-            if !passes.contains(&threat) {
-                passes.push(threat);
-            }
-        }
+        passes.extend(leg2.passes);
+        passes.sort_unstable();
+        passes.dedup();
         let mut path = leg1.path;
         for cell in leg2.path {
             if path.last().copied() != Some(cell) {

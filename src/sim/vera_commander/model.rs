@@ -200,7 +200,6 @@ pub(crate) struct Profile {
     pub construction_yard: bool,
     pub docks: i32,
     pub deploys_into_refinery: bool,
-    #[allow(dead_code, reason = "wired in upcoming commander helper passes")]
     pub foundation: (u16, u16),
     #[allow(dead_code, reason = "wired in upcoming commander helper passes")]
     pub is_wall: bool,
@@ -210,7 +209,6 @@ pub(crate) struct Profile {
     #[allow(dead_code, reason = "wired in upcoming commander helper passes")]
     pub is_weapons_factory: bool,
     pub is_power_plant: bool,
-    #[allow(dead_code, reason = "wired in upcoming commander helper passes")]
     pub building_worth: i64,
     pub naval_vehicle: bool,
     pub show_occupant_pips: bool,

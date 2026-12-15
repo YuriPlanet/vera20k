@@ -167,6 +167,92 @@ impl ZoneMap {
         }
     }
 
+    /// 16-bit mask of cells in the 4x4 tile `(tx, ty)` where `component` stands
+    /// on either the ground layer or the bridge deck, clipped to
+    /// `[0, max_x) x [0, max_y)`. Bit `ly * 4 + lx` corresponds to
+    /// `(tx * 4 + lx, ty * 4 + ly)`.
+    #[inline]
+    pub fn stands_mask_4x4(
+        &self,
+        tx: i32,
+        ty: i32,
+        component: ZoneId,
+        max_x: i32,
+        max_y: i32,
+    ) -> u16 {
+        let w = i32::from(self.width);
+        let h = i32::from(self.height);
+        let x_lim = max_x.min(w);
+        let y_lim = max_y.min(h);
+        let x0 = tx * 4;
+        let y0 = ty * 4;
+        if x0 >= x_lim || y0 >= y_lim || x0 + 4 <= 0 || y0 + 4 <= 0 {
+            return 0;
+        }
+        let mut mask = 0u16;
+        if x0 >= 0 && y0 >= 0 && x0 + 4 <= x_lim && y0 + 4 <= y_lim {
+            let stride = self.width as usize;
+            let base = y0 as usize * stride + x0 as usize;
+            if let Some(redirect) = &self.bridge_redirect {
+                for ly in 0..4usize {
+                    let row = base + ly * stride;
+                    let ground = &self.zone_ids[row..row + 4];
+                    for lx in 0..4usize {
+                        let stands = ground[lx] == component
+                            || redirect
+                                .get(row + lx)
+                                .and_then(|entry| *entry)
+                                .is_some_and(|(ex, ey)| {
+                                    let e_idx = ey as usize * stride + ex as usize;
+                                    self.zone_ids.get(e_idx).copied().unwrap_or(ZONE_INVALID)
+                                        == component
+                                });
+                        if stands {
+                            mask |= 1u16 << (ly * 4 + lx);
+                        }
+                    }
+                }
+            } else {
+                for ly in 0..4usize {
+                    let row = base + ly * stride;
+                    let ground = &self.zone_ids[row..row + 4];
+                    let shift = ly * 4;
+                    if ground[0] == component {
+                        mask |= 1u16 << shift;
+                    }
+                    if ground[1] == component {
+                        mask |= 1u16 << (shift + 1);
+                    }
+                    if ground[2] == component {
+                        mask |= 1u16 << (shift + 2);
+                    }
+                    if ground[3] == component {
+                        mask |= 1u16 << (shift + 3);
+                    }
+                }
+            }
+            return mask;
+        }
+        for ly in 0..4i32 {
+            let y = y0 + ly;
+            if y < 0 || y >= y_lim {
+                continue;
+            }
+            for lx in 0..4i32 {
+                let x = x0 + lx;
+                if x < 0 || x >= x_lim {
+                    continue;
+                }
+                if self.zone_at(x as u16, y as u16, MovementLayer::Ground) == component
+                    || self.zone_at(x as u16, y as u16, MovementLayer::Bridge) == component
+                {
+                    mask |= 1u16 << (ly * 4 + lx);
+                }
+            }
+        }
+        mask
+    }
+
     pub fn set_ground_zone_at_index(&mut self, index: usize, zone: ZoneId) {
         if let Some(slot) = self.zone_ids.get_mut(index) {
             *slot = zone;

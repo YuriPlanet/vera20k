@@ -1116,6 +1116,46 @@ fn enemy_near(
 
 /// The enemy defenses, as remembered, within `radius` cells of the way from
 /// `from` to `to`, a straight line: what an attack meets on its way in.
+/// Pre-filtered list of remembered defenses and occupied buildings with their
+/// credit-weighted force value, for repeated segment checks without rescanning
+/// `memory.objects` or allocating a `Force`.
+fn memory_defense_values(memory: &Memory, profiles: &Profiles) -> Vec<((u16, u16), i64)> {
+    memory
+        .objects
+        .values()
+        .filter_map(|object| {
+            let profile = profiles.get(object.type_id)?;
+            if profile.kind == Kind::Defense {
+                Some((
+                    object.cell,
+                    super::model::unit_value(profiles, object.type_id, object.hp, &[]),
+                ))
+            } else if super::view::is_garrisoned(object, profile) {
+                Some((
+                    object.cell,
+                    super::model::unit_value(profiles, object.type_id, object.hp, &object.cargo),
+                ))
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
+fn defense_value_on_way(
+    defenses: &[((u16, u16), i64)],
+    from: (u16, u16),
+    to: (u16, u16),
+    radius: i32,
+) -> i64 {
+    let radius_sq = radius * radius;
+    defenses
+        .iter()
+        .filter(|&&(cell, _)| distance_to_way_sq(cell, from, to) <= radius_sq)
+        .map(|&(_, value)| value)
+        .sum()
+}
+
 fn defenses_on_way(
     memory: &Memory,
     profiles: &Profiles,
@@ -1489,6 +1529,18 @@ fn army_way(
         to,
         &[],
     )
+}
+
+fn army_way_with_fire(
+    sim: &Simulation,
+    dangers: &Dangers,
+    fire: &[i64],
+    hp: i64,
+    reach: Option<Reach>,
+    from: (u16, u16),
+    to: (u16, u16),
+) -> Option<Way> {
+    route::find(sim, dangers, fire, hp, reach, from, to, &[])
 }
 
 /// The way's turns before its end: the cells an attack passes on its way.
@@ -3198,7 +3250,8 @@ fn flank(
         .find(|unit| unit.kind == Kind::Vehicle)
         .or(group.iter().find(|unit| unit.kind != Kind::Air))
         .and_then(|unit| reach_of(sim, profiles, unit));
-    let straight = defenses_on_way(memory, profiles, center, target, tuning.guard_radius).value;
+    let defenses = memory_defense_values(memory, profiles);
+    let straight = defense_value_on_way(&defenses, center, target, tuning.guard_radius);
     let middle = toward(center, target, length / 2);
     let bend = (length / 4).min(FLANK_MOST);
     let mut choices = vec![None];
@@ -3210,15 +3263,9 @@ fn flank(
         }) else {
             continue;
         };
-        let mut defense = defenses_on_way(memory, profiles, center, cell, tuning.guard_radius);
-        defense.merge(&defenses_on_way(
-            memory,
-            profiles,
-            cell,
-            target,
-            tuning.guard_radius,
-        ));
-        if defense.value * 100 <= straight * FLANK_PERCENT {
+        let defense_value = defense_value_on_way(&defenses, center, cell, tuning.guard_radius)
+            + defense_value_on_way(&defenses, cell, target, tuning.guard_radius);
+        if defense_value * 100 <= straight * FLANK_PERCENT {
             choices.push(Some(cell));
         }
     }
