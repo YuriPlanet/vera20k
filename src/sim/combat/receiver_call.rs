@@ -206,12 +206,14 @@ pub(super) fn apply_building_receive_prelude(
     houses: &mut crate::sim::houses::Houses,
     current_tick: u64,
 ) -> BuildingReceivePrelude {
+    // The category column answers for every non-building (and a missing
+    // target) without reading its record.
+    if entities.category_of(event.target_id) != Some(EntityCategory::Structure) {
+        return BuildingReceivePrelude::Continue;
+    }
     let Some(target) = entities.get(event.target_id) else {
         return BuildingReceivePrelude::Continue;
     };
-    if target.category() != EntityCategory::Structure {
-        return BuildingReceivePrelude::Continue;
-    }
     let Some(target_type) = interner.object_type(target.type_ref(), rules) else {
         return BuildingReceivePrelude::Continue;
     };

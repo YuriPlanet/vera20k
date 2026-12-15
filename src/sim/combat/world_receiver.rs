@@ -1322,15 +1322,20 @@ fn commit_entity(
         let event = &debug_event;
         let target_id = event.target_id;
         let attacker_id = event.attacker_id;
-        run.selected_units.retain(|&id| id != target_id);
-        if world
-            .substrate
-            .entities
-            .get(target_id)
-            .is_some_and(|target| {
-                target.category() == EntityCategory::Unit
-                    && target.seldom.selection.is_selected()
-                    && world.session.current_house() == Some(target.owner())
+        // Every copy of the event below keeps this warhead (the heads only
+        // rewrite its damage), and the rules entry a name resolves to never
+        // changes during the call, so the call resolves it once.
+        let receiver_warhead = world.interner.warhead_type(event.warhead_ref, rules);
+        if !run.selected_units.is_empty() {
+            run.selected_units.retain(|&id| id != target_id);
+        }
+        // Only the local player's own selected units are remembered: without
+        // a local house nothing qualifies, and the category column answers
+        // for every non-unit before the record is read.
+        if let Some(current_house) = world.session.current_house()
+            && world.substrate.entities.category_of(target_id) == Some(EntityCategory::Unit)
+            && world.substrate.entities.get(target_id).is_some_and(|target| {
+                target.owner() == current_house && target.seldom.selection.is_selected()
             })
         {
             run.selected_units.push(target_id);
@@ -1387,11 +1392,11 @@ fn commit_entity(
         // change the type; the hit-fire loop reads the live anchor/dimensions.
         // Stock Foundation is a small value; defer its cell allocation until
         // a yellow/red result actually reaches the loop.
-        let building_foundation = world
-            .substrate
-            .entities
-            .get(target_id)
-            .filter(|target| target.category() == EntityCategory::Structure)
+        let target_is_structure =
+            world.substrate.entities.category_of(target_id) == Some(EntityCategory::Structure);
+        let building_foundation = target_is_structure
+            .then(|| world.substrate.entities.get(target_id))
+            .flatten()
             .and_then(|target| world.interner.object_type(target.type_ref(), rules))
             .map(|kind| kind.foundation.clone());
         // `UnitClass::ReceiveDamage 0x00737CB6..0x00737D2E`: a unit still
@@ -1421,17 +1426,18 @@ fn commit_entity(
         // Ares 3.0 BuildingClass_ReceiveDamage_FSW (10014A90, hook 0x4423E7),
         // past the type gates: an active firestorm wall section returns 0
         // and the hit shortens its House's firestorm drain instead.
+        // Nothing above changed the store, so the structure test still holds.
         if rules.ares()
+            && target_is_structure
             && world
                 .substrate
                 .entities
                 .get(target_id)
                 .is_some_and(|target| {
-                    target.category() == EntityCategory::Structure
-                        && !super::receiver_call::building_type_gate_returns_zero(
-                            world.interner.object_type(target.type_ref(), rules),
-                            event.receiver_flags,
-                        )
+                    !super::receiver_call::building_type_gate_returns_zero(
+                        world.interner.object_type(target.type_ref(), rules),
+                        event.receiver_flags,
+                    )
                 })
             && ares_firestorm_absorbs_damage(
                 &world.substrate.entities,
@@ -1450,12 +1456,11 @@ fn commit_entity(
         // Techno442425. Destroy/Stun can remove the live links before the
         // concrete NowDead loop442511 resumes, so this per-receiver snapshot
         // must survive the synchronous common death effects.
-        let building_contacts = if callbacks_enabled(&world.receiver_fixture) {
+        let building_contacts = if target_is_structure && callbacks_enabled(&world.receiver_fixture) {
             world
                 .substrate
                 .entities
                 .get(target_id)
-                .filter(|target| target.category() == EntityCategory::Structure)
                 .map(|target| target.seldom.radio_contacts.iter_live().collect::<Vec<_>>())
         } else {
             None
@@ -1470,12 +1475,7 @@ fn commit_entity(
         // Firestorm 2.0 `InfantryClass::Take_Damage` 0x004D2380: after the
         // prone head, a Webby warhead webs the man and zeroes the damage, and
         // the zero-damage receivers below it return at once (`0x004D24D4`).
-        if let Some(web) = world
-            .interner
-            .warhead_type(prepared_event.warhead_ref, rules)
-            .and_then(|warhead| warhead.webby())
-            .copied()
-        {
+        if let Some(web) = receiver_warhead.and_then(|warhead| warhead.webby()).copied() {
             let webbed = infantry_take_web(
                 world.playfield_bounds(),
                 world.playfield_size_height(),
@@ -1569,7 +1569,7 @@ fn commit_entity(
         } else {
             match world.substrate.entities.get(target_id) {
                 Some(target) if target.seldom.shield.is_some() => {
-                    if world.interner.warhead_type(event.warhead_ref, rules).is_some() {
+                    if receiver_warhead.is_some() {
                         let target_type = world.interner.object_type(target.type_ref(), rules);
                         let divisors = super::receiver_divisors(
                             target,
@@ -1629,10 +1629,7 @@ fn commit_entity(
             .as_ref()
             .is_some_and(|receipt| receipt.shield_damage_positive)
             && rules.phobos()
-            && world
-                .interner
-                .warhead_type(event.warhead_ref, rules)
-                .is_some_and(|warhead| rules.decloak_damaged_targets_for(warhead))
+            && receiver_warhead.is_some_and(|warhead| rules.decloak_damaged_targets_for(warhead))
         {
             // Phobos `ShieldClass::ReceiveDamage` (`ShieldClass.cpp:249..255`)
             // uncloaks the target before the native receiver body runs, so a
@@ -1723,18 +1720,21 @@ fn commit_entity(
         let receiver_ae_armor = {
             if !event.receiver_flags.ignore_defenses
                 && post_shield_input >= 0
-                && world
-                    .interner
-                    .warhead_type(event.warhead_ref, rules)
-                    .is_some()
+                && receiver_warhead.is_some()
             {
-                let source_house = event.source_house.or_else(|| {
-                    world
-                        .substrate
-                        .entities
-                        .get(event.attacker_id)
-                        .map(|attacker| attacker.owner())
-                });
+                // Without Phobos the roll reads no house (it answers before
+                // looking at anything), so the attacker lookup is skipped.
+                let source_house = if rules.phobos() {
+                    event.source_house.or_else(|| {
+                        world
+                            .substrate
+                            .entities
+                            .get(event.attacker_id)
+                            .map(|attacker| attacker.owner())
+                    })
+                } else {
+                    None
+                };
                 Some(attach_effect_armor_multiplier(
                     world.object_placement_scope_depth(),
                     &mut world.substrate,
@@ -2091,9 +2091,7 @@ fn commit_entity(
         // the retail rule applies, apart from Ares's unaffected skip above.
         let uncloak_after_damage = uncloak_after_damage
             && (!rules.phobos()
-                || world
-                    .interner
-                    .warhead_type(event.warhead_ref, rules)
+                || receiver_warhead
                     .is_some_and(|warhead| rules.decloak_damaged_targets_for(warhead)));
 
         // `0x0070281D`, in its native slot: after the `ToProtect` response
@@ -2260,9 +2258,7 @@ fn commit_entity(
             // warhead leaves the admitted object in place. The admission
             // before it only reads.
             let prevent_scatter = rules.ares()
-                && world
-                    .interner
-                    .warhead_type(event.warhead_ref, rules)
+                && receiver_warhead
                     .and_then(WarheadType::ares_combat)
                     .is_some_and(|combat| combat.prevent_scatter());
             if !prevent_scatter {

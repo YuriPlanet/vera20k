@@ -2528,7 +2528,9 @@ impl Simulation {
                             &plans,
                         )
                     };
-                    for stable_id in deferred_anims {
+                    let has_overlay_registry = object_ctx.overlay_registry.is_some();
+                    for deferred in deferred_anims {
+                        let stable_id = deferred.id;
                         if self.substrate.logic.removals() != logic_removals_before
                             && !self
                                 .substrate
@@ -2536,6 +2538,87 @@ impl Simulation {
                                 .first_append_number(stable_id)
                                 .is_some_and(|num| num < initial_appended_mark)
                         {
+                            continue;
+                        }
+                        // A plain completion read again at its turn (an
+                        // earlier turn may have changed the anim) retires the
+                        // anim as the full turn would: the same stream, visit
+                        // writes, retirement and follow-ups, without the
+                        // dispatch and the visit's gates, which all pass and
+                        // write nothing for it. Under Ares the visit's light
+                        // step returns at once for such an anim, which has no
+                        // `AlphaImage=`. Any other anim takes the full turn.
+                        let plain_runtime = if deferred.completes_plainly
+                            && !self.substrate.entities.contains(stable_id)
+                        {
+                            crate::sim::anim_class::parallel_anim::ParallelAnimView {
+                                anims: &self.substrate.anims,
+                                pending_delete: &self.substrate.pending_delete,
+                                interner: &self.interner,
+                                rules,
+                                binary_frame: self.session.binary_frame(),
+                                has_overlay_registry,
+                            }
+                            .plain_completion_of(stable_id)
+                        } else {
+                            None
+                        };
+                        if let Some(runtime) = plain_runtime {
+                            #[cfg(any(test, feature = "test-support"))]
+                            let _draw_context = crate::sim::rng::observe_logic_object(stable_id);
+                            enter_turn_stream(
+                                &mut self.scenario_rng,
+                                self.turn_streams,
+                                stable_id,
+                            );
+                            {
+                                let _area = crate::sim::frame_profile::area(
+                                    crate::sim::frame_profile::phase::EFFECTS,
+                                );
+                                crate::sim::anim_class::parallel_anim::mark_plain_completion(
+                                    &mut self.substrate.anims,
+                                    stable_id,
+                                    runtime,
+                                );
+                                crate::sim::anim_class::destroy_anim(
+                                    self.object_placement_scope_depth(),
+                                    &mut self.substrate,
+                                    &mut self.interner,
+                                    &self.building_upgrade_art_names,
+                                    &mut self.terrain_objects,
+                                    &self.ore_growth_config,
+                                    &mut self.ore_growth_state,
+                                    &self.session,
+                                    &mut self.scenario_rng,
+                                    &mut self.native_unique_ids,
+                                    &mut self.fog,
+                                    &mut self.lifecycle_test_events,
+                                    &mut self.sound_events,
+                                    &mut self.projectiles,
+                                    &mut self.waves,
+                                    &mut self.expiry_listeners,
+                                    &mut self.map.resolved_terrain,
+                                    &self.map.shared_cell_dummy,
+                                    &mut self.map.overlay_grid,
+                                    &mut self.map.smudge_grid,
+                                    &mut self.dirty_cells,
+                                    &self.power_states,
+                                    &mut self.alpha_shapes,
+                                    stable_id,
+                                    rules,
+                                );
+                            }
+                            if has_world_follow_ups(
+                                &self.substrate.anims,
+                                &self.substrate.discovery_follow_ups,
+                            ) {
+                                self.apply_world_follow_ups(rules, &mut object_ctx.effects);
+                            }
+                            leave_turn_stream(
+                                &mut self.scenario_rng,
+                                self.turn_streams,
+                                stable_id,
+                            );
                             continue;
                         }
                         if let Err(error) =
