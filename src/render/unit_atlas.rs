@@ -1010,8 +1010,9 @@ fn insert_unit_layer_keys(
 ) {
     let (step, buckets) = facing_config_for_layer(layer);
     let slope_range = if is_ground_vehicle { 0..=16 } else { 0..=0 };
-    // A stencil is drawn on the ground plane, so a barrel shadow is the same
-    // sprite at every gun pitch; only the opaque barrel needs the pitch steps.
+    // VERA's stencil path has no barrel pitch: `draw_matrix` flattens the limb
+    // through the unit's facing alone. Phobos pitches the barrel about its
+    // pivot before the native flatten, so one sprite serves every pitch here.
     let pitches: &[i8] = if matches!(layer, VxlLayer::Barrel) {
         barrel_pitches
     } else {

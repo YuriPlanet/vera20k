@@ -34,8 +34,9 @@ ShadowSizeCharacteristicHeight=   ; nullable int, default the type's own height
 
 `TurretShadow` puts the turret's and the barrel's own stencil beside the body
 shadow, at their opaque layers' facing: the turret at its own, the barrel at the
-turret's and level, because a stencil lies on the ground plane and does not rise
-with the gun. The ART key overrides the global switch, and neither applies with
+turret's and at the level pitch, because VERA's stencil matrix has no barrel
+rotation where Phobos pitches the barrel about its pivot before the native
+flatten. The ART key overrides the global switch, and neither applies with
 Phobos off.
 
 `ShadowIndices` replaces the single `ShadowIndex=` section with the listed
@@ -112,14 +113,17 @@ at the `0x00753D86` push, and adds the turret stencil draws through
   not a re-raster at the scaled size. A masked jumpjet shadow still samples the
   body mask at the baked stencil's centre; Phobos samples it through the scaled
   matrix.
-- `ShadowSizeCharacteristicHeight` replaces `JumpjetHeight=`/`FlightLevel=`
-  only; the `CruiseHeight` arm Phobos also reads stays with the type's own
-  value.
+- `ShadowSizeCharacteristicHeight=` replaces each arm's own height: a `Fly`
+  aircraft's `FlightLevel=`, a `Jumpjet` unit's `JumpjetHeight=`, or, for a
+  Unit on another locomotion, the global `[JumpjetControls] CruiseHeight=` —
+  and that arm scales by `height - 208`, only above 208 leptons. A `Rocket`'s
+  shadow never scales; Phobos only rotates it.
 - Turret stencils are drawn for ground vehicles only: the lifted/jumpjet path,
   buildings and aircraft keep their body shadow alone. They are baked into the
   atlas per layer, so enabling the key adds a turret and barrel stencil to that
-  type's atlas; the barrel stencil bakes once, at the level pitch, because a
-  stencil lies on the ground plane and does not rise with the gun.
+  type's atlas; the barrel stencil bakes once, at the level pitch, because
+  VERA's stencil matrix has no barrel rotation (Phobos pitches it), and neither
+  gun stencil takes the body mask that Phobos passes to the turret draw.
 - A declared model's shadow (`ModelShadowDraw` in `model_units`) still draws
   through `ModelDraw` with the native half viewer;
   `AirShadowBaseScale=`/`HeightShadowScaling=` do not reach that path.

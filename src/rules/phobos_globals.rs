@@ -309,7 +309,7 @@ impl PhobosVisuals {
 
     /// The base scale native's `0.5` becomes, clamped the way Phobos's
     /// `-log(min(scale, 1.0))` clamps it: a scale at or above 1 is 1, and the
-    /// height arm only runs while the base stays below 0.98.
+    /// height arm only runs while the base stays at or below 0.98.
     pub fn effective_air_shadow_base_scale(self) -> f32 {
         let scale = if self.air_shadow_base_scale.is_finite() {
             self.air_shadow_base_scale
@@ -321,12 +321,13 @@ impl PhobosVisuals {
 
     /// Whether the height-derived arm is live for this base scale.
     pub fn height_scaling_active(self) -> bool {
-        self.height_shadow_scaling && self.effective_air_shadow_base_scale() < 0.98
+        self.height_shadow_scaling && self.effective_air_shadow_base_scale() <= 0.98
     }
 
     /// `Max(AirShadowBaseScale ^ (height / characteristic), MinScale)` for a
     /// positive height; a non-positive height or characteristic height keeps
-    /// the shadow unscaled, as Phobos's `height > 0 && cHeight > 0` test does.
+    /// the shadow unscaled. The aircraft Fly arm and the Unit jumpjet arm read
+    /// it this way (`Hooks.MatrixOp.cpp` 970, 677).
     pub fn height_shadow_scale(self, height: i32, characteristic_height: i32) -> f32 {
         if !self.height_scaling_active() || height <= 0 || characteristic_height <= 0 {
             return 1.0;
@@ -340,6 +341,16 @@ impl PhobosVisuals {
             0.0
         };
         scale.max(minimum)
+    }
+
+    /// A Unit shadow on a locomotion other than Jumpjet scales by its height
+    /// above 208 leptons only (`Hooks.MatrixOp.cpp` 697): Phobos gates that arm
+    /// on `height > 208` and divides `height - 208` by `CruiseHeight`.
+    pub fn lifted_height_shadow_scale(self, height: i32, characteristic_height: i32) -> f32 {
+        if height <= 208 {
+            return 1.0;
+        }
+        self.height_shadow_scale(height - 208, characteristic_height)
     }
 }
 
@@ -434,10 +445,32 @@ mod tests {
         // A non-positive height or characteristic height keeps it unscaled.
         assert_eq!(visuals.height_shadow_scale(0, 2000), 1.0);
         assert_eq!(visuals.height_shadow_scale(500, 0), 1.0);
-        // Phobos closes the height arm at a base of 0.98 or above.
+        // Phobos closes the height arm only above a base of 0.98.
         visuals.air_shadow_base_scale = 0.98;
+        assert!(visuals.height_scaling_active());
+        assert!((visuals.height_shadow_scale(1000, 2000) - 0.98_f32.sqrt()).abs() < 1e-6);
+        visuals.air_shadow_base_scale = 0.99;
         assert!(!visuals.height_scaling_active());
         assert_eq!(visuals.height_shadow_scale(1000, 2000), 1.0);
+    }
+
+    #[test]
+    fn a_lifted_unit_shadow_scales_above_the_208_lepton_offset() {
+        let visuals = PhobosVisuals {
+            height_shadow_scaling: true,
+            ..Default::default()
+        };
+        // `Hooks.MatrixOp.cpp` 697: a Unit on a locomotion other than Jumpjet
+        // scales by `height - 208` over `CruiseHeight`, and only above 208.
+        assert_eq!(visuals.lifted_height_shadow_scale(208, 400), 1.0);
+        assert_eq!(visuals.lifted_height_shadow_scale(100, 400), 1.0);
+        assert!(
+            (visuals.lifted_height_shadow_scale(408, 400) - 0.5_f32.sqrt()).abs() < 1e-6,
+            "200 leptons over the offset halves the shadow at 0.5 per 400"
+        );
+        let mut floored = visuals;
+        floored.height_shadow_scaling_min_scale = 0.6;
+        assert_eq!(floored.lifted_height_shadow_scale(2008, 400), 0.6);
     }
 
     #[test]

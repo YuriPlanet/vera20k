@@ -29,7 +29,7 @@ ShadowIndices.Frame=              ; 整数列表，默认 -1（绘制这一帧�
 ShadowSizeCharacteristicHeight=   ; 可空整数，默认该类型自身的高度
 ```
 
-`TurretShadow` 会把炮塔与炮管各自的模板阴影画在车身阴影旁，朝向来自身的不透明层：炮塔用自身朝向，炮管也用炮塔朝向，且不随炮管抬起，因为模板铺在地面平面上。ART 键覆盖全局开关，Phobos 关闭时两者都不生效。
+`TurretShadow` 会把炮塔与炮管各自的模板阴影画在车身阴影旁，朝向来自身的不透明层：炮塔用自身朝向，炮管也用炮塔朝向；炮管模板固定在水平俯仰，因为 VERA 的模板矩阵没有炮管旋转，而 Phobos 会在原生展平前绕炮管轴俯仰。ART 键覆盖全局开关，Phobos 关闭时两者都不生效。
 
 `ShadowIndices` 用列出的截面取代单个 `ShadowIndex=`；每一项对应的 `ShadowIndices.Frame=` 选取它的 HVA 帧（默认 `-1` 表示取绘制这一帧的机身帧，载具的模板键不带机身帧，因此为第 0 帧）。`ShadowIndex.Frame` 调整单截面路径的帧，原版固定为 0。各截面的模板会按裁剪框的并集合成一张精灵图，这正是原版模板缓冲所在的空间。
 
@@ -59,8 +59,8 @@ ShadowSizeCharacteristicHeight=   ; 可空整数，默认该类型自身的高�
 - `ShadowIndices` 最多保留八项，即每个模型记录的内联容量；更长的列表只画前八个截面。多截面模板先合成为一张精灵，机身遮罩（`mask_body`）按第一个截面的中心裁切整张合成图；Phobos 只对 `ShadowIndex=` 的那一个截面套遮罩。
 - 高度公式使用 `powf`，Phobos 使用 Padé 近似；在零售高度区间内两者相差约 1e-3。
 - 高度缩放发生在图集烘焙时的投影四边形上；高度逐帧变化（如喷气载具）时由绘制期缩放已烘焙的精灵。结果是模板的最近邻缩放，而不是按缩放后尺寸重新栅格；被遮罩的喷气载具阴影仍按未缩放的模板中心采样机身遮罩，Phobos 会随缩放后的矩阵取样。
-- `ShadowSizeCharacteristicHeight` 只取代 `JumpjetHeight=`/`FlightLevel=`；Phobos 同时读取的 `CruiseHeight` 分支仍用类型自身值。
-- 炮塔模板只为地面载具绘制：抬升/喷气路径、建筑与飞机仍只有车身阴影。模板先按图层烘焙进图集，因此开启后该机型的图集会多出一份炮塔/炮管模板；炮管模板只按水平俯仰烘焙一次，因为模板落在地面平面上，不随炮管抬起。
+- `ShadowSizeCharacteristicHeight=` 取代该分支自身的特征高度：`Fly` 飞机用 `FlightLevel=`，`Jumpjet` 单位用 `JumpjetHeight=`，其它地面单位的阴影用全局 `[JumpjetControls] CruiseHeight=` 且只在高于 208 时按 `height - 208` 缩放；`Rocket` 的阴影不缩放（Phobos 只旋转它）。
+- 炮塔模板只为地面载具绘制：抬升/喷气路径、建筑与飞机仍只有车身阴影。模板先按图层烘焙进图集，因此开启后该机型的图集会多出一份炮塔/炮管模板；炮管模板只按水平俯仰烘焙一次（VERA 的模板矩阵没有炮管旋转，Phobos 会俯仰），两个模板也不套车身遮罩，而 Phobos 会把遮罩中心传给炮塔绘制。
 - 声明式模型（`model_units` 的 `ModelShadowDraw`）的阴影仍走原版半观察者与 `ModelDraw`，`AirShadowBaseScale=`/`HeightShadowScaling=` 尚未覆盖这条路径。
 - `VoxelLightSource`/`UseFixedVoxelLighting` 已接入单位与建筑的体素图集；弹丸与体素动画仍用原版光源。
 - 仅当 `TurretShadow`/`VoxelLightSource` 等键写进游戏实际加载的 ART 文件时才能单独选中 Phobos：开关通过与 `IsAnimDelayedBurst` 并列的 ART 扫描记录它们。

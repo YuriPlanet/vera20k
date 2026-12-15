@@ -35,9 +35,10 @@ ShadowSizeCharacteristicHeight=   ; Nullable Int, Standard die eigene Höhe
 
 `TurretShadow` legt die eigene Schablone des Turms und des Rohrs neben den
 Körperschatten, in der Ausrichtung ihrer undurchsichtigen Schichten: der Turm in
-seiner eigenen, das Rohr in Turmausrichtung und waagerecht, weil eine Schablone
-auf der Bodenebene liegt und nicht mit dem Rohr steigt. Der ART-Schlüssel
-überschreibt den globalen Schalter; ohne Phobos gilt keiner von beiden.
+seiner eigenen, das Rohr in Turmausrichtung und waagerecht, weil die
+Schablonenmatrix von VERA keine Rohrdrehung kennt, während Phobos das Rohr vor
+dem nativen Abflachen um seinen Drehpunkt neigt. Der ART-Schlüssel überschreibt
+den globalen Schalter; ohne Phobos gilt keiner von beiden.
 
 `ShadowIndices` ersetzt den einzelnen `ShadowIndex=`-Abschnitt durch die
 gelisteten; der zugehörige `ShadowIndices.Frame=`-Eintrag wählt seinen
@@ -115,14 +116,19 @@ Lichtvektor an der `0x00753D86`-Push-Stelle und ergänzt die Turmschablonen übe
   Schablone, kein neues Raster in der skalierten Größe. Ein maskierter
   Jumpjet-Schatten tastet die Körpermaskierung weiterhin an der Mitte der
   gebackenen Schablone ab; Phobos tastet sie über die skalierte Matrix ab.
-- `ShadowSizeCharacteristicHeight` ersetzt nur `JumpjetHeight=`/`FlightLevel=`;
-  der `CruiseHeight`-Zweig, den Phobos ebenfalls liest, bleibt beim Typwert.
+- `ShadowSizeCharacteristicHeight=` ersetzt die eigene Höhe des jeweiligen
+  Zweigs: bei einem `Fly`-Luftfahrzeug `FlightLevel=`, bei einer
+  `Jumpjet`-Einheit `JumpjetHeight=`, und bei einer Einheit mit anderer
+  Fortbewegung die globale `[JumpjetControls] CruiseHeight=` — dieser Zweig
+  skaliert über `height - 208` und erst oberhalb von 208 Leptonen. Der Schatten
+  einer `Rocket` skaliert nie; Phobos dreht ihn nur.
 - Turmschablonen zeichnen nur Bodenfahrzeuge: der abgehobene/Jumpjet-Pfad,
   Gebäude und Luftfahrzeuge behalten ihren Körperschatten allein. Sie werden je
   Ebene in den Atlas eingebacken, die Taste fügt dem Atlas des Typs also eine
   Turm- und eine Rohrschablone hinzu; die Rohrschablone wird einmal bei
-  waagerechtem Rohr gebacken, weil eine Schablone auf der Bodenebene liegt und
-  nicht mit dem Rohr steigt.
+  waagerechtem Rohr gebacken, weil die Schablonenmatrix von VERA keine
+  Rohrdrehung hat (Phobos neigt sie), und keine der beiden Waffenschablonen
+  übernimmt die Körpermaskierung, die Phobos an den Turmdraw übergibt.
 - Der Schatten eines deklarierten Modells (`ModelShadowDraw` in `model_units`)
   zeichnet weiter über `ModelDraw` mit dem nativen halben Betrachter;
   `AirShadowBaseScale=`/`HeightShadowScaling=` erreichen diesen Pfad nicht.

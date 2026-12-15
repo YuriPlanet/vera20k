@@ -2779,9 +2779,10 @@ fn locomotor_shadow_uncached(
 }
 
 /// Phobos `DrawTurretShadow=`/`TurretShadow=`: the turret and barrel stencils
-/// a ground unit draws beside its body shadow, at the turret's own facing (the
-/// barrel level: a stencil lies on the ground plane), offset by the turret's
-/// screen shift from the hull.
+/// a ground unit draws beside its body shadow, at the turret's own facing and
+/// offset by the turret's screen shift from the hull. The barrel stencil stays
+/// at the level pitch: VERA's stencil matrix has no barrel rotation, where
+/// Phobos pitches the barrel about its pivot before the native flatten.
 struct TurretShadowKeys {
     turret: UnitSpriteKey,
     barrel: UnitSpriteKey,
@@ -2805,9 +2806,8 @@ impl TurretShadowKeys {
             },
             barrel: UnitSpriteKey {
                 layer: VxlLayer::BarrelShadow,
-                // `753F90` flattens a stencil onto the ground plane: the
-                // barrel shadow does not tilt with the gun, so it is baked
-                // and looked up at the level pitch only.
+                // The stencil matrix has no barrel rotation, so the barrel
+                // shadow is the level-pitch sprite at every gun elevation.
                 barrel_pitch: 0,
                 ..barrel_key.clone()
             },
@@ -3256,6 +3256,15 @@ fn emit_lifted_unit_shadow(
         true,
         Some(geometry.depth_xyz),
     );
+    let arm = if entity
+        .locomotor
+        .as_ref()
+        .is_some_and(|l| l.active_kind() == crate::rules::locomotor_type::LocomotorKind::Jumpjet)
+    {
+        ShadowHeightArm::Jumpjet
+    } else {
+        ShadowHeightArm::Lifted
+    };
     emit_shadow_stencil(
         entry,
         source,
@@ -3264,7 +3273,7 @@ fn emit_lifted_unit_shadow(
         z_adjust as f32,
         draw_state,
         uncached_bit_blit,
-        shadow_height_scale(rules, type_id, pose.height),
+        shadow_height_scale(rules, type_id, pose.height, arm),
         pieces,
     );
 }
@@ -3392,38 +3401,62 @@ fn aircraft_draw_shadow(
     Some(shadow)
 }
 
+/// Which Phobos `HeightShadowScaling=` arm a shadow takes
+/// (`Hooks.MatrixOp.cpp` 958-961, 677-699).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ShadowHeightArm {
+    /// An aircraft on `Fly`: `FlightLevel=` unless the ART key replaces it.
+    Fly,
+    /// A Unit on `Jumpjet`: `JumpjetHeight=`.
+    Jumpjet,
+    /// A Unit on any other locomotion: the global `CruiseHeight=` above a
+    /// 208-lepton offset.
+    Lifted,
+    /// A Rocket's shadow never scales; Phobos only rotates it.
+    Unscaled,
+}
+
 /// Phobos `HeightShadowScaling=`: the height-derived scale of `type_id`'s
 /// airborne shadow, 1.0 while the feature is off, the type's base scale is too
 /// close to 1, or the height is unknown. `ShadowSizeCharacteristicHeight=`
-/// replaces the type's own `FlightLevel=`/`JumpjetHeight=`.
+/// replaces the arm's own height.
 fn shadow_height_scale(
     rules: Option<&crate::rules::ruleset::RuleSet>,
     type_id: &str,
     height: i32,
+    arm: ShadowHeightArm,
 ) -> f32 {
     let Some(rules) = rules.filter(|rules| rules.phobos()) else {
         return 1.0;
     };
     let visuals = rules.phobos_visuals;
-    if !visuals.height_scaling_active() {
+    if !visuals.height_scaling_active() || arm == ShadowHeightArm::Unscaled {
         return 1.0;
     }
     let object = rules.object(type_id);
-    let characteristic = rules
+    let art_height = rules
         .art()
         .get(type_id)
-        .and_then(|entry| entry.phobos_shadow_size_characteristic_height)
-        .or_else(|| {
-            object.map(|object| {
-                if object.category == crate::rules::object_type::ObjectCategory::Aircraft {
-                    object.flight_level
-                } else {
-                    object.jumpjet_params.height
-                }
-            })
-        })
-        .unwrap_or(0);
-    visuals.height_shadow_scale(height, characteristic)
+        .and_then(|entry| entry.phobos_shadow_size_characteristic_height);
+    match arm {
+        ShadowHeightArm::Fly => {
+            let characteristic = art_height
+                .or_else(|| object.map(|object| object.flight_level))
+                .unwrap_or(0);
+            visuals.height_shadow_scale(height, characteristic)
+        }
+        ShadowHeightArm::Jumpjet => {
+            let characteristic = art_height
+                .or_else(|| object.map(|object| object.jumpjet_params.height))
+                .unwrap_or(0);
+            visuals.height_shadow_scale(height, characteristic)
+        }
+        ShadowHeightArm::Lifted => {
+            let characteristic = art_height.unwrap_or(rules.general.display_cruise_height);
+            visuals.lifted_height_shadow_scale(height, characteristic)
+        }
+        ShadowHeightArm::Unscaled => 1.0,
+    }
 }
 
 fn emit_aircraft_shadow_sprite(
@@ -3480,6 +3513,17 @@ fn emit_aircraft_shadow_sprite(
         false,
         Some([xyz[0], xyz[1], pose.world_z]),
     );
+    let arm = if entity
+        .locomotor
+        .as_ref()
+        .is_some_and(|l| l.active_kind() == crate::rules::locomotor_type::LocomotorKind::Fly)
+    {
+        ShadowHeightArm::Fly
+    } else {
+        // A Rocket shadow (`Hooks.MatrixOp.cpp` 986) only rotates; any other
+        // locomotion never reaches the aircraft shadow in Phobos either.
+        ShadowHeightArm::Unscaled
+    };
     emit_shadow_stencil(
         entry,
         UnitTextureSource::Stable(entry.page),
@@ -3488,7 +3532,7 @@ fn emit_aircraft_shadow_sprite(
         z_adjust as f32,
         draw_state,
         uncached_bit_blit,
-        shadow_height_scale(rules, type_id, pose.height),
+        shadow_height_scale(rules, type_id, pose.height, arm),
         pieces,
     );
 }
@@ -4296,6 +4340,50 @@ mod tests {
     use crate::sim::snapshot::GameSnapshot;
     use crate::sim::timer::CdTimer;
     use crate::sim::world::Simulation;
+
+    /// Phobos `HeightShadowScaling=`: a `Fly` aircraft divides by
+    /// `FlightLevel=`, a Rocket's shadow never scales, a `Jumpjet` unit divides
+    /// by `JumpjetHeight=`, and another Unit's shadow only scales above 208
+    /// leptons, by the global `CruiseHeight=`.
+    #[test]
+    fn height_shadow_scaling_picks_the_phobos_arm() {
+        use crate::rules::art_data::ArtRegistry;
+        use crate::rules::ini_parser::IniFile;
+        use crate::rules::ruleset::RuleSet;
+        let art = IniFile::from_str(
+            "[PLANE]\nVoxel=yes\n[PLANE_HI]\nImage=PLANE\nShadowSizeCharacteristicHeight=1000\n\
+             [ROCKET]\nVoxel=yes\n[JJ]\nVoxel=yes\n",
+        );
+        let mut rules = RuleSet::from_ini_with_fixed_art_for_test(
+            &IniFile::from_str(
+                "[AudioVisual]\nAirShadowBaseScale=0.5\nHeightShadowScaling=true\n\
+                 [JumpjetControls]\nCruiseHeight=400\n\
+                 [AircraftTypes]\n0=PLANE\n1=PLANE_HI\n2=ROCKET\n\
+                 [PLANE]\nStrength=100\nFlightLevel=2000\n\
+                 [PLANE_HI]\nStrength=100\nFlightLevel=2000\n\
+                 [ROCKET]\nStrength=100\nFlightLevel=4000\n\
+                 [VehicleTypes]\n0=JJ\n\
+                 [JJ]\nStrength=100\nJumpjet=yes\nJumpjetHeight=1000\n",
+            ),
+            &art,
+        )
+        .unwrap();
+        rules.install_art_data(ArtRegistry::from_ini(&art));
+        assert!(rules.phobos());
+        let half = std::f32::consts::FRAC_1_SQRT_2;
+        let scale = |type_id: &str, height: i32, arm| {
+            shadow_height_scale(Some(&rules), type_id, height, arm)
+        };
+        assert!((scale("PLANE", 2000, ShadowHeightArm::Fly) - 0.5).abs() < 1e-6);
+        assert!(
+            (scale("PLANE_HI", 2000, ShadowHeightArm::Fly) - 0.25).abs() < 1e-6,
+            "the ART key replaces FlightLevel"
+        );
+        assert_eq!(scale("ROCKET", 4000, ShadowHeightArm::Unscaled), 1.0);
+        assert!((scale("JJ", 1000, ShadowHeightArm::Jumpjet) - 0.5).abs() < 1e-6);
+        assert_eq!(scale("JJ", 208, ShadowHeightArm::Lifted), 1.0);
+        assert!((scale("JJ", 408, ShadowHeightArm::Lifted) - half).abs() < 1e-6);
+    }
 
     /// OREGATH walks the ground gradient (`0x0073D233`): each row one unit
     /// nearer than the row above, from GetZAdjustment - 2 at its top row.
