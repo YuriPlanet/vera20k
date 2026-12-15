@@ -926,8 +926,8 @@ fn phobos_weapon_combat_keys_are_runtime_phobos_features() {
             .weapon("GUN")
             .unwrap()
             .ambient_damage_warhead(&unknown),
-        Some(crate::rules::phobos_radiation::DEFAULT_RADIATION_WARHEAD_ID),
-        "FindOrAllocate gives a name with no [Warheads] entry a default warhead"
+        Some("WH"),
+        "Find leaves an unknown name unset, so the weapon keeps Warhead="
     );
 
     let off = rules_with(

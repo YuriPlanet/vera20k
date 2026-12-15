@@ -493,22 +493,19 @@ impl WeaponType {
     }
 
     /// Phobos `AmbientDamage_Warhead.Get(weapon.Warhead)`, read by the
-    /// railgun hook `0x70CBDA` and the wave hook `0x75F39D`. `FindOrAllocate`
-    /// gives a name that is no parsed `[Warheads]` entry a constructor-default
-    /// warhead; the reserved default entry of `phobos_radiation` stands in
-    /// for it, as it does for `RadSiteWarhead=`.
+    /// railgun hook `0x70CBDA` and the wave hook `0x75F39D`. Its
+    /// `Nullable<WarheadTypeClass*>::Read` uses `Find` (not `FindOrAllocate`),
+    /// so a name that is no parsed `[Warheads]` entry fails the read and keeps
+    /// the nullable unset: the weapon falls back to its own `Warhead=`.
     pub fn ambient_damage_warhead<'a>(
         &'a self,
         rules: &'a crate::rules::ruleset::RuleSet,
     ) -> Option<&'a str> {
         if rules.phobos()
             && let Some(name) = self.phobos_ambient_damage_warhead.as_deref()
+            && rules.warhead(name).is_some()
         {
-            return Some(if rules.warhead(name).is_some() {
-                name
-            } else {
-                crate::rules::phobos_radiation::DEFAULT_RADIATION_WARHEAD_ID
-            });
+            return Some(name);
         }
         self.warhead.as_deref()
     }

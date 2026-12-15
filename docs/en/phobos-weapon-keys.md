@@ -103,8 +103,7 @@ Ambient damage is the railgun line's secondary hit (`TechnoClass::FireAt`'s
 (`WaveClass::DamageArea`, `0x0075F330`). Phobos' `AmbientDamage_Warhead` hook
 replaces the `Warhead=` loaded at `0x70CBDA` (railgun) and
 `WaveClass_DamageArea_AmbientDamageWarhead` replaces the load at `0x75F39D`
-(wave, where the same value also checks walls). A name with no loaded warhead
-gets a freshly allocated default warhead, as `FindOrAllocate` does.
+(wave, where the same value also checks walls). Its `Nullable<WarheadTypeClass*>::Read` uses `Find`, not `FindOrAllocate`, so a name with no loaded warhead fails the read, leaves the nullable unset, and keeps the weapon's own `Warhead=`.
 
 With `AmbientDamage.IgnoreTarget=yes`, the railgun hook
 `TechnoClass_Railgun_AmbientDamageIgnoreTarget1` at `0x70C862` skips a receiver
@@ -144,6 +143,4 @@ weapon is not affected.
 - Phobos writes `Bolt.Arcs` straight into the depth comparison while the
   pending-piece stack holds 8 entries; values above 8 overrun the stack in the
   original. VERA20K caps the subdivision depth at 8.
-- A `AmbientDamage.Warhead=` name with no loaded warhead falls back to the
-  default constructed radiation warhead in VERA20K, matching the shape
-  `FindOrAllocate` gives an unknown warhead name for `RadSiteWarhead=`.
+- Phobos decides from the value seen while reading each INI layer; VERA20K reads the merged INI, so if an earlier layer names a valid warhead and a later layer overrides it with a missing name, VERA20K falls back to `Warhead=` while Phobos keeps the previously resolved pointer.

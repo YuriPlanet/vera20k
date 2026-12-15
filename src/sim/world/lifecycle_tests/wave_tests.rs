@@ -973,3 +973,106 @@ fn wave_ambient_damage_warhead_and_ignore_target_follow_the_phobos_keys() {
         "a weapon's own IgnoreTarget=no overrides the global yes"
     );
 }
+
+/// `WaveClass_DamageAI_AmbientDamageIgnoreTarget` (`0x75F415`) compares the
+/// wave's `Target` against every `ObjectClass*` receiver, TerrainObject
+/// included, so a terrain target stays undamaged while other cell receivers
+/// still take ambient damage.
+#[test]
+fn wave_ignore_target_skips_terrain_receiver() {
+    let wave_hits = |general: &str| {
+        let rules = crate::rules::ruleset::RuleSet::from_ini(
+            &crate::rules::ini_parser::IniFile::from_str(&format!(
+                "{general}[InfantryTypes]\n\
+                 [VehicleTypes]\n0=UNIT\n1=FIRER\n\
+                 [TerrainTypes]\n0=TREE\n\
+                 [Warheads]\n0=WH\n\
+                 [UNIT]\nStrength=100\nArmor=none\n\
+                 [FIRER]\nStrength=100\nArmor=light\nPrimary=SONIC\n\
+                 [TREE]\nStrength=100\nArmor=wood\n\
+                 [SONIC]\nDamage=4\nAmbientDamage=10\nWarhead=WH\nIsSonic=yes\n\
+                 [WH]\nCellSpread=0\nPercentAtMax=1\nWood=yes\n\
+                 Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n"
+            )),
+        )
+        .expect("Wave terrain target fixture");
+
+        let mut sim = Simulation::new();
+        let tree_id = sim.substrate.allocate_stable_id();
+        sim.terrain_objects.insert_constructed(
+            crate::sim::terrain_object::TerrainObjectState::for_test(
+                tree_id,
+                sim.interner.intern("TREE"),
+                5,
+                5,
+            ),
+            false,
+        );
+        sim.terrain_objects.add_to_cell(tree_id, (5, 5));
+        let unit_id = sim.substrate.allocate_stable_id();
+        insert_entity(&mut sim, unit_id, EntityCategory::Unit);
+        sim.substrate
+            .entities
+            .get_mut(unit_id)
+            .unwrap()
+            .set_type_ref_for_test(sim.interner.intern("UNIT"));
+        assert!(matches!(
+            sim.try_reveal_entity(unit_id, common_raw_request(4, 5, 0, 128, 128)),
+            RevealOutcome::Revealed { .. }
+        ));
+        let firer_id = sim.substrate.allocate_stable_id();
+        insert_entity(&mut sim, firer_id, EntityCategory::Unit);
+        {
+            let firer = sim.substrate.entities.get_mut(firer_id).unwrap();
+            firer.set_type_ref_for_test(sim.interner.intern("FIRER"));
+            sim.substrate
+                .entities
+                .attack_target_mut_for_test(firer_id)
+                .unwrap()
+                .set_for_test(Some(TargetKind::Entity(tree_id)));
+        }
+        let wave_id = sim.substrate.allocate_stable_id();
+        let mut wave = Wave::new_owned(
+            0,
+            firer_id,
+            TargetKind::Entity(tree_id),
+            ProjectileCoord::new(4 * 256, 5 * 256, 0),
+            ProjectileCoord::new(6 * 256, 5 * 256, 0),
+        );
+        wave.set_active_geometry_for_test(false);
+        wave.set_decaying_for_test(true);
+        wave.set_fade_in_for_test(NativeF64Bits::from_bits(0x3fa9_9999_a000_0000));
+        wave.set_fade_out_for_test(NativeF64Bits::from_bits(0x3fa9_9999_a000_0000));
+        wave.replace_recorded_cells(vec![
+            WaveRecordedCell::real(4, 5),
+            WaveRecordedCell::real(5, 5),
+        ]);
+        admit_wave(
+            &mut sim.substrate,
+            &mut sim.terrain_objects,
+            &mut sim.lifecycle_test_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            sim.map.smudge_grid.as_ref(),
+            wave_id,
+            wave,
+        );
+        sim.active_wave_links.link(firer_id, wave_id);
+        sim.lifecycle_test_events.clear();
+        assert!(sim.object_ai_visit_one(wave_id, Some(&rules), &mut ObjectAiCtx::default()));
+        let unit_damage = 100 - sim.substrate.entities.health(unit_id).unwrap().current();
+        let tree_damage = 100 - sim.terrain_objects.get(tree_id).unwrap().health();
+        (unit_damage > 0, tree_damage > 0)
+    };
+
+    assert_eq!(
+        wave_hits("[General]\nPhobos=yes\nAmbientDamage.IgnoreTarget=yes\n"),
+        (true, false),
+        "a terrain target is skipped by IgnoreTarget while other receivers are hit"
+    );
+    assert_eq!(
+        wave_hits("[General]\nPhobos=yes\nAmbientDamage.IgnoreTarget=no\n"),
+        (true, true),
+        "IgnoreTarget=no still damages the terrain target"
+    );
+}

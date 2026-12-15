@@ -1040,18 +1040,31 @@ impl Simulation {
                                 .get(id)
                                 .is_some_and(|tree| tree.is_live() && tree.health() > 0) =>
                         {
-                            Some(crate::sim::combat::combat_aoe::AreaDamageReceiver::Terrain(
-                                crate::sim::combat::TerrainDamageEvent {
-                                    stable_id: id,
-                                    rx,
-                                    ry,
-                                    damage: shared_damage,
-                                    distance_leptons: 0,
-                                    warhead_ref,
-                                    near_center_ic_isolation_eligible: false,
-                                    damage_writeback: None,
-                                },
-                            ))
+                            // Wave75F415 compares WaveClass+0xBC Target with the
+                            // receiver's ObjectClass* for every object, terrain
+                            // included.
+                            let ignored = ignore_target
+                                && self
+                                    .waves
+                                    .get(request.wave_id)
+                                    .and_then(|wave| wave.target_ref())
+                                    == Some(TargetKind::Entity(id));
+                            if ignored {
+                                None
+                            } else {
+                                Some(crate::sim::combat::combat_aoe::AreaDamageReceiver::Terrain(
+                                    crate::sim::combat::TerrainDamageEvent {
+                                        stable_id: id,
+                                        rx,
+                                        ry,
+                                        damage: shared_damage,
+                                        distance_leptons: 0,
+                                        warhead_ref,
+                                        near_center_ic_isolation_eligible: false,
+                                        damage_writeback: None,
+                                    },
+                                ))
+                            }
                         }
                         _ => None,
                     };

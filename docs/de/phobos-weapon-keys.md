@@ -105,8 +105,7 @@ Ambient-Schaden sind die Sekundärtreffer der Railgun-Linie
 der Schallwelle (`WaveClass::DamageArea`, `0x0075F330`). Phobos' Hook
 `AmbientDamage_Warhead` ersetzt den bei `0x70CBDA` geladenen `Warhead=`, und
 `WaveClass_DamageArea_AmbientDamageWarhead` ersetzt die Ladung bei `0x75F39D`
-(Welle, wo derselbe Wert auch Mauern prüft). Ein Name ohne geladenen Sprengkopf
-erhält wie bei `FindOrAllocate` einen frisch angelegten Standardsprengkopf.
+(Welle, wo derselbe Wert auch Mauern prüft). Sein `Nullable<WarheadTypeClass*>::Read` nutzt `Find`, nicht `FindOrAllocate`: Ein Name ohne geladenen Sprengkopf lässt das Lesen scheitern, die Nullable bleibt ungesetzt und die Waffe behält ihren eigenen `Warhead=`.
 
 Mit `AmbientDamage.IgnoreTarget=yes` überspringt der Railgun-Hook
 `TechnoClass_Railgun_AmbientDamageIgnoreTarget1` bei `0x70C862` einen Empfänger
@@ -146,6 +145,4 @@ der Waffe bleibt unberührt.
 - Phobos schreibt `Bolt.Arcs` direkt in den Tiefenvergleich, während der Stapel
   der wartenden Stücke 8 Einträge hat; Werte über 8 laufen im Original über den
   Stapel hinaus. VERA20K begrenzt die Unterteilungstiefe auf 8.
-- Ein `AmbientDamage.Warhead=`-Name ohne geladenen Sprengkopf fällt in VERA20K
-  auf den standardmäßig erzeugten Strahlungssprengkopf zurück, entsprechend der
-  Form, die `FindOrAllocate` einem unbekannten Namen bei `RadSiteWarhead=` gibt.
+- Phobos entscheidet anhand des Werts beim Lesen jeder INI-Ebene; VERA20K liest die zusammengeführte INI. Nennt eine frühere Ebene einen gültigen Sprengkopf und überschreibt eine spätere den Namen mit einem fehlenden, fällt VERA20K auf `Warhead=` zurück, während Phobos den zuvor aufgelösten Zeiger behält.

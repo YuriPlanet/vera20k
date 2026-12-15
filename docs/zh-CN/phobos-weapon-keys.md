@@ -76,7 +76,7 @@ AmbientDamage.IgnoreTarget=      ; 布尔；不设置则继承 [General]
 | `[Weapon] AmbientDamage.Warhead` | 继承 `Warhead=` | 穿透伤害使用的弹头；`none` 清除 |
 | `[Weapon] AmbientDamage.IgnoreTarget` | 继承 `[General]` | 单个武器的覆盖值 |
 
-穿透伤害（`AmbientDamage=`）走两条路径：磁轨炮的线段伤害（`TechnoClass::FireAt` 的 `IsRailgun` 分支，`0x0070C690`）和音波武器的逐格受击遍历（`WaveClass::DamageArea`，`0x0075F330`）。Phobos 的 `AmbientDamage_Warhead` 钩子替换 `0x70CBDA` 处读取的 `Warhead=`；`WaveClass_DamageArea_AmbientDamageWarhead` 替换 `0x75F39D` 处读取的值（音波中同一个值也用于墙体判定）。名字找不到已加载弹头时，按 `FindOrAllocate` 的方式获得一个新分配的默认弹头。
+穿透伤害（`AmbientDamage=`）走两条路径：磁轨炮的线段伤害（`TechnoClass::FireAt` 的 `IsRailgun` 分支，`0x0070C690`）和音波武器的逐格受击遍历（`WaveClass::DamageArea`，`0x0075F330`）。Phobos 的 `AmbientDamage_Warhead` 钩子替换 `0x70CBDA` 处读取的 `Warhead=`；`WaveClass_DamageArea_AmbientDamageWarhead` 替换 `0x75F39D` 处读取的值（音波中同一个值也用于墙体判定）。名字找不到已加载弹头时，Phobos 的 `Nullable<WarheadTypeClass*>::Read` 使用 `Find` 而非 `FindOrAllocate`，读取失败（保持未设置），因此回退到武器自己的 `Warhead=`。
 
 `AmbientDamage.IgnoreTarget=yes` 时，磁轨炮的 `TechnoClass_Railgun_AmbientDamageIgnoreTarget1`（`0x70C862`）在距离判定和加入命中列表之前跳过与武器主目标相同的对象，`...IgnoreTarget2`（`0x70CA8B`）跳过“线段未命中仍补打目标”的块；音波的 `WaveClass_DamageArea_AmbientDamageIgnoreTarget`（`0x75F415`）跳过目标的 `ReceiveDamage`。武器本身的普通子弹伤害不受影响。
 
@@ -93,4 +93,4 @@ AmbientDamage.IgnoreTarget=      ; 布尔；不设置则继承 [General]
 
 - Phobos 把上一次的飞碟半径和 16 个 `DrawCoords` 缓存在类静态变量里，仅在半径变化时重建圆环，因此使用过自定义半径后再回到 `240.0` 时，索引 15 保持 -53 而非原版的 -54（1 像素）。VERA20K 每次开火按武器半径重建圆环，只有恰好 `240.0` 才使用原版表；差异仅是一个圆环段端点的 1 像素。
 - Phobos 直接把 `Bolt.Arcs` 写进深度比较，而待处理片段栈只有 8 项；原版大于 8 时会发生栈越界。VERA20K 将细分深度上限限制为 8。
-- `AmbientDamage.Warhead=` 指向未加载的弹头名时，VERA20K 回退到默认构造的辐射弹头，与 `RadSiteWarhead=` 对未知弹头名使用 `FindOrAllocate` 的形式一致。
+- Phobos 直接在加载时按 READ 记录的原始结果判断；VERA20K 读取已合并的 INI，若较早层给出有效弹头而后层覆盖为不存在名字，VERA20K 回退 `Warhead=`，而 Phobos 会保留先前已解析的弹头指针。
