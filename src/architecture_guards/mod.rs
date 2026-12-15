@@ -522,6 +522,10 @@ fn engine_platform_and_process_reads_have_pinned_files() {
                 // Bink audio decoding and team-color ramps are presentation.
                 "assets/bink_audio.rs",
                 "rules/house_colors.rs",
+                // The height-scaled shadow's `powf` falloff is presentation
+                // too: no simulation state, hash or multiplayer checksum
+                // reads it.
+                "rules/phobos_globals.rs",
                 // The retail sine table's own methods. AcosTable's asin build
                 // clears every truncation boundary by 37,325 ulps or more.
                 "util/retail_trig.rs",
