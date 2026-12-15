@@ -42,7 +42,7 @@ HarvesterDumpAmount=3                    ; 浮点，可省略
 
 ## 储存的矿石类型
 
-`Storage.TiberiumIndex=` 让单位在 `Refinery.UseStorage=yes` 的建筑卸矿时，把原矿存入指定的矿石槽，而不是所采矿石自己的槽；默认 `-1` 保持原种类。该语句需要 Ares；Phobos 关闭时（`[General] Phobos=no` 或启动器中的 Phobos 设置）不生效，走原版卸矿路径。
+`Storage.TiberiumIndex=` 让单位在 `Refinery.UseStorage=yes` 的建筑卸矿时，把原矿存入指定的矿石槽，而不是所采矿石自己的槽；默认 `-1` 保持原种类。该语句需要 Ares；Phobos 关闭时（`[General] Phobos=no` 或启动器中的 Phobos 设置）不生效，走原本的卸矿路径（Ares 开启时走 Ares 路径，否则走原版路径）。
 
 Phobos 按价值换算：`数量 * 所采矿石.Value / 目标矿石.Value`，每次浮点运算按 binary32 取整，然后调用 `HouseClass::GiveTiberium` 存入，并把原矿数量清零。例如价值 25 的矿石 10 包会变成价值 50 的矿石 5 单位。当所属方会储存资源时，原矿不付现金；Ares 以现金结算的 AI 所属方仍会收到换算后的价值。净化器的奖励仍按现金支付。
 
@@ -55,7 +55,7 @@ VERA 会拒绝超出四个储存槽或已加载矿石类型的索引，也会拒
 - `UnitClass_Harvesting` / `UnitClass_Harvest` 的采矿速率钩子（`0x73D515`、`0x73D5D5`、`0x73E951`）。
 - `UnitClass_Mission_Unload_DumpAmount`（`0x73E411`）与卸矿速率钩子（`0x73E361`）。
 - `UnitClass_MissionHarvest_HarvesterScanAfterUnload`（`0x73E730`）。
-- `RulesExt::Storage_TiberiumIndex`（`src/Ext/Rules/Body.cpp`）、`UnitClass_Mi_Unload_Storage` 的钩子（`0x0073E474`）与 `BuildingExt::StoreTiberium`。
+- `RulesExt::Storage_TiberiumIndex`（`src/Ext/Rules/Body.cpp`）、`UnitClass_Unload_Storage` 的钩子（`0x0073E474`）与 `BuildingExt::StoreTiberium`。
 
 ## VERA20K 中的归属
 

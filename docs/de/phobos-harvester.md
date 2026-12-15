@@ -65,7 +65,7 @@ mit `Refinery.UseStorage=yes` einen gewählten Tiberium-Slot füllen statt den
 geernteten; `-1`, der Standard, behält die geerntete Art. Der Schlüssel
 braucht Ares und ist wirkungslos, solange Phobos aus ist
 (`[General] Phobos=no` oder die Phobos-Einstellung des Launchers); dann läuft
-der originale Entladepfad.
+der sonst aktive Entladepfad (mit Ares der Ares-Pfad, sonst der originale).
 
 Phobos rechnet nach Wert um,
 `Menge * geernteter.Value / gespeicherter.Value`, rundet jeden Float-Schritt
@@ -94,7 +94,7 @@ Unkraut hinzu.
   (`0x73E361`).
 - `UnitClass_MissionHarvest_HarvesterScanAfterUnload` (`0x73E730`).
 - `RulesExt::Storage_TiberiumIndex` (`src/Ext/Rules/Body.cpp`),
-  `UnitClass_Mi_Unload_Storage`-Hook (`0x0073E474`) und
+  `UnitClass_Unload_Storage`-Hook (`0x0073E474`) und
   `BuildingExt::StoreTiberium`.
 
 ## Wo VERA20K es besitzt

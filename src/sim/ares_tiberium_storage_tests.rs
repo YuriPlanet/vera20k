@@ -25,7 +25,7 @@ fn rules() -> RuleSet {
 /// `[General] Storage.TiberiumIndex=` names `index`.
 fn storage_index_ini(index: i32, master: &str) -> String {
     format!(
-        "[General]\n{master}Storage.TiberiumIndex={index}\n\
+        "[General]\n{master}Storage.TiberiumIndex={index}\nWeedCapacity=100\n\
          [Tiberiums]\n0=Riparius\n1=Cruentus\n\
          [Riparius]\nValue=25\n[Cruentus]\nValue=50\n\
          [BuildingTypes]\n0=REFN\n1=SILO\n\
@@ -232,6 +232,10 @@ fn storage_tiberium_index_is_inert_when_phobos_is_disabled() {
 fn storage_tiberium_index_redirects_a_weeder_unload_too() {
     let _ares = crate::rules::ares_switch::read_ares_way(true);
     let rules = storage_index_rules(1);
+    assert!(
+        rules.object("WEEDER").unwrap().weeder,
+        "the fixture must take the Weeder arm"
+    );
     let (mut sim, owner, refinery, _silo) = scene(&rules, 0);
     let weeder = sim
         .spawn_object("WEEDER", "Americans", 8, 4, 0, &rules)
@@ -246,6 +250,31 @@ fn storage_tiberium_index_redirects_a_weeder_unload_too() {
     assert_eq!(f32::from_bits(amounts[0].bits()), 0.0);
     assert_eq!(f32::from_bits(amounts[1].bits()), 5.0);
     assert_eq!(sim.houses[&owner].economy().weed_storage_total(), 0);
+}
+
+#[test]
+fn a_weeder_unload_keeps_its_weed_arm_when_storage_index_is_refused() {
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    let rules = storage_index_rules(9);
+    assert!(
+        rules.object("WEEDER").unwrap().weeder,
+        "the fixture must take the Weeder arm"
+    );
+    let (mut sim, owner, refinery, _silo) = scene(&rules, 0);
+    let weeder = sim
+        .spawn_object("WEEDER", "Americans", 8, 4, 0, &rules)
+        .unwrap();
+
+    // An invalid configured slot leaves the redirect off. The ordinary path
+    // would store the load in the harvested slot; the Weeder arm must instead
+    // keep its weed and return before that payment.
+    deposit_from(&mut sim, &rules, refinery, 10, Some(weeder));
+
+    let store = sim.houses[&owner].economy().ares_storage().house_store();
+    let amounts = store.amounts();
+    assert_eq!(f32::from_bits(amounts[0].bits()), 0.0);
+    assert_eq!(f32::from_bits(amounts[1].bits()), 0.0);
+    assert_eq!(sim.houses[&owner].economy().weed_storage_total(), 10);
 }
 
 #[test]

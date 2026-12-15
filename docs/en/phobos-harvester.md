@@ -60,7 +60,8 @@ rally point, because the post-unload scan takes the mission's destination.
 sets `Refinery.UseStorage=yes` fill a chosen tiberium slot instead of the
 harvested one; `-1`, the default, keeps the harvested type. The key needs
 Ares and is inert while Phobos is off (`[General] Phobos=no` or the
-launcher's Phobos setting), where the stock unload path runs.
+launcher's Phobos setting), where the ordinary unload path runs (Ares's path
+when Ares is on, the stock path otherwise).
 
 Phobos converts the load by value,
 `amount * harvested.Value / stored.Value`, rounds each float operation to
@@ -87,7 +88,7 @@ so it stores the configured type and adds no weed.
   (`0x73E361`).
 - `UnitClass_MissionHarvest_HarvesterScanAfterUnload` (`0x73E730`).
 - `RulesExt::Storage_TiberiumIndex` (`src/Ext/Rules/Body.cpp`),
-  `UnitClass_Mi_Unload_Storage`'s hook (`0x0073E474`) and
+  `UnitClass_Unload_Storage`'s hook (`0x0073E474`) and
   `BuildingExt::StoreTiberium`.
 
 ## Where VERA20K owns it
