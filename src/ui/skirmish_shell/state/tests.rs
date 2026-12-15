@@ -521,7 +521,7 @@ fn quick_team_setup_offers_ordered_computer_starts_next_to_team_starts() {
                     refusal: None,
                 }
         })
-        .expect("AI starts in order is offered beside Team Starts");
+        .expect("Assign AI starts in order is offered beside Team Starts");
     assert_eq!(ordered, starts + 1);
 
     for row in 0..3 {

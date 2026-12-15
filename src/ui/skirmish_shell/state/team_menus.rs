@@ -89,9 +89,9 @@ fn seats(rows: &[(usize, Option<AiDifficulty>, LaunchTeam)]) -> Vec<crate::ui::t
         .collect()
 }
 
-/// Quick Team Setup's list: Team Starts, AI starts in order, Team Colors and
-/// Balance, then the heading over the quick teams and those, each greyed with
-/// why while it cannot be had.
+/// Quick Team Setup's list: Team Starts, Assign AI starts in order, Team
+/// Colors and Balance, then the heading over the quick teams and those, each
+/// greyed with why while it cannot be had.
 pub(super) fn team_menu_items(
     state: &SkirmishShellState,
     maps: &[MapMenuEntry],
