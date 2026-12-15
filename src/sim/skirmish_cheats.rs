@@ -87,6 +87,7 @@ impl Simulation {
         {
             return Err("VERA:CheatUnavailable");
         }
+        let _canonical = self.effective_shared_cell_dummy().attach_canonical();
         match cheat {
             SkirmishCheat::Money(amount) => {
                 if *amount <= 0 {

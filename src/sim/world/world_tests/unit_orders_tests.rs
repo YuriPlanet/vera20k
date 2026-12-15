@@ -750,3 +750,136 @@ fn client_trigger_cell_coord_and_laser_tracking_leave_shared_cell_dummy_untouche
     assert_eq!(sim.effective_shared_cell_dummy().snapshot(), dummy_before);
     assert_eq!(sim.state_hash(), hash_before);
 }
+
+/// While the client-thread canonical write guard is armed on the process dummy,
+/// `SimRuntime::advance_frame`, offline skirmish cheats (including when invoked
+/// inside an outer `detach()` scope such as mobile HUD input), and trainer unit
+/// spawns attach cleanly and perform real canonical dummy writes, while
+/// unattached off-map lookups outside those scopes fail in debug builds and
+/// never mutate the live dummy or `state_hash()`.
+#[test]
+fn sim_runtime_advance_frame_and_cheats_attach_under_client_canonical_guard() {
+    let ini = crate::sim::arena_fixture::clear_ground_ini(
+        "[InfantryTypes]\n0=E1\n\
+         [E1]\nStrength=100\nSpeed=4\nSight=5\n\
+         [Clear]\nBuildable=yes\nFoot=100%\n",
+    );
+    let rules = RuleSet::from_ini(&ini).unwrap();
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0xC4A7);
+    sim.session
+        .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Skirmish);
+    sim.set_debug_session_context(crate::sim::cheats::DebugSessionContext::Offline);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let americans = sim.interner().get("Americans").unwrap();
+    sim.session.install_current_house(Some(americans));
+    let gi = sim.spawn_object("E1", "Americans", 5, 5, 0, &rules).unwrap();
+    let side = 32u16;
+    let allocated: Vec<_> = (0..side)
+        .flat_map(|y| (0..side).map(move |x| (x, y)))
+        .filter(|&(x, y)| x >= 4 || y >= 4)
+        .collect();
+    sim.resolved_terrain_mut_for_test()
+        .as_mut()
+        .unwrap()
+        .test_set_native_allocated_cells(&allocated);
+    let move_cmd = cmd_envelope(
+        &sim,
+        "Americans",
+        1,
+        Command::Move {
+            entity_id: gi,
+            target_rx: 2,
+            target_ry: 0,
+        },
+    );
+    sim.effective_shared_cell_dummy().stamp_coord(99, 99);
+
+    let mut runtime = crate::sim::runtime::SimRuntime {
+        simulation: sim,
+        resources: std::sync::Arc::new(crate::sim::runtime::SimResources::new(rules)),
+    };
+    let dummy = runtime.simulation.effective_shared_cell_dummy();
+    let _guard = dummy.guard_canonical_writes();
+
+    let hash_before = runtime.simulation.state_hash();
+    let unguarded = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let terrain = runtime.simulation.resolved_terrain().unwrap();
+        let _ = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain).lookup((1, 1));
+    }));
+    #[cfg(debug_assertions)]
+    assert!(unguarded.is_err());
+    assert_eq!(dummy.snapshot().coord, (99, 99));
+    assert_eq!(runtime.simulation.state_hash(), hash_before);
+
+    // Inline simulation ticks attach cleanly, update the live dummy via real
+    // off-map lookups, and re-arm the guard on return.
+    runtime
+        .advance_frame(
+            &[move_cmd],
+            67,
+            crate::sim::world::TickLane::Ordinary,
+            &mut crate::sim::world::FrameEffects::default(),
+        )
+        .expect("advance_frame must attach canonical writes");
+    assert!(dummy.canonical_writes_guarded_on_this_thread());
+    assert_ne!(
+        dummy.snapshot().coord,
+        (99, 99),
+        "advance_frame must actually exercise a canonical fallback-cell stamp"
+    );
+
+    // Offline skirmish cheats attach cleanly and suspend any enclosing UI
+    // `detach()` scope so canonical stamps land on the live dummy rather than
+    // being swallowed by thread-local scratch.
+    {
+        let _attach = dummy.attach_canonical();
+        dummy.stamp_coord(88, 88);
+    }
+    let resources = std::sync::Arc::clone(&runtime.resources);
+    {
+        let _outer_ui_detach = dummy.detach();
+        dummy.stamp_coord(77, 77);
+        assert!(
+            runtime
+                .simulation
+                .apply_skirmish_cheat(
+                    &crate::sim::skirmish_cheats::SkirmishCheat::SpawnAt {
+                        type_id: "E1".to_string(),
+                        count: 1,
+                        cell: (4, 4),
+                    },
+                    &resources.rules,
+                )
+                .is_ok()
+        );
+        // Outer detached scope resumes with its private scratch intact.
+        assert!(dummy.detached_on_this_thread());
+        assert_eq!(dummy.snapshot().coord, (77, 77));
+    }
+    assert!(dummy.canonical_writes_guarded_on_this_thread());
+    assert_ne!(
+        dummy.snapshot().coord,
+        (88, 88),
+        "apply_skirmish_cheat must stamp the live canonical dummy even under an outer detach()"
+    );
+
+    // Trainer unit spawns attach cleanly and perform canonical off-map sight
+    // lookups under the armed client guard.
+    {
+        let _attach = dummy.attach_canonical();
+        dummy.stamp_coord(66, 66);
+    }
+    assert!(
+        runtime
+            .simulation
+            .trainer_spawn_units("E1", 1, Some((4, 4)), None, &resources.rules)
+            .is_ok()
+    );
+    assert!(dummy.canonical_writes_guarded_on_this_thread());
+    assert_ne!(
+        dummy.snapshot().coord,
+        (66, 66),
+        "trainer_spawn_units must actually exercise a canonical fallback-cell stamp"
+    );
+}

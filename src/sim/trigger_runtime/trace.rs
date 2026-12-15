@@ -416,6 +416,7 @@ impl Simulation {
         if actions.is_empty() {
             return None;
         }
+        let _canonical = self.effective_shared_cell_dummy().attach_canonical();
         let mut effects = Vec::new();
         for action in &actions {
             if !self.apply_live_trigger_action(
