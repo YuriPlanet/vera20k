@@ -667,7 +667,11 @@ fn tumble_selects_one_physical_section_for_body_and_shadow() {
     );
     assert_eq!(
         paint_raster.pages,
-        crate::render::vxl_normals::diffuse_pages(4, glam::Mat3::from_mat4(matrix))
+        crate::render::vxl_normals::diffuse_pages(
+            4,
+            glam::Mat3::from_mat4(matrix),
+            crate::render::vxl_normals::VxlLight::default(),
+        )
     );
     let Some(vxl_raster::VoxelImage::Stencil {
         raster: shadow_raster,

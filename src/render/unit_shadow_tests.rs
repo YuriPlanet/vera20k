@@ -149,7 +149,7 @@ fn jumpjet_native_masks_keep_ground_flight_and_frame_payloads_separate() {
             ..Default::default()
         };
         let sprite = vxl_raster::shadow::render(&vxl, Some(&hva), &params, 0, true).unwrap();
-        let center = vxl_raster::shadow::center(&vxl, Some(&hva), &params, 0, true);
+        let center = vxl_raster::shadow::center(&vxl, Some(&hva), &params, 0, 0.5);
         for frame in [0, GROUNDED_SHADOW_FRAME_FLAG] {
             let mut key = key.clone();
             key.frame = frame;

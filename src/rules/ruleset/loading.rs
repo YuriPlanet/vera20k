@@ -1815,6 +1815,7 @@ impl RuleSet {
             crate::rules::phobos_power_plant_enhancer::PowerPlantEnhancerGlobals::from_ini(ini);
         let phobos_airburst = crate::rules::phobos_airburst::PhobosAirburstGlobals::from_ini(ini);
         let phobos_globals = crate::rules::phobos_globals::PhobosGlobals::from_ini(ini);
+        let phobos_visuals = crate::rules::phobos_globals::PhobosVisuals::from_ini(ini);
         let side_sw_sidebar_art: Vec<
             crate::rules::phobos_sw_sidebar::SuperWeaponSidebarSideArt,
         > = country_side_registry
@@ -2227,6 +2228,7 @@ impl RuleSet {
             power_plant_enhancer,
             phobos_airburst,
             phobos_globals,
+            phobos_visuals,
             side_sw_sidebar_art,
             side_extensions: country_side_registry.side_extensions,
             side_indices: country_side_registry.side_indices,

@@ -1170,6 +1170,7 @@ pub(crate) fn unit_visitor<'a>(
                         pose,
                         geometry.xyz,
                         draw_state,
+                        rules,
                         pieces,
                     );
                 }
@@ -1494,6 +1495,7 @@ pub(crate) fn unit_visitor<'a>(
                                 draw_state,
                                 shadow_slope,
                                 band,
+                                None,
                                 pieces,
                             );
                         }
@@ -1589,6 +1591,7 @@ pub(crate) fn unit_visitor<'a>(
                                 draw_state,
                                 shadow_slope,
                                 band,
+                                None,
                                 pieces,
                             );
                         }
@@ -2775,6 +2778,39 @@ fn locomotor_shadow_uncached(
     }
 }
 
+/// Phobos `DrawTurretShadow=`/`TurretShadow=`: the turret and barrel stencils
+/// a ground unit draws beside its body shadow, at the turret's own facing and
+/// the barrel's pitch, offset by the turret's screen shift from the hull.
+struct TurretShadowKeys {
+    turret: UnitSpriteKey,
+    barrel: UnitSpriteKey,
+    offset: [f32; 2],
+}
+
+impl TurretShadowKeys {
+    /// `None` unless Phobos is on and the type (or the global) enables it.
+    fn for_type(
+        rules: Option<&crate::rules::ruleset::RuleSet>,
+        type_id: &str,
+        turret_key: &UnitSpriteKey,
+        barrel_key: &UnitSpriteKey,
+        offset: [f32; 2],
+    ) -> Option<Self> {
+        let rules = rules?;
+        rules.phobos_turret_shadow(type_id).then(|| Self {
+            turret: UnitSpriteKey {
+                layer: VxlLayer::TurretShadow,
+                ..turret_key.clone()
+            },
+            barrel: UnitSpriteKey {
+                layer: VxlLayer::BarrelShadow,
+                ..barrel_key.clone()
+            },
+            offset,
+        })
+    }
+}
+
 fn emit_unit_shadow_sprite(
     presentation: &MatchPresentationState,
     drawer: VoxelDrawer,
@@ -2793,6 +2829,7 @@ fn emit_unit_shadow_sprite(
     draw_state: DrawState,
     shadow_slope: u8,
     band: EntityDrawBand,
+    turret_shadow: Option<&TurretShadowKeys>,
     pieces: &mut Vec<ObjectPieceInstance>,
 ) {
     // Original Unit73C1D2 also skips its shadow suffix while sinking +3CD.
@@ -2853,8 +2890,37 @@ fn emit_unit_shadow_sprite(
         voxel_adjust,
         draw_state,
         uncached_bit_blit,
+        1.0,
         pieces,
     );
+    // Phobos `TurretShadow=`: the gun stencils follow the body's, at the same
+    // ground anchor shifted by the turret's screen offset. Each is unmasked,
+    // like the original's turret shadow draw (707280 with a NULL body mask).
+    if let Some(guns) = turret_shadow {
+        for key in [&guns.turret, &guns.barrel] {
+            let Some(entry) = atlas.get(key) else {
+                continue;
+            };
+            let image = (!shadow_uncached).then(|| {
+                crate::render::voxel_image_cache::VoxelImageKey::new(
+                    crate::render::voxel_image_cache::VoxelCache::Shadow,
+                    key.clone(),
+                )
+            });
+            let uncached = draw_voxel_shadow(presentation, atlas, drawer, image, key);
+            emit_shadow_stencil(
+                entry,
+                UnitTextureSource::Stable(entry.page),
+                [center_x + guns.offset[0], center_y + guns.offset[1]],
+                depth,
+                voxel_adjust,
+                draw_state,
+                uncached,
+                1.0,
+                pieces,
+            );
+        }
+    }
 }
 
 /// One shadow draw under its cache record `image` (None: uncached).
@@ -2905,18 +2971,33 @@ fn emit_shadow_stencil(
     voxel_adjust: f32,
     draw_state: DrawState,
     uncached_bit_blit: bool,
+    scale: f32,
     pieces: &mut Vec<ObjectPieceInstance>,
 ) {
+    // Phobos `HeightShadowScaling=`: the drawn stencil's quads scale about the
+    // ground anchor. The shape is the baked stencil resampled by the nearest
+    // sampler, not a re-rasterized matrix (see the feature docs' residual).
+    let scale = if scale.is_finite() && scale > 0.0 {
+        scale
+    } else {
+        1.0
+    };
     let mut shadow_state: DrawState = draw_state;
     shadow_state.fx_flags |= FX_SHADOW;
     let zshape_origin = entry
         .native_draw_bounds
         .map_or([0.0, 0.0], |[_, y, _, h]| {
-            [((anchor[1] + 0.5).floor() as i32 + y) as f32, h as f32]
+            [
+                ((anchor[1] + 0.5).floor() as i32) as f32 + y as f32 * scale,
+                h as f32 * scale,
+            ]
         });
     let sprite = SpriteInstance {
-        position: [anchor[0] + entry.offset_x, anchor[1] + entry.offset_y],
-        size: entry.pixel_size,
+        position: [
+            anchor[0] + entry.offset_x * scale,
+            anchor[1] + entry.offset_y * scale,
+        ],
+        size: [entry.pixel_size[0] * scale, entry.pixel_size[1] * scale],
         uv_origin: entry.uv_origin,
         uv_size: entry.uv_size,
         depth,
@@ -3178,6 +3259,7 @@ fn emit_lifted_unit_shadow(
         z_adjust as f32,
         draw_state,
         uncached_bit_blit,
+        shadow_height_scale(rules, type_id, pose.height),
         pieces,
     );
 }
@@ -3305,6 +3387,40 @@ fn aircraft_draw_shadow(
     Some(shadow)
 }
 
+/// Phobos `HeightShadowScaling=`: the height-derived scale of `type_id`'s
+/// airborne shadow, 1.0 while the feature is off, the type's base scale is too
+/// close to 1, or the height is unknown. `ShadowSizeCharacteristicHeight=`
+/// replaces the type's own `FlightLevel=`/`JumpjetHeight=`.
+fn shadow_height_scale(
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+    type_id: &str,
+    height: i32,
+) -> f32 {
+    let Some(rules) = rules.filter(|rules| rules.phobos()) else {
+        return 1.0;
+    };
+    let visuals = rules.phobos_visuals;
+    if !visuals.height_scaling_active() {
+        return 1.0;
+    }
+    let object = rules.object(type_id);
+    let characteristic = rules
+        .art()
+        .get(type_id)
+        .and_then(|entry| entry.phobos_shadow_size_characteristic_height)
+        .or_else(|| {
+            object.map(|object| {
+                if object.category == crate::rules::object_type::ObjectCategory::Aircraft {
+                    object.flight_level
+                } else {
+                    object.jumpjet_params.height
+                }
+            })
+        })
+        .unwrap_or(0);
+    visuals.height_shadow_scale(height, characteristic)
+}
+
 fn emit_aircraft_shadow_sprite(
     match_state: PresentationMatch<'_>,
     atlas: &crate::render::unit_atlas::UnitAtlas,
@@ -3315,6 +3431,7 @@ fn emit_aircraft_shadow_sprite(
     pose: crate::render::aircraft_shadow::AircraftShadowPose,
     xyz: [i32; 3],
     draw_state: DrawState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     pieces: &mut Vec<ObjectPieceInstance>,
 ) {
     let key = UnitSpriteKey {
@@ -3366,6 +3483,7 @@ fn emit_aircraft_shadow_sprite(
         z_adjust as f32,
         draw_state,
         uncached_bit_blit,
+        shadow_height_scale(rules, type_id, pose.height),
         pieces,
     );
 }
@@ -3768,6 +3886,7 @@ fn emit_turret_unit_sprites(
             draw_state,
             shadow_slope,
             band,
+            None,
             pieces,
         );
     }
@@ -3844,6 +3963,16 @@ fn emit_turret_unit_sprites(
     if let Some(shadow @ (GroundUnitShadow::Retained | GroundUnitShadow::PoseMasked(_))) =
         ground_shadow
     {
+        let turret_shadow = TurretShadowKeys::for_type(
+            rules,
+            type_id,
+            &turret_key,
+            &barrel_key,
+            {
+                let (ox, oy) = turret_screen_offset(art_offset, body_facing, slope_state);
+                [ox, oy]
+            },
+        );
         emit_unit_shadow_sprite(
             &match_state.match_presentation,
             drawer,
@@ -3862,6 +3991,7 @@ fn emit_turret_unit_sprites(
             draw_state,
             shadow_slope,
             band,
+            turret_shadow.as_ref(),
             pieces,
         );
     }
@@ -4744,6 +4874,7 @@ mod tests {
             -3.0,
             DrawState::default(),
             true,
+            1.0,
             &mut pieces,
         );
         assert_eq!(pieces.len(), 1);
