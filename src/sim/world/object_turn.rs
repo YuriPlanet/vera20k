@@ -87,7 +87,16 @@ use crate::sim::world::world_spawn::entity_object_type;
 /// so large per-tick vectors retain heap capacity across ticks instead of
 /// triggering `malloc`/`madvise` churn every frame. Never serialized or hashed.
 #[derive(Default)]
-pub struct PassScratch {
+pub struct PassScratch(Option<Box<PassScratchState>>);
+
+impl Clone for PassScratch {
+    fn clone(&self) -> Self {
+        Self(None)
+    }
+}
+
+#[derive(Default)]
+struct PassScratchState {
     initial_logic: Vec<u64>,
     non_entities: Vec<usize>,
     deferred_phase1: Vec<usize>,
@@ -112,13 +121,7 @@ pub struct PassScratch {
     fire: crate::sim::combat::parallel_fire::Batch,
 }
 
-impl Clone for PassScratch {
-    fn clone(&self) -> Self {
-        Self::default()
-    }
-}
-
-impl PassScratch {
+impl PassScratchState {
     fn clear(&mut self) {
         self.initial_logic.clear();
         self.non_entities.clear();
@@ -1789,7 +1792,7 @@ impl Simulation {
             self.map.resolved_terrain.as_ref(),
             &self.map.shared_cell_dummy,
         );
-        let mut scratch = std::mem::take(&mut self.pass_scratch);
+        let mut scratch = self.pass_scratch.0.take().unwrap_or_default();
         scratch.clear();
         if self.turn_streams && !self.idle_sleep.check {
             self.prepare_actor_pass(
@@ -3004,7 +3007,7 @@ impl Simulation {
             self.substrate.entities.set_defer_compaction(false);
         }
         scratch.clear();
-        self.pass_scratch = scratch;
+        self.pass_scratch.0 = Some(scratch);
         if let Some(batch) = self.path_batch.as_mut() {
             use crate::sim::mission::{MissionId, MissionType};
             let now = self.session.binary_frame();

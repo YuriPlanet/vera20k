@@ -1355,8 +1355,16 @@ struct PrecheckShard {
 /// over [`PRECHECK_MEMO_SHARDS`] locks, and a lookup only reads its lock, so
 /// workers wait on each other only while one keeps a new answer; a kept
 /// answer is shared with every precheck it answers, never copied.
-#[derive(Default)]
-struct PrecheckMemo([[RwLock<PrecheckShard>; PRECHECK_MEMO_SHARDS]; ZONE_PRECHECK_LEVELS]);
+struct PrecheckMemo(Box<[RwLock<PrecheckShard>]>);
+
+impl Default for PrecheckMemo {
+    fn default() -> Self {
+        let total = ZONE_PRECHECK_LEVELS * PRECHECK_MEMO_SHARDS;
+        let mut shards = Vec::with_capacity(total);
+        shards.resize_with(total, Default::default);
+        Self(shards.into_boxed_slice())
+    }
+}
 
 /// Locks per memo level.
 const PRECHECK_MEMO_SHARDS: usize = 32;
@@ -1395,7 +1403,7 @@ impl PrecheckMemo {
         // The product's top byte, which every bit of the goal and all but
         // the start's top four reach.
         let spread = pair.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 56;
-        &self.0[level][spread as usize % PRECHECK_MEMO_SHARDS]
+        &self.0[level * PRECHECK_MEMO_SHARDS + (spread as usize % PRECHECK_MEMO_SHARDS)]
     }
 
     #[inline]
@@ -1408,7 +1416,7 @@ impl PrecheckMemo {
 
     fn get_spt(&self, key: &SptKey) -> Option<Arc<Level2Spt>> {
         let idx = Self::spt_shard_index(key);
-        let guard = self.0[TOP_LEVEL][idx]
+        let guard = self.0[TOP_LEVEL * PRECHECK_MEMO_SHARDS + idx]
             .read()
             .unwrap_or_else(PoisonError::into_inner);
         match guard.spts.get(key) {
@@ -1419,7 +1427,7 @@ impl PrecheckMemo {
 
     fn try_claim_spt(&self, key: SptKey) -> bool {
         let idx = Self::spt_shard_index(&key);
-        let mut guard = self.0[TOP_LEVEL][idx]
+        let mut guard = self.0[TOP_LEVEL * PRECHECK_MEMO_SHARDS + idx]
             .write()
             .unwrap_or_else(PoisonError::into_inner);
         if guard.spts.contains_key(&key) {
@@ -1439,7 +1447,7 @@ impl PrecheckMemo {
 
     fn finish_spt(&self, key: SptKey, spt: Arc<Level2Spt>) {
         let idx = Self::spt_shard_index(&key);
-        let mut guard = self.0[TOP_LEVEL][idx]
+        let mut guard = self.0[TOP_LEVEL * PRECHECK_MEMO_SHARDS + idx]
             .write()
             .unwrap_or_else(PoisonError::into_inner);
         guard.spts.insert(key, SptEntry::Ready(spt));
@@ -1447,7 +1455,7 @@ impl PrecheckMemo {
 
     fn abort_spt(&self, key: SptKey) {
         let idx = Self::spt_shard_index(&key);
-        let mut guard = self.0[TOP_LEVEL][idx]
+        let mut guard = self.0[TOP_LEVEL * PRECHECK_MEMO_SHARDS + idx]
             .write()
             .unwrap_or_else(PoisonError::into_inner);
         if matches!(guard.spts.get(&key), Some(SptEntry::InProgress)) {
@@ -1597,7 +1605,7 @@ impl PrecheckMemo {
     }
 
     fn clear(&mut self) {
-        for shard in self.0.iter_mut().flatten() {
+        for shard in self.0.iter_mut() {
             let inner = shard.get_mut().unwrap_or_else(PoisonError::into_inner);
             inner.answers.clear();
             inner.spts.clear();
@@ -1608,7 +1616,6 @@ impl PrecheckMemo {
     fn len(&self) -> usize {
         self.0
             .iter()
-            .flatten()
             .map(|shard| {
                 shard
                     .read()

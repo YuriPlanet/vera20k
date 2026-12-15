@@ -560,7 +560,7 @@ impl Clone for SlotValidity {
 /// cursor update, left-out recursion set, held code-2 urgency, hash, and
 /// save layout, while avoiding per-tick `IdBuckets` allocations, full-lane
 /// copies of all ~27k waiting entries, and random reads back into `pending`.
-#[derive(Clone, Default)]
+#[derive(Default)]
 struct FastDispatch {
     /// Held (or released this pass) code-2 re-paths in ascending id order.
     held_ids: Vec<u64>,
@@ -572,7 +572,20 @@ struct FastDispatch {
     by_slot: Vec<u32>,
     /// Dirty slot span in `by_slot` to zero on the next pass.
     by_slot_dirty: std::ops::Range<usize>,
-    work: FastDispatchWork,
+    work: Option<Box<FastDispatchWork>>,
+}
+
+impl Clone for FastDispatch {
+    fn clone(&self) -> Self {
+        Self {
+            held_ids: self.held_ids.clone(),
+            held_urgency: self.held_urgency.clone(),
+            held: self.held,
+            by_slot: self.by_slot.clone(),
+            by_slot_dirty: self.by_slot_dirty.clone(),
+            work: None,
+        }
+    }
 }
 
 impl std::fmt::Debug for FastDispatch {
@@ -648,7 +661,7 @@ impl FastDispatch {
             low,
             high,
             recursions,
-        } = work;
+        } = &mut **work.get_or_insert_with(Default::default);
 
         if by_slot_dirty.start < by_slot_dirty.end {
             let end = by_slot_dirty.end.min(by_slot.len());
@@ -898,7 +911,7 @@ impl<'de> serde::Deserialize<'de> for FastDispatch {
             held_ids,
             by_slot: Vec::new(),
             by_slot_dirty: usize::MAX..0,
-            work: FastDispatchWork::default(),
+            work: None,
         })
     }
 }
