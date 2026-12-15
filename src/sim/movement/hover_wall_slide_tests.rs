@@ -140,7 +140,7 @@ fn in_wall(coord: DriveCoord) -> bool {
 }
 
 /// The measured exploit: Moves alternating every 2 frames between (17, 11)
-/// and (17, 21), behind the wall, from (14, 16). Each reversal turns the
+/// and (17, 21), behind the wall, from (15, 16). Each reversal turns the
 /// hovercraft past 45 degrees, so SpeedUpdate (0x00515ED0) asks for no speed
 /// and it coasts on its old facing while braking by 1/27 a frame; the step
 /// (0x00514746..0x00514973) Marks the cell it reaches without asking it.

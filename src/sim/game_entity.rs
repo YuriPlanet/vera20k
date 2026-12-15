@@ -3825,21 +3825,6 @@ impl GameEntity {
         self.refresh_particle_fire_flag();
     }
 
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_spark_particle_system_for_test(&mut self, system: Option<u64>) {
-        self.seldom.spark_particle_system.inner.set_for_test(system);
-        self.refresh_particle_fire_flag();
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_railgun_particle_system_for_test(&mut self, system: Option<u64>) {
-        self.seldom
-            .railgun_particle_system
-            .inner
-            .set_for_test(system);
-        self.refresh_particle_fire_flag();
-    }
-
     /// Ares DisableWeaponTimer read, preserving exact timer value for hashing.
     pub(crate) fn ares_disable_weapons(&self) -> crate::sim::timer::CdTimer {
         self.seldom.ares.ares_disable_weapons

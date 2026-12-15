@@ -2514,17 +2514,7 @@ impl Simulation {
                                 return None;
                             }
                             let entity = self.substrate.entities.get_slot(slot)?;
-                            if entity.has_attachments()
-                                && (entity.parasite().eater().is_some()
-                                    || entity.sinking().is_active()
-                                    || !entity.phobos_attach_effects().is_empty())
-                            {
-                                return None;
-                            }
-                            if entity.pending_entry().is_some()
-                                || entity.seldom.disguise.is_some()
-                                || entity.crash.is_crashing()
-                            {
+                            if !phase3_entity_eligible_for_safe_target(entity) {
                                 return None;
                             }
                             Some((
@@ -2627,18 +2617,13 @@ impl Simulation {
                                     ) == pre_pos
                                         && entity.foot_speed == pre_speed
                                         && entity.cloak().map(|c| c.state()) == pre_cloak
-                                        && entity.seldom.disguise.is_none()
                                         && entity.infantry.as_ref().is_some_and(|i| i.is_prone())
                                             == pre_prone
                                         && entity.infantry_deploy_doing() == pre_deploy_doing
                                         && entity.navigation.nav_com().is_some() == pre_has_nav
                                         && crate::sim::movement::motion_query::is_moving(entity)
                                             == pre_is_moving
-                                        && !entity.crash.is_crashing()
-                                        && (!entity.has_attachments()
-                                            || (entity.parasite().eater().is_none()
-                                                && !entity.sinking().is_active()
-                                                && entity.phobos_attach_effects().is_empty()))
+                                        && phase3_entity_eligible_for_safe_target(entity)
                                 })
                         {
                             self.fire_answers.mark_slot_safe_target(pre_slot);
@@ -2743,7 +2728,7 @@ impl Simulation {
                     let mut phase4_bridge_changed = false;
                     let mut phase4_structure_destroyed = false;
                     let mut phase4_owner_changed = false;
-                    let phase4_occ_additions_before = self.substrate.occupancy.additions();
+                    let phase4_occ_gen_before = self.substrate.occupancy.generation();
                     let phase4_entity_insertions_before = self.substrate.entities.insertions();
                     let phase4_owner_changes_before = self.substrate.entities.owner_changes();
                     let phase4_terrain_objs_before = self.terrain_objects.objects().len();
@@ -2784,8 +2769,10 @@ impl Simulation {
                                     .get(id)
                                     .is_some_and(|stored| prepared.matches_stored(stored)) =>
                             {
-                                let phase4_area_stale = self.substrate.occupancy.additions()
-                                    != phase4_occ_additions_before
+                                // Any occupancy mutation (spawn, unlimbo, move, or limbo removal of
+                                // an Iron-Curtained unit) invalidates cached PreparedArea snapshots.
+                                let phase4_area_stale = self.substrate.occupancy.generation()
+                                    != phase4_occ_gen_before
                                     || self.substrate.entities.insertions()
                                         != phase4_entity_insertions_before
                                     || self.substrate.entities.owner_changes()
@@ -4236,4 +4223,23 @@ impl Simulation {
         }
         Ok(outcome)
     }
+}
+
+/// Whether a Unit or Infantry entity has no rare/attachment state (pending
+/// entry, disguise, crashing, active Phobos attach effects, parasite eater, or
+/// sinking) that would make Phase 3 safe-target reuse unsafe.
+#[inline]
+pub(crate) fn phase3_entity_eligible_for_safe_target(
+    entity: &crate::sim::game_entity::GameEntity,
+) -> bool {
+    !(entity.pending_entry().is_some()
+        || entity
+            .seldom
+            .disguise
+            .as_ref()
+            .is_some_and(|d| d.is_disguised() || d.type_id().is_some() || d.house().is_some())
+        || entity.crash.is_crashing()
+        || !entity.phobos_attach_effects().is_empty()
+        || (entity.has_attachments()
+            && (entity.parasite().eater().is_some() || entity.sinking().is_active())))
 }

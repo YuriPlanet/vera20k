@@ -4627,4 +4627,83 @@ Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
             "cross-slot wake must trigger structural write guard"
         );
     }
+
+    #[test]
+    fn phase3_safe_target_excludes_phobos_attach_effects_without_attachments() {
+        let rules = RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str(
+            r#"
+[General]
+[Sides]
+GDI=Americans
+Nod=Russians
+[Countries]
+0=Americans
+1=Russians
+[Americans]
+Side=GDI
+[Russians]
+Side=Nod
+[VehicleTypes]
+0=MTNK
+[MTNK]
+Strength=300
+Armor=heavy
+Speed=7
+Primary=105mm
+[105mm]
+Damage=10
+ROF=20
+Range=6
+Projectile=Cannon
+Speed=40
+Warhead=HIT
+[Cannon]
+[Warheads]
+0=HIT
+[HIT]
+Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
+AttachEffect.AttachTypes=BUFF
+[AttachEffectTypes]
+0=BUFF
+[BUFF]
+Duration=50
+ArmorMultiplier=0.5
+"#,
+        ))
+        .expect("rules");
+        assert!(rules.phobos());
+        let mut sim = rival_arena(&rules, 0xD7_9A);
+        let target = sim
+            .spawn_object("MTNK", "Russians", 12, 10, 0, &rules)
+            .expect("spawn target");
+        {
+            let entity = sim.substrate.entities.get(target).expect("target");
+            assert!(!entity.has_attachments());
+            assert!(
+                crate::sim::world::phase3_entity_eligible_for_safe_target(entity),
+                "clean unit without attach effects should be safe-target eligible"
+            );
+        }
+
+        let warhead = sim.interner.intern("HIT");
+        sim.apply_warhead_attach_effects(
+            target,
+            warhead,
+            None,
+            None,
+            &rules,
+            &mut crate::sim::world::FrameEffects::empty(),
+            None,
+        );
+        let entity = sim.substrate.entities.get(target).expect("target");
+        assert!(
+            !entity.has_attachments(),
+            "Phobos attach effects live on Seldom, not Attachments"
+        );
+        assert!(!entity.phobos_attach_effects().is_empty());
+        assert!(
+            !crate::sim::world::phase3_entity_eligible_for_safe_target(entity),
+            "active Phobos attach effects must exclude the unit even when has_attachments() is false"
+        );
+    }
 }

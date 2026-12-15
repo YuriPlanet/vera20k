@@ -167,6 +167,8 @@ mod main_sound_identity_tests;
 mod native_cell_input_test_fixture;
 mod navigation;
 mod object_turn;
+#[cfg(all(test, tests_sim_combat_d_z))]
+pub(crate) use object_turn::phase3_entity_eligible_for_safe_target;
 mod playfield_membership;
 mod rally_cell_input;
 mod rocket_flight;

@@ -769,6 +769,7 @@ pub(in crate::sim::world) fn commit_planned_passive_scan(
         )
     });
     let draw = scenario_rng.next_range_i32_inclusive(0, 2);
+    entities.focus_slot(slot, id);
     let delay = resolved_targeting_delay(
         entities,
         interner,
@@ -778,7 +779,6 @@ pub(in crate::sim::world) fn commit_planned_passive_scan(
         id,
         planned.area_guard,
     );
-    entities.focus_slot(slot, id);
     if let Some(scan) = entities.passive_scan_mut(id) {
         scan.stamp_scan(frame);
         scan.arm_timer(frame, delay.wrapping_add(draw) as u32);
