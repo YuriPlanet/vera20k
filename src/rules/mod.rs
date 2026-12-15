@@ -187,6 +187,9 @@ mod phobos_building_keys_tests;
 #[cfg(all(test, tests_rules_o_z))]
 #[path = "phobos_wet_secondary_fire_tests.rs"]
 mod phobos_wet_secondary_fire_tests;
+#[cfg(all(test, tests_rules_o_z))]
+#[path = "phobos_particle_tests.rs"]
+mod phobos_particle_tests;
 pub mod phobos_airburst;
 pub mod phobos_damaged_speed;
 pub mod phobos_aircraft_curley_shuffle;
