@@ -98,8 +98,8 @@ use super::{HierarchyGate, LayeredPathStep, PathGrid, find_layered_path_marker_w
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::tube_facts::TubeSource;
 use crate::rules::locomotor_type::MovementZone;
-use crate::sim::sim_geo::PlayfieldBounds;
 use crate::sim::sim_geo::MovementLayer;
+use crate::sim::sim_geo::PlayfieldBounds;
 use crate::util::native_x87::NativeF64Bits;
 use native_path_entry::{NativePathEntry, prepare_native_path_entry};
 
@@ -272,6 +272,12 @@ impl<'a> CorridorPrecheck<'a> {
 /// reads as [`super::MAX_SEARCH_NODES`]. `0x005048A0`, the second caller,
 /// has no caller of its own and no port.
 const CELL_SEARCH_TRIES: usize = 5;
+
+/// The cell searches a bounded search may run (see
+/// [`super::SearchFootEntry::bounded_search`]). Its expansion limit spans
+/// every try, so it gives up on its zone route sooner than a direct search
+/// and leaves the rest of its turn to other requests.
+const BOUNDED_CELL_SEARCH_TRIES: usize = 2;
 
 /// The endpoints one search asks the zone ladder about: the mover's OnBridge
 /// layer (`Foot+0x8C`, `0x0042C973`) and the goal's live `Flags & 0x100`
@@ -457,9 +463,7 @@ pub fn find_layered_path_zoned_marker_detailed(
     clippy::too_many_arguments,
     reason = "mirrors native zoned pathfinder entry signature"
 )]
-pub fn find_layered_path_zoned_marker_detailed_with<
-    E: super::SearchFootEntry + ?Sized,
->(
+pub fn find_layered_path_zoned_marker_detailed_with<E: super::SearchFootEntry + ?Sized>(
     grid: &PathGrid,
     start: (u16, u16),
     start_layer: MovementLayer,
@@ -649,6 +653,11 @@ fn find_layered_path_after_entry_with<E: super::SearchFootEntry + ?Sized>(
             None,
         );
     }
+    let tries_allowed = if foot_entry.bounded_search() {
+        BOUNDED_CELL_SEARCH_TRIES
+    } else {
+        CELL_SEARCH_TRIES
+    };
     let mut exclusions = ZonePrecheckExclusions::default();
     let mut tries = 0;
     loop {
@@ -675,7 +684,7 @@ fn find_layered_path_after_entry_with<E: super::SearchFootEntry + ?Sized>(
             corridor.progress.cell,
             &mut exclusions,
         )?;
-        if tries >= CELL_SEARCH_TRIES {
+        if tries >= tries_allowed {
             return Err(PathSearchFailure::CellSearchExhausted);
         }
         if !hierarchy_usable {
@@ -686,5 +695,3 @@ fn find_layered_path_after_entry_with<E: super::SearchFootEntry + ?Sized>(
             .ok_or(PathSearchFailure::CellSearchExhausted)?;
     }
 }
-
-

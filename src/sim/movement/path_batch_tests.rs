@@ -179,7 +179,8 @@ fn a_code7_redirect_without_a_nearby_cell_heads_for_the_zero_cell() {
         sim.object_placement_scope_depth(),
         &sim.substrate.occupancy,
         &sim.substrate.raw_cell_occupation,
-        &sim.substrate.entities, &sim.substrate.slave_managers,
+        &sim.substrate.entities,
+        &sim.substrate.slave_managers,
         &sim.interner,
         &sim.terrain_objects,
         &sim.session,
@@ -357,20 +358,24 @@ fn a_redirect_to_the_zero_cell_is_left_to_the_foot() {
     });
 }
 
-/// A re-path whose Find_Path redirects searches outside its turn's budget,
-/// as its Foot's own search did before the batch searched redirects: only
-/// its expansions before the redirect's search count toward the budget. A
-/// tank sent where a hut then stands asks first in its turn and a plain tank
-/// after it; a budget the redirected one's whole search would spend still
-/// answers both, at either urgency.
+/// A re-path whose path request redirects counts every expansion toward its
+/// turn's budget, its search toward the redirect's cell included, as any
+/// other search does. A tank sent where a hut then stands asks first in its
+/// turn and a plain tank after it: a budget the redirected one's whole
+/// search fills answers it alone, and one expansion more answers both, at
+/// either urgency.
 #[test]
-fn a_redirected_repath_counts_only_its_expansions_before_the_redirect() {
+fn a_redirected_repath_counts_its_redirects_expansions() {
     let rules = rules();
-    for repath in [CODE2, URGENT] {
+    let setup = || {
         let (mut sim, tank) = redirected(&rules, false, |_, _| {});
         let plain = spawn(&mut sim, &rules, "TANK", (10, 14));
         send(&mut sim, &rules, plain, (20, 14));
         batch_path_searches(&mut sim.path_batch);
+        (sim, tank, plain)
+    };
+    for repath in [CODE2, URGENT] {
+        let (mut sim, tank, _) = setup();
         let grid = path_grid_snapshot(&sim.map.path_grid).unwrap();
         sim.movement_pass_cache.blocker_plane(
             &mut sim.substrate.entities,
@@ -387,7 +392,6 @@ fn a_redirected_repath_counts_only_its_expansions_before_the_redirect() {
             .as_ref()
             .unwrap()
             .shared_cell_dummy();
-        let mut redirected_at = None;
         let before = search_steps();
         let answer = dummy.detached(|| {
             batched_search(
@@ -396,23 +400,26 @@ fn a_redirected_repath_counts_only_its_expansions_before_the_redirect() {
                 repath,
                 GroupRoute::default(),
                 None,
-                &mut redirected_at,
             )
         });
         let all = search_steps() - before;
-        let counted = redirected_at.expect("Find_Path redirects") - before;
-        assert!(answer.is_some(), "the redirect's search finds a route");
-        assert!(
-            counted < all,
-            "{counted} of {all} expansions before the redirect's search"
+        let answer = answer.expect("the redirect's search finds a route");
+        assert_ne!(
+            answer.key.goal,
+            (20, 10),
+            "the search heads for the redirect"
         );
-        register_as(&mut sim, &[tank, plain], repath);
-        sim.answer_searches_within(&rules, within(counted + 1));
-        assert_eq!(
-            sim.path_batch.as_ref().unwrap().answered,
-            [tank, plain],
-            "{repath:?}"
-        );
+        assert!(all > 0, "the redirect's search expands");
+        for (budget, answered) in [(all, 1), (all + 1, 2)] {
+            let (mut sim, tank, plain) = setup();
+            register_as(&mut sim, &[tank, plain], repath);
+            sim.answer_searches_within(&rules, within(budget));
+            assert_eq!(
+                sim.path_batch.as_ref().unwrap().answered,
+                [tank, plain][..answered],
+                "{repath:?} within {budget} of {all}"
+            );
+        }
     }
 }
 
@@ -1480,7 +1487,10 @@ fn a_drive_retry_recursion_batches_and_routes_next_frame() {
         "the new route goes round the enemy: {route:?}"
     );
     assert_eq!(
-        sim.substrate.entities.body_facing_current(tank, frame).unwrap(),
+        sim.substrate
+            .entities
+            .body_facing_current(tank, frame)
+            .unwrap(),
         u16::from(route[0]) << 13,
         "the tank turns toward the new route's first step"
     );
@@ -1633,15 +1643,39 @@ fn interleaved_searches_keep_each_request_once_in_its_own_queue_order() {
         for normal in [0, 1, 17, SEARCHES_PER_PASS] {
             for fresh in [0, 1, 23, SEARCHES_PER_PASS] {
                 let total = urgent + normal + fresh;
-                let schedule = search_order(total, [urgent, normal]);
-                assert_eq!(schedule.len(), total);
-                for queue in [0..urgent, urgent..urgent + normal, urgent + normal..total] {
-                    let actual = schedule.iter().copied().filter(|i| queue.contains(i));
-                    assert!(actual.eq(queue.clone()));
+                for floor in [0, FRESH_FLOOR, usize::MAX] {
+                    // Equal trips keep the fresh requests in service order.
+                    let schedule = search_order(total, [urgent, normal], &[], floor);
+                    assert_eq!(schedule.len(), total);
+                    for queue in [0..urgent, urgent..urgent + normal, urgent + normal..total] {
+                        let actual = schedule.iter().copied().filter(|i| queue.contains(i));
+                        assert!(actual.eq(queue.clone()));
+                    }
                 }
             }
         }
     }
+}
+
+/// The fresh requests within the floor start longest trip first, equal
+/// trips in service order; the ones past it follow in service order, the
+/// order their cut takes them in. The re-paths keep theirs.
+#[test]
+fn fresh_searches_within_the_floor_start_with_the_longest_trips() {
+    let trips = [3, 9, 1, 9, 40, 2, 7];
+    let schedule = search_order(2 + trips.len(), [1, 1], &trips, 5);
+    let fresh: Vec<usize> = schedule
+        .iter()
+        .filter(|&&index| index >= 2)
+        .map(|&index| index - 2)
+        .collect();
+    assert_eq!(fresh, [4, 1, 3, 0, 2, 5, 6]);
+    let repaths: Vec<usize> = schedule
+        .iter()
+        .copied()
+        .filter(|&index| index < 2)
+        .collect();
+    assert_eq!(repaths, [0, 1]);
 }
 
 /// One turn of a pass over `pending`, one registration per Foot in
@@ -1837,12 +1871,46 @@ fn register_as(sim: &mut Simulation, ids: &[u64], request: WaitingRequest) {
     }
 }
 
-/// Re-path turns of `budget` expansions each, with no limit for one re-path.
+/// Re-path turns of `budget` expansions each, with no limit for one search
+/// and no budget for the fresh requests.
 fn within(budget: u64) -> RepathBounds {
     RepathBounds {
-        limit: u64::MAX,
-        limit_from: 1,
-        pass: [budget; 2],
+        search: [u64::MAX; LANES],
+        leader_search: u64::MAX,
+        pass: [budget, budget, u64::MAX],
+        fresh_floor: usize::MAX,
+    }
+}
+
+/// A fresh lane of `budget` expansions past its first `floor` requests,
+/// with no limit for one search and no re-path budgets.
+fn fresh_within(floor: usize, budget: u64) -> RepathBounds {
+    RepathBounds {
+        pass: [u64::MAX, u64::MAX, budget],
+        fresh_floor: floor,
+        ..within(u64::MAX)
+    }
+}
+
+/// Every pass limits one search by its lane alone, whatever the turn's
+/// size: an urgency-2 re-path most, then an urgency-1 one, then a fresh
+/// request, a Move Together leader's least. Only past the fresh floor do
+/// fresh requests have a budget.
+#[test]
+fn every_pass_limits_each_search_by_its_lane() {
+    let bounds = RepathBounds::PASS;
+    assert_eq!(bounds.limit(0, false), 2_048);
+    assert_eq!(bounds.limit(1, false), 4_096);
+    assert_eq!(bounds.limit(FRESH, false), 8_192);
+    assert_eq!(bounds.limit(FRESH, true), 16_384, "a Move Together leader");
+    assert_eq!(bounds.limit(0, true), 2_048, "a leader's re-path");
+    assert_eq!(REPATH_STEPS_PER_PASS, [8_192, 16_384]);
+    assert_eq!(bounds.budget(0, 0), 8_192);
+    assert_eq!(bounds.budget(1, 0), 16_384);
+    assert_eq!(bounds.budget(FRESH, FRESH_FLOOR - 1), u64::MAX);
+    assert_eq!(bounds.budget(FRESH, FRESH_FLOOR), 65_536);
+    for limit in SEARCH_STEPS.into_iter().chain([LEADER_SEARCH_STEPS]) {
+        assert!(limit.is_multiple_of(1024), "{limit} stops at an ask");
     }
 }
 
@@ -1895,7 +1963,6 @@ fn answers_repaths_within_the_budget(repath: WaitingRequest, other: WaitingReque
                             repath,
                             GroupRoute::default(),
                             None,
-                            &mut None,
                         )
                     });
                     (answer, search_steps() - before)
@@ -1956,6 +2023,147 @@ fn answers_repaths_within_the_budget(repath: WaitingRequest, other: WaitingReque
         })
     };
     assert_eq!(run(1), run(4), "urgency {urgency}");
+}
+
+/// Eight tanks with routes across the arena, each answered alone.
+fn eight_tanks(rules: &RuleSet) -> (Simulation, Vec<u64>) {
+    let (mut sim, _) = arena(rules);
+    let tanks = (0..8u16)
+        .map(|i| {
+            let tank = spawn(&mut sim, rules, "TANK", (1, 3 + 3 * i));
+            send(&mut sim, rules, tank, (30, 24 - 3 * i));
+            tank
+        })
+        .collect();
+    batch_path_searches(&mut sim.path_batch);
+    (sim, tanks)
+}
+
+/// Past the fresh floor a pass answers fresh requests in their turn's order
+/// while the ones before stay under the fresh budget; those within the floor
+/// are answered whatever it, and their expansions count toward it. The rest
+/// register again, a recursion still as that recursion, and the next pass
+/// starts the fresh turn at the first of them, ahead of lower ids that
+/// register anew. Which ones a pass answers does not depend on the threads.
+#[test]
+fn a_pass_answers_fresh_requests_past_the_floor_within_their_budget() {
+    let rules = rules();
+    let run = |threads: usize| {
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .build()
+            .expect("a worker pool");
+        pool.install(|| {
+            let (mut sim, tanks) = eight_tanks(&rules);
+            register_as(&mut sim, &tanks[..2], WaitingRequest::NoQueue);
+            register_as(&mut sim, &tanks[2..3], WaitingRequest::RetryRecursion);
+            register_as(&mut sim, &tanks[3..], WaitingRequest::NoQueue);
+            // A floor of two, then a budget of one expansion.
+            sim.answer_searches_within(&rules, fresh_within(2, 1));
+            let batch = sim.path_batch.as_ref().unwrap();
+            assert_eq!(batch.answered, tanks[..2]);
+            assert!(
+                tanks[..2].iter().all(|&tank| has_answer(&sim, tank)),
+                "the floor's requests search"
+            );
+            assert_eq!(batch.stats.stats().left_out, 6);
+            assert_eq!(batch.next_turn, tanks[2], "the first one left out");
+            assert_eq!(
+                batch.left_out_recursions.get(&tanks[2]),
+                Some(&WaitingRequest::RetryRecursion),
+                "a recursion left out stays one"
+            );
+            let first = batch.answered.clone();
+
+            finish_batched_path_searches(&mut sim.path_batch);
+            register_as(&mut sim, &tanks, WaitingRequest::NoQueue);
+            sim.answer_searches_within(&rules, fresh_within(1, 1));
+            let batch = sim.path_batch.as_ref().unwrap();
+            assert_eq!(batch.answered, [tanks[2]]);
+            assert_eq!(
+                batch.ready[&tanks[2]].request,
+                WaitingRequest::RetryRecursion,
+                "the answer resumes the recursion"
+            );
+            assert_eq!(batch.next_turn, tanks[3]);
+            (first, batch.answered.clone())
+        })
+    };
+    assert_eq!(run(1), run(4));
+}
+
+/// A search stopped at its limit answers with the route it returns. One
+/// stopped with none ends a re-path with no answer, and only an urgency-2
+/// re-path's Foot starts its blockage timer again; a fresh request gets an
+/// empty answer, which leaves it to its Foot's own search.
+#[test]
+fn a_search_stopped_at_its_limit_answers_with_what_it_found() {
+    let rules = rules();
+    let (mut sim, tanks) = eight_tanks(&rules);
+    register_as(&mut sim, &tanks[..1], WaitingRequest::NoQueue);
+    sim.answer_searches_within(&rules, within(u64::MAX));
+    let route = sim.path_batch.as_ref().unwrap().ready[&tanks[0]]
+        .answer
+        .clone()
+        .expect("a route to answer with");
+    let turn: [(u64, WaitingRequest); 6] = [
+        (1, URGENT),
+        (2, URGENT),
+        (3, CODE2),
+        (4, CODE2),
+        (5, WaitingRequest::NoQueue),
+        (6, WaitingRequest::NoQueue),
+    ];
+    // Every search stops at its first ask; the even ones found a route.
+    let stopped = RepathBounds {
+        search: [1; LANES],
+        leader_search: 1,
+        ..within(u64::MAX)
+    };
+    let (answers, _) = execute_searches(
+        &turn,
+        [2, 2],
+        &[FreshFacts::default(); 2],
+        stopped,
+        |id, _, keep_searching| {
+            let keep_searching = keep_searching.expect("a search with a limit");
+            assert!(!keep_searching(1024), "{id} stops at its first ask");
+            (id % 2 == 0).then(|| route.clone())
+        },
+        (0, |_| None::<()>),
+    );
+    let ends: Vec<&str> = answers
+        .turns
+        .iter()
+        .map(|turn| match turn {
+            Turn::Searched(Some(_)) => "route",
+            Turn::Searched(None) => "own search",
+            Turn::Capped { restart: true } => "restart",
+            Turn::Capped { restart: false } => "wait",
+            Turn::OverBudget => "left out",
+        })
+        .collect();
+    assert_eq!(
+        ends,
+        ["restart", "route", "wait", "route", "own search", "route"]
+    );
+    assert_eq!(
+        answers.limits,
+        LimitCounts {
+            capped: 0,
+            partial: 3,
+            handed_back: 1,
+        }
+    );
+    let work = PathTurn {
+        started: Instant::now(),
+        selection: path_schedule::Turn {
+            requests: turn.to_vec(),
+            repaths: [2, 2],
+            waiting: turn.len(),
+        },
+    };
+    assert!(answers.restarting(&work).eq([1]));
 }
 
 /// However the registrations change between passes, a Foot registered at
@@ -2101,19 +2309,19 @@ fn a_new_queued_mission_refuses_the_answer() {
             MissionId::from_known(mission),
         );
     };
-    let (mut sim, infantry, _) = answered_as_store(
-        &rules,
-        "E1",
-        WaitingRequest::NoQueue,
-        |entities, id, _| {
+    let (mut sim, infantry, _) =
+        answered_as_store(&rules, "E1", WaitingRequest::NoQueue, |entities, id, _| {
             entities
                 .mission_mut_for_test(id)
                 .unwrap()
                 .set_current_for_test(MissionId::NONE, 0);
             queue(entities, id, MissionType::Guard);
-        },
+        });
+    queue(
+        &mut sim.substrate.entities,
+        infantry,
+        MissionType::AreaGuard,
     );
-    queue(&mut sim.substrate.entities, infantry, MissionType::AreaGuard);
     assert!(!takes_answer(&mut sim, &rules, infantry, |_| {}));
     queue(&mut sim.substrate.entities, infantry, MissionType::Guard);
     assert!(takes_answer(&mut sim, &rules, infantry, |_| {}));
@@ -2192,12 +2400,10 @@ fn only_a_new_direction_refuses_a_units_answer() {
     assert!(!takes_answer(&mut sim, &rules, tank, |_| {}));
     set_facing(&mut sim.substrate.entities, tank, EAST - 0x0800);
     assert!(takes_answer(&mut sim, &rules, tank, |_| {}));
-    let (mut sim, infantry, _) = answered_as_store(
-        &rules,
-        "E1",
-        WaitingRequest::NoQueue,
-        |entities, id, _| set_facing(entities, id, EAST),
-    );
+    let (mut sim, infantry, _) =
+        answered_as_store(&rules, "E1", WaitingRequest::NoQueue, |entities, id, _| {
+            set_facing(entities, id, EAST)
+        });
     set_facing(&mut sim.substrate.entities, infantry, WEST);
     assert!(takes_answer(&mut sim, &rules, infantry, |_| {}));
 }

@@ -24,8 +24,8 @@ use crate::rules::terrain_rules::LandType;
 use crate::sim::sim_geo::{BridgeOverlayLookup, MovementLayer, NoBridgeOverlays};
 use crate::util::direction::DIRECTION_DELTAS;
 use crate::util::native_x87::{
-    NativeF32Bits, NativeF64Bits, X87Chop53, X87Ordering, chop_sum_f32,
-    sqrt_approx_square_bits_in, sqrt_approx_table_ref,
+    NativeF32Bits, NativeF64Bits, X87Chop53, X87Ordering, chop_sum_f32, sqrt_approx_square_bits_in,
+    sqrt_approx_table_ref,
 };
 use std::cell::{Cell, RefCell};
 
@@ -933,12 +933,20 @@ pub trait SearchFootEntry {
     }
     /// VERA-only, never native: asked after every [`PROGRESS_STRIDE`]
     /// expansions with the expansions this cell search has made. `false`
-    /// stops it with [`PathSearchFailure::Stopped`], which no retry
-    /// follows. Going on changes nothing. The path batch stops a code-2
-    /// re-path whose answer its turn's budget cuts whatever the search finds,
-    /// and an urgency-2 one at its limit.
+    /// stops it, and no retry follows. A bounded corridor search that has
+    /// found a stretch of real progress answers with it; any other search
+    /// fails with [`PathSearchFailure::Stopped`]. The path batch stops a
+    /// search at its request's expansion limit, and one whose answer its
+    /// turn's budget cuts whatever the search finds.
     fn keeps_searching(&self, _expanded: u32) -> bool {
         true
+    }
+    /// VERA-only, never native: whether [`Self::keeps_searching`] may stop
+    /// this search at an expansion limit. A bounded search gives up on its
+    /// zone route after fewer tries, and a bounded corridor search keeps
+    /// the stretch it would answer with if it is stopped.
+    fn bounded_search(&self) -> bool {
+        false
     }
 }
 
@@ -1027,6 +1035,10 @@ impl<T: SearchFootEntry + ?Sized> SearchFootEntry for &T {
     #[inline]
     fn keeps_searching(&self, expanded: u32) -> bool {
         (**self).keeps_searching(expanded)
+    }
+    #[inline]
+    fn bounded_search(&self) -> bool {
+        (**self).bounded_search()
     }
 }
 
@@ -1288,6 +1300,20 @@ pub(super) fn astar_search_along_route_in<E: SearchFootEntry + ?Sized, const WID
     } else {
         None
     };
+    // A re-path that takes its route a queue at a time treats a moving
+    // vehicle more than a positioning radius ahead as one it can follow:
+    // the traffic will have moved on by the time the unit gets there.
+    let far_queue =
+        WIDEN && urgency != 0 && favor_straight && foot_entry.corridor_window().is_some();
+    // A bounded search keeps the stretch it could answer with if its
+    // limit stops it first.
+    let mut partial = if WIDEN && foot_entry.bounded_search() {
+        hierarchy_gate
+            .zip(foot_entry.corridor_window().filter(|&window| window > 0))
+            .map(|(gate, window)| corridor::Partial::new(gate, start, goal, window))
+    } else {
+        None
+    };
 
     // The expansions made so far, `[ESP+0x28]`.
     let mut expanded: u32 = 0;
@@ -1428,6 +1454,9 @@ pub(super) fn astar_search_along_route_in<E: SearchFootEntry + ?Sized, const WID
                 if plan.advances(&path) {
                     return Ok(path);
                 }
+            }
+            if WIDEN && let Some(partial) = &mut partial {
+                partial.settle(&current);
             }
 
             let mut held = None;
@@ -1716,9 +1745,7 @@ pub(super) fn astar_search_along_route_in<E: SearchFootEntry + ?Sized, const WID
                                     }))
                             || ((approach.is_some() || bend.is_some())
                                 && passage::wait_for_traffic(urgency, c_idx == start_idx))
-                            || (WIDEN
-                                && urgency != 0
-                                && refine.is_some()
+                            || (far_queue
                                 && corridor::distance(start, (nx, ny))
                                     > corridor::POSITIONING_RADIUS));
                     let mut cost = CLASS_BASE[usize::from(cost_class)];
@@ -1863,6 +1890,17 @@ pub(super) fn astar_search_along_route_in<E: SearchFootEntry + ?Sized, const WID
             }
             expanded += 1;
             if expanded.is_multiple_of(PROGRESS_STRIDE) && !foot_entry.keeps_searching(expanded) {
+                // Stopped at its limit, a corridor search answers with the
+                // stretch to the best cell it has expanded, provided that
+                // stretch keeps heading for the goal. Otherwise it fails.
+                if let Some(partial) = &partial
+                    && let Some(end) = partial.end()
+                {
+                    let path = reconstruct(ground, bridge, end);
+                    if partial.advances(&path) {
+                        return Ok(path);
+                    }
+                }
                 return Err(PathSearchFailure::Stopped);
             }
             current = next_node(held, open).ok_or(PathSearchFailure::CellSearchExhausted)?;
@@ -2194,9 +2232,7 @@ impl PathGrid {
             .map_or(0, |byte| byte as i8 as i16);
         debug_assert_eq!(
             level,
-            self.cells
-                .get(index)
-                .map_or(0, PathCell::signed_level),
+            self.cells.get(index).map_or(0, PathCell::signed_level),
             "ground_levels plane matches PathCell"
         );
         level
@@ -2848,5 +2884,3 @@ impl PathGrid {
         )
     }
 }
-
-

@@ -143,9 +143,9 @@ struct FootSearchEntry<'a> {
     approach_zones: Option<&'a ZoneMap>,
     /// A Unit whose type is `Passive=`.
     passive_unit: bool,
-    /// The path batch's test whether a re-path goes on
-    /// ([`crate::sim::pathfinding::SearchFootEntry::keeps_searching`]);
-    /// none for every other search.
+    /// The path batch's test whether a search with an expansion limit goes
+    /// on ([`crate::sim::pathfinding::SearchFootEntry::keeps_searching`]);
+    /// none for a search without one, such as the Foot's own.
     keep_searching: Option<&'a dyn Fn(u32) -> bool>,
 }
 
@@ -435,6 +435,9 @@ impl crate::sim::pathfinding::SearchFootEntry for FootSearchEntry<'_> {
     fn keeps_searching(&self, expanded: u32) -> bool {
         self.keep_searching
             .is_none_or(|keep_searching| keep_searching(expanded))
+    }
+    fn bounded_search(&self) -> bool {
+        self.keep_searching.is_some()
     }
     fn finishing_threat_coefficient(
         &self,
@@ -918,10 +921,9 @@ impl Simulation {
                     && request.urgency != 0
                     && matches!(refusal, CoreRefusal::Native)
                     && self.path_batch.as_ref().is_some_and(|batch| {
-                        self.substrate
-                            .entities
-                            .get(id)
-                            .is_some_and(|actor| batch.pending_slot(&self.substrate.entities, actor, frame))
+                        self.substrate.entities.get(id).is_some_and(|actor| {
+                            batch.pending_slot(&self.substrate.entities, actor, frame)
+                        })
                     })
                 {
                     return Ok(FindPathResult::Failed);
@@ -1642,9 +1644,7 @@ pub(super) fn foot_core_search(
         playfield_bounds,
     }
     .reading(entities, raw_occupation);
-    let (actor, actor_status) = entities
-        .get_with_status(id)
-        .expect("live path requester");
+    let (actor, actor_status) = entities.get_with_status(id).expect("live path requester");
     let body_facing_current = entities.body_facing_current(id, frame).unwrap_or(0);
     let own_cell = (actor.position.rx(), actor.position.ry());
     let unlisted = (lift == MoverLift::Emulated).then_some(id);

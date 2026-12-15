@@ -96,81 +96,68 @@
 //! one House's mass order delays every House's requests.
 //!
 //! A third sim-scale deviation (update order), pending side-by-side
-//! play, bounds the work of the code-2 re-paths, which Foots a moving
-//! friendly blocks ask: at urgency 1 for a way past the traffic, at urgency
-//! 2 for one round every moving friendly. Each urgency's re-paths take their
-//! own turn round the Foot ids, as the cap's turn does: a pass takes at most
-//! [`SEARCHES_PER_PASS`] of them in ascending Foot id from the first one a
-//! pass left out, wrapping round; it starts them before the other
-//! registrations, the urgency-2 turn first, and once a turn's expansions
-//! reach its budget ([`REPATH_STEPS_PER_PASS`]) it answers none after them in
-//! that turn; the one that reaches it keeps its answer. The rest have no
-//! answer, so their requests that frame register again, still at their
-//! urgency, and the next pass starts the turn at the first of them. Which
-//! re-paths a pass answers depends on their expansions alone, not on the
-//! thread count, and a Foot that asks a re-path at every pass waits at most
-//! one sweep of its turn: about as many passes as the expansions of those
-//! ahead of it fill budgets. A re-path's expansions are those of all its cell
-//! searches, the retries after a failed corridor search included (up to
-//! five; see `zone_search`). The budgets bind whenever a frame's jams
-//! re-path at scale. Urgency 1's is twice urgency 2's, since at the budgets'
-//! margin an urgency-1 route costs about a seventh of the expansions of an
-//! urgency-2 one. Of the budgets tried in sim-bench's 30-house battle, these
-//! are the largest whose tick stays within about a millisecond of the
-//! smallest's. There, from frame 1,000, with 21,000 objects on the map, a
-//! pass's searches made 141,000 expansions under a budget of A*'s limit per
-//! turn, 85,000 of them urgency-2 re-paths and 43,000 urgency-1 ones; under
-//! these budgets and the limit below they make 70,000 (28,000 and 30,000),
-//! 10,000 of them in urgency-2 re-paths past a cut that searched on before
-//! the counts ahead of them showed it, which one thread never does. A pass
-//! there answers 402 registrations instead of 494, and half as many again
-//! wait, so jammed Foots find their way later and fewer reach combat: from
-//! frame 300 to 1,200 the battle's live objects fall by 2,700 instead of
-//! 2,900. A Foot a budget leaves out stands where its blocker holds it, as
-//! one the cap leaves out does, and one whose blocker moves on meanwhile
-//! carries on along its route and asks no re-path. A re-path past its budget
-//! does not start, or stops searching, once the ones before it in its turn
-//! have made the budget's expansions. No-queue requests have no budget, so a
-//! mass order's first routes start within the cap whatever the jams around
-//! them. Nor does a re-path's search toward its redirect's cell (below): it
-//! searches to its end, as its Foot's own search did before the batch
-//! searched redirects, and only its expansions before that search count
-//! toward its turn's budget.
+//! play, bounds each pass's work in three lanes: the code-2 re-paths that
+//! Foots a moving friendly blocks ask, at urgency 2 for a way round every
+//! moving friendly and at urgency 1 for one past the traffic, and the fresh
+//! requests, the no-queue requests and the recursions that repeat them.
+//! Each lane takes its own turn round the Foot ids, as the cap's turn does:
+//! a pass takes at most [`SEARCHES_PER_PASS`] of its registrations in
+//! ascending Foot id from the first one a pass left out, wrapping round. It
+//! starts the urgency-2 lane first and the fresh lane last, and once a
+//! lane's expansions reach its budget ([`REPATH_STEPS_PER_PASS`] for the
+//! re-paths, [`FRESH_STEPS_PER_PASS`] for the fresh requests) it answers
+//! none after them in that lane; the one that reaches it keeps its answer.
+//! The first [`FRESH_FLOOR`] fresh requests are answered whatever the
+//! budget, and their expansions count toward it, so a new order's first
+//! routes start whatever the jams around them. The rest have no answer, so
+//! their requests that frame register again, a re-path still at its urgency
+//! and a recursion still as that recursion, and the next pass starts the
+//! lane's turn at the first of them. Which searches a pass answers depends
+//! on their expansions alone, not on the thread count, and a Foot that asks
+//! at every pass waits at most one sweep of its lane's turn: about as many
+//! passes as the expansions of those ahead of it fill budgets. A search's
+//! expansions are those of all its cell searches, the retries after a
+//! failed zone route (at most two for a batched search; see `zone_search`)
+//! and a redirect's search (below) included. A Foot a budget leaves out
+//! stands where it is, as one the cap leaves out does, and a blocked one
+//! whose blocker moves on meanwhile carries on along its route and asks no
+//! re-path. A search past its budget does not start, or stops searching,
+//! once the ones before it in its lane have made the budget's expansions.
+//! The fresh searches within the floor start with the longest trips, so
+//! the longest searches do not trail the pass; the rest start in the order
+//! their cut takes them in. Corridor re-paths queue behind moving friendlies
+//! more than a positioning radius ahead instead of routing round them.
 //!
 //! A fourth sim-scale deviation (update order and route), pending
-//! side-by-side play, limits one urgency-2 re-path in a pass whose urgency-2
-//! turn takes [`URGENT_LIMIT_FROM`] or more; a turn of fewer searches as
-//! native does. Turns that large come with jams at scale: in 30-minute
-//! skirmishes of seven computer players on Death, PowdrKeg and Roulette, no
-//! turn held more than five, while in sim-bench's 30-house battle from frame
-//! 300 every re-path past the limit was in a turn of nine or more. A cell
-//! search asks every 1,024 expansions whether to go on, and a re-path whose
-//! expansions reach [`URGENT_SEARCH_STEPS`] at an ask stops there, where
-//! native searches on, up to A*'s limit of 65,527 a cell search, and takes
-//! the way round it finds. It ends with no answer and no PathDelay, as a
-//! left-out one does, unlike a search that fails at A*'s own limit, which
-//! answers CellSearchExhausted and arms PathDelay; its expansions count
-//! toward its turn's budget. Its Foot stands that frame, as a left-out one
-//! does, and its blockage timer (`Foot+0x668`) starts again, which native
-//! does only when a blockage begins and at a new destination: for
+//! side-by-side play, limits each batched search ([`SEARCH_STEPS`]): an
+//! urgency-2 re-path to 2,048 expansions, an urgency-1 one to 4,096 and a
+//! fresh request to 8,192, or to 16,384 for a Move Together leader's, whose
+//! search plans the group's whole trip ([`LEADER_SEARCH_STEPS`]). A cell
+//! search asks every 1,024 expansions whether to go on, and a search whose
+//! expansions reach its limit at an ask stops there, where native searches
+//! on, up to A*'s limit of 65,527 a cell search. A corridor search stopped
+//! there answers with the stretch to the cell nearest the goal it has
+//! expanded on its coarse route, on the ground, when that cell is at least
+//! four cells nearer the goal than the start and the stretch's first queue
+//! of directions heads for the goal; of equally near cells the cheapest
+//! wins, then the first expanded. Its Foot drives that stretch and asks
+//! again as it runs out, as after a refined window. Without such a stretch
+//! a re-path ends with no answer and no PathDelay, as a left-out one does,
+//! unlike a search that fails at A*'s own limit, which answers
+//! CellSearchExhausted and arms PathDelay, and its Foot stands that frame.
+//! After an urgency-2 re-path the Foot's blockage timer starts again, which
+//! native does only when a blockage begins and at a new destination: for
 //! BlockagePathDelay frames its ladder asks urgency 1, as a newly blocked
-//! Foot's does, so it waits for its turn there, and the pass that reaches it
-//! looks for a way past the traffic instead of round it, without spending
-//! urgency 2's budget again. Which re-paths the limit stops depends on their
-//! turn's count and their own expansions alone. One with corridor retries
-//! can pass the limit by less than 1,024 expansions a cell search, and keeps
-//! an answer it finds before its next ask. Visible in large jams: a Foot held
-//! past its blockage timer whose search for a way round every moving
-//! friendly is long takes a way past the traffic instead, a frame or more
-//! later, and looks round again BlockagePathDelay frames on at the soonest.
-//! It is the search that is long, seldom the way round: in the battle from
-//! frame 1,000 one urgency-2 re-path in six went past the limit, and those
-//! made three quarters of the urgency-2 expansions, up to 30,000, about 9 ms
-//! on one thread, for one; 99% of them found a route, which in an
-//! instrumented run of the same map was a median of about ten cells longer
-//! than the straight distance, and up to about 400. Urgency-1 re-paths and
-//! no-queue requests have no limit; in that run the largest made 3,138 and
-//! 1,471 expansions. Nor do redirected searches.
+//! Foot's does, and the pass that reaches it looks for a way past the
+//! traffic instead of round it. After an urgency-1 re-path the timer runs
+//! on, so the ladder still turns to urgency 2 once it runs out. A fresh
+//! request stopped without a stretch gets an empty answer: its Foot
+//! searches for itself at its turn, with no limit, as for any request the
+//! batch cannot answer, so it still finds the route native finds. Which
+//! searches a limit stops depends on their own expansions alone. One with
+//! retries can pass its limit by less than 1,024 expansions a cell search,
+//! and keeps an answer it finds before its next ask. A stopped search's
+//! expansions count toward its lane's budget.
 //!
 //! A code-2 re-path searches at the urgency its ladder asked when the Foot
 //! registered it, the frame native searched: 2 once the Foot's latched
@@ -277,51 +264,84 @@ use crate::sim::world::{EntryFacts, Simulation, infantry_mission_tests_targets};
 /// contract's scale.
 const SEARCHES_PER_PASS: usize = 256;
 
+/// A pass's lanes, in the order it starts them: urgency-2 re-paths, then
+/// urgency-1 re-paths, then fresh requests (no-queue requests and the
+/// recursions that repeat them).
+const LANES: usize = 3;
+
+/// The lane of fresh requests.
+const FRESH: usize = 2;
+
+/// The expansions one search may make in each lane, summed over all its
+/// cell searches, a redirect's included; see the module docs. Multiples of
+/// the stride between a cell search's asks, so a search of one cell search
+/// stops at exactly its limit.
+const SEARCH_STEPS: [u64; LANES] = [2_048, 4_096, 8_192];
+
+/// The expansions a fresh request of a Move Together leader may make. Its
+/// search plans the group's whole trip and has no partial route to fall
+/// back on.
+const LEADER_SEARCH_STEPS: u64 = 16_384;
+
 /// The expansions a pass's code-2 re-paths make at each urgency, urgency 2's
 /// then urgency 1's, before it starts no more of them; see the module docs.
-const REPATH_STEPS_PER_PASS: [u64; 2] = [16384, 32768];
+const REPATH_STEPS_PER_PASS: [u64; 2] = [8_192, 16_384];
 
-/// The expansions one urgency-2 re-path makes before the pass stops it with
-/// no answer, in a turn of at least [`URGENT_LIMIT_FROM`]; see the module
-/// docs. A multiple of the stride between a cell search's asks, so a re-path
-/// of one cell search stops at exactly this.
-const URGENT_SEARCH_STEPS: u64 = 4096;
+/// The expansions a pass's fresh requests make before it starts no more of
+/// them, past the first [`FRESH_FLOOR`]; see the module docs.
+const FRESH_STEPS_PER_PASS: u64 = 65_536;
 
-/// The fewest urgency-2 re-paths a pass's turn takes for the limit above to
-/// apply; a turn of fewer searches as native does. See the module docs.
-const URGENT_LIMIT_FROM: usize = 8;
+/// The fresh requests a pass searches whatever their lane's budget, so a
+/// new order always gets its first routes.
+const FRESH_FLOOR: usize = 32;
 
-/// What a pass's code-2 re-paths may expand, by re-path turn: urgency 2's,
-/// then urgency 1's.
+/// What a pass's searches may expand: one search, by lane, and each lane's
+/// searches together. It bounded the re-path turns alone at first, hence
+/// its name.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct RepathBounds {
-    /// The expansions one urgency-2 re-path makes before the pass stops it
-    /// with no answer, in a turn of at least `limit_from` of them.
-    limit: u64,
-    limit_from: usize,
-    /// The expansions a turn's re-paths make before it starts no more of
+    /// The expansions one search makes before the pass stops it, by lane.
+    search: [u64; LANES],
+    /// The same for a Move Together leader's fresh request.
+    leader_search: u64,
+    /// The expansions a lane's searches make before it starts no more of
     /// them.
-    pass: [u64; 2],
+    pass: [u64; LANES],
+    /// The first fresh requests the pass searches whatever their budget.
+    fresh_floor: usize,
 }
 
 impl RepathBounds {
     /// The bounds of every pass.
     pub(crate) const PASS: Self = Self {
-        limit: URGENT_SEARCH_STEPS,
-        limit_from: URGENT_LIMIT_FROM,
-        pass: REPATH_STEPS_PER_PASS,
+        search: SEARCH_STEPS,
+        leader_search: LEADER_SEARCH_STEPS,
+        pass: [
+            REPATH_STEPS_PER_PASS[0],
+            REPATH_STEPS_PER_PASS[1],
+            FRESH_STEPS_PER_PASS,
+        ],
+        fresh_floor: FRESH_FLOOR,
     };
 
-    /// Each re-path turn's limit for one re-path, `u64::MAX` for none, when
-    /// the turns take `repaths` re-paths: urgency 1's has none, and urgency
-    /// 2's applies from `limit_from` of them.
-    fn limits(self, repaths: [usize; 2]) -> [u64; 2] {
-        let urgent = if repaths[0] >= self.limit_from {
-            self.limit
+    /// The limit of one search in `lane`, for a Foot that `leads` a Move
+    /// Together group or not.
+    fn limit(self, lane: usize, leads: bool) -> u64 {
+        if lane == FRESH && leads {
+            self.leader_search
         } else {
+            self.search[lane]
+        }
+    }
+
+    /// The budget the searches before the one at `position` in `lane` must
+    /// stay under for it to be answered: none within the fresh floor.
+    fn budget(self, lane: usize, position: usize) -> u64 {
+        if lane == FRESH && position < self.fresh_floor {
             u64::MAX
-        };
-        [urgent, u64::MAX]
+        } else {
+            self.pass[lane]
+        }
     }
 }
 
@@ -339,18 +359,25 @@ pub struct PathBatchStats {
     /// Registrations waiting when the latest pass started.
     pub waiting: u32,
     /// Registrations the latest pass searched: after the per-pass cap, before
-    /// the re-path budgets' cuts drop answers.
+    /// the lanes' budgets' cuts drop answers.
     pub searched: u32,
     /// Registrations it answered, whether or not the Foot took the answer.
     pub answered: u32,
     /// Registrations it left with no answer, so they register again next
-    /// frame: the cap, a re-path turn, a re-path budget or the urgency-2
-    /// limit cut them out.
+    /// frame: the cap, a lane's budget or a re-path's limit cut them out.
     pub left_out: u32,
-    /// Of those, the urgency-2 re-paths it stopped at their limit, which
-    /// start their Foots' blockage timers again.
+    /// Of those, the re-paths it stopped at their limit with no route.
+    /// Urgency 2's start their Foots' blockage timers again.
     #[serde(default)]
     pub capped: u32,
+    /// Searches it stopped at their limit that answered with the stretch of
+    /// corridor route they had found, counted among those it answered.
+    #[serde(default)]
+    pub partial: u32,
+    /// Fresh requests it stopped at their limit with no route, which it
+    /// left to their Foots' own searches, counted among those it answered.
+    #[serde(default)]
+    pub handed_back: u32,
     /// Cells every search of the latest pass expanded.
     pub steps: u64,
     /// Of those, the urgency-2 re-paths' expansions.
@@ -377,6 +404,8 @@ struct PassWindow {
     searched: u32,
     answered: u32,
     capped: u32,
+    partial: u32,
+    handed_back: u32,
     steps: u64,
     urgency2_steps: u64,
     urgency1_steps: u64,
@@ -394,6 +423,8 @@ impl Default for PassWindow {
             searched: 0,
             answered: 0,
             capped: 0,
+            partial: 0,
+            handed_back: 0,
             steps: 0,
             urgency2_steps: 0,
             urgency1_steps: 0,
@@ -406,6 +437,18 @@ impl Default for PassWindow {
     }
 }
 
+/// How a pass's searches that reached their limit ended; see
+/// [`PathBatchStats`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct LimitCounts {
+    /// Re-paths with no route.
+    capped: usize,
+    /// Searches that answered with a partial corridor route.
+    partial: usize,
+    /// Fresh requests with no route, left to their Foots' own searches.
+    handed_back: usize,
+}
+
 impl PassWindow {
     fn finish(
         &mut self,
@@ -413,7 +456,7 @@ impl PassWindow {
         waiting: usize,
         searched: usize,
         answered: usize,
-        capped: usize,
+        limits: LimitCounts,
         steps: u64,
         [urgency2_steps, urgency1_steps]: [u64; 2],
         largest_search: u64,
@@ -422,7 +465,9 @@ impl PassWindow {
         self.waiting = cast(waiting);
         self.searched = cast(searched);
         self.answered = cast(answered);
-        self.capped = cast(capped);
+        self.capped = cast(limits.capped);
+        self.partial = cast(limits.partial);
+        self.handed_back = cast(limits.handed_back);
         self.steps = steps;
         self.urgency2_steps = urgency2_steps;
         self.urgency1_steps = urgency1_steps;
@@ -445,6 +490,8 @@ impl PassWindow {
             answered: self.answered,
             left_out: self.waiting.saturating_sub(self.answered),
             capped: self.capped,
+            partial: self.partial,
+            handed_back: self.handed_back,
             steps: self.steps,
             urgency2_steps: self.urgency2_steps,
             urgency1_steps: self.urgency1_steps,
@@ -669,12 +716,23 @@ fn code2_urgency(&(id, request): &(u64, WaitingRequest)) -> Option<(u64, u8)> {
 /// Keep independent searches in flight while an expensive detour works
 /// toward its expansion budget. Issuing all urgent detours first lets
 /// several workers start searches that the earliest detours will exclude.
-/// Each queue stays in service order. Returned indices address the original
-/// turn, which still determines eligibility, cuts and commit order.
-fn search_order(total: usize, repaths: [usize; 2]) -> Vec<usize> {
+/// Each re-path queue stays in service order. The fresh requests within
+/// `floor`, which run whatever their lane's budget, start with the longest
+/// `trips` (one per fresh request, in service order), so the longest
+/// searches do not trail the pass; equal trips keep service order. The
+/// other fresh requests follow in service order, the order the cut takes
+/// them in, so none starts before one its cut depends on. Returned indices
+/// address the original turn, which still determines eligibility, cuts and
+/// commit order.
+fn search_order(total: usize, repaths: [usize; 2], trips: &[u16], floor: usize) -> Vec<usize> {
     let mut urgent = 0..repaths[0];
     let mut normal = repaths[0]..repaths[0] + repaths[1];
-    let mut fresh = normal.end..total;
+    let first = normal.end;
+    let floored = first + floor.min(total.saturating_sub(first));
+    let trip = |index: usize| trips.get(index - first).copied().unwrap_or(0);
+    let mut longest: Vec<usize> = (first..floored).collect();
+    longest.sort_by_key(|&index| std::cmp::Reverse(trip(index)));
+    let mut fresh = longest.into_iter().chain(floored..total);
     let mut order = Vec::with_capacity(total);
     while order.len() < total {
         order.extend(urgent.by_ref().take(1));
@@ -684,10 +742,10 @@ fn search_order(total: usize, repaths: [usize; 2]) -> Vec<usize> {
     order
 }
 
-/// Whether a re-path falls past its turn's cut whatever it makes: the
-/// counts of the re-paths `before` it in its turn reach `budget`. Each count
-/// is one its re-path has reached, never more than its search makes in all,
-/// so their sum is at most the one the cut adds up.
+/// Whether a search falls past its lane's cut whatever it makes: the
+/// counts of the searches `before` it in its lane reach `budget`. Each count
+/// is one its search has reached, never more than it makes in all, so their
+/// sum is at most the one the cut adds up.
 fn past_cut(before: &[AtomicU64], budget: u64) -> bool {
     before
         .iter()
@@ -698,23 +756,55 @@ fn past_cut(before: &[AtomicU64], budget: u64) -> bool {
 
 /// What a pass did with a registration it took.
 enum Turn {
-    /// It searched: the answer, `None` when the batch had nothing to answer.
+    /// It searched: the answer, `None` when the batch had nothing to answer
+    /// or left the search to the Foot.
     Searched(Option<BatchedSearch>),
-    /// Its re-path reached its turn's limit for one re-path and stopped.
-    Capped,
-    /// Its re-path turn's budget ran out before it.
+    /// Its re-path reached its limit with no route and stopped. An
+    /// urgency-2 one starts its Foot's blockage timer again.
+    Capped { restart: bool },
+    /// Its lane's budget ran out before it.
     OverBudget,
 }
 
-/// Where a re-path's search ended.
+/// Where a search ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SearchEnd {
     /// It searched to its end.
     Done,
-    /// The re-paths before it in its turn reached the turn's budget.
+    /// The searches before it in its lane reached the lane's budget.
     PastCut,
-    /// It reached its turn's limit for one re-path.
+    /// It reached its limit.
     AtLimit,
+}
+
+/// What the pass reads of a fresh request's Foot before it searches.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct FreshFacts {
+    /// The straight distance in cells from the Foot's cell to its
+    /// destination's, which orders the searches' starts and nothing else.
+    trip: u16,
+    /// Whether the Foot leads a Move Together group, whose search plans the
+    /// group's whole trip.
+    leads: bool,
+}
+
+impl FreshFacts {
+    /// `id`'s facts, all clear for a Foot that has gone or has no
+    /// destination.
+    fn of(entities: &EntityStore, id: u64) -> Self {
+        let Some(foot) = entities.get(id) else {
+            return Self::default();
+        };
+        let trip = no_queue_destination(foot).map_or(0, |destination| {
+            let goal = ((destination.x / 256) as u16, (destination.y / 256) as u16);
+            let (x, y) = (foot.position.rx(), foot.position.ry());
+            x.abs_diff(goal.0).max(y.abs_diff(goal.1))
+        });
+        Self {
+            trip,
+            leads: foot.unit_follower().is_some(),
+        }
+    }
 }
 
 /// A Foot's entry in this pass's answers.
@@ -1309,17 +1399,22 @@ pub(crate) struct PathAnswers {
     expanded: u64,
     repaths_made: [u64; 2],
     largest_search: u64,
+    /// The partial routes and hand-backs among `turns`, for the stats.
+    limits: LimitCounts,
 }
 
 impl PathAnswers {
-    /// Capping a search restarts its mover's blockage timer. This is the
-    /// only result that writes an actor before the first AI visit.
+    /// Capping an urgency-2 re-path restarts its mover's blockage timer.
+    /// This is the only result that writes an actor before the first AI
+    /// visit.
     pub(crate) fn restarting(&self, turn: &PathTurn) -> impl Iterator<Item = u64> {
         turn.selection
             .requests
             .iter()
             .zip(&self.turns)
-            .filter_map(|(&(id, _), result)| matches!(result, Turn::Capped).then_some(id))
+            .filter_map(|(&(id, _), result)| {
+                matches!(result, Turn::Capped { restart: true }).then_some(id)
+            })
     }
 }
 
@@ -1429,9 +1524,16 @@ fn prepare_path_turn(
     }
     let selection = selection.expect("path scheduling ran");
     if !has_requests {
-        batch
-            .stats
-            .finish(started.elapsed(), 0, 0, 0, 0, 0, [0; 2], 0);
+        batch.stats.finish(
+            started.elapsed(),
+            0,
+            0,
+            0,
+            LimitCounts::default(),
+            0,
+            [0; 2],
+            0,
+        );
         return None;
     }
     let work = PathTurn { started, selection };
@@ -1509,11 +1611,11 @@ fn commit_path_turn(
         expanded,
         repaths_made,
         largest_search,
+        mut limits,
     } = answers;
     let searched = turn.len();
     let mut turns = turns.into_iter();
-    let mut cut = [false; 2];
-    let mut capped = 0;
+    let mut cut = [false; LANES];
     for (id, request) in turn {
         let result = turns.next().unwrap_or(Turn::Searched(None));
         if !matches!(result, Turn::OverBudget)
@@ -1541,25 +1643,32 @@ fn commit_path_turn(
                 };
                 batch.ready.insert(id, slot);
             }
-            // No slot: the Foot's requests register again, and its
-            // blockage timer starts again, so for BlockagePathDelay
-            // frames its ladder asks urgency 1; see the module docs.
-            Turn::Capped => {
-                capped += 1;
-                if let Some(foot) = entities.get_mut(id) {
+            // No slot: the Foot's requests register again at the urgency
+            // its ladder asks then. After an urgency-2 re-path its blockage
+            // timer starts again, so for BlockagePathDelay frames its
+            // ladder asks urgency 1; see the module docs.
+            Turn::Capped { restart } => {
+                limits.capped += 1;
+                if restart && let Some(foot) = entities.get_mut(id) {
                     foot.navigation
                         .path_runtime_mut()
                         .start_blocked(frame, rules.general.blockage_path_delay_ticks);
                 }
             }
-            // No slot: the Foot's requests this frame register again,
-            // still at the re-path's urgency, and the first the budget
-            // cuts starts its turn at the next pass.
+            // No slot: the Foot's requests this frame register again, a
+            // re-path still at its urgency and a recursion still as that
+            // recursion, and the first the budget cuts starts its lane's
+            // turn at the next pass.
             Turn::OverBudget => {
-                if let Some(index) = request.repath_turn()
-                    && !std::mem::replace(&mut cut[index], true)
-                {
-                    batch.next_repath[index] = id;
+                if request.is_recursion() {
+                    batch.left_out_recursions.insert(id, request);
+                }
+                let repath = request.repath_turn();
+                if !std::mem::replace(&mut cut[repath.unwrap_or(FRESH)], true) {
+                    match repath {
+                        Some(index) => batch.next_repath[index] = id,
+                        None => batch.next_turn = id,
+                    }
                 }
             }
         }
@@ -1575,7 +1684,7 @@ fn commit_path_turn(
         waiting,
         searched,
         answered,
-        capped,
+        limits,
         expanded,
         repaths_made,
         largest_search,
@@ -1888,15 +1997,20 @@ impl SearchInputs<'_> {
             .terrain
             .expect("prepared path terrain")
             .shared_cell_dummy();
+        let requests = &work.selection.requests;
+        let [urgent, normal] = work.selection.repaths;
+        let fresh: Vec<FreshFacts> = requests[urgent + normal..]
+            .iter()
+            .map(|&(id, _)| FreshFacts::of(reads.entities, id))
+            .collect();
         execute_searches(
-            &work.selection.requests,
+            requests,
             work.selection.repaths,
+            &fresh,
             bounds,
-            |id, request, keep_searching, redirected_at| {
+            |id, request, keep_searching| {
                 let group = GroupRoute::for_unit(batch, id);
-                dummy.detached(|| {
-                    batched_search(reads, id, request, group, keep_searching, redirected_at)
-                })
+                dummy.detached(|| batched_search(reads, id, request, group, keep_searching))
             },
             beside,
         )
@@ -1905,54 +2019,42 @@ impl SearchInputs<'_> {
 
 /// Keep long detours and independent scans in flight together. Each
 /// worker returns its own result. Only the ordered prefix sets the cut.
+/// `fresh` holds the facts of the turn's fresh requests, in turn order.
 fn execute_searches<B: Send>(
     turn: &[(u64, WaitingRequest)],
     repaths: [usize; 2],
+    fresh: &[FreshFacts],
     bounds: RepathBounds,
-    search_path: impl Fn(
-        u64,
-        WaitingRequest,
-        Option<&dyn Fn(u32) -> bool>,
-        &mut Option<u64>,
-    ) -> Option<BatchedSearch>
+    search_path: impl Fn(u64, WaitingRequest, Option<&dyn Fn(u32) -> bool>) -> Option<BatchedSearch>
     + Sync,
     (beside_len, beside): (usize, impl Fn(usize) -> Option<B> + Sync),
 ) -> (PathAnswers, Vec<B>) {
+    // Where each lane starts in the turn, then where the last one ends.
+    let starts = [0, repaths[0], repaths[0] + repaths[1], turn.len()];
+    let lane_of = |index: usize| starts[1..LANES].iter().filter(|&&at| at <= index).count();
     // A search depends only on its own request and the snapshot. `made`
-    // holds each re-path's expansions so far, which it publishes as it
-    // searches: one whose predecessors in its turn reach the budget falls
+    // holds each search's expansions so far, which it publishes as it
+    // searches: one whose predecessors in its lane reach the budget falls
     // past the cut below whatever it makes, so it does not start, or
-    // stops. One that reaches its turn's limit stops there, at an ask its
-    // own expansions decide. No search runs other pool work on its
-    // thread, which would count there.
-    let budgeted = repaths[0] + repaths[1];
-    let limits = bounds.limits(repaths);
-    let made: Vec<AtomicU64> = (0..budgeted).map(|_| AtomicU64::new(0)).collect();
+    // stops. One that reaches its limit stops there, at an ask its own
+    // expansions decide. No search runs other pool work on its thread,
+    // which would count there.
+    let made: Vec<AtomicU64> = (0..turn.len()).map(|_| AtomicU64::new(0)).collect();
     let search_one = |index: usize, &(id, request): &(u64, WaitingRequest)| {
-        // The re-paths before this one in its turn.
-        let start = if index < repaths[0] { 0 } else { repaths[0] };
-        debug_assert_eq!(
-            request.repath_turn(),
-            (index < budgeted).then_some(usize::from(index >= repaths[0])),
+        let lane = lane_of(index);
+        debug_assert_eq!(request.repath_turn().unwrap_or(FRESH), lane);
+        let start = starts[lane];
+        let leads = lane == FRESH && fresh.get(index - start).is_some_and(|facts| facts.leads);
+        let (limit, budget) = (
+            bounds.limit(lane, leads),
+            bounds.budget(lane, index - start),
         );
-        let base = search_steps();
-        // Set when the search's Find_Path redirects: see batched_search.
-        let mut redirected_at = None;
-        let mut search = |keep_searching: Option<&dyn Fn(u32) -> bool>| {
-            search_path(id, request, keep_searching, &mut redirected_at)
-        };
-        if index >= budgeted {
-            let answer = search(None);
-            let steps = search_steps() - base;
-            return Some((answer, steps, SearchEnd::Done, steps));
-        }
-        let repath = usize::from(index >= repaths[0]);
-        let (limit, budget) = (limits[repath], bounds.pass[repath]);
         if past_cut(&made[start..index], budget) {
             return None;
         }
+        let base = search_steps();
         let end = Cell::new(SearchEnd::Done);
-        let answer = search(Some(&|expanded| {
+        let keep_searching: &dyn Fn(u32) -> bool = &|expanded| {
             let made_so_far = search_steps() - base + u64::from(expanded);
             made[index].store(made_so_far, Ordering::Relaxed);
             if past_cut(&made[start..index], budget) {
@@ -1961,14 +2063,17 @@ fn execute_searches<B: Send>(
                 end.set(SearchEnd::AtLimit);
             }
             end.get() == SearchEnd::Done
-        }));
+        };
+        // A search that neither a limit nor a cut can stop runs as the
+        // Foot's own does.
+        let bounded = limit != u64::MAX || budget != u64::MAX;
+        let answer = search_path(id, request, bounded.then_some(keep_searching));
         let steps = search_steps() - base;
-        // A redirected re-path's own search counts toward no budget.
-        let counted = redirected_at.map_or(steps, |at| at - base);
-        made[index].store(counted, Ordering::Relaxed);
-        Some((answer, counted, end.get(), steps))
+        made[index].store(steps, Ordering::Relaxed);
+        Some((answer, steps, end.get()))
     };
-    let order = search_order(turn.len(), repaths);
+    let trips: Vec<u16> = fresh.iter().map(|facts| facts.trip).collect();
+    let order = search_order(turn.len(), repaths, &trips, bounds.fresh_floor);
     let (mut searched, beside) = crate::sim::parallel::map_in_order_then_filter_map_indices(
         &order,
         |_, &index| search_one(index, &turn[index]),
@@ -1981,43 +2086,56 @@ fn execute_searches<B: Send>(
     }
     // Expansions the pass actually made, counted before the cut drops the
     // answers past the budget: that work was still done.
-    let expanded: u64 = searched.iter().flatten().map(|entry| entry.3).sum();
-    let largest = searched.iter().flatten().map(|entry| entry.3).max();
-    // Each turn's cut, which depends on its re-paths' expansions alone: in
-    // turn order a re-path is answered while the ones before it stay
-    // under the budget.
-    let mut repaths_made = [0; 2];
-    let mut start = 0;
-    for ((turn_made, count), budget) in repaths_made.iter_mut().zip(repaths).zip(bounds.pass) {
-        let end = start + count;
-        *turn_made = made[start..end]
+    let expanded: u64 = searched.iter().flatten().map(|entry| entry.1).sum();
+    let largest = searched.iter().flatten().map(|entry| entry.1).max();
+    // Each lane's cut, which depends on its searches' expansions alone: in
+    // turn order a search is answered while the ones before it stay under
+    // the budget, and one within the fresh floor always is.
+    let mut lanes_made = [0; LANES];
+    for (lane, lane_made) in lanes_made.iter_mut().enumerate() {
+        let (start, end) = (starts[lane], starts[lane + 1]);
+        *lane_made = made[start..end]
             .iter()
             .map(|made| made.load(Ordering::Relaxed))
             .sum();
         let mut steps = 0;
-        for &index in &result_index[start..end] {
+        for (position, &index) in result_index[start..end].iter().enumerate() {
             let searched = &mut searched[index];
-            if steps < budget {
-                let &(_, made, how, _) = searched
+            if steps < bounds.budget(lane, position) {
+                let &(_, made, how) = searched
                     .as_ref()
-                    .expect("a re-path before the cut was searched");
+                    .expect("a search before the cut was searched");
                 assert_ne!(
                     how,
                     SearchEnd::PastCut,
-                    "a re-path before the cut searched to its end or its limit"
+                    "a search before the cut searched to its end or its limit"
                 );
                 steps += made;
             } else {
                 *searched = None;
             }
         }
-        start = end;
     }
+    // A search stopped at its limit with a route answers with it. Without
+    // one, a re-path ends with no answer, and a fresh request is left to
+    // its Foot's own search, which nothing limits.
+    let mut limits = LimitCounts::default();
     let turns = result_index
         .into_iter()
-        .map(|index| match searched[index].take() {
+        .enumerate()
+        .map(|(index, result)| match searched[result].take() {
             None => Turn::OverBudget,
-            Some((_, _, SearchEnd::AtLimit, _)) => Turn::Capped,
+            Some((Some(answer), _, SearchEnd::AtLimit)) => {
+                limits.partial += 1;
+                Turn::Searched(Some(answer))
+            }
+            Some((None, _, SearchEnd::AtLimit)) => match lane_of(index) {
+                FRESH => {
+                    limits.handed_back += 1;
+                    Turn::Searched(None)
+                }
+                lane => Turn::Capped { restart: lane == 0 },
+            },
             Some((answer, ..)) => Turn::Searched(answer),
         })
         .collect();
@@ -2025,28 +2143,26 @@ fn execute_searches<B: Send>(
         PathAnswers {
             turns,
             expanded,
-            repaths_made,
+            repaths_made: [lanes_made[0], lanes_made[1]],
             largest_search: largest.unwrap_or(0),
+            limits,
         },
         beside,
     )
 }
 
-/// `id`'s search as its `request`'s Find_Path would run it now, without
-/// effects, toward the redirect's cell if Find_Path redirects, reading the
-/// batch's kept entry `facts`; `None` when it has nothing to answer, leaves
-/// the redirect to the Foot or `keep_searching` stopped it. A redirected
-/// search runs past `keep_searching`, as the Foot's own search ran before
-/// the batch searched redirects, and `redirected_at` takes
-/// [`search_steps`] as it starts, so its pass counts toward a re-path
-/// budget only the expansions before it.
+/// `id`'s search as its `request`'s path request would run it now, without
+/// effects, toward the redirect's cell if the request redirects, reading
+/// the batch's kept entry `facts`; `None` when it has nothing to answer,
+/// leaves the redirect to the Foot or `keep_searching` stopped it with no
+/// route. `keep_searching` bounds a redirect's search as any other, so
+/// every expansion counts toward the request's limit and its lane's budget.
 fn batched_search(
     reads: &SearchInputs<'_>,
     id: u64,
     request: WaitingRequest,
     group: GroupRoute,
     keep_searching: Option<&dyn Fn(u32) -> bool>,
-    redirected_at: &mut Option<u64>,
 ) -> Option<BatchedSearch> {
     let &SearchInputs {
         playfield_bounds,
@@ -2091,7 +2207,8 @@ fn batched_search(
         object_placement_scope_depth,
         occupancy,
         raw_occupation,
-        entities, slave_managers,
+        entities,
+        slave_managers,
         interner,
         terrain_objects,
         session,
@@ -2138,15 +2255,13 @@ fn batched_search(
     let goal = match redirect {
         None => request.destination,
         Some((0, 0)) => return None,
-        Some(_) if search_reads(actor, entities.mission_at(actor_slot), interner, rules)?.nav_com => {
+        Some(_)
+            if search_reads(actor, entities.mission_at(actor_slot), interner, rules)?.nav_com =>
+        {
             return None;
         }
-        Some(near) => {
-            *redirected_at = Some(search_steps());
-            DriveCoord::from(cell_center(near.into(), 0))
-        }
+        Some(near) => DriveCoord::from(cell_center(near.into(), 0)),
     };
-    let keep_searching = keep_searching.filter(|_| redirected_at.is_none());
     let threat_memo = zone_grid.and_then(|zones| {
         let coeff = foot_path_threat_coefficient(entities, teams, id);
         if !crate::sim::pathfinding::zone_hierarchy::is_active_threat_coefficient(coeff) {
@@ -2156,7 +2271,12 @@ fn batched_search(
         let threat_gen = houses
             .get(&owner)
             .map_or(0, |h| h.spatial_threat_generation());
-        let key = (owner, threat_gen, request.snapshot().movement_zone, coeff.bits());
+        let key = (
+            owner,
+            threat_gen,
+            request.snapshot().movement_zone,
+            coeff.bits(),
+        );
         threat_memos.get_prepared(zones.hierarchy_generation(), &key)
     });
     let (found, read_own_cell, files) = foot_core_search(
@@ -2164,7 +2284,8 @@ fn batched_search(
         object_placement_scope_depth,
         occupancy,
         raw_occupation,
-        entities, slave_managers,
+        entities,
+        slave_managers,
         interner,
         terrain_objects,
         session,

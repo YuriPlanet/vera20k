@@ -3,9 +3,9 @@
 //! Extracted from pathfinding.rs to stay under the 400-line limit.
 
 use super::*;
-use crate::sim::sim_geo::MovementLayer;
 use crate::sim::pathfinding::zone_hierarchy::{MarkedZones, ZoneLevelGraph, ZoneRecord};
 use crate::sim::pathfinding::zone_map::ZoneId;
+use crate::sim::sim_geo::MovementLayer;
 
 /// An expansion's cheapest child is held out of the open list; on a tie the
 /// open list's root is expanded first and the held child takes its place
