@@ -647,7 +647,7 @@ fn phobos_fire_once_reset_flag_survives_an_unchanged_null_assignment() {
     actor.mission_leaf.set_foot_firing_sequence(5);
     actor
         .mission_leaf
-        .set_infantry_skip_target_change_reset_sequence(true);
+        .arm_infantry_skip_target_change_reset_sequence();
     sim.entities_mut_for_test()
         .insert_with_hot_for_test(actor, actor_hot);
     sim.entities_mut_for_test()

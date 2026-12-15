@@ -6026,7 +6026,7 @@ mod tests {
         entity.set_charge_turret_state_for_test(42, CdTimer::started(10, 15));
         entity
             .mission_leaf
-            .set_infantry_skip_target_change_reset_sequence(true);
+            .arm_infantry_skip_target_change_reset_sequence();
 
         let previous = previous_layout(PHOBOS_DROP_POD).expect("the drop-pod writer");
         let old = save_codec::serialize_previous(&entity, &previous).unwrap();

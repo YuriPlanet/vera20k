@@ -270,9 +270,15 @@ impl MissionLeafState {
     /// Phobos `InfantryExt::SkipTargetChangeResetSequence`, reachable from
     /// the `FireOnce.ResetSequence=no` FireAt hook before the receiver's next
     /// null-target assignment. Other categories ignore it.
-    pub fn set_infantry_skip_target_change_reset_sequence(&mut self, value: bool) {
+    pub fn arm_infantry_skip_target_change_reset_sequence(&mut self) {
         if let Self::Infantry(leaf) = self {
-            leaf.set_skip_target_change_reset_sequence(value);
+            leaf.arm_skip_target_change_reset_sequence();
+        }
+    }
+
+    pub fn consume_infantry_skip_target_change_reset_sequence(&mut self) {
+        if let Self::Infantry(leaf) = self {
+            leaf.consume_skip_target_change_reset_sequence();
         }
     }
 
@@ -517,8 +523,12 @@ impl InfantryMissionLeaf {
         self.skip_target_change_reset_sequence
     }
 
-    pub fn set_skip_target_change_reset_sequence(&mut self, value: bool) {
-        self.skip_target_change_reset_sequence = value;
+    pub fn arm_skip_target_change_reset_sequence(&mut self) {
+        self.skip_target_change_reset_sequence = true;
+    }
+
+    pub fn consume_skip_target_change_reset_sequence(&mut self) {
+        self.skip_target_change_reset_sequence = false;
     }
 
     pub const fn firing_sequence_latch(&self) -> u8 {

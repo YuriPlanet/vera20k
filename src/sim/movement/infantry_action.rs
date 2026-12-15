@@ -2162,7 +2162,7 @@ pub(crate) fn infantry_target_change_action(
         receiver.mission_leaf.set_foot_firing_sequence(0);
         receiver
             .mission_leaf
-            .set_infantry_skip_target_change_reset_sequence(false);
+            .consume_infantry_skip_target_change_reset_sequence();
         return false;
     }
     let requested = if deploy_action(doing) {

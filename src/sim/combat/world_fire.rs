@@ -4566,7 +4566,7 @@ fn fireat_tail(
             {
                 firer
                     .mission_leaf
-                    .set_infantry_skip_target_change_reset_sequence(true);
+                    .arm_infantry_skip_target_change_reset_sequence();
             }
             let playfield_bounds = world.playfield_bounds();
             world.team_script_vm.team_fire_once_complete(
