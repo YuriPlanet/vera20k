@@ -53,13 +53,21 @@ throws only the remainder.
 **one** pass over the list; `no` restarts at index 0 until the budget is spent,
 which is the stock cycling.
 
+Phobos' metallic arm runs only when `[General] MetallicDebris=` holds at least
+one entry: an empty list throws nothing and draws nothing, where stock still
+spends one draw per surviving piece and drops the out-of-range index. A techno
+that dies inside its transport skips the block whole (`pThis->Transporter`):
+no pieces and no draws.
+
 ## Trailer cadence
 
 `Trailer.SpawnDelay` is the number of game frames between `TrailerAnim=`
 spawns. Phobos keeps a per-piece timer that starts expired, so the first flight
 tick spawns the trailer and each later one lands `Trailer.SpawnDelay` ticks
 after the previous. The default 2 reproduces the stock every-other-tick
-cadence; 1 spawns it every tick, and a non-positive value reads as 1.
+cadence; 1 spawns it every tick, and a non-positive value reads as 1. The
+trailer is created as `GameCreate<AnimClass>(..., 1, 1)` — delay 1 — with the
+piece's owner house.
 
 `TrailerAnim` itself is the stock key: no retail `[VoxelAnims]` section authors
 it, so a stock game spawns nothing.
@@ -70,16 +78,22 @@ A piece that comes down on water below the deck plays a wake and then a splash,
 both at the piece's own coordinate with no height adjustment. Three keys change
 that:
 
-- `WakeAnim=` lists the wake candidates. Any authored entry plays a random one
+- `WakeAnim=` lists the wake candidates. A random entry plays
   (`RandomRanged(0, len - 1)`; a single entry costs no draw), meteors included.
-  An unauthored list keeps the stock rule: `[General] Wake=` for a non-meteor,
-  nothing for a meteor.
-- `SplashAnims=` replaces `[CombatDamage] SplashList=` as the splash source. The
-  pick is the first entry on water and the last for a meteor, so a stock list
-  keeps its old choice. `SplashAnims.PickRandom=yes` draws over whichever list
-  applies — the type's own, or the `SplashList` fallback.
+  A name with no `[AnimTypes]` entry is dropped at load, so the draw runs only
+  over the names that resolved. An empty list keeps the stock rule:
+  `[General] Wake=` for a non-meteor, nothing for a meteor.
+- `SplashAnims=` replaces `[CombatDamage] SplashList=` as the splash source:
+  authoring the key — even as an empty list — replaces the fallback whole (an
+  empty list plays nothing), and only an absent key falls back. The pick is the
+  first entry on water and the last for a meteor, counted over the resolved
+  names. `SplashAnims.PickRandom=yes` draws over the list that applies.
 - `ExplodeOnWater=yes` skips the wake and the splash. The piece runs its dry
   expiry instead: the warhead, then `ExpireAnim=`, at the same coordinate.
+
+The wake, the splash and `ExpireAnim=` are all created with the piece's owner
+house (Phobos' `SetAnimOwnerHouseKind`), so a remapped animation takes its
+house's colours.
 
 `none` and `<none>` tokens are dropped, so a list written as `WakeAnim=none`
 is empty and keeps the stock fallback; an absent key leaves the list empty too.

@@ -611,6 +611,9 @@ pub struct DebrisTypeData<'a> {
     /// The Phobos switch: with it on, the typed block is `0x702299`'s
     /// replacement (`src/Misc/Hooks.BugFixes.cpp`), not the stock selector.
     pub phobos: bool,
+    /// Phobos `0x702299`'s first line (`Hooks.BugFixes.cpp:149`): a techno
+    /// still held by a transport skips the whole block, RNG included.
+    pub transported: bool,
     /// `+0x5C4` vector, count at `+0x5D4`.
     pub debris_anim_count: usize,
     /// `RulesClass+0x14C`.
@@ -694,53 +697,24 @@ pub(crate) fn throw_typed_debris(
     Ok(budget)
 }
 
-/// Phobos `VoxelAnimTypeExt::WakeAnim` (`WakeAnim=`, list) through
-/// `AnimExt::CreateRandomAnim`: any authored entry plays a `RandomRanged(0,
-/// len - 1)` draw, meteors included. Only the stock `[General] Wake=` fallback
-/// is skipped for a meteor.
-pub(crate) fn pick_water_wake<'a>(
-    wake_anims: &'a [String],
-    general_wake: &'a str,
-    rng: &mut SimRng,
-) -> &'a str {
-    match wake_anims {
-        [] => general_wake,
-        [only] => only.as_str(),
-        many => {
-            let index = rng.next_range_i32_inclusive(0, many.len() as i32 - 1) as usize;
-            many.get(index).map(String::as_str).unwrap_or(general_wake)
-        }
-    }
-}
-
-/// Phobos `VoxelAnimTypeExt::SplashAnims` over `SplashAnims.PickRandom=`
-/// (`AnimExt::HandleDebrisImpact`): the type's list replaces
-/// `[CombatDamage] SplashList=` whole, and one entry plays — a random index
-/// under `PickRandom=yes` (no draw for a one-entry list), otherwise index 0 on
-/// water and the last entry for a meteor.
-pub(crate) fn pick_water_splash<'a>(
-    splash_anims: &'a [String],
+/// Phobos `AnimExt::HandleDebrisImpact`'s splash index rule, applied to
+/// whichever list the type or the `[CombatDamage] SplashList=` fallback
+/// supplies: `SplashAnims.PickRandom=yes` draws `RandomRanged(0, len - 1)`,
+/// otherwise water plays index 0 and a meteor the last entry. Stock
+/// `0x74A035..099` and `0x74A13E..1C0` use the same two positions.
+pub(crate) fn pick_anim_index(
+    len: usize,
     pick_random: bool,
-    splash_list: &'a [String],
-    is_meteor: bool,
+    prefer_last: bool,
     rng: &mut SimRng,
-) -> Option<&'a str> {
-    let list = if splash_anims.is_empty() {
-        splash_list
-    } else {
-        splash_anims
-    };
-    if list.is_empty() {
+) -> Option<usize> {
+    if len == 0 {
         return None;
     }
-    let index = if pick_random {
-        rng.next_range_i32_inclusive(0, list.len() as i32 - 1) as usize
-    } else if is_meteor {
-        list.len() - 1
-    } else {
-        0
-    };
-    list.get(index).map(String::as_str)
+    if pick_random {
+        return Some(rng.next_range_i32_inclusive(0, len as i32 - 1) as usize);
+    }
+    Some(if prefer_last { len - 1 } else { 0 })
 }
 
 /// `0x702299`'s replacement (`src/Misc/Hooks.BugFixes.cpp`): Phobos owns the
@@ -764,7 +738,17 @@ pub(crate) fn throw_typed_debris_phobos(
         return Ok(budget);
     }
     let mut index = 0usize;
+    let mut iterations = 0u32;
     while budget > 0 {
+        // Phobos' block is `while (true)` over `RandomRanged(min, max(max, 1))`
+        // with no ceiling, so a list whose entries can all draw 0 spins there.
+        // VERA keeps its recovery bound: an authored `DebrisMaximums` entry of
+        // 0 or less still draws over `0..=1`, so this only stops a stream that
+        // would never drain.
+        iterations += 1;
+        if iterations >= DEBRIS_LOOP_ITERATION_CEILING {
+            break;
+        }
         let maximum = maximums[index].max(1);
         let minimum = match minimums.len() {
             0 => 0,
@@ -905,6 +889,12 @@ pub fn throw_death_debris(
     owner_house: Option<InternedId>,
     host: &mut impl VoxelDebrisHost,
 ) -> Result<(), NativeX87Error> {
+    // Phobos `Hooks.BugFixes.cpp:149`: `if (pThis->Transporter) return
+    // SkipGameCode;` — a techno still inside its transport reaches nothing
+    // below, so it neither throws debris nor advances the shared stream.
+    if data.phobos && data.transported {
+        return Ok(());
+    }
     // `Random__RandomRanged` sorts reversed bounds and consumes no draw when
     // they coincide; `next_range_i32_inclusive` models that helper directly.
     // The signed form is what native computes: `DEC EDI` at `0x007022AD` puts
@@ -972,6 +962,12 @@ pub fn throw_death_debris(
         // `0x00702560 MOV EDX,[ECX + EAX*4]`, which is why the caller resolves
         // the name with `.get()` and drops the row rather than inventing one.
         // Native ReadString128 retains15 stock entries, including unread D.
+        // Phobos' replacement walks `maxMetallicIndex >= 0` instead, so an
+        // empty or wholly unresolved `MetallicDebris=` neither throws nor
+        // draws there.
+        if data.phobos && data.metallic_debris_count == 0 {
+            return Ok(());
+        }
         throw_shp_debris(
             budget,
             ShpDebrisSource::RulesMetallicDebris,
@@ -1015,6 +1011,7 @@ mod tests {
             debris_minimums: &[],
             debris_types_limit: None,
             phobos: false,
+            transported: false,
             debris_anim_count,
             metallic_debris_count,
         }
@@ -1036,6 +1033,7 @@ mod tests {
             debris_minimums,
             debris_types_limit,
             phobos: true,
+            transported: false,
             debris_anim_count: 0,
             metallic_debris_count: 0,
         }
@@ -1443,58 +1441,53 @@ mod tests {
         }
     }
 
-    /// Phobos `WakeAnim=`: the stock `[General] Wake=` until a list is
-    /// authored, then the authored entry.
+    /// Phobos `HandleDebrisImpact`'s splash index over whichever resolved list
+    /// plays: only `SplashAnims.PickRandom=yes` draws, water takes index 0 and
+    /// a meteor the last entry, and an empty list plays nothing.
     #[test]
-    fn phobos_wake_anim_falls_back_to_the_general_wake() {
-        let mut rng = SimRng::new(3);
-        let empty: Vec<String> = Vec::new();
-        assert_eq!(pick_water_wake(&empty, "WAKE1", &mut rng), "WAKE1");
+    fn phobos_splash_index_draws_only_under_pick_random() {
+        let mut rng = SimRng::new(5);
+        assert_eq!(pick_anim_index(0, false, false, &mut rng), None);
+        assert_eq!(pick_anim_index(2, false, false, &mut rng), Some(0));
+        assert_eq!(pick_anim_index(3, false, true, &mut rng), Some(2));
+        assert_eq!(
+            rng.logical_view(),
+            SimRng::new(5).logical_view(),
+            "neither the water nor the meteor position draws"
+        );
 
-        let single = ["W1".to_owned()];
-        assert_eq!(pick_water_wake(&single, "WAKE1", &mut rng), "W1");
-
-        let many = ["W1".to_owned(), "W2".to_owned()];
-        let picked = pick_water_wake(&many, "WAKE1", &mut rng).to_owned();
-        assert!(many.contains(&picked));
+        let picks: Vec<usize> = (0..32)
+            .map(|_| pick_anim_index(2, true, false, &mut rng).expect("two entries"))
+            .collect();
+        assert!(
+            picks.contains(&0) && picks.contains(&1),
+            "PickRandom=yes draws over both entries: {picks:?}"
+        );
     }
 
-    /// Phobos `SplashAnims=`/`SplashAnims.PickRandom=`: an authored list plays its
-    /// first entry on water and its last for a meteor, and `PickRandom=yes`
-    /// draws over whichever list the type or the fallback supplies.
+    /// Phobos' `maxMetallicIndex >= 0` gate: an empty `MetallicDebris=` list
+    /// neither throws nor draws, where stock still spends the budget.
     #[test]
-    fn phobos_splash_anims_keep_the_stock_pick_until_a_list_is_authored() {
-        let stock = ["S1".to_owned(), "S2".to_owned()];
-        let empty: Vec<String> = Vec::new();
+    fn phobos_skips_an_empty_metallic_list_without_a_draw() {
+        let input = phobos_data(5, 4, &[], &[], &[], None);
         let mut rng = SimRng::new(5);
-        assert_eq!(
-            pick_water_splash(&empty, false, &stock, false, &mut rng),
-            Some("S1")
-        );
-        assert_eq!(
-            pick_water_splash(&empty, false, &stock, true, &mut rng),
-            Some("S2")
-        );
+        assert!(throw(&input, &mut rng).is_empty());
+        // Only the pool draw `RandomRanged(4, 5)` remains; the spent pool would
+        // otherwise buy four `RulesMetallicDebris` picks over an empty list.
+        let mut expected = SimRng::new(5);
+        let _ = expected.next_range_i32_inclusive(4, 5);
+        assert_eq!(rng.logical_view(), expected.logical_view());
+    }
 
-        let authored = ["A1".to_owned(), "A2".to_owned(), "A3".to_owned()];
-        assert_eq!(
-            pick_water_splash(&authored, false, &stock, false, &mut rng),
-            Some("A1"),
-            "water plays index 0"
-        );
-        assert_eq!(
-            pick_water_splash(&authored, false, &stock, true, &mut rng),
-            Some("A3"),
-            "a meteor plays the last entry"
-        );
-        for _ in 0..16 {
-            let picked = pick_water_splash(&authored, true, &stock, false, &mut rng);
-            assert!(authored.iter().any(|name| Some(name.as_str()) == picked));
-        }
-        // `PickRandom` also draws over the fallback list.
-        for _ in 0..16 {
-            let picked = pick_water_splash(&empty, true, &stock, false, &mut rng);
-            assert!(stock.iter().any(|name| Some(name.as_str()) == picked));
-        }
+    /// Phobos `0x702299`'s `pThis->Transporter` gate: a techno still inside a
+    /// transport reaches nothing, so the block costs no draw.
+    #[test]
+    fn phobos_skips_a_transported_death_without_a_draw() {
+        let types = [Some(VoxelAnimTypeId(0))];
+        let mut input = phobos_data(3, 3, &types, &[10], &[], Some(true));
+        input.transported = true;
+        let mut rng = SimRng::new(9);
+        assert!(throw(&input, &mut rng).is_empty());
+        assert_eq!(rng.logical_view(), SimRng::new(9).logical_view());
     }
 }

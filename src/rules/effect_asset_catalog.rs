@@ -565,7 +565,8 @@ pub fn anim_class_roots(rules: &RuleSet) -> Vec<String> {
     // Phobos `VoxelAnimTypeExt::WakeAnim`/`SplashAnims`: a water landing may
     // construct one of these instead of the two stock lists.
     for kind in rules.voxel_anim_types_iter() {
-        for name in kind.wake_anims.iter().chain(kind.splash_anims.iter()) {
+        let authored = kind.splash_anims.iter().flatten();
+        for name in kind.wake_anims.iter().chain(authored) {
             insert(name);
         }
     }

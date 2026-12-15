@@ -123,6 +123,7 @@ fn debris_pieces_construct_between_picks_as_the_original() {
             glam::IVec3::new(at(0), at(1), at(2)),
             &mut voxels,
             &mut effects,
+            false,
         );
         assert_eq!(
             sim.scenario_rng.native_state_hex(),

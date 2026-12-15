@@ -323,6 +323,7 @@ fn delete_passenger(
                 call_follow_ups.push(CallFollowUp::SpawnOwnedAnim {
                     type_name,
                     coord: location,
+                    delay: 0,
                     owner_house: owner,
                     owner_object: Some(transport),
                     invoker: Some(transport),

@@ -188,13 +188,13 @@ impl Simulation {
             // membership byte, which `ObjectClass::Conceal`
             // (`sim::world::lifecycle`) clears, and the visit itself may kill
             // the object.
-            let visitable = self
-                .substrate
-                .entities
-                .get_with_status(id)
-                .is_some_and(|(entity, status)| {
-                    status.is_object_alive() && !entity.seldom.in_logic_vector.is_member()
-                });
+            let visitable =
+                self.substrate
+                    .entities
+                    .get_with_status(id)
+                    .is_some_and(|(entity, status)| {
+                        status.is_object_alive() && !entity.seldom.in_logic_vector.is_member()
+                    });
             if visitable {
                 self.check_auto_death(id, rules);
                 self.apply_call_follow_ups(rules, effects);
@@ -528,6 +528,7 @@ fn vanish_self(
                 y: coords.y,
                 z: coords.z,
             },
+            delay: 0,
             owner_house: owner,
             owner_object: None,
             invoker: Some(id),

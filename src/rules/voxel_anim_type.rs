@@ -138,11 +138,13 @@ pub struct VoxelAnimType {
     /// meteor, as in stock.
     #[serde(default)]
     pub wake_anims: Vec<String>,
-    /// Phobos `VoxelAnimTypeExt::SplashAnims` (`SplashAnims=`, list). Empty
-    /// follows `[CombatDamage] SplashList=`. The pick is the first entry on
-    /// water and the last for a meteor.
+    /// Phobos `VoxelAnimTypeExt::SplashAnims` (`SplashAnims=`,
+    /// `NullableVector`): `None` when the key is absent, so
+    /// `[CombatDamage] SplashList=` still supplies the splash; `Some` —
+    /// including an authored empty list — replaces that fallback whole. The
+    /// pick is the first entry on water and the last for a meteor.
     #[serde(default)]
-    pub splash_anims: Vec<String>,
+    pub splash_anims: Option<Vec<String>>,
     /// Phobos `VoxelAnimTypeExt::SplashAnims_PickRandom`
     /// (`SplashAnims.PickRandom=`, default false): draw a random entry of the
     /// effective splash list instead of the first/last pick.
@@ -197,7 +199,7 @@ impl VoxelAnimType {
             explode_on_water: false,
             warhead_detonate: false,
             wake_anims: Vec::new(),
-            splash_anims: Vec::new(),
+            splash_anims: None,
             splash_anims_pick_random: false,
             share_body_data: false,
             share_turret_data: false,
@@ -268,7 +270,7 @@ impl VoxelAnimType {
             out.warhead_detonate = section
                 .read_phobos_nullable_bool("Warhead.Detonate", None)
                 .unwrap_or(false);
-            out.wake_anims = read_anim_name_list(section, "WakeAnim");
+            out.wake_anims = read_anim_name_list(section, "WakeAnim").unwrap_or_default();
             out.splash_anims = read_anim_name_list(section, "SplashAnims");
             out.splash_anims_pick_random = section
                 .read_phobos_nullable_bool("SplashAnims.PickRandom", None)
@@ -304,17 +306,14 @@ fn default_trailer_spawn_delay() -> i32 {
 /// Phobos `ValueableVector<AnimTypeClass*>` over its comma-only `strtok_s`:
 /// an absent or empty value leaves the list empty, and every token that is not
 /// a none marker is kept for the anim lookup.
-fn read_anim_name_list(section: &IniSection, key: &str) -> Vec<String> {
-    section
-        .read_list(key, 0x800)
-        .map(|tokens| {
-            tokens
-                .into_iter()
-                .filter(|token| !crate::rules::ini_parser::is_native_none_type_name(token))
-                .map(str::to_owned)
-                .collect()
-        })
-        .unwrap_or_default()
+fn read_anim_name_list(section: &IniSection, key: &str) -> Option<Vec<String>> {
+    section.read_list(key, 0x800).map(|tokens| {
+        tokens
+            .into_iter()
+            .filter(|token| !crate::rules::ini_parser::is_native_none_type_name(token))
+            .map(str::to_owned)
+            .collect()
+    })
 }
 
 /// VoxelAnimTypeReadINI74B107..167 runs these reads on every reached body,
@@ -468,7 +467,10 @@ mod tests {
         assert!(vat.explode_on_water);
         assert!(vat.warhead_detonate);
         assert_eq!(vat.wake_anims, ["WAKEA", "WAKEB"]);
-        assert_eq!(vat.splash_anims, ["SPL1", "SPL2"]);
+        assert_eq!(
+            vat.splash_anims.as_deref(),
+            Some(["SPL1".to_owned(), "SPL2".to_owned()].as_slice())
+        );
         assert!(vat.splash_anims_pick_random);
     }
 
@@ -480,13 +482,15 @@ mod tests {
         assert_eq!(vat.trailer_spawn_delay, DEFAULT_TRAILER_SPAWN_DELAY);
         assert!(!vat.explode_on_water);
         assert!(!vat.warhead_detonate);
-        assert!(vat.wake_anims.is_empty() && vat.splash_anims.is_empty());
+        assert!(vat.wake_anims.is_empty() && vat.splash_anims.is_none());
         assert!(!vat.splash_anims_pick_random);
 
-        // A `none` token is not an animation name, so the list stays empty and
-        // the stock fallback keeps running.
+        // A `none` token is not an animation name, so the list stays empty:
+        // `WakeAnim=` falls back to `[General] Wake=`, while an authored
+        // `SplashAnims=` still replaces `SplashList=` with nothing.
         let ini = section("[NONE]\nWakeAnim=none\nSplashAnims=<none>\n");
         let vat = VoxelAnimType::from_ini_section("NONE", ini.section("NONE").unwrap());
-        assert!(vat.wake_anims.is_empty() && vat.splash_anims.is_empty());
+        assert!(vat.wake_anims.is_empty());
+        assert_eq!(vat.splash_anims.as_deref(), Some([].as_slice()));
     }
 }

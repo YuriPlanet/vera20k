@@ -36,9 +36,11 @@ Phobos 开关打开时，整段带类型的碎片逻辑都换成 Phobos 对 `0x7
 
 `DebrisTypes.Limit` 是 Phobos 的 `Nullable<bool>`：键缺失时取 `min(DebrisTypes.Count, DebrisMaximums.Count) > 1`。`yes` 表示对列表只做**一次**遍历就结束；`no` 表示遍历完回到开头，直到总数用尽，也就是原版的循环。
 
+Phobos 的金属碎片分支只在 `[General] MetallicDebris=` 至少有一项时才执行，空列表既不生成碎片也不消耗随机数；原版则照常按 budget 抽取随机数，索引越界后再被丢弃。运输载具里的乘员死亡时，Phobos 也整段跳过（`pThis->Transporter`）：不出碎片、不抽数。
+
 ## 尾迹生成间隔
 
-`Trailer.SpawnDelay` 是两次生成 `TrailerAnim=` 之间相隔的游戏帧。Phobos 为每片碎片维护一个初始即到期的计时器，所以第一次飞行就会生成一次尾迹，之后每隔 `Trailer.SpawnDelay` 帧再生成。默认值 2 就是原版隔帧的节奏；1 表示每帧都生成，非正值按 1 处理。
+`Trailer.SpawnDelay` 是两次生成 `TrailerAnim=` 之间相隔的游戏帧。Phobos 为每片碎片维护一个初始即到期的计时器，所以第一次飞行就会生成一次尾迹，之后每隔 `Trailer.SpawnDelay` 帧再生成。默认值 2 就是原版隔帧的节奏；1 表示每帧都生成，非正值按 1 处理。尾迹动画按 `GameCreate<AnimClass>(..., 1, 1)` 以 delay 1 生成，并带上碎片的所属方。
 
 `TrailerAnim` 本身是原有键：原版没有任何 `[VoxelAnims]` 段写入它，所以原版不会生成尾迹。
 
@@ -46,9 +48,11 @@ Phobos 开关打开时，整段带类型的碎片逻辑都换成 Phobos 对 `0x7
 
 碎片落在低于甲板的水面时会先播放尾迹、再播放水花，两者都用碎片自己的坐标，不做高度偏移。三个键可以改变这一行为：
 
-- `WakeAnim=` 给出尾迹候选列表：写入任意项后随机取一项（`RandomRanged(0, len - 1)`，只有一项时不消耗随机数），流星同样生效。未写入时沿用原版规则：非流星取 `[General] Wake=`，流星不播放。
-- `SplashAnims=` 替代 `[CombatDamage] SplashList=` 作为水花来源。选择规则是水面取第一项、流星取最后一项，所以原版列表的选择不变。`SplashAnims.PickRandom=yes` 时在生效列表（类型自己的，或回退的 `SplashList`）内随机。
+- `WakeAnim=` 给出尾迹候选列表：随机取一项（`RandomRanged(0, len - 1)`，只有一项时不消耗随机数），流星同样生效。没有 `[AnimTypes]` 条目的名字在读表时就丢弃，抽取只在能解析的项之间进行；列表为空时沿用原版规则：非流星取 `[General] Wake=`，流星不播放。
+- `SplashAnims=` 替代 `[CombatDamage] SplashList=` 作为水花来源：写入该键——哪怕是空列表——都会整体取代回退列表（空列表即不播放），只有键缺失才回退。选择规则是水面取第一项、流星取最后一项，同样只在能解析的项之间计数。`SplashAnims.PickRandom=yes` 时在生效列表内随机。
 - `ExplodeOnWater=yes` 完全跳过尾迹与水花，改为执行陆地上的到期流程：先是弹头，再是 `ExpireAnim=`，坐标不变。
+
+尾迹、水花与 `ExpireAnim=` 都以碎片的所属方创建（Phobos 的 `SetAnimOwnerHouseKind`），所以带阵营配色的动画按所属方取色。
 
 `none` 与 `<none>` 这类标记会被丢弃，所以写成 `WakeAnim=none` 的列表为空，仍走原版回退；键缺失时列表同样为空。
 
