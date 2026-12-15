@@ -1514,6 +1514,13 @@ impl BuildAreaProviders {
         }
         let owner_name = interner.resolve(owner);
         let build_off_ally = session.game_options().build_off_ally;
+        // Cache per-owner eligibility (`0 = unknown`, `1 = rejected`, `2 = allowed`)
+        // indexed by `InternedId::index()` so enemy structures skip `entity()` and
+        // string-based alliance checks in O(1).
+        let mut owner_state: Vec<u8> = Vec::new();
+        let owner_idx = owner.index() as usize;
+        owner_state.resize(owner_idx + 1, 0);
+        owner_state[owner_idx] = 2;
         let mut cells = Vec::new();
         for slot in entities.live_slots() {
             if slot.category() != EntityCategory::Structure {
@@ -1523,10 +1530,23 @@ impl BuildAreaProviders {
             if status.is_dying() || status.in_limbo() {
                 continue;
             }
-            if !build_off_ally
-                && slot.owner() != owner
-                && !interner.resolve(slot.owner()).eq_ignore_ascii_case(owner_name)
-            {
+            let ent_owner = slot.owner();
+            let idx = ent_owner.index() as usize;
+            if owner_state.len() <= idx {
+                owner_state.resize(idx + 1, 0);
+            }
+            let state = owner_state[idx];
+            let allowed = if state != 0 {
+                state == 2
+            } else {
+                let ent_name = interner.resolve(ent_owner);
+                let ok = ent_name.eq_ignore_ascii_case(owner_name)
+                    || (build_off_ally
+                        && is_allied_with(alliances.as_map(), ent_name, owner_name));
+                owner_state[idx] = if ok { 2 } else { 1 };
+                ok
+            };
+            if !allowed {
                 continue;
             }
             let Some(e) = slot.entity() else {

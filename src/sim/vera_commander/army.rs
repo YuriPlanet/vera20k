@@ -1777,6 +1777,7 @@ pub(crate) fn think(
         dice,
         &mut reach::Memo::default(),
         None,
+        &mut Dangers::default(),
         log,
     );
 }
@@ -1802,6 +1803,7 @@ pub(crate) fn think_keeping(
     dice: &mut Dice,
     memo: &mut reach::Memo,
     broken_ends: Option<&[reach::Fallen]>,
+    dangers_buf: &mut Dangers,
     log: &mut Vec<String>,
 ) -> reach::Outlook {
     let frame = view.frame;
@@ -1850,10 +1852,12 @@ pub(crate) fn think_keeping(
     } else {
         state.repulses.clear();
     }
-    let dangers = tuning
-        .routes
-        .then(|| Dangers::new(view, memory, profiles, &state.repulses));
-    let dangers = dangers.as_ref();
+    let dangers = if tuning.routes {
+        dangers_buf.rebuild(view, memory, profiles, &state.repulses);
+        Some(&*dangers_buf)
+    } else {
+        None
+    };
     // The enemy groups it sees, followed from think to think.
     if tuning.read_groups || tuning.strike_away || tuning.hunt_exposed {
         state.groups = groups::track(view, profiles, &state.groups);

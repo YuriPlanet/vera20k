@@ -17,7 +17,7 @@
 
 use super::model::{Force, Kind, Part, Profile, Profiles, distance_sq, edge};
 use super::view::{Memory, View};
-use crate::rules::object_type::{FactoryType, ObjectCategory, ObjectType};
+use crate::rules::object_type::{FactoryType, ObjectType};
 use crate::rules::ruleset::RuleSet;
 use crate::rules::vera_ai::BrainTuning;
 use crate::sim::ai_unit_choice::UnitChoiceKind;
@@ -399,7 +399,8 @@ fn unit_weights(situation: &Situation) -> (i128, i128, i128) {
 
 /// One candidate's worth: the army's edge it adds on the fronts, per 1000
 /// credits, `with` being the army with it; where it adds none on any, a
-/// little for its edge over the enemy as one.
+/// little for its edge over the enemy as one (computed lazily only when the
+/// per-front gain is non-positive).
 pub(crate) fn worth(
     with: &Force,
     situation: &Situation,
@@ -408,14 +409,24 @@ pub(crate) fn worth(
     cost: i32,
     profiles: &Profiles,
 ) -> i128 {
-    let now = edges(with, situation, profiles);
+    let front = |enemy: &Force| {
+        if enemy.is_empty() {
+            return 0;
+        }
+        let capped = edge(with, enemy, profiles).clamp(0, EDGE_ENOUGH);
+        if situation.balance {
+            (capped * 1_000_000).isqrt()
+        } else {
+            capped
+        }
+    };
     let (ground_weight, air_weight, static_weight) = unit_weights(situation);
-    let mut gain = ((now.units - base.units) * ground_weight
-        + (now.air - base.air) * air_weight
-        + (now.statics - base.statics) * static_weight)
+    let mut gain = ((front(&situation.enemy_units) - base.units) * ground_weight
+        + (front(&situation.enemy_air) - base.air) * air_weight
+        + (front(&situation.enemy_static) - base.statics) * static_weight)
         / 100;
     if gain <= 0 {
-        gain = (now.whole - base.whole) / 1000;
+        gain = (edge(with, &situation.enemy, profiles) - base.whole) / 1000;
     }
     // Faster units reach fights and targets sooner.
     let speed = i128::from(speed.clamp(3, 12));
@@ -780,21 +791,15 @@ pub(crate) fn plan_with_roster(
         let mut transport = None;
         let mut lift = None;
         let mut mcv = None;
-        for (index, id) in rules.type_array_ids(category).iter().enumerate() {
+        let type_ids = rules.type_array_ids(category);
+        for &(index, type_id, profile_idx) in profiles.production_candidates(kind) {
+            let Some(id) = type_ids.get(index) else {
+                continue;
+            };
             let Some(object) = rules.object_in_category(category, id) else {
                 continue;
             };
-            if category == ObjectCategory::Vehicle
-                && object.naval != (kind == UnitChoiceKind::NavalUnit)
-            {
-                continue;
-            }
-            let Some(type_id) = sim.interner().get(&object.id) else {
-                continue;
-            };
-            let Some(profile) = profiles.get(type_id) else {
-                continue;
-            };
+            let profile = profiles.profile_at(profile_idx);
             if profile.kind == Kind::Engineer {
                 if (situation.wants_engineer || situation.repair_engineer)
                     && engineer.is_none()

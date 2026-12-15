@@ -87,6 +87,7 @@ impl Threat {
 const REPULSE_SPREAD: i32 = 4;
 
 /// The enemy fire the commander knows of, tile by tile.
+#[derive(Default)]
 pub(crate) struct Dangers {
     pub threats: Vec<Threat>,
     /// The map's size in tiles and in cells.
@@ -97,6 +98,8 @@ pub(crate) struct Dangers {
     /// `threats`, `list[start[tile]..start[tile + 1]]`.
     start: Vec<u32>,
     list: Vec<u16>,
+    /// Reusable per-threat reach buffer for [`Self::rebuild`].
+    reaches: Vec<i32>,
 }
 
 impl Dangers {
@@ -108,8 +111,22 @@ impl Dangers {
         profiles: &Profiles,
         repulses: &[Repulse],
     ) -> Self {
-        let mut threats = Vec::new();
-        let mut reaches = Vec::new();
+        let mut dangers = Self::default();
+        dangers.rebuild(view, memory, profiles, repulses);
+        dangers
+    }
+
+    /// Rebuilds the threat grid in place, reusing allocated backing buffers
+    /// across thinks so large maps avoid repeated allocator page clears.
+    pub(crate) fn rebuild(
+        &mut self,
+        view: &View,
+        memory: &Memory,
+        profiles: &Profiles,
+        repulses: &[Repulse],
+    ) {
+        self.threats.clear();
+        self.reaches.clear();
         for object in memory.objects.values() {
             if let Some(profile) = profiles.get(object.type_id)
                 && (profile.kind == Kind::Defense || super::view::is_garrisoned(object, profile))
@@ -122,8 +139,8 @@ impl Dangers {
                     repulse: false,
                     cargo: object.cargo.clone(),
                 };
-                reaches.push(threat.range(profiles) + MARGIN);
-                threats.push(threat);
+                self.reaches.push(threat.range(profiles) + MARGIN);
+                self.threats.push(threat);
             }
         }
         for enemy in &view.seen {
@@ -133,7 +150,7 @@ impl Dangers {
                 && enemy.kind.fights()
                 && !profile.airport_bound
             {
-                threats.push(Threat {
+                self.threats.push(Threat {
                     cell: enemy.cell,
                     type_id: enemy.type_id,
                     hp: enemy.hp,
@@ -141,13 +158,13 @@ impl Dangers {
                     repulse: false,
                     cargo: Vec::new(),
                 });
-                reaches.push(profile.range + MARGIN);
+                self.reaches.push(profile.range + MARGIN);
             }
         }
         for repulse in repulses {
             for &(type_id, hp) in &repulse.enemy {
                 if let Some(profile) = profiles.get(type_id) {
-                    threats.push(Threat {
+                    self.threats.push(Threat {
                         cell: repulse.cell,
                         type_id,
                         hp,
@@ -155,35 +172,46 @@ impl Dangers {
                         repulse: true,
                         cargo: Vec::new(),
                     });
-                    reaches.push(profile.range + MARGIN + REPULSE_SPREAD);
+                    self.reaches.push(profile.range + MARGIN + REPULSE_SPREAD);
                 }
             }
         }
         let cells = (i32::from(view.map_size.0), i32::from(view.map_size.1));
-        Self::cover(threats, &reaches, cells)
+        self.cover_in_place(cells);
     }
 
-    /// The tiles of a map of `cells` that each of `threats` reaches, its
-    /// fire carrying `reaches` cells.
-    fn cover(mut threats: Vec<Threat>, reaches: &[i32], cells: (i32, i32)) -> Self {
-        threats.truncate(usize::from(u16::MAX));
+    /// Builds a fresh `Dangers` from explicit threats and reaches (used by tests).
+    #[cfg(test)]
+    fn cover(threats: Vec<Threat>, reaches: &[i32], cells: (i32, i32)) -> Self {
+        let mut dangers = Self {
+            threats,
+            reaches: reaches.to_vec(),
+            ..Self::default()
+        };
+        dangers.cover_in_place(cells);
+        dangers
+    }
+
+    /// Populates `self.start` and `self.list` in place using a zero-extra-buffer
+    /// two-pass reverse counting scatter, preserving ascending threat-ID order.
+    fn cover_in_place(&mut self, cells: (i32, i32)) {
+        self.threats.truncate(usize::from(u16::MAX));
+        self.reaches.truncate(self.threats.len());
         let width = (cells.0 + TILE - 1) / TILE;
         let height = (cells.1 + TILE - 1) / TILE;
         let tiles = (width.max(0) * height.max(0)) as usize;
-        let mut start = vec![0u32; tiles + 1];
-        if threats.is_empty() || tiles == 0 {
-            return Self {
-                threats,
-                width,
-                height,
-                cells,
-                start,
-                list: Vec::new(),
-            };
+        self.width = width;
+        self.height = height;
+        self.cells = cells;
+        self.start.clear();
+        self.start.resize(tiles + 1, 0);
+        self.list.clear();
+        if self.threats.is_empty() || tiles == 0 {
+            return;
         }
-        // Pass 1: count threats covering each tile.
-        for (index, threat) in threats.iter().enumerate() {
-            let reach = reaches[index];
+        // Pass 1: count threats covering each tile into `start[tile]`.
+        for (index, threat) in self.threats.iter().enumerate() {
+            let reach = self.reaches[index];
             let reach_sq = reach * reach;
             let (cx, cy) = (i32::from(threat.cell.0), i32::from(threat.cell.1));
             let y0 = (cy - reach).max(0) / TILE;
@@ -197,21 +225,26 @@ impl Dangers {
                 for tx in x0..=x1 {
                     let nx = cx.clamp(tx * TILE, tx * TILE + TILE - 1);
                     if (nx - cx) * (nx - cx) + dy_sq <= reach_sq {
-                        start[row + tx as usize + 1] += 1;
+                        self.start[row + tx as usize] += 1;
                     }
                 }
             }
         }
-        for index in 0..tiles {
-            start[index + 1] += start[index];
+        // Inclusive prefix sum: `start[tile]` becomes the exclusive end of tile's slice.
+        let mut acc = 0u32;
+        for slot in &mut self.start[..tiles] {
+            acc += *slot;
+            *slot = acc;
         }
-        let total = start[tiles] as usize;
-        let mut list = vec![0u16; total];
-        let mut write = start[..tiles].to_vec();
-        // Pass 2: scatter threat indices in ascending `index` order, matching
-        // a sort by `(tile, index)` without allocating or sorting `pairs`.
-        for (index, threat) in threats.iter().enumerate() {
-            let reach = reaches[index];
+        self.start[tiles] = acc;
+        let total = acc as usize;
+        self.list.resize(total, 0);
+        // Pass 2: scatter in reverse threat order while decrementing `start[tile]`,
+        // leaving `start[tile]` at the exact slice start and every tile's threat
+        // list sorted in ascending threat-ID order with zero extra allocation.
+        for index in (0..self.threats.len()).rev() {
+            let threat = &self.threats[index];
+            let reach = self.reaches[index];
             let reach_sq = reach * reach;
             let (cx, cy) = (i32::from(threat.cell.0), i32::from(threat.cell.1));
             let y0 = (cy - reach).max(0) / TILE;
@@ -227,20 +260,12 @@ impl Dangers {
                     let nx = cx.clamp(tx * TILE, tx * TILE + TILE - 1);
                     if (nx - cx) * (nx - cx) + dy_sq <= reach_sq {
                         let tile = row + tx as usize;
-                        let pos = write[tile] as usize;
-                        list[pos] = threat_id;
-                        write[tile] = (pos + 1) as u32;
+                        let pos = self.start[tile] - 1;
+                        self.start[tile] = pos;
+                        self.list[pos as usize] = threat_id;
                     }
                 }
             }
-        }
-        Self {
-            threats,
-            width,
-            height,
-            cells,
-            start,
-            list,
         }
     }
 
@@ -550,11 +575,15 @@ struct RouteScratch {
     generation: u32,
     tiles: Vec<TileSlot>,
     node_tile: Vec<u32>,
+    node_xy: Vec<(u16, u16)>,
     node_mask: Vec<u16>,
     node_cost: Vec<i64>,
     node_came: Vec<u32>,
     node_next: Vec<u32>,
-    heap: BinaryHeap<Reverse<(i64, usize, u16, u32)>>,
+    /// Compact 16-byte heap entries `(estimate, packed_tie)` where `packed_tie`
+    /// preserves exact `(tile, mask, node)` tie-breaking:
+    /// `((tile as u64) << 40) | ((mask as u64) << 24) | (node as u64)`.
+    heap: BinaryHeap<Reverse<(i64, u64)>>,
 }
 
 impl RouteScratch {
@@ -570,6 +599,7 @@ impl RouteScratch {
             }
         }
         self.node_tile.clear();
+        self.node_xy.clear();
         self.node_mask.clear();
         self.node_cost.clear();
         self.node_came.clear();
@@ -591,13 +621,18 @@ impl RouteScratch {
     }
 
     #[inline]
-    fn tile_mask(&mut self, tile: usize, generation: u32, ground: &Ground<'_>, width: i32) -> u16 {
+    fn tile_mask_xy(
+        &mut self,
+        tile: usize,
+        x: i32,
+        y: i32,
+        generation: u32,
+        ground: &Ground<'_>,
+    ) -> u16 {
         let slot = self.slot(tile, generation);
         if slot.mask_ready {
             return slot.mask;
         }
-        let x = (tile as i32) % width;
-        let y = (tile as i32) / width;
         let mask = ground.stands_mask(x, y);
         slot.mask = mask;
         slot.mask_ready = true;
@@ -633,7 +668,45 @@ impl RouteScratch {
     }
 
     #[inline]
-    fn get_node(&mut self, tile: usize, mask: u16, generation: u32) -> u32 {
+    fn is_open_xy(
+        &mut self,
+        tile: usize,
+        x: i32,
+        y: i32,
+        generation: u32,
+        ground: &Ground<'_>,
+        start: usize,
+        goal: usize,
+        shun: &[((u16, u16), i32)],
+    ) -> bool {
+        if tile == start || tile == goal {
+            return true;
+        }
+        let slot = self.slot(tile, generation);
+        if slot.open == 0 {
+            let shunned = !shun.is_empty() && {
+                let middle = (x * TILE + TILE / 2, y * TILE + TILE / 2);
+                shun.iter().any(|&(cell, radius)| {
+                    let (sx, sy) = (middle.0 - i32::from(cell.0), middle.1 - i32::from(cell.1));
+                    sx * sx + sy * sy <= radius * radius
+                })
+            };
+            let has_ground = if shunned {
+                false
+            } else {
+                if !slot.mask_ready {
+                    slot.mask = ground.stands_mask(x, y);
+                    slot.mask_ready = true;
+                }
+                slot.mask != 0
+            };
+            slot.open = if has_ground { 1 } else { 2 };
+        }
+        slot.open == 1
+    }
+
+    #[inline]
+    fn get_node(&mut self, tile: usize, x: i32, y: i32, mask: u16, generation: u32) -> u32 {
         let head = self.slot(tile, generation).head;
         let mut cur = head;
         while cur != u32::MAX {
@@ -644,6 +717,7 @@ impl RouteScratch {
         }
         let id = self.node_tile.len() as u32;
         self.node_tile.push(tile as u32);
+        self.node_xy.push((x as u16, y as u16));
         self.node_mask.push(mask);
         self.node_cost.push(i64::MAX);
         self.node_came.push(u32::MAX);
@@ -651,6 +725,12 @@ impl RouteScratch {
         self.tiles[tile].head = id;
         id
     }
+}
+
+#[inline]
+fn pack_heap_tie(tile: usize, mask: u16, node: u32) -> u64 {
+    debug_assert!(tile < (1 << 24) && node < (1 << 24));
+    ((tile as u64) << 40) | (u64::from(mask) << 24) | u64::from(node & 0x00FF_FFFF)
 }
 
 thread_local! {
@@ -708,49 +788,25 @@ pub(crate) fn find_paced(
     let tiles = (width * height) as usize;
     let hp = hp.max(1);
     let tile_frames = tile_frames.max(1);
-    let xy = |tile: usize| ((tile as i32) % width, (tile as i32) / width);
-    let (gx, gy) = xy(goal);
-    let guess = |tile: usize| -> i64 {
-        let (x, y) = xy(tile);
+    let (sx, sy) = ((start as i32) % width, (start as i32) / width);
+    let (gx, gy) = ((goal as i32) % width, (goal as i32) / width);
+    let guess_xy = |x: i32, y: i32| -> i64 {
         let (dx, dy) = (i64::from((x - gx).abs()), i64::from((y - gy).abs()));
         STRAIGHT * dx.max(dy) + (DIAGONAL - STRAIGHT) * dx.min(dy)
     };
+    let has_threats = !dangers.threats.is_empty();
     ROUTE_SCRATCH.with(|cell| {
         let mut scratch = cell.borrow_mut();
         let gen_id = scratch.prepare(tiles);
-        let is_open = |scratch: &mut RouteScratch, tile: usize| -> bool {
-            if tile == start || tile == goal {
-                return true;
-            }
-            let open_state = scratch.slot(tile, gen_id).open;
-            if open_state != 0 {
-                return open_state == 1;
-            }
-            let (x, y) = xy(tile);
-            let middle = (x * TILE + TILE / 2, y * TILE + TILE / 2);
-            let shunned = !shun.is_empty()
-                && shun.iter().any(|&(cell, radius)| {
-                    let (dx, dy) = (middle.0 - i32::from(cell.0), middle.1 - i32::from(cell.1));
-                    dx * dx + dy * dy <= radius * radius
-                });
-            let has_ground = if shunned {
-                false
-            } else {
-                scratch.tile_mask(tile, gen_id, &ground, width) != 0
-            };
-            scratch.tiles[tile].open = if has_ground { 1 } else { 2 };
-            has_ground
-        };
 
         // Determine exact connected cell masks for `start` and `goal` when
         // tracking ground connectivity, so a thin cliff splitting a 4x4 tile
         // cannot be tunneled across.
         let start_mask = if track_cells {
-            let m = scratch.tile_mask(start, gen_id, &ground, width);
+            let m = scratch.tile_mask_xy(start, sx, sy, gen_id, &ground);
             if m == 0 {
                 0
             } else {
-                let (sx, sy) = xy(start);
                 let lx = i32::from(from.0) - sx * TILE;
                 let ly = i32::from(from.1) - sy * TILE;
                 let exact = 1u16 << (ly * TILE + lx);
@@ -771,7 +827,7 @@ pub(crate) fn find_paced(
             u16::MAX
         };
         let goal_target_mask = if track_cells {
-            let m = scratch.tile_mask(goal, gen_id, &ground, width);
+            let m = scratch.tile_mask_xy(goal, gx, gy, gen_id, &ground);
             if m == 0 {
                 0
             } else {
@@ -803,18 +859,25 @@ pub(crate) fn find_paced(
             u16::MAX
         };
 
-        let start_node = scratch.get_node(start, start_mask, gen_id);
+        let start_node = scratch.get_node(start, sx, sy, start_mask, gen_id);
         scratch.node_cost[start_node as usize] = 0;
-        scratch
-            .heap
-            .push(Reverse((guess(start), start, start_mask, start_node)));
+        scratch.heap.push(Reverse((
+            guess_xy(sx, sy),
+            pack_heap_tie(start, start_mask, start_node),
+        )));
         let mut visits = 0usize;
         let mut goal_node: Option<u32> = None;
-        while let Some(Reverse((estimate, tile, cur_mask, node))) = scratch.heap.pop() {
+        while let Some(Reverse((estimate, tie))) = scratch.heap.pop() {
+            let node = (tie & 0x00FF_FFFF) as u32;
+            let (ux, uy) = scratch.node_xy[node as usize];
+            let (x, y) = (i32::from(ux), i32::from(uy));
+            let here = scratch.node_cost[node as usize];
             // A state reached again more cheaply since it was queued.
-            if estimate - guess(tile) > scratch.node_cost[node as usize] {
+            if estimate - guess_xy(x, y) > here {
                 continue;
             }
+            let tile = scratch.node_tile[node as usize] as usize;
+            let cur_mask = scratch.node_mask[node as usize];
             if tile == goal
                 && (!track_cells || goal_target_mask == 0 || (cur_mask & goal_target_mask) != 0)
             {
@@ -825,8 +888,6 @@ pub(crate) fn find_paced(
             if visits > MOST_VISITS {
                 break;
             }
-            let (x, y) = xy(tile);
-            let here = scratch.node_cost[node as usize];
             for (dx, dy) in [
                 (1, 0),
                 (-1, 0),
@@ -842,12 +903,63 @@ pub(crate) fn find_paced(
                     continue;
                 }
                 let next = (ny * width + nx) as usize;
-                if !is_open(&mut scratch, next) {
-                    continue;
-                }
+                // Combined single-slot openness and 4x4 mask lookup.
+                let slot = scratch.slot(next, gen_id);
+                let b_open = if next == start || next == goal {
+                    if track_cells {
+                        if !slot.mask_ready {
+                            slot.mask = ground.stands_mask(nx, ny);
+                            slot.mask_ready = true;
+                        }
+                        slot.mask
+                    } else {
+                        u16::MAX
+                    }
+                } else {
+                    if slot.open == 0 {
+                        let shunned = !shun.is_empty() && {
+                            let middle = (nx * TILE + TILE / 2, ny * TILE + TILE / 2);
+                            shun.iter().any(|&(cell, radius)| {
+                                let (sx, sy) =
+                                    (middle.0 - i32::from(cell.0), middle.1 - i32::from(cell.1));
+                                sx * sx + sy * sy <= radius * radius
+                            })
+                        };
+                        let has_ground = if shunned {
+                            false
+                        } else {
+                            if !slot.mask_ready {
+                                slot.mask = ground.stands_mask(nx, ny);
+                                slot.mask_ready = true;
+                            }
+                            slot.mask != 0
+                        };
+                        slot.open = if has_ground { 1 } else { 2 };
+                    }
+                    if slot.open != 1 {
+                        continue;
+                    }
+                    if track_cells {
+                        if !slot.mask_ready {
+                            slot.mask = ground.stands_mask(nx, ny);
+                            slot.mask_ready = true;
+                        }
+                        slot.mask
+                    } else {
+                        u16::MAX
+                    }
+                };
                 let (next_masks, next_count) = if track_cells {
-                    let b_open = scratch.tile_mask(next, gen_id, &ground, width);
-                    if next == goal && b_open == 0 {
+                    if b_open == u16::MAX {
+                        if cur_mask == u16::MAX
+                            || (tile == start && cur_mask == 0)
+                            || step_seeds(cur_mask, (dx, dy)) != 0
+                        {
+                            ([u16::MAX, 0, 0, 0], 1)
+                        } else {
+                            ([0u16; 4], 0)
+                        }
+                    } else if next == goal && b_open == 0 {
                         // Building footprint covers the entire goal tile: allow
                         // stepping in from any adjacent open tile.
                         ([0u16; 4], 1)
@@ -866,18 +978,24 @@ pub(crate) fn find_paced(
                 }
                 let diagonal = dx != 0 && dy != 0;
                 let step = if diagonal { DIAGONAL } else { STRAIGHT };
-                let lost_next = scratch.lost_on(next, gen_id, dangers, fire, tile_frames, hp);
+                let lost_next = if has_threats {
+                    scratch.lost_on(next, gen_id, dangers, fire, tile_frames, hp)
+                } else {
+                    0
+                };
                 let total = here + step + lost_next * step / STRAIGHT * DEATH / 1000;
+                let h_next = guess_xy(nx, ny);
                 for &next_mask in &next_masks[..next_count] {
-                    let next_node = scratch.get_node(next, next_mask, gen_id);
+                    let next_node = scratch.get_node(next, nx, ny, next_mask, gen_id);
                     if total >= scratch.node_cost[next_node as usize] {
                         continue;
                     }
                     scratch.node_cost[next_node as usize] = total;
                     scratch.node_came[next_node as usize] = node;
-                    scratch
-                        .heap
-                        .push(Reverse((total + guess(next), next, next_mask, next_node)));
+                    scratch.heap.push(Reverse((
+                        total + h_next,
+                        pack_heap_tie(next, next_mask, next_node),
+                    )));
                 }
             }
         }
@@ -917,6 +1035,13 @@ pub(crate) fn find_paced(
         // The turns: from each one, the farthest tile of the path, at most
         // `LONGEST_LEG` on, that a straight line reaches over open, connected
         // tiles no more dangerous than the path's own.
+        let path_xy: Vec<(i32, i32)> = nodes
+            .iter()
+            .map(|&n| {
+                let (ux, uy) = scratch.node_xy[n as usize];
+                (i32::from(ux), i32::from(uy))
+            })
+            .collect();
         let mut turns = Vec::new();
         let mut anchor = 0;
         while anchor + 1 < path.len() {
@@ -924,8 +1049,8 @@ pub(crate) fn find_paced(
             let mut worst = scratch.lost_on(path[anchor + 1], gen_id, dangers, fire, tile_frames, hp);
             for k in anchor + 2..path.len().min(anchor + LONGEST_LEG + 1) {
                 worst = worst.max(scratch.lost_on(path[k], gen_id, dangers, fire, tile_frames, hp));
-                let (ax, ay) = xy(path[anchor]);
-                let (kx, ky) = xy(path[k]);
+                let (ax, ay) = path_xy[anchor];
+                let (kx, ky) = path_xy[k];
                 let steps = (kx - ax).abs().max((ky - ay).abs());
                 let mut clear = true;
                 let mut px = ax;
@@ -936,14 +1061,14 @@ pub(crate) fn find_paced(
                     let ty = ay + (ky - ay) * s / steps;
                     let tile = (ty * width + tx) as usize;
                     if s < steps
-                        && (!is_open(&mut scratch, tile)
+                        && (!scratch.is_open_xy(tile, tx, ty, gen_id, &ground, start, goal, shun)
                             || scratch.lost_on(tile, gen_id, dangers, fire, tile_frames, hp) > worst)
                     {
                         clear = false;
                         break;
                     }
                     if track_cells {
-                        let b_open = scratch.tile_mask(tile, gen_id, &ground, width);
+                        let b_open = scratch.tile_mask_xy(tile, tx, ty, gen_id, &ground);
                         if tile == goal && b_open == 0 {
                             cur_mask = 0;
                         } else if s == 1 && path[anchor] == start && cur_mask == 0 {
@@ -969,7 +1094,7 @@ pub(crate) fn find_paced(
                 }
             }
             anchor = best;
-            let (tx, ty) = xy(path[anchor]);
+            let (tx, ty) = path_xy[anchor];
             turns.push(if path[anchor] == goal {
                 to
             } else {
@@ -979,12 +1104,9 @@ pub(crate) fn find_paced(
         if turns.last() != Some(&to) {
             turns.push(to);
         }
-        let path = path
+        let path = path_xy
             .iter()
-            .map(|&tile| {
-                let (x, y) = xy(tile);
-                ((x * TILE + TILE / 2) as u16, (y * TILE + TILE / 2) as u16)
-            })
+            .map(|&(x, y)| ((x * TILE + TILE / 2) as u16, (y * TILE + TILE / 2) as u16))
             .collect();
         Some(Way {
             turns,

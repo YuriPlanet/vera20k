@@ -116,6 +116,9 @@ pub struct ProfilesCache {
     /// (`SpyWatch=`, [`army::spy_watch::SpyWatchCache`]); a loaded game starts
     /// without it.
     spy_watch: BTreeMap<InternedId, army::spy_watch::SpyWatchCache>,
+    /// Reusable per-house route threat grids (`Dangers`), keeping backing
+    /// tile arrays allocated across thinks; never saved or hashed.
+    dangers: BTreeMap<InternedId, route::Dangers>,
     #[cfg(test)]
     builds: usize,
 }
@@ -316,6 +319,7 @@ pub fn run_vera_commanders(
         memo: army::reach::Memo,
         routes: harvester_route::Routes,
         spy_cache: army::spy_watch::SpyWatchCache,
+        dangers: route::Dangers,
         own_count: usize,
         groups: Vec<Vec<CommandEnvelope>>,
         log: Vec<String>,
@@ -347,6 +351,7 @@ pub fn run_vera_commanders(
         let memo = cache.reach.remove(&owner).unwrap_or_default();
         let routes = cache.routes.remove(&owner).unwrap_or_default();
         let spy_cache = cache.spy_watch.remove(&owner).unwrap_or_default();
+        let dangers = cache.dangers.remove(&owner).unwrap_or_default();
         let own_count = world_index.owner_entity_count(owner);
         let due_order = jobs.len();
         jobs.push(HouseJob {
@@ -361,6 +366,7 @@ pub fn run_vera_commanders(
             memo,
             routes,
             spy_cache,
+            dangers,
             own_count,
             groups: Vec::new(),
             log: Vec::new(),
@@ -394,6 +400,7 @@ pub fn run_vera_commanders(
             &mut job.routes,
             shared_raw_ore,
             &mut job.spy_cache,
+            &mut job.dangers,
             Some(&world_index),
         );
         job.groups = groups;
@@ -415,6 +422,7 @@ pub fn run_vera_commanders(
         cache.reach.insert(job.owner, job.memo);
         cache.routes.insert(job.owner, job.routes);
         cache.spy_watch.insert(job.owner, job.spy_cache);
+        cache.dangers.insert(job.owner, job.dangers);
         job.state.next_think = frame.saturating_add(job.tuning.think_frames.max(1) as u32);
         let wanted = job.state.wanted_building;
         let forgive = frame >= job.state.site_retry_frame;
@@ -776,6 +784,7 @@ fn think_with(
         &mut harvester_route::Routes::default(),
         None,
         &mut army::spy_watch::SpyWatchCache::default(),
+        &mut route::Dangers::default(),
         None,
     );
     report(sim, owner, sim.session().binary_frame(), log);
@@ -814,6 +823,7 @@ fn think_and_route(
         routes,
         None,
         &mut army::spy_watch::SpyWatchCache::default(),
+        &mut route::Dangers::default(),
         None,
     );
     report(sim, owner, sim.session().binary_frame(), log);
@@ -838,6 +848,7 @@ fn think_with_cache(
     routes: &mut harvester_route::Routes,
     shared_raw_ore: Option<(u32, &[harvester_route::RawOre])>,
     spy_cache: &mut army::spy_watch::SpyWatchCache,
+    dangers_buf: &mut route::Dangers,
     world_index: Option<&view::FrameWorldIndex>,
 ) -> (Vec<Vec<CommandEnvelope>>, Vec<String>) {
     let view_opt = match world_index {
@@ -1019,6 +1030,7 @@ fn think_with_cache(
             &mut dice,
             memo,
             broken_ends,
+            dangers_buf,
             &mut log,
         );
         army::spy_watch::post(

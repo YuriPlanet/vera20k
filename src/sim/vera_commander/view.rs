@@ -639,34 +639,81 @@ impl View {
         }
 
         // Pass 2a: collect allied (non-owned) objects in exact slot order.
-        let mut allied_hits: Vec<(u32, AlliedObject)> = Vec::new();
+        // When many allied entities exist (e.g. large team maps), walk live
+        // slots directly in ascending order to avoid sorting; otherwise gather
+        // compact `u32` slot indices and sort before materializing.
         let mut allied_house_count = 0usize;
+        let mut allied_slot_total = 0usize;
         for &other in &index.owners_present {
-            if other == owner || !relations.allied(other) {
-                continue;
+            if other != owner && relations.allied(other) {
+                allied_house_count += 1;
+                allied_slot_total += index.owner_slots(other).len();
             }
-            allied_house_count += 1;
-            for &slot_idx in index.owner_slots(other) {
-                let Some(object) = entities.live_slot(slot_idx as usize) else {
-                    continue;
-                };
-                let Some(entity) = object.entity() else {
-                    continue;
-                };
-                allied_hits.push((
-                    slot_idx,
-                    AlliedObject {
+        }
+        let mut allies = Vec::with_capacity(allied_slot_total);
+        if allied_slot_total > 0 {
+            if allied_house_count > 1 && allied_slot_total * 4 >= entities.slot_count() {
+                for object in entities.live_slots() {
+                    let ent_owner = object.owner();
+                    if ent_owner == owner
+                        || !relations.allied(ent_owner)
+                        || object.status().in_limbo()
+                        || !object.hot().is_alive()
+                    {
+                        continue;
+                    }
+                    let Some(entity) = object.entity() else {
+                        continue;
+                    };
+                    if profiles.get(entity.type_ref()).is_none() {
+                        continue;
+                    }
+                    allies.push(AlliedObject {
                         cell: (entity.position.rx(), entity.position.ry()),
                         category: entity.category(),
                         type_id: entity.type_ref(),
-                    },
-                ));
+                    });
+                }
+            } else if allied_house_count == 1 {
+                for &other in &index.owners_present {
+                    if other == owner || !relations.allied(other) {
+                        continue;
+                    }
+                    for &slot_idx in index.owner_slots(other) {
+                        if let Some(entity) = entities
+                            .live_slot(slot_idx as usize)
+                            .and_then(|object| object.entity())
+                        {
+                            allies.push(AlliedObject {
+                                cell: (entity.position.rx(), entity.position.ry()),
+                                category: entity.category(),
+                                type_id: entity.type_ref(),
+                            });
+                        }
+                    }
+                }
+            } else {
+                let mut allied_slots: Vec<u32> = Vec::with_capacity(allied_slot_total);
+                for &other in &index.owners_present {
+                    if other != owner && relations.allied(other) {
+                        allied_slots.extend_from_slice(index.owner_slots(other));
+                    }
+                }
+                allied_slots.sort_unstable();
+                for slot_idx in allied_slots {
+                    if let Some(entity) = entities
+                        .live_slot(slot_idx as usize)
+                        .and_then(|object| object.entity())
+                    {
+                        allies.push(AlliedObject {
+                            cell: (entity.position.rx(), entity.position.ry()),
+                            category: entity.category(),
+                            type_id: entity.type_ref(),
+                        });
+                    }
+                }
             }
         }
-        if allied_house_count > 1 {
-            allied_hits.sort_unstable_by_key(|&(slot_idx, _)| slot_idx);
-        }
-        let allies: Vec<AlliedObject> = allied_hits.into_iter().map(|(_, obj)| obj).collect();
 
         // Helper for static cell memory check (outside hostile gaps).
         let is_explored = |cell: (u16, u16)| {
@@ -747,64 +794,67 @@ impl View {
         }
 
         // Pass 2e: visible enemy objects. When not using a Spy Satellite and
-        // within the 64x64 bucket mask, visit only spatial buckets covered by
-        // this house's active sight sources, then sort by slot index to match
-        // linear slot order exactly.
-        let mut seen_hits: Vec<(u32, Seen)> = Vec::new();
-        let mut inspect_enemy_slot = |slot_idx: u32| {
-            let Some(object) = entities.live_slot(slot_idx as usize) else {
-                return;
-            };
+        // within the 64x64 bucket mask, gather matching `u32` slot indices from
+        // covered spatial buckets and sort `u32`s before constructing `Seen`
+        // records. Under Spy Satellite or overflow, walk slots in ascending
+        // order directly with zero sorting.
+        let build_seen = |slot_idx: u32| -> Option<Seen> {
+            let object = entities.live_slot(slot_idx as usize)?;
             let ent_owner = object.owner();
-            if ent_owner == owner || !relations.enemy(ent_owner) {
-                return;
-            }
-            let Some(entity) = object.entity() else {
-                return;
-            };
+            let entity = object.entity()?;
             let cell = (entity.position.rx(), entity.position.ry());
-            if !sight.sees(cell) {
-                return;
-            }
             if !crate::sim::commander_bridge::object_visible_on_known_cell(sim, entity, rules, owner)
                 || entity.is_disguised_to(owner, Some(fog), Some(alliances), interner)
             {
-                return;
+                return None;
             }
-            let Some(profile) = profiles.get(entity.type_ref()) else {
-                return;
-            };
+            let profile = profiles.get(entity.type_ref())?;
             let hot = object.hot();
             let status = object.status();
-            seen_hits.push((
-                slot_idx,
-                Seen {
-                    id: entity.stable_id(),
-                    owner: ent_owner,
-                    type_id: entity.type_ref(),
-                    kind: profile.kind,
-                    cell,
-                    hp: hot.health().current(),
-                    on_bridge: status.on_bridge(),
-                    cargo: if profile.occupy_fire && garrisons && profile.show_occupant_pips {
-                        occupants(entities, entity)
-                            .filter_map(|rider| {
-                                let pip = interner.object_type(rider, rules)?.occupy_pip();
-                                profiles.occupant_for_pip(pip)
-                            })
-                            .collect()
-                    } else {
-                        Vec::new()
-                    },
-                    invulnerable: crate::sim::superweapon::invulnerability::is_invulnerable(
-                        entity.invulnerability.as_ref(),
-                        binary_frame,
-                    ),
+            Some(Seen {
+                id: entity.stable_id(),
+                owner: ent_owner,
+                type_id: entity.type_ref(),
+                kind: profile.kind,
+                cell,
+                hp: hot.health().current(),
+                on_bridge: status.on_bridge(),
+                cargo: if profile.occupy_fire && garrisons && profile.show_occupant_pips {
+                    occupants(entities, entity)
+                        .filter_map(|rider| {
+                            let pip = interner.object_type(rider, rules)?.occupy_pip();
+                            profiles.occupant_for_pip(pip)
+                        })
+                        .collect()
+                } else {
+                    Vec::new()
                 },
-            ));
+                invulnerable: crate::sim::superweapon::invulnerability::is_invulnerable(
+                    entity.invulnerability.as_ref(),
+                    binary_frame,
+                ),
+            })
         };
 
+        let mut seen: Vec<Seen> = Vec::new();
         if !sight.satellite && !sight.sources.mask_overflow {
+            let mut seen_slots: Vec<u32> = Vec::new();
+            let mut pick_enemy_slot = |slot_idx: u32| {
+                let Some(object) = entities.live_slot(slot_idx as usize) else {
+                    return;
+                };
+                let ent_owner = object.owner();
+                if ent_owner == owner || !relations.enemy(ent_owner) {
+                    return;
+                }
+                let Some(entity) = object.entity() else {
+                    return;
+                };
+                let cell = (entity.position.rx(), entity.position.ry());
+                if sight.sees(cell) {
+                    seen_slots.push(slot_idx);
+                }
+            };
             for (word_idx, &word_val) in sight.sources.active_buckets.iter().enumerate() {
                 let mut w = word_val;
                 while w != 0 {
@@ -815,23 +865,78 @@ impl View {
                     let by = idx / Sources::MASK_SIDE;
                     if bx < index.bucket_w && by < index.bucket_h {
                         for &slot_idx in index.bucket(bx, by) {
-                            inspect_enemy_slot(slot_idx);
+                            pick_enemy_slot(slot_idx);
                         }
                     }
                 }
             }
             for &slot_idx in &index.overflow_slots {
-                inspect_enemy_slot(slot_idx);
+                pick_enemy_slot(slot_idx);
+            }
+            seen_slots.sort_unstable();
+            seen.reserve(seen_slots.len());
+            for slot_idx in seen_slots {
+                if let Some(hit) = build_seen(slot_idx) {
+                    seen.push(hit);
+                }
             }
         } else {
-            for &enemy in &relations.enemies {
-                for &slot_idx in index.owner_slots(enemy) {
-                    inspect_enemy_slot(slot_idx);
+            let enemy_slot_total: usize = relations
+                .enemies
+                .iter()
+                .map(|&enemy| index.owner_slots(enemy).len())
+                .sum();
+            if relations.enemies.len() > 1 && enemy_slot_total * 4 >= entities.slot_count() {
+                seen.reserve(enemy_slot_total.min(256));
+                for idx in 0..entities.slot_count() {
+                    let Some(object) = entities.live_slot(idx) else {
+                        continue;
+                    };
+                    let ent_owner = object.owner();
+                    if ent_owner == owner
+                        || !relations.enemy(ent_owner)
+                        || object.status().in_limbo()
+                        || !object.hot().is_alive()
+                    {
+                        continue;
+                    }
+                    let Some(entity) = object.entity() else {
+                        continue;
+                    };
+                    let cell = (entity.position.rx(), entity.position.ry());
+                    if sight.sees(cell)
+                        && let Some(hit) = build_seen(idx as u32)
+                    {
+                        seen.push(hit);
+                    }
+                }
+            } else {
+                let mut seen_slots: Vec<u32> = Vec::with_capacity(enemy_slot_total);
+                for &enemy in &relations.enemies {
+                    for &slot_idx in index.owner_slots(enemy) {
+                        let Some(entity) = entities
+                            .live_slot(slot_idx as usize)
+                            .and_then(|object| object.entity())
+                        else {
+                            continue;
+                        };
+                        let cell = (entity.position.rx(), entity.position.ry());
+                        if sight.sees(cell) {
+                            seen_slots.push(slot_idx);
+                        }
+                    }
+                }
+                if relations.enemies.len() > 1 {
+                    seen_slots.sort_unstable();
+                }
+                seen.reserve(seen_slots.len());
+                for slot_idx in seen_slots {
+                    if let Some(hit) = build_seen(slot_idx) {
+                        seen.push(hit);
+                    }
                 }
             }
         }
-        seen_hits.sort_unstable_by_key(|&(slot_idx, _)| slot_idx);
-        let seen: Vec<Seen> = seen_hits.into_iter().map(|(_, s)| s).collect();
 
         let coordinated = house
             .ai_rules(rules)

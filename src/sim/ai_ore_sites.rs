@@ -41,6 +41,10 @@ pub(crate) const MOST_TRIES: usize = 400;
 /// A site is tried only with its middle this near the middle of one of the
 /// house's buildings, as a player may build only next to the base.
 const BUILD_NEAR: i32 = 10;
+/// Precomputed horizontal half-widths for each row `dy` in `-BUILD_NEAR..=BUILD_NEAR`.
+const BUILD_NEAR_HALF: [i32; (BUILD_NEAR * 2 + 1) as usize] = [
+    0, 4, 6, 7, 8, 8, 9, 9, 9, 9, 10, 9, 9, 9, 9, 8, 8, 7, 6, 4, 0,
+];
 /// With `OreWorld::harvest_zones`: the zones of the cells this near the
 /// middle of one of its construction yards are the ones its harvesters
 /// start from.
@@ -214,38 +218,53 @@ impl OreSites {
         let mut value = vec![0i64; cell_count];
         let mut ore_land_sums = vec![0u32; ore_sum_count];
         let mut total_unserved = 0i64;
+        let single_yard = yards.len() == 1;
         for ly in 0..h_usize {
             let y = y0 + ly as i32;
             let uy = y as u16;
             let val_row = ly * w_usize;
             let prev_ore_row = ly * row_stride;
             let cur_ore_row = (ly + 1) * row_stride;
+            if !single_yard
+                && !yards
+                    .iter()
+                    .any(|&((_, yy), _)| (y - yy).abs() <= margin)
+            {
+                ore_land_sums.copy_within(prev_ore_row..prev_ore_row + row_stride, cur_ore_row);
+                continue;
+            }
             let mut row_ore = 0u32;
             for lx in 0..w_usize {
                 let x = x0 + lx as i32;
-                let ux = x as u16;
-                let is_ore = world
-                    .terrain
-                    .cell(ux, uy)
-                    .is_some_and(|cell| cell.land_type == ore_land);
-                if is_ore {
-                    row_ore += 1;
-                    let worth = world
-                        .overlays
-                        .and_then(|grid| {
-                            crate::sim::tiberium::tiberium_cell_view(
-                                grid,
-                                registry,
-                                &world.rules.tiberium_types,
-                                (ux, uy),
-                            )
-                            .ok()
-                            .flatten()
-                        })
-                        .map_or(0, |cell| i64::from(cell.nominal_value.max(0)));
-                    if worth > 0 && !claimed(x, y) && reached(x, y) {
-                        value[val_row + lx] = worth;
-                        total_unserved += worth;
+                let in_yard_box = single_yard
+                    || yards
+                        .iter()
+                        .any(|&((yx, yy), _)| (x - yx).abs() <= margin && (y - yy).abs() <= margin);
+                if in_yard_box {
+                    let ux = x as u16;
+                    let is_ore = world
+                        .terrain
+                        .cell(ux, uy)
+                        .is_some_and(|cell| cell.land_type == ore_land);
+                    if is_ore {
+                        row_ore += 1;
+                        let worth = world
+                            .overlays
+                            .and_then(|grid| {
+                                crate::sim::tiberium::tiberium_cell_view(
+                                    grid,
+                                    registry,
+                                    &world.rules.tiberium_types,
+                                    (ux, uy),
+                                )
+                                .ok()
+                                .flatten()
+                            })
+                            .map_or(0, |cell| i64::from(cell.nominal_value.max(0)));
+                        if worth > 0 && !claimed(x, y) && reached(x, y) {
+                            value[val_row + lx] = worth;
+                            total_unserved += worth;
+                        }
                     }
                 }
                 ore_land_sums[cur_ore_row + lx + 1] =
@@ -345,30 +364,78 @@ impl OreSites {
         let (width, height) = foundation;
         let map_w = i32::from(terrain.width());
         let map_h = i32::from(terrain.height());
-        let near = i64::from(BUILD_NEAR) * i64::from(BUILD_NEAR);
+        let w_usize = self.width as usize;
+        let h_usize = self.height as usize;
+        let near_words = (w_usize * h_usize).div_ceil(64);
+        let mut near_bits = vec![0u64; near_words];
+        for &(bx, by) in &self.buildings {
+            for (idx, &half) in BUILD_NEAR_HALF.iter().enumerate() {
+                let ly = by + (idx as i32 - BUILD_NEAR) - self.y0;
+                if !(0..self.height).contains(&ly) {
+                    continue;
+                }
+                let lx0 = (bx - half - self.x0).max(0) as usize;
+                let lx1 = (bx + half - self.x0).min(self.width - 1);
+                if lx1 < lx0 as i32 {
+                    continue;
+                }
+                let lx1 = lx1 as usize;
+                let row_base = ly as usize * w_usize;
+                let mut bit = row_base + lx0;
+                let end = row_base + lx1;
+                while bit <= end {
+                    let word = bit / 64;
+                    let lo = bit % 64;
+                    let hi = (end - word * 64).min(63);
+                    let span = hi - lo + 1;
+                    let mask = if span == 64 {
+                        u64::MAX
+                    } else {
+                        ((1u64 << span) - 1) << lo
+                    };
+                    near_bits[word] |= mask;
+                    bit = (word + 1) * 64;
+                }
+            }
+        }
         let mut found: Vec<(i64, Candidate)> = Vec::new();
         let multi_yard = self.yards.len() > 1;
         // Flat dedup index over `[x0..x0+width) × [y0..y0+height)` when
         // multiple yards' SITE_REACH boxes can overlap.
         let mut site_idx: Vec<u32> = if multi_yard {
-            vec![u32::MAX; (self.width * self.height) as usize]
+            vec![u32::MAX; w_usize * h_usize]
         } else {
             Vec::new()
         };
         let mut extra_dedup: Vec<((i32, i32), usize)> = Vec::new();
         for &(yard, yard_level) in &self.yards {
             for dy in -SITE_REACH..=SITE_REACH {
+                let cy = yard.1 + dy;
+                let sy = cy - height / 2;
+                if sy < 0 || sy.saturating_add(height) > map_h {
+                    continue;
+                }
+                let ly = cy - self.y0;
+                if !(0..self.height).contains(&ly) {
+                    continue;
+                }
+                let near_row = ly as usize * w_usize;
                 for dx in -SITE_REACH..=SITE_REACH {
-                    let center = (yard.0 + dx, yard.1 + dy);
-                    let site = (center.0 - width / 2, center.1 - height / 2);
-                    if site.0 < 0
-                        || site.1 < 0
-                        || site.0.saturating_add(width) > map_w
-                        || site.1.saturating_add(height) > map_h
-                        || (site.0, site.1) == (0, 0)
-                    {
+                    let cx = yard.0 + dx;
+                    let sx = cx - width / 2;
+                    if sx < 0 || sx.saturating_add(width) > map_w || (sx, sy) == (0, 0) {
                         continue;
                     }
+                    let lx = cx - self.x0;
+                    if !(0..self.width).contains(&lx) {
+                        continue;
+                    }
+                    let bit = near_row + lx as usize;
+                    if (near_bits[bit / 64] & (1u64 << (bit % 64))) == 0 {
+                        continue;
+                    }
+                    let center = (cx, cy);
+                    let site = (sx, sy);
                     let value = self.value_at(center);
                     if value < min_value {
                         continue;
@@ -411,16 +478,6 @@ impl OreSites {
                             }
                             continue;
                         }
-                        // Off the ore, and next to the base: the place test
-                        // refuses the rest, and they would crowd out the sites
-                        // it admits.
-                        if !self.buildings.iter().any(|&(bx, by)| {
-                            let bx = i64::from(bx) - i64::from(center.0);
-                            let by = i64::from(by) - i64::from(center.1);
-                            bx * bx + by * by <= near
-                        }) {
-                            continue;
-                        }
                         let new_idx = found.len();
                         found.push((
                             dist_sq,
@@ -437,13 +494,6 @@ impl OreSites {
                             extra_dedup.push((site, new_idx));
                         }
                     } else {
-                        if !self.buildings.iter().any(|&(bx, by)| {
-                            let bx = i64::from(bx) - i64::from(center.0);
-                            let by = i64::from(by) - i64::from(center.1);
-                            bx * bx + by * by <= near
-                        }) {
-                            continue;
-                        }
                         found.push((
                             dist_sq,
                             Candidate {

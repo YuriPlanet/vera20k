@@ -1036,6 +1036,12 @@ struct ProfilesTable {
     offensive_sw_plan_indices: Vec<i32>,
     airfield_plan_indices: Vec<i32>,
     mcv_prereq_plan_indices: Vec<i32>,
+    /// Pre-interned production candidates per `UnitChoiceKind`:
+    /// `(type_array_index, type_id, profile_idx)`.
+    unit_candidates: Vec<(usize, InternedId, u32)>,
+    naval_candidates: Vec<(usize, InternedId, u32)>,
+    infantry_candidates: Vec<(usize, InternedId, u32)>,
+    aircraft_candidates: Vec<(usize, InternedId, u32)>,
 }
 
 /// Every type's profile, by its interned name, paired with per-house combat
@@ -1258,6 +1264,47 @@ impl Profiles {
             }
         }
 
+        let mut unit_candidates = Vec::new();
+        let mut naval_candidates = Vec::new();
+        let mut infantry_candidates = Vec::new();
+        let mut aircraft_candidates = Vec::new();
+        for category in [
+            ObjectCategory::Vehicle,
+            ObjectCategory::Infantry,
+            ObjectCategory::Aircraft,
+        ] {
+            for (idx, id) in rules.type_array_ids(category).iter().enumerate() {
+                let Some(object) = rules.object_in_category(category, id) else {
+                    continue;
+                };
+                let Some(type_id) = interner.get(&object.id) else {
+                    continue;
+                };
+                let p_idx = by_type
+                    .get(type_id.index() as usize)
+                    .copied()
+                    .unwrap_or(MISSING_PROFILE);
+                if p_idx == MISSING_PROFILE {
+                    continue;
+                }
+                match category {
+                    ObjectCategory::Vehicle if object.naval => {
+                        naval_candidates.push((idx, type_id, p_idx));
+                    }
+                    ObjectCategory::Vehicle => {
+                        unit_candidates.push((idx, type_id, p_idx));
+                    }
+                    ObjectCategory::Infantry => {
+                        infantry_candidates.push((idx, type_id, p_idx));
+                    }
+                    ObjectCategory::Aircraft => {
+                        aircraft_candidates.push((idx, type_id, p_idx));
+                    }
+                    ObjectCategory::Building => {}
+                }
+            }
+        }
+
         Self {
             table: Arc::new(ProfilesTable {
                 profiles,
@@ -1279,6 +1326,10 @@ impl Profiles {
                 offensive_sw_plan_indices,
                 airfield_plan_indices,
                 mcv_prereq_plan_indices,
+                unit_candidates,
+                naval_candidates,
+                infantry_candidates,
+                aircraft_candidates,
             }),
             focus_fire: true,
             own_fire: 100,
@@ -1430,6 +1481,24 @@ impl Profiles {
     pub(crate) fn mcv_prereq_plan_indices(&self) -> &[i32] {
         &self.table.mcv_prereq_plan_indices
     }
+
+    #[inline]
+    pub(crate) fn production_candidates(
+        &self,
+        kind: crate::sim::ai_unit_choice::UnitChoiceKind,
+    ) -> &[(usize, InternedId, u32)] {
+        match kind {
+            crate::sim::ai_unit_choice::UnitChoiceKind::Unit => &self.table.unit_candidates,
+            crate::sim::ai_unit_choice::UnitChoiceKind::NavalUnit => &self.table.naval_candidates,
+            crate::sim::ai_unit_choice::UnitChoiceKind::Infantry => &self.table.infantry_candidates,
+            crate::sim::ai_unit_choice::UnitChoiceKind::Aircraft => &self.table.aircraft_candidates,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn profile_at(&self, idx: u32) -> &Profile {
+        &self.table.profiles[idx as usize]
+    }
 }
 
 /// How objects of a type fight in a force.
@@ -1486,6 +1555,8 @@ struct LanchesterScratch {
     a_engaged: Vec<usize>,
     b_engaged: Vec<usize>,
     b_seen: Vec<bool>,
+    ab_rates: Vec<i64>,
+    ba_rates: Vec<i64>,
     theirs_hp: Vec<i128>,
     theirs_prof: Vec<u32>,
     fire: Vec<i128>,
@@ -1679,15 +1750,179 @@ fn rate_vs_indexed(
     }
 }
 
+#[inline]
+fn outranged_scale(own: &Profile, their: &Profile, rate: i64) -> i64 {
+    if own.kind == Kind::Defense
+        && !their.flies
+        && their.ground_range >= own.ground_range + OUTRANGE_CELLS
+    {
+        rate * OUTRANGED_PERCENT / 100
+    } else {
+        rate
+    }
+}
+
+fn spread_rate_vs_matrix(
+    a_parts: &[(Part, Share)],
+    a_indices: &[usize],
+    b_parts: &[(Part, Share)],
+    b_indices: &[usize],
+    rates: &[i64],
+    stride: usize,
+) -> i64 {
+    let mut all: i128 = 0;
+    for &j in b_indices {
+        all += i128::from(b_parts[j].1.hp);
+    }
+    if all <= 0 {
+        return 0;
+    }
+    let mut total: i128 = 0;
+    for &i in a_indices {
+        let share = a_parts[i].1;
+        let row = &rates[i * stride..(i + 1) * stride];
+        let mut dealt: i128 = 0;
+        for &j in b_indices {
+            let rate = row[j];
+            if rate > 0 {
+                dealt += i128::from(rate) * i128::from(b_parts[j].1.hp);
+            }
+        }
+        // `count` is in hundredths of an object.
+        total += dealt * i128::from(share.count) / all / 100;
+    }
+    i64::try_from(total).unwrap_or(i64::MAX)
+}
+
+fn focused_rate_vs_matrix(
+    a_parts: &[(Part, Share)],
+    a_indices: &[usize],
+    b_parts: &[(Part, Share)],
+    b_indices: &[usize],
+    rates: &[i64],
+    stride: usize,
+    scratch: &mut LanchesterScratch,
+) -> i64 {
+    scratch.theirs_hp.clear();
+    scratch.theirs_prof.clear();
+    let mut all: i128 = 0;
+    for &j in b_indices {
+        let share = b_parts[j].1;
+        if share.hp > 0 {
+            let hp = i128::from(share.hp);
+            all += hp;
+            scratch.theirs_hp.push(hp);
+            scratch.theirs_prof.push(j as u32);
+        }
+    }
+    if all <= 0 {
+        return 0;
+    }
+    let m = scratch.theirs_hp.len();
+    scratch.fire.clear();
+    scratch.total.clear();
+    scratch.total.resize(m, 0);
+    for &i in a_indices {
+        let share = a_parts[i].1;
+        let count = i128::from(share.count.max(0));
+        let row_rates = &rates[i * stride..(i + 1) * stride];
+        let row_start = scratch.fire.len();
+        let mut any_pos = false;
+        for col in 0..m {
+            let j = scratch.theirs_prof[col] as usize;
+            let dealt = i128::from(row_rates[j].max(0)) * count;
+            scratch.fire.push(dealt);
+            if dealt > 0 {
+                any_pos = true;
+                scratch.total[col] += dealt;
+            }
+        }
+        if !any_pos {
+            scratch.fire.truncate(row_start);
+        }
+    }
+    let n_rows = scratch.fire.len() / m;
+    scratch.left.clear();
+    scratch.alive.clear();
+    let mut reachable: i128 = 0;
+    for col in 0..m {
+        if scratch.total[col] > 0 {
+            let hp = scratch.theirs_hp[col];
+            reachable += hp;
+            scratch.left.push(hp * 100 * FIRE_SCALE);
+            scratch.alive.push(col);
+        } else {
+            scratch.left.push(0);
+        }
+    }
+    if reachable <= 0 {
+        return 0;
+    }
+    scratch.aimed.clear();
+    scratch.aimed.resize(m, 0);
+    let mut time: i128 = 0;
+    while !scratch.alive.is_empty() {
+        for &part in &scratch.alive {
+            scratch.aimed[part] = 0;
+        }
+        for r in 0..n_rows {
+            let row = &scratch.fire[r * m..(r + 1) * m];
+            let mut best: Option<usize> = None;
+            for &part in &scratch.alive {
+                let r_part = row[part];
+                if r_part <= 0 {
+                    continue;
+                }
+                if best.is_none_or(|chosen| {
+                    r_part * scratch.total[chosen] > row[chosen] * scratch.total[part]
+                }) {
+                    best = Some(part);
+                }
+            }
+            if let Some(part) = best {
+                scratch.aimed[part] += row[part];
+            }
+        }
+        let mut min_step: Option<i128> = None;
+        for &part in &scratch.alive {
+            let aimed = scratch.aimed[part];
+            if aimed > 0 {
+                let step = (scratch.left[part] + aimed - 1) / aimed;
+                min_step = Some(match min_step {
+                    Some(cur) => cur.min(step),
+                    None => step,
+                });
+            }
+        }
+        let Some(step) = min_step else {
+            break;
+        };
+        scratch.alive.retain(|&part| {
+            let rem = (scratch.left[part] - scratch.aimed[part] * step).max(0);
+            scratch.left[part] = rem;
+            rem > 0
+        });
+        time += step;
+    }
+    if time <= 0 {
+        return 0;
+    }
+    let rate = (reachable * FIRE_SCALE * reachable + time * all / 2) / (time * all);
+    i64::try_from(rate).unwrap_or(i64::MAX)
+}
+
 /// Computes `(a_strength, b_strength, b_engaged_empty)` on the engaged subsets
-/// of `a` and `b` without constructing intermediate `Force` collections.
+/// of `a` and `b` without constructing intermediate `Force` collections,
+/// computing each pairwise combat rate once instead of twice.
 fn engaged_strengths(
     a: &Force,
     b: &Force,
     profiles: &Profiles,
     scratch: &mut LanchesterScratch,
 ) -> (i128, i128, bool) {
-    if a.parts.is_empty() || b.parts.is_empty() {
+    let na = a.parts.len();
+    let nb = b.parts.len();
+    if na == 0 || nb == 0 {
         return (0, 0, true);
     }
     scratch.a_prof.clear();
@@ -1705,25 +1940,35 @@ fn engaged_strengths(
     scratch.a_engaged.clear();
     scratch.b_engaged.clear();
     scratch.b_seen.clear();
-    scratch.b_seen.resize(b.parts.len(), false);
+    scratch.b_seen.resize(nb, false);
+    let cells = na * nb;
+    scratch.ab_rates.clear();
+    scratch.ab_rates.resize(cells, 0);
+    scratch.ba_rates.clear();
+    scratch.ba_rates.resize(cells, 0);
     let table = &profiles.table.profiles;
     let mut a_hp: i64 = 0;
-    for i in 0..a.parts.len() {
+    for i in 0..na {
         let a_idx = scratch.a_prof[i];
         if a_idx == MISSING_PROFILE {
             continue;
         }
         let own = &table[a_idx as usize];
         let mut a_fights = false;
-        for j in 0..b.parts.len() {
+        let row_ab = i * nb;
+        for j in 0..nb {
             let b_idx = scratch.b_prof[j];
             if b_idx == MISSING_PROFILE {
                 continue;
             }
             let their = &table[b_idx as usize];
-            if own.rate_vs(their) > 0 || their.rate_vs(own) > 0 {
+            let raw_ab = own.rate_vs(their);
+            let raw_ba = their.rate_vs(own);
+            if raw_ab > 0 || raw_ba > 0 {
                 a_fights = true;
                 scratch.b_seen[j] = true;
+                scratch.ab_rates[row_ab + j] = outranged_scale(own, their, raw_ab);
+                scratch.ba_rates[j * na + i] = outranged_scale(their, own, raw_ba);
             }
         }
         if a_fights {
@@ -1732,7 +1977,7 @@ fn engaged_strengths(
         }
     }
     let mut b_hp: i64 = 0;
-    for j in 0..b.parts.len() {
+    for j in 0..nb {
         if scratch.b_seen[j] {
             scratch.b_engaged.push(j);
             b_hp += b.parts[j].1.hp;
@@ -1743,10 +1988,23 @@ fn engaged_strengths(
     }
     let a_eng = std::mem::take(&mut scratch.a_engaged);
     let b_eng = std::mem::take(&mut scratch.b_engaged);
-    let a_rate = rate_vs_indexed(&a.parts, &a_eng, &b.parts, &b_eng, profiles, scratch);
-    let b_rate = rate_vs_indexed(&b.parts, &b_eng, &a.parts, &a_eng, profiles, scratch);
+    let ab_rates = std::mem::take(&mut scratch.ab_rates);
+    let ba_rates = std::mem::take(&mut scratch.ba_rates);
+    let (a_rate, b_rate) = if profiles.focus_fire {
+        (
+            focused_rate_vs_matrix(&a.parts, &a_eng, &b.parts, &b_eng, &ab_rates, nb, scratch),
+            focused_rate_vs_matrix(&b.parts, &b_eng, &a.parts, &a_eng, &ba_rates, na, scratch),
+        )
+    } else {
+        (
+            spread_rate_vs_matrix(&a.parts, &a_eng, &b.parts, &b_eng, &ab_rates, nb),
+            spread_rate_vs_matrix(&b.parts, &b_eng, &a.parts, &a_eng, &ba_rates, na),
+        )
+    };
     scratch.a_engaged = a_eng;
     scratch.b_engaged = b_eng;
+    scratch.ab_rates = ab_rates;
+    scratch.ba_rates = ba_rates;
     (
         i128::from(a_rate) * i128::from(a_hp),
         i128::from(b_rate) * i128::from(b_hp),
