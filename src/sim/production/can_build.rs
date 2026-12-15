@@ -331,6 +331,63 @@ pub(crate) fn player_factory_for_new_order(
     )
 }
 
+/// [`player_factory_for_new_order`] reusing a prebuilt [`FactoryRoster`] for
+/// `owner` across multiple candidate checks.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn player_factory_for_new_order_among(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    type_tech_levels: &TypeTechLevels,
+    production: &ProductionState,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    houses: &Houses,
+    triggers: &TriggerRuntime,
+    ext_modules: &ExtModules,
+    rules: &RuleSet,
+    owner: InternedId,
+    roster: &FactoryRoster<'_>,
+    obj: &ObjectType,
+) -> Option<u64> {
+    if can_build(
+        entities,
+        interner,
+        type_tech_levels,
+        production,
+        session,
+        debug_tools,
+        houses,
+        triggers,
+        ext_modules,
+        rules,
+        owner,
+        obj,
+        false,
+        false,
+    ) != CanBuild::Yes
+    {
+        return None;
+    }
+    find_factory_among(
+        entities,
+        interner,
+        type_tech_levels,
+        production,
+        session,
+        debug_tools,
+        houses,
+        triggers,
+        ext_modules,
+        rules,
+        owner,
+        roster,
+        obj,
+        false,
+        true,
+        true,
+    )
+}
+
 /// VERA, for a Wasm module's house order (RFC 0001 6g): whether `owner`'s
 /// player could choose `obj`, as [`can_build`]'s human arm asks it. A house
 /// no human controls is answered Yes there without its prerequisites, so a

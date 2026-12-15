@@ -1485,6 +1485,88 @@ fn entity_provides_build_area(
     }
 }
 
+/// Pre-collected build-area provider cells for one house, reused across
+/// batched candidate checks (`OpenSiteTest`) so repeated queries do not
+/// re-scan all structures and occupancy cells on every candidate.
+pub struct BuildAreaProviders {
+    build_anywhere: bool,
+    cells: Vec<(u16, u16)>,
+}
+
+impl BuildAreaProviders {
+    #[allow(clippy::too_many_arguments)]
+    pub fn of(
+        occupancy: &OccupancyGrid,
+        entities: &EntityStore,
+        interner: &StringInterner,
+        session: &ScenarioSession,
+        debug_tools: &DebugTools,
+        alliances: &HouseAlliances,
+        houses: &Houses,
+        rules: &RuleSet,
+        owner: InternedId,
+    ) -> Self {
+        if debug_flags_for(session, debug_tools, houses, owner).build_anywhere {
+            return Self {
+                build_anywhere: true,
+                cells: Vec::new(),
+            };
+        }
+        let owner_name = interner.resolve(owner);
+        let build_off_ally = session.game_options().build_off_ally;
+        let mut cells = Vec::new();
+        for slot in entities.live_slots() {
+            if slot.category() != EntityCategory::Structure {
+                continue;
+            }
+            let status = slot.status();
+            if status.is_dying() || status.in_limbo() {
+                continue;
+            }
+            if !build_off_ally
+                && slot.owner() != owner
+                && !interner.resolve(slot.owner()).eq_ignore_ascii_case(owner_name)
+            {
+                continue;
+            }
+            let Some(e) = slot.entity() else {
+                continue;
+            };
+            if !entity_provides_build_area(e, status, interner, session, alliances, rules, owner_name)
+            {
+                continue;
+            }
+            let entity_id = e.stable_id();
+            for cell in crate::sim::occupancy::entity_occupancy_cells(e) {
+                if occupancy.first_building_on_layer(cell.0, cell.1, MovementLayer::Ground)
+                    == Some(entity_id)
+                {
+                    cells.push(cell);
+                }
+            }
+        }
+        Self {
+            build_anywhere: false,
+            cells,
+        }
+    }
+
+    #[inline]
+    pub fn admits(&self, obj: &ObjectType, rx: u16, ry: u16) -> bool {
+        if self.build_anywhere {
+            return true;
+        }
+        let placed_adjacent = obj.adjacent;
+        if placed_adjacent < 0 {
+            return false;
+        }
+        let (width, height) = obj.foundation.dimensions();
+        self.cells
+            .iter()
+            .any(|&cell| cell_in_build_area_ring((rx, ry, width, height), cell, placed_adjacent))
+    }
+}
+
 /// Read-only Display4A8EB0 proximity query, shared by preview and the fresh
 /// LeftUp event gate. Production owns provider lifecycle and adjacency policy.
 pub fn is_within_build_area(
@@ -1501,10 +1583,8 @@ pub fn is_within_build_area(
     rx: u16,
     ry: u16,
 ) -> bool {
-    if interner
-        .get(owner)
-        .is_some_and(|id| debug_flags_for(session, debug_tools, houses, id).build_anywhere)
-    {
+    let owner_id = interner.get(owner);
+    if owner_id.is_some_and(|id| debug_flags_for(session, debug_tools, houses, id).build_anywhere) {
         return true;
     }
     let (width, height) = obj.foundation.dimensions();
@@ -1512,7 +1592,24 @@ pub fn is_within_build_area(
     if placed_adjacent < 0 {
         return false;
     }
-    for (e, status) in entities.values_of_category_with_status(EntityCategory::Structure) {
+    let build_off_ally = session.game_options().build_off_ally;
+    for slot in entities.live_slots() {
+        if slot.category() != EntityCategory::Structure {
+            continue;
+        }
+        let status = slot.status();
+        if status.is_dying() || status.in_limbo() {
+            continue;
+        }
+        if !build_off_ally
+            && owner_id.is_some_and(|id| slot.owner() != id)
+            && !interner.resolve(slot.owner()).eq_ignore_ascii_case(owner)
+        {
+            continue;
+        }
+        let Some(e) = slot.entity() else {
+            continue;
+        };
         if !entity_provides_build_area(e, status, interner, session, alliances, rules, owner) {
             continue;
         }

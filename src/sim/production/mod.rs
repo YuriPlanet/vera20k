@@ -80,8 +80,8 @@ pub(crate) use self::per_factory::{
 pub(crate) use self::production_placement::cycle_active_producer_for_owner_category;
 pub use self::production_placement::place_production_with_overlays;
 pub use self::production_placement::{
-    build_area_foundation_cells, build_area_origin_cells_from_providers, build_area_reach_cells,
-    is_within_build_area, placement_preview_for_owner_with_overlays,
+    BuildAreaProviders, build_area_foundation_cells, build_area_origin_cells_from_providers,
+    build_area_reach_cells, is_within_build_area, placement_preview_for_owner_with_overlays,
 };
 #[cfg(any(test, feature = "test-support"))]
 pub(in crate::sim) use self::production_queue::house_for_test;
@@ -132,8 +132,10 @@ pub use self::production_types::*;
 pub use self::can_build::ares_build_limit_remaining;
 pub use self::can_build::can_build;
 pub use self::can_build::find_factory;
-pub(crate) use self::can_build::object_find_factory;
-pub(crate) use self::can_build::player_factory_for_new_order;
+pub(crate) use self::can_build::{
+    FactoryRoster, find_factory_among, object_find_factory, player_factory_for_new_order,
+    player_factory_for_new_order_among,
+};
 pub use self::can_build::{AresObjectFactory, ares_object_factory, can_select_factory_primary};
 pub use self::can_build::{CanBuild, primary_factory_category, ready_cameo_factory};
 pub(crate) use self::can_build::{RequirementStatus, requirements_met};
