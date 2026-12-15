@@ -145,7 +145,7 @@ pub(super) fn tick_system(sim: &mut Simulation, rules: &RuleSet, id: u64) {
                     &mut sim.substrate.particle_systems,
                     particle,
                 );
-                if sim.has_call_follow_ups() {
+                if !sim.substrate.call_follow_ups.is_empty() {
                     sim.apply_call_follow_ups(
                         rules,
                         &mut crate::sim::world::FrameEffects::default(),

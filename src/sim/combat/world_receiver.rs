@@ -1414,10 +1414,10 @@ fn commit_entity(
         // Only the local player's own selected units are remembered: without
         // a local house nothing qualifies, and the category column answers
         // for every non-unit before the record is read.
-        if let Some(current_house) = world.session.current_house()
+        if let Some(viewer) = world.session.current_house()
             && target_category == Some(EntityCategory::Unit)
             && world.substrate.entities.get(target_id).is_some_and(|target| {
-                target.owner() == current_house && target.seldom.selection.is_selected()
+                target.owner() == viewer && target.seldom.selection.is_selected()
             })
         {
             run.selected_units.push(target_id);
@@ -1465,7 +1465,7 @@ fn commit_entity(
                             event.target_id,
                             event.attacker_id,
                         );
-                        if world.has_call_follow_ups() {
+                        if !world.substrate.call_follow_ups.is_empty() {
                             world.apply_call_follow_ups(rules, run.effects());
                         }
                     }
@@ -1584,7 +1584,7 @@ fn commit_entity(
                 &web,
                 rules,
             );
-            if world.has_call_follow_ups() {
+            if !world.substrate.call_follow_ups.is_empty() {
                 world.apply_call_follow_ups(rules, run.effects());
             }
             if webbed {
@@ -2106,7 +2106,7 @@ fn commit_entity(
                 target_id,
                 attacker_id,
             );
-            if world.has_call_follow_ups() {
+            if !world.substrate.call_follow_ups.is_empty() {
                 world.apply_call_follow_ups(rules, run.effects());
             }
         }
@@ -2794,7 +2794,7 @@ fn commit_entity(
                 Some(attacker_id),
                 rules,
             );
-            if world.has_call_follow_ups() {
+            if !world.substrate.call_follow_ups.is_empty() {
                 world.apply_call_follow_ups(rules, run.effects());
             }
         }
@@ -2813,7 +2813,7 @@ fn commit_entity(
                 rules,
                 run.effects(),
             );
-            if world.has_call_follow_ups() {
+            if !world.substrate.call_follow_ups.is_empty() {
                 world.apply_call_follow_ups(rules, run.effects());
             }
         }

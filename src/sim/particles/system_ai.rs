@@ -359,7 +359,7 @@ pub(crate) fn tick_particle_system(
         );
         sim.substrate.particle_systems.reinsert_after_tick(sys);
         finish_system_visit(&mut sim.substrate, id);
-        if sim.has_call_follow_ups() {
+        if !sim.substrate.call_follow_ups.is_empty() {
             sim.apply_call_follow_ups(rules, context.effects());
         }
         return true;
@@ -403,7 +403,7 @@ pub(crate) fn tick_particle_system(
         sim.substrate.particle_systems.reinsert_after_tick(sys);
     }
     finish_system_visit(&mut sim.substrate, id);
-    if sim.has_call_follow_ups() {
+    if !sim.substrate.call_follow_ups.is_empty() {
         sim.apply_call_follow_ups(rules, context.effects());
     }
     true
@@ -610,7 +610,7 @@ fn tick_spark_children(sys: &mut ParticleSystem, sim: &mut Simulation, rules: &R
                 &mut sim.substrate.particle_systems,
                 particle,
             );
-            if sim.has_call_follow_ups() {
+            if !sim.substrate.call_follow_ups.is_empty() {
                 sim.apply_call_follow_ups(rules, &mut crate::sim::world::FrameEffects::default());
             }
         }

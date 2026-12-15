@@ -489,6 +489,12 @@ const SHARED_STATE_PINS: &[(&str, usize, &str)] = &[
          see its doc",
     ),
     (
+        "map/resolved_terrain/recalc_catalog.rs",
+        2,
+        "transient lock-free `RecalcNoopTable` atomic cell memo on `TerrainCells`; \
+         cleared on terrain mutation or clone and never saved or hashed",
+    ),
+    (
         "map/rmg/build.rs",
         1,
         "one generation's VERA urban draw stream, shared by its two closures",
