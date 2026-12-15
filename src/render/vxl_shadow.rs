@@ -120,10 +120,15 @@ fn compose(mut left: VxlSprite, right: VxlSprite) -> Option<VxlSprite> {
     let [rx, ry] = [right.offset_x as i32, right.offset_y as i32];
     let x = lx.min(rx);
     let y = ly.min(ry);
-    let right_edge = (lx + left.width as i32).max(rx + right.width as i32);
-    let bottom_edge = (ly + left.height as i32).max(ry + right.height as i32);
-    let width = u32::try_from(right_edge - x).ok()?;
-    let height = u32::try_from(bottom_edge - y).ok()?;
+    // Two small crops can be arbitrarily far apart in a modded HVA.
+    // Reject a combined stencil outside the original buffer before allocating.
+    let extent = |a: i32, size_a: u32, b: i32, size_b: u32| {
+        let end = (i64::from(a) + i64::from(size_a)).max(i64::from(b) + i64::from(size_b));
+        let size = end - i64::from(a.min(b));
+        (1..=256).contains(&size).then_some(size as u32)
+    };
+    let width = extent(lx, left.width, rx, right.width)?;
+    let height = extent(ly, left.height, ry, right.height)?;
     let mut pixels = vec![0u8; (width as usize).checked_mul(height as usize)?];
     for (sprite, ox, oy) in [(&left, lx, ly), (&right, rx, ry)] {
         for row in 0..sprite.height as i32 {
@@ -251,7 +256,7 @@ pub fn prepare_matrix(
         let extent = ftol(Fpu::sub(load(hi[axis])?, load(lo[axis])?))?;
         rect[axis + 4] = extent.checked_add(8)?;
         rect[axis + 2] = 124 - extent / 2;
-        rect[axis] = ftol(load(center[axis])?)? - rect[axis + 4] / 2;
+        rect[axis] = ftol(load(center[axis])?)?.checked_sub(rect[axis + 4] / 2)?;
         origin[axis] = ftol(Fpu::mul(
             Fpu::sub(
                 Fpu::add(load(corners[2][axis])?, load(128.0)?),

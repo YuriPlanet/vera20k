@@ -2796,7 +2796,7 @@ impl TurretShadowKeys {
         type_id: &str,
         turret_key: &UnitSpriteKey,
         barrel_key: &UnitSpriteKey,
-        offset: [f32; 2],
+        offset: impl FnOnce() -> [f32; 2],
     ) -> Option<Self> {
         let rules = rules?;
         rules.phobos_turret_shadow(type_id).then(|| Self {
@@ -2811,7 +2811,7 @@ impl TurretShadowKeys {
                 barrel_pitch: 0,
                 ..barrel_key.clone()
             },
-            offset,
+            offset: offset(),
         })
     }
 }
@@ -2903,9 +2903,10 @@ fn emit_unit_shadow_sprite(
     // like the original's turret shadow draw (707280 with a NULL body mask).
     if let Some(guns) = turret_shadow {
         for key in [&guns.turret, &guns.barrel] {
-            let Some(entry) = atlas.get(key) else {
+            let Some((selected, entry)) = atlas_get_with_frame_fallback(atlas, key) else {
                 continue;
             };
+            let key = selected.as_ref();
             let image = (!shadow_uncached).then(|| {
                 crate::render::voxel_image_cache::VoxelImageKey::new(
                     crate::render::voxel_image_cache::VoxelCache::Shadow,
@@ -4017,9 +4018,13 @@ fn emit_turret_unit_sprites(
             type_id,
             &turret_key,
             &barrel_key,
-            {
-                let (ox, oy) = turret_screen_offset(art_offset, body_facing, slope_state);
-                [ox, oy]
+            || {
+                if ground_pose.is_some() {
+                    let (ox, oy) = turret_screen_offset(art_offset, body_facing, slope_state);
+                    [ox, oy]
+                } else {
+                    [tur_ox, tur_oy]
+                }
             },
         );
         emit_unit_shadow_sprite(

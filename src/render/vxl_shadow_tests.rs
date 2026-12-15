@@ -416,6 +416,15 @@ fn shadow_sections_compose_the_union_of_their_crops() {
 }
 
 #[test]
+fn distant_shadow_sections_cannot_exceed_the_stencil_buffer() {
+    let point = |x, y| plain_sprite([x, y], 1, 1, &[(0, 0)]);
+    assert!(compose(point(0.0, 0.0), point(255.0, 255.0)).is_some());
+    assert!(compose(point(0.0, 0.0), point(256.0, 0.0)).is_none());
+    assert!(compose(point(0.0, -128.0), point(0.0, 128.0)).is_none());
+    assert!(compose(point(i32::MIN as f32, 0.0), point(i32::MAX as f32, 0.0)).is_none());
+}
+
+#[test]
 fn one_section_renders_exactly_the_stock_shadow() {
     let fixture: Value = serde_json::from_str(crate::test_fixture::text(
         "tools/voxel_oracle/shadow_fixtures.json",
