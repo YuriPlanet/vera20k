@@ -652,6 +652,7 @@ pub enum MigrationError {
 pub fn supports(header: &GameSnapshotHeader) -> bool {
     header.product_magic == SNAPSHOT_PRODUCT_MAGIC
         && header.envelope_version == MIGRATION_ENVELOPE_VERSION
+        && header.layout != snapshot_layout()
         && previous_layout(header.layout).is_some()
         && header.compatibility().matches_build()
         && SNAPSHOT_ENVELOPE_VERSION == MIGRATION_ENVELOPE_VERSION
@@ -6241,5 +6242,20 @@ mod tests {
                 .firing_anim_state_for_test();
             assert_eq!(restored, expected);
         });
+    }
+
+    #[test]
+    fn current_snapshot_layout_is_never_marked_migratable() {
+        assert!(
+            previous_layout(snapshot_layout()).is_none(),
+            "current snapshot_layout() must never appear in previous_layout()"
+        );
+        let current = GameSnapshot::save_validated(&Simulation::new(), 0, 0, "current", 0);
+        let header = GameSnapshot::read_metadata(&current).expect("read current save header");
+        assert_eq!(header.layout, snapshot_layout());
+        assert!(
+            !supports(&header),
+            "migration::supports must return false for a current-layout save"
+        );
     }
 }

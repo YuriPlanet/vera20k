@@ -198,3 +198,91 @@ fn retail_meteor_water_landing_ends_at_the_last_splash() {
         assert_eq!(overlay(&sim, &rules, 40 + dx, 40 + dy), (None, 0));
     }
 }
+
+#[test]
+fn phobos_voxel_debris_warhead_detonate_attributes_source_house() {
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    let ini = crate::rules::ini_parser::IniFile::from_str(
+        "[General]\nAres=yes\nPhobos=yes\n\
+         [Sides]\nGDI=Americans\nNod=Russians\n\
+         [Countries]\n0=Americans\n1=Russians\n\
+         [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
+         [Clear]\nBuildable=yes\nTrack=100%\nFoot=100%\n\
+         [Warheads]\n0=EnemyOnlyWH\n\
+         [EnemyOnlyWH]\nCellSpread=12.0\nPercentAtMax=1.0\n\
+         AffectsAllies=no\nAffectsOwner=no\nAffectsEnemies=yes\n\
+         Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         [VoxelAnims]\n0=DEBRIS\n\
+         [DEBRIS]\nDamage=50\nDuration=2\nWarhead=EnemyOnlyWH\nWarhead.Detonate=yes\n\
+         ExpireAnim=None\nStartSound=None\nStopSound=None\nBounceSound=None\n\
+         [VehicleTypes]\n0=MTNK\n\
+         [MTNK]\nStrength=200\nArmor=heavy\nSpeed=6\nSpeedType=Track\nMovementZone=Normal\n\
+         Locomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\n",
+    );
+    let processed = crate::rules::native_processing::RulesLayerStack::new(ini)
+        .process()
+        .expect("process ares+phobos debris rules");
+    let mut rules = RuleSet::from_processed_rules(&processed).expect("debris rules");
+    rules.set_phobos_for_test(true);
+    assert!(rules.ares(), "Ares must be active for AffectsOwner=no");
+    assert!(
+        rules
+            .warhead("EnemyOnlyWH")
+            .and_then(|wh| wh.ares_rules())
+            .is_some(),
+        "EnemyOnlyWH must have bound Ares warhead rules"
+    );
+
+    let mut sim = waypoint_sim(&rules);
+    let us = sim.interner.intern("Americans");
+    let ru = sim.interner.intern("Russians");
+    sim.houses.register(crate::sim::house_state::HouseState::new(
+        us, 0, None, true, 0, 10,
+    ));
+    sim.houses.register(crate::sim::house_state::HouseState::new(
+        ru, 1, None, false, 0, 10,
+    ));
+    let ally = sim
+        .spawn_object("MTNK", "Americans", 40, 40, 0, &rules)
+        .expect("spawn owner tank");
+    let enemy = sim
+        .spawn_object("MTNK", "Russians", 40, 41, 0, &rules)
+        .expect("spawn enemy tank");
+
+    let debris_type = rules.voxel_anim_type_id_by_name("DEBRIS").unwrap();
+    let coord = IVec3::new(40 * 256 + 128, 40 * 256 + 128, 0);
+    emit_debris_voxel(
+        &mut sim.substrate,
+        &sim.interner,
+        &mut sim.terrain_objects,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &sim.map.resolved_terrain,
+        sim.map.smudge_grid.as_ref(),
+        &mut sim.alpha_shapes,
+        debris_type,
+        rules.voxel_anim_type(debris_type),
+        Some(us),
+        coord,
+        true,
+        &mut Vec::new(),
+        &rules,
+    )
+    .expect("emit debris voxel");
+    let debris_id = sim.voxel_anims().ids()[0];
+    let _ = fly_to_expiry(&mut sim, &rules, debris_id);
+
+    let ally_hp = sim.substrate.entities.health(ally).unwrap().current();
+    let enemy_hp = sim.substrate.entities.health(enemy).unwrap().current();
+    assert_eq!(
+        ally_hp, 200,
+        "Warhead.Detonate=yes with AffectsOwner=no must spare the owner house's tank"
+    );
+    assert!(
+        enemy_hp < 200,
+        "Warhead.Detonate=yes with AffectsEnemies=yes must damage the enemy tank (hp={enemy_hp})"
+    );
+}

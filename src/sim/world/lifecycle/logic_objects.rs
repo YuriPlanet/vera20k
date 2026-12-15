@@ -827,7 +827,12 @@ pub(crate) fn register_terrain_object(
     let joins_logic = rules
         .terrain_object_type_case_insensitive(interner.resolve(terrain.type_ref()))
         .is_some_and(|terrain_type| {
-            terrain.joins_logic_on_unlimbo(terrain_type, session.rule_policy(), rules.ares_form())
+            terrain.joins_logic_on_unlimbo(
+                terrain_type,
+                session.rule_policy(),
+                rules.ares_form(),
+                rules.phobos(),
+            )
         });
     // Terrain ctor71BC76 reveals at the retained type-adjusted coordinate;
     // Object5F4260 selects Ground even on elevated cells.

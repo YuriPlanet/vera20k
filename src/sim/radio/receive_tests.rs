@@ -836,4 +836,19 @@ fn custom_unit_repair_terms_suppress_the_stock_tick_and_price_the_periodic_one()
     let stock_off = super::unit_repair_terms(&off, Some(default), false, vehicle, true);
     assert!(!stock_off.suppressed);
     assert_eq!(stock_off.heal, 10);
+
+    // Negative Units.RepairRate disables repairs and must mark `disabled` so
+    // techno_repair_tick replies Negatory instead of Roger (preventing pad lock).
+    let neg_rules = RuleSet::from_ini(&IniFile::from_str(
+        "[General]\nPhobos=yes\n\
+         [BuildingTypes]\n0=GANEG\n\
+         [GANEG]\nUnitReload=yes\nUnits.RepairRate=-1.0\n\
+         [VehicleTypes]\n0=HARV\n[HARV]\nStrength=1000\nCost=1000\n",
+    ))
+    .expect("negative repair rate rules");
+    let neg_id = interner.intern("GANEG");
+    let neg_building = interner.object_type(neg_id, &neg_rules).expect("GANEG");
+    let neg_terms = super::unit_repair_terms(&neg_rules, Some(neg_building), false, vehicle, false);
+    assert!(neg_terms.disabled);
+    assert!(neg_terms.suppressed);
 }

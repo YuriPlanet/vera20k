@@ -657,7 +657,8 @@ impl Simulation {
                                 area.warhead_ref,
                                 None,
                                 area.warhead.bright,
-                            ),
+                            )
+                            .with_source_house(owner_house),
                             reason: crate::sim::projectile::ProjectileDetonationReason::CritWarhead,
                         };
                         self.commit_attach_effect_detonations(

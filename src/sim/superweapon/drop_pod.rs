@@ -1053,7 +1053,8 @@ fn fly_drop_pod<'r>(
     );
     let frame = session.binary_frame();
     let spawn_trailer = if rules.phobos() {
-        pod.elapsed(frame) % drop_pod.trailer_spawn_delay.unsigned_abs() == 1
+        let delay = drop_pod.trailer_spawn_delay.max(1) as u32;
+        delay <= 1 || pod.elapsed(frame) % delay == 1
     } else {
         frame % 6 == 0
     };

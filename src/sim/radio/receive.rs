@@ -3550,10 +3550,21 @@ fn techno_repair_tick(
         None
     };
     let repair = unit_repair_terms(rules, sender_object, infantry, object, separate_repair);
+    // Phobos `Units.RepairRate < 0`: repair is disabled on this UnitReload
+    // building, so reply Negatory instead of Roger so reloaded aircraft release.
+    if repair.disabled {
+        return RadioResponse::Negatory;
+    }
     // Phobos TechnoClass_ReceiveCommand_Repair 0x6F4D1A: a UnitReload
-    // building with Units.RepairRate set skips the effects of an ordinary
+    // building with Units.RepairRate >= 0 skips the effects of an ordinary
     // REPAIR_TICK; only its periodic arm's SeparateRepair sends pay and heal.
+    // Still release when the owner cannot afford a repair step so damaged
+    // aircraft are not trapped on the pad when out of credits.
     if repair.suppressed {
+        let periodic_cost = unit_repair_terms(rules, sender_object, infantry, object, true).cost;
+        if crate::sim::credit_income::available_money(&*houses, entity.owner()) < periodic_cost {
+            return RadioResponse::InsufficientFunds;
+        }
         return RadioResponse::Roger;
     }
     // InfantryType5247A0/524790 override the shared Techno6F4CD7 getters:
@@ -3617,6 +3628,7 @@ struct UnitRepairTerms {
     heal: i32,
     cost: i32,
     suppressed: bool,
+    disabled: bool,
 }
 
 fn unit_repair_terms(
@@ -3630,15 +3642,26 @@ fn unit_repair_terms(
     let custom_step = building.and_then(|building| building.phobos_units_repair_step);
     let custom_percent = building.and_then(|building| building.phobos_units_repair_percent);
     let custom_use_cost = building.and_then(|building| building.phobos_units_use_repair_cost);
-    if building
-        .is_some_and(|building| building.unit_reload && building.phobos_units_repair_rate.is_some())
-        && !separate_repair
+    if let Some(rate) = building
+        .filter(|building| building.unit_reload)
+        .and_then(|building| building.phobos_units_repair_rate)
     {
-        return UnitRepairTerms {
-            heal: 1,
-            cost: 0,
-            suppressed: true,
-        };
+        if rate < 0.0 {
+            return UnitRepairTerms {
+                heal: 1,
+                cost: 0,
+                suppressed: true,
+                disabled: true,
+            };
+        }
+        if !separate_repair {
+            return UnitRepairTerms {
+                heal: 1,
+                cost: 0,
+                suppressed: true,
+                disabled: false,
+            };
+        }
     }
     let step = custom_step.unwrap_or(if infantry {
         rules.general.infantry_repair_step
@@ -3666,6 +3689,7 @@ fn unit_repair_terms(
         heal: step.max(1),
         cost,
         suppressed: false,
+        disabled: false,
     }
 }
 
