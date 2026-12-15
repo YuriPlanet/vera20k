@@ -804,11 +804,10 @@ fn shield_stage(
         return None;
     }
     let (target, target_status) = entities.get_with_status(event.target_id)?;
-    let target_type = interner.object_type(target.type_ref(), rules)?;
-    let warhead = rules.warhead(interner.resolve(event.warhead_ref))?;
-    let frame = session.binary_frame() as i32;
-
     let mut state = target.seldom.shield.clone()?;
+    let target_type = interner.object_type(target.type_ref(), rules)?;
+    let warhead = interner.warhead_type(event.warhead_ref, rules)?;
+    let frame = session.binary_frame() as i32;
     let ty = rules.shield_type(state.type_name())?;
     let shield_was_active = state.is_active();
 

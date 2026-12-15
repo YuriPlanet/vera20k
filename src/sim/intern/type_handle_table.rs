@@ -95,6 +95,9 @@ pub(super) struct TypeHandleTable {
     /// ([`ProjectilePayload::with_installed_weapon`](crate::sim::projectile::ProjectilePayload::with_installed_weapon)),
     /// where gamemd's bullet holds the pointer, so this column stands in for it.
     weapons: Vec<Option<WeaponHandle>>,
+    /// Per-country armor multipliers `[infantry, vehicle, aircraft, defenses, buildings]`,
+    /// indexed by `InternedId`, avoiding per-hit string uppercasing and map lookups.
+    country_armor_mults: Vec<[f32; 5]>,
     /// [`RuleSet::serial`] of the set the handles came from; 0 while unbuilt,
     /// which no set has.
     rules_serial: u64,
@@ -162,6 +165,35 @@ impl TypeHandleTable {
             self.projectiles.push(rules.projectile_handle(name));
             self.warheads.push(rules.warhead_handle(name));
             self.weapons.push(rules.weapon_handle(name));
+            self.country_armor_mults
+                .push(rules.country_armor_mults(name));
+        }
+    }
+
+    /// Cached country armor multiplier for `country_id` and `object`, falling
+    /// back to `rules` if the table is unbound or does not cover `country_id`.
+    #[inline]
+    pub(super) fn country_armor_mult_for_type(
+        &self,
+        interner: &StringInterner,
+        country_id: InternedId,
+        object: &ObjectType,
+        rules: &RuleSet,
+    ) -> f32 {
+        match self.country_armor_mults.get(country_id.index() as usize) {
+            Some(mults) if self.rules_serial == rules.serial() => {
+                let mult = mults[RuleSet::country_armor_mult_slot(object)];
+                debug_assert!(
+                    !live_read_check_enabled()
+                        || mult.to_bits()
+                            == rules
+                                .country_armor_mult_for_type(interner.resolve(country_id), object)
+                                .to_bits(),
+                    "type table answers country armor mult {mult} for {country_id:?}, unlike its name"
+                );
+                mult
+            }
+            _ => rules.country_armor_mult_for_type(interner.resolve(country_id), object),
         }
     }
 

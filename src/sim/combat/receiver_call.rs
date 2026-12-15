@@ -319,7 +319,7 @@ pub fn receiver_divisors(
 ) -> damage::DefenceDivisors {
     let house_type_armor = houses.get(&target.owner()).map_or(1.0, |house| {
         target_type.map_or(1.0, |object| {
-            rules.country_armor_mult_for_type(interner.resolve(house.house_type_id()), object)
+            interner.country_armor_mult_for_type(house.house_type_id(), object, rules)
         })
     });
     let rank_armor = target_type

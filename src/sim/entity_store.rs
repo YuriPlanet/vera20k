@@ -37,6 +37,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
 
 mod blocker_changes;
+mod chunked_ids;
 mod components;
 mod ground_motion;
 mod hot_status;
@@ -134,6 +135,9 @@ pub struct EntityStore {
     /// VERA-only monotonic counter bumped whenever [`Self::change_owner`] moves
     /// a live entity to a different house. Never saved or hashed.
     owner_changes: u64,
+    /// When true, [`Self::remove`] skips eager compaction so live-pass cached
+    /// `EntitySlot` handles are never invalidated mid-pass. Flushed at tick end.
+    defer_compaction: bool,
 }
 
 /// The stored entities by slot and the indexes derived from them.
@@ -209,12 +213,12 @@ struct Columns {
     /// Derived InfantryClass registry, in monotonic construction-ID order.
     /// Uninit retains an entry; remove compacts it. Class/category is immutable
     /// while stored, like indexed identity (replace through remove/insert).
-    infantry_registry: Vec<u64>,
+    infantry_registry: chunked_ids::ChunkedIdVec,
     /// FootClass array8B3DC4, including Aircraft and stored limbo objects.
     /// Derived from the same monotonic constructor IDs as Techno below;
     /// parent Foot registration precedes its constructor-manager children.
     /// UnInit retains rows; removal/replacement/restore update this cache.
-    foot_registry: Vec<u64>,
+    foot_registry: chunked_ids::ChunkedIdVec,
     /// Derived TechnoClass registration index from monotonic constructor IDs.
     /// Production construction stores each parent before manager children;
     /// see construction33/55,world_spawn::store_with_constructor_managers,
@@ -223,11 +227,11 @@ struct Columns {
     /// UnInit keeps a row; physical remove compacts the registry independently
     /// of the dense storage's empty slots and compaction schedule.
     /// RMG PreconsumedGenerated registration parity is not established here.
-    techno_registry: Vec<u64>,
+    techno_registry: chunked_ids::ChunkedIdVec,
     /// BuildingClass::Array A8EB40, derived from immutable class and the
     /// same constructor IDs. Insert/remove/replace/restore maintain it like
     /// the other class registries; UnInit alone retains its row.
-    building_registry: Vec<u64>,
+    building_registry: chunked_ids::ChunkedIdVec,
     /// VERA-only: `(bucket, enter order, stable_id)` of every stored entity
     /// the AircraftTracker holds (an air bucket): each bucket's entries in
     /// the order [`EntityStore::airborne_in_query_order`] copies them. The
@@ -270,10 +274,10 @@ impl Default for Columns {
             steady_summaries: Vec::new(),
             hot: HotComponents::default(),
             owned: LookupMap::default(),
-            infantry_registry: Vec::new(),
-            foot_registry: Vec::new(),
-            techno_registry: Vec::new(),
-            building_registry: Vec::new(),
+            infantry_registry: chunked_ids::ChunkedIdVec::default(),
+            foot_registry: chunked_ids::ChunkedIdVec::default(),
+            techno_registry: chunked_ids::ChunkedIdVec::default(),
+            building_registry: chunked_ids::ChunkedIdVec::default(),
             airborne: BTreeSet::new(),
             anim_holders: BTreeSet::new(),
             layout_version: 0,
@@ -689,6 +693,7 @@ impl Clone for EntityStore {
             detached: self.detached,
             pass: 0,
             owner_changes: 0,
+            defer_compaction: false,
         }
     }
 }
@@ -1441,6 +1446,7 @@ impl EntityStore {
             detached: false,
             pass: 0,
             owner_changes: 0,
+            defer_compaction: false,
         }
     }
 
@@ -1605,52 +1611,40 @@ impl EntityStore {
             None
         };
         self.refocus();
-        let insert_sorted = |vec: &mut Vec<u64>, val: u64| {
-            if vec.last().is_none_or(|&last| last < val) {
-                vec.push(val);
-            } else if let Err(index) = vec.binary_search(&val) {
-                vec.insert(index, val);
-            }
-        };
         if let Some(old_cat) = replaced_category {
             if old_cat != category {
                 let cols = &mut self.cols;
-                if old_cat == EntityCategory::Structure
-                    && let Ok(index) = cols.building_registry.binary_search(&id)
-                {
-                    cols.building_registry.remove(index);
+                if old_cat == EntityCategory::Structure {
+                    cols.building_registry.remove(id);
                 }
                 if old_cat == EntityCategory::Infantry {
                     self.remove_infantry_index(id);
                 }
                 let cols = &mut self.cols;
-                if old_cat != EntityCategory::Structure
-                    && !foot
-                    && let Ok(index) = cols.foot_registry.binary_search(&id)
-                {
-                    cols.foot_registry.remove(index);
+                if old_cat != EntityCategory::Structure && !foot {
+                    cols.foot_registry.remove(id);
                 }
                 if category == EntityCategory::Structure {
-                    insert_sorted(&mut cols.building_registry, id);
+                    cols.building_registry.insert_sorted(id);
                 }
                 if infantry {
-                    insert_sorted(&mut cols.infantry_registry, id);
+                    cols.infantry_registry.insert_sorted(id);
                 }
                 if foot {
-                    insert_sorted(&mut cols.foot_registry, id);
+                    cols.foot_registry.insert_sorted(id);
                 }
             }
         } else {
             let cols = &mut self.cols;
-            insert_sorted(&mut cols.techno_registry, id);
+            cols.techno_registry.insert_sorted(id);
             if category == EntityCategory::Structure {
-                insert_sorted(&mut cols.building_registry, id);
+                cols.building_registry.insert_sorted(id);
             } else {
                 if infantry {
-                    insert_sorted(&mut cols.infantry_registry, id);
+                    cols.infantry_registry.insert_sorted(id);
                 }
                 if foot {
-                    insert_sorted(&mut cols.foot_registry, id);
+                    cols.foot_registry.insert_sorted(id);
                 }
             }
         }
@@ -1687,26 +1681,37 @@ impl EntityStore {
             self.remove_infantry_index(stable_id);
         }
         let cols = &mut self.cols;
-        if removed_cat != Some(EntityCategory::Structure)
-            && let Ok(index) = cols.foot_registry.binary_search(&stable_id)
-        {
-            cols.foot_registry.remove(index);
+        if removed_cat != Some(EntityCategory::Structure) {
+            cols.foot_registry.remove(stable_id);
         }
-        if let Ok(index) = cols.techno_registry.binary_search(&stable_id) {
-            cols.techno_registry.remove(index);
+        cols.techno_registry.remove(stable_id);
+        if removed_cat == Some(EntityCategory::Structure) {
+            cols.building_registry.remove(stable_id);
         }
-        if removed_cat == Some(EntityCategory::Structure)
-            && let Ok(index) = cols.building_registry.binary_search(&stable_id)
-        {
-            cols.building_registry.remove(index);
-        }
-        // Compact once a quarter of the slots are empty, so a walk skips few
-        // and compaction's cost spreads over many removals.
-        let empty = cols.ids.len() - cols.slot_of.len();
-        if empty >= 64 && empty * 4 >= cols.ids.len() {
-            self.compact();
+        // Compact once a quarter of the slots are empty, unless compaction is
+        // deferred across an active pass or delete drain.
+        if !self.defer_compaction {
+            let empty = cols.ids.len() - cols.slot_of.len();
+            if empty >= 64 && empty * 4 >= cols.ids.len() {
+                self.compact();
+            }
         }
         removed
+    }
+
+    /// Defer automatic slot compaction during a pass or delete drain so cached
+    /// `EntitySlot` handles remain stable until [`Self::compact_if_needed`].
+    #[inline]
+    pub(crate) fn set_defer_compaction(&mut self, defer: bool) {
+        self.defer_compaction = defer;
+    }
+
+    /// Run slot compaction if tombstones exceed the quarter-full threshold.
+    pub(crate) fn compact_if_needed(&mut self) {
+        let empty = self.cols.ids.len() - self.cols.slot_of.len();
+        if empty >= 64 && empty * 4 >= self.cols.ids.len() {
+            self.compact();
+        }
     }
 
     /// Monotonic counter bumped whenever existing `EntitySlot` handles may
@@ -3955,7 +3960,7 @@ impl EntityStore {
     /// Action14's full Techno array, independent of Logic and Display order.
     /// Read length/slot afresh after callbacks; append/removal is visible.
     pub(crate) fn techno_registry_at(&self, index: usize) -> Option<u64> {
-        self.cols.techno_registry.get(index).copied()
+        self.cols.techno_registry.get(index)
     }
     pub(crate) fn techno_registry_len(&self) -> usize {
         self.cols.techno_registry.len()
@@ -3968,19 +3973,18 @@ impl EntityStore {
         self.cols
             .techno_registry
             .iter()
-            .copied()
             .filter(|&id| self.category_of(id) == Some(EntityCategory::Unit))
     }
 
     pub fn building_registry_at(&self, index: usize) -> Option<u64> {
-        self.cols.building_registry.get(index).copied()
+        self.cols.building_registry.get(index)
     }
     pub fn building_registry_len(&self) -> usize {
         self.cols.building_registry.len()
     }
 
     pub fn foot_registry_at(&self, index: usize) -> Option<u64> {
-        self.cols.foot_registry.get(index).copied()
+        self.cols.foot_registry.get(index)
     }
 
     pub fn foot_registry_len(&self) -> usize {
@@ -3991,7 +3995,7 @@ impl EntityStore {
     /// a row shifts successors left, while a newly constructed row is visible.
     /// This is distinct from the live Logic vector and includes dead/limbo rows.
     pub(crate) fn infantry_registry_at(&self, index: usize) -> Option<u64> {
-        self.cols.infantry_registry.get(index).copied()
+        self.cols.infantry_registry.get(index)
     }
 
     /// The native InfantryClass array's length.
@@ -4000,9 +4004,7 @@ impl EntityStore {
     }
 
     fn remove_infantry_index(&mut self, id: u64) {
-        if let Ok(index) = self.cols.infantry_registry.binary_search(&id) {
-            self.cols.infantry_registry.remove(index);
-        }
+        self.cols.infantry_registry.remove(id);
     }
 
     /// Iterate all entities in deterministic stable_id order (immutable).
@@ -4361,25 +4363,23 @@ impl EntityStore {
                 .push(id);
         }
         self.cols.owned = owned;
-        let infantry: Vec<u64> = self
-            .stored()
-            .filter(|(_, entity)| entity.category() == EntityCategory::Infantry)
-            .map(|(id, _)| id)
-            .collect();
-        // Storage iterates in ascending stable_id order, so the infantry
-        // registry comes out sorted.
-        self.cols.infantry_registry = infantry;
-        self.cols.foot_registry = self
-            .stored()
-            .filter(|(_, entity)| entity.category().is_foot())
-            .map(|(id, _)| id)
-            .collect();
-        self.cols.techno_registry = self.stored().map(|(id, _)| id).collect();
-        self.cols.building_registry = self
-            .stored()
-            .filter(|(_, entity)| entity.category() == EntityCategory::Structure)
-            .map(|(id, _)| id)
-            .collect();
+        self.cols.infantry_registry = chunked_ids::ChunkedIdVec::from_sorted_iter(
+            self.stored()
+                .filter(|(_, entity)| entity.category() == EntityCategory::Infantry)
+                .map(|(id, _)| id),
+        );
+        self.cols.foot_registry = chunked_ids::ChunkedIdVec::from_sorted_iter(
+            self.stored()
+                .filter(|(_, entity)| entity.category().is_foot())
+                .map(|(id, _)| id),
+        );
+        self.cols.techno_registry =
+            chunked_ids::ChunkedIdVec::from_sorted_iter(self.stored().map(|(id, _)| id));
+        self.cols.building_registry = chunked_ids::ChunkedIdVec::from_sorted_iter(
+            self.stored()
+                .filter(|(_, entity)| entity.category() == EntityCategory::Structure)
+                .map(|(id, _)| id),
+        );
     }
 
     /// Begin a pass for [`Self::written_this_pass`]: from here every mutable

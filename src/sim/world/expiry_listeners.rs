@@ -84,6 +84,9 @@ pub struct ExpiryListeners {
     projectiles: StoreIndex,
     waves: StoreIndex,
     terrain: StoreIndex,
+    /// Scratch buffer reused across `reached_by` calls to avoid per-broadcast
+    /// `Vec` allocations when collecting entity listeners.
+    found_scratch: Vec<u64>,
     /// Test builds: the fixture notes taken when the entities were last read
     /// ([`Self::after_fixture_notes`]).
     #[cfg(any(test, feature = "test-support"))]
@@ -194,11 +197,13 @@ impl ExpiryListeners {
         // A clear takes no note, so the index may still hold a name an entity
         // dropped: each entity it finds is asked, and one that no longer acts
         // is re-read, so the index forgets what it no longer holds.
-        let mut found = self.entities.reaching(expired);
+        let mut found = std::mem::take(&mut self.found_scratch);
+        found.clear();
+        self.entities.extend_reaching_ids(expired, &mut found);
         found.sort_unstable();
         found.dedup();
         let mut reached: Vec<(u64, ObjectKind)> = Vec::with_capacity(found.len() + 1);
-        for id in found {
+        for &id in &found {
             if entities.get_in_hot_slot(id).is_some_and(|(slot, entity)| {
                 Simulation::entity_expiry_listener_acts(
                     entity,
@@ -223,6 +228,8 @@ impl ExpiryListeners {
                 });
             }
         }
+        found.clear();
+        self.found_scratch = found;
         if entities.contains(expired) {
             reached.push((expired, ObjectKind::Entity));
         }
@@ -391,8 +398,8 @@ impl StoreIndex {
         stored_ids: impl FnOnce() -> Vec<u64>,
     ) -> Vec<u64> {
         match touched {
-            Touched::Ids(mut ids) if self.built && ids.len() < stored => {
-                if ids.len() < sort_below {
+            Touched::Ids(mut ids) if self.built && (ids.is_empty() || ids.len() < stored) => {
+                if ids.len() > 1 && ids.len() < sort_below {
                     ids.sort_unstable();
                     ids.dedup();
                 }
@@ -420,6 +427,9 @@ impl StoreIndex {
     /// names (repeats possible) and says whether any expiry reaches it, or
     /// answers `None` for a removed one, and record what changed.
     fn reread(&mut self, ids: &[u64], read: impl Fn(u64, &mut Vec<u64>) -> Option<bool>) {
+        if ids.is_empty() {
+            return;
+        }
         let mut names = std::mem::take(&mut self.names);
         for &id in ids {
             if let Some(now) = self.change(id, &mut names, |names| read(id, names)) {
@@ -501,6 +511,13 @@ impl StoreIndex {
         reaching
     }
 
+    fn extend_reaching_ids(&self, expired: u64, out: &mut Vec<u64>) {
+        out.extend(self.every.iter().copied());
+        if let Some(named) = self.named_by.get(&expired) {
+            out.extend(named.iter());
+        }
+    }
+
     /// [`Self::reaching`] onto the end of `reached`, each with `kind`,
     /// without a list of its own.
     fn extend_reaching(
@@ -511,9 +528,7 @@ impl StoreIndex {
     ) {
         reached.extend(self.every.iter().map(|&id| (id, kind)));
         if let Some(named) = self.named_by.get(&expired) {
-            let every = reached.len();
             reached.extend(named.iter().map(|id| (id, kind)));
-            reached[every..].sort_unstable_by_key(|&(id, _)| id);
         }
     }
 

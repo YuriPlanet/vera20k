@@ -1129,29 +1129,30 @@ impl Simulation {
         stable_id: u64,
         mut context: UninitContext<'_>,
     ) -> bool {
-        let represented = matches!(
-            classify_object(
-                &self.substrate.logic,
-                &self.substrate.entities,
-                &self.substrate.anims,
-                &self.substrate.voxel_anims,
-                &self.substrate.spotlights,
-                &self.substrate.particle_systems,
-                &self.terrain_objects,
-                &self.projectiles,
-                &self.waves,
-                self.map.smudge_grid.as_ref(),
-                stable_id
-            ),
-            Some(ObjectKind::Terrain | ObjectKind::Projectile | ObjectKind::Wave)
+        let kind = classify_object(
+            &self.substrate.logic,
+            &self.substrate.entities,
+            &self.substrate.anims,
+            &self.substrate.voxel_anims,
+            &self.substrate.spotlights,
+            &self.substrate.particle_systems,
+            &self.terrain_objects,
+            &self.projectiles,
+            &self.waves,
+            self.map.smudge_grid.as_ref(),
+            stable_id,
         );
-        if !represented {
+        if !matches!(
+            kind,
+            Some(ObjectKind::Terrain | ObjectKind::Projectile | ObjectKind::Wave)
+        ) {
             return false;
         }
-        if self
-            .terrain_objects
-            .get(stable_id)
-            .is_some_and(|terrain| terrain.object_alive())
+        if kind == Some(ObjectKind::Terrain)
+            && self
+                .terrain_objects
+                .get(stable_id)
+                .is_some_and(|terrain| terrain.object_alive())
         {
             // ObjectUnInit5F6616 and ObjectLimbo5F4D61 announce while this
             // instance is retained. TerrainLimbo71C930 unlinks only its ID;
@@ -1190,42 +1191,11 @@ impl Simulation {
             }
             self.terrain_objects.finish_uninit(stable_id);
         }
-        if classify_object(
-            &self.substrate.logic,
-            &self.substrate.entities,
-            &self.substrate.anims,
-            &self.substrate.voxel_anims,
-            &self.substrate.spotlights,
-            &self.substrate.particle_systems,
-            &self.terrain_objects,
-            &self.projectiles,
-            &self.waves,
-            self.map.smudge_grid.as_ref(),
-            stable_id,
-        ) == Some(ObjectKind::Projectile)
-        {
-            // `ObjectClass::UnInit @ 0x005F65F0` broadcasts the bullet's
-            // expiry before it leaves Logic; an anim riding it ends
-            // (`AnimClass::PointerExpired @ 0x00425150`, `+0x17C`).
+        if kind == Some(ObjectKind::Projectile) {
             self.notify_pointer_expired(stable_id, context.reborrow());
-            // ObjectLimbo5F4D61 repeats DetachAll before removing the fired
-            // Bullet's membership. The later scalar destructor repeats once.
             self.notify_pointer_expired(stable_id, context);
         }
-        if classify_object(
-            &self.substrate.logic,
-            &self.substrate.entities,
-            &self.substrate.anims,
-            &self.substrate.voxel_anims,
-            &self.substrate.spotlights,
-            &self.substrate.particle_systems,
-            &self.terrain_objects,
-            &self.projectiles,
-            &self.waves,
-            self.map.smudge_grid.as_ref(),
-            stable_id,
-        ) != Some(ObjectKind::Terrain)
-        {
+        if kind != Some(ObjectKind::Terrain) {
             detach_custom_sound(
                 &mut self.sound_events,
                 &self.object_custom_sounds,

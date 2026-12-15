@@ -1713,6 +1713,9 @@ impl FogState {
     }
 
     pub(crate) fn forget_fogged_live_object(&mut self, id: u64) {
+        if self.fogged_live_objects.is_empty() {
+            return;
+        }
         self.note_shared_write();
         self.fogged_live_objects
             .retain(|(_, candidate)| *candidate != id);

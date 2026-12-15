@@ -1870,6 +1870,7 @@ impl Simulation {
             scratch
                 .initial_logic
                 .extend_from_slice(self.substrate.logic.as_slice());
+            self.substrate.entities.set_defer_compaction(true);
             self.substrate.logic.begin_deferred_removals();
             let initial_logic = &scratch.initial_logic;
             let initial_appended_mark = self.substrate.logic.append_watermark();
@@ -2478,6 +2479,7 @@ impl Simulation {
                 }
             }
             self.substrate.logic.flush_deferred_removals();
+            self.substrate.entities.set_defer_compaction(false);
             scratch.clear();
             self.pass_scratch = scratch;
         }

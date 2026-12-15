@@ -314,22 +314,40 @@ impl RuleSet {
             .map_or([NativeF32Bits::ONE; 3], |country| country.speed_mults)
     }
 
+    /// Per-category armor multipliers for country `id`:
+    /// `[infantry, vehicle, aircraft, combat_building, other_building]`.
+    /// Defaults to `[1.0; 5]` for an unknown country.
+    pub fn country_armor_mults(&self, id: &str) -> [f32; 5] {
+        self.country_rules(id).map_or([1.0; 5], |country| {
+            [
+                country.armor_infantry_mult,
+                country.armor_units_mult,
+                country.armor_aircraft_mult,
+                country.armor_defenses_mult,
+                country.armor_buildings_mult,
+            ]
+        })
+    }
+
+    /// Slot index into [`Self::country_armor_mults`] for `object`.
+    #[inline]
+    pub const fn country_armor_mult_slot(object: &ObjectType) -> usize {
+        match object.category {
+            ObjectCategory::Infantry => 0,
+            ObjectCategory::Vehicle => 1,
+            ObjectCategory::Aircraft => 2,
+            ObjectCategory::Building if matches!(object.build_cat, Some(BuildCategory::Combat)) => {
+                3
+            }
+            ObjectCategory::Building => 4,
+        }
+    }
+
     /// `HouseClass::GetArmorMultForType @ 0x0050BD30` for a house of country
     /// `id`: its per-category float for `object` (a `BuildCat=Combat`
     /// building takes `ArmorDefensesMult=`), 1.0 for an unknown country.
     pub fn country_armor_mult_for_type(&self, id: &str, object: &ObjectType) -> f32 {
-        let Some(country) = self.country_rules(id) else {
-            return 1.0;
-        };
-        match object.category {
-            ObjectCategory::Infantry => country.armor_infantry_mult,
-            ObjectCategory::Vehicle => country.armor_units_mult,
-            ObjectCategory::Aircraft => country.armor_aircraft_mult,
-            ObjectCategory::Building if object.build_cat == Some(BuildCategory::Combat) => {
-                country.armor_defenses_mult
-            }
-            ObjectCategory::Building => country.armor_buildings_mult,
-        }
+        self.country_armor_mults(id)[Self::country_armor_mult_slot(object)]
     }
 
     /// `HouseClass @ 0x0050C0A0` for a house of country `id`: its

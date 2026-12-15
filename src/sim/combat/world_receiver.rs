@@ -1564,56 +1564,60 @@ fn commit_entity(
         // before gamemd's receiver body and replaces `args->Damage` with the
         // surviving damage. The stage owns the mutation here, before the
         // otherwise-immutable resolver is entered.
-        let mut shield_receipt = {
-            let warhead = world.interner.warhead_type(event.warhead_ref, rules);
-            let target = world.substrate.entities.get(target_id);
-            match (target, warhead) {
-                (Some(target), Some(_)) => {
-                    let target_type = world.interner.object_type(target.type_ref(), rules);
-                    let divisors = super::receiver_divisors(
-                        target,
-                        target_type,
-                        rules,
-                        &world.interner,
-                        &world.houses,
-                        target.phobos_armor_multiplier(),
-                    );
-                    let input = event.damage;
-                    let scope_depth = world.object_placement_scope_depth();
-                    let mut shield_world = crate::sim::shield::ShieldWorld {
-                        object_placement_scope_depth: scope_depth,
-                        substrate: &mut world.substrate,
-                        interner: &mut world.interner,
-                        terrain_objects: &mut world.terrain_objects,
-                        ore_growth_config: &world.ore_growth_config,
-                        ore_growth_state: &mut world.ore_growth_state,
-                        houses: &world.houses,
-                        house_alliances: &world.house_alliances,
-                        session: &world.session,
-                        rng: &mut world.scenario_rng,
-                        native_unique_ids: &mut world.native_unique_ids,
-                        lifecycle_test_events: &mut world.lifecycle_test_events,
-                        sounds: &mut world.sound_events,
-                        projectiles: &mut world.projectiles,
-                        waves: &mut world.waves,
-                        resolved_terrain: &mut world.map.resolved_terrain,
-                        shared_cell_dummy: &world.map.shared_cell_dummy,
-                        overlay_grid: &mut world.map.overlay_grid,
-                        smudge_grid_slot: &mut world.map.smudge_grid,
-                        dirty_cells: &mut world.dirty_cells,
-                        alpha_shapes: &mut world.alpha_shapes,
-                        fog: &mut world.fog,
-                        expiry_listeners: &mut world.expiry_listeners,
-                        power_states: &world.power_states,
-                    };
-                    crate::sim::shield::pre_receive_damage(
-                        &mut shield_world,
-                        &mut world.combat_light_requests,
-                        rules,
-                        event,
-                        input,
-                        &divisors,
-                    )
+        let mut shield_receipt = if event.receiver_flags.ignore_defenses {
+            None
+        } else {
+            match world.substrate.entities.get(target_id) {
+                Some(target) if target.seldom.shield.is_some() => {
+                    if world.interner.warhead_type(event.warhead_ref, rules).is_some() {
+                        let target_type = world.interner.object_type(target.type_ref(), rules);
+                        let divisors = super::receiver_divisors(
+                            target,
+                            target_type,
+                            rules,
+                            &world.interner,
+                            &world.houses,
+                            target.phobos_armor_multiplier(),
+                        );
+                        let input = event.damage;
+                        let scope_depth = world.object_placement_scope_depth();
+                        let mut shield_world = crate::sim::shield::ShieldWorld {
+                            object_placement_scope_depth: scope_depth,
+                            substrate: &mut world.substrate,
+                            interner: &mut world.interner,
+                            terrain_objects: &mut world.terrain_objects,
+                            ore_growth_config: &world.ore_growth_config,
+                            ore_growth_state: &mut world.ore_growth_state,
+                            houses: &world.houses,
+                            house_alliances: &world.house_alliances,
+                            session: &world.session,
+                            rng: &mut world.scenario_rng,
+                            native_unique_ids: &mut world.native_unique_ids,
+                            lifecycle_test_events: &mut world.lifecycle_test_events,
+                            sounds: &mut world.sound_events,
+                            projectiles: &mut world.projectiles,
+                            waves: &mut world.waves,
+                            resolved_terrain: &mut world.map.resolved_terrain,
+                            shared_cell_dummy: &world.map.shared_cell_dummy,
+                            overlay_grid: &mut world.map.overlay_grid,
+                            smudge_grid_slot: &mut world.map.smudge_grid,
+                            dirty_cells: &mut world.dirty_cells,
+                            alpha_shapes: &mut world.alpha_shapes,
+                            fog: &mut world.fog,
+                            expiry_listeners: &mut world.expiry_listeners,
+                            power_states: &world.power_states,
+                        };
+                        crate::sim::shield::pre_receive_damage(
+                            &mut shield_world,
+                            &mut world.combat_light_requests,
+                            rules,
+                            event,
+                            input,
+                            &divisors,
+                        )
+                    } else {
+                        None
+                    }
                 }
                 _ => None,
             }
