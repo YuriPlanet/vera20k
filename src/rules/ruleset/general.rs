@@ -1795,6 +1795,11 @@ pub struct GeneralRules {
     /// A value <= 0 drains the whole slot
     /// (`UnitClass_Mission_Unload_DumpAmount`, `0x73E411`).
     pub phobos_harvester_dump_amount: f32,
+    /// Phobos `[General] Storage.TiberiumIndex=` (`RulesExt::Storage_TiberiumIndex`,
+    /// `Valueable<int>` default -1): the tiberium slot a unit's raw unload is
+    /// converted into when its refinery sets `Refinery.UseStorage=`. -1 keeps
+    /// the ore's own slot. The key needs Ares (`Hook 0x0073E474`).
+    pub phobos_storage_tiberium_index: i32,
     /// Phobos `[General] HarvesterScanAfterUnload=` (`Valueable<bool>` default
     /// false): after unloading, a harvester rescans its long-scan range and
     /// heads for a nearer ore cell instead of the cell it recorded when full
@@ -2852,6 +2857,7 @@ impl Default for GeneralRules {
             harvester_load_rate: 2,
             harvester_dump_frames: 15,
             phobos_harvester_dump_amount: 0.0,
+            phobos_storage_tiberium_index: -1,
             phobos_harvester_scan_after_unload: false,
             phobos_building_radio_link_sync_owner: true,
             chrono_delay: 60,
@@ -4463,6 +4469,9 @@ impl GeneralRules {
             ),
             phobos_harvester_dump_amount: phobos_read(|| {
                 general.read_phobos_double("HarvesterDumpAmount", 0.0) as f32
+            }),
+            phobos_storage_tiberium_index: phobos_read(|| {
+                general.read_phobos_int("Storage.TiberiumIndex", -1)
             }),
             phobos_harvester_scan_after_unload: phobos_read(|| {
                 general

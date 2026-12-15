@@ -20,6 +20,22 @@ fn rules() -> RuleSet {
     .unwrap()
 }
 
+/// Riparius worth 25 and Cruentus worth 50; a `UseStorage` refinery whose
+/// `[General] Storage.TiberiumIndex=` names `index`.
+fn storage_index_rules(index: i32) -> RuleSet {
+    RuleSet::from_ini(&IniFile::from_str(&format!(
+        "[General]\nStorage.TiberiumIndex={index}\n\
+         [Tiberiums]\n0=Riparius\n1=Cruentus\n\
+         [Riparius]\nValue=25\n[Cruentus]\nValue=50\n\
+         [BuildingTypes]\n0=REFN\n1=SILO\n\
+         [VehicleTypes]\n0=HARV\n\
+         [REFN]\nStrength=900\nRefinery=yes\nStorage=10\nRefinery.UseStorage=yes\n\
+         [SILO]\nStrength=300\nStorage=20\n\
+         [HARV]\nStrength=600\nHarvester=yes\nOwner=Americans\n"
+    )))
+    .unwrap()
+}
+
 /// A human House holding `credits` with a storage refinery, then a silo.
 fn scene(rules: &RuleSet, credits: i32) -> (Simulation, InternedId, u64, u64) {
     let mut sim = Simulation::new();
@@ -36,6 +52,16 @@ fn scene(rules: &RuleSet, credits: i32) -> (Simulation, InternedId, u64, u64) {
 }
 
 fn deposit(sim: &mut Simulation, rules: &RuleSet, refinery: u64, bales: i32) {
+    deposit_from(sim, rules, refinery, bales, None);
+}
+
+fn deposit_from(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    refinery: u64,
+    bales: i32,
+    unloader: Option<u64>,
+) {
     crate::sim::miner::pay_refinery_owner(
         &sim.substrate.entities,
         &sim.interner,
@@ -46,7 +72,7 @@ fn deposit(sim: &mut Simulation, rules: &RuleSet, refinery: u64, bales: i32) {
         refinery,
         TiberiumTypeId(0),
         bales,
-        None,
+        unloader,
     );
 }
 
@@ -124,4 +150,62 @@ fn use_storage_refinery_fills_its_house_storage_in_order() {
     let economy = sim.houses[&owner].economy();
     assert_eq!((economy.credits(), economy.score()), (100, score));
     assert_eq!(stored(&sim, cash), 0);
+}
+
+#[test]
+fn storage_tiberium_index_converts_a_units_raw_unload_into_the_configured_slot() {
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    let rules = storage_index_rules(1);
+    assert_eq!(rules.general.phobos_storage_tiberium_index, 1);
+    let (mut sim, owner, refinery, _silo) = scene(&rules, 0);
+    let harvester = sim
+        .spawn_object("HARV", "Americans", 6, 4, 0, &rules)
+        .unwrap();
+
+    // 10 Riparius bales (25 each) are 250 value; Cruentus is 50, so the
+    // configured slot receives 5. The raw load pays no cash and scores 5 a
+    // stored unit.
+    deposit_from(&mut sim, &rules, refinery, 10, Some(harvester));
+
+    let store = sim.houses[&owner].economy().ares_storage().house_store();
+    let amounts = store.amounts();
+    assert_eq!(f32::from_bits(amounts[0].bits()), 0.0);
+    assert_eq!(f32::from_bits(amounts[1].bits()), 5.0);
+    assert_eq!(house_stored(&sim, owner), 5);
+    let economy = sim.houses[&owner].economy();
+    assert_eq!((economy.credits(), economy.score()), (0, 25));
+    assert_eq!(economy.available_money(), 5 * 50);
+}
+
+#[test]
+fn storage_tiberium_index_outside_the_store_keeps_the_harvested_slot() {
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    let rules = storage_index_rules(9);
+    let (mut sim, owner, refinery, _silo) = scene(&rules, 0);
+    let harvester = sim
+        .spawn_object("HARV", "Americans", 6, 4, 0, &rules)
+        .unwrap();
+
+    deposit_from(&mut sim, &rules, refinery, 10, Some(harvester));
+
+    let store = sim.houses[&owner].economy().ares_storage().house_store();
+    let amounts = store.amounts();
+    assert_eq!(f32::from_bits(amounts[0].bits()), 10.0);
+    assert_eq!(f32::from_bits(amounts[1].bits()), 0.0);
+    assert_eq!(sim.houses[&owner].economy().credits(), 0);
+}
+
+#[test]
+fn storage_tiberium_index_does_not_redirect_a_slave_deposit() {
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    let rules = storage_index_rules(1);
+    let (mut sim, owner, refinery, _silo) = scene(&rules, 0);
+
+    // Phobos hooks the Unit unload, not the slave's RefineTiberium path.
+    deposit(&mut sim, &rules, refinery, 10);
+
+    let store = sim.houses[&owner].economy().ares_storage().house_store();
+    let amounts = store.amounts();
+    assert_eq!(f32::from_bits(amounts[0].bits()), 10.0);
+    assert_eq!(f32::from_bits(amounts[1].bits()), 0.0);
 }

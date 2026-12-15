@@ -98,6 +98,10 @@ impl RuleSet {
                 .phobos_chrono_sphere_pre_delay
                 .hash(&mut hasher);
             self.general.phobos_chrono_sphere_delay.hash(&mut hasher);
+            if self.general.phobos_storage_tiberium_index >= 0 {
+                b"phobos-storage-tiberium-index-v1".hash(&mut hasher);
+                self.general.phobos_storage_tiberium_index.hash(&mut hasher);
+            }
             for object in &self.object_list {
                 if !object.phobos_warp_out.is_empty()
                     || !object.phobos_warp_in.is_empty()

@@ -1137,6 +1137,16 @@ pub(crate) fn pay_refinery_owner(
     //stored to float BEFORE the base payment and positive-bonus test.
     let bonus = purifier_bonus_amount(amount, purifiers, rules.general.purifier_bonus);
     if rules.ares_form() {
+        let amount = if unloader.is_some()
+            && crate::sim::ares_tiberium_storage::phobos_store_tiberium(
+                entities, interner, session, houses, building, slot, amount, rules,
+            ) {
+            // `0x0073E47E..0x0073E493` stores the configured type, zeroes the
+            // raw amount and continues to `DepositTiberium` for the bonus.
+            crate::util::native_x87::NativeF32Bits::from_bits(0)
+        } else {
+            amount
+        };
         ares_deposit_tiberium(
             entities, interner, session, houses, building, slot, amount, bonus, rules,
         );
