@@ -2168,8 +2168,9 @@ impl Simulation {
         &self,
         yard: &GameEntity,
         control: Option<&ControlProjection<'_>>,
+        rules: &RuleSet,
     ) -> bool {
-        can_redeploy_construction_yard_from_input(&self.session, &self.houses, yard, control)
+        can_redeploy_construction_yard_from_input(&self.session, &self.houses, yard, control, rules)
     }
 }
 
@@ -2181,6 +2182,7 @@ pub fn can_redeploy_construction_yard_from_input(
     houses: &Houses,
     yard: &GameEntity,
     control: Option<&ControlProjection<'_>>,
+    rules: &RuleSet,
 ) -> bool {
     session.rule_policy().allows_construction_yard_redeploy()
         && construction_yard_redeploy_core_gate(
@@ -2188,6 +2190,7 @@ pub fn can_redeploy_construction_yard_from_input(
             yard,
             owner_is_human(session, houses, yard.owner())
                 || control.is_some_and(|view| view.has_delegated_full_control(yard.owner())),
+            rules,
         )
 }
 
@@ -2339,7 +2342,7 @@ fn techno_controllable_for(
             return true;
         }
         if object.construction_yard
-            && !can_redeploy_construction_yard_from_input(session, houses, actor, control)
+            && !can_redeploy_construction_yard_from_input(session, houses, actor, control, rules)
         {
             return false;
         }

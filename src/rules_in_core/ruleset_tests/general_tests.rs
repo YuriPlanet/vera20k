@@ -3,6 +3,37 @@
 
 use super::*;
 
+/// Phobos `RulesExt` globals: `[AudioVisual] RadialIndicatorVisibility=`
+/// defaults to Allies and `[General] AllowDeployControlledMCV=` to false.
+#[test]
+fn phobos_deploy_and_radial_globals_read_their_keys_and_defaults() {
+    let defaults = GeneralRules::from_ini(&IniFile::from_str("[General]\n"));
+    assert_eq!(
+        defaults.radial_indicator_visibility,
+        crate::rules::phobos_shields::AffectedHouse::ALLIES
+    );
+    assert!(!defaults.allow_deploy_controlled_mcv);
+
+    let rules = GeneralRules::from_ini(&IniFile::from_str(
+        "[General]\nAllowDeployControlledMCV=yes\n\
+         [AudioVisual]\nRadialIndicatorVisibility=self,enemy\n",
+    ));
+    assert!(rules.allow_deploy_controlled_mcv);
+    assert_eq!(
+        rules.radial_indicator_visibility,
+        crate::rules::phobos_shields::AffectedHouse::parse("self,enemy").unwrap()
+    );
+
+    let invalid = GeneralRules::from_ini(&IniFile::from_str(
+        "[AudioVisual]\nRadialIndicatorVisibility=not-a-house\n",
+    ));
+    assert_eq!(
+        invalid.radial_indicator_visibility,
+        crate::rules::phobos_shields::AffectedHouse::ALLIES,
+        "a rejected read retains the constructor default"
+    );
+}
+
 #[test]
 fn phobos_airstrike_colors_read_from_audio_visual() {
     let ini =

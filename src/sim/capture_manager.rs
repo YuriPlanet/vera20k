@@ -407,6 +407,47 @@ impl CaptureManagerState {
         }
     }
 
+    /// Phobos `TransferMindControlOnDeploy` (`Hooks.DeploysInto.cpp:21..100`)
+    /// moves the controller's link from the deploying Techno to the object it
+    /// becomes. Keep the node's position, original owner and line timer: the
+    /// deploy replacement is one continuous control, not a fresh capture.
+    /// `saved` restores a node that Limbo's pointer-expiry sweep already
+    /// dropped before the new object existed.
+    pub(crate) fn retarget_victim(
+        &mut self,
+        from: u64,
+        to: u64,
+        saved: Option<(InternedId, crate::sim::timer::CdTimer)>,
+    ) -> bool {
+        let mut found = false;
+        for node in self.nodes.iter_mut() {
+            if node.victim == from {
+                node.victim = to;
+                found = true;
+            }
+        }
+        if !found && let Some((original_owner, line_timer)) = saved {
+            self.nodes.push(ControlNode {
+                victim: to,
+                original_owner,
+                line_timer,
+            });
+            found = true;
+        }
+        found
+    }
+
+    /// The node `victim` holds, for a conversion that crosses Limbo.
+    pub(crate) fn victim_node(
+        &self,
+        victim: u64,
+    ) -> Option<(InternedId, crate::sim::timer::CdTimer)> {
+        self.nodes
+            .iter()
+            .find(|node| node.victim == victim)
+            .map(|node| (node.original_owner, node.line_timer))
+    }
+
     /// `RemoveNode @ 0x00471F90`, the pointer-expiry listener: a dead
     /// victim's node goes silently. It compares the [`Self::victims`], which
     /// the pointer-expiry index reaches the owner by.
@@ -2435,6 +2476,78 @@ impl Simulation {
             target_id,
             rules.ares_form(),
         );
+        true
+    }
+
+    /// Phobos `TransferMindControlOnDeploy` (`Hooks.DeploysInto.cpp:21..100`,
+    /// called by hooks `0x00739956` and `0x0044A03C`): a deploying MCV and a
+    /// repacking Construction Yard keep their controller. The replacement object
+    /// takes the source's controller, perma-control bit, trigger house and capture
+    /// ring; the controller's node names the replacement instead of the source.
+    pub(crate) fn transfer_mind_control_on_deploy(
+        &mut self,
+        from: u64,
+        to: u64,
+        saved: Option<(InternedId, crate::sim::timer::CdTimer)>,
+        rules: &RuleSet,
+    ) -> bool {
+        let Some(source) = self.substrate.entities.get(from) else {
+            return false;
+        };
+        if !self.substrate.entities.contains(to) {
+            return false;
+        }
+        let mut link = source.seldom.mind_control;
+        if link.controller().is_none()
+            && !link.permanent()
+            && link.house_controller().is_none()
+            && !link.has_ring_anim()
+        {
+            return false;
+        }
+        if let Some(controller) = link.controller() {
+            let moved = self
+                .substrate
+                .update_capture_manager(controller, |manager| {
+                    manager.retarget_victim(from, to, saved)
+                });
+            if moved != Some(true) {
+                log::warn!(
+                    "deploy control transfer: controller {controller} has no node for {from}"
+                );
+            }
+        }
+        if let Some(anim) = link.ring_anim {
+            let attached = crate::sim::anim_class::set_anim_owner_object(
+                &mut self.substrate,
+                &self.interner,
+                &mut self.terrain_objects,
+                self.map.resolved_terrain.as_ref(),
+                anim,
+                Some(to),
+                rules,
+            );
+            if attached {
+                let building = self
+                    .substrate
+                    .entities
+                    .get(to)
+                    .is_some_and(|target| target.category() == EntityCategory::Structure);
+                self.substrate
+                    .set_anim_z_adjust(anim, if building { BUILDING_RING_Z_ADJUST } else { 0 });
+            } else {
+                log::warn!(
+                    "deploy control transfer: ring {anim:?} could not follow {from} to {to}"
+                );
+                link.ring_anim = None;
+            }
+        }
+        if let Some(target) = self.substrate.entities.get_mut(to) {
+            target.seldom.mind_control = link;
+        }
+        if let Some(source) = self.substrate.entities.get_mut(from) {
+            source.seldom.mind_control = Default::default();
+        }
         true
     }
 
