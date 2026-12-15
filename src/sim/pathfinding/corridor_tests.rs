@@ -1605,3 +1605,31 @@ fn an_alley_behind_a_solid_row_does_not_redirect_the_approach() {
     assert!(entry.scanned.get());
     assert!(path.iter().all(|p| grid.is_walkable(p.rx, p.ry)));
 }
+
+/// On flat grids whose rows start anywhere in a closed-list word, the
+/// corridor opens around a wall to its one gap, each step to a free
+/// neighbour, and a repeated search takes the same route.
+#[test]
+fn the_corridor_finds_the_gap_on_rows_of_any_width() {
+    for width in [63, 64, 65, 250] {
+        let mut grid = PathGrid::new(width, 17);
+        let wall = width / 2;
+        for y in 0..16 {
+            grid.set_blocked(wall, y, true);
+        }
+        let (start, goal) = ((2, 8), (width - 3, 8));
+        let path = route(&grid, start, goal).unwrap();
+        let cells: Vec<_> = path.iter().map(|step| (step.rx, step.ry)).collect();
+        assert_eq!(cells.first(), Some(&start), "width {width}");
+        assert_eq!(cells.last(), Some(&goal), "width {width}");
+        assert!(cells.contains(&(wall, 16)), "width {width}: the gap");
+        for step in cells.windows(2) {
+            let dx = step[0].0.abs_diff(step[1].0);
+            let dy = step[0].1.abs_diff(step[1].1);
+            assert_eq!(dx.max(dy), 1, "width {width}: {step:?}");
+            let (x, y) = step[1];
+            assert!(grid.is_walkable(x, y), "width {width}: {step:?}");
+        }
+        assert_eq!(path, route(&grid, start, goal).unwrap(), "width {width}");
+    }
+}

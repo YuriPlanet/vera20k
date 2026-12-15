@@ -38,6 +38,9 @@ mod corridor;
 #[path = "passage.rs"]
 mod passage;
 pub use passage::{Approach as FileApproachKind, FileApproach, Passage};
+#[path = "quad_heap.rs"]
+mod quad_heap;
+use quad_heap::QuadHeap;
 
 /// Accepted native path descriptor (`gamemd.exe 42AA90` reads the parent descriptor's
 /// height into each outgoing-height slot). The selected cell/list is stamped
@@ -96,7 +99,11 @@ const OPEN_LIST_SIZE: usize = usize::MAX;
 struct PathfindWorkspace {
     ground: ClosedLayer,
     bridge: ClosedLayer,
+    /// The stock search's open list.
     open: OpenList,
+    /// The corridor search's open list, whose order between equal totals is
+    /// the push order ([`QuadHeap`]).
+    corridor_open: QuadHeap,
 }
 
 impl Default for PathfindWorkspace {
@@ -105,6 +112,7 @@ impl Default for PathfindWorkspace {
             ground: ClosedLayer::default(),
             bridge: ClosedLayer::default(),
             open: OpenList::new(OPEN_LIST_SIZE),
+            corridor_open: QuadHeap::default(),
         }
     }
 }
@@ -114,6 +122,7 @@ impl PathfindWorkspace {
         self.ground.begin(total_cells, PathDescriptor::UNVISITED);
         self.bridge.begin(total_cells, PathDescriptor::UNVISITED);
         self.open.clear();
+        self.corridor_open.clear();
     }
 }
 
@@ -533,17 +542,75 @@ fn closed_candidate_retried(stored_g: f32, current_g: f32) -> bool {
     X87Chop53::compare(load(stored_g), X87Chop53::add(load(current_g), margin)) != X87Ordering::Less
 }
 
+/// An open list the expansion loop holds its cheapest child back from: the
+/// stock search's binary heap ([`OpenList`]), whose equal totals keep their
+/// place in the array, or the corridor search's [`QuadHeap`], whose equal
+/// totals leave in push order. [`offer_child`] and [`next_node`] decide the
+/// same way for both.
+trait OpenSet {
+    /// The root's total, which the next take returns.
+    fn root_total(&self) -> Option<f32>;
+    fn insert(&mut self, node: AStarNode);
+    fn take_first(&mut self) -> Option<AStarNode>;
+    /// Insert `node` and take the root, which costs no more than it.
+    fn swap_first(&mut self, node: AStarNode) -> AStarNode;
+}
+
+impl OpenSet for OpenList {
+    #[inline]
+    fn root_total(&self) -> Option<f32> {
+        self.first().map(|root| root.f_cost)
+    }
+
+    #[inline]
+    fn insert(&mut self, node: AStarNode) {
+        self.push(node, cheaper);
+    }
+
+    #[inline]
+    fn take_first(&mut self) -> Option<AStarNode> {
+        self.pop(cheaper)
+    }
+
+    #[inline]
+    fn swap_first(&mut self, node: AStarNode) -> AStarNode {
+        self.replace_first(node, cheaper)
+    }
+}
+
+impl OpenSet for QuadHeap {
+    #[inline]
+    fn root_total(&self) -> Option<f32> {
+        self.first_total()
+    }
+
+    #[inline]
+    fn insert(&mut self, node: AStarNode) {
+        self.push(node);
+    }
+
+    #[inline]
+    fn take_first(&mut self) -> Option<AStarNode> {
+        self.pop()
+    }
+
+    #[inline]
+    fn swap_first(&mut self, node: AStarNode) -> AStarNode {
+        self.replace_first(node)
+    }
+}
+
 /// The node an expansion makes is held while it is the cheapest so far; a
 /// cheaper one takes its place and sends it to the open list
 /// (`0x0042A037..0x0042A0CB`, the held child at `[ESP+0x1C]`).
 #[inline]
-fn offer_child(held: &mut Option<AStarNode>, open: &mut OpenList, child: AStarNode) {
+fn offer_child<O: OpenSet>(held: &mut Option<AStarNode>, open: &mut O, child: AStarNode) {
     match held {
         Some(best) if child.f_cost < best.f_cost => {
-            open.push(std::mem::replace(best, child), cheaper);
+            open.insert(std::mem::replace(best, child));
         }
         Some(_) => {
-            open.push(child, cheaper);
+            open.insert(child);
         }
         None => *held = Some(child),
     }
@@ -552,13 +619,13 @@ fn offer_child(held: &mut Option<AStarNode>, open: &mut OpenList, child: AStarNo
 /// The next node to expand (`0x0042A1B3..0x0042A3B5`): the held child, unless
 /// the open list's root costs no more, which then gives way to it.
 #[inline]
-fn next_node(held: Option<AStarNode>, open: &mut OpenList) -> Option<AStarNode> {
+fn next_node<O: OpenSet>(held: Option<AStarNode>, open: &mut O) -> Option<AStarNode> {
     match held {
-        Some(best) => match open.first() {
-            Some(root) if root.f_cost <= best.f_cost => Some(open.replace_first(best, cheaper)),
+        Some(best) => match open.root_total() {
+            Some(root) if root <= best.f_cost => Some(open.swap_first(best)),
             _ => Some(best),
         },
-        None => open.pop(cheaper),
+        None => open.take_first(),
     }
 }
 
@@ -716,10 +783,62 @@ fn neighbour_test(
     (inside & (!closed | is_goal), use_bridge)
 }
 
+/// The compass direction of each one-cell step `(dx, dy)`, at
+/// `(dy + 1) * 3 + (dx + 1)`; the centre is never read.
+const STEP_DIRECTION: [u8; 9] = [7, 0, 1, 6, u8::MAX, 2, 5, 4, 3];
+
 /// [`expansion_neighbours`] when the grid has zero structural bridges:
 /// reads only `ground` (never touching `bridge` or `bridge_structural`).
+///
+/// A cell inside the grid's border has all eight neighbours on the grid, so
+/// its closed bits are three runs of three: the row above, its own row and
+/// the row below, one [`SearchTable::triple_closed`] each. The goal, the one
+/// neighbour asked about even when closed, is next to the cell only when
+/// both offsets are at most one, which one test settles for all eight.
+/// Border cells take the per-direction path.
 #[inline(always)]
 fn expansion_neighbours_flat(
+    grid: &PathGrid,
+    ground: &ClosedLayer,
+    cell: (u16, u16),
+    goal: (u16, u16),
+) -> u8 {
+    let width = usize::from(grid.width());
+    let (cx, cy) = (usize::from(cell.0), usize::from(cell.1));
+    if cx == 0 || cy == 0 || cx + 1 >= width || cy + 1 >= usize::from(grid.height()) {
+        return expansion_neighbours_flat_scalar(grid, ground, cell, goal);
+    }
+    let centre = cy * width + cx;
+    // Bit 0 is the west cell of each run, bit 2 the east one.
+    let above = ground.triple_closed(centre - width - 1);
+    let row = ground.triple_closed(centre - 1);
+    let below = ground.triple_closed(centre + width - 1);
+    // Bits by direction, as `DIRECTION_DELTAS` orders them.
+    let closed = ((above >> 1) & 1)
+        | ((above >> 2) & 1) << 1
+        | ((row >> 2) & 1) << 2
+        | ((below >> 2) & 1) << 3
+        | ((below >> 1) & 1) << 4
+        | (below & 1) << 5
+        | (row & 1) << 6
+        | (above & 1) << 7;
+    let mut asked = !closed;
+    let (gx, gy) = (goal.0.abs_diff(cell.0), goal.1.abs_diff(cell.1));
+    if gx <= 1 && gy <= 1 && (gx | gy) != 0 {
+        let step = (usize::from(goal.1) + 1 - cy) * 3 + (usize::from(goal.0) + 1 - cx);
+        asked |= 1 << STEP_DIRECTION[step];
+    }
+    debug_assert_eq!(
+        asked,
+        expansion_neighbours_flat_scalar(grid, ground, cell, goal),
+        "the closed runs of {cell:?} disagree with its per-direction tests"
+    );
+    asked
+}
+
+/// [`expansion_neighbours_flat`] one direction at a time, for any cell.
+#[inline(always)]
+fn expansion_neighbours_flat_scalar(
     grid: &PathGrid,
     ground: &ClosedLayer,
     cell: (u16, u16),
@@ -1282,6 +1401,22 @@ pub(super) fn astar_search_along_route_in<E: SearchFootEntry + ?Sized, const WID
     };
     let mut gate = hierarchy_gate.filter(|_| passage.is_none() && bend.is_none());
     let favor_straight = WIDEN && corridor::distance(start, goal) > corridor::POSITIONING_RADIUS;
+    // Whether a straight step outside the corridor may be tested at once,
+    // as far as the trip's own layer and endpoints decide; none of them
+    // changes while the search runs.
+    let direct_steps = favor_straight
+        && start_layer == MovementLayer::Ground
+        && !start_cell.has_structural_bridge()
+        && !goal_cell.has_structural_bridge();
+    // The edge of an ordinary step of cost 1, the commonest cost, by
+    // direction, and with the turn cost added: the same sums
+    // `compass_edge_cost` and the turn make, made once per search.
+    let unit_edges: [f32; 8] = std::array::from_fn(|direction| compass_edge_cost(1, direction));
+    let unit_turn_edges: [f32; 8] = if WIDEN {
+        std::array::from_fn(|direction| chop_sum_f32(unit_edges[direction], corridor::TURN_COST))
+    } else {
+        [0.0; 8]
+    };
     // Only inspect neighbouring orders if we encounter a moving
     // blocker or a straight step outside the marked zones.
     let mut traffic = None;
@@ -1323,6 +1458,7 @@ pub(super) fn astar_search_along_route_in<E: SearchFootEntry + ?Sized, const WID
             ref mut ground,
             ref mut bridge,
             ref mut open,
+            ref mut corridor_open,
         } = *ws;
 
         let start_idx = start.1 as usize * w + start.0 as usize;
@@ -1571,12 +1707,9 @@ pub(super) fn astar_search_along_route_in<E: SearchFootEntry + ?Sized, const WID
                     }
                     // Tube exits and the goal are always tested immediately.
                     if dir_index < 8 && !is_goal {
-                        let direct = favor_straight
+                        let direct = direct_steps
                             && !on_bridge
                             && corridor::direct_step((cx, cy), (nx, ny), goal)
-                            && start_layer == MovementLayer::Ground
-                            && !start_cell.has_structural_bridge()
-                            && !goal_cell.has_structural_bridge()
                             && matches!(
                                 local_traffic(),
                                 corridor::Traffic::Alone | corridor::Traffic::Formation
@@ -1813,13 +1946,18 @@ pub(super) fn astar_search_along_route_in<E: SearchFootEntry + ?Sized, const WID
                             }
                         }
                     }
-                    let mut edge = compass_edge_cost(cost, dir_index);
                     // Continuing straight has the same signed grid offset
                     // on both sides of this cell. A turn costs a small
                     // fraction of one step, so an open lane still wins.
-                    if previous.is_some_and(|prev| prev + n_idx != 2 * c_idx) {
-                        edge = chop_sum_f32(edge, corridor::TURN_COST);
-                    }
+                    let turn = previous.is_some_and(|prev| prev + n_idx != 2 * c_idx);
+                    let mut edge = match (cost, turn) {
+                        (1, false) => unit_edges[dir_index],
+                        (1, true) => unit_turn_edges[dir_index],
+                        (_, false) => compass_edge_cost(cost, dir_index),
+                        (_, true) => {
+                            chop_sum_f32(compass_edge_cost(cost, dir_index), corridor::TURN_COST)
+                        }
+                    };
                     if (on_bridge || neighbor_use_bridge)
                         && let Some(guide) = &mut bridge_guide
                     {
@@ -1867,26 +2005,27 @@ pub(super) fn astar_search_along_route_in<E: SearchFootEntry + ?Sized, const WID
                         g: g_cost,
                     },
                 );
-                offer_child(
-                    &mut held,
-                    open,
-                    AStarNode {
-                        f_cost,
-                        g_cost,
-                        x: nx,
-                        y: ny,
-                        height: neighbor_height,
-                        on_bridge: neighbor_use_bridge,
-                        deferred: 0,
-                    },
-                );
+                let child = AStarNode {
+                    f_cost,
+                    g_cost,
+                    x: nx,
+                    y: ny,
+                    height: neighbor_height,
+                    on_bridge: neighbor_use_bridge,
+                    deferred: 0,
+                };
+                if WIDEN {
+                    offer_child(&mut held, corridor_open, child);
+                } else {
+                    offer_child(&mut held, open, child);
+                }
                 if let (Some(gate), Some(progress)) = (hierarchy_gate, progress.as_deref_mut()) {
                     gate.advance(progress, (nx, ny));
                 }
             }
 
             if WIDEN && deferred != 0 {
-                open.push(corridor::boundary(current, deferred), cheaper);
+                corridor_open.push(corridor::boundary(current, deferred));
             }
             expanded += 1;
             if expanded.is_multiple_of(PROGRESS_STRIDE) && !foot_entry.keeps_searching(expanded) {
@@ -1903,7 +2042,12 @@ pub(super) fn astar_search_along_route_in<E: SearchFootEntry + ?Sized, const WID
                 }
                 return Err(PathSearchFailure::Stopped);
             }
-            current = next_node(held, open).ok_or(PathSearchFailure::CellSearchExhausted)?;
+            let next = if WIDEN {
+                next_node(held, corridor_open)
+            } else {
+                next_node(held, open)
+            };
+            current = next.ok_or(PathSearchFailure::CellSearchExhausted)?;
         };
 
         // 0x0042A3F8 refuses a path with just the root descriptor. Distinct

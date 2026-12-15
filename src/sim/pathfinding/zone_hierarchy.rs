@@ -640,14 +640,24 @@ impl ZonePrecheckExclusions {
             .is_some_and(|set| set.insert(key))
     }
 
-    fn contains(&self, level: usize, a: ZoneId, b: ZoneId) -> bool {
-        ZoneEdgeKey::new(a, b)
-            .and_then(|key| self.lookup.get(level).map(|set| set.contains(&key)))
-            .unwrap_or(false)
+    /// The pairs excluded at `level`, unless it has none. A level search
+    /// asks once, and most have none to test an edge against.
+    fn at_level(&self, level: usize) -> Option<&BTreeSet<ZoneEdgeKey>> {
+        self.lookup.get(level).filter(|set| !set.is_empty())
     }
 
     fn is_empty(&self) -> bool {
         self.lookup.iter().all(BTreeSet::is_empty)
+    }
+}
+
+/// Whether one level's excluded pairs ([`ZonePrecheckExclusions::at_level`])
+/// hold the pair `a`, `b`.
+#[inline]
+fn excludes(excluded: Option<&BTreeSet<ZoneEdgeKey>>, a: ZoneId, b: ZoneId) -> bool {
+    match (excluded, ZoneEdgeKey::new(a, b)) {
+        (Some(set), Some(key)) => set.contains(&key),
+        _ => false,
     }
 }
 
@@ -721,7 +731,8 @@ pub enum ZonePrecheckOutcome {
 /// record retains its own predecessor even if that zone receives a cheaper
 /// record later (`42C666..42C690`).
 struct PrecheckNode {
-    parent: Option<usize>,
+    /// The predecessor's record, an index into the search's records.
+    parent: Option<u32>,
     zone: ZoneId,
     #[cfg(any(test, feature = "test-support"))]
     depth: u32,
@@ -729,9 +740,11 @@ struct PrecheckNode {
 
 /// Compare the costs in the heap itself. Fetch the predecessor record only
 /// after removing the winner. Equal costs retain the normal heap order.
+/// Eight bytes, so a sift moves half what a pointer-sized index would.
 #[derive(Clone, Copy)]
 struct QueuedZone {
-    index: usize,
+    /// The record's index into the search's records.
+    index: u32,
     cost: NativeF32Bits,
 }
 
@@ -765,8 +778,10 @@ fn precheck_cost_less(a: NativeF32Bits, b: NativeF32Bits) -> bool {
 /// binary32 stores; when `flag == 0` and the non-negative operands satisfy the
 /// exact-sum preconditions (`base + threat < 2^24`, `0 <= cost < 2^24`, and
 /// either `threat == 0` or `cost == 0.0 || cost >= 1.0`), `chop_sum_f32`
-/// reproduces the exact chopped binary32 spill directly, and all other cases
-/// use `X87Chop53`.
+/// reproduces the exact chopped binary32 spill directly. Every other hop of
+/// non-negative operands, each flagged edge's among them, is summed on the
+/// host one truncated binary64 add at a time ([`chop53_sum`]) and stored by
+/// [`chop_to_f32`]; only a negative operand takes [`precheck_edge_cost_x87`].
 #[inline]
 fn precheck_edge_cost(cost: NativeF32Bits, base: i32, threat: i32, flag: u8) -> NativeF32Bits {
     let cost_f32 = f32::from_bits(cost.bits());
@@ -790,23 +805,41 @@ fn precheck_edge_cost(cost: NativeF32Bits, base: i32, threat: i32, flag: u8) -> 
         && (threat == 0 || cost_f32 == 0.0 || cost_f32 >= 1.0)
     {
         let fast = NativeF32Bits::from_bits(chop_sum_f32(cost_f32, int_add as f32).to_bits());
-        #[cfg(debug_assertions)]
-        {
-            let mut expected = X87Chop53::add(
-                X87Chop53::load_i32(base),
-                X87Chop53::load_f32(cost).expect("finite precheck node cost"),
-            );
-            if threat != 0 {
-                expected = X87Chop53::add(expected, X87Chop53::load_i32(threat));
-            }
-            debug_assert_eq!(
-                fast,
-                X87Chop53::store_f32(expected).expect("bounded hierarchy cost"),
-                "fast precheck_edge_cost mismatch for cost={cost_f32:e} base={base} threat={threat}"
-            );
-        }
+        debug_assert_eq!(
+            fast,
+            precheck_edge_cost_x87(cost, base, threat, flag),
+            "fast precheck_edge_cost mismatch for cost={cost_f32:e} base={base} threat={threat}"
+        );
         return fast;
     }
+    // Same-signed x87 adds truncate their exact sum to 53 bits, which
+    // `chop53_sum` reproduces with the host's binary64 for any non-negative
+    // operands; the 2^24 cost bound keeps the total far inside binary32.
+    if base >= 0 && threat >= 0 && cost_f32 >= 0.0 && cost_f32 < 16_777_216.0 {
+        let mut total = chop53_sum(f64::from(base), f64::from(cost_f32));
+        if threat != 0 {
+            total = chop53_sum(total, f64::from(threat));
+        }
+        if flag != 0 {
+            total = chop53_sum(total, f64::from_bits(EDGE_FLAG_COST.bits()));
+        }
+        let fast = NativeF32Bits::from_bits(chop_to_f32(total).to_bits());
+        debug_assert_eq!(
+            fast,
+            precheck_edge_cost_x87(cost, base, threat, flag),
+            "host precheck_edge_cost mismatch for cost={cost_f32:e} base={base} \
+             threat={threat} flag={flag}"
+        );
+        return fast;
+    }
+    precheck_edge_cost_x87(cost, base, threat, flag)
+}
+
+/// The binary64 `0.001` a flagged edge adds to its hop.
+const EDGE_FLAG_COST: NativeF64Bits = NativeF64Bits::from_bits(0x3f50_624d_d2f1_a9fc);
+
+/// [`precheck_edge_cost`] on the emulated x87, for operands of any sign.
+fn precheck_edge_cost_x87(cost: NativeF32Bits, base: i32, threat: i32, flag: u8) -> NativeF32Bits {
     let mut total = X87Chop53::add(
         X87Chop53::load_i32(base),
         X87Chop53::load_f32(cost).expect("finite precheck node cost"),
@@ -817,11 +850,41 @@ fn precheck_edge_cost(cost: NativeF32Bits, base: i32, threat: i32, flag: u8) -> 
     if flag != 0 {
         total = X87Chop53::add(
             total,
-            X87Chop53::load_f64(NativeF64Bits::from_bits(0x3f50_624d_d2f1_a9fc))
-                .expect("native 0.001 edge cost"),
+            X87Chop53::load_f64(EDGE_FLAG_COST).expect("native 0.001 edge cost"),
         );
     }
     X87Chop53::store_f32(total).expect("bounded hierarchy cost")
+}
+
+/// `a + b` for finite `a, b >= 0`, truncated to binary64 as an x87 add under
+/// the 53-bit chop control word leaves it. The host's sum rounds to nearest;
+/// the error that rounding made, which the two-sum recovers exactly, is
+/// negative only when it rounded up, and the truncated sum is then the
+/// binary64 just below.
+#[inline(always)]
+fn chop53_sum(a: f64, b: f64) -> f64 {
+    debug_assert!(a >= 0.0 && b >= 0.0 && a.is_finite() && b.is_finite());
+    let sum = a + b;
+    let b_part = sum - a;
+    let a_part = sum - b_part;
+    let error = (a - a_part) + (b - b_part);
+    if error < 0.0 {
+        f64::from_bits(sum.to_bits() - 1)
+    } else {
+        sum
+    }
+}
+
+/// A finite `value >= 0` stored to binary32 under the chop control word:
+/// truncated, where the host's conversion rounds to nearest.
+#[inline(always)]
+fn chop_to_f32(value: f64) -> f32 {
+    let nearest = value as f32;
+    if f64::from(nearest) > value {
+        f32::from_bits(nearest.to_bits() - 1)
+    } else {
+        nearest
+    }
 }
 
 /// One level search's answer: its route and the zones the route marks.
@@ -1253,11 +1316,24 @@ fn search_precheck_level_in(
     );
     #[cfg(any(test, feature = "test-support"))]
     let mut pops = Vec::new();
+    // Without a threat term an edge's gates are read in no fixed order, so
+    // the search settles once what stays fixed while it runs: the level's
+    // excluded pairs (most searches have none) and, by zone type, whether
+    // the movement zone may enter and what the hop costs.
+    let excluded = exclusions.at_level(level);
+    let hop_costs: [Option<i32>; passability::TERRAIN_TYPE_COUNT] =
+        std::array::from_fn(|zone_type| {
+            passability::is_passable_for_zone(zone_type as u8, movement_zone)
+                .then_some(ZONE_BASE_COSTS[zone_type])
+        });
+    // Whether a full heap has dropped an insert in this search.
+    let mut dropped = false;
 
     while let Some(QueuedZone { index, cost }) = heap.pop(by_cost) {
-        let zone = nodes[index].zone;
+        let node = &nodes[index as usize];
+        let zone = node.zone;
         #[cfg(any(test, feature = "test-support"))]
-        let depth = nodes[index].depth;
+        let depth = node.depth;
         #[cfg(any(test, feature = "test-support"))]
         pops.push((level, zone, cost.bits(), depth));
         if zone == goal {
@@ -1273,6 +1349,18 @@ fn search_precheck_level_in(
         // Native pops and expands retained records even after a cheaper
         // record for that zone was queued; the neighbour best-cost gate is
         // the only repeated-visit filter (42C5D8..42C5EA).
+        //
+        // Without a threat term such a record's expansion adds nothing, so
+        // it is popped and passed over. No hop lowers a cost, so costs
+        // leave the heap in order: the zone's cheaper record left first and
+        // offered every neighbour, along the same edges, a cost no higher
+        // than this record can, which the best-cost gate then refuses. The
+        // pops, records and route stay as native leaves them. A dropped
+        // insert may have been that cheaper record, so from the first drop
+        // on every record is expanded.
+        if threat.is_none() && !dropped && f32::from_bits(cost.bits()) > best[zone as usize] {
+            continue;
+        }
         for edge in graph.edges(zone) {
             let neighbor = edge.neighbor;
             if neighbor as usize > zone_count {
@@ -1292,16 +1380,21 @@ fn search_precheck_level_in(
             //best cost and explicit edge exclusion. Preserve read order when
             //threat lookup is active; otherwise reject outside-corridor,
             //impassable, and excluded edges before edge cost / best checks.
-            let threat_cost = if let Some((coefficient, lookup)) = threat {
+            let (threat_cost, base_cost) = if let Some((coefficient, lookup)) = threat {
                 let estimate = estimate_zone_threat(graph, level, zone, neighbor, lookup)?;
-                if estimate == 0 {
+                let threat_cost = if estimate == 0 {
                     0
                 } else {
                     X87Chop53::ftol_i32_low_masked(X87Chop53::mul(
                         X87Chop53::load_i32(estimate),
                         coefficient,
                     ))
-                }
+                };
+                let Some(base_cost) = ZONE_BASE_COSTS.get(record.zone_type as usize).copied()
+                else {
+                    continue;
+                };
+                (threat_cost, base_cost)
             } else {
                 if let Some(marked) = parent_marked
                     && record.zone_type != 1
@@ -1309,16 +1402,17 @@ fn search_precheck_level_in(
                 {
                     continue;
                 }
-                if !passability::is_passable_for_zone(record.zone_type, movement_zone) {
+                let Some(base_cost) = hop_costs
+                    .get(usize::from(record.zone_type))
+                    .copied()
+                    .flatten()
+                else {
+                    continue;
+                };
+                if excludes(excluded, zone, neighbor) {
                     continue;
                 }
-                if exclusions.contains(level, zone, neighbor) {
-                    continue;
-                }
-                0
-            };
-            let Some(base_cost) = ZONE_BASE_COSTS.get(record.zone_type as usize).copied() else {
-                continue;
+                (0, base_cost)
             };
             let new_cost = precheck_edge_cost(cost, base_cost, threat_cost, edge.flag);
             if f32::from_bits(new_cost.bits()) >= previous {
@@ -1334,20 +1428,20 @@ fn search_precheck_level_in(
                 if !passability::is_passable_for_zone(record.zone_type, movement_zone) {
                     continue;
                 }
-                if exclusions.contains(level, zone, neighbor) {
+                if excludes(excluded, zone, neighbor) {
                     continue;
                 }
             }
             {
                 best[neighbor as usize] = f32::from_bits(new_cost.bits());
-                let next = nodes.len();
+                let next = u32::try_from(nodes.len()).expect("a level search's records fit u32");
                 nodes.push(PrecheckNode {
                     parent: Some(index),
                     zone: neighbor,
                     #[cfg(any(test, feature = "test-support"))]
                     depth: depth + 1,
                 });
-                heap.push(
+                dropped |= !heap.push(
                     QueuedZone {
                         index: next,
                         cost: new_cost,
@@ -1361,12 +1455,13 @@ fn search_precheck_level_in(
     Ok(None)
 }
 
-fn reconstruct_zone_path(nodes: &[PrecheckNode], goal: usize) -> Vec<ZoneId> {
+fn reconstruct_zone_path(nodes: &[PrecheckNode], goal: u32) -> Vec<ZoneId> {
     let mut path = Vec::new();
     let mut current = Some(goal);
     while let Some(index) = current {
-        path.push(nodes[index].zone);
-        current = nodes[index].parent;
+        let node = &nodes[index as usize];
+        path.push(node.zone);
+        current = node.parent;
     }
     path.reverse();
     path
@@ -1628,6 +1723,26 @@ mod tests {
             (0x007f_ffffu32, 1, 5, 0),
             (10.0f32.to_bits(), 1, i32::MAX, 0),
             ((1.0f32 + f32::EPSILON).to_bits(), 0, (1 << 24) - 1, 0),
+            // Flagged edges, which the host's truncated binary64 adds take:
+            // the 0.001 alone and after whole, fractional and subnormal
+            // costs, with threats, up to 2^24 and past it, and beside a
+            // negative operand, which the x87 still takes.
+            (0.0f32.to_bits(), 0, 0, 1),
+            ((-0.0f32).to_bits(), 0, 0, 1),
+            (0.0f32.to_bits(), 1, 0, 1),
+            (0.001f32.to_bits(), 1, 0, 1),
+            (2.003f32.to_bits(), 0, 0, 1),
+            (12.006f32.to_bits(), 1, 0, 1),
+            (1.001f32.to_bits(), 1, 17, 1),
+            (8_388_607.5f32.to_bits(), 1, 0, 1),
+            (16_777_215.0f32.to_bits(), 0, 0, 1),
+            (16_777_215.0f32.to_bits(), 1, 0, 1),
+            (16_777_215.0f32.to_bits(), 1, (1 << 24) - 1, 1),
+            (1u32, 0, 0, 1),
+            (0x007f_ffffu32, 1, 3, 1),
+            (10.0f32.to_bits(), 1, i32::MAX, 1),
+            (10.0f32.to_bits(), 1, -3, 1),
+            ((-1.5f32).to_bits(), 1, 0, 1),
         ];
         for (cost_bits, base, threat, flag) in cases {
             let cost = NativeF32Bits::from_bits(cost_bits);
@@ -1649,6 +1764,263 @@ mod tests {
                 "cost={cost_bits:#x} base={base} threat={threat} flag={flag}"
             );
         }
+    }
+
+    /// The host's sums store what the x87 stores for hops of every kind:
+    /// costs from every binade below 2^24, whole costs and the sums of
+    /// thousandths flagged hops leave, with and without a base, threats
+    /// small, large and negative, flagged or not.
+    #[test]
+    fn precheck_edge_cost_matches_x87_across_random_hops() {
+        let mut state = 0x9E37_79B9_7F4A_7C15_u64;
+        for _ in 0..100_000 {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            let low = state as u32;
+            let cost_bits = match state >> 32 & 3 {
+                // 0x4B80_0000 is 2^24's binary32 bits.
+                0 => low % 0x4B80_0000,
+                1 => ((low >> 8) as f32).to_bits(),
+                2 => ((low % 1_000_000) as f32 * 0.001).to_bits(),
+                _ => 0,
+            };
+            let base = (state >> 34 & 1) as i32;
+            let threat = match state >> 35 & 3 {
+                0 => 0,
+                1 => (state >> 40 & 0xFF) as i32,
+                2 => (state >> 40 & 0xFF_FFFF) as i32,
+                _ => (state >> 32) as i32,
+            };
+            let flag = (state >> 37 & 1) as u8;
+            let cost = NativeF32Bits::from_bits(cost_bits);
+            assert_eq!(
+                precheck_edge_cost(cost, base, threat, flag),
+                precheck_edge_cost_x87(cost, base, threat, flag),
+                "cost={cost_bits:#x} base={base} threat={threat} flag={flag}"
+            );
+        }
+    }
+
+    /// A level search's route and pops.
+    type LevelSearch = (Vec<ZoneId>, Vec<(usize, ZoneId, u32, u32)>);
+
+    /// A level search as native runs it, nothing taken out of turn: every
+    /// popped record is expanded, each gate is read for each edge and each
+    /// hop is summed on the emulated x87. Its route and pops, and how many
+    /// of the popped records a cheaper one of their zone had already left
+    /// behind.
+    fn native_level_search(
+        graph: &ZoneLevelGraph,
+        level: usize,
+        start: ZoneId,
+        goal: ZoneId,
+        movement_zone: MovementZone,
+        parent_marked: Option<&MarkedZones>,
+        exclusions: &ZonePrecheckExclusions,
+    ) -> (Option<LevelSearch>, usize) {
+        if graph.record(start).is_none() || graph.record(goal).is_none() {
+            return (None, 0);
+        }
+        if start == goal {
+            return (Some((vec![start], Vec::new())), 0);
+        }
+        let less = |a: &(usize, u32), b: &(usize, u32)| f32::from_bits(a.1) < f32::from_bits(b.1);
+        let mut best = vec![f32::INFINITY; graph.zone_count() as usize + 1];
+        // Each record's predecessor, zone and depth.
+        let mut records: Vec<(Option<usize>, ZoneId, u32)> = vec![(None, start, 0)];
+        let mut heap = NativeHeap::new(PRECHECK_HEAP_SIZE);
+        best[start as usize] = 0.0;
+        heap.push((0, 0), less);
+        let mut pops = Vec::new();
+        let mut stale = 0;
+        while let Some((index, cost)) = heap.pop(less) {
+            let (_, zone, depth) = records[index];
+            pops.push((level, zone, cost, depth));
+            stale += usize::from(f32::from_bits(cost) > best[zone as usize]);
+            if zone == goal {
+                let mut route = Vec::new();
+                let mut at = Some(index);
+                while let Some(record) = at {
+                    route.push(records[record].1);
+                    at = records[record].0;
+                }
+                route.reverse();
+                return (Some((route, pops)), stale);
+            }
+            let parent_cost = NativeF32Bits::from_bits(cost);
+            for edge in graph.edges(zone) {
+                let neighbor = edge.neighbor;
+                // No record answers past the level's zones.
+                let Some(record) = graph.record(neighbor) else {
+                    continue;
+                };
+                let outside_corridor = record.zone_type != 1
+                    && parent_marked.is_some_and(|marked| !marked.contains(&record.parent));
+                let passable = passability::is_passable_for_zone(record.zone_type, movement_zone);
+                let key = ZoneEdgeKey::new(zone, neighbor);
+                let excluded = key.is_some_and(|key| exclusions.lookup[level].contains(&key));
+                if outside_corridor || !passable || excluded {
+                    continue;
+                }
+                let base = ZONE_BASE_COSTS[usize::from(record.zone_type)];
+                let hop = precheck_edge_cost_x87(parent_cost, base, 0, edge.flag);
+                let hop = f32::from_bits(hop.bits());
+                if hop >= best[neighbor as usize] {
+                    continue;
+                }
+                best[neighbor as usize] = hop;
+                records.push((Some(index), neighbor, depth + 1));
+                heap.push((records.len() - 1, hop.to_bits()), less);
+            }
+        }
+        (None, stale)
+    }
+
+    /// On random level graphs, with flagged edges, free, closed and missing
+    /// zones, corridors and exclusions, a level search pops the records and
+    /// finds the route the native loop does, though it passes over the
+    /// records a cheaper one of their zone has left behind.
+    #[test]
+    fn a_level_search_pops_and_routes_as_the_native_loop_does() {
+        let mut state = 0x2545_F491_4F6C_DD1D_u64;
+        let mut next = |bound: u32| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state >> 32) as u32 % bound
+        };
+        let mut scratch = PrecheckScratch::default();
+        let mut stale_pops = 0;
+        for trial in 0..300 {
+            let zone_count = 8 + next(120);
+            let mut graph = ZoneLevelGraph::new(zone_count);
+            for zone in 1..=zone_count {
+                if next(24) == 0 {
+                    continue;
+                }
+                // Mostly ground; crushable zones cost nothing to enter.
+                let zone_type = [0, 0, 0, 1, 1, 3, 5][next(7) as usize];
+                graph.set_record(ZoneRecord::new(zone, 1 + next(6), zone_type));
+            }
+            for zone in 1..=zone_count {
+                for _ in 0..1 + next(4) {
+                    // Now and then an edge past the level's zones or to
+                    // the Outside sentinel.
+                    let neighbor = match next(16) {
+                        0 => zone_count + 1 + next(3),
+                        1 => 0,
+                        _ => 1 + next(zone_count),
+                    };
+                    let flag = u8::from(next(3) == 0);
+                    graph.push_edge(zone, ZoneEdgeRecord::new(neighbor, flag));
+                    graph.push_edge(neighbor, ZoneEdgeRecord::new(zone, flag));
+                }
+            }
+            let level = next(3) as usize;
+            let movement_zone = [
+                MovementZone::Normal,
+                MovementZone::Crusher,
+                MovementZone::AmphibiousDestroyer,
+            ][next(3) as usize];
+            let parent_marked = if next(3) == 0 {
+                let mut parents = Vec::new();
+                for parent in 1..=6 {
+                    if next(4) != 0 {
+                        parents.push(parent);
+                    }
+                }
+                Some(parents.into_iter().collect::<MarkedZones>())
+            } else {
+                None
+            };
+            let mut exclusions = ZonePrecheckExclusions::default();
+            for _ in 0..next(4) {
+                exclusions.insert(level, 1 + next(zone_count), 1 + next(zone_count));
+            }
+            // Another level's exclusions change nothing here.
+            let other_level = (level + 1) % ZONE_PRECHECK_LEVELS;
+            exclusions.insert(other_level, 1 + next(zone_count), 1 + next(zone_count));
+            let (start, goal) = (1 + next(zone_count), 1 + next(zone_count));
+
+            let (expected, stale) = native_level_search(
+                &graph,
+                level,
+                start,
+                goal,
+                movement_zone,
+                parent_marked.as_ref(),
+                &exclusions,
+            );
+            stale_pops += stale;
+            let found = search_precheck_level_in(
+                &mut scratch,
+                &graph,
+                level,
+                start,
+                goal,
+                movement_zone,
+                parent_marked.as_ref(),
+                &exclusions,
+                None,
+            )
+            .unwrap();
+            assert_eq!(
+                found.map(|result| (result.path, result.pops)),
+                expected,
+                "trial {trial}"
+            );
+        }
+        assert!(stale_pops > 0, "no search popped a record to pass over");
+    }
+
+    /// Once a full heap has dropped an insert, a zone's costlier record is
+    /// expanded like any other: the cheaper record it would be passed over
+    /// for may be the one dropped.
+    #[test]
+    fn after_a_dropped_insert_a_costlier_record_is_still_expanded() {
+        // Start 1 reaches zone 2 over a flagged edge, at 1.001, before it
+        // fills the heap: free crushable zone 5 at 0, then the fillers at
+        // 0.001, the last of which are dropped. Zone 5 offers zone 2 at 1
+        // while the heap is full again, and only zone 2 leads on to the
+        // goal, 3.
+        let fillers = PRECHECK_HEAP_SIZE as ZoneId;
+        let zone_count = 5 + fillers;
+        let mut graph = ZoneLevelGraph::new(zone_count);
+        for zone in 1..=3 {
+            graph.set_record(ZoneRecord::new(zone, 1, 0));
+        }
+        for zone in 4..=zone_count {
+            graph.set_record(ZoneRecord::new(zone, 1, 1));
+        }
+        graph.push_edge(1, ZoneEdgeRecord::new(2, 1));
+        graph.push_edge(1, ZoneEdgeRecord::new(5, 0));
+        for filler in 6..=zone_count {
+            graph.push_edge(1, ZoneEdgeRecord::new(filler, 1));
+        }
+        graph.push_edge(5, ZoneEdgeRecord::new(4, 0));
+        graph.push_edge(5, ZoneEdgeRecord::new(2, 0));
+        graph.push_edge(2, ZoneEdgeRecord::new(3, 0));
+        let exclusions = ZonePrecheckExclusions::default();
+
+        let (expected, stale) =
+            native_level_search(&graph, 0, 1, 3, MovementZone::Crusher, None, &exclusions);
+        assert_eq!(stale, 1, "zone 2's first record is left behind");
+        let found = search_precheck_level_in(
+            &mut PrecheckScratch::default(),
+            &graph,
+            0,
+            1,
+            3,
+            MovementZone::Crusher,
+            None,
+            &exclusions,
+            None,
+        )
+        .unwrap()
+        .expect("zone 2's first record leads on to the goal");
+        assert_eq!(found.path, [1, 2, 3]);
+        assert_eq!(Some((found.path, found.pops)), expected);
     }
 
     #[test]
