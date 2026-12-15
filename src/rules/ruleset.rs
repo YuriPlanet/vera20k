@@ -934,6 +934,9 @@ pub struct RuleSet {
     pub phobos_airburst: crate::rules::phobos_airburst::PhobosAirburstGlobals,
     /// Phobos `[CombatDamage]` shrapnel defaults.
     pub phobos_globals: crate::rules::phobos_globals::PhobosGlobals,
+    /// Phobos `[AudioVisual]` presentation settings (turret shadows, shadow
+    /// scaling, voxel light). They never enter a rules digest.
+    pub phobos_visuals: crate::rules::phobos_globals::PhobosVisuals,
     /// Phobos `[SIDE] SuperWeaponSidebar.*PCX=` names, in `[Sides]` order.
     side_sw_sidebar_art: Vec<crate::rules::phobos_sw_sidebar::SuperWeaponSidebarSideArt>,
     /// Effective side for each country after `[Sides]` membership and the

@@ -4544,6 +4544,7 @@ dependencies = [
  "anyhow",
  "flate2",
  "glam",
+ "libm",
  "log",
  "num-bigint",
  "serde",

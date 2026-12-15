@@ -42,6 +42,7 @@ tests-rules-o-z = []
 vera20k-util = { path = "../util" }
 vera20k-assets = { path = "../assets" }
 glam = { workspace = true }
+libm = "0.2.16"
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }

@@ -926,8 +926,8 @@ fn render_unit_key(
                 slope_type: key.slope_type,
                 ..Default::default()
             },
-            shadow.index,
-            shadow.considered_aircraft,
+            shadow.sections()[0].index,
+            shadow.base_scale(),
         );
     }
     Some(RenderedKey {
@@ -1010,7 +1010,10 @@ fn insert_unit_layer_keys(
 ) {
     let (step, buckets) = facing_config_for_layer(layer);
     let slope_range = if is_ground_vehicle { 0..=16 } else { 0..=0 };
-    let pitches: &[i8] = if layer == VxlLayer::Barrel {
+    // VERA's stencil path has no barrel pitch: `draw_matrix` flattens the limb
+    // through the unit's facing alone. Phobos pitches the barrel about its
+    // pivot before the native flatten, so one sprite serves every pitch here.
+    let pitches: &[i8] = if matches!(layer, VxlLayer::Barrel) {
         barrel_pitches
     } else {
         &[0]
@@ -1361,6 +1364,9 @@ pub struct UnitModel {
     /// `GetTechnoType()+0xDAC` for its body, turret and barrel draws alike,
     /// so its parts are always depth-tested. The shadow raster ignores it.
     use_buffer: bool,
+    /// The light every part of this model shades with: native's, or the one
+    /// `[AudioVisual] VoxelLightSource=`/`UseFixedVoxelLighting=` select.
+    light: crate::render::vxl_normals::VxlLight,
 }
 
 /// VERA-only, experimental (`docs/en/picture-model-art.md`): whether
@@ -1371,9 +1377,15 @@ pub fn voxel_shadow_viewer(rules: &RuleSet, type_id: &str) -> Option<bool> {
     ShadowModel::for_type(rules, type_id).map(|shadow| shadow.considered_aircraft)
 }
 
+/// Phobos `ShadowIndices=` carries one section per list entry; the retail
+/// lists are one or two entries. Eight covers a mod's list without a heap
+/// allocation inside this Copy record per atlas model.
+const MAX_SHADOW_SECTIONS: usize = 8;
+
 #[derive(Clone, Copy)]
 struct ShadowModel {
-    index: i32,
+    sections: [crate::render::vxl_raster::shadow::ShadowSection; MAX_SHADOW_SECTIONS],
+    section_count: u8,
     considered_aircraft: bool,
     aircraft: bool,
     /// Draws through Unit73C1D2's Jumpjet suffix: on every slope, with its
@@ -1382,9 +1394,21 @@ struct ShadowModel {
     /// Also draws its ground shadow outside that suffix, so its legacy
     /// stencil stays resident beside a native one.
     ground: bool,
+    /// The scale baked into the stencil: native's half viewer, replaced by
+    /// `AirShadowBaseScale=`, or 1 while `HeightShadowScaling=` scales the
+    /// drawn sprite by height instead.
+    scale: f32,
 }
 
 impl ShadowModel {
+    fn sections(&self) -> &[crate::render::vxl_raster::shadow::ShadowSection] {
+        &self.sections[..usize::from(self.section_count)]
+    }
+
+    fn base_scale(&self) -> f32 {
+        self.scale
+    }
+
     fn for_type(rules: &RuleSet, type_id: &str) -> Option<Self> {
         use crate::rules::locomotor_type::LocomotorKind;
         use crate::rules::object_type::ObjectCategory;
@@ -1413,12 +1437,57 @@ impl ShadowModel {
                 object.locomotor,
                 LocomotorKind::Drive | LocomotorKind::Ship | LocomotorKind::Tunnel
             );
-        (aircraft || own_jumpjet || lifted || ground_vehicle).then_some(Self {
-            index: object.voxel_shadow_index(),
+        if !(aircraft || own_jumpjet || lifted || ground_vehicle) {
+            return None;
+        }
+        let art = rules.art().get(type_id);
+        let visuals = rules.phobos_visuals;
+        let phobos = rules.phobos();
+        // `ShadowIndices=` replaces the single `ShadowIndex=` section list;
+        // `ShadowIndex.Frame=` (default 0) and each `ShadowIndices.Frame=`
+        // (default -1: the frame the shadow is drawn for) pick the HVA frame
+        // per section.
+        let index = object.voxel_shadow_index();
+        let mut sections =
+            [crate::render::vxl_raster::shadow::ShadowSection::single(index); MAX_SHADOW_SECTIONS];
+        let mut section_count = 1usize;
+        if phobos && let Some(art) = art {
+            if art.phobos_shadow_indices.is_empty() {
+                sections[0].frame = match art.phobos_shadow_index_frame {
+                    frame if frame >= 0 => Some(frame as u32),
+                    _ => None,
+                };
+            } else {
+                section_count = art.phobos_shadow_indices.len().min(MAX_SHADOW_SECTIONS);
+                for (slot_index, slot) in sections.iter_mut().take(section_count).enumerate() {
+                    let index = art.phobos_shadow_indices[slot_index];
+                    let frame = art
+                        .phobos_shadow_indices_frames
+                        .get(slot_index)
+                        .copied()
+                        .unwrap_or(-1);
+                    *slot = crate::render::vxl_raster::shadow::ShadowSection {
+                        index,
+                        frame: (frame >= 0).then_some(frame as u32),
+                    };
+                }
+            }
+        }
+        let scale = if visuals.height_scaling_active() {
+            1.0
+        } else if object.considered_aircraft {
+            visuals.effective_air_shadow_base_scale()
+        } else {
+            1.0
+        };
+        Some(Self {
+            sections,
+            section_count: section_count as u8,
             considered_aircraft: object.considered_aircraft,
             aircraft,
             jumpjet: own_jumpjet || lifted,
             ground: vehicle && !own_jumpjet,
+            scale,
         })
     }
 }
@@ -1500,6 +1569,9 @@ impl UnitModel {
             guns,
             shadow: rules.and_then(|rules| ShadowModel::for_type(rules, type_id)),
             use_buffer,
+            light: rules.map_or_else(crate::render::vxl_normals::VxlLight::default, |rules| {
+                crate::render::vxl_normals::VxlLight::for_visuals(rules.phobos_visuals)
+            }),
         })
     }
 
@@ -1561,6 +1633,10 @@ impl UnitModel {
             return None;
         }
         let params = key.raster_params(None, true);
+        let params = VxlRenderParams {
+            light: self.light,
+            ..params
+        };
         let raster =
             vxl_raster::BufferedVoxelRaster::prepare(body.vxl(), body.hva(), &params, vpl)?;
         let bounds = self.native_draw_bounds(&params, key.layer, key.turret_index);
@@ -1582,12 +1658,16 @@ impl UnitModel {
         hd: bool,
     ) -> Option<(VxlSprite, Option<[i32; 4]>)> {
         let (turret, barrel) = self.gun_parts(key.turret_index);
-        if (key.layer == VxlLayer::Turret && turret.is_none())
-            || (key.layer == VxlLayer::Barrel && barrel.is_none())
+        if (matches!(key.layer, VxlLayer::Turret | VxlLayer::TurretShadow) && turret.is_none())
+            || (matches!(key.layer, VxlLayer::Barrel | VxlLayer::BarrelShadow) && barrel.is_none())
         {
             return None;
         }
         let params = key.raster_params(slope_blend, use_buffer);
+        let params = VxlRenderParams {
+            light: self.light,
+            ..params
+        };
         // Aircraft templates are unmasked: the original4148A0->4DB0D0->
         //706BD0->707280 caller supplies NULL for its body-mask surface.
         // Unit Jumpjet has a distinct grounded first-fill mask and fresh
@@ -1604,12 +1684,20 @@ impl UnitModel {
                 || (params.slope_type == 0 && key.frame == GROUNDED_SHADOW_FRAME_FLAG))
             && let Some(body) = &self.body
         {
-            let sprite = vxl_raster::shadow::render(
+            let shadow_params = VxlRenderParams {
+                // The frame a `ShadowIndices.Frame=-1` section uses: the
+                // body frame this stencil is keyed at (an aircraft's), or
+                // zero for a unit, whose shadow key carries no body frame
+                // and whose native stencil always sampled frame zero.
+                frame: if shadow.aircraft { key.frame } else { 0 },
+                ..params.clone()
+            };
+            let sprite = vxl_raster::shadow::render_sections(
                 body.vxl(),
                 body.hva(),
-                &params,
-                shadow.index,
-                shadow.considered_aircraft,
+                &shadow_params,
+                shadow.sections(),
+                shadow.base_scale(),
             );
             if (shadow.aircraft || (shadow.jumpjet && !shadow.ground)) && sprite.is_none() {
                 return None;
@@ -1624,6 +1712,33 @@ impl UnitModel {
                 return Some((sprite, Some(bounds)));
             }
         }
+        // Phobos `TurretShadow=`: the turret and barrel layers also bake a stencil
+        // of their own part at the key's facing and frame. Native draws the
+        // turret shadow from the turret VXL's section 0 and the barrel's own
+        // section, both unmasked and unscaled.
+        if matches!(key.layer, VxlLayer::TurretShadow | VxlLayer::BarrelShadow) {
+            let part = match key.layer {
+                VxlLayer::TurretShadow => turret?,
+                _ => barrel?,
+            };
+            let sprite = vxl_raster::shadow::render_sections(
+                part.vxl(),
+                part.hva(),
+                &params,
+                &[vxl_raster::shadow::ShadowSection {
+                    index: 0,
+                    frame: Some(key.frame),
+                }],
+                1.0,
+            )?;
+            let bounds = [
+                sprite.offset_x as i32,
+                sprite.offset_y as i32,
+                sprite.width as i32,
+                sprite.height as i32,
+            ];
+            return Some((sprite, Some(bounds)));
+        }
         // A barrel key draws its part at its pitch; the pose's other parts,
         // and every other key, stay level.
         let part_params = VxlRenderParams {
@@ -1636,6 +1751,9 @@ impl UnitModel {
         // does it via per-instance DrawState::remap_row + house_ramp texture lookup.
         // The rasterizer outputs post-VPL palette indices directly.
         let sprite: VxlSprite = match key.layer {
+            VxlLayer::TurretShadow | VxlLayer::BarrelShadow => {
+                unreachable!("gun stencils return above")
+            }
             VxlLayer::Composite => composite_parts(
                 &[self.body.as_ref(), turret, barrel]
                     .into_iter()
@@ -1802,12 +1920,16 @@ impl UnitModel {
                 VxlLayer::Barrel => (barrel?, matrices[2]),
                 // Unit consumer retains independent native-ordered parts;
                 // the existing un-tilted shadow has its own owner.
-                VxlLayer::Composite | VxlLayer::Shadow => return None,
+                VxlLayer::Composite
+                | VxlLayer::Shadow
+                | VxlLayer::TurretShadow
+                | VxlLayer::BarrelShadow => return None,
             };
             let params = VxlRenderParams {
                 frame: key.frame,
                 body_tilt: Some(vxl_raster::BodyTilt::Matrix(matrix)),
                 use_buffer,
+                light: self.light,
                 ..VxlRenderParams::default()
             };
             let bounds = part_native_draw_bounds(Some(part), &params).ok().flatten();
@@ -1830,6 +1952,7 @@ impl UnitModel {
             slope_type: key.slope_type,
             body_tilt: Some(body_tilt),
             use_buffer,
+            light: self.light,
             ..VxlRenderParams::default()
         };
         let (turret, barrel) = self.gun_parts(key.turret_index);
@@ -1866,12 +1989,13 @@ impl UnitModel {
             0,
             false,
             vxl_raster::VxlLighting::Diffuse,
+            crate::render::vxl_normals::VxlLight::default(),
             use_buffer,
             Some(index),
         )?;
         Some((
             vxl_raster::render_vxl_on(vxl, hva, &params, vpl, depth, hd),
-            vxl_raster::shadow::render_matrix(vxl, matrix, section, false),
+            vxl_raster::shadow::render_matrix(vxl, matrix, section, 1.0),
         ))
     }
 
@@ -1895,12 +2019,13 @@ impl UnitModel {
             0,
             false,
             vxl_raster::VxlLighting::Diffuse,
+            crate::render::vxl_normals::VxlLight::default(),
             use_buffer,
             Some(index),
         )?;
         Some((
             vxl_raster::voxel_image(vxl, hva, &params, vpl, hd),
-            vxl_raster::shadow::matrix_image(vxl, matrix, section, false),
+            vxl_raster::shadow::matrix_image(vxl, matrix, section, 1.0),
         ))
     }
 
@@ -1926,6 +2051,7 @@ impl UnitModel {
             frame,
             use_hva,
             lighting,
+            self.light,
             use_buffer,
             None,
         )?;
@@ -1953,6 +2079,7 @@ impl UnitModel {
             frame,
             use_hva,
             lighting,
+            self.light,
             use_buffer,
             None,
         )?;
@@ -1969,6 +2096,7 @@ impl UnitModel {
         frame: u32,
         use_hva: bool,
         lighting: vxl_raster::VxlLighting,
+        light: crate::render::vxl_normals::VxlLight,
         use_buffer: bool,
         section: Option<usize>,
     ) -> Option<(&VxlFile, Option<&HvaFile>, VxlRenderParams, [i32; 4])> {
@@ -1981,6 +2109,7 @@ impl UnitModel {
         let params = VxlRenderParams {
             body_tilt: Some(vxl_raster::BodyTilt::Matrix(matrix)),
             lighting,
+            light,
             frame,
             section,
             use_buffer,
@@ -2003,7 +2132,7 @@ impl UnitModel {
         let (turret, barrel) = self.gun_parts(turret_index);
         let part = |part| part_native_draw_bounds(part, params);
         match layer {
-            VxlLayer::Shadow => None,
+            VxlLayer::Shadow | VxlLayer::TurretShadow | VxlLayer::BarrelShadow => None,
             VxlLayer::Body => part(self.body.as_ref()).ok().flatten(),
             VxlLayer::Turret => part(turret).ok().flatten(),
             VxlLayer::Barrel => part(barrel).ok().flatten(),
@@ -2287,7 +2416,9 @@ fn facing_config_for_layer(layer: VxlLayer) -> (u8, u16) {
         VxlLayer::Body | VxlLayer::Composite | VxlLayer::Shadow => {
             (UNIT_FACING_STEP, UNIT_FACING_BUCKETS)
         }
-        VxlLayer::Turret | VxlLayer::Barrel => (TURRET_FACING_STEP, TURRET_FACING_BUCKETS),
+        VxlLayer::Turret | VxlLayer::Barrel | VxlLayer::TurretShadow | VxlLayer::BarrelShadow => {
+            (TURRET_FACING_STEP, TURRET_FACING_BUCKETS)
+        }
     }
 }
 
