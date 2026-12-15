@@ -319,8 +319,6 @@ pub(super) fn reinforce_team<'a>(
 #[cfg(all(test, tests_sim_commander))]
 mod tests {
     use super::*;
-use crate::sim::commander_state::{TeamPosture, TeamRole};
-use crate::sim::vera_commander::team::TeamBrief;
 
     #[test]
     fn next_gen_rendezvous_requires_a_nearby_unchecked_start() {

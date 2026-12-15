@@ -58,7 +58,17 @@ pub(super) fn propose_front(
         return FrontProposal::default();
     };
     let mut def = defenses_on_way(memory, profiles, state.rally, primary.cell, tuning.guard_radius);
-    def.merge(enemy_units);
+    // Match `gather_with_team`'s `StrikeAway=` accounting so distant enemy
+    // houses on other fronts in 2v2/3v3 don't crush `front_raw_odds` or
+    // inflate `front_defense` compared to what the army actually faces.
+    if tuning.strike_away {
+        let (there, away) =
+            groups::split_army(memory, profiles, &state.groups, frame, primary.cell, state.rally);
+        def.merge(&there);
+        def.merge(&away.scaled(groups::AWAY_PERCENT));
+    } else {
+        def.merge(enemy_units);
+    }
     def.merge(&hidden.scaled(50));
     let raw_odds = ratio(commit_force, &def, profiles);
     let distant: Vec<_> = buildings
@@ -202,13 +212,34 @@ pub(super) fn gather_with_team(
         b.posture == TeamPosture::Assault
             && matches!(b.role, TeamRole::Spearhead | TeamRole::Flank)
     });
-    let team_hold = team_brief.is_some_and(|b| match (b.posture, b.role) {
-        (TeamPosture::Buildup, _) => b.sector.is_some() || frame < 5400,
-        (TeamPosture::Stage | TeamPosture::Defend, _) => true,
-        (TeamPosture::Assault, TeamRole::Spearhead | TeamRole::Flank) => {
-            frame.saturating_sub(b.since) < b.launch_delay
+    // Island allies (`!land_open`) or split-land allies that cannot reach the
+    // shared sector (and have no personally reachable building there) are never
+    // held back by land team coordination.
+    let sector_reachable = |sector: Option<(u16, u16)>| {
+        land_open
+            && sector.is_none_or(|c| {
+                ground_connected(sim, state.rally, c)
+                    || buildings
+                        .iter()
+                        .any(|&(_, site, _)| distance_sq(site, c) <= 28 * 28)
+            })
+    };
+    let team_hold = team_brief.is_some_and(|b| {
+        if !land_open {
+            return false;
         }
-        (TeamPosture::Assault, _) => true,
+        match (b.posture, b.role) {
+            (TeamPosture::Buildup, _) => {
+                sector_reachable(b.sector) && (b.sector.is_some() || frame < 5400)
+            }
+            (TeamPosture::Stage, _) => sector_reachable(b.sector),
+            (TeamPosture::Defend, TeamRole::Anchor | TeamRole::Responder) => true,
+            (TeamPosture::Defend, _) => false,
+            (TeamPosture::Assault, TeamRole::Spearhead | TeamRole::Flank) => {
+                frame.saturating_sub(b.since) < b.launch_delay
+            }
+            (TeamPosture::Assault, _) => sector_reachable(b.sector),
+        }
     });
     // Under TeamCommand Assault, prioritize a personally known building near
     // the alliance's shared focus/flank sector (within 28 cells).
@@ -226,9 +257,10 @@ pub(super) fn gather_with_team(
             team_sector_matched = true;
         }
     }
-    let front = (tuning.next_gen && !raided && team_brief.is_none())
+    let coop_front = (tuning.next_gen && !raided)
         .then(|| cooperation::offensive(sim, view))
         .flatten();
+    let front = coop_front.filter(|_| team_brief.is_none());
     if let Some((ally, cell)) = front
         && let Some(own) = target
     {
@@ -280,9 +312,9 @@ pub(super) fn gather_with_team(
             minimum * 4 / 5
         };
         let sweep_mobile = if brief.role == TeamRole::Flank || support_wing {
-            3
+            2
         } else {
-            4
+            3
         };
         if !screening
             && force.value >= sweep_floor
@@ -345,15 +377,24 @@ pub(super) fn gather_with_team(
     let team_hold = team_hold
         || team_assault.is_some_and(|b| b.sector.is_some() && !team_sector_matched);
     let searching = buildings.is_empty() && !unexplored.is_empty();
-    let meeting = front.filter(|_| searching).and_then(|(ally, cell)| {
+    let meeting = coop_front.filter(|_| searching).and_then(|(ally, cell)| {
         cooperation::rendezvous(view.base_center, cell, unexplored).map(|site| (ally, site))
     });
+    let team_lead = team_brief
+        .filter(|b| b.posture != TeamPosture::Defend && searching)
+        .and_then(|b| b.sector)
+        .and_then(|cell| cooperation::rendezvous(view.base_center, cell, unexplored));
     let lead = if tuning.next_gen && searching {
-        meeting.map(|(_, site)| site).or_else(|| {
-            (unexplored.len() > 1)
-                .then(|| scouting::likely_start(view.base_center, frame, &state.groups, unexplored))
-                .flatten()
-        })
+        meeting
+            .map(|(_, site)| site)
+            .or(team_lead)
+            .or_else(|| {
+                (unexplored.len() > 1)
+                    .then(|| {
+                        scouting::likely_start(view.base_center, frame, &state.groups, unexplored)
+                    })
+                    .flatten()
+            })
     } else {
         None
     };
@@ -538,13 +579,23 @@ pub(super) fn gather_with_team(
         let team_go = team_assault.is_some_and(|brief| {
             let support_wing = brief.attackers >= 2 && brief.combined_value >= minimum * 2;
             let size_ok = if brief.role == TeamRole::Flank || support_wing {
-                force.value >= minimum / 2 && mobile >= 3
+                force.value >= minimum / 2 && mobile >= 2
             } else {
-                (force.value >= minimum * 4 / 5 && mobile >= 4)
-                    || (force.value >= minimum && mobile >= 3)
+                (force.value >= minimum * 4 / 5 && mobile >= 3)
+                    || (force.value >= minimum && mobile >= 2)
             };
             let scaled = team_scaled_odds(raw_odds, force.value, brief.combined_value);
-            let need_scaled = if brief.partner_advancing { 105 } else { 120 };
+            let need_scaled = if brief.relaxed
+                && brief.combined_value >= i64::from(tuning.full_attack_value)
+            {
+                60
+            } else if brief.relaxed {
+                90
+            } else if brief.partner_advancing {
+                105
+            } else {
+                120
+            };
             !team_hold && size_ok && (scaled >= need_scaled || raw_odds >= 85)
         });
         // Escape valve: never freeze a booming solo-ready army indefinitely in

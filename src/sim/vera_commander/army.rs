@@ -848,7 +848,7 @@ fn keep_heading(state: &ArmyState, unit: &Own, next: (u16, u16), frame: u32) -> 
     let Some(last) = state.orders.get(&unit.id) else {
         return false;
     };
-    if !matches!(last.kind, MOVE | ATTACK_MOVE)
+    if !matches!(last.kind, MOVE | ATTACK_MOVE | TEAM_RELIEF)
         || frame.saturating_sub(last.frame) >= 210
         || !matches!(unit.mission, Some(MissionType::Move | MissionType::Attack))
     {
@@ -2597,7 +2597,7 @@ pub(crate) fn think_keeping(
         && !tuning.turtle
         && brief.posture == TeamPosture::Defend
         && brief.role == TeamRole::Responder
-        && alarms.is_empty()
+        && !raided
     {
         // Pivot an outbound push immediately to stabilize a threatened ally
         // when just launched or close enough to save a collapsing base.
@@ -2616,12 +2616,28 @@ pub(crate) fn think_keeping(
             }
         }
         if state.mode == Mode::Gather {
+            // Minor local alarms already took their own defenders above; send
+            // only remaining uncommitted fighters so a stray scout never aborts
+            // an active relief column.
+            let relief_pool: Vec<&Own> = land
+                .iter()
+                .copied()
+                .filter(|unit| !defenders.iter().any(|d| d.id == unit.id))
+                .collect();
             team_relief_sent = cooperation::reinforce_team(
-                sim, view, profiles, dangers, state, orders, &land, brief, log,
+                sim,
+                view,
+                profiles,
+                dangers,
+                state,
+                orders,
+                &relief_pool,
+                brief,
+                log,
             );
             defenders.extend(team_relief_sent.iter().copied());
         }
-    } else if team_brief.is_none()
+    } else if team_brief.is_none_or(|b| b.posture == TeamPosture::Buildup)
         && tuning.next_gen
         && !tuning.turtle
         && state.mode == Mode::Gather
@@ -3192,7 +3208,7 @@ pub(crate) fn think_keeping(
             && !threatened
             && rested
             && commit_value >= i64::from(tuning.min_attack_value) * 4 / 5
-            && mobile_count >= 4
+            && mobile_count >= 3
             && land_open;
         let advancing = state.mode == Mode::Advance
             && state.wave.len() >= 3
@@ -3758,6 +3774,11 @@ fn advance_with_team(
                 }
                 state.target = Some(target.id);
                 state.target_cell = target.cell;
+            }
+            None if team_sweep_sector.is_some() => {
+                // Keep the planned defense-avoiding sweep route intact while
+                // marching toward the shared sector without a nearby sighting yet.
+                state.target = None;
             }
             None => {
                 state.target = None;

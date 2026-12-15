@@ -216,8 +216,10 @@ pub fn run_vera_commanders(
     }
     // Alliance-level team coordination runs before individual thinks so all
     // commanders due this frame read a consistent directive and every house's
-    // CommanderState is intact in `sim`.
-    let team_briefs = team::coordinate(sim, rules, frame);
+    // CommanderState is intact in `sim`. Only cliques with a member in `due`
+    // re-evaluate on this frame so enemy stagger schedules don't couple them.
+    let due_owners: Vec<InternedId> = due.iter().map(|&(owner, _, _)| owner).collect();
+    let team_briefs = team::coordinate(sim, rules, frame, &due_owners);
     // Lent out for the thinks, which need the simulation.
     let mut cache = std::mem::take(
         sim.commander_profiles_mut()

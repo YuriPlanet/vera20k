@@ -670,6 +670,12 @@ pub struct TeamPlan {
     pub cooldown_until: u32,
     /// True right after cleanly repelling a `Defend` crisis to invite a counter-push.
     pub counter_window: bool,
+    /// True once any assigned attacker has retreated during the current `Assault`.
+    #[serde(default)]
+    pub had_retreat: bool,
+    /// True when the current operation launched via long-buildup relaxation.
+    #[serde(default)]
+    pub relaxed: bool,
 }
 
 /// Per-house team-coordinator state inside [`CommanderState`].

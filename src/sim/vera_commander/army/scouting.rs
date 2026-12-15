@@ -7,7 +7,7 @@ use super::{
     WATCH_CHEAP_COST, WATCH_COST, reach_of, unit_reaches,
 };
 use crate::rules::vera_ai::BrainTuning;
-use crate::sim::commander_state::ScoutProgress;
+use crate::sim::commander_state::{ScoutProgress, TeamPosture};
 use crate::sim::intern::InternedId;
 use crate::sim::vera_commander::model::{Profiles, distance_sq, isqrt, toward};
 use crate::sim::vera_commander::route::{self, Dangers, Way};
@@ -722,9 +722,11 @@ pub(super) fn scout_with_team(
                 .filter(|&cell| unit_reaches(sim, profiles, scout, cell, 5))
                 .collect();
             // Investigate a teammate's announced front or the alliance's shared
-            // sector ping. The scout still reaches it safely and confirms the
-            // enemy with its own vision.
-            let team_sector = team_brief.and_then(|b| b.sector);
+            // offensive sector ping (never a Defend allied-base cell). The scout
+            // still reaches it safely and confirms the enemy with its own vision.
+            let team_sector = team_brief
+                .filter(|b| b.posture != TeamPosture::Defend)
+                .and_then(|b| b.sector);
             let front = tuning
                 .next_gen
                 .then(|| super::cooperation::offensive(sim, view))
@@ -824,9 +826,11 @@ pub(super) fn scout_with_team(
             enemy_home,
             tuning.cheap_scout,
         );
-        // When the alliance coordinator announces a shared front sector we
-        // have not yet personally scouted, prioritize checking it safely.
-        if let Some(sector) = team_brief.and_then(|b| b.sector)
+        // When the alliance coordinator announces a shared offensive front
+        // sector we have not yet personally scouted, prioritize checking it safely.
+        if let Some(sector) = team_brief
+            .filter(|b| b.posture != TeamPosture::Defend)
+            .and_then(|b| b.sector)
             && !buildings
                 .iter()
                 .any(|&(_, site, _)| distance_sq(site, sector) <= 28 * 28)
