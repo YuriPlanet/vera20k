@@ -81,8 +81,14 @@ pub fn prepare_sprite_atlas(
     let collected = |type_id: &str, color| {
         previous_atlas.is_some_and(|atlas| atlas.covers_object(type_id, color))
     };
+    let drop_pod_images = drop_pod_object_pairs(entities, house_colors, rules, interner);
     let new_objects: HashSet<(String, HouseColorIndex)> =
         object_pairs(entities, house_colors, extra_building_types, interner)
+            .chain(
+                drop_pod_images
+                    .iter()
+                    .map(|(type_id, color)| (type_id.as_str(), *color)),
+            )
             .filter(|&(type_id, color)| !collected(type_id, color))
             .map(|(type_id, color)| (type_id.to_string(), color))
             .collect();
@@ -106,6 +112,7 @@ pub fn prepare_sprite_atlas(
     let mut object_sources = insert_new_object_keys(
         &mut needed,
         &new_objects,
+        &drop_pod_images,
         entities,
         interner,
         asset_manager,

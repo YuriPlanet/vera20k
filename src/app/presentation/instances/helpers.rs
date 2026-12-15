@@ -1679,6 +1679,29 @@ mod tests {
     }
 }
 
+/// The pod SHP an Infantry's DropPod flight draws. `None` inside the outer
+/// option means the type cleared `DropPod.AirImage=`; the outer `None` means
+/// the entity is not in a pod and keeps its normal body draw.
+pub(crate) fn drop_pod_air_image<'a>(
+    entity: &crate::app::presentation::frame::ObjectRecord,
+    rules: Option<&'a crate::rules::ruleset::RuleSet>,
+    interner: &crate::sim::intern::StringInterner,
+) -> Option<Option<&'a str>> {
+    if entity.category() != crate::map::entities::EntityCategory::Infantry
+        || !entity.place.on_drop_pod
+        || entity.place.flight_height <= 0
+    {
+        return None;
+    }
+    if let Some(rules) = rules
+        && rules.phobos()
+        && let Some(object) = rules.object(interner.resolve(entity.type_ref()))
+    {
+        return Some(object.phobos_drop_pod().air_image());
+    }
+    Some(Some("POD"))
+}
+
 #[cfg(all(test, tests_app_presentation_instances))]
 #[path = "building_warp_draw_tests.rs"]
 mod building_warp_draw_tests;

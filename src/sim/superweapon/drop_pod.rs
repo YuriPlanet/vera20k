@@ -49,6 +49,7 @@ use crate::map::resolved_terrain::NativeCellQuery;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::locomotor_type::{MovementZone, SpeedType};
 use crate::rules::object_type::ObjectCategory;
+use crate::rules::object_type::ResolvedDropPod;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::superweapon_type::SuperWeaponType;
@@ -436,7 +437,8 @@ pub(crate) fn create_with_drop_pod(
     let Some(entity) = substrate.entities.get_mut(id) else {
         return false;
     };
-    entity.begin_ares_drop_pod();
+    let start_frame = session.binary_frame();
+    entity.begin_ares_drop_pod(start_frame);
     foot_set_location_marked(
         playfield_bounds,
         object_placement_scope.depth(),
@@ -522,6 +524,49 @@ fn anim_type_exists(rules: &RuleSet, name: &str) -> bool {
         .any(|anim| anim.eq_ignore_ascii_case(name))
 }
 
+/// This Foot's `DroppodTypeClass` over the Ares/stock globals. A Phobos game
+/// reads the per-type values; a stock game uses the globals alone, even when
+/// its rules text happens to carry `DropPod.*` keys.
+fn resolve_drop_pod<'a>(rules: &'a RuleSet, type_id: &str) -> ResolvedDropPod<'a> {
+    let globals = rules.ares_drop_pod();
+    if rules.phobos()
+        && let Some(object) = rules.object(type_id)
+    {
+        object.phobos_drop_pod().resolve(globals)
+    } else {
+        ResolvedDropPod::from_globals(globals)
+    }
+}
+
+/// Phobos gives every pod anim the Foot's house
+/// (`AnimExt::SetAnimOwnerHouseKind`), and `Trailer.Attached=` also binds it
+/// to the Foot (`SetOwnerObject`).
+fn own_drop_pod_anim(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    pod: u64,
+    anim: crate::sim::anim_class::AnimId,
+    attached: bool,
+    rules: &RuleSet,
+) {
+    if let Some(house) = substrate.entities.get(pod).map(|entity| entity.owner()) {
+        substrate.set_anim_owner_house(anim, house);
+    }
+    if attached {
+        let _ = crate::sim::anim_class::set_anim_owner_object(
+            substrate,
+            interner,
+            terrain_objects,
+            resolved_terrain,
+            anim,
+            Some(pod),
+            rules,
+        );
+    }
+}
+
 impl Simulation {
     /// DropPodLocomotionClass::Move_To (`0x004B6040`) for the pod carrying
     /// `id`. Only the first call acts: the destination is `to` on its ground
@@ -552,7 +597,15 @@ impl Simulation {
         if pod.destination().is_some() {
             return;
         }
-        let locomotor = &rules.ares_drop_pod().locomotor;
+        let Some(type_id) = self
+            .substrate
+            .entities
+            .get(id)
+            .map(|entity| self.interner.resolve(entity.type_ref()).to_owned())
+        else {
+            return;
+        };
+        let drop_pod = resolve_drop_pod(rules, &type_id);
         let ground = self.map.resolved_terrain.as_ref().map_or(0, |terrain| {
             crate::sim::movement::ground_pose::query_ground_height(
                 &NativeCellQuery::canonical(terrain),
@@ -561,13 +614,13 @@ impl Simulation {
             .unwrap_or(0)
         });
         let destination = DriveCoord { z: ground, ..to };
-        let Some(run) = entry_run(locomotor.height, locomotor.angle) else {
+        let Some(run) = entry_run(drop_pod.height, drop_pod.angle) else {
             return;
         };
         let mut start = DriveCoord {
             x: X::ftol_i32_low_masked(X::add(run, X::load_i32(destination.x))),
             y: destination.y,
-            z: destination.z.wrapping_add(locomotor.height),
+            z: destination.z.wrapping_add(drop_pod.height),
         };
         let out_of_map = !crate::sim::cell_rect::cell_is_in_playfield_leptons(
             (start.x, start.y, start.z),
@@ -655,32 +708,56 @@ impl Simulation {
         if let Some(body_facing) = self.substrate.entities.body_facing_mut(id) {
             body_facing.snap(0x8000, frame);
         }
-        if let Some(anim) = locomotor.atmosphere_entry.as_deref() {
-            super::spawn_super_anim(
-                self.object_placement_scope_depth(),
-                &mut self.substrate,
-                &mut self.interner,
-                &mut self.terrain_objects,
-                &self.ore_growth_config,
-                &mut self.ore_growth_state,
-                &self.session,
-                &mut self.scenario_rng,
-                &mut self.native_unique_ids,
-                &mut self.lifecycle_test_events,
-                &mut self.sound_events,
-                &mut self.projectiles,
-                &mut self.waves,
-                &mut self.map.resolved_terrain,
-                &self.map.shared_cell_dummy,
-                &mut self.map.overlay_grid,
-                &mut self.map.smudge_grid,
-                &mut self.dirty_cells,
-                &mut self.alpha_shapes,
-                rules,
-                anim,
-                [start.x, start.y, start.z],
-            );
+        if let Some(anim) = drop_pod.atmosphere_entry {
+            self.spawn_drop_pod_anim(rules, id, anim, [start.x, start.y, start.z], false);
         }
+    }
+
+    /// A pod anim at `at`, owned by the pod's house; `attached` also binds it
+    /// to the Foot (`Trailer.Attached=`).
+    fn spawn_drop_pod_anim(
+        &mut self,
+        rules: &RuleSet,
+        pod: u64,
+        anim: &str,
+        at: [i32; 3],
+        attached: bool,
+    ) -> Option<crate::sim::anim_class::AnimId> {
+        let spawned = super::spawn_super_anim(
+            self.object_placement_scope_depth(),
+            &mut self.substrate,
+            &mut self.interner,
+            &mut self.terrain_objects,
+            &self.ore_growth_config,
+            &mut self.ore_growth_state,
+            &self.session,
+            &mut self.scenario_rng,
+            &mut self.native_unique_ids,
+            &mut self.lifecycle_test_events,
+            &mut self.sound_events,
+            &mut self.projectiles,
+            &mut self.waves,
+            &mut self.map.resolved_terrain,
+            &self.map.shared_cell_dummy,
+            &mut self.map.overlay_grid,
+            &mut self.map.smudge_grid,
+            &mut self.dirty_cells,
+            &mut self.alpha_shapes,
+            rules,
+            anim,
+            at,
+        )?;
+        own_drop_pod_anim(
+            &mut self.substrate,
+            &self.interner,
+            &mut self.terrain_objects,
+            self.map.resolved_terrain.as_ref(),
+            pod,
+            spawned,
+            attached,
+            rules,
+        );
+        Some(spawned)
     }
 
     /// DropPodLocomotionClass::Process (`0x004B5B70`) for the pod carrying
@@ -720,18 +797,17 @@ impl Simulation {
             return;
         };
         let terrain = self.map.resolved_terrain.as_ref();
-        let location = crate::sim::movement::ground_pose::object_location(
-            entity,
-            status.on_bridge(),
-            terrain,
-        );
+        let location =
+            crate::sim::movement::ground_pose::object_location(entity, status.on_bridge(), terrain);
         let height = crate::sim::movement::air_movement::current_fly_height(
             entity,
             status.on_bridge(),
             terrain,
         );
+        let type_id = self.interner.resolve(entity.type_ref()).to_owned();
+        let drop_pod = resolve_drop_pod(rules, &type_id);
         let blast = if height <= 0 {
-            self.land_drop_pod(id, pod, rules, registry, effects)
+            self.land_drop_pod(id, pod, drop_pod, rules, registry, effects)
         } else {
             fly_drop_pod(
                 self.playfield_bounds(),
@@ -762,6 +838,7 @@ impl Simulation {
                 pod,
                 location,
                 height,
+                drop_pod,
                 rules,
                 registry,
             )
@@ -769,8 +846,20 @@ impl Simulation {
         let Some(blast) = blast else {
             return;
         };
-        // Apply_area_damage(coord, damage, Foot, warhead, 1, NULL), then the
-        // warhead's explosion there.
+        self.apply_drop_pod_blast(id, blast, rules, registry, effects);
+    }
+
+    /// `Apply_area_damage(coord, damage, Foot, warhead, 1, NULL)`, then the
+    /// warhead's explosion there. Both the flight strafe and the landing
+    /// `DropPod.Weapon.HitLandOnly=` blast go through this one path.
+    fn apply_drop_pod_blast<'r>(
+        &mut self,
+        id: u64,
+        blast: DropPodBlast<'r>,
+        rules: &'r RuleSet,
+        registry: Option<&OverlayTypeRegistry>,
+        effects: &mut FrameEffects<'_>,
+    ) {
         let warhead_ref = self.interner.intern(&blast.warhead.id);
         let receipt = crate::sim::combat::world_receiver::apply_area_damage(
             self,
@@ -845,14 +934,14 @@ fn fly_drop_pod<'r>(
     pod: DropPodFlight,
     location: DriveCoord,
     height: i32,
+    drop_pod: ResolvedDropPod<'r>,
     rules: &'r RuleSet,
     registry: Option<&OverlayTypeRegistry>,
 ) -> Option<DropPodBlast<'r>> {
-    let locomotor = &rules.ares_drop_pod().locomotor;
-    let Ok(angle) = X::load_f64(locomotor.angle) else {
+    let Ok(angle) = X::load_f64(drop_pod.angle) else {
         return None;
     };
-    let speed = X::load_i32((height / 10 + 2).max(locomotor.speed));
+    let speed = X::load_i32((height / 10 + 2).max(drop_pod.speed));
     let trig = crate::util::retail_trig::TrigTable::embedded();
     let run = X::mul(trig.cos_from_table(angle), speed);
     let x = if pod.out_of_map() {
@@ -888,15 +977,20 @@ fn fly_drop_pod<'r>(
         registry,
     );
     let frame = session.binary_frame();
-    if frame % 6 == 0 {
+    let spawn_trailer = if rules.phobos() {
+        pod.elapsed(frame) % drop_pod.trailer_spawn_delay.unsigned_abs() == 1
+    } else {
+        frame % 6 == 0
+    };
+    if spawn_trailer {
         // An unset trailer takes AnimTypeClass::Find("SMOKEY"), null
         // when no such type exists.
-        let trailer = match &rules.ares_drop_pod().trailer {
-            Some(trailer) => trailer.as_deref(),
+        let trailer = match drop_pod.trailer {
+            Some(trailer) => trailer,
             None => anim_type_exists(rules, "SMOKEY").then_some("SMOKEY"),
         };
-        if let Some(trailer) = trailer {
-            super::spawn_super_anim(
+        if let Some(trailer) = trailer
+            && let Some(spawned) = super::spawn_super_anim(
                 object_placement_scope.depth(),
                 substrate,
                 interner,
@@ -919,13 +1013,36 @@ fn fly_drop_pod<'r>(
                 rules,
                 trailer,
                 [location.x, location.y, location.z],
+            )
+        {
+            own_drop_pod_anim(
+                substrate,
+                interner,
+                terrain_objects,
+                map.resolved_terrain.as_ref(),
+                id,
+                spawned,
+                drop_pod.trailer_attached,
+                rules,
             );
         }
     }
-    let (Some(weapon), Some(destination)) = (locomotor.weapon.as_deref(), pod.destination()) else {
+    if drop_pod.weapon_hit_land_only {
+        return None;
+    }
+    let (Some(weapon), Some(destination)) = (drop_pod.weapon, pod.destination()) else {
         return None;
     };
-    if frame % 3 != 0 {
+    let rof = rules
+        .weapon(weapon)
+        .map_or(3, |weapon| weapon.rof.max(3))
+        .unsigned_abs();
+    let strafe = if rules.phobos() {
+        pod.elapsed(frame) % rof == 1
+    } else {
+        frame % 3 == 0
+    };
+    if !strafe {
         return None;
     }
     drop_pod_strafe(
@@ -1132,6 +1249,7 @@ impl Simulation {
         &mut self,
         id: u64,
         pod: DropPodFlight,
+        drop_pod: ResolvedDropPod<'r>,
         rules: &'r RuleSet,
         registry: Option<&OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
@@ -1194,58 +1312,32 @@ impl Simulation {
                     warhead: c4,
                 });
         }
-        let locomotor = &rules.ares_drop_pod().locomotor;
-        if let Some(puff) = locomotor.puff.as_deref() {
-            super::spawn_super_anim(
-                self.object_placement_scope_depth(),
-                &mut self.substrate,
-                &mut self.interner,
-                &mut self.terrain_objects,
-                &self.ore_growth_config,
-                &mut self.ore_growth_state,
-                &self.session,
-                &mut self.scenario_rng,
-                &mut self.native_unique_ids,
-                &mut self.lifecycle_test_events,
-                &mut self.sound_events,
-                &mut self.projectiles,
-                &mut self.waves,
-                &mut self.map.resolved_terrain,
-                &self.map.shared_cell_dummy,
-                &mut self.map.overlay_grid,
-                &mut self.map.smudge_grid,
-                &mut self.dirty_cells,
-                &mut self.alpha_shapes,
-                rules,
-                puff,
-                at,
-            );
+        if let Some(puff) = drop_pod.puff {
+            self.spawn_drop_pod_anim(rules, id, puff, at, false);
         }
-        if let Some(anim) = locomotor.anims.get(usize::from(pod.out_of_map())) {
-            super::spawn_super_anim(
-                self.object_placement_scope_depth(),
-                &mut self.substrate,
-                &mut self.interner,
-                &mut self.terrain_objects,
-                &self.ore_growth_config,
-                &mut self.ore_growth_state,
-                &self.session,
-                &mut self.scenario_rng,
-                &mut self.native_unique_ids,
-                &mut self.lifecycle_test_events,
-                &mut self.sound_events,
-                &mut self.projectiles,
-                &mut self.waves,
-                &mut self.map.resolved_terrain,
-                &self.map.shared_cell_dummy,
-                &mut self.map.overlay_grid,
-                &mut self.map.smudge_grid,
-                &mut self.dirty_cells,
-                &mut self.alpha_shapes,
-                rules,
-                anim,
-                at,
-            );
+        if let Some(anim) = drop_pod.ground_anim[usize::from(pod.out_of_map())] {
+            self.spawn_drop_pod_anim(rules, id, anim, at, false);
+        }
+        // Phobos fires `DropPod.Weapon.HitLandOnly=` here, after Unlimbo and
+        // the ground anims but before `Mark(DOWN)` and `Scatter`: the blast
+        // may damage the Foot where it landed.
+        if drop_pod.weapon_hit_land_only
+            && let Some(blast) = drop_pod
+                .weapon
+                .and_then(|name| rules.weapon(name))
+                .and_then(|weapon| {
+                    let warhead = weapon
+                        .warhead
+                        .as_deref()
+                        .and_then(|name| rules.warhead(name))?;
+                    Some(DropPodBlast {
+                        coord: ProjectileCoord::new(at[0], at[1], at[2]),
+                        damage: weapon.damage,
+                        warhead,
+                    })
+                })
+        {
+            self.apply_drop_pod_blast(id, blast, rules, registry, effects);
         }
         // Mark(DOWN) refuses the Foot the Unlimbo marked.
         let _ = foot_mark_put(

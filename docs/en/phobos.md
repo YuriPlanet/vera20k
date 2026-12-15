@@ -58,6 +58,7 @@ Online players agree on it through `settings.phobos` and the agreed INI
 - [Type select for buildings](phobos-building-type-selectable.md)
 - [Infantry auto deploy](phobos-infantry-auto-deploy.md)
 - [Ammo on a simple deployer's deploy and undeploy](phobos-ammo-add-on-deploy.md)
+- [Per-type drop pods](phobos-drop-pod.md)
 - [Spawner blackout and missile destination](phobos-spawner-controls.md) (`Powered.KillSpawns` and `MissileSpawnAttackCell`)
 - [Turret and barrel recoil suppression](phobos-turret-recoil.md) (`TurretRecoil.Suppress` on a weapon)
 
@@ -102,7 +103,8 @@ Online players agree on it through `settings.phobos` and the agreed INI
 - [Custom insignia](phobos-custom-insignia.md) (`[InsigniaTypes]`, per-type shapes and frames, turret/passenger variants and draw offsets)
 - [Falling damage](phobos-falling-damage.md) (`FallingDownDamage` for bridge falls, with land/water and EMP variants)
 - [Infantry auto deploy](phobos-infantry-auto-deploy.md) (`InfantryAutoDeploy` for AI GI-like infantry)
-- [Ammo on a simple deployer's deploy and undeploy](phobos-ammo-add-on-deploy.md) (`Ammo.AddOnDeploy` changes a VehicleType's ammo when a simple deploy or undeploy completes)
+- [Ammo on a simple deployer's deploy and undeploy](phobos-ammo-add-on-deploy.md)
+- [Per-type drop pods](phobos-drop-pod.md) (`Ammo.AddOnDeploy` changes a VehicleType's ammo when a simple deploy or undeploy completes)
 - [Permanently stationary vehicles](phobos-fixed-vehicles.md) (`Speed=0` makes a Vehicle type refuse movement and hull rotation)
 - [Turretless vehicles tracking while rearming](phobos-no-turret-track-target.md) (`NoTurret.TrackTarget` turns a turretless hull during the weapon cooldown)
 - [Fly wobble switch](phobos-fly-no-wobbles.md) (`FlyNoWobbles` for `Locomotor=Fly`, per type and globally)

@@ -206,6 +206,7 @@ impl EntityAtlasGrowth {
             &coverage.extra_types,
             &coverage.anim_remap_keys,
             Some(sim.interner()),
+            source.rules,
         ) && sprite_atlas::atlas_covers_sprite_keys(
             sprite_atlas,
             &coverage.frozen_keys,

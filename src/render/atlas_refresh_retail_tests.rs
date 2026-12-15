@@ -272,6 +272,7 @@ fn retail_atlas_refresh_costs() {
             &extra,
             &remaps,
             Some(sim.interner()),
+            Some(rules),
         );
         let units_covered = unit_atlas::atlas_covers_world(
             Some(units),
