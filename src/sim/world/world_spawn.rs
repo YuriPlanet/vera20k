@@ -4336,6 +4336,18 @@ impl Simulation {
             );
             transfer_factory_country(&mut self.substrate.entities, stable_id, new_sid);
         }
+        // Phobos `UnitClass_Deploy_Transfer` (hook 0x00739956): a
+        // mind-controlled MCV keeps its controller on the new yard.
+        crate::sim::mcv_deploy::transfer_mind_control_on_deploy(
+            &mut self.substrate,
+            &self.interner,
+            &mut self.terrain_objects,
+            self.map.resolved_terrain.as_ref(),
+            rules,
+            stable_id,
+            new_sid,
+            None,
+        );
         self.transfer_slave_manager(stable_id, new_sid, true, rules, registry, frame_effects);
         // 0x00739971..0x007399B2: the building takes the unit's voice handle
         // and latch, so a line the unit is speaking plays on.
@@ -4568,6 +4580,20 @@ impl Simulation {
         // Phobos `ShieldClass::SyncShieldToAnother` moves the yard's shield
         // onto the unit before the building is limbod.
         self.sync_shield_to_another(self.session.binary_frame() as i32, sid, new_sid, rules);
+        // `techno_limbo` runs the pointer-expiry sweep, which drops the yard's
+        // capture node. Phobos re-captures after Limbo from `MindControlledBy`;
+        // keep the node's original owner and line timer to restore it on the
+        // new unit.
+        let saved_control_node = self
+            .substrate
+            .entities
+            .get(sid)
+            .and_then(|yard| yard.seldom.mind_control.controller())
+            .and_then(|controller| {
+                self.substrate
+                    .capture_manager(controller)
+                    .and_then(|manager| manager.victim_node(sid))
+            });
         let _ = self.techno_limbo_with_context(
             sid,
             super::UninitContext::new(rules).with_effects(frame_effects),
@@ -4658,6 +4684,18 @@ impl Simulation {
             );
             transfer_factory_country(&mut self.substrate.entities, sid, new_sid);
         }
+        // Phobos `BuildingClass_Mi_Selling_Transfer` (hook 0x0044A03C): a
+        // mind-controlled yard keeps its controller on the repacked MCV.
+        crate::sim::mcv_deploy::transfer_mind_control_on_deploy(
+            &mut self.substrate,
+            &self.interner,
+            &mut self.terrain_objects,
+            self.map.resolved_terrain.as_ref(),
+            rules,
+            sid,
+            new_sid,
+            saved_control_node,
+        );
         self.transfer_slave_manager(sid, new_sid, false, rules, overlay_registry, frame_effects);
         // Ares hook 0x44A04C (10053D60), right after that handover: the unit
         // takes the building's EMP counter and sparkle.
@@ -4812,6 +4850,7 @@ pub(crate) fn can_undeploy_building_runtime(
                 || houses
                     .get(&entity.owner())
                     .is_some_and(|house| house.is_human()),
+            rules,
         )
 }
 
@@ -4819,6 +4858,7 @@ pub(crate) fn construction_yard_redeploy_core_gate(
     session: &ScenarioSession,
     entity: &GameEntity,
     authorized: bool,
+    rules: &RuleSet,
 ) -> bool {
     // Building44374F..443778 /44F5F3..44F61C admit existing radio
     // contacts. Selling44AB68/44A2EE notifies and breaks them later.
@@ -4827,8 +4867,10 @@ pub(crate) fn construction_yard_redeploy_core_gate(
     }
     // `BuildingClass::CanUndeployMCV @ 0x00449C15` and
     // `ShouldShowDeployButton @ 0x0044F614`: a mind-controlled yard (+0x2C0)
-    // cannot repack.
-    if entity.seldom.mind_control.controller().is_some() {
+    // cannot repack unless Phobos `AllowDeployControlledMCV` admits it.
+    if entity.seldom.mind_control.controller().is_some()
+        && !(rules.phobos() && rules.general.allow_deploy_controlled_mcv)
+    {
         return false;
     }
     authorized

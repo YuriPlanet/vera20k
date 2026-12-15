@@ -174,6 +174,7 @@ Phobos funktioniert eigenständig und zusammen mit [Ares](ares.md) und
 - [Startausrichtung von Gebäuden](phobos-building-start-facing.md) (global `BuildingStartFacing`/`BuildingStartFacing.Random` und je Gebäudetyp `StartFacing`/`StartFacing.Random`)
 - [Ausrichtung produzierter und auf dem Feld landender Flugzeuge](phobos-pose-dir-split.md) (`[AudioVisual] PoseDir.Production` und `PoseDir.Field` trennen die Standards für Produktion und Feldlandung)
 - [Kistenverbesserungen](phobos-crate-improvements.md) (`CrateOnlyOnLand`, `UnitCrateVehicleCap`, `FreeMCV.CreditsThreshold` und `CrateGoodie.RerollChance` eines Fahrzeugtyps)
+- [Gesteuerter MCV-Einsatz und Sichtbarkeit des Reichweitenrings](phobos-controlled-mcv-radial-visibility.md) (`[General] AllowDeployControlledMCV`, `[AudioVisual] RadialIndicatorVisibility`)
 - [Schalter gegen die Überoptimierung der Zielwahl](phobos-disable-targeting-overoptimization.md) (`DisableOveroptimizationInTargeting` lässt einen Ringscan jeden Ring besuchen, statt bei `radius/4` oder `radius/2` anzuhalten)
 - [Ziel während ApproachTarget direkt verfolgen](phobos-approach-target-pursuit.md) (`ApproachTarget.PursuitTarget` macht das Ziel selbst zum Zielort und `ApproachTarget.StopWhenInRange` hält in Reichweite an, samt alter Aliasse)
 - [Kettenschaden an Mauern](phobos-adjacent-wall-damage.md) (`[CombatDamage] AdjacentWallDamage=` bestimmt den Schaden, den eine Mauer in der vorletzten Stufe an ihre vier verbundenen Nachbarn weitergibt)

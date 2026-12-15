@@ -4,6 +4,28 @@
 use super::*;
 
 #[test]
+fn allow_deploy_controlled_mcv_enters_the_match_digest_only_with_phobos() {
+    let base = RuleSet::from_ini(&IniFile::from_str("[General]\n")).unwrap();
+    let mut stock_keyed = base.clone();
+    stock_keyed.general.allow_deploy_controlled_mcv = true;
+    assert_eq!(
+        base.simulation_config_hash(),
+        stock_keyed.simulation_config_hash(),
+        "the key changes nothing while Phobos is off"
+    );
+
+    let mut phobos = base.clone();
+    phobos.set_phobos_for_test(true);
+    let mut phobos_keyed = phobos.clone();
+    phobos_keyed.general.allow_deploy_controlled_mcv = true;
+    assert_ne!(
+        phobos.simulation_config_hash(),
+        phobos_keyed.simulation_config_hash(),
+        "an enabled key admits different deploy orders in a match"
+    );
+}
+
+#[test]
 fn simulation_config_hash_covers_registered_slot_names_offsets_and_runtime() {
     let ini = IniFile::from_str("[BuildingTypes]\n0=B\n[B]\nImage=BODY\n[Animations]\n0=N\n1=D\n");
     let make = |slot: &str, runtime: &str| {

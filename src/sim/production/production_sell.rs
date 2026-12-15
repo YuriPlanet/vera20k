@@ -873,6 +873,7 @@ fn qualifying_undeploy(
             entity,
             owner_is_human(session, houses, entity.owner())
                 || entity.sale_admitted_delegated_redeploy(mission),
+            rules,
         )
 }
 

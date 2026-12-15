@@ -777,6 +777,54 @@ fn ordinary_temporal_warp_suppresses_gap_query_and_release_restores_it() {
     assert_eq!(query(&sim, rules, &[gap], 0).len(), 1);
 }
 
+/// Phobos `BuildingClass_DrawRadialIndicator_Visibility` (hook 0x00456776):
+/// the owner's own ring always draws; another house's ring is visible only
+/// when the configured `AffectedHouse` bucket contains its relation.
+#[test]
+fn phobos_radial_indicator_visibility_filters_ally_and_enemy_rings() {
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map("XMP03T4.MAP")
+    else {
+        return;
+    };
+    let mut rules = retail.rules.clone();
+    rules.set_phobos_for_test(true);
+    let mut sim = state(&rules);
+    let british = sim
+        .spawn_object("NAPSIS", "British", 16, 16, 64, &rules)
+        .unwrap();
+    let british_house = sim.intern("British");
+    sim.houses_mut_for_test()
+        .get_mut(&british_house)
+        .unwrap()
+        .set_is_human_for_test(true);
+    let own = sim
+        .spawn_object("NAPSIS", "Americans", 24, 16, 64, &rules)
+        .unwrap();
+
+    // Default Allies: another human player's non-allied British sensor draws
+    // nothing in the American player's view.
+    assert!(query(&sim, &rules, &[british], 0).is_empty());
+
+    rules.general.radial_indicator_visibility = AffectedHouse::ENEMIES;
+    assert!(!query(&sim, &rules, &[british], 0).is_empty());
+
+    rules.general.radial_indicator_visibility = AffectedHouse::ALLIES;
+    sim.house_alliances_mut_for_test().insert(
+        "AMERICANS".to_owned(),
+        std::collections::BTreeSet::from(["BRITISH".to_owned()]),
+    );
+    assert!(!query(&sim, &rules, &[british], 0).is_empty());
+
+    // The owner's ring is unconditional, even with an empty bucket.
+    rules.general.radial_indicator_visibility = AffectedHouse::NONE;
+    assert!(!query(&sim, &rules, &[own], 0).is_empty());
+
+    // Stock `0x00456776` calls `HouseClass::IsHumanPlayer`, not the current
+    // player: another human house's ring still draws with Phobos off.
+    rules.set_phobos_for_test(false);
+    assert!(!query(&sim, &rules, &[british], 0).is_empty());
+}
+
 fn enhancer_rules(range: &str, amount: &str, global: bool) -> RuleSet {
     RuleSet::from_ini(&IniFile::from_str(&format!(
         "[BuildingTypes]\n0=ENH\n1=GAPOWR\n2=RADAR\n\

@@ -4,6 +4,7 @@
 use crate::rules::ini_parser::{IniFile, IniSection};
 use crate::rules::jumpjet_params::{JumpjetDefaults, JumpjetParams};
 use crate::rules::object_type::AircraftEdgeMode;
+use crate::rules::phobos_shields::{AffectedHouse, read_affected_house};
 use crate::rules::phobos_switch::phobos_read;
 use crate::rules::targeting_delay::{TargetingDelayGlobals, TargetingDelayKind};
 use crate::util::fixed_math::SimFixed;
@@ -115,6 +116,18 @@ pub struct GeneralRules {
     /// current facing. Default true. A BuildingType's ART key of the same name
     /// overrides it.
     pub aircraft_docking_dir_default_to_pose_dir: bool,
+    /// Phobos `[AudioVisual] RadialIndicatorVisibility=`: which houses see a
+    /// building's range ring besides its owner (`RulesExt` Body.h:209,
+    /// Body.cpp:173; default Allies). The building hook is
+    /// `BuildingClass_DrawRadialIndicator_Visibility @ 0x00456776`.
+    pub radial_indicator_visibility: AffectedHouse,
+    /// Phobos `[General] AllowDeployControlledMCV=`: whether a mind-controlled
+    /// MCV may deploy and a mind-controlled Construction Yard may repack
+    /// (`RulesExt` Body.h:164, Body.cpp:249; default false). The stock gates
+    /// are `UnitClass::CanDeploySlashUnload @ 0x00700ED0` and
+    /// `BuildingClass::IsControllable @ 0x0044F614`; the deploy transaction
+    /// moves the control link to the new object (`Hooks.DeploysInto.cpp:21`).
+    pub allow_deploy_controlled_mcv: bool,
     /// Rules+48, constructor6656BD zero; AudioVisual669272..66929B reads
     /// DeployDir with ReadInteger5276D0 then wrapping SHL5, after PoseDir.
     /// Jumpjet54C765 takes the low byte; retain the raw signed stored dword.
@@ -2452,6 +2465,8 @@ impl Default for GeneralRules {
             pose_dir_production_override: None,
             pose_dir_field_override: None,
             aircraft_docking_dir_default_to_pose_dir: true,
+            radial_indicator_visibility: AffectedHouse::ALLIES,
+            allow_deploy_controlled_mcv: false,
             deploy_dir: 0,
             scroll_multiplier: 0.07,
             // RulesClass__Constructor @ 0x00665650 writes the double
@@ -3454,6 +3469,16 @@ impl GeneralRules {
                 defaults.aircraft_docking_dir_default_to_pose_dir,
             )
         });
+        // Phobos `RulesExt` `[AudioVisual] RadialIndicatorVisibility=`,
+        // default Allies. A stock game authors no key and keeps its own-ring
+        // presentation through the Phobos switch in the presentation query.
+        let radial_indicator_visibility = phobos_read(|| {
+            read_affected_house(
+                &audio_visual,
+                "RadialIndicatorVisibility",
+                defaults.radial_indicator_visibility,
+            )
+        });
         let deploy_dir = audio_visual
             .read_int("DeployDir", defaults.deploy_dir >> 5)
             .wrapping_shl(5);
@@ -3634,6 +3659,7 @@ impl GeneralRules {
                 pose_dir_production_override,
                 pose_dir_field_override,
                 aircraft_docking_dir_default_to_pose_dir,
+                radial_indicator_visibility,
                 deploy_dir,
                 iq_production,
                 iq_harvester,
@@ -3728,6 +3754,13 @@ impl GeneralRules {
             pose_dir_production_override,
             pose_dir_field_override,
             aircraft_docking_dir_default_to_pose_dir,
+            radial_indicator_visibility,
+            allow_deploy_controlled_mcv: phobos_read(|| {
+                general.read_bool(
+                    "AllowDeployControlledMCV",
+                    defaults.allow_deploy_controlled_mcv,
+                )
+            }),
             deploy_dir,
             max_waypoint_path_length: general
                 .read_int("MaxWaypointPathLength", defaults.max_waypoint_path_length),

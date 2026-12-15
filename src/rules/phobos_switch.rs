@@ -63,7 +63,9 @@
 //! `StartFacing`/`StartFacing.Random`), the aircraft pose direction split
 //! (`[AudioVisual] PoseDir.Production`/`PoseDir.Field`), the target-selection
 //! over-optimisation switch (`[General] DisableOveroptimizationInTargeting`), the repair step
-//! cost precision (`[General] FixRepairStepCost`), the ready-to-next-mission
+//! cost precision (`[General] FixRepairStepCost`), the controlled MCV deploy
+//! and radial ring visibility (`[General] AllowDeployControlledMCV`,
+//! `[AudioVisual] RadialIndicatorVisibility`), the ready-to-next-mission
 //! moving check (`[General] ReadyToNextMission.MovingCheck`), building
 //! waypoints (`[General] BuildingWaypoints`), cloning power
 //! (a BuildingType's `Cloning.Powered`) and the building burst charge

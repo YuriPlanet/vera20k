@@ -958,6 +958,13 @@ impl RuleSet {
             b"phobos-fix-repair-step-cost-v1".hash(&mut hasher);
             true.hash(&mut hasher);
         }
+        // `AllowDeployControlledMCV` admits deploy and repack orders for a
+        // mind-controlled MCV or yard. Only an enabled key changes the match;
+        // the default false leaves a stock game's hash and saves alone.
+        if self.phobos && self.general.allow_deploy_controlled_mcv {
+            b"phobos-allow-deploy-controlled-mcv-v1".hash(&mut hasher);
+            true.hash(&mut hasher);
+        }
         // Phobos' per-side and per-type targeting delays and its first-scan
         // distribution change when an object scans. Only authored values add
         // the tag, so a Phobos game that sets none of the keys keeps its

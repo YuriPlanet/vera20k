@@ -143,7 +143,7 @@ const OVERLOAD_FIRST_CHECK_FRAMES: i32 = 30;
 /// `AnimClass(type, coord, 0, 1, 0x600, 0, 0)` at `0x00471F1D`.
 const RING_ANIM_DRAW_FLAGS: u32 = 0x600;
 /// A building victim's ring ZAdjust (`anim+0x100 = -1024`, `0x00471F66`).
-const BUILDING_RING_Z_ADJUST: i32 = -1024;
+pub(crate) const BUILDING_RING_Z_ADJUST: i32 = -1024;
 
 /// One `ControlNode` (`operator new(0x14)`): the victim and the house it had
 /// before the capture.
@@ -405,6 +405,47 @@ impl CaptureManagerState {
                 node.original_owner = house;
             }
         }
+    }
+
+    /// Phobos `TransferMindControlOnDeploy` (`Hooks.DeploysInto.cpp:21..100`)
+    /// moves the controller's link from the deploying Techno to the object it
+    /// becomes. Keep the node's position, original owner and line timer: the
+    /// deploy replacement is one continuous control, not a fresh capture.
+    /// `saved` restores a node that Limbo's pointer-expiry sweep already
+    /// dropped before the new object existed.
+    pub(crate) fn retarget_victim(
+        &mut self,
+        from: u64,
+        to: u64,
+        saved: Option<(InternedId, crate::sim::timer::CdTimer)>,
+    ) -> bool {
+        let mut found = false;
+        for node in self.nodes.iter_mut() {
+            if node.victim == from {
+                node.victim = to;
+                found = true;
+            }
+        }
+        if !found && let Some((original_owner, line_timer)) = saved {
+            self.nodes.push(ControlNode {
+                victim: to,
+                original_owner,
+                line_timer,
+            });
+            found = true;
+        }
+        found
+    }
+
+    /// The node `victim` holds, for a conversion that crosses Limbo.
+    pub(crate) fn victim_node(
+        &self,
+        victim: u64,
+    ) -> Option<(InternedId, crate::sim::timer::CdTimer)> {
+        self.nodes
+            .iter()
+            .find(|node| node.victim == victim)
+            .map(|node| (node.original_owner, node.line_timer))
     }
 
     /// `RemoveNode @ 0x00471F90`, the pointer-expiry listener: a dead
@@ -759,6 +800,16 @@ impl MindControlLink {
     /// disguise update sets ([`update_disguise_ring_visibility`]).
     pub(crate) fn has_ring_anim(&self) -> bool {
         self.ring_anim.is_some()
+    }
+
+    /// The ring animation (`+0x2C8`) that follows a deploy or repack.
+    pub(crate) fn ring_anim(&self) -> Option<AnimId> {
+        self.ring_anim
+    }
+
+    /// Drops the ring animation when it cannot follow its victim.
+    pub(crate) fn clear_ring_anim(&mut self) {
+        self.ring_anim = None;
     }
 
     /// Tests: hold `anim` as the ring anim (`+0x2C8`) without spawning it.

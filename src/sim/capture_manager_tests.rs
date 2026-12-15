@@ -193,6 +193,135 @@ fn owner(sim: &Simulation, id: u64) -> String {
     sim.interner.resolve(entity.owner()).to_string()
 }
 
+/// Phobos `AllowDeployControlledMCV` (hooks `0x00700ED0` and
+/// `0x00739956`): the deploy admission opens and the new yard keeps the
+/// controller's node, so the captured MCV does not become a free building.
+#[test]
+fn phobos_allow_deploy_controlled_mcv_transfers_control_to_the_yard() {
+    let rules = rules_from(
+        &RULES
+            .replace("[General]\n", "[General]\nAllowDeployControlledMCV=yes\n")
+            .replace(
+                "[GACNST]\nStrength=1000\n",
+                "[GACNST]\nStrength=1000\nDeployFacing=0\n",
+            ),
+    );
+    assert!(rules.phobos());
+    assert!(rules.general.allow_deploy_controlled_mcv);
+
+    let mut sim = sim(71);
+    crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
+    let yuri = spawn(&mut sim, &rules, "YURI", "YuriCountry", 10, 10);
+    let mcv = spawn(&mut sim, &rules, "AMCV", "Americans", 20, 22);
+    assert!(sim.capture_unit(
+        yuri,
+        mcv,
+        &rules,
+        None,
+        &mut crate::sim::world::FrameEffects::default()
+    ));
+    assert_eq!(owner(&sim, mcv), "YuriCountry");
+    assert!(sim.can_deploy_slash_unload(mcv, &rules));
+
+    assert!(sim.deploy_mcv(
+        mcv,
+        &rules,
+        None,
+        &mut crate::sim::world::FrameEffects::default()
+    ));
+    let yard = sim
+        .substrate
+        .entities
+        .values_with_status()
+        .find(|(entity, status)| {
+            !status.is_dying() && sim.interner.resolve(entity.type_ref()) == "GACNST"
+        })
+        .expect("deployed yard")
+        .0
+        .stable_id();
+    assert_eq!(owner(&sim, yard), "YuriCountry");
+    assert_eq!(
+        sim.substrate
+            .entities
+            .get(yard)
+            .unwrap()
+            .seldom
+            .mind_control
+            .controller(),
+        Some(yuri)
+    );
+    assert_eq!(victims(&sim, yuri), vec![yard]);
+
+    // The reverse conversion (`UndeploysInto=`) uses the same gate: Phobos
+    // hooks `BuildingClass::IsControllable` for this direction too.
+    let yuri_house = sim.intern("YuriCountry");
+    sim.houses
+        .get_mut(&yuri_house)
+        .unwrap()
+        .set_is_human_for_test(true);
+    sim.session.game_options_mut_for_test().mcv_redeploy = true;
+    sim.substrate
+        .entities
+        .finish_building_construction_for_test(yard);
+    assert!(crate::sim::world::can_undeploy_building_runtime(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.session,
+        &sim.houses,
+        yard,
+        false,
+        &rules,
+    ));
+    sim.finish_undeploy(
+        yard,
+        &rules,
+        None,
+        &mut crate::sim::world::FrameEffects::default(),
+    );
+    let unit = sim
+        .substrate
+        .entities
+        .values_with_status()
+        .find(|(entity, status)| {
+            !status.is_dying() && sim.interner.resolve(entity.type_ref()) == "AMCV"
+        })
+        .expect("repacked MCV")
+        .0
+        .stable_id();
+    assert_eq!(owner(&sim, unit), "YuriCountry");
+    assert_eq!(
+        sim.substrate
+            .entities
+            .get(unit)
+            .unwrap()
+            .seldom
+            .mind_control
+            .controller(),
+        Some(yuri)
+    );
+    assert_eq!(victims(&sim, yuri), vec![unit]);
+}
+
+/// The stock gate still refuses a captured MCV; only the Phobos key above
+/// admits it.
+#[test]
+fn stock_gate_refuses_a_mind_controlled_mcv_deploy() {
+    let rules = rules_from(RULES);
+    assert!(!rules.phobos());
+    let mut sim = sim(72);
+    crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
+    let yuri = spawn(&mut sim, &rules, "YURI", "YuriCountry", 10, 10);
+    let mcv = spawn(&mut sim, &rules, "AMCV", "Americans", 20, 22);
+    assert!(sim.capture_unit(
+        yuri,
+        mcv,
+        &rules,
+        None,
+        &mut crate::sim::world::FrameEffects::default()
+    ));
+    assert!(!sim.can_deploy_slash_unload(mcv, &rules));
+}
+
 fn victims(sim: &Simulation, controller: u64) -> Vec<u64> {
     sim.substrate
         .entities
@@ -954,14 +1083,8 @@ fn native_joined_overload_preserves_constructor_rng_ids_and_rate_words() {
             world.map.resolved_terrain.as_ref(),
         );
         assert_eq!(json!(core.health().current()), expected["health"]);
-        assert_eq!(
-            json!(u8::from(status.is_object_alive())),
-            expected["alive"]
-        );
-        assert_eq!(
-            json!(u8::from(status.in_limbo())),
-            expected["limbo"]
-        );
+        assert_eq!(json!(u8::from(status.is_object_alive())), expected["alive"]);
+        assert_eq!(json!(u8::from(status.in_limbo())), expected["limbo"]);
         assert_eq!(json!([point.x, point.y, point.z]), expected["location"]);
         assert_eq!(
             json!(actor.rocking().map_or([0; 4], |state| state.native_bits())),
@@ -1294,7 +1417,10 @@ fn a_released_captive_resumes_its_attack_move() {
     let (freed, freed_hot) = sim.substrate.entities.get_with_hot(gi).unwrap();
     assert!(freed.seldom.mega_mission.is_attack_move());
     assert_eq!(freed.navigation.nav_com(), Some(NavTargetRef::cell(30, 30)));
-    assert_eq!(freed_hot.mission().effective().known(), Some(MissionType::Move));
+    assert_eq!(
+        freed_hot.mission().effective().known(),
+        Some(MissionType::Move)
+    );
 }
 
 /// Techno6FA6F5 checks a carried bomb before CaptureManager471A50. A
@@ -1908,7 +2034,12 @@ fn ra2_capture_commences_guard_on_a_moving_attacking_victim() {
     ));
     assert_eq!(sim.substrate.entities.attack_target_of(victim), None);
     assert_eq!(
-        sim.substrate.entities.mission(victim).unwrap().current().known(),
+        sim.substrate
+            .entities
+            .mission(victim)
+            .unwrap()
+            .current()
+            .known(),
         Some(MissionType::Guard)
     );
 }

@@ -7,6 +7,7 @@ use crate::map::entities::EntityCategory;
 use crate::map::houses::HouseColorMap;
 use crate::render::radial_indicator::{RadialIndicatorDraw, radius_pixels};
 use crate::render::surface_line::SurfaceLineViewport;
+use crate::rules::phobos_shields::AffectedHouse;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::world::Simulation;
 
@@ -318,6 +319,35 @@ pub(crate) fn build(
     RadialIndicators { draws }
 }
 
+/// `BuildingClass_DrawRadialIndicator_Visibility` (Phobos hook 0x00456776):
+/// the current player's own building always draws; another owner's ring is
+/// an ally's or an enemy's bucket. `AffectedHouse::NEUTRAL` is parsed for the
+/// shared enum but this hook has no third bucket, matching Phobos' two-way
+/// `IsAlliedWith` test.
+fn building_radial_visible_to_current_player(
+    sim: &Simulation,
+    owner: crate::sim::intern::InternedId,
+    visibility: AffectedHouse,
+) -> bool {
+    let Some(viewer) = sim.session().current_house() else {
+        // Phobos keeps the observer's view: no current house tests the
+        // observer first and draws every ring.
+        return true;
+    };
+    if viewer == owner {
+        return true;
+    }
+    let bucket = if sim
+        .house_alliances()
+        .is_allied(sim.interner(), viewer, owner)
+    {
+        AffectedHouse::ALLIES
+    } else {
+        AffectedHouse::ENEMIES
+    };
+    visibility.contains(bucket)
+}
+
 /// `BuildingClass::DrawRadialIndicator @ 0x00456750(rays)`: the building's
 /// sensor range ring, or its concentric pair. `rays` reaches only the plain
 /// ring (`0x00456959`); the concentric rings always pass 0.
@@ -337,7 +367,24 @@ fn push_building_indicator(
     let range = entity.hud.sensor_range();
     //456768 reads+660, the existing temporal online query;
     //it does NOT sample4555D0 operational/power or a fog predicate.
-    if range <= 0 || !entity.building_online() || !sim.house_is_human_player(entity.owner()) {
+    // Phobos `BuildingClass_DrawRadialIndicator_Visibility` (hook 0x00456776)
+    // keeps the owner's own ring and reads `RadialIndicatorVisibility` for
+    // every other house. Stock `0x00456776..0x00456783` calls
+    // `HouseClass::IsHumanPlayer @ 0x0050B6F0`, so every human house draws its
+    // own ring in multiplayer.
+    if range <= 0 || !entity.building_online() {
+        return;
+    }
+    let visible = if rules.phobos() {
+        building_radial_visible_to_current_player(
+            sim,
+            entity.owner(),
+            rules.general.radial_indicator_visibility,
+        )
+    } else {
+        sim.house_is_human_player(entity.owner())
+    };
+    if !visible {
         return;
     }
     let position = entity.hud.get_coords;
