@@ -567,6 +567,152 @@ impl Memory {
     }
 }
 
+/// High-level strategic posture shared across 2+ mutually allied VERA AI
+/// commanders (`TeamCommand=`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum TeamPosture {
+    /// Macro and build armies together without throwing away solo pushes.
+    #[default]
+    Buildup,
+    /// Brief staging window so early-ready allies hold until teammates gather.
+    Stage,
+    /// Synchronized aggressive push onto the alliance's shared front(s).
+    Assault,
+    /// Coordinated defensive posture: hold outbound pushes and relieve the anchor.
+    Defend,
+}
+
+/// Tactical role assigned to one member during the current alliance operation.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum TeamRole {
+    /// Ordinary buildup or unable to join this operation cleanly.
+    #[default]
+    Hold,
+    /// Primary spearhead pushing the shared focus front (up to 2 per front).
+    Spearhead,
+    /// Dynamic secondary/flank wing for 3+ allies pushing simultaneously.
+    Flank,
+    /// Ally under heavy base attack anchoring home defense.
+    Anchor,
+    /// Nearest able ally sending a coordinated relief force to the anchor.
+    Responder,
+}
+
+/// Fair-play intent and status report published by one commander from its own
+/// view and memory. Carries no enemy entity IDs, unit types, compositions, or
+/// fog-of-war maps—only high-level self-status and coarse sector pings.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct TeamReport {
+    /// Frame this member last refreshed its report.
+    pub frame: u32,
+    /// Member's base center cell (for responder distance and front convergence).
+    pub base: (u16, u16),
+    /// Member's current rally cell.
+    pub rally: (u16, u16),
+    /// Field army credit value available to commit.
+    pub army_value: i64,
+    /// Count of mobile non-infantry combat units available.
+    pub mobile_count: u16,
+    /// Whether this member's own army is rested and ready to stage/push.
+    pub ready_to_push: bool,
+    /// Whether this member's land army can currently reach an enemy base.
+    pub land_open: bool,
+    /// Active live raid/threat credit value inside this member's base (0 when quiet).
+    pub distress_value: i64,
+    /// Own defending force value (home army + local static defenses).
+    pub home_defense_value: i64,
+    /// Cell where this member asks for defensive relief.
+    pub distress_cell: (u16, u16),
+    /// Optional coarse primary front sector ping from this member's own sightings.
+    pub front_ping: Option<(u16, u16)>,
+    /// Optional coarse secondary front sector ping far from `front_ping`.
+    pub alt_front_ping: Option<(u16, u16)>,
+    /// Rough defense credit estimate around `front_ping` as this member judges it.
+    pub front_defense: i64,
+    /// This member's own combat-odds percentage against `front_ping` (0 if none).
+    #[serde(default)]
+    pub front_raw_odds: i64,
+    /// Target valuation score of `front_ping`.
+    pub front_score: i64,
+    /// Member's current land army mode.
+    pub mode: Mode,
+    /// Frame when the current land army mode started (`ArmyState::mode_frame`).
+    #[serde(default)]
+    pub mode_frame: u32,
+    /// Coarse centroid of this member's mobile land force (for recall distance).
+    #[serde(default)]
+    pub army_centroid: (u16, u16),
+    /// Frame when this member last retreated from an assault.
+    pub retreat_frame: u32,
+    /// True while this member's active advance has a live progressing wave.
+    pub advancing: bool,
+}
+
+/// Per-member assignment in a [`TeamPlan`]: house id, role, and target sector cell.
+pub type TeamAssignment = (InternedId, TeamRole, Option<(u16, u16)>);
+
+/// Alliance-wide strategic directive owned solely by the alliance's canonical
+/// leader (lowest house-order living eligible VERA AI member).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct TeamPlan {
+    pub posture: TeamPosture,
+    /// Frame when the current posture began (preserved across `Buildup -> Stage`
+    /// so cancelled/timed-out staging never resets buildup timers).
+    pub since: u32,
+    /// Frame when the current `Stage` hold began (0 outside `Stage`).
+    #[serde(default)]
+    pub stage_since: u32,
+    /// Frame when the coordinator last evaluated this plan.
+    pub updated: u32,
+    /// Last frame any member of the alliance reported active distress.
+    pub last_distress: u32,
+    /// Primary focus sector cell for `Stage` / `Assault` (and buildup scouting).
+    pub focus_cell: Option<(u16, u16)>,
+    /// Secondary/flank sector cell for 3+ allies when a second front exists.
+    pub flank_cell: Option<(u16, u16)>,
+    /// Ally currently anchored in `Defend` and its relief cell.
+    pub defend_ally: Option<InternedId>,
+    pub defend_cell: (u16, u16),
+    /// Relief need (distress minus partial home defense) for Responder sizing.
+    pub defend_need: i64,
+    /// Combined army value committed across assigned attackers.
+    pub committed_value: i64,
+    /// Per-member role and target sector assignments for this operation.
+    pub assignments: Vec<TeamAssignment>,
+    /// Frame until which a new offensive stage waits after an ended assault.
+    pub cooldown_until: u32,
+    /// True right after cleanly repelling a `Defend` crisis to invite a counter-push.
+    pub counter_window: bool,
+    /// True once any assigned attacker has retreated during the current `Assault`.
+    #[serde(default)]
+    pub had_retreat: bool,
+    /// True when the current operation launched via long-buildup relaxation.
+    #[serde(default)]
+    pub relaxed: bool,
+}
+
+/// Per-house team-coordinator state inside [`CommanderState`].
+/// Stays empty in 1v1, solo VERA seats, and legacy profiles, hashing zero bytes
+/// when empty so 1v1 and historical replay hashes remain bit-for-bit unchanged.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TeamCoordState {
+    #[serde(default)]
+    pub report: Option<TeamReport>,
+    /// Populated only on the alliance's canonical leader house.
+    #[serde(default)]
+    pub plan: Option<TeamPlan>,
+}
+
+impl std::hash::Hash for TeamCoordState {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        if self.report.is_some() || self.plan.is_some() {
+            b"vera-team-coord-v1".hash(state);
+            self.report.hash(state);
+            self.plan.hash(state);
+        }
+    }
+}
+
 /// The commander's memory and plans, saved with its house.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct CommanderState {
@@ -581,6 +727,9 @@ pub struct CommanderState {
     /// The frame its wanted buildings' failed sites are next forgiven.
     #[serde(default)]
     pub site_retry_frame: u32,
+    /// Alliance-level team coordination state (`TeamCommand=`).
+    #[serde(default)]
+    pub team: TeamCoordState,
 }
 
 impl CommanderState {

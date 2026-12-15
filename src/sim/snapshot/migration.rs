@@ -498,6 +498,13 @@ const TERRAIN_MINIMAP_COLOR_READ: (&str, &[&str]) = ("TerrainTypeReadState", &["
 const TERRAIN_MINIMAP_COLOR_OBJECT: (&str, &[&str]) = ("TerrainObjectState", &["minimap_color"]);
 const TERRAIN_MINIMAP_COLOR_CELL: (&str, &[&str]) =
     ("ResolvedTerrainCell", &["terrain_object_minimap_color"]);
+
+// The VERA AI team-coordination writer stores each commander's alliance report
+// and canonical leader plan in `CommanderState::team`. Every earlier writer
+// lacked the field, and two zero bytes decode as `TeamCoordState::default()`
+// (`report: None, plan: None`).
+const VERA_TEAM_COMMAND: u32 = 0xE3FE_9F4A;
+pub(super) const COMMANDER_TEAM_FIELD: (&str, &[&str]) = ("CommanderState", &["team"]);
 const BEFORE_CLASSIFIED_CAMEOS: &[(&str, &str)] = &[
     CAMEO_CLASS,
     SCOPED_CAMEO,
@@ -619,7 +626,7 @@ pub fn supports(header: &GameSnapshotHeader) -> bool {
         && previous_layout(header.layout).is_some()
         && header.compatibility().matches_build()
         && SNAPSHOT_ENVELOPE_VERSION == MIGRATION_ENVELOPE_VERSION
-        && snapshot_layout() == PHOBOS_TERRAIN_RADAR_COLOR
+        && snapshot_layout() == VERA_TEAM_COMMAND
 }
 
 pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
@@ -2651,7 +2658,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
         | PHOBOS_TERRAIN_OBJECTS
         | PHOBOS_FACTORY_RESTRICTIONS
         | OVERLAY_IDS_ABOVE_A_BYTE
-        | MODULE_ATTACH_ROUTINES => &[],
+        | MODULE_ATTACH_ROUTINES
+        | PHOBOS_TERRAIN_RADAR_COLOR => &[],
         _ => return None,
     };
     // The PipScale writer already has the spawner and weed-storage fields;
@@ -2849,6 +2857,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             | PHOBOS_FACTORY_RESTRICTIONS
             | OVERLAY_IDS_ABOVE_A_BYTE
             | MODULE_ATTACH_ROUTINES
+            | PHOBOS_TERRAIN_RADAR_COLOR
             | PLAN_ORDERS
     ) {
         &[]
@@ -2866,12 +2875,15 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
         ]
     };
     let always_absent_fields: &'static [(&'static str, &'static [&'static str])] =
-        if source == MODULE_ATTACH_ROUTINES {
+        if source == PHOBOS_TERRAIN_RADAR_COLOR {
+            &[COMMANDER_TEAM_FIELD]
+        } else if source == MODULE_ATTACH_ROUTINES {
             &[
                 TERRAIN_MINIMAP_COLOR_TYPE,
                 TERRAIN_MINIMAP_COLOR_READ,
                 TERRAIN_MINIMAP_COLOR_OBJECT,
                 TERRAIN_MINIMAP_COLOR_CELL,
+                COMMANDER_TEAM_FIELD,
             ]
         } else if source == OVERLAY_IDS_ABOVE_A_BYTE {
             &[
@@ -2880,6 +2892,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 TERRAIN_MINIMAP_COLOR_READ,
                 TERRAIN_MINIMAP_COLOR_OBJECT,
                 TERRAIN_MINIMAP_COLOR_CELL,
+                COMMANDER_TEAM_FIELD,
             ]
         } else if source == PHOBOS_FACTORY_RESTRICTIONS {
             &[
@@ -2889,6 +2902,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 TERRAIN_MINIMAP_COLOR_READ,
                 TERRAIN_MINIMAP_COLOR_OBJECT,
                 TERRAIN_MINIMAP_COLOR_CELL,
+                COMMANDER_TEAM_FIELD,
             ]
         } else if source == PHOBOS_TERRAIN_OBJECTS {
             &[
@@ -2902,6 +2916,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 TERRAIN_MINIMAP_COLOR_READ,
                 TERRAIN_MINIMAP_COLOR_OBJECT,
                 TERRAIN_MINIMAP_COLOR_CELL,
+                COMMANDER_TEAM_FIELD,
             ]
         } else if matches!(source, PLAN_ORDERS | PHOBOS_CHRONO_TELEPORT) {
             &[
@@ -2918,6 +2933,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 TERRAIN_MINIMAP_COLOR_READ,
                 TERRAIN_MINIMAP_COLOR_OBJECT,
                 TERRAIN_MINIMAP_COLOR_CELL,
+                COMMANDER_TEAM_FIELD,
             ]
         } else if source == PHOBOS_TERRAIN_ANIMATION {
             &[
@@ -2935,6 +2951,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 TERRAIN_MINIMAP_COLOR_READ,
                 TERRAIN_MINIMAP_COLOR_OBJECT,
                 TERRAIN_MINIMAP_COLOR_CELL,
+                COMMANDER_TEAM_FIELD,
             ]
         } else if source == PHOBOS_GRINDING_EXTRAS {
             &[
@@ -2954,6 +2971,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 TERRAIN_MINIMAP_COLOR_READ,
                 TERRAIN_MINIMAP_COLOR_OBJECT,
                 TERRAIN_MINIMAP_COLOR_CELL,
+                COMMANDER_TEAM_FIELD,
             ]
         } else if matches!(source, AI_BUILDING_QUEUE | CLASSIFIED_CAMEOS) {
             &[
@@ -2974,6 +2992,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 TERRAIN_MINIMAP_COLOR_READ,
                 TERRAIN_MINIMAP_COLOR_OBJECT,
                 TERRAIN_MINIMAP_COLOR_CELL,
+                COMMANDER_TEAM_FIELD,
             ]
         } else {
             &[
@@ -2995,6 +3014,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 TERRAIN_MINIMAP_COLOR_READ,
                 TERRAIN_MINIMAP_COLOR_OBJECT,
                 TERRAIN_MINIMAP_COLOR_CELL,
+                COMMANDER_TEAM_FIELD,
             ]
         };
     Some(save_codec::PreviousLayout {
@@ -3109,7 +3129,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             | PHOBOS_TERRAIN_OBJECTS
             | PHOBOS_FACTORY_RESTRICTIONS
             | OVERLAY_IDS_ABOVE_A_BYTE
-            | MODULE_ATTACH_ROUTINES => &[],
+            | MODULE_ATTACH_ROUTINES
+            | PHOBOS_TERRAIN_RADAR_COLOR => &[],
             _ => &[(
                 "GameEntity",
                 &[
@@ -3187,7 +3208,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             | PHOBOS_TERRAIN_OBJECTS
             | PHOBOS_FACTORY_RESTRICTIONS
             | OVERLAY_IDS_ABOVE_A_BYTE
-            | MODULE_ATTACH_ROUTINES => &[],
+            | MODULE_ATTACH_ROUTINES
+            | PHOBOS_TERRAIN_RADAR_COLOR => &[],
             _ => &[
                 ("WeaponSlot", "BunkerAir"),
                 ADAPTIVE_PROFILE,
@@ -3222,7 +3244,7 @@ pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
     crate::sim::game_entity::clear_legacy_slave_manager_decode();
     let target = snapshot_layout();
     if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-        || target != PHOBOS_TERRAIN_RADAR_COLOR
+        || target != VERA_TEAM_COMMAND
     {
         return Err(MigrationError::UnsupportedTarget(target));
     }
@@ -3360,7 +3382,7 @@ pub fn migrate_named(mut bytes: Vec<u8>, description: &str) -> Result<Vec<u8>, M
         let preamble = GameSnapshot::read_preamble(&bytes)?;
         GameSnapshot::validate_version(preamble.envelope_version)?;
         if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-            || snapshot_layout() != PHOBOS_TERRAIN_RADAR_COLOR
+            || snapshot_layout() != VERA_TEAM_COMMAND
         {
             return Err(MigrationError::UnsupportedTarget(snapshot_layout()));
         }
@@ -3431,6 +3453,15 @@ mod tests {
 
     /// `fields` followed by the groups later writers added, so a test names
     /// only the fields the writer under test itself missed.
+    fn then_team_command(
+        fields: &[(&'static str, &'static [&'static str])],
+    ) -> Vec<(&'static str, &'static [&'static str])> {
+        then_radar_color(fields)
+            .into_iter()
+            .chain([COMMANDER_TEAM_FIELD])
+            .collect()
+    }
+
     fn then_radar_color(
         fields: &[(&'static str, &'static [&'static str])],
     ) -> Vec<(&'static str, &'static [&'static str])> {
@@ -3511,7 +3542,14 @@ mod tests {
 
     #[test]
     fn the_current_writer_layout_is_the_audited_migration_target() {
-        assert_eq!(snapshot_layout(), PHOBOS_TERRAIN_RADAR_COLOR);
+        assert_eq!(snapshot_layout(), VERA_TEAM_COMMAND);
+        let radar_color =
+            previous_layout(PHOBOS_TERRAIN_RADAR_COLOR).expect("the terrain-radar-color writer");
+        assert!(radar_color.absent_fields.is_empty());
+        assert!(radar_color.common_absent_fields.is_empty());
+        assert_eq!(radar_color.always_absent_fields, [COMMANDER_TEAM_FIELD]);
+        assert!(radar_color.removed_fields.is_empty());
+        assert!(radar_color.absent_variants.is_empty());
         let attach_routines =
             previous_layout(MODULE_ATTACH_ROUTINES).expect("the attach-routines writer");
         assert!(attach_routines.absent_fields.is_empty());
@@ -3523,6 +3561,7 @@ mod tests {
                 TERRAIN_MINIMAP_COLOR_READ,
                 TERRAIN_MINIMAP_COLOR_OBJECT,
                 TERRAIN_MINIMAP_COLOR_CELL,
+                COMMANDER_TEAM_FIELD,
             ]
         );
         assert!(attach_routines.removed_fields.is_empty());
@@ -3530,7 +3569,7 @@ mod tests {
         let previous = previous_layout(PHOBOS_GRINDING_EXTRAS).expect("the grinder-extras writer");
         assert_eq!(
             previous.always_absent_fields,
-            then_radar_color(&[
+            then_team_command(&[
                 WARP_IN_EXTRA_DELAY_FIELD,
                 TERRAIN_EXTENSION_FIELDS,
                 TERRAIN_ANIMATION_STATE_FIELDS,
@@ -3542,7 +3581,7 @@ mod tests {
         assert!(landed.common_absent_fields.is_empty());
         assert_eq!(
             landed.always_absent_fields,
-            then_radar_color(&[WARP_IN_EXTRA_DELAY_FIELD])
+            then_team_command(&[WARP_IN_EXTRA_DELAY_FIELD])
         );
         assert!(landed.removed_fields.is_empty());
         assert_eq!(landed.absent_variants, BEFORE_PLAN_ORDERS);
@@ -3561,13 +3600,14 @@ mod tests {
                 TERRAIN_MINIMAP_COLOR_READ,
                 TERRAIN_MINIMAP_COLOR_OBJECT,
                 TERRAIN_MINIMAP_COLOR_CELL,
+                COMMANDER_TEAM_FIELD,
             ]
         );
         assert!(terrain_objects.removed_fields.is_empty());
         let orders = previous_layout(PLAN_ORDERS).expect("the plan-orders writer");
         assert!(orders.absent_fields.is_empty());
         assert!(orders.common_absent_fields.is_empty());
-        assert_eq!(orders.always_absent_fields, then_radar_color(&[]));
+        assert_eq!(orders.always_absent_fields, then_team_command(&[]));
         assert!(orders.removed_fields.is_empty());
         assert!(orders.absent_variants.is_empty());
         let restrictions =
@@ -3583,6 +3623,7 @@ mod tests {
                 TERRAIN_MINIMAP_COLOR_READ,
                 TERRAIN_MINIMAP_COLOR_OBJECT,
                 TERRAIN_MINIMAP_COLOR_CELL,
+                COMMANDER_TEAM_FIELD,
             ]
         );
         assert!(restrictions.removed_fields.is_empty());
@@ -3599,10 +3640,43 @@ mod tests {
                 TERRAIN_MINIMAP_COLOR_READ,
                 TERRAIN_MINIMAP_COLOR_OBJECT,
                 TERRAIN_MINIMAP_COLOR_CELL,
+                COMMANDER_TEAM_FIELD,
             ]
         );
         assert!(wide_overlays.removed_fields.is_empty());
         assert!(wide_overlays.absent_variants.is_empty());
+    }
+
+    #[test]
+    fn terrain_radar_color_converts_with_empty_commander_team_state() {
+        use crate::sim::commander_state::{CommanderState, TeamCoordState};
+
+        let previous =
+            previous_layout(PHOBOS_TERRAIN_RADAR_COLOR).expect("the terrain-radar-color writer");
+        let empty = CommanderState::default();
+        let old = save_codec::serialize_previous(&empty, &previous).unwrap();
+        let current = save_codec::serialize(&empty).unwrap();
+        assert_eq!(current.len(), old.len() + 2);
+        let mut missing = Vec::new();
+        let (restored, rest): (CommanderState, _) =
+            save_codec::deserialize_previous(&old, previous, &mut missing).unwrap();
+        assert!(rest.is_empty());
+        assert_eq!(missing.len(), 1);
+        assert_eq!(missing[0].1, &[0, 0]);
+        assert_eq!(restored.team, TeamCoordState::default());
+
+        crate::test_fixture::on_game_stack(|| {
+            let mut bytes = crate::test_fixture::bytes(
+                "tools/save_compatibility/fixtures/phobos-terrain-radar-color.sav",
+            )
+            .to_vec();
+            migrate(&mut bytes).unwrap();
+            assert_eq!(
+                GameSnapshot::read_header(&bytes).unwrap().layout,
+                VERA_TEAM_COMMAND
+            );
+            GameSnapshot::load_with_resources(&bytes).unwrap();
+        });
     }
 
     #[test]
@@ -3654,7 +3728,7 @@ mod tests {
         let previous = previous_layout(PHOBOS_CHRONO_TELEPORT).expect("the chrono-teleport writer");
         assert!(previous.absent_fields.is_empty());
         assert!(previous.common_absent_fields.is_empty());
-        assert_eq!(previous.always_absent_fields, then_radar_color(&[]));
+        assert_eq!(previous.always_absent_fields, then_team_command(&[]));
         assert!(previous.removed_fields.is_empty());
         assert_eq!(previous.absent_variants, BEFORE_PLAN_ORDERS);
         let order = |command| PendingOrder {
@@ -3692,7 +3766,7 @@ mod tests {
             migrate(&mut bytes).unwrap();
             assert_eq!(
                 GameSnapshot::read_header(&bytes).unwrap().layout,
-                PHOBOS_TERRAIN_RADAR_COLOR
+                VERA_TEAM_COMMAND
             );
             // This writer's overlay high byte and terrain radar defaults sit
             // inside the converted world, so the body grows by their bytes;
@@ -3763,7 +3837,7 @@ mod tests {
             migrate(&mut bytes).unwrap();
             assert_eq!(
                 GameSnapshot::read_header(&bytes).unwrap().layout,
-                PHOBOS_TERRAIN_RADAR_COLOR
+                VERA_TEAM_COMMAND
             );
             // Eight bytes of empty attached-routine map, plus the radar color's four
             // Option fields over this fixture's saved terrain types and cells.
@@ -3779,7 +3853,7 @@ mod tests {
         assert!(previous.common_absent_fields.is_empty());
         assert_eq!(
             previous.always_absent_fields,
-            then_radar_color(&[
+            then_team_command(&[
                 WARP_IN_EXTRA_DELAY_FIELD,
                 GRINDING_WEAPON_FIELD,
                 TERRAIN_EXTENSION_FIELDS,
@@ -3795,7 +3869,7 @@ mod tests {
         let converted = migrate_named(source, "converted").unwrap();
         assert_eq!(
             GameSnapshot::read_header(&converted).unwrap().layout,
-            PHOBOS_TERRAIN_RADAR_COLOR
+            VERA_TEAM_COMMAND
         );
     }
 
@@ -3805,7 +3879,7 @@ mod tests {
         assert_eq!(previous.absent_fields, &[]);
         assert_eq!(
             previous.always_absent_fields,
-            then_radar_color(&[
+            then_team_command(&[
                 WARP_IN_EXTRA_DELAY_FIELD,
                 AI_BUILDING_QUEUE_FIELDS,
                 GRINDING_WEAPON_FIELD,
@@ -3829,7 +3903,7 @@ mod tests {
         assert!(previous.removed_fields.is_empty());
         assert_eq!(
             previous.always_absent_fields,
-            then_radar_color(&[
+            then_team_command(&[
                 WARP_IN_EXTRA_DELAY_FIELD,
                 GRINDING_WEAPON_FIELD,
                 TERRAIN_EXTENSION_FIELDS,
@@ -3872,7 +3946,7 @@ mod tests {
             .to_vec();
             migrate(&mut bytes).unwrap();
             let header = GameSnapshot::read_header(&bytes).unwrap();
-            assert_eq!(header.layout, PHOBOS_TERRAIN_RADAR_COLOR);
+            assert_eq!(header.layout, VERA_TEAM_COMMAND);
             GameSnapshot::load_with_resources(&bytes).unwrap();
         });
     }
@@ -3894,7 +3968,7 @@ mod tests {
         assert_eq!(previous.common_absent_fields, &[]);
         assert_eq!(
             previous.always_absent_fields,
-            then_radar_color(&[
+            then_team_command(&[
                 WARP_IN_EXTRA_DELAY_FIELD,
                 GRINDING_WEAPON_FIELD,
                 TERRAIN_EXTENSION_FIELDS,
@@ -3975,7 +4049,7 @@ mod tests {
             migrate(&mut current).unwrap();
             assert_eq!(
                 GameSnapshot::read_preamble(&current).unwrap().layout,
-                PHOBOS_TERRAIN_RADAR_COLOR
+                VERA_TEAM_COMMAND
             );
             let _: GameSnapshot = save_codec::deserialize(&current).unwrap();
             GameSnapshot::load_with_resources(&current).unwrap();
@@ -5351,7 +5425,7 @@ mod tests {
             let mut updated = original.to_vec();
             migrate(&mut updated).unwrap();
             let migrated = GameSnapshot::read_preamble(&updated).unwrap();
-            assert_eq!(migrated.layout, PHOBOS_TERRAIN_RADAR_COLOR);
+            assert_eq!(migrated.layout, VERA_TEAM_COMMAND);
             GameSnapshot::load_with_resources(&updated).unwrap();
         });
     }
@@ -5443,7 +5517,7 @@ mod tests {
         let error = migrate(&mut bytes).unwrap_err();
         assert_eq!(bytes, original);
         if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-            || snapshot_layout() != PHOBOS_TERRAIN_RADAR_COLOR
+            || snapshot_layout() != VERA_TEAM_COMMAND
         {
             assert!(matches!(error, MigrationError::UnsupportedTarget(_)));
             return;
