@@ -1256,6 +1256,14 @@ impl PathBatch {
             .push(slot.map_or(path_schedule::NO_SLOT, path_schedule::slot_number));
     }
 
+    /// Pre-allocate capacity for a batch of pure-pass deferred path registrations.
+    pub(super) fn reserve_pending(&mut self, extra: usize) {
+        if extra > 0 {
+            self.pending.reserve(extra);
+            self.pending_slots.reserve(extra);
+        }
+    }
+
     /// The code-2 re-path `id`'s Foot waits with while the last pass holds
     /// it, unless the pass answered it.
     pub(super) fn held_request(&self, id: u64) -> Option<WaitingRequest> {

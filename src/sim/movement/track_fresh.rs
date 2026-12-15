@@ -466,11 +466,12 @@ impl Simulation {
             .resolved_terrain
             .as_ref()
             .ok_or("Drive/Ship fresh arm requires map cells")?;
-        let (actor, status) = self
+        let (slot, actor) = self
             .substrate
             .entities
-            .get_with_status(id)
+            .get_in_hot_slot(id)
             .ok_or("retired Drive/Ship fresh owner")?;
+        let status = self.substrate.entities.status_at(slot);
         //4B32A1..4B32D5: the candidate is Foot XY plus the direction delta,
         //Z unchanged.
         let location = ground_pose::position_world_coord(&actor.position);
@@ -482,6 +483,50 @@ impl Simulation {
         //4B3376..4B3391: the candidate Cell's bridge bit against OnBridge.
         let bridge_mismatch = (cells.flags(cells.lookup(cell)) & 0x100 != 0) != status.on_bridge();
         let door_closed = actor.door_phase() == crate::sim::door::DoorPhase::ClosedStable;
+        let body_facing_current = self
+            .substrate
+            .entities
+            .body_facing_current_at(slot, frame);
+        let loc_cell = coord_cell(location);
+        let skip_query_mark = loc_cell != cell
+            && !rules.ares_form()
+            && status.cell_marked()
+            && !status.in_limbo()
+            && !status.on_bridge()
+            && actor.seldom.tether.partner().is_none()
+            && actor.category() == EntityCategory::Unit
+            && crate::sim::occupancy::cell_list_layer_for_entity(actor, status, Some(terrain))
+                == Some(MovementLayer::Ground)
+            && loc_cell.0 >= 0
+            && loc_cell.1 >= 0
+            && terrain
+                .native_fixed_cell_index(loc_cell.0, loc_cell.1)
+                .is_some()
+            && self
+                .substrate
+                .occupancy
+                .get(loc_cell.0 as u16, loc_cell.1 as u16)
+                .is_some_and(|list| {
+                    list.iter_layer(MovementLayer::Ground)
+                        .all(|occupant| occupant.entity_id == id)
+                })
+            && (!self.substrate.entities.foot_occupation_enabled_at(slot)
+                || super::foot_mark::raw_occupation_plane(
+                    location,
+                    false,
+                    Some(terrain),
+                    self.map.path_grid.as_deref(),
+                )
+                .1 == MovementLayer::Ground)
+            && crate::sim::world::lifecycle::player_discovery_is_noop(
+                &self.substrate.entities,
+                &self.session,
+                &self.fog,
+                &self.houses,
+                Some(terrain),
+                id,
+                (loc_cell.0 as u16, loc_cell.1 as u16),
+            );
         if bridge_mismatch {
             self.substrate.latch_foot_68b(id);
         }
@@ -491,26 +536,32 @@ impl Simulation {
             return Ok(false);
         }
         //4B33B3..4B33FA: an allied gate that is not open yet holds the Foot.
-        if !crate::sim::gate_runtime::request_gate_open_for_cell(
-            &mut self.substrate,
-            &self.interner,
-            &self.house_alliances,
-            &self.houses,
-            self.map.resolved_terrain.as_ref(),
-            self.session.binary_frame(),
-            (cell.0 as u16, cell.1 as u16),
-            id,
-            rules,
-        ) {
-            return Ok(false);
+        let mut gate_checked = false;
+        if cell.0 >= 0
+            && cell.1 >= 0
+            && self
+                .substrate
+                .occupancy
+                .first_building_on_layer(cell.0 as u16, cell.1 as u16, MovementLayer::Ground)
+                .is_some()
+        {
+            gate_checked = true;
+            if !crate::sim::gate_runtime::request_gate_open_for_cell(
+                &mut self.substrate,
+                &self.interner,
+                &self.house_alliances,
+                &self.houses,
+                self.map.resolved_terrain.as_ref(),
+                self.session.binary_frame(),
+                (cell.0 as u16, cell.1 as u16),
+                id,
+                rules,
+            ) {
+                return Ok(false);
+            }
         }
         //4B3408..4B3458: the exact body facing gate; a mismatch turns
         //(Do_Turn 0x4B0EF0 -> Facing Set 0x4C9220) and returns.
-        let body_facing_current = self
-            .substrate
-            .entities
-            .body_facing_current(id, frame)
-            .ok_or("retired Drive/Ship fresh owner")?;
         if !fresh_heading_ready(body_facing_current, direction) {
             Self::track_do_turn(
                 &self.session,
@@ -521,10 +572,12 @@ impl Simulation {
             return Ok(false);
         }
         if self.path_batch.as_ref().is_some_and(|batch| {
-            self.substrate
-                .entities
-                .get(id)
-                .is_some_and(|actor| batch.file_waiting(&self.substrate.entities, actor, frame))
+            batch.in_file(id)
+                && self
+                    .substrate
+                    .entities
+                    .get(id)
+                    .is_some_and(|actor| batch.file_waiting(&self.substrate.entities, actor, frame))
         }) {
             return Ok(false);
         }
@@ -532,8 +585,10 @@ impl Simulation {
         // The pair scopes the entry question to the candidate Cell. When that
         // Cell is not the one the mark holds, nothing reads the unmarked
         // state, so the pair's two Recalcs only round-trip
-        // (`foot_mark_query_lift`, `foot_mark_query_restore`).
-        let code = if coord_cell(location) == cell {
+        // (`foot_mark_query_lift`, `foot_mark_query_restore`), and when the
+        // owner is alone on a real ground cell with no discovery or raw-plane
+        // difference, lifting and restoring is a pure no-op.
+        let code = if loc_cell == cell {
             foot_mark_remove(
                 self.playfield_bounds(),
                 &mut self.substrate,
@@ -593,6 +648,31 @@ impl Simulation {
                 Some(call.rules.overlay_registry()),
             );
             code
+        } else if skip_query_mark && !gate_checked {
+            track_can_enter(
+                self.playfield_bounds(),
+                self.object_placement_scope_depth(),
+                &self.substrate.occupancy,
+                &self.substrate.raw_cell_occupation,
+                &self.substrate.entities,
+                &self.substrate.slave_managers,
+                &self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &self.debug_tools,
+                &self.fog,
+                &self.house_alliances,
+                &*self.team_script_vm,
+                &self.houses,
+                self.map.resolved_terrain.as_ref(),
+                self.map.overlay_grid.as_ref(),
+                &self.ares_firestorm,
+                id,
+                rules,
+                cell,
+                direction,
+                height,
+            )?
         } else {
             let registry = Some(call.rules.overlay_registry());
             let marked = foot_mark_query_lift(
@@ -1021,7 +1101,9 @@ impl Simulation {
             call,
             cell,
         );
-        self.apply_call_follow_ups(call.rules, &mut call.frame_effects);
+        if !self.substrate.call_follow_ups.is_empty() {
+            self.apply_call_follow_ups(call.rules, &mut call.frame_effects);
+        }
         scattered?;
         let actor = self
             .substrate
@@ -1202,7 +1284,9 @@ impl Simulation {
                 1,
                 turn_index,
             );
-            self.apply_call_follow_ups(call.rules, &mut call.frame_effects);
+            if !self.substrate.call_follow_ups.is_empty() {
+                self.apply_call_follow_ups(call.rules, &mut call.frame_effects);
+            }
             return accepted;
         }
         //4B404B..4B4062: the crate question on the first cell.
@@ -1303,7 +1387,9 @@ impl Simulation {
                     2,
                     turn_index,
                 );
-                self.apply_call_follow_ups(call.rules, &mut call.frame_effects);
+                if !self.substrate.call_follow_ups.is_empty() {
+                    self.apply_call_follow_ups(call.rules, &mut call.frame_effects);
+                }
                 accepted
             }
             FreshDispatch::Gate { .. } => {
@@ -1519,9 +1605,9 @@ fn track_fresh_finalize(
         reference,
         Some(call.rules.overlay_registry()),
     );
-    let (actor, status) = substrate
+    let status = substrate
         .entities
-        .get_mut_with_status(id)
+        .status(id)
         .ok_or("retired Drive/Ship finalize owner")?;
     let (in_limbo, alive) = (status.in_limbo(), status.is_object_alive());
     if !in_limbo {
@@ -1538,7 +1624,9 @@ fn track_fresh_finalize(
         return Ok(false);
     }
     //4B4716..4B473C: a limbo owner: a live owner drops the head again.
-    if alive {
+    if alive
+        && let Some(actor) = substrate.entities.get_mut(id)
+    {
         clear_track_head(actor);
     }
     substrate.track_finalize_stop(id)

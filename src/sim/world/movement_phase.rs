@@ -161,27 +161,27 @@ impl Simulation {
             }
             let candidate = candidates[idx];
             let stable_id = candidate.id;
-            let quiet = candidate.entered_quiet && self.quiet(stable_id);
-            let still_admitted = self
+            let live_slot = self
                 .substrate
                 .entities
                 .get_at_slot(candidate.slot, stable_id)
-                .is_some_and(|(actual_slot, e)| {
+                .and_then(|(actual_slot, e)| {
+                    let quiet =
+                        candidate.entered_quiet && self.substrate.entities.is_quiet_at(actual_slot);
                     let status = self.substrate.entities.status_at(actual_slot);
-                    status.is_object_alive()
+                    (status.is_object_alive()
                         && !status.is_dying()
-                        && (quiet || (!e.ai_frozen(status) && !tube_active(e, status)))
+                        && (quiet || (!e.ai_frozen(status) && !tube_active(e, status))))
+                    .then_some(actual_slot)
                 });
-            if !still_admitted {
+            let Some(actual_slot) = live_slot else {
                 admitted[idx] = false;
                 ended[idx] = true;
                 continue;
-            }
+            };
             #[cfg(any(test, feature = "test-support"))]
             let _draw_context = crate::sim::rng::observe_logic_object(stable_id);
-            self.substrate
-                .entities
-                .focus_slot(candidate.slot, stable_id);
+            self.substrate.entities.focus_slot(actual_slot, stable_id);
             enter_turn_stream_phase(
                 &mut self.scenario_rng,
                 self.turn_streams,
@@ -197,9 +197,13 @@ impl Simulation {
                     Arrival::Walk(_) => true,
                     Arrival::Track(last) => {
                         self.map.arrival_inputs() == arrival_inputs
-                            && self.substrate.entities.get(stable_id).is_some_and(|actor| {
-                                last.speed_current(actor, &self.houses, &self.interner, rules)
-                            })
+                            && self
+                                .substrate
+                                .entities
+                                .get_at_slot(actual_slot, stable_id)
+                                .is_some_and(|(_, actor)| {
+                                    last.speed_current(actor, &self.houses, &self.interner, rules)
+                                })
                     }
                 }
                 && take_arrival(arrival)

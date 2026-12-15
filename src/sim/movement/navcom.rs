@@ -173,7 +173,7 @@ pub(crate) fn retained_cell_coord(
 
 /// Shared destination-setter adjustment (Drive4AFD40 / Ship69F450). Each call
 /// receives raw caller XYZ, including already elevated Infantry GetCoords.
-fn adjusted_destination(
+pub(super) fn adjusted_destination(
     mut coord: DriveCoord,
     terrain: Option<&ResolvedTerrainGrid>,
 ) -> Option<DriveCoord> {

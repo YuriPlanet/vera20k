@@ -364,8 +364,24 @@ pub(crate) fn foot_pick_up(
 ) {
     #[cfg(not(any(test, feature = "test-support")))]
     let _ = lifecycle_test_events;
-    let Some((cell, layer)) = foot_mark_cell(&substrate.entities, resolved_terrain.as_ref(), id)
-    else {
+    let Some((cell, layer, raw_pick)) = substrate.entities.get_in_hot_slot(id).and_then(|(slot, entity)| {
+        let status = substrate.entities.status_at(slot);
+        let layer =
+            crate::sim::occupancy::cell_list_layer_for_entity(entity, status, resolved_terrain.as_ref())?;
+        let cell = (entity.position.rx(), entity.position.ry());
+        if resolved_terrain.as_ref().is_some_and(|terrain| {
+            terrain
+                .native_fixed_cell_index(cell.0 as i16, cell.1 as i16)
+                .is_none()
+        }) {
+            return None;
+        }
+        let category = entity.category();
+        let raw_pick = (category != EntityCategory::Infantry
+            && substrate.entities.foot_occupation_enabled_at(slot))
+        .then(|| (category, ground_pose::position_world_coord(&entity.position)));
+        Some((cell, layer, raw_pick))
+    }) else {
         return;
     };
     substrate
@@ -376,14 +392,32 @@ pub(crate) fn foot_pick_up(
         &mut *lifecycle_test_events,
         LifecycleTestEvent::RawOccupationListUnlinked,
     );
-    if Simulation::foot_mark_raw(
-        &mut *substrate,
-        &*path_grid_slot,
-        &*resolved_terrain,
-        id,
-        false,
-        rules.ares_form(),
-    ) {
+    let raw_cleared = match raw_pick {
+        Some((EntityCategory::Unit, coord)) => {
+            Simulation::track_raw_mark_at(
+                &mut *substrate,
+                &*path_grid_slot,
+                &*resolved_terrain,
+                id,
+                coord,
+                false,
+                rules.ares_form(),
+            );
+            true
+        }
+        Some((EntityCategory::Aircraft, coord)) => {
+            Simulation::object_raw_mark_at(
+                &mut *substrate,
+                &*path_grid_slot,
+                &*resolved_terrain,
+                coord,
+                false,
+            );
+            true
+        }
+        _ => false,
+    };
+    if raw_cleared {
         #[cfg(any(test, feature = "test-support"))]
         trace_lifecycle_for_test(
             &mut *lifecycle_test_events,
@@ -539,24 +573,36 @@ pub(crate) fn foot_place_down(
 ) {
     #[cfg(not(any(test, feature = "test-support")))]
     let _ = lifecycle_test_events;
-    let Some((cell, layer)) = foot_mark_cell(&substrate.entities, resolved_terrain.as_ref(), id)
+    let Some((cell, layer, slot, sub_cell, category)) =
+        substrate.entities.get_in_hot_slot(id).and_then(|(slot, entity)| {
+            let status = substrate.entities.status_at(slot);
+            let layer = crate::sim::occupancy::cell_list_layer_for_entity(
+                entity,
+                status,
+                resolved_terrain.as_ref(),
+            )?;
+            let cell = (entity.position.rx(), entity.position.ry());
+            if resolved_terrain.as_ref().is_some_and(|terrain| {
+                terrain
+                    .native_fixed_cell_index(cell.0 as i16, cell.1 as i16)
+                    .is_none()
+            }) {
+                return None;
+            }
+            Some((cell, layer, slot, entity.sub_cell(), entity.category()))
+        })
     else {
         return;
     };
-    let (slot, sub_cell, insertion) = {
-        let (slot, entity) = substrate
-            .entities
-            .get_in_hot_slot(id)
-            .expect("placed Foot");
-        (
-            Some(slot),
-            entity.sub_cell(),
-            CellListInsertion::from_category(entity.category()),
-        )
-    };
-    substrate
-        .occupancy
-        .add_with_slot(cell.0, cell.1, id, slot, layer, sub_cell, insertion);
+    substrate.occupancy.add_with_slot(
+        cell.0,
+        cell.1,
+        id,
+        Some(slot),
+        layer,
+        sub_cell,
+        CellListInsertion::from_category(category),
+    );
     leave_player_discovery(
         object_placement_scope_depth,
         &mut substrate.entities,
@@ -577,14 +623,16 @@ pub(crate) fn foot_place_down(
         &mut *lifecycle_test_events,
         LifecycleTestEvent::RawOccupationListLinked,
     );
-    if Simulation::foot_mark_raw(
-        &mut *substrate,
-        &*path_grid_slot,
-        &*resolved_terrain,
-        id,
-        true,
-        rules.ares_form(),
-    ) {
+    if category != EntityCategory::Infantry
+        && Simulation::foot_mark_raw(
+            &mut *substrate,
+            &*path_grid_slot,
+            &*resolved_terrain,
+            id,
+            true,
+            rules.ares_form(),
+        )
+    {
         #[cfg(any(test, feature = "test-support"))]
         crate::sim::world::lifecycle::reveal::trace_lifecycle_for_test(
             &mut *lifecycle_test_events,
@@ -687,13 +735,32 @@ impl Simulation {
         let Some((slot, entity)) = substrate.entities.get_in_hot_slot(id) else {
             return false;
         };
+        let category = entity.category();
         if !substrate.entities.foot_occupation_enabled_at(slot)
-            || entity.category() == EntityCategory::Infantry
+            || category == EntityCategory::Infantry
         {
             return false;
         }
         let coord = ground_pose::position_world_coord(&entity.position);
-        Self::object_raw_receiver_at(substrate, path_grid, resolved_terrain, id, coord, put, ares)
+        match category {
+            EntityCategory::Unit => {
+                Self::track_raw_mark_at(
+                    substrate,
+                    path_grid,
+                    resolved_terrain,
+                    id,
+                    coord,
+                    put,
+                    ares,
+                );
+                true
+            }
+            EntityCategory::Aircraft => {
+                Self::object_raw_mark_at(substrate, path_grid, resolved_terrain, coord, put);
+                true
+            }
+            _ => false,
+        }
     }
 
     /// The object's own raw occupation receiver on `coord`, vt+0xF0 (PUT) or
