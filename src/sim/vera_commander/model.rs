@@ -201,14 +201,12 @@ pub(crate) struct Profile {
     pub docks: i32,
     pub deploys_into_refinery: bool,
     pub foundation: (u16, u16),
-    #[allow(dead_code, reason = "wired in upcoming commander helper passes")]
     pub is_wall: bool,
-    #[allow(dead_code, reason = "wired in upcoming commander helper passes")]
     pub is_insignificant: bool,
     pub is_tech_building: bool,
-    #[allow(dead_code, reason = "wired in upcoming commander helper passes")]
     pub is_weapons_factory: bool,
     pub is_power_plant: bool,
+    pub is_gap_generator: bool,
     pub building_worth: i64,
     pub naval_vehicle: bool,
     pub show_occupant_pips: bool,
@@ -600,6 +598,7 @@ impl Profile {
                     .build_power_types
                     .iter()
                     .any(|id| id.eq_ignore_ascii_case(&object.id)),
+            is_gap_generator: object.category == ObjectCategory::Building && object.gap_generator,
             building_worth: {
                 let cost = i64::from(object.cost.max(100));
                 if object.construction_yard {
@@ -1028,11 +1027,8 @@ struct ProfilesTable {
     occupant_by_pip: Vec<(u32, InternedId)>,
     /// Pre-indexed rules lookups for commander planning and spy watch.
     spy_infantry_ids: Vec<InternedId>,
-    #[allow(dead_code, reason = "wired in spy_watch pass")]
     spy_infantry_rules_indices: Vec<usize>,
-    #[allow(dead_code, reason = "wired in spy_watch pass")]
     spy_max_speed: i32,
-    #[allow(dead_code, reason = "wired in spy_watch pass")]
     detector_types: Vec<(ObjectCategory, usize, InternedId)>,
     aa_defense_plan_indices: Vec<i32>,
     econ_multiplier_plan_indices: Vec<i32>,
@@ -1390,19 +1386,16 @@ impl Profiles {
         &self.table.spy_infantry_ids
     }
 
-    #[allow(dead_code, reason = "wired in spy_watch pass")]
     #[inline]
     pub(crate) fn spy_infantry_rules_indices(&self) -> &[usize] {
         &self.table.spy_infantry_rules_indices
     }
 
-    #[allow(dead_code, reason = "wired in spy_watch pass")]
     #[inline]
     pub(crate) fn spy_max_speed(&self) -> i32 {
         self.table.spy_max_speed
     }
 
-    #[allow(dead_code, reason = "wired in spy_watch pass")]
     #[inline]
     pub(crate) fn detector_types(&self) -> &[(ObjectCategory, usize, InternedId)] {
         &self.table.detector_types

@@ -190,7 +190,7 @@ pub(super) fn manage_flank_wing(
                     !state.avoid.iter().any(|(a, _)| *a == id)
                         && !state.unreachable.contains(&id)
                         && distance_sq(cell, wing.cell) <= 14 * 14
-                        && building_worth(sim, rules, type_id) > 0
+                        && building_worth(profiles, type_id) > 0
                 })
                 .min_by_key(|&&(id, cell, _)| (distance_sq(cell, center), id))
                 .map(|&(id, cell, _)| (id, cell));
@@ -1057,7 +1057,7 @@ pub(super) fn manage_spies(
 /// high-value `CanC4=yes` enemy buildings during an attack or flank.
 pub(super) fn manage_c4(
     sim: &Simulation,
-    rules: &RuleSet,
+    _rules: &RuleSet,
     view: &View,
     profiles: &Profiles,
     tuning: &BrainTuning,
@@ -1109,7 +1109,7 @@ pub(super) fn manage_c4(
             })
             .max_by_key(|enemy| {
                 (
-                    building_worth(sim, rules, enemy.type_id)
+                    building_worth(profiles, enemy.type_id)
                         * 100
                         / (10 + i64::from(isqrt(distance_sq(enemy.cell, unit.cell)))),
                     std::cmp::Reverse(enemy.id),

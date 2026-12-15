@@ -112,6 +112,10 @@ pub struct ProfilesCache {
     /// (`ReachRefresh=`, [`army::reach::Memo`]); a loaded game starts
     /// without it.
     reach: BTreeMap<InternedId, army::reach::Memo>,
+    /// What each commander keeps of its spy-watch post layout between thinks
+    /// (`SpyWatch=`, [`army::spy_watch::SpyWatchCache`]); a loaded game starts
+    /// without it.
+    spy_watch: BTreeMap<InternedId, army::spy_watch::SpyWatchCache>,
     #[cfg(test)]
     builds: usize,
 }
@@ -155,6 +159,7 @@ impl ProfilesCache {
             kept.names = interner.len();
             return kept;
         }
+        self.spy_watch.clear();
         #[cfg(test)]
         {
             self.builds += 1;
@@ -231,6 +236,7 @@ pub fn run_vera_commanders(
     let profiles = cache.take(sim.interner(), rules);
     let mut spawned = false;
     let mut broken_ends: Option<Vec<army::reach::Fallen>> = None;
+    let mut world_index: Option<view::FrameWorldIndex> = None;
     for (owner, forces, production) in due {
         let (tuning, reopen_naval) = {
             let Some(house) = sim.houses().get(&owner) else {
@@ -274,6 +280,8 @@ pub fn run_vera_commanders(
         let mut state = std::mem::take(saved);
         // One draw of the match's RNG for the think's choices.
         let dice = Dice::new(sim.draw_commander_dice_seed());
+        let index = world_index
+            .get_or_insert_with(|| view::FrameWorldIndex::build(sim, rules, &profiles.table));
         let cached_ends = if forces && tuning.repairable_reach {
             let map_size = (sim.session().map_width(), sim.session().map_height());
             Some(
@@ -286,6 +294,7 @@ pub fn run_vera_commanders(
         };
         let memo = cache.reach.entry(owner).or_default();
         let routes = cache.routes.entry(owner).or_default();
+        let spy_cache = cache.spy_watch.entry(owner).or_default();
         let groups = think_with_cache(
             sim,
             rules,
@@ -299,6 +308,8 @@ pub fn run_vera_commanders(
             cached_ends,
             routes,
             &mut cache.raw_ore,
+            spy_cache,
+            Some(index),
         );
         state.next_think = frame.saturating_add(tuning.think_frames.max(1) as u32);
         let wanted = state.wanted_building;
@@ -326,8 +337,10 @@ pub fn run_vera_commanders(
         }
         if !groups.is_empty() {
             spawned |= sim.apply_house_order_groups(groups, rules, effects);
-            // Invalidate the local broken-bridge scan if any order executed on
-            // this frame in case it mutated bridge or overlay state.
+            // Invalidate the shared per-frame world index and broken-bridge
+            // scan if any order executed on this frame in case it spawned or
+            // mutated entities or bridge/overlay state.
+            world_index = None;
             broken_ends = None;
         }
     }
@@ -662,6 +675,8 @@ fn think_with(
         None,
         &mut harvester_route::Routes::default(),
         &mut None,
+        &mut army::spy_watch::SpyWatchCache::default(),
+        None,
     )
 }
 
@@ -696,6 +711,8 @@ fn think_and_route(
         None,
         routes,
         &mut None,
+        &mut army::spy_watch::SpyWatchCache::default(),
+        None,
     )
 }
 
@@ -716,16 +733,31 @@ fn think_with_cache(
     broken_ends: Option<&[army::reach::Fallen]>,
     routes: &mut harvester_route::Routes,
     raw_ore: &mut Option<(u32, Vec<harvester_route::RawOre>)>,
+    spy_cache: &mut army::spy_watch::SpyWatchCache,
+    world_index: Option<&view::FrameWorldIndex>,
 ) -> Vec<Vec<CommandEnvelope>> {
-    let Some(mut view) = view::View::read_with_memory(
-        sim,
-        rules,
-        profiles,
-        owner,
-        tuning.rate_garrisons,
-        tuning.multi_tactics,
-        Some(&state.memory),
-    ) else {
+    let view_opt = match world_index {
+        Some(index) => view::View::read_with_index(
+            sim,
+            rules,
+            profiles,
+            owner,
+            tuning.rate_garrisons,
+            tuning.multi_tactics,
+            Some(&state.memory),
+            index,
+        ),
+        None => view::View::read_with_memory(
+            sim,
+            rules,
+            profiles,
+            owner,
+            tuning.rate_garrisons,
+            tuning.multi_tactics,
+            Some(&state.memory),
+        ),
+    };
+    let Some(mut view) = view_opt else {
         return Vec::new();
     };
     let unexplored_before = view
@@ -801,33 +833,16 @@ fn think_with_cache(
             &mut log,
         );
     }
-    // Units that see through disguises guard its buildings against enemy
-    // spies, apart from the army (`SpyWatch=`); the strategy above still
-    // counts them, and in a last stand every unit fights.
-    let watch = if controls_forces && state.army.strategy.approach != Approach::LastStand {
-        army::spy_watch::plan(
-            sim,
-            rules,
-            &view,
-            &state.memory,
-            profiles,
-            tuning,
-            &state.army,
-        )
-    } else {
-        army::spy_watch::Watch::default()
-    };
-    army::spy_watch::mark(&mut view, &watch);
-    let mut orders = army::Orders::new(owner, sim.session().tick(), frame)
-        .with_commander_control(tuning.commander_control)
-        .with_structure_avoidance(army::StructureAvoidance::new(
-            sim,
-            rules,
-            &view,
-            &state.memory,
-            profiles,
-        ));
     if plans_strategy && state.army.strategy.approach == Approach::LastStand {
+        let mut orders = army::Orders::new(owner, sim.session().tick(), frame)
+            .with_commander_control(tuning.commander_control)
+            .with_structure_avoidance(army::StructureAvoidance::new(
+                sim,
+                rules,
+                &view,
+                &state.memory,
+                profiles,
+            ));
         state.wanted_building = None;
         state.plan = army::last_stand::run(
             sim,
@@ -857,6 +872,35 @@ fn think_with_cache(
         report(sim, owner, frame, log);
         return orders.groups;
     }
+    let roster = crate::sim::commander_bridge::PlayerBuildRoster::of(sim, rules, owner);
+    // Units that see through disguises guard its buildings against enemy
+    // spies, apart from the army (`SpyWatch=`); the strategy above still
+    // counts them, and in a last stand every unit fights.
+    let watch = if controls_forces && state.army.strategy.approach != Approach::LastStand {
+        army::spy_watch::plan_with_cache(
+            sim,
+            rules,
+            &view,
+            &state.memory,
+            profiles,
+            tuning,
+            &state.army,
+            Some(&roster),
+            spy_cache,
+        )
+    } else {
+        army::spy_watch::Watch::default()
+    };
+    army::spy_watch::mark(&mut view, &watch);
+    let mut orders = army::Orders::new(owner, sim.session().tick(), frame)
+        .with_commander_control(tuning.commander_control)
+        .with_structure_avoidance(army::StructureAvoidance::new(
+            sim,
+            rules,
+            &view,
+            &state.memory,
+            profiles,
+        ));
     let mut outlook = army::reach::Outlook::default();
     if controls_forces {
         outlook = army::think_keeping(
@@ -924,7 +968,6 @@ fn think_with_cache(
             log.push("nothing left to look at: exploring the map again".to_owned());
         }
     }
-    let roster = crate::sim::commander_bridge::PlayerBuildRoster::of(sim, rules, owner);
     let factories = production::Factories::of(&view, profiles, rules, sim);
     let mut free_engineers = 0usize;
     let mut has_engineer = false;
@@ -1222,7 +1265,7 @@ fn think_with_cache(
         wants_spy,
         detector: watch
             .short()
-            .then(|| army::spy_watch::detector(sim, rules, profiles, owner))
+            .then(|| army::spy_watch::detector_with_roster(sim, rules, profiles, owner, Some(&roster)))
             .flatten(),
         hold_jets: tuning.air_lessons
             && army::air_marks(&state.army, frame).count() >= army::AIR_LESSON_HOLD,

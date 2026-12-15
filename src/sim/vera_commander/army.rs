@@ -490,6 +490,26 @@ impl<'a> Orders<'a> {
     }
 
     pub(crate) fn attack_move(&mut self, state: &mut ArmyState, units: &[&Own], cell: (u16, u16)) {
+        if units.is_empty() {
+            return;
+        }
+        if self
+            .avoid
+            .as_ref()
+            .is_none_or(|avoid| !avoid.cell_has_ground_structure(cell))
+        {
+            let ids = self.needing(state, units, ATTACK_MOVE, cell_key(cell), Some(cell));
+            self.push(
+                ids.into_iter()
+                    .map(|entity_id| Command::AttackMove {
+                        entity_id,
+                        target: None,
+                        destination: Some(TargetKind::Cell(cell.0, cell.1)),
+                    })
+                    .collect(),
+            );
+            return;
+        }
         for (dest, group) in self.group_by_snapped_cell(units, cell) {
             let ids = self.needing(state, &group, ATTACK_MOVE, cell_key(dest), Some(dest));
             self.push(
@@ -523,6 +543,26 @@ impl<'a> Orders<'a> {
         kind: u8,
         cell: (u16, u16),
     ) {
+        if units.is_empty() {
+            return;
+        }
+        if self
+            .avoid
+            .as_ref()
+            .is_none_or(|avoid| !avoid.cell_has_ground_structure(cell))
+        {
+            let ids = self.needing(state, units, kind, cell_key(cell), Some(cell));
+            self.push(
+                ids.into_iter()
+                    .map(|entity_id| Command::Move {
+                        entity_id,
+                        target_rx: cell.0,
+                        target_ry: cell.1,
+                    })
+                    .collect(),
+            );
+            return;
+        }
         for (dest, group) in self.group_by_snapped_cell(units, cell) {
             let ids = self.needing(state, &group, kind, cell_key(dest), Some(dest));
             self.push(
@@ -1071,22 +1111,9 @@ fn unpowering(unpowers: i64) -> String {
 
 /// What a building is worth breaking: factories and the construction
 /// yard most, defenses next, the rest by cost.
-fn building_worth(sim: &Simulation, rules: &RuleSet, type_id: InternedId) -> i64 {
-    let Some(object) = sim.interner().object_type(type_id, rules) else {
-        return 0;
-    };
-    let cost = i64::from(object.cost.max(100));
-    if object.construction_yard {
-        cost * 4
-    } else if object.factory_type().is_some() {
-        cost * 3
-    } else if super::model::is_refinery(rules, object) || object.is_base_defense {
-        cost * 2
-    } else if object.wall {
-        0
-    } else {
-        cost
-    }
+#[inline]
+fn building_worth(profiles: &Profiles, type_id: InternedId) -> i64 {
+    profiles.get(type_id).map_or(0, |p| p.building_worth)
 }
 
 /// The enemy force within `radius` cells of `cell`, as remembered.
@@ -1881,9 +1908,9 @@ pub(crate) fn think_keeping(
         .iter()
         .filter(|(_, object)| object.building)
         .filter(|(_, object)| {
-            sim.interner()
-                .object_type(object.type_id, rules)
-                .is_some_and(|ty| !ty.wall && !ty.insignificant)
+            profiles
+                .get(object.type_id)
+                .is_some_and(|p| !p.is_wall && !p.is_insignificant)
         })
         .map(|(&id, object)| (id, object.cell, object.type_id))
         .collect();
@@ -2665,7 +2692,12 @@ pub(crate) fn think_keeping(
         .collect();
     // Flying transports drop combat infantry behind enemy lines in coordinated
     // teams of up to 3 Nighthawks.
-    let barracks = super::production::Factories::of(view, profiles, rules, sim).barracks > 0;
+    let barracks = view.own.iter().any(|object| {
+        object.kind.building()
+            && profiles
+                .get(object.type_id)
+                .is_some_and(|p| p.factory == Some(crate::rules::object_type::FactoryType::InfantryType))
+    });
     let lifts: Vec<&Own> = view
         .own
         .iter()

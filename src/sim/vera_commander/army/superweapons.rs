@@ -247,7 +247,7 @@ fn try_iron_curtain(
                 .seen
                 .iter()
                 .any(|e| e.kind.fights() && distance_sq(e.cell, b.cell) <= 12 * 12);
-            threatened.then_some((building_worth(sim, rules, b.type_id), b.id, b.cell, b.type_id))
+            threatened.then_some((building_worth(profiles, b.type_id), b.id, b.cell, b.type_id))
         })
         .max_by_key(|&(worth, id, _, _)| (worth, std::cmp::Reverse(id)));
 

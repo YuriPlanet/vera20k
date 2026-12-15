@@ -40,7 +40,7 @@ fn departure(
 )]
 pub(super) fn ferry(
     sim: &Simulation,
-    rules: &RuleSet,
+    _rules: &RuleSet,
     view: &View,
     memory: &Memory,
     profiles: &Profiles,
@@ -62,6 +62,11 @@ pub(super) fn ferry(
             .iter()
             .any(|transport| transport.id == trip.transport)
     });
+    if transports.is_empty()
+        && (tuning.finish_crossings || (state.landing.is_none() && state.landing_target.is_none()))
+    {
+        return Vec::new();
+    }
     for trip in &mut state.trips {
         let transport = trip.transport;
         trip.passengers
@@ -76,24 +81,21 @@ pub(super) fn ferry(
                 .iter()
                 .any(|&reach| reaches(sim, reach, cell, 5))
     };
-    let over_water: Vec<&(u64, (u16, u16), InternedId)> = buildings
-        .iter()
-        .filter(|(_, cell, _)| !over_land(*cell))
-        .collect();
-    // While the land army reaches some of them, it fights those first.
-    let over_water: Vec<&(u64, (u16, u16), InternedId)> = if over_water.len() == buildings.len() {
-        over_water
-    } else {
-        Vec::new()
-    };
+    // While the land army reaches any known building, it fights those first.
+    let over_water: &[(u64, (u16, u16), InternedId)] =
+        if !buildings.is_empty() && !buildings.iter().any(|(_, cell, _)| over_land(*cell)) {
+            buildings
+        } else {
+            &[]
+        };
     // `RecheckTargets=`: not a building it leaves be a while and does not see.
     let mut targets: Vec<(i64, u64, (u16, u16))> = over_water
         .iter()
         .filter(|(id, _, _)| !tuning.recheck_targets || !left_be_unseen(view, state, *id))
-        .map(|&&(id, cell, type_id)| {
+        .map(|&(id, cell, type_id)| {
             let defense = enemy_near(memory, profiles, cell, tuning.guard_radius, true);
             let distance = i64::from(isqrt(distance_sq(cell, view.base_center)));
-            let score = building_worth(sim, rules, type_id) * 1000 / (1000 + defense.value) * 100
+            let score = building_worth(profiles, type_id) * 1000 / (1000 + defense.value) * 100
                 / (40 + distance);
             (score, id, cell)
         })
@@ -910,8 +912,8 @@ struct TeamMission {
 /// prefers undefended high-value non-defense base structures further back in
 /// the enemy base, skipping Naval Yards and mobile refineries (`YAREFN`).
 fn ranked_drop_targets(
-    sim: &Simulation,
-    rules: &RuleSet,
+    _sim: &Simulation,
+    _rules: &RuleSet,
     view: &View,
     memory: &Memory,
     profiles: &Profiles,
@@ -938,7 +940,7 @@ fn ranked_drop_targets(
             if has_non_defense && profile.kind == Kind::Defense {
                 return None;
             }
-            let worth = building_worth(sim, rules, type_id);
+            let worth = building_worth(profiles, type_id);
             if worth <= 0 {
                 return None;
             }
@@ -1232,7 +1234,7 @@ pub(super) fn air_drops(
                 .iter()
                 .filter(|&&(_, cell, type_id)| {
                     distance_sq(cell, unit.cell) <= RAID_CELLS * RAID_CELLS
-                        && building_worth(sim, rules, type_id) > 0
+                        && building_worth(profiles, type_id) > 0
                         && profiles.get(type_id).is_some_and(|p| !p.naval)
                         && (sim.zone_grid().is_none() || unit_reaches(sim, profiles, unit, cell, 4))
                 })

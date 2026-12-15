@@ -279,6 +279,9 @@ pub struct ZoneGrid {
     hierarchy: ZoneHierarchy,
     /// Monotonic counter bumped whenever `hierarchy` is replaced or rebuilt.
     hierarchy_replaces: u64,
+    /// Monotonic counter bumped whenever any retained zone map, bridge redirect,
+    /// or navigation topology changes. Never saved or hashed.
+    map_revision: u64,
     /// Derived digest of this owner's retained navigation history. Mutable
     /// entry points invalidate it before returning any writable borrow.
     navigation_history_hash: crate::util::sync::OnceLock<u64>,
@@ -380,6 +383,7 @@ impl<'de> serde::Deserialize<'de> for ZoneGrid {
             maps,
             hierarchy: ZoneHierarchy::new(empty(), empty(), empty()),
             hierarchy_replaces: 1,
+            map_revision: 1,
             navigation_history_hash: crate::util::sync::OnceLock::new(),
             pending_native_load: true,
             base_topology: base,
@@ -483,6 +487,7 @@ impl ZoneGrid {
 
     fn invalidate_navigation_history(&mut self) {
         self.navigation_history_hash.take();
+        self.map_revision = self.map_revision.wrapping_add(1);
     }
 
     /// Build zone maps from resolved terrain with no playfield bounds and no
@@ -622,6 +627,7 @@ impl ZoneGrid {
             maps,
             hierarchy,
             hierarchy_replaces: self.hierarchy_replaces.wrapping_add(1),
+            map_revision: self.map_revision.wrapping_add(1),
             navigation_history_hash: crate::util::sync::OnceLock::new(),
             pending_native_load: false,
             base_topology,
@@ -679,6 +685,7 @@ impl ZoneGrid {
             maps,
             hierarchy,
             hierarchy_replaces: 1,
+            map_revision: 1,
             navigation_history_hash: crate::util::sync::OnceLock::new(),
             pending_native_load: false,
             base_topology,
@@ -989,12 +996,20 @@ impl ZoneGrid {
         (self.hierarchy_replaces, self.hierarchy.generation())
     }
 
+    /// Current `(replace_count, map_revision)` tag covering both full rebuilds
+    /// and in-place zone/bridge updates. Never saved or hashed.
+    #[inline]
+    pub fn map_revision(&self) -> (u64, u64) {
+        (self.hierarchy_replaces, self.map_revision)
+    }
+
     /// Carry the hierarchy-replace generation forward from an overwritten grid
     /// so pass-level precheck caches always observe a new generation.
     #[inline]
     pub fn advance_hierarchy_replaces_from(&mut self, previous: Option<&ZoneGrid>) {
         self.hierarchy_replaces =
             previous.map_or(1, |zones| zones.hierarchy_replaces.wrapping_add(1));
+        self.map_revision = previous.map_or(1, |zones| zones.map_revision.wrapping_add(1));
     }
 
     #[cfg(any(test, feature = "test-support"))]
