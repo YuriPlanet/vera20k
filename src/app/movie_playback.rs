@@ -437,7 +437,6 @@ mod tests {
             .get_by_name("A00_F00E.BIK")
             .unwrap();
         let media = MovieMedia::Bink(BinkFile::parse(bytes.to_vec().into()).unwrap());
-        let file = bink(&media);
         let music = crate::audio::music::MusicPlayer::new()
             .expect("configure an output device before running this control");
         let mut soundtrack = Soundtrack::open(&media, music.mixer(), 1.0, true).unwrap();
@@ -554,7 +553,6 @@ mod tests {
         let pcm = crate::test_fixture::bytes("tests/fixtures/bink_audio/synthetic.f32le");
         for case in corpus["synthetic"].as_array().unwrap() {
             let media = MovieMedia::Bink(synthetic_movie(case));
-            let file = bink(&media);
             let offset = case["pcm_offset"].as_u64().unwrap() as usize;
             let len = case["sample_count"].as_u64().unwrap() as usize * 4;
             let expected: Vec<f32> = pcm[offset..offset + len]
@@ -646,7 +644,6 @@ mod tests {
                 case["file_sha256"].as_str().unwrap()
             );
             let media = MovieMedia::Bink(BinkFile::parse(bytes.to_vec().into()).unwrap());
-            let file = bink(&media);
             if let Some(directory) = std::env::var_os("BINK_AUDIO_REFERENCE_DIR") {
                 let path = std::path::Path::new(&directory)
                     .join(name)

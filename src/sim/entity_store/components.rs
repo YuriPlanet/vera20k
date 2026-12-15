@@ -107,6 +107,7 @@ pub struct HotRow {
 impl HotRow {
     /// Initial hot component row for a freshly constructed object at
     /// `construction_frame` with admitted `actual_health` and facing 0.
+    #[cfg(any(test, feature = "test-support"))]
     pub(in crate::sim) fn constructed(construction_frame: u32, actual_health: i32) -> Self {
         Self::constructed_with_facing(construction_frame, actual_health, 0)
     }

@@ -129,6 +129,10 @@ mod tests {
     struct Decoded {
         #[serde(deserialize_with = "super::deserialize_stable_id")]
         stable_id: u64,
+        #[expect(
+            dead_code,
+            reason = "serde deserialize_with hook captures legacy save layout"
+        )]
         #[serde(rename = "bomb", default, deserialize_with = "super::deserialize")]
         slot: Slot,
     }

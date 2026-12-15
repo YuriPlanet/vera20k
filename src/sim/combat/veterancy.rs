@@ -85,7 +85,7 @@ pub fn entity_mover_speed_leptons_per_second(
     object: Option<&ObjectType>,
     raw_type_speed: i32,
     veteran_speed: f64,
-    house_bonus: crate::util::native_x87::NativeF32Bits,
+    house_bonus: NativeF32Bits,
 ) -> SimFixed {
     mover_speed_leptons_per_second(
         raw_type_speed,
@@ -106,7 +106,7 @@ pub fn entity_mover_speed_leptons_per_second_from_type_leptons(
     object: Option<&ObjectType>,
     type_speed_leptons: i32,
     veteran_speed: f64,
-    house_bonus: crate::util::native_x87::NativeF32Bits,
+    house_bonus: NativeF32Bits,
 ) -> SimFixed {
     mover_speed_leptons_per_second_from_type_leptons(
         type_speed_leptons,

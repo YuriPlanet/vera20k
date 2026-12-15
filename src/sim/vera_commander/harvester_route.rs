@@ -343,6 +343,7 @@ fn cluster_fields(raw: impl Iterator<Item = RawOre>) -> Vec<Field> {
 /// The map's ore fields, in the order of their first cell (top row first):
 /// ore land with bales on it, cells within `FIELD_GAP` of each other in one
 /// field.
+#[cfg(test)]
 pub(crate) fn read_fields(sim: &Simulation, rules: &RuleSet) -> Vec<Field> {
     cluster_fields(read_raw_ore(sim, rules).into_iter())
 }

@@ -1088,43 +1088,6 @@ impl PlainCell {
         )
     }
 
-    /// The bits of the cell with `facts`, holding a tube when `tube`.
-    #[cfg_attr(not(test), allow(dead_code))]
-    pub(super) fn new(facts: &CellFacts, tube: bool, rules: &RuleSet) -> Self {
-        let flat = facts.flags & 0x100 == 0 && !tube;
-        let empty = flat
-            && facts.ground() == (0, None)
-            && !facts.listed(MovementLayer::Ground)
-            && facts.in_playfield();
-        let wall_or_crate = empty
-            && facts.overlay().overlay_id.is_some_and(|overlay| {
-                rules
-                    .overlay_registry()
-                    .flags(overlay)
-                    .is_none_or(|flags| flags.crate_type || flags.wall)
-            });
-        // Bits 8..16: the land row resolved for SpeedType n; 16..24: nonzero.
-        // Only empty cells without wall/crate overlays are asked for
-        // `row_nonzero` in `plain_entry`.
-        let rows = if empty && !wall_or_crate {
-            u32::from(facts.speed_mask) << 8
-        } else {
-            0
-        };
-        Self(
-            Self::KNOWN
-                | if flat { Self::FLAT } else { 0 }
-                | if empty { Self::EMPTY } else { 0 }
-                | if wall_or_crate {
-                    Self::WALL_OR_CRATE
-                } else {
-                    0
-                }
-                | rows
-                | u32::from(facts.level as u8),
-        )
-    }
-
     pub(super) fn flat(self) -> bool {
         self.0 & Self::FLAT != 0
     }

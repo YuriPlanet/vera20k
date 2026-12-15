@@ -9,7 +9,6 @@
 //! game that was saved and loaded too.
 
 use super::*;
-use crate::rules::ini_parser::IniFile;
 use crate::sim::command::{Command, CommandEnvelope};
 use crate::sim::intern::InternedId;
 use crate::sim::occupancy::RawCellKey;

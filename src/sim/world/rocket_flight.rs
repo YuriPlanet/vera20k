@@ -50,14 +50,6 @@ impl<'a> RocketProcessHost<'a> {
             .expect("Rocket Process owner exists until its UnInit returns")
     }
 
-    fn owner_mut(&mut self) -> &mut GameEntity {
-        self.sim
-            .substrate
-            .entities
-            .get_mut(self.id)
-            .expect("Rocket Process owner exists until its UnInit returns")
-    }
-
     fn warhead(&self, name: &str) -> Option<&'a crate::rules::warhead_type::WarheadType> {
         let rules: &'a RuleSet = self.rules;
         let warhead = rules.warhead(name);

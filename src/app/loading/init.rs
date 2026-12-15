@@ -837,7 +837,7 @@ mod map_wall_owner_candidate_tests {
     fn seed_live_lamp(sim: &mut Simulation, rules: &RuleSet) -> crate::sim::intern::InternedId {
         let owner = sim.intern("House");
         let type_ref = sim.intern("LAMP");
-        let (lamp, mut lamp_hot) = GameEntity::new_at_frame_zero_for_test(
+        let (lamp, lamp_hot) = GameEntity::new_at_frame_zero_for_test(
             41,
             4,
             5,
@@ -2192,9 +2192,6 @@ pub(crate) fn load_csf(
     crate::i18n::apply(&mut csf);
     Ok(csf)
 }
-
-// Scenario-menu metadata is map-owned (F06); re-exported for app callers.
-pub use crate::map::scenario_menu::MapMenuEntry;
 
 /// InitMap5997AB..59985E writes these sections before its accepted Full_Init
 /// at599A56. Keep the current first Country identity, including bytes that a

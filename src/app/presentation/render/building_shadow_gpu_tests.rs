@@ -388,7 +388,6 @@ fn assert_retail_embedded_shadow(expected_type: &str, expected_frame_count: u16)
             parent,
             vec![super::draw_plan_lowering::PlannedBuildingPieceInstance {
                 kind: BuildingPieceKind::Shadow,
-                z_bias: 0,
                 policy,
                 target: shadow.target,
                 instance: shadow.instance,

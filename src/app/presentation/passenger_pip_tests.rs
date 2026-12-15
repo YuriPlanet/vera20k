@@ -342,7 +342,6 @@ fn shared_harvester_scale_matches_native_independent_ore_and_gem_counts() {
             continue;
         }
         let status_miner = crate::sim::arena_fixture::install_status_miner_cargo(
-            sim.entity_mut_for_test(miner).unwrap(),
             rules.object("HARV").unwrap(),
             rules,
             actor["ore_bales"].as_u64().unwrap() as usize,

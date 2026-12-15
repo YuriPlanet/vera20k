@@ -125,7 +125,7 @@ use crate::rules::ini_parser::IniFile;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::{CountryIdx, RuleSet};
 use crate::sim::cell_rect::PlayfieldBounds;
-use crate::sim::entity_store::{EntityStore, HotStatus};
+use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;

@@ -33,8 +33,6 @@ use common_body::berserk_step;
 use common_body::clear_passive_target_off_mission;
 use common_body::drop_airborne_target_step;
 use common_body::drop_unsensed_cloaked_target_step;
-#[cfg(all(test, tests_sim_world_techno))]
-use common_body::house_self_heal_step;
 use common_body::mission_counter_step;
 #[cfg(all(test, tests_sim_world_techno))]
 use common_body::self_heal_step;
@@ -82,8 +80,6 @@ use crate::map::entities::EntityCategory;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::game_entity::GameEntity;
-#[cfg(test)]
-use crate::sim::mission::MissionType;
 use crate::sim::world::SimSoundEvent;
 
 /// Non-rules world context the mission handler bodies dispatched from the

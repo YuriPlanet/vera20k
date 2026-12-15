@@ -622,7 +622,6 @@ fn check_world_case(case: &NativeBombCase, name: &str, section: &str, delay: i32
         "defuse" => {
             let carrier = ids[1];
             bomb_defuse_for_test(
-                &mut sim.substrate,
                 &mut sim.sound_events,
                 &mut sim.bombs,
                 carrier,

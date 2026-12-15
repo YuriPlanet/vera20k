@@ -15,7 +15,7 @@ pub(crate) mod save_migration {
 }
 #[cfg(any(feature = "dev-overlays", test))]
 pub(crate) use crate::sim::snapshot::repository::SaveWriteStage;
-pub(crate) use crate::sim::snapshot::repository::{SaveEntry, SaveRepository, SaveWriteError};
+pub(crate) use crate::sim::snapshot::repository::{SaveRepository, SaveWriteError};
 pub(crate) use resource_load::{PreparedSavedGame, SavedGamePreparationView};
 pub(crate) use state::{PersistenceState, PreparedLoadError};
 #[cfg(target_os = "android")]
@@ -23,8 +23,8 @@ pub(crate) use vera20k_app_leaf::app::persistence::chat_hint;
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 pub(crate) use vera20k_app_leaf::app::persistence::startup_backend;
 pub(crate) use vera20k_app_leaf::app::persistence::{
-    account, intro_play, keyboard, options, options_profile, phobos_settings, play_profiles,
-    profile_file, rules_profile, state,
+    intro_play, keyboard, options, options_profile, phobos_settings, play_profiles, profile_file,
+    rules_profile, state,
 };
 
 #[cfg(test)]
@@ -38,7 +38,7 @@ use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::snapshot::SnapshotMapRestoreOutput;
 #[cfg(test)]
-use crate::sim::snapshot::{GameSnapshot, GameSnapshotHeader, SnapshotError, SnapshotRestoreError};
+use crate::sim::snapshot::{GameSnapshot, GameSnapshotHeader, SnapshotRestoreError};
 use crate::sim::world::Simulation;
 
 /// Fully validated, cache-rebuilt replacement state ready for one infallible commit.

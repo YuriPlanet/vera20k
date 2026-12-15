@@ -772,7 +772,7 @@ pub fn pick_admits_object(
 }
 
 /// Would the local player see this object drawn right now? Presentation's
-/// screen-selection rule ([`crate::app::presentation::instances::object_shown_to_local_owner`]).
+/// screen-selection rule ([`crate::app::match_runtime::tactical_queries::object_shown_to_local_owner`]).
 ///
 /// Deliberately distinct from the eligibility gate's visibility tail: with no
 /// fog state at all (the sandbox full-visibility switch) everything is drawn,

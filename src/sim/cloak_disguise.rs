@@ -696,7 +696,7 @@ impl ObjectSubstrate {
     }
 
     #[cfg(debug_assertions)]
-    fn debug_assert_cloaks(&self) {
+    pub(crate) fn debug_assert_cloaks(&self) {
         for (id, entity) in self.entities.iter_sorted() {
             debug_assert_eq!(
                 entity.cloak().copied(),

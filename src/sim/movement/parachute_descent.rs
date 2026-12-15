@@ -66,7 +66,7 @@ use crate::sim::world::entity_display_layer;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::lifecycle::mark_entity_put_leaving_discovery;
 use crate::sim::world::lifecycle::unmark_entity_remove;
-use crate::sim::world::{FrameEffects, Simulation};
+use crate::sim::world::FrameEffects;
 
 /// Begin parachute descent for an entity at world Z `drop_z` (leptons).
 /// Returns `true` on success.

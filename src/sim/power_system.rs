@@ -20,7 +20,6 @@ use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::house_state::HouseState;
 use crate::sim::intern::InternedId;
-use crate::util::native_x87::MaskedX87Value;
 
 /// Building `+0x544`, the actual health `BuildingClass::AI` last sampled
 /// for its House's power. The constructor (`0x0043B78F`) and a successful
@@ -1429,7 +1428,6 @@ pub fn has_active_radar(
 mod tests {
     use super::*;
     use crate::rules::ini_parser::IniFile;
-    use crate::sim::combat::Health;
     use crate::sim::game_entity::GameEntity;
     use crate::sim::intern;
 

@@ -45,6 +45,8 @@ wasm = [
 wasm-threads = ["wasm", "vera20k-sim/wasm-threads", "dep:rayon"]
 # The offline performance recorder's GPU and phase counters (the client's `perf`).
 perf = []
+# Offscreen frame rendering for minimised windows streaming to the telemetry dashboard.
+telemetry-dashboard = []
 # The Noto/Unifont fallback fonts on Android (the client's `ui-fonts`).
 ui-fonts = []
 # Test helpers other crates' tests use; their dev-dependencies enable it.

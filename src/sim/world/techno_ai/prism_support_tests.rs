@@ -1080,7 +1080,6 @@ fn fix_original_bugs_a_tower_in_its_construction_body_supplies_no_support_beam()
 /// keyless mode and map layers neither compound it by another 100 nor chop
 /// it (130% is not a multiple of 25, which the Ares round trip would lose 1
 /// from per pass) — and a ruleset never naming it keeps the constructor value.
-#[cfg(not(feature = "ares"))]
 #[test]
 fn npatch_prism_modifier_stays_stable_across_keyless_general_passes() {
     let rules_layer = || {

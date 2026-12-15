@@ -1197,16 +1197,6 @@ impl EntityStore {
         }
     }
 
-    /// `stable_id`'s entity and whether it is quiet, in one lookup.
-    #[inline]
-    pub(crate) fn get_and_quiet(&self, stable_id: u64) -> Option<(&GameEntity, bool)> {
-        let slot = self.slot(stable_id)? as usize;
-        Some((
-            self.cols.entities[slot].as_ref()?,
-            self.cols.sleep[slot].marks & QUIET != 0,
-        ))
-    }
-
     /// Mark `stable_id` quiet until its next mutable hand-out.
     #[cfg(test)]
     pub(crate) fn set_quiet(&mut self, stable_id: u64) {
@@ -3004,6 +2994,7 @@ impl EntityStore {
     }
 
     /// Borrow both the entity and its `PassiveScan` column disjointly.
+    #[cfg(any(test, feature = "test-support"))]
     #[inline]
     pub(super) fn get_mut_with_passive_scan(
         &mut self,
@@ -3081,6 +3072,7 @@ impl EntityStore {
     }
 
     /// Advance `stable_id`'s `StageClass` clock directly in the dense column.
+    #[cfg(test)]
     #[inline]
     pub(crate) fn tick_native_stage(&mut self, stable_id: u64, now: i32) -> bool {
         let Some(slot) = self.slot(stable_id) else {
@@ -3287,11 +3279,6 @@ impl EntityStore {
         stable_id: u64,
     ) -> Option<&mut SpatialThreat> {
         self.cached_spatial_threat_mut(stable_id)
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn produce_cash_mut_for_test(&mut self, stable_id: u64) -> Option<&mut ProduceCash> {
-        self.produce_cash_mut(stable_id)
     }
 
     #[cfg(any(test, feature = "test-support"))]

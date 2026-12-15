@@ -9,7 +9,6 @@
 //! Nothing here runs unless a rules or map INI sets `LimpetFactor=`, so a
 //! retail Yuri's Revenge game draws no RNG and hashes as before.
 
-use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
@@ -37,9 +36,9 @@ use crate::sim::world::release_object_sight_with_context;
 use crate::sim::world::sight_reveal_config;
 use crate::sim::world::update_object_sight_with_context;
 use crate::sim::world::{FrameEffects, SimSoundEvent, UninitContext};
-use crate::util::native_x87::{MaskedX87Chop53 as X, NativeF32Bits, NativeF64Bits};
+use crate::util::native_x87::MaskedX87Chop53 as X;
 
-pub use vera20k_sim_world::sim::limpet_state::{Limpets, speed_factor};
+pub use vera20k_sim_world::sim::limpet_state::Limpets;
 
 /// Whether `house` limpeted `entity`, so its map sees through it: the sight
 /// gates of `world::shroud_refresh` admit it beside the owner's reveal

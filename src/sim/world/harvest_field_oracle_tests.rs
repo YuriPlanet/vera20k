@@ -492,7 +492,7 @@ fn scan_for_tiberium_matches_the_original_ring_scan() {
     let corpus = corpus();
     for (row, context) in rows(&corpus, "scan") {
         let input = &row["input"];
-        let mut s = row_scene(input);
+        let s = row_scene(input);
         compare_reach(&s, row, &context);
         let found = crate::sim::miner::ore_scan::scan_for_tiberium(
             s.sim.playfield_bounds(),

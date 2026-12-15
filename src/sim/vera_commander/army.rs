@@ -68,7 +68,7 @@ use bridges::{blow_bridges, engineers};
 use super::Dice;
 use super::groups::{self, EnemyGroup, Hunt};
 use super::model::{
-    Force, Kind, Part, Profile, Profiles, carried_hp, distance_sq, edge, isqrt, ratio, toward,
+    Force, Kind, Part, Profile, Profiles, distance_sq, edge, isqrt, ratio, toward,
 };
 use super::route::{self, Dangers, Way};
 use super::view::{Memory, Own, Seen, View};
