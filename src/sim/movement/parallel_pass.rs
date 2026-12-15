@@ -51,7 +51,7 @@ use crate::sim::movement::movement_bridge::BridgeStateUpdate;
 use crate::sim::movement::path_batch::{
     PathBatch, WaitingRequest, batched_code2_urgency, claim_and_take_ready_batched_route,
     code2_ladder_destination, deferred_path_request, deferred_path_request_after_claim,
-    peek_ready_batched_route, register_deferred_path_search,
+    peek_ready_batched_route, register_deferred_path_search_at,
 };
 use crate::sim::movement::track_fresh_dispatch::{
     FreshDispatch, FreshStage, coerce_entry_code, dispatch_entry, normalize_second_direction,
@@ -525,6 +525,7 @@ pub(crate) fn apply_pure_movement_batch(
                         resolved_terrain,
                         overlay_grid,
                         entities,
+                        candidate.slot,
                         candidate.id,
                         request,
                         request,
@@ -1148,6 +1149,7 @@ fn compute_walk(
             view.resolved_terrain,
             view.overlay_grid,
             entity,
+            Some(slot),
             id,
             WaitingRequest::NoQueue,
         ) {
@@ -1368,6 +1370,7 @@ fn compute_walk_admission(
                         view.resolved_terrain,
                         view.overlay_grid,
                         entity,
+                        Some(slot),
                         id,
                         asked,
                     )
@@ -1377,6 +1380,7 @@ fn compute_walk_admission(
                         view.resolved_terrain,
                         view.overlay_grid,
                         entity,
+                        Some(slot),
                         id,
                         asked,
                     )
@@ -1635,6 +1639,7 @@ fn compute_track(
             view.resolved_terrain,
             view.overlay_grid,
             entity,
+            Some(slot),
             id,
             WaitingRequest::NoQueue,
         ) {
@@ -1838,6 +1843,7 @@ fn compute_track(
                             view.resolved_terrain,
                             view.overlay_grid,
                             entity,
+                            Some(slot),
                             id,
                             asked,
                         )
@@ -1847,6 +1853,7 @@ fn compute_track(
                             view.resolved_terrain,
                             view.overlay_grid,
                             entity,
+                            Some(slot),
                             id,
                             asked,
                         )
@@ -2801,15 +2808,16 @@ fn cell_has_gate(view: &ParallelMoveView<'_>, cell: (i16, i16), mover_id: u64) -
 // Direct-slot commit of pure movement updates
 // ---------------------------------------------------------------------------
 
-/// Push the deferral `request` the worker answered for `id`'s `asked`
-/// ([`register_deferred_path_search`]); asked again here, the check answers
-/// the same. A code-2 re-path may pass its answer as `asked`: that asks the
-/// same.
+/// Push the deferral `request` the worker answered for `id`'s `asked`, with
+/// `slot`, the slot of `id`'s Foot ([`register_deferred_path_search_at`]);
+/// asked again here, the check answers the same. A code-2 re-path may pass
+/// its answer as `asked`: that asks the same.
 fn register_deferred(
     path_batch: &mut Option<PathBatch>,
     resolved_terrain: Option<&ResolvedTerrainGrid>,
     overlay_grid: Option<&OverlayGrid>,
     entities: &EntityStore,
+    slot: EntitySlot,
     id: u64,
     asked: WaitingRequest,
     request: WaitingRequest,
@@ -2820,12 +2828,13 @@ fn register_deferred(
             resolved_terrain,
             overlay_grid,
             foot,
+            Some(slot),
             id,
             asked,
         ) == Some(request)),
         "a pure deferral of {id} registers as its worker answered"
     );
-    register_deferred_path_search(path_batch, id, request);
+    register_deferred_path_search_at(path_batch, slot, id, request);
 }
 
 fn raw_mark_track_at(
@@ -3030,6 +3039,7 @@ fn apply_pure_one(
                 resolved_terrain,
                 overlay_grid,
                 entities,
+                slot,
                 id,
                 WaitingRequest::NoQueue,
                 request,
@@ -3150,6 +3160,7 @@ fn apply_pure_one(
                     resolved_terrain,
                     overlay_grid,
                     entities,
+                    slot,
                     id,
                     request,
                     request,
@@ -3411,6 +3422,7 @@ fn apply_pure_one(
                     resolved_terrain,
                     overlay_grid,
                     entities,
+                    slot,
                     id,
                     WaitingRequest::NoQueue,
                     request,
@@ -3623,6 +3635,7 @@ fn apply_pure_one(
                     resolved_terrain,
                     overlay_grid,
                     entities,
+                    slot,
                     id,
                     request,
                     request,

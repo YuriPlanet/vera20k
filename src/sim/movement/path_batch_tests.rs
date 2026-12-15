@@ -1286,6 +1286,7 @@ fn a_deferral_answer_is_the_request_the_registration_pushes() {
     let batch = sim.path_batch.as_mut().unwrap();
     batch.dispatch.take(
         &mut vec![(tank, URGENT)],
+        &mut Vec::new(),
         &mut [0; 2],
         &mut 0,
         &mut BTreeMap::new(),
@@ -1309,6 +1310,7 @@ fn a_deferral_answer_is_the_request_the_registration_pushes() {
             sim.map.resolved_terrain.as_ref(),
             sim.map.overlay_grid.as_ref(),
             sim.substrate.entities.get(id).unwrap(),
+            None,
             id,
             request,
         )
@@ -1700,8 +1702,9 @@ fn take_turn<'a>(
     remaining
 }
 
-/// Compare independent bucket selection to the former sorted queue,
-/// including replacement, wrap inside a page and arbitrarily sparse IDs.
+/// Compare selection over ids no store holds, which merge in by id, to the
+/// former sorted queue, including replacement, wrap between close ids and
+/// arbitrarily sparse IDs.
 #[test]
 fn dispatch_matches_sorted_turns_carry_and_retries() {
     let mut dispatch = path_schedule::Dispatch::default();
@@ -1758,6 +1761,7 @@ fn dispatch_matches_sorted_turns_carry_and_retries() {
         let mut repath = [a, b];
         let actual = dispatch.take(
             &mut pending,
+            &mut Vec::new(),
             &mut repath,
             &mut ordinary,
             &mut retries,
@@ -1782,7 +1786,7 @@ fn dispatch_matches_sorted_turns_carry_and_retries() {
         assert_eq!(dispatch.len(), held.len());
         assert!(dispatch.iter().eq(held.iter().map(|(&id, &u)| (id, u))));
         for id in sorted.keys() {
-            assert_eq!(dispatch.urgency(*id), held.get(id).copied());
+            assert_eq!(dispatch.urgency(None, *id), held.get(id).copied());
         }
     }
 }
@@ -2799,4 +2803,352 @@ fn move_together_keeps_equal_speeds_free_and_drops_a_stalled_pacesetter() {
         assert_eq!(capped, frame == 4);
         assert_eq!(group_pace::limit(Some(batch), c, 100), 100);
     }
+}
+
+/// The next number of a fixed xorshift sequence.
+fn xorshift(seed: &mut u64) -> u64 {
+    *seed ^= *seed << 13;
+    *seed ^= *seed >> 7;
+    *seed ^= *seed << 17;
+    *seed
+}
+
+/// Any registration's request.
+fn any_request(seed: &mut u64) -> WaitingRequest {
+    match xorshift(seed) % 5 {
+        0 => WaitingRequest::NoQueue,
+        1 => CODE2,
+        2 => URGENT,
+        3 => WaitingRequest::RetryRecursion,
+        _ => WaitingRequest::StraightReentry {
+            allow_retry: xorshift(seed) & 1 == 0,
+        },
+    }
+}
+
+/// What one pass makes of its registrations: its turn, each re-path turn's
+/// length, how many Foots waited, the recursions it left out and the urgency
+/// of each re-path it holds.
+#[derive(Debug, PartialEq)]
+struct PassOutcome {
+    turn: Vec<(u64, WaitingRequest)>,
+    repaths: [usize; 2],
+    waiting: usize,
+    retries: BTreeMap<u64, WaitingRequest>,
+    held: BTreeMap<u64, u8>,
+}
+
+/// The pass of the former queues, sorted by id, over `pending`: the last
+/// registration of each Foot, each lane from its cursor on.
+fn sorted_pass(
+    pending: &[(u64, WaitingRequest)],
+    cursors: &mut [u64; 3],
+    limit: usize,
+) -> PassOutcome {
+    let sorted: BTreeMap<_, _> = pending.iter().copied().collect();
+    let mut turn = Vec::new();
+    let mut retries = BTreeMap::new();
+    let mut counts = [0; 3];
+    for lane in 0..3 {
+        let queue: Vec<_> = sorted
+            .iter()
+            .filter(|&(_, r)| r.repath_turn().unwrap_or(2) == lane)
+            .map(|(&id, &r)| (id, r))
+            .collect();
+        counts[lane] = queue.len().min(limit);
+        retries.extend(
+            take_turn(&queue, &mut cursors[lane], limit, &mut turn)
+                .filter(|(_, r)| r.is_recursion()),
+        );
+    }
+    PassOutcome {
+        turn,
+        repaths: [counts[0], counts[1]],
+        waiting: sorted.len(),
+        retries,
+        held: sorted
+            .iter()
+            .filter_map(|(&id, &r)| code2_urgency(&(id, r)))
+            .collect(),
+    }
+}
+
+/// `dispatch`'s pass over `pending`, `slots` holding each registration's
+/// slot.
+fn dispatch_pass(
+    dispatch: &mut path_schedule::Dispatch,
+    mut pending: Vec<(u64, WaitingRequest)>,
+    mut slots: Vec<u32>,
+    cursors: &mut [u64; 3],
+    limit: usize,
+) -> PassOutcome {
+    let mut retries = BTreeMap::new();
+    let [urgent, normal, mut fresh] = *cursors;
+    let mut repaths = [urgent, normal];
+    let turn = dispatch.take(
+        &mut pending,
+        &mut slots,
+        &mut repaths,
+        &mut fresh,
+        &mut retries,
+        limit,
+    );
+    assert!(pending.is_empty() && slots.is_empty());
+    *cursors = [repaths[0], repaths[1], fresh];
+    let held: BTreeMap<_, _> = dispatch.iter().collect();
+    assert_eq!(dispatch.len(), held.len());
+    PassOutcome {
+        turn: turn.requests,
+        repaths: turn.repaths,
+        waiting: turn.waiting,
+        retries,
+        held,
+    }
+}
+
+/// A unit of `store`'s under `id`.
+fn store_unit(store: &mut EntityStore, id: u64) {
+    store.insert(GameEntity::test_default(id, "MTNK", "Americans", 1, 1));
+}
+
+/// Sorting a pass by slot takes the turns sorting it by id takes: with
+/// slots that are right, moved by the store since, wrong or missing; with
+/// ids the store has removed, dropped or never held; over sparse and dense
+/// ids, with cursors anywhere among them.
+#[test]
+fn slot_order_takes_the_turns_of_id_order() {
+    let mut seed = 0x2f6b_93a1_d7c5_u64;
+    let mut store = EntityStore::new();
+    store.set_defer_compaction(true);
+    let mut newest = 0;
+    let mut slotted = path_schedule::Dispatch::default();
+    let mut unslotted = path_schedule::Dispatch::default();
+    let mut cursors = [[65, 4095, u64::MAX]; 3];
+    for pass in 0..48 {
+        // Units take sparse ids, as other objects take the ones between,
+        // and every third pass a dense run.
+        for _ in 0..40 {
+            newest += 1 + if pass % 3 == 0 {
+                0
+            } else {
+                xorshift(&mut seed) % 90
+            };
+            store_unit(&mut store, newest);
+        }
+        let before = store.slot_ids().to_vec();
+        let pick = |seed: &mut u64| before[(xorshift(seed) % before.len() as u64) as usize];
+        let mut pending = Vec::new();
+        let mut slots = Vec::new();
+        let mut hints = Vec::new();
+        for _ in 0..pass * 23 {
+            let id = match xorshift(&mut seed) % 8 {
+                0 => u64::MAX - xorshift(&mut seed) % 50,
+                1 => xorshift(&mut seed),
+                _ => pick(&mut seed),
+            };
+            let hint = store.slot_of(id);
+            slots.push(match xorshift(&mut seed) % 6 {
+                0 => path_schedule::NO_SLOT,
+                1 => (xorshift(&mut seed) % (before.len() as u64 + 8)) as u32,
+                _ => hint.map_or(path_schedule::NO_SLOT, path_schedule::slot_number),
+            });
+            hints.push(hint);
+            pending.push((id, any_request(&mut seed)));
+        }
+        // The store moves under the registrations: it removes objects,
+        // stores one below the newest id and now and then compacts.
+        for _ in 0..12 {
+            store.remove(pick(&mut seed));
+        }
+        let below = pick(&mut seed) + 1;
+        if store.slot_ids().binary_search(&below).is_err() {
+            store_unit(&mut store, below);
+        }
+        if pass % 7 == 6 {
+            for &id in before.iter().step_by(3) {
+                store.remove(id);
+            }
+            store.compact_if_needed();
+        }
+        path_schedule::locate(&pending, &mut slots, store.slot_ids());
+        let ids = store.slot_ids();
+        for (&(id, _), &slot) in pending.iter().zip(&slots) {
+            match ids.get(slot as usize) {
+                Some(&stored) => assert_eq!(stored, id, "{id} located at slot {slot}"),
+                None => assert!(
+                    slot == path_schedule::NO_SLOT && ids.binary_search(&id).is_err(),
+                    "{id} is stored but not located"
+                ),
+            }
+        }
+        let limit = [0, 1, 3, 17, 256][pass % 5];
+        let expected = sorted_pass(&pending, &mut cursors[0], limit);
+        let by_slot = dispatch_pass(&mut slotted, pending.clone(), slots, &mut cursors[1], limit);
+        let by_id = dispatch_pass(
+            &mut unslotted,
+            pending.clone(),
+            Vec::new(),
+            &mut cursors[2],
+            limit,
+        );
+        assert_eq!(by_slot, expected, "pass {pass} sorted by slot");
+        assert_eq!(by_id, expected, "pass {pass} sorted by id");
+        assert_eq!(cursors[1], cursors[0], "pass {pass}'s cursors by slot");
+        assert_eq!(cursors[2], cursors[0], "pass {pass}'s cursors by id");
+        // The commit releases the re-paths the pass answered.
+        let mut held = expected.held;
+        for (index, &(id, request)) in expected.turn.iter().enumerate() {
+            if let Some(lane) = request.repath_turn()
+                && index % 3 != 1
+            {
+                slotted.release(id, lane);
+                unslotted.release(id, lane);
+                held.remove(&id);
+            }
+        }
+        let still_held = || held.iter().map(|(&id, &urgency)| (id, urgency));
+        assert!(slotted.iter().eq(still_held()), "pass {pass} by slot");
+        assert!(unslotted.iter().eq(still_held()), "pass {pass} by id");
+        for (&(id, _), hint) in pending.iter().zip(hints) {
+            let urgency = held.get(&id).copied();
+            assert_eq!(slotted.urgency(hint, id), urgency, "{id} by its old slot");
+            assert_eq!(slotted.urgency(store.slot_of(id), id), urgency, "{id} by slot");
+            assert_eq!(slotted.urgency(None, id), urgency, "{id} by id");
+            assert_eq!(unslotted.urgency(None, id), urgency, "{id} merged by id");
+        }
+        for absent in [0, newest + 1, u64::MAX] {
+            assert_eq!(slotted.urgency(None, absent), held.get(&absent).copied());
+        }
+    }
+}
+
+/// A held re-path's slot finds the urgency its id finds: after the pass
+/// releases some, after the store compacts or moves its slots, from a slot
+/// that holds another id, and in a clone or a restored save.
+#[test]
+fn a_held_repath_answers_alike_by_slot_and_by_id() {
+    let mut seed = 0x5107_7e57_u64;
+    let mut store = EntityStore::new();
+    store.set_defer_compaction(true);
+    let ids: Vec<u64> = (0..600).map(|k| 3 + 7 * k + k % 5).collect();
+    for &id in &ids {
+        store_unit(&mut store, id);
+    }
+    // A re-path for each unit, and one for an id the store never held.
+    let mut pending: Vec<_> = ids
+        .iter()
+        .map(|&id| {
+            let urgent = xorshift(&mut seed) % 3 == 0;
+            (id, if urgent { URGENT } else { CODE2 })
+        })
+        .chain([(u64::MAX - 3, CODE2)])
+        .collect();
+    let mut held: BTreeMap<_, _> = pending.iter().filter_map(code2_urgency).collect();
+    let mut slots = Vec::new();
+    path_schedule::locate(&pending, &mut slots, store.slot_ids());
+    let mut dispatch = path_schedule::Dispatch::default();
+    let turn = dispatch.take(
+        &mut pending,
+        &mut slots,
+        &mut [0; 2],
+        &mut 0,
+        &mut BTreeMap::new(),
+        64,
+    );
+    for (index, &(id, request)) in turn.requests.iter().enumerate() {
+        if index % 3 != 0 {
+            dispatch.release(id, request.repath_turn().unwrap());
+            held.remove(&id);
+        }
+    }
+    assert!(held.len() > 400, "most re-paths stay held");
+    let probes: Vec<u64> = ids
+        .iter()
+        .copied()
+        .chain([0, 4, u64::MAX - 3, u64::MAX])
+        .collect();
+    let agree = |dispatch: &path_schedule::Dispatch, store: &EntityStore, when: &str| {
+        let still_held = held.iter().map(|(&id, &urgency)| (id, urgency));
+        assert!(dispatch.iter().eq(still_held), "{when}");
+        for (&id, &other) in probes.iter().zip(probes.iter().rev()) {
+            let urgency = held.get(&id).copied();
+            assert_eq!(dispatch.urgency(None, id), urgency, "{id} by id {when}");
+            let slot = store.slot_of(id);
+            assert_eq!(dispatch.urgency(slot, id), urgency, "{id} by slot {when}");
+            let slot = store.slot_of(other);
+            assert_eq!(dispatch.urgency(slot, id), urgency, "{id} by {other}'s {when}");
+        }
+    };
+    agree(&dispatch, &store, "after the pass");
+    let layout = store.slot_layout_version();
+    for &id in ids.iter().step_by(3) {
+        store.remove(id);
+    }
+    store.compact_if_needed();
+    assert_ne!(store.slot_layout_version(), layout, "the store compacts");
+    agree(&dispatch, &store, "after a compaction");
+    store_unit(&mut store, ids[1] + 1);
+    agree(&dispatch, &store, "after a store below the newest id");
+    agree(&dispatch.clone(), &store, "in a clone");
+    let restored: path_schedule::Dispatch =
+        serde_json::from_slice(&serde_json::to_vec(&dispatch).unwrap()).unwrap();
+    agree(&restored, &store, "after a restore");
+}
+
+/// Through the batch: a waiting Foot's slot finds the re-path the pass
+/// holds for it, as its id does, after the pass and its commit, in a clone
+/// and after a restore.
+#[test]
+fn a_waiting_foot_finds_its_held_repath_by_slot() {
+    let rules = rules();
+    let (mut sim, ids) = eight_ladders(&rules);
+    register_as(&mut sim, &ids, CODE2);
+    let agree = |sim: &Simulation, batch: &PathBatch| {
+        for &id in &ids {
+            let slot = sim.substrate.entities.slot_of(id);
+            assert!(slot.is_some());
+            assert_eq!(
+                batch.held_request_with_slot_hint(slot, id),
+                batch.held_request(id),
+                "{id}"
+            );
+        }
+    };
+    let work = sim.prepare_path_turn(&rules).unwrap();
+    let batch = sim.path_batch.as_ref().unwrap();
+    assert!(ids.iter().all(|&id| batch.held_request(id) == Some(CODE2)));
+    agree(&sim, batch);
+    let (answers, _) = sim.run_path_turn(&work, &rules, within(1), (0, |_| None::<()>));
+    sim.commit_path_turn(&rules, work, answers);
+    let batch = sim.path_batch.as_ref().unwrap();
+    assert_eq!(batch.held_request(ids[0]), None);
+    assert_eq!(batch.held_request(ids[7]), Some(CODE2));
+    agree(&sim, batch);
+    agree(&sim, &batch.clone());
+    let restored: PathBatch = serde_json::from_slice(&serde_json::to_vec(batch).unwrap()).unwrap();
+    agree(&sim, &restored);
+}
+
+/// A pass's answers keep apart ids that share their low bits, and none
+/// outlives the pass.
+#[test]
+fn ready_answers_keep_apart_ids_that_share_low_bits() {
+    let mut ready = ReadyAnswers::default();
+    assert!(ready.get(&7).is_none());
+    let unclaimed = |request| ReadySlot {
+        claimed: false,
+        request,
+        answer: None,
+    };
+    let twin = 7 + (1 << READY_FILTER_BITS);
+    ready.insert(7, unclaimed(CODE2));
+    assert_eq!(ready[&7].request, CODE2);
+    assert!(ready.get(&twin).is_none());
+    ready.insert(twin, unclaimed(URGENT));
+    assert_eq!(ready[&twin].request, URGENT);
+    assert_eq!(ready.len(), 2);
+    ready.clear();
+    assert!(ready.is_empty());
+    assert!(ready.get(&7).is_none() && ready.get(&twin).is_none());
+    assert!(ready.filter.iter().all(|&bits| bits == 0));
 }

@@ -230,7 +230,7 @@ use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::combat::TargetKind;
 use crate::sim::combat::combat_weapon;
 use crate::sim::components::{DriveCoord, NavTargetRef};
-use crate::sim::entity_store::EntityStore;
+use crate::sim::entity_store::{EntitySlot, EntityStore};
 use crate::sim::game_entity::GameEntity;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
@@ -550,6 +550,11 @@ pub struct PathBatch {
     files: BTreeMap<u64, vehicle_files::Entry>,
     /// Foots whose request waited this frame, and which request each repeats.
     pending: Vec<(u64, WaitingRequest)>,
+    /// The slot each of `pending`'s Foots held when it registered, for the
+    /// pass to sort by; the pass checks each against the store
+    /// ([`path_schedule::locate`]). Never saved or hashed.
+    #[serde(skip)]
+    pending_slots: Vec<u32>,
     /// The urgency of each code-2 re-path the last pass left out, which the
     /// Foot's registrations this frame keep.
     #[serde(rename = "left_out_code2")]
@@ -568,7 +573,7 @@ pub struct PathBatch {
     /// request made between passes waits whether or not the game was saved
     /// in between.
     #[serde(skip)]
-    ready: LookupMap<u64, ReadySlot>,
+    ready: ReadyAnswers,
     /// The kept cell and blocker entry facts of the last pass, or of the
     /// last search a Foot ran at its own turn, and the code-2 chains of the
     /// last pass, each emptied before the next
@@ -820,6 +825,95 @@ struct ReadySlot {
     answer: Option<BatchedSearch>,
 }
 
+/// How many of an id's low bits [`ReadyAnswers`]'s filter tells apart.
+const READY_FILTER_BITS: u32 = 16;
+
+/// This pass's answers by Foot. Most Foots that look have none, so a filter
+/// over the ids' low bits turns most lookups away before they hash.
+#[derive(Clone, Default)]
+struct ReadyAnswers {
+    answers: LookupMap<u64, ReadySlot>,
+    /// One bit for each value of an id's low [`READY_FILTER_BITS`] bits, set
+    /// while an answered id has that value; empty before the first answer.
+    filter: Vec<u64>,
+}
+
+impl ReadyAnswers {
+    /// The filter word and bit of `id`.
+    fn filter_bit(id: u64) -> (usize, u64) {
+        let low = (id & ((1 << READY_FILTER_BITS) - 1)) as usize;
+        (low / 64, 1 << (low % 64))
+    }
+
+    /// False when `id` has no answer.
+    fn may_hold(&self, id: u64) -> bool {
+        let (word, bit) = Self::filter_bit(id);
+        self.filter.get(word).is_some_and(|&bits| bits & bit != 0)
+    }
+
+    fn get(&self, id: &u64) -> Option<&ReadySlot> {
+        if !self.may_hold(*id) {
+            return None;
+        }
+        self.answers.get(id)
+    }
+
+    fn get_mut(&mut self, id: &u64) -> Option<&mut ReadySlot> {
+        if !self.may_hold(*id) {
+            return None;
+        }
+        self.answers.get_mut(id)
+    }
+
+    fn insert(&mut self, id: u64, slot: ReadySlot) {
+        if self.filter.is_empty() {
+            self.filter = vec![0; (1 << READY_FILTER_BITS) / 64];
+        }
+        let (word, bit) = Self::filter_bit(id);
+        self.filter[word] |= bit;
+        self.answers.insert(id, slot);
+    }
+
+    /// Drops every answer, and with them every bit of the filter.
+    fn clear(&mut self) {
+        for &id in self.answers.keys() {
+            let (word, bit) = Self::filter_bit(id);
+            self.filter[word] &= !bit;
+        }
+        self.answers.clear();
+    }
+
+    fn len(&self) -> usize {
+        self.answers.len()
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    fn keys(&self) -> impl Iterator<Item = &u64> {
+        self.answers.keys()
+    }
+
+    #[cfg(all(test, tests_sim_movement))]
+    fn is_empty(&self) -> bool {
+        self.answers.is_empty()
+    }
+}
+
+#[cfg(all(test, tests_sim_movement))]
+impl std::ops::Index<&u64> for ReadyAnswers {
+    type Output = ReadySlot;
+
+    fn index(&self, id: &u64) -> &ReadySlot {
+        self.get(id).expect("the pass answered this Foot")
+    }
+}
+
+impl std::fmt::Debug for ReadyAnswers {
+    /// The answers alone: the filter only repeats their ids.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Debug::fmt(&self.answers, f)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 struct BatchedSearch {
     key: FootSearchKey,
@@ -1042,14 +1136,13 @@ pub(super) fn defer_path_search_in(
         slot.claimed = true;
         return false;
     }
-    if entities
-        .get(id)
-        .is_some_and(|foot| heads_for_own_cell(foot, request, resolved_terrain))
-    {
+    let foot = entities.get_in_hot_slot(id);
+    if foot.is_some_and(|(_, foot)| heads_for_own_cell(foot, request, resolved_terrain)) {
         return false;
     }
-    let request = batch.registered_request(id, request);
-    batch.pending.push((id, request));
+    let slot = foot.map(|(slot, _)| slot);
+    let request = batch.registered_request(slot, id, request);
+    batch.register(slot, id, request);
     true
 }
 
@@ -1146,29 +1239,58 @@ impl PathBatch {
                 }
             }
             if !moving {
-                self.pending
-                    .push((actor.stable_id(), WaitingRequest::NoQueue));
+                // No slot: the pass finds it.
+                self.register(None, actor.stable_id(), WaitingRequest::NoQueue);
             }
         }
     }
 
-    /// The request `id`'s `request` registers as: a code-2 re-path the last
-    /// pass left out keeps the urgency it had, and a no-queue request of a
-    /// Foot whose recursion it left out registers as that recursion. Asking
-    /// again with the answer gives the same answer.
+    /// Queue `id`'s `request` for the next pass, with the slot its Foot holds
+    /// now if the caller has it.
+    fn register(&mut self, slot: Option<EntitySlot>, id: u64, request: WaitingRequest) {
+        // Keep the slots beside their registrations, whatever else pushed.
+        self.pending_slots
+            .resize(self.pending.len(), path_schedule::NO_SLOT);
+        self.pending.push((id, request));
+        self.pending_slots
+            .push(slot.map_or(path_schedule::NO_SLOT, path_schedule::slot_number));
+    }
+
+    /// The code-2 re-path `id`'s Foot waits with while the last pass holds
+    /// it, unless the pass answered it.
     pub(super) fn held_request(&self, id: u64) -> Option<WaitingRequest> {
-        let urgency = self.dispatch.urgency(id)?;
+        self.held_request_with_slot_hint(None, id)
+    }
+
+    /// [`Self::held_request`] for a caller that has the Foot's slot, `hint`,
+    /// which finds the held re-path without its id.
+    pub(super) fn held_request_with_slot_hint(
+        &self,
+        hint: Option<EntitySlot>,
+        id: u64,
+    ) -> Option<WaitingRequest> {
+        let urgency = self.dispatch.urgency(hint, id)?;
         if self.ready.get(&id).is_some_and(|answer| !answer.claimed) {
             return None;
         }
         Some(WaitingRequest::Code2Ladder { urgency })
     }
 
-    fn registered_request(&self, id: u64, request: WaitingRequest) -> WaitingRequest {
+    /// The request `id`'s `request` registers as: a code-2 re-path the last
+    /// pass left out keeps the urgency it had, and a no-queue request of a
+    /// Foot whose recursion it left out registers as that recursion. Asking
+    /// again with the answer gives the same answer. `hint` is the slot of
+    /// `id`'s Foot, if the caller has it.
+    fn registered_request(
+        &self,
+        hint: Option<EntitySlot>,
+        id: u64,
+        request: WaitingRequest,
+    ) -> WaitingRequest {
         match request {
             WaitingRequest::Code2Ladder { .. } => self
                 .dispatch
-                .urgency(id)
+                .urgency(hint, id)
                 .map_or(request, |urgency| WaitingRequest::Code2Ladder { urgency }),
             WaitingRequest::NoQueue => self
                 .left_out_recursions
@@ -1184,12 +1306,14 @@ impl PathBatch {
 /// movement workers: the request registering `(id, request)` pushes to
 /// `path_batch.pending`, or none when it would take a ready answer or run
 /// inline instead. The serial commit pushes it with
-/// [`register_deferred_path_search`].
+/// [`register_deferred_path_search_at`]. `slot` is `entity`'s slot, if the
+/// worker has it.
 pub(super) fn deferred_path_request(
     path_batch: Option<&PathBatch>,
     resolved_terrain: Option<&ResolvedTerrainGrid>,
     overlay_grid: Option<&OverlayGrid>,
     entity: &GameEntity,
+    slot: Option<EntitySlot>,
     id: u64,
     request: WaitingRequest,
 ) -> Option<WaitingRequest> {
@@ -1197,11 +1321,11 @@ pub(super) fn deferred_path_request(
         return None;
     }
     let batch = path_batch?;
-    if batch.ready.get(&id).is_some_and(|slot| !slot.claimed) {
+    if batch.ready.get(&id).is_some_and(|answer| !answer.claimed) {
         return None;
     }
     (!heads_for_own_cell(entity, request, resolved_terrain))
-        .then(|| batch.registered_request(id, request))
+        .then(|| batch.registered_request(slot, id, request))
 }
 
 /// Like [`deferred_path_request`], for a follow-up request made by a Foot in
@@ -1212,6 +1336,7 @@ pub(super) fn deferred_path_request_after_claim(
     resolved_terrain: Option<&ResolvedTerrainGrid>,
     overlay_grid: Option<&OverlayGrid>,
     entity: &GameEntity,
+    slot: Option<EntitySlot>,
     id: u64,
     request: WaitingRequest,
 ) -> Option<WaitingRequest> {
@@ -1220,23 +1345,38 @@ pub(super) fn deferred_path_request_after_claim(
     }
     let batch = path_batch?;
     (!heads_for_own_cell(entity, request, resolved_terrain))
-        .then(|| batch.registered_request(id, request))
+        .then(|| batch.registered_request(slot, id, request))
 }
 
 /// Push a request [`deferred_path_request`] answered, as
-/// [`defer_path_search_in`] would have. The answer still holds: ready
-/// answers are added, unclaimed, only when the pass starts and are then only
-/// claimed (by their own Foot's registration), so a Foot the worker found
-/// without an unclaimed answer still has none; the left-out maps change only
-/// when the pass starts; and nothing a commit writes before the push is read
-/// by [`heads_for_own_cell`].
+/// [`defer_path_search_in`] would have, with `slot`, the slot of `id`'s
+/// Foot. The answer still holds: ready answers are added, unclaimed, only
+/// when the pass starts and are then only claimed (by their own Foot's
+/// registration), so a Foot the worker found without an unclaimed answer
+/// still has none; the left-out maps change only when the pass starts; and
+/// nothing a commit writes before the push is read by
+/// [`heads_for_own_cell`].
+pub(super) fn register_deferred_path_search_at(
+    path_batch: &mut Option<PathBatch>,
+    slot: EntitySlot,
+    id: u64,
+    request: WaitingRequest,
+) {
+    if let Some(batch) = path_batch.as_mut() {
+        batch.register(Some(slot), id, request);
+    }
+}
+
+/// [`register_deferred_path_search_at`] without the slot, which the pass
+/// then finds.
+#[cfg(all(test, tests_sim_movement))]
 pub(super) fn register_deferred_path_search(
     path_batch: &mut Option<PathBatch>,
     id: u64,
     request: WaitingRequest,
 ) {
     if let Some(batch) = path_batch.as_mut() {
-        batch.pending.push((id, request));
+        batch.register(None, id, request);
     }
 }
 
@@ -1475,9 +1615,17 @@ fn prepare_path_turn(
     let mut selection = None;
     let has_requests = !batch.pending.is_empty();
     let split = batch.pending.len() >= 1024;
+    // The map's rebuild below writes the store, so the scheduling beside it
+    // reads the registrations' slots checked here.
+    path_schedule::locate(
+        &batch.pending,
+        &mut batch.pending_slots,
+        entities.slot_ids(),
+    );
     let mut dispatch = || {
         selection = Some(batch.dispatch.take(
             &mut batch.pending,
+            &mut batch.pending_slots,
             &mut batch.next_repath,
             &mut batch.next_turn,
             &mut batch.left_out_recursions,

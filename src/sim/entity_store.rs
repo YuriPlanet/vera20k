@@ -1739,6 +1739,16 @@ impl EntityStore {
         self.cols.layout_version
     }
 
+    /// The stored id of each slot, in ascending order. A removed entity's
+    /// slot keeps its id until compaction drops the slot, so a table indexed
+    /// by slot can check a slot it kept against this, and slot order is id
+    /// order. Reading it counts no lookup.
+    #[inline]
+    pub(crate) fn slot_ids(&self) -> &[u64] {
+        self.check_attached();
+        &self.cols.ids
+    }
+
     /// Drop the empty slots, keeping the order, and re-index. A slot's cell,
     /// generation, and stamp move with it.
     fn compact(&mut self) {
