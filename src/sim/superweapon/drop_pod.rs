@@ -47,6 +47,7 @@
 
 use crate::map::resolved_terrain::NativeCellQuery;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::locomotor_type::{MovementZone, SpeedType};
 use crate::rules::object_type::ObjectCategory;
 use crate::rules::object_type::ResolvedDropPod;
@@ -84,6 +85,7 @@ use crate::sim::projectile::ProjectileCoord;
 use crate::sim::projectile::ProjectileStore;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::superweapon::lightning_storm::LightningStorm;
 use crate::sim::teams::TeamRoster;
 use crate::sim::terrain_object::TerrainObjectStore;
@@ -600,6 +602,72 @@ fn own_drop_pod_anim(
     }
 }
 
+/// A pod anim at `at`, owned by the pod's house; `attached` also binds it
+/// to the Foot (`Trailer.Attached=`). Takes the owners it uses rather than
+/// the world, so this stays callable from the object pass.
+fn spawn_drop_pod_anim(
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    alpha_shapes: &mut AlphaShapes,
+    rules: &RuleSet,
+    pod: u64,
+    anim: &str,
+    at: [i32; 3],
+    attached: bool,
+) -> Option<crate::sim::anim_class::AnimId> {
+    let spawned = super::spawn_super_anim(
+        object_placement_scope_depth,
+        substrate,
+        interner,
+        terrain_objects,
+        ore_growth_config,
+        ore_growth_state,
+        session,
+        rng,
+        native_unique_ids_slot,
+        lifecycle_test_events,
+        sounds,
+        projectiles,
+        waves,
+        resolved_terrain,
+        shared_cell_dummy,
+        overlay_grid,
+        smudge_grid_slot,
+        dirty_cells,
+        alpha_shapes,
+        rules,
+        anim,
+        at,
+    )?;
+    own_drop_pod_anim(
+        substrate,
+        interner,
+        terrain_objects,
+        resolved_terrain.as_ref(),
+        pod,
+        spawned,
+        attached,
+        rules,
+    );
+    Some(spawned)
+}
+
 impl Simulation {
     /// DropPodLocomotionClass::Move_To (`0x004B6040`) for the pod carrying
     /// `id`. Only the first call acts: the destination is `to` on its ground
@@ -738,55 +806,33 @@ impl Simulation {
             body_facing.snap(0x8000, frame);
         }
         if let Some(anim) = drop_pod.atmosphere_entry {
-            self.spawn_drop_pod_anim(rules, id, anim, [start.x, start.y, start.z], false);
+            spawn_drop_pod_anim(
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &mut self.terrain_objects,
+                &self.ore_growth_config,
+                &mut self.ore_growth_state,
+                &self.session,
+                &mut self.scenario_rng,
+                &mut self.native_unique_ids,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &mut self.projectiles,
+                &mut self.waves,
+                &mut self.map.resolved_terrain,
+                &self.map.shared_cell_dummy,
+                &mut self.map.overlay_grid,
+                &mut self.map.smudge_grid,
+                &mut self.dirty_cells,
+                &mut self.alpha_shapes,
+                rules,
+                id,
+                anim,
+                [start.x, start.y, start.z],
+                false,
+            );
         }
-    }
-
-    /// A pod anim at `at`, owned by the pod's house; `attached` also binds it
-    /// to the Foot (`Trailer.Attached=`).
-    fn spawn_drop_pod_anim(
-        &mut self,
-        rules: &RuleSet,
-        pod: u64,
-        anim: &str,
-        at: [i32; 3],
-        attached: bool,
-    ) -> Option<crate::sim::anim_class::AnimId> {
-        let spawned = super::spawn_super_anim(
-            self.object_placement_scope_depth(),
-            &mut self.substrate,
-            &mut self.interner,
-            &mut self.terrain_objects,
-            &self.ore_growth_config,
-            &mut self.ore_growth_state,
-            &self.session,
-            &mut self.scenario_rng,
-            &mut self.native_unique_ids,
-            &mut self.lifecycle_test_events,
-            &mut self.sound_events,
-            &mut self.projectiles,
-            &mut self.waves,
-            &mut self.map.resolved_terrain,
-            &self.map.shared_cell_dummy,
-            &mut self.map.overlay_grid,
-            &mut self.map.smudge_grid,
-            &mut self.dirty_cells,
-            &mut self.alpha_shapes,
-            rules,
-            anim,
-            at,
-        )?;
-        own_drop_pod_anim(
-            &mut self.substrate,
-            &self.interner,
-            &mut self.terrain_objects,
-            self.map.resolved_terrain.as_ref(),
-            pod,
-            spawned,
-            attached,
-            rules,
-        );
-        Some(spawned)
     }
 
     /// DropPodLocomotionClass::Process (`0x004B5B70`) for the pod carrying
@@ -1342,10 +1388,60 @@ impl Simulation {
                 });
         }
         if let Some(puff) = drop_pod.puff {
-            self.spawn_drop_pod_anim(rules, id, puff, at, false);
+            spawn_drop_pod_anim(
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &mut self.terrain_objects,
+                &self.ore_growth_config,
+                &mut self.ore_growth_state,
+                &self.session,
+                &mut self.scenario_rng,
+                &mut self.native_unique_ids,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &mut self.projectiles,
+                &mut self.waves,
+                &mut self.map.resolved_terrain,
+                &self.map.shared_cell_dummy,
+                &mut self.map.overlay_grid,
+                &mut self.map.smudge_grid,
+                &mut self.dirty_cells,
+                &mut self.alpha_shapes,
+                rules,
+                id,
+                puff,
+                at,
+                false,
+            );
         }
         if let Some(anim) = drop_pod.ground_anim[usize::from(pod.out_of_map())] {
-            self.spawn_drop_pod_anim(rules, id, anim, at, false);
+            spawn_drop_pod_anim(
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &mut self.terrain_objects,
+                &self.ore_growth_config,
+                &mut self.ore_growth_state,
+                &self.session,
+                &mut self.scenario_rng,
+                &mut self.native_unique_ids,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &mut self.projectiles,
+                &mut self.waves,
+                &mut self.map.resolved_terrain,
+                &self.map.shared_cell_dummy,
+                &mut self.map.overlay_grid,
+                &mut self.map.smudge_grid,
+                &mut self.dirty_cells,
+                &mut self.alpha_shapes,
+                rules,
+                id,
+                anim,
+                at,
+                false,
+            );
         }
         // Phobos fires `DropPod.Weapon.HitLandOnly=` here, after Unlimbo and
         // the ground anims but before `Mark(DOWN)` and `Scatter`: the blast
