@@ -127,6 +127,7 @@ phobos_factory_restrictions: "phobos-factory-restrictions", 0x954F_3458, Skirmis
 module_attach_routines: "module-attach-routines", 0xA335_AD26, Skirmish;
     phobos_terrain_radar_color: "phobos-terrain-radar-color", 0x83E4_6828, Skirmish;
     vera_team_command: "vera-team-command", 0xE3FE_9F4A, Skirmish;
+    phobos_drop_pod: "phobos-drop-pod", 0xA9AA_2420, Skirmish;
 }
 
 const TUNNEL_FIXTURE: &str = "v0.3.9-tunnel";

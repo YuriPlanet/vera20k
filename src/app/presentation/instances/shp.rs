@@ -578,6 +578,17 @@ pub(crate) fn shp_visitor<'a>(
         let draws_disguise =
             shp_body_draws_disguise(entity.category(), active_disguise, type_str, sim.interner());
         let disable_tint = draws_disguise && rules.is_some_and(|rules| rules.phobos());
+        // `InfantryClass_Draw_Droppod` (`0x519140..0x519176`, Phobos hook
+        // `0x519168`): while a DropPod locomotor carries the Foot, the body is
+        // the pod SHP at frame 0, or `POD` when `DropPod.AirImage=` is unset.
+        // An explicit clearing token draws no body.
+        let drop_pod_layer = super::helpers::drop_pod_air_image(entity, rules, sim.interner());
+        let pod_image = match drop_pod_layer {
+            Some(Some(image)) => Some(image),
+            Some(None) => return,
+            None => None,
+        };
+        let pod_draw = drop_pod_layer.is_some();
         // The drawn type's rules record, found once for everything below.
         let object_type = super::units::drawn_model_object(entity, type_str, sim.interner(), rules);
         // One fresh read for this read-only entity draw, reused for the
@@ -868,27 +879,37 @@ pub(crate) fn shp_visitor<'a>(
             .and(rules)
             .and_then(|rules| rules.general.webbed_infantry.as_deref())
             .map(|name| name.to_ascii_uppercase_smolstr());
-        let key: ShpSpriteKey = match &door_body {
-            Some((name, half, _, palette)) => ShpSpriteKey {
-                palette_context: *palette,
-                type_id: name.clone(),
-                facing: 0,
-                // A door a module holds open shows its last opening frame.
-                frame: if entity.place.structure.and_then(|art| art.module_door) == Some(true) {
-                    half.saturating_sub(1)
-                } else {
-                    shp_frame.min(*half)
-                },
-                house_color: hc,
-            },
-            None => ShpSpriteKey {
+        let key: ShpSpriteKey = if let Some(image) = pod_image {
+            ShpSpriteKey {
                 palette_context: crate::render::sprite_atlas::ShpPaletteContext::Legacy,
-                type_id: webbed_image
-                    .unwrap_or_else(|| make_type_id.as_deref().unwrap_or(type_str).into()),
+                type_id: image.into(),
                 facing: 0,
-                frame: shp_frame,
+                frame: 0,
                 house_color: hc,
-            },
+            }
+        } else {
+            match &door_body {
+                Some((name, half, _, palette)) => ShpSpriteKey {
+                    palette_context: *palette,
+                    type_id: name.clone(),
+                    facing: 0,
+                    // A door a module holds open shows its last opening frame.
+                    frame: if entity.place.structure.and_then(|art| art.module_door) == Some(true) {
+                        half.saturating_sub(1)
+                    } else {
+                        shp_frame.min(*half)
+                    },
+                    house_color: hc,
+                },
+                None => ShpSpriteKey {
+                    palette_context: crate::render::sprite_atlas::ShpPaletteContext::Legacy,
+                    type_id: webbed_image
+                        .unwrap_or_else(|| make_type_id.as_deref().unwrap_or(type_str).into()),
+                    facing: 0,
+                    frame: shp_frame,
+                    house_color: hc,
+                },
+            }
         };
         // Fallback: a CanBeOccupied building requesting frame 1/2/3 may miss the
         // atlas if its SHP has fewer than 4 frames. Retry with frame 0 so the
@@ -1273,6 +1294,7 @@ pub(crate) fn shp_visitor<'a>(
             });
             let skip_embedded_shadow = ares_shadow.is_some();
             let shadow = match entity.category() {
+                EntityCategory::Infantry if pod_draw => None,
                 EntityCategory::Infantry => infantry_air_shadow_piece(
                     atlas,
                     entity,

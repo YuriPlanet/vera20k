@@ -51,6 +51,7 @@ lang: zh-CN
 - [建筑类型选择](phobos-building-type-selectable.md)
 - [步兵自动部署](phobos-infantry-auto-deploy.md)
 - [简单部署载具部署与收起时的弹药变化](phobos-ammo-add-on-deploy.md)
+- [按类型的空降仓](phobos-drop-pod.md)
 - [子机断电与导弹落点](phobos-spawner-controls.md)（`Powered.KillSpawns` 与 `MissileSpawnAttackCell`）
 - [炮塔与炮管后坐抑制](phobos-turret-recoil.md)（武器上的 `TurretRecoil.Suppress`）
 
@@ -97,6 +98,7 @@ lang: zh-CN
 - [坠落伤害](phobos-falling-damage.md)（桥梁坠落的 `FallingDownDamage`，含陆地/水面及 EMP 变体）
 - [Infantry auto deploy](phobos-infantry-auto-deploy.md)（`InfantryAutoDeploy` 用于类似 AI GI 的步兵）
 - [简单部署载具部署与收起时的弹药变化](phobos-ammo-add-on-deploy.md)（`Ammo.AddOnDeploy` 在简单部署或收起完成时改变载具类型的弹药）
+- [按类型的空降仓](phobos-drop-pod.md)（`DropPod.*` 覆盖飞行、落地、武器与外观，含 `HitLandOnly`）
 - [固定载具](phobos-fixed-vehicles.md)（`Speed=0` 让载具类型拒绝移动和车体转向）
 - [无炮塔载具冷却时转向目标](phobos-no-turret-track-target.md)（`NoTurret.TrackTarget` 在武器冷却期间转动无炮塔车体）
 - [Fly wobble switch](phobos-fly-no-wobbles.md)（`FlyNoWobbles` 对于 `Locomotor=Fly`，每种类型和全局）

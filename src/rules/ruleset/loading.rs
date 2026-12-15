@@ -443,6 +443,11 @@ impl RuleSet {
             }
         }
         // The retained canopy key can enable Ares in a stock-way game too.
+        for (category, name, drop_pod) in processed.techno_phobos_drop_pod_states() {
+            if let Some(handle) = rules.object_category_index.get(category, name) {
+                rules.object_list[handle.0 as usize].project_phobos_drop_pod(drop_pod.clone());
+            }
+        }
         for (category, name, retained) in processed.techno_combat_states() {
             if let Some(handle) = rules.object_category_index.get(category, name) {
                 rules.object_list[handle.0 as usize].bind_techno_combat_rules(retained);

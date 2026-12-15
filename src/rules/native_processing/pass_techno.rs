@@ -788,6 +788,24 @@ impl RulesPassProcessor {
                     }
                     _ => unreachable!("only Techno families enter the Techno reader"),
                 }
+                if family != RulesTypeFamily::Building {
+                    // Phobos `TechnoTypeExt::LoadFromINI` creates
+                    // `DroppodType` for every non-Building type and reads its
+                    // `DropPod.*` keys after the stock body; a BuildingType
+                    // resets it (`src/Ext/TechnoType/Body.cpp`).
+                    crate::rules::phobos_switch::phobos_read(|| {
+                        // The anim types are looked up when the pod spawns:
+                        // ART loads after the rules passes, so a name is not
+                        // an existing AnimType yet here.
+                        let ground_anim = raw
+                            .read_list("DropPod.GroundAnim", 0x800)
+                            .map(|anims| anims.into_iter().map(str::to_owned).collect());
+                        let member = &mut self.family_mut(family)[index];
+                        let mut drop_pod = member.phobos_drop_pod.clone();
+                        drop_pod.read_pass(&raw, ground_anim);
+                        member.phobos_drop_pod = drop_pod;
+                    });
+                }
                 if family == RulesTypeFamily::Building {
                     if let Some((turret, barrel)) =
                         super::voxel_frame_catalog::building_voxel_read_names(&effective)

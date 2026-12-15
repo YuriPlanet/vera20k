@@ -99,6 +99,7 @@ fn retail_shp_vehicle_keys_include_the_native_embedded_shadow_half() {
         let sources = insert_new_object_keys(
             &mut needed,
             &pairs,
+            &HashSet::new(),
             &world,
             Some(&interner),
             &assets,
@@ -457,6 +458,7 @@ fn gate_structure_keys_cover_every_stage_and_damaged_stage_frame() {
     let sources = insert_new_object_keys(
         &mut needed,
         &pairs,
+        &HashSet::new(),
         &world,
         Some(&interner),
         &assets,
@@ -520,6 +522,7 @@ fn an_ares_firestorm_wall_body_holds_every_connection_frame_its_shp_has() {
     insert_new_object_keys(
         &mut needed,
         &HashSet::from([("FSWALL".to_string(), color)]),
+        &HashSet::new(),
         &world,
         Some(&interner),
         &assets,

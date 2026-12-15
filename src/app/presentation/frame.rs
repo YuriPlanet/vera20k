@@ -458,6 +458,9 @@ pub(crate) struct Place {
     pub(crate) world_z_leptons: i32,
     /// `sim::movement::air_movement::queried_flight_height`.
     pub(crate) flight_height: i32,
+    /// The Foot is riding a DropPod locomotor
+    /// (`GameEntity::ares_drop_pod`), whose draw is the pod SHP.
+    pub(crate) on_drop_pod: bool,
     /// `sim::movement::air_movement::aircraft_landing_base`.
     pub(crate) landing_base: i32,
     /// `sim::movement::hover::hover_draw_slope` with the pose's rocking angles.
@@ -660,6 +663,8 @@ impl Place {
                 status.on_bridge(),
                 at.cells.as_ref(),
             ),
+            on_drop_pod: entity.category() == EntityCategory::Infantry
+                && entity.ares_drop_pod().is_some(),
             landing_base: crate::sim::movement::air_movement::aircraft_landing_base(
                 entity,
                 sim.entities(),

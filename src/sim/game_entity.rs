@@ -1819,14 +1819,15 @@ impl GameEntity {
     }
 
     /// The DropPod locomotor carrying this Foot, if any.
-    pub(crate) fn ares_drop_pod(&self) -> Option<crate::sim::superweapon::drop_pod::DropPodFlight> {
+    pub fn ares_drop_pod(&self) -> Option<crate::sim::superweapon::drop_pod::DropPodFlight> {
         self.seldom.ares.ares_drop_pod
     }
 
     /// LocomotionClass::ChangeLocomotorTo(DropPod) (`10044083..100440FA`):
     /// a fresh DropPod locomotor piggybacks the Foot's own.
-    pub(crate) fn begin_ares_drop_pod(&mut self) {
-        self.seldom.ares.ares_drop_pod = Some(Default::default());
+    pub(crate) fn begin_ares_drop_pod(&mut self, start_frame: u32) {
+        self.seldom.ares.ares_drop_pod =
+            Some(crate::sim::superweapon::drop_pod::DropPodFlight::starting_at(start_frame));
     }
 
     /// The DropPod locomotor's own fields, for its Move_To.

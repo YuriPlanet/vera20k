@@ -2211,6 +2211,7 @@ impl ObjectType {
             } else {
                 -1
             },
+            phobos_drop_pod: Default::default(),
         }
     }
 }

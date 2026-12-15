@@ -2678,4 +2678,18 @@ impl ObjectType {
     fn ares_cloning_facility(&self) -> bool {
         self.production.cloning_facility()
     }
+
+    /// Phobos `DroppodTypeClass` values this type authored.
+    pub fn phobos_drop_pod(&self) -> &crate::rules::object_type::PhobosDropPod {
+        &self.phobos_drop_pod
+    }
+
+    /// Replace this type's `DroppodTypeClass` values with those a reached
+    /// Rules pass read.
+    pub(crate) fn project_phobos_drop_pod(
+        &mut self,
+        drop_pod: crate::rules::object_type::PhobosDropPod,
+    ) {
+        self.phobos_drop_pod = drop_pod;
+    }
 }
