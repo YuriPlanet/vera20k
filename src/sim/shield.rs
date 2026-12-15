@@ -850,15 +850,12 @@ fn shield_stage(
         // `CanAffectInvulnerable`: an active curtain the warhead cannot penetrate
         // leaves the hit untouched (the stock IC gate owns it downstream). VERA
         // has no Ares `PenetratesIronCurtain` reader, so any active curtain blocks.
-        let invulnerable = target
-            .invulnerability
-            .as_ref()
-            .is_some_and(|invuln| {
-                crate::sim::superweapon::invulnerability::is_invulnerable(
-                    Some(invuln),
-                    session.binary_frame(),
-                )
-            });
+        let invulnerable = target.invulnerability().is_some_and(|invuln| {
+            crate::sim::superweapon::invulnerability::is_invulnerable(
+                Some(invuln),
+                session.binary_frame(),
+            )
+        });
         if invulnerable {
             return remaining;
         }
@@ -1735,11 +1732,11 @@ pub(crate) fn tick(
     if status.in_limbo()
         || !health.is_alive()
         || !status.is_object_alive()
-        || entity.sinking.is_active()
+        || entity.sinking().is_active()
     {
         if !health.is_alive()
             || !status.is_object_alive()
-            || entity.sinking.is_active()
+            || entity.sinking().is_active()
         {
             // The shield pointer is gone; its attached idle animation still
             // belongs to this object's animation owner until `UnInit`.

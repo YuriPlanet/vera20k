@@ -2583,7 +2583,7 @@ mod rocking_hash_tests {
             // Mutate only the rocking state of one — hashes must diverge.
             let mut a = a;
             let id = a.substrate.entities.values().next().unwrap().stable_id();
-            a.substrate.entities.get_mut(id).unwrap().rocking = Some(Box::new({
+            a.substrate.entities.get_mut(id).unwrap().set_rocking(Some({
                 let mut value = RockingState::default();
                 value.set_angle_sideways(SimFixed::lit("0.1"));
                 value
@@ -2594,7 +2594,11 @@ mod rocking_hash_tests {
             let mut a = make_sim_with_one_vehicle();
             let b = make_sim_with_one_vehicle();
             let id = a.substrate.entities.values().next().unwrap().stable_id();
-            a.substrate.entities.get_mut(id).unwrap().rocking = Some(Box::default());
+            a.substrate
+                .entities
+                .get_mut(id)
+                .unwrap()
+                .set_rocking(Some(RockingState::default()));
             // a has Some(default), b has None — hashes must diverge.
             assert_ne!(a.state_hash(), b.state_hash());
         }

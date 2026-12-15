@@ -1502,7 +1502,7 @@ impl BlockerFacts {
         if rotating {
             flags |= Self::FLAG_ROTATING;
         }
-        if rotating || b.invulnerability.is_some() {
+        if rotating || b.invulnerability().is_some() {
             flags |= Self::FLAG_FRAME_SENSITIVE;
         }
         if status.is_warped_out() {
@@ -1581,7 +1581,7 @@ impl Blocker<'_> {
             Self::Kept(facts) => facts.get().flag(BlockerFacts::FLAG_IRON_CURTAINED),
             Self::Live(b, _, _, frame) => {
                 crate::sim::superweapon::invulnerability::is_invulnerable(
-                    b.invulnerability.as_ref(),
+                    b.invulnerability(),
                     *frame,
                 )
             }
@@ -1938,10 +1938,10 @@ mod tests {
         let mut rich_facing = crate::sim::movement::FacingClass::default();
         rich_facing.set_rot(10);
         rich_facing.set(0x4000, 100);
-        rich.invulnerability = Some(InvulnerabilityState::new(
+        rich.set_invulnerability(Some(InvulnerabilityState::new(
             CdTimer::started(50, 200),
             InvulnKind::IronCurtain,
-        ));
+        )));
         check_parity(
             &rich,
             omni_resistant_facts,
@@ -2413,10 +2413,10 @@ mod tests {
         }
         {
             let inv = sim.substrate.entities.get_mut(invuln_id).unwrap();
-            inv.invulnerability = Some(InvulnerabilityState::new(
+            inv.set_invulnerability(Some(InvulnerabilityState::new(
                 CdTimer::started(99, 2),
                 InvulnKind::IronCurtain,
-            ));
+            )));
         }
 
         let static_slot = sim.substrate.entities.slot_of(static_id).unwrap().index();

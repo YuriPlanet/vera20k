@@ -403,7 +403,7 @@ pub(super) fn reengagement_fixture_with_art(input: &Value, art: &IniFile) -> (Si
             .then(|| NavTargetRef::cell(32, 32)),
     );
     entity
-        .lift
+        .lift_mut()
         .set_swap_active_for_test(input["swap"].as_bool().unwrap_or(false));
     if input["open_transport"].as_bool().unwrap_or(false) {
         entity.set_passenger_role_for_test(PassengerRole::inside_for_test(4, true));
@@ -923,7 +923,7 @@ fn retail_hornet_launch_move_ignores_an_unmarked_sinking_aegis() {
     );
     sim.commit_noncombat_aoe_hits(&rules, None, &[hit], &mut FrameEffects::default());
     let (retained, retained_core) = sim.substrate.entities.get_with_core(ship).unwrap();
-    assert!(retained.sinking.is_active());
+    assert!(retained.sinking().is_active());
     assert_eq!(retained_core.health().current(), 1);
     assert!(retained_core.status().is_object_alive() && !retained_core.status().in_limbo());
     assert!(!retained_core.status().cell_marked());

@@ -771,7 +771,7 @@ fn compute_one_mover(
     let Some(loco) = entity.locomotor.as_ref() else {
         return Decision::Ordered(MovePlan::NotAdmitted);
     };
-    if entity.sinking.is_active() || (!quiet && entity.is_falling_down()) || status.in_limbo() {
+    if entity.sinking().is_active() || (!quiet && entity.is_falling_down()) || status.in_limbo() {
         return Decision::Ordered(MovePlan::NotAdmitted);
     }
     if view.rules.ares() && entity.ares_drop_pod().is_some() {
@@ -864,7 +864,7 @@ fn can_pure_cross_cell(
     status.cell_marked()
         && !status.in_limbo()
         && entity.seldom.tether.partner().is_none()
-        && !(view.rules.ares_form() && entity.parasite.eater().is_some())
+        && !(view.rules.ares_form() && entity.parasite().eater().is_some())
         && !entity
             .passenger_role()
             .cargo()
@@ -1590,7 +1590,7 @@ fn compute_track(
     }
     if super::track_path::track_destination(entity).is_none()
         || super::locomotor_owner::owner_is_warping(entity, status)
-        || entity.parasite.is_paralyzed(frame)
+        || entity.parasite().is_paralyzed(frame)
     {
         return MovePlan::Pure {
             slot,
@@ -2335,7 +2335,7 @@ fn compute_track_fresh_accept(
     // Bugs, `parasite_follows_set_location`) move with `foot_set_location`.
     if cell.0 < 0
         || cell.1 < 0
-        || (view.rules.parasite_follows_set_location() && entity.parasite.eater().is_some())
+        || (view.rules.parasite_follows_set_location() && entity.parasite().eater().is_some())
         || entity
             .passenger_role()
             .cargo()
@@ -2670,7 +2670,7 @@ fn compute_active_track(
 ) -> Decision {
     // OpenTopped riders and parasites (Ares form or Fix Original Gameplay
     // Bugs, `parasite_follows_set_location`) move with `foot_set_location`.
-    if (view.rules.parasite_follows_set_location() && entity.parasite.eater().is_some())
+    if (view.rules.parasite_follows_set_location() && entity.parasite().eater().is_some())
         || entity
             .passenger_role()
             .cargo()

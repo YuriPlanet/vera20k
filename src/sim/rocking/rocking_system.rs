@@ -167,10 +167,9 @@ pub(crate) fn advance_crash_spin(state: &mut RockingState, balloon_hover: bool) 
 /// ([`RockingState::at_rest`]) comes out of an ordinary visit as it went in,
 /// with no damage request.
 pub(crate) fn updates(entity: &GameEntity) -> bool {
-    entity.sinking.is_active()
+    entity.sinking().is_active()
         || entity
-            .rocking
-            .as_ref()
+            .rocking()
             .is_some_and(|state| entity.crash.is_crashing() || !state.at_rest())
 }
 
@@ -185,7 +184,7 @@ pub(crate) fn update(
     // Native inline fields start at zero even before the first impulse.
     //70B5AE's sinking branch writes forwards from that zero state; sparse
     // Rust storage must materialize it on this first native producer.
-    if entity.sinking.is_active() {
+    if entity.sinking().is_active() {
         entity.rocking_mut();
     }
     let inputs = RockingUpdateInputs {
@@ -195,14 +194,13 @@ pub(crate) fn update(
             EntityCategory::Unit | EntityCategory::Infantry | EntityCategory::Aircraft
         ),
         crush_slowdown: entity.foot_speed.crush_slowdown(),
-        sinking: entity.sinking.is_active(),
+        sinking: entity.sinking().is_active(),
         crashing: entity.crash.is_crashing(),
         balloon_hover: object_type.balloon_hover,
         body_facing,
         fallback: NativeF32Bits::from_bits(fallback.to_num::<f32>().to_bits()),
     };
     entity
-        .rocking
-        .as_mut()
+        .rocking_if_stored_mut()
         .is_some_and(|state| advance_state(state, inputs))
 }

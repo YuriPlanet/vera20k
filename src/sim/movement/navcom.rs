@@ -70,7 +70,7 @@ pub(crate) fn set_walk_destination_coord(
     // two warp bytes. Only Mech checks the Foot's paralysis timer at 5B0099.
     if entity.is_under_emp(unit_death_counter)
         || super::locomotor_owner::owner_is_warping(entity, status)
-        || (kind == LocomotorKind::Mech && entity.parasite.is_paralyzed(binary_frame))
+        || (kind == LocomotorKind::Mech && entity.parasite().is_paralyzed(binary_frame))
     {
         return;
     }
@@ -538,7 +538,7 @@ fn drive_set_destination(
     // Owner warp bytes follow at4AFD71/80; vt+0x37C (4AFD4B, EMP or a Unit's
     // death counter) is still unported, as for Process_Movement (track_fresh).
     // Original whole-call comparisons: tools/spatial_oracle/track_destination.
-    if entity.parasite.is_paralyzed(binary_frame)
+    if entity.parasite().is_paralyzed(binary_frame)
         || super::locomotor_owner::owner_is_warping(entity, status)
     {
         return false;
@@ -648,7 +648,7 @@ fn ship_set_destination(
 ) {
     // Ship69F46E calls FootIsParalyzed4DE770 before even a zero destination
     // write. Warp gates69F481/90 follow; Stop69F510 is a separate entry.
-    if entity.parasite.is_paralyzed(binary_frame)
+    if entity.parasite().is_paralyzed(binary_frame)
         || super::locomotor_owner::owner_is_warping(entity, status)
     {
         return;
@@ -728,10 +728,10 @@ pub(crate) fn begin_foot_destination(
         return false;
     };
     let refused = nonnull
-        && (entity.lift.swap_active()
+        && (entity.lift().swap_active()
             || entity.passenger_role().in_open_transport()
             || entity.bunker.link().installed_in().is_some());
-    let holds = entity.lift.target().is_some();
+    let holds = entity.lift().target().is_some();
     entities.get_mut(id).unwrap().navigation.clear_nav_com_aux();
     if refused {
         return false;

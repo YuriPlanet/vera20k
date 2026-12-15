@@ -233,7 +233,7 @@ pub(super) fn emit(world: &mut Simulation, rules: &RuleSet, detonation: &Project
                 || !status.is_object_alive()
                 || !core.is_alive()
                 || status.in_limbo()
-                || techno.sinking.is_active()
+                || techno.sinking().is_active()
             {
                 continue;
             }

@@ -311,7 +311,7 @@ fn a_drive_tube_turn_omits_the_wake_even_when_it_finishes_on_water() {
     sim.remove_entity_occupancy(id);
     let actor = sim.substrate.entities.get_mut(id).unwrap();
     actor.position.put_location(DriveCoord::cell(1, 0, 0));
-    actor.low_bridge_tube_state = Some(Box::new(LowBridgeTubeMovementState::for_test(
+    actor.set_low_bridge_tube_state(Some(LowBridgeTubeMovementState::for_test(
         TubeId(0),
         1,
         DriveCoord::cell(1, 0, 0),

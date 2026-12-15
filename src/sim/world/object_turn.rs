@@ -458,7 +458,7 @@ impl Simulation {
             .entities
             .get_with_status(stable_id)
             .and_then(|(entity, status)| {
-                let sinking = entity.sinking.is_active();
+                let sinking = entity.sinking().is_active();
                 entity.locomotor.as_ref().and_then(|locomotor| {
                     (!sinking && (quiet || !entity.is_falling_down()) && !status.in_limbo())
                         .then(|| locomotor.active_kind())
@@ -787,7 +787,7 @@ impl Simulation {
                 .substrate
                 .entities
                 .get(stable_id)
-                .and_then(|entity| entity.parasite.eater())
+                .and_then(|entity| entity.parasite().eater())
             {
                 sim.parasite_exit_unit(eater, rules, &mut ctx.effects);
             }

@@ -85,6 +85,12 @@ pub struct BerserkState {
 }
 
 impl BerserkState {
+    /// Not berserk, with no time left. Equal to the `Default` value.
+    pub const CALM: Self = Self {
+        active: false,
+        timer: 0,
+    };
+
     /// The object is berserk.
     pub const fn is_active(self) -> bool {
         self.active

@@ -922,7 +922,7 @@ impl Simulation {
                 self.substrate
                     .entities
                     .get(owner)
-                    .and_then(|entity| entity.lift.target())
+                    .and_then(|entity| entity.lift().target())
                     .map(|target| (owner, target))
             })
             .flatten();
@@ -950,7 +950,7 @@ impl Simulation {
                     .substrate
                     .entities
                     .get(owner)
-                    .is_some_and(|entity| entity.lift.target() == Some(target))
+                    .is_some_and(|entity| entity.lift().target() == Some(target))
             {
                 self.release_locomotor(owner, true, rules, ctx.overlay_registry, &mut ctx.effects);
             }

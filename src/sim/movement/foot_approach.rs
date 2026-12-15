@@ -1232,7 +1232,7 @@ pub(crate) fn approach_target_is_noop(
     if !owns {
         return true;
     }
-    if matches!(target, TargetKind::Entity(target_id) if actor.lift.target() == Some(target_id)) {
+    if matches!(target, TargetKind::Entity(target_id) if actor.lift().target() == Some(target_id)) {
         return true;
     }
     if rules.approach_target_pursuit_for(object) || approach_stop_when_in_range(object, rules) {
@@ -1398,7 +1398,7 @@ impl Simulation {
         };
         // 4D56A1..56B1: a Magnetron holding its target (+2AC == TarCom)
         // does not approach it.
-        if matches!(target, TargetKind::Entity(target) if actor.lift.target() == Some(target)) {
+        if matches!(target, TargetKind::Entity(target) if actor.lift().target() == Some(target)) {
             return Ok(None);
         }
         let object = self
@@ -2846,7 +2846,7 @@ fn build_approach_key(
         actor_in_playfield: actor_status.in_playfield(),
         active_locomotor: actor.locomotor.as_ref().map(|l| l.active_kind()),
         is_high_flying,
-        lift_target: actor.lift.target(),
+        lift_target: actor.lift().target(),
         mission: actor_mission.current().known(),
         target,
         nav_com,
@@ -2919,7 +2919,7 @@ fn plan_foot_approach_readonly(
     let actor = entities.get_slot(slot)?;
     if actor.infantry_deploy_doing()
         || !actor.navigation.nav_queue().is_empty()
-        || matches!(target, TargetKind::Entity(tid) if actor.lift.target() == Some(tid))
+        || matches!(target, TargetKind::Entity(tid) if actor.lift().target() == Some(tid))
     {
         return None;
     }
@@ -3444,7 +3444,7 @@ pub(crate) fn answer_batched_approaches(
         };
         if entity.infantry_deploy_doing()
             || !entity.navigation.nav_queue().is_empty()
-            || matches!(target, TargetKind::Entity(tid) if entity.lift.target() == Some(tid))
+            || matches!(target, TargetKind::Entity(tid) if entity.lift().target() == Some(tid))
         {
             continue;
         }

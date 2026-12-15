@@ -659,7 +659,7 @@ pub fn click_order_receivers(entities: &EntityStore, selection: &[u64], ares: bo
         .copied()
         .filter(|&id| {
             !entities.get_with_status(id).is_some_and(|(entity, status)| {
-                entity.berserk.is_active() || (ares && status.is_offline())
+                entity.berserk().is_active() || (ares && status.is_offline())
             })
         })
         .collect()
@@ -2350,7 +2350,7 @@ fn techno_controllable_for(
     }
     let status = entities.status_at(slot);
     if object.spawned
-        || actor.parasite.is_paralyzed(session.binary_frame())
+        || actor.parasite().is_paralyzed(session.binary_frame())
         || status.is_warped_out()
         || actor.is_warping_in()
         || actor.seldom.slave.owner().is_some()

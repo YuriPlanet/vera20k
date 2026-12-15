@@ -612,7 +612,7 @@ fn unit_transport_can_enter_matches_original_radio_controls() {
             passenger.seldom.mind_control = MindControlLink::controlled_by_for_test(99);
         }
         if input["parasite"].as_bool().unwrap_or(false) {
-            passenger.parasite.set_eater_for_test(Some(99));
+            passenger.parasite_mut().set_eater_for_test(Some(99));
         }
         if input["controlling"].as_bool().unwrap_or(false)
             || input["empty_controller"].as_bool().unwrap_or(false)

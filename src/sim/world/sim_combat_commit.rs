@@ -200,7 +200,7 @@ impl Simulation {
                         {
                             entity.crash.is_crashing()
                         } else {
-                            entity.sinking.is_active()
+                            entity.sinking().is_active()
                         }
                     })
                 {

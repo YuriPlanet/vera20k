@@ -351,7 +351,7 @@ fn facing_update_with_hot(
             // Jumpjet End_Piggyback54DA50 clears the latch on landing.
             // Native controls: turret_cadence.json idle_navcom_magnetron.
             let lifted_with_destination =
-                entity.lift.swap_active() && entity.navigation.nav_com().is_some();
+                entity.lift().swap_active() && entity.navigation.nav_com().is_some();
             // RA2's Facing_Update (game.exe 0x006FB890) has none of these
             // holds: its idle path (0x006FBA1F..0x006FBA7E) has no dwell,
             // bunker or deployed-simple-deployer test (YR 0x00736B2F..

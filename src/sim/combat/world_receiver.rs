@@ -955,7 +955,7 @@ fn area_isolation_dispatches(
             // 0x00489A4F: vt+0x160 IsIronCurtained (0x0041BF40).
             .is_some_and(|target| {
                 crate::sim::superweapon::invulnerability::is_invulnerable(
-                    target.invulnerability.as_ref(),
+                    target.invulnerability(),
                     current_tick as u32,
                 )
             })
@@ -1851,7 +1851,7 @@ fn commit_entity(
                 .substrate
                 .entities
                 .get(target_id)
-                .is_some_and(|target| !target.berserk.is_active());
+                .is_some_and(|target| !target.berserk().is_active());
         if starts_berserk {
             let placement_scope_depth = world.object_placement_scope_depth();
             crate::sim::teams::leave_team(

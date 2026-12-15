@@ -3275,7 +3275,7 @@ pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
         let resources = decoded.require_player_resources()?;
         if preamble.layout == V0_3_8_AND_0_3_9 {
             for (id, entity) in decoded.sim.entities().iter_sorted() {
-                if let Some(transit) = entity.low_bridge_tube_state.as_deref()
+                if let Some(transit) = entity.low_bridge_tube_state()
                     && !valid_old_transit(*transit, resources.terrain())
                 {
                     return Err(MigrationError::InvalidTunnelTransit(id));
@@ -5511,7 +5511,7 @@ mod tests {
         .unwrap();
         assert!(rest.is_empty());
         let target = restored.get(1).unwrap();
-        assert_eq!(target.temporal.chain_head(), Some(head));
+        assert_eq!(target.temporal().chain_head(), Some(head));
         assert!(restored.is_warped_out(1));
         assert!(!restored.is_warped_out(head));
     }

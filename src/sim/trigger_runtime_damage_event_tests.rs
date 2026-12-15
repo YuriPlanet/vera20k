@@ -463,7 +463,7 @@ fn crash_stops_when_a_real_tag_action_uninits_before_or_during_record_kill() {
             !entity.crash.is_crashing(),
             "event{kind}: no outer crash tail"
         );
-        assert!(entity.rocking.is_none());
+        assert!(entity.rocking().is_none());
         if kind == 41 {
             assert_eq!(
                 sim.houses[&houses[0]].stats().units_lost(),

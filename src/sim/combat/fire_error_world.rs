@@ -545,10 +545,10 @@ impl<'a> FireSubject<'a> {
             // Computed lazily by `WorldQuery::bridge_parasite_z_gap` only when
             // `on_bridge != target.on_bridge && warhead.parasite`.
             z: 0,
-            berserk: firer.berserk.is_active(),
+            berserk: firer.berserk().is_active(),
             falling: firer.is_falling_down(),
             crashing: firer.crash.is_crashing(),
-            sinking: firer.sinking.is_active(),
+            sinking: firer.sinking().is_active(),
             in_open_transport: firer.passenger_role().in_open_transport(),
             // The transport being the target (T9) is [`FirerPart::facts`]'s.
             transporter: match transport {
@@ -590,7 +590,7 @@ impl<'a> FireSubject<'a> {
             temporal_gunner_weapon: false,
             // Computed lazily by `WorldQuery::firer_owner_is_human`.
             owner_is_human: false,
-            paralyzed: firer.parasite.is_paralyzed(frame),
+            paralyzed: firer.parasite().is_paralyzed(frame),
             spawns: firer.spawn_manager().map(|manager| SpawnCounts {
                 not_regenerating: manager.count_alive_spawns() as i32,
                 launched_missiles: manager.count_launched_missiles(
@@ -604,7 +604,7 @@ impl<'a> FireSubject<'a> {
             secondary_facing: firer
                 .barrel_facing
                 .map_or(body_facing_now, |facing| facing.current(frame)),
-            magnetron_lifted: firer.lift.swap_active(),
+            magnetron_lifted: firer.lift().swap_active(),
             navcom: firer.navigation.nav_com().is_some(),
             moving_faster_than_tenth: firer.foot_speed.above_tenth(),
             deploying: firer.unit_deploying(),
@@ -673,11 +673,11 @@ impl<'a> FireSubject<'a> {
             firer_status,
             transport: transport.map(GameEntity::stable_id),
             drain_target: firer.drain.target(),
-            locomotor_target: firer.lift.target(),
+            locomotor_target: firer.lift().target(),
             temporal_target: firer
-                .temporal
+                .temporal()
                 .has_link()
-                .then(|| firer.temporal.warp_target()),
+                .then(|| firer.temporal().warp_target()),
         }
     }
 
@@ -723,14 +723,14 @@ impl<'a> FireSubject<'a> {
                             bomb_fixed: false,
                             in_limbo: target_status.in_limbo(),
                             crashing: entity.crash.is_crashing(),
-                            sinking: entity.sinking.is_active(),
+                            sinking: entity.sinking().is_active(),
                             on_bridge: target_status.on_bridge(),
                             // Computed lazily by `WorldQuery::bridge_parasite_z_gap`.
                             z: 0,
                             mission: resolved.mission.current().raw(),
                             iron_curtained:
                                 crate::sim::superweapon::invulnerability::is_invulnerable(
-                                    entity.invulnerability.as_ref(),
+                                    entity.invulnerability(),
                                     frame,
                                 ),
                             draining_me: entity.drain.draining_me().is_some(),
@@ -741,7 +741,7 @@ impl<'a> FireSubject<'a> {
                             // (only for `balloon_hover` targets).
                             tethered: false,
                             health: resolved.health,
-                            parasite_lock_until: entity.parasite.launch_lock() as i32,
+                            parasite_lock_until: entity.parasite().launch_lock() as i32,
                             deploying: entity.unit_deploying(),
                             ..TargetFacts::default()
                         },

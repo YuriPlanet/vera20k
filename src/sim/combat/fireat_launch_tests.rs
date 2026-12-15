@@ -693,7 +693,7 @@ fn a_chaos_drone_gasses_its_own_cell() {
             .substrate
             .entities
             .get(id)
-            .is_some_and(|entity| entity.berserk.is_active())
+            .is_some_and(|entity| entity.berserk().is_active())
     };
     for _ in 0..120 {
         duel.tick();

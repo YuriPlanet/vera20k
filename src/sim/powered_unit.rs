@@ -732,7 +732,7 @@ pub(crate) fn stop_ares_deactivated_unit_driving(
     if !status.is_offline()
         || entity.category() != EntityCategory::Unit
         || entity.navigation.nav_com().is_none()
-        || entity.lift.source().is_some()
+        || entity.lift().source().is_some()
         || crate::sim::movement::motion_query::is_moving(entity) != Some(true)
     {
         return;

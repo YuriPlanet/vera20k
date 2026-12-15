@@ -1561,8 +1561,10 @@ pub fn board_passenger(
         // Infantry `0x0051A2B0..0x0051A2BE` and `0x0051A40E..0x0051A41C`,
         // Unit `0x0073A29E..0x0073A2B1` and `0x0073A6FC..0x0073A70F`.
         pax_mission.clear_ai_counter();
-        pax.gattling.set_value(0);
-        pax.gattling.set_stage(0);
+        if let Some(gattling) = pax.gattling_if_stored_mut() {
+            gattling.set_value(0);
+            gattling.set_stage(0);
+        }
     }
     // `0x0051A2DA`, `0x0051A438`, `0x0073A2CD`, `0x0073A72B`.
     if let Some(controller) = sim

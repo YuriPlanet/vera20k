@@ -507,7 +507,7 @@ fn hut_queries_pending_uninit_and_active_tube_exit_before_other_gates() {
         vec![TubeFact::explicit((15, 15), (u16::MAX, 2), 0, vec![0])],
     ));
     let e = sim.substrate.entities.get_mut(id).unwrap();
-    e.low_bridge_tube_state = Some(Box::new(LowBridgeTubeMovementState::for_test(
+    e.set_low_bridge_tube_state(Some(LowBridgeTubeMovementState::for_test(
         TubeId(0),
         0,
         DriveCoord::cell(7, 8, 999),

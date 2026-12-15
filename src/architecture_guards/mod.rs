@@ -2950,12 +2950,6 @@ fn composition_root_slots_are_owner_types() {
         ("Simulation", "lifecycle_test_events", GATED),
         (
             "GameEntity",
-            "damage_fires",
-            "DamageFires' fields are private to the `sim::anim_class` module, whose parts are \
-             separate files: `pub(super)` reaches only that module",
-        ),
-        (
-            "GameEntity",
             "keep_target_on_move",
             "a per-entity latch written by the Move hook and the Unit AI range check; it asks \
              only the type's KeepTargetOnMove rule, and a save without it reads false",
@@ -3436,6 +3430,13 @@ fn mutable_handouts_and_setters_are_owner_operations() {
         ),
         ("sim/anim_class/store.rs", "get_mut", ANIM_OBJECT),
         ("sim/anim_class/store.rs", "values_mut", ANIM_OBJECT),
+        (
+            "sim/game_entity.rs",
+            "damage_fires_mut",
+            "DamageFires' fields are private to the `sim::anim_class` module, whose parts are \
+             separate files: `pub(super)` reaches only that module, so the handout opens \
+             nothing outside it",
+        ),
         ("sim/command.rs", "payload_mut", PAYLOAD),
         ("sim/cell_map.rs", "get_mut", CELL_MAP),
         ("sim/cell_map.rs", "get_or_insert_with", CELL_MAP),

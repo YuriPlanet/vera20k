@@ -233,7 +233,7 @@ fn production_update_materializes_zero_state_for_a_newly_sinking_ship_only() {
         .body_facing_current(ship, frame)
         .unwrap();
     let entity = sim.substrate.entities.get_mut(ship).unwrap();
-    assert!(entity.rocking.is_none());
+    assert!(entity.rocking().is_none());
     assert!(!super::update(
         entity,
         object,
@@ -241,7 +241,7 @@ fn production_update_materializes_zero_state_for_a_newly_sinking_ship_only() {
         facing,
     ));
     assert!(
-        entity.rocking.is_none(),
+        entity.rocking().is_none(),
         "ordinary zero state remains sparse"
     );
 
@@ -259,8 +259,8 @@ fn production_update_materializes_zero_state_for_a_newly_sinking_ship_only() {
         .unwrap();
     assert_eq!(facing, 0);
     let entity = sim.substrate.entities.get_mut(ship).unwrap();
-    assert!(entity.sinking.is_active());
-    assert!(entity.rocking.is_none());
+    assert!(entity.sinking().is_active());
+    assert!(entity.rocking().is_none());
     assert!(!super::update(
         entity,
         object,
@@ -268,8 +268,7 @@ fn production_update_materializes_zero_state_for_a_newly_sinking_ship_only() {
         facing,
     ));
     let actual = entity
-        .rocking
-        .as_ref()
+        .rocking()
         .expect("sinking is a native angle producer")
         .native_bits();
     let corpus: Value = serde_json::from_str(crate::test_fixture::text(

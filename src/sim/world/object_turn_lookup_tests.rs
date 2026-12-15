@@ -111,7 +111,7 @@ fn a_tanks_turn_and_a_load_store_no_building_state() {
     for tank in [tank, &loaded_tank] {
         assert!(!tank.building.is_stored());
         assert!(!tank.building_art.is_stored());
-        assert!(!tank.damage_fires.is_stored());
+        assert!(!tank.damage_fires_is_stored());
         assert!(!tank.seldom.crate_multipliers.is_stored());
         assert!(!tank.phobos_attach_effects_is_stored());
     }

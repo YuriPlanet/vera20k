@@ -70,7 +70,7 @@ fn shared_null_destination_matches_original_gate_and_timer_boundaries() {
         });
         e.navigation
             .set_nav_com_for_test((input["nav"] != false).then(|| NavTargetRef::cell(11, 10)));
-        e.lift.set_swap_active_for_test(input["swap"] == true);
+        e.lift_mut().set_swap_active_for_test(input["swap"] == true);
         if input["bunker"] == true {
             e.bunker.set_bunker_link_for_test(
                 crate::sim::docking::bunker_link::BunkerLink::Installed(2),
@@ -1175,7 +1175,7 @@ fn paralyzed_track_move_to_retains_destination_but_foot_publishes_navcom() {
     for (name, family) in [("drive", TrackFamily::Drive), ("ship", TrackFamily::Ship)] {
         let (mut e, hot) = actor(&json!({"family":name}));
         let paralysis = CdTimer::started(100, 30);
-        e.parasite.set_paralysis_for_test(paralysis);
+        e.parasite_mut().set_paralysis_for_test(paralysis);
         let loco = e.locomotor.as_ref().unwrap();
         let original_destination = loco.track_destination(family);
         let original_head = loco.track_head(family);
@@ -1253,7 +1253,7 @@ fn paralyzed_track_move_to_retains_destination_but_foot_publishes_navcom() {
             "{name}"
         );
         assert_eq!(
-            e.parasite.paralysis(),
+            e.parasite().paralysis(),
             paralysis,
             "admission must not rewrite timer: {name}"
         );
@@ -1266,7 +1266,7 @@ fn paralyzed_track_move_to_retains_destination_but_foot_publishes_navcom() {
 fn paralyzed_live_drive_refresh_and_process_reissue_resume_at_timer_expiry() {
     let (mut e, hot) = actor(&json!({"family":"drive", "same_nav":true}));
     let paralysis = CdTimer::started(100, 30);
-    e.parasite.set_paralysis_for_test(paralysis);
+    e.parasite_mut().set_paralysis_for_test(paralysis);
     let before = e
         .locomotor
         .as_ref()
@@ -1317,5 +1317,5 @@ fn paralyzed_live_drive_refresh_and_process_reissue_resume_at_timer_expiry() {
         before.unwrap().head_to()
     );
     assert_eq!(e.navigation.nav_com(), Some(NavTargetRef::cell(11, 10)));
-    assert_eq!(e.parasite.paralysis(), paralysis);
+    assert_eq!(e.parasite().paralysis(), paralysis);
 }

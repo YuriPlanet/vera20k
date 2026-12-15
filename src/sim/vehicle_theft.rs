@@ -661,7 +661,7 @@ pub(crate) fn ares_vehicle_capture_mode(
         EntityCategory::Infantry | EntityCategory::Structure => return None,
     }
     if target_hot.mission().current().known() == Some(MissionType::Selling)
-        || target.parasite.eater().is_some()
+        || target.parasite().eater().is_some()
         || target_status.is_warped_out()
         || target_type.is_train
         || target_type.balloon_hover
@@ -695,7 +695,7 @@ pub(crate) fn ares_vehicle_capture_mode(
         )
         || !low_flying()
         || crate::sim::superweapon::invulnerability::is_invulnerable(
-            target.invulnerability.as_ref(),
+            target.invulnerability(),
             session.binary_frame(),
         )
         || actor_type.vehicle_thief

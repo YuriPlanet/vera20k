@@ -287,7 +287,7 @@ impl ParasiteVictimFacts {
             ) && !status.in_limbo()
                 && status.is_object_alive()
                 && health.current() != 0
-                && target.parasite.eater().is_none()
+                && target.parasite().eater().is_none()
                 && target_obj.parasiteable
                 && target.bunker.link().installed_in().is_none(),
             on_water_set,
@@ -1279,7 +1279,7 @@ pub(crate) fn attacker_facts_with_effective_mission(
             entity.passenger_role().in_open_transport(),
             obj,
         ),
-        gattling_stage: entity.gattling.stage(),
+        gattling_stage: entity.gattling().stage(),
         deploy_fire_active,
         is_occupied_building: is_occupied(entity, obj),
         // `TechnoClass+0x1CC DrainTarget`, the live drain link (GSI-09.01).

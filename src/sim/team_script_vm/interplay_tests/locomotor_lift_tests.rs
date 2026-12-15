@@ -70,7 +70,7 @@ fn retail_lifted_team_member_commences_guard_at_once() {
     );
     let lifted = entity(&sim, tank);
     let lifted_mission = sim.entities().mission(tank).unwrap();
-    assert!(lifted.lift.swap_active());
+    assert!(lifted.lift().swap_active());
     assert_eq!(sim.team_script_vm().team_for_member(tank), None);
     assert_eq!(
         lifted_mission.current(),

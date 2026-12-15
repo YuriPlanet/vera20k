@@ -753,7 +753,7 @@ impl SimTeamPhobosMove for Simulation {
             };
             let status = core.status();
             if !unit_available(entity, status, core.health())
-                || entity.temporal.chain_head().is_some()
+                || entity.temporal().chain_head().is_some()
                 || status.is_warped_out()
             {
                 continue;

@@ -2021,7 +2021,7 @@ pub(crate) fn wake_anchor_for<'a>(
 ) -> Option<(crate::sim::anim_class::AnimWorldCoord, &'a str)> {
     // Foot4DA81A bypasses the locomotor (and its movement-wake producer)
     // while sinking. Unit AI owns that hull's separate jittered wake.
-    if entity.sinking.is_active() {
+    if entity.sinking().is_active() {
         return None;
     }
     let locomotor = entity.locomotor.as_ref().map(|loco| loco.active_kind())?;

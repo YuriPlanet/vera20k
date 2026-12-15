@@ -454,7 +454,7 @@ fn low_dropped_bombs_use_class_water_splashes_without_debris() {
         } else if kind == "SHIP" {
             assert!(played.is_empty(), "ship sinking precedes water splash");
             let (ship, ship_hot) = sim.test_parts().substrate.entities.get_with_hot(id).unwrap();
-            assert!(ship.sinking.is_active());
+            assert!(ship.sinking().is_active());
             assert_eq!(ship_hot.health().current(), 1);
         } else {
             assert!(
@@ -717,7 +717,7 @@ fn a_heavy_ship_dying_on_water_sinks_without_its_explosion() {
                 input["initial_health"]
             );
             assert_eq!(
-                u64::from(retained.sinking.is_active()),
+                u64::from(retained.sinking().is_active()),
                 input["initial_sinking"]
             );
             assert!(input["attacker"].is_null());
@@ -751,7 +751,7 @@ fn a_heavy_ship_dying_on_water_sinks_without_its_explosion() {
                 u64::from(retained_status.is_object_alive()),
                 repeat["alive"]
             );
-            assert_eq!(u64::from(retained.sinking.is_active()), repeat["sinking"]);
+            assert_eq!(u64::from(retained.sinking().is_active()), repeat["sinking"]);
             assert_eq!(
                 u64::from(sim.test_parts().houses[&owner].stats().units_lost()),
                 repeat["losses"]
@@ -1850,7 +1850,7 @@ fn phobos_sinkable_overrides_the_stock_type_gate() {
             .entities
             .get(plain)
             .unwrap()
-            .sinking
+            .sinking()
             .is_active()
     );
 
@@ -1867,7 +1867,7 @@ fn phobos_sinkable_overrides_the_stock_type_gate() {
             .entities
             .get(ship)
             .unwrap()
-            .sinking
+            .sinking()
             .is_active()
     );
 }
@@ -1893,7 +1893,7 @@ fn phobos_sinkable_default_uses_the_phobos_strict_weight_gate() {
             .entities
             .get(stock_ship)
             .unwrap()
-            .sinking
+            .sinking()
             .is_active(),
         "the stock `>=` gate sinks a hull at the exact threshold"
     );
@@ -1908,7 +1908,7 @@ fn phobos_sinkable_default_uses_the_phobos_strict_weight_gate() {
             .entities
             .get(phobos_ship)
             .unwrap()
-            .sinking
+            .sinking()
             .is_active(),
         "Phobos's strict `Weight >` default explodes a hull at the exact threshold"
     );

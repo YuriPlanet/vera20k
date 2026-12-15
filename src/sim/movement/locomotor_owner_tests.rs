@@ -532,7 +532,7 @@ fn drive_end_denial_flags_survive_save_and_block_generic_restore() {
             .as_mut()
             .unwrap()
             .store_drive_end_permission(permission);
-        entity.lift.set_swap_active_for_test(permission);
+        entity.lift_mut().set_swap_active_for_test(permission);
         let bytes = GameSnapshot::save(&sim, 0, 0, "drive_end_gate", 0);
         let mut loaded = GameSnapshot::load(&bytes).unwrap().sim;
         assert_eq!(loaded.state_hash(), sim.state_hash());
@@ -554,7 +554,7 @@ fn drive_end_denial_flags_survive_save_and_block_generic_restore() {
             .as_mut()
             .unwrap()
             .store_drive_end_permission(true);
-        entity.lift.set_swap_active_for_test(false);
+        entity.lift_mut().set_swap_active_for_test(false);
         assert_ne!(loaded.state_hash(), before);
         assert!(try_end_piggyback(
             &loaded.substrate.occupancy,

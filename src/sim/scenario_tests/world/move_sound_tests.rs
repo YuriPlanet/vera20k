@@ -138,7 +138,7 @@ fn npatch_a_magnetron_lifted_unit_plays_no_move_sounds_with(npatch: bool, fix: b
         .entities
         .get_mut(id)
         .unwrap()
-        .lift
+        .lift_mut()
         .set_source_for_test(Some(99));
     let body_before = sim.test_parts_mut().substrate.entities.body_frame_counter(id).unwrap().get();
     // Force the changed arm: the visit reads the counter as advanced by the

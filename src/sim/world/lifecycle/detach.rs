@@ -696,7 +696,7 @@ impl Simulation {
             .substrate
             .entities
             .get(stable_id)
-            .is_some_and(|entity| entity.category().is_foot() && entity.lift.swap_active());
+            .is_some_and(|entity| entity.category().is_foot() && entity.lift().swap_active());
         if !foot_lifted {
             crate::sim::spawn_manager::kill_all_spawns_with_context(
                 self,

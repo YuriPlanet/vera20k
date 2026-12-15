@@ -1259,7 +1259,7 @@ fn entity_store_round_trips_seldom_door_and_boxed_rocking_and_low_bridge_tube() 
     let mut entity = GameEntity::test_default(42, "MTNK", "Americans", 3, 4);
     entity.open_door(10, 50);
     entity.rocking_mut().set_angles_native_for_test([0.25, -0.5]);
-    entity.low_bridge_tube_state = Some(Box::new(LowBridgeTubeMovementState::for_test(
+    entity.set_low_bridge_tube_state(Some(LowBridgeTubeMovementState::for_test(
         TubeId(2),
         3,
         DriveCoord::cell(5, 6, 0),
@@ -1271,7 +1271,7 @@ fn entity_store_round_trips_seldom_door_and_boxed_rocking_and_low_bridge_tube() 
     let orig = store.get(42).unwrap();
     let got = restored.get(42).unwrap();
     assert_eq!(got.door_timer_fields(), orig.door_timer_fields());
-    assert_eq!(got.rocking, orig.rocking);
-    assert_eq!(got.low_bridge_tube_state, orig.low_bridge_tube_state);
+    assert_eq!(got.rocking(), orig.rocking());
+    assert_eq!(got.low_bridge_tube_state(), orig.low_bridge_tube_state());
     assert_eq!(save(&restored), bytes);
 }

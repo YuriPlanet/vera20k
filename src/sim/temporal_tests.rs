@@ -227,7 +227,7 @@ fn entity(sim: &Simulation, id: u64) -> &GameEntity {
 
 fn link(sim: &Simulation, id: u64) -> TemporalLink {
     entity(sim, id)
-        .temporal
+        .temporal()
         .link
         .as_deref()
         .cloned()
@@ -235,7 +235,7 @@ fn link(sim: &Simulation, id: u64) -> TemporalLink {
 }
 
 fn head_of(sim: &Simulation, id: u64) -> Option<u64> {
-    entity(sim, id).temporal.head
+    entity(sim, id).temporal().head
 }
 
 fn erased(sim: &Simulation, id: u64) -> bool {
@@ -262,7 +262,7 @@ fn chain(
             .entities
             .get_mut(attacker)
             .unwrap()
-            .temporal
+            .temporal_mut()
             .link = Some(Box::new(link));
     }
     let (victim, victim_status) = sim
@@ -270,7 +270,7 @@ fn chain(
         .entities
         .get_mut_with_status_for_test(target)
         .unwrap();
-    victim.temporal.head = attackers.first().copied();
+    victim.temporal_mut().head = attackers.first().copied();
     victim_status.set_warped_out_for_test(!attackers.is_empty());
     sim.substrate
         .set_building_online_for_temporal(target, attackers.is_empty(), rules.ares_form());
@@ -489,7 +489,7 @@ fn native_update_corpus() {
                     .entities
                     .get_mut(id)
                     .unwrap()
-                    .temporal
+                    .temporal_mut()
                     .link
                     .as_mut()
                     .unwrap());
@@ -506,7 +506,7 @@ fn native_update_corpus() {
                 .entities
                 .get_mut(attackers[0])
                 .unwrap()
-                .temporal
+                .temporal_mut()
                 .link
                 .as_mut()
                 .unwrap()
@@ -538,7 +538,7 @@ fn native_update_corpus() {
             "{name}: the target's head"
         );
         assert_eq!(
-            entity(&sim, target).temporal.is_warped(),
+            entity(&sim, target).temporal().is_warped(),
             case.target_warped == 1,
             "{name}: +0x270"
         );
@@ -888,7 +888,7 @@ fn a_chain_release_walks_past_links_whose_target_is_gone() {
                 .entities
                 .get_mut(victim)
                 .unwrap()
-                .temporal
+                .temporal_mut()
                 .head = Some(head);
             for (&attacker, &has_target) in outward.iter().zip(shape) {
                 if !has_target {
@@ -911,7 +911,7 @@ fn a_chain_release_walks_past_links_whose_target_is_gone() {
             assert_eq!(head_of(&sim, victim), None, "{case}");
             for &attacker in &order {
                 assert_eq!(
-                    entity(&sim, attacker).temporal.references().next(),
+                    entity(&sim, attacker).temporal().references().next(),
                     None,
                     "{case}: no link of {attacker} outlives the release"
                 );
@@ -1199,12 +1199,12 @@ fn a_warp_in_progress_survives_a_snapshot() {
         restored.hash_owner_diagnostics_for_test(),
     );
     assert_eq!(
-        restored.substrate.entities.get(tank).unwrap().temporal,
-        entity(&sim, tank).temporal
+        restored.substrate.entities.get(tank).unwrap().temporal(),
+        entity(&sim, tank).temporal()
     );
     assert_eq!(
-        restored.substrate.entities.get(a).unwrap().temporal,
-        entity(&sim, a).temporal
+        restored.substrate.entities.get(a).unwrap().temporal(),
+        entity(&sim, a).temporal()
     );
     assert_ne!(
         {
@@ -1441,7 +1441,7 @@ fn native_initiate_warp_corpus() {
                 .entities
                 .get_mut_with_status_for_test(attackers[0])
                 .unwrap();
-            attacker.temporal.head = Some(u64::MAX);
+            attacker.temporal_mut().head = Some(u64::MAX);
             attacker_status.set_warped_out_for_test(true);
         }
         if let Some(order) = input["chain"].as_array() {
@@ -1460,7 +1460,7 @@ fn native_initiate_warp_corpus() {
                 .entities
                 .get_mut(target)
                 .unwrap()
-                .temporal
+                .temporal_mut()
                 .link = Some(Box::default());
             chain(&mut sim, &rules, other, &[target], 555);
         }
@@ -1473,8 +1473,12 @@ fn native_initiate_warp_corpus() {
             .set_selected_for_test(true);
         if flag("gattling") {
             // Spun up with its loop playing, so one decay tick shows.
-            *sim.substrate.entities.get_mut(target).unwrap().gattling =
-                crate::sim::combat::gattling::GattlingState::from_fields(0, 100, true);
+            let spun_up = crate::sim::combat::gattling::GattlingState::from_fields(0, 100, true);
+            sim.substrate
+                .entities
+                .get_mut(target)
+                .unwrap()
+                .set_gattling(spun_up);
         }
         let notices_before = sim.sound_events.len();
 
@@ -1494,7 +1498,7 @@ fn native_initiate_warp_corpus() {
             "{name}: head"
         );
         assert_eq!(
-            entity(&sim, target).temporal.is_warped(),
+            entity(&sim, target).temporal().is_warped(),
             case.target_warped == 1,
             "{name}: +0x270"
         );
@@ -1533,7 +1537,7 @@ fn native_initiate_warp_corpus() {
                 "{name}: other head"
             );
             assert_eq!(
-                entity(&sim, other).temporal.is_warped(),
+                entity(&sim, other).temporal().is_warped(),
                 warped == 1,
                 "{name}"
             );
@@ -1542,7 +1546,7 @@ fn native_initiate_warp_corpus() {
         // `0x0071B10B`: UpdateGattlingStage(1) on the victim, the original's
         // only tick count here: RateDown 50 takes the spin from 100 to 50 and
         // releases the loop.
-        let gattling = *entity(&sim, target).gattling;
+        let gattling = *entity(&sim, target).gattling();
         let released = sim.sound_events[notices_before..].iter().any(|event| {
             matches!(event, SimSoundEvent::GattlingLoopRelease { owner }
                 if *owner == crate::sim::combat::gattling::gattling_sound_owner(target))

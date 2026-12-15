@@ -695,7 +695,7 @@ fn steady_impossible(
         || status.is_offline()
         || !entity.drain.is_idle()
         || entity.needs_warp_ai(status)
-        || entity.berserk.is_active()
+        || entity.berserk().is_active()
         || entity.veterancy.rank_changed()
         || entity.behind_anim().is_some()
         || entity.is_falling_down()
@@ -993,12 +993,11 @@ fn ai_rests(
         && object.ambient_sound.is_none()
         // The tint step: no curtain, or a spent one at stage 0.
         && entity
-            .invulnerability
-            .as_ref()
+            .invulnerability()
             .is_none_or(|curtain| !curtain.updates(frame as i32))
         // Berserk, promotion, rocking, recoil, a charge turret's index
         // (Techno6FA4FB), the Door clock and a retained Behind indicator.
-        && !entity.berserk.is_active()
+        && !entity.berserk().is_active()
         && !entity.veterancy.rank_changed()
         && !crate::sim::rocking::updates(entity)
         && !entity.voxel_recoil_moves()

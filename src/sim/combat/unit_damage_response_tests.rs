@@ -180,7 +180,7 @@ fn gassed_computer_fortress_charges_the_chaos_drone() {
         false,
     );
     let (unit, unit_core) = sim.substrate.entities.get_with_core(fortress).unwrap();
-    assert!(unit.berserk.is_active());
+    assert!(unit.berserk().is_active());
     assert_eq!(
         unit_core.health().current(),
         rules.object("BFRT").unwrap().strength

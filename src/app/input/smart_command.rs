@@ -430,10 +430,7 @@ fn plan_mode(sim: &Simulation, rules: &RuleSet, actors: &[Actor], mode: SmartMod
                 object.can_c4
                     && !object.invisible_in_game
                     && !object.is_1x1_with_undeploy()
-                    && !is_invulnerable(
-                        entity.invulnerability.as_ref(),
-                        sim.session().binary_frame(),
-                    )
+                    && !is_invulnerable(entity.invulnerability(), sim.session().binary_frame())
             });
             spread(actors, &targets, 1)
                 .into_iter()

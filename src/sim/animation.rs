@@ -499,7 +499,7 @@ pub(crate) fn foot_body_frame_due_cached(
     }
 
     if entity.locomotor.is_none()
-        || entity.lift.swap_active()
+        || entity.lift().swap_active()
         || status.is_warped_out()
         || entity.is_warping_in()
     {

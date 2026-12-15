@@ -334,13 +334,13 @@ impl Simulation {
             LocomotorShotTarget::Cell | LocomotorShotTarget::None => None,
         };
         let holds_target = match target {
-            LocomotorShotTarget::Object(id) => firer.lift.target() == Some(id),
+            LocomotorShotTarget::Object(id) => firer.lift().target() == Some(id),
             LocomotorShotTarget::Cell => false,
-            LocomotorShotTarget::None => firer.lift.target().is_none(),
+            LocomotorShotTarget::None => firer.lift().target().is_none(),
         };
         if holds_target
-            || firer.lift.source().is_some()
-            || (firer.category().is_foot() && firer.lift.swap_active())
+            || firer.lift().source().is_some()
+            || (firer.category().is_foot() && firer.lift().swap_active())
         {
             return;
         }
@@ -358,7 +358,7 @@ impl Simulation {
                     .get(id)
                     .is_some_and(|unit| unit.bunker.link().installed_in().is_some()))
         });
-        if firer.lift.target().is_some() {
+        if firer.lift().target().is_some() {
             self.release_locomotor(owner, false, rules, registry, effects);
         }
         let Some(victim_id) = object.filter(|_| !in_factory) else {
@@ -377,14 +377,14 @@ impl Simulation {
                 Some((rules, &self.interner)),
             ) == crate::sim::world::display_layers::DisplayLayer::GROUND
             && !crate::sim::superweapon::invulnerability::is_invulnerable(
-                victim.invulnerability.as_ref(),
+                victim.invulnerability(),
                 frame,
             )
             && matches!(
                 victim.category(),
                 EntityCategory::Unit | EntityCategory::Aircraft
             )
-            && !victim.lift.swap_active()
+            && !victim.lift().swap_active()
             && self
                 .object_type(victim.type_ref(), rules)
                 .is_some_and(|object| shot_strength_exceeds_size(strength, object.size));
@@ -451,10 +451,10 @@ impl Simulation {
             .substrate
             .entities
             .get(target)
-            .and_then(|entity| entity.parasite.eater())
+            .and_then(|entity| entity.parasite().eater())
             .filter(|&eater| {
                 self.substrate.entities.get(eater).is_some_and(|eater| {
-                    eater.parasite.class().is_some()
+                    eater.parasite().class().is_some()
                         && self
                             .object_type(eater.type_ref(), rules)
                             .is_some_and(|object| object.naval)
@@ -472,7 +472,7 @@ impl Simulation {
         let gatherer = object.resource_gatherer;
         let now = self.session.binary_frame();
         if gatherer
-            && entity.lift.source().is_none()
+            && entity.lift().source().is_none()
             && entity
                 .locomotor
                 .as_ref()
@@ -616,7 +616,7 @@ impl Simulation {
             .substrate
             .entities
             .get(firer)
-            .is_some_and(|entity| entity.lift.target().is_some())
+            .is_some_and(|entity| entity.lift().target().is_some())
         {
             self.release_locomotor(firer, false, rules, registry, effects);
         }
@@ -624,7 +624,7 @@ impl Simulation {
             .substrate
             .entities
             .get(target)
-            .is_some_and(|entity| entity.lift.target().is_some())
+            .is_some_and(|entity| entity.lift().target().is_some())
         {
             self.release_locomotor(target, true, rules, registry, effects);
         }
@@ -654,10 +654,10 @@ impl Simulation {
         // The holder and the held object are names the pointer-expiry
         // index reads.
         let _ = entity.note_names();
-        entity.lift.source = Some(firer);
+        entity.lift_mut().source = Some(firer);
         if let Some(firer) = self.substrate.entities.get_mut(firer) {
             let _ = firer.note_names();
-            firer.lift.target = Some(target);
+            firer.lift_mut().target = Some(target);
         }
         if let Err(error) = self.assign_destination_represented(
             target,
@@ -689,7 +689,7 @@ impl Simulation {
         let Some(entity) = self.substrate.entities.get_mut(target) else {
             return;
         };
-        entity.lift.swap_active = true;
+        entity.lift_mut().swap_active = true;
         let building_contact = entity.seldom.radio_contacts.slot(0).is_some_and(|contact| {
             self.substrate
                 .entities
@@ -787,7 +787,7 @@ impl Simulation {
         let Some(firer_entity) = self.substrate.entities.get(firer) else {
             return;
         };
-        let Some(held) = firer_entity.lift.target() else {
+        let Some(held) = firer_entity.lift().target() else {
             return;
         };
         let firer_house = firer_entity.owner();
@@ -805,8 +805,10 @@ impl Simulation {
                     )
                 })
             });
-        if let Some(entity) = self.substrate.entities.get_mut(held) {
-            entity.lift.source = None;
+        if let Some(entity) = self.substrate.entities.get_mut(held)
+            && let Some(lift) = entity.lift_if_stored_mut()
+        {
+            lift.source = None;
         }
         match held_height {
             Some(height) if height > 0 => {
@@ -878,7 +880,7 @@ impl Simulation {
                 );
                 self.apply_call_follow_ups(rules, effects);
                 if let Some(entity) = self.substrate.entities.get_mut(held) {
-                    entity.lift.may_end = true;
+                    entity.lift_mut().may_end = true;
                 }
                 assign_null_destination(
                     self.playfield_bounds(),
@@ -911,8 +913,10 @@ impl Simulation {
             }
             None => {}
         }
-        if let Some(firer) = self.substrate.entities.get_mut(firer) {
-            firer.lift.target = None;
+        if let Some(firer) = self.substrate.entities.get_mut(firer)
+            && let Some(lift) = firer.lift_if_stored_mut()
+        {
+            lift.target = None;
         }
         if clear_target {
             let _ = self.assign_target_represented(firer, None, rules, effects);
@@ -942,7 +946,7 @@ impl Simulation {
         let Some(entity) = self.substrate.entities.get(listener) else {
             return;
         };
-        let holds = entity.lift.target() == Some(expired);
+        let holds = entity.lift().target() == Some(expired);
         if entity.seldom.drop_credit.manipulated_by() == Some(expired) {
             self.substrate
                 .entities
@@ -958,13 +962,17 @@ impl Simulation {
                 .substrate
                 .entities
                 .get(listener)
-                .and_then(|entity| entity.lift.target())
+                .and_then(|entity| entity.lift().target())
             {
-                if let Some(held) = self.substrate.entities.get_mut(held) {
-                    held.lift.source = None;
+                if let Some(held) = self.substrate.entities.get_mut(held)
+                    && let Some(lift) = held.lift_if_stored_mut()
+                {
+                    lift.source = None;
                 }
-                if let Some(entity) = self.substrate.entities.get_mut(listener) {
-                    entity.lift.target = None;
+                if let Some(entity) = self.substrate.entities.get_mut(listener)
+                    && let Some(lift) = entity.lift_if_stored_mut()
+                {
+                    lift.target = None;
                 }
             }
         }
@@ -972,7 +980,7 @@ impl Simulation {
             .substrate
             .entities
             .get(listener)
-            .and_then(|entity| entity.lift.source())
+            .and_then(|entity| entity.lift().source())
             .filter(|&holder| holder == expired);
         if let Some(holder) = holder {
             self.release_locomotor(holder, true, rules, registry, effects);
@@ -980,13 +988,17 @@ impl Simulation {
                 .substrate
                 .entities
                 .get(listener)
-                .and_then(|entity| entity.lift.source())
+                .and_then(|entity| entity.lift().source())
             {
-                if let Some(holder) = self.substrate.entities.get_mut(holder) {
-                    holder.lift.target = None;
+                if let Some(holder) = self.substrate.entities.get_mut(holder)
+                    && let Some(lift) = holder.lift_if_stored_mut()
+                {
+                    lift.target = None;
                 }
-                if let Some(entity) = self.substrate.entities.get_mut(listener) {
-                    entity.lift.source = None;
+                if let Some(entity) = self.substrate.entities.get_mut(listener)
+                    && let Some(lift) = entity.lift_if_stored_mut()
+                {
+                    lift.source = None;
                 }
             }
         }
@@ -1291,18 +1303,21 @@ impl crate::sim::world::ObjectSubstrate {
         let Some(entity) = self.entities.get(id) else {
             return;
         };
-        if !entity.lift.swap_active() {
+        if !entity.lift().swap_active() {
             return;
         }
-        let Some(holder) = entity.lift.source() else {
+        let Some(holder) = entity.lift().source() else {
             return;
         };
-        if let Some(holder) = self.entities.get_mut(holder) {
-            holder.lift.target = None;
+        if let Some(holder) = self.entities.get_mut(holder)
+            && let Some(lift) = holder.lift_if_stored_mut()
+        {
+            lift.target = None;
         }
         let entity = self.entities.get_mut(id).expect("same lifted object");
-        entity.lift.source = None;
-        entity.lift.may_end = true;
+        let lift = entity.lift_mut();
+        lift.source = None;
+        lift.may_end = true;
     }
 }
 

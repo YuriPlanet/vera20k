@@ -748,7 +748,7 @@ mod tests {
         docked.mark_live_contact_with(3);
         entities.insert_with_hot_for_test(docked, docked_hot);
         let mut infested = GameEntity::test_default(6, "HTNK", "Russians", 16, 16);
-        infested.parasite.set_eater_for_test(Some(8));
+        infested.parasite_mut().set_eater_for_test(Some(8));
         entities.insert(infested);
         let mut stores = Stores {
             entities,
@@ -775,7 +775,9 @@ mod tests {
         // A walk over every entity makes it re-read them all.
         for entity in stores.entities.values_mut() {
             entity.clear_capture_manager();
-            entity.parasite.set_eater_for_test(None);
+            if let Some(parasite) = entity.parasite_if_stored_mut() {
+                parasite.set_eater_for_test(None);
+            }
         }
         assert_eq!(reach(&mut index, &mut stores, 3), [3, 5]);
         assert_eq!(reach(&mut index, &mut stores, 4), [1]);

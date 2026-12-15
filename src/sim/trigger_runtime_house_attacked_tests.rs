@@ -198,7 +198,7 @@ fn a_temporal_warp_start_on_a_building_raises_event6_on_its_house_tags() {
             .entities
             .get(tank)
             .unwrap()
-            .temporal
+            .temporal()
             .chain_head(),
         Some(first)
     );
@@ -216,7 +216,7 @@ fn a_temporal_warp_start_on_a_building_raises_event6_on_its_house_tags() {
             .entities
             .get(hq)
             .unwrap()
-            .temporal
+            .temporal()
             .chain_head(),
         Some(second)
     );

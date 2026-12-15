@@ -326,8 +326,11 @@ impl Simulation {
             .airport_bound();
         let sound = object.and_then(|o| o.aux_sound2.clone());
         let entity = self.substrate.entities.get_mut(id).unwrap();
-        if dropship && height == 0 {
-            entity.flight_attitude.settle();
+        if dropship
+            && height == 0
+            && let Some(attitude) = entity.flight_attitude_if_stored_mut()
+        {
+            attitude.settle();
         }
         entity
             .locomotor
@@ -490,7 +493,7 @@ impl Simulation {
         let Some(entity) = self.substrate.entities.get(id) else {
             return;
         };
-        if height > base || entity.flight_attitude.blocks_landing() {
+        if height > base || entity.flight_attitude().blocks_landing() {
             return;
         }
         let coord = ground_pose::position_world_coord(&entity.position);
@@ -1114,7 +1117,7 @@ mod tests {
         let fly = l.fly_runtime_mut().unwrap();
         fly.set_target_speed_for_test(SimFixed::lit("0.75"));
         fly.set_current_speed_for_test(SimFixed::lit("0.5"));
-        e.flight_attitude=serde_json::from_value::<FlightAttitude>(serde_json::json!({"pitch":SimFixed::from_num(input["owner_float_2e8"].as_f64().unwrap_or(0.0))})).unwrap();
+        *e.flight_attitude_mut()=serde_json::from_value::<FlightAttitude>(serde_json::json!({"pitch":SimFixed::from_num(input["owner_float_2e8"].as_f64().unwrap_or(0.0))})).unwrap();
         e.navigation.set_neighbor_state_for_test(
             serde_json::from_value(serde_json::json!({"cell": before["neighbor_cell"]})).unwrap(),
         );

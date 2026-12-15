@@ -925,9 +925,9 @@ impl crate::sim::world::ObjectSubstrate {
             .and_then(|anim| anim.damage_fire_slot.take());
         if let Some((owner, slot)) = link
             && let Some(entity) = self.entities.get_mut(owner)
-            && entity.damage_fires.anim_ids[usize::from(slot)] == Some(id)
+            && entity.damage_fires().anim_ids[usize::from(slot)] == Some(id)
         {
-            entity.damage_fires.anim_ids[usize::from(slot)] = None;
+            entity.damage_fires_mut().anim_ids[usize::from(slot)] = None;
         }
     }
     pub(crate) fn mark_anim_display(&mut self, id: AnimId, marked: bool) {

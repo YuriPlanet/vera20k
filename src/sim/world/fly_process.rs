@@ -735,9 +735,11 @@ fn fly_flight_step(
             .as_ref()
             .and_then(|locomotor| locomotor.fly_runtime())
             .is_some_and(|state| state.current_speed_is_positive() && !state.taking_off())
+        // The pitch changes only inside the slowdown distance.
+        && distance < object.slowdown_distance
     {
         entity
-            .flight_attitude
+            .flight_attitude_mut()
             .approach(distance, object.slowdown_distance, object.pitch_angle);
     }
     if fly_landing_trigger(

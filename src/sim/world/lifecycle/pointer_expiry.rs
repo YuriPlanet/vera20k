@@ -139,8 +139,8 @@ impl Simulation {
                 .pending_c4_detonation
                 .pending()
                 .and_then(|pending| pending.source_entity_id()),
-            listener.lift.target(),
-            listener.lift.source(),
+            listener.lift().target(),
+            listener.lift().source(),
             listener.seldom.drop_credit.manipulated_by(),
             listener.building.building_light.light(),
             listener.building.natural_particle_system.system(),
@@ -171,7 +171,7 @@ impl Simulation {
             manager.victims().try_for_each(&mut name)?;
         }
         listener
-            .temporal
+            .temporal()
             .warp_target()
             .into_iter()
             .try_for_each(name)
@@ -180,7 +180,7 @@ impl Simulation {
     /// Whether `listener` holds an object a forward reaches whatever expires:
     /// an airstrike manager, its parasite.
     fn entity_expiry_reaches_all(listener: &GameEntity) -> bool {
-        listener.seldom.airstrike.owns_manager() || listener.parasite.eater().is_some()
+        listener.seldom.airstrike.owns_manager() || listener.parasite().eater().is_some()
     }
 
     /// Whether the pointer-expiry forwards an entity listener receives can

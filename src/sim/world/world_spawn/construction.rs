@@ -275,7 +275,7 @@ impl Simulation {
         let mut attached = 0;
         if let Some(obj) = obj {
             let mut initial = crate::sim::attach_effect::AttachEffectList::default();
-            let invulnerability = ge.invulnerability.clone();
+            let invulnerability = ge.invulnerability().copied();
             let frame = session.binary_frame();
             let incoming = crate::sim::attach_effect::AttachEffectDurationFactors {
                 firepower: 1.0,
@@ -491,7 +491,7 @@ impl Simulation {
             category,
             ge.veterancy.rank(),
         ) {
-            ge.parasite.allocate_class(session.binary_frame());
+            ge.parasite_mut().allocate_class(session.binary_frame());
         }
         install_authored_bridge(ge, hot, origin);
 
@@ -506,9 +506,7 @@ impl Simulation {
         if let Some(manager) = crate::sim::capture_manager::init_capture_manager(obj, rules) {
             ge.install_capture_manager(Box::new(manager));
         }
-        ge.temporal = crate::util::sparse::Sparse::from_value(crate::sim::temporal::init_temporal(
-            obj, rules,
-        ));
+        ge.set_temporal(crate::sim::temporal::init_temporal(obj, rules));
         if let Some(manager) = crate::sim::spawn_manager::init_spawn_manager(
             obj,
             rules,

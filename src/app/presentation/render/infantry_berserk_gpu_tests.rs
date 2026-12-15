@@ -491,7 +491,7 @@ fn render_original_body_pixels(
                 batch.write_camera(&gpu.queue, view);
             }
             let gi = runtime.simulation.entity_mut_for_test(1).unwrap();
-            gi.berserk
+            gi.berserk_mut()
                 .set_active_for_test(input["berserk"].as_bool().unwrap());
             *runtime
                 .simulation

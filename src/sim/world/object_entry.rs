@@ -1354,7 +1354,7 @@ impl<'a> EntryMover<'a> {
             None
         };
         let victim_cell = e
-            .parasite
+            .parasite()
             .class()
             .and_then(|state| state.victim())
             .and_then(|victim| live.entities.get(victim))

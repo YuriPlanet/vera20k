@@ -191,7 +191,7 @@ impl Scene {
 
     fn remaining(&self, cleg: u64) -> i32 {
         self.actor(cleg)
-            .temporal
+            .temporal()
             .link
             .as_ref()
             .expect("actual Temporal owner")
@@ -222,9 +222,9 @@ impl Scene {
                 );
                 saw_shot = true;
             }
-            if self.actor(reactor).temporal.chain_head() == Some(cleg) {
+            if self.actor(reactor).temporal().chain_head() == Some(cleg) {
                 assert!(saw_shot, "real FireAt must precede the active chain");
-                assert_eq!(self.actor(cleg).temporal.warp_target(), Some(reactor));
+                assert_eq!(self.actor(cleg).temporal().warp_target(), Some(reactor));
                 assert!(self.remaining(cleg) > 0);
                 return cleg;
             }
@@ -369,7 +369,7 @@ fn stock_bio_reactor_temporal_erase_does_not_book_absorbed_infantry_as_a_loss() 
         attacker_before.units_killed()
     );
     assert_eq!(scene.tracked_initiates(), (0, 0));
-    assert!(!scene.actor(cleg).temporal.is_warping_someone());
+    assert!(!scene.actor(cleg).temporal().is_warping_someone());
     scene.scalar_order(reactor, &[child]);
 
     // Actual House defeat/Savour/outcome and the master-frame finalizer own
@@ -447,11 +447,11 @@ fn pending_reactor_warp_restores_cargo_and_scalar_disposes_without_child_kill_ta
     let remaining = scene.remaining(cleg);
     scene.frame();
     assert!(remaining > scene.remaining(cleg) && scene.remaining(cleg) > 0);
-    let saved_work = scene.actor(cleg).temporal.clone();
+    let saved_work = scene.actor(cleg).temporal().clone();
     let before = scene.stats("Russians");
     scene.save_and_restore();
-    assert_eq!(scene.actor(cleg).temporal, saved_work);
-    assert_eq!(scene.actor(reactor).temporal.chain_head(), Some(cleg));
+    assert_eq!(*scene.actor(cleg).temporal(), saved_work);
+    assert_eq!(scene.actor(reactor).temporal().chain_head(), Some(cleg));
     assert_eq!(scene.cargo(reactor), [second, first]);
     for id in [first, second] {
         assert_eq!(
@@ -486,5 +486,5 @@ fn pending_reactor_warp_restores_cargo_and_scalar_disposes_without_child_kill_ta
     );
     assert_eq!(scene.tracked_initiates(), (0, 0));
     scene.scalar_order(reactor, &[second, first]);
-    assert!(!scene.actor(cleg).temporal.is_warping_someone());
+    assert!(!scene.actor(cleg).temporal().is_warping_someone());
 }

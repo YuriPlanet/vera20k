@@ -429,10 +429,10 @@ fn gsi_04_07_damage_invulnerability_impact_precedes_warping_and_postlude() {
             .spawn_object("VICTIM", "VictimHouse", rx, 5, 0, &rules)
             .expect("protected victim spawns");
         let victim = sim.substrate.entities.get_mut(id).unwrap();
-        victim.invulnerability = Some(InvulnerabilityState::new(
+        victim.set_invulnerability(Some(InvulnerabilityState::new(
             crate::sim::timer::CdTimer::started(0, 100),
             kind,
-        ));
+        )));
         if warping {
             victim.install_teleport_state_for_test(Some(TeleportState::for_test(
                 TeleportPhase::Relocate,
@@ -450,11 +450,14 @@ fn gsi_04_07_damage_invulnerability_impact_precedes_warping_and_postlude() {
         .spawn_object("VICTIM", "VictimHouse", 12, 5, 0, &rules)
         .expect("ignore-defenses control spawns");
     for id in [healing_id, ignored_id] {
-        sim.substrate.entities.get_mut(id).unwrap().invulnerability =
-            Some(InvulnerabilityState::new(
+        sim.substrate
+            .entities
+            .get_mut(id)
+            .unwrap()
+            .set_invulnerability(Some(InvulnerabilityState::new(
                 crate::sim::timer::CdTimer::started(0, 100),
                 InvulnKind::IronCurtain,
-            ));
+            )));
     }
     sim.substrate
         .entities

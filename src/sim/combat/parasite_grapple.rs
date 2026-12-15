@@ -72,7 +72,7 @@ pub(crate) fn reset_parasite_grapple(
     let anim = substrate
         .entities
         .get_mut(owner)
-        .and_then(|entity| entity.parasite.class_mut())
+        .and_then(|entity| entity.parasite_class_mut())
         .and_then(|state| state.grapple_mut().reset_progress());
     if let Some(anim) = anim {
         destroy_anim_with_context(
@@ -106,7 +106,7 @@ pub(crate) fn reset_parasite_grapple(
     if let Some(state) = substrate
         .entities
         .get_mut(owner)
-        .and_then(|entity| entity.parasite.class_mut())
+        .and_then(|entity| entity.parasite_class_mut())
     {
         state.grapple_mut().clear_all();
     }
@@ -129,7 +129,7 @@ impl Simulation {
         let Some(state) = substrate
             .entities
             .get_mut(owner)
-            .and_then(|entity| entity.parasite.class_mut())
+            .and_then(|entity| entity.parasite_class_mut())
         else {
             return false;
         };
@@ -181,7 +181,7 @@ fn start_grapple_roll(
     if let Some(state) = substrate
         .entities
         .get_mut(owner)
-        .and_then(|entity| entity.parasite.class_mut())
+        .and_then(|entity| entity.parasite_class_mut())
     {
         state.grapple_mut().enter_phase(if choice == 0 { 3 } else { 2 });
     }
@@ -257,7 +257,7 @@ impl Simulation {
         }) {
             self.parasite_exit_unit(owner, rules, effects);
             if let Some(source) = self.substrate.entities.get_mut(owner) {
-                source.parasite.end_paralysis(self.session.binary_frame());
+                source.parasite_mut().end_paralysis(self.session.binary_frame());
             }
             return;
         }
@@ -265,14 +265,14 @@ impl Simulation {
             .entities
             .get_mut(victim)
             .unwrap()
-            .parasite
+            .parasite_mut()
             .arm_paralysis(self.session.binary_frame(), warhead.paralyzes);
         let phase = self
             .substrate
             .entities
             .get(owner)
             .unwrap()
-            .parasite
+            .parasite()
             .class()
             .unwrap()
             .grapple()
@@ -359,8 +359,7 @@ impl Simulation {
                         .entities
                         .get_mut(owner)
                         .unwrap()
-                        .parasite
-                        .class_mut()
+                        .parasite_class_mut()
                         .unwrap();
                     state.grapple_mut().enter_phase(4);
                     Self::advance_grapple_stage(&self.session, &mut self.substrate, owner, victim);
@@ -370,7 +369,7 @@ impl Simulation {
                     .entities
                     .get(owner)
                     .unwrap()
-                    .parasite
+                    .parasite()
                     .class()
                     .unwrap()
                     .grapple()
@@ -435,7 +434,7 @@ impl Simulation {
                     .substrate
                     .entities
                     .get(owner)
-                    .and_then(|entity| entity.parasite.class())
+                    .and_then(|entity| entity.parasite().class())
                     .and_then(|state| state.victim())
                     == Some(victim)
                 {
@@ -501,7 +500,7 @@ impl Simulation {
             .substrate
             .entities
             .get(owner)
-            .and_then(|entity| entity.parasite.class())
+            .and_then(|entity| entity.parasite().class())
             .and_then(|state| state.grapple().anim())
         else {
             return;
@@ -934,7 +933,7 @@ impl Simulation {
             rules,
         );
         if let Some(source) = self.substrate.entities.get_mut(owner) {
-            source.parasite.end_paralysis(self.session.binary_frame());
+            source.parasite_mut().end_paralysis(self.session.binary_frame());
         }
     }
 }
@@ -945,7 +944,7 @@ impl crate::sim::world::ObjectSubstrate {
         if let Some(state) = self
             .entities
             .get_mut(owner)
-            .and_then(|entity| entity.parasite.class_mut())
+            .and_then(|entity| entity.parasite_class_mut())
         {
             state.grapple_mut().expire_anim(expired);
         }

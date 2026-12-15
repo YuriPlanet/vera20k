@@ -229,7 +229,7 @@ impl Simulation {
             .substrate
             .entities
             .get_mut(owner)
-            .and_then(|o| o.parasite.class_mut())
+            .and_then(|o| o.parasite_class_mut())
         else {
             return;
         };
@@ -272,12 +272,12 @@ impl Simulation {
         let victim_entity = self.substrate.entities.get_mut(victim).unwrap();
         // The eater is a holding any expiry reaches (the pointer-expiry index).
         let _ = victim_entity.note_names();
-        victim_entity.parasite.attach_eater(owner);
+        victim_entity.parasite_mut().attach_eater(owner);
         if let Some(state) = self
             .substrate
             .entities
             .get_mut(owner)
-            .and_then(|o| o.parasite.class_mut())
+            .and_then(|o| o.parasite_class_mut())
         {
             state.attach_victim(victim);
         }
@@ -495,11 +495,16 @@ fn parasite_reselect(
     let Some(entity) = entities.get(owner) else {
         return;
     };
-    if !entity.parasite.limbo_reselect() || !house_is_human_player(session, houses, entity.owner()) {
+    if !entity.parasite().limbo_reselect()
+        || !house_is_human_player(session, houses, entity.owner())
+    {
         return;
     }
-    if let Some(entity) = entities.get_mut(owner) {
-        entity.parasite.clear_limbo_reselect();
+    if let Some(parasite) = entities
+        .get_mut(owner)
+        .and_then(|entity| entity.parasite_if_stored_mut())
+    {
+        parasite.clear_limbo_reselect();
     }
     techno_select(
         entities,
@@ -530,14 +535,14 @@ impl Simulation {
             .substrate
             .entities
             .get(victim)
-            .and_then(|v| v.parasite.eater())
+            .and_then(|v| v.parasite().eater())
         else {
             return;
         };
         let Some(owner_entity) = self.substrate.entities.get(owner) else {
             return;
         };
-        let Some(state) = owner_entity.parasite.class() else {
+        let Some(state) = owner_entity.parasite().class() else {
             return;
         };
         let Some(victim) = state.victim() else {
@@ -569,14 +574,13 @@ impl Simulation {
             .entities
             .get_mut(owner)
             .unwrap()
-            .parasite
-            .class_mut()
+            .parasite_class_mut()
             .unwrap()
             .arm_damage_timer(frame, rof);
         let Some((victim_entity, victim_hot)) = self.substrate.entities.hot_slot_mut(victim) else {
             return;
         };
-        victim_entity.parasite.arm_paralysis(frame, paralyzes);
+        victim_entity.parasite_mut().arm_paralysis(frame, paralyzes);
         let infantry = victim_entity.category() == EntityCategory::Infantry;
         let location = ground_pose::position_world_coord(&victim_entity.position);
         let raw = victim_hot.body_facing().current(frame);
@@ -703,10 +707,13 @@ impl Simulation {
                 })
             });
             if let Some(request) = request {
-                crate::sim::rocking::apply_rocker_impulse(
-                    &mut self.substrate.entities.get_mut(victim).unwrap().rocking,
-                    request,
-                );
+                self.substrate
+                    .entities
+                    .get_mut(victim)
+                    .unwrap()
+                    .with_rocking_slot(|slot| {
+                        crate::sim::rocking::apply_rocker_impulse(slot, request)
+                    });
             }
             (damage, false)
         };
@@ -736,7 +743,7 @@ impl Simulation {
         let Some(owner_entity) = self.substrate.entities.get(owner) else {
             return;
         };
-        let Some(victim) = owner_entity.parasite.class().and_then(|s| s.victim()) else {
+        let Some(victim) = owner_entity.parasite().class().and_then(|s| s.victim()) else {
             return;
         };
         let Some(owner_object) = self.object_type(owner_entity.type_ref(), rules) else {
@@ -744,7 +751,7 @@ impl Simulation {
         };
         let naval = owner_object.naval;
         let suppressed = owner_entity
-            .parasite
+            .parasite()
             .class()
             .is_some_and(|s| s.is_suppressed(frame));
         let (speed_type, movement_zone) = (owner_object.speed_type, owner_object.movement_zone);
@@ -893,7 +900,7 @@ impl Simulation {
             self.apply_call_follow_ups(rules, effects);
             self.parasite_released_owner_orders(owner, true, rules, effects);
             if let Some(entity) = self.substrate.entities.get_mut(owner) {
-                entity.parasite.arm_paralysis(frame, rof.wrapping_mul(3));
+                entity.parasite_mut().arm_paralysis(frame, rof.wrapping_mul(3));
             }
             // ExitUnit62A7E0..62A84B, before clearing the victim fields.
             reset_parasite_grapple(
@@ -969,7 +976,7 @@ impl Simulation {
             .substrate
             .entities
             .get(owner)
-            .and_then(|o| o.parasite.class())
+            .and_then(|o| o.parasite().class())
         else {
             return;
         };
@@ -989,14 +996,16 @@ impl Simulation {
         let suppressed = state.is_suppressed(frame);
         // Owner vtable +0x160 (0x0041BF40): Iron Curtain protects it here.
         let owner_protected = self.substrate.entities.get(owner).is_some_and(|o| {
-            crate::sim::superweapon::invulnerability::is_invulnerable(
-                o.invulnerability.as_ref(),
-                frame,
-            )
+            crate::sim::superweapon::invulnerability::is_invulnerable(o.invulnerability(), frame)
         });
         if suppressed && !owner_protected {
-            if let Some(entity) = self.substrate.entities.get_mut(victim) {
-                entity.parasite.clear_eater();
+            if let Some(parasite) = self
+                .substrate
+                .entities
+                .get_mut(victim)
+                .and_then(|entity| entity.parasite_if_stored_mut())
+            {
+                parasite.clear_eater();
             }
             self.substrate.clear_parasite_victim(owner);
             self.uninit_with_context(owner, UninitContext::new(rules).with_effects(effects));
@@ -1544,7 +1553,7 @@ pub(crate) fn prepare_limbo_launch(
         && house_is_human_player(session, houses, entity.owner())
         && target_infantry;
     if reselect {
-        entities.get_mut(firer).unwrap().parasite.mark_limbo_reselect();
+        entities.get_mut(firer).unwrap().parasite_mut().mark_limbo_reselect();
     }
     // 0x006FF7A3..0x006FF7E9: a RejoinTeamIfLimboed= Foot jumping an
     // Infantry target remembers its team (+0x434) before the firer's
@@ -1589,7 +1598,7 @@ pub(crate) fn finish_limbo_launch(
             EntityCategory::Unit | EntityCategory::Infantry | EntityCategory::Aircraft
         )
     {
-        target.parasite.arm_launch_lock(frame);
+        target.parasite_mut().arm_launch_lock(frame);
     }
     // 0x006FF825..0x006FF86C: the firer's Limbo detached the bullet's
     // Owner, so the bullet is Limboed, re-Constructed (`0x004664C0`) with
@@ -1672,7 +1681,7 @@ impl Simulation {
             .substrate
             .entities
             .get(listener)
-            .and_then(|l| l.parasite.eater())
+            .and_then(|l| l.parasite().eater())
         else {
             return;
         };
@@ -1687,9 +1696,11 @@ impl Simulation {
         if eater == expired && eater_health(self, eater) == 0 {
             let frame = self.session.binary_frame();
             let entity = self.substrate.entities.get_mut(listener).unwrap();
-            entity.parasite.clear_eater();
+            if let Some(parasite) = entity.parasite_if_stored_mut() {
+                parasite.clear_eater();
+            }
             if rules.ends_paralysis_with_dead_squid() {
-                entity.parasite.end_paralysis(frame);
+                entity.parasite_mut().end_paralysis(frame);
             }
         }
         // 0x004D99AA..0x004D99C6: forward to a live eater's ParasiteClass.
@@ -1697,7 +1708,7 @@ impl Simulation {
             .substrate
             .entities
             .get(listener)
-            .and_then(|l| l.parasite.eater())
+            .and_then(|l| l.parasite().eater())
             && eater_health(self, eater) > 0
             && removed
         {
@@ -1707,8 +1718,9 @@ impl Simulation {
         if expired == listener
             && removed
             && let Some(entity) = self.substrate.entities.get_mut(listener)
+            && let Some(parasite) = entity.parasite_if_stored_mut()
         {
-            entity.parasite.clear_eater();
+            parasite.clear_eater();
         }
     }
 
@@ -1731,7 +1743,7 @@ impl Simulation {
             .substrate
             .entities
             .get(victim)
-            .and_then(|v| v.parasite.eater())
+            .and_then(|v| v.parasite().eater())
         else {
             return;
         };
@@ -1788,7 +1800,7 @@ impl Simulation {
                 .substrate
                 .entities
                 .get_mut(eater)
-                .and_then(|e| e.parasite.class_mut())
+                .and_then(|e| e.parasite_class_mut())
         {
             state.suppress(frame, raw_damage.wrapping_mul(2).wrapping_sub(threshold));
         }
@@ -1815,7 +1827,7 @@ pub(crate) fn parasite_force_release(
     suppression: i32,
 ) {
     let frame = binary_frame;
-    if let Some(state) = entities.get_mut(eater).and_then(|e| e.parasite.class_mut()) {
+    if let Some(state) = entities.get_mut(eater).and_then(|e| e.parasite_class_mut()) {
         state.suppress(frame, suppression);
     }
     // ExitUnit is this release's last act: left for the world caller
@@ -1829,18 +1841,19 @@ impl crate::sim::world::ObjectSubstrate {
     /// Foot+694 = 0, Parasite.Victim = 0 (`0x0062A862..0x0062A88F`).
     fn detach_parasite_victim(&mut self, owner: u64, victim: u64, frame: u32) {
         if let Some(entity) = self.entities.get_mut(victim) {
-            if let Some(rocking) = entity.rocking.as_mut() {
+            if let Some(rocking) = entity.rocking_if_stored_mut() {
                 rocking.set_angle_sideways(crate::util::fixed_math::SimFixed::ZERO);
             }
-            entity.parasite.end_paralysis(frame);
-            if entity.parasite.eater() == Some(owner) {
-                entity.parasite.clear_eater();
+            let parasite = entity.parasite_mut();
+            parasite.end_paralysis(frame);
+            if parasite.eater() == Some(owner) {
+                parasite.clear_eater();
             }
         }
         if let Some(state) = self
             .entities
             .get_mut(owner)
-            .and_then(|o| o.parasite.class_mut())
+            .and_then(|o| o.parasite_class_mut())
         {
             state.detach_victim();
         }
@@ -1849,7 +1862,7 @@ impl crate::sim::world::ObjectSubstrate {
         if let Some(state) = self
             .entities
             .get_mut(owner)
-            .and_then(|o| o.parasite.class_mut())
+            .and_then(|o| o.parasite_class_mut())
         {
             state.detach_victim();
         }

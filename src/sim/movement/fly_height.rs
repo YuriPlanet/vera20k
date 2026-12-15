@@ -283,6 +283,11 @@ pub struct FlightAttitude {
 }
 
 impl FlightAttitude {
+    /// No pitch, as an object is constructed. Equal to the `Default` value.
+    pub const LEVEL: Self = Self {
+        pitch: crate::util::fixed_math::SIM_ZERO,
+    };
+
     pub fn blocks_landing(&self) -> bool {
         self.pitch > crate::util::fixed_math::SIM_ZERO
     }

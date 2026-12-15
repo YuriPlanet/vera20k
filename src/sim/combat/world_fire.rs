@@ -3500,14 +3500,14 @@ pub(super) fn emit_admitted_fire(
         let rearm = if rules.ares() {
             ares_berserk_rearm_frames(
                 rof,
-                entity.berserk.is_active().then(|| {
+                entity.berserk().is_active().then(|| {
                     obj.techno_combat()
                         .combat()
                         .berserk_rof_multiplier(rules.ares_techno_combat().berserk_rof_multiplier())
                 }),
             )
         } else {
-            fireat_rearm_frames(rof, entity.berserk.is_active())
+            fireat_rearm_frames(rof, entity.berserk().is_active())
         };
         entity.rearm_after_fire(rearm_timer, binary_frame as i32, rearm);
         entity

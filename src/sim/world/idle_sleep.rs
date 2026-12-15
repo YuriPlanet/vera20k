@@ -795,24 +795,24 @@ fn building_sleep(
         // the power health sample (`0x00440042`), the damage fire
         // cache (`0x0043FC92`) and the relight sample (`0x00450A47`).
         && entity.building_power_health_sample() == Some(health)
-        && !entity.damage_fires.is_active()
-        && entity.damage_fires.anim_ids().iter().all(Option::is_none)
+        && !entity.damage_fires().is_active()
+        && entity.damage_fires().anim_ids().iter().all(Option::is_none)
         && airstrike_tint == Default::default()
         // Its building's airstrike flag reads `airstrike_link`, empty
         // below.
         && entity.building_art.tint_sample_is_current(
             entities.flashing_at(slot).flashed(),
-            entity.invulnerability.as_ref(),
+            entity.invulnerability(),
             &airstrike_tint,
             false,
         )
         && entities.stage_at(slot).rate() == 0
         && !entities.stage_at(slot).changed()
-        && entity.invulnerability.is_none()
+        && entity.invulnerability().is_none()
         && entity.airstrike_link().is_none()
         && entity.emp_remaining() == 0
         && !entity.needs_warp_ai(status)
-        && !entity.temporal.is_warping_someone()
+        && !entity.temporal().is_warping_someone()
         && !bombs.has_bomb(id)
         && !mission.is_constructing_or_selling()
         && entity.building.pending_c4_detonation.pending().is_none()
@@ -821,16 +821,16 @@ fn building_sleep(
         && entity.spawn_manager().is_none()
         && slave_managers.get(id).is_none()
         && entity.cloak().is_none()
-        && entity.rocking.is_none()
+        && entity.rocking().is_none()
         && entity.passenger_role().occupants().is_empty()
         && entity.passenger_role().passenger_count() == 0
-        && !entity.berserk.is_active()
+        && !entity.berserk().is_active()
         && !status.is_offline()
         && entity.building.tesla_charge.chargers().is_empty()
         && entity.drain.draining_me().is_none()
         && entity.drain.target().is_none()
         && !entity.building.repairing.is_on()
-        && entity.parasite.eater().is_none()
+        && entity.parasite().eater().is_none()
         && entity.pending_entry().is_none()
         && !object_custom_sounds.contains_key(&id)
         && !crate::sim::combat::combat_weapon::is_armed(
@@ -1069,11 +1069,11 @@ pub(crate) fn infantry_sleep_at_slot(
         && entities.ion_blast_lift_pixels_at(slot) == 0
         && entities.flashing_at(slot).frames() == 0
         && entity.emp_remaining() == 0
-        && !entity.temporal.is_warping_someone()
-        && !entity.berserk.is_active()
+        && !entity.temporal().is_warping_someone()
+        && !entity.berserk().is_active()
         && !entities.status_at(slot).is_offline()
         && entity.airstrike_link().is_none()
-        && entity.invulnerability.is_none()
+        && entity.invulnerability().is_none()
         && !object_custom_sounds.contains_key(&id)
         && !extension_ai_acts(entity, health_val, object, rules)
         && (!rules.ares()
@@ -1182,5 +1182,5 @@ fn infantry_rests(
         && entities.stage_at(slot).rests()
         && entity.mission_leaf.foot_idle_entry_latch() == 0
         && entity.pending_entry().is_none()
-        && entity.parasite.eater().is_none()
+        && entity.parasite().eater().is_none()
 }

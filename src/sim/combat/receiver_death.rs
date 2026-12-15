@@ -821,7 +821,7 @@ fn finish_concrete_death(
             .substrate
             .entities
             .get(dead_id)
-            .is_some_and(|entity| entity.sinking.is_active())
+            .is_some_and(|entity| entity.sinking().is_active())
     {
         // Non-Infantry SHP lifetime remains on its existing, VERA-only path.
         // Natively only InfantryClass::ReceiveDamage reads InfDeath; this
@@ -916,7 +916,7 @@ fn finish_concrete_death(
             .substrate
             .entities
             .get(dead_id)
-            .is_some_and(|entity| entity.sinking.is_active())
+            .is_some_and(|entity| entity.sinking().is_active())
     {
         // Unit738493 checks +3CD after Mark(UP), passenger/crew handling and
         // Crashable; a Crashable type its Crash refused is UnInit even when

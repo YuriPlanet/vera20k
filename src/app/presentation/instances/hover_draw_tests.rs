@@ -163,10 +163,9 @@ fn a_robot_crossing_the_shore_draws_its_height_lean_and_shadow_at_one_phase() {
         z: 144,
         ..from
     });
-    robot.rocking = Some(Box::default());
+    robot.set_rocking(Some(crate::sim::rocking::RockingState::default()));
     robot
-        .rocking
-        .as_mut()
+        .rocking_if_stored_mut()
         .unwrap()
         .set_angle_sideways(crate::util::fixed_math::SimFixed::from_num(0.5));
     let current = ObjectRecord::of_test_in_with_hot(
@@ -237,7 +236,7 @@ fn a_rocking_hover_tilts_its_level_facing_matrix_through_the_ground_pose() {
     ] {
         let mut rocking = crate::sim::rocking::RockingState::default();
         rocking.set_angles_native_for_test(angles);
-        hover.rocking = Some(Box::new(rocking));
+        hover.set_rocking(Some(rocking));
         let slope = body_slope(&terrain, &hover, angles);
         let pose = ground_pose_with_angles(&ObjectRecord::of_test(&hover), slope, 0, angles);
         assert_eq!(pose.is_some(), tilted, "{angles:?}");

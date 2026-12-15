@@ -25,7 +25,7 @@ fn an_all_berserk_click_follows_the_best_objects_class() {
             .unwrap();
         sim.entity_mut_for_test(id)
             .unwrap()
-            .berserk
+            .berserk_mut()
             .set_active_for_test(berserk);
         id
     };
@@ -598,7 +598,7 @@ fn represented_infantry_controllability_gates_match_native_hut_clicks() {
         if gates["paralysis_start"].is_number() {
             sim.entity_mut_for_test(engineer)
                 .unwrap()
-                .parasite
+                .parasite_mut()
                 .set_paralysis_for_test(CdTimer::from_raw(
                     gates["paralysis_start"].as_i64().unwrap() as i32,
                     gates["paralysis_duration"].as_i64().unwrap() as i32,

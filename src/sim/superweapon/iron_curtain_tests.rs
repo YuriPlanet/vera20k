@@ -216,7 +216,7 @@ fn waypoint_curtain_calls_existing_infantry_and_organic_receivers_with_null_hous
         assert_eq!(event.receiver_flags.ignore_defenses, ignore_defenses);
         let (entity, core) = sim.entities().get_with_core(id).unwrap();
         assert_eq!(core.health().current(), 0);
-        assert!(entity.invulnerability.is_none());
+        assert!(entity.invulnerability().is_none());
     }
     // The infantryman is a corpse that keeps IsAlive; the dolphin's VERA-only
     // SHP death carries the dying mark.
@@ -273,7 +273,7 @@ fn curtain(sim: &Simulation, id: u64) -> Option<(i32, i32, InvulnKind)> {
     sim.substrate
         .entities
         .get(id)
-        .and_then(|entity| entity.invulnerability.as_ref())
+        .and_then(|entity| entity.invulnerability())
         .map(|state| {
             (
                 state.timer().start_frame(),
@@ -285,7 +285,13 @@ fn curtain(sim: &Simulation, id: u64) -> Option<(i32, i32, InvulnKind)> {
 
 /// The paralysis timer's (start, duration) on `id`.
 fn paralysis(sim: &Simulation, id: u64) -> (i32, i32) {
-    let timer = sim.substrate.entities.get(id).unwrap().parasite.paralysis();
+    let timer = sim
+        .substrate
+        .entities
+        .get(id)
+        .unwrap()
+        .parasite()
+        .paralysis();
     (timer.start_frame(), timer.duration())
 }
 
@@ -597,7 +603,7 @@ fn curtained_infantry_die_and_announce_each_loss() {
     for id in [first, second] {
         let (infantry, infantry_core) = sim.substrate.entities.get_with_core(id).unwrap();
         assert!(infantry_core.status().is_object_alive() && infantry_core.health().current() == 0);
-        assert!(infantry.invulnerability.is_none());
+        assert!(infantry.invulnerability().is_none());
     }
     assert!(!sim.substrate.entities.status(tank).unwrap().is_dying());
     assert!(curtain(&sim, tank).is_some());
@@ -640,15 +646,18 @@ fn iron_curtain_effect_on_organics_selects_kill_invulnerable_or_ignore() {
             match behaviour {
                 "kill" => {
                     assert_eq!(core.health().current(), 0, "{effect}: killed");
-                    assert!(entity.invulnerability.is_none(), "{effect}: not curtained");
+                    assert!(
+                        entity.invulnerability().is_none(),
+                        "{effect}: not curtained"
+                    );
                 }
                 "invulnerable" => {
                     assert!(core.health().current() > 0, "{effect}: survived");
-                    assert!(entity.invulnerability.is_some(), "{effect}: curtained");
+                    assert!(entity.invulnerability().is_some(), "{effect}: curtained");
                 }
                 _ => {
                     assert!(core.health().current() > 0, "ignore: survived");
-                    assert!(entity.invulnerability.is_none(), "ignore: untouched");
+                    assert!(entity.invulnerability().is_none(), "ignore: untouched");
                 }
             }
         }
@@ -682,7 +691,7 @@ fn infantry_curtain_effect_applies_when_organic_is_no() {
         "ignore leaves the infantry alive"
     );
     assert!(
-        entity.invulnerability.is_none(),
+        entity.invulnerability().is_none(),
         "ignore does not curtain it"
     );
 }

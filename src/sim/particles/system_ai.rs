@@ -663,11 +663,11 @@ mod tests {
                     crate::sim::world::UninitContext::new(&rules),
                 ));
                 assert!(
-                    !sim.entities().get(targets[0]).unwrap().berserk.is_active(),
+                    !sim.entities().get(targets[0]).unwrap().berserk().is_active(),
                     "{behavior}: the source house protects its ally from Psychedelic"
                 );
                 assert!(
-                    sim.entities().get(targets[1]).unwrap().berserk.is_active(),
+                    sim.entities().get(targets[1]).unwrap().berserk().is_active(),
                     "{behavior}: the enemy control must reach the same real damage receiver"
                 );
             }

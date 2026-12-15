@@ -2707,7 +2707,7 @@ impl crate::sim::world::ObjectSubstrate {
                 .index_building_slot(owner, slot);
         }
         for entity in self.entities.values() {
-            for (slot, id) in entity.damage_fires.anim_ids().iter().enumerate() {
+            for (slot, id) in entity.damage_fires().anim_ids().iter().enumerate() {
                 if let Some(id) = id {
                     self.anims
                         .get_mut(*id)

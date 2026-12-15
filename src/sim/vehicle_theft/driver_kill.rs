@@ -53,7 +53,7 @@ pub(crate) fn update_ares_driver_killed_mission(
     };
     if !actor.driver_killed()
         || actor_hot.mission().current().known() == Some(MissionType::Harmless)
-        || (actor.category().is_foot() && actor.lift.swap_active())
+        || (actor.category().is_foot() && actor.lift().swap_active())
     {
         return;
     }
@@ -412,7 +412,7 @@ pub(crate) fn ares_can_kill_driver(
         && (kind.airport_bound || !kind.dock.is_empty())
         || status.is_warped_out()
         || crate::sim::superweapon::invulnerability::is_invulnerable(
-            actor.invulnerability.as_ref(),
+            actor.invulnerability(),
             binary_frame,
         )
     {

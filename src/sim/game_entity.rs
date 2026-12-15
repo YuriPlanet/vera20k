@@ -17,20 +17,28 @@
 
 use crate::map::entities::EntityCategory;
 use crate::sim::ammo::TechnoAmmo;
+use crate::sim::anim_class::DamageFires;
 use crate::sim::animation::Animation;
 use crate::sim::cloak_disguise::{CloakRuntime, DisguiseRuntime, StealthAbility};
 use crate::sim::combat::base_defense_response::BaseDefenseResponseState;
-use crate::sim::combat::Health;
+use crate::sim::combat::gattling::GattlingState;
+use crate::sim::combat::parasite::{FootParasite, ParasiteState};
+use crate::sim::combat::{BerserkState, Health};
 use crate::sim::components::{NavigationState, Position};
 use crate::sim::entity_store::HotStatus;
 use crate::sim::intern::InternedId;
+use crate::sim::locomotor_lift::LocomotorLift;
 use crate::sim::mission::{MissionCom, MissionLeafState, MissionType};
+use crate::sim::movement::fly_height::FlightAttitude;
 use crate::sim::movement::locomotor::LocomotorState;
 use crate::sim::movement::tube_movement::LowBridgeTubeMovementState;
 use crate::sim::passenger::PassengerRole;
 use crate::sim::radio::Contacts;
+use crate::sim::rocking::RockingState;
 use crate::sim::superweapon::invulnerability::InvulnerabilityState;
-use crate::util::sparse::Sparse;
+use crate::sim::temporal::TemporalState;
+use crate::sim::world::SinkingState;
+use crate::util::sparse::{Sparse, SparseDefault};
 
 mod attach_effect;
 mod distributed_fire;
@@ -212,8 +220,11 @@ impl crate::util::sparse::SparseDefault for RareEntityLinks {
 ///
 /// Movement reads the position and locomotor together, then navigation
 /// and speed. Keep each group contiguous in the slot array. [`Seldom`]
-/// holds data used on events, and optional controllers share one pointer.
-/// The snapshot uses [`GameEntityWireRef`] independently of field placement.
+/// holds data used on events, and optional controllers and rare states
+/// share one pointer ([`Attachments`]). After the movement groups, fields
+/// go from the widest alignment to the narrowest, so the record carries no
+/// padding between them. The snapshot uses [`GameEntityWireRef`]
+/// independently of field placement.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[repr(C, align(16))]
 pub struct GameEntity {
@@ -241,72 +252,16 @@ pub struct GameEntity {
     /// Live Foot-owned applied speed; survives active locomotor replacement.
     #[serde(default)]
     pub foot_speed: crate::sim::components::FootSpeedState,
+
+    // Eight-byte fields.
     /// Deterministic stable ID — primary key, used for cross-entity references,
     /// replay logs, state hashing, and networking. Never reused.
     stable_id: u64,
-
-    // Firing, action selection and movement gates.
     /// The state this object's turn does not read each step, stored apart.
     pub seldom: Box<Seldom>,
-    /// The object's veterancy: the running accumulator every rank is sampled
-    /// from, and the rank last announced. `combat::veterancy` owns it.
-    #[serde(default)]
-    pub veterancy: crate::sim::combat::veterancy::Veterancy,
-    /// The turret heading, `TechnoClass+0x3A0` (SecondaryFacing), a
-    /// [`FacingClass`] that moves only through its own methods. VERA keeps
-    /// one for a `Turret=yes` unit and every aircraft: construction installs
-    /// it (`world_spawn::construction`) and a Fly order installs it on an
-    /// aircraft built without one ([`Self::ensure_fly_secondary_facing`]).
-    /// A building aims its primary facing (`EntityStore::body_facing`) instead.
-    ///
-    /// [`FacingClass`]: crate::sim::movement::FacingClass
-    pub barrel_facing: Option<crate::sim::movement::FacingClass>,
-    /// Infantry fear/prone runtime. `None` for non-infantry entities.
-    #[serde(default)]
-    pub(crate) infantry: Option<crate::sim::infantry::InfantryRuntime>,
-    /// The parasite fields: the ParasiteClass a dog or drone owns, the eater
-    /// attached to a victim, paralysis ([`parasite`](crate::sim::combat::parasite)).
-    #[serde(default)]
-    pub parasite: crate::sim::combat::parasite::FootParasite,
-    /// Gattling stage, value and report latch (`TechnoClass+0x140`,
-    /// `+0x144`, `+0x4B8`), owned by `combat::gattling`.
-    #[serde(default)]
-    pub gattling: Sparse<crate::sim::combat::gattling::GattlingState>,
-    /// Object-level fall state, shared by Paradrop and DropAsBomb.
-    #[serde(default)]
-    fall: Sparse<ObjectFallState>,
-    /// The Magnetron lift's latches and links (Foot `+0x6AD`/`+0x6AE`,
-    /// Techno `+0x2AC`/`+0x2B0`), a [`LocomotorLift`] that `locomotor_lift`
-    /// owns.
-    ///
-    /// [`LocomotorLift`]: crate::sim::locomotor_lift::LocomotorLift
-    #[serde(default)]
-    pub lift: Sparse<crate::sim::locomotor_lift::LocomotorLift>,
-    /// Category-specific bytes read by Mission readiness and Aircraft policy.
-    pub mission_leaf: MissionLeafState,
-    /// The concrete class (`AbstractClass::What_Am_I`): Unit, Infantry,
-    /// Aircraft or Structure. Fixed at construction.
-    category: EntityCategory,
-    /// Whether this actor uses a VXL/HVA model. Construction and live type
-    /// changes resolve it from the type's effective art ([`Self::is_voxel`]).
-    is_voxel: bool,
-    /// The crash latch (`FootClass+0x425`/`+0x426`), a [`CrashLatch`] that
-    /// `world::crash` owns.
-    #[serde(default)]
-    pub crash: crate::sim::world::CrashLatch,
-
-    // Capabilities, state transitions and infrequent writes.
+    /// Optional controllers, links and rare states, stored apart.
     #[serde(default)]
     attachments: Option<Box<Attachments>>,
-    /// Foot's retained map tunnel byte, cursor and target. DrawIt and radio
-    /// test presence. [`Self::active_tube`] applies the signed movement gate.
-    /// `movement::tube_movement` owns the payload.
-    #[serde(default)]
-    pub low_bridge_tube_state: Option<Box<LowBridgeTubeMovementState>>,
-    /// TemporalClass state (`TechnoClass+0x274` TemporalImUsing and `+0x278`
-    /// TemporalTargetingMe), written only by `temporal`.
-    #[serde(default)]
-    pub temporal: Sparse<crate::sim::temporal::TemporalState>,
     /// Both ends of the tank-bunker reciprocal link, a [`BunkerLinks`] that
     /// `docking::bunker_link` owns.
     ///
@@ -317,54 +272,51 @@ pub struct GameEntity {
     /// and only once written: by a Building, or by an Ares spotlight carrier.
     #[serde(default)]
     pub building: Sparse<BuildingPart>,
-    /// The Building's animation art: its AnimClass slots, their replay
-    /// marks, the damaged-art flag, its StorageClass art, the Stuff flag and
-    /// the Grand_Opening guard. `sim::building_art` owns it. Out of line,
+    /// The Building's animation art: its animation slots, their replay
+    /// marks, the damaged-art flag, its storage art, the Stuff flag and the
+    /// opening-animation guard. `sim::building_art` owns it. Out of line,
     /// and kept only once written, which only a Building does.
     #[serde(default)]
     pub building_art: Sparse<crate::sim::building_art::BuildingArt>,
-    /// The damage-fire transition cache and its eight AnimClass slots
-    /// (`BuildingClass+0x5E8`, `+0x5C8..+0x5E4`), a [`DamageFires`] that
-    /// `sim::anim_class` owns. Out of line, and kept only once written,
-    /// which only a Building does.
-    ///
-    /// [`DamageFires`]: crate::sim::anim_class::DamageFires
-    #[serde(default)]
-    pub(crate) damage_fires: Sparse<crate::sim::anim_class::DamageFires>,
-    /// Optional body-rocking state only. Drive/Ship slope transitions belong
-    /// to their typed locomotor payloads. This defaults to `None` and becomes
-    /// present only when an explicit body-rocking producer activates it.
-    #[serde(default)]
-    pub rocking: Option<Box<crate::sim::rocking::RockingState>>,
     /// The Floating Disc drain link pair ([`credit_income`](crate::sim::credit_income)).
     #[serde(default)]
     pub drain: Sparse<crate::sim::credit_income::Drain>,
-    /// The IronCurtain or ForceShield state: the curtain's timer and its tint
-    /// stage. `None` until the first curtain; `Some` after it, nullifying all
-    /// damage (except healing) while the timer runs ([`is_invulnerable`]).
-    /// Applied by superweapon launch handlers; `superweapon::invulnerability`
-    /// owns it.
+
+    // Four-byte fields.
+    /// The object's veterancy: the running accumulator every rank is sampled
+    /// from, and the rank last announced. `combat::veterancy` owns it.
+    #[serde(default)]
+    pub veterancy: crate::sim::combat::veterancy::Veterancy,
+    /// The turret heading (the secondary facing), a [`FacingClass`] that
+    /// moves only through its own methods. VERA keeps one for a `Turret=yes`
+    /// unit and every aircraft: construction installs it
+    /// (`world_spawn::construction`) and a Fly order installs it on an
+    /// aircraft built without one ([`Self::ensure_fly_secondary_facing`]).
+    /// A building aims its primary facing (`EntityStore::body_facing`) instead.
     ///
-    /// [`is_invulnerable`]: crate::sim::superweapon::invulnerability::is_invulnerable
+    /// [`FacingClass`]: crate::sim::movement::FacingClass
+    pub barrel_facing: Option<crate::sim::movement::FacingClass>,
+    /// Infantry fear/prone runtime. `None` for non-infantry entities.
     #[serde(default)]
-    pub invulnerability: Option<InvulnerabilityState>,
-    /// Techno+2E8, ctor6F2E00 zero, saved70C354. Fly approach writes it;
-    /// landing and Aircraft unload consume it. Independent of body rocking
-    /// and of the active/suspended locomotor. Deterministic fixed radians.
-    #[serde(default)]
-    pub(crate) flight_attitude: crate::sim::movement::fly_height::FlightAttitude,
-    /// Psychedelic/chaos runtime, separate from reversible mind control: a
-    /// [`BerserkState`] that `combat::receiver_health` owns.
-    ///
-    /// [`BerserkState`]: crate::sim::combat::BerserkState
-    #[serde(default)]
-    pub berserk: crate::sim::combat::BerserkState,
+    pub(crate) infantry: Option<crate::sim::infantry::InfantryRuntime>,
+    /// Category-specific bytes read by Mission readiness and Aircraft policy.
+    pub mission_leaf: MissionLeafState,
+
+    // Two-byte fields.
     /// Infantry sprite animation state (sequence + frame + timing).
     pub animation: Option<Animation>,
-    /// Techno+3CD/+3CE retained sinking lifetime and prior Foot AI sound edge.
-    /// `world::sinking` owns mutations; this is independent of crash +425/+426.
+    /// The crash latch and its sound edge, a [`CrashLatch`] that
+    /// `world::crash` owns.
     #[serde(default)]
-    pub sinking: crate::sim::world::SinkingState,
+    pub crash: crate::sim::world::CrashLatch,
+
+    // One-byte fields.
+    /// The concrete class: Unit, Infantry, Aircraft or Structure. Fixed at
+    /// construction.
+    category: EntityCategory,
+    /// Whether this actor uses a VXL/HVA model. Construction and live type
+    /// changes resolve it from the type's effective art ([`Self::is_voxel`]).
+    is_voxel: bool,
     /// A moving unit can retain its current target and check its range
     /// on each turn when Phobos enables KeepTargetOnMove.
     #[serde(default)]
@@ -384,9 +336,18 @@ pub struct GameEntity {
     names_unread: NamesUnread,
 }
 
-/// Optional controllers and links. Unlinked actors need only a null
-/// pointer, including after a save is loaded. Each field retains its
-/// own writer. The snapshot adapter emits the historical field order.
+/// The parasite record of an object nothing has linked: no class, no eater,
+/// no launch lock and a zeroed paralysis clock.
+static UNLINKED_PARASITE: FootParasite = FootParasite::UNLINKED;
+
+/// The flight attitude of an object that has never pitched.
+static LEVEL_FLIGHT: FlightAttitude = FlightAttitude::LEVEL;
+
+/// Optional controllers, links and rare states. An object that has none of
+/// them needs only a null pointer, including after a save is loaded, and
+/// reads each one's default through [`GameEntity`]'s accessors. Each field
+/// retains its own writer, and a writer that leaves a default unchanged
+/// allocates nothing. The snapshot adapter emits the historical field order.
 #[derive(Debug, Default, Clone, serde::Serialize, serde::Deserialize)]
 struct Attachments {
     /// Techno+504 and Ares held sparkle. One private counter owner; stock
@@ -424,6 +385,63 @@ struct Attachments {
     /// `ObjectSubstrate::spawn_managers` owns the authoritative record.
     #[serde(skip)]
     spawn_manager: Option<Box<crate::sim::spawn_manager::SpawnManagerState>>,
+    /// The parasite fields: the class a dog, drone or squid owns, the eater
+    /// attached to a victim, the launch lock, the reselect memo and the
+    /// paralysis clock ([`parasite`](crate::sim::combat::parasite)).
+    #[serde(default)]
+    parasite: FootParasite,
+    /// The Iron Curtain or Force Shield state: the curtain's timer and its
+    /// tint stage. `None` until the first curtain; `Some` after it,
+    /// nullifying all damage (except healing) while the timer runs
+    /// ([`is_invulnerable`]). Applied by superweapon launch handlers;
+    /// `superweapon::invulnerability` owns it.
+    ///
+    /// [`is_invulnerable`]: crate::sim::superweapon::invulnerability::is_invulnerable
+    #[serde(default)]
+    invulnerability: Option<InvulnerabilityState>,
+    /// Psychedelic/chaos runtime, separate from reversible mind control: a
+    /// [`BerserkState`] that `combat::receiver_health` owns.
+    #[serde(default)]
+    berserk: BerserkState,
+    /// The approach pitch: zero at construction, written by the Fly approach
+    /// and consumed by landing and Aircraft unload. Independent of body
+    /// rocking and of the active or suspended locomotor.
+    #[serde(default)]
+    flight_attitude: FlightAttitude,
+    /// The retained sinking lifetime and the sound edge the previous turn
+    /// saw. `world::sinking` owns its changes; it is independent of the
+    /// crash latch.
+    #[serde(default)]
+    sinking: SinkingState,
+    /// Object-level fall state, shared by Paradrop and DropAsBomb.
+    #[serde(default)]
+    fall: Sparse<ObjectFallState>,
+    /// The Magnetron lift's latches and links, a [`LocomotorLift`] that
+    /// `locomotor_lift` owns.
+    #[serde(default)]
+    lift: Sparse<LocomotorLift>,
+    /// Gattling stage, value and report latch, owned by `combat::gattling`.
+    #[serde(default)]
+    gattling: Sparse<GattlingState>,
+    /// The retained map tunnel byte, cursor and target. Drawing and radio
+    /// test presence. [`GameEntity::active_tube`] applies the signed
+    /// movement gate. `movement::tube_movement` owns the payload.
+    #[serde(default)]
+    low_bridge_tube_state: Option<Box<LowBridgeTubeMovementState>>,
+    /// The chrono weapon's link and the erase chain aimed at this object,
+    /// written only by `temporal`.
+    #[serde(default)]
+    temporal: Sparse<TemporalState>,
+    /// The damage-fire transition cache and its eight animation slots, a
+    /// [`DamageFires`] that `sim::anim_class` owns. Kept only once written,
+    /// which only a Building does.
+    #[serde(default)]
+    damage_fires: Sparse<DamageFires>,
+    /// Optional body-rocking state only. Drive/Ship slope transitions belong
+    /// to their typed locomotor payloads. This defaults to `None` and becomes
+    /// present only when an explicit body-rocking producer activates it.
+    #[serde(default)]
+    rocking: Option<Box<RockingState>>,
 }
 
 impl GameEntity {
@@ -437,6 +455,361 @@ impl GameEntity {
     #[inline]
     fn attachments_mut(&mut self) -> &mut Attachments {
         self.attachments.get_or_insert_default()
+    }
+}
+
+/// The rare states kept in [`Attachments`]. A reader gets the default
+/// without allocating when the object has no attachments. `*_mut` creates
+/// the storage for a writer that may leave a value other than the default;
+/// `*_if_stored_mut` lends it only once it exists, for a writer that leaves
+/// the default unchanged (a clear, a stop or a count-down).
+impl GameEntity {
+    /// The parasite fields ([`parasite`](crate::sim::combat::parasite)).
+    #[inline]
+    pub fn parasite(&self) -> &FootParasite {
+        match self.attachments.as_deref() {
+            Some(fields) => &fields.parasite,
+            None => &UNLINKED_PARASITE,
+        }
+    }
+
+    #[inline]
+    pub fn parasite_mut(&mut self) -> &mut FootParasite {
+        &mut self.attachments_mut().parasite
+    }
+
+    #[inline]
+    pub fn parasite_if_stored_mut(&mut self) -> Option<&mut FootParasite> {
+        self.attachments.as_deref_mut().map(|fields| &mut fields.parasite)
+    }
+
+    /// The class this object owns as a parasite, if any. An object without
+    /// attachments owns none, so this never allocates.
+    #[inline]
+    pub fn parasite_class_mut(&mut self) -> Option<&mut ParasiteState> {
+        self.parasite_if_stored_mut()?.class_mut()
+    }
+
+    /// The curtain state ([`is_invulnerable`]).
+    ///
+    /// [`is_invulnerable`]: crate::sim::superweapon::invulnerability::is_invulnerable
+    #[inline]
+    pub fn invulnerability(&self) -> Option<&InvulnerabilityState> {
+        self.attachments.as_deref()?.invulnerability.as_ref()
+    }
+
+    #[inline]
+    pub fn invulnerability_mut(&mut self) -> Option<&mut InvulnerabilityState> {
+        self.attachments.as_deref_mut()?.invulnerability.as_mut()
+    }
+
+    /// Install or remove the curtain state. Removing it from an object
+    /// without attachments allocates nothing.
+    pub fn set_invulnerability(&mut self, state: Option<InvulnerabilityState>) {
+        if state.is_some() || self.attachments.is_some() {
+            self.attachments_mut().invulnerability = state;
+        }
+    }
+
+    /// The curtain slot itself, for a writer that installs a state in it.
+    pub(crate) fn invulnerability_slot_mut(&mut self) -> &mut Option<InvulnerabilityState> {
+        &mut self.attachments_mut().invulnerability
+    }
+
+    /// The berserk status and countdown.
+    #[inline]
+    pub fn berserk(&self) -> BerserkState {
+        self.attachments
+            .as_deref()
+            .map_or(BerserkState::CALM, |fields| fields.berserk)
+    }
+
+    #[inline]
+    pub fn berserk_mut(&mut self) -> &mut BerserkState {
+        &mut self.attachments_mut().berserk
+    }
+
+    #[inline]
+    pub fn berserk_if_stored_mut(&mut self) -> Option<&mut BerserkState> {
+        self.attachments.as_deref_mut().map(|fields| &mut fields.berserk)
+    }
+
+    /// The approach pitch.
+    #[inline]
+    pub(crate) fn flight_attitude(&self) -> &FlightAttitude {
+        match self.attachments.as_deref() {
+            Some(fields) => &fields.flight_attitude,
+            None => &LEVEL_FLIGHT,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn flight_attitude_mut(&mut self) -> &mut FlightAttitude {
+        &mut self.attachments_mut().flight_attitude
+    }
+
+    #[inline]
+    pub(crate) fn flight_attitude_if_stored_mut(&mut self) -> Option<&mut FlightAttitude> {
+        self.attachments
+            .as_deref_mut()
+            .map(|fields| &mut fields.flight_attitude)
+    }
+
+    /// The sinking lifetime and its sound edge.
+    #[inline]
+    pub fn sinking(&self) -> SinkingState {
+        self.attachments
+            .as_deref()
+            .map_or(SinkingState::AFLOAT, |fields| fields.sinking)
+    }
+
+    #[inline]
+    pub fn sinking_mut(&mut self) -> &mut SinkingState {
+        &mut self.attachments_mut().sinking
+    }
+
+    #[inline]
+    pub fn sinking_if_stored_mut(&mut self) -> Option<&mut SinkingState> {
+        self.attachments.as_deref_mut().map(|fields| &mut fields.sinking)
+    }
+
+    /// The object-level fall state.
+    #[inline]
+    fn fall(&self) -> &ObjectFallState {
+        match self.attachments.as_deref() {
+            Some(fields) => &*fields.fall,
+            None => ObjectFallState::sparse_default(),
+        }
+    }
+
+    #[inline]
+    fn fall_mut(&mut self) -> &mut ObjectFallState {
+        &mut *self.attachments_mut().fall
+    }
+
+    /// The Magnetron lift's latches and links.
+    #[inline]
+    pub fn lift(&self) -> &LocomotorLift {
+        match self.attachments.as_deref() {
+            Some(fields) => &*fields.lift,
+            None => LocomotorLift::sparse_default(),
+        }
+    }
+
+    #[inline]
+    pub fn lift_is_stored(&self) -> bool {
+        self.attachments
+            .as_deref()
+            .is_some_and(|fields| fields.lift.is_stored())
+    }
+
+    #[inline]
+    pub fn lift_mut(&mut self) -> &mut LocomotorLift {
+        &mut *self.attachments_mut().lift
+    }
+
+    #[inline]
+    pub fn lift_if_stored_mut(&mut self) -> Option<&mut LocomotorLift> {
+        let fields = self.attachments.as_deref_mut()?;
+        if fields.lift.is_stored() {
+            Some(&mut *fields.lift)
+        } else {
+            None
+        }
+    }
+
+    /// The Gattling stage, value and report latch.
+    #[inline]
+    pub fn gattling(&self) -> &GattlingState {
+        match self.attachments.as_deref() {
+            Some(fields) => &*fields.gattling,
+            None => GattlingState::sparse_default(),
+        }
+    }
+
+    #[inline]
+    pub fn gattling_is_stored(&self) -> bool {
+        self.attachments
+            .as_deref()
+            .is_some_and(|fields| fields.gattling.is_stored())
+    }
+
+    #[inline]
+    pub fn gattling_mut(&mut self) -> &mut GattlingState {
+        &mut *self.attachments_mut().gattling
+    }
+
+    #[inline]
+    pub fn gattling_if_stored_mut(&mut self) -> Option<&mut GattlingState> {
+        let fields = self.attachments.as_deref_mut()?;
+        if fields.gattling.is_stored() {
+            Some(&mut *fields.gattling)
+        } else {
+            None
+        }
+    }
+
+    /// Store the Gattling state, in place once it has storage. The default
+    /// stores nothing, and frees any storage the state had.
+    pub fn set_gattling(&mut self, state: GattlingState) {
+        let default = state == *GattlingState::sparse_default();
+        if !default && let Some(stored) = self.gattling_if_stored_mut() {
+            *stored = state;
+        } else if self.attachments.is_some() || !default {
+            self.attachments_mut().gattling = Sparse::from_value(state);
+        }
+    }
+
+    /// The retained tunnel state, while the object is in a tunnel.
+    #[inline]
+    pub fn low_bridge_tube_state(&self) -> Option<&LowBridgeTubeMovementState> {
+        self.attachments.as_deref()?.low_bridge_tube_state.as_deref()
+    }
+
+    #[inline]
+    pub fn low_bridge_tube_state_mut(&mut self) -> Option<&mut LowBridgeTubeMovementState> {
+        self.attachments
+            .as_deref_mut()?
+            .low_bridge_tube_state
+            .as_deref_mut()
+    }
+
+    /// Enter or leave a tunnel. Leaving one without attachments allocates
+    /// nothing.
+    pub fn set_low_bridge_tube_state(&mut self, state: Option<LowBridgeTubeMovementState>) {
+        match state {
+            Some(state) => {
+                self.attachments_mut().low_bridge_tube_state = Some(Box::new(state));
+            }
+            None => {
+                self.take_low_bridge_tube_state();
+            }
+        }
+    }
+
+    pub fn take_low_bridge_tube_state(&mut self) -> Option<LowBridgeTubeMovementState> {
+        self.attachments
+            .as_deref_mut()?
+            .low_bridge_tube_state
+            .take()
+            .map(|state| *state)
+    }
+
+    /// The chrono weapon's link and the erase chain aimed at this object.
+    #[inline]
+    pub fn temporal(&self) -> &TemporalState {
+        match self.attachments.as_deref() {
+            Some(fields) => &*fields.temporal,
+            None => TemporalState::sparse_default(),
+        }
+    }
+
+    #[inline]
+    pub fn temporal_is_stored(&self) -> bool {
+        self.attachments
+            .as_deref()
+            .is_some_and(|fields| fields.temporal.is_stored())
+    }
+
+    #[inline]
+    pub fn temporal_mut(&mut self) -> &mut TemporalState {
+        &mut *self.attachments_mut().temporal
+    }
+
+    #[inline]
+    pub fn temporal_if_stored_mut(&mut self) -> Option<&mut TemporalState> {
+        let fields = self.attachments.as_deref_mut()?;
+        if fields.temporal.is_stored() {
+            Some(&mut *fields.temporal)
+        } else {
+            None
+        }
+    }
+
+    /// Store the temporal state. The default stores nothing, and frees any
+    /// storage the state had.
+    pub fn set_temporal(&mut self, state: TemporalState) {
+        if self.attachments.is_some() || state != *TemporalState::sparse_default() {
+            self.attachments_mut().temporal = Sparse::from_value(state);
+        }
+    }
+
+    /// The damage-fire transition cache and its animation slots.
+    #[inline]
+    pub(crate) fn damage_fires(&self) -> &DamageFires {
+        match self.attachments.as_deref() {
+            Some(fields) => &*fields.damage_fires,
+            None => DamageFires::sparse_default(),
+        }
+    }
+
+    #[inline]
+    pub(crate) fn damage_fires_is_stored(&self) -> bool {
+        self.attachments
+            .as_deref()
+            .is_some_and(|fields| fields.damage_fires.is_stored())
+    }
+
+    #[inline]
+    pub(crate) fn damage_fires_mut(&mut self) -> &mut DamageFires {
+        &mut *self.attachments_mut().damage_fires
+    }
+
+    /// The body-rocking state, once a producer has created it.
+    #[inline]
+    pub fn rocking(&self) -> Option<&RockingState> {
+        self.attachments.as_deref()?.rocking.as_deref()
+    }
+
+    /// The body-rocking state, created at its native zero on the first
+    /// producer's write.
+    #[inline]
+    pub(crate) fn rocking_mut(&mut self) -> &mut RockingState {
+        self.attachments_mut()
+            .rocking
+            .get_or_insert_with(Box::default)
+    }
+
+    #[inline]
+    pub fn rocking_if_stored_mut(&mut self) -> Option<&mut RockingState> {
+        self.attachments.as_deref_mut()?.rocking.as_deref_mut()
+    }
+
+    /// Install or remove the body-rocking state. Removing it from an object
+    /// without attachments allocates nothing.
+    pub fn set_rocking(&mut self, state: Option<RockingState>) {
+        match state {
+            Some(state) => self.attachments_mut().rocking = Some(Box::new(state)),
+            None => {
+                self.take_rocking();
+            }
+        }
+    }
+
+    pub fn take_rocking(&mut self) -> Option<RockingState> {
+        self.attachments
+            .as_deref_mut()?
+            .rocking
+            .take()
+            .map(|state| *state)
+    }
+
+    /// Lend the rocking slot to a writer that may create the state. The slot
+    /// is taken out and put back, so a writer that declines leaves an object
+    /// without attachments as it was.
+    pub(crate) fn with_rocking_slot<R>(
+        &mut self,
+        write: impl FnOnce(&mut Option<Box<RockingState>>) -> R,
+    ) -> R {
+        let mut slot = self
+            .attachments
+            .as_deref_mut()
+            .and_then(|fields| fields.rocking.take());
+        let result = write(&mut slot);
+        if slot.is_some() || self.attachments.is_some() {
+            self.attachments_mut().rocking = slot;
+        }
+        result
     }
 }
 
@@ -2570,11 +2943,8 @@ impl GameEntity {
             locomotor: None,
             navigation: NavigationState::at_frame(construction_frame),
             foot_speed: crate::sim::components::FootSpeedState::default(),
-            flight_attitude: Default::default(),
-            lift: Default::default(),
             keep_target_on_move: false,
             barrel_facing: None,
-            gattling: Default::default(),
             building: {
                 let mut building = Sparse::<BuildingPart>::default();
                 if category == EntityCategory::Structure {
@@ -2584,27 +2954,21 @@ impl GameEntity {
             },
             building_art: Default::default(),
             unit_delivery_no_base: false,
-            damage_fires: Default::default(),
             animation: None,
             stealth_ability: StealthAbility::default(),
-            low_bridge_tube_state: None,
-            fall: Sparse::default(),
-            invulnerability: None,
-            temporal: Default::default(),
-            berserk: Default::default(),
             crash: crate::sim::world::CrashLatch::default(),
-            sinking: crate::sim::world::SinkingState::default(),
             bunker: Default::default(),
             infantry: if category == EntityCategory::Infantry {
                 Some(crate::sim::infantry::InfantryRuntime::new())
             } else {
                 None
             },
-            rocking: None,
             mission_leaf: MissionLeafState::constructed(category, construction_frame as i32),
             drain: Sparse::default(),
-            parasite: crate::sim::combat::parasite::FootParasite::new(construction_frame),
             names_unread: NamesUnread::default(),
+            // A new object holds every rare state at its default. Its
+            // paralysis clock is zeroed rather than anchored at this frame:
+            // a zero-length clock has no time left, whatever its anchor.
             attachments: None,
             seldom: Box::new(Seldom {
                 tracking_facts: Default::default(),
@@ -2821,49 +3185,51 @@ impl GameEntity {
     /// (`0x005F5940`) raises it at `0x005F5965`, and `ObjectClass::AI`
     /// clears it when the fall grounds (`0x005F3F86`).
     pub fn is_falling_down(&self) -> bool {
-        self.fall.falling()
+        self.fall().falling()
     }
 
     pub fn was_dropped_as_bomb(&self) -> bool {
-        self.fall.dropped_as_bomb()
+        self.fall().dropped_as_bomb()
     }
 
     /// Phobos `TechnoExt::OnParachuted`. The landing hook reads and clears it.
     pub(crate) fn on_parachuted(&self) -> bool {
-        self.fall.on_parachuted()
+        self.fall().on_parachuted()
     }
 
     pub(crate) fn mark_on_parachuted(&mut self) {
-        self.fall.mark_on_parachuted();
+        self.fall_mut().mark_on_parachuted();
     }
 
     pub(crate) fn take_on_parachuted(&mut self) -> bool {
-        self.fall.take_on_parachuted()
+        self.on_parachuted() && self.fall_mut().take_on_parachuted()
     }
 
     pub(crate) fn clear_dropped_as_bomb(&mut self) {
-        self.fall.clear_bomb();
+        if self.fall().dropped_as_bomb() {
+            self.fall_mut().clear_bomb();
+        }
     }
 
     pub(crate) fn fall_rate(&self) -> i32 {
-        self.fall.rate()
+        self.fall().rate()
     }
 
     /// Object+84: the retained attached-Anim flag consumed by ObjectAI5F3FB2.
     pub(crate) fn is_parachuted(&self) -> bool {
-        self.fall.parachuted()
+        self.fall().parachuted()
     }
 
     pub(crate) fn set_attached_anim_flag(&mut self, attached: bool) {
-        if self.fall.parachuted() != attached {
-            self.fall.set_attached_anim_flag(attached);
+        if self.fall().parachuted() != attached {
+            self.fall_mut().set_attached_anim_flag(attached);
         }
     }
 
     /// Object+88, the held canopy identity published by Paradrop5F5AF1.
     /// Presentation reads this identity with the object's other frame facts.
     pub fn parachute_animation(&self) -> Option<u64> {
-        self.fall.parachute_animation()
+        self.fall().parachute_animation()
     }
 
     /// Paradrop5F5AF1 publishes the new canopy at Object+88, through
@@ -2873,19 +3239,19 @@ impl GameEntity {
         animation: u64,
         _: crate::sim::entity_store::AnimHolderAuthority,
     ) {
-        self.fall.set_parachute_animation(Some(animation));
+        self.fall_mut().set_parachute_animation(Some(animation));
     }
 
     /// Paradrop without a constructed canopy leaves Object+88 empty.
     pub(crate) fn clear_parachute_animation(&mut self) {
-        if self.fall.parachute_animation().is_some() {
-            self.fall.set_parachute_animation(None);
+        if self.fall().parachute_animation().is_some() {
+            self.fall_mut().set_parachute_animation(None);
         }
     }
 
     pub(crate) fn parachute_animation_expired(&mut self, animation: u64) {
-        if self.fall.parachute_animation() == Some(animation) {
-            self.fall.parachute_animation_expired(animation);
+        if self.fall().parachute_animation() == Some(animation) {
+            self.fall_mut().parachute_animation_expired(animation);
         }
     }
 
@@ -2923,7 +3289,7 @@ impl GameEntity {
         [
             self.parachute_animation(),
             self.emp_sparkle(),
-            self.parasite.class().and_then(|class| class.grapple_anim()),
+            self.parasite().class().and_then(|class| class.grapple_anim()),
         ]
         .into_iter()
         .flatten()
@@ -2945,49 +3311,49 @@ impl GameEntity {
     /// preserves the rate retained from any preceding fall.
     pub(crate) fn begin_parachute_fall(&mut self, z: i32) {
         self.position.put_z(z);
-        self.fall.begin_fall();
+        self.fall_mut().begin_fall();
     }
 
     /// DropAsBomb5F416A/71 writes neither Location nor FallRate nor +84.
     pub fn begin_bomb_fall(&mut self) {
-        self.fall.begin_bomb();
+        self.fall_mut().begin_bomb();
     }
 
     /// Phobos `FootExt::UpdateTypeData` (`Ext/Foot/Body.cpp:770`) sets
     /// `IsFallingDown` alone for an in-air non-jumpjet type change.
     pub(crate) fn begin_free_fall(&mut self) {
-        self.fall.begin_fall();
+        self.fall_mut().begin_fall();
     }
 
     /// An `IsBomb` Foot's paradrop lands as a bomb (Ares 3.0 10047C60, hook
     /// 0x5F5ADD).
     pub(crate) fn mark_parachuted_bomb(&mut self) {
-        self.fall.mark_bomb();
+        self.fall_mut().mark_bomb();
     }
 
     /// CanMakeStuffUp drops a high paradropped infantryman as a bomb with
     /// FallRate 0 (Ares 3.0 100680F0, hook 0x55AFB3).
     pub(crate) fn drop_parachute_as_bomb(&mut self) {
-        self.fall.drop_parachute_as_bomb();
+        self.fall_mut().drop_parachute_as_bomb();
     }
 
     pub fn finish_fall(&mut self) {
-        if self.fall.falling() {
-            self.fall.finish();
+        if self.fall().falling() {
+            self.fall_mut().finish();
         }
     }
 
     /// FootClass::AI's +8D/+8E edge; true as a DropAsBomb fall starts.
     pub(crate) fn observe_falling_edge(&mut self) -> bool {
-        if !self.fall.falling_edge_pending() {
+        if !self.fall().falling_edge_pending() {
             return false;
         }
-        self.fall.observe_falling_edge()
+        self.fall_mut().observe_falling_edge()
     }
 
     /// Whether [`Self::observe_falling_edge`] changes the edge byte.
     pub(crate) fn falling_edge_pending(&self) -> bool {
-        self.fall.falling_edge_pending()
+        self.fall().falling_edge_pending()
     }
 
     /// ObjectAI5F3FBC..3FFA updates even the grounding frame's rate. When
@@ -3006,25 +3372,25 @@ impl GameEntity {
         ares_form: bool,
     ) {
         if ares && let Some(object) = object {
-            self.fall.advance_techno_rate(
+            self.fall_mut().advance_techno_rate(
                 object.techno_combat().fall_rate(),
                 [parachute_cap, free_fall_cap],
             );
             return;
         }
-        self.fall
+        self.fall_mut()
             .advance_rate(parachute_cap, free_fall_cap, ares_form);
     }
 
     /// Put a fixture into a fall where it is, with a FallRate of 0.
     #[cfg(any(test, feature = "test-support"))]
     pub fn set_falling_down_for_test(&mut self, falling: bool) {
-        self.fall.set_falling_for_test(falling);
+        self.fall_mut().set_falling_for_test(falling);
     }
 
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn set_fall_rate_for_test(&mut self, rate: i32) {
-        self.fall.set_rate_for_test(rate);
+        self.fall_mut().set_rate_for_test(rate);
     }
 
     /// Mark a live RadioClass-style contact with another entity.
@@ -3717,7 +4083,7 @@ impl GameEntity {
         slowdown: i32,
         angle: crate::util::fixed_math::SimFixed,
     ) {
-        self.flight_attitude.approach(distance, slowdown, angle);
+        self.flight_attitude_mut().approach(distance, slowdown, angle);
     }
 
     pub fn install_infantry_for_test(

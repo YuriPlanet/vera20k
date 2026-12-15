@@ -482,8 +482,13 @@ impl Simulation {
                 self.substrate.restore_move_sound_state_after_load(id);
                 // ParasiteClass Load6295DB..6295F3 leaves a bite due and
                 // drops suppression on a stock player load.
-                if let Some(entity) = self.substrate.entities.get_mut(id) {
-                    entity.parasite.restart_timers_after_load(frame);
+                if let Some(parasite) = self
+                    .substrate
+                    .entities
+                    .get_mut(id)
+                    .and_then(|entity| entity.parasite_if_stored_mut())
+                {
+                    parasite.restart_timers_after_load(frame);
                 }
             }
         }

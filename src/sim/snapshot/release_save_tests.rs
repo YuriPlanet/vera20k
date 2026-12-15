@@ -432,13 +432,13 @@ fn resume_and_save_again(release: &str, layout: u32, mode: ScenarioGameMode) {
                 .iter_sorted()
                 .find(|(_, entity)| sim.interner().resolve(entity.type_ref()) == "APC")
                 .unwrap();
-            let head = tank.temporal.chain_head().expect("the saved erase head");
+            let head = tank.temporal().chain_head().expect("the saved erase head");
             let firer = sim.entities().get(head).expect("the saved shooter");
             let status = sim.entities().status(tank_id).unwrap();
             assert!(!status.is_warped_out() && !tank.ai_frozen(status));
-            assert_eq!(firer.temporal.warp_target(), Some(tank_id));
+            assert_eq!(firer.temporal().warp_target(), Some(tank_id));
             assert_eq!(
-                firer.temporal.warp_remaining(),
+                firer.temporal().warp_remaining(),
                 Some(if sim.session().tick() == 91 {
                     1000
                 } else {

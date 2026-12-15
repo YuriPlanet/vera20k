@@ -156,7 +156,7 @@ impl Simulation {
             self.map.resolved_terrain.as_ref(),
             Some((rules, &self.interner)),
         ) || crate::sim::superweapon::invulnerability::is_invulnerable(
-            actor.invulnerability.as_ref(),
+            actor.invulnerability(),
             self.session.binary_frame(),
         ) || actor.chrono_warp_latch()
             || status.is_warped_out()
@@ -1374,7 +1374,7 @@ fn chrono_walk_tail(
                 hot.status().is_object_alive()
                     && !hot.status().in_limbo()
                     && hot.health().current() > 0
-                    && !entity.sinking.is_active()
+                    && !entity.sinking().is_active()
             })
     {
         return true;
@@ -1429,7 +1429,7 @@ fn ares_chrono_make_room(
                 Some(other),
                 entity.category() == EntityCategory::Infantry,
                 crate::sim::superweapon::invulnerability::is_invulnerable(
-                    entity.invulnerability.as_ref(),
+                    entity.invulnerability(),
                     frame,
                 ) || !crushable,
                 foot(entity.category()),
@@ -1484,10 +1484,8 @@ fn chrono_telefrag(
     let Some((entity, status)) = entities.get_with_status(other) else {
         return;
     };
-    let iron_curtained = crate::sim::superweapon::invulnerability::is_invulnerable(
-        entity.invulnerability.as_ref(),
-        frame,
-    );
+    let iron_curtained =
+        crate::sim::superweapon::invulnerability::is_invulnerable(entity.invulnerability(), frame);
     if !iron_curtained && entity.category() == EntityCategory::Infantry && owner_infantry {
         let at = super::ground_pose::object_get_coords(entity, status.on_bridge(), terrain);
         if at == coord {
@@ -1671,7 +1669,7 @@ impl Simulation {
                     && !(rules.ares() && other == id)
                     && self.substrate.entities.get(other).is_some_and(|entity| {
                         crate::sim::superweapon::invulnerability::is_invulnerable(
-                            entity.invulnerability.as_ref(),
+                            entity.invulnerability(),
                             frame,
                         )
                     })

@@ -50,7 +50,7 @@ fn retail_berserk_infantry_ctrl_ground_shows_no_move() {
         .unwrap();
     sim.entity_mut_for_test(gi)
         .unwrap()
-        .berserk
+        .berserk_mut()
         .set_active_for_test(true);
     let selected = [gi];
     let query = ActionQuery {
@@ -212,7 +212,7 @@ fn retail_ctrl_alt_over_shroud_is_a_move_for_a_foot() {
     // A berserk tank answers 0 before the rung (`0x00700609`): the arrow.
     sim.entity_mut_for_test(tank)
         .unwrap()
-        .berserk
+        .berserk_mut()
         .set_active_for_test(true);
     assert!(!guards(&sim, (10, 10)));
     assert_eq!(cursor(&sim, (10, 10)), Some(CursorId::Default));

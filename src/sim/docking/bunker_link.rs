@@ -154,7 +154,7 @@ pub fn can_auto_deploy_here(
     let Some(obj) = interner.object_type(unit.type_ref(), rules) else {
         return false;
     };
-    if !obj.bunkerable || unit.parasite.eater().is_some() {
+    if !obj.bunkerable || unit.parasite().eater().is_some() {
         return false;
     }
     if rules.phobos() {
@@ -1698,7 +1698,7 @@ mod tests {
                     .entities
                     .get_mut(id)
                     .unwrap()
-                    .parasite
+                    .parasite_mut()
                     .set_eater_for_test(Some(99));
             }
             assert_eq!(
@@ -1773,7 +1773,7 @@ mod tests {
             .entities
             .get_mut(1)
             .unwrap()
-            .parasite
+            .parasite_mut()
             .set_eater_for_test(Some(99));
         assert!(
             !can_auto_deploy_here(&sim.substrate.entities, &sim.interner, 1, &rules),
@@ -2657,7 +2657,7 @@ mod tests {
                 None,
                 &mut FrameEffects::default(),
             );
-            let held = sim.substrate.entities.get(4).unwrap().lift.target();
+            let held = sim.substrate.entities.get(4).unwrap().lift().target();
             if fix {
                 assert_eq!(held, None, "on: the bunkered tank is not lifted");
                 assert_eq!(

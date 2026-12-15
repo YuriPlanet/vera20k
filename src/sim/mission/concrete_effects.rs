@@ -842,7 +842,7 @@ pub fn assign_target_commits(
             if let Some((target, core)) = entities.get_with_core(id) {
                 core.status().is_object_alive()
                     && core.health().current() != 0
-                    && !target.sinking.is_active()
+                    && !target.sinking().is_active()
                     && !(target.category() == crate::map::entities::EntityCategory::Infantry
                         && target.mission_leaf.as_infantry().is_some_and(|leaf| {
                             crate::sim::movement::infantry_action::in_death_sequence(leaf.doing())
@@ -887,7 +887,7 @@ pub(crate) fn assign_target_stored(
         && object.category() != crate::map::entities::EntityCategory::Structure
         && let Some(bunker) = object.bunker.link().installed_in()
         && let Some(actor) = entities.get(receiver)
-        && (actor.temporal.has_link()
+        && (actor.temporal().has_link()
             || types.is_some_and(|(rules, interner)| {
                 interner
                     .object_type_in_category(actor.type_ref(), actor.category().into(), rules)

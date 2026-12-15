@@ -2602,7 +2602,7 @@ fn foot_search_key(
         radio_contacts: (!infantry).then(|| ContactsKey::of(&actor.seldom.radio_contacts)),
         tethered: infantry && actor.seldom.tether.partner().is_some(),
         slave_owner: actor.seldom.slave.owner().filter(|_| infantry),
-        parasite_victim: actor.parasite.class().and_then(|state| state.victim()),
+        parasite_victim: actor.parasite().class().and_then(|state| state.victim()),
         current_weapon: (entry.turret_count > 0).then(|| actor.current_weapon_number()),
         terrain_weapon: (!infantry).then(|| {
             combat_weapon::what_weapon_should_i_use(

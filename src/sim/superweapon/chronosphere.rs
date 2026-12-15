@@ -507,9 +507,9 @@ fn warp_object(
     {
         return;
     }
-    if let Some(eater) = entity.parasite.eater()
+    if let Some(eater) = entity.parasite().eater()
         && sim.substrate.entities.get(eater).is_some_and(|eater| {
-            eater.parasite.class().is_some()
+            eater.parasite().class().is_some()
                 && sim
                     .object_type(eater.type_ref(), rules)
                     .is_some_and(|object| object.naval)
@@ -561,10 +561,8 @@ fn warp_object(
     let Some((entity, status)) = sim.substrate.entities.get_with_status(id) else {
         return;
     };
-    if crate::sim::superweapon::invulnerability::is_invulnerable(
-        entity.invulnerability.as_ref(),
-        frame,
-    ) || entity.chrono_warp_latch()
+    if crate::sim::superweapon::invulnerability::is_invulnerable(entity.invulnerability(), frame)
+        || entity.chrono_warp_latch()
         || status.is_warped_out()
         || entity.is_warping_in()
         || on_factory
@@ -1199,7 +1197,7 @@ fn ares_chronoport(
         || entity.is_warping_in()
         || !warpable && !chrono.affect_unwarpable
         || crate::sim::superweapon::invulnerability::is_invulnerable(
-            entity.invulnerability.as_ref(),
+            entity.invulnerability(),
             frame,
         ) && !chrono.affect_iron_curtain
     {
@@ -1247,12 +1245,12 @@ fn ares_chronoport(
             .substrate
             .entities
             .get(id)
-            .and_then(|entity| entity.parasite.eater())
+            .and_then(|entity| entity.parasite().eater())
         && sim
             .substrate
             .entities
             .get(eater)
-            .is_some_and(|eater| eater.parasite.class().is_some())
+            .is_some_and(|eater| eater.parasite().class().is_some())
     {
         crate::sim::combat::parasite::parasite_force_release(
             &mut sim.substrate.entities,
@@ -1609,7 +1607,7 @@ fn ares_chrono_warp_put_back(
         return;
     };
     // `pBld->TemporalTargetingMe` (+0x278) skips the return.
-    if entity.temporal.is_warped() {
+    if entity.temporal().is_warped() {
         return;
     }
     let Some(dir) = sim.substrate.entities.body_facing_dir(id, frame) else {
@@ -2247,7 +2245,7 @@ fn stock_warp_target_in_playfield(
             let on_factory = category == EntityCategory::Unit
                 && unit_in_contact_war_factory(occupancy, entities, interner, id, rules);
             if crate::sim::superweapon::invulnerability::is_invulnerable(
-                entity.invulnerability.as_ref(),
+                entity.invulnerability(),
                 frame,
             ) || entity.chrono_warp_latch()
                 || status.is_warped_out()
@@ -2347,7 +2345,7 @@ fn ares_warp_target_in_playfield(
             || entity.is_warping_in()
             || (!warpable && !chrono.affect_unwarpable)
             || (crate::sim::superweapon::invulnerability::is_invulnerable(
-                entity.invulnerability.as_ref(),
+                entity.invulnerability(),
                 frame,
             ) && !chrono.affect_iron_curtain)
         {

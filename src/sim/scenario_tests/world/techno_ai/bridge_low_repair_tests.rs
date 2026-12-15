@@ -261,7 +261,7 @@ fn cross_repaired_road(scene: &mut HeadlessScenario) {
             !actor_status.on_bridge(),
             "low road must not create raised-deck occupation"
         );
-        assert!(actor.low_bridge_tube_state.is_none());
+        assert!(actor.low_bridge_tube_state().is_none());
         crossed_gap |= (114..=116).contains(&actor.position.rx()) && actor.position.ry() == 59;
         if (actor.position.rx(), actor.position.ry()) == (115, 63)
             && crate::sim::movement::motion_query::is_moving(&actor) != Some(true)
@@ -589,7 +589,7 @@ fn retail_shrapnel_repair_reaches_moving_water_neighbor() {
                     native["initial"]["health"].as_i64().unwrap() as i32
                 );
             }
-            if actor.sinking.is_active() {
+            if actor.sinking().is_active() {
                 assert!(!engineer_present);
                 assert_retained_naval_ship(
                     scene.sim(),
@@ -783,7 +783,7 @@ fn assert_retained_naval_ship(
     assert_eq!(actor_status.is_object_alive(), native["alive"] == 1);
     assert_eq!(actor_status.in_limbo(), native["limbo"] == 1);
     assert_eq!(actor_status.cell_marked(), native["marked"] == 1);
-    assert_eq!(actor.sinking.is_active(), native["sinking"] == 1);
+    assert_eq!(actor.sinking().is_active(), native["sinking"] == 1);
     assert_eq!(
         actor.seldom.in_logic_vector.is_member(),
         native["logic_registered"] == 1

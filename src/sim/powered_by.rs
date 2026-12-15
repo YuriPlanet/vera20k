@@ -512,8 +512,8 @@ impl Simulation {
                     status.on_bridge(),
                     self.map.resolved_terrain.as_ref(),
                 ) > 0
-                    && !entity.lift.may_end()
-                    && !entity.lift.swap_active()
+                    && !entity.lift().may_end()
+                    && !entity.lift().swap_active()
                 {
                     return true;
                 }
@@ -539,7 +539,7 @@ impl Simulation {
             .substrate
             .entities
             .get(id)
-            .is_some_and(|entity| entity.lift.target().is_some())
+            .is_some_and(|entity| entity.lift().target().is_some())
         {
             self.release_locomotor(id, true, rules, Some(rules.overlay_registry()), effects);
         }

@@ -59,7 +59,7 @@ pub(super) fn object_guard_command(
     (!sim
         .entities()
         .get(receiver)
-        .is_some_and(|entity| entity.berserk.is_active())
+        .is_some_and(|entity| entity.berserk().is_active())
         && sim.local_techno_is_active_with(control, receiver, rules)
         && sim.local_techno_controllable_with(control, receiver, rules))
     .then_some(Command::Guard {
@@ -206,7 +206,7 @@ pub(super) fn object_key_action_with(
     force_move_key: bool,
 ) -> Option<ObjectKeyAction> {
     let (actor, status) = sim.entities().get_with_status(actor_id)?;
-    if actor.berserk.is_active() || status.is_warped_out() {
+    if actor.berserk().is_active() || status.is_warped_out() {
         return None;
     }
     let human = control.can_order(actor.owner());
@@ -278,7 +278,7 @@ pub(super) fn guard_area_admitted(
     let Some(actor) = sim.entities().get(actor_id) else {
         return false;
     };
-    if actor.berserk.is_active()
+    if actor.berserk().is_active()
         || !control.can_order(actor.owner())
         || !sim.local_techno_controllable_with(control, actor_id, rules)
     {

@@ -884,7 +884,7 @@ pub(super) fn can_acquire_target(
     let Some(entity) = entities.get(id) else {
         return false;
     };
-    if entity.temporal.is_warping_someone() {
+    if entity.temporal().is_warping_someone() {
         return false;
     }
     // Ares7091D6 ->10049F70 returns70927D before the remaining passive gates.

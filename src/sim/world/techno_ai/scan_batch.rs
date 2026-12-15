@@ -340,7 +340,7 @@ impl ScannerKey {
             barrel_facing: entity.barrel_facing,
             mission: entity_mission.current(),
             retarget_after_stop: entity.seldom.foot_retarget_after_stop,
-            berserk: entity.berserk.is_active(),
+            berserk: entity.berserk().is_active(),
             facts: attacker_facts(entity, entity_mission, obj),
             ranges: [0, 1].map(|index| weapon_range(entity, obj, index, entities, rules, interner)),
             transport_controller: controlled_transport_house(entities, rules, interner, entity),

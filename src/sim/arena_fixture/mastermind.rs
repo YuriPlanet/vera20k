@@ -198,8 +198,7 @@ impl MindScene {
             .entities()
             .get(self.mind)
             .unwrap()
-            .rocking
-            .as_ref()
+            .rocking()
             .map_or([0; 4], |state| state.native_bits())
     }
 
@@ -439,7 +438,7 @@ impl MindScene {
                     self.sim.entities().get_with_core(self.mind).unwrap();
                 assert!(controller_core.status().is_object_alive() && controller_core.is_alive());
                 assert!(
-                    controller.rocking.as_ref().unwrap().angle_sideways().abs()
+                    controller.rocking().unwrap().angle_sideways().abs()
                         > SimFixed::lit("0.005"),
                     "the next ordinary Techno visit must expose the overload's visible roll"
                 );

@@ -198,7 +198,7 @@ fn damage_fire_references_follow_original_owner_then_anim_expiry() {
             .entities
             .get_mut(building_id)
             .unwrap()
-            .damage_fires
+            .damage_fires_mut()
             .anim_ids[slot] = Some(id);
         sim.substrate.anims.get_mut(id).unwrap().damage_fire_slot = Some((building_id, slot as u8));
         sim.detach_all_pointer_expired(
@@ -255,7 +255,7 @@ fn damage_fire_references_follow_original_owner_then_anim_expiry() {
                 std::array::from_fn::<_, 3, _>(|i| expected["stored"][i].as_i64().unwrap() as i32)
             );
             let building = sim.substrate.entities.get(building_id).unwrap();
-            for (i, id) in building.damage_fires.anim_ids.iter().enumerate() {
+            for (i, id) in building.damage_fires().anim_ids.iter().enumerate() {
                 assert_eq!(id.is_some(), expected["slots"][i].as_bool().unwrap());
             }
             assert_eq!(sim.substrate.display.layer_of(id), None);
@@ -302,7 +302,7 @@ fn building_uninit_expires_attached_fires_then_limbo_uninits_them_and_survives_s
         .entities()
         .get(building_id)
         .unwrap()
-        .damage_fires
+        .damage_fires()
         .anim_ids;
     // This is the explicit attached-owner expiry control, as in the
     // native eight-slot corpus. The ordinary fire producer leavesCC0.
@@ -337,7 +337,7 @@ fn building_uninit_expires_attached_fires_then_limbo_uninits_them_and_survives_s
         sim.entities()
             .get(building_id)
             .unwrap()
-            .damage_fires
+            .damage_fires()
             .anim_ids
             .iter()
             .all(Option::is_none)
@@ -1508,13 +1508,13 @@ fn anim_store_slots_scheduler_and_hash_roundtrip() {
             .entities
             .get(building_id)
             .unwrap()
-            .damage_fires
+            .damage_fires()
             .anim_ids,
         sim.substrate
             .entities
             .get(building_id)
             .unwrap()
-            .damage_fires
+            .damage_fires()
             .anim_ids,
     );
 }

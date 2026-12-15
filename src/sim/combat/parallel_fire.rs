@@ -947,7 +947,7 @@ fn shared_foot_tail_is_pure(
     quiet: bool,
 ) -> bool {
     if (!quiet && entity.falling_edge_pending())
-        || entity.sinking.sound_edge_pending()
+        || entity.sinking().sound_edge_pending()
         || entity.crash.sound_edge_pending()
     {
         return false;
@@ -973,7 +973,7 @@ fn shared_foot_tail_is_pure(
     }
     if !quiet
         && ((!entity.is_warping_in() && entity.pending_entry().is_some())
-            || entity.parasite.eater().is_some())
+            || entity.parasite().eater().is_some())
     {
         return false;
     }
@@ -1019,7 +1019,7 @@ fn compute_pure_unit(
                 stable_id,
                 view.rules,
             )))
-        || entity.sinking.is_active()
+        || entity.sinking().is_active()
         || obj.small_visceroid
         || obj.large_visceroid
         || (obj.is_limpet_drone && combat.stage(slot).value() >= 10)
@@ -4137,7 +4137,7 @@ mod tests {
                 .collect();
             for (n, &tank) in tanks.iter().enumerate() {
                 let entity = sim.substrate.entities.get_mut(tank).expect("a stored tank");
-                *entity.gattling = crate::sim::combat::gattling::GattlingState::from_fields(
+                *entity.gattling_mut() = crate::sim::combat::gattling::GattlingState::from_fields(
                     (n % 3) as i32,
                     6,
                     n % 2 == 0,
@@ -4177,7 +4177,7 @@ mod tests {
                     .map(|&tank| {
                         format!(
                             "{:?} {:?}",
-                            sim.substrate.entities.get(tank).map(|entity| *entity.gattling),
+                            sim.substrate.entities.get(tank).map(|entity| *entity.gattling()),
                             sim.substrate.entities.turret_anim_frame(tank)
                         )
                     })

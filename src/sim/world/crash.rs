@@ -248,7 +248,7 @@ impl Simulation {
                 return true;
             }
             if let Some((entity, health)) = self.substrate.entities.get_mut_with_health(id)
-                && !entity.lift.swap_active()
+                && !entity.lift().swap_active()
             {
                 health.set(0);
             }
@@ -334,7 +334,9 @@ impl Simulation {
             }
             let vel_forwards = spin_rate(forwards, SPIN_TENTH, None, spin_multiplier);
             if let Some(entity) = self.substrate.entities.get_mut(id) {
-                RockingState::spin_for_crash(&mut entity.rocking, vel_sideways, vel_forwards);
+                entity.with_rocking_slot(|rocking| {
+                    RockingState::spin_for_crash(rocking, vel_sideways, vel_forwards);
+                });
             }
         }
         announce_detach_all(
@@ -590,7 +592,7 @@ impl Simulation {
             category,
             EntityCategory::Unit | EntityCategory::Aircraft
         ));
-        let lifted = entity.lift.swap_active();
+        let lifted = entity.lift().swap_active();
         let (crashable, balloon_hover) = self
             .object_type(entity.type_ref(), rules)
             .map_or((false, false), |object| {
@@ -660,7 +662,7 @@ impl Simulation {
             .substrate
             .entities
             .get(id)
-            .is_some_and(|entity| entity.lift.swap_active())
+            .is_some_and(|entity| entity.lift().swap_active())
         {
             self.falling_damage(
                 id,

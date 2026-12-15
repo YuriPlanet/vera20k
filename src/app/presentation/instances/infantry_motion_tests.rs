@@ -514,7 +514,7 @@ fn a_terror_drone_in_its_host_leaves_no_shape_and_starts_fresh_on_release() {
                 .simulation
                 .entities()
                 .get(victim)
-                .is_some_and(|v| v.parasite.is_infested())
+                .is_some_and(|v| v.parasite().is_infested())
         {
             motion.begin_draw(rt.simulation.session().binary_frame(), Some(0.5), 1.0);
             assert!(

@@ -988,7 +988,7 @@ fn retail_gassed_infantry_scatters_and_fears() {
             },
         );
         let (victim, victim_hot) = sim.substrate.entities.get_with_hot(ids[0]).unwrap();
-        assert!(victim.berserk.is_active(), "{type_id} goes berserk");
+        assert!(victim.berserk().is_active(), "{type_id} goes berserk");
         assert_eq!(
             victim_hot.health().current(),
             rules.object(type_id).unwrap().strength,
@@ -1059,7 +1059,7 @@ fn retail_gassed_infantry_drops_its_fire_and_path() {
         },
     );
     let man = sim.substrate.entities.get(ids[0]).unwrap();
-    assert!(man.berserk.is_active());
+    assert!(man.berserk().is_active());
     assert!(sim.substrate.entities.attack_target_of(ids[0]).is_none());
     assert_eq!(man.mission_leaf.foot_firing_sequence_latch(), 0);
     assert!(
@@ -1086,12 +1086,12 @@ fn retail_berserk_gi_calms_down_in_the_frame_its_time_ends() {
         .spawn_object("E1", "Russians", 10, 10, 0, &rules)
         .unwrap();
     let berserk = |active, timer| crate::sim::combat::BerserkState::for_test(active, timer);
-    sim.substrate.entities.get_mut(gi).unwrap().berserk = berserk(true, 2);
+    *sim.substrate.entities.get_mut(gi).unwrap().berserk_mut() = berserk(true, 2);
     let frame = |sim: &mut Simulation| {
         sim.advance_tick(&[], Some(&rules), Some(&grid), None, 33);
         let (gi, gi_hot) = sim.substrate.entities.get_with_hot(gi).unwrap();
         (
-            gi.berserk,
+            gi.berserk(),
             gi_hot
                 .mission()
                 .queued()
@@ -1163,7 +1163,7 @@ fn retail_berserk_gi_targets_its_own_house() {
         .entities
         .get_mut(gi)
         .unwrap()
-        .berserk
+        .berserk_mut()
         .set_active_for_test(true);
     for mask in masks {
         assert_eq!(scan(&mut sim, mask), Some(ally), "berserk, {mask:?}");
@@ -1270,7 +1270,7 @@ fn retail_berserk_gi_shoots_its_own_house() {
         .entities
         .get_mut(gi)
         .unwrap()
-        .berserk
+        .berserk_mut()
         .start(900);
     let _ = sim.mission_queue_exact(
         gi,

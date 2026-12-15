@@ -717,7 +717,7 @@ fn house_holds_nothing(
                     .is_some_and(|(entity, status)| {
                         entity.category() == category
                             && entity.owner() == owner
-                            && (!status.in_limbo() || entity.parasite.class().is_some())
+                            && (!status.in_limbo() || entity.parasite().class().is_some())
                     })
             })
         },
@@ -1533,7 +1533,7 @@ impl Simulation {
                 .substrate
                 .entities
                 .get(id)
-                .and_then(|entity| entity.temporal.chain_head())
+                .and_then(|entity| entity.temporal().chain_head())
             {
                 temporal_release_chain_no_idle(&mut self.substrate, head, rules, frame_effects);
                 self.apply_call_follow_ups(rules, frame_effects);

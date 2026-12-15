@@ -433,7 +433,7 @@ impl Simulation {
                 .bridge_flags_0x1180()
                     & crate::map::bridge_facts::BRIDGE_FLAG_STRUCTURAL
                     != 0
-            || entity.sinking.is_active()
+            || entity.sinking().is_active()
         {
             return false;
         }
@@ -2754,7 +2754,7 @@ impl Simulation {
             .map_or((false, false, None), |e| {
                 (
                     e.seldom.selection.is_selected(),
-                    e.temporal.is_stored(),
+                    e.temporal_is_stored(),
                     Some((e.position.rx(), e.position.ry())),
                 )
             });

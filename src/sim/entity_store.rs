@@ -868,7 +868,7 @@ impl SlotCommit<'_> {
             if let Some(state) = state
                 && let Some(entity) = self.entity.as_mut()
             {
-                entity.gattling = crate::util::sparse::Sparse::from_value(state);
+                entity.set_gattling(state);
             }
         }
         if advance_turret {
@@ -4223,7 +4223,7 @@ impl EntityStore {
         let flashed = self.flashing_at(slot).flashed();
         if entity.building_art.tint_sample_is_current(
             flashed,
-            entity.invulnerability.as_ref(),
+            entity.invulnerability(),
             &airstrike_tint,
             airstrike_active,
         ) {
@@ -4232,10 +4232,11 @@ impl EntityStore {
         let idx = slot.index();
         self.wake_slot(idx);
         if let Some(entity) = self.cols.entities[idx].as_mut() {
+            let invulnerability = entity.invulnerability().copied();
             entity.building_art.capture_tint_sample(
                 frame,
                 flashed,
-                entity.invulnerability.as_ref(),
+                invulnerability.as_ref(),
                 &airstrike_tint,
                 airstrike_active,
             );
@@ -4536,7 +4537,7 @@ impl EntityStore {
 
     pub(super) fn begin_parasite_grapple(&mut self, holder: u64, anim: Option<u64>) -> Option<()> {
         self.write_held_anim(holder, |entity, authority| {
-            entity.parasite.begin_grapple(anim, authority)
+            entity.parasite_if_stored_mut()?.begin_grapple(anim, authority)
         })
         .flatten()
     }

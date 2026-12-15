@@ -494,7 +494,7 @@ pub(crate) fn teleport_move_to(
                 .unit_death_counter(id)
                 .unwrap_or_default(),
         )
-        || actor.parasite.is_paralyzed(session.binary_frame())
+        || actor.parasite().is_paralyzed(session.binary_frame())
         || status.is_warped_out()
         || actor.is_warping_in()
     {

@@ -216,7 +216,7 @@ impl Arena {
             .substrate
             .entities
             .get(victim)
-            .and_then(|v| v.parasite.eater())
+            .and_then(|v| v.parasite().eater())
     }
 
     fn in_limbo(&self, id: u64) -> bool {
@@ -268,7 +268,7 @@ impl Arena {
             sim.substrate
                 .entities
                 .get(victim)
-                .is_some_and(|v| v.parasite.eater() == Some(owner))
+                .is_some_and(|v| v.parasite().eater() == Some(owner))
         });
     }
 }
@@ -367,11 +367,11 @@ fn dog_bite_kills_the_infantry_and_releases_the_dog_where_it_stood() {
         "PointerExpired unlimboes the dog at the victim's cell"
     );
     assert!(
-        dog_entity.parasite.class().unwrap().victim().is_none(),
+        dog_entity.parasite().class().unwrap().victim().is_none(),
         "the ParasiteClass forgets its victim"
     );
     assert!(
-        !dog_entity.parasite.is_paralyzed(arena.frame()),
+        !dog_entity.parasite().is_paralyzed(arena.frame()),
         "PointerExpired release does not paralyze"
     );
     // ObjectClass::ReceiveDamage's exact-zero Destroy (0x005F57AF) runs
@@ -601,7 +601,7 @@ fn the_reselect_memo_stays_out_of_the_peer_hash() {
             .entities
             .get(dog)
             .unwrap()
-            .parasite
+            .parasite()
             .limbo_reselect();
         (memo, arena.sim.state_hash())
     };
@@ -755,10 +755,9 @@ fn npatch_a_drone_ejected_in_flight_stays_at_the_air_position_and_crashes_with(
     let frame = arena.frame();
     {
         let entity = arena.sim.substrate.entities.get_mut(drone).unwrap();
-        entity.parasite.allocate_class(frame);
+        entity.parasite_mut().allocate_class(frame);
         entity
-            .parasite
-            .class_mut()
+            .parasite_class_mut()
             .unwrap()
             .set_victim_for_test(Some(plane));
     }
@@ -768,7 +767,7 @@ fn npatch_a_drone_ejected_in_flight_stays_at_the_air_position_and_crashes_with(
         .entities
         .get_mut(plane)
         .unwrap()
-        .parasite
+        .parasite_mut()
         .set_eater_for_test(Some(drone));
     arena
         .sim
@@ -830,10 +829,9 @@ fn stock_keeps_the_in_flight_eject_on_the_ground() {
     let frame = arena.frame();
     {
         let entity = arena.sim.substrate.entities.get_mut(drone).unwrap();
-        entity.parasite.allocate_class(frame);
+        entity.parasite_mut().allocate_class(frame);
         entity
-            .parasite
-            .class_mut()
+            .parasite_class_mut()
             .unwrap()
             .set_victim_for_test(Some(plane));
     }
@@ -843,7 +841,7 @@ fn stock_keeps_the_in_flight_eject_on_the_ground() {
         .entities
         .get_mut(plane)
         .unwrap()
-        .parasite
+        .parasite_mut()
         .set_eater_for_test(Some(drone));
     arena
         .sim

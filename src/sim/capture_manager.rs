@@ -849,7 +849,7 @@ impl CaptureVictimFacts {
             || target.seldom.mind_control.is_mind_controlled()
             || target.seldom.mind_control.house_controller.is_some()
             || crate::sim::superweapon::invulnerability::is_invulnerable(
-                target.invulnerability.as_ref(),
+                target.invulnerability(),
                 frame,
             )
             // CanCapture471D1E..471D2C reads raw current +AC for every
@@ -1280,7 +1280,7 @@ fn ra2_can_capture_victim(
         && !target.module_immune(MindControl, target_obj.immune_to_psionics)
         && !target.seldom.mind_control.is_mind_controlled()
         && !crate::sim::superweapon::invulnerability::is_invulnerable(
-            target.invulnerability.as_ref(),
+            target.invulnerability(),
             binary_frame,
         )
 }
@@ -1649,7 +1649,7 @@ pub(crate) fn can_be_perma_mind_controlled(
     };
     !object.module_immune(MindControl, object_type.immune_to_psionics)
         && !crate::sim::superweapon::invulnerability::is_invulnerable(
-            object.invulnerability.as_ref(),
+            object.invulnerability(),
             binary_frame,
         )
         && !object_type.balloon_hover

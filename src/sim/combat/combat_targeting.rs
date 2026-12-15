@@ -512,7 +512,7 @@ pub(crate) fn should_retaliate(
         return false;
     }
     // `0x00708AAA..0x00708AC3`: a Foot never turns on the parasite eating it.
-    if victim.parasite.eater() == Some(source_id) {
+    if victim.parasite().eater() == Some(source_id) {
         return false;
     }
     // `0x00708AC5..0x00708B09`: the selected weapon's Verses against the
@@ -622,7 +622,7 @@ pub(crate) fn slave_miner_should_return_fire(
     };
     if !victim_type.can_retaliate
         || core.attack_target().target().is_some()
-        || victim.parasite.eater() == Some(source_id)
+        || victim.parasite().eater() == Some(source_id)
     {
         return false;
     }

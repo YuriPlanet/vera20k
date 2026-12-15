@@ -129,7 +129,7 @@ pub(super) fn quiet_impossible(
         || entity.spawn_manager().is_some()
         || entity.cloak().is_some()
         || entity.pending_entry().is_some()
-        || entity.parasite.eater().is_some()
+        || entity.parasite().eater().is_some()
         || miners
             .get(entity.stable_id())
             .is_some_and(|miner| miner.harvesting())
@@ -240,8 +240,7 @@ pub(crate) fn rests(
         && entity.drain.is_idle()
         // The tint step: no curtain, or a spent one at stage 0.
         && entity
-            .invulnerability
-            .as_ref()
+            .invulnerability()
             .is_none_or(|curtain| !curtain.updates(frame as i32))
         // The promotion sample, rocking, recoil and the door clock.
         && !entity.veterancy.rank_changed()
@@ -269,7 +268,7 @@ pub(crate) fn rests(
         && entity.mission_leaf.foot_idle_entry_latch() == 0
         // FootClass::AI's pending entry and the eater's ParasiteClass AI.
         && entity.pending_entry().is_none()
-        && entity.parasite.eater().is_none()
+        && entity.parasite().eater().is_none()
         // UnitClass::AI's harvesting clear.
         && miners
             .get(entity.stable_id())

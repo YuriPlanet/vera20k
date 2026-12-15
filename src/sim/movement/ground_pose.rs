@@ -337,7 +337,9 @@ pub(crate) fn foot_set_location(
         // ahead of the riders: the parasite eating this Foot takes the new
         // Location through its own SetLocation.
         if rules.parasite_follows_set_location()
-            && let Some(eater) = entities.get(id).and_then(|victim| victim.parasite.eater())
+            && let Some(eater) = entities
+                .get(id)
+                .and_then(|victim| victim.parasite().eater())
         {
             foot_set_location(entities, eater, coord, rules, interner);
         }

@@ -596,7 +596,7 @@ pub(crate) fn spawn_wakes_for_frame(
             let entity = slot.entity()?;
             // Check cell water and bridge before loading ObjectType or
             // evaluating locomotor speed: 99%+ of ground units are on land.
-            if entity.sinking.is_active()
+            if entity.sinking().is_active()
                 || terrain
                     .cell(entity.position.rx(), entity.position.ry())
                     .is_none_or(|cell| cell.land_type != water_land)

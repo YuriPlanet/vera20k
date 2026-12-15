@@ -201,7 +201,7 @@ impl TrafficWaits {
                 || view.rules.fixed_vehicle_for(object)
                 || facing.is_rotating(frame)
                 || facing.current(frame) != u16::from(wait.direction) << 13
-                || actor.parasite.is_paralyzed(frame)
+                || actor.parasite().is_paralyzed(frame)
                 || cell_has_gate(view, terrain.native_cell_coord(cell), id)
                 // A vehicle can start following a moving neighbour instead
                 // of registering a fresh path request as traffic clears.

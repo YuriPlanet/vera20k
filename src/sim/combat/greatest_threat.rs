@@ -1922,7 +1922,7 @@ pub(crate) fn greatest_threat(
         cells: occupancy,
         healer,
         engineer: attacker.category == EntityCategory::Infantry && attacker_obj.engineer,
-        berserk: scanner.berserk.is_active(),
+        berserk: scanner.berserk().is_active(),
         psycho: attacker.category == EntityCategory::Infantry
             && scanner
                 .infantry
@@ -2506,7 +2506,7 @@ fn phobos_greatest_threat(
             continue;
         }
         // `TemporalTargetingMe || BeingWarpedOut`.
-        if candidate.temporal.chain_head().is_some() || candidate_status.is_warped_out() {
+        if candidate.temporal().chain_head().is_some() || candidate_status.is_warped_out() {
             continue;
         }
         // `InvisibleInGame` buildings, and the immunity skip for buildings in
@@ -4125,7 +4125,7 @@ fn evaluate_candidate(
     if ctx.rules.npatch_fixes() && ctx.mask & 0x18200 == 0 {
         let frame = ctx.fire_world.map_or(0, |world| world.binary_frame());
         if crate::sim::superweapon::invulnerability::is_invulnerable(
-            candidate.invulnerability.as_ref(),
+            candidate.invulnerability(),
             frame,
         ) {
             return None;

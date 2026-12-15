@@ -643,7 +643,7 @@ mod tests {
     fn object_after(entities: &EntityStore, id: u64) -> String {
         format!(
             "{:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {} {}",
-            entities.get(id).map(|entity| *entity.gattling),
+            entities.get(id).map(|entity| *entity.gattling()),
             entities.body_frame_counter(id),
             entities.move_sound(id),
             entities.turret_anim_frame(id),
@@ -832,7 +832,7 @@ mod tests {
                 .unwrap();
             if index % 3 == 0 {
                 let entity = sim.substrate.entities.get_mut(id).unwrap();
-                *entity.gattling = GattlingState::from_fields(
+                *entity.gattling_mut() = GattlingState::from_fields(
                     (index / 3 % 3) as i32,
                     (index % 7) as i32,
                     index % 2 == 0,

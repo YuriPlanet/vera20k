@@ -322,7 +322,7 @@ pub(super) fn commit_receiver_health(
         //701D71..701DBA returns before Object and Techno's own tail.
         //The caller owns team removal before, then target-clear/Hunt after.
         let target = world.substrate.entities.get_mut(target_id)?;
-        target.berserk.start(value);
+        target.berserk_mut().start(value);
         return Some(ReceiverHealthCommit {
             building_entry_frame,
             state: damage::DamageState::Damaged,

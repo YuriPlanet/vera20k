@@ -222,7 +222,7 @@ pub fn object_is_selectable(
         return false;
     };
     if entity.category() != crate::map::entities::EntityCategory::Structure
-        && entity.lift.swap_active()
+        && entity.lift().swap_active()
     {
         return false;
     }

@@ -520,9 +520,9 @@ pub(super) fn resolve_receive_damage_with_input(
                 target.bunker.link().installed_in().is_some() && !warhead.penetrates_bunker
             }
         });
-    let active_invulnerability = target.invulnerability.as_ref().filter(|_| {
+    let active_invulnerability = target.invulnerability().filter(|_| {
         crate::sim::superweapon::invulnerability::is_invulnerable(
-            target.invulnerability.as_ref(),
+            target.invulnerability(),
             current_tick as u32,
         )
     });
@@ -714,9 +714,9 @@ fn event_arms_ic_isolation(
             // GameEntity is TechnoClass-derived, so the AbstractFlags +0x14
             // bit-0 identity test before it is inherent in this store.
             crate::sim::superweapon::invulnerability::is_invulnerable(
-                target.invulnerability.as_ref(),
+                target.invulnerability(),
                 current_tick as u32,
-            ) && target.invulnerability.as_ref().is_some_and(|state| {
+            ) && target.invulnerability().is_some_and(|state| {
                 state.kind() == crate::sim::superweapon::invulnerability::InvulnKind::IronCurtain
             })
         })

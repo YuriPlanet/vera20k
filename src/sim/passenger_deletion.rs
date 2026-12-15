@@ -375,7 +375,7 @@ fn delete_passenger(
         // 50 and `ExitUnit`.
         let eater = entities
             .get(poor_guy)
-            .and_then(|passenger| passenger.parasite.eater());
+            .and_then(|passenger| passenger.parasite().eater());
         if let Some(eater) = eater {
             money_to_give = money_to_give.wrapping_add(refund_amount(
                 entities,
@@ -433,7 +433,7 @@ fn delete_passenger(
         }
     } else if let Some(eater) = entities
         .get(poor_guy)
-        .and_then(|passenger| passenger.parasite.eater())
+        .and_then(|passenger| passenger.parasite().eater())
     {
         suppress_and_detach_parasite(entities, call_follow_ups, session, eater);
     }
@@ -531,8 +531,10 @@ fn suppress_and_detach_parasite(
     eater: u64,
 ) {
     let frame = session.binary_frame();
-    if let Some(entity) = entities.get_mut(eater) {
-        entity.parasite.suppress_parasite(frame, 50);
+    if let Some(entity) = entities.get_mut(eater)
+        && let Some(parasite) = entity.parasite_if_stored_mut()
+    {
+        parasite.suppress_parasite(frame, 50);
     }
     call_follow_ups.push(CallFollowUp::ParasiteExit { owner: eater });
 }
