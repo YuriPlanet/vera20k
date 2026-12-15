@@ -704,11 +704,11 @@ impl Simulation {
         hash_state_every(&mut self.state_hash_interval, frames)
     }
 
-    /// Set or clear the periodic replay state-hash interval. `None` skips
-    /// periodic full-world hashes while keeping terminal-frame hashes and
-    /// multiplayer checksums intact.
-    pub fn set_state_hash_interval(&mut self, frames: Option<std::num::NonZeroU64>) {
-        self.state_hash_interval = frames;
+    /// Skip periodic full-world replay hashing until [`Self::hash_state_every`]
+    /// is called again, while keeping terminal-frame hashes and multiplayer
+    /// checksums intact (used while a live watcher fast-forwards through history).
+    pub fn skip_periodic_state_hashing(&mut self) {
+        self.state_hash_interval = None;
     }
 }
 

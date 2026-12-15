@@ -577,27 +577,14 @@ pub fn set_local_tactical_radar(
     }
 }
 
-/// Drain pending sound events from the queue and play them through the SFX player.
-///
-/// Voice events (VoiceSelect, VoiceMove, VoiceAttack, VoiceCapture, ...) are
-/// latched per speaking object and visited at reached Techno AI heads — see
-/// [`crate::audio::voice_queue`] — so a repeated click drops the second line
-/// instead of restarting the first mid-word. All other sounds go to the SFX
-/// pool.
-///
-/// Positional cues go through `VocClass::CalcVolumeAndPan @ 0x00750AC0`
-/// (`audio::sfx::spatial_gain`) against the tactical view rect — the native
-/// listener is the tactical view (`0x00886FA8`/`0x00886FAC`), never the whole
-/// window — with the local player's shroud standing in for the cell flags
-/// `CellClass+0x12C & 0x18`.
-///
 /// Maintain persistent looping-sound and unit-voice handle state while a
 /// watcher fast-forwards through history with audio muted.
 ///
 /// One-shot sounds, EVA announcements and radar pings are dropped without
 /// decoding audio or capturing a presentation frame (`ensure_frame`), while
 /// uncounted loops (`AnimationStarted`, `ObjectSoundStarted`, `GattlingLoop`,
-/// loopable `VocAtCoord`) are silently bound via `bind_inaudible_*` and their
+/// loopable `VocAtCoord`, and loopable `TriggerAudio` including numeric sound
+/// slots) are silently bound via `bind_inaudible_*` and their
 /// stop/release/detach/move/destroy transitions are applied in order. When
 /// catch-up finishes and normal playback resumes, every surviving ambient,
 /// building working sound or movement loop immediately starts at live spatial
@@ -623,7 +610,7 @@ fn sync_catch_up_looping_sounds_with_registry(
     sfx: &mut SfxPlayer,
 ) {
     use crate::audio::events::SoundSource;
-    use crate::sim::world::SimSoundEvent;
+    use crate::sim::world::{SimSoundEvent, TriggerSoundTarget};
 
     let names = Some(rules.sound_names());
     for event in events {
@@ -682,6 +669,33 @@ fn sync_catch_up_looping_sounds_with_registry(
                     );
                 }
             }
+            SimSoundEvent::TriggerAudio { reference, target } => {
+                if matches!(target, TriggerSoundTarget::Eva) {
+                    continue;
+                }
+                let Some(name) = reference.sound(registry) else {
+                    if let TriggerSoundTarget::Object { owner, .. } = target {
+                        sfx.stop_animation_sound(*owner);
+                    }
+                    continue;
+                };
+                match target {
+                    TriggerSoundTarget::Coordinate { coordinate, flags } => {
+                        let coord = [coordinate.x, coordinate.y, coordinate.z];
+                        sfx.bind_inaudible_coord_loop(
+                            name,
+                            coord,
+                            *flags,
+                            SoundSource::from_coordinate(coord),
+                            registry,
+                        );
+                    }
+                    TriggerSoundTarget::Object { owner, .. } => {
+                        sfx.bind_inaudible_animation_sound(*owner, name, registry);
+                    }
+                    TriggerSoundTarget::Centered | TriggerSoundTarget::Eva => {}
+                }
+            }
             SimSoundEvent::VocStopAtCoord { coordinate, flags } => {
                 sfx.stop_sound_at_coord([coordinate.x, coordinate.y, coordinate.z], *flags);
             }
@@ -696,6 +710,20 @@ fn sync_catch_up_looping_sounds_with_registry(
     }
 }
 
+/// Drain pending sound events from the queue and play them through the SFX player.
+///
+/// Voice events (VoiceSelect, VoiceMove, VoiceAttack, VoiceCapture, ...) are
+/// latched per speaking object and visited at reached Techno AI heads — see
+/// [`crate::audio::voice_queue`] — so a repeated click drops the second line
+/// instead of restarting the first mid-word. All other sounds go to the SFX
+/// pool.
+///
+/// Positional cues go through `VocClass::CalcVolumeAndPan @ 0x00750AC0`
+/// (`audio::sfx::spatial_gain`) against the tactical view rect — the native
+/// listener is the tactical view (`0x00886FA8`/`0x00886FAC`), never the whole
+/// window — with the local player's shroud standing in for the cell flags
+/// `CellClass+0x12C & 0x18`.
+///
 /// Zoom is VERA-internal (gamemd has none). Sound positions are world pixels
 /// and the viewport size is device pixels, so the listener carries the zoom
 /// and `SpatialListener::view_extent` converts the rect into the world frame
@@ -1033,9 +1061,10 @@ mod tests {
         use crate::audio::sfx::{SfxPlayer, SpatialGain};
         use crate::rules::ini_parser::IniFile;
         use crate::rules::ruleset::RuleSet;
-        use crate::rules::sound_ini::SoundRegistry;
+        use crate::rules::sound_ini::{SoundReference, SoundRegistry};
         use crate::sim::anim_class::AnimWorldCoord;
-        use crate::sim::world::{SimSoundEvent, Simulation};
+        use crate::sim::components::DriveCoord;
+        use crate::sim::world::{SimSoundEvent, Simulation, TriggerSoundTarget};
 
         let sound_ini = IniFile::from_str(
             "[SoundList]\n\
@@ -1070,15 +1099,17 @@ mod tests {
         let Some(mut sfx) = SfxPlayer::new() else {
             return;
         };
-        // Start a building working loop before a mid-match catch-up so we can
-        // verify stop/detach events during catch-up clear it cleanly.
-        assert!(sfx.play_animation_sound_spatial(
-            200u64,
-            "PowerPlantHum",
-            SpatialGain::CENTRED_FULL,
-            &registry,
-        ));
-        assert!(sfx.loop_handle_sound_id(200u64).is_some());
+        // Start two building working loops before a mid-match catch-up so we can
+        // verify detach and invalid-slot TriggerAudio stop events clear them.
+        for owner in [200u64, 201u64] {
+            assert!(sfx.play_animation_sound_spatial(
+                owner,
+                "PowerPlantHum",
+                SpatialGain::CENTRED_FULL,
+                &registry,
+            ));
+            assert!(sfx.loop_handle_sound_id(owner).is_some());
+        }
 
         let events = vec![
             SimSoundEvent::AnimationStarted {
@@ -1097,6 +1128,26 @@ mod tests {
                 world: origin,
             },
             SimSoundEvent::ObjectSoundDetached { owner: 200 },
+            // Numeric sound slot (0 = AmbientLoop) on a trigger waypoint coordinate.
+            SimSoundEvent::TriggerAudio {
+                reference: SoundReference::Index(0),
+                target: TriggerSoundTarget::Coordinate {
+                    coordinate: DriveCoord {
+                        x: 256,
+                        y: 256,
+                        z: 0,
+                    },
+                    flags: 1,
+                },
+            },
+            // Invalid numeric slot on an object target stops the live handle.
+            SimSoundEvent::TriggerAudio {
+                reference: SoundReference::Index(99),
+                target: TriggerSoundTarget::Object {
+                    owner: 201,
+                    world: origin,
+                },
+            },
         ];
         sync_catch_up_looping_sounds_with_registry(
             &events,
@@ -1109,6 +1160,9 @@ mod tests {
         // One-shots are not retained; stopped/detached loops are cleared.
         assert_eq!(sfx.loop_handle_sound_id(101u64), None);
         assert_eq!(sfx.loop_handle_sound_id(200u64), None);
+        assert_eq!(sfx.loop_handle_sound_id(201u64), None);
+        // Numeric-slot looping trigger sound at a coordinate is retained silently.
+        assert_eq!(sfx.coordinate_sound_observation().len(), 1);
         // Surviving map ambient and building working loops are retained silently
         // and immediately become live once normal post-catch-up updates run.
         assert!(sfx.update_looping_sound(100u64, Some(SpatialGain::CENTRED_FULL), &registry));

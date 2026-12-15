@@ -620,16 +620,8 @@ impl Watch {
                 .clamp(WATCH_PULL_INTERVAL_MS, WATCH_PULL_MAX_RETRY_MS)
         });
         let shift = u32::from(pull.retries.min(3));
-        // Small deterministic spread by cursor so concurrent watchers do not
-        // retry in lockstep if the relay-wide 512/s archive pool saturates.
-        let spread = if pull.retries > 0 {
-            ((pull.cursor.wrapping_mul(17)) & 0x1f) as u32
-        } else {
-            0
-        };
         let retry_ms = base_retry_ms
             .saturating_mul(1u32 << shift)
-            .saturating_add(spread)
             .min(WATCH_PULL_MAX_RETRY_MS);
         (now.wrapping_sub(pull.sent_at) as i32 >= retry_ms as i32).then_some(true)
     }

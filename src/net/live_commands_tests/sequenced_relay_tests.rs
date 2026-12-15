@@ -1413,7 +1413,7 @@ fn watcher_catches_up_archive_fast_without_rate_limit_or_desync() {
         "archive should exceed 32 full 4-PACK pages (got {target_seq} records)"
     );
     // Fixed 100 ms (112 ms bucketed) polling across >= 35 pages needs >= 3,900 ms.
-    // Reply-driven pulling capped at 28 pulls / 1,050 ms finishes in ~1,200 ms.
+    // Reply-driven pulling capped at 24 pulls / 1,050 ms finishes in ~1,400 ms.
     assert!(
         elapsed_ms <= 2_000,
         "expected fast reply-driven archive pull <= 2,000 ms for {target_seq} records, took {elapsed_ms} ms"

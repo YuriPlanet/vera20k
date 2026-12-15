@@ -171,6 +171,9 @@ pub struct LocalFramePacer {
     /// has a catching-up watcher's budget. `None` outside the loop and when
     /// the service may not catch up.
     service_pass: Option<(Instant, usize, bool)>,
+    /// Whether any pass in the active watcher service slice deferred its
+    /// presentation/camera tail so `finish_watcher_catch_up_burst` is owed.
+    watcher_tail_deferred: bool,
     /// The last frame's tick time: one ticked inline, and one ticked on the
     /// simulation thread, whose time includes the copies its published frame
     /// forces.
@@ -844,6 +847,7 @@ impl LocalFramePacer {
             online: None,
             debug_speed: 1,
             service_pass: None,
+            watcher_tail_deferred: false,
             inline_frame_cost: None,
             lent_frame_cost: None,
             counts: LoopCounts {
@@ -858,11 +862,27 @@ impl LocalFramePacer {
     /// `finished`-th, in a service that began at `started`, with a catching-up
     /// watcher's budget when `watcher`.
     pub fn begin_service_pass(&mut self, started: Instant, finished: usize, watcher: bool) {
+        if finished == 0 {
+            self.watcher_tail_deferred = false;
+        }
         self.service_pass = Some((started, finished, watcher));
     }
 
     pub fn end_service(&mut self) {
         self.service_pass = None;
+        self.watcher_tail_deferred = false;
+    }
+
+    /// Record that a pass inside the current watcher service slice deferred its
+    /// presentation/camera tail to `finish_watcher_catch_up_burst`.
+    pub fn mark_watcher_tail_deferred(&mut self) {
+        self.watcher_tail_deferred = true;
+    }
+
+    /// Take and clear whether any pass in the current service slice deferred
+    /// its presentation/camera tail.
+    pub fn take_watcher_tail_deferred(&mut self) -> bool {
+        std::mem::take(&mut self.watcher_tail_deferred)
     }
 
     /// Whether the current service pass is inside a catching-up watcher's

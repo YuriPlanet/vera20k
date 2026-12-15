@@ -483,9 +483,24 @@ impl App {
                 }
             }
         }
+        let deferred_visual_tail = state.platform.frame_pacer.take_watcher_tail_deferred();
         state.platform.frame_pacer.end_service();
         if any_watcher_catch_up {
-            sim_tick_driver::finish_watcher_catch_up_burst(state, result.completed_frames > 0);
+            if deferred_visual_tail {
+                sim_tick_driver::finish_watcher_catch_up_burst(
+                    &state.platform,
+                    &state.renderer,
+                    &state.diag,
+                    &state.frontend,
+                    &mut state.match_state,
+                    &state.shell_rules,
+                    &state.process_assets,
+                    &state.strings,
+                    &mut state.audio,
+                    &state.settings,
+                    result.completed_frames > 0,
+                );
+            }
             let still_catching_up = state.match_state.watcher_catching_up(
                 crate::app::match_runtime::frame_pacer::wall_clock_ms() as u32,
             );

@@ -1262,6 +1262,9 @@ fn advance_in_game_runtime_mode(
     // is guaranteed to run once after the slice exits.
     let defer_visual_tail =
         watcher_catching_up && state.platform.frame_pacer.in_watcher_service_slice();
+    if defer_visual_tail {
+        state.platform.frame_pacer.mark_watcher_tail_deferred();
+    }
 
     // Scrolling runs on the camera's own clock so its speed never follows the
     // game speed. A diagnostic step is one exact poll and reads no wall clock.
@@ -2090,213 +2093,211 @@ impl CatchUpPass {
 /// watcher's fast-forward catch-up slice so the picture about to be drawn has
 /// fresh atlases, fog generation, cell lighting, relation colours, sidebar
 /// projection, pointer, arrow-key/mouse-scroll camera motion and wheel zoom.
-pub(crate) fn finish_watcher_catch_up_burst(state: &mut AppState, frame_committed: bool) {
-    if *state.frontend.chrome.screen() != GameScreen::InGame
-        || state.match_state.sim_runtime.is_lent()
-        || !state.match_state.sim_runtime.is_installed()
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn finish_watcher_catch_up_burst(
+    platform: &PlatformState,
+    renderer: &RendererState,
+    diag: &DiagnosticsState,
+    frontend: &FrontendState,
+    match_state: &mut MatchState,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    process_assets: &ProcessAssets,
+    strings: &Strings,
+    audio: &mut AppAudioRuntime,
+    settings: &RetailOptionsProfile,
+    frame_committed: bool,
+) {
+    if *frontend.chrome.screen() != GameScreen::InGame
+        || match_state.sim_runtime.is_lent()
+        || !match_state.sim_runtime.is_installed()
     {
         return;
     }
-    if let Some(owner) = preferred_local_owner_name(&state.match_state.sim_runtime)
-        && let Some((rt, _)) = state.match_state.sim_runtime.tick_parts()
+    // Keep off-map cell lookups during the watcher's deferred presentation and
+    // camera refresh private so they never stamp the simulation fallback cell.
+    let _burst = process_assets.shared_cell_dummy.detach();
+    if let Some(owner) = preferred_local_owner_name(&match_state.sim_runtime)
+        && let Some((rt, _)) = match_state.sim_runtime.tick_parts()
     {
         rt.simulation.prepare_fog_view_for(&owner);
     }
-    let asked = state
-        .match_state
+    let asked = match_state
         .match_presentation
         .sidebar()
         .projection()
         .model
         .asked_types(&[]);
-    state
-        .match_state
+    match_state
         .match_presentation
         .effects_mut()
         .frame_cache_mut()
-        .ask_sidebar_types(&state.match_state.sim_runtime, &asked);
-    refresh_cell_lighting(
-        &state.match_state.sim_runtime,
-        &mut state.match_state.match_presentation,
-    );
-    if state
-        .match_state
+        .ask_sidebar_types(&match_state.sim_runtime, &asked);
+    refresh_cell_lighting(&match_state.sim_runtime, &mut match_state.match_presentation);
+    if match_state
         .match_presentation
         .colors()
         .recolor_active()
     {
-        state.match_state.refresh_relation_colors();
+        match_state.refresh_relation_colors();
     }
-    if state
-        .match_state
+    if match_state
         .match_presentation
         .atlases()
         .atlas_refresh_owed()
-        || atlas_check_finds_miss(
-            &state.match_state.sim_runtime,
-            &mut state.match_state.match_presentation,
-        )
+        || atlas_check_finds_miss(&match_state.sim_runtime, &mut match_state.match_presentation)
     {
         refresh_entity_atlases(
-            &state.renderer,
-            &state.match_state.sim_runtime,
-            &mut state.match_state.match_presentation,
-            &state.process_assets,
+            renderer,
+            &match_state.sim_runtime,
+            &mut match_state.match_presentation,
+            process_assets,
         );
     }
     let rules_source = crate::app::shell_rules::RulesSource::of(
-        state.frontend.chrome.shell_route(),
-        state.frontend.chrome.screen(),
+        frontend.chrome.shell_route(),
+        frontend.chrome.screen(),
     );
     let modal_holding_frame =
-        crate::app::App::house_outcome_wait_pending(&state.match_state.sim_runtime)
+        crate::app::App::house_outcome_wait_pending(&match_state.sim_runtime)
             || super::network_failure::pending(
-                state.frontend.chrome.screen(),
-                state.match_state.control.frame_stopped(),
-                &state.match_state.sim_runtime,
+                frontend.chrome.screen(),
+                match_state.control.frame_stopped(),
+                &match_state.sim_runtime,
             )
-            || pending_trigger_movie(&state.match_state.sim_runtime);
+            || pending_trigger_movie(&match_state.sim_runtime);
     if !modal_holding_frame {
         after_frame(
-            &state.platform,
-            &state.renderer,
-            &state.diag,
-            &state.frontend,
-            &mut state.match_state,
+            platform,
+            renderer,
+            diag,
+            frontend,
+            match_state,
             rules_source,
-            &state.shell_rules,
-            &state.process_assets,
-            &state.strings,
-            &mut state.audio,
-            &state.settings,
+            shell_rules,
+            process_assets,
+            strings,
+            audio,
+            settings,
             frame_committed,
             false,
         );
     }
     let wall_ms = crate::app::diagnostics::state::radar_presentation_ms(
-        &state.diag,
-        state.match_state.sim_runtime.committed_tick(),
+        diag,
+        match_state.sim_runtime.committed_tick(),
     );
-    state
-        .match_state
+    match_state
         .match_presentation
         .detail_mut()
         .throttle_tail(wall_ms);
     let sidebar_visits = crate::app::presentation::sidebar_gadgets::current_sidebar_action_visits(
-        state.match_state.presentation_view(),
+        match_state.presentation_view(),
         true,
     );
     crate::app::presentation::building_anim::update_power_bar_anim(
-        &state.platform,
-        &state.renderer,
-        state.frontend.chrome.screen(),
-        &mut state.match_state.presentation_mut(),
-        &state.settings,
+        platform,
+        renderer,
+        frontend.chrome.screen(),
+        &mut match_state.presentation_mut(),
+        settings,
         wall_ms,
         sidebar_visits,
     );
     crate::app::presentation::sidebar_render::advance_sidebar_credits(
-        &mut state.match_state.presentation_mut(),
+        &mut match_state.presentation_mut(),
         rules_source,
-        &state.shell_rules,
+        shell_rules,
         sidebar_visits,
     );
-    let left_sw_active = !state.platform.capture.map_picture()
-        && !state.platform.capture.running()
-        && state.settings.effective_left_sw_bar();
+    let left_sw_active = !platform.capture.map_picture()
+        && !platform.capture.running()
+        && settings.effective_left_sw_bar();
     crate::app::presentation::sidebar_gadgets::update_sidebar_gadget_state(
-        &mut state.match_state.presentation_mut(),
+        &mut match_state.presentation_mut(),
         rules_source,
-        &state.shell_rules,
+        shell_rules,
         sidebar_visits,
         left_sw_active,
     );
-    if state
-        .match_state
+    if match_state
         .match_presentation
         .sidebar()
         .projection()
         .view()
         .is_some()
-        && !state.match_state.is_input_locked()
+        && !match_state.is_input_locked()
     {
-        let frontend_view = state
-            .frontend
-            .presentation_view(state.match_state.session_mode());
+        let frontend_view = frontend.presentation_view(match_state.session_mode());
         crate::app::presentation::sidebar_render::republish_sidebar_projection(
-            &state.platform,
-            &state.renderer,
-            &state.diag,
+            platform,
+            renderer,
+            diag,
             frontend_view,
-            &mut state.match_state.presentation_mut(),
+            &mut match_state.presentation_mut(),
             rules_source,
-            &state.shell_rules,
-            &state.process_assets,
-            &state.strings,
-            &mut state.audio,
-            &state.settings,
+            shell_rules,
+            process_assets,
+            strings,
+            audio,
+            settings,
         );
         crate::app::input::chrome_input::refresh_pointer(
-            &state.platform,
-            &state.renderer,
+            platform,
+            renderer,
             frontend_view,
-            &mut state.match_state.presentation_mut(),
+            &mut match_state.presentation_mut(),
             rules_source,
-            &state.shell_rules,
-            &state.strings,
-            &state.settings,
+            shell_rules,
+            strings,
+            settings,
         );
     }
     // Apply arrow-key scrolling, edge scrolling, right-drag scrolling and
     // wheel zoom once per ~200 ms slice so watcher camera controls stay
     // responsive throughout catch-up without wasting per-tick work.
-    let replaying = state.match_state.match_diagnostics.is_replay_playback();
-    let scenario_paused = state
-        .match_state
+    let replaying = match_state.match_diagnostics.is_replay_playback();
+    let scenario_paused = match_state
         .sim_runtime
         .runtime()
         .is_some_and(|rt| rt.simulation.session().scenario_paused());
     let camera_decision = decide_runtime_pass(RuntimePassInputs {
         exact_step: false,
-        window_active: state.platform.focus.window_active(),
-        focus_frozen: crate::app::state::focus_freeze_active(&state.platform, &state.match_state),
-        startup_admitted: state.match_state.startup.admits_ordinary_tick(),
+        window_active: platform.focus.window_active(),
+        focus_frozen: crate::app::state::focus_freeze_active(platform, match_state),
+        startup_admitted: match_state.startup.admits_ordinary_tick(),
         frame_stepping: false,
-        paused: state.match_state.paused(),
+        paused: match_state.paused(),
         scenario_paused: scenario_paused && !replaying,
-        menu_open: state.match_state.menus.is_open(),
-        session_mode: state.match_state.session_mode(),
+        menu_open: match_state.menus.is_open(),
+        session_mode: match_state.session_mode(),
         pacer_timing_admits: false,
-        network_wait: state.match_state.network_wait.waiting(),
-        network_dialog_open: state.match_state.network_wait.dialog_open(),
+        network_wait: match_state.network_wait.waiting(),
+        network_dialog_open: match_state.network_wait.dialog_open(),
     });
-    let messages_editing = state.match_state.messages.editing();
+    let messages_editing = match_state.messages.editing();
     apply_watcher_catch_up_camera(
-        &state.platform,
-        &state.renderer,
-        state.frontend.chrome.screen(),
-        &mut state.match_state,
+        platform,
+        renderer,
+        frontend.chrome.screen(),
+        match_state,
         rules_source,
-        &state.shell_rules,
-        &state.settings,
+        shell_rules,
+        settings,
         messages_editing,
         camera_decision.camera_scroll,
         camera_decision.scroll_input,
         camera_decision.frames_running,
         camera_decision.tactical_mutation || replaying,
     );
-    let _ = state.match_state.match_audio.sound_events_mut().drain();
+    let _ = match_state.match_audio.sound_events_mut().drain();
     #[cfg(feature = "video")]
-    let music_now_ms = state
-        .renderer
+    let music_now_ms = renderer
         .video
         .audio_clock_ms()
         .unwrap_or_else(crate::app::match_runtime::frame_pacer::wall_clock_ms);
     #[cfg(not(feature = "video"))]
     let music_now_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms();
-    state
-        .audio
-        .main_tick_theme(state.settings.in_game_music(), music_now_ms);
+    audio.main_tick_theme(settings.in_game_music(), music_now_ms);
 }
 
 /// Apply one fast-forward slice's camera movement (arrow keys, edge/right-drag
@@ -2598,13 +2599,13 @@ fn advance_one_simulation_frame(
     // and on the frame that ends the match, for the replay log. While a
     // watcher catches up, skip periodic full-world replay hashing; watcher
     // sync still checks every agreed multiplayer checksum (`check_watch_samples`).
-    sim.set_state_hash_interval(if replaying {
-        Some(std::num::NonZeroU64::MIN)
+    if replaying {
+        sim.hash_state_every(std::num::NonZeroU64::MIN);
     } else if watcher_catching_up {
-        None
+        sim.skip_periodic_state_hashing();
     } else {
-        Some(hash_interval)
-    });
+        sim.hash_state_every(hash_interval);
+    }
     // Report points need the ledger whether or not a dashboard is
     // attached; `publish_if_due` only runs with a client. Elsewhere
     // the performance panel's Most CPU row reads it while the panel shows.
@@ -3966,72 +3967,74 @@ fn finish_simulation_frame(
         }
         // Main_Tick runs PlanMgr_Process_Frame after the frame's events
         // (0x0055DEA4); its input tail follows their lifecycle outputs.
-        if frame_committed && !state.match_state.is_watching() {
+        if frame_committed {
             // Local post-tick input policies (planning, ferry, guard zone,
             // auto repair, primary rotation) read the live world and queue
             // ordinary commands; keep off-map lookups private to this pass.
             let _input = state.process_assets.shared_cell_dummy.detach();
-            let mut sounds = UiSounds::default();
-            let rules_source = crate::app::shell_rules::RulesSource::of(
-                state.frontend.chrome.shell_route(),
-                state.frontend.chrome.screen(),
-            );
-            let mut ctx = state.match_state.selection_ctx(
-                &state.platform,
-                &state.renderer,
-                &state.diag,
-                &state.frontend,
-                rules_source,
-                &state.shell_rules,
-                &state.settings,
-            );
-            crate::app::input::planning_mode::frame_pass(&mut ctx, &state.strings, &mut sounds);
-            play_ui_sounds(
-                crate::app::shell_rules::active_rules(
-                    crate::app::shell_rules::RulesSource::of(
-                        state.frontend.chrome.shell_route(),
-                        state.frontend.chrome.screen(),
-                    ),
+            if !state.match_state.is_watching() {
+                let mut sounds = UiSounds::default();
+                let rules_source = crate::app::shell_rules::RulesSource::of(
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
+                );
+                let mut ctx = state.match_state.selection_ctx(
+                    &state.platform,
+                    &state.renderer,
+                    &state.diag,
+                    &state.frontend,
+                    rules_source,
                     &state.shell_rules,
-                    state.match_state.sim_runtime.rules(),
-                ),
-                state.process_assets.audio_catalog(),
-                &mut state.audio.sfx_player,
-                sounds,
-            );
-            // VERA ferry: the routes' orders, as ordinary input for a later
-            // frame.
-            crate::app::input::ferry::frame_pass(
-                &mut state.match_state.input,
-                &mut state.match_state.sim_runtime,
-                &state.match_state.match_diagnostics,
-                state.match_state.live_network.as_ref(),
-            );
-            // VERA guard zone: ground area defense and air patrol/rearm orders.
-            crate::app::input::guard_zone::frame_pass(
-                &mut state.match_state.input,
-                &mut state.match_state.sim_runtime,
-                &state.match_state.match_diagnostics,
-                state.match_state.live_network.as_ref(),
-            );
-            // VERA Auto Repair: Repair orders for damaged buildings, the same
-            // way.
-            crate::app::input::auto_repair::frame_pass(
-                &mut state.match_state.input,
-                &mut state.match_state.sim_runtime,
-                &mut state.match_state.match_audio,
-                &state.match_state.match_diagnostics,
-                state.match_state.live_network.as_ref(),
-                &state.settings,
-            );
-            // VERA primary rotation: the factory groups' turns.
-            crate::app::input::primary_rotation::frame_pass(
-                &mut state.match_state.input,
-                &mut state.match_state.sim_runtime,
-                &state.match_state.match_diagnostics,
-                state.match_state.live_network.as_ref(),
-                &mut state.match_state.match_audio,
-            );
+                    &state.settings,
+                );
+                crate::app::input::planning_mode::frame_pass(&mut ctx, &state.strings, &mut sounds);
+                play_ui_sounds(
+                    crate::app::shell_rules::active_rules(
+                        crate::app::shell_rules::RulesSource::of(
+                            state.frontend.chrome.shell_route(),
+                            state.frontend.chrome.screen(),
+                        ),
+                        &state.shell_rules,
+                        state.match_state.sim_runtime.rules(),
+                    ),
+                    state.process_assets.audio_catalog(),
+                    &mut state.audio.sfx_player,
+                    sounds,
+                );
+                // VERA ferry: the routes' orders, as ordinary input for a later
+                // frame.
+                crate::app::input::ferry::frame_pass(
+                    &mut state.match_state.input,
+                    &mut state.match_state.sim_runtime,
+                    &state.match_state.match_diagnostics,
+                    state.match_state.live_network.as_ref(),
+                );
+                // VERA guard zone: ground area defense and air patrol/rearm orders.
+                crate::app::input::guard_zone::frame_pass(
+                    &mut state.match_state.input,
+                    &mut state.match_state.sim_runtime,
+                    &state.match_state.match_diagnostics,
+                    state.match_state.live_network.as_ref(),
+                );
+                // VERA Auto Repair: Repair orders for damaged buildings, the same
+                // way.
+                crate::app::input::auto_repair::frame_pass(
+                    &mut state.match_state.input,
+                    &mut state.match_state.sim_runtime,
+                    &mut state.match_state.match_audio,
+                    &state.match_state.match_diagnostics,
+                    state.match_state.live_network.as_ref(),
+                    &state.settings,
+                );
+                // VERA primary rotation: the factory groups' turns.
+                crate::app::input::primary_rotation::frame_pass(
+                    &mut state.match_state.input,
+                    &mut state.match_state.sim_runtime,
+                    &state.match_state.match_diagnostics,
+                    state.match_state.live_network.as_ref(),
+                    &mut state.match_state.match_audio,
+                );
+            }
         }
         // Black-cell census, on a schedule rather than a keypress: nobody hits a debug key
         // at the exact moment they notice the artifact. Spread-out ticks give a time series,
