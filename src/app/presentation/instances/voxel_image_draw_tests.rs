@@ -120,12 +120,17 @@ fn alternate_voxel_models_keep_the_first_drawers_raster_style() {
         let second = draw(&mut images, VoxelDrawer::of(Some(&rules), actual));
         assert!(!second.bit_blit, "{actual}: repeat draw is a cache hit");
         assert_eq!((second.entry, second.source), (first.entry, first.source));
-        // The selected model's native cache is shared by actual types. Its
-        // existing image keeps the first miss's style even for another drawer.
-        assert_eq!(
-            draw(&mut images, VoxelDrawer::of(Some(&rules), selected)),
-            first
+        // The selected model's native cache is shared by actual types: the
+        // other drawer hits the image the first miss stored and blits it in
+        // that miss's style (`0x00707480`). A hit renders nothing, so only the
+        // entry and its source carry over: `bit_blit` stays clear while the
+        // style the first drawer rendered survives.
+        let third = draw(&mut images, VoxelDrawer::of(Some(&rules), selected));
+        assert!(
+            !third.bit_blit,
+            "{actual}: {selected} hits the image the first miss stored"
         );
+        assert_eq!((third.entry, third.source), (first.entry, first.source));
     }
 }
 

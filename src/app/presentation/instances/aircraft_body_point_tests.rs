@@ -151,14 +151,10 @@ fn climbing_black_hawk_and_harrier_share_height_and_facing_with_their_ground_sha
         let record_at = |sim: &mut Simulation, coord: DriveCoord, turning: bool| {
             use crate::sim::movement::FacingClass;
             let facing = if turning { 0xf000 } else { 0x1000 };
-            let body_facing = {
-                let bf = sim
-                    .entities_mut_for_test()
-                    .body_facing_mut_for_test(id)
-                    .unwrap();
-                bf.snap(facing, 0);
-                *bf
-            };
+            sim.entities_mut_for_test()
+                .body_facing_mut_for_test(id)
+                .unwrap()
+                .snap(facing, 0);
             let object = sim.entity_mut_for_test(id).unwrap();
             object.position.put_location(coord);
             if object.category() == EntityCategory::Aircraft {
@@ -173,7 +169,9 @@ fn climbing_black_hawk_and_harrier_share_height_and_facing_with_their_ground_sha
                 }
                 object.barrel_facing = Some(secondary);
             }
-            ObjectRecord::of_test_in_with_body_facing(object, body_facing, Some(&terrain), &rules)
+            // `spawn_object` left the object on the map: capture the live row
+            // so its Unlimbo (not a fixture's default limbo) reaches the draw.
+            ObjectRecord::of_test_sim(sim, &rules, id)
         };
         let shadow = |record: &ObjectRecord, draw: &VehicleGeometry, frame| {
             if record.category() == EntityCategory::Aircraft {
