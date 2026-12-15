@@ -1255,19 +1255,34 @@ fn advance_in_game_runtime_mode(
         }
     }
 
+    let watcher_catching_up =
+        decision.run_sim && !replaying && state.match_state.watcher_catching_up(wall_ms as u32);
+    // Defer the per-picture presentation/camera tail only inside a watcher's
+    // active `service_match_runtime_pass` slice, where `finish_watcher_catch_up_burst`
+    // is guaranteed to run once after the slice exits.
+    let defer_visual_tail =
+        watcher_catching_up && state.platform.frame_pacer.in_watcher_service_slice();
+
     // Scrolling runs on the camera's own clock so its speed never follows the
     // game speed. A diagnostic step is one exact poll and reads no wall clock.
-    let scroll_steps = match mode {
-        RuntimeAdvanceMode::WallClock { .. } => crate::app::input::camera::take_scroll_steps(
-            &mut state.match_state.input,
-            decision.camera_scroll,
-            decision.frames_running,
-            decision.run_sim,
-        ),
-        RuntimeAdvanceMode::ExactOneStep if decision.scroll_input => {
-            crate::app::input::camera::ScrollSteps::Whole
+    // On intermediate watcher catch-up ticks, leave the scroll clock unstamped
+    // so `finish_watcher_catch_up_burst` applies the full slice's arrow-key,
+    // edge-scroll and wheel-zoom movement once per presented picture.
+    let scroll_steps = if defer_visual_tail {
+        crate::app::input::camera::ScrollSteps::None
+    } else {
+        match mode {
+            RuntimeAdvanceMode::WallClock { .. } => crate::app::input::camera::take_scroll_steps(
+                &mut state.match_state.input,
+                decision.camera_scroll,
+                decision.frames_running,
+                decision.run_sim,
+            ),
+            RuntimeAdvanceMode::ExactOneStep if decision.scroll_input => {
+                crate::app::input::camera::ScrollSteps::Whole
+            }
+            RuntimeAdvanceMode::ExactOneStep => crate::app::input::camera::ScrollSteps::None,
         }
-        RuntimeAdvanceMode::ExactOneStep => crate::app::input::camera::ScrollSteps::None,
     };
     // Sample the gesture once, before simulation. Apply its request at the
     // native Tactical__AI/pre-follow seam, after this frame's bounds writers.
@@ -1275,7 +1290,9 @@ fn advance_in_game_runtime_mode(
         state.frontend.chrome.shell_route(),
         state.frontend.chrome.screen(),
     );
-    let mouse_scroll = {
+    let mouse_scroll = if defer_visual_tail {
+        None
+    } else {
         let (input, world) = state.match_state.camera_mut();
         crate::app::input::camera::sample_mouse_scroll(
             &state.platform,
@@ -1290,7 +1307,6 @@ fn advance_in_game_runtime_mode(
             scroll_steps,
         )
     };
-    let mut defer_visual_tail = false;
     if decision.run_sim {
         let tick_lane = decision.tick_lane;
         let resume = if resume_wait {
@@ -1357,7 +1373,6 @@ fn advance_in_game_runtime_mode(
                 network_fps,
             ),
         };
-        let watcher_catching_up = !replaying && state.match_state.watcher_catching_up(wall_ms as u32);
         let inline = frame_ticks_inline(
             frame_stepping || matches!(mode, RuntimeAdvanceMode::ExactOneStep) || watcher_catching_up,
             super::sim_host::sim_thread_always(),
@@ -1367,10 +1382,7 @@ fn advance_in_game_runtime_mode(
             pacer.expected_frame_cost(),
         );
         let catch_up_pass = if watcher_catching_up {
-            // Inside `service_match_runtime_pass`, `finish_watcher_catch_up_burst`
-            // runs the one presentation sync after the slice exits; standalone
-            // callers (`hidden_run`, exact step) sync on the frame itself.
-            if pacer.in_watcher_service_slice() || another_pass_follows {
+            if defer_visual_tail {
                 CatchUpPass::Intermediate
             } else {
                 CatchUpPass::Final
@@ -1378,7 +1390,6 @@ fn advance_in_game_runtime_mode(
         } else {
             CatchUpPass::None
         };
-        defer_visual_tail = catch_up_pass.defer_visual_tail();
         let debug_frames = if !frame_stepping
             && !replaying
             && debug_speed_allowed(
@@ -1555,15 +1566,37 @@ fn after_frame(
     if frame_committed && diag.telemetry_active() {
         match_state.telemetry_tick_rate.record(Instant::now());
     }
-    if frame_committed && !defer_visual_tail {
+    if frame_committed {
         // House4F92E2's strip pass reaches this frame as a pending
-        // recheck; membership must not wait for the next player input.
+        // recheck; membership must not wait for the next player input. Keep
+        // pending membership rechecks live even on deferred watcher catch-up
+        // ticks so `ProductionFactoryLinked` for a newly unlocked cameo is
+        // never dropped when following a player across a 200 ms burst.
         let recheck = match_state
             .match_presentation
             .sidebar()
             .projection()
             .model
             .cameo_recheck_pending();
+        if defer_visual_tail {
+            if recheck {
+                let frontend_view = frontend.presentation_view(match_state.session_mode());
+                crate::app::presentation::sidebar_render::refresh_sidebar_projection(
+                    platform,
+                    renderer,
+                    diag,
+                    frontend_view,
+                    &mut match_state.presentation_mut(),
+                    rules_source,
+                    shell_rules,
+                    process_assets,
+                    strings,
+                    audio,
+                    settings,
+                );
+            }
+            return;
+        }
         // Native Strip AI6A8CF3 requests redraw throughout the authored
         // flash window, even with no input. Reuse the one projection owner
         // only in these windows; ordinary idle ticks do not enumerate cameos.
@@ -2053,10 +2086,11 @@ impl CatchUpPass {
     }
 }
 
-/// Complete presentation refreshes deferred during a watcher's fast-forward
-/// catch-up slice so the picture about to be drawn has fresh atlases, fog
-/// generation, cell lighting, relation colours, sidebar projection and pointer.
-pub(crate) fn finish_watcher_catch_up_burst(state: &mut AppState) {
+/// Complete presentation, camera and audio refreshes deferred during a
+/// watcher's fast-forward catch-up slice so the picture about to be drawn has
+/// fresh atlases, fog generation, cell lighting, relation colours, sidebar
+/// projection, pointer, arrow-key/mouse-scroll camera motion and wheel zoom.
+pub(crate) fn finish_watcher_catch_up_burst(state: &mut AppState, frame_committed: bool) {
     if *state.frontend.chrome.screen() != GameScreen::InGame
         || state.match_state.sim_runtime.is_lent()
         || !state.match_state.sim_runtime.is_installed()
@@ -2114,21 +2148,31 @@ pub(crate) fn finish_watcher_catch_up_burst(state: &mut AppState) {
         state.frontend.chrome.shell_route(),
         state.frontend.chrome.screen(),
     );
-    after_frame(
-        &state.platform,
-        &state.renderer,
-        &state.diag,
-        &state.frontend,
-        &mut state.match_state,
-        rules_source,
-        &state.shell_rules,
-        &state.process_assets,
-        &state.strings,
-        &mut state.audio,
-        &state.settings,
-        true,
-        false,
-    );
+    let modal_holding_frame =
+        crate::app::App::house_outcome_wait_pending(&state.match_state.sim_runtime)
+            || super::network_failure::pending(
+                state.frontend.chrome.screen(),
+                state.match_state.control.frame_stopped(),
+                &state.match_state.sim_runtime,
+            )
+            || pending_trigger_movie(&state.match_state.sim_runtime);
+    if !modal_holding_frame {
+        after_frame(
+            &state.platform,
+            &state.renderer,
+            &state.diag,
+            &state.frontend,
+            &mut state.match_state,
+            rules_source,
+            &state.shell_rules,
+            &state.process_assets,
+            &state.strings,
+            &mut state.audio,
+            &state.settings,
+            frame_committed,
+            false,
+        );
+    }
     let wall_ms = crate::app::diagnostics::state::radar_presentation_ms(
         &state.diag,
         state.match_state.sim_runtime.committed_tick(),
@@ -2203,6 +2247,44 @@ pub(crate) fn finish_watcher_catch_up_burst(state: &mut AppState) {
             &state.settings,
         );
     }
+    // Apply arrow-key scrolling, edge scrolling, right-drag scrolling and
+    // wheel zoom once per ~200 ms slice so watcher camera controls stay
+    // responsive throughout catch-up without wasting per-tick work.
+    let replaying = state.match_state.match_diagnostics.is_replay_playback();
+    let scenario_paused = state
+        .match_state
+        .sim_runtime
+        .runtime()
+        .is_some_and(|rt| rt.simulation.session().scenario_paused());
+    let camera_decision = decide_runtime_pass(RuntimePassInputs {
+        exact_step: false,
+        window_active: state.platform.focus.window_active(),
+        focus_frozen: crate::app::state::focus_freeze_active(&state.platform, &state.match_state),
+        startup_admitted: state.match_state.startup.admits_ordinary_tick(),
+        frame_stepping: false,
+        paused: state.match_state.paused(),
+        scenario_paused: scenario_paused && !replaying,
+        menu_open: state.match_state.menus.is_open(),
+        session_mode: state.match_state.session_mode(),
+        pacer_timing_admits: false,
+        network_wait: state.match_state.network_wait.waiting(),
+        network_dialog_open: state.match_state.network_wait.dialog_open(),
+    });
+    let messages_editing = state.match_state.messages.editing();
+    apply_watcher_catch_up_camera(
+        &state.platform,
+        &state.renderer,
+        state.frontend.chrome.screen(),
+        &mut state.match_state,
+        rules_source,
+        &state.shell_rules,
+        &state.settings,
+        messages_editing,
+        camera_decision.camera_scroll,
+        camera_decision.scroll_input,
+        camera_decision.frames_running,
+        camera_decision.tactical_mutation || replaying,
+    );
     let _ = state.match_state.match_audio.sound_events_mut().drain();
     #[cfg(feature = "video")]
     let music_now_ms = state
@@ -2215,6 +2297,85 @@ pub(crate) fn finish_watcher_catch_up_burst(state: &mut AppState) {
     state
         .audio
         .main_tick_theme(state.settings.in_game_music(), music_now_ms);
+}
+
+/// Apply one fast-forward slice's camera movement (arrow keys, edge/right-drag
+/// scroll and smooth wheel zoom) onto the live camera state.
+#[allow(clippy::too_many_arguments)]
+fn apply_watcher_catch_up_camera(
+    platform: &PlatformState,
+    renderer: &RendererState,
+    screen: &GameScreen,
+    match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    settings: &RetailOptionsProfile,
+    messages_editing: bool,
+    camera_scroll: bool,
+    scroll_input: bool,
+    frames_running: bool,
+    zoom_allowed: bool,
+) {
+    // 16 steps x 16 ms = 256 ms covers a full 200 ms watcher catch-up slice
+    // without truncating scroll distance at the normal 8-step (128 ms) cap.
+    const WATCHER_SLICE_MAX_SCROLL_STEPS: u32 = 16;
+    let scroll_steps = crate::app::input::camera::take_scroll_steps_capped(
+        &mut match_state.input,
+        camera_scroll,
+        frames_running,
+        true,
+        WATCHER_SLICE_MAX_SCROLL_STEPS,
+    );
+    let mouse_scroll = {
+        let (input, world) = match_state.camera_mut();
+        crate::app::input::camera::sample_mouse_scroll(
+            platform,
+            renderer,
+            screen,
+            input,
+            world,
+            rules_source,
+            shell_rules,
+            settings,
+            scroll_input,
+            scroll_steps,
+        )
+    };
+    {
+        let (input, world) = match_state.camera_mut();
+        crate::app::input::camera::queue_keyboard_scroll(
+            input,
+            world,
+            messages_editing,
+            scroll_steps,
+        );
+    }
+    if mouse_scroll.is_some()
+        || scroll_steps != crate::app::input::camera::ScrollSteps::None
+    {
+        let (input, world) = match_state.camera_mut();
+        crate::app::input::camera::commit_camera_scroll(
+            platform,
+            renderer,
+            screen,
+            input,
+            world,
+            settings,
+            mouse_scroll.unwrap_or((0.0, 0.0)),
+        );
+    }
+    if zoom_allowed {
+        let zoom_steps = scroll_steps
+            .owed()
+            .ceil()
+            .clamp(1.0, WATCHER_SLICE_MAX_SCROLL_STEPS as f32) as usize;
+        let (input, world) = match_state.camera_mut();
+        for _ in 0..zoom_steps {
+            crate::app::input::camera::animate_zoom(
+                platform, renderer, screen, input, world, settings,
+            );
+        }
+    }
 }
 
 fn advance_one_simulation_frame(
@@ -2754,7 +2915,8 @@ fn advance_one_simulation_frame(
         .with_replay_playback(replaying)
         .with_deferred_verdict(defer_verdict_to_clip)
         .with_eva_text(detailed_eva_text.then_some(&mut finish.prefix_eva_text))
-        .with_quiet_sounds(quiet_sounds);
+        .with_quiet_sounds(quiet_sounds)
+        .with_catch_up_muted(watcher_catching_up);
         let effects = FrameEffects::for_client(&mut boundary)
             .with_trigger_movie_hold(!replaying)
             .with_production_strip(&production_visits)
@@ -3286,7 +3448,15 @@ fn finish_simulation_frame(
                 sound_events_delivered <= frame_sound_events.len(),
                 "frame delivered more sound facts than it produced"
             );
-            if !watcher_catching_up {
+            if watcher_catching_up {
+                crate::app::presentation::building_anim::sync_catch_up_looping_sounds(
+                    &frame_sound_events,
+                    sim.client_world(),
+                    &resources.rules,
+                    &state.process_assets,
+                    &mut state.audio.sfx_player,
+                );
+            } else {
                 let minimap = state
                     .match_state
                     .match_presentation

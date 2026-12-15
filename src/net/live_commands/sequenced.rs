@@ -49,12 +49,15 @@ const MAX_TICK_COSTS: usize = 256;
 // watcher, so it pulls on a 100 ms cadence once caught up. While behind the
 // relay's stream edge it drives each next PULL from the previous reply
 // (waiting for all `WATCH_PULL_PACKS` PACKs or a brief settle window), kept
-// inside a sliding 1-second cap safely below the relay's 32/s archive-pull
-// budget (`WATCHER_ARCHIVE_PULLS_PER_SECOND`). It keeps every frame it reads
+// inside a sliding 1-second cap (`WATCH_CATCH_UP_PULL_BUDGET = 24` per
+// `1,050 ms`, ~22.9 pulls/s) leaving >8 pulls/s headroom below the relay's
+// 32/s per-watcher archive-pull budget (`WATCHER_ARCHIVE_PULLS_PER_SECOND`)
+// against network jitter and sharing the relay-wide 512/s archive pool cleanly
+// across ~22+ concurrent catching-up watchers. It keeps every frame it reads
 // so it reaches the match's end before the relay forgets it (300 s after end).
 const WATCH_PULL_INTERVAL_MS: u32 = 100;
 const WATCH_PULL_PACKS: u8 = 4;
-const WATCH_CATCH_UP_PULL_BUDGET: usize = 28;
+const WATCH_CATCH_UP_PULL_BUDGET: usize = 24;
 const WATCH_PULL_BUDGET_WINDOW_MS: u32 = 1_050;
 const WATCH_PULL_SETTLE_MS: u32 = 32;
 const WATCH_PULL_MAX_RETRY_MS: u32 = 500;
@@ -508,7 +511,10 @@ struct WatchPull {
     status_at: Option<u32>,
     last_pack_at: Option<u32>,
     packs: u8,
-    retried: bool,
+    /// Consecutive unanswered silence retries of the same cursor (0 on the
+    /// initial pull), used to back off when the relay's archive budget or the
+    /// link drops pulls.
+    retries: u8,
 }
 
 /// VERA: a game that watches the match instead of playing in it (relay
@@ -553,7 +559,7 @@ impl Watch {
             OrderEvent::Status(_) => {
                 if pull.status_at.is_none() {
                     pull.status_at = Some(now);
-                    if !pull.retried {
+                    if pull.retries == 0 {
                         let rtt = now.wrapping_sub(pull.sent_at);
                         if rtt < 0x8000_0000 {
                             self.srtt_ms = Some(match self.srtt_ms {
@@ -608,15 +614,33 @@ impl Watch {
             return (now.wrapping_sub(last_reply) as i32 >= WATCH_PULL_SETTLE_MS as i32)
                 .then_some(false);
         }
-        let retry_ms = self.srtt_ms.map_or(WATCH_PULL_INTERVAL_MS, |rtt| {
+        let base_retry_ms = self.srtt_ms.map_or(WATCH_PULL_INTERVAL_MS, |rtt| {
             rtt.saturating_mul(2)
                 .saturating_add(48)
                 .clamp(WATCH_PULL_INTERVAL_MS, WATCH_PULL_MAX_RETRY_MS)
         });
+        let shift = u32::from(pull.retries.min(3));
+        // Small deterministic spread by cursor so concurrent watchers do not
+        // retry in lockstep if the relay-wide 512/s archive pool saturates.
+        let spread = if pull.retries > 0 {
+            ((pull.cursor.wrapping_mul(17)) & 0x1f) as u32
+        } else {
+            0
+        };
+        let retry_ms = base_retry_ms
+            .saturating_mul(1u32 << shift)
+            .saturating_add(spread)
+            .min(WATCH_PULL_MAX_RETRY_MS);
         (now.wrapping_sub(pull.sent_at) as i32 >= retry_ms as i32).then_some(true)
     }
 
     fn record_pull(&mut self, cursor: u64, now: u32, behind: bool, retried: bool) {
+        let retries = if retried {
+            self.pull
+                .map_or(1, |prev| prev.retries.saturating_add(1))
+        } else {
+            0
+        };
         self.pull_window.push_back(now);
         self.pull = behind.then_some(WatchPull {
             cursor,
@@ -624,7 +648,7 @@ impl Watch {
             status_at: None,
             last_pack_at: None,
             packs: 0,
-            retried,
+            retries,
         });
     }
 }
@@ -3833,12 +3857,20 @@ mod watch_tests {
             Some(false)
         );
 
-        // Third pull lost completely: retries once RTT-scaled timeout (2*160 + 48 = 368 ms) passes.
+        // Third pull lost completely: retries once RTT-scaled timeout (2*160 + 48 = 368 ms) passes,
+        // and consecutive unanswered retries back off to `WATCH_PULL_MAX_RETRY_MS` (500 ms).
         let lost_at = 1320 + WATCH_PULL_SETTLE_MS;
         watch.record_pull(7, lost_at, true, false);
         assert_eq!(watch.pull_due(true, lost_at + 350, Some(lost_at)), None);
         assert_eq!(
             watch.pull_due(true, lost_at + 368, Some(lost_at)),
+            Some(true)
+        );
+        let retry_at = lost_at + 368;
+        watch.record_pull(7, retry_at, true, true);
+        assert_eq!(watch.pull_due(true, retry_at + 499, Some(retry_at)), None);
+        assert_eq!(
+            watch.pull_due(true, retry_at + WATCH_PULL_MAX_RETRY_MS, Some(retry_at)),
             Some(true)
         );
     }

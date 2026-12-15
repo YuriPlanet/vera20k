@@ -485,7 +485,7 @@ impl App {
         }
         state.platform.frame_pacer.end_service();
         if any_watcher_catch_up {
-            sim_tick_driver::finish_watcher_catch_up_burst(state);
+            sim_tick_driver::finish_watcher_catch_up_burst(state, result.completed_frames > 0);
             let still_catching_up = state.match_state.watcher_catching_up(
                 crate::app::match_runtime::frame_pacer::wall_clock_ms() as u32,
             );
@@ -501,6 +501,24 @@ impl App {
                 f64::from(profile.sound_volume()),
                 f64::from(profile.voice_volume()),
             );
+            if !still_restoring
+                && *state.frontend.chrome.screen() == GameScreen::InGame
+                && !state.match_state.sim_runtime.is_lent()
+                && state.match_state.sim_runtime.is_installed()
+            {
+                // Catch-up just reached live speed and audio is unmuted:
+                // redrive surviving loop handles (ambients, bomb ticks) on the
+                // final captured presentation frame and reap vanished owners.
+                crate::app::presentation::building_anim::drain_sound_events(
+                    &state.platform,
+                    &state.renderer,
+                    state.frontend.chrome.screen(),
+                    &mut state.match_state.presentation_mut(),
+                    &state.process_assets,
+                    &mut state.audio.sfx_player,
+                    &state.settings,
+                );
+            }
         }
         crate::app::match_runtime::network_quality::observe_pass(
             &state.platform,

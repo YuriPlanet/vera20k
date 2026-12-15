@@ -241,7 +241,7 @@ impl LiveRoundFlow {
         host: &mut dyn ShellCaptureHost,
         frame: u32,
     ) -> Result<()> {
-        let (native, start) = {
+        let (native, start, expected_players) = {
             let owners = host.owners();
             ensure!(
                 *owners.frontend.chrome.screen() == GameScreen::InGame
@@ -294,13 +294,33 @@ impl LiveRoundFlow {
                 return Ok(());
             }
             // Every watched match starts in Observer Mode; Tab cycles through
-            // each active player's view and returns to Observer Mode.
+            // each active player's view in House order and returns to Observer Mode.
             let start = shown_view(owners.match_state.sim_runtime)?;
             ensure!(
                 start == OBSERVER_VIEW,
                 "expected watched match to stay on {OBSERVER_VIEW} before Tab, got {start}"
             );
-            (native, start)
+            ensure!(
+                owners.match_state.match_presentation.radar().has_radar(),
+                "expected Observer Mode to enable tactical radar before Tab"
+            );
+            let sim = &owners
+                .match_state
+                .sim_runtime
+                .runtime()
+                .context("watched world")?
+                .simulation;
+            let expected_players: Vec<String> = sim
+                .houses()
+                .in_order()
+                .filter(|house| {
+                    house.is_human()
+                        && !house.is_defeated()
+                        && !sim.session().is_observer_house(house.name())
+                })
+                .map(|house| sim.interner().resolve(house.name()).to_owned())
+                .collect();
+            (native, start, expected_players)
         };
         let mut views: Vec<String> = Vec::new();
         while views.last() != Some(&start) {
@@ -310,11 +330,12 @@ impl LiveRoundFlow {
                 views.join(" -> ")
             );
             press(host, KeyCode::Tab)?;
-            let (view, whole) = {
+            let (view, whole, has_radar) = {
                 let owners = host.owners();
                 (
                     shown_view(owners.match_state.sim_runtime)?,
                     owners.match_state.control.sandbox_full_visibility(),
+                    owners.match_state.match_presentation.radar().has_radar(),
                 )
             };
             ensure!(
@@ -328,22 +349,26 @@ impl LiveRoundFlow {
                 "{view} {} the whole map",
                 if whole { "showed" } else { "did not show" }
             );
+            if view == OBSERVER_VIEW {
+                ensure!(
+                    has_radar,
+                    "expected Observer Mode to restore tactical radar on Tab return"
+                );
+            }
             views.push(view);
         }
+        let mut expected_views = expected_players;
         ensure!(
-            views.last().map(String::as_str) == Some(OBSERVER_VIEW),
-            "Tab did not return to {OBSERVER_VIEW}: {}",
-            views.join(" -> ")
+            expected_views.len() >= 2,
+            "match has fewer than two active human players ({:?}); cannot verify full Tab cycle",
+            expected_views
         );
-        let player_views: std::collections::BTreeSet<&str> = views
-            .iter()
-            .map(String::as_str)
-            .filter(|view| *view != OBSERVER_VIEW)
-            .collect();
+        expected_views.push(OBSERVER_VIEW.to_owned());
         ensure!(
-            player_views.len() >= 2,
-            "Tab followed fewer than two players ({:?}); the match needs two players still in it",
-            player_views
+            views == expected_views,
+            "Tab sequence mismatch: expected {:?}, got {:?}",
+            expected_views,
+            views
         );
         self.record(
             frame,
