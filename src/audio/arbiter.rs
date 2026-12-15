@@ -1007,6 +1007,21 @@ impl SoundArbiter {
         self.handles.clear();
     }
 
+    /// Stop and reap every live or pending sound event while retaining loopable
+    /// owner handles (with `event = None`) so surviving ambient and working
+    /// loops resume cleanly once catch-up or restore mute ends.
+    pub fn clear_events_preserving_loops(&mut self) {
+        for id in std::mem::take(&mut self.order) {
+            self.stop(id);
+            self.reap(id);
+        }
+        self.handles.retain(|_, handle| {
+            handle.event = None;
+            handle.serial = 0;
+            handle.loopable
+        });
+    }
+
     fn release_channel(&mut self, id: EventId) {
         let Some(event) = self.event_mut(id) else {
             return;
@@ -2225,5 +2240,36 @@ mod tests {
         assert!(started(&actions).is_empty());
         assert_eq!(playback.0, 0);
         assert_eq!(arbiter.busy_channel_count(), 0);
+    }
+
+    #[test]
+    fn clear_events_preserving_loops_drops_one_shots_and_keeps_loop_handles() {
+        let mut arbiter = SoundArbiter::new(0);
+        let one_shot_owner = HandleOwner::Positional(10);
+        let loop_owner = HandleOwner::Positional(20);
+        let coord_loop_owner = HandleOwner::Coordinate(30);
+
+        let one_shot = arbiter
+            .submit(&request("BOOM", facts(1, 0), VOLUME_SCALE), 0)
+            .unwrap();
+        arbiter.set_loop_handle(one_shot_owner, Some(one_shot), "BOOM");
+
+        let mut loop_facts = facts(1, 0);
+        loop_facts.control |= control::LOOP;
+        let active_loop = arbiter
+            .submit(&request("AMBIENT", loop_facts, VOLUME_SCALE), 0)
+            .unwrap();
+        arbiter.set_loop_handle(loop_owner, Some(active_loop), "AMBIENT");
+        arbiter.keep_loop_sound(coord_loop_owner, "POWERHUM", true);
+
+        arbiter.clear_events_preserving_loops();
+
+        assert_eq!(arbiter.live_event_count(), 0);
+        assert_eq!(arbiter.busy_channel_count(), 0);
+        assert_eq!(arbiter.validate_loop_handle(one_shot_owner), None);
+        assert_eq!(arbiter.kept_loop_key(one_shot_owner), None);
+        assert_eq!(arbiter.validate_loop_handle(loop_owner), None);
+        assert_eq!(arbiter.kept_loop_key(loop_owner), Some("AMBIENT"));
+        assert_eq!(arbiter.kept_loop_key(coord_loop_owner), Some("POWERHUM"));
     }
 }

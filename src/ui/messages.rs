@@ -1053,5 +1053,34 @@ mod tests {
         );
         assert_eq!(l.messages().len(), 1);
         assert_eq!(l.messages()[0].text, j2.text);
+
+        // Switching from LiveProgress to Settled (e.g. Reconnecting) keeps the
+        // 1 s settle hysteresis, while switching back to immediate LiveProgress
+        // updates right away.
+        let reconnecting = post(None, "Reconnecting...", None, true);
+        l.show_notice_with_cadence(
+            NoticeSlot::Network,
+            Some(&reconnecting),
+            NoticeCadence::Settled,
+            2_200,
+            &mono,
+        );
+        assert_eq!(l.messages()[0].text, j2.text);
+        l.show_notice_with_cadence(
+            NoticeSlot::Network,
+            Some(&reconnecting),
+            NoticeCadence::Settled,
+            3_200,
+            &mono,
+        );
+        assert_eq!(l.messages()[0].text, reconnecting.text);
+        l.show_notice_with_cadence(
+            NoticeSlot::Network,
+            Some(&p0),
+            NoticeCadence::LiveProgress { immediate: true },
+            3_250,
+            &mono,
+        );
+        assert_eq!(l.messages()[0].text, p0.text);
     }
 }

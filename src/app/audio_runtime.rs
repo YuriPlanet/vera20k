@@ -341,6 +341,7 @@ impl AppAudioRuntime {
             return;
         }
         if let Some(player) = self.sfx_player.as_mut() {
+            player.clear_transient_events_for_restore();
             player.set_sound_volume(if muted { 0.0 } else { sound_volume });
             player.set_voice_volume(if muted { 0.0 } else { voice_volume });
         }

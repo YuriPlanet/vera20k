@@ -661,22 +661,30 @@ impl Watch {
         let Some(pull) = self.pull else {
             return Some(false);
         };
-        if pull.packs >= WATCH_PULL_PACKS {
-            return Some(false);
-        }
-        if pull.packs > 0 {
-            let last_reply = pull.last_pack_at.unwrap_or(pull.sent_at);
-            return (now.wrapping_sub(last_reply) as i32 >= WATCH_PULL_SETTLE_MS as i32)
-                .then_some(false);
-        }
-        if let Some(status_at) = pull.status_at {
-            if next_sequence > pull.cursor {
+        let advanced = next_sequence > pull.cursor;
+        if advanced {
+            if pull.packs >= WATCH_PULL_PACKS {
+                return Some(false);
+            }
+            if pull.packs > 0 {
+                let last_reply = pull.last_pack_at.unwrap_or(pull.sent_at);
+                return (now.wrapping_sub(last_reply) as i32 >= WATCH_PULL_SETTLE_MS as i32)
+                    .then_some(false);
+            }
+            if let Some(status_at) = pull.status_at {
                 return (now.wrapping_sub(status_at) as i32 >= WATCH_PULL_SETTLE_MS as i32)
                     .then_some(false);
             }
-            // STATUS arrived without any PACK advancing `next_sequence`: settle
-            // briefly on the first miss, then back off exponentially so a lost-
-            // PACK path never hammers 24 pulls/s indefinitely.
+        } else if let Some(status_at) = pull.status_at {
+            // STATUS arrived without any PACK advancing `next_sequence` (either
+            // no PACKs arrived, or only later PACKs arrived while the leading
+            // PACK holding `cursor` was lost): settle briefly on the first miss,
+            // then back off exponentially so a lost-PACK path never hammers
+            // 24 pulls/s indefinitely.
+            let last_reply = match pull.last_pack_at {
+                Some(pack_at) if (pack_at.wrapping_sub(status_at) as i32) > 0 => pack_at,
+                _ => status_at,
+            };
             let wait_ms = if pull.retries == 0 {
                 WATCH_PULL_SETTLE_MS
             } else {
@@ -684,7 +692,7 @@ impl Watch {
                     .saturating_mul(1u32 << u32::from((pull.retries - 1).min(4)))
                     .min(WATCH_PULL_MAX_RETRY_MS)
             };
-            return (now.wrapping_sub(status_at) as i32 >= wait_ms as i32).then_some(true);
+            return (now.wrapping_sub(last_reply) as i32 >= wait_ms as i32).then_some(true);
         }
         let effective_srtt = link_srtt_ms.or(self.srtt_ms);
         let base_retry_ms = effective_srtt.map_or(WATCH_PULL_INTERVAL_MS, |rtt| {
@@ -4055,6 +4063,102 @@ mod watch_tests {
         assert_eq!(
             blackhole.pull_due(true, 20, 5392, Some(5172), Some(20)),
             Some(true)
+        );
+
+        // Delayed non-advancing PACK from an earlier pull on a 250 ms RTT link
+        // must not fire a premature duplicate before the current pull's STATUS,
+        // and once STATUS arrives must still settle full WATCH_PULL_SETTLE_MS.
+        let mut late_pack = Watch::new(0);
+        late_pack.record_pull(100, Some((12, 4)), 1282, false);
+        late_pack.note_event(
+            &OrderEvent::Entry(OrderEntry::FrameEnd {
+                sequence: 119,
+                frame: 119,
+            }),
+            true,
+            1290,
+        );
+        assert_eq!(late_pack.pull_due(true, 100, 1322, Some(1282), Some(250)), None);
+        assert_eq!(late_pack.pull_due(true, 100, 1500, Some(1282), Some(250)), None);
+        late_pack.note_event(&status(4, 1), false, 1532);
+        assert_eq!(late_pack.pull_due(true, 100, 1563, Some(1282), Some(250)), None);
+        assert_eq!(
+            late_pack.pull_due(true, 100, 1564, Some(1282), Some(250)),
+            Some(true)
+        );
+
+        // Persistent PACK-1 loss where PACK 2 arrives (next_sequence stays at
+        // cursor) must back off exponentially instead of hammering at 32 ms.
+        let mut pack1_loss = Watch::new(0);
+        pack1_loss.record_pull(100, Some((14, 1)), 2000, false);
+        pack1_loss.note_event(&status(1, 1), false, 2020);
+        pack1_loss.note_event(
+            &OrderEvent::Entry(OrderEntry::FrameEnd {
+                sequence: 110,
+                frame: 110,
+            }),
+            true,
+            2025,
+        );
+        assert_eq!(pack1_loss.pull_due(true, 100, 2056, Some(2000), Some(20)), None);
+        assert_eq!(
+            pack1_loss.pull_due(true, 100, 2057, Some(2000), Some(20)),
+            Some(true)
+        );
+        pack1_loss.record_pull(100, Some((14, 2)), 2057, true);
+        pack1_loss.note_event(&status(2, 0b11), false, 2077);
+        pack1_loss.note_event(
+            &OrderEvent::Entry(OrderEntry::FrameEnd {
+                sequence: 110,
+                frame: 110,
+            }),
+            true,
+            2080,
+        );
+        // Retry 1 backs off to 100 ms from the latest PACK (2080 -> 2180), not 32 ms.
+        assert_eq!(pack1_loss.pull_due(true, 100, 2179, Some(2057), Some(20)), None);
+        assert_eq!(
+            pack1_loss.pull_due(true, 100, 2180, Some(2057), Some(20)),
+            Some(true)
+        );
+
+        // Hop renewal clears the stale in-flight pull immediately.
+        pack1_loss.note_hop_session(Some(14));
+        assert!(pack1_loss.pull.is_some());
+        pack1_loss.note_hop_session(Some(15));
+        assert!(pack1_loss.pull.is_none());
+    }
+
+    #[test]
+    fn watch_cursor_stall_surfaces_reconnecting_while_status_answers() {
+        let mut session = watcher();
+        session.last_response = Some(10_000);
+        session.head_frame = 200;
+        session.next_sequence = 10;
+        session.remote_next_sequence = 50;
+
+        let watch = session.watch.as_mut().unwrap();
+        let _ = watch.pull_due(true, 10, 10_000, None, Some(20));
+        // Before STALL_MS (5,000 ms) passes, watcher is CatchingUp.
+        session.last_response = Some(14_900);
+        assert_eq!(
+            session.recovery_status(15_000, 0),
+            Some(super::super::NetworkRecoveryStatus::CatchingUp { frames: 200 })
+        );
+        // Past STALL_MS without cursor progress, surfaces Reconnecting even
+        // though STATUS kept `last_response` fresh.
+        session.last_response = Some(15_001);
+        assert_eq!(
+            session.recovery_status(15_001, 0),
+            Some(super::super::NetworkRecoveryStatus::Reconnecting)
+        );
+        // Advancing the cursor resets the stall timer back to CatchingUp.
+        let watch = session.watch.as_mut().unwrap();
+        let _ = watch.pull_due(true, 14, 15_050, None, Some(20));
+        session.last_response = Some(15_050);
+        assert_eq!(
+            session.recovery_status(15_050, 0),
+            Some(super::super::NetworkRecoveryStatus::CatchingUp { frames: 200 })
         );
     }
 }

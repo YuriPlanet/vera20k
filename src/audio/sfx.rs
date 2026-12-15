@@ -2990,6 +2990,33 @@ impl SfxPlayer {
         self.arbiter.clear_for_world_replacement();
     }
 
+    /// Discard live/pending one-shot SFX, queued unit voices, and queued EVA
+    /// lines when entering or exiting fast-forward restore/catch-up mute, while
+    /// preserving loopable owner handles and active coordinate loop requests so
+    /// surviving ambient and building loops resume cleanly at live speed.
+    pub fn clear_transient_events_for_restore(&mut self) {
+        for event in self.live.keys().copied().collect::<Vec<_>>() {
+            let token = self.output_token(event);
+            if let (Some(observer), Some(token)) = (&mut self.pcm_observer, token) {
+                observer.action(token, "stopped", self.now_ms);
+            }
+        }
+        for (_, output) in std::mem::take(&mut self.live) {
+            output.stop();
+        }
+        for event in self.pending.keys().copied().collect::<Vec<_>>() {
+            let token = self.output_token(event);
+            if let (Some(observer), Some(token)) = (&mut self.pcm_observer, token) {
+                observer.action(token, "stopped", self.now_ms);
+            }
+        }
+        self.pending.clear();
+        self.arbiter.clear_events_preserving_loops();
+        self.voice_queue = VoiceQueue::new();
+        self.stop_eva(true);
+        self.reap_detached_coordinate_requests();
+    }
+
     pub fn observe_pcm(&mut self, config: PcmObservationConfig) -> Result<(), &'static str> {
         if self.pcm_observer.is_some() {
             return Err("PCM observation is already active");

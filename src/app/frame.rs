@@ -499,23 +499,23 @@ impl App {
         }
         let deferred_visual_tail = state.platform.frame_pacer.take_watcher_tail_deferred();
         state.platform.frame_pacer.end_service();
-        if any_watcher_catch_up {
-            if deferred_visual_tail {
-                sim_tick_driver::finish_watcher_catch_up_burst(
-                    &state.platform,
-                    &state.renderer,
-                    &state.diag,
-                    &state.frontend,
-                    &mut state.match_state,
-                    &state.shell_rules,
-                    &state.process_assets,
-                    &state.strings,
-                    &mut state.audio,
-                    &state.settings,
-                    result.completed_frames > 0,
-                );
-                result.watcher_burst_finished = true;
-            }
+        if any_watcher_catch_up && deferred_visual_tail {
+            sim_tick_driver::finish_watcher_catch_up_burst(
+                &state.platform,
+                &state.renderer,
+                &state.diag,
+                &state.frontend,
+                &mut state.match_state,
+                &state.shell_rules,
+                &state.process_assets,
+                &state.strings,
+                &mut state.audio,
+                &state.settings,
+                result.completed_frames > 0,
+            );
+            result.watcher_burst_finished = true;
+        }
+        if restoring || any_watcher_catch_up {
             let still_catching_up = state.match_state.watcher_catching_up(
                 crate::app::match_runtime::frame_pacer::wall_clock_ms() as u32,
             );
@@ -536,7 +536,7 @@ impl App {
                 && !state.match_state.sim_runtime.is_lent()
                 && state.match_state.sim_runtime.is_installed()
             {
-                // Catch-up just reached live speed and audio is unmuted:
+                // Restore/catch-up just reached live speed and audio is unmuted:
                 // redrive surviving loop handles (ambients, bomb ticks) on the
                 // final captured presentation frame and reap vanished owners.
                 crate::app::presentation::building_anim::drain_sound_events(

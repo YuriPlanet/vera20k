@@ -1979,15 +1979,19 @@ fn after_simulation_pass<R>(
         .unwrap_or_else(crate::app::match_runtime::frame_pacer::wall_clock_ms);
     #[cfg(not(feature = "video"))]
     let music_now_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms();
-    crate::app::presentation::building_anim::drain_sound_events(
-        platform,
-        renderer,
-        frontend.chrome.screen(),
-        &mut match_state.presentation_mut(),
-        process_assets,
-        &mut audio.sfx_player,
-        settings,
-    );
+    if audio.is_restore_muted() {
+        let _ = match_state.match_audio.sound_events_mut().drain();
+    } else {
+        crate::app::presentation::building_anim::drain_sound_events(
+            platform,
+            renderer,
+            frontend.chrome.screen(),
+            &mut match_state.presentation_mut(),
+            process_assets,
+            &mut audio.sfx_player,
+            settings,
+        );
+    }
     let in_game_music = settings.in_game_music();
     audio.main_tick_theme(in_game_music, music_now_ms);
     // Main_Tick's Network_ServiceLoop after Logic (`0x0055DE4A`). Logic's
@@ -2844,7 +2848,8 @@ fn advance_one_simulation_frame(
                     elapsed_clock,
                 );
             };
-        let playback = if watcher_catching_up {
+        let catch_up_audio_muted = watcher_catching_up || state.audio.is_restore_muted();
+        let playback = if catch_up_audio_muted {
             None
         } else {
             match (
@@ -2927,7 +2932,7 @@ fn advance_one_simulation_frame(
         .with_deferred_verdict(defer_verdict_to_clip)
         .with_eva_text(detailed_eva_text.then_some(&mut finish.prefix_eva_text))
         .with_quiet_sounds(quiet_sounds)
-        .with_catch_up_muted(watcher_catching_up);
+        .with_catch_up_muted(catch_up_audio_muted);
         let effects = FrameEffects::for_client(&mut boundary)
             .with_trigger_movie_hold(!replaying)
             .with_production_strip(&production_visits)
@@ -3462,7 +3467,7 @@ fn finish_simulation_frame(
                 sound_events_delivered <= frame_sound_events.len(),
                 "frame delivered more sound facts than it produced"
             );
-            if watcher_catching_up {
+            if watcher_catching_up || state.audio.is_restore_muted() {
                 crate::app::presentation::building_anim::sync_catch_up_looping_sounds(
                     &frame_sound_events,
                     sim.client_world(),
