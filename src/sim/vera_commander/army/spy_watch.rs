@@ -69,6 +69,28 @@ const DROP_CELLS: i32 = 3;
 /// watch asks for no new watcher while it sees them.
 const RAID_WORTH: i64 = 1000;
 
+/// Ephemeral per-house cache for [`plan_with_cache`]'s greedy post layout.
+/// Never saved or hashed: a loaded game starts empty and recomputes identically.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct SpyWatchCache {
+    rules_serial: u64,
+    detector: Option<InternedId>,
+    most: usize,
+    dear: bool,
+    base_center: (u16, u16),
+    map_size: (u16, u16),
+    zone_revision: (u64, u64),
+    home_reach: Option<super::Reach>,
+    foundations: Vec<Foundation>,
+    keys: Vec<KeyBuilding>,
+    held: Vec<(u16, u16)>,
+    gates: Vec<(u16, u16)>,
+    pickets_gates: Vec<(u16, u16)>,
+    rally: (u16, u16),
+    base_radius: i32,
+    posts: Vec<((u16, u16), bool)>,
+}
+
 /// This think's watch: where its watchers stand and who stands there.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct Watch {
@@ -97,6 +119,7 @@ impl Watch {
 /// out of the enemies from then on. Only the tick-zero think counts it,
 /// when the base has no `Spyable=` building to post a watcher by yet; and
 /// a Wasm module that vetoes the observer's defeat keeps it counted.
+#[cfg(test)]
 pub(crate) fn enemy_fields_spies(
     interner: &StringInterner,
     houses: &Houses,
@@ -109,7 +132,40 @@ pub(crate) fn enemy_fields_spies(
         .any(|enemy| fields_spies(interner, houses, levels, rules, *enemy))
 }
 
+/// Whether the country of `house` may build a spy ([`enemy_fields_spies`]),
+/// using pre-indexed spy infantry indices when available.
+fn fields_spies_indexed(
+    interner: &StringInterner,
+    houses: &Houses,
+    levels: &TypeTechLevels,
+    rules: &RuleSet,
+    spy_indices: &[usize],
+    house: InternedId,
+) -> bool {
+    if spy_indices.is_empty() {
+        return false;
+    }
+    let Some(state) = houses.get(&house) else {
+        return false;
+    };
+    let country = CountryBuildMasks::for_country(rules, interner.resolve(state.house_type_id()));
+    let ids = rules.type_array_ids(ObjectCategory::Infantry);
+    spy_indices.iter().any(|&idx| {
+        let Some(id) = ids.get(idx) else {
+            return false;
+        };
+        let Some(spy) = rules.object_in_category(ObjectCategory::Infantry, id) else {
+            return false;
+        };
+        let level = levels.get(spy);
+        level != -1
+            && level <= state.tech_level()
+            && candidate_allowed(spy, country, state.side_index(), true, rules)
+    })
+}
+
 /// Whether the country of `house` may build a spy ([`enemy_fields_spies`]).
+#[cfg(test)]
 fn fields_spies(
     interner: &StringInterner,
     houses: &Houses,
@@ -137,17 +193,11 @@ fn fields_spies(
 /// How much a spy gains in a building, as the commander's own spies rank
 /// them ([`super::tactics::manage_spies`]): a battle lab, a war factory, a
 /// refinery, another factory, a power plant, the rest.
-fn worth(sim: &Simulation, rules: &RuleSet, profiles: &Profiles, type_id: InternedId) -> i32 {
-    let Some(profile) = profiles.get(type_id) else {
-        return 0;
-    };
-    let named = |list: &[String]| {
-        let name = sim.interner().resolve(type_id);
-        list.iter().any(|entry| entry.eq_ignore_ascii_case(name))
-    };
-    if named(&rules.build_tech_types) {
+#[inline]
+fn worth_of(profile: &crate::sim::vera_commander::model::Profile) -> i32 {
+    if profile.is_tech_building {
         440
-    } else if named(&rules.build_weapons_types) {
+    } else if profile.is_weapons_factory {
         400
     } else if profile.refinery {
         360
@@ -160,21 +210,16 @@ fn worth(sim: &Simulation, rules: &RuleSet, profiles: &Profiles, type_id: Intern
     }
 }
 
-/// Whether a spy in a building of `type_id` costs the house most: a battle
+/// Whether a spy in a building of `profile` costs the house most: a battle
 /// lab (the enemy's special unit), a war factory or barracks (veteran
 /// units) or a refinery (its credits). Every side of these is watched; the
 /// rest (power plants, radars, superweapons, other factories) get no post.
-fn key(sim: &Simulation, rules: &RuleSet, profiles: &Profiles, type_id: InternedId) -> bool {
-    let name = sim.interner().resolve(type_id);
-    rules
-        .build_tech_types
-        .iter()
-        .any(|entry| entry.eq_ignore_ascii_case(name))
-        || profiles.get(type_id).is_some_and(|profile| {
-            profile.refinery
-                || profile.factory == Some(FactoryType::InfantryType)
-                || profile.factory == Some(FactoryType::UnitType) && !profile.naval_factory
-        })
+#[inline]
+fn is_key_profile(profile: &crate::sim::vera_commander::model::Profile) -> bool {
+    profile.is_tech_building
+        || profile.refinery
+        || profile.factory == Some(FactoryType::InfantryType)
+        || (profile.factory == Some(FactoryType::UnitType) && !profile.naval_factory)
 }
 
 /// The cells just outside a foundation that starts at `origin` and is
@@ -263,27 +308,6 @@ fn drop_cells(
     cells.clamp(1, cover.max(1))
 }
 
-/// The fastest spy (`Agent=`, `Infiltrate=`, `CanDisguise=` infantry) an
-/// enemy of `view` may field, by `Speed=`.
-fn spy_speed(rules: &RuleSet) -> i32 {
-    rules
-        .type_array_ids(ObjectCategory::Infantry)
-        .iter()
-        .filter_map(|id| rules.object_in_category(ObjectCategory::Infantry, id))
-        .filter(|object| object.agent && object.infiltrate && object.can_disguise)
-        .map(|object| object.speed)
-        .max()
-        .unwrap_or(4)
-}
-
-/// Whether the watch is due: an enemy's country may build a spy, and that
-/// enemy may have its spy by now. A player's spy needs a battle lab
-/// (`Prerequisite=GAPILE,GATECH`), a computer's does not (`CanBuild`'s
-/// computer arm): the watch begins once the house saw a battle lab or spy
-/// of such an enemy, or at `SpyWatchFrames=` (a Brutal computer sends its
-/// first spies from about frame 4200 on the retail maps). An enemy of any
-/// other country that builds spies from buildings it captured is not
-/// watched for.
 #[allow(
     clippy::too_many_arguments,
     reason = "the owners an object pass reads, kept explicit"
@@ -299,23 +323,27 @@ pub(crate) fn due(
     profiles: &Profiles,
     tuning: &BrainTuning,
 ) -> bool {
-    if tuning.spy_watch <= 0 || !enemy_fields_spies(interner, houses, levels, rules, view) {
+    if tuning.spy_watch <= 0 {
+        return false;
+    }
+    let spy_indices = profiles.spy_infantry_rules_indices();
+    let spy_enemies: Vec<InternedId> = view
+        .enemies
+        .iter()
+        .copied()
+        .filter(|&enemy| fields_spies_indexed(interner, houses, levels, rules, spy_indices, enemy))
+        .collect();
+    if spy_enemies.is_empty() {
         return false;
     }
     if tick >= u64::try_from(tuning.spy_watch_frames).unwrap_or(0) {
         return true;
     }
     memory.objects.values().any(|object| {
-        view.enemies.contains(&object.owner)
-            && fields_spies(interner, houses, levels, rules, object.owner)
-            && (profiles.get(object.type_id).is_some_and(|p| p.spy)
-                || object.building && {
-                    let name = interner.resolve(object.type_id);
-                    rules
-                        .build_tech_types
-                        .iter()
-                        .any(|entry| entry.eq_ignore_ascii_case(name))
-                })
+        spy_enemies.contains(&object.owner)
+            && profiles
+                .get(object.type_id)
+                .is_some_and(|p| p.spy || (object.building && p.is_tech_building))
     })
 }
 
@@ -427,22 +455,38 @@ fn reaches_in(
         (16 * (dx * dx + dy * dy)).isqrt()
     };
     // Every leg stays in the box round the post, the entry and the corners,
-    // so only the foundations in it can stand in the way.
+    // so only the foundations in it can stand in the way. Use a stack buffer
+    // for the common case (<= 16 nearby foundations) to avoid heap churn.
     let (low, high) = (
         (post.0.min(entry.0).min(x0), post.1.min(entry.1).min(y0)),
         (post.0.max(entry.0).max(x1), post.1.max(entry.1).max(y1)),
     );
-    let near: Vec<Foundation> = foundations
-        .iter()
-        .copied()
-        .filter(|&(origin, size)| {
-            let (fx, fy) = (i32::from(origin.0), i32::from(origin.1));
-            fx <= high.0
-                && fy <= high.1
-                && fx + i32::from(size.0.max(1)) > low.0
-                && fy + i32::from(size.1.max(1)) > low.1
-        })
-        .collect();
+    let mut near_stack = [((0u16, 0u16), (0u16, 0u16)); 16];
+    let mut near_len = 0usize;
+    let mut near_spill: Vec<Foundation> = Vec::new();
+    for &(origin, size) in foundations {
+        let (fx, fy) = (i32::from(origin.0), i32::from(origin.1));
+        if fx <= high.0
+            && fy <= high.1
+            && fx + i32::from(size.0.max(1)) > low.0
+            && fy + i32::from(size.1.max(1)) > low.1
+        {
+            if near_spill.is_empty() && near_len < near_stack.len() {
+                near_stack[near_len] = (origin, size);
+                near_len += 1;
+            } else {
+                if near_spill.is_empty() {
+                    near_spill.extend_from_slice(&near_stack[..near_len]);
+                }
+                near_spill.push((origin, size));
+            }
+        }
+    }
+    let near: &[Foundation] = if near_spill.is_empty() {
+        &near_stack[..near_len]
+    } else {
+        &near_spill
+    };
     let clear = |a: (i32, i32), b: (i32, i32)| {
         !near
             .iter()
@@ -486,96 +530,128 @@ struct Post {
     first: bool,
 }
 
-/// The fewest posts (up to `limit`) that bring every one of `entries` within
-/// `cover` cells of one ([`reaches_in`]), greedily: each next post the
-/// candidate cell that covers the most entries still open, then the highest
-/// combined building worth of those entries, then the most of `also` (the
-/// entries a later pass covers), then a post a watcher already holds, then
-/// the farthest from the base's middle. Entries no candidate covers are
-/// left open.
+/// Compact bitset cover matrix: `row_words` words of `u64` per candidate.
+struct BitMatrix {
+    row_words: usize,
+    bits: Vec<u64>,
+}
+
+impl BitMatrix {
+    fn build(
+        candidates: &[(u16, u16)],
+        targets: impl ExactSizeIterator<Item = (u16, u16)> + Clone,
+        radius: i32,
+        foundations: &[Foundation],
+        map_size: (u16, u16),
+    ) -> Self {
+        let cols = targets.len();
+        let row_words = cols.div_ceil(64);
+        let mut bits = vec![0u64; candidates.len() * row_words];
+        if cols > 0 {
+            for (cand_idx, &cell) in candidates.iter().enumerate() {
+                let row = &mut bits[cand_idx * row_words..(cand_idx + 1) * row_words];
+                for (col, entry) in targets.clone().enumerate() {
+                    if reaches_in(cell, entry, radius, foundations, map_size) {
+                        row[col / 64] |= 1u64 << (col % 64);
+                    }
+                }
+            }
+        }
+        Self { row_words, bits }
+    }
+
+    #[inline]
+    fn row(&self, cand_idx: usize) -> &[u64] {
+        let start = cand_idx * self.row_words;
+        &self.bits[start..start + self.row_words]
+    }
+}
+
+/// Greedy set cover operating over precomputed [`BitMatrix`] hit tables.
 #[allow(clippy::too_many_arguments, reason = "greedy set-cover parameters")]
-fn cover(
+fn cover_with_hits(
     entries: &[((u16, u16), i32)],
-    also: &[(u16, u16)],
+    entry_hits: &BitMatrix,
+    also_len: usize,
+    also_hits: Option<&BitMatrix>,
     candidates: &[(u16, u16)],
-    held: &[(u16, u16)],
-    cover: i32,
-    also_cover: i32,
+    held_flags: &[bool],
     center: (u16, u16),
-    foundations: &[Foundation],
-    map_size: (u16, u16),
     limit: usize,
 ) -> Vec<(u16, u16)> {
     if limit == 0 || entries.is_empty() || candidates.is_empty() {
         return Vec::new();
     }
-    let mut open: Vec<bool> = vec![true; entries.len()];
-    let mut later: Vec<bool> = vec![true; also.len()];
+    let open_words = entries.len().div_ceil(64);
+    let mut open = vec![u64::MAX; open_words];
+    if let Some(last) = open.last_mut() {
+        let rem = entries.len() % 64;
+        if rem != 0 {
+            *last = (1u64 << rem) - 1;
+        }
+    }
+    let later_words = also_len.div_ceil(64);
+    let mut later = vec![u64::MAX; later_words];
+    if let Some(last) = later.last_mut() {
+        let rem = also_len % 64;
+        if rem != 0 {
+            *last = (1u64 << rem) - 1;
+        }
+    }
     let mut posts = Vec::new();
-    let within = |a: (u16, u16), b: (u16, u16), radius: i32| {
-        reaches_in(a, b, radius, foundations, map_size)
-    };
-    // The entries and later entries each candidate covers, worked out once.
-    let hits: Vec<(Vec<bool>, Vec<bool>)> = candidates
-        .iter()
-        .map(|&cell| {
-            (
-                entries
-                    .iter()
-                    .map(|&(entry, _)| within(cell, entry, cover))
-                    .collect(),
-                also.iter()
-                    .map(|&entry| within(cell, entry, also_cover))
-                    .collect(),
-            )
-        })
-        .collect();
     while posts.len() < limit {
-        let best = candidates
-            .iter()
-            .zip(&hits)
-            .enumerate()
-            .filter_map(|(idx, (&cell, (hit, hit_later)))| {
-                let mut covers = 0usize;
-                let mut value = 0i64;
-                for ((&h, &left), &(_, worth)) in hit.iter().zip(&open).zip(entries) {
-                    if h && left {
-                        covers += 1;
-                        value += i64::from(worth);
-                    }
+        let mut best: Option<((usize, i64, usize, bool, i32, std::cmp::Reverse<(u16, u16)>), usize, (u16, u16))> =
+            None;
+        for (idx, &cell) in candidates.iter().enumerate() {
+            let hit = entry_hits.row(idx);
+            let mut covers = 0usize;
+            let mut value = 0i64;
+            for (w_idx, (&h, &o)) in hit.iter().zip(&open).enumerate() {
+                let mut m = h & o;
+                if m == 0 {
+                    continue;
                 }
-                if covers == 0 {
-                    return None;
+                covers += m.count_ones() as usize;
+                let base = w_idx * 64;
+                while m != 0 {
+                    let bit = m.trailing_zeros() as usize;
+                    m &= m - 1;
+                    value += i64::from(entries[base + bit].1);
                 }
-                let later_covers = hit_later
+            }
+            if covers == 0 {
+                continue;
+            }
+            let later_covers = match also_hits {
+                Some(later_mat) if later_words > 0 => later_mat
+                    .row(idx)
                     .iter()
                     .zip(&later)
-                    .filter(|&(&h, &left)| h && left)
-                    .count();
-                let key = (
-                    covers,
-                    value,
-                    later_covers,
-                    held.iter()
-                        .any(|&post| distance_sq(post, cell) <= HOLD_CELLS * HOLD_CELLS),
-                    distance_sq(cell, center),
-                    std::cmp::Reverse(cell),
-                );
-                Some((key, idx, cell))
-            })
-            .max_by(|a, b| a.0.cmp(&b.0));
+                    .map(|(&h, &l)| (h & l).count_ones() as usize)
+                    .sum(),
+                _ => 0,
+            };
+            let key = (
+                covers,
+                value,
+                later_covers,
+                held_flags[idx],
+                distance_sq(cell, center),
+                std::cmp::Reverse(cell),
+            );
+            if best.is_none_or(|(top, _, _)| key > top) {
+                best = Some((key, idx, cell));
+            }
+        }
         let Some((_, best_idx, cell)) = best else {
             break;
         };
-        let (hit, hit_later) = &hits[best_idx];
-        for (slot, &covered) in open.iter_mut().zip(hit) {
-            if covered {
-                *slot = false;
-            }
+        for (o, &h) in open.iter_mut().zip(entry_hits.row(best_idx)) {
+            *o &= !h;
         }
-        for (slot, &covered) in later.iter_mut().zip(hit_later) {
-            if covered {
-                *slot = false;
+        if let Some(later_mat) = also_hits {
+            for (l, &h) in later.iter_mut().zip(later_mat.row(best_idx)) {
+                *l &= !h;
             }
         }
         posts.push(cell);
@@ -584,11 +660,11 @@ fn cover(
 }
 
 /// This think's watch for the house of `view`: none until it is due
-/// ([`due`]). It watches the key buildings a spy enters ([`key`]: battle
+/// ([`due`]). It watches the key buildings a spy enters (battle
 /// lab, war factories, barracks, refineries) that its own disguise-detecting
 /// buildings (a Psychic Sensor's `DetectDisguiseRange=`) do not cover: the
 /// fewest posts that bring every cell a spy enters one by within reach of a
-/// watcher ([`cover_cells`], [`cover`]), the posts by key buildings' far
+/// watcher ([`cover_cells`], [`cover_with_hits`]), the posts by key buildings' far
 /// sides first, the most worth first. A dear watcher (a Yuri Clone, more
 /// than `SPARE_COST`) watches only the refineries and war factories, at
 /// most two posts a base. Cheap ones (attack dogs) also watch the ways into
@@ -601,6 +677,7 @@ fn cover(
 /// its army (at least two watchers), and builds a detector for a post no
 /// unit holds only with `SpyWatchCredits=` to spare or for a first post,
 /// and not while it sees a raid among its buildings.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn plan(
     sim: &Simulation,
     rules: &RuleSet,
@@ -609,6 +686,36 @@ pub(crate) fn plan(
     profiles: &Profiles,
     tuning: &BrainTuning,
     state: &ArmyState,
+) -> Watch {
+    let roster = crate::sim::commander_bridge::PlayerBuildRoster::of(sim, rules, view.owner);
+    let mut cache = SpyWatchCache::default();
+    plan_with_cache(
+        sim,
+        rules,
+        view,
+        memory,
+        profiles,
+        tuning,
+        state,
+        Some(&roster),
+        &mut cache,
+    )
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "watch planning inputs and ephemeral post cache kept explicit"
+)]
+pub(crate) fn plan_with_cache(
+    sim: &Simulation,
+    rules: &RuleSet,
+    view: &View,
+    memory: &Memory,
+    profiles: &Profiles,
+    tuning: &BrainTuning,
+    state: &ArmyState,
+    roster: Option<&crate::sim::commander_bridge::PlayerBuildRoster<'_>>,
+    cache: &mut SpyWatchCache,
 ) -> Watch {
     let mut watch = Watch::default();
     if !due(
@@ -625,7 +732,7 @@ pub(crate) fn plan(
         return watch;
     }
     let money = crate::sim::credit_income::available_money(sim.houses(), view.owner);
-    let cheapest = cheapest_detector(sim, rules, profiles, view.owner);
+    let cheapest = cheapest_detector(sim, rules, profiles, view.owner, roster);
     let mut free: Vec<_> = view
         .own
         .iter()
@@ -701,46 +808,36 @@ pub(crate) fn plan(
         return watch;
     }
     let dear = unit_cost > SPARE_COST;
-    let reach = cover_cells(rules, kind, profile.range, spy_speed(rules));
-    let close = drop_cells(rules, kind, profile.range, spy_speed(rules), reach);
     let map_size = view.map_size;
     // The key buildings no detecting building of its own covers, the most
     // worth first: their foundations, the cells a spy enters them by that
     // nothing detects, their worth.
     let mut foundations: Vec<Foundation> = Vec::new();
     let mut keys: Vec<KeyBuilding> = Vec::new();
+    let fog = sim.fog();
     for object in view.own.iter().filter(|object| object.kind.building()) {
-        let Some(building) = sim.interner().object_type(object.type_id, rules) else {
+        let Some(building_profile) = profiles.get(object.type_id) else {
             continue;
         };
-        let size = building.foundation.dimensions();
+        let size = building_profile.foundation;
         foundations.push((object.cell, size));
-        if !profiles.get(object.type_id).is_some_and(|p| p.spyable)
-            || !key(sim, rules, profiles, object.type_id)
-        {
+        if !building_profile.spyable || !is_key_profile(building_profile) {
             continue;
         }
         // A dear watcher keeps to the refineries and war factories.
         if dear
-            && !profiles.get(object.type_id).is_some_and(|p| {
-                p.refinery || p.factory == Some(FactoryType::UnitType) && !p.naval_factory
-            })
+            && !(building_profile.refinery
+                || (building_profile.factory == Some(FactoryType::UnitType)
+                    && !building_profile.naval_factory))
         {
             continue;
         }
         let open: Vec<(u16, u16)> = entries(object.cell, size, view.base_center, map_size)
             .into_iter()
-            .filter(|cell| {
-                !sim.fog()
-                    .detects_disguise_for_house(view.owner, cell.0, cell.1)
-            })
+            .filter(|cell| !fog.detects_disguise_for_house(view.owner, cell.0, cell.1))
             .collect();
         if !open.is_empty() {
-            keys.push((
-                worth(sim, rules, profiles, object.type_id),
-                object.cell,
-                open,
-            ));
+            keys.push((worth_of(building_profile), object.cell, open));
         }
     }
     // A cell inside a neighbour's foundation is no way in: no spy stands
@@ -768,18 +865,6 @@ pub(crate) fn plan(
                 super::reach_at(sim, home, (x, y))
             })
     });
-    let (map_w, map_h) = (i32::from(map_size.0), i32::from(map_size.1));
-    let stands_on = |cell: (u16, u16)| {
-        (map_w == 0 || i32::from(cell.0) < map_w)
-            && (map_h == 0 || i32::from(cell.1) < map_h)
-            && !foundations.iter().any(|&(origin, size)| {
-                cell.0 >= origin.0
-                    && cell.1 >= origin.1
-                    && cell.0 < origin.0.saturating_add(size.0.max(1))
-                    && cell.1 < origin.1.saturating_add(size.1.max(1))
-            })
-            && home.is_none_or(|reach| reach_cell(sim, reach, cell, 0).is_some())
-    };
     // The posts its watchers hold: where the watch last sent them.
     let held: Vec<(u16, u16)> = free
         .iter()
@@ -787,222 +872,331 @@ pub(crate) fn plan(
         .filter(|last| matches!(last.kind, GUARD_AREA | WATCH_MOVE) && last.target >> 40 == 1)
         .map(|last| key_cell(last.target))
         .collect();
-    // Candidate posts: free cells one and two past each key building's
-    // foundation, and valid cells its watchers already hold.
-    let mut candidate_set: BTreeSet<(u16, u16)> = BTreeSet::new();
-    let mut candidates: Vec<(u16, u16)> = Vec::new();
-    for &cell in &held {
-        if stands_on(cell) && candidate_set.insert(cell) {
-            candidates.push(cell);
-        }
-    }
-    for &(_, origin, _) in &keys {
-        let size = foundations
+    let pickets_gates: Vec<(u16, u16)> = state.pickets.iter().map(|&(_, gate)| gate).collect();
+    let rules_serial = rules.serial();
+    let zone_revision = sim
+        .zone_grid()
+        .map_or((0, 0), |grid| grid.map_revision());
+    let cache_hit = cache.rules_serial == rules_serial
+        && cache.detector == Some(detector)
+        && cache.most == most
+        && cache.dear == dear
+        && cache.base_center == view.base_center
+        && cache.map_size == map_size
+        && cache.zone_revision == zone_revision
+        && cache.home_reach == home
+        && cache.rally == state.rally
+        && cache.base_radius == tuning.base_radius
+        && cache.foundations == foundations
+        && cache.keys == keys
+        && cache.held == held
+        && cache.gates == state.gates
+        && cache.pickets_gates == pickets_gates;
+    let posts: Vec<Post> = if cache_hit {
+        cache
+            .posts
             .iter()
-            .find(|&&(cell, _)| cell == origin)
-            .map_or((1, 1), |&(_, size)| size);
-        let (x, y) = (i32::from(origin.0), i32::from(origin.1));
-        let (width, height) = (i32::from(size.0.max(1)), i32::from(size.1.max(1)));
-        for margin in 1..=2 {
-            for cx in x - margin..x + width + margin {
-                for cy in y - margin..y + height + margin {
-                    let edge = cx == x - margin
-                        || cy == y - margin
-                        || cx == x + width + margin - 1
-                        || cy == y + height + margin - 1;
-                    if edge
-                        && cx >= 0
-                        && cy >= 0
-                        && (map_w == 0 || cx < map_w)
-                        && (map_h == 0 || cy < map_h)
-                    {
-                        let cell = (cx as u16, cy as u16);
-                        if candidate_set.insert(cell) && stands_on(cell) {
-                            candidates.push(cell);
+            .map(|&(cell, first)| Post { cell, first })
+            .collect()
+    } else {
+        let fastest_spy = profiles.spy_max_speed();
+        let reach = cover_cells(rules, kind, profile.range, fastest_spy);
+        let close = drop_cells(rules, kind, profile.range, fastest_spy, reach);
+        let (map_w, map_h) = (i32::from(map_size.0), i32::from(map_size.1));
+        let stands_on = |cell: (u16, u16)| {
+            (map_w == 0 || i32::from(cell.0) < map_w)
+                && (map_h == 0 || i32::from(cell.1) < map_h)
+                && !foundations.iter().any(|&(origin, size)| {
+                    cell.0 >= origin.0
+                        && cell.1 >= origin.1
+                        && cell.0 < origin.0.saturating_add(size.0.max(1))
+                        && cell.1 < origin.1.saturating_add(size.1.max(1))
+                })
+                && home.is_none_or(|reach| reach_cell(sim, reach, cell, 0).is_some())
+        };
+        // Candidate posts: free cells one and two past each key building's
+        // foundation, and valid cells its watchers already hold.
+        let mut candidate_set: BTreeSet<(u16, u16)> = BTreeSet::new();
+        let mut candidates: Vec<(u16, u16)> = Vec::new();
+        for &cell in &held {
+            if stands_on(cell) && candidate_set.insert(cell) {
+                candidates.push(cell);
+            }
+        }
+        for &(_, origin, _) in &keys {
+            let size = foundations
+                .iter()
+                .find(|&&(cell, _)| cell == origin)
+                .map_or((1, 1), |&(_, size)| size);
+            let (x, y) = (i32::from(origin.0), i32::from(origin.1));
+            let (width, height) = (i32::from(size.0.max(1)), i32::from(size.1.max(1)));
+            for margin in 1..=2 {
+                for cx in x - margin..x + width + margin {
+                    for cy in y - margin..y + height + margin {
+                        let edge = cx == x - margin
+                            || cy == y - margin
+                            || cx == x + width + margin - 1
+                            || cy == y + height + margin - 1;
+                        if edge
+                            && cx >= 0
+                            && cy >= 0
+                            && (map_w == 0 || cx < map_w)
+                            && (map_h == 0 || cy < map_h)
+                        {
+                            let cell = (cx as u16, cy as u16);
+                            if candidate_set.insert(cell) && stands_on(cell) {
+                                candidates.push(cell);
+                            }
                         }
                     }
                 }
             }
         }
-    }
-    let mut posts: Vec<Post> = Vec::new();
-    if dear {
-        // At most two posts a base: its key buildings within
-        // `BASE_CELLS` of each other.
-        let mut groups: Vec<Vec<usize>> = Vec::new();
-        for index in 0..keys.len() {
-            let joined = groups.iter_mut().find(|group| {
-                group.iter().any(|&other| {
-                    distance_sq(keys[other].1, keys[index].1) <= BASE_CELLS * BASE_CELLS
-                })
-            });
-            match joined {
-                Some(group) => group.push(index),
-                None => groups.push(vec![index]),
+        let held_flags: Vec<bool> = candidates
+            .iter()
+            .map(|&cell| {
+                held.iter()
+                    .any(|&post| distance_sq(post, cell) <= HOLD_CELLS * HOLD_CELLS)
+            })
+            .collect();
+        let mut posts: Vec<Post> = Vec::new();
+        if dear {
+            // At most two posts a base: its key buildings within
+            // `BASE_CELLS` of each other.
+            let mut groups: Vec<Vec<usize>> = Vec::new();
+            for index in 0..keys.len() {
+                let joined = groups.iter_mut().find(|group| {
+                    group.iter().any(|&other| {
+                        distance_sq(keys[other].1, keys[index].1) <= BASE_CELLS * BASE_CELLS
+                    })
+                });
+                match joined {
+                    Some(group) => group.push(index),
+                    None => groups.push(vec![index]),
+                }
             }
-        }
-        for group in groups {
-            let rem = most.saturating_sub(posts.len());
-            if rem == 0 {
-                break;
+            for group in groups {
+                let rem = most.saturating_sub(posts.len());
+                if rem == 0 {
+                    break;
+                }
+                let open: Vec<((u16, u16), i32)> = group
+                    .iter()
+                    .flat_map(|&index| {
+                        let w = keys[index].0;
+                        keys[index].2.iter().copied().map(move |cell| (cell, w))
+                    })
+                    .collect();
+                let open_hits = BitMatrix::build(
+                    &candidates,
+                    open.iter().map(|&(c, _)| c),
+                    reach,
+                    &foundations,
+                    map_size,
+                );
+                for cell in cover_with_hits(
+                    &open,
+                    &open_hits,
+                    0,
+                    None,
+                    &candidates,
+                    &held_flags,
+                    view.base_center,
+                    DEAR_PER_BASE.min(rem),
+                ) {
+                    posts.push(Post { cell, first: true });
+                }
             }
-            let open: Vec<((u16, u16), i32)> = group
+        } else {
+            // The far sides first: the fewest posts covering the far side of
+            // each key building, the most worth first; then the rest.
+            let far: Vec<((u16, u16), i32)> = keys
                 .iter()
-                .flat_map(|&index| {
-                    let w = keys[index].0;
-                    keys[index].2.iter().copied().map(move |cell| (cell, w))
-                })
+                .map(|(w, _, open)| (open[0], *w))
                 .collect();
-            for cell in cover(
-                &open,
-                &[],
+            let all_weighted: Vec<((u16, u16), i32)> = keys
+                .iter()
+                .flat_map(|(w, _, open)| open.iter().copied().map(move |cell| (cell, *w)))
+                .collect();
+            let far_hits = BitMatrix::build(
                 &candidates,
-                &held,
+                far.iter().map(|&(c, _)| c),
                 reach,
-                reach,
-                view.base_center,
                 &foundations,
                 map_size,
-                DEAR_PER_BASE.min(rem),
+            );
+            let close_all_hits = BitMatrix::build(
+                &candidates,
+                all_weighted.iter().map(|&(c, _)| c),
+                close,
+                &foundations,
+                map_size,
+            );
+            for cell in cover_with_hits(
+                &far,
+                &far_hits,
+                all_weighted.len(),
+                Some(&close_all_hits),
+                &candidates,
+                &held_flags,
+                view.base_center,
+                most.saturating_sub(posts.len()),
             ) {
                 posts.push(Post { cell, first: true });
             }
-        }
-    } else {
-        // The far sides first: the fewest posts covering the far side of
-        // each key building, the most worth first; then the rest.
-        let far: Vec<((u16, u16), i32)> = keys
-            .iter()
-            .map(|(w, _, open)| (open[0], *w))
-            .collect();
-        let all_weighted: Vec<((u16, u16), i32)> = keys
-            .iter()
-            .flat_map(|(w, _, open)| open.iter().copied().map(move |cell| (cell, *w)))
-            .collect();
-        let all: Vec<(u16, u16)> = all_weighted.iter().map(|&(cell, _)| cell).collect();
-        for cell in cover(
-            &far,
-            &all,
-            &candidates,
-            &held,
-            reach,
-            close,
-            view.base_center,
-            &foundations,
-            map_size,
-            most.saturating_sub(posts.len()),
-        ) {
-            posts.push(Post { cell, first: true });
-        }
-        // Next close enough to every cell a spy enters by to stop one
-        // dropped beside the building ([`drop_cells`]), before the ways in:
-        // a transport flies past those. Planned whatever its money, so the
-        // posts stay put as its money comes and goes; short of money it
-        // builds no watcher for them.
-        if posts.len() < most {
-            let open: Vec<((u16, u16), i32)> = all_weighted
-                .iter()
-                .copied()
-                .filter(|&(entry, _)| {
-                    !posts
-                        .iter()
-                        .any(|post| reaches_in(post.cell, entry, close, &foundations, map_size))
-                })
-                .collect();
-            for cell in cover(
-                &open,
-                &[],
-                &candidates,
-                &held,
-                close,
-                close,
-                view.base_center,
-                &foundations,
-                map_size,
-                most.saturating_sub(posts.len()),
-            ) {
-                posts.push(Post { cell, first: false });
-            }
-        }
-        if posts.len() < most {
-            let rest: Vec<((u16, u16), i32)> = all_weighted
-                .into_iter()
-                .filter(|&(entry, _)| {
-                    !posts
-                        .iter()
-                        .any(|post| reaches_in(post.cell, entry, reach, &foundations, map_size))
-                })
-                .collect();
-            for cell in cover(
-                &rest,
-                &[],
-                &candidates,
-                &held,
-                reach,
-                reach,
-                view.base_center,
-                &foundations,
-                map_size,
-                most.saturating_sub(posts.len()),
-            ) {
-                posts.push(Post { cell, first: false });
-            }
-        }
-        // The ways in the enemy comes by and the side of the base towards
-        // it (where its air comes from), which no post sees.
-        if posts.len() < most {
-            let scan = 2 * reach.max(1);
-            let base_cap = tuning.base_radius.max(12) + 8;
-            let extent = keys
-                .iter()
-                .flat_map(|(_, _, open)| open.iter())
-                .map(|&entry| distance_sq(entry, view.base_center).max(0).isqrt())
-                .filter(|&dist| dist <= base_cap)
-                .max()
-                .unwrap_or(0);
-            let max_x = if map_w > 0 {
-                map_w - 1
-            } else {
-                i32::from(u16::MAX)
-            };
-            let max_y = if map_h > 0 {
-                map_h - 1
-            } else {
-                i32::from(u16::MAX)
-            };
-            let towards = {
-                let (cx, cy) = (i32::from(view.base_center.0), i32::from(view.base_center.1));
-                let (dx, dy) = (i32::from(state.rally.0) - cx, i32::from(state.rally.1) - cy);
-                let length = (dx * dx + dy * dy).max(0).isqrt();
-                (length > 0 && state.rally != (0, 0)).then(|| {
-                    let far = extent + OUTER_MARGIN;
-                    (
-                        (cx + dx * far / length).clamp(0, max_x) as u16,
-                        (cy + dy * far / length).clamp(0, max_y) as u16,
-                    )
-                })
-            };
-            for way in state.gates.iter().copied().chain(towards) {
-                if posts.len() >= most {
-                    break;
-                }
-                let seen = posts
+            // Next close enough to every cell a spy enters by to stop one
+            // dropped beside the building ([`drop_cells`]), before the ways in:
+            // a transport flies past those. Planned whatever its money, so the
+            // posts stay put as its money comes and goes; short of money it
+            // builds no watcher for them.
+            if posts.len() < most {
+                let open_indices: Vec<usize> = all_weighted
                     .iter()
-                    .any(|post| distance_sq(post.cell, way) <= scan * scan / 4)
-                    || state
-                        .pickets
+                    .enumerate()
+                    .filter(|&(_, &(entry, _))| {
+                        !posts.iter().any(|post| {
+                            reaches_in(post.cell, entry, close, &foundations, map_size)
+                        })
+                    })
+                    .map(|(i, _)| i)
+                    .collect();
+                if !open_indices.is_empty() {
+                    let open: Vec<((u16, u16), i32)> =
+                        open_indices.iter().map(|&i| all_weighted[i]).collect();
+                    // Project precomputed `close_all_hits` columns for open entries
+                    // instead of recomputing `reaches_in`.
+                    let row_words = open.len().div_ceil(64);
+                    let mut bits = vec![0u64; candidates.len() * row_words];
+                    for cand_idx in 0..candidates.len() {
+                        let src = close_all_hits.row(cand_idx);
+                        let dst = &mut bits[cand_idx * row_words..(cand_idx + 1) * row_words];
+                        for (new_col, &old_col) in open_indices.iter().enumerate() {
+                            if (src[old_col / 64] & (1u64 << (old_col % 64))) != 0 {
+                                dst[new_col / 64] |= 1u64 << (new_col % 64);
+                            }
+                        }
+                    }
+                    let open_hits = BitMatrix { row_words, bits };
+                    for cell in cover_with_hits(
+                        &open,
+                        &open_hits,
+                        0,
+                        None,
+                        &candidates,
+                        &held_flags,
+                        view.base_center,
+                        most.saturating_sub(posts.len()),
+                    ) {
+                        posts.push(Post { cell, first: false });
+                    }
+                }
+            }
+            if posts.len() < most {
+                let rest: Vec<((u16, u16), i32)> = all_weighted
+                    .into_iter()
+                    .filter(|&(entry, _)| {
+                        !posts.iter().any(|post| {
+                            reaches_in(post.cell, entry, reach, &foundations, map_size)
+                        })
+                    })
+                    .collect();
+                if !rest.is_empty() {
+                    let rest_hits = BitMatrix::build(
+                        &candidates,
+                        rest.iter().map(|&(c, _)| c),
+                        reach,
+                        &foundations,
+                        map_size,
+                    );
+                    for cell in cover_with_hits(
+                        &rest,
+                        &rest_hits,
+                        0,
+                        None,
+                        &candidates,
+                        &held_flags,
+                        view.base_center,
+                        most.saturating_sub(posts.len()),
+                    ) {
+                        posts.push(Post { cell, first: false });
+                    }
+                }
+            }
+            // The ways in the enemy comes by and the side of the base towards
+            // it (where its air comes from), which no post sees.
+            if posts.len() < most {
+                let scan = 2 * reach.max(1);
+                let base_cap = tuning.base_radius.max(12) + 8;
+                let extent = keys
+                    .iter()
+                    .flat_map(|(_, _, open)| open.iter())
+                    .map(|&entry| distance_sq(entry, view.base_center).max(0).isqrt())
+                    .filter(|&dist| dist <= base_cap)
+                    .max()
+                    .unwrap_or(0);
+                let max_x = if map_w > 0 {
+                    map_w - 1
+                } else {
+                    i32::from(u16::MAX)
+                };
+                let max_y = if map_h > 0 {
+                    map_h - 1
+                } else {
+                    i32::from(u16::MAX)
+                };
+                let towards = {
+                    let (cx, cy) = (i32::from(view.base_center.0), i32::from(view.base_center.1));
+                    let (dx, dy) = (i32::from(state.rally.0) - cx, i32::from(state.rally.1) - cy);
+                    let length = (dx * dx + dy * dy).max(0).isqrt();
+                    (length > 0 && state.rally != (0, 0)).then(|| {
+                        let far = extent + OUTER_MARGIN;
+                        (
+                            (cx + dx * far / length).clamp(0, max_x) as u16,
+                            (cy + dy * far / length).clamp(0, max_y) as u16,
+                        )
+                    })
+                };
+                for way in state.gates.iter().copied().chain(towards) {
+                    if posts.len() >= most {
+                        break;
+                    }
+                    let seen = posts
                         .iter()
-                        .any(|&(_, gate)| distance_sq(gate, way) <= scan * scan / 4);
-                if !seen
-                    && let Some(cell) =
-                        home.map_or(Some(way), |reach| reach_cell(sim, reach, way, 3))
-                {
-                    posts.push(Post { cell, first: false });
+                        .any(|post| distance_sq(post.cell, way) <= scan * scan / 4)
+                        || state
+                            .pickets
+                            .iter()
+                            .any(|&(_, gate)| distance_sq(gate, way) <= scan * scan / 4);
+                    if !seen
+                        && let Some(cell) =
+                            home.map_or(Some(way), |reach| reach_cell(sim, reach, way, 3))
+                    {
+                        posts.push(Post { cell, first: false });
+                    }
                 }
             }
         }
-    }
-    posts.truncate(most);
+        posts.truncate(most);
+        *cache = SpyWatchCache {
+            rules_serial,
+            detector: Some(detector),
+            most,
+            dear,
+            base_center: view.base_center,
+            map_size,
+            zone_revision,
+            home_reach: home,
+            foundations,
+            keys,
+            held,
+            gates: state.gates.clone(),
+            pickets_gates,
+            rally: state.rally,
+            base_radius: tuning.base_radius,
+            posts: posts.iter().map(|p| (p.cell, p.first)).collect(),
+        };
+        posts
+    };
     // Where `unit` stands by `post`, as far as it gets there.
     let stand = |unit: &super::Own, post: (u16, u16)| match reach_of(sim, profiles, unit) {
         Some(reach) => reach_cell(sim, reach, post, 3),
@@ -1065,11 +1259,12 @@ pub(crate) fn plan(
 /// The cheapest ground unit that sees through disguises its factories can
 /// build now, unless one is already being built: what it builds for a
 /// short watch.
-pub(crate) fn detector(
+pub(crate) fn detector_with_roster(
     sim: &Simulation,
     rules: &RuleSet,
     profiles: &Profiles,
     owner: InternedId,
+    roster: Option<&crate::sim::commander_bridge::PlayerBuildRoster<'_>>,
 ) -> Option<InternedId> {
     let building = sim
         .production()
@@ -1091,7 +1286,7 @@ pub(crate) fn detector(
     if building {
         return None;
     }
-    cheapest_detector(sim, rules, profiles, owner).map(|(_, type_id)| type_id)
+    cheapest_detector(sim, rules, profiles, owner, roster).map(|(_, type_id)| type_id)
 }
 
 /// The cheapest ground unit that sees through disguises its factories can
@@ -1101,30 +1296,27 @@ fn cheapest_detector(
     rules: &RuleSet,
     profiles: &Profiles,
     owner: InternedId,
+    roster: Option<&crate::sim::commander_bridge::PlayerBuildRoster<'_>>,
 ) -> Option<(i32, InternedId)> {
     let mut best: Option<(i32, InternedId)> = None;
-    for category in [ObjectCategory::Infantry, ObjectCategory::Vehicle] {
-        for id in rules.type_array_ids(category) {
-            let Some(object) = rules.object_in_category(category, id) else {
-                continue;
-            };
-            let Some(type_id) = sim.interner().get(&object.id) else {
-                continue;
-            };
-            if !profiles.get(type_id).is_some_and(|p| {
-                p.detect_disguise
-                    && !p.flies
-                    && !p.naval
-                    && matches!(p.kind, Kind::Infantry | Kind::Vehicle)
-            }) || !super::super::production::buildable(sim, rules, owner, object)
-            {
-                continue;
-            }
-            let cost =
-                crate::sim::world::cost_of(sim.interner(), sim.houses(), owner, object, rules);
-            if best.is_none_or(|(least, _)| cost < least) {
-                best = Some((cost, type_id));
-            }
+    for &(category, idx, type_id) in profiles.detector_types() {
+        let Some(id) = rules.type_array_ids(category).get(idx) else {
+            continue;
+        };
+        let Some(object) = rules.object_in_category(category, id) else {
+            continue;
+        };
+        let can_build = match roster {
+            Some(r) => r.can_build(sim, rules, object),
+            None => super::super::production::buildable(sim, rules, owner, object),
+        };
+        if !can_build {
+            continue;
+        }
+        let cost =
+            crate::sim::world::cost_of(sim.interner(), sim.houses(), owner, object, rules);
+        if best.is_none_or(|(least, _)| cost < least) {
+            best = Some((cost, type_id));
         }
     }
     best
@@ -1180,7 +1372,7 @@ pub(crate) fn post(
         let held_here = holds(state, id, cell);
         if !chasing && (far > POST_CELLS * POST_CELLS || (!held_here && far > 4)) {
             orders.watch_move(state, unit, cell);
-            if !held_here {
+            if !held_here && super::super::logging_enabled() {
                 log.push(format!(
                     "{} {} watches for spies at {:?}",
                     sim.interner().resolve(unit.type_id),

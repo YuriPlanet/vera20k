@@ -228,6 +228,22 @@ impl<'a> StructureAvoidance<'a> {
         self.classify_cell(cell.0, cell.1, infantry).is_blocked()
     }
 
+    /// Quick check whether `cell` currently holds any live ground structure at
+    /// all. When false (the vast majority of move destinations), no unit in a
+    /// group needs per-unit obstacle snapping.
+    #[inline]
+    pub(crate) fn cell_has_ground_structure(&self, cell: (u16, u16)) -> bool {
+        self.occupancy.get(cell.0, cell.1).is_some_and(|cell_occ| {
+            cell_occ.iter_layer(MovementLayer::Ground).any(|occ| {
+                self.entities
+                    .get_with_core(occ.entity_id)
+                    .is_some_and(|(e, core)| {
+                        e.category() == EntityCategory::Structure && core.is_alive()
+                    })
+            })
+        })
+    }
+
     /// Whether every producer in `producer_ids` is a non-naval ground factory.
     pub(crate) fn all_land_producers(&self, producer_ids: &[u64]) -> bool {
         !producer_ids.is_empty()

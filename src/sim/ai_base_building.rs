@@ -2513,6 +2513,43 @@ fn open_site(
         ty,
     };
     let (width, height) = crate::sim::ai_base_site::foundation_size(ty);
+    let provider_bounds = (!ty.naval && center != (0, 0)).then(|| {
+        let expansion = ty.adjacent.max(0).saturating_add(1);
+        let cx = i32::from(center.0);
+        let cy = i32::from(center.1);
+        let min_x = cx
+            .saturating_sub(OPEN_SITE_REACH)
+            .saturating_sub(width / 2)
+            .saturating_sub(expansion);
+        let min_y = cy
+            .saturating_sub(OPEN_SITE_REACH)
+            .saturating_sub(height / 2)
+            .saturating_sub(expansion);
+        let max_x = cx
+            .saturating_add(OPEN_SITE_REACH)
+            .saturating_sub(width / 2)
+            .saturating_add(width.saturating_sub(1))
+            .saturating_add(expansion);
+        let max_y = cy
+            .saturating_add(OPEN_SITE_REACH)
+            .saturating_sub(height / 2)
+            .saturating_add(height.saturating_sub(1))
+            .saturating_add(expansion);
+        (min_x, min_y, max_x, max_y)
+    });
+    let providers = crate::sim::production::BuildAreaProviders::of_in_bounds(
+        &substrate.occupancy,
+        &substrate.entities,
+        interner,
+        session,
+        debug_tools,
+        alliances,
+        houses,
+        rules,
+        owner,
+        provider_bounds,
+    );
+    let walls = crate::sim::ai_tech_sites::ring_walls(&test);
     let name = interner.resolve(owner);
     let search = |anchor: (u16, u16), max_reach: i32| {
         if anchor == (0, 0) {
@@ -2527,7 +2564,9 @@ fn open_site(
                         continue;
                     }
                     let (x, y) = (center.0 + dx - width / 2, center.1 + dy - height / 2);
-                    if let Some(site) = test.admits(x, y, center_level) {
+                    if let Some(site) =
+                        test.admits_cached(x, y, center_level, Some(&providers), walls.as_ref())
+                    {
                         return Some(site);
                     }
                 }
@@ -2597,6 +2636,11 @@ pub(crate) struct OpenSiteTest<'a> {
 impl OpenSiteTest<'_> {
     /// The level of the cell (x, y).
     pub(crate) fn level(&self, x: i32, y: i32) -> i32 {
+        if let (Ok(ux), Ok(uy)) = (u16::try_from(x), u16::try_from(y))
+            && let Some((lvl, _)) = self.terrain.ground_fields_at(ux, uy)
+        {
+            return i32::from(lvl as i8);
+        }
         i32::from(
             crate::sim::cell_rect::get_cellclass_fallback(Some(self.terrain), x, y).signed_level(),
         )
@@ -2604,6 +2648,20 @@ impl OpenSiteTest<'_> {
 
     /// The site (x, y) as a signed cell, when it passes the test.
     pub(crate) fn admits(&self, x: i32, y: i32, center_level: i32) -> Option<(i16, i16)> {
+        let walls = crate::sim::ai_tech_sites::ring_walls(self);
+        self.admits_cached(x, y, center_level, None, walls.as_ref())
+    }
+
+    /// [`Self::admits`] reusing pre-collected build-area provider cells and
+    /// tech-wall ring check across batched candidate sites.
+    fn admits_cached<W: Fn(u16, u16) -> bool>(
+        &self,
+        x: i32,
+        y: i32,
+        center_level: i32,
+        providers: Option<&crate::sim::production::BuildAreaProviders>,
+        walls: Option<&W>,
+    ) -> Option<(i16, i16)> {
         let ty = self.ty;
         let substrate = self.substrate;
         let (width, height) = crate::sim::ai_base_site::foundation_size(ty);
@@ -2615,7 +2673,37 @@ impl OpenSiteTest<'_> {
         ) else {
             return None;
         };
-        if (sx, sy) == (0, 0) || !ty.naval && (self.level(x, y) - center_level).abs() >= 3 {
+        if (sx, sy) == (0, 0) {
+            return None;
+        }
+        if let Some(providers) = providers
+            && !providers.admits(ty, ux, uy)
+        {
+            return None;
+        }
+        if !ty.naval && (self.level(x, y) - center_level).abs() >= 3 {
+            return None;
+        }
+        let ring_free = if ty.naval {
+            true
+        } else {
+            (x - 1..=x + width).all(|cx| {
+                (y - 1..=y + height).all(|cy| {
+                    let inner = (x..x + width).contains(&cx) && (y..y + height).contains(&cy);
+                    let (Ok(cx), Ok(cy)) = (u16::try_from(cx), u16::try_from(cy)) else {
+                        return true;
+                    };
+                    inner
+                        || substrate
+                            .occupancy
+                            .first_building_on_layer(cx, cy, MovementLayer::Ground)
+                            .is_none()
+                            && !self.terrain_objects.cell_index().contains_key(&(cx, cy))
+                            && !walls.is_some_and(|blocked| blocked(cx, cy))
+                })
+            })
+        };
+        if !ring_free {
             return None;
         }
         if !can_place_building_at(
@@ -2641,29 +2729,8 @@ impl OpenSiteTest<'_> {
         ) {
             return None;
         }
-        // The ring round the foundation holds no building or terrain
-        // object, so units pass between it and its neighbours.
-        // VERA improvement (docs/en/vera-ai.md, `TechWalls=`): nor a wall of
-        // a house that walls its tech buildings in, before a door or dock.
-        let walls = crate::sim::ai_tech_sites::ring_walls(self);
-        let ring_free = ty.naval
-            || (x - 1..=x + width).all(|cx| {
-                (y - 1..=y + height).all(|cy| {
-                    let inner = (x..x + width).contains(&cx) && (y..y + height).contains(&cy);
-                    let (Ok(cx), Ok(cy)) = (u16::try_from(cx), u16::try_from(cy)) else {
-                        return true;
-                    };
-                    inner
-                        || substrate
-                            .occupancy
-                            .first_building_on_layer(cx, cy, MovementLayer::Ground)
-                            .is_none()
-                            && !self.terrain_objects.cell_index().contains_key(&(cx, cy))
-                            && !walls.as_ref().is_some_and(|walled| walled(cx, cy))
-                })
-            });
-        (ring_free
-            && crate::sim::production::is_within_build_area(
+        if providers.is_none()
+            && !crate::sim::production::is_within_build_area(
                 &substrate.occupancy,
                 &substrate.entities,
                 self.interner,
@@ -2676,8 +2743,11 @@ impl OpenSiteTest<'_> {
                 ty,
                 ux,
                 uy,
-            ))
-        .then_some((sx, sy))
+            )
+        {
+            return None;
+        }
+        Some((sx, sy))
     }
 }
 
@@ -2709,6 +2779,45 @@ pub(crate) fn refinery_ore_site(
     ty: &ObjectType,
     min_value: i64,
 ) -> Option<(i16, i16)> {
+    refinery_ore_site_and_value(
+        bounds,
+        placement_depth,
+        substrate,
+        interner,
+        terrain_objects,
+        session,
+        debug_tools,
+        alliances,
+        houses,
+        map,
+        rules,
+        owner,
+        ty,
+        min_value,
+    )
+    .map(|(site, _)| site)
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the owners the open-site test and the ore read take, as open_site takes them"
+)]
+pub(crate) fn refinery_ore_site_and_value(
+    bounds: Option<PlayfieldBounds>,
+    placement_depth: u32,
+    substrate: &ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    alliances: &crate::sim::house_diplomacy::HouseAlliances,
+    houses: &Houses,
+    map: &crate::sim::world::WorldMap,
+    rules: &RuleSet,
+    owner: InternedId,
+    ty: &ObjectType,
+    min_value: i64,
+) -> Option<((i16, i16), i64)> {
     use crate::sim::ai_ore_sites::{OreSites, OreWorld};
     if !ty.refinery || ty.undeploys_into.is_some() || ty.naval {
         return None;
@@ -2740,6 +2849,48 @@ pub(crate) fn refinery_ore_site(
         },
         owner,
     )?;
+    let candidates = sites.candidates(
+        terrain,
+        crate::sim::ai_base_site::foundation_size(ty),
+        min_value,
+    );
+    if candidates.is_empty() {
+        return None;
+    }
+    let (fw, fh) = ty.foundation.dimensions();
+    let expansion = ty.adjacent.max(0).saturating_add(1);
+    let mut min_cx = i32::MAX;
+    let mut min_cy = i32::MAX;
+    let mut max_cx = i32::MIN;
+    let mut max_cy = i32::MIN;
+    for candidate in &candidates {
+        min_cx = min_cx.min(candidate.site.0);
+        min_cy = min_cy.min(candidate.site.1);
+        max_cx = max_cx.max(candidate.site.0);
+        max_cy = max_cy.max(candidate.site.1);
+    }
+    let provider_bounds = (
+        min_cx.saturating_sub(expansion),
+        min_cy.saturating_sub(expansion),
+        max_cx
+            .saturating_add(i32::from(fw).saturating_sub(1))
+            .saturating_add(expansion),
+        max_cy
+            .saturating_add(i32::from(fh).saturating_sub(1))
+            .saturating_add(expansion),
+    );
+    let providers = crate::sim::production::BuildAreaProviders::of_in_bounds(
+        &substrate.occupancy,
+        &substrate.entities,
+        interner,
+        session,
+        debug_tools,
+        alliances,
+        houses,
+        rules,
+        owner,
+        Some(provider_bounds),
+    );
     let test = OpenSiteTest {
         bounds,
         placement_depth,
@@ -2756,14 +2907,17 @@ pub(crate) fn refinery_ore_site(
         owner,
         ty,
     };
-    sites
-        .candidates(
-            terrain,
-            crate::sim::ai_base_site::foundation_size(ty),
-            min_value,
+    let walls = crate::sim::ai_tech_sites::ring_walls(&test);
+    candidates.into_iter().find_map(|candidate| {
+        test.admits_cached(
+            candidate.site.0,
+            candidate.site.1,
+            candidate.yard_level,
+            Some(&providers),
+            walls.as_ref(),
         )
-        .into_iter()
-        .find_map(|candidate| test.admits(candidate.site.0, candidate.site.1, candidate.yard_level))
+        .map(|site| (site, candidate.value))
+    })
 }
 
 /// Cells past an enemy ship's longest reach that a factory site keeps
@@ -2868,6 +3022,38 @@ fn safe_factory_site(
         owner,
         ty,
     };
+    let expansion = ty.adjacent.max(0).saturating_add(1);
+    let cx = i32::from(center.0);
+    let cy = i32::from(center.1);
+    let provider_bounds = (
+        cx.saturating_sub(OPEN_SITE_REACH)
+            .saturating_sub(width / 2)
+            .saturating_sub(expansion),
+        cy.saturating_sub(OPEN_SITE_REACH)
+            .saturating_sub(height / 2)
+            .saturating_sub(expansion),
+        cx.saturating_add(OPEN_SITE_REACH)
+            .saturating_sub(width / 2)
+            .saturating_add(width.saturating_sub(1))
+            .saturating_add(expansion),
+        cy.saturating_add(OPEN_SITE_REACH)
+            .saturating_sub(height / 2)
+            .saturating_add(height.saturating_sub(1))
+            .saturating_add(expansion),
+    );
+    let providers = crate::sim::production::BuildAreaProviders::of_in_bounds(
+        &substrate.occupancy,
+        &substrate.entities,
+        interner,
+        session,
+        debug_tools,
+        alliances,
+        houses,
+        rules,
+        owner,
+        Some(provider_bounds),
+    );
+    let walls = crate::sim::ai_tech_sites::ring_walls(&test);
     let center = (i32::from(center.0), i32::from(center.1));
     let center_level = test.level(center.0, center.1);
     for reach in 0..=OPEN_SITE_REACH {
@@ -2878,7 +3064,8 @@ fn safe_factory_site(
                 }
                 let (x, y) = (center.0 + dx - width / 2, center.1 + dy - height / 2);
                 if !under_fire((x, y))
-                    && let Some(safe) = test.admits(x, y, center_level)
+                    && let Some(safe) =
+                        test.admits_cached(x, y, center_level, Some(&providers), walls.as_ref())
                 {
                     return Some(safe);
                 }

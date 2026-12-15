@@ -390,10 +390,12 @@ pub(super) fn tick_particle(
     context: UninitContext<'_>,
     prepared: Option<flight::Flight>,
 ) -> Result<(), SparkSystemTickError> {
+    let pt = rules.particle_type(p.type_id);
     if sim.session.binary_frame() & 1 == 0 {
         roll_drift(
             p,
             particle_rng(&mut sim.substrate.particle_systems, &mut sim.scenario_rng),
+            rules.particle_gas_max_drift_speed(p.type_id),
         );
         if let Some(step) = prepared {
             step.apply(p);
@@ -415,7 +417,6 @@ pub(super) fn tick_particle(
             flight::probe(p.coords, p.motion, terrain, world.as_ref())?.apply(p);
         }
     }
-    let pt = rules.particle_type(p.type_id);
     p.damage_counter = p.damage_counter.wrapping_sub(1);
     if p.damage_counter == 0 && pt.damage != 0 {
         p.damage_counter = pt.max_dc as i16;
@@ -426,7 +427,7 @@ pub(super) fn tick_particle(
 }
 
 #[inline]
-fn roll_drift(p: &mut Particle, rng: &mut SimRng) {
+fn roll_drift(p: &mut Particle, rng: &mut SimRng, max_drift_speed: i32) {
     // 0x0062BD93..0x0062BE05: each draw takes its absolute value before
     // the bit test or the IDIV, so a raw i32::MIN gives a delta of -3.
     let mut draw = |divisor| crate::sim::rng::abs_before_modulo(rng.next_u32(), divisor);
@@ -438,8 +439,25 @@ fn roll_drift(p: &mut Particle, rng: &mut SimRng) {
         } else {
             p.drift_y = p.drift_y.wrapping_add(delta);
         }
-        p.drift_x = p.drift_x.clamp(-2, 2);
-        p.drift_y = p.drift_y.clamp(-2, 2);
+        // 0x0062BE30: Phobos replaces the native `-2`/`2` bounds with the
+        // particle type's `Gas.MaxDriftSpeed=` and the same ordered tests.
+        p.drift_x = clamp_gas_drift(p.drift_x, max_drift_speed);
+        p.drift_y = clamp_gas_drift(p.drift_y, max_drift_speed);
+    }
+}
+
+/// Phobos' ordered bounds checks (`0x0062BE30..0x0062BE60`): first `> max`,
+/// then `< -max`. Native `0x0062BE1D..0x0062BE60` checks the lower bound
+/// first; the order only differs when `Gas.MaxDriftSpeed=` is negative.
+#[inline]
+fn clamp_gas_drift(value: i32, max_drift_speed: i32) -> i32 {
+    let min_drift_speed = max_drift_speed.wrapping_neg();
+    if value > max_drift_speed {
+        max_drift_speed
+    } else if value < min_drift_speed {
+        min_drift_speed
+    } else {
+        value
     }
 }
 
@@ -479,7 +497,7 @@ fn advance_local(
             let Some(answer) = flight.and_then(|batch| batch.answer(index, p.coords)) else {
                 break;
             };
-            roll_drift(p, rng);
+            roll_drift(p, rng, rules.particle_gas_max_drift_speed(p.type_id));
             answer.apply(p);
         }
         p.damage_counter = p.damage_counter.wrapping_sub(1);
@@ -833,4 +851,50 @@ fn offset(coords: IVec3, delta: IVec3) -> IVec3 {
         coords.y.wrapping_add(delta.y),
         coords.z.wrapping_add(delta.z),
     )
+}
+
+#[cfg(all(test, tests_sim_p_s))]
+mod tests {
+    use super::*;
+
+    fn rolled_once(mut p: Particle, max_drift_speed: i32) -> Particle {
+        let mut rng = SimRng::new(7);
+        let before = (p.drift_x, p.drift_y);
+        for _ in 0..4096 {
+            roll_drift(&mut p, &mut rng, max_drift_speed);
+            if (p.drift_x, p.drift_y) != before {
+                return p;
+            }
+        }
+        panic!("the seeded stream never produced a drift roll");
+    }
+
+    /// `0x0062BE30`: the type's limit replaces the native `-2`/`2` bounds.
+    #[test]
+    fn gas_drift_clamps_both_axes_to_the_type_limit() {
+        let mut p = Particle::test_fixture(ParticleTypeId(0), IVec3::ZERO);
+        p.drift_x = 4;
+        p.drift_y = -4;
+        let p = rolled_once(p, 1);
+        assert_eq!((p.drift_x, p.drift_y), (1, -1));
+    }
+
+    /// A zero limit freezes both drift words, as `Gas.MaxDriftSpeed=0` should.
+    #[test]
+    fn zero_gas_drift_limit_freezes_the_drift() {
+        let mut p = Particle::test_fixture(ParticleTypeId(0), IVec3::ZERO);
+        p.drift_x = 5;
+        p.drift_y = -5;
+        let p = rolled_once(p, 0);
+        assert_eq!((p.drift_x, p.drift_y), (0, 0));
+    }
+
+    /// Phobos' order is `> max` first, then `< -max`; a negative limit therefore
+    /// inverts the range and must not use `i32::clamp`.
+    #[test]
+    fn negative_limit_keeps_the_ordered_bounds_checks() {
+        assert_eq!(clamp_gas_drift(0, -1), -1);
+        assert_eq!(clamp_gas_drift(5, -1), -1);
+        assert_eq!(clamp_gas_drift(-5, -1), 1);
+    }
 }

@@ -167,7 +167,9 @@
 //! `Units.RepairRate`/`Units.RepairStep`/`Units.RepairPercent`/
 //! `Units.UseRepairCost`), and the per-side/per-type targeting delays with
 //! `DistributeTargetingFrame` (`[General]` and a TechnoType's six
-//! `...TargetingDelay` keys and its own switch). `AllowParallelAIQueues`, which
+//! `...TargetingDelay` keys and its own switch), and the particle keys (a
+//! ParticleSystemType's `AdjustTargetCoordsOnRotation` and a ParticleType's
+//! `Gas.MaxDriftSpeed`). `AllowParallelAIQueues`, which
 //! Ares reads too, turns neither switch on.
 //! A semantic `Locomotor=` alias is a Phobos input value rather than an INI
 //! key: the shared locomotor resolver notes `[Locomotor] Alias` when it selects

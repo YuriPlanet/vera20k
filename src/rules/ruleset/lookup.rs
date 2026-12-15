@@ -1965,6 +1965,35 @@ impl RuleSet {
         &self.particle_system_types[id.0 as usize]
     }
 
+    /// Phobos `[ParticleSystemType] AdjustTargetCoordsOnRotation=` — whether
+    /// `AI_Fire`'s rotating-owner block (`0x0062FA41..0x0062FBAF`) runs. The
+    /// hook at `0x0062FA41` skips it only when the key says `no`; a stock game
+    /// keeps the native block.
+    #[inline]
+    pub fn particle_system_adjust_target_coords_on_rotation(
+        &self,
+        id: ParticleSystemTypeId,
+    ) -> bool {
+        if self.phobos() {
+            self.particle_system_type(id)
+                .adjust_target_coords_on_rotation
+        } else {
+            true
+        }
+    }
+
+    /// Phobos `[ParticleType] Gas.MaxDriftSpeed=` — the absolute limit the gas
+    /// AI (`0x0062BE30`) clamps each horizontal drift word to. Stock gamemd
+    /// clamps to `-2..=2`; the hook reads the particle type's value instead.
+    #[inline]
+    pub fn particle_gas_max_drift_speed(&self, id: ParticleTypeId) -> i32 {
+        if self.phobos() {
+            self.particle_type(id).gas_max_drift_speed
+        } else {
+            2
+        }
+    }
+
     /// Whether a particle system of type `id` changes nothing but its own
     /// picture, so a producer that keeps no hold on it may run it as a
     /// presentation object (`Simulation::spawn_effect_particle_system`).

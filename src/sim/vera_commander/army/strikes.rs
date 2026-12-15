@@ -123,7 +123,7 @@ pub(super) fn strike_air(
         let raider = intruders.iter().any(|enemy| enemy.id == id);
         let worth = match profile.kind {
             Kind::Harvester => i64::from(profile.cost) * 3,
-            Kind::Defense | Kind::Building => building_worth(sim, rules, object.type_id) / 2,
+            Kind::Defense | Kind::Building => building_worth(profiles, object.type_id) / 2,
             _ => i64::from(profile.cost),
         } * if raider { 4 } else { 1 };
         // What one load of the strike deals it: the share of its health it
@@ -703,7 +703,7 @@ fn eyes_on(ships: impl IntoIterator<Item = ((u16, u16), i32)>, cell: (u16, u16))
 )]
 pub(super) fn lead_navy(
     sim: &Simulation,
-    rules: &RuleSet,
+    _rules: &RuleSet,
     view: &View,
     memory: &Memory,
     profiles: &Profiles,
@@ -806,7 +806,7 @@ pub(super) fn lead_navy(
         if odds < i64::from(tuning.attack_percent) {
             continue;
         }
-        let worth = building_worth(sim, rules, type_id);
+        let worth = building_worth(profiles, type_id);
         let distance = i64::from(isqrt(distance_sq(cell, from)));
         let weight = if tuning.next_gen && state.naval_target == Some(id) {
             120

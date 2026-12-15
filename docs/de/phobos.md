@@ -54,6 +54,7 @@ Phobos funktioniert eigenständig und zusammen mit [Ares](ares.md) und
 - [Wiederholungsverzögerung bewaffneter Gebäude auf Wache](phobos-guard-retry-delay.md) (`[General] BuildingGuardRetryDelay` und `GuardRetryDelay` je BuildingType)
 - [Techno-Typen als andere Teammitglieder](phobos-team-member-considered-as.md)
 - [Erntefahrzeug-Steuerung](phobos-harvester.md) (`Harvester.CanGuardArea`, `HarvesterDumpAmount`, `HarvesterDumpRate`, `HarvesterLoadRate` und `HarvesterScanAfterUnload`)
+- [Gespeicherte Tiberiumart](phobos-harvester.md#gespeicherte-tiberiumart) (`Storage.TiberiumIndex`)
 - [Globale Standardwerte](phobos-global-defaults.md) (`[CombatDamage] Warhead.PreventScatter`, `[AudioVisual] LeptonMindControlOffset` und `MindControlRingOffset`)
 - [Kraftwerksverstärker](phobos-power-plant-enhancer.md)
 - [Schadensound von Gebäuden abschalten](phobos-disable-damage-sound.md)
@@ -121,10 +122,12 @@ Phobos funktioniert eigenständig und zusammen mit [Ares](ares.md) und
 - [Target zone scan](phobos-target-zone.md) (`TargetZoneScanType` lässt Jagdeinheiten und Phobos-Angriffsskriptaktionen Ziele außerhalb ihrer Bewegungszone auswählen)
 - [Zielsuch- und Wachreichweiten](phobos-guard-range.md) (`AreaGuardRange` ersetzt `GuardRange` auf Area Guard, und `MaxGuardRange` begrenzt die verdoppelte Suchreichweite)
 - [Zielerfassungs-Verzögerungen und Verteilung des ersten Scans](phobos-targeting-delay.md) (`[General]` und `...TargetingDelay` je Typ nach Seite, und `DistributeTargetingFrame` verteilt die ersten Scans eines Spawns)
+- [Zielausrichtung von Feuerpartikeln und Gasdrift](phobos-particle-rotation-gas.md) (`AdjustTargetCoordsOnRotation` am Partikelsystem und `Gas.MaxDriftSpeed` am Gas-ParticleType)
 - [Wiederholungsverzögerung bewaffneter Gebäude auf Wache](phobos-guard-retry-delay.md) (`BuildingGuardRetryDelay` global und `GuardRetryDelay` je Gebäudetyp ersetzen die AARate-Wartezeit des bewaffneten `Mission_Guard`)
 - [Techno-Typen als andere Teammitglieder](phobos-team-member-considered-as.md) (`TeamMember.ConsideredAs` lässt eine vorhandene Einheit den TaskForce-Platz eines aufgelisteten Typs bei KI- und `Create Team`-Rekrutierung füllen)
 - [Unterdrückung von Turm- und Rohr-Rückstoß](phobos-turret-recoil.md) (`TurretRecoil.Suppress` hält eine abgefeuerte Waffe aus dem nativen Rückstoßarm; die Rückstoßschlüssel selbst sind nativ)
 - [Erntefahrzeug-Steuerung](phobos-harvester.md) (`Harvester.CanGuardArea`, `HarvesterDumpAmount`, `HarvesterDumpRate`, `HarvesterLoadRate` und `HarvesterScanAfterUnload` steuern Wache, Entladen und Ernten)
+- [Gespeicherte Tiberiumart](phobos-harvester.md#gespeicherte-tiberiumart) (`Storage.TiberiumIndex` füllt in einem Gebäude mit `Refinery.UseStorage` einen gewählten Slot)
 - [Entfaltungsrichtung und -animation](phobos-deploy-direction.md) (`DeployDir`, `DeployingAnims`, `DeployingAnim.*` und `IsSimpleDeployer.*` für Fahrzeuge)
 - [Benutzerdefinierte Landeausrichtung](phobos-landing-direction.md) (`LandingDir` je Flugzeug, `AircraftDockingDirN` je Landeplatz und `AircraftDockingDir.DefaultToPoseDir` für den Rückfall auf die Gebäudeausrichtung)
 - [Chronosphäre: Teleport und Bewegung](phobos-chrono-teleport.md) (`ChronoSparkleDisplayDelay`, Funkenpositionen am Gebäude, Vor-/Nachverzögerungen, Warp-Animationslisten pro Typ und Teleport-Verzögerungsschlüssel)
@@ -225,6 +228,7 @@ Die hier portierten Funktionen stammen aus:
   **Starkku**.
 - Techno-Typen als andere Teammitglieder (`TeamMember.ConsideredAs`) – **NetsuNegi**.
 - Erntefahrzeug-Steuerung (`Harvester.CanGuardArea`, `HarvesterDumpAmount`, `HarvesterDumpRate`, `HarvesterLoadRate`, `HarvesterScanAfterUnload`) – **Noble Fish**.
+- Benutzerdefinierte Tiberiumart für die Speicherung (`Storage.TiberiumIndex`) – **FS-21**.
 - Globale Standardwerte für `PreventScatter`, `LeptonMindControlOffset` und `MindControlRingOffset` – **Noble_Fish**.
 - Superwaffen-Seitenleiste – **NetsuNegi**, **CrimRecya**.
 - Anpassung der Liegegeschwindigkeit – **TaranDahl**.

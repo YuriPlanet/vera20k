@@ -181,19 +181,16 @@ pub fn house_fire_percent(house: &crate::sim::house_state::HouseState) -> i64 {
     ((100.0 * firepower / rof).round() as i64).clamp(1, 10_000)
 }
 
-/// VERA improvement (docs/en/vera-ai.md, `RefineriesPerField=`): whether a
-/// refinery of type `building` that `owner` builds would go by ore worth at
-/// least `min_value` that no refinery of it serves yet
-/// ([`crate::sim::ai_base_building::refinery_ore_site`]). `false` for a house
-/// without `RefineryAtOre=`.
-pub fn refinery_field_open(
+/// Best unserved ore value at an admissible refinery site for `owner`, at
+/// least `min_value` (`crate::sim::ai_base_building::refinery_ore_site_and_value`).
+pub fn refinery_field_best_value(
     sim: &Simulation,
     rules: &RuleSet,
     owner: InternedId,
     building: &ObjectType,
     min_value: i64,
-) -> bool {
-    crate::sim::ai_base_building::refinery_ore_site(
+) -> Option<i64> {
+    crate::sim::ai_base_building::refinery_ore_site_and_value(
         sim.playfield_bounds(),
         sim.object_placement_scope_depth(),
         &sim.substrate,
@@ -209,7 +206,107 @@ pub fn refinery_field_open(
         building,
         min_value,
     )
-    .is_some()
+    .map(|(_, value)| value)
+}
+
+/// Pre-collected factory roster for one house, reused across repeated
+/// [`player_can_build_with_roster`] checks within a commander think.
+pub struct PlayerBuildRoster<'a> {
+    owner: InternedId,
+    player_rules: bool,
+    roster: Option<crate::sim::production::FactoryRoster<'a>>,
+}
+
+impl<'a> PlayerBuildRoster<'a> {
+    pub fn of(sim: &'a Simulation, rules: &'a RuleSet, owner: InternedId) -> Self {
+        let player_rules = sim
+            .houses()
+            .get(&owner)
+            .is_some_and(|house| house.commander_uses_player_rules(sim.session().rule_policy()));
+        let roster = crate::sim::production::FactoryRoster::of(
+            sim.entities(),
+            sim.interner(),
+            sim.houses(),
+            rules,
+            owner,
+        );
+        Self {
+            owner,
+            player_rules,
+            roster,
+        }
+    }
+
+    pub fn can_build(&self, sim: &Simulation, rules: &RuleSet, object: &ObjectType) -> bool {
+        let Some(roster) = self.roster.as_ref() else {
+            return false;
+        };
+        if self.player_rules {
+            return crate::sim::production::player_factory_for_new_order_among(
+                sim.entities(),
+                sim.interner(),
+                sim.type_tech_levels(),
+                sim.production(),
+                sim.session(),
+                sim.debug_tools(),
+                sim.houses(),
+                sim.trigger_runtime(),
+                sim.ext_modules(),
+                rules,
+                self.owner,
+                roster,
+                object,
+            )
+            .is_some();
+        }
+        buildable_by_player(
+            sim.entities(),
+            sim.interner(),
+            sim.type_tech_levels(),
+            sim.production(),
+            sim.session(),
+            sim.debug_tools(),
+            sim.houses(),
+            sim.trigger_runtime(),
+            sim.ext_modules(),
+            rules,
+            self.owner,
+            object,
+        ) && crate::sim::production::find_factory_among(
+            sim.entities(),
+            sim.interner(),
+            sim.type_tech_levels(),
+            sim.production(),
+            sim.session(),
+            sim.debug_tools(),
+            sim.houses(),
+            sim.trigger_runtime(),
+            sim.ext_modules(),
+            rules,
+            self.owner,
+            roster,
+            object,
+            false,
+            false,
+            false,
+        )
+        .is_some()
+    }
+}
+
+/// VERA improvement (docs/en/vera-ai.md, `RefineriesPerField=`): whether a
+/// refinery of type `building` that `owner` builds would go by ore worth at
+/// least `min_value` that no refinery of it serves yet
+/// ([`crate::sim::ai_base_building::refinery_ore_site`]). `false` for a house
+/// without `RefineryAtOre=`.
+pub fn refinery_field_open(
+    sim: &Simulation,
+    rules: &RuleSet,
+    owner: InternedId,
+    building: &ObjectType,
+    min_value: i64,
+) -> bool {
+    refinery_field_best_value(sim, rules, owner, building, min_value).is_some()
 }
 
 /// A player-rules commander needs an online producer and permission to start
@@ -782,6 +879,9 @@ pub(crate) fn credit_witnessed_kills(
         [_] => None,
         _ => Some(SightIndex::of(entities, interner, rules, kills)),
     };
+    // Lazy-collected live gap-generator structures for Spy Satellite checks,
+    // scanned at most once per pass instead of once per (kill × witness).
+    let mut gap_structures: Option<Vec<&GameEntity>> = None;
     for kill in kills {
         let death_cell = kill.cell;
         let unit_sees = match &index {
@@ -806,30 +906,46 @@ pub(crate) fn credit_witnessed_kills(
                 && houses
                     .get(&owner)
                     .is_some_and(|house| house.spy_sat_active());
-            if !unit_sees
-                && (!satellite
-                    || entities.iter_with_core().any(|(_, entity, core)| {
-                        core.is_alive()
-                            && !core.status().in_limbo()
-                            && entity.owner() != owner
-                            && entity.category() == EntityCategory::Structure
-                            && crate::sim::world::hostile_gap_for_viewer(
-                                entities,
-                                interner,
-                                house_alliances,
-                                power_states,
-                                resolved_terrain,
-                                frame,
-                                entity,
-                                owner,
-                                rules,
-                            )
-                            .is_some_and(|gap| {
-                                gap.covers(i32::from(death_cell.0), i32::from(death_cell.1))
-                            })
-                    }))
-            {
-                continue;
+            if !unit_sees {
+                if !satellite {
+                    continue;
+                }
+                let gaps = gap_structures.get_or_insert_with(|| {
+                    entities
+                        .live_slots()
+                        .filter(|slot| {
+                            slot.category() == EntityCategory::Structure
+                                && !slot.status().in_limbo()
+                                && slot.hot().is_alive()
+                        })
+                        .filter_map(|slot| slot.entity())
+                        .filter(|entity| {
+                            interner
+                                .object_type(entity.type_ref(), rules)
+                                .is_some_and(|ty| ty.gap_generator)
+                        })
+                        .collect()
+                });
+                let gapped = gaps.iter().any(|&entity| {
+                    entity.owner() != owner
+                        && crate::sim::world::hostile_gap_for_viewer(
+                            entities,
+                            interner,
+                            house_alliances,
+                            power_states,
+                            resolved_terrain,
+                            frame,
+                            entity,
+                            owner,
+                            rules,
+                        )
+                        .is_some_and(|gap| {
+                            gap.covers(i32::from(death_cell.0), i32::from(death_cell.1))
+                        })
+                });
+                if gapped {
+                    continue;
+                }
             }
             let near_wave = houses
                 .get(&owner)

@@ -1079,7 +1079,9 @@ pub(crate) fn drain_first_slot(
 ///
 /// A `Weeder=` unloader takes the other arm (`0x0073E474`): `GiveWeed` adds
 /// the removed amount to its own House's `+0x314` weed store, capped by
-/// `[General] WeedCapacity=`, with no cash or score. `unloader` names the
+/// `[General] WeedCapacity=`, with no cash or score. Phobos' storage hook at
+/// the same address runs before that arm; when it redirects the load it has
+/// already zeroed the amount, so the arm stores no weed. `unloader` names the
 /// Unit whose `Mission_Unload` type decides that arm and whose House receives
 /// the weeds; a slave's `Slave_UnloadAt_Storage` has no Weeder arm and passes
 /// `None`. Fixtures also pass `None`, which keeps the cash arm.
@@ -1114,7 +1116,21 @@ pub(crate) fn pay_refinery_owner(
         })
         .map(|entity| entity.owner());
     if let Some(weeder_owner) = weeder_owner {
-        if bales > 0 {
+        // Phobos' `0x0073E474` hook runs before the native Weeder arm and can
+        // redirect a Weeder's load too; it then leaves a zero amount, so the
+        // arm must give no weed.
+        let redirected = rules.ares_form()
+            && crate::sim::ares_tiberium_storage::phobos_store_tiberium(
+                entities,
+                interner,
+                session,
+                houses,
+                building,
+                slot,
+                X87::store_f32_masked_chop(X87::load_i32(bales)),
+                rules,
+            );
+        if !redirected && bales > 0 {
             if let Some(house) = houses.get_mut(&weeder_owner) {
                 house.economy_mut().give_weed(
                     bales,
@@ -1137,6 +1153,18 @@ pub(crate) fn pay_refinery_owner(
     //stored to float BEFORE the base payment and positive-bonus test.
     let bonus = purifier_bonus_amount(amount, purifiers, rules.general.purifier_bonus);
     if rules.ares_form() {
+        let amount = if unloader.is_some()
+            && crate::sim::ares_tiberium_storage::phobos_store_tiberium(
+                entities, interner, session, houses, building, slot, amount, rules,
+            ) {
+            // Phobos' `0x0073E474` hook (six bytes) stores the configured type
+            // and zeroes the raw amount before native resumes at `0x0073E47A`;
+            // a non-Weeder unloader then reaches `DepositTiberium` for the
+            // bonus.
+            crate::util::native_x87::NativeF32Bits::from_bits(0)
+        } else {
+            amount
+        };
         ares_deposit_tiberium(
             entities, interner, session, houses, building, slot, amount, bonus, rules,
         );

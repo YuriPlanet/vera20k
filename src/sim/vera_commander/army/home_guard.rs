@@ -159,7 +159,12 @@ pub(super) fn post_air_guard(
             break;
         }
         // Never past `GUARD_MOST_PERCENT` of the army.
-        let worth = force_of(&[unit], profiles).value;
+        let worth = crate::sim::vera_commander::model::unit_value(
+            profiles,
+            unit.type_id,
+            unit.hp,
+            &unit.cargo,
+        );
         if value + worth > most {
             continue;
         }
@@ -315,7 +320,12 @@ pub(super) fn post_air_guard_ships(
         if value >= want {
             break;
         }
-        let worth = force_of(&[ship], profiles).value;
+        let worth = crate::sim::vera_commander::model::unit_value(
+            profiles,
+            ship.type_id,
+            ship.hp,
+            &ship.cargo,
+        );
         if value + worth > most {
             continue;
         }

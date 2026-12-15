@@ -630,6 +630,80 @@ pub(crate) fn ares_deposit_tiberium(
     }
 }
 
+/// Phobos `[General] Storage.TiberiumIndex=`: a unit's raw unload at a
+/// `Refinery.UseStorage` refinery is stored as the configured tiberium type
+/// instead of the harvested one (`RulesExt::Storage_TiberiumIndex`, hook
+/// `0x0073E474`). Phobos converts the bales by value,
+/// `amount * actual.Value / stored.Value`, stores the result with
+/// `HouseClass::GiveTiberium` and zeroes the raw amount; the purifier bonus
+/// still takes the ordinary cash path. Returns whether the raw amount was
+/// redirected.
+///
+/// Outside values are refused: a target outside the four storage slots or
+/// the loaded tiberium types, or a non-positive actual/stored value, keeps
+/// the stock payment instead of dividing by zero or dropping the load.
+pub(crate) fn phobos_store_tiberium(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    houses: &mut Houses,
+    building: u64,
+    actual_slot: TiberiumTypeId,
+    amount: NativeF32Bits,
+    rules: &RuleSet,
+) -> bool {
+    // The data master switch and the player's setting are stronger than the
+    // key: rules keep the parsed value so the switch decision can see it, but
+    // a game with Phobos off must keep the stock unload.
+    if !rules.phobos() {
+        return false;
+    }
+    let index = rules.general.phobos_storage_tiberium_index;
+    let Ok(target) = usize::try_from(index) else {
+        return false;
+    };
+    if target >= STORAGE_SLOTS || target >= rules.tiberium_types.types().len() {
+        return false;
+    }
+    let Some(entity) = entities.get(building) else {
+        return false;
+    };
+    let Some(object) = interner.object_type(entity.type_ref(), rules) else {
+        return false;
+    };
+    if !object.techno_combat().tiberium().refinery_use_storage() {
+        return false;
+    }
+    let (actual, stored) = (
+        tiberium_value(rules, usize::from(actual_slot.0)),
+        tiberium_value(rules, target),
+    );
+    if actual <= 0 || stored <= 0 {
+        return false;
+    }
+    let amount = f32::from_bits(amount.bits());
+    if !(amount > 0.0) {
+        return false;
+    }
+    // Phobos builds with SSE2 and default `/fp:precise`: each float
+    // operation rounds to binary32 before the next.
+    let converted = amount * actual as f32 / stored as f32;
+    if !converted.is_finite() {
+        return false;
+    }
+    give_tiberium(
+        entities,
+        interner,
+        session,
+        houses,
+        entity.owner(),
+        NativeF32Bits::from_bits(converted.to_bits()),
+        target,
+        rules,
+    );
+    true
+}
+
 /// `HouseClass::GiveTiberium @ 0x004F9610` (stock Add_Tiberium_Credits)
 /// for `owner`: `amount` units of tiberium type `slot`, as
 /// [`Self::tiberium_gift`] picks it. Its callers come here: the

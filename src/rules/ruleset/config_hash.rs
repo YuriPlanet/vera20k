@@ -98,6 +98,10 @@ impl RuleSet {
                 .phobos_chrono_sphere_pre_delay
                 .hash(&mut hasher);
             self.general.phobos_chrono_sphere_delay.hash(&mut hasher);
+            if self.general.phobos_storage_tiberium_index >= 0 {
+                b"phobos-storage-tiberium-index-v1".hash(&mut hasher);
+                self.general.phobos_storage_tiberium_index.hash(&mut hasher);
+            }
             for object in &self.object_list {
                 if !object.phobos_warp_out.is_empty()
                     || !object.phobos_warp_in.is_empty()
@@ -2534,6 +2538,27 @@ impl RuleSet {
         }
         for particle in &self.particle_types {
             (&particle.name, &particle.warhead).hash(&mut hasher);
+        }
+        // Phobos particle keys change Fire aim/spawn cadence and Gas drift.
+        // A defaulted or absent key leaves the earlier digest unchanged.
+        if self.phobos {
+            let rotation: BTreeSet<&str> = self
+                .particle_system_types
+                .iter()
+                .filter(|system| !system.adjust_target_coords_on_rotation)
+                .map(|system| system.name.as_str())
+                .collect();
+            let gas: BTreeSet<(&str, i32)> = self
+                .particle_types
+                .iter()
+                .filter(|particle| particle.gas_max_drift_speed != 2)
+                .map(|particle| (particle.name.as_str(), particle.gas_max_drift_speed))
+                .collect();
+            if !rotation.is_empty() || !gas.is_empty() {
+                b"phobos-particle-settings-v1".hash(&mut hasher);
+                rotation.hash(&mut hasher);
+                gas.hash(&mut hasher);
+            }
         }
         for voxel_anim in &self.voxel_anim_types {
             (

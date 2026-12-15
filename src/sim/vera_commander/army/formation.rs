@@ -299,6 +299,7 @@ pub(super) fn gather_with_team(
                 && (brief.partner_advancing || frame.saturating_sub(brief.since) >= 90)
         })
         .and_then(|brief| Some((brief, brief.sector?)));
+    let log_on = super::super::logging_enabled();
     if let Some((brief, sector)) = team_sector_sweep {
         let mut group = assault(sim, bands, fliers, sector);
         let guard = keep_guard(view, profiles, tuning, state, &group);
@@ -326,9 +327,23 @@ pub(super) fn gather_with_team(
             && !local_fight(view, profiles, tuning, &group, &force, center, sector, true).withdraw
         {
             let way = dangers.and_then(|dangers| {
-                let direct = army_way(sim, profiles, dangers, &group, center, sector)?;
-                Some(tactics::maybe_flank_way(
-                    sim, memory, profiles, tuning, dangers, state.lean, &group, center, sector,
+                let fire = dangers.defense_fire_at(profiles, &force);
+                let reach = group_reach(sim, profiles, &group);
+                let direct =
+                    army_way_with_fire(sim, dangers, &fire, force.hp, reach, center, sector)?;
+                Some(tactics::maybe_flank_way_with_fire(
+                    sim,
+                    memory,
+                    profiles,
+                    tuning,
+                    dangers,
+                    &fire,
+                    force.hp,
+                    reach,
+                    state.lean,
+                    &group,
+                    center,
+                    sector,
                     direct,
                 ))
             });
@@ -339,15 +354,17 @@ pub(super) fn gather_with_team(
                 }
                 None => (None, Vec::new()),
             };
-            log.push(format!(
-                "team assault ({:?}): {} units worth {} sweep toward shared front {:?} (combined {}, delay {}f)",
-                brief.role,
-                group.len(),
-                force.value,
-                sector,
-                brief.combined_value,
-                brief.launch_delay
-            ));
+            if log_on {
+                log.push(format!(
+                    "team assault ({:?}): {} units worth {} sweep toward shared front {:?} (combined {}, delay {}f)",
+                    brief.role,
+                    group.len(),
+                    force.value,
+                    sector,
+                    brief.combined_value,
+                    brief.launch_delay
+                ));
+            }
             state.attack = Some(AttackRecord {
                 frame,
                 units: group.iter().map(|unit| unit.id).collect(),
@@ -412,71 +429,6 @@ pub(super) fn gather_with_team(
             .collect();
         let force = force_of(&group, profiles);
         let center = centroid(&group).unwrap_or(state.rally);
-        // The way around the defenses it knows (`Routes=`) and those it
-        // meets on it, else those along the straight way.
-        let way = dangers.and_then(|dangers| {
-            let direct = army_way(sim, profiles, dangers, &group, center, target.cell)?;
-            Some(tactics::maybe_flank_way(
-                sim,
-                memory,
-                profiles,
-                tuning,
-                dangers,
-                state.lean,
-                &group,
-                center,
-                target.cell,
-                direct,
-            ))
-        });
-        let mut defense = match (dangers, &way) {
-            (Some(dangers), Some(way)) => defenses_met(
-                memory,
-                profiles,
-                dangers,
-                way,
-                target.cell,
-                tuning.guard_radius,
-            ),
-            _ => defenses_on_way(
-                memory,
-                profiles,
-                state.rally,
-                target.cell,
-                tuning.guard_radius,
-            ),
-        };
-        // The enemy army it sees far from the target gets back too late to
-        // defend it in full (`StrikeAway=`).
-        let away = if tuning.strike_away {
-            let (there, away) =
-                groups::split_army(memory, profiles, &state.groups, frame, target.cell, center);
-            defense.merge(&there);
-            defense.merge(&away.scaled(groups::AWAY_PERCENT));
-            away.value
-        } else {
-            defense.merge(enemy_units);
-            0
-        };
-        let away_note = if away > 0 {
-            format!(", {} of it seen away", away)
-        } else {
-            String::new()
-        };
-        defense.merge(hidden);
-        let raw_odds = ratio(&force, &defense, profiles);
-        // The odds as far as its attacks so far bear them out
-        // (`TrustOdds=`).
-        let odds = if tuning.trust_odds {
-            raw_odds * (100 - state.distrust) / 100
-        } else {
-            raw_odds
-        };
-        let trust_note = if tuning.trust_odds && state.distrust > 0 {
-            format!(", {}% of {}% trusted", 100 - state.distrust, raw_odds)
-        } else {
-            String::new()
-        };
         let gathered = frame.saturating_sub(state.mode_frame);
         // The odds each rule asks for, raised by the doubt that attacks
         // which went badly left, and moved a little by the leaning.
@@ -486,63 +438,43 @@ pub(super) fn gather_with_team(
             + lean_pick(state.lean, 2, (2 * GATHER_SPREAD + 1) as u64) as i64
             - GATHER_SPREAD)
             .max(0) as u32;
-        let ready = (force.value >= i64::from(tuning.min_attack_value)
-            && odds >= need(i64::from(tuning.attack_percent)))
-            || (force.value >= i64::from(tuning.full_attack_value)
-                && odds >= need(i64::from(tuning.full_attack_percent)))
-            || (tuning.group_forces
-                && force.value >= i64::from(tuning.full_attack_value) * 2 / 3
-                && force.value >= defense.value * 2
-                && raw_odds >= 120)
-            || (tuning.group_forces
-                && gathered >= gather_frames / 2
-                && force.value >= i64::from(tuning.full_attack_value) * 3 / 4
-                && raw_odds >= 100)
-            || (tuning.group_forces
-                && gathered >= gather_frames / 2
-                && force.value >= i64::from(tuning.full_attack_value)
-                && raw_odds >= i64::from(tuning.full_attack_percent))
-            || (tuning.group_forces
-                && gathered >= gather_frames
-                && force.value >= i64::from(tuning.full_attack_value) * 2 / 3
-                && force.value >= enemy_units.value * 2
-                && raw_odds >= 75)
-            || (tuning.group_forces
-                && gathered >= gather_frames
-                && force.value >= i64::from(tuning.full_attack_value)
-                && raw_odds >= 45)
-            || (gathered >= gather_frames
-                && odds >= need(100)
-                && force.value >= i64::from(tuning.min_attack_value) / 2);
         let mobile = group.iter().filter(|u| u.kind != Kind::Infantry).count();
         let minimum = i64::from(tuning.min_attack_value);
+        let full = i64::from(tuning.full_attack_value);
+        let screening = state.strategy.approach == Approach::Defend && force.value < full;
+        let could_ready = force.value >= minimum
+            || force.value >= full
+            || (tuning.group_forces && force.value >= full * 2 / 3)
+            || (tuning.group_forces && gathered >= gather_frames / 2 && force.value >= full * 3 / 4)
+            || (gathered >= gather_frames && force.value >= minimum / 2);
+        let prepared_cell = std::cell::OnceCell::new();
         let prepared = || {
-            // The nominal gathering time alone says little about the
-            // reinforcements a wave can expect. Check that the home front
-            // still has a land route, recent receipts and a vehicle factory.
-            let supplied = land_open
-                && frame.saturating_sub(state.strategy.last_receipt) < 1500
-                && view.own.iter().any(|u| {
-                    u.kind.building()
-                        && u.mission != Some(MissionType::Selling)
-                        && profiles.get(u.type_id).is_some_and(|p| {
-                            p.factory == Some(crate::rules::object_type::FactoryType::UnitType)
-                                && !p.naval_factory
-                        })
-                });
-            (frame >= 3600 || force.value >= 2 * minimum)
-                && strategy::formation_ready(
-                    force.value,
-                    mobile,
-                    minimum,
-                    gathered,
-                    gather_frames,
-                    state.distrust,
-                    supplied,
-                )
+            *prepared_cell.get_or_init(|| {
+                // The nominal gathering time alone says little about the
+                // reinforcements a wave can expect. Check that the home front
+                // still has a land route, recent receipts and a vehicle factory.
+                let supplied = land_open
+                    && frame.saturating_sub(state.strategy.last_receipt) < 1500
+                    && view.own.iter().any(|u| {
+                        u.kind.building()
+                            && u.mission != Some(MissionType::Selling)
+                            && profiles.get(u.type_id).is_some_and(|p| {
+                                p.factory == Some(crate::rules::object_type::FactoryType::UnitType)
+                                    && !p.naval_factory
+                            })
+                    });
+                (frame >= 3600 || force.value >= 2 * minimum)
+                    && strategy::formation_ready(
+                        force.value,
+                        mobile,
+                        minimum,
+                        gathered,
+                        gather_frames,
+                        state.distrust,
+                        supplied,
+                    )
+            })
         };
-        // A scouted gap or a counterattack can be worth moving before
-        // the normal formation is ready. Don't wait forever on an island.
         let counter = state.strategy.approach == Approach::Counter
             && memory.objects.get(&target.id).is_some_and(|site| {
                 frame.saturating_sub(site.seen) < 600
@@ -550,16 +482,14 @@ pub(super) fn gather_with_team(
                         .get(site.type_id)
                         .is_some_and(|p| p.refinery || p.factory.is_some())
             });
-        let opening = (counter
-            || away > defense.value
+        let could_opening = (counter
+            || tuning.strike_away
             || (state.raid >= 2000 && frame.saturating_sub(state.raid_frame) < 1200))
-            && raw_odds >= 170
             && force.value >= minimum * 3 / 4
             && mobile >= 3;
-        let siege = tuning.next_gen
+        let siege_units = tuning.next_gen
             && gathered >= gather_frames
             && force.value >= 2 * minimum
-            && raw_odds >= 45
             && group
                 .iter()
                 .filter(|unit| {
@@ -570,201 +500,353 @@ pub(super) fn gather_with_team(
                 .take(2)
                 .count()
                 == 2;
-        let solo = if tuning.next_gen {
-            opening || siege || (ready && prepared())
+        let could_solo = if tuning.next_gen {
+            could_opening || siege_units || (could_ready && prepared())
         } else {
-            ready
+            could_ready
         };
-        let reinforce =
-            partner.is_some() && raw_odds >= 85 && force.value >= minimum * 3 / 4 && mobile >= 3;
-        // Coordinated Assault launch: evaluate combined Lanchester odds using
-        // the exact same square-law scaling as the alliance coordinator so
-        // synchronized allies launch together without suiciding into hard counters.
-        let team_go = team_assault.is_some_and(|brief| {
-            let support_wing = brief.attackers >= 2 && brief.combined_value >= minimum * 2;
-            let size_ok = if brief.role == TeamRole::Flank || support_wing {
-                force.value >= minimum / 2 && mobile >= 2
-            } else {
-                (force.value >= minimum * 4 / 5 && mobile >= 3)
-                    || (force.value >= minimum && mobile >= 2)
-            };
-            let scaled = team_scaled_odds(raw_odds, force.value, brief.combined_value);
-            let need_scaled = if brief.relaxed
-                && brief.combined_value >= i64::from(tuning.full_attack_value)
-            {
-                60
-            } else if brief.relaxed {
-                90
-            } else if brief.partner_advancing {
-                105
-            } else {
-                120
-            };
-            !team_hold && size_ok && (scaled >= need_scaled || raw_odds >= 85)
-        });
-        // Escape valve: never freeze a booming solo-ready army indefinitely in
-        // Buildup if a teammate is cut off or behind on another front.
-        let buildup_escape = team_brief.is_some_and(|brief| {
+        let could_reinforce =
+            partner.is_some() && force.value >= minimum * 3 / 4 && mobile >= 3;
+        let could_team_go = !team_hold
+            && team_assault.is_some_and(|brief| {
+                let support_wing = brief.attackers >= 2 && brief.combined_value >= minimum * 2;
+                if brief.role == TeamRole::Flank || support_wing {
+                    force.value >= minimum / 2 && mobile >= 2
+                } else {
+                    (force.value >= minimum * 4 / 5 && mobile >= 3)
+                        || (force.value >= minimum && mobile >= 2)
+                }
+            });
+        let could_buildup_escape = team_brief.is_some_and(|brief| {
             brief.posture == TeamPosture::Buildup
-                && solo
-                && (force.value >= i64::from(tuning.full_attack_value) / 2
-                    || (frame.saturating_sub(brief.since) >= 1200
-                        && force.value >= minimum
-                        && raw_odds >= 150)
+                && could_solo
+                && (force.value >= full / 2
+                    || (frame.saturating_sub(brief.since) >= 1200 && force.value >= minimum)
                     || (frame.saturating_sub(brief.since) >= 1800
                         && force.value >= minimum * 3 / 2))
         });
-        let screening = state.strategy.approach == Approach::Defend
-            && force.value < i64::from(tuning.full_attack_value);
-        let go = !tuning.turtle
-            && (!team_hold || buildup_escape)
+        let can_go = !tuning.turtle
+            && (!team_hold || could_buildup_escape)
             && rested
             && !raided
             && !screening
-            && (solo || reinforce || team_go)
-            && (!tuning.next_gen
-                || !local_fight(
-                    view,
+            && (could_solo || could_reinforce || could_team_go);
+        let want_hold_log =
+            log_on && frame.saturating_sub(state.mode_frame) % 900 < 30 && !main.is_empty();
+        if can_go || want_hold_log {
+            // The way around the defenses it knows (`Routes=`) and those it
+            // meets on it, else those along the straight way.
+            let way = dangers.and_then(|dangers| {
+                let fire = dangers.defense_fire_at(profiles, &force);
+                let reach = group_reach(sim, profiles, &group);
+                let direct =
+                    army_way_with_fire(sim, dangers, &fire, force.hp, reach, center, target.cell)?;
+                Some(tactics::maybe_flank_way_with_fire(
+                    sim,
+                    memory,
                     profiles,
                     tuning,
+                    dangers,
+                    &fire,
+                    force.hp,
+                    reach,
+                    state.lean,
                     &group,
-                    &force,
                     center,
                     target.cell,
-                    team_brief.is_some(),
-                )
-                .withdraw);
-        if go {
-            if let Some(brief) = team_assault {
-                log.push(format!(
-                    "team assault ({:?}): {} units worth {} launch onto {:?} (combined {}, delay {}f, solo ready {}, matched sector {})",
-                    brief.role,
-                    group.len(),
-                    force.value,
+                    direct,
+                ))
+            });
+            let mut defense = match (dangers, &way) {
+                (Some(dangers), Some(way)) => defenses_met(
+                    memory,
+                    profiles,
+                    dangers,
+                    way,
                     target.cell,
-                    brief.combined_value,
-                    brief.launch_delay,
-                    solo,
-                    team_sector_matched
-                ));
-            }
-            if tuning.next_gen
-                && let Some(site) = memory.objects.get(&target.id)
-                && let Some(profile) = profiles.get(site.type_id)
-            {
-                log.push(format!(
-                    "objective {:?}: {} at {:?}, {} mobile units, {}",
-                    objective::Objective::for_site(profile, target.unpowers),
-                    sim.interner().resolve(site.type_id),
+                    tuning.guard_radius,
+                ),
+                _ => defenses_on_way(
+                    memory,
+                    profiles,
+                    state.rally,
                     target.cell,
-                    mobile,
-                    if !solo {
-                        "allied opening"
-                    } else if opening {
-                        "counterattack"
-                    } else if siege {
-                        "siege"
-                    } else {
-                        "field army"
-                    }
-                ));
-            }
-            if let Some(ally) = partner {
-                log.push(format!(
-                    "team attack: joins {} near {:?} with {} units (solo ready {}, changed target {})",
-                    sim.interner().resolve(ally),
-                    target.cell,
-                    group.len(),
-                    solo,
-                    independent.is_some_and(|site| site.id != target.id)
-                ));
-            }
-            let flying = group.iter().filter(|unit| unit.kind == Kind::Air).count();
-            let (via, turns) = match &way {
-                Some(way) => {
-                    let turns = turns_before_end(way);
-                    (turns.first().copied(), turns)
-                }
-                None => (
-                    flank(
-                        sim,
-                        memory,
+                    tuning.guard_radius,
+                ),
+            };
+            // The enemy army it sees far from the target gets back too late to
+            // defend it in full (`StrikeAway=`).
+            let away = if tuning.strike_away {
+                let (there, away) =
+                    groups::split_army(memory, profiles, &state.groups, frame, target.cell, center);
+                defense.merge(&there);
+                defense.merge(&away.scaled(groups::AWAY_PERCENT));
+                away.value
+            } else {
+                defense.merge(enemy_units);
+                0
+            };
+            defense.merge(hidden);
+            let raw_odds = ratio(&force, &defense, profiles);
+            // The odds as far as its attacks so far bear them out
+            // (`TrustOdds=`).
+            let odds = if tuning.trust_odds {
+                raw_odds * (100 - state.distrust) / 100
+            } else {
+                raw_odds
+            };
+            let ready = (force.value >= minimum && odds >= need(i64::from(tuning.attack_percent)))
+                || (force.value >= full && odds >= need(i64::from(tuning.full_attack_percent)))
+                || (tuning.group_forces
+                    && force.value >= full * 2 / 3
+                    && force.value >= defense.value * 2
+                    && raw_odds >= 120)
+                || (tuning.group_forces
+                    && gathered >= gather_frames / 2
+                    && force.value >= full * 3 / 4
+                    && raw_odds >= 100)
+                || (tuning.group_forces
+                    && gathered >= gather_frames / 2
+                    && force.value >= full
+                    && raw_odds >= i64::from(tuning.full_attack_percent))
+                || (tuning.group_forces
+                    && gathered >= gather_frames
+                    && force.value >= full * 2 / 3
+                    && force.value >= enemy_units.value * 2
+                    && raw_odds >= 75)
+                || (tuning.group_forces
+                    && gathered >= gather_frames
+                    && force.value >= full
+                    && raw_odds >= 45)
+                || (gathered >= gather_frames && odds >= need(100) && force.value >= minimum / 2);
+            // A scouted gap or a counterattack can be worth moving before
+            // the normal formation is ready. Don't wait forever on an island.
+            let opening = (counter
+                || away > defense.value
+                || (state.raid >= 2000 && frame.saturating_sub(state.raid_frame) < 1200))
+                && raw_odds >= 170
+                && force.value >= minimum * 3 / 4
+                && mobile >= 3;
+            let siege = siege_units && raw_odds >= 45;
+            let solo = if tuning.next_gen {
+                opening || siege || (ready && prepared())
+            } else {
+                ready
+            };
+            let reinforce = partner.is_some()
+                && raw_odds >= 85
+                && force.value >= minimum * 3 / 4
+                && mobile >= 3;
+            // Coordinated Assault launch: evaluate combined Lanchester odds using
+            // the exact same square-law scaling as the alliance coordinator so
+            // synchronized allies launch together without suiciding into hard counters.
+            let team_go = team_assault.is_some_and(|brief| {
+                let support_wing = brief.attackers >= 2 && brief.combined_value >= minimum * 2;
+                let size_ok = if brief.role == TeamRole::Flank || support_wing {
+                    force.value >= minimum / 2 && mobile >= 2
+                } else {
+                    (force.value >= minimum * 4 / 5 && mobile >= 3)
+                        || (force.value >= minimum && mobile >= 2)
+                };
+                let scaled = team_scaled_odds(raw_odds, force.value, brief.combined_value);
+                let need_scaled = if brief.relaxed && brief.combined_value >= full {
+                    60
+                } else if brief.relaxed {
+                    90
+                } else if brief.partner_advancing {
+                    105
+                } else {
+                    120
+                };
+                !team_hold && size_ok && (scaled >= need_scaled || raw_odds >= 85)
+            });
+            // Escape valve: never freeze a booming solo-ready army indefinitely in
+            // Buildup if a teammate is cut off or behind on another front.
+            let buildup_escape = team_brief.is_some_and(|brief| {
+                brief.posture == TeamPosture::Buildup
+                    && solo
+                    && (force.value >= full / 2
+                        || (frame.saturating_sub(brief.since) >= 1200
+                            && force.value >= minimum
+                            && raw_odds >= 150)
+                        || (frame.saturating_sub(brief.since) >= 1800
+                            && force.value >= minimum * 3 / 2))
+            });
+            let go = !tuning.turtle
+                && (!team_hold || buildup_escape)
+                && rested
+                && !raided
+                && !screening
+                && (solo || reinforce || team_go)
+                && (!tuning.next_gen
+                    || !local_fight(
+                        view,
                         profiles,
                         tuning,
-                        state.lean,
                         &group,
+                        &force,
                         center,
                         target.cell,
+                        team_brief.is_some(),
+                    )
+                    .withdraw);
+            if go {
+                let (via, turns) = match &way {
+                    Some(way) => {
+                        let turns = turns_before_end(way);
+                        (turns.first().copied(), turns)
+                    }
+                    None => (
+                        flank(
+                            sim,
+                            memory,
+                            profiles,
+                            tuning,
+                            state.lean,
+                            &group,
+                            center,
+                            target.cell,
+                        ),
+                        Vec::new(),
                     ),
-                    Vec::new(),
-                ),
-            };
-            let by_way = match &way {
-                Some(way) if !turns.is_empty() => format!(
-                    ", by a way of {} turns from {:?} that loses {} per mille to defenses",
-                    turns.len(),
-                    turns[0],
-                    way.lost
-                ),
-                _ => via.map_or_else(String::new, |cell| format!(", by way of {:?}", cell)),
-            };
-            log.push(format!(
-                "attack: {} units ({} fliers) worth {} vs defense {} at {:?} (odds {}%{}, need {}%, enemy army {}{}, unseen {}, defenses {}){}",
-                group.len(),
-                flying,
-                force.value,
-                defense.value,
-                target.cell,
-                odds,
-                trust_note,
-                need(i64::from(tuning.attack_percent)),
-                enemy_units.value,
-                away_note,
-                hidden.value,
-                enemy_defenses.value,
-                by_way + &unpowering(target.unpowers)
-            ));
-            state.attack = Some(AttackRecord {
-                frame,
-                units: group.iter().map(|unit| unit.id).collect(),
-                value: force.value,
-                odds: raw_odds,
-                destroyed: memory.destroyed,
-                defense: defense.value,
-            });
-            state.target = Some(target.id);
-            state.target_cell = target.cell;
-            launch(state, memory, &group, frame);
-            if !guard.is_empty() {
+                };
+                if log_on {
+                    if let Some(brief) = team_assault {
+                        log.push(format!(
+                            "team assault ({:?}): {} units worth {} launch onto {:?} (combined {}, delay {}f, solo ready {}, matched sector {})",
+                            brief.role,
+                            group.len(),
+                            force.value,
+                            target.cell,
+                            brief.combined_value,
+                            brief.launch_delay,
+                            solo,
+                            team_sector_matched
+                        ));
+                    }
+                    if tuning.next_gen
+                        && let Some(site) = memory.objects.get(&target.id)
+                        && let Some(profile) = profiles.get(site.type_id)
+                    {
+                        log.push(format!(
+                            "objective {:?}: {} at {:?}, {} mobile units, {}",
+                            objective::Objective::for_site(profile, target.unpowers),
+                            sim.interner().resolve(site.type_id),
+                            target.cell,
+                            mobile,
+                            if !solo {
+                                "allied opening"
+                            } else if opening {
+                                "counterattack"
+                            } else if siege {
+                                "siege"
+                            } else {
+                                "field army"
+                            }
+                        ));
+                    }
+                    if let Some(ally) = partner {
+                        log.push(format!(
+                            "team attack: joins {} near {:?} with {} units (solo ready {}, changed target {})",
+                            sim.interner().resolve(ally),
+                            target.cell,
+                            group.len(),
+                            solo,
+                            independent.is_some_and(|site| site.id != target.id)
+                        ));
+                    }
+                    let away_note = if away > 0 {
+                        format!(", {} of it seen away", away)
+                    } else {
+                        String::new()
+                    };
+                    let trust_note = if tuning.trust_odds && state.distrust > 0 {
+                        format!(", {}% of {}% trusted", 100 - state.distrust, raw_odds)
+                    } else {
+                        String::new()
+                    };
+                    let flying = group.iter().filter(|unit| unit.kind == Kind::Air).count();
+                    let by_way = match &way {
+                        Some(way) if !turns.is_empty() => format!(
+                            ", by a way of {} turns from {:?} that loses {} per mille to defenses",
+                            turns.len(),
+                            turns[0],
+                            way.lost
+                        ),
+                        _ => via
+                            .map_or_else(String::new, |cell| format!(", by way of {:?}", cell)),
+                    };
+                    log.push(format!(
+                        "attack: {} units ({} fliers) worth {} vs defense {} at {:?} (odds {}%{}, need {}%, enemy army {}{}, unseen {}, defenses {}){}",
+                        group.len(),
+                        flying,
+                        force.value,
+                        defense.value,
+                        target.cell,
+                        odds,
+                        trust_note,
+                        need(i64::from(tuning.attack_percent)),
+                        enemy_units.value,
+                        away_note,
+                        hidden.value,
+                        enemy_defenses.value,
+                        by_way + &unpowering(target.unpowers)
+                    ));
+                }
+                state.attack = Some(AttackRecord {
+                    frame,
+                    units: group.iter().map(|unit| unit.id).collect(),
+                    value: force.value,
+                    odds: raw_odds,
+                    destroyed: memory.destroyed,
+                    defense: defense.value,
+                });
+                state.target = Some(target.id);
+                state.target_cell = target.cell;
+                launch(state, memory, &group, frame);
+                if log_on && !guard.is_empty() {
+                    log.push(format!(
+                        "{} units worth {} stay home as its guard (a raid worth {} came {} frames ago)",
+                        guard.len(),
+                        main.iter()
+                            .filter(|unit| guard.contains(&unit.id))
+                            .map(|unit| {
+                                crate::sim::vera_commander::model::unit_value(
+                                    profiles,
+                                    unit.type_id,
+                                    unit.hp,
+                                    &unit.cargo,
+                                )
+                            })
+                            .sum::<i64>(),
+                        state.raid,
+                        frame.saturating_sub(state.raid_frame)
+                    ));
+                }
+                state.guard = guard;
+                state.via = via;
+                state.route = turns;
+                state.step = toward(center, via.unwrap_or(target.cell), tuning.step_cells);
+                state.step_frame = frame;
+            } else if want_hold_log {
+                let trust_note = if tuning.trust_odds && state.distrust > 0 {
+                    format!(", {}% of {}% trusted", 100 - state.distrust, raw_odds)
+                } else {
+                    String::new()
+                };
                 log.push(format!(
-                    "{} units worth {} stay home as its guard (a raid worth {} came {} frames ago)",
-                    guard.len(),
-                    main.iter()
-                        .filter(|unit| guard.contains(&unit.id))
-                        .map(|unit| force_of(&[*unit], profiles).value)
-                        .sum::<i64>(),
-                    state.raid,
-                    frame.saturating_sub(state.raid_frame)
+                    "holding: {} of {} units reach {:?}, worth {} vs defense {} (odds {}%{}, need {}%){}",
+                    group.len(),
+                    main.len(),
+                    target.cell,
+                    force.value,
+                    defense.value,
+                    odds,
+                    trust_note,
+                    need(i64::from(tuning.attack_percent)),
+                    if raided { ", the base is raided" } else { "" }
                 ));
             }
-            state.guard = guard;
-            state.via = via;
-            state.route = turns;
-            state.step = toward(center, via.unwrap_or(target.cell), tuning.step_cells);
-            state.step_frame = frame;
-        } else if frame.saturating_sub(state.mode_frame) % 900 < 30 && !main.is_empty() {
-            log.push(format!(
-                "holding: {} of {} units reach {:?}, worth {} vs defense {} (odds {}%{}, need {}%){}",
-                group.len(),
-                main.len(),
-                target.cell,
-                force.value,
-                defense.value,
-                odds,
-                trust_note,
-                need(i64::from(tuning.attack_percent)),
-                if raided { ", the base is raided" } else { "" }
-            ));
         }
     } else if !tuning.turtle
         && !team_hold
@@ -824,26 +906,28 @@ pub(super) fn gather_with_team(
                     )
                     .withdraw => {}
             Some(cell) => {
-                if let Some((ally, _)) = meeting {
+                if log_on {
+                    if let Some((ally, _)) = meeting {
+                        log.push(format!(
+                            "team support: {} units head for {:?} near {}'s advance",
+                            searchers.len(),
+                            cell,
+                            sim.interner().resolve(ally)
+                        ));
+                    }
                     log.push(format!(
-                        "team support: {} units head for {:?} near {}'s advance",
-                        searchers.len(),
+                        "army {} sweeps for the enemy towards {:?}{}",
+                        ready.value,
                         cell,
-                        sim.interner().resolve(ally)
+                        if meeting.is_some() {
+                            " in support of an ally"
+                        } else if lead.is_some() {
+                            " after nearby sightings"
+                        } else {
+                            ""
+                        }
                     ));
                 }
-                log.push(format!(
-                    "army {} sweeps for the enemy towards {:?}{}",
-                    ready.value,
-                    cell,
-                    if meeting.is_some() {
-                        " in support of an ally"
-                    } else if lead.is_some() {
-                        " after nearby sightings"
-                    } else {
-                        ""
-                    }
-                ));
                 state.target = None;
                 state.target_cell = cell;
                 state.via = None;
@@ -858,7 +942,8 @@ pub(super) fn gather_with_team(
             None if lead.is_none() => explore_again(state, frame),
             None => {}
         }
-    } else if !buildings.is_empty()
+    } else if log_on
+        && !buildings.is_empty()
         && frame.saturating_sub(state.mode_frame) % 1800 < 30
         && !main.is_empty()
     {
@@ -922,7 +1007,7 @@ impl KnownPower {
 )]
 pub(super) fn choose_target(
     sim: &Simulation,
-    rules: &RuleSet,
+    _rules: &RuleSet,
     memory: &Memory,
     profiles: &Profiles,
     tuning: &BrainTuning,
@@ -948,26 +1033,68 @@ pub(super) fn choose_target(
                     grids
                         .entry(object.owner)
                         .or_default()
-                        .observe(profile, || building_worth(sim, rules, object.type_id));
+                        .observe(profile, || profile.building_worth);
                 }
             }
         } else {
             // Historical recordings estimated one network for the entire area.
             for &(_, _, ty) in buildings {
                 if let Some(profile) = profiles.get(ty) {
-                    legacy_grid.observe(profile, || building_worth(sim, rules, ty));
+                    legacy_grid.observe(profile, || profile.building_worth);
                 }
             }
         }
     }
+    // Pre-collect remembered defenses, repulses, and recent fighting units once
+    // instead of scanning all `memory.objects` per candidate building.
+    let defenses = memory_defense_values(memory, profiles);
+    let repulse_values: Vec<((u16, u16), i64)> = repulses
+        .iter()
+        .map(|repulse| {
+            let val: i64 = repulse
+                .enemy
+                .iter()
+                .map(|&(tid, hp)| super::super::model::unit_value(profiles, tid, hp, &[]))
+                .sum();
+            (repulse.cell, val)
+        })
+        .collect();
+    let shun_units: Vec<((u16, u16), i64)> = if tuning.shun_army {
+        memory
+            .objects
+            .values()
+            .filter_map(|object| {
+                if object.building
+                    || object.lost
+                    || frame.saturating_sub(object.seen) > SHUN_FRAMES
+                {
+                    return None;
+                }
+                let profile = profiles.get(object.type_id)?;
+                if !profile.kind.fights() || profile.airport_bound {
+                    return None;
+                }
+                Some((
+                    object.cell,
+                    super::super::model::unit_value(profiles, object.type_id, object.hp, &[]),
+                ))
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
     let economic_value = |ty| {
-        let value = building_worth(sim, rules, ty);
-        if tuning.group_forces && profiles.get(ty).is_some_and(|p| p.mobile_refinery) {
-            value / 8
+        let Some(profile) = profiles.get(ty) else {
+            return 0;
+        };
+        if tuning.group_forces && profile.mobile_refinery {
+            profile.building_worth / 8
         } else {
-            value
+            profile.building_worth
         }
     };
+    let radius = tuning.guard_radius;
+    let radius_sq = radius * radius;
     let scored: Vec<(i64, Target)> = buildings
         .iter()
         .filter(|(id, _, _)| !avoid.iter().any(|(avoided, _)| avoided == id))
@@ -989,35 +1116,18 @@ pub(super) fn choose_target(
             if reaching <= 0 {
                 return None;
             }
-            let radius = tuning.guard_radius;
-            let mut defense = defenses_on_way(memory, profiles, from, cell, radius);
+            let mut defense_value = defense_value_on_way(&defenses, from, cell, radius);
             // The enemy that beat attacks back on the way, where it stood
             // (`Repulses=`), and the enemy units seen lately about the way
             // (`ShunArmy=`).
-            for repulse in repulses {
-                if distance_to_way_sq(repulse.cell, from, cell) <= radius * radius {
-                    for &(type_id, hp) in &repulse.enemy {
-                        if let Some(profile) = profiles.get(type_id) {
-                            defense.add(type_id, profile, hp);
-                        }
-                    }
+            for &(repulse_cell, val) in &repulse_values {
+                if distance_to_way_sq(repulse_cell, from, cell) <= radius_sq {
+                    defense_value += val;
                 }
             }
-            if tuning.shun_army {
-                for object in memory.objects.values() {
-                    if object.building
-                        || object.lost
-                        || frame.saturating_sub(object.seen) > SHUN_FRAMES
-                        || distance_to_way_sq(object.cell, from, cell) > radius * radius
-                    {
-                        continue;
-                    }
-                    if let Some(profile) = profiles.get(object.type_id)
-                        && profile.kind.fights()
-                        && !profile.airport_bound
-                    {
-                        defense.add(object.type_id, profile, object.hp);
-                    }
+            for &(unit_cell, val) in &shun_units {
+                if distance_to_way_sq(unit_cell, from, cell) <= radius_sq {
+                    defense_value += val;
                 }
             }
             let around = || {
@@ -1062,13 +1172,13 @@ pub(super) fn choose_target(
                 )
             };
             let distance = i64::from(isqrt(distance_sq(cell, from)));
-            let score = worth * 1000 / (1000 + defense.value) * 100 / (40 + distance) * reaching
+            let score = worth * 1000 / (1000 + defense_value) * 100 / (40 + distance) * reaching
                 / total.max(1);
             let score = if tuning.next_gen
                 && let Some(profile) = profiles.get(type_id)
             {
                 let intent = objective::Objective::for_site(profile, unpowers);
-                score * intent.priority(lean, approach, defense.value) / 100
+                score * intent.priority(lean, approach, defense_value) / 100
             } else {
                 score
             };
