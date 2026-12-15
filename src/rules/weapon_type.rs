@@ -346,6 +346,34 @@ pub struct WeaponType {
     /// arm (`Ext/Techno/Hooks.Firing.cpp:820-833`, hook `0x6FF0DD`), so the
     /// firer's turret and barrel stay at rest. Only a Phobos game honors it.
     pub phobos_turret_recoil_suppress: bool,
+    /// Phobos `Bolt.Disable1..3=` (`Ext/WeaponType/Body.cpp:93-97`,
+    /// `Valueable<bool>` default `false`): each entry skips drawing that
+    /// EBolt strand (`Ext/EBolt/Hooks.cpp:67-95`, hooks `0x4C24BE`, `0x4C25CB`
+    /// and `0x4C26CF`).
+    pub phobos_bolt_disable: [bool; 3],
+    /// Phobos `Bolt.Arcs=` (`Ext/WeaponType/Body.cpp:100`,
+    /// `Valueable<int>` default 8): the EBolt subdivision depth compared at
+    /// `Ext/EBolt/Hooks.cpp:57-65` (hook `0x4C20BC`).
+    pub phobos_bolt_arcs: i32,
+    /// Phobos `Bolt.Duration=` (`Ext/WeaponType/Body.cpp:101`,
+    /// `Valueable<int>` default 17): clamped to `1..=31` and turned into an
+    /// EBolt lifetime of `1 << (duration - 1)` at bolt creation
+    /// (`Ext/EBolt/Body.cpp:30`).
+    pub phobos_bolt_duration: i32,
+    /// Phobos `Bolt.FollowFLH=` (`Ext/WeaponType/Body.cpp:102`,
+    /// `Nullable<bool>`): when set, overrides whether the bolt follows its
+    /// firer's FLH; otherwise a Unit defaults to true and other units to
+    /// false (`Ext/EBolt/Hooks.cpp:106-145`, hooks `0x4C2BD0`, `0x6FD5D6`).
+    pub phobos_bolt_follow_flh: Option<bool>,
+    /// Phobos `EBoltZAdjust=` (`Ext/WeaponType/Body.cpp:131`,
+    /// `Nullable<int>`): overrides `[AudioVisual] EBoltZAdjust` for this
+    /// weapon's bolts (`Ext/EBolt/Hooks.cpp:208-218`, hook `0x6FD4ED`).
+    pub phobos_ebolt_z_adjust: Option<i32>,
+    /// Phobos `EBoltZAdjust.ClampInitialDepthForBuilding=`
+    /// (`Ext/WeaponType/Body.cpp:132`, `Nullable<bool>`): overrides the global
+    /// clamp of a building's positive initial EBolt depth (`Ext/EBolt/Hooks.cpp:189-205`,
+    /// hook `0x6FD4E4`).
+    pub phobos_ebolt_z_adjust_clamp_initial_depth_for_building: Option<bool>,
     /// Kratos `NoMoneyNoTalk` (`WeaponTypeExt::TypeData`): the shot needs this
     /// much available money (`can_fire` in `sim::combat::fire_error`); a
     /// negative value refuses while the house holds more than its magnitude.
@@ -637,6 +665,32 @@ impl WeaponType {
             phobos_turret_recoil_suppress: crate::rules::phobos_switch::phobos_read(|| {
                 section.read_bool("TurretRecoil.Suppress", false)
             }),
+            phobos_bolt_disable: crate::rules::phobos_switch::phobos_read(|| {
+                [
+                    section.read_bool("Bolt.Disable1", false),
+                    section.read_bool("Bolt.Disable2", false),
+                    section.read_bool("Bolt.Disable3", false),
+                ]
+            }),
+            phobos_bolt_arcs: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_int("Bolt.Arcs", 8)
+            }),
+            phobos_bolt_duration: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_int("Bolt.Duration", 17)
+            }),
+            phobos_bolt_follow_flh: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_bool("Bolt.FollowFLH", None)
+            }),
+            phobos_ebolt_z_adjust: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_int("EBoltZAdjust", None)
+            }),
+            phobos_ebolt_z_adjust_clamp_initial_depth_for_building:
+                crate::rules::phobos_switch::phobos_read(|| {
+                    section.read_phobos_nullable_bool(
+                        "EBoltZAdjust.ClampInitialDepthForBuilding",
+                        None,
+                    )
+                }),
 
             // The constructor's nulls and empty list (`0x00771C70`); the
             // ordered Process owner reads the Animation references.
