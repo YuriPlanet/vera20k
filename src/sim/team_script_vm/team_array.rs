@@ -211,6 +211,16 @@ impl TeamArray {
         team_at(&self.slots, &self.slot_of, id)
     }
 
+    #[inline]
+    pub(super) fn get_by_hint(&self, hint: usize, id: u64) -> Option<&TeamScriptState> {
+        if let Some(slot) = self.slots.get(hint)
+            && slot.id == id
+        {
+            return slot.team.as_ref();
+        }
+        self.get(&id)
+    }
+
     /// Only the ordered part of a team pass needs these notifications.
     /// No state from one pass is ever consulted by the next.
     pub(super) fn watch_turns(&mut self) {
@@ -251,6 +261,27 @@ impl TeamArray {
         let slot = self.slots.get(*self.slot_of.get(&id)? as usize)?;
         debug_assert_eq!(slot.id, id);
         Some((slot.team.as_ref()?, slot.written.max(self.all_written)))
+    }
+
+    #[inline]
+    pub(super) fn stamped_by_hint(&self, hint: usize, id: u64) -> Option<(&TeamScriptState, u64)> {
+        if let Some(slot) = self.slots.get(hint)
+            && slot.id == id
+        {
+            return Some((slot.team.as_ref()?, slot.written.max(self.all_written)));
+        }
+        self.stamped(id)
+    }
+
+    #[inline]
+    pub(super) fn write_stamp_by_hint(&self, hint: usize, id: u64) -> Option<u64> {
+        if let Some(slot) = self.slots.get(hint)
+            && slot.id == id
+        {
+            slot.team.as_ref()?;
+            return Some(slot.written.max(self.all_written));
+        }
+        self.write_stamp(&id)
     }
 
     #[inline]
@@ -351,7 +382,32 @@ impl TeamArray {
         let Some(&index) = self.slot_of.get(&id) else {
             return;
         };
-        let index = index as usize;
+        self.publish_center_at(index as usize, zone, closest);
+    }
+
+    #[inline]
+    pub(super) fn publish_center_by_hint(
+        &mut self,
+        hint: usize,
+        id: u64,
+        zone: Option<TeamTarget>,
+        closest: Option<u64>,
+    ) {
+        if let Some(slot) = self.slots.get(hint)
+            && slot.id == id
+        {
+            self.publish_center_at(hint, zone, closest);
+            return;
+        }
+        self.publish_center(id, zone, closest);
+    }
+
+    fn publish_center_at(
+        &mut self,
+        index: usize,
+        zone: Option<TeamTarget>,
+        closest: Option<u64>,
+    ) {
         let names_changed = {
             let slot = &mut self.slots[index];
             let Some(team) = slot.team.as_mut() else {

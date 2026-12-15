@@ -79,7 +79,6 @@ mod transport;
 #[path = "actions/attack.rs"]
 mod attack;
 pub(crate) use attack::SimTeamAttack;
-pub(super) use attack::team_out_of_ammo;
 pub(crate) use phobos_attack::SimTeamPhobosAttack;
 pub(crate) use phobos_move::SimTeamPhobosMove;
 pub(crate) use transport::SimTeamTransport;
@@ -143,7 +142,7 @@ pub const fn action_is_ported(action_id: i32, ares: bool) -> bool {
 }
 
 /// A member's NavCom as a team target, for `Distance`.
-fn nav_target(nav: NavTargetRef) -> TeamTarget {
+pub(super) fn nav_target(nav: NavTargetRef) -> TeamTarget {
     match nav {
         NavTargetRef::Cell { rx, ry } => TeamTarget::Cell {
             x: rx as i16,
@@ -356,8 +355,6 @@ impl SimTeamActions for Simulation {
             first = true;
             team.cursor = team.cursor.wrapping_add(1);
             let cursor = team.cursor;
-            let members: Vec<u64> = team.members().collect();
-            let was_empty = members.is_empty();
             let keep_archive = team
                 .team_type_id
                 .and_then(|id| vm.definitions.team_type_ini(id))
@@ -366,7 +363,9 @@ impl SimTeamActions for Simulation {
                 .definitions
                 .script(team.script_id)
                 .map_or(0, |script| script.actions.len() as u32);
-            for member in members {
+            let members = vm.copy_members(team_id);
+            let was_empty = members.is_empty();
+            for &member in &members {
                 let carries = keep_archive
                     && self
                         .entities()
@@ -377,6 +376,9 @@ impl SimTeamActions for Simulation {
                     self.team_member_set_archive_target(member, None);
                 }
             }
+            self.team_script_vm_mut()
+                .vm_mut()
+                .restore_member_ids(members);
             if (cursor as u32) >= count {
                 self.destroy_team(team_id, rules);
                 let had_follow_ups = self.has_call_follow_ups();
@@ -1796,16 +1798,20 @@ impl SimTeamActions for Simulation {
         registry: Option<&OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) {
-        if self
-            .team_script_vm()
-            .vm()
-            .teams
-            .get(&team_id)
-            .is_some_and(|team| matches!(team.focus, Some(TeamTarget::Object(_))))
-        {
-            self.team_coordinate_attack(team_id, rules, effects);
-        } else {
-            self.team_coordinate_move(team_id, rules, registry, effects);
+        let Some(team) = self.team_script_vm().vm().teams.get(&team_id) else {
+            return;
+        };
+        match team.focus {
+            Some(TeamTarget::Object(_)) => {
+                self.team_coordinate_attack(team_id, rules, effects);
+            }
+            Some(TeamTarget::Cell { .. }) => {
+                self.team_coordinate_move(team_id, rules, registry, effects);
+            }
+            None if team.mission_target.is_some() => {
+                self.team_coordinate_move(team_id, rules, registry, effects);
+            }
+            None => {}
         }
     }
 
@@ -1829,30 +1835,47 @@ impl SimTeamActions for Simulation {
         // The walk reads a copy: a member's join or move can change the list.
         let members = self.team_script_vm_mut().vm_mut().copy_members(team_id);
         for (position, &member) in members.iter().enumerate() {
-            let Some(zone) = self
+            let Some((zone, mut initiated)) = self
                 .team_script_vm()
                 .vm()
                 .teams
                 .get(&team_id)
-                .map(|team| team.zone)
+                .map(|team| (team.zone, team.member_initiated(position, member)))
             else {
                 break;
             };
-            if !self.entities().is_object_alive(member) {
-                continue;
-            }
-            self.team_member_join_up(team_id, position, member, rules);
-            self.apply_call_follow_ups(rules, frame_effects);
-            let Some((entity, core)) = self.entities().get_with_core(member) else {
+            let Some((mut entity, mut core)) = self.entities().get_with_core(member) else {
                 continue;
             };
+            if !core.status().is_object_alive() {
+                continue;
+            }
+            if member_awaits_join_up(
+                core.status(),
+                core.health(),
+                initiated,
+                self.object_placement_scope_active(),
+            ) {
+                self.team_member_join_up(team_id, position, member, rules);
+                self.apply_call_follow_ups(rules, frame_effects);
+                let Some(joined) = self.entities().get_with_core(member) else {
+                    continue;
+                };
+                (entity, core) = joined;
+                initiated = team_member_initiated(
+                    self.team_script_vm().vm(),
+                    team_id,
+                    position,
+                    member,
+                );
+            }
             if !member_is_live_joined(
                 entity,
                 core.status(),
                 core.health(),
-                team_member_initiated(self.team_script_vm().vm(), team_id, position, member),
+                initiated,
                 self.object_placement_scope_active(),
-            ) || self.entities().attack_target_of(member).is_some()
+            ) || core.attack_target().target().is_some()
             {
                 continue;
             }
@@ -2738,7 +2761,10 @@ pub(super) fn safe_distance_cell(from: [i32; 2], facing: u16, safe_distance: i32
 
 /// A member's shared live ammunition (`+0x2FC`). A component-only fixture
 /// without a concrete constructor retains its explicitly declared type prior.
-fn member_ammo(entity: &GameEntity, object: &crate::rules::object_type::ObjectType) -> i32 {
+pub(super) fn member_ammo(
+    entity: &GameEntity,
+    object: &crate::rules::object_type::ObjectType,
+) -> i32 {
     entity.ammo().map_or(object.ammo, |ammo| ammo.current())
 }
 

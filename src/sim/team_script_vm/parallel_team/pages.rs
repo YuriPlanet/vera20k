@@ -9,7 +9,7 @@
 //! far more than a team's plan, and the patrols gather on few pages. The
 //! answers keep team order.
 
-use super::{CenterPlan, PatrolReads, PatrolScans, TeamOrder};
+use super::{CenterPlan, MemberOp, PatrolReads, PatrolScans, TeamOrder};
 
 const WIDTH: usize = u32::BITS as usize;
 
@@ -39,6 +39,7 @@ struct Work {
     page: Page,
     recruits: Vec<u64>,
     leaders: Vec<u64>,
+    ops: Vec<MemberOp>,
 }
 
 #[derive(Default)]
@@ -46,6 +47,7 @@ pub(super) struct Plans {
     pub(super) orders: Orders,
     pub(super) recruits: Vec<u64>,
     pub(super) scans: PatrolScans,
+    pub(super) ops: Vec<MemberOp>,
     #[cfg(all(test, tests_sim_teams))]
     pub(super) leaders: Vec<u64>,
 }
@@ -62,7 +64,7 @@ impl Orders {
     pub(super) fn compute(
         len: usize,
         reads: Option<&PatrolReads<'_>>,
-        plan: impl Fn(usize) -> Option<TeamOrder> + Sync,
+        plan: impl Fn(usize, &mut Vec<MemberOp>) -> Option<TeamOrder> + Sync,
     ) -> Plans {
         let pages = crate::sim::parallel::map_indices_with_worker_init(
             len.div_ceil(WIDTH),
@@ -74,7 +76,7 @@ impl Orders {
                 let page = &mut out.page;
                 page.tickets.reserve_exact(end - start);
                 for at in start..end {
-                    let Some(order) = plan(at) else {
+                    let Some(order) = plan(at, &mut out.ops) else {
                         continue;
                     };
                     let bit = 1 << (at - start);
@@ -104,10 +106,19 @@ impl Orders {
         plans.orders.len = len;
         plans.orders.pages.reserve_exact(pages.len());
         let mut leaders = Vec::new();
-        for page in pages {
-            plans.orders.pages.push(page.page);
-            plans.recruits.extend(page.recruits);
-            leaders.extend(page.leaders);
+        for mut work in pages {
+            if !work.ops.is_empty() {
+                let ops_base = plans.ops.len() as u32;
+                for payload in &mut work.page.payloads {
+                    if let Some(center) = payload.as_mut() {
+                        center.orders.offset_ops(ops_base);
+                    }
+                }
+                plans.ops.extend(work.ops);
+            }
+            plans.orders.pages.push(work.page);
+            plans.recruits.extend(work.recruits);
+            leaders.extend(work.leaders);
         }
         if let Some(reads) = reads {
             plans.scans = Self::scan(&leaders, reads);
@@ -188,7 +199,7 @@ mod tests {
 
     #[test]
     fn gaps_and_consumed_centers_do_not_shift_the_remaining_orders() {
-        let mut plans = Orders::compute(3 * WIDTH + 1, None, |at| {
+        let mut plans = Orders::compute(3 * WIDTH + 1, None, |at, _| {
             (at % 5 != 3).then_some(TeamOrder {
                 id: u64::MAX - at as u64,
                 stamp: 10 + at as u64,
@@ -198,7 +209,9 @@ mod tests {
                 center: (at % 3 == 0).then_some(CenterPlan {
                     zone: None,
                     closest: Some(at as u64),
+                    center_unchanged: false,
                     steady: super::super::Steady::No,
+                    orders: super::super::OrderPlan::None,
                 }),
             })
         });

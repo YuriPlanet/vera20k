@@ -4,14 +4,14 @@
 use crate::sim::world::Simulation;
 
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use smallvec::SmallVec;
 
 use super::follow_ups::AnimFollowUp;
-use super::{AnimId, AnimObject, AnimRemap};
+use super::{AnimId, AnimObject, AnimRemap, AnimWorldCoord};
 use crate::sim::intern::InternedId;
 use crate::sim::touch_log::{TouchLogs, Touched};
 use crate::util::dense_id_map::DenseIdMap;
-use crate::util::lookup_hash::LookupMap;
+use crate::util::lookup_hash::{LookupMap, LookupSet};
 
 /// Animation objects by id. Every `&mut AnimObject` goes through the store,
 /// which notes it in a touch log for each [`AnimTouchReader`].
@@ -42,15 +42,18 @@ pub struct AnimStore {
     /// out. A local move flash has no owner. A presentation effect may
     /// follow a firer until it disappears, even temporarily.
     local: DenseIdMap<AnimObject>,
-    /// Only attached presentation effects, indexed for owner expiry. They
+    /// Only attached presentation effects, indexed for O(1) owner expiry. They
     /// stay out of shared owner counts and the simulation listener list.
-    presented_owners: BTreeSet<(u64, AnimId)>,
+    presented_owners: LookupMap<u64, SmallVec<[AnimId; 2]>>,
     /// The id the next local anim takes.
     next_local: AnimId,
     /// Local anims Destroy has retired, which the end-of-frame drain removes
     /// ([`Self::drain_local_deletes`]): the shared pending-delete queue is
     /// hashed, so they stay out of it.
     local_deletes: Vec<AnimId>,
+    /// Membership index for `local_deletes` so retirement and presentation
+    /// filtering check queued deletion in O(1).
+    local_delete_set: LookupSet<AnimId>,
     /// What the anims' constructors and Starts left for the world, in the
     /// order they left it ([`AnimFollowUp`]). Empty between frames: never
     /// saved, compared or hashed.
@@ -113,12 +116,11 @@ impl AnimStore {
     }
 
     pub fn get_mut(&mut self, id: AnimId) -> Option<&mut AnimObject> {
+        if is_local_anim_id(id) {
+            return self.local.get_mut(&id);
+        }
         let stored = self.anims.len();
-        let anim = if is_local_anim_id(id) {
-            self.local.get_mut(&id)?
-        } else {
-            self.anims.get_mut(&id)?
-        };
+        let anim = self.anims.get_mut(&id)?;
         self.touched.note(id, stored);
         Some(anim)
     }
@@ -156,19 +158,19 @@ impl AnimStore {
     }
 
     pub(crate) fn insert(&mut self, object: AnimObject) -> Option<AnimObject> {
-        self.touched.note(object.stable_id, self.anims.len());
-        self.looks.note(object.stable_id, self.anims.len());
-        if is_local_anim_id(object.stable_id) {
+        let id = object.stable_id;
+        self.looks.note(id, self.anims.len());
+        if is_local_anim_id(id) {
             debug_assert!(object.owner_entity.is_none());
-            let id = object.stable_id;
             let replaced = self.local.insert(id, object);
             if let Some(owner) = replaced.as_ref().and_then(|old| old.owner_entity) {
-                self.presented_owners.remove(&(owner, id));
+                remove_presented_owner(&mut self.presented_owners, owner, id);
             }
             return replaced;
         }
+        self.touched.note(id, self.anims.len());
         count_owner(&mut self.owner_counts, object.owner_entity);
-        let replaced = self.anims.insert(object.stable_id, object);
+        let replaced = self.anims.insert(id, object);
         if let Some(replaced) = &replaced {
             uncount_owner(&mut self.owner_counts, replaced.owner_entity);
         }
@@ -183,11 +185,10 @@ impl AnimStore {
     pub(crate) fn remove(&mut self, id: AnimId) -> Option<AnimObject> {
         if is_local_anim_id(id) {
             let removed = self.local.remove(&id);
-            if let Some(removed) = &removed {
-                if let Some(owner) = removed.owner_entity {
-                    self.presented_owners.remove(&(owner, id));
-                }
-                self.touched.note(id, self.anims.len());
+            if let Some(removed) = &removed
+                && let Some(owner) = removed.owner_entity
+            {
+                remove_presented_owner(&mut self.presented_owners, owner, id);
             }
             return removed;
         }
@@ -213,10 +214,10 @@ impl AnimStore {
             debug_assert!(anim.presentation.is_some() || owner.is_none());
             let replaced = std::mem::replace(&mut anim.owner_entity, owner);
             if let Some(old) = replaced {
-                self.presented_owners.remove(&(old, id));
+                remove_presented_owner(&mut self.presented_owners, old, id);
             }
             if let Some(new) = owner {
-                self.presented_owners.insert((new, id));
+                add_presented_owner(&mut self.presented_owners, new, id);
             }
             return Some(replaced);
         }
@@ -328,9 +329,10 @@ impl AnimStore {
             touched: TouchLogs::everything(),
             looks: TouchLogs::everything(),
             local: DenseIdMap::new(),
-            presented_owners: BTreeSet::new(),
+            presented_owners: LookupMap::default(),
             next_local: LOCAL_ANIM_ID_BASE,
             local_deletes: Vec::new(),
+            local_delete_set: LookupSet::default(),
             follow_ups: Vec::new(),
         }
     }
@@ -360,36 +362,55 @@ impl AnimStore {
         binary_frame: u32,
         has_overlay_registry: bool,
     ) -> Vec<AnimId> {
-        use super::parallel_anim::{AnimPlan, plan_clock};
-        use smallvec::SmallVec;
+        use super::parallel_anim::{AnimPlan, plan_clock_resolved};
 
-        let defer = |anim: &mut AnimObject| {
-            if !anim.is_presentation() || anim.owner_entity.is_some() || anim.runtime.inactive {
-                return true;
-            }
-            // Local anims never enter the shared deletion queue.
-            let plan = plan_clock(
-                anim,
-                interner,
-                rules,
-                binary_frame,
-                has_overlay_registry,
-                || false,
-            );
-            if matches!(plan, AnimPlan::Deferred) {
-                return true;
-            }
-            plan.apply_clock(&mut anim.runtime);
-            false
-        };
-
+        let ares = rules.ares();
         // Small populations cost less than a worker wakeup.
-        if self.local.len() < 512 {
-            return self
-                .local
-                .iter_mut()
-                .filter_map(|(&id, anim)| defer(anim).then_some(id))
-                .collect();
+        if self.local.len() < 128 {
+            let mut callbacks = Vec::new();
+            let mut cached: Option<(
+                InternedId,
+                Option<(&crate::rules::art_data::AnimTypeRuntimeConfig, bool)>,
+            )> = None;
+            for (&id, anim) in self.local.iter_mut() {
+                if !anim.is_presentation() || anim.runtime.inactive || anim.owner_dead_on_attach {
+                    callbacks.push(id);
+                    continue;
+                }
+                let resolved = match cached {
+                    Some((cached_type, entry)) if cached_type == anim.type_id => entry,
+                    _ => {
+                        let entry = interner
+                            .anim_type_config_handle(anim.type_id, rules)
+                            .map(|handle| {
+                                (
+                                    rules.art().anim_config(handle),
+                                    interner.is_drop_zone_anim(handle, rules),
+                                )
+                            });
+                        cached = Some((anim.type_id, entry));
+                        entry
+                    }
+                };
+                let Some((config, is_drop_zone)) = resolved else {
+                    callbacks.push(id);
+                    continue;
+                };
+                let plan = plan_clock_resolved(
+                    anim,
+                    config,
+                    is_drop_zone,
+                    ares,
+                    binary_frame,
+                    has_overlay_registry,
+                );
+                if matches!(plan, AnimPlan::Deferred) {
+                    callbacks.push(id);
+                    continue;
+                }
+                plan.apply_clock(&mut anim.runtime);
+            }
+            return callbacks;
         }
         let mut runs: Vec<_> = self
             .local
@@ -397,10 +418,47 @@ impl AnimStore {
             .map(|rows| (rows, SmallVec::<[AnimId; 16]>::new()))
             .collect();
         crate::sim::parallel::for_each_mut(&mut runs, |(rows, ids)| {
+            let mut cached: Option<(
+                InternedId,
+                Option<(&crate::rules::art_data::AnimTypeRuntimeConfig, bool)>,
+            )> = None;
             for (id, anim) in rows {
-                if defer(anim) {
+                if !anim.is_presentation() || anim.runtime.inactive || anim.owner_dead_on_attach {
                     ids.push(id);
+                    continue;
                 }
+                let resolved = match cached {
+                    Some((cached_type, entry)) if cached_type == anim.type_id => entry,
+                    _ => {
+                        let entry = interner
+                            .anim_type_config_handle(anim.type_id, rules)
+                            .map(|handle| {
+                                (
+                                    rules.art().anim_config(handle),
+                                    interner.is_drop_zone_anim(handle, rules),
+                                )
+                            });
+                        cached = Some((anim.type_id, entry));
+                        entry
+                    }
+                };
+                let Some((config, is_drop_zone)) = resolved else {
+                    ids.push(id);
+                    continue;
+                };
+                let plan = plan_clock_resolved(
+                    anim,
+                    config,
+                    is_drop_zone,
+                    ares,
+                    binary_frame,
+                    has_overlay_registry,
+                );
+                if matches!(plan, AnimPlan::Deferred) {
+                    ids.push(id);
+                    continue;
+                }
+                plan.apply_clock(&mut anim.runtime);
             }
         });
         let mut callbacks = Vec::with_capacity(runs.iter().map(|(_, ids)| ids.len()).sum());
@@ -408,6 +466,37 @@ impl AnimStore {
             callbacks.extend_from_slice(&ids);
         }
         callbacks
+    }
+
+    /// Retire a pure presentation local animation in one lookup: detach from
+    /// any owner index, conceal from presentation layers, clear sound/display
+    /// flags, and queue for end-of-frame local drain.
+    pub(super) fn retire_presentation(
+        &mut self,
+        id: AnimId,
+        detached: Option<(AnimWorldCoord, Option<u64>)>,
+        mark_completed: bool,
+    ) {
+        if let Some(anim) = self.local.get_mut(&id) {
+            if let Some(owner) = anim.owner_entity.take() {
+                remove_presented_owner(&mut self.presented_owners, owner, id);
+            }
+            if let Some((world, order)) = detached {
+                anim.world_coord = world;
+                if let Some(order) = order {
+                    anim.presentation_order = order;
+                }
+            }
+            if mark_completed {
+                anim.completed = true;
+            }
+            anim.owner_dead_on_attach = false;
+            anim.start_sound_active = false;
+            anim.presentation = Some(None);
+            anim.display.marked_on_map = false;
+            anim.in_logic_vector = false;
+        }
+        self.queue_local_delete(id);
     }
 
     /// The local anims and their ids, in the local list's order.
@@ -428,14 +517,16 @@ impl AnimStore {
     /// The local equivalent of an attached animation losing its owner.
     /// Hide it at detach time so a same-frame return cannot bring it back.
     pub(crate) fn presented_pointer_expired(&mut self, owner: u64) {
-        while let Some(&(_, id)) = self
-            .presented_owners
-            .range((owner, 0)..=(owner, AnimId::MAX))
-            .next()
-        {
-            self.set_owner_entity(id, None);
-            self.conceal_presentation(id);
+        let Some(ids) = self.presented_owners.remove(&owner) else {
+            return;
+        };
+        for id in ids {
             if let Some(anim) = self.local.get_mut(&id) {
+                anim.owner_entity = None;
+                anim.owner_dead_on_attach = false;
+                if anim.presentation.is_some() {
+                    anim.presentation = Some(None);
+                }
                 anim.runtime.inactive = true;
             }
         }
@@ -448,20 +539,21 @@ impl AnimStore {
 
     /// Retire the local anim `id` for the end-of-frame drain.
     pub(crate) fn queue_local_delete(&mut self, id: AnimId) {
-        if !self.local_deletes.contains(&id) {
+        if self.local_delete_set.insert(id) {
             self.local_deletes.push(id);
         }
     }
 
     /// Whether Destroy has retired the local anim `id`.
     pub(crate) fn local_delete_queued(&self, id: AnimId) -> bool {
-        self.local_deletes.contains(&id)
+        self.local_delete_set.contains(&id)
     }
 
     /// Remove the retired local anims. Their Destroy already released the
-    /// sound and left Display; the destructor's `0x00422A69` takes each out
-    /// of the local list.
+    /// sound and left Display; the destructor removes each out of the local
+    /// list.
     pub(crate) fn drain_local_deletes(&mut self) -> Vec<AnimId> {
+        self.local_delete_set.clear();
         let drained = std::mem::take(&mut self.local_deletes);
         for &id in &drained {
             self.remove(id);
@@ -542,6 +634,7 @@ impl Clone for AnimStore {
             presented_owners: self.presented_owners.clone(),
             next_local: self.next_local,
             local_deletes: self.local_deletes.clone(),
+            local_delete_set: self.local_delete_set.clone(),
             follow_ups: self.follow_ups.clone(),
             ..Self::from_anims(self.anims.clone())
         }
@@ -596,6 +689,33 @@ fn uncount_owner(counts: &mut LookupMap<u64, u32>, owner: Option<u64>) {
         *count.get_mut() -= 1;
         if *count.get() == 0 {
             count.remove();
+        }
+    }
+}
+
+fn add_presented_owner(
+    index: &mut LookupMap<u64, SmallVec<[AnimId; 2]>>,
+    owner: u64,
+    id: AnimId,
+) {
+    let ids = index.entry(owner).or_default();
+    if !ids.contains(&id) {
+        ids.push(id);
+    }
+}
+
+fn remove_presented_owner(
+    index: &mut LookupMap<u64, SmallVec<[AnimId; 2]>>,
+    owner: u64,
+    id: AnimId,
+) {
+    if let std::collections::hash_map::Entry::Occupied(mut entry) = index.entry(owner) {
+        let ids = entry.get_mut();
+        if let Some(pos) = ids.iter().position(|&existing| existing == id) {
+            ids.swap_remove(pos);
+        }
+        if ids.is_empty() {
+            entry.remove();
         }
     }
 }

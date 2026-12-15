@@ -120,6 +120,7 @@ impl Simulation {
             return Ok(false);
         };
         let type_id = anim.type_id;
+        let is_presentation = anim.is_presentation();
         let mut gates = AnimGates::of(anim);
         // Borrowed from the rules, not the world: the visit below mutates the
         // world while it reads the type. Found by the type id's handle, not
@@ -156,11 +157,187 @@ impl Simulation {
         };
         let config = rules.art().anim_config(config_handle);
 
+        // Fast path for plain presentation local animations (muzzle flashes,
+        // impact puffs, trails) that have no world-affecting hooks.
+        if is_presentation
+            && super::store::is_local_anim_id(id)
+            && !(rules.ares() && !config.alpha_image.is_empty())
+            && !config.is_flaming_guy
+            && !config.hide_if_no_ore
+            && config.make_infantry == -1
+            && !gates.bouncing
+            && config.trailer_anim.is_none()
+            && !config.is_veins
+            && !config.is_animated_tiberium
+            && !self.interner.is_drop_zone_anim(config_handle, rules)
+        {
+            if gates.inactive {
+                if !super::lifecycle::try_destroy_presentation_anim(
+                    &mut self.substrate,
+                    &self.interner,
+                    &mut self.sound_events,
+                    self.map.resolved_terrain.as_ref(),
+                    id,
+                    rules,
+                    false,
+                ) {
+                    destroy_anim(
+                        self.object_placement_scope_depth(),
+                        &mut self.substrate,
+                        &mut self.interner,
+                        &self.building_upgrade_art_names,
+                        &mut self.terrain_objects,
+                        &self.ore_growth_config,
+                        &mut self.ore_growth_state,
+                        &self.session,
+                        &mut self.scenario_rng,
+                        &mut self.native_unique_ids,
+                        &mut self.fog,
+                        &mut self.lifecycle_test_events,
+                        &mut self.sound_events,
+                        &mut self.projectiles,
+                        &mut self.waves,
+                        &mut self.expiry_listeners,
+                        &mut self.map.resolved_terrain,
+                        &self.map.shared_cell_dummy,
+                        &mut self.map.overlay_grid,
+                        &mut self.map.smudge_grid,
+                        &mut self.dirty_cells,
+                        &self.power_states,
+                        &mut self.alpha_shapes,
+                        id,
+                        rules,
+                    );
+                }
+                return Ok(false);
+            }
+            if gates.first_ai_guard {
+                if let Some(anim) = self.substrate.anims.get_mut(id) {
+                    anim.runtime.first_ai_guard = false;
+                }
+                return Ok(false);
+            }
+            if gates.delay_remaining == 0 {
+                let current_frame = self.session.binary_frame() as i32;
+                let waits = gates.paused
+                    || gates.rate_reload == 0
+                    || !gates.frame_timer.expired(current_frame);
+                if waits {
+                    return Ok(false);
+                }
+                let Some(anim) = self.substrate.anims.get_mut(id) else {
+                    return Ok(false);
+                };
+                let next_frame = anim
+                    .runtime
+                    .current_frame
+                    .wrapping_add(anim.runtime.frame_step);
+                if !deals_frame_damage(config, anim) && !is_middle_frame(config, next_frame) {
+                    anim.runtime
+                        .frame_timer
+                        .start(current_frame, i32::from(anim.runtime.rate_reload));
+                    anim.runtime.current_frame = next_frame;
+                    match advance_anim_boundary(anim, config) {
+                        AnimBoundary::Continue | AnimBoundary::Bounce => return Ok(false),
+                        AnimBoundary::Loop if config.random_loop_delay.is_none() => {
+                            return Ok(false);
+                        }
+                        AnimBoundary::Complete if config.next.is_none() => {
+                            if !super::lifecycle::try_destroy_presentation_anim(
+                                &mut self.substrate,
+                                &self.interner,
+                                &mut self.sound_events,
+                                self.map.resolved_terrain.as_ref(),
+                                id,
+                                rules,
+                                true,
+                            ) {
+                                if let Some(anim) = self.substrate.anims.get_mut(id) {
+                                    anim.completed = true;
+                                }
+                                destroy_anim(
+                                    self.object_placement_scope_depth(),
+                                    &mut self.substrate,
+                                    &mut self.interner,
+                                    &self.building_upgrade_art_names,
+                                    &mut self.terrain_objects,
+                                    &self.ore_growth_config,
+                                    &mut self.ore_growth_state,
+                                    &self.session,
+                                    &mut self.scenario_rng,
+                                    &mut self.native_unique_ids,
+                                    &mut self.fog,
+                                    &mut self.lifecycle_test_events,
+                                    &mut self.sound_events,
+                                    &mut self.projectiles,
+                                    &mut self.waves,
+                                    &mut self.expiry_listeners,
+                                    &mut self.map.resolved_terrain,
+                                    &self.map.shared_cell_dummy,
+                                    &mut self.map.overlay_grid,
+                                    &mut self.map.smudge_grid,
+                                    &mut self.dirty_cells,
+                                    &self.power_states,
+                                    &mut self.alpha_shapes,
+                                    id,
+                                    rules,
+                                );
+                            }
+                            return Ok(false);
+                        }
+                        AnimBoundary::Loop => {
+                            if let Some((low, high)) = config.random_loop_delay {
+                                let delay = self.scenario_rng.next_range_i32_inclusive(low, high);
+                                if let Some(anim) = self.substrate.anims.get_mut(id) {
+                                    anim.runtime.delay_remaining = delay;
+                                }
+                            }
+                            return Ok(false);
+                        }
+                        AnimBoundary::Complete => {
+                            if let Some(next) = config.next.as_deref() {
+                                switch_anim_type(
+                                    self.object_placement_scope_depth(),
+                                    &mut self.substrate,
+                                    &mut self.interner,
+                                    &self.building_upgrade_art_names,
+                                    &mut self.terrain_objects,
+                                    &self.ore_growth_config,
+                                    &mut self.ore_growth_state,
+                                    &self.session,
+                                    &mut self.scenario_rng,
+                                    &mut self.native_unique_ids,
+                                    &mut self.fog,
+                                    &mut self.lifecycle_test_events,
+                                    &mut self.sound_events,
+                                    &mut self.projectiles,
+                                    &mut self.waves,
+                                    &mut self.expiry_listeners,
+                                    &mut self.map.resolved_terrain,
+                                    &self.map.shared_cell_dummy,
+                                    &mut self.map.overlay_grid,
+                                    &mut self.map.smudge_grid,
+                                    &mut self.dirty_cells,
+                                    &self.power_states,
+                                    &mut self.alpha_shapes,
+                                    id,
+                                    next,
+                                    rules,
+                                    overlay_registry,
+                                );
+                            }
+                            return Ok(false);
+                        }
+                    }
+                }
+            }
+        }
+
         // Ares `AnimClass_Update_AlphaLight` (hook `0x00423B0B`,
         // `Ares.dll 100476C0`) moves a glow before the flaming-guy test; a
         // flaming guy's moves at the head of its ObjectClass::AI
         // (`anim_flaming_guy_ai`).
-        if rules.ares() && !config.is_flaming_guy {
+        if rules.ares() && !config.is_flaming_guy && !config.alpha_image.is_empty() {
             self.update_alpha_shape(id, ObjectKind::Anim, rules);
         }
         //423B17/423B1E precede the ordinary first-AI, delay and timer gates.
@@ -273,7 +450,8 @@ impl Simulation {
                 config.trailer_seperation,
                 rules.ares(),
             )
-            && !self.substrate.pending_delete.contains_object(&id)
+            && (super::store::is_local_anim_id(id)
+                || !self.substrate.pending_delete.contains_object(&id))
             && rules.art().anim_runtime_config(trailer_name).is_some()
         {
             // The trailer spawns at GetCoords after the body moved the anim.
@@ -471,7 +649,8 @@ impl Simulation {
         }
         // AnimAI4243AE..4243B6 checks Object+90 after first-AI/delay.
         // FlamingGuyAI can retire this receiver before the ordinary tail.
-        if self.substrate.pending_delete.contains_object(&id) {
+        if !super::store::is_local_anim_id(id) && self.substrate.pending_delete.contains_object(&id)
+        {
             return Ok(false);
         }
         // Phobos `AnimExt::VeinAttackAI` (hook 0x4243BC): an `IsVeins=`

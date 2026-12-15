@@ -121,6 +121,7 @@ fn compute_anim_one(view: &ParallelAnimView<'_>, id: AnimId) -> AnimPlan {
 /// queried only on a due frame, after the first visit and delay gates. A
 /// plain completion is [`AnimPlan::Deferred`] here: only the shared Phase 4b
 /// turn has a plain retirement.
+#[allow(dead_code)]
 pub(super) fn plan_clock(
     anim: &AnimObject,
     interner: &StringInterner,
@@ -136,6 +137,30 @@ pub(super) fn plan_clock(
         binary_frame,
         has_overlay_registry,
         pending_delete,
+    ) {
+        Clock::Plan(plan) => plan,
+        Clock::CompletesPlainly(_) => AnimPlan::Deferred,
+    }
+}
+
+/// Variant of [`plan_clock`] using a caller-cached config lookup for hot local
+/// presentation batches.
+pub(super) fn plan_clock_resolved(
+    anim: &AnimObject,
+    config: &crate::rules::art_data::AnimTypeRuntimeConfig,
+    is_drop_zone: bool,
+    ares: bool,
+    binary_frame: u32,
+    has_overlay_registry: bool,
+) -> AnimPlan {
+    match classify_clock_resolved(
+        anim,
+        config,
+        is_drop_zone,
+        ares,
+        binary_frame,
+        has_overlay_registry,
+        || false,
     ) {
         Clock::Plan(plan) => plan,
         Clock::CompletesPlainly(_) => AnimPlan::Deferred,
@@ -187,8 +212,27 @@ fn classify_clock(
         return Clock::Plan(AnimPlan::Deferred);
     };
     let config = rules.art().anim_config(config_handle);
-    let ares = rules.ares();
+    let is_drop_zone = interner.is_drop_zone_anim(config_handle, rules);
+    classify_clock_resolved(
+        anim,
+        config,
+        is_drop_zone,
+        rules.ares(),
+        binary_frame,
+        has_overlay_registry,
+        pending_delete,
+    )
+}
 
+fn classify_clock_resolved(
+    anim: &AnimObject,
+    config: &crate::rules::art_data::AnimTypeRuntimeConfig,
+    is_drop_zone: bool,
+    ares: bool,
+    binary_frame: u32,
+    has_overlay_registry: bool,
+    pending_delete: impl FnOnce() -> bool,
+) -> Clock {
     if config.is_flaming_guy
         || (ares && !config.alpha_image.is_empty())
         || (config.hide_if_no_ore && has_overlay_registry)
@@ -207,7 +251,7 @@ fn classify_clock(
     {
         return Clock::Plan(AnimPlan::Deferred);
     }
-    if interner.is_drop_zone_anim(config_handle, rules) {
+    if is_drop_zone {
         return Clock::Plan(AnimPlan::Deferred);
     }
 
@@ -815,5 +859,93 @@ mod tests {
         };
         assert_eq!(plans[0], AnimPlan::ClearFirstAiGuard);
         assert_eq!(plans[1], AnimPlan::Deferred);
+    }
+
+    #[test]
+    fn attached_presentation_clocks_advance_in_parallel_and_retire_on_owner_expiry() {
+        let rules_ini = clear_ground_ini(
+            "[VehicleTypes]\n0=TANK\n[TANK]\nStrength=200\n\
+             [Animations]\n0=PUFF\n",
+        );
+        let art_ini = IniFile::from_str("[PUFF]\nRate=900\nStart=0\nEnd=6\nLoopCount=1\n");
+        let mut rules = RuleSet::from_ini_with_fixed_art_for_test(&rules_ini, &art_ini)
+            .expect("parse attached anim rules");
+        let mut art = ArtRegistry::from_ini(&art_ini);
+        art.bind_anim_frame_count_for_test("PUFF", 7);
+        rules.install_art_fixture(art);
+
+        let mut batch = rival_arena(&rules, 0x89);
+        let mut ordered = rival_arena(&rules, 0x89);
+        let mut owners = Vec::new();
+        for sim in [&mut batch, &mut ordered] {
+            sim.present_effect_anims();
+            let owner_a = sim
+                .spawn_object("TANK", "Americans", 10, 10, 0, &rules)
+                .unwrap();
+            let owner_b = sim
+                .spawn_object("TANK", "Americans", 12, 10, 0, &rules)
+                .unwrap();
+            if owners.is_empty() {
+                owners.push(owner_a);
+                owners.push(owner_b);
+            }
+            for i in 0..160 {
+                let mut desc = descriptor(sim, &rules, "PUFF", 0);
+                desc.owner = Some(if i % 2 == 0 { owner_a } else { owner_b });
+                let id = sim.spawn_effect_anim_object(&rules, desc).unwrap();
+                assert!(sim.substrate.anims.get(id).unwrap().is_presentation());
+                assert!(sim.substrate.anims.get(id).unwrap().owner_entity().is_some());
+            }
+        }
+        let mut parallel_skipped = 0usize;
+        for frame in 1..=12 {
+            if frame == 3 {
+                // Expiring owner_b must immediately mark its attached presentation anims inactive.
+                batch.uninit_with_rules(owners[1], &rules);
+                ordered.uninit_with_rules(owners[1], &rules);
+            }
+            ordered.session.set_binary_frame_for_test(frame);
+            batch.session.set_binary_frame_for_test(frame);
+            let all = ordered.substrate.anims.local_ids();
+            let pending =
+                batch
+                    .substrate
+                    .anims
+                    .advance_local_clocks(&batch.interner, &rules, frame, false);
+            assert!(pending.windows(2).all(|pair| pair[0] < pair[1]));
+            parallel_skipped += all.len() - pending.len();
+            for (sim, ids) in [(&mut ordered, all), (&mut batch, pending)] {
+                for id in ids {
+                    if crate::sim::anim_class::presentation_anim_orphaned(
+                        &sim.substrate.entities,
+                        &sim.substrate.anims,
+                        id,
+                    ) {
+                        sim.destroy_anim_with_context(id, &rules);
+                        continue;
+                    }
+                    sim.visit_anim(id, &rules, None, &mut FrameEffects::default())
+                        .unwrap();
+                }
+            }
+            assert!(
+                batch
+                    .substrate
+                    .anims
+                    .local_iter()
+                    .eq(ordered.substrate.anims.local_iter()),
+                "attached presentation anims diverged on frame {frame}"
+            );
+            assert_eq!(
+                batch.substrate.anims.drain_local_deletes(),
+                ordered.substrate.anims.drain_local_deletes(),
+                "attached local deletes diverged on frame {frame}"
+            );
+        }
+        assert!(
+            parallel_skipped > 400,
+            "expected live attached presentation anims to advance in parallel, skipped={parallel_skipped}"
+        );
+        assert!(batch.substrate.anims.local_ids().is_empty());
     }
 }

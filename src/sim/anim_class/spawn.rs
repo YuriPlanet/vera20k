@@ -1612,6 +1612,7 @@ pub(crate) fn spawn_anim_at_world_with_constructor(
         owner_terrain: None,
         presentation: presentation.then_some(None),
         presentation_order: 0,
+        owner_dead_on_attach: false,
     };
     // The insert must run in every build profile: wrapped in
     // `debug_assert!` it was compiled out of release binaries and no

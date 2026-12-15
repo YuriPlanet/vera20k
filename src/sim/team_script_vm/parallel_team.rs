@@ -56,8 +56,9 @@ use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::team_script_vm::membership::{RecruitCandidate, entry_short};
 use crate::sim::team_script_vm::team_ai::{
-    can_wait_definition_writes, compute_team_center_readonly, team_own_turn, team_recruits,
-    team_update_can_wait,
+    can_wait_definition_writes, compute_team_center_readonly, guard_slower_weight,
+    member_awaits_join_up, member_is_live_joined, team_member_distance, team_member_refuses_cell,
+    team_own_turn, team_recruits, team_target_coord, team_target_xy, team_update_can_wait,
 };
 use crate::sim::team_script_vm::{
     TeamMemberTypeIdentity, TeamScriptVm, TeamTarget, TeamTaskForceEntry, member_type_identity,
@@ -107,13 +108,105 @@ pub(crate) struct TeamPrepView<'a> {
 
 type RecruitBucket = LookupMap<TeamMemberTypeIdentity, Vec<RecruitCandidate>>;
 
-/// A center and, for a steady team, the proof that no member needs an
-/// order ([`Steady`]). The proof expires on a team or member write.
+/// One per-member order delta computed on a worker thread for a formed team's
+/// coordinated move or attack step.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum MemberOp {
+    /// Near focus on `Move`, stopped and not fighting: clear destination and
+    /// enter idle mode.
+    MoveIdle { member: u64 },
+    /// Far from focus and not keeping an aggressive fighting target: switch to
+    /// `Move` if needed and set destination to the team's focus when empty.
+    MoveSend {
+        member: u64,
+        need_move_mission: bool,
+    },
+    /// Already on an attack/enter/capture/sabotage mission without a target:
+    /// assign the team's target.
+    AttackAssignTarget { member: u64 },
+    /// Not on a kept attack mission: break radio contact, queue `Attack`,
+    /// clear target and destination, then assign the team's target.
+    AttackBreakAndAssign { member: u64 },
+}
+
+/// Slice bounds into [`TeamPassPrep::ops`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct OpsRange {
+    pub(super) start: u32,
+    pub(super) len: u16,
+}
+
+impl OpsRange {
+    #[inline]
+    fn offset(&mut self, base: u32) {
+        if self.len != 0 {
+            self.start += base;
+        }
+    }
+}
+
+/// Precomputed per-member order delta for a formed team's coordinated move.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct MovePlan {
+    pub(super) focus: TeamTarget,
+    pub(super) ops: OpsRange,
+    /// Whether `found && finished` held before any `MoveIdle` op ran.
+    pub(super) can_finish: bool,
+    /// For patrol action 16 when focus was `None` and the waypoint lies on the
+    /// playfield: assign the waypoint as mission target first.
+    pub(super) assign_waypoint: bool,
+}
+
+/// Precomputed per-member order delta and optional legality check for a formed
+/// team's coordinated attack.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct AttackPlan {
+    pub(super) target: u64,
+    pub(super) ops: OpsRange,
+    pub(super) check: Option<FireCheck>,
+}
+
+/// Parallel-computed member order delta beyond the zero-order [`Steady`] fast
+/// paths.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum OrderPlan {
+    #[default]
+    None,
+    Move(MovePlan),
+    Attack(AttackPlan),
+    PatrolMoveScan {
+        leader: u64,
+        fallback_move: MovePlan,
+    },
+    PatrolAttackScan {
+        leader: u64,
+        same_target: AttackPlan,
+    },
+}
+
+impl OrderPlan {
+    pub(super) fn offset_ops(&mut self, base: u32) {
+        match self {
+            Self::None => {}
+            Self::Move(plan) | Self::PatrolMoveScan { fallback_move: plan, .. } => {
+                plan.ops.offset(base);
+            }
+            Self::Attack(plan) | Self::PatrolAttackScan { same_target: plan, .. } => {
+                plan.ops.offset(base);
+            }
+        }
+    }
+}
+
+/// A center and, for a steady or planned team, the precomputed proof or order
+/// delta. The plan expires on a team or member write.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct CenterPlan {
     pub(super) zone: Option<TeamTarget>,
     pub(super) closest: Option<u64>,
+    pub(super) center_unchanged: bool,
     pub(super) steady: Steady,
+    pub(super) orders: OrderPlan,
 }
 
 /// What a team's update does when its script step would give no order:
@@ -192,6 +285,7 @@ pub(crate) struct TeamPassPrep {
     any_recruited: bool,
     valid: bool,
     turns: TeamTurns,
+    ops: Vec<MemberOp>,
 }
 
 /// Whether each team of the pass updates this frame: on its own turn
@@ -241,9 +335,15 @@ impl TeamPassPrep {
     pub(super) fn turn(&self, at: usize, teams: &TeamScriptVm) -> Option<bool> {
         let turns = &self.turns;
         let order = turns.orders.ticket(at)?;
-        let unchanged = teams.teams.write_stamp(&order.id) == Some(order.stamp)
+        let unchanged = teams.teams.write_stamp_by_hint(at, order.id) == Some(order.stamp)
             && can_wait_definition_writes(teams) == turns.definition_writes;
         unchanged.then(|| turns.orders.runs(at))
+    }
+
+    #[inline]
+    pub(super) fn member_ops(&self, range: OpsRange) -> &[MemberOp] {
+        let start = range.start as usize;
+        &self.ops[start..start + usize::from(range.len)]
     }
 
     #[inline]
@@ -266,6 +366,7 @@ impl TeamPassPrep {
     /// each member, unwritten in the pass. A member write, a changed script
     /// or a world edit sends the team back through the ordinary update,
     /// where the center alone may still hold.
+    #[cfg(test)]
     pub(super) fn steady_plan(
         &self,
         at: usize,
@@ -276,9 +377,51 @@ impl TeamPassPrep {
         raw: &RawCellOccupationGrid,
         binary_frame: u32,
     ) -> Option<CenterPlan> {
+        self.validated_plan(at, id, teams, entities, occupancy, raw, binary_frame, false)
+            .filter(|plan| plan.steady != Steady::No)
+    }
+
+    /// A precomputed [`Steady`] or [`OrderPlan`] for team `id` at slot `at`.
+    /// When `entities_clean` is true, the caller guarantees no entity has been
+    /// written since the current pass began, skipping per-member stamp lookups.
+    pub(super) fn pass_plan(
+        &self,
+        at: usize,
+        id: u64,
+        teams: &TeamScriptVm,
+        entities: &EntityStore,
+        occupancy: &OccupancyGrid,
+        raw: &RawCellOccupationGrid,
+        binary_frame: u32,
+        entities_clean: bool,
+    ) -> Option<CenterPlan> {
+        self.validated_plan(
+            at,
+            id,
+            teams,
+            entities,
+            occupancy,
+            raw,
+            binary_frame,
+            entities_clean,
+        )
+        .filter(|plan| plan.steady != Steady::No || plan.orders != OrderPlan::None)
+    }
+
+    fn validated_plan(
+        &self,
+        at: usize,
+        id: u64,
+        teams: &TeamScriptVm,
+        entities: &EntityStore,
+        occupancy: &OccupancyGrid,
+        raw: &RawCellOccupationGrid,
+        binary_frame: u32,
+        entities_clean: bool,
+    ) -> Option<CenterPlan> {
         let order = self.turns.orders.ticket(at)?;
         let plan = self.turns.orders.center(at)?;
-        if plan.steady == Steady::No
+        if (plan.steady == Steady::No && plan.orders == OrderPlan::None)
             || order.id != id
             || !self.world_unchanged(entities, occupancy, raw)
             || entities.current_pass() != self.entity_pass
@@ -287,18 +430,29 @@ impl TeamPassPrep {
         {
             return None;
         }
-        let (team, stamp) = teams.teams.stamped(id)?;
-        (stamp == order.stamp
-            && team
-                .members()
-                .all(|member| entities.unchanged_in_pass(member)))
-        .then_some(plan)
+        let (team, stamp) = teams.teams.stamped_by_hint(at, id)?;
+        if stamp != order.stamp {
+            return None;
+        }
+        if entities_clean {
+            debug_assert!(
+                !crate::sim::live_read_check_enabled()
+                    || team
+                        .members()
+                        .all(|member| entities.unchanged_in_pass(member)),
+                "entities_clean set while a member of team {id} was written in pass"
+            );
+            return Some(plan);
+        }
+        team.members()
+            .all(|member| entities.unchanged_in_pass(member))
+            .then_some(plan)
     }
 
-    /// The legality answer `check` carries, after its plan held
-    /// ([`Self::steady_plan`]), if it still does: no wave links, the
-    /// houses, alliances, terrain and overlays unwritten, and the leader and
-    /// its target unwritten in the pass. `None` asks again.
+    /// The legality answer `check` carries, after its plan held, if it still
+    /// does: no wave links, the houses, alliances, terrain and overlays
+    /// unwritten, and the leader and its target unwritten in the pass.
+    #[cfg(test)]
     pub(super) fn planned_refusal(
         &self,
         check: FireCheck,
@@ -309,12 +463,48 @@ impl TeamPassPrep {
         overlays: Option<&OverlayGrid>,
         active_wave_links: &crate::sim::wave::ActiveWaveLinks,
     ) -> Option<bool> {
+        self.planned_refusal_with_clean(
+            check,
+            entities,
+            houses,
+            alliances,
+            terrain,
+            overlays,
+            active_wave_links,
+            false,
+        )
+    }
+
+    pub(super) fn planned_refusal_with_clean(
+        &self,
+        check: FireCheck,
+        entities: &EntityStore,
+        houses: &Houses,
+        alliances: &HouseAlliances,
+        terrain: Option<&ResolvedTerrainGrid>,
+        overlays: Option<&OverlayGrid>,
+        active_wave_links: &crate::sim::wave::ActiveWaveLinks,
+        entities_clean: bool,
+    ) -> Option<bool> {
         let refuses = check.refuses?;
-        (active_wave_links.is_empty()
-            && FireReads::read(houses, alliances, terrain, overlays) == self.fire_reads
-            && entities.unchanged_in_pass(check.leader)
-            && entities.unchanged_in_pass(check.target))
-        .then_some(refuses)
+        if !active_wave_links.is_empty()
+            || FireReads::read(houses, alliances, terrain, overlays) != self.fire_reads
+        {
+            return None;
+        }
+        if entities_clean {
+            debug_assert!(
+                !crate::sim::live_read_check_enabled()
+                    || (entities.unchanged_in_pass(check.leader)
+                        && entities.unchanged_in_pass(check.target)),
+                "entities_clean set while leader {} or target {} was written in pass",
+                check.leader,
+                check.target
+            );
+            return Some(refuses);
+        }
+        (entities.unchanged_in_pass(check.leader) && entities.unchanged_in_pass(check.target))
+            .then_some(refuses)
     }
 
     /// Consume a precomputed `(zone, closest_member)` for `team_id` if no
@@ -345,7 +535,7 @@ impl TeamPassPrep {
             return None;
         }
         let plan = self.turns.orders.take_center(at)?;
-        if teams.teams.write_stamp(&team_id) != Some(order.stamp) {
+        if teams.teams.write_stamp_by_hint(at, team_id) != Some(order.stamp) {
             return None;
         }
         Some(plan)
@@ -457,102 +647,79 @@ fn prepare_range<'a>(
     let binary_frame = view.session.binary_frame();
     let current_frame = binary_frame as i32;
     let patrol_period = view.rules.general.patrol_scan_frames();
-    let planned = Orders::compute(count, reads, |at| {
+    let planned = Orders::compute(count, reads, |at, page_ops| {
         let (team_id, team, stamp) = lookup(at)?;
         let runs = team_own_turn(view.scans_batched, binary_frame, team_id)
             || !team_update_can_wait(view.session, view.teams, view.houses, team);
+        let patrol_due = view.scans_batched
+            && super::team_ai::patrol_leader_due(
+                team,
+                view.teams,
+                true,
+                binary_frame,
+                patrol_period,
+                team_id,
+            );
         let mut order = TeamOrder {
             id: team_id,
             stamp,
             runs,
             recruits: false,
-            patrol_leader: if view.scans_batched
-                && super::team_ai::patrol_leader_due(
-                    team,
-                    view.teams,
-                    true,
-                    binary_frame,
-                    patrol_period,
-                    team_id,
-                ) {
-                super::actions::team_leader(
-                    view.object_placement_scope_depth,
-                    view.entities,
-                    view.interner,
-                    view.teams,
-                    team_id,
-                    view.rules,
-                )
-            } else {
-                None
-            },
+            patrol_leader: None,
             center: None,
         };
-        if !runs
+        let blocked = !runs
             || module_claims(
                 view.houses,
                 view.ext_modules,
                 team.owner,
                 vera20k_wasm_ext_abi::DOMAIN_FORCES,
             )
-            || team.waits_out_suspension(current_frame)
-        {
+            || team.waits_out_suspension(current_frame);
+        if blocked {
+            if patrol_due {
+                order.patrol_leader = super::actions::team_leader(
+                    view.object_placement_scope_depth,
+                    view.entities,
+                    view.interner,
+                    view.teams,
+                    team_id,
+                    view.rules,
+                );
+            }
             return Some(order);
         }
         order.recruits = team_recruits(view.session, view.teams, view.houses, team);
-        if !team.altered
+        let wants_center = !team.altered
             && !team.suspended
             && !(team.formed && team.under_strength)
             && !(!team.formed && (team.full_strength || team.forced_active))
             && (team.reforming
                 || team.formed
                 || team.zone.is_none()
-                || team.closest_member.is_none())
-        {
-            let leader = order.patrol_leader;
-            let (result, stamped) = view.dummy.detached_stamps(|| {
-                let (zone, closest) = compute_team_center_readonly(
-                    view.playfield_bounds,
-                    view.object_placement_scope_depth,
-                    view.occupancy,
-                    view.raw_occupation,
-                    view.entities,
-                    view.slave_managers,
-                    view.voxel_anims,
-                    view.interner,
-                    view.type_tech_levels,
-                    view.terrain_objects,
-                    view.session,
-                    view.debug_tools,
-                    view.fog,
-                    view.alliances,
-                    view.teams,
-                    view.houses,
-                    view.resolved_terrain,
-                    view.overlays,
-                    view.ares_firestorm,
-                    team_id,
-                    view.rules,
-                );
-                // A run of its own, so that a stamp drops the plan alone.
-                // The plan reads only cells on the map, so none does; any
-                // write to the shared cell at all, changing it or not,
-                // leaves the team to the full update.
-                let steady = if view.scans_batched {
-                    let (steady, _, touched) = view
-                        .dummy
-                        .detached_touches(|| steady_order(view, team_id, patrol_period, leader));
-                    if touched { Steady::No } else { steady }
-                } else {
-                    Steady::No
-                };
-                CenterPlan {
-                    zone,
-                    closest,
-                    steady,
-                }
-            });
-            order.center = (!stamped).then_some(result);
+                || team.closest_member.is_none());
+        if wants_center {
+            let (leader, center) = fused_team_plan(
+                view,
+                team_id,
+                team,
+                binary_frame,
+                patrol_period,
+                patrol_due,
+                order.recruits,
+                page_ops,
+            );
+            order.patrol_leader = leader;
+            order.center = center;
+        } else if patrol_due {
+            order.patrol_leader = super::actions::team_leader(
+                view.object_placement_scope_depth,
+                view.entities,
+                view.interner,
+                view.teams,
+                team_id,
+                view.rules,
+            );
         }
         Some(order)
     });
@@ -633,188 +800,827 @@ fn prepare_range<'a>(
             orders: planned.orders,
             definition_writes: can_wait_definition_writes(view.teams),
         },
+        ops: planned.ops,
     };
     (prepared, planned.scans)
 }
 
-/// What the update of a formed team on its own turn does when its script
-/// step gives no order ([`Steady`]). A regroup, a step to the next action,
-/// a fresh target, a member in need of an order, or any other action keeps
-/// the full script at its turn:
-/// - actions 3, 4, 47, 53 and 54 moving to a cell on the map, and patrol 16
-///   with such a focus, while every member is on its way
-///   ([`move_orders_hold`]);
-/// - actions 0, 1, 46 and 59 attacking an object, and patrol 16 engaged
-///   with one, while every member attacks ([`attack_orders_hold`]), with
-///   the leader's legality check when it is due ([`attack_check`]).
-///
-/// A patrol's due scan holds only with its `leader` planned. An object
-/// focus is never the waypoint, so the scan always makes a new mission
-/// target and the orders after it run in full, as in the script. With the
-/// waypoint itself as the focus, a scan that finds nothing leaves the
-/// focus, so the members' move orders stand, and a threat gives the orders
-/// again then (`team_ai::continue_steady`).
-fn steady_order(view: &TeamPrepView<'_>, id: u64, period: i32, leader: Option<u64>) -> Steady {
-    use super::actions::{canonical_team_cell, patrol_scan_due, team_out_of_ammo};
-    use crate::sim::components::NavTargetRef;
-
-    let Some(team) = view.teams.teams.get(&id) else {
-        return Steady::No;
-    };
-    let (Some(focus), Some(terrain)) = (team.focus, view.resolved_terrain) else {
-        return Steady::No;
-    };
-    // The update can wait, so it neither steps nor restarts its action and
-    // writes nothing on the way to its script step.
-    if team.members.is_empty()
-        || team.suspended
-        || team.under_strength
-        || !team_update_can_wait(view.session, view.teams, view.houses, team)
-    {
-        return Steady::No;
-    }
-    let Some(action) =
-        super::script_action_at(view.teams.definitions.script(team.script_id), team.cursor)
-    else {
-        return Steady::No;
-    };
-    match (action.action_id, focus) {
-        (16, _) => {
-            let Some((wx, wy)) = view.session.waypoint_cell(action.argument) else {
-                return Steady::No;
-            };
-            // Invalid cell references can write the shared off-map cell.
-            if terrain.native_fixed_cell_index(wx, wy).is_none() {
-                return Steady::No;
-            }
-            let scan = match patrol_scan_due(period, true, view.session.binary_frame(), id) {
-                Some(false) => None,
-                Some(true) if leader.is_some() => leader,
-                _ => return Steady::No,
-            };
-            match (focus, scan) {
-                (TeamTarget::Object(_), Some(leader)) => {
-                    // Up to the scan the update writes nothing, unless its
-                    // head is warping in, when the team regroups instead.
-                    let head = team
-                        .members
-                        .first()
-                        .and_then(|head| view.entities.get(head.id));
-                    if head.is_some_and(|head| !head.is_warping_in()) {
-                        Steady::Scan { leader }
-                    } else {
-                        Steady::No
-                    }
-                }
-                (TeamTarget::Object(target), None) => {
-                    if attack_orders_hold(view, team) {
-                        attack_check(view, id, target)
-                    } else {
-                        Steady::No
-                    }
-                }
-                (TeamTarget::Cell { x, y }, scan) => {
-                    // The scan compares the focus with the waypoint as
-                    // retained pointers and makes any other focus the
-                    // mission target again, which orders the members anew.
-                    if terrain.native_fixed_cell_index(x, y).is_none()
-                        || (scan.is_some()
-                            && !NavTargetRef::from(focus.target_kind()).same_pointer(
-                                canonical_team_cell(Some(terrain), (wx, wy))
-                                    .target_kind()
-                                    .into(),
-                                Some(terrain),
-                            ))
-                        || !move_orders_hold(view, team, terrain)
-                    {
-                        return Steady::No;
-                    }
-                    scan.map_or(Steady::Holds, |leader| Steady::Scan { leader })
-                }
-            }
-        }
-        (0 | 1 | 46 | 59, TeamTarget::Object(target)) => {
-            // After its first frame each of these attacks its mission
-            // target until the team runs out of ammunition; without one,
-            // or out of ammunition, it finishes or looks for a target.
-            if team.mission_target.is_none()
-                || team_out_of_ammo(view.entities, view.interner, view.teams, id, view.rules)
-                || !attack_orders_hold(view, team)
-            {
-                return Steady::No;
-            }
-            attack_check(view, id, target)
-        }
-        (3 | 4 | 47 | 53 | 54, TeamTarget::Cell { x, y }) => {
-            // After its first frame each of these only moves; action 47
-            // looks for a building whenever it has no mission target.
-            if (action.action_id == 47 && team.mission_target.is_none())
-                || terrain.native_fixed_cell_index(x, y).is_none()
-                || !move_orders_hold(view, team, terrain)
-            {
-                return Steady::No;
-            }
-            Steady::Holds
-        }
-        _ => Steady::No,
-    }
+#[derive(Clone, Copy)]
+enum FusedPlanMode {
+    None,
+    Move {
+        focus: TeamTarget,
+        assign_waypoint: bool,
+        patrol_scan_due: bool,
+    },
+    Attack {
+        target: u64,
+        check_ammo: bool,
+        patrol_scan_due: bool,
+    },
 }
 
-/// An attacking team's update after its center: the attack routine's
-/// leader check when it is due, with the leader's answer found ahead where
-/// nothing else can change it ([`leader_refusal`]).
-fn attack_check(view: &TeamPrepView<'_>, id: u64, target: u64) -> Steady {
-    if view.rules.ra2()
-        || !super::actions::team_attack_check_due(true, view.session.binary_frame(), id)
-    {
-        return Steady::Holds;
-    }
-    super::actions::team_leader(
-        view.object_placement_scope_depth,
-        view.entities,
-        view.interner,
-        view.teams,
-        id,
-        view.rules,
-    )
-    .map_or(Steady::No, |leader| {
-        Steady::Check(FireCheck {
-            leader,
-            target,
-            refuses: leader_refusal(view, leader, target),
-        })
-    })
-}
-
-/// Every member already attacks, so the team's attack routine
-/// (`SimTeamAttack::team_coordinate_attack`) gives none an order and the
-/// action stays open: each is a live, joined-up ground unit or infantryman
-/// that is not warping in, holds a target and is on a mission the routine
-/// keeps (Attack, Enter, Capture or Sabotage).
-fn attack_orders_hold(view: &TeamPrepView<'_>, team: &super::TeamScriptState) -> bool {
-    use super::team_ai::member_is_live_joined;
+/// Fused single-pass worker precomputation of a team's center, leader, steady
+/// proof, and per-member order delta (`MovePlan` / `AttackPlan`), avoiding
+/// repeated team and entity lookups across separate helper walks.
+fn fused_team_plan(
+    view: &TeamPrepView<'_>,
+    team_id: u64,
+    team: &super::TeamScriptState,
+    binary_frame: u32,
+    patrol_period: i32,
+    patrol_due: bool,
+    recruits: bool,
+    page_ops: &mut Vec<MemberOp>,
+) -> (Option<u64>, Option<CenterPlan>) {
+    use super::actions::{canonical_team_cell, member_ammo, nav_target, patrol_scan_due};
     use crate::rules::mission_data::MissionType;
+    use crate::sim::components::NavTargetRef;
+    use crate::sim::mission::MissionId;
 
-    const KEPT: [MissionType; 4] = [
-        MissionType::Attack,
-        MissionType::Enter,
-        MissionType::Capture,
-        MissionType::Sabotage,
-    ];
-    team.members.iter().all(|member| {
-        let Some((actor, core, mission)) = view.entities.get_with_core_and_mission(member.id)
-        else {
-            return false;
+    let script = view.teams.definitions.script(team.script_id);
+    let current_action = super::script_action_at(script, team.cursor);
+    let action_id = current_action.map_or(-1, |action| action.action_id);
+
+    if action_id == 10 {
+        let (result, stamped) = view.dummy.detached_stamps(|| {
+            let (zone, closest) = compute_team_center_readonly(
+                view.playfield_bounds,
+                view.object_placement_scope_depth,
+                view.occupancy,
+                view.raw_occupation,
+                view.entities,
+                view.slave_managers,
+                view.voxel_anims,
+                view.interner,
+                view.type_tech_levels,
+                view.terrain_objects,
+                view.session,
+                view.debug_tools,
+                view.fog,
+                view.alliances,
+                view.teams,
+                view.houses,
+                view.resolved_terrain,
+                view.overlays,
+                view.ares_firestorm,
+                team_id,
+                view.rules,
+            );
+            CenterPlan {
+                center_unchanged: zone == team.zone && closest == team.closest_member,
+                zone,
+                closest,
+                steady: Steady::No,
+                orders: OrderPlan::None,
+            }
+        });
+        return (None, (!stamped).then_some(result));
+    }
+
+    let placement_scope_active =
+        crate::sim::world::lifecycle::object_placement_scope_active(view.object_placement_scope_depth);
+
+    let plan_mode = if view.scans_batched
+        && !placement_scope_active
+        && team.formed
+        && !team.members.is_empty()
+        && !team.reforming
+        && !team.advance_pending
+        && !team.retarget
+        && !recruits
+        && let Some(terrain) = view.resolved_terrain
+        && let Some(action) = current_action
+    {
+        match (action.action_id, team.focus) {
+            (16, focus_opt) => {
+                if let Some((wx, wy)) = view.session.waypoint_cell(action.argument)
+                    && terrain.native_fixed_cell_index(wx, wy).is_some()
+                    && let Some(scan_due) =
+                        patrol_scan_due(patrol_period, true, binary_frame, team_id)
+                {
+                    match focus_opt {
+                        Some(TeamTarget::Object(target)) => FusedPlanMode::Attack {
+                            target,
+                            check_ammo: false,
+                            patrol_scan_due: scan_due,
+                        },
+                        Some(focus @ TeamTarget::Cell { x, y }) => {
+                            let valid_cell = terrain.native_fixed_cell_index(x, y).is_some();
+                            let matches_wp = !scan_due
+                                || NavTargetRef::from(focus.target_kind()).same_pointer(
+                                    canonical_team_cell(Some(terrain), (wx, wy))
+                                        .target_kind()
+                                        .into(),
+                                    Some(terrain),
+                                );
+                            if valid_cell && matches_wp {
+                                FusedPlanMode::Move {
+                                    focus,
+                                    assign_waypoint: false,
+                                    patrol_scan_due: scan_due,
+                                }
+                            } else {
+                                FusedPlanMode::None
+                            }
+                        }
+                        None if team.mission_target.is_none()
+                            && crate::map::waypoints::waypoint_slot(action.argument).is_some() =>
+                        {
+                            let wp_target = canonical_team_cell(Some(terrain), (wx, wy));
+                            let cells =
+                                crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
+                            let in_playfield = wp_target
+                                .target_kind()
+                                .cell_identity(terrain)
+                                .is_some_and(|cell_id| {
+                                    crate::sim::cell_rect::retained_cell_is_in_playfield(
+                                        cell_id,
+                                        view.playfield_bounds,
+                                        &cells,
+                                    )
+                                });
+                            if in_playfield {
+                                FusedPlanMode::Move {
+                                    focus: wp_target,
+                                    assign_waypoint: true,
+                                    patrol_scan_due: scan_due,
+                                }
+                            } else {
+                                FusedPlanMode::None
+                            }
+                        }
+                        None => FusedPlanMode::None,
+                    }
+                } else {
+                    FusedPlanMode::None
+                }
+            }
+            (0 | 1 | 46 | 59, Some(TeamTarget::Object(target)))
+                if team.mission_target.is_some() =>
+            {
+                FusedPlanMode::Attack {
+                    target,
+                    check_ammo: true,
+                    patrol_scan_due: false,
+                }
+            }
+            (3 | 4 | 47 | 53 | 54, Some(focus @ TeamTarget::Cell { x, y }))
+                if (action.action_id != 47 || team.mission_target.is_some())
+                    && terrain.native_fixed_cell_index(x, y).is_some() =>
+            {
+                FusedPlanMode::Move {
+                    focus,
+                    assign_waypoint: false,
+                    patrol_scan_due: false,
+                }
+            }
+            _ => FusedPlanMode::None,
+        }
+    } else {
+        FusedPlanMode::None
+    };
+
+    let guard_slower = team
+        .team_type_id
+        .and_then(|id| view.teams.definitions.team_type_ini(id))
+        .is_some_and(|metadata| metadata.guard_slower());
+    let wide_dist = view.rules.squares_distance_wide();
+    let vera_only_map = view.session.map_exceeds_original_size();
+    let need_leader = patrol_due || !matches!(plan_mode, FusedPlanMode::None);
+
+    let aggressive = matches!(plan_mode, FusedPlanMode::Move { .. })
+        && team
+            .team_type_id
+            .and_then(|id| view.teams.definitions.team_type(id))
+            .is_some_and(|definition| definition.aggressive);
+    let next_action = if matches!(plan_mode, FusedPlanMode::Move { .. }) {
+        super::script_action_at(script, team.cursor.wrapping_add(1))
+            .map_or(-1, |action| action.action_id)
+    } else {
+        -1
+    };
+    let base_stray = if matches!(plan_mode, FusedPlanMode::Move { .. }) {
+        team.stray(view.teams, view.rules)
+    } else {
+        0
+    };
+    let droppod = matches!(plan_mode, FusedPlanMode::Attack { .. })
+        && !view.rules.ra2()
+        && team
+            .team_type_id
+            .and_then(|id| view.teams.definitions.team_type_ini(id))
+            .is_some_and(|metadata| metadata.droppod());
+
+    let ops_start = page_ops.len();
+
+    let ((patrol_leader, plan), stamped) = view.dummy.detached_stamps(|| {
+        // Resolve center focus coordinate and move endpoint coordinate once.
+        let (center_focus_xy, move_focus_coord) = match plan_mode {
+            FusedPlanMode::Move {
+                focus,
+                assign_waypoint: false,
+                ..
+            } => {
+                let coord = team_target_coord(
+                    view.entities,
+                    view.voxel_anims,
+                    view.terrain_objects,
+                    view.resolved_terrain,
+                    focus,
+                );
+                (Some(coord.map_or([0, 0], |c| [c.x, c.y])), coord)
+            }
+            FusedPlanMode::Move {
+                focus,
+                assign_waypoint: true,
+                ..
+            } => {
+                let coord = team_target_coord(
+                    view.entities,
+                    view.voxel_anims,
+                    view.terrain_objects,
+                    view.resolved_terrain,
+                    focus,
+                );
+                // Center is computed before the script assigns the waypoint focus.
+                (None, coord)
+            }
+            _ => (
+                team.focus.map(|focus| {
+                    team_target_xy(
+                        view.entities,
+                        view.voxel_anims,
+                        view.terrain_objects,
+                        view.resolved_terrain,
+                        focus,
+                    )
+                }),
+                None,
+            ),
         };
-        let current = mission.effective().raw();
-        matches!(
-            actor.category(),
-            EntityCategory::Unit | EntityCategory::Infantry
-        ) && member_is_live_joined(actor, core.status(), core.health(), member.initiated, false)
-            && !actor.is_warping_in()
-            && core.attack_target().target().is_some()
-            && KEPT.iter().any(|&kept| current == kept as i32)
-    })
+
+        let mut sum = [0i32; 2];
+        let mut count = 0i32;
+        let mut closest = None;
+        let mut closest_distance = 0i64;
+        let head = team.members.first().map(|member| member.id);
+
+        let mut leader = head;
+        let mut best_rating = -1i32;
+        let mut head_warping = false;
+        let mut all_out_of_ammo = true;
+
+        let mut steady_move_holds = matches!(
+            plan_mode,
+            FusedPlanMode::Move {
+                assign_waypoint: false,
+                ..
+            }
+        );
+        let mut steady_move_unfinished = false;
+        let mut move_plan_ok = matches!(plan_mode, FusedPlanMode::Move { .. })
+            && move_focus_coord.is_some();
+        let mut move_found = false;
+        let mut move_finished = true;
+
+        let mut steady_attack_holds = matches!(plan_mode, FusedPlanMode::Attack { .. });
+        let mut attack_plan_ok = matches!(plan_mode, FusedPlanMode::Attack { .. });
+        let mut attack_busy = false;
+
+        let close_enough = view.rules.general.close_enough;
+        const KEPT_ATTACK: [MissionType; 4] = [
+            MissionType::Attack,
+            MissionType::Enter,
+            MissionType::Capture,
+            MissionType::Sabotage,
+        ];
+        const UNLOAD_RAW: i32 = MissionType::Unload as i32;
+        const MOVE_ID: MissionId = MissionId::from_known(MissionType::Move);
+
+        let mut type_memo: Option<(InternedId, Option<&crate::rules::object_type::ObjectType>)> =
+            None;
+        let mut resolve_type = |type_ref: InternedId| {
+            if let Some((cached_id, cached_obj)) = type_memo
+                && cached_id == type_ref
+            {
+                return cached_obj;
+            }
+            let obj = view.interner.object_type(type_ref, view.rules);
+            type_memo = Some((type_ref, obj));
+            obj
+        };
+
+        let (_, _, plan_touched) = view.dummy.detached_touches(|| {
+            for (idx, member) in team.members.iter().enumerate() {
+                let Some((actor, core, mission)) =
+                    view.entities.get_with_core_and_mission(member.id)
+                else {
+                    all_out_of_ammo = false;
+                    steady_move_holds = false;
+                    steady_attack_holds = false;
+                    continue;
+                };
+                let status = core.status();
+                let health = core.health();
+                let live_joined = member_is_live_joined(
+                    actor,
+                    status,
+                    health,
+                    member.initiated,
+                    placement_scope_active,
+                );
+                if idx == 0 && actor.is_warping_in() {
+                    head_warping = true;
+                }
+
+                let mut obj_loaded = false;
+                let mut obj_val: Option<&crate::rules::object_type::ObjectType> = None;
+                let mut get_obj = |type_ref: InternedId| {
+                    if !obj_loaded {
+                        obj_val = resolve_type(type_ref);
+                        obj_loaded = true;
+                    }
+                    obj_val
+                };
+
+                // 1. Center sample accumulation.
+                if live_joined && status.in_playfield() {
+                    let xy = position_world_xy(&actor.position);
+                    let (doubled, naval_transport) = get_obj(actor.type_ref())
+                        .map_or((false, false), |object| {
+                            (
+                                guard_slower && guard_slower_weight(view.type_tech_levels, object),
+                                object.passengers > 0 && object.naval,
+                            )
+                        });
+                    for _ in 0..if doubled { 2 } else { 1 } {
+                        sum[0] = sum[0].wrapping_add(xy[0]);
+                        sum[1] = sum[1].wrapping_add(xy[1]);
+                        count += 1;
+                    }
+                    if !naval_transport {
+                        let distance = center_focus_xy.map_or(0, |focus| {
+                            crate::util::native_coord::squared_xy_distance_for_map(
+                                xy,
+                                focus,
+                                wide_dist,
+                                vera_only_map,
+                            )
+                        });
+                        if closest_distance == 0 || distance < closest_distance {
+                            closest_distance = distance;
+                            closest = Some(member.id);
+                        }
+                    }
+                }
+
+                // 2. Leader selection.
+                if need_leader && live_joined {
+                    let rating =
+                        get_obj(actor.type_ref()).map_or(0, |object| object.leadership_rating);
+                    if rating > best_rating {
+                        leader = Some(member.id);
+                        best_rating = rating;
+                    }
+                }
+
+                // 3. Action-specific steady & member order planning.
+                match plan_mode {
+                    FusedPlanMode::None => {}
+                    FusedPlanMode::Move { .. } => {
+                        let Some(terrain) = view.resolved_terrain else {
+                            continue;
+                        };
+                        let is_ground = matches!(
+                            actor.category(),
+                            EntityCategory::Unit | EntityCategory::Infantry
+                        );
+                        let warping = actor.is_warping_in();
+                        let eff_raw = mission.effective().raw();
+                        let unloading =
+                            eff_raw == UNLOAD_RAW || mission.queued().raw() == UNLOAD_RAW;
+
+                        // Exact steady_move_holds check.
+                        if steady_move_holds {
+                            if !is_ground || !live_joined || warping {
+                                steady_move_holds = false;
+                            } else if unloading {
+                                steady_move_unfinished = true;
+                            } else if !stands_on_map(terrain, actor) {
+                                steady_move_holds = false;
+                            } else {
+                                let fighting = core.attack_target().target().is_some();
+                                let keeps_target =
+                                    aggressive && fighting && !actor.tesla_charger_active();
+                                let nav = actor.navigation.nav_com();
+                                let is_move = mission.effective() == MOVE_ID;
+                                if keeps_target && (!is_move || nav.is_none()) {
+                                    // Fighting under Aggressive= holds open only via another member.
+                                } else if let Some(NavTargetRef::Cell { rx, ry }) = nav
+                                    && is_move
+                                    && terrain
+                                        .native_fixed_cell_index(rx as i16, ry as i16)
+                                        .is_some()
+                                {
+                                    if !keeps_target {
+                                        if fighting
+                                            || get_obj(actor.type_ref())
+                                                .is_none_or(|object| object.balloon_hover)
+                                            || (crate::sim::movement::motion_query::is_moving(actor)
+                                                != Some(true)
+                                                && team_member_distance(
+                                                    view.entities,
+                                                    view.voxel_anims,
+                                                    view.terrain_objects,
+                                                    Some(terrain),
+                                                    actor,
+                                                    Some(TeamTarget::Cell {
+                                                        x: rx as i16,
+                                                        y: ry as i16,
+                                                    }),
+                                                ) <= close_enough)
+                                        {
+                                            steady_move_holds = false;
+                                        } else {
+                                            steady_move_unfinished = true;
+                                        }
+                                    }
+                                } else {
+                                    steady_move_holds = false;
+                                }
+                            }
+                        }
+
+                        // Generalized per-member MovePlan.
+                        if move_plan_ok {
+                            if member_awaits_join_up(status, health, member.initiated, false) {
+                                move_plan_ok = false;
+                            } else if unloading {
+                                move_finished = false;
+                            } else if !live_joined {
+                                // Inactive or non-joined non-waiting member is skipped.
+                            } else if !is_ground
+                                || warping
+                                || !stands_on_map(terrain, actor)
+                                || get_obj(actor.type_ref())
+                                    .is_some_and(|object| object.balloon_hover)
+                            {
+                                move_plan_ok = false;
+                            } else {
+                                let mut stray = base_stray;
+                                if crate::sim::movement::air_movement::is_high_flying(
+                                    actor,
+                                    status,
+                                    Some(terrain),
+                                    Some((view.rules, view.interner)),
+                                ) {
+                                    stray = stray.wrapping_mul(2);
+                                }
+                                move_found = true;
+                                let to = move_focus_coord.expect("checked above");
+                                let from = crate::sim::movement::ground_pose::object_get_coords(
+                                    actor,
+                                    status.on_bridge(),
+                                    Some(terrain),
+                                );
+                                let distance = crate::util::native_x87::object_distance(
+                                    [from.x, from.y, from.z],
+                                    [to.x, to.y, to.z],
+                                    None,
+                                );
+                                let mut near = distance <= stray;
+                                if near
+                                    && crate::sim::movement::air_movement::current_fly_height(
+                                        actor,
+                                        status.on_bridge(),
+                                        Some(terrain),
+                                    ) < 0
+                                    && next_action != 3
+                                {
+                                    near = false;
+                                }
+                                let nav = actor.navigation.nav_com();
+                                let fighting = core.attack_target().target().is_some();
+                                let is_move = mission.effective() == MOVE_ID;
+                                if near {
+                                    if is_move {
+                                        let nav_ok = match nav {
+                                            Some(NavTargetRef::Cell { rx, ry }) => terrain
+                                                .native_fixed_cell_index(rx as i16, ry as i16)
+                                                .is_some(),
+                                            _ => true,
+                                        };
+                                        if !nav_ok {
+                                            move_plan_ok = false;
+                                        } else {
+                                            let still_moving = nav.is_some_and(|nav_ref| {
+                                                crate::sim::movement::motion_query::is_moving(actor)
+                                                    == Some(true)
+                                                    || team_member_distance(
+                                                        view.entities,
+                                                        view.voxel_anims,
+                                                        view.terrain_objects,
+                                                        Some(terrain),
+                                                        actor,
+                                                        Some(nav_target(nav_ref)),
+                                                    ) > close_enough
+                                            });
+                                            if !still_moving && !fighting {
+                                                if stands_alone_for_order(actor) {
+                                                    page_ops.push(MemberOp::MoveIdle {
+                                                        member: member.id,
+                                                    });
+                                                } else {
+                                                    move_plan_ok = false;
+                                                }
+                                            } else if nav.is_some() {
+                                                move_finished = false;
+                                            }
+                                        }
+                                    } else if nav.is_some() {
+                                        move_finished = false;
+                                    }
+                                } else if aggressive && fighting {
+                                    if actor.tesla_charger_active() {
+                                        move_plan_ok = false;
+                                    }
+                                } else {
+                                    move_finished = false;
+                                    let need_move_mission = !is_move;
+                                    let need_set_dest = nav.is_none();
+                                    if need_move_mission || need_set_dest {
+                                        if stands_alone_for_order(actor) {
+                                            page_ops.push(MemberOp::MoveSend {
+                                                member: member.id,
+                                                need_move_mission,
+                                            });
+                                        } else {
+                                            move_plan_ok = false;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    FusedPlanMode::Attack { check_ammo, .. } => {
+                        if check_ammo && all_out_of_ammo {
+                            all_out_of_ammo = get_obj(actor.type_ref())
+                                .is_some_and(|object| object.ammo > 0 && member_ammo(actor, object) <= 0);
+                        }
+                        let is_ground = matches!(
+                            actor.category(),
+                            EntityCategory::Unit | EntityCategory::Infantry
+                        );
+                        let warping = actor.is_warping_in();
+                        let eff_raw = mission.effective().raw();
+                        let kept = KEPT_ATTACK.iter().any(|&k| eff_raw == k as i32);
+                        let aimed = core.attack_target().target().is_some();
+
+                        if steady_attack_holds
+                            && !(is_ground && live_joined && !warping && aimed && kept)
+                        {
+                            steady_attack_holds = false;
+                        }
+
+                        if attack_plan_ok {
+                            if member_awaits_join_up(status, health, member.initiated, false) {
+                                attack_plan_ok = false;
+                            } else if !live_joined {
+                                attack_busy |= droppod && status.in_limbo();
+                            } else if !is_ground || warping {
+                                attack_plan_ok = false;
+                            } else {
+                                attack_busy = true;
+                                if !kept {
+                                    if stands_alone_for_order(actor) {
+                                        page_ops.push(MemberOp::AttackBreakAndAssign {
+                                            member: member.id,
+                                        });
+                                    } else {
+                                        attack_plan_ok = false;
+                                    }
+                                } else if !aimed {
+                                    if stands_alone_for_order(actor) {
+                                        page_ops.push(MemberOp::AttackAssignTarget {
+                                            member: member.id,
+                                        });
+                                    } else {
+                                        attack_plan_ok = false;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        });
+
+        // Finish center zone resolution using the accumulated samples.
+        let (zone, closest_member) = if count == 0 {
+            (None, None)
+        } else {
+            let mean = [sum[0] / count, sum[1] / count];
+            let (x, y) = view.resolved_terrain.map_or(
+                ((mean[0] / 256) as i16, (mean[1] / 256) as i16),
+                |terrain| {
+                    let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
+                    cells.coord(cells.lookup_world(mean[0], mean[1]))
+                },
+            );
+            let cell = TeamTarget::Cell { x, y };
+            let closest = closest.or(head);
+            let zone = match closest {
+                Some(member)
+                    if team_member_refuses_cell(
+                        view.playfield_bounds,
+                        view.object_placement_scope_depth,
+                        view.occupancy,
+                        view.raw_occupation,
+                        view.entities,
+                        view.slave_managers,
+                        view.interner,
+                        view.terrain_objects,
+                        view.session,
+                        view.debug_tools,
+                        view.fog,
+                        view.alliances,
+                        view.teams,
+                        view.houses,
+                        view.resolved_terrain,
+                        view.overlays,
+                        view.ares_firestorm,
+                        member,
+                        cell,
+                        view.rules,
+                    ) =>
+                {
+                    TeamTarget::Object(member)
+                }
+                _ => cell,
+            };
+            (Some(zone), closest)
+        };
+
+        // Finalize steady proof and order delta.
+        let (steady, orders) = if plan_touched || head_warping {
+            page_ops.truncate(ops_start);
+            (Steady::No, OrderPlan::None)
+        } else {
+            match plan_mode {
+                FusedPlanMode::None => {
+                    page_ops.truncate(ops_start);
+                    (Steady::No, OrderPlan::None)
+                }
+                FusedPlanMode::Move {
+                    focus,
+                    assign_waypoint,
+                    patrol_scan_due,
+                } => {
+                    let steady = if !assign_waypoint && steady_move_holds && steady_move_unfinished {
+                        if patrol_scan_due {
+                            leader.map_or(Steady::No, |leader| Steady::Scan { leader })
+                        } else {
+                            Steady::Holds
+                        }
+                    } else {
+                        Steady::No
+                    };
+                    let ops_len = page_ops.len() - ops_start;
+                    let orders = if steady == Steady::No
+                        && move_plan_ok
+                        && ops_len <= u16::MAX as usize
+                    {
+                        let move_plan = MovePlan {
+                            focus,
+                            ops: OpsRange {
+                                start: ops_start as u32,
+                                len: ops_len as u16,
+                            },
+                            can_finish: move_found && move_finished,
+                            assign_waypoint,
+                        };
+                        if patrol_scan_due {
+                            if let Some(leader) = leader {
+                                OrderPlan::PatrolMoveScan {
+                                    leader,
+                                    fallback_move: move_plan,
+                                }
+                            } else {
+                                page_ops.truncate(ops_start);
+                                OrderPlan::None
+                            }
+                        } else {
+                            OrderPlan::Move(move_plan)
+                        }
+                    } else {
+                        page_ops.truncate(ops_start);
+                        OrderPlan::None
+                    };
+                    (steady, orders)
+                }
+                FusedPlanMode::Attack {
+                    target,
+                    check_ammo,
+                    patrol_scan_due,
+                } => {
+                    if check_ammo && all_out_of_ammo {
+                        page_ops.truncate(ops_start);
+                        (Steady::No, OrderPlan::None)
+                    } else {
+                        let check_due = !view.rules.ra2()
+                            && super::actions::team_attack_check_due(true, binary_frame, team_id);
+                        let fire_check = if check_due {
+                            leader.map(|leader| FireCheck {
+                                leader,
+                                target,
+                                refuses: leader_refusal(view, leader, target),
+                            })
+                        } else {
+                            None
+                        };
+                        let steady = if patrol_scan_due {
+                            leader.map_or(Steady::No, |leader| Steady::Scan { leader })
+                        } else if steady_attack_holds {
+                            if check_due {
+                                fire_check.map_or(Steady::No, Steady::Check)
+                            } else {
+                                Steady::Holds
+                            }
+                        } else {
+                            Steady::No
+                        };
+                        let ops_len = page_ops.len() - ops_start;
+                        let orders = if attack_plan_ok
+                            && attack_busy
+                            && ops_len <= u16::MAX as usize
+                            && (!check_due || fire_check.is_some())
+                        {
+                            if patrol_scan_due {
+                                if let Some(leader) = leader {
+                                    OrderPlan::PatrolAttackScan {
+                                        leader,
+                                        same_target: AttackPlan {
+                                            target,
+                                            ops: OpsRange {
+                                                start: ops_start as u32,
+                                                len: ops_len as u16,
+                                            },
+                                            check: fire_check,
+                                        },
+                                    }
+                                } else {
+                                    page_ops.truncate(ops_start);
+                                    OrderPlan::None
+                                }
+                            } else if steady == Steady::No {
+                                OrderPlan::Attack(AttackPlan {
+                                    target,
+                                    ops: OpsRange {
+                                        start: ops_start as u32,
+                                        len: ops_len as u16,
+                                    },
+                                    check: fire_check,
+                                })
+                            } else {
+                                page_ops.truncate(ops_start);
+                                OrderPlan::None
+                            }
+                        } else {
+                            page_ops.truncate(ops_start);
+                            OrderPlan::None
+                        };
+                        (steady, orders)
+                    }
+                }
+            }
+        };
+
+        let patrol_leader = patrol_due.then_some(leader).flatten();
+        let center = CenterPlan {
+            center_unchanged: zone == team.zone && closest_member == team.closest_member,
+            zone,
+            closest: closest_member,
+            steady,
+            orders,
+        };
+        (patrol_leader, center)
+    });
+
+    if stamped {
+        page_ops.truncate(ops_start);
+        (patrol_leader, None)
+    } else {
+        (patrol_leader, Some(plan))
+    }
+}
+
+/// A member with no transport, passenger, occupant, spawn, tether, or live
+/// radio links can safely apply an individual move/attack order without
+/// mutating another entity.
+#[inline]
+fn stands_alone_for_order(entity: &GameEntity) -> bool {
+    stands_alone(entity) && entity.seldom.radio_contacts.is_empty()
 }
 
 /// The leader's answer to its legality check of `target`, found ahead when
@@ -927,97 +1733,6 @@ fn stands_on_map(terrain: &ResolvedTerrainGrid, entity: &GameEntity) -> bool {
         && terrain
             .native_fixed_cell_index((x / 256) as i16, (y / 256) as i16)
             .is_some()
-}
-
-/// Every member is on its way to a cell or unloading, so the team's move
-/// routine (`SimTeamCoordinateMove::team_coordinate_move`) to `team`'s
-/// focus gives none an order, near the focus or far from it, and at least
-/// one of them keeps the action open. Each member is a live, joined-up
-/// ground unit or infantryman on the map that is not warping in, and every
-/// cell the routine looks up for it is on the map.
-fn move_orders_hold(
-    view: &TeamPrepView<'_>,
-    team: &super::TeamScriptState,
-    terrain: &ResolvedTerrainGrid,
-) -> bool {
-    use super::team_ai::{member_is_live_joined, team_member_distance};
-    use crate::rules::mission_data::MissionType;
-    use crate::sim::components::NavTargetRef;
-
-    // A member fighting under Aggressive= can ignore a distant move
-    // order. It may still count as finished, so at least one other
-    // member must be certain to keep this action open.
-    let aggressive = team
-        .team_type_id
-        .and_then(|id| view.teams.definitions.team_type(id))
-        .is_some_and(|definition| definition.aggressive);
-    let mut unfinished = false;
-    for m in &team.members {
-        let Some((actor, core, mission)) = view.entities.get_with_core_and_mission(m.id) else {
-            return false;
-        };
-        if !matches!(
-            actor.category(),
-            EntityCategory::Unit | EntityCategory::Infantry
-        ) || !member_is_live_joined(actor, core.status(), core.health(), m.initiated, false)
-            || actor.is_warping_in()
-        {
-            return false;
-        }
-        let current = mission.effective().known();
-        if current == Some(MissionType::Unload)
-            || mission.queued().known() == Some(MissionType::Unload)
-        {
-            unfinished = true;
-            continue;
-        }
-        if !stands_on_map(terrain, actor) {
-            return false;
-        }
-        let fighting = core.attack_target().target().is_some();
-        let keeps_target = aggressive && fighting && !actor.tesla_charger_active();
-        let nav = actor.navigation.nav_com();
-        if keeps_target && (current != Some(MissionType::Move) || nav.is_none()) {
-            // No destination lookup close to the focus, no recall when far.
-            continue;
-        }
-        let Some(NavTargetRef::Cell { rx, ry }) = nav else {
-            return false;
-        };
-        if current != Some(MissionType::Move)
-            || terrain
-                .native_fixed_cell_index(rx as i16, ry as i16)
-                .is_none()
-        {
-            return false;
-        }
-        if keeps_target {
-            // A close Move can check the distance but cannot go idle.
-            continue;
-        }
-        if fighting
-            || view
-                .interner
-                .object_type(actor.type_ref(), view.rules)
-                .is_none_or(|object| object.balloon_hover)
-            || (crate::sim::movement::motion_query::is_moving(actor) != Some(true)
-                && team_member_distance(
-                    view.entities,
-                    view.voxel_anims,
-                    view.terrain_objects,
-                    Some(terrain),
-                    actor,
-                    Some(TeamTarget::Cell {
-                        x: rx as i16,
-                        y: ry as i16,
-                    }),
-                ) <= view.rules.general.close_enough)
-        {
-            return false;
-        }
-        unfinished = true;
-    }
-    unfinished
 }
 
 #[cfg(all(test, tests_sim_teams))]
@@ -2633,9 +3348,273 @@ mod tests {
             sim.occupancy(),
             sim.raw_cell_occupation(),
         );
-        assert!(
+        assert_eq!(
             taken.is_some(),
+            true,
             "clean empty-team destruction must not invalidate other teams' precomputed centers"
         );
+    }
+
+    #[test]
+    fn parallel_move_and_attack_order_plans_match_full_update() {
+        use crate::rules::mission_data::MissionType;
+        use crate::sim::components::NavTargetRef;
+        use crate::sim::mission::MissionId;
+        use crate::sim::team_script_vm::TeamScriptAction;
+
+        let rules = armed_rules();
+        let move_action = TeamScriptAction {
+            action_id: 3,
+            argument: 2,
+        };
+        let build_move_scene = || {
+            let (mut sim, teams, _, kind) = formed_teams_of(&rules, 0xA1, "GI", 1, vec![move_action]);
+            install_waypoint(&mut sim);
+            let id = teams[0];
+            let m0 = sim.team_script_vm().vm().teams[&id].members[0].id;
+            let m1 = sim.spawn_object("GI", "Russians", 24, 22, 0, &rules).unwrap();
+            let m2 = sim.spawn_object("GI", "Russians", 10, 10, 0, &rules).unwrap();
+            sim.resolve_type_handles(&rules);
+            let vm = sim.team_script_vm_mut().vm_mut();
+            let mut force = vm.task_force_of(kind).unwrap().clone();
+            force.entries[0].count = 3;
+            vm.register_task_force(force);
+            assert!(sim.team_add_member(id, m1, false, &rules));
+            assert!(sim.team_add_member(id, m2, false, &rules));
+            let team = sim
+                .team_script_vm_mut()
+                .vm_mut()
+                .teams
+                .get_mut(&id)
+                .unwrap();
+            let wp = TeamTarget::Cell { x: 24, y: 22 };
+            team.focus = Some(wp);
+            team.mission_target = Some(wp);
+            team.reforming = false;
+            team.altered = false;
+            team.under_strength = false;
+            for member in &mut team.members {
+                member.initiated = true;
+            }
+            // m0: far and moving (no op), m1: at waypoint on Move (MoveIdle), m2: far on Guard (MoveSend).
+            sim.entities_mut_for_test()
+                .mission_mut_for_test(m0)
+                .unwrap()
+                .set_current_for_test(MissionId::from_known(MissionType::Move), 0);
+            sim.entities_mut_for_test()
+                .get_mut(m0)
+                .unwrap()
+                .navigation
+                .set_nav_com_for_test(Some(NavTargetRef::cell(24, 22)));
+            sim.entities_mut_for_test()
+                .mission_mut_for_test(m1)
+                .unwrap()
+                .set_current_for_test(MissionId::from_known(MissionType::Move), 0);
+            sim.entities_mut_for_test()
+                .get_mut(m1)
+                .unwrap()
+                .navigation
+                .set_nav_com_for_test(Some(NavTargetRef::cell(24, 22)));
+            sim.entities_mut_for_test()
+                .mission_mut_for_test(m2)
+                .unwrap()
+                .set_current_for_test(MissionId::from_known(MissionType::Guard), 0);
+            sim.batch_target_scans();
+            set_own_turn(&mut sim, id, |_| true);
+            (sim, id, [m0, m1, m2])
+        };
+        let (mut fast, id, members) = build_move_scene();
+        let (mut full, ..) = build_move_scene();
+        let dummy = fast.effective_shared_cell_dummy();
+        let prep_check = fast.plan_team_patrols(&rules, None, |world, reads| {
+            prepare_live_teams(&world.team_prep_view(&rules, &dummy), reads)
+        });
+        let at = (0..prep_check.turn_count())
+            .find(|&at| prep_check.team_at(at) == Some(id))
+            .unwrap();
+        let planned = prep_check
+            .pass_plan(
+                at,
+                id,
+                fast.team_script_vm().vm(),
+                fast.entities(),
+                fast.occupancy(),
+                fast.raw_cell_occupation(),
+                fast.session().binary_frame(),
+                false,
+            )
+            .expect("partial move order plan built");
+        assert!(matches!(planned.orders, OrderPlan::Move(ref mp) if mp.ops.len == 2));
+        update_team(&mut fast, &rules, id, |_, _| {});
+        full_update(&mut full, &rules, id);
+        assert_same_update(&fast, &full, id, &members, "partial move orders");
+
+        // Partial attack order plan: one attacking, one guarding, one needing target only.
+        let attack_action = TeamScriptAction {
+            action_id: 1,
+            argument: 2,
+        };
+        let build_attack_scene = || {
+            let (mut sim, teams, _, kind) =
+                formed_teams_of(&rules, 0xA2, "GI", 1, vec![attack_action]);
+            install_waypoint(&mut sim);
+            let id = teams[0];
+            let m0 = sim.team_script_vm().vm().teams[&id].members[0].id;
+            let m1 = sim.spawn_object("GI", "Russians", 9, 8, 0, &rules).unwrap();
+            let m2 = sim.spawn_object("GI", "Russians", 11, 8, 0, &rules).unwrap();
+            let enemy = sim.spawn_object("GI", "Americans", 12, 8, 0, &rules).unwrap();
+            sim.resolve_type_handles(&rules);
+            let vm = sim.team_script_vm_mut().vm_mut();
+            let mut force = vm.task_force_of(kind).unwrap().clone();
+            force.entries[0].count = 3;
+            vm.register_task_force(force);
+            assert!(sim.team_add_member(id, m1, false, &rules));
+            assert!(sim.team_add_member(id, m2, false, &rules));
+            let team = sim
+                .team_script_vm_mut()
+                .vm_mut()
+                .teams
+                .get_mut(&id)
+                .unwrap();
+            let target = TeamTarget::Object(enemy);
+            team.focus = Some(target);
+            team.mission_target = Some(target);
+            team.reforming = false;
+            team.altered = false;
+            team.under_strength = false;
+            for member in &mut team.members {
+                member.initiated = true;
+            }
+            sim.entities_mut_for_test()
+                .mission_mut_for_test(m0)
+                .unwrap()
+                .set_current_for_test(MissionId::from_known(MissionType::Attack), 0);
+            sim.entities_mut_for_test()
+                .attack_target_mut_for_test(m0)
+                .unwrap()
+                .set_for_test(Some(crate::sim::combat::TargetKind::Entity(enemy)));
+            sim.entities_mut_for_test()
+                .mission_mut_for_test(m1)
+                .unwrap()
+                .set_current_for_test(MissionId::from_known(MissionType::Attack), 0);
+            sim.entities_mut_for_test()
+                .mission_mut_for_test(m2)
+                .unwrap()
+                .set_current_for_test(MissionId::from_known(MissionType::Guard), 0);
+            sim.batch_target_scans();
+            set_own_turn(&mut sim, id, |frame| {
+                super::super::actions::team_attack_check_due(true, frame, id)
+            });
+            (sim, id, [m0, m1, m2, enemy])
+        };
+        let (mut fast, id, objects) = build_attack_scene();
+        let (mut full, ..) = build_attack_scene();
+        let dummy = fast.effective_shared_cell_dummy();
+        let prep_check = fast.plan_team_patrols(&rules, None, |world, reads| {
+            prepare_live_teams(&world.team_prep_view(&rules, &dummy), reads)
+        });
+        let at = (0..prep_check.turn_count())
+            .find(|&at| prep_check.team_at(at) == Some(id))
+            .unwrap();
+        let planned = prep_check
+            .pass_plan(
+                at,
+                id,
+                fast.team_script_vm().vm(),
+                fast.entities(),
+                fast.occupancy(),
+                fast.raw_cell_occupation(),
+                fast.session().binary_frame(),
+                false,
+            )
+            .expect("partial attack order plan built");
+        assert!(matches!(planned.orders, OrderPlan::Attack(ref ap) if ap.ops.len == 2));
+        update_team(&mut fast, &rules, id, |_, _| {});
+        full_update(&mut full, &rules, id);
+        assert_same_update(&fast, &full, id, &objects, "partial attack orders");
+    }
+
+    #[test]
+    fn patrol_reacquiring_waypoint_and_same_target_scan_match_full_update() {
+        use crate::rules::mission_data::MissionType;
+        use crate::sim::mission::MissionId;
+        use crate::sim::team_script_vm::{TeamScriptAction, actions::patrol_scan_due};
+
+        let rules = armed_rules();
+        let period = rules.general.patrol_scan_frames();
+        let patrol_action = TeamScriptAction {
+            action_id: 16,
+            argument: 2,
+        };
+        // Case 1: Action 16 with focus == None re-acquiring waypoint 2.
+        let build_reacquire = || {
+            let (mut sim, teams, ..) =
+                formed_teams_of(&rules, 0xA3, "GI", 1, vec![patrol_action]);
+            install_waypoint(&mut sim);
+            let id = teams[0];
+            let m0 = sim.team_script_vm().vm().teams[&id].members[0].id;
+            let team = sim
+                .team_script_vm_mut()
+                .vm_mut()
+                .teams
+                .get_mut(&id)
+                .unwrap();
+            team.focus = None;
+            team.mission_target = None;
+            team.reforming = false;
+            team.members[0].initiated = true;
+            sim.batch_target_scans();
+            set_own_turn(&mut sim, id, |frame| {
+                patrol_scan_due(period, true, frame, id) == Some(false)
+            });
+            (sim, id, m0)
+        };
+        let (mut fast, id, m0) = build_reacquire();
+        let (mut full, ..) = build_reacquire();
+        update_team(&mut fast, &rules, id, |_, _| {});
+        full_update(&mut full, &rules, id);
+        assert_same_update(&fast, &full, id, &[m0], "patrol focus=None reacquire");
+
+        // Case 2: Action 16 engaged with an enemy within guard range when scan returns the same enemy.
+        let build_same_target = || {
+            let (mut sim, teams, ..) =
+                formed_teams_of(&rules, 0xA4, "GI", 1, vec![patrol_action]);
+            sim.session_mut_for_test()
+                .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Skirmish);
+            install_waypoint(&mut sim);
+            let id = teams[0];
+            let m0 = sim.team_script_vm().vm().teams[&id].members[0].id;
+            let enemy = sim.spawn_object("GI", "Americans", 10, 8, 0, &rules).unwrap();
+            sim.resolve_type_handles(&rules);
+            let target = TeamTarget::Object(enemy);
+            let team = sim
+                .team_script_vm_mut()
+                .vm_mut()
+                .teams
+                .get_mut(&id)
+                .unwrap();
+            team.focus = Some(target);
+            team.mission_target = Some(target);
+            team.reforming = false;
+            team.members[0].initiated = true;
+            sim.entities_mut_for_test()
+                .mission_mut_for_test(m0)
+                .unwrap()
+                .set_current_for_test(MissionId::from_known(MissionType::Attack), 0);
+            sim.entities_mut_for_test()
+                .attack_target_mut_for_test(m0)
+                .unwrap()
+                .set_for_test(Some(crate::sim::combat::TargetKind::Entity(enemy)));
+            sim.batch_target_scans();
+            set_own_turn(&mut sim, id, |frame| {
+                patrol_scan_due(period, true, frame, id) == Some(true)
+            });
+            (sim, id, m0, enemy)
+        };
+        let (mut fast, id, m0, enemy) = build_same_target();
+        let (mut full, ..) = build_same_target();
+        update_team(&mut fast, &rules, id, |_, _| {});
+        full_update(&mut full, &rules, id);
+        assert_same_update(&fast, &full, id, &[m0, enemy], "patrol same-target scan");
     }
 }
