@@ -1913,11 +1913,17 @@ fn simulation_config_hash_tracks_storage_tiberium_index() {
     let zero = make(0);
     let one = make(1);
     assert_eq!(unset.general.phobos_storage_tiberium_index, -1);
+    assert_eq!(zero.general.phobos_storage_tiberium_index, 0);
     assert_eq!(one.general.phobos_storage_tiberium_index, 1);
     assert_ne!(
         unset.simulation_config_hash(),
         one.simulation_config_hash(),
         "the configured storage type changes what an unload stores"
+    );
+    assert_ne!(
+        unset.simulation_config_hash(),
+        zero.simulation_config_hash(),
+        "slot zero is a configured type, not the unset default"
     );
     assert_ne!(
         zero.simulation_config_hash(),

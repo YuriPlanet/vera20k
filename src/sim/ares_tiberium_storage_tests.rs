@@ -5,6 +5,7 @@
 
 use super::*;
 use crate::rules::ini_parser::IniFile;
+use crate::rules::native_processing::RulesLayerStack;
 use crate::sim::house_state::HouseState;
 
 /// Riparius worth 25; a 10-unit `UseStorage` refinery, a 10-unit cash
@@ -22,18 +23,27 @@ fn rules() -> RuleSet {
 
 /// Riparius worth 25 and Cruentus worth 50; a `UseStorage` refinery whose
 /// `[General] Storage.TiberiumIndex=` names `index`.
-fn storage_index_rules(index: i32) -> RuleSet {
-    RuleSet::from_ini(&IniFile::from_str(&format!(
-        "[General]\nStorage.TiberiumIndex={index}\n\
+fn storage_index_ini(index: i32, master: &str) -> String {
+    format!(
+        "[General]\n{master}Storage.TiberiumIndex={index}\n\
          [Tiberiums]\n0=Riparius\n1=Cruentus\n\
          [Riparius]\nValue=25\n[Cruentus]\nValue=50\n\
          [BuildingTypes]\n0=REFN\n1=SILO\n\
-         [VehicleTypes]\n0=HARV\n\
+         [VehicleTypes]\n0=HARV\n1=WEEDER\n\
          [REFN]\nStrength=900\nRefinery=yes\nStorage=10\nRefinery.UseStorage=yes\n\
          [SILO]\nStrength=300\nStorage=20\n\
-         [HARV]\nStrength=600\nHarvester=yes\nOwner=Americans\n"
-    )))
-    .unwrap()
+         [HARV]\nStrength=600\nHarvester=yes\nOwner=Americans\n\
+         [WEEDER]\nStrength=100\nWeeder=yes\nStorage=200\nOwner=Americans\n"
+    )
+}
+
+fn storage_index_rules(index: i32) -> RuleSet {
+    RuleSet::from_ini(&IniFile::from_str(&storage_index_ini(index, ""))).unwrap()
+}
+
+fn storage_index_rules_with_phobos_off(index: i32) -> RuleSet {
+    let ini = IniFile::from_str(&storage_index_ini(index, "Phobos=no\n"));
+    RuleSet::from_processed_rules(&RulesLayerStack::new(ini).process().unwrap()).unwrap()
 }
 
 /// A human House holding `credits` with a storage refinery, then a silo.
@@ -193,6 +203,49 @@ fn storage_tiberium_index_outside_the_store_keeps_the_harvested_slot() {
     assert_eq!(f32::from_bits(amounts[0].bits()), 10.0);
     assert_eq!(f32::from_bits(amounts[1].bits()), 0.0);
     assert_eq!(sim.houses[&owner].economy().credits(), 0);
+}
+
+#[test]
+fn storage_tiberium_index_is_inert_when_phobos_is_disabled() {
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    let rules = storage_index_rules_with_phobos_off(1);
+    assert!(!rules.phobos(), "the data master switch stays off");
+    assert_eq!(
+        rules.general.phobos_storage_tiberium_index, 1,
+        "the key is still parsed, so the switch has to gate its effect"
+    );
+    let (mut sim, owner, refinery, _silo) = scene(&rules, 0);
+    let harvester = sim
+        .spawn_object("HARV", "Americans", 6, 4, 0, &rules)
+        .unwrap();
+
+    deposit_from(&mut sim, &rules, refinery, 10, Some(harvester));
+
+    let store = sim.houses[&owner].economy().ares_storage().house_store();
+    let amounts = store.amounts();
+    assert_eq!(f32::from_bits(amounts[0].bits()), 10.0);
+    assert_eq!(f32::from_bits(amounts[1].bits()), 0.0);
+    assert_eq!(sim.houses[&owner].economy().credits(), 0);
+}
+
+#[test]
+fn storage_tiberium_index_redirects_a_weeder_unload_too() {
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    let rules = storage_index_rules(1);
+    let (mut sim, owner, refinery, _silo) = scene(&rules, 0);
+    let weeder = sim
+        .spawn_object("WEEDER", "Americans", 8, 4, 0, &rules)
+        .unwrap();
+
+    // Phobos' hook runs at the Weeder arm's branch (`0x0073E474`), before
+    // `GiveWeed`; redirecting the load leaves the arm a zero amount.
+    deposit_from(&mut sim, &rules, refinery, 10, Some(weeder));
+
+    let store = sim.houses[&owner].economy().ares_storage().house_store();
+    let amounts = store.amounts();
+    assert_eq!(f32::from_bits(amounts[0].bits()), 0.0);
+    assert_eq!(f32::from_bits(amounts[1].bits()), 5.0);
+    assert_eq!(sim.houses[&owner].economy().weed_storage_total(), 0);
 }
 
 #[test]

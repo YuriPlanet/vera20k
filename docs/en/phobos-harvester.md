@@ -59,7 +59,8 @@ rally point, because the post-unload scan takes the mission's destination.
 `Storage.TiberiumIndex=` lets a unit's raw unload at a building whose type
 sets `Refinery.UseStorage=yes` fill a chosen tiberium slot instead of the
 harvested one; `-1`, the default, keeps the harvested type. The key needs
-Ares.
+Ares and is inert while Phobos is off (`[General] Phobos=no` or the
+launcher's Phobos setting), where the stock unload path runs.
 
 Phobos converts the load by value,
 `amount * harvested.Value / stored.Value`, rounds each float operation to
@@ -72,7 +73,9 @@ converted value. A purifier bonus still pays cash.
 VERA refuses an index outside the four storage slots or the loaded tiberium
 types, and a zero-value source or target, keeping the stock slot instead of
 dividing by zero or dropping the load. Like the Phobos hook, the redirect
-covers a unit's unload, not a slave miner's deposit into its master.
+covers a unit's unload, not a slave miner's deposit into its master. A
+`Weeder=` unit's unload is redirected at the same hook before its weed arm,
+so it stores the configured type and adds no weed.
 
 ## Source
 

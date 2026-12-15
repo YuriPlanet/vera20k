@@ -63,7 +63,9 @@ neu bestimmt.
 `Storage.TiberiumIndex=` lässt die Rohladung eines Fahrzeugs an einem Gebäude
 mit `Refinery.UseStorage=yes` einen gewählten Tiberium-Slot füllen statt den
 geernteten; `-1`, der Standard, behält die geerntete Art. Der Schlüssel
-braucht Ares.
+braucht Ares und ist wirkungslos, solange Phobos aus ist
+(`[General] Phobos=no` oder die Phobos-Einstellung des Launchers); dann läuft
+der originale Entladepfad.
 
 Phobos rechnet nach Wert um,
 `Menge * geernteter.Value / gespeicherter.Value`, rundet jeden Float-Schritt
@@ -77,7 +79,10 @@ VERA lehnt einen Index außerhalb der vier Speicher-Slots oder der geladenen
 Tiberiumarten sowie eine Quelle oder ein Ziel mit Wert 0 ab und behält den
 ursprünglichen Slot, statt durch null zu teilen oder die Ladung zu verlieren.
 Wie der Phobos-Hook gilt die Umleitung für die Entladung eines Fahrzeugs,
-nicht für die Abgabe eines Sklavenfahrzeugs an seinen Besitzer.
+nicht für die Abgabe eines Sklavenfahrzeugs an seinen Besitzer. Auch die
+Entladung eines `Weeder=`-Fahrzeugs wird am selben Hook vor seinem
+Unkraut-Zweig umgeleitet; sie speichert die gewählte Art und fügt kein
+Unkraut hinzu.
 
 ## Quelle
 

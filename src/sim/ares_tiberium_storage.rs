@@ -652,6 +652,12 @@ pub(crate) fn phobos_store_tiberium(
     amount: NativeF32Bits,
     rules: &RuleSet,
 ) -> bool {
+    // The data master switch and the player's setting are stronger than the
+    // key: rules keep the parsed value so the switch decision can see it, but
+    // a game with Phobos off must keep the stock unload.
+    if !rules.phobos() {
+        return false;
+    }
     let index = rules.general.phobos_storage_tiberium_index;
     let Ok(target) = usize::try_from(index) else {
         return false;
