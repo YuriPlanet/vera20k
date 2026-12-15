@@ -10,6 +10,29 @@ use crate::rules::ini_parser::IniSection;
 use crate::rules::superweapon_type::AresDropPodGlobalRules;
 use crate::util::native_x87::NativeF64Bits;
 
+/// One `Nullable<AnimTypeClass*>` / `Nullable<WeaponTypeClass*>` /
+/// `Nullable<SHPStruct*>` read. Phobos' `Nullable::Read` keeps an absent key,
+/// resets on `<default>` (so `Get(global)` falls back) and stores an explicit
+/// null for `none`; those are two different results and need three states.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+enum NullableName {
+    /// `<default>`: reset to the global fallback.
+    Default,
+    /// `none` / `<none>`: an explicit null.
+    Cleared,
+    Value(String),
+}
+
+impl NullableName {
+    fn resolve<'a>(&'a self, fallback: Option<&'a str>) -> Option<&'a str> {
+        match self {
+            Self::Default => fallback,
+            Self::Cleared => None,
+            Self::Value(value) => Some(value),
+        }
+    }
+}
+
 /// `DroppodTypeClass::LoadFromINI` reads these keys in this order:
 /// Angle, AtmosphereEntry, GroundAnim, AirImage, Height, Puff, Speed,
 /// Trailer, Trailer.SpawnDelay, Trailer.Attached, Weapon,
@@ -19,30 +42,30 @@ pub struct PhobosDropPod {
     /// `DropPod.Angle=`: a `Valueable<double>`, no clamp. Stored as the
     /// native double bits so the rules value is hashable and byte-exact.
     angle: Option<NativeF64Bits>,
-    /// `DropPod.AtmosphereEntry=`: an anim type; `Some(None)` is an explicit
-    /// clearing token.
-    atmosphere_entry: Option<Option<String>>,
-    /// `DropPod.GroundAnim=`: an anim list. A present list replaces the old
-    /// one, even when empty; items 0 and 1 are the normal and OutOfMap
-    /// animations (a one-item list uses item 0 for both).
+    /// `DropPod.AtmosphereEntry=`: an anim type. `Default` falls back to the
+    /// Ares global, `Cleared` suppresses it.
+    atmosphere_entry: Option<NullableName>,
+    /// `DropPod.GroundAnim=`: an anim list. A present non-empty list replaces
+    /// the old one; items 0 and 1 are the normal and OutOfMap animations (a
+    /// one-item list uses item 0 for both).
     ground_anim: Option<Vec<String>>,
     /// `DropPod.AirImage=`: the SHP an Infantry draws while the pod flies.
-    /// `Some(None)` draws nothing; `None` uses `POD`.
-    air_image: Option<Option<String>>,
+    /// Unset or `Default` uses `POD`; `Cleared` draws nothing.
+    air_image: Option<NullableName>,
     /// `DropPod.Height=`
     height: Option<i32>,
     /// `DropPod.Puff=`
-    puff: Option<Option<String>>,
+    puff: Option<NullableName>,
     /// `DropPod.Speed=`
     speed: Option<i32>,
     /// `DropPod.Trailer=`
-    trailer: Option<Option<String>>,
+    trailer: Option<NullableName>,
     /// `DropPod.Trailer.SpawnDelay=` in game frames.
     trailer_spawn_delay: Option<i32>,
     /// `DropPod.Trailer.Attached=`
     trailer_attached: Option<bool>,
     /// `DropPod.Weapon=`
-    weapon: Option<Option<String>>,
+    weapon: Option<NullableName>,
     /// `DropPod.Weapon.HitLandOnly=`
     weapon_hit_land_only: Option<bool>,
 }
@@ -146,19 +169,34 @@ impl PhobosDropPod {
         };
     }
 
-    /// True when any override was authored; used to keep stock config hashes
-    /// unchanged.
+    /// True when any override changes what the type resolves to. `<default>`
+    /// alone behaves like an absent key (both use the global), so it must not
+    /// make an otherwise stock game enter the config-hash domain.
     pub(crate) fn is_custom(&self) -> bool {
-        *self != Self::default()
+        let name_custom = |name: &Option<NullableName>| {
+            matches!(name, Some(NullableName::Cleared | NullableName::Value(_)))
+        };
+        self.angle.is_some()
+            || name_custom(&self.atmosphere_entry)
+            || self.ground_anim.is_some()
+            || name_custom(&self.air_image)
+            || self.height.is_some()
+            || name_custom(&self.puff)
+            || self.speed.is_some()
+            || name_custom(&self.trailer)
+            || self.trailer_spawn_delay.is_some()
+            || self.trailer_attached.is_some()
+            || name_custom(&self.weapon)
+            || self.weapon_hit_land_only.is_some()
     }
 
-    /// The SHP an Infantry draws while this type's pod flies. `None` is an
-    /// explicit `none`; the unset default is `POD`.
+    /// The SHP an Infantry draws while this type's pod flies. Unset and
+    /// `<default>` use `POD`; `none` draws nothing.
     pub fn air_image(&self) -> Option<&str> {
         match &self.air_image {
-            None => Some("POD"),
-            Some(Some(image)) => Some(image),
-            Some(None) => None,
+            None | Some(NullableName::Default) => Some("POD"),
+            Some(NullableName::Cleared) => None,
+            Some(NullableName::Value(image)) => Some(image),
         }
     }
 
@@ -174,48 +212,56 @@ impl PhobosDropPod {
                 locomotor.anims.get(1).map(String::as_str),
             ],
         };
+        let global_trailer = match &globals.trailer {
+            Some(trailer) => Some(trailer.as_deref()),
+            None => None,
+        };
         ResolvedDropPod {
             angle: self.angle.unwrap_or(locomotor.angle),
             height: self.height.unwrap_or(locomotor.height),
             speed: self.speed.unwrap_or(locomotor.speed),
-            atmosphere_entry: match &self.atmosphere_entry {
-                Some(anim) => anim.as_deref(),
-                None => locomotor.atmosphere_entry.as_deref(),
-            },
+            atmosphere_entry: self
+                .atmosphere_entry
+                .as_ref()
+                .map_or(locomotor.atmosphere_entry.as_deref(), |anim| {
+                    anim.resolve(locomotor.atmosphere_entry.as_deref())
+                }),
             ground_anim,
-            puff: match &self.puff {
-                Some(anim) => anim.as_deref(),
-                None => locomotor.puff.as_deref(),
-            },
+            puff: self
+                .puff
+                .as_ref()
+                .map_or(locomotor.puff.as_deref(), |anim| {
+                    anim.resolve(locomotor.puff.as_deref())
+                }),
             trailer: match &self.trailer {
-                Some(trailer) => Some(trailer.as_deref()),
-                None => match &globals.trailer {
-                    Some(trailer) => Some(trailer.as_deref()),
-                    None => None,
-                },
+                None | Some(NullableName::Default) => global_trailer,
+                Some(NullableName::Cleared) => Some(None),
+                Some(NullableName::Value(trailer)) => Some(Some(trailer.as_str())),
             },
             // Phobos divides the frame counter by this value; a non-positive
             // delay would crash there. VERA refuses it instead of panicking.
             trailer_spawn_delay: self.trailer_spawn_delay.unwrap_or(6).max(1),
             trailer_attached: self.trailer_attached.unwrap_or(false),
-            weapon: match &self.weapon {
-                Some(weapon) => weapon.as_deref(),
-                None => locomotor.weapon.as_deref(),
-            },
+            weapon: self
+                .weapon
+                .as_ref()
+                .map_or(locomotor.weapon.as_deref(), |weapon| {
+                    weapon.resolve(locomotor.weapon.as_deref())
+                }),
             weapon_hit_land_only: self.weapon_hit_land_only.unwrap_or(false),
         }
     }
 }
 
-/// A Phobos nullable string read: absent keeps the field, `<default>`/`none`
-/// clears it, anything else sets it.
-fn read_nullable_name(raw: &IniSection, key: &str) -> Option<Option<String>> {
+/// A Phobos nullable string read: absent keeps the field, `<default>` resets
+/// to the global fallback, `none` clears it, anything else sets it.
+fn read_nullable_name(raw: &IniSection, key: &str) -> Option<NullableName> {
     let name = raw.read_name(key, 0x800)?;
-    if name.eq_ignore_ascii_case("<default>")
-        || crate::rules::ini_parser::is_native_none_type_name(name)
-    {
-        Some(None)
+    if name.eq_ignore_ascii_case("<default>") {
+        Some(NullableName::Default)
+    } else if crate::rules::ini_parser::is_native_none_type_name(name) {
+        Some(NullableName::Cleared)
     } else {
-        Some(Some(name.to_owned()))
+        Some(NullableName::Value(name.to_owned()))
     }
 }

@@ -293,7 +293,8 @@ pub(super) fn launch(
                 sim.object_placement_scope_depth(),
                 &sim.substrate.occupancy,
                 &sim.substrate.raw_cell_occupation,
-                &sim.substrate.entities, &sim.substrate.slave_managers,
+                &sim.substrate.entities,
+                &sim.substrate.slave_managers,
                 &sim.interner,
                 &sim.terrain_objects,
                 &sim.session,
@@ -352,7 +353,8 @@ fn can_enter(
         object_placement_scope_depth,
         occupancy,
         raw_occupation,
-        entities, slave_managers,
+        entities,
+        slave_managers,
         interner,
         terrain_objects,
         session,
@@ -415,7 +417,8 @@ pub(crate) fn create_with_drop_pod(
         object_placement_scope.depth(),
         &substrate.occupancy,
         &substrate.raw_cell_occupation,
-        &substrate.entities, &substrate.slave_managers,
+        &substrate.entities,
+        &substrate.slave_managers,
         interner,
         terrain_objects,
         session,
@@ -517,6 +520,36 @@ fn entry_run(height: i32, angle: crate::util::native_x87::NativeF64Bits) -> Opti
     X::div(X::load_i32(height), tangent).ok()
 }
 
+/// `Move_To`'s entry point and OutOfMap flag. Stock gamemd (`0x004B60F8`)
+/// tests the entry point after adding `height / tan(angle)`; Phobos' hook
+/// (`0x4B607D`) tests the landing coordinate first. `phobos` selects between
+/// the two, so stock and Ares keep their native edge behavior.
+pub(crate) fn drop_pod_entry(
+    destination: DriveCoord,
+    height: i32,
+    angle: crate::util::native_x87::NativeF64Bits,
+    phobos: bool,
+    bounds: Option<PlayfieldBounds>,
+    terrain: Option<&ResolvedTerrainGrid>,
+) -> Option<(DriveCoord, bool)> {
+    let run = entry_run(height, angle)?;
+    let mut start = DriveCoord {
+        x: X::ftol_i32_low_masked(X::add(run, X::load_i32(destination.x))),
+        y: destination.y,
+        z: destination.z.wrapping_add(height),
+    };
+    let check = if phobos {
+        (destination.x, destination.y, destination.z)
+    } else {
+        (start.x, start.y, start.z)
+    };
+    let out_of_map = !crate::sim::cell_rect::cell_is_in_playfield_leptons(check, bounds, terrain);
+    if out_of_map {
+        start.x = X::ftol_i32_low_masked(X::sub(X::load_i32(destination.x), run));
+    }
+    Some((start, out_of_map))
+}
+
 /// AnimTypeClass::Find's answer for `name` (case-insensitive) is a type.
 fn anim_type_exists(rules: &RuleSet, name: &str) -> bool {
     (0..)
@@ -572,8 +605,9 @@ impl Simulation {
     /// `id`. Only the first call acts: the destination is `to` on its ground
     /// (`0x00578080`), and the Foot enters `DropPodHeight=` above it, run
     /// back along `DropPodAngle=` toward +X, or toward -X with OutOfMap when
-    /// that point is outside the playfield (`0x005785F0`). The Foot is put
-    /// there and Unlimbo'd (vt+0xD8, facing 0x80); a refused Unlimbo is
+    /// that point is outside the playfield (`0x005785F0`; Phobos tests the
+    /// landing point instead). The Foot is put there and Unlimbo'd
+    /// (vt+0xD8, facing 0x80); a refused Unlimbo is
     /// tried once more and does nothing else. A placed Foot is put there
     /// again, snaps its body to 0x8000 (`0x004C9300`) and shows
     /// `AtmosphereEntry=`, which Ares 1005C870 (hook 0x4B619F) skips when it
@@ -614,22 +648,17 @@ impl Simulation {
             .unwrap_or(0)
         });
         let destination = DriveCoord { z: ground, ..to };
-        let Some(run) = entry_run(drop_pod.height, drop_pod.angle) else {
-            return;
-        };
-        let mut start = DriveCoord {
-            x: X::ftol_i32_low_masked(X::add(run, X::load_i32(destination.x))),
-            y: destination.y,
-            z: destination.z.wrapping_add(drop_pod.height),
-        };
-        let out_of_map = !crate::sim::cell_rect::cell_is_in_playfield_leptons(
-            (start.x, start.y, start.z),
+        let phobos_pod = rules.phobos() && rules.object(&type_id).is_some();
+        let Some((start, out_of_map)) = drop_pod_entry(
+            destination,
+            drop_pod.height,
+            drop_pod.angle,
+            phobos_pod,
             self.playfield_bounds(),
             self.map.resolved_terrain.as_ref(),
-        );
-        if out_of_map {
-            start.x = X::ftol_i32_low_masked(X::sub(X::load_i32(destination.x), run));
-        }
+        ) else {
+            return;
+        };
         if let Some(pod) = self
             .substrate
             .entities

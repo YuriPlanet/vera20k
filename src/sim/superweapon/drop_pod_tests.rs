@@ -4,6 +4,7 @@
 use super::*;
 use crate::rules::ini_parser::IniFile;
 use crate::rules::native_processing::RulesLayerStack;
+use crate::sim::components::DriveCoord;
 use crate::sim::house_state::HouseState;
 use crate::sim::world::intern_rule_type_ids;
 
@@ -184,6 +185,73 @@ fn drop_pod_type_overrides_resolve_over_the_globals() {
     assert_eq!(object.phobos_drop_pod().air_image(), Some("PODCUSTOM"));
     assert_eq!(resolved.weapon, None);
     assert!(resolved.weapon_hit_land_only);
+}
+
+/// `<default>` resets a nullable key to the Ares/stock global; only `none`
+/// clears it. A single `Some(None)` for both would suppress `POD`, the
+/// global trailer/puff and `AtmosphereEntry` instead of falling back.
+#[test]
+fn drop_pod_defaults_fall_back_to_the_globals() {
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    let rules = rules_with_art(
+        "[General]\nDropPodTrailer=PodTrail\n\
+         [AudioVisual]\nDropPodPuff=PodPuff\nAtmosphereEntry=PodEntry\n\
+         [Animations]\n0=PodTrail\n1=PodPuff\n2=PodEntry\n\
+         [MTNK]\nDropPod.AirImage=<default>\nDropPod.Puff=<default>\n\
+         DropPod.Trailer=<default>\nDropPod.AtmosphereEntry=<default>\n",
+        "[PodTrail]\nRate=450\nLoopCount=1\n\
+         [PodPuff]\nRate=450\nLoopCount=1\n\
+         [PodEntry]\nRate=450\nLoopCount=1\n",
+    );
+    let object = rules.object("MTNK").expect("the dropped type");
+    let resolved = object.phobos_drop_pod().resolve(rules.ares_drop_pod());
+    assert_eq!(object.phobos_drop_pod().air_image(), Some("POD"));
+    assert_eq!(resolved.puff, Some("PodPuff"));
+    assert_eq!(resolved.trailer, Some(Some("PodTrail")));
+    assert_eq!(resolved.atmosphere_entry, Some("PodEntry"));
+}
+
+/// Phobos' Move_To tests the landing cell, so a near-edge landing whose +X
+/// entry point leaves the playfield stays a normal entry. Stock gamemd tests
+/// the entry point instead and marks the same pod OutOfMap; both answers are
+/// covered here so the Phobos branch does not leak into stock play.
+#[test]
+fn drop_pod_entry_uses_the_landing_cell_for_out_of_map() {
+    let rules = rules("");
+    let sim = world(&rules);
+    let landing = DriveCoord {
+        x: 31 * 256 + 128,
+        y: 16 * 256 + 128,
+        z: 0,
+    };
+    let angle = crate::util::native_x87::NativeF64Bits::from_bits(0.4_f64.to_bits());
+    let (start, out_of_map) = super::drop_pod::drop_pod_entry(
+        landing,
+        100_000,
+        angle,
+        true,
+        sim.playfield_bounds(),
+        sim.resolved_terrain(),
+    )
+    .expect("a 0.4 radian entry has a run");
+    assert!(!out_of_map);
+    assert!(
+        start.x > landing.x,
+        "entry {} should stay on the +X side of landing {}",
+        start.x,
+        landing.x
+    );
+    let (stock_start, stock_out_of_map) = super::drop_pod::drop_pod_entry(
+        landing,
+        100_000,
+        angle,
+        false,
+        sim.playfield_bounds(),
+        sim.resolved_terrain(),
+    )
+    .expect("a 0.4 radian entry has a run");
+    assert!(stock_out_of_map);
+    assert!(stock_start.x < landing.x);
 }
 
 /// `DropPod.AirImage=none` is an explicit clear, distinct from the unset

@@ -12,7 +12,7 @@ support:
 
 Every VERA20K build contains this Phobos feature. A game's rules, mode or map turns the Phobos switch on with one of these keys or with `[General] Phobos=yes`; with stock data the switch stays off and the Ares/stock drop-pod globals alone decide the flight.
 
-Ares `Type=DropPod` superweapons drop infantry in a pod. A non-Building TechnoType can override the pod's flight, landing, weapon and look; an absent key keeps the Ares/stock global, and a clearing token removes the type's own value.
+Ares `Type=DropPod` superweapons drop infantry in a pod. A non-Building TechnoType can override the pod's flight, landing, weapon and look; an absent key keeps the previous layer and ultimately the Ares/stock global, `<default>` resets the type's value so the global applies, and `none` clears the type's own value.
 
 ```ini
 [InfantryTypes]
@@ -31,7 +31,7 @@ DropPod.Weapon.HitLandOnly=yes
 - `[TechnoType] DropPod.Angle=` (double, default `[General] DropPodAngle=`): the descending angle in radians. The entry point is `height / tan(angle)` cells to the side of the landing cell.
 - `[TechnoType] DropPod.AtmosphereEntry=` (Animation, default `[AudioVisual] AtmosphereEntry=`): the entry animation at the pod's starting coordinate. `none` clears it.
 - `[TechnoType] DropPod.GroundAnim=` (Animation list): the landing animation. Item 0 is the normal landing, item 1 the out-of-map landing; a one-item list uses item 0 for both. An empty read leaves the previous list unchanged, as Phobos does. Default: `[General] DropPod=`.
-- `[TechnoType] DropPod.AirImage=` (SHP, default `POD`): the image an Infantry draws while the pod carries it. `none` draws no body. Only Infantry use it: the pod is the infantry's replaced body draw, as in Phobos.
+- `[TechnoType] DropPod.AirImage=` (SHP, default `POD`): the image an Infantry draws while the pod carries it. `none` draws no body; `<default>` uses `POD`. Only Infantry use it: the pod is the infantry's replaced body draw, as in Phobos.
 - `[TechnoType] DropPod.Height=` (integer, default `[General] DropPodHeight=`): the entry height in leptons.
 - `[TechnoType] DropPod.Puff=` (Animation, default `[AudioVisual] DropPodPuff=`): the landing puff.
 - `[TechnoType] DropPod.Speed=` (integer, default `[General] DropPodSpeed=`): the descent speed. The effective speed is at least `height / 10 + 2`, so a small value cannot stall the pod.
@@ -48,7 +48,7 @@ The Phobos switch stays off unless a game authors one of these keys, `[General] 
 - Keys: Phobos `DroppodTypeClass::LoadFromINI` (`src/New/Type/Affiliated/DroppodTypeClass.cpp`) reads `DropPod.Angle`, `AtmosphereEntry`, `GroundAnim`, `AirImage`, `Height`, `Puff`, `Speed`, `Trailer`, `Trailer.SpawnDelay`, `Trailer.Attached`, `Weapon` and `Weapon.HitLandOnly`, in that order. A non-Building `TechnoTypeExt::LoadFromINI` creates the type; a Building resets it.
 - Defaults: `DroppodTypeClass.h` gives `Trailer_SpawnDelay = 6`, `Trailer_Attached = false` and `Weapon_HitLandOnly = false`; every other field is a `Nullable` that falls back through `Get` to the named stock/Ares global.
 - Flight: `DEFINE_HOOK(0x4B5B70, DroppodLocomotionClass_ILoco_Process, 0x5)` computes the angle, `max(Speed, height / 10 + 2)`, the trailer at `timeSinceCreation % delay == 1`, and the strafe at `timeSinceCreation % max(ROF, 3) == 1`.
-- Move_To: `DEFINE_HOOK(0x4B607D, DroppodLocomotionClass_ILoco_MoveTo, 0x8)` sets the out-of-map flag from the destination, moves the entry point by `height / tan(angle)`, unlimbos south and creates `AtmosphereEntry` at that entry point.
+- Move_To: `DEFINE_HOOK(0x4B607D, DroppodLocomotionClass_ILoco_MoveTo, 0x8)` sets the out-of-map flag from the destination (stock tests the offset entry point), moves the entry point by `height / tan(angle)`, unlimbos south and creates `AtmosphereEntry` at that entry point.
 - Landing: the same Process hook spawns `Puff` and `GroundAnim[OutOfMap]`, calls `WeaponTypeExt::DetonateAt` for `HitLandOnly`, erases `LaserTrail` entries with `DroppodOnly`, then marks down and scatters.
 - Draw: `DEFINE_HOOK(0x519168, InfantryClass_Draw_Droppod, 0x5)` replaces the drawn SHP with `AirImage.Get([General] PodImage)`, the stock `POD.SHP`.
 - Sources: `src/New/Type/Affiliated/DroppodTypeClass.cpp`, `DroppodTypeClass.h` and `src/Ext/TechnoType/Body.cpp`.

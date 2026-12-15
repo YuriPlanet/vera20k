@@ -116,8 +116,10 @@ pub struct DropPodFlight {
     destination: Option<[i32; 3]>,
     out_of_map: bool,
     /// The frame the pod locomotor began carrying the Foot. Phobos's Process
-    /// (`0x4B5B70`) counts from `ParalysisTimer.StartTime`; VERA records the
-    /// same instant here.
+    /// (`0x4B5B70`) counts from `ParalysisTimer.StartTime`; FootClass's
+    /// constructor (`0x004D33F6`) writes that field from the current frame,
+    /// and CreateWithDroppod constructs the Foot immediately before the first
+    /// Move_To, so VERA records the construction frame here.
     #[serde(default)]
     start_frame: u32,
 }

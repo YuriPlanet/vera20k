@@ -12,7 +12,7 @@ support:
 
 Jeder VERA20K-Build enthält diese Phobos-Funktion. Regeln, Modus oder Karte schalten Phobos mit einem dieser Schlüssel oder mit `[General] Phobos=yes` ein; mit Retail-Daten bleibt der Schalter aus, und nur die Ares-/Stock-Globals bestimmen den Flug.
 
-Ares' `Type=DropPod`-Superwaffe setzt Infanterie in einer Kapsel ab. Ein Nicht-Building-`TechnoType` kann Flug, Landung, Waffe und Aussehen der Kapsel überschreiben; ein fehlender Schlüssel erbt den Ares-/Stock-Globalwert, ein Löschtoken entfernt den eigenen Wert.
+Ares' `Type=DropPod`-Superwaffe setzt Infanterie in einer Kapsel ab. Ein Nicht-Building-`TechnoType` kann Flug, Landung, Waffe und Aussehen der Kapsel überschreiben; ein fehlender Schlüssel erbt die vorige Ebene und letztlich den Ares-/Stock-Globalwert, `<default>` setzt den Typwert auf den Globalwert zurück, und `none` löscht den eigenen Wert.
 
 ```ini
 [InfantryTypes]
@@ -31,7 +31,7 @@ DropPod.Weapon.HitLandOnly=yes
 - `[TechnoType] DropPod.Angle=` (double, Vorgabe `[General] DropPodAngle=`): der Sinkwinkel im Bogenmaß. Der Eintrittspunkt liegt `height / tan(angle)` seitlich der Landezelle.
 - `[TechnoType] DropPod.AtmosphereEntry=` (Animation, Vorgabe `[AudioVisual] AtmosphereEntry=`): die Eintrittsanimation an der Startkoordinate. `none` löscht sie.
 - `[TechnoType] DropPod.GroundAnim=` (Animation-Liste): die Landeanimation. Eintrag 0 gilt für die normale, Eintrag 1 für die Out-of-Map-Landung; eine Ein-Eintrag-Liste nutzt Eintrag 0 für beide. Eine leere Liste lässt den vorherigen Wert stehen, wie bei Phobos. Vorgabe: `[General] DropPod=`.
-- `[TechnoType] DropPod.AirImage=` (SHP, Vorgabe `POD`): das Bild, das eine Infanterie während des Kapselflugs zeichnet. `none` zeichnet keinen Körper. Nur Infanterie nutzt es: Die Kapsel ersetzt den Körper wie bei Phobos.
+- `[TechnoType] DropPod.AirImage=` (SHP, Vorgabe `POD`): das Bild, das eine Infanterie während des Kapselflugs zeichnet. `none` zeichnet keinen Körper, `<default>` nutzt `POD`. Nur Infanterie nutzt es: Die Kapsel ersetzt den Körper wie bei Phobos.
 - `[TechnoType] DropPod.Height=` (integer, Vorgabe `[General] DropPodHeight=`): die Eintrittshöhe in Leptons.
 - `[TechnoType] DropPod.Puff=` (Animation, Vorgabe `[AudioVisual] DropPodPuff=`): die Landestaubanimation.
 - `[TechnoType] DropPod.Speed=` (integer, Vorgabe `[General] DropPodSpeed=`): die Sinkgeschwindigkeit. Die wirksame Geschwindigkeit ist mindestens `height / 10 + 2`, damit ein kleiner Wert die Kapsel nicht anhält.
@@ -48,7 +48,7 @@ Der Phobos-Schalter bleibt aus, solange kein Spiel einen dieser Schlüssel, `[Ge
 - Schlüssel: Phobos `DroppodTypeClass::LoadFromINI` (`src/New/Type/Affiliated/DroppodTypeClass.cpp`) liest `DropPod.Angle`, `AtmosphereEntry`, `GroundAnim`, `AirImage`, `Height`, `Puff`, `Speed`, `Trailer`, `Trailer.SpawnDelay`, `Trailer.Attached`, `Weapon` und `Weapon.HitLandOnly` in dieser Reihenfolge. Ein Nicht-Building-`TechnoTypeExt::LoadFromINI` erzeugt den Typ; ein Building setzt ihn zurück.
 - Vorgaben: `DroppodTypeClass.h` setzt `Trailer_SpawnDelay = 6`, `Trailer_Attached = false` und `Weapon_HitLandOnly = false`; alle anderen Felder sind `Nullable` und fallen über `Get` auf den genannten Stock-/Ares-Globalwert zurück.
 - Flug: `DEFINE_HOOK(0x4B5B70, DroppodLocomotionClass_ILoco_Process, 0x5)` berechnet Winkel, `max(Speed, height / 10 + 2)`, die Spur bei `timeSinceCreation % delay == 1` und den Beschuss bei `timeSinceCreation % max(ROF, 3) == 1`.
-- Move_To: `DEFINE_HOOK(0x4B607D, DroppodLocomotionClass_ILoco_MoveTo, 0x8)` setzt das Out-of-Map-Flag aus dem Ziel, verschiebt den Eintrittspunkt um `height / tan(angle)`, unlimbot nach Süden und erzeugt `AtmosphereEntry` an diesem Punkt.
+- Move_To: `DEFINE_HOOK(0x4B607D, DroppodLocomotionClass_ILoco_MoveTo, 0x8)` setzt das Out-of-Map-Flag aus dem Ziel (Stock prüft den verschobenen Eintrittspunkt), verschiebt den Eintrittspunkt um `height / tan(angle)`, unlimbot nach Süden und erzeugt `AtmosphereEntry` an diesem Punkt.
 - Landung: Derselbe Process-Hook erzeugt `Puff` und `GroundAnim[OutOfMap]`, ruft bei `HitLandOnly` `WeaponTypeExt::DetonateAt` auf, entfernt `LaserTrail`-Einträge mit `DroppodOnly` und markiert danach herunter und streut.
 - Zeichnen: `DEFINE_HOOK(0x519168, InfantryClass_Draw_Droppod, 0x5)` ersetzt das gezeichnete SHP durch `AirImage.Get([General] PodImage)`, also das Stock-`POD.SHP`.
 - Quellen: `src/New/Type/Affiliated/DroppodTypeClass.cpp`, `DroppodTypeClass.h` und `src/Ext/TechnoType/Body.cpp`.

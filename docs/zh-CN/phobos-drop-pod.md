@@ -12,7 +12,7 @@ support:
 
 所有 VERA20K 构建都包含这个 Phobos 功能。规则、模式或地图写出其中任意一个键，或写出 `[General] Phobos=yes`，本局就会启用 Phobos；零售数据不含这些键，因此仍只按 Ares/原版的全局空降仓设置运行。
 
-Ares 的 `Type=DropPod` 超武会用空降仓投送步兵。非建筑 `TechnoType` 可以覆盖空降仓的飞行、落地、武器和外观；未写的键沿用 Ares/原版全局值，清空标记则清除该类型自己的值。
+Ares 的 `Type=DropPod` 超武会用空降仓投送步兵。非建筑 `TechnoType` 可以覆盖空降仓的飞行、落地、武器和外观；未写的键沿用上一层并最终回退到 Ares/原版全局值，`<default>` 重置该类型的值以使用全局值，`none` 清除该类型自己的值。
 
 ```ini
 [InfantryTypes]
@@ -31,7 +31,7 @@ DropPod.Weapon.HitLandOnly=yes
 - `[TechnoType] DropPod.Angle=`（double，默认 `[General] DropPodAngle=`）：下降角度，单位为弧度。入场点在落点侧面 `height / tan(angle)` 处。
 - `[TechnoType] DropPod.AtmosphereEntry=`（Animation，默认 `[AudioVisual] AtmosphereEntry=`）：空降仓起始坐标处的入场动画。`none` 清除。
 - `[TechnoType] DropPod.GroundAnim=`（Animation 列表）：落地动画。第 0 项用于正常落地，第 1 项用于出界落地；只写一项时两项都用第 0 项。读到空列表时保留上一次的值，与 Phobos 一致。默认取 `[General] DropPod=`。
-- `[TechnoType] DropPod.AirImage=`（SHP，默认 `POD`）：空降仓载着步兵时步兵绘制的图像。`none` 表示不绘制本体。只有步兵类型有效：空降仓本质上替换了步兵的本体绘制，这一点与 Phobos 相同。
+- `[TechnoType] DropPod.AirImage=`（SHP，默认 `POD`）：空降仓载着步兵时步兵绘制的图像。`none` 表示不绘制本体，`<default>` 使用 `POD`。只有步兵类型有效：空降仓本质上替换了步兵的本体绘制，这一点与 Phobos 相同。
 - `[TechnoType] DropPod.Height=`（整数，默认 `[General] DropPodHeight=`）：入场高度，单位为 leptons。
 - `[TechnoType] DropPod.Puff=`（Animation，默认 `[AudioVisual] DropPodPuff=`）：落地烟尘动画。
 - `[TechnoType] DropPod.Speed=`（整数，默认 `[General] DropPodSpeed=`）：下降速度。实际速度至少为 `height / 10 + 2`，因此过小的值不会让空降仓停住。
@@ -48,7 +48,7 @@ DropPod.Weapon.HitLandOnly=yes
 - 键读取：Phobos `DroppodTypeClass::LoadFromINI`（`src/New/Type/Affiliated/DroppodTypeClass.cpp`）按顺序读取 `DropPod.Angle`、`AtmosphereEntry`、`GroundAnim`、`AirImage`、`Height`、`Puff`、`Speed`、`Trailer`、`Trailer.SpawnDelay`、`Trailer.Attached`、`Weapon` 和 `Weapon.HitLandOnly`。非建筑 `TechnoTypeExt::LoadFromINI` 创建该类型；建筑会重置它。
 - 默认值：`DroppodTypeClass.h` 中 `Trailer_SpawnDelay = 6`、`Trailer_Attached = false`、`Weapon_HitLandOnly = false`；其余字段都是 `Nullable`，通过 `Get` 回退到对应的原版/Ares 全局值。
 - 飞行：`DEFINE_HOOK(0x4B5B70, DroppodLocomotionClass_ILoco_Process, 0x5)` 计算角度、`max(Speed, height / 10 + 2)`，在 `timeSinceCreation % delay == 1` 生成尾迹，在 `timeSinceCreation % max(ROF, 3) == 1` 扫射。
-- Move_To：`DEFINE_HOOK(0x4B607D, DroppodLocomotionClass_ILoco_MoveTo, 0x8)` 先按落点设置出界标志，再把入场点移动 `height / tan(angle)`，以朝南方向 Unlimbo，并在该入场点创建 `AtmosphereEntry`。
+- Move_To：`DEFINE_HOOK(0x4B607D, DroppodLocomotionClass_ILoco_MoveTo, 0x8)` 先按落点设置出界标志（原版按偏移后的入场点判定），再把入场点移动 `height / tan(angle)`，以朝南方向 Unlimbo，并在该入场点创建 `AtmosphereEntry`。
 - 落地：同一个 Process hook 生成 `Puff` 与 `GroundAnim[OutOfMap]`，`HitLandOnly` 时调用 `WeaponTypeExt::DetonateAt`，删除 `DroppodOnly` 的 `LaserTrail`，然后 Mark(DOWN) 并散开。
 - 绘制：`DEFINE_HOOK(0x519168, InfantryClass_Draw_Droppod, 0x5)` 把绘制 SHP 换成 `AirImage.Get([General] PodImage)`，即原版 `POD.SHP`。
 - 源码：`src/New/Type/Affiliated/DroppodTypeClass.cpp`、`DroppodTypeClass.h` 和 `src/Ext/TechnoType/Body.cpp`。
