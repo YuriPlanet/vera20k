@@ -609,17 +609,23 @@ type MemberTeams = PagedIndex<u64>;
 struct DerivedTeams {
     stamp: Option<(u64, u64)>,
     action3: Vec<(u64, i32)>,
+    action3_index: PagedIndex<i32>,
     unlatched: Vec<u64>,
-    /// Team write generation at which `unlatched_infantry` and
-    /// `unlatched_infantry_members` were last synced against live categories.
+    unlatched_index: PagedIndex<()>,
+    /// Cached `(script_writes, any_script_has_action3)` so worlds with no
+    /// MoveToWaypoint (action 3) script skip per-team script lookups.
+    any_script_action3: Option<(u64, bool)>,
+    /// Team derived-write generation at which `unlatched_infantry_index` was
+    /// last synced against live categories.
     infantry_stamp: Option<u64>,
-    /// Sorted team ids in `unlatched` that currently hold at least one
-    /// infantry member.
-    unlatched_infantry: Vec<u64>,
-    /// Sorted entity ids of infantry members belonging to `unlatched_infantry`
-    /// teams, so hot infantry checks avoid both `PagedIndex` lookups and
-    /// unlatched vehicle-only teams.
-    unlatched_infantry_members: Vec<u64>,
+    /// Team IDs changed since the last infantry sync, forwarded across
+    /// `sync_action3_cache` so `sync_unlatched_infantry` stays incremental.
+    infantry_pending: Vec<u64>,
+    /// Whether `sync_unlatched_infantry` must rebuild from `unlatched`.
+    infantry_needs_rebuild: bool,
+    /// O(1) set of team IDs in `unlatched` that hold at least one infantry
+    /// member.
+    unlatched_infantry_index: PagedIndex<()>,
     /// Scratch for the ids of the teams changed since the last sync.
     changed: Vec<u64>,
 }
@@ -632,6 +638,28 @@ impl Clone for DerivedTeams {
 }
 
 impl DerivedTeams {
+    /// Threshold beyond which incremental `Vec` updates to `unlatched` fall
+    /// back to a single linear pass over the live teams.
+    const UNLATCHED_REBUILD_FLIPS: usize = 32;
+
+    /// Whether any registered script contains action 3, cached per
+    /// `definitions.script_writes()`.
+    fn has_any_action3_script(&mut self, definitions: &TeamDefinitions) -> bool {
+        let script_writes = definitions.script_writes();
+        if let Some((cached_writes, has_any)) = self.any_script_action3
+            && cached_writes == script_writes
+        {
+            return has_any;
+        }
+        let has_any = definitions.script_order().iter().any(|&id| {
+            definitions
+                .script(id)
+                .is_some_and(|script| script.actions.iter().any(|action| action.action_id == 3))
+        });
+        self.any_script_action3 = Some((script_writes, has_any));
+        has_any
+    }
+
     /// The waypoint of `team`'s current action while it is formed and on
     /// action 3.
     fn action3_waypoint(definitions: &TeamDefinitions, team: &TeamScriptState) -> Option<i32> {
@@ -645,119 +673,128 @@ impl DerivedTeams {
 
     /// Read every team again.
     fn rebuild(&mut self, teams: &TeamArray, definitions: &TeamDefinitions) {
+        let has_action3 = self.has_any_action3_script(definitions);
         self.action3.clear();
+        self.action3_index.clear();
         self.unlatched.clear();
+        self.unlatched_index.clear();
         for (&id, team) in teams.iter() {
-            if let Some(waypoint) = Self::action3_waypoint(definitions, team) {
+            if has_action3 && let Some(waypoint) = Self::action3_waypoint(definitions, team) {
                 self.action3.push((id, waypoint));
+                self.action3_index.insert(id, waypoint);
             }
             if !team.leaving_map {
                 self.unlatched.push(id);
+                self.unlatched_index.insert(id, ());
             }
         }
     }
 
-    /// Read team `id` again; a team that is gone leaves both tables.
-    fn refresh(&mut self, teams: &TeamArray, definitions: &TeamDefinitions, id: u64) {
-        let team = teams.get(&id);
-        let waypoint = team.and_then(|team| Self::action3_waypoint(definitions, team));
-        match (
-            self.action3.binary_search_by_key(&id, |&(team, _)| team),
-            waypoint,
-        ) {
-            (Ok(at), Some(waypoint)) => self.action3[at].1 = waypoint,
-            (Ok(at), None) => {
-                self.action3.remove(at);
-            }
-            (Err(at), Some(waypoint)) => self.action3.insert(at, (id, waypoint)),
-            (Err(_), None) => {}
+    /// Incrementally refresh the listed changed team IDs.
+    fn refresh_changed(&mut self, teams: &TeamArray, definitions: &TeamDefinitions, changed: &[u64]) {
+        let has_action3 = self.has_any_action3_script(definitions);
+        if !has_action3 && !self.action3.is_empty() {
+            self.action3.clear();
+            self.action3_index.clear();
         }
-        let unlatched = team.is_some_and(|team| !team.leaving_map);
-        match (self.unlatched.binary_search(&id), unlatched) {
-            (Ok(at), false) => {
-                self.unlatched.remove(at);
+        let mut unlatched_flips = 0usize;
+        for &id in changed {
+            let team = teams.get(&id);
+            if has_action3 {
+                let waypoint = team.and_then(|team| Self::action3_waypoint(definitions, team));
+                if self.action3_index.get(&id).copied() != waypoint {
+                    match (
+                        self.action3.binary_search_by_key(&id, |&(team, _)| team),
+                        waypoint,
+                    ) {
+                        (Ok(at), Some(waypoint)) => {
+                            self.action3[at].1 = waypoint;
+                            self.action3_index.insert(id, waypoint);
+                        }
+                        (Ok(at), None) => {
+                            self.action3.remove(at);
+                            self.action3_index.remove(&id);
+                        }
+                        (Err(at), Some(waypoint)) => {
+                            self.action3.insert(at, (id, waypoint));
+                            self.action3_index.insert(id, waypoint);
+                        }
+                        (Err(_), None) => {}
+                    }
+                }
             }
-            (Err(at), true) => self.unlatched.insert(at, id),
-            _ => {}
+            let now_unlatched = team.is_some_and(|team| !team.leaving_map);
+            let was_unlatched = self.unlatched_index.contains_key(&id);
+            if was_unlatched != now_unlatched {
+                if now_unlatched {
+                    self.unlatched_index.insert(id, ());
+                } else {
+                    self.unlatched_index.remove(&id);
+                }
+                unlatched_flips += 1;
+                if unlatched_flips <= Self::UNLATCHED_REBUILD_FLIPS {
+                    match (self.unlatched.binary_search(&id), now_unlatched) {
+                        (Ok(at), false) => {
+                            self.unlatched.remove(at);
+                        }
+                        (Err(at), true) => self.unlatched.insert(at, id),
+                        _ => {}
+                    }
+                }
+            }
+        }
+        if unlatched_flips > Self::UNLATCHED_REBUILD_FLIPS {
+            self.unlatched.clear();
+            for (&id, team) in teams.iter() {
+                if !team.leaving_map {
+                    self.unlatched.push(id);
+                }
+            }
         }
     }
 
-    /// Rebuild the infantry-only unlatched tables from `self.unlatched`.
+    /// Rebuild the infantry-only unlatched team index from `self.unlatched`.
     fn rebuild_unlatched_infantry(
         &mut self,
         teams: &TeamArray,
         is_infantry: &impl Fn(u64) -> bool,
     ) {
-        self.unlatched_infantry.clear();
-        self.unlatched_infantry_members.clear();
+        self.unlatched_infantry_index.clear();
         for &id in &self.unlatched {
             let Some(team) = teams.get(&id) else {
                 continue;
             };
-            let mut has_infantry = false;
-            for member in &team.members {
-                if is_infantry(member.id) {
-                    has_infantry = true;
-                    self.unlatched_infantry_members.push(member.id);
-                }
-            }
-            if has_infantry {
-                self.unlatched_infantry.push(id);
+            if team.members.iter().any(|member| is_infantry(member.id)) {
+                self.unlatched_infantry_index.insert(id, ());
             }
         }
-        self.unlatched_infantry_members.sort_unstable();
     }
 
-    /// Incrementally refresh team `id` in `unlatched_infantry`, returning
-    /// whether the infantry-member set may have changed.
+    /// Incrementally refresh team `id` in `unlatched_infantry_index`.
     fn refresh_unlatched_infantry_team(
         &mut self,
         teams: &TeamArray,
         id: u64,
         is_infantry: &impl Fn(u64) -> bool,
-    ) -> bool {
+    ) {
         let now_has_infantry = teams.get(&id).is_some_and(|team| {
             !team.leaving_map && team.members.iter().any(|member| is_infantry(member.id))
         });
-        match (self.unlatched_infantry.binary_search(&id), now_has_infantry) {
-            (Ok(at), false) => {
-                self.unlatched_infantry.remove(at);
-                true
-            }
-            (Err(at), true) => {
-                self.unlatched_infantry.insert(at, id);
-                true
-            }
-            (Ok(_), true) => true,
-            (Err(_), false) => false,
+        if now_has_infantry {
+            self.unlatched_infantry_index.insert(id, ());
+        } else if self.unlatched_infantry_index.contains_key(&id) {
+            self.unlatched_infantry_index.remove(&id);
         }
-    }
-
-    /// Rebuild `unlatched_infantry_members` from `self.unlatched_infantry`.
-    fn rebuild_unlatched_infantry_members(
-        &mut self,
-        teams: &TeamArray,
-        is_infantry: &impl Fn(u64) -> bool,
-    ) {
-        self.unlatched_infantry_members.clear();
-        for &id in &self.unlatched_infantry {
-            let Some(team) = teams.get(&id) else {
-                continue;
-            };
-            for member in &team.members {
-                if is_infantry(member.id) {
-                    self.unlatched_infantry_members.push(member.id);
-                }
-            }
-        }
-        self.unlatched_infantry_members.sort_unstable();
     }
 
     /// Whether the tables hold what a read of every team finds.
     fn matches(&self, teams: &TeamArray, definitions: &TeamDefinitions) -> bool {
         let mut fresh = Self::default();
         fresh.rebuild(teams, definitions);
-        fresh.action3 == self.action3 && fresh.unlatched == self.unlatched
+        fresh.action3 == self.action3
+            && fresh.unlatched == self.unlatched
+            && self.action3_index.len() == self.action3.len()
+            && self.unlatched_index.len() == self.unlatched.len()
     }
 }
 
@@ -794,6 +831,8 @@ pub struct TeamScriptVm {
     /// per match instead of once per team per step. Empty between walks;
     /// saves and the state hash leave it out.
     member_ids: Vec<u64>,
+    /// Scratch for team IDs returned by pointer-expiry and detach queries.
+    naming_scratch: Vec<u64>,
     derived: DerivedTeams,
 }
 
@@ -832,7 +871,7 @@ impl TeamScriptVm {
     /// teams written, added or removed since, or every team after a load, a
     /// walk of every team for writing or a change of the scripts.
     pub(crate) fn sync_action3_cache(&mut self) {
-        let stamp = (self.teams.writes(), self.definitions.script_writes());
+        let stamp = (self.teams.derived_writes(), self.definitions.script_writes());
         if self.derived.stamp == Some(stamp) {
             return;
         }
@@ -843,19 +882,31 @@ impl TeamScriptVm {
             .stamp
             .is_some_and(|(_, scripts)| scripts == stamp.1);
         if listed && scripts_kept {
-            changed.sort_unstable();
-            changed.dedup();
-            for &id in &changed {
-                self.derived.refresh(&self.teams, &self.definitions, id);
+            if changed.len() > 1 {
+                changed.sort_unstable();
+                changed.dedup();
             }
+            self.derived
+                .refresh_changed(&self.teams, &self.definitions, &changed);
         } else {
             self.derived.rebuild(&self.teams, &self.definitions);
         }
+        if self.derived.infantry_stamp.is_some() && self.derived.infantry_stamp != Some(stamp.0) {
+            if listed && !self.derived.infantry_needs_rebuild {
+                let cap = self.teams.len() / 2 + 64;
+                if self.derived.infantry_pending.len() + changed.len() > cap {
+                    self.derived.infantry_needs_rebuild = true;
+                    self.derived.infantry_pending.clear();
+                } else {
+                    self.derived.infantry_pending.extend_from_slice(&changed);
+                }
+            } else {
+                self.derived.infantry_needs_rebuild = true;
+                self.derived.infantry_pending.clear();
+            }
+        }
         changed.clear();
         self.derived.changed = changed;
-        if self.derived.infantry_stamp != Some(stamp.0) {
-            self.derived.infantry_stamp = None;
-        }
         self.derived.stamp = Some(stamp);
         debug_assert!(
             !crate::sim::live_read_check_enabled()
@@ -865,7 +916,7 @@ impl TeamScriptVm {
     }
 
     /// Bring both the derived team tables and the infantry-filtered unlatched
-    /// member table up to the teams' writes using live entity categories.
+    /// team index up to the teams' writes using live entity categories.
     pub(crate) fn sync_unlatched_infantry(&mut self, entities: &crate::sim::entity_store::EntityStore) {
         self.sync_unlatched_infantry_with(|id| {
             entities
@@ -875,44 +926,52 @@ impl TeamScriptVm {
     }
 
     fn sync_unlatched_infantry_with(&mut self, is_infantry: impl Fn(u64) -> bool) {
-        let stamp = (self.teams.writes(), self.definitions.script_writes());
+        let stamp = (self.teams.derived_writes(), self.definitions.script_writes());
         if self.derived.stamp == Some(stamp) && self.derived.infantry_stamp == Some(stamp.0) {
             return;
         }
         let mut changed = std::mem::take(&mut self.derived.changed);
-        let listed = self.teams.take_changed(&mut changed);
-        let scripts_kept = self
-            .derived
-            .stamp
-            .is_some_and(|(_, scripts)| scripts == stamp.1);
         let base_current = self.derived.stamp == Some(stamp);
+        let mut listed = true;
         if !base_current {
+            listed = self.teams.take_changed(&mut changed);
+            let scripts_kept = self
+                .derived
+                .stamp
+                .is_some_and(|(_, scripts)| scripts == stamp.1);
             if listed && scripts_kept {
-                changed.sort_unstable();
-                changed.dedup();
-                for &id in &changed {
-                    self.derived.refresh(&self.teams, &self.definitions, id);
+                if changed.len() > 1 {
+                    changed.sort_unstable();
+                    changed.dedup();
                 }
+                self.derived
+                    .refresh_changed(&self.teams, &self.definitions, &changed);
             } else {
                 self.derived.rebuild(&self.teams, &self.definitions);
             }
             self.derived.stamp = Some(stamp);
         }
         if self.derived.infantry_stamp != Some(stamp.0) {
-            if listed && !base_current && self.derived.infantry_stamp.is_some() {
-                let mut members_dirty = false;
-                for &id in &changed {
-                    members_dirty |= self
-                        .derived
+            if listed && self.derived.infantry_stamp.is_some() && !self.derived.infantry_needs_rebuild
+            {
+                let mut pending = std::mem::take(&mut self.derived.infantry_pending);
+                for &id in &pending {
+                    self.derived
                         .refresh_unlatched_infantry_team(&self.teams, id, &is_infantry);
                 }
-                if members_dirty {
-                    self.derived
-                        .rebuild_unlatched_infantry_members(&self.teams, &is_infantry);
+                if !base_current {
+                    for &id in &changed {
+                        self.derived
+                            .refresh_unlatched_infantry_team(&self.teams, id, &is_infantry);
+                    }
                 }
+                pending.clear();
+                self.derived.infantry_pending = pending;
             } else {
                 self.derived
                     .rebuild_unlatched_infantry(&self.teams, &is_infantry);
+                self.derived.infantry_pending.clear();
+                self.derived.infantry_needs_rebuild = false;
             }
             self.derived.infantry_stamp = Some(stamp.0);
         }
@@ -929,7 +988,7 @@ impl TeamScriptVm {
     /// writes ([`Self::sync_action3_cache`]).
     #[inline]
     fn derived_current(&self) -> bool {
-        self.derived.stamp == Some((self.teams.writes(), self.definitions.script_writes()))
+        self.derived.stamp == Some((self.teams.derived_writes(), self.definitions.script_writes()))
     }
 
     /// Cached [`Self::team_step_waypoint`] for `member`'s team, avoiding map
@@ -941,11 +1000,7 @@ impl TeamScriptVm {
                 None
             } else {
                 let &team_id = self.member_team.get(&member)?;
-                self.derived
-                    .action3
-                    .binary_search_by_key(&team_id, |&(id, _)| id)
-                    .ok()
-                    .map(|idx| self.derived.action3[idx].1)
+                self.derived.action3_index.get(&team_id).copied()
             }
         } else {
             self.member_team
@@ -986,11 +1041,11 @@ impl TeamScriptVm {
     #[inline]
     pub(crate) fn member_team_unlatched(&self, entity_id: u64) -> bool {
         let unlatched = if self.derived_current() {
-            !self.derived.unlatched.is_empty()
+            !self.derived.unlatched_index.is_empty()
                 && self
                     .member_team
                     .get(&entity_id)
-                    .is_some_and(|team_id| self.derived.unlatched.binary_search(team_id).is_ok())
+                    .is_some_and(|team_id| self.derived.unlatched_index.contains_key(team_id))
         } else {
             self.member_team_leaving_map(entity_id) == Some(false)
         };
@@ -1007,8 +1062,8 @@ impl TeamScriptVm {
     /// when the infantry-filtered table has not been synced to the latest write.
     #[inline]
     pub(crate) fn has_any_unlatched_infantry_team(&self) -> bool {
-        if self.derived.infantry_stamp == Some(self.teams.writes()) {
-            !self.derived.unlatched_infantry_members.is_empty()
+        if self.derived.infantry_stamp == Some(self.teams.derived_writes()) {
+            !self.derived.unlatched_infantry_index.is_empty()
         } else {
             self.has_any_unlatched_leaving_map()
         }
@@ -1018,13 +1073,12 @@ impl TeamScriptVm {
     /// byte is clear, consulting the compact infantry-only table when synced.
     #[inline]
     pub(crate) fn infantry_team_unlatched(&self, entity_id: u64) -> bool {
-        let unlatched = if self.derived.infantry_stamp == Some(self.teams.writes()) {
-            !self.derived.unlatched_infantry_members.is_empty()
+        let unlatched = if self.derived.infantry_stamp == Some(self.teams.derived_writes()) {
+            !self.derived.unlatched_infantry_index.is_empty()
                 && self
-                    .derived
-                    .unlatched_infantry_members
-                    .binary_search(&entity_id)
-                    .is_ok()
+                    .member_team
+                    .get(&entity_id)
+                    .is_some_and(|team_id| self.derived.unlatched_infantry_index.contains_key(team_id))
         } else {
             self.member_team_unlatched(entity_id)
         };
@@ -1120,6 +1174,7 @@ impl TeamScriptVm {
             member_team: live.member_team,
             rejoin_team: live.rejoin_team,
             member_ids: Vec::new(),
+            naming_scratch: Vec::new(),
             derived: DerivedTeams::default(),
         })
     }
@@ -1421,10 +1476,10 @@ impl TeamScriptVm {
         let Some(team_id) = self.team_of(killer) else {
             return;
         };
-        let Some(team) = self.teams.get_mut(&team_id) else {
-            return;
-        };
-        if team.focus == Some(TeamTarget::Object(victim)) {
+        let should_mark = self.teams.get(&team_id).is_some_and(|team| {
+            team.focus == Some(TeamTarget::Object(victim)) && !team.phobos_last_kill_was_team_target
+        });
+        if should_mark && let Some(team) = self.teams.get_mut(&team_id) {
             team.phobos_last_kill_was_team_target = true;
         }
     }
@@ -1432,6 +1487,13 @@ impl TeamScriptVm {
     /// Consume Phobos' `LastKillWasTeamTarget`; the attack action tests it
     /// before its no-target/leader arms.
     pub(crate) fn take_phobos_last_kill_was_team_target(&mut self, team_id: u64) -> bool {
+        if !self
+            .teams
+            .get(&team_id)
+            .is_some_and(|team| team.phobos_last_kill_was_team_target)
+        {
+            return false;
+        }
         self.teams
             .get_mut(&team_id)
             .is_some_and(|team| std::mem::take(&mut team.phobos_last_kill_was_team_target))
@@ -1635,53 +1697,37 @@ impl TeamScriptVm {
         Some(member)
     }
 
-    /// gamemd.exe Detach70D554..70D57B walks the live Team roster after the Techno
-    /// sweep, clearing only matching +3C/+40. Unlike AssignMissionTarget
-    /// 6E9050, it issues no member orders and preserves zone/membership.
+    /// Clear matching mission-target and focus references across live teams
+    /// without issuing member orders or changing zone/membership.
     pub(crate) fn detach_target(
         &mut self,
         target: TeamTarget,
         terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
     ) {
-        //70D562/70D577 compare Cell pointers too: fixed-stride aliases and
-        //different requests for the shared Dummy identify the same allocation.
-        let matches = |held: TeamTarget| {
-            crate::sim::components::NavTargetRef::from(held.target_kind())
-                .same_pointer(target.target_kind().into(), terrain)
-        };
-        for team in self.teams.values_mut().rev() {
-            if team.mission_target.is_some_and(matches) {
-                team.mission_target = None;
-            }
-            if team.focus.is_some_and(matches) {
-                team.focus = None;
-            }
-        }
+        let mut scratch = std::mem::take(&mut self.naming_scratch);
+        self.teams.detach_target(target, terrain, &mut scratch);
+        scratch.clear();
+        self.naming_scratch = scratch;
     }
 
-    /// `TeamClass::PointerExpired @ 0x006EAE60` for every team, as the
-    /// pointer-expired broadcast (`0x007258D0`) reaches each through its
-    /// listener vector ([`TeamScriptState::forget`]). The team's own
-    /// update is the only reader of what it clears, so the teams' place in
-    /// the listener order does not matter. Answers whether any team named
-    /// `expired`.
-    ///
-    /// VERA-only: only the teams that name `expired` are visited, which
-    /// their index lists ([`TeamArray::naming`]); natively every other team
-    /// compares its five fields and changes nothing.
+    /// Notify teams that `expired` has left the simulation. Only teams that
+    /// reference `expired` are visited. Answers whether any team referenced it.
     pub(crate) fn pointer_expired(&mut self, expired: u64, all: bool) -> bool {
+        let mut naming = std::mem::take(&mut self.naming_scratch);
+        self.teams.naming_into(expired, all, &mut naming);
         let mut named = false;
-        for team_id in self.teams.naming(expired, all) {
-            let Some(team) = self.teams.get_mut(&team_id) else {
+        for &team_id in &naming {
+            let Some((team_named, left_list)) = self.teams.forget_expired(team_id, expired, all)
+            else {
                 continue;
             };
-            let (team_named, left_list) = team.forget(expired, all);
-            let id = team.id;
             named |= team_named;
-            if left_list && self.member_team.get(&expired) == Some(&id) {
+            if left_list && self.member_team.get(&expired) == Some(&team_id) {
                 self.member_team.remove(&expired);
             }
         }
+        naming.clear();
+        self.naming_scratch = naming;
         named
     }
 
@@ -2786,5 +2832,18 @@ mod tests {
         vm.sync_unlatched_infantry_with(is_infantry);
         assert!(vm.has_any_unlatched_infantry_team());
         assert!(vm.infantry_team_unlatched(200));
+
+        // Syncing action3 cache between mutations forwards pending team IDs
+        // to the infantry sync, and detaching a target preserves both caches.
+        vm.teams.get_mut(&infantry_team).unwrap().mission_target =
+            Some(TeamTarget::Object(999));
+        vm.sync_action3_cache();
+        vm.sync_unlatched_infantry_with(is_infantry);
+        assert!(vm.derived_current());
+        assert!(vm.has_any_unlatched_infantry_team());
+        vm.detach_target(TeamTarget::Object(999), None);
+        assert!(vm.derived_current());
+        assert_eq!(vm.team(infantry_team).unwrap().mission_target, None);
+        assert!(vm.has_any_unlatched_infantry_team());
     }
 }

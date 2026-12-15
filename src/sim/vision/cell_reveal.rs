@@ -855,7 +855,7 @@ impl OwnerVisibility {
     /// Whether every cell within `bounds` is interior under `native_cells`
     /// ([`Self::interior_index`]) and holds the frame its bits give
     /// ([`StaleFrames`]), checked row by row.
-    fn frames_current_within(
+    pub(super) fn frames_current_within(
         &self,
         bounds: CellBounds,
         native_cells: Option<&NativeCellQuery<'_>>,
@@ -1430,6 +1430,13 @@ impl FogState {
         ares: bool,
         native_cells: Option<&NativeCellQuery<'_>>,
     ) {
+        #[cfg(not(any(test, feature = "test-support", debug_assertions)))]
+        if !ares
+            && let Some(bounds) = super::sight_border_bounds(origin, radius, inner)
+            && self.by_owner.border_is_noop(viewer, bounds, native_cells)
+        {
+            return;
+        }
         let inputs = (origin, radius, inner, ares);
         if self.border_geometry.inputs != Some(inputs) {
             let walk = if ares {

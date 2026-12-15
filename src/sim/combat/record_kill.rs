@@ -619,6 +619,9 @@ impl crate::sim::world::Simulation {
                 .record_phobos_team_target_kill(credited, victim_id);
         }
         if matches!(source, KillSource::Techno(_))
+            && (self.trigger_runtime.object_tag(victim_id).is_some()
+                || self.trigger_runtime.has_any_module_listener()
+                || rules.ares())
             && self
                 .substrate
                 .entities
@@ -813,6 +816,12 @@ impl crate::sim::world::Simulation {
         source: KillSource,
         mut context: crate::sim::world::UninitContext<'_>,
     ) {
+        if self.trigger_runtime.object_tag(victim).is_none()
+            && !self.trigger_runtime.has_any_module_listener()
+            && !context.rules().ares()
+        {
+            return;
+        }
         if source.is_present() {
             for kind in [6, 4] {
                 if self.substrate.entities.is_object_alive(victim) {

@@ -48,6 +48,8 @@ pub use planes::Planes;
 mod reveal_viewers;
 pub(crate) use reveal_viewers::RevealViewers;
 mod shroud_knowledge;
+mod sight_sources;
+use sight_sources::SightSourceTable;
 pub use cell_reveal::SHROUD_EDGE_LUT;
 #[cfg(any(test, feature = "test-support"))]
 pub use cell_reveal::cell_reveal_fixture::{
@@ -837,7 +839,7 @@ pub struct FogState {
     /// The exe runs one such object for each client; the source cache is keyed
     /// by source and viewer, while `sight_admissions` separately tracks the
     /// map contribution accepted by that viewer's RevealArea house gate.
-    sight_sources: BTreeMap<(u64, InternedId), SightSource>,
+    sight_sources: SightSourceTable,
     /// Admissions `TechnoClass::UpdateReveal @ 0x0070AF50` makes for an
     /// alternate house (`RevealToAll=`;
     /// `crate::sim::world::house_sight::reveal_sight_to_current_house`), keyed like
@@ -948,6 +950,11 @@ pub struct FogState {
     /// when every seen viewer is already in `clients`. Never saved or hashed.
     #[serde(skip)]
     sight_source_viewers_seen: Vec<InternedId>,
+    /// Derived runtime flag: whether every key currently in `sight_admissions`
+    /// has its `has_admission` bit set in `sight_sources`, allowing non-admitted
+    /// releases to skip searching `sight_admissions`. Never saved or hashed.
+    #[serde(skip)]
+    sight_admissions_tracked: bool,
 }
 
 impl FogState {
@@ -1281,12 +1288,18 @@ impl FogState {
         self.note_sight(id, viewer);
         admission.latched = true;
         self.adjust_sight_sources(viewer, &admission, true);
-        let map = if alternate {
-            &mut self.alternate_sight_admissions
+        let old = if alternate {
+            self.alternate_sight_admissions
+                .insert((id, viewer), admission)
         } else {
-            &mut self.sight_admissions
+            if !self.sight_admissions_tracked && self.sight_admissions.is_empty() {
+                self.sight_admissions_tracked = true;
+            }
+            if !self.sight_sources.set_has_admission(id, viewer, true) {
+                self.sight_admissions_tracked = false;
+            }
+            self.sight_admissions.insert((id, viewer), admission)
         };
-        let old = map.insert((id, viewer), admission);
         assert!(
             old.is_none_or(|old| !old.latched),
             "source already retained"
@@ -1294,16 +1307,18 @@ impl FogState {
     }
 
     /// One logical client's native +0x250/+0x254/+0x260 cache.
+    #[inline]
     pub fn source_sight(&self, id: u64, viewer: InternedId) -> Option<SightSource> {
-        self.sight_sources.get(&(id, viewer)).copied()
+        self.sight_sources.get(id, viewer)
     }
 
     /// Whether this logical client's native UpdateReveal +0x250 is set. This
     /// is separate from [`Self::sight_is_latched`], which asks whether the
     /// viewer currently owns an accepted derived map contribution.
+    #[inline]
     pub fn source_sight_is_latched(&self, id: u64, viewer: InternedId) -> bool {
         self.sight_sources
-            .get(&(id, viewer))
+            .get(id, viewer)
             .is_some_and(|source| source.latched)
     }
 
@@ -1326,37 +1341,52 @@ impl FogState {
             if self.source_sight_is_latched(id, viewer) {
                 return false;
             }
-            let mut source = source.into();
-            source.owner = source_owner;
             self.note_sight(id, viewer);
-            if self.sight_source_viewers_seeded && !self.sight_source_viewers_seen.contains(&viewer)
+        }
+        let mut source = source.into();
+        source.owner = source_owner;
+        let (published, inserted) = self.sight_sources.retain_if_unlatched(id, viewer, source);
+        if inserted
+            && self.sight_source_viewers_seeded
+            && !self.sight_source_viewers_seen.contains(&viewer)
+        {
+            self.sight_source_viewers_seen.push(viewer);
+        }
+        published
+    }
+
+    /// Whether a cell-arrival sight refresh for an unadmitted source `id`
+    /// owned by `owner` can safely fold release + re-admission into a direct
+    /// source-cache update without touching `sight_admissions` or walking cells.
+    #[inline]
+    pub(crate) fn can_fast_refresh_unadmitted(&self, id: u64, owner: InternedId) -> bool {
+        (self.sight_admissions.is_empty() || self.sight_admissions_tracked)
+            && self.sight_sources.can_fast_refresh_unadmitted(id, owner)
+    }
+
+    /// Direct source-cache update for a moving source admitted by no active
+    /// client map: equivalent to clearing each client's latch and re-retaining
+    /// `geometry` for `source_owner`.
+    #[inline]
+    pub(crate) fn fast_refresh_unadmitted_source_sight(
+        &mut self,
+        id: u64,
+        clients: &[InternedId],
+        source_owner: InternedId,
+        geometry: SightGeometry,
+    ) {
+        if !self.sight_source_viewers_seeded && self.sight_sources.is_empty() {
+            self.sight_source_viewers_seeded = true;
+            self.sight_source_viewers_seen.clear();
+        }
+        let mut source = SightSource::from(geometry);
+        source.owner = source_owner;
+        for &viewer in clients {
+            if self.sight_sources.upsert_source(id, viewer, source)
+                && self.sight_source_viewers_seeded
+                && !self.sight_source_viewers_seen.contains(&viewer)
             {
                 self.sight_source_viewers_seen.push(viewer);
-            }
-            self.sight_sources.insert((id, viewer), source);
-            return true;
-        }
-        // Single BTreeMap search when not journaling (the hot path on cell arrival).
-        match self.sight_sources.entry((id, viewer)) {
-            std::collections::btree_map::Entry::Occupied(mut entry) => {
-                if entry.get().latched {
-                    return false;
-                }
-                let mut source = source.into();
-                source.owner = source_owner;
-                entry.insert(source);
-                true
-            }
-            std::collections::btree_map::Entry::Vacant(entry) => {
-                if self.sight_source_viewers_seeded
-                    && !self.sight_source_viewers_seen.contains(&viewer)
-                {
-                    self.sight_source_viewers_seen.push(viewer);
-                }
-                let mut source = source.into();
-                source.owner = source_owner;
-                entry.insert(source);
-                true
             }
         }
     }
@@ -1370,12 +1400,7 @@ impl FogState {
         viewer: InternedId,
     ) -> Option<SightSource> {
         self.note_sight(id, viewer);
-        let source = self.sight_sources.get_mut(&(id, viewer))?;
-        if !source.latched {
-            return None;
-        }
-        source.latched = false;
-        Some(*source)
+        self.sight_sources.clear_latch(id, viewer)
     }
 
     /// Remove one viewer's active contribution and its derived counts. The
@@ -1421,11 +1446,22 @@ impl FogState {
         id: u64,
         viewer: InternedId,
     ) -> Option<SightAdmission> {
-        if self.journal.is_none() && self.sight_admissions.is_empty() {
+        if self.journal.is_none()
+            && (self.sight_admissions.is_empty()
+                || (self.sight_admissions_tracked && !self.sight_sources.has_admission(id, viewer)))
+        {
+            debug_assert!(
+                !self.sight_admissions.contains_key(&(id, viewer)),
+                "tracked sight admission missing has_admission bit for ({id}, {viewer:?})"
+            );
             return None;
         }
         self.note_sight(id, viewer);
-        self.sight_admissions.remove(&(id, viewer))
+        let removed = self.sight_admissions.remove(&(id, viewer));
+        if removed.is_some() {
+            self.sight_sources.set_has_admission(id, viewer, false);
+        }
+        removed
     }
 
     fn adjust_sight_sources(&mut self, viewer: InternedId, admission: &SightAdmission, add: bool) {
@@ -1454,9 +1490,7 @@ impl FogState {
 
     /// The logical clients holding a source cache for `id`, ascending.
     pub(crate) fn source_sight_viewers(&self, id: u64) -> impl Iterator<Item = InternedId> + '_ {
-        self.sight_sources
-            .range(source_keys(id))
-            .map(|(&(_, viewer), _)| viewer)
+        self.sight_sources.viewers(id)
     }
 
     /// Existing maps holding an alternate `RevealToAll=` contribution for
@@ -1480,15 +1514,24 @@ impl FogState {
     /// Native UnInit/Limbo must have released their live contributions first.
     pub fn forget_sight_source(&mut self, id: u64) {
         self.note_shared_write();
-        while let Some((&key, _)) = self.sight_sources.range(source_keys(id)).next() {
-            self.sight_sources.remove(&key);
+        let had_admission = self.sight_sources.remove_source(id);
+        if !self.sight_admissions.is_empty() && (!self.sight_admissions_tracked || had_admission) {
+            while let Some((&key, _)) = self.sight_admissions.range(source_keys(id)).next() {
+                self.sight_admissions.remove(&key);
+            }
+        } else {
+            debug_assert!(
+                self.sight_admissions.range(source_keys(id)).next().is_none(),
+                "tracked sight admission left behind on forget_sight_source({id})"
+            );
         }
-        for admissions in [
-            &mut self.sight_admissions,
-            &mut self.alternate_sight_admissions,
-        ] {
-            while let Some((&key, _)) = admissions.range(source_keys(id)).next() {
-                admissions.remove(&key);
+        if !self.alternate_sight_admissions.is_empty() {
+            while let Some((&key, _)) = self
+                .alternate_sight_admissions
+                .range(source_keys(id))
+                .next()
+            {
+                self.alternate_sight_admissions.remove(&key);
             }
         }
     }
@@ -2734,6 +2777,7 @@ impl FogState {
             self.sight_sources.clear();
             self.sight_source_viewers_seeded = true;
             self.sight_source_viewers_seen.clear();
+            self.sight_admissions_tracked = true;
             self.alternate_sight_admissions.clear();
             self.whole_map_revealed_owners.clear();
             self.fogged_object_cells.clear();
@@ -2746,12 +2790,21 @@ impl FogState {
         } else {
             if !self.sight_source_viewers_seeded {
                 self.sight_source_viewers_seen.clear();
-                for &(_, viewer) in self.sight_sources.keys() {
+                self.sight_sources.for_each_viewer(|viewer| {
                     if !self.sight_source_viewers_seen.contains(&viewer) {
                         self.sight_source_viewers_seen.push(viewer);
                     }
-                }
+                });
                 self.sight_source_viewers_seeded = true;
+            }
+            if !self.sight_admissions_tracked {
+                let mut all_present = true;
+                for &(id, viewer) in self.sight_admissions.keys() {
+                    if !self.sight_sources.set_has_admission(id, viewer, true) {
+                        all_present = false;
+                    }
+                }
+                self.sight_admissions_tracked = all_present;
             }
             // Hot path: clear visible flags, preserve revealed.
             for (&viewer, vis) in self.by_owner.iter_mut() {
@@ -2922,8 +2975,13 @@ pub(crate) fn entity_sight_geometry(
     //LeptonsPerSightIncrease=1; narrowing consumes the existing EAX model.
     //RESIDUAL: x87 threshold rounding outside the consumed sight controls is
     //not certified by this rational form; no x87 emulation is introduced.
-    let scale = 100_i128 + i128::from(ELEVATION_SIGHT_PERCENT_PER_STEP) * i128::from(elev_steps);
-    let with_elevation = ((i128::from(base_range) * scale) / 100) as i32;
+    let with_elevation = if elev_steps == 0 {
+        base_range
+    } else {
+        let scale =
+            100_i128 + i128::from(ELEVATION_SIGHT_PERCENT_PER_STEP) * i128::from(elev_steps);
+        ((i128::from(base_range) * scale) / 100) as i32
+    };
     // `TechnoClass::UpdateReveal @ 0x0070AF50`: the elevation-scaled integer
     // is then `ftol(sight * Rules.VeteranSight)` for a `SIGHT` holder, gated
     // on the double not being exactly 0.0 (`0x0070B082..0x0070B0A4`).
@@ -3200,6 +3258,49 @@ pub fn sight_border_cells(
     let mut cells = Vec::new();
     sight_border_into(origin, radius, inner_height, &mut cells);
     cells
+}
+
+/// Bounding box of the stock sight-border disc without materializing the cell
+/// list, returning `None` if the disc wraps cell coordinates or is empty.
+#[cfg(not(any(test, feature = "test-support", debug_assertions)))]
+fn sight_border_bounds(
+    origin: (u16, u16, i32),
+    radius: i32,
+    inner_height: i32,
+) -> Option<CellBounds> {
+    let center = height_shifted_cell_origin(origin);
+    let center = (center.0 as i16, center.1 as i16);
+    let last_ring = radius.clamp(3, 11) as usize;
+    let first_ring = if inner_height <= 0 {
+        0
+    } else {
+        inner_height.min(8) as usize
+    };
+    let start = first_ring
+        .checked_sub(1)
+        .map_or(0, |ring| REVEAL_RING_SIZES[ring]);
+    if start >= REVEAL_RING_SIZES[last_ring] {
+        return None;
+    }
+    let (min, max) = REVEAL_RING_EXTENTS[first_ring..=last_ring].iter().fold(
+        ((i8::MAX, i8::MAX), (i8::MIN, i8::MIN)),
+        |(min, max), &(ring_min, ring_max)| {
+            (
+                (min.0.min(ring_min.0), min.1.min(ring_min.1)),
+                (max.0.max(ring_max.0), max.1.max(ring_max.1)),
+            )
+        },
+    );
+    let span = |at: i16, low: i8, high: i8| {
+        let (low, high) = (
+            i32::from(at) + i32::from(low),
+            i32::from(at) + i32::from(high),
+        );
+        (low >= 0 && high <= i32::from(i16::MAX)).then_some((low as u16, high as u16))
+    };
+    let x = span(center.0, min.0, max.0)?;
+    let y = span(center.1, min.1, max.1)?;
+    Some(CellBounds::from_corners((x.0, y.0), (x.1, y.1)))
 }
 
 /// [`sight_border_cells`] written over `cells`, and their bounds

@@ -336,6 +336,7 @@ impl Simulation {
     /// 51A51C use this same funnel.
     /// Returns whether the caller had a nonnull Tag, independently of whether
     /// an action fired. Pickup481A7F skips its Alive reread without a Tag.
+    #[inline]
     pub(crate) fn dispatch_object_tag_event(
         &mut self,
         subject: u64,
@@ -344,6 +345,11 @@ impl Simulation {
         source: Option<u64>,
         context: crate::sim::world::UninitContext<'_>,
     ) -> bool {
+        if self.trigger_runtime.object_tag(subject).is_none()
+            && !self.trigger_runtime.has_any_module_listener()
+        {
+            return false;
+        }
         self.dispatch_object_tag_input(
             subject,
             TagEventInput {
@@ -362,11 +368,10 @@ impl Simulation {
         input: TagEventInput,
         mut context: crate::sim::world::UninitContext<'_>,
     ) -> bool {
-        let tag = self
-            .trigger_runtime
-            .attachments
-            .get(&TagAttachment::Object(subject))
-            .copied();
+        let tag = self.trigger_runtime.object_tag(subject);
+        if tag.is_none() && !self.trigger_runtime.has_any_module_listener() {
+            return false;
+        }
         if let Some(tag) = tag {
             let mut effects = Vec::new();
             self.dispatch_live_tag_event(
@@ -1120,12 +1125,7 @@ impl<'a, 'frame> TriggerDispatch<'a, 'frame> {
         let cell = input.cell;
         if cursor.detach_attachment {
             if let Some(object) = object
-                && self
-                    .world
-                    .trigger_runtime
-                    .attachments
-                    .get(&TagAttachment::Object(object))
-                    == Some(&index)
+                && self.world.trigger_runtime.object_tag(object) == Some(index)
             {
                 self.world
                     .trigger_runtime

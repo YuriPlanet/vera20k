@@ -73,6 +73,12 @@ impl RevealViewers {
         self.pass_clients.clone()
     }
 
+    /// Borrow the client maps remembered for this pass without bumping the `Arc`.
+    #[inline]
+    pub(crate) fn pass_clients_slice(&self) -> Option<&[InternedId]> {
+        self.pass_clients.as_deref()
+    }
+
     /// Whether the object pass runs ([`Self::begin`] to [`Self::end`]).
     pub(crate) fn in_pass(&self) -> bool {
         self.pass_clients.is_some()
