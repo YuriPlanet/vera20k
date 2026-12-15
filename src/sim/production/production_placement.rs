@@ -1506,6 +1506,37 @@ impl BuildAreaProviders {
         rules: &RuleSet,
         owner: InternedId,
     ) -> Self {
+        Self::of_in_bounds(
+            occupancy,
+            entities,
+            interner,
+            session,
+            debug_tools,
+            alliances,
+            houses,
+            rules,
+            owner,
+            None,
+        )
+    }
+
+    /// Like [`Self::of`], restricting collected provider cells to
+    /// `provider_bounds` (`(min_x, min_y, max_x, max_y)` inclusive) when the
+    /// caller only queries candidates whose build-area rings fall inside that
+    /// box. Avoids occupancy lookups on distant allied structures.
+    #[allow(clippy::too_many_arguments)]
+    pub fn of_in_bounds(
+        occupancy: &OccupancyGrid,
+        entities: &EntityStore,
+        interner: &StringInterner,
+        session: &ScenarioSession,
+        debug_tools: &DebugTools,
+        alliances: &HouseAlliances,
+        houses: &Houses,
+        rules: &RuleSet,
+        owner: InternedId,
+        provider_bounds: Option<(i32, i32, i32, i32)>,
+    ) -> Self {
         if debug_flags_for(session, debug_tools, houses, owner).build_anywhere {
             return Self {
                 build_anywhere: true,
@@ -1514,9 +1545,10 @@ impl BuildAreaProviders {
         }
         let owner_name = interner.resolve(owner);
         let build_off_ally = session.game_options().build_off_ally;
-        // Cache per-owner eligibility (`0 = unknown`, `1 = rejected`, `2 = allowed`)
-        // indexed by `InternedId::index()` so enemy structures skip `entity()` and
-        // string-based alliance checks in O(1).
+        let ares = rules.ares_form();
+        // Cache per-owner relation (`0 = unknown`, `1 = rejected`, `2 = own`,
+        // `3 = allied`) indexed by `InternedId::index()` so enemy and allied
+        // structures skip repeated string-based alliance checks.
         let mut owner_state: Vec<u8> = Vec::new();
         let owner_idx = owner.index() as usize;
         owner_state.resize(owner_idx + 1, 0);
@@ -1535,33 +1567,80 @@ impl BuildAreaProviders {
             if owner_state.len() <= idx {
                 owner_state.resize(idx + 1, 0);
             }
-            let state = owner_state[idx];
-            let allowed = if state != 0 {
-                state == 2
-            } else {
+            let mut state = owner_state[idx];
+            if state == 0 {
                 let ent_name = interner.resolve(ent_owner);
-                let ok = ent_name.eq_ignore_ascii_case(owner_name)
-                    || (build_off_ally
-                        && is_allied_with(alliances.as_map(), ent_name, owner_name));
-                owner_state[idx] = if ok { 2 } else { 1 };
-                ok
-            };
-            if !allowed {
+                state = if ent_name.eq_ignore_ascii_case(owner_name) {
+                    2
+                } else if build_off_ally
+                    && is_allied_with(alliances.as_map(), ent_name, owner_name)
+                {
+                    3
+                } else {
+                    1
+                };
+                owner_state[idx] = state;
+            }
+            if state == 1 {
                 continue;
             }
             let Some(e) = slot.entity() else {
                 continue;
             };
-            if !entity_provides_build_area(e, status, interner, session, alliances, rules, owner_name)
-            {
+            let own = state == 2;
+            if !ares && !e.unit_delivery_provides_base_space() {
                 continue;
             }
+            let Some(existing) = entity_object_type(interner, e, rules) else {
+                continue;
+            };
+            let provides = if ares {
+                if own && e.unit_delivery_provides_base_space() {
+                    existing.base_normal
+                } else {
+                    build_off_ally && existing.eligibile_for_ally_building
+                }
+            } else if own {
+                existing.base_normal
+            } else {
+                build_off_ally && existing.eligibile_for_ally_building
+            };
+            if !provides {
+                continue;
+            }
+            let rx = e.position.rx();
+            let ry = e.position.ry();
+            let foundation = e.seldom.type_facts.foundation();
+            if let Some((b_min_x, b_min_y, b_max_x, b_max_y)) = provider_bounds
+                && matches!(foundation, crate::rules::foundation::Foundation::Stock(_))
+            {
+                let (fw, fh) = foundation.dimensions();
+                let rxi = i32::from(rx);
+                let ryi = i32::from(ry);
+                if rxi + i32::from(fw) < b_min_x
+                    || rxi > b_max_x
+                    || ryi + i32::from(fh) < b_min_y
+                    || ryi > b_max_y
+                {
+                    continue;
+                }
+            }
             let entity_id = e.stable_id();
-            for cell in crate::sim::occupancy::entity_occupancy_cells(e) {
-                if occupancy.first_building_on_layer(cell.0, cell.1, MovementLayer::Ground)
+            for (dx, dy) in foundation.cell_offsets() {
+                let (Some(cx), Some(cy)) = (rx.checked_add_signed(dx), ry.checked_add_signed(dy))
+                else {
+                    continue;
+                };
+                if let Some((b_min_x, b_min_y, b_max_x, b_max_y)) = provider_bounds {
+                    let (cxi, cyi) = (i32::from(cx), i32::from(cy));
+                    if cxi < b_min_x || cxi > b_max_x || cyi < b_min_y || cyi > b_max_y {
+                        continue;
+                    }
+                }
+                if occupancy.first_building_on_layer(cx, cy, MovementLayer::Ground)
                     == Some(entity_id)
                 {
-                    cells.push(cell);
+                    cells.push((cx, cy));
                 }
             }
         }

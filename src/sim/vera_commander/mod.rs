@@ -119,6 +119,9 @@ pub struct ProfilesCache {
     /// Reusable per-house route threat grids (`Dangers`), keeping backing
     /// tile arrays allocated across thinks; never saved or hashed.
     dangers: BTreeMap<InternedId, route::Dangers>,
+    /// Reusable per-frame entity/spatial index shared across due houses;
+    /// rebuilt in-place each think tick to avoid repeated Vec allocations.
+    world_index: view::FrameWorldIndex,
     #[cfg(test)]
     builds: usize,
 }
@@ -278,8 +281,8 @@ pub fn run_vera_commanders(
         return false;
     }
 
-    // Shared read-only per-frame snapshots built once for all due houses.
-    let world_index = view::FrameWorldIndex::build(sim, rules, &profiles.table);
+    // Shared read-only per-frame snapshots rebuilt in-place once for all due houses.
+    cache.world_index.rebuild(sim, rules, &profiles.table);
     let broken_ends = if prepared
         .iter()
         .any(|(_, forces, _, tuning)| *forces && tuning.repairable_reach)
@@ -298,7 +301,7 @@ pub fn run_vera_commanders(
         && prepared.iter().any(|(owner, forces, _, tuning)| {
             *forces
                 && tuning.harvester_route
-                && world_index.owner_has_miner(*owner)
+                && cache.world_index.owner_has_miner(*owner)
                 && cache
                     .routes
                     .get(owner)
@@ -306,7 +309,7 @@ pub fn run_vera_commanders(
                 && harvester_route::house_has_due_harvester(
                     sim,
                     rules,
-                    world_index.owner_slots(*owner),
+                    cache.world_index.owner_slots(*owner),
                     cache.routes.get(owner),
                     frame,
                 )
@@ -360,7 +363,7 @@ pub fn run_vera_commanders(
         let routes = cache.routes.remove(&owner).unwrap_or_default();
         let spy_cache = cache.spy_watch.remove(&owner).unwrap_or_default();
         let dangers = cache.dangers.remove(&owner).unwrap_or_default();
-        let own_count = world_index.owner_entity_count(owner);
+        let own_count = cache.world_index.owner_entity_count(owner);
         let due_order = jobs.len();
         jobs.push(HouseJob {
             due_order,
@@ -406,7 +409,7 @@ pub fn run_vera_commanders(
             harvester_route::RawOreSource::Mutable(&mut cache.raw_ore),
             &mut job.spy_cache,
             &mut job.dangers,
-            Some(&world_index),
+            Some(&cache.world_index),
         );
         job.groups = groups;
         job.log = log;
@@ -415,6 +418,7 @@ pub fn run_vera_commanders(
             .raw_ore
             .as_ref()
             .map(|(at, cells)| (*at, cells.as_slice()));
+        let world_index = &cache.world_index;
         let analyze = |job: &mut HouseJob| {
             let _detached = sim
                 .resolved_terrain()
@@ -435,7 +439,7 @@ pub fn run_vera_commanders(
                 harvester_route::RawOreSource::Shared(shared_raw_ore),
                 &mut job.spy_cache,
                 &mut job.dangers,
-                Some(&world_index),
+                Some(world_index),
             );
             job.groups = groups;
             job.log = log;

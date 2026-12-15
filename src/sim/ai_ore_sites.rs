@@ -215,6 +215,9 @@ impl OreSites {
         };
         let ore_land = crate::rules::terrain_rules::LandType::Tiberium.as_index();
         let registry = world.rules.overlay_registry();
+        // Lazy per-overlay bale-value cache for stock 0..256 overlay IDs so
+        // ore cells skip repeated registry lookups and cold terrain reads.
+        let mut overlay_lut: [Option<Option<i32>>; 256] = [None; 256];
         let mut value = vec![0i64; cell_count];
         let mut ore_land_sums = vec![0u32; ore_sum_count];
         let mut total_unserved = 0i64;
@@ -244,23 +247,41 @@ impl OreSites {
                     let ux = x as u16;
                     let is_ore = world
                         .terrain
-                        .cell(ux, uy)
-                        .is_some_and(|cell| cell.land_type == ore_land);
+                        .index(ux, uy)
+                        .is_some_and(|idx| world.terrain.hot_cell(idx).land_type == ore_land);
                     if is_ore {
                         row_ore += 1;
                         let worth = world
                             .overlays
                             .and_then(|grid| {
-                                crate::sim::tiberium::tiberium_cell_view(
-                                    grid,
-                                    registry,
-                                    &world.rules.tiberium_types,
-                                    (ux, uy),
-                                )
-                                .ok()
-                                .flatten()
+                                let overlay = *grid.cell(ux, uy);
+                                let overlay_id = overlay.overlay_id?;
+                                let bale_value = if usize::from(overlay_id) < overlay_lut.len() {
+                                    *overlay_lut[usize::from(overlay_id)].get_or_insert_with(|| {
+                                        let tid = registry
+                                            .tiberium_type_for_overlay(
+                                                &world.rules.tiberium_types,
+                                                overlay_id,
+                                            )
+                                            .ok()
+                                            .flatten()?;
+                                        Some(world.rules.tiberium_types.get(tid)?.value)
+                                    })
+                                } else {
+                                    let tid = registry
+                                        .tiberium_type_for_overlay(
+                                            &world.rules.tiberium_types,
+                                            overlay_id,
+                                        )
+                                        .ok()
+                                        .flatten()?;
+                                    Some(world.rules.tiberium_types.get(tid)?.value)
+                                }?;
+                                let nominal = bale_value
+                                    .wrapping_mul(i32::from(overlay.overlay_data).wrapping_add(1));
+                                Some(i64::from(nominal.max(0)))
                             })
-                            .map_or(0, |cell| i64::from(cell.nominal_value.max(0)));
+                            .unwrap_or(0);
                         if worth > 0 && !claimed(x, y) && reached(x, y) {
                             value[val_row + lx] = worth;
                             total_unserved += worth;

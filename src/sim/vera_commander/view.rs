@@ -239,6 +239,7 @@ impl Sources {
 /// Shared read-only entity index built once per frame across all due VERA AI
 /// commanders so each house reads only its own units, active gap generators,
 /// landmarks, and enemies inside its active 16x16 sight buckets.
+#[derive(Default)]
 pub(crate) struct FrameWorldIndex {
     owners_present: Vec<InternedId>,
     by_owner: Vec<Vec<u32>>,
@@ -252,6 +253,7 @@ pub(crate) struct FrameWorldIndex {
     bucket_start: Vec<u32>,
     bucket_slots: Vec<u32>,
     overflow_slots: Vec<u32>,
+    spatial_entries: Vec<(u32, u32)>,
 }
 
 impl FrameWorldIndex {
@@ -260,6 +262,33 @@ impl FrameWorldIndex {
         rules: &crate::rules::ruleset::RuleSet,
         profiles: &Profiles,
     ) -> Self {
+        let mut index = Self::default();
+        index.rebuild(sim, rules, profiles);
+        index
+    }
+
+    pub(crate) fn rebuild(
+        &mut self,
+        sim: &Simulation,
+        rules: &crate::rules::ruleset::RuleSet,
+        profiles: &Profiles,
+    ) {
+        for owner in self.owners_present.drain(..) {
+            let owner_idx = owner.index() as usize;
+            if let Some(slots) = self.by_owner.get_mut(owner_idx) {
+                slots.clear();
+            }
+            if let Some(has_miner) = self.owner_has_miner.get_mut(owner_idx) {
+                *has_miner = false;
+            }
+        }
+        self.gap_structures.clear();
+        self.tech_landmarks.clear();
+        self.repairable_huts.clear();
+        self.empty_civilian_garrisons.clear();
+        self.overflow_slots.clear();
+        self.spatial_entries.clear();
+
         let entities = sim.entities();
         let interner = sim.interner();
         let houses = sim.houses();
@@ -271,17 +300,10 @@ impl FrameWorldIndex {
         let bucket_w = (map_w / bucket + 1).min(Sources::MASK_SIDE);
         let bucket_h = (map_h / bucket + 1).min(Sources::MASK_SIDE);
         let bucket_count = bucket_w * bucket_h;
-
-        let mut owners_present: Vec<InternedId> = Vec::new();
-        let mut by_owner: Vec<Vec<u32>> = Vec::new();
-        let mut owner_has_miner: Vec<bool> = Vec::new();
-        let mut gap_structures: Vec<u32> = Vec::new();
-        let mut tech_landmarks: Vec<(u32, InternedId, (u16, u16))> = Vec::new();
-        let mut repairable_huts: Vec<(u32, (u16, u16))> = Vec::new();
-        let mut empty_civilian_garrisons: Vec<(u32, (u16, u16))> = Vec::new();
-        let mut bucket_counts = vec![0u32; bucket_count + 1];
-        let mut spatial_entries: Vec<(u32, u32)> = Vec::new();
-        let mut overflow_slots: Vec<u32> = Vec::new();
+        self.bucket_w = bucket_w;
+        self.bucket_h = bucket_h;
+        self.bucket_start.resize(bucket_count + 1, 0);
+        self.bucket_start[..=bucket_count].fill(0);
 
         for idx in 0..entities.slot_count() {
             let Some(object) = entities.live_slot(idx) else {
@@ -299,25 +321,25 @@ impl FrameWorldIndex {
             let slot_idx = idx as u32;
             let ent_owner = object.owner();
             let owner_idx = ent_owner.index() as usize;
-            if by_owner.len() <= owner_idx {
-                by_owner.resize_with(owner_idx + 1, Vec::new);
-                owner_has_miner.resize(owner_idx + 1, false);
+            if self.by_owner.len() <= owner_idx {
+                self.by_owner.resize_with(owner_idx + 1, Vec::new);
+                self.owner_has_miner.resize(owner_idx + 1, false);
             }
-            if by_owner[owner_idx].is_empty() {
-                owners_present.push(ent_owner);
+            if self.by_owner[owner_idx].is_empty() {
+                self.owners_present.push(ent_owner);
             }
-            by_owner[owner_idx].push(slot_idx);
-            if !owner_has_miner[owner_idx]
+            self.by_owner[owner_idx].push(slot_idx);
+            if !self.owner_has_miner[owner_idx]
                 && (profile.kind == Kind::Harvester || object.category() == EntityCategory::Unit)
                 && sim.miner(entity.stable_id()).is_some()
             {
-                owner_has_miner[owner_idx] = true;
+                self.owner_has_miner[owner_idx] = true;
             }
 
             let cell = (entity.position.rx(), entity.position.ry());
             if object.category() == EntityCategory::Structure {
                 if profile.is_gap_generator {
-                    gap_structures.push(slot_idx);
+                    self.gap_structures.push(slot_idx);
                 }
                 if profile.occupy_fire
                     && Some(ent_owner) == civilian_owner
@@ -328,53 +350,44 @@ impl FrameWorldIndex {
                             crate::sim::commander_bridge::garrison_passes_ownership(sim, entity, ty)
                         })
                 {
-                    empty_civilian_garrisons.push((slot_idx, cell));
+                    self.empty_civilian_garrisons.push((slot_idx, cell));
                 }
             }
             if profile.capturable_tech {
-                tech_landmarks.push((slot_idx, ent_owner, cell));
+                self.tech_landmarks.push((slot_idx, ent_owner, cell));
             }
             if profile.bridge_hut
                 && crate::sim::world::bridge_orchestrator::bridge_hut_can_repair(sim, cell)
             {
-                repairable_huts.push((slot_idx, cell));
+                self.repairable_huts.push((slot_idx, cell));
             }
 
             let bx = usize::from(cell.0 / Sources::BUCKET);
             let by = usize::from(cell.1 / Sources::BUCKET);
             if bx < bucket_w && by < bucket_h {
                 let b = by * bucket_w + bx;
-                bucket_counts[b + 1] += 1;
-                spatial_entries.push((b as u32, slot_idx));
+                self.bucket_start[b] += 1;
+                self.spatial_entries.push((b as u32, slot_idx));
             } else {
-                overflow_slots.push(slot_idx);
+                self.overflow_slots.push(slot_idx);
             }
         }
 
+        let mut total = 0u32;
         for b in 0..bucket_count {
-            bucket_counts[b + 1] += bucket_counts[b];
+            let count = self.bucket_start[b];
+            total += count;
+            self.bucket_start[b] = total;
         }
-        let mut bucket_slots = vec![0u32; spatial_entries.len()];
-        let mut write = bucket_counts[..bucket_count].to_vec();
-        for (b, slot_idx) in spatial_entries {
-            let pos = write[b as usize] as usize;
-            bucket_slots[pos] = slot_idx;
-            write[b as usize] = (pos + 1) as u32;
-        }
-
-        Self {
-            owners_present,
-            by_owner,
-            owner_has_miner,
-            gap_structures,
-            tech_landmarks,
-            repairable_huts,
-            empty_civilian_garrisons,
-            bucket_w,
-            bucket_h,
-            bucket_start: bucket_counts,
-            bucket_slots,
-            overflow_slots,
+        self.bucket_start[bucket_count] = total;
+        self.bucket_slots.resize(self.spatial_entries.len(), 0);
+        // Reverse scatter restores `bucket_start[b]` to exact start offsets
+        // while preserving ascending `slot_idx` order within every bucket and
+        // avoiding any scratch write-cursor allocation.
+        for &(b, slot_idx) in self.spatial_entries.iter().rev() {
+            let pos = self.bucket_start[b as usize] - 1;
+            self.bucket_start[b as usize] = pos;
+            self.bucket_slots[pos as usize] = slot_idx;
         }
     }
 

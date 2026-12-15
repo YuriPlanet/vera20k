@@ -363,40 +363,70 @@ pub(crate) fn read_raw_ore(sim: &Simulation, rules: &RuleSet) -> Vec<RawOre> {
     };
     let ore_land = LandType::Tiberium.as_index();
     let registry = rules.overlay_registry();
+    let max_y = terrain.height().min(overlays.height());
+    let max_x = terrain.width().min(overlays.width());
+    // Cache `overlay_id -> Option<(bale_value, is_gem)>` for stock 0..256 IDs
+    // so ore cells avoid repeated overlay/tiberium registry lookups.
+    let mut overlay_lut: [Option<Option<(i64, bool)>>; 256] = [None; 256];
     let mut raw = Vec::new();
-    for y in 0..terrain.height().min(overlays.height()) {
-        for x in 0..terrain.width().min(overlays.width()) {
-            let Some(cell) = terrain.cell(x, y) else {
+    for y in 0..max_y {
+        for x in 0..max_x {
+            let Some(idx) = terrain.index(x, y) else {
                 continue;
             };
-            if cell.outside_playfield
-                || cell.land_type != ore_land
-                || (cell.bridge_flags() & BRIDGE_FLAG_STRUCTURAL) != 0
-            {
+            // Filter via the dense 8-byte hot terrain column before touching
+            // the 256-byte cold `ResolvedTerrainCell` or overlay grid.
+            let hot = terrain.hot_cell(idx);
+            if hot.land_type != ore_land || (hot.raw_flags & BRIDGE_FLAG_STRUCTURAL) != 0 {
                 continue;
             }
-            let Ok(Some(view)) = crate::sim::tiberium::tiberium_cell_view(
-                overlays,
-                registry,
-                &rules.tiberium_types,
-                (x, y),
-            ) else {
+            if terrain.cell(x, y).is_none_or(|cell| cell.outside_playfield) {
                 continue;
-            };
-            let Some(kind) = rules.tiberium_types.get(view.tiberium_type) else {
+            }
+            let overlay = *overlays.cell(x, y);
+            let Some(overlay_id) = overlay.overlay_id else {
                 continue;
             };
             // `ReduceTiberium` hands out one bale per density level.
-            let bales = i64::from(view.overlay_data);
-            if bales <= 0 || kind.value <= 0 {
+            let bales = i64::from(overlay.overlay_data);
+            if bales <= 0 {
                 continue;
             }
-            let gem = view.resource_type == crate::sim::miner::ResourceType::Gem;
+            let info = if usize::from(overlay_id) < overlay_lut.len() {
+                let slot = &mut overlay_lut[usize::from(overlay_id)];
+                *slot.get_or_insert_with(|| {
+                    let tid = registry
+                        .tiberium_type_for_overlay(&rules.tiberium_types, overlay_id)
+                        .ok()
+                        .flatten()?;
+                    let kind = rules.tiberium_types.get(tid)?;
+                    let gem = crate::sim::tiberium::resource_type_for_tiberium_slot(tid)
+                        == crate::sim::miner::ResourceType::Gem;
+                    Some((i64::from(kind.value), gem))
+                })
+            } else {
+                registry
+                    .tiberium_type_for_overlay(&rules.tiberium_types, overlay_id)
+                    .ok()
+                    .flatten()
+                    .and_then(|tid| {
+                        let kind = rules.tiberium_types.get(tid)?;
+                        let gem = crate::sim::tiberium::resource_type_for_tiberium_slot(tid)
+                            == crate::sim::miner::ResourceType::Gem;
+                        Some((i64::from(kind.value), gem))
+                    })
+            };
+            let Some((bale_value, gem)) = info else {
+                continue;
+            };
+            if bale_value <= 0 {
+                continue;
+            }
             raw.push(RawOre {
                 cell: OreCell {
                     cell: (x, y),
                     bales,
-                    bale_value: i64::from(kind.value),
+                    bale_value,
                 },
                 gem,
             });

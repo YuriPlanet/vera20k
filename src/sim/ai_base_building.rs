@@ -2513,7 +2513,17 @@ fn open_site(
         ty,
     };
     let (width, height) = crate::sim::ai_base_site::foundation_size(ty);
-    let providers = crate::sim::production::BuildAreaProviders::of(
+    let provider_bounds = (!ty.naval && center != (0, 0)).then(|| {
+        let expansion = ty.adjacent.max(0).saturating_add(1);
+        let cx = i32::from(center.0);
+        let cy = i32::from(center.1);
+        let min_x = cx - OPEN_SITE_REACH - width / 2 - expansion;
+        let min_y = cy - OPEN_SITE_REACH - height / 2 - expansion;
+        let max_x = cx + OPEN_SITE_REACH - width / 2 + width.saturating_sub(1) + expansion;
+        let max_y = cy + OPEN_SITE_REACH - height / 2 + height.saturating_sub(1) + expansion;
+        (min_x, min_y, max_x, max_y)
+    });
+    let providers = crate::sim::production::BuildAreaProviders::of_in_bounds(
         &substrate.occupancy,
         &substrate.entities,
         interner,
@@ -2523,6 +2533,7 @@ fn open_site(
         houses,
         rules,
         owner,
+        provider_bounds,
     );
     let walls = crate::sim::ai_tech_sites::ring_walls(&test);
     let name = interner.resolve(owner);
@@ -2832,7 +2843,29 @@ pub(crate) fn refinery_ore_site_and_value(
     if candidates.is_empty() {
         return None;
     }
-    let providers = crate::sim::production::BuildAreaProviders::of(
+    let (fw, fh) = ty.foundation.dimensions();
+    let expansion = ty.adjacent.max(0).saturating_add(1);
+    let mut min_cx = i32::MAX;
+    let mut min_cy = i32::MAX;
+    let mut max_cx = i32::MIN;
+    let mut max_cy = i32::MIN;
+    for candidate in &candidates {
+        min_cx = min_cx.min(candidate.site.0);
+        min_cy = min_cy.min(candidate.site.1);
+        max_cx = max_cx.max(candidate.site.0);
+        max_cy = max_cy.max(candidate.site.1);
+    }
+    let provider_bounds = (
+        min_cx.saturating_sub(expansion),
+        min_cy.saturating_sub(expansion),
+        max_cx
+            .saturating_add(i32::from(fw).saturating_sub(1))
+            .saturating_add(expansion),
+        max_cy
+            .saturating_add(i32::from(fh).saturating_sub(1))
+            .saturating_add(expansion),
+    );
+    let providers = crate::sim::production::BuildAreaProviders::of_in_bounds(
         &substrate.occupancy,
         &substrate.entities,
         interner,
@@ -2842,6 +2875,7 @@ pub(crate) fn refinery_ore_site_and_value(
         houses,
         rules,
         owner,
+        Some(provider_bounds),
     );
     let test = OpenSiteTest {
         bounds,
@@ -2974,7 +3008,14 @@ fn safe_factory_site(
         owner,
         ty,
     };
-    let providers = crate::sim::production::BuildAreaProviders::of(
+    let expansion = ty.adjacent.max(0).saturating_add(1);
+    let provider_bounds = (
+        i32::from(center.0) - OPEN_SITE_REACH - width / 2 - expansion,
+        i32::from(center.1) - OPEN_SITE_REACH - height / 2 - expansion,
+        i32::from(center.0) + OPEN_SITE_REACH - width / 2 + width.saturating_sub(1) + expansion,
+        i32::from(center.1) + OPEN_SITE_REACH - height / 2 + height.saturating_sub(1) + expansion,
+    );
+    let providers = crate::sim::production::BuildAreaProviders::of_in_bounds(
         &substrate.occupancy,
         &substrate.entities,
         interner,
@@ -2984,6 +3025,7 @@ fn safe_factory_site(
         houses,
         rules,
         owner,
+        Some(provider_bounds),
     );
     let walls = crate::sim::ai_tech_sites::ring_walls(&test);
     let center = (i32::from(center.0), i32::from(center.1));
