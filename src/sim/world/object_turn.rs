@@ -1757,7 +1757,8 @@ impl Simulation {
             self.turn_streams,
             self.session.binary_frame(),
         );
-        self.team_script_vm.sync_action3_cache();
+        self.team_script_vm
+            .sync_unlatched_infantry(&self.substrate.entities);
         self.substrate
             .occupancy
             .sync_entity_slots(&self.substrate.entities);

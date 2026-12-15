@@ -610,6 +610,16 @@ struct DerivedTeams {
     stamp: Option<(u64, u64)>,
     action3: Vec<(u64, i32)>,
     unlatched: Vec<u64>,
+    /// Team write generation at which `unlatched_infantry` and
+    /// `unlatched_infantry_members` were last synced against live categories.
+    infantry_stamp: Option<u64>,
+    /// Sorted team ids in `unlatched` that currently hold at least one
+    /// infantry member.
+    unlatched_infantry: Vec<u64>,
+    /// Sorted entity ids of infantry members belonging to `unlatched_infantry`
+    /// teams, so hot infantry checks avoid both `PagedIndex` lookups and
+    /// unlatched vehicle-only teams.
+    unlatched_infantry_members: Vec<u64>,
     /// Scratch for the ids of the teams changed since the last sync.
     changed: Vec<u64>,
 }
@@ -670,6 +680,77 @@ impl DerivedTeams {
             (Err(at), true) => self.unlatched.insert(at, id),
             _ => {}
         }
+    }
+
+    /// Rebuild the infantry-only unlatched tables from `self.unlatched`.
+    fn rebuild_unlatched_infantry(
+        &mut self,
+        teams: &TeamArray,
+        is_infantry: &impl Fn(u64) -> bool,
+    ) {
+        self.unlatched_infantry.clear();
+        self.unlatched_infantry_members.clear();
+        for &id in &self.unlatched {
+            let Some(team) = teams.get(&id) else {
+                continue;
+            };
+            let mut has_infantry = false;
+            for member in &team.members {
+                if is_infantry(member.id) {
+                    has_infantry = true;
+                    self.unlatched_infantry_members.push(member.id);
+                }
+            }
+            if has_infantry {
+                self.unlatched_infantry.push(id);
+            }
+        }
+        self.unlatched_infantry_members.sort_unstable();
+    }
+
+    /// Incrementally refresh team `id` in `unlatched_infantry`, returning
+    /// whether the infantry-member set may have changed.
+    fn refresh_unlatched_infantry_team(
+        &mut self,
+        teams: &TeamArray,
+        id: u64,
+        is_infantry: &impl Fn(u64) -> bool,
+    ) -> bool {
+        let now_has_infantry = teams.get(&id).is_some_and(|team| {
+            !team.leaving_map && team.members.iter().any(|member| is_infantry(member.id))
+        });
+        match (self.unlatched_infantry.binary_search(&id), now_has_infantry) {
+            (Ok(at), false) => {
+                self.unlatched_infantry.remove(at);
+                true
+            }
+            (Err(at), true) => {
+                self.unlatched_infantry.insert(at, id);
+                true
+            }
+            (Ok(_), true) => true,
+            (Err(_), false) => false,
+        }
+    }
+
+    /// Rebuild `unlatched_infantry_members` from `self.unlatched_infantry`.
+    fn rebuild_unlatched_infantry_members(
+        &mut self,
+        teams: &TeamArray,
+        is_infantry: &impl Fn(u64) -> bool,
+    ) {
+        self.unlatched_infantry_members.clear();
+        for &id in &self.unlatched_infantry {
+            let Some(team) = teams.get(&id) else {
+                continue;
+            };
+            for member in &team.members {
+                if is_infantry(member.id) {
+                    self.unlatched_infantry_members.push(member.id);
+                }
+            }
+        }
+        self.unlatched_infantry_members.sort_unstable();
     }
 
     /// Whether the tables hold what a read of every team finds.
@@ -772,11 +853,75 @@ impl TeamScriptVm {
         }
         changed.clear();
         self.derived.changed = changed;
+        if self.derived.infantry_stamp != Some(stamp.0) {
+            self.derived.infantry_stamp = None;
+        }
         self.derived.stamp = Some(stamp);
         debug_assert!(
             !crate::sim::live_read_check_enabled()
                 || self.derived.matches(&self.teams, &self.definitions),
             "the derived team tables disagree with the teams after a sync"
+        );
+    }
+
+    /// Bring both the derived team tables and the infantry-filtered unlatched
+    /// member table up to the teams' writes using live entity categories.
+    pub(crate) fn sync_unlatched_infantry(&mut self, entities: &crate::sim::entity_store::EntityStore) {
+        self.sync_unlatched_infantry_with(|id| {
+            entities
+                .get(id)
+                .is_some_and(|entity| entity.category() == crate::map::entities::EntityCategory::Infantry)
+        });
+    }
+
+    fn sync_unlatched_infantry_with(&mut self, is_infantry: impl Fn(u64) -> bool) {
+        let stamp = (self.teams.writes(), self.definitions.script_writes());
+        if self.derived.stamp == Some(stamp) && self.derived.infantry_stamp == Some(stamp.0) {
+            return;
+        }
+        let mut changed = std::mem::take(&mut self.derived.changed);
+        let listed = self.teams.take_changed(&mut changed);
+        let scripts_kept = self
+            .derived
+            .stamp
+            .is_some_and(|(_, scripts)| scripts == stamp.1);
+        let base_current = self.derived.stamp == Some(stamp);
+        if !base_current {
+            if listed && scripts_kept {
+                changed.sort_unstable();
+                changed.dedup();
+                for &id in &changed {
+                    self.derived.refresh(&self.teams, &self.definitions, id);
+                }
+            } else {
+                self.derived.rebuild(&self.teams, &self.definitions);
+            }
+            self.derived.stamp = Some(stamp);
+        }
+        if self.derived.infantry_stamp != Some(stamp.0) {
+            if listed && !base_current && self.derived.infantry_stamp.is_some() {
+                let mut members_dirty = false;
+                for &id in &changed {
+                    members_dirty |= self
+                        .derived
+                        .refresh_unlatched_infantry_team(&self.teams, id, &is_infantry);
+                }
+                if members_dirty {
+                    self.derived
+                        .rebuild_unlatched_infantry_members(&self.teams, &is_infantry);
+                }
+            } else {
+                self.derived
+                    .rebuild_unlatched_infantry(&self.teams, &is_infantry);
+            }
+            self.derived.infantry_stamp = Some(stamp.0);
+        }
+        changed.clear();
+        self.derived.changed = changed;
+        debug_assert!(
+            !crate::sim::live_read_check_enabled()
+                || self.derived.matches(&self.teams, &self.definitions),
+            "the derived team tables disagree with the teams after an infantry sync"
         );
     }
 
@@ -853,6 +998,40 @@ impl TeamScriptVm {
             !crate::sim::live_read_check_enabled()
                 || unlatched == (self.member_team_leaving_map(entity_id) == Some(false)),
             "the derived leaving-map table disagreed for member {entity_id}"
+        );
+        unlatched
+    }
+
+    /// Whether any live team holding an infantry member currently has its
+    /// leaving-map byte clear. Falls back to [`Self::has_any_unlatched_leaving_map`]
+    /// when the infantry-filtered table has not been synced to the latest write.
+    #[inline]
+    pub(crate) fn has_any_unlatched_infantry_team(&self) -> bool {
+        if self.derived.infantry_stamp == Some(self.teams.writes()) {
+            !self.derived.unlatched_infantry_members.is_empty()
+        } else {
+            self.has_any_unlatched_leaving_map()
+        }
+    }
+
+    /// Whether infantryman `entity_id` belongs to a team whose leaving-map
+    /// byte is clear, consulting the compact infantry-only table when synced.
+    #[inline]
+    pub(crate) fn infantry_team_unlatched(&self, entity_id: u64) -> bool {
+        let unlatched = if self.derived.infantry_stamp == Some(self.teams.writes()) {
+            !self.derived.unlatched_infantry_members.is_empty()
+                && self
+                    .derived
+                    .unlatched_infantry_members
+                    .binary_search(&entity_id)
+                    .is_ok()
+        } else {
+            self.member_team_unlatched(entity_id)
+        };
+        debug_assert!(
+            !crate::sim::live_read_check_enabled()
+                || unlatched == (self.member_team_leaving_map(entity_id) == Some(false)),
+            "the derived infantry leaving-map table disagreed for member {entity_id}"
         );
         unlatched
     }
@@ -2557,5 +2736,55 @@ mod tests {
         vm.sync_action3_cache();
         assert!(vm.has_any_unlatched_leaving_map());
         assert_eq!(answers(&vm), [true, true, false, false]);
+    }
+
+    /// Vehicle-only unlatched teams do not trigger infantry leaving-map
+    /// lookups once synced with live infantry categories.
+    #[test]
+    fn unlatched_infantry_table_skips_vehicle_only_teams() {
+        let owner = InternedId::from_index(1);
+        let script = InternedId::from_index(2);
+        let mut vm = TeamScriptVm::default();
+        vm.register_script(TeamScriptDefinition {
+            id: script,
+            source: TeamAiDefinitionSource::FixedAimd,
+            actions: vec![TeamScriptAction {
+                action_id: 16,
+                argument: 7,
+            }],
+        });
+        let vehicle_team = vm.create_team(owner, script, vec![100, 101], 0);
+        let infantry_team = vm.create_team(owner, script, vec![200, 201], 0);
+        let is_infantry = |id: u64| matches!(id, 200 | 201 | 202);
+
+        vm.sync_unlatched_infantry_with(is_infantry);
+        assert!(vm.has_any_unlatched_leaving_map());
+        assert!(vm.has_any_unlatched_infantry_team());
+        assert!(vm.infantry_team_unlatched(200));
+        assert!(vm.infantry_team_unlatched(201));
+        assert!(!vm.infantry_team_unlatched(202));
+
+        // Latching the infantry team leaves only the vehicle team unlatched.
+        vm.mark_member_team_leaving_map(200);
+        vm.sync_unlatched_infantry_with(is_infantry);
+        assert!(vm.has_any_unlatched_leaving_map());
+        assert!(!vm.has_any_unlatched_infantry_team());
+        assert!(!vm.infantry_team_unlatched(200));
+        assert!(!vm.infantry_team_unlatched(201));
+
+        // Unlatching the infantry team again restores both queries.
+        vm.teams.get_mut(&infantry_team).unwrap().leaving_map = false;
+        assert!(vm.has_any_unlatched_infantry_team());
+        assert!(vm.infantry_team_unlatched(201));
+        vm.sync_unlatched_infantry_with(is_infantry);
+        assert!(vm.has_any_unlatched_infantry_team());
+        assert!(vm.infantry_team_unlatched(200));
+        assert!(vm.infantry_team_unlatched(201));
+
+        // Mutating the vehicle team leaves the infantry table accurate.
+        vm.teams.get_mut(&vehicle_team).unwrap().leaving_map = true;
+        vm.sync_unlatched_infantry_with(is_infantry);
+        assert!(vm.has_any_unlatched_infantry_team());
+        assert!(vm.infantry_team_unlatched(200));
     }
 }

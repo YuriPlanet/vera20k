@@ -21,7 +21,7 @@ use std::cell::Cell;
 use std::mem::{ManuallyDrop, MaybeUninit};
 use std::ops::Range;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::OnceLock;
 
 use rayon::prelude::*;
 
@@ -297,25 +297,54 @@ pub fn filter_map_indices<R: Send>(
     (0..len).into_par_iter().filter_map(&pick).collect()
 }
 
+/// Raw pointer to a `&mut [T]` shared across workers that each claim strictly
+/// disjoint index ranges from an atomic counter.
+struct MutSlicePtr<T>(*mut T);
+
+// SAFETY: Workers claim strictly disjoint index ranges from an atomic counter;
+// no two threads alias the same element and all workers join before returning.
+unsafe impl<T: Send> Sync for MutSlicePtr<T> {}
+// SAFETY: Same disjoint-range access invariant as `Sync`.
+unsafe impl<T: Send> Send for MutSlicePtr<T> {}
+
+impl<T> Clone for MutSlicePtr<T> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+impl<T> Copy for MutSlicePtr<T> {}
+
+impl<T> MutSlicePtr<T> {
+    #[inline]
+    unsafe fn slice_mut<'a>(self, range: Range<usize>) -> &'a mut [T] {
+        // SAFETY: Caller guarantees `range` lies within the original slice and
+        // is disjoint from all concurrent borrows for lifetime `'a`.
+        unsafe { std::slice::from_raw_parts_mut(self.0.add(range.start), range.len()) }
+    }
+}
+
 /// `work` on every item in place.
 pub fn for_each_mut<T: Send>(items: &mut [T], work: impl Fn(&mut T) + Sync) {
+    if items.is_empty() {
+        return;
+    }
     if !caller_takes() {
         return items.par_iter_mut().for_each(&work);
     }
     let takes = Takes::chunked(items.len());
-    // A counter can hand out indices, not `&mut` items: each taker takes the
-    // next chunk under the lock and works on it outside.
-    let chunks = Mutex::new(items.chunks_mut(takes.step));
-    let chunks = || chunks.lock().expect("no taker panics under the lock");
+    let next = AtomicUsize::new(0);
+    let ptr = MutSlicePtr(items.as_mut_ptr());
     side_by_side(
         takes.count(),
         (),
-        || chunks().len() != 0,
+        || takes.left_from(next.load(Ordering::Relaxed)),
         |()| {
-            loop {
-                let Some(chunk) = chunks().next() else {
-                    break;
-                };
+            while let Some(range) = takes.range(next.fetch_add(1, Ordering::Relaxed)) {
+                // SAFETY: Each `take` index is handed out once, so `range` is
+                // strictly disjoint from every other worker's range and within
+                // `0..items.len()`. All workers join inside `side_by_side`
+                // before `items` is accessed again.
+                let chunk = unsafe { ptr.slice_mut(range) };
                 chunk.iter_mut().for_each(&work);
             }
         },

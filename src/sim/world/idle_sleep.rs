@@ -395,8 +395,9 @@ impl Simulation {
         // target on the playfield clears. The visit stands for that turn, so
         // it sets the byte, before a checked turn's state is taken.
         if category == Some(EntityCategory::Infantry)
+            && self.team_script_vm.has_any_unlatched_infantry_team()
             && self.substrate.entities.in_playfield(id)
-            && self.team_script_vm.member_team_unlatched(id)
+            && self.team_script_vm.infantry_team_unlatched(id)
         {
             self.team_script_vm.mark_member_team_leaving_map(id);
         }

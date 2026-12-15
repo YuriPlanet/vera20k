@@ -239,6 +239,16 @@ pub trait TeamRoster: Any + Send + Sync {
     fn member_team_unlatched(&self, entity_id: u64) -> bool {
         self.member_team_leaving_map(entity_id) == Some(false)
     }
+    /// Whether any live team holding an infantry member currently has its
+    /// leaving-map byte clear. Defaults to [`Self::has_any_unlatched_leaving_map`].
+    fn has_any_unlatched_infantry_team(&self) -> bool {
+        self.has_any_unlatched_leaving_map()
+    }
+    /// Whether `entity_id` (an infantryman) belongs to a team whose
+    /// leaving-map byte is clear. Defaults to [`Self::member_team_unlatched`].
+    fn infantry_team_unlatched(&self, entity_id: u64) -> bool {
+        self.member_team_unlatched(entity_id)
+    }
     /// Whether the member's team is loadable; `None` outside a team.
     fn member_team_loadable(&self, entity_id: u64) -> Option<bool>;
     /// The member's team's TeamType.
@@ -274,6 +284,11 @@ pub trait TeamRoster: Any + Send + Sync {
     /// Bring the teams' derived tables (the teams on script action 3 and
     /// those whose leaving-map byte is clear) up to the teams' writes.
     fn sync_action3_cache(&mut self);
+    /// Bring the teams' derived tables plus the infantry-filtered unlatched
+    /// table up to the teams' writes using live entity categories.
+    fn sync_unlatched_infantry(&mut self, _entities: &EntityStore) {
+        self.sync_action3_cache();
+    }
 
     /// The TeamTypes, TaskForces, ScriptTypes and AITriggerTypes the teams
     /// are built from and run by.
