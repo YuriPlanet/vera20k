@@ -237,6 +237,13 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
          its type's Sight and its position",
     ),
     (
+        "sim/vera_commander/mod.rs",
+        1,
+        "detached: each due house's commander analysis runs inside \
+         `terrain.detach_cell_dummy()` unconditionally on an immutable \
+         `&Simulation` and commits results serially in house order",
+    ),
+    (
         "sim/vision/planes.rs",
         1,
         "never looks a cell up: a plane's waiting writes are interior ones, \

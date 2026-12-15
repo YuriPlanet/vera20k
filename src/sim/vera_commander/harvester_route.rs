@@ -244,6 +244,14 @@ struct Tracked {
 }
 
 impl Routes {
+    /// Whether cached ore fields need refreshing at `frame`.
+    #[inline]
+    pub(crate) fn fields_stale(&self, frame: u32) -> bool {
+        self.fields
+            .as_ref()
+            .is_none_or(|cached| frame.saturating_sub(cached.frame) >= FIELD_FRAMES)
+    }
+
     /// The harvesters it has weighed a trip for.
     #[cfg(test)]
     pub(crate) fn trips_for_test(&self) -> &BTreeMap<u64, (u16, u16)> {
@@ -957,6 +965,7 @@ fn actively_working(harvester: &Harvester<'_>) -> bool {
 /// sets out empty, stood idle `IDLE_FRAMES`, works a spent field or heads for
 /// a field where harvesters were just lost, to the best field for its trip
 /// (module docs). Off unless `HarvesterRoute=`.
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn route(
     sim: &Simulation,
@@ -966,6 +975,38 @@ pub(crate) fn route(
     profiles: &Profiles,
     routes: &mut Routes,
     raw_ore: &mut Option<(u32, Vec<RawOre>)>,
+    opens: Opens<'_>,
+    groups: &mut Vec<Vec<CommandEnvelope>>,
+    log: &mut Vec<String>,
+) {
+    let frame = view.frame;
+    if routes.fields_stale(frame)
+        && raw_ore
+            .as_ref()
+            .is_none_or(|&(at, _)| frame.saturating_sub(at) >= FIELD_FRAMES)
+    {
+        *raw_ore = Some((frame, read_raw_ore(sim, rules)));
+    }
+    let shared = raw_ore
+        .as_ref()
+        .map(|(at, cells)| (*at, cells.as_slice()));
+    route_with_shared_ore(
+        sim, rules, view, memory, profiles, routes, shared, opens, groups, log,
+    );
+}
+
+/// Read-only shared-ore variant of harvester routing for parallel per-house
+/// analysis: consumes a pre-refreshed map ore slice when fresh, falling back to
+/// a local scan if absent or stale.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn route_with_shared_ore(
+    sim: &Simulation,
+    rules: &RuleSet,
+    view: &View,
+    memory: &Memory,
+    profiles: &Profiles,
+    routes: &mut Routes,
+    shared_raw_ore: Option<(u32, &[RawOre])>,
     opens: Opens<'_>,
     groups: &mut Vec<Vec<CommandEnvelope>>,
     log: &mut Vec<String>,
@@ -1056,16 +1097,12 @@ pub(crate) fn route(
         match routes.fields.take() {
             Some(cached) if frame.saturating_sub(cached.frame) < FIELD_FRAMES => cached,
             _ => {
-                let (scan_frame, shared) = match raw_ore {
-                    Some((at, cells)) if frame.saturating_sub(*at) < FIELD_FRAMES => {
-                        (*at, cells.as_slice())
-                    }
+                let owned_local: Vec<RawOre>;
+                let (scan_frame, shared) = match shared_raw_ore {
+                    Some((at, cells)) if frame.saturating_sub(at) < FIELD_FRAMES => (at, cells),
                     _ => {
-                        *raw_ore = Some((frame, read_raw_ore(sim, rules)));
-                        (
-                            frame,
-                            raw_ore.as_ref().expect("just populated").1.as_slice(),
-                        )
+                        owned_local = read_raw_ore(sim, rules);
+                        (frame, owned_local.as_slice())
                     }
                 };
                 let fields =

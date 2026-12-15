@@ -242,6 +242,7 @@ impl Sources {
 pub(crate) struct FrameWorldIndex {
     owners_present: Vec<InternedId>,
     by_owner: Vec<Vec<u32>>,
+    owner_has_miner: Vec<bool>,
     gap_structures: Vec<u32>,
     tech_landmarks: Vec<(u32, InternedId, (u16, u16))>,
     repairable_huts: Vec<(u32, (u16, u16))>,
@@ -273,6 +274,7 @@ impl FrameWorldIndex {
 
         let mut owners_present: Vec<InternedId> = Vec::new();
         let mut by_owner: Vec<Vec<u32>> = Vec::new();
+        let mut owner_has_miner: Vec<bool> = Vec::new();
         let mut gap_structures: Vec<u32> = Vec::new();
         let mut tech_landmarks: Vec<(u32, InternedId, (u16, u16))> = Vec::new();
         let mut repairable_huts: Vec<(u32, (u16, u16))> = Vec::new();
@@ -299,11 +301,18 @@ impl FrameWorldIndex {
             let owner_idx = ent_owner.index() as usize;
             if by_owner.len() <= owner_idx {
                 by_owner.resize_with(owner_idx + 1, Vec::new);
+                owner_has_miner.resize(owner_idx + 1, false);
             }
             if by_owner[owner_idx].is_empty() {
                 owners_present.push(ent_owner);
             }
             by_owner[owner_idx].push(slot_idx);
+            if !owner_has_miner[owner_idx]
+                && (profile.kind == Kind::Harvester || object.category() == EntityCategory::Unit)
+                && sim.miner(entity.stable_id()).is_some()
+            {
+                owner_has_miner[owner_idx] = true;
+            }
 
             let cell = (entity.position.rx(), entity.position.ry());
             if object.category() == EntityCategory::Structure {
@@ -356,6 +365,7 @@ impl FrameWorldIndex {
         Self {
             owners_present,
             by_owner,
+            owner_has_miner,
             gap_structures,
             tech_landmarks,
             repairable_huts,
@@ -373,6 +383,19 @@ impl FrameWorldIndex {
         self.by_owner
             .get(owner.index() as usize)
             .map_or(&[], Vec::as_slice)
+    }
+
+    #[inline]
+    pub(crate) fn owner_entity_count(&self, owner: InternedId) -> usize {
+        self.owner_slots(owner).len()
+    }
+
+    #[inline]
+    pub(crate) fn owner_has_miner(&self, owner: InternedId) -> bool {
+        self.owner_has_miner
+            .get(owner.index() as usize)
+            .copied()
+            .unwrap_or(false)
     }
 
     #[inline]
