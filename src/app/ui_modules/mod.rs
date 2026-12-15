@@ -1697,7 +1697,7 @@ mod tests {
         assert_eq!(attached.len(), 1);
         assert_eq!(attached[0].1.restyle, tree::DecorationRestyle::Never);
 
-        // Player clicks count as player input only, never mod input.
+        // Player co-pilot clicks and captured map clicks never grant input-order exemptions.
         let player_click = ClientEvent {
             kind: vera20k_wasm_ext::client::client_event::CLICK,
             source: Source::Mod,
@@ -1706,7 +1706,7 @@ mod tests {
             value: -1,
             data: Vec::new(),
         };
-        assert!(tree.module_input(Source::Player, &player_click));
+        assert!(!tree.module_input(Source::Player, &player_click));
         assert!(!tree.module_input(Source::Mod, &player_click));
         assert!(!tree.module_input(Source::Map, &player_click));
 
@@ -1774,5 +1774,325 @@ mod tests {
             custom.ui_budget_of(Source::Player),
             vera20k_wasm_ext::client::CLIENT_FRAME_BUDGET
         );
+    }
+
+    #[test]
+    fn player_copilot_never_bypasses_automation_allowed_or_rate_limits() {
+        use crate::rules::ruleset::RuleSet;
+        use crate::sim::runtime::{SimResources, SimRuntime};
+        use crate::sim::world::intern_rule_type_ids;
+        use vera20k_wasm_ext::client::{
+            CLIENT_CURSOR, REF_KIND_CLIENT_GLOBAL, client_event, node_kind,
+        };
+        use vera20k_wasm_ext::{ActionParams, Order, Status, client::client_action};
+
+        let ini = crate::sim::arena_fixture::clear_ground_ini(
+            "[Countries]\n0=Americans\n1=Russians\n\
+             [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
+             [VehicleTypes]\n0=MTNK\n[MTNK]\nStrength=300\nSpeed=4\n",
+        );
+        let rules = RuleSet::from_ini(&ini).expect("rules");
+        let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0xC09);
+        intern_rule_type_ids(sim.interner_mut_for_test(), &rules);
+        sim.resolve_type_handles(&rules);
+        let owner = sim.interner().get("Americans").expect("Americans");
+        let house_index = sim.houses().index_of(owner).expect("house index");
+        let unit = sim.spawn_object("MTNK", "Americans", 4, 4, 0, &rules).unwrap();
+        let runtime = SimRuntime {
+            simulation: sim,
+            resources: std::sync::Arc::new(SimResources::new(rules)),
+        };
+        let view = ClientView {
+            runtime: &runtime,
+            viewer: Viewer {
+                house: crate::sim::ext_modules::house_ref(house_index),
+                spectator: false,
+                sees_whole_map: false,
+            },
+            local: LocalFacts::default(),
+            source: Source::Player,
+            rules_ini: Some(&ini),
+            rules_gate: None,
+        };
+
+        let mut gui = Gui::new(64);
+        let mut tree = UiTree::new();
+        tree.set_player_loaded(true);
+        let (player_btn, _) = tree
+            .create(&mut gui, Source::Player, MapUi::Full, node_kind::BUTTON, 0, &[])
+            .unwrap();
+        let (mod_btn, _) = tree
+            .create(&mut gui, Source::Mod, MapUi::Full, node_kind::BUTTON, 0, &[])
+            .unwrap();
+        let cursor_ref = (REF_KIND_CLIENT_GLOBAL << 48) | CLIENT_CURSOR;
+        let capture_prop = vera20k_wasm_ext::property_id("CaptureMapClick").unwrap();
+        assert_eq!(
+            tree.set(&mut gui, Source::Player, MapUi::Full, cursor_ref, capture_prop, 1)
+                .unwrap(),
+            Status::Ok
+        );
+        assert_eq!(
+            tree.set(&mut gui, Source::Mod, MapUi::Full, cursor_ref, capture_prop, 1)
+                .unwrap(),
+            Status::Ok
+        );
+
+        let player_click = ClientEvent {
+            kind: client_event::CLICK,
+            source: Source::Mod,
+            reference: player_btn,
+            id: -1,
+            value: -1,
+            data: Vec::new(),
+        };
+        let mod_click = ClientEvent {
+            kind: client_event::CLICK,
+            source: Source::Mod,
+            reference: mod_btn,
+            id: -1,
+            value: -1,
+            data: Vec::new(),
+        };
+        let map_click = ClientEvent {
+            kind: client_event::MAP_CLICK,
+            source: Source::Mod,
+            reference: 0,
+            id: -1,
+            value: 0,
+            data: Vec::new(),
+        };
+        // Player co-pilots never earn input-order clicks (neither own button nor CaptureMapClick).
+        assert!(!tree.module_input(Source::Player, &player_click));
+        assert!(!tree.module_input(Source::Player, &map_click));
+        // Shared mod modules keep their RFC 0.3.0 input-order grant.
+        assert!(tree.module_input(Source::Mod, &mod_click));
+        assert!(tree.module_input(Source::Mod, &map_click));
+
+        let mut local = LocalState::new();
+        let mut effects = LocalEffects::default();
+        assert_eq!(
+            local
+                .action(
+                    &mut effects,
+                    &view,
+                    Source::Player,
+                    client_action::REGISTER_HOTKEY,
+                    0,
+                    &ActionParams::default(),
+                    "cp_key",
+                    b"Ctrl+Alt+K",
+                )
+                .unwrap(),
+            Status::Ok
+        );
+        let hotkey_event = ClientEvent {
+            kind: client_event::HOTKEY,
+            source: Source::Mod,
+            reference: 0,
+            id: 0,
+            value: 0,
+            data: Vec::new(),
+        };
+
+        let stop_order = Order {
+            kind: 2,
+            target: 0,
+            value: 0,
+            units: vec![unit as i64],
+        };
+
+        // Even with clicks + hotkey events supplied, Source::Player gets zero input-order bypass
+        // when AutomationAllowed == false.
+        local.begin_input(Source::Player, &[hotkey_event.clone(), player_click, map_click], 2);
+        assert_eq!(
+            local
+                .send_order(&mut effects, &view, Source::Player, false, &stop_order)
+                .unwrap(),
+            Status::Refused
+        );
+        assert!(effects.commands.is_empty());
+
+        // When AutomationAllowed == true, Source::Player can send one order, then hits the
+        // 15-frame per-unit rate limit immediately (no input-order bypass).
+        assert_eq!(
+            local
+                .send_order(&mut effects, &view, Source::Player, true, &stop_order)
+                .unwrap(),
+            Status::Ok
+        );
+        assert_eq!(effects.commands.len(), 1);
+        assert_eq!(
+            local
+                .send_order(&mut effects, &view, Source::Player, true, &stop_order)
+                .unwrap(),
+            Status::Refused
+        );
+        assert_eq!(effects.commands.len(), 1);
+        local.end_input();
+
+        // Meanwhile Source::Mod still gets one input-order grant when AutomationAllowed == false.
+        let mod_view = ClientView {
+            source: Source::Mod,
+            ..view
+        };
+        local.begin_input(Source::Mod, &[mod_click], 1);
+        assert_eq!(
+            local
+                .send_order(&mut effects, &mod_view, Source::Mod, false, &stop_order)
+                .unwrap(),
+            Status::Ok
+        );
+        assert_eq!(
+            local
+                .send_order(&mut effects, &mod_view, Source::Mod, false, &stop_order)
+                .unwrap(),
+            Status::Refused
+        );
+        local.end_input();
+    }
+
+    #[test]
+    fn client_send_order_rejects_unseen_object_targets_as_gone() {
+        use crate::rules::ruleset::RuleSet;
+        use crate::sim::cloak_disguise::CloakRuntime;
+        use crate::sim::runtime::{SimResources, SimRuntime};
+        use crate::sim::world::intern_rule_type_ids;
+        use vera20k_wasm_ext::{Order, Status};
+
+        let ini = crate::sim::arena_fixture::clear_ground_ini(
+            "[Countries]\n0=Americans\n1=Russians\n\
+             [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
+             [VehicleTypes]\n0=MTNK\n[MTNK]\nStrength=300\nSpeed=4\n\
+             [BuildingTypes]\n0=GAPOWR\n[GAPOWR]\nStrength=600\n",
+        );
+        let rules = RuleSet::from_ini(&ini).expect("rules");
+        let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0xC0A);
+        intern_rule_type_ids(sim.interner_mut_for_test(), &rules);
+        sim.resolve_type_handles(&rules);
+        let owner = sim.interner().get("Americans").expect("Americans");
+        let house_index = sim.houses().index_of(owner).expect("house index");
+
+        let own_unit = sim.spawn_object("MTNK", "Americans", 4, 4, 0, &rules).unwrap();
+        let visible_enemy = sim.spawn_object("MTNK", "Russians", 6, 4, 0, &rules).unwrap();
+        let shrouded_enemy = sim.spawn_object("MTNK", "Russians", 24, 24, 0, &rules).unwrap();
+        let cloaked_enemy = sim.spawn_object("MTNK", "Russians", 8, 4, 0, &rules).unwrap();
+        let mut cloak = CloakRuntime::new(0);
+        cloak.set_state_for_test(2);
+        sim.entity_mut_for_test(cloaked_enemy)
+            .expect("cloaked enemy")
+            .install_cloak(Some(Box::new(cloak)));
+
+        *sim.fog_mut_for_test() = crate::sim::vision::FogState::new(32, 32);
+        sim.fog_mut_for_test().reveal_cells_for_owner(
+            owner,
+            (0..12_u16).flat_map(|y| (0..12_u16).map(move |x| (x, y))),
+        );
+
+        let mut runtime = SimRuntime {
+            simulation: sim,
+            resources: std::sync::Arc::new(SimResources::new(rules)),
+        };
+        let viewer = Viewer {
+            house: crate::sim::ext_modules::house_ref(house_index),
+            spectator: false,
+            sees_whole_map: false,
+        };
+        let mut local = LocalState::new();
+        let mut effects = LocalEffects::default();
+        let missing_enemy = 999_999_u64;
+
+        {
+            let view = ClientView {
+                runtime: &runtime,
+                viewer,
+                local: LocalFacts::default(),
+                source: Source::Player,
+                rules_ini: Some(&ini),
+                rules_gate: None,
+            };
+
+            // Every object-targeted order kind (MoveToObject=1, Attack=3, Guard=5,
+            // CaptureBuilding=17, PlantC4=18, Enter=25) returns Gone identically for
+            // shrouded, cloaked, and nonexistent targets — closing both shroud/cloak
+            // targeting and the liveness oracle.
+            for kind in [1, 3, 5, 17, 18, 25] {
+                for target in [shrouded_enemy, cloaked_enemy, missing_enemy] {
+                    let order = Order {
+                        kind,
+                        target: target as i64,
+                        value: 0,
+                        units: vec![own_unit as i64],
+                    };
+                    assert_eq!(
+                        local
+                            .send_order(&mut effects, &view, Source::Player, true, &order)
+                            .unwrap(),
+                        Status::Gone,
+                        "kind={kind} target={target} must be rejected as Gone"
+                    );
+                }
+            }
+            assert!(effects.commands.is_empty());
+
+            // Visible enemy target is accepted (and rate-limit wasn't consumed by Gone refusals).
+            let attack_visible = Order {
+                kind: 3,
+                target: visible_enemy as i64,
+                value: 0,
+                units: vec![own_unit as i64],
+            };
+            assert_eq!(
+                local
+                    .send_order(&mut effects, &view, Source::Player, true, &attack_visible)
+                    .unwrap(),
+                Status::Ok
+            );
+            assert_eq!(effects.commands.len(), 1);
+
+            // Guard with no target (target = 0) still succeeds for a fresh LocalState.
+            let mut guard_local = LocalState::new();
+            let guard_none = Order {
+                kind: 5,
+                target: 0,
+                value: 0,
+                units: vec![own_unit as i64],
+            };
+            assert_eq!(
+                guard_local
+                    .send_order(&mut effects, &view, Source::Player, true, &guard_none)
+                    .unwrap(),
+                Status::Ok
+            );
+        }
+
+        // Under FogOfWar, an explored enemy with no active sight is also rejected as Gone.
+        runtime
+            .simulation
+            .session_mut_for_test()
+            .game_options_mut_for_test()
+            .fog_of_war = true;
+        let fog_view = ClientView {
+            runtime: &runtime,
+            viewer,
+            local: LocalFacts::default(),
+            source: Source::Player,
+            rules_ini: Some(&ini),
+            rules_gate: None,
+        };
+        let mut fog_local = LocalState::new();
+        let mut fog_effects = LocalEffects::default();
+        let attack_fogged = Order {
+            kind: 3,
+            target: visible_enemy as i64,
+            value: 0,
+            units: vec![own_unit as i64],
+        };
+        assert_eq!(
+            fog_local
+                .send_order(&mut fog_effects, &fog_view, Source::Player, true, &attack_fogged)
+                .unwrap(),
+            Status::Gone
+        );
+        assert!(fog_effects.commands.is_empty());
     }
 }

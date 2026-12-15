@@ -301,6 +301,20 @@ impl CheckedOrder {
         self.units.is_empty()
     }
 
+    /// The target object ID when this order targets an object.
+    pub fn target_object(&self) -> Option<u64> {
+        match self.command {
+            OrderCommand::MoveToObject(id)
+            | OrderCommand::Attack(id)
+            | OrderCommand::Guard(Some(id))
+            | OrderCommand::CaptureBuilding(id)
+            | OrderCommand::PlantC4(id)
+            | OrderCommand::Enter(id)
+            | OrderCommand::PlanConnectObject(id) => Some(id),
+            _ => None,
+        }
+    }
+
     /// The player commands the order becomes, as the order's house's player
     /// would send them; `None` where a type the order names is gone.
     pub fn commands(&self, sim: &Simulation, rules: &RuleSet) -> Option<Vec<Command>> {
