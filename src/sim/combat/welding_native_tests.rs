@@ -931,7 +931,7 @@ fn original_live_spark_rof_and_fireat_rearm_use_the_retained_link_and_exact_rng(
                 .entities
                 .get_mut_with_rearm_timer(owner)
                 .unwrap();
-            actor.rearm_after_fire(rearm_timer, int(&row["input"]["frame"]), rearm);
+            actor.rearm_after_fire(rearm_timer, int(&row["input"]["frame"]), rearm, &[], 0);
             actor.seldom.weapon_burst.complete_shot(weapon.burst.max(1));
             (rof, rearm)
         });
@@ -939,14 +939,8 @@ fn original_live_spark_rof_and_fireat_rearm_use_the_retained_link_and_exact_rng(
         assert_eq!(rearm, int(&row["rearm"]["rof"]));
         let actor = sim.substrate.entities.get(owner).unwrap();
         let rearm_timer = sim.substrate.entities.rearm_timer(owner).unwrap().timer();
-        assert_eq!(
-            rearm_timer.start_frame(),
-            int(&row["rearm"]["rearm"][0])
-        );
-        assert_eq!(
-            rearm_timer.duration(),
-            int(&row["rearm"]["rearm"][2])
-        );
+        assert_eq!(rearm_timer.start_frame(), int(&row["rearm"]["rearm"][0]));
+        assert_eq!(rearm_timer.duration(), int(&row["rearm"]["rearm"][2]));
         assert_eq!(
             actor.seldom.weapon_burst.index(),
             int(&row["rearm"]["burst"])
