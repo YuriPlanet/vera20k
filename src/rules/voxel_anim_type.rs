@@ -127,28 +127,27 @@ pub struct VoxelAnimType {
     #[serde(default)]
     pub explode_on_water: bool,
     /// Phobos `VoxelAnimTypeExt::Warhead_Detonate` (`Warhead.Detonate=`,
-    /// default false): with a `Bright=yes` expiry warhead, detonate the
-    /// warhead fully instead of only applying its damage and flash.
+    /// default false): detonate the expiry warhead whole — its `AnimList=`,
+    /// light and damage — instead of only applying its damage and flash. No
+    /// `Bright=` requirement; `Bright` only decides the flash.
     #[serde(default)]
     pub warhead_detonate: bool,
     /// Phobos `VoxelAnimTypeExt::WakeAnim` (`WakeAnim=`, list): the water
-    /// landing's Wake candidates. Empty follows `[General] Wake=`; a
-    /// `IsMeteor=yes` type plays none, as in stock.
+    /// landing's Wake candidates, one picked at random, meteors included.
+    /// Empty follows `[General] Wake=` for a non-meteor and plays none for a
+    /// meteor, as in stock.
     #[serde(default)]
     pub wake_anims: Vec<String>,
     /// Phobos `VoxelAnimTypeExt::SplashAnims` (`SplashAnims=`, list). Empty
-    /// follows `[CombatDamage] SplashList=` and its stock first/last pick.
+    /// follows `[CombatDamage] SplashList=`. The pick is the first entry on
+    /// water and the last for a meteor.
     #[serde(default)]
     pub splash_anims: Vec<String>,
     /// Phobos `VoxelAnimTypeExt::SplashAnims_PickRandom`
-    /// (`SplashAnims.PickRandom=`, default false): with an authored
-    /// `SplashAnims=` list, pick a random entry instead of the last one.
+    /// (`SplashAnims.PickRandom=`, default false): draw a random entry of the
+    /// effective splash list instead of the first/last pick.
     #[serde(default)]
     pub splash_anims_pick_random: bool,
-    /// Phobos `VoxelAnimTypeExt::ExtraShadow` (`ExtraShadow=`, default true):
-    /// whether the debris/meteor animation draws its ground shadow.
-    #[serde(default = "default_true")]
-    pub extra_shadow: bool,
     /// The `ShareBodyData`/`ShareTurretData`/`ShareBarrelData` flags. All
     /// three destinations are the single body VXL slot (`+0xB0`/`+0xB4`) —
     /// the type has only one model — so only the `ShareSource=` offset
@@ -200,7 +199,6 @@ impl VoxelAnimType {
             wake_anims: Vec::new(),
             splash_anims: Vec::new(),
             splash_anims_pick_random: false,
-            extra_shadow: true,
             share_body_data: false,
             share_turret_data: false,
             share_barrel_data: false,
@@ -275,9 +273,11 @@ impl VoxelAnimType {
             out.splash_anims_pick_random = section
                 .read_phobos_nullable_bool("SplashAnims.PickRandom", None)
                 .unwrap_or(false);
-            out.extra_shadow = section
-                .read_phobos_nullable_bool("ExtraShadow", None)
-                .unwrap_or(true);
+            // `ExtraShadow=` is documented on `[VoxelAnimType]` but Phobos has
+            // no consumer for `VoxelAnimTypeExt::ExtraShadow` (its only reader
+            // is `AnimTypeExt` for `AnimClass::DrawIt @ 0x423365`), so VERA
+            // neither stores nor applies it here.
+            let _ = section.read_phobos_nullable_bool("ExtraShadow", None);
         });
         out
     }
@@ -299,10 +299,6 @@ pub(crate) fn read_damage(section: &IniSection, current: i32) -> i32 {
 
 fn default_trailer_spawn_delay() -> i32 {
     DEFAULT_TRAILER_SPAWN_DELAY
-}
-
-fn default_true() -> bool {
-    true
 }
 
 /// Phobos `ValueableVector<AnimTypeClass*>` over its comma-only `strtok_s`:
@@ -474,7 +470,6 @@ mod tests {
         assert_eq!(vat.wake_anims, ["WAKEA", "WAKEB"]);
         assert_eq!(vat.splash_anims, ["SPL1", "SPL2"]);
         assert!(vat.splash_anims_pick_random);
-        assert!(!vat.extra_shadow);
     }
 
     #[test]
@@ -487,7 +482,6 @@ mod tests {
         assert!(!vat.warhead_detonate);
         assert!(vat.wake_anims.is_empty() && vat.splash_anims.is_empty());
         assert!(!vat.splash_anims_pick_random);
-        assert!(vat.extra_shadow);
 
         // A `none` token is not an animation name, so the list stays empty and
         // the stock fallback keeps running.

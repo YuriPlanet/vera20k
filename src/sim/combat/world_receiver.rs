@@ -4436,16 +4436,7 @@ fn emit_warhead_debris(
         let types = rules.warhead_debris_types(warhead);
         // `DebrisMinimums`/`DebrisTypes.Limit` are TechnoType keys; a
         // warhead's typed debris keeps the stock cycling selector.
-        throw_typed_debris(
-            budget,
-            &types,
-            &warhead.debris_maximums,
-            &[],
-            false,
-            None,
-            &mut host,
-        )
-        .map(|_| ())
+        throw_typed_debris(budget, &types, &warhead.debris_maximums, None, &mut host).map(|_| ())
     };
     if let Err(error) = result {
         // Preserve earlier synchronous births on unsupported authored launch

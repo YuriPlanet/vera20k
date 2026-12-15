@@ -118,11 +118,8 @@ impl ObjectType {
         .unwrap_or_default();
         let debris_minimums: Vec<i32> =
             phobos_read(|| section.read_int_list("DebrisMinimums").unwrap_or_default());
-        let debris_types_limit = phobos_read(|| {
-            section
-                .read_phobos_nullable_bool("DebrisTypes.Limit", None)
-                .unwrap_or(debris_maximums.len() > 1)
-        });
+        let debris_types_limit =
+            phobos_read(|| section.read_phobos_nullable_bool("DebrisTypes.Limit", None));
         if category == ObjectCategory::Aircraft {
             // Phobos `AircraftTypeExt::LoadFromINIFile` reads `VoicePickup`
             // here; the probe makes the key itself select Phobos. The fixed

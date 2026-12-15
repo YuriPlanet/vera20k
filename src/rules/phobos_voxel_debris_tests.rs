@@ -14,21 +14,18 @@ fn object(body: &str) -> ObjectType {
 }
 
 #[test]
-fn a_single_maximum_keeps_the_stock_restart() {
-    // The extension's compatibility default: one `DebrisMaximums` entry means
-    // the stock cycling selector still owns the block, so a stock section
-    // keeps throwing its tyres.
+fn an_unset_limit_stays_pending_for_the_debris_block() {
+    // `TechnoTypeExt::DebrisTypes_Limit` is a `Nullable<bool>`; the
+    // `min(DebrisTypes.Count, DebrisMaximums.Count) > 1` default is the
+    // extension's, evaluated where the block runs because the two lists are
+    // read separately.
     let kind = object("[TEST]\nDebrisTypes=TIRE\nDebrisMaximums=4\n");
     assert_eq!(kind.debris_maximums, [4]);
-    assert!(!kind.debris_types_limit);
+    assert_eq!(kind.debris_types_limit, None);
     assert!(kind.debris_minimums.is_empty());
-}
 
-#[test]
-fn several_maximums_turn_the_limit_on_by_default() {
     let kind = object("[TEST]\nDebrisTypes=TIRE,PIECE\nDebrisMaximums=4,6\n");
-    assert_eq!(kind.debris_maximums, [4, 6]);
-    assert!(kind.debris_types_limit);
+    assert_eq!(kind.debris_types_limit, None);
 }
 
 #[test]
@@ -38,8 +35,8 @@ fn the_limit_key_overrides_the_default_and_the_minimums_are_paired() {
          DebrisTypes.Limit=no\n",
     );
     assert_eq!(kind.debris_minimums, [2, 3]);
-    assert!(!kind.debris_types_limit);
+    assert_eq!(kind.debris_types_limit, Some(false));
 
     let kind = object("[TEST]\nDebrisTypes=TIRE\nDebrisMaximums=1\nDebrisTypes.Limit=yes\n");
-    assert!(kind.debris_types_limit);
+    assert_eq!(kind.debris_types_limit, Some(true));
 }

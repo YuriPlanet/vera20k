@@ -182,34 +182,49 @@ pub(crate) fn trigger_play_voxel_anim_at_waypoint(
     true
 }
 
-/// Phobos `VoxelAnimTypeExt::WakeAnim` (`WakeAnim=`, list): the animation a
-/// non-meteor water landing plays. An empty list keeps the stock
-/// `[General] Wake=`.
-fn voxel_water_wake(
-    kind: &crate::rules::voxel_anim_type::VoxelAnimType,
-    rules: &RuleSet,
+/// Phobos `VoxelAnimTypeExt::WakeAnim` (`WakeAnim=`, list) through
+/// `AnimExt::CreateRandomAnim`: one `RandomRanged(0, len - 1)` pick, meteors
+/// included. An empty list keeps the stock `[General] Wake=` for a non-meteor
+/// and plays nothing for a meteor.
+fn voxel_water_wake<'a>(
+    kind: &'a crate::rules::voxel_anim_type::VoxelAnimType,
+    rules: &'a RuleSet,
     rng: &mut SimRng,
-) -> String {
-    crate::sim::voxel_anim::pick_water_wake(&kind.wake_anims, &rules.general.wake.name, rng)
-        .to_owned()
+) -> Option<&'a str> {
+    if rules.phobos() && !kind.wake_anims.is_empty() {
+        return Some(crate::sim::voxel_anim::pick_water_wake(
+            &kind.wake_anims,
+            "",
+            rng,
+        ));
+    }
+    if kind.is_meteor {
+        return None;
+    }
+    Some(&rules.general.wake.name)
 }
 
 /// Phobos `VoxelAnimTypeExt::SplashAnims` with
-/// `SplashAnims.PickRandom=`: an authored list plays one entry; an unauthored
-/// list keeps the stock pick.
-fn voxel_water_splash(
-    kind: &crate::rules::voxel_anim_type::VoxelAnimType,
-    rules: &RuleSet,
+/// `SplashAnims.PickRandom=`: an authored list plays its first entry on water
+/// and its last for a meteor; an unauthored list keeps the stock `SplashList`
+/// pick under the same rule.
+fn voxel_water_splash<'a>(
+    kind: &'a crate::rules::voxel_anim_type::VoxelAnimType,
+    rules: &'a RuleSet,
     rng: &mut SimRng,
-) -> Option<String> {
+) -> Option<&'a str> {
+    let authored: &[String] = if rules.phobos() {
+        &kind.splash_anims
+    } else {
+        &[]
+    };
     crate::sim::voxel_anim::pick_water_splash(
-        &kind.splash_anims,
-        kind.splash_anims_pick_random,
+        authored,
+        rules.phobos() && kind.splash_anims_pick_random,
         &rules.combat_damage.splash_list,
         kind.is_meteor,
         rng,
     )
-    .map(str::to_owned)
 }
 
 impl Simulation {
@@ -247,14 +262,17 @@ impl Simulation {
             VoxelAnimAiStep::Flight => {}
         }
 
-        // Trailer74A70E: the type's `TrailerAnim=` plays every
-        // `Trailer.SpawnDelay=` flight ticks. The stock cadence is every other
-        // visit, which the default delay 2 restores; a Phobos type may change
-        // it. RESIDUAL: native keeps a per-piece trailer timer; VERA derives
-        // the phase from the type's `Duration=` and the piece's remaining
-        // ticks, so a loaded piece keeps the cadence without another saved
-        // field. RESIDUAL: Trailer74A70E's distinct height conversion is not
-        // ported — the spawn uses the shared anim coordinate.
+        // Trailer74A70E: the type's `TrailerAnim=` plays on the first flight
+        // visit and then every `Trailer.SpawnDelay=` ticks. Phobos
+        // (`src/Ext/VoxelAnim/Hooks.cpp`) keeps a per-piece `CDTimerClass` that
+        // is default-constructed expired, so the first visit spawns and the
+        // restart arms the next one `delay` ticks later. RESIDUAL: VERA derives
+        // that phase from the type's `Duration=` and the piece's remaining
+        // ticks instead of the per-piece timer, and has not disassembled the
+        // stock timer's constructor; with retail rules no `[VoxelAnims]` entry
+        // authors `TrailerAnim=`, so this only runs for modded types.
+        // RESIDUAL: Trailer74A70E's distinct height conversion is not ported —
+        // the spawn uses the shared anim coordinate.
         let trailer_spawn = {
             let kind = rules.voxel_anim_type(type_id);
             let delay = if rules.phobos() {
@@ -264,11 +282,11 @@ impl Simulation {
             };
             let remaining = self.substrate.voxel_anims.get(id).unwrap().duration();
             let elapsed = kind.duration.wrapping_sub(remaining);
-            elapsed > 0 && elapsed % delay == 0
+            elapsed > 0 && (elapsed - 1) % delay == 0
         };
         if trailer_spawn {
             let location = self.substrate.voxel_anims.get(id).unwrap().world_coord();
-            let trailer = rules.voxel_anim_type(type_id).trailer_anim.clone();
+            let trailer = rules.voxel_anim_type(type_id).trailer_anim.as_deref();
             if let Some(trailer) = trailer {
                 spawn_named_anim(
                     self.object_placement_scope_depth(),
@@ -291,7 +309,7 @@ impl Simulation {
                     &mut self.dirty_cells,
                     &mut self.alpha_shapes,
                     rules,
-                    &trailer,
+                    trailer,
                     anim_coord(location),
                     0,
                     0x600,
@@ -470,9 +488,71 @@ impl Simulation {
                 location,
             );
         if water && !above && !(rules.phobos() && kind.explode_on_water) {
-            // Phobos `WakeAnim=`/`SplashAnims=` replace the two stock picks
-            // per type; an unauthored list keeps the stock choice, and a
-            // `IsMeteor=yes` piece keeps its splash-only landing.
+            if rules.phobos() {
+                // `AnimExt::HandleDebrisImpact` water branch: the wake (custom
+                // list or the stock one, never for a meteor without a list)
+                // then the splash, both at the retained `Location` with no
+                // height adjustment. `Warhead.Detonate=` never applies here.
+                if let Some(wake) = voxel_water_wake(kind, rules, &mut self.scenario_rng) {
+                    spawn_named_anim(
+                        self.object_placement_scope_depth(),
+                        &mut self.substrate,
+                        &mut self.interner,
+                        &mut self.terrain_objects,
+                        &self.ore_growth_config,
+                        &mut self.ore_growth_state,
+                        &self.session,
+                        &mut self.scenario_rng,
+                        &mut self.native_unique_ids,
+                        &mut self.lifecycle_test_events,
+                        &mut self.sound_events,
+                        &mut self.projectiles,
+                        &mut self.waves,
+                        &mut self.map.resolved_terrain,
+                        &self.map.shared_cell_dummy,
+                        &mut self.map.overlay_grid,
+                        &mut self.map.smudge_grid,
+                        &mut self.dirty_cells,
+                        &mut self.alpha_shapes,
+                        rules,
+                        wake,
+                        anim_coord(location),
+                        0,
+                        0x600,
+                        0,
+                    );
+                }
+                if let Some(splash) = voxel_water_splash(kind, rules, &mut self.scenario_rng) {
+                    spawn_named_anim(
+                        self.object_placement_scope_depth(),
+                        &mut self.substrate,
+                        &mut self.interner,
+                        &mut self.terrain_objects,
+                        &self.ore_growth_config,
+                        &mut self.ore_growth_state,
+                        &self.session,
+                        &mut self.scenario_rng,
+                        &mut self.native_unique_ids,
+                        &mut self.lifecycle_test_events,
+                        &mut self.sound_events,
+                        &mut self.projectiles,
+                        &mut self.waves,
+                        &mut self.map.resolved_terrain,
+                        &self.map.shared_cell_dummy,
+                        &mut self.map.overlay_grid,
+                        &mut self.map.smudge_grid,
+                        &mut self.dirty_cells,
+                        &mut self.alpha_shapes,
+                        rules,
+                        splash,
+                        anim_coord(location),
+                        0,
+                        0x600,
+                        0,
+                    );
+                }
+                return false;
+            }
             let splash = voxel_water_splash(kind, rules, &mut self.scenario_rng);
             if kind.is_meteor {
                 //74A035..099: the last SplashList entry at Location+5.
@@ -498,7 +578,7 @@ impl Simulation {
                         &mut self.dirty_cells,
                         &mut self.alpha_shapes,
                         rules,
-                        &splash,
+                        splash,
                         AnimWorldCoord {
                             z: location.z.wrapping_add(5),
                             ..anim_coord(location)
@@ -512,7 +592,9 @@ impl Simulation {
             }
             // Phobos `WakeAnim=` defaults to `[General] Wake=`; a list picks
             // one entry at random.
-            let wake = voxel_water_wake(kind, rules, &mut self.scenario_rng);
+            let Some(wake) = voxel_water_wake(kind, rules, &mut self.scenario_rng) else {
+                return false;
+            };
             spawn_named_anim(
                 self.object_placement_scope_depth(),
                 &mut self.substrate,
@@ -534,7 +616,7 @@ impl Simulation {
                 &mut self.dirty_cells,
                 &mut self.alpha_shapes,
                 rules,
-                &wake,
+                wake,
                 anim_coord(location),
                 0,
                 0x600,
@@ -562,7 +644,7 @@ impl Simulation {
                     &mut self.dirty_cells,
                     &mut self.alpha_shapes,
                     rules,
-                    &splash,
+                    splash,
                     AnimWorldCoord {
                         z: location.z.wrapping_add(10),
                         ..anim_coord(location)
@@ -575,56 +657,127 @@ impl Simulation {
             return false;
         }
         // Expiry74A13E..225: the ExpireAnim, its area, then the area's light.
-        let changed = match voxel_anim_expire_anim(
-            &mut self.substrate,
-            &mut self.interner,
-            &self.voxel_type_damage,
-            &mut self.terrain_objects,
-            &self.ore_growth_config,
-            &mut self.ore_growth_state,
-            &self.session,
-            &self.object_placement_scope,
-            &mut self.scenario_rng,
-            &mut self.native_unique_ids,
-            &mut self.lifecycle_test_events,
-            &mut self.sound_events,
-            &mut self.projectiles,
-            &mut self.waves,
-            &mut self.map,
-            &mut self.dirty_cells,
-            &mut self.alpha_shapes,
-            type_id,
-            impact,
-            rules,
-        ) {
-            Some(area) => {
-                if rules.phobos() && kind.warhead_detonate && area.warhead.bright {
-                    // Phobos `VoxelAnimTypeExt::Warhead_Detonate`
-                    // (`Warhead.Detonate=`): a `Bright=yes` expiry warhead is
-                    // released in full — its AnimList, light and damage — by
-                    // one `WarheadTypeExt::DetonateAt`-style bullet detonation
-                    // at the expiry coordinate, instead of the plain area
-                    // damage plus flash below.
-                    let detonation = crate::sim::projectile::ProjectileDetonation {
-                        projectile_id: 0,
-                        source_id: RAD_NO_ATTACKER,
-                        target: crate::sim::projectile::ProjectileTarget::None,
-                        impact: area.coord,
-                        payload: crate::sim::projectile::ProjectilePayload::new(
-                            area.damage,
-                            area.warhead_ref,
-                            None,
-                            area.warhead.bright,
-                        ),
-                        reason: crate::sim::projectile::ProjectileDetonationReason::CritWarhead,
+        let changed = if rules.phobos() {
+            // Phobos `AnimExt::HandleDebrisImpact` dry branch: the warhead
+            // first — released whole through `Warhead.Detonate=`, which does
+            // not require `Bright=yes`, or as plain area damage plus flash —
+            // then the ExpireAnim, both at the retained `Location`. The damage
+            // is dealt for the piece's owner house.
+            let warhead = kind.warhead.as_deref().and_then(|name| rules.warhead(name));
+            let owner_house = self
+                .substrate
+                .voxel_anims
+                .get(id)
+                .and_then(|d| d.owner_house());
+            let changed = match warhead {
+                Some(warhead) => {
+                    let warhead_ref = self.interner.intern(&warhead.id);
+                    let damage = voxel_type_damage(&self.voxel_type_damage, type_id, rules);
+                    let area = VoxelExpireArea {
+                        coord: ProjectileCoord::new(location.x, location.y, location.z),
+                        damage,
+                        warhead,
+                        warhead_ref,
                     };
-                    self.commit_attach_effect_detonations(
-                        &[detonation],
-                        rules,
-                        Some(rules.overlay_registry()),
-                        effects,
-                    )
-                } else {
+                    if kind.warhead_detonate {
+                        let detonation = crate::sim::projectile::ProjectileDetonation {
+                            projectile_id: 0,
+                            source_id: RAD_NO_ATTACKER,
+                            target: crate::sim::projectile::ProjectileTarget::None,
+                            impact: area.coord,
+                            payload: crate::sim::projectile::ProjectilePayload::new(
+                                area.damage,
+                                area.warhead_ref,
+                                None,
+                                area.warhead.bright,
+                            ),
+                            reason: crate::sim::projectile::ProjectileDetonationReason::CritWarhead,
+                        };
+                        self.commit_attach_effect_detonations(
+                            &[detonation],
+                            rules,
+                            Some(rules.overlay_registry()),
+                            effects,
+                        )
+                    } else {
+                        let changed = world_receiver::apply_area_damage(
+                            self,
+                            rules,
+                            Some(rules.overlay_registry()),
+                            area.coord,
+                            area.damage,
+                            area.warhead,
+                            true,
+                            (RAD_NO_ATTACKER, owner_house, area.warhead_ref),
+                            effects,
+                        )
+                        .bridge_state_changed;
+                        voxel_anim_expire_light(
+                            &self.voxel_type_damage,
+                            &mut self.combat_light_requests,
+                            type_id,
+                            area,
+                            rules,
+                        );
+                        changed
+                    }
+                }
+                None => false,
+            };
+            if let Some(expire) = kind.expire_anim.as_deref() {
+                spawn_named_anim(
+                    self.object_placement_scope_depth(),
+                    &mut self.substrate,
+                    &mut self.interner,
+                    &mut self.terrain_objects,
+                    &self.ore_growth_config,
+                    &mut self.ore_growth_state,
+                    &self.session,
+                    &mut self.scenario_rng,
+                    &mut self.native_unique_ids,
+                    &mut self.lifecycle_test_events,
+                    &mut self.sound_events,
+                    &mut self.projectiles,
+                    &mut self.waves,
+                    &mut self.map.resolved_terrain,
+                    &self.map.shared_cell_dummy,
+                    &mut self.map.overlay_grid,
+                    &mut self.map.smudge_grid,
+                    &mut self.dirty_cells,
+                    &mut self.alpha_shapes,
+                    rules,
+                    expire,
+                    anim_coord(location),
+                    0,
+                    0x2600,
+                    0,
+                );
+            }
+            changed
+        } else {
+            match voxel_anim_expire_anim(
+                &mut self.substrate,
+                &mut self.interner,
+                &self.voxel_type_damage,
+                &mut self.terrain_objects,
+                &self.ore_growth_config,
+                &mut self.ore_growth_state,
+                &self.session,
+                &self.object_placement_scope,
+                &mut self.scenario_rng,
+                &mut self.native_unique_ids,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &mut self.projectiles,
+                &mut self.waves,
+                &mut self.map,
+                &mut self.dirty_cells,
+                &mut self.alpha_shapes,
+                type_id,
+                impact,
+                rules,
+            ) {
+                Some(area) => {
                     let changed = world_receiver::apply_area_damage(
                         self,
                         rules,
@@ -646,8 +799,8 @@ impl Simulation {
                     );
                     changed
                 }
+                None => false,
             }
-            None => false,
         };
         // Tiberian Sun's ExpireSound= at the retained Location on every dry
         // expiry, with or without an ExpireAnim=: Firestorm 2.0 VoxelAnimClass

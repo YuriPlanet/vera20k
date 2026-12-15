@@ -2589,7 +2589,6 @@ impl RuleSet {
                     &voxel_anim.wake_anims,
                     &voxel_anim.splash_anims,
                     voxel_anim.splash_anims_pick_random,
-                    voxel_anim.extra_shadow,
                 )
                     .hash(&mut hasher);
             }

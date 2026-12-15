@@ -250,7 +250,8 @@ pub(crate) fn voxel_anim_visitor<'a>(
                 if let Some(shadow) = shadow {
                     images.render_shadow(None, false, 0, shadow.native_size());
                 }
-                let page = |entry: UnitSpriteEntry| (ObjectTexture::UnitPosePage(entry.page), entry);
+                let page =
+                    |entry: UnitSpriteEntry| (ObjectTexture::UnitPosePage(entry.page), entry);
                 if !images.render_part(false, body.native_size()).stale {
                     return Some((page(body), shadow.map(page)));
                 }
@@ -293,10 +294,6 @@ fn voxel_anim_draw_instance(
         crate::render::vxl_raster::hva_to_mat4(&matrix.map(|v| f32::from_bits(v.bits())), 1.)
     })?;
     let (body, shadow) = render(kind.voxel_index, matrix)?;
-    // Phobos `VoxelAnimTypeExt::ExtraShadow` (`ExtraShadow=`, default true):
-    // the piece's ground shadow (`0x00749CBE..0x00749CE8`) is dropped when the
-    // type turns it off.
-    let shadow = shadow.filter(|_| kind.extra_shadow);
     let depth = crate::render::native_z::depth_for_row(
         geometry.body.point[1] + adjust_for_z_standard(location.z) as f32,
         view.axis.origin_y,
