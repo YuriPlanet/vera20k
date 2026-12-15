@@ -4119,4 +4119,96 @@ mod tests {
             assert_eq!(store.take_touched(), Touched::Ids(vec![100]));
         }
     }
+
+    #[test]
+    fn high_arm_delay_lets_guided_missile_track_moving_target_instead_of_stale_fuse() {
+        let fly = |arm_frames: i32, dx_per_frame: i32, dy_per_frame: i32| {
+            let mut store = ProjectileStore::default();
+            let target_id = 42u64;
+            let start_target = ProjectileCoord::new(10 * 256, 5 * 256, 0);
+            store.spawn(
+                100,
+                ProjectileSpawn {
+                    native_unique_id: 1,
+                    line_trail: None,
+                    flat: false,
+                    source_id: 1,
+                    origin: ProjectileCoord::new(5 * 256, 5 * 256, 500),
+                    target: ProjectileTarget::Entity(target_id),
+                    initial_target_position: start_target,
+                    payload: ProjectilePayload::new(200, InternedId::from_index(0), None, false),
+                    speed_leptons_per_frame: 1,
+                    velocity: ProjectileVelocity::new(1, 0, 0),
+                    trajectory: ProjectileTrajectory::Straight,
+                    guidance: Some(ProjectileGuidance {
+                        rot: 100,
+                        missile_rot_var: crate::util::native_x87::NativeF64Bits::from_bits(
+                            0.25f64.to_bits(),
+                        ),
+                        course_lock_duration: 0,
+                        course_frames: 0,
+                        course_locked: true,
+                        very_high: false,
+                        // Retail `[Maverick2] Speed=70` converts via `(70 << 8) / 100` to 179.
+                        max_speed: 179,
+                        acceleration: 3,
+                        closing_frames: 0,
+                        closing_accumulator_bits: 0,
+                    }),
+                    visual: ProjectileVisualState::new(0, 0, 0),
+                    arm_frames,
+                    fuse_frames: None,
+                    ranged_fuse: true,
+                    tracks_target: true,
+                    target_expiry: TargetExpiryPolicy::DetonateAtLastKnown,
+                    collision: ProjectileCollisionPolicy::NONE,
+                },
+            );
+            let dummy = SharedCellDummy::default();
+            let mut live_target = start_target;
+            let mut projectile = store.get(100).unwrap().clone();
+            for frame in 1u32..=120 {
+                live_target.x += dx_per_frame;
+                live_target.y += dy_per_frame;
+                let head = projectile.begin_ai_visit_local();
+                let res = projectile.advance_after_head_local(
+                    head,
+                    frame,
+                    |_, _| Some(live_target),
+                    None,
+                    &dummy,
+                    6,
+                    false,
+                    false,
+                    600,
+                    false,
+                    |_, _, _| None,
+                    None,
+                    None,
+                );
+                if let Some(det) = res.detonations.first() {
+                    return Some((det.impact, live_target, det.reason));
+                }
+            }
+            None
+        };
+
+        // Moving target (~speed 7 tank): Arm=2 detonates early on stale launch fuse and misses.
+        let (det_short, target_short, reason_short) =
+            fly(2, 10, 18).expect("short-arm missile detonates");
+        assert_eq!(reason_short, ProjectileDetonationReason::Fuse);
+        assert_ne!(det_short, target_short);
+
+        // Arm=150 tracks all the way and impacts directly on the live moving target.
+        let (det_long, target_long, reason_long) =
+            fly(150, 10, 18).expect("long-arm missile detonates");
+        assert_eq!(reason_long, ProjectileDetonationReason::ReachedTarget);
+        assert_eq!(det_long, target_long);
+
+        // Stationary target still impacts directly via ReachedTarget under Arm=150.
+        let (det_still, target_still, reason_still) =
+            fly(150, 0, 0).expect("stationary target missile detonates");
+        assert_eq!(reason_still, ProjectileDetonationReason::ReachedTarget);
+        assert_eq!(det_still, target_still);
+    }
 }
