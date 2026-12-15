@@ -591,14 +591,93 @@ impl TeamScriptState {
 /// the ordered member-to-team map independently of the page layout.
 type MemberTeams = PagedIndex<u64>;
 
-/// Derived cache of live formed teams currently positioned on script action 3
-/// (`MoveToWaypoint`), stamped by `(teams.writes(), scripts.writes())` so hot
-/// reachability checks avoid `member_team` / `teams` / `scripts` lookups when
-/// no team is on action 3. Never serialized or hashed.
-#[derive(Debug, Clone, Default)]
-struct Action3Cache {
+/// Derived tables of the live teams (VERA-only), which hot reads ask instead
+/// of a member's team and its script: the formed teams on script action 3
+/// (`MoveToWaypoint`) with the action's waypoint, for the reachability
+/// checks, and the teams whose leaving-map byte is clear, for the
+/// post-movement plans of infantry. Both are in id order.
+///
+/// [`TeamScriptVm::sync_action3_cache`] brings them up to the teams' writes,
+/// reading again only the teams written, added or removed since
+/// (`TeamArray::take_changed`): every team after a load, a walk of every
+/// team for writing or a change of the scripts. They are stamped with
+/// `(teams.writes(), scripts.writes())`, and a read while either has moved
+/// on asks the teams instead. Never saved or hashed: a load and a clone of
+/// the world start from what the teams hold. Debug builds under the
+/// live-read check compare every sync and every answer with the teams.
+#[derive(Debug, Default)]
+struct DerivedTeams {
     stamp: Option<(u64, u64)>,
-    teams: Vec<(u64, i32)>,
+    action3: Vec<(u64, i32)>,
+    unlatched: Vec<u64>,
+    /// Scratch for the ids of the teams changed since the last sync.
+    changed: Vec<u64>,
+}
+
+/// A copy of the teams reads them afresh at its first sync.
+impl Clone for DerivedTeams {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
+impl DerivedTeams {
+    /// The waypoint of `team`'s current action while it is formed and on
+    /// action 3.
+    fn action3_waypoint(definitions: &TeamDefinitions, team: &TeamScriptState) -> Option<i32> {
+        if !team.formed {
+            return None;
+        }
+        script_action_at(definitions.script(team.script_id), team.cursor)
+            .filter(|action| action.action_id == 3)
+            .map(|action| action.argument)
+    }
+
+    /// Read every team again.
+    fn rebuild(&mut self, teams: &TeamArray, definitions: &TeamDefinitions) {
+        self.action3.clear();
+        self.unlatched.clear();
+        for (&id, team) in teams.iter() {
+            if let Some(waypoint) = Self::action3_waypoint(definitions, team) {
+                self.action3.push((id, waypoint));
+            }
+            if !team.leaving_map {
+                self.unlatched.push(id);
+            }
+        }
+    }
+
+    /// Read team `id` again; a team that is gone leaves both tables.
+    fn refresh(&mut self, teams: &TeamArray, definitions: &TeamDefinitions, id: u64) {
+        let team = teams.get(&id);
+        let waypoint = team.and_then(|team| Self::action3_waypoint(definitions, team));
+        match (
+            self.action3.binary_search_by_key(&id, |&(team, _)| team),
+            waypoint,
+        ) {
+            (Ok(at), Some(waypoint)) => self.action3[at].1 = waypoint,
+            (Ok(at), None) => {
+                self.action3.remove(at);
+            }
+            (Err(at), Some(waypoint)) => self.action3.insert(at, (id, waypoint)),
+            (Err(_), None) => {}
+        }
+        let unlatched = team.is_some_and(|team| !team.leaving_map);
+        match (self.unlatched.binary_search(&id), unlatched) {
+            (Ok(at), false) => {
+                self.unlatched.remove(at);
+            }
+            (Err(at), true) => self.unlatched.insert(at, id),
+            _ => {}
+        }
+    }
+
+    /// Whether the tables hold what a read of every team finds.
+    fn matches(&self, teams: &TeamArray, definitions: &TeamDefinitions) -> bool {
+        let mut fresh = Self::default();
+        fresh.rebuild(teams, definitions);
+        fresh.action3 == self.action3 && fresh.unlatched == self.unlatched
+    }
 }
 
 /// Owns resolved TeamType/TaskForce/ScriptType definitions and live TeamClass
@@ -634,7 +713,7 @@ pub struct TeamScriptVm {
     /// per match instead of once per team per step. Empty between walks;
     /// saves and the state hash leave it out.
     member_ids: Vec<u64>,
-    action3_cache: Action3Cache,
+    derived: DerivedTeams,
 }
 
 /// The live teams as they are saved: [`TeamScriptVm`]'s saved fields, in
@@ -665,48 +744,63 @@ struct LiveTeams {
 }
 
 impl TeamScriptVm {
-    /// Refresh the derived cache of live formed teams currently on script
-    /// action 3 (`MoveToWaypoint`). O(1) no-op when neither `teams` nor
-    /// `scripts` has been mutated since the last sync.
+    /// Bring the derived team tables ([`DerivedTeams`]: the teams on script
+    /// action 3 and the teams whose leaving-map byte is clear) up to the
+    /// teams' writes. A no-op while neither the teams nor the scripts have
+    /// been written since the last sync; otherwise it reads again only the
+    /// teams written, added or removed since, or every team after a load, a
+    /// walk of every team for writing or a change of the scripts.
     pub(crate) fn sync_action3_cache(&mut self) {
         let stamp = (self.teams.writes(), self.definitions.script_writes());
-        if self.action3_cache.stamp == Some(stamp) {
+        if self.derived.stamp == Some(stamp) {
             return;
         }
-        self.action3_cache.teams.clear();
-        for (&team_id, team) in self.teams.iter() {
-            if team.formed
-                && let Some(action) =
-                    script_action_at(self.definitions.script(team.script_id), team.cursor)
-                && action.action_id == 3
-            {
-                self.action3_cache.teams.push((team_id, action.argument));
+        let mut changed = std::mem::take(&mut self.derived.changed);
+        let listed = self.teams.take_changed(&mut changed);
+        let scripts_kept = self
+            .derived
+            .stamp
+            .is_some_and(|(_, scripts)| scripts == stamp.1);
+        if listed && scripts_kept {
+            changed.sort_unstable();
+            changed.dedup();
+            for &id in &changed {
+                self.derived.refresh(&self.teams, &self.definitions, id);
             }
+        } else {
+            self.derived.rebuild(&self.teams, &self.definitions);
         }
+        changed.clear();
+        self.derived.changed = changed;
+        self.derived.stamp = Some(stamp);
         debug_assert!(
-            self.action3_cache
-                .teams
-                .windows(2)
-                .all(|pair| pair[0].0 < pair[1].0)
+            !crate::sim::live_read_check_enabled()
+                || self.derived.matches(&self.teams, &self.definitions),
+            "the derived team tables disagree with the teams after a sync"
         );
-        self.action3_cache.stamp = Some(stamp);
+    }
+
+    /// Whether the derived team tables are up to the teams' and the scripts'
+    /// writes ([`Self::sync_action3_cache`]).
+    #[inline]
+    fn derived_current(&self) -> bool {
+        self.derived.stamp == Some((self.teams.writes(), self.definitions.script_writes()))
     }
 
     /// Cached [`Self::team_step_waypoint`] for `member`'s team, avoiding map
     /// lookups when no live team is on action 3.
     #[inline]
     pub(super) fn member_action3_waypoint(&self, member: u64) -> Option<i32> {
-        let stamp = (self.teams.writes(), self.definitions.script_writes());
-        let out = if self.action3_cache.stamp == Some(stamp) {
-            if self.action3_cache.teams.is_empty() {
+        let out = if self.derived_current() {
+            if self.derived.action3.is_empty() {
                 None
             } else {
                 let &team_id = self.member_team.get(&member)?;
-                self.action3_cache
-                    .teams
+                self.derived
+                    .action3
                     .binary_search_by_key(&team_id, |&(id, _)| id)
                     .ok()
-                    .map(|idx| self.action3_cache.teams[idx].1)
+                    .map(|idx| self.derived.action3[idx].1)
             }
         } else {
             self.member_team
@@ -718,10 +812,51 @@ impl TeamScriptVm {
             self.member_team
                 .get(&member)
                 .and_then(|&team_id| self.team_step_waypoint(team_id)),
-            "Action3Cache disagreed with live team_step_waypoint for member {member}"
+            "the derived action-3 table disagreed with team_step_waypoint for member {member}"
         );
         out
     }
+
+    /// Whether any live team's leaving-map byte is clear: from the derived
+    /// tables while they are current, else from the teams.
+    pub(crate) fn has_any_unlatched_leaving_map(&self) -> bool {
+        let any = if self.derived_current() {
+            !self.derived.unlatched.is_empty()
+        } else {
+            self.teams.values().any(|team| !team.leaving_map)
+        };
+        debug_assert!(
+            !crate::sim::live_read_check_enabled()
+                || any == self.teams.values().any(|team| !team.leaving_map),
+            "the derived leaving-map table disagreed with the teams"
+        );
+        any
+    }
+
+    /// Whether `entity_id` is in a team whose leaving-map byte is clear
+    /// ([`Self::member_team_leaving_map`] answering `Some(false)`), the one
+    /// case in which an infantryman's turn in the playfield writes it. While
+    /// the derived tables are current, a world where every team holds the
+    /// byte answers without a lookup.
+    #[inline]
+    pub(crate) fn member_team_unlatched(&self, entity_id: u64) -> bool {
+        let unlatched = if self.derived_current() {
+            !self.derived.unlatched.is_empty()
+                && self
+                    .member_team
+                    .get(&entity_id)
+                    .is_some_and(|team_id| self.derived.unlatched.binary_search(team_id).is_ok())
+        } else {
+            self.member_team_leaving_map(entity_id) == Some(false)
+        };
+        debug_assert!(
+            !crate::sim::live_read_check_enabled()
+                || unlatched == (self.member_team_leaving_map(entity_id) == Some(false)),
+            "the derived leaving-map table disagreed for member {entity_id}"
+        );
+        unlatched
+    }
+
     /// Team `team_id`'s member ids in list order (none for a missing team),
     /// copied for a walk whose callbacks can change the list: a member's
     /// join, move or death. The copy is the VM's scratch buffer, taken out
@@ -806,7 +941,7 @@ impl TeamScriptVm {
             member_team: live.member_team,
             rejoin_team: live.rejoin_team,
             member_ids: Vec::new(),
-            action3_cache: Action3Cache::default(),
+            derived: DerivedTeams::default(),
         })
     }
 
@@ -2271,13 +2406,156 @@ mod tests {
         vm.sync_action3_cache();
         assert_eq!(vm.member_action3_waypoint(10), Some(77));
 
-        // Removing the team bumps TeamArray::writes and invalidates Action3Cache.
+        // Removing the team bumps TeamArray::writes and invalidates the table.
         let writes_before = vm.teams.writes();
         assert!(vm.teams.remove(&team_id).is_some());
         assert_ne!(vm.teams.writes(), writes_before);
         assert_eq!(vm.member_action3_waypoint(10), None);
         vm.sync_action3_cache();
-        assert!(vm.action3_cache.teams.is_empty());
+        assert!(vm.derived.action3.is_empty());
         assert_eq!(vm.member_action3_waypoint(10), None);
+    }
+
+    /// A sync reads again only the teams written, added or removed since
+    /// the last one (`TeamArray::take_changed`), and its tables hold what a
+    /// read of every team finds, through every kind of write, a change of
+    /// the scripts, a clone and a load.
+    #[test]
+    fn derived_team_tables_follow_the_teams_written_since_the_last_sync() {
+        let owner = InternedId::from_index(1);
+        let script = InternedId::from_index(2);
+        let mut vm = TeamScriptVm::default();
+        vm.register_script(TeamScriptDefinition {
+            id: script,
+            source: TeamAiDefinitionSource::FixedAimd,
+            actions: vec![
+                TeamScriptAction {
+                    action_id: 3,
+                    argument: 42,
+                },
+                TeamScriptAction {
+                    action_id: 16,
+                    argument: 7,
+                },
+            ],
+        });
+        let teams: Vec<u64> = (0..6)
+            .map(|index| vm.create_team(owner, script, vec![100 + index, 200 + index], 0))
+            .collect();
+        let check = |vm: &TeamScriptVm, why: &str| {
+            assert!(
+                vm.derived.matches(&vm.teams, &vm.definitions),
+                "after {why}: {:?}",
+                vm.derived
+            );
+        };
+        vm.sync_action3_cache();
+        check(&vm, "the first sync");
+        assert_eq!(vm.derived.action3.len(), teams.len());
+        assert_eq!(vm.derived.unlatched, teams);
+
+        // Writes to a few teams and a removal: those are read again.
+        vm.teams.get_mut(&teams[1]).unwrap().cursor = 1;
+        vm.teams.get_mut(&teams[3]).unwrap().leaving_map = true;
+        vm.teams.get_mut(&teams[4]).unwrap().formed = false;
+        let gone = teams[5];
+        assert!(vm.teams.remove(&gone).is_some());
+        vm.sync_action3_cache();
+        check(&vm, "writes to some teams");
+        assert_eq!(
+            vm.derived.action3.iter().map(|&(id, _)| id).collect::<Vec<_>>(),
+            [teams[0], teams[2], teams[3]]
+        );
+        assert_eq!(vm.derived.unlatched, [teams[0], teams[1], teams[2], teams[4]]);
+
+        // A new team, a walk of every team for writing and a script change.
+        let late = vm.create_team(owner, script, vec![300], 0);
+        vm.sync_action3_cache();
+        check(&vm, "a new team");
+        assert!(vm.derived.unlatched.ends_with(&[late]));
+        for team in vm.teams.values_mut() {
+            team.leaving_map = true;
+        }
+        vm.sync_action3_cache();
+        check(&vm, "a walk of every team");
+        assert!(vm.derived.unlatched.is_empty());
+        vm.definitions.script_mut_for_test(script).unwrap().actions[0].argument = 77;
+        vm.sync_action3_cache();
+        check(&vm, "a script change");
+        assert!(vm.derived.action3.iter().all(|&(_, waypoint)| waypoint == 77));
+
+        // A clone and a load start from what the teams hold.
+        let mut cloned = vm.clone();
+        assert!(cloned.derived.stamp.is_none() && !cloned.derived_current());
+        assert_eq!(cloned.member_action3_waypoint(100), Some(77));
+        cloned.sync_action3_cache();
+        check(&cloned, "a clone");
+        assert_eq!(cloned.derived.action3, vm.derived.action3);
+        let saved = vm.saved().unwrap();
+        let mut loaded = TeamScriptVm::attach(vm.definitions.clone(), Some(&saved)).unwrap();
+        assert!(loaded.derived.stamp.is_none());
+        loaded.sync_action3_cache();
+        check(&loaded, "a load");
+        assert_eq!(loaded.derived.action3, vm.derived.action3);
+        assert_eq!(loaded.derived.unlatched, vm.derived.unlatched);
+    }
+
+    /// The leaving-map lookups answer as the teams do: from the derived
+    /// tables while they are current, from the teams in between, with no
+    /// team unlatched and with some.
+    #[test]
+    fn unlatched_leaving_map_lookups_answer_as_the_teams_do() {
+        let owner = InternedId::from_index(1);
+        let script = InternedId::from_index(2);
+        let mut vm = TeamScriptVm::default();
+        vm.register_script(TeamScriptDefinition {
+            id: script,
+            source: TeamAiDefinitionSource::FixedAimd,
+            actions: vec![TeamScriptAction {
+                action_id: 16,
+                argument: 7,
+            }],
+        });
+        let first = vm.create_team(owner, script, vec![10, 11], 0);
+        let second = vm.create_team(owner, script, vec![20], 0);
+        let answers = |vm: &TeamScriptVm| {
+            [10, 11, 20, 99].map(|member| {
+                let unlatched = vm.member_team_unlatched(member);
+                assert_eq!(
+                    unlatched,
+                    vm.member_team_leaving_map(member) == Some(false),
+                    "member {member}"
+                );
+                unlatched
+            })
+        };
+        // New teams have the byte clear.
+        assert!(vm.has_any_unlatched_leaving_map());
+        assert_eq!(answers(&vm), [true, true, true, false]);
+        vm.sync_action3_cache();
+        assert!(vm.derived_current());
+        assert!(vm.has_any_unlatched_leaving_map());
+        assert_eq!(answers(&vm), [true, true, true, false]);
+
+        // A member's latch: stale tables ask the teams until the next sync.
+        vm.mark_member_team_leaving_map(11);
+        assert!(!vm.derived_current());
+        assert_eq!(answers(&vm), [false, false, true, false]);
+        vm.sync_action3_cache();
+        assert_eq!(vm.derived.unlatched, [second]);
+        assert_eq!(answers(&vm), [false, false, true, false]);
+
+        // Every team latched: no lookup has anything to find.
+        vm.mark_member_team_leaving_map(20);
+        vm.sync_action3_cache();
+        assert!(!vm.has_any_unlatched_leaving_map());
+        assert_eq!(answers(&vm), [false; 4]);
+
+        // A latch the next mission target clears again.
+        vm.teams.get_mut(&first).unwrap().leaving_map = false;
+        assert!(vm.has_any_unlatched_leaving_map());
+        vm.sync_action3_cache();
+        assert!(vm.has_any_unlatched_leaving_map());
+        assert_eq!(answers(&vm), [true, true, false, false]);
     }
 }

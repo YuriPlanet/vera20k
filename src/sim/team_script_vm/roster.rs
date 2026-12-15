@@ -119,6 +119,14 @@ impl TeamRoster for TeamScriptVm {
         Self::member_team_leaving_map(self, entity_id)
     }
 
+    fn has_any_unlatched_leaving_map(&self) -> bool {
+        Self::has_any_unlatched_leaving_map(self)
+    }
+
+    fn member_team_unlatched(&self, entity_id: u64) -> bool {
+        Self::member_team_unlatched(self, entity_id)
+    }
+
     fn member_team_loadable(&self, entity_id: u64) -> Option<bool> {
         Self::member_team_loadable(self, entity_id)
     }

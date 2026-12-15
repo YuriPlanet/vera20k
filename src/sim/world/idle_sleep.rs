@@ -21,9 +21,11 @@
 //!   building's owner's power (the note compared at each visit); a ground
 //!   building in an infantryman's cell, and radiation there on the frames it
 //!   applies (both read at each visit); and nothing it writes outside itself
-//!   has been undone: its team's leaving-map byte, which an infantryman sets
-//!   every visit (`Assign_Mission_Target`, the one writer that clears it,
-//!   wakes the members).
+//!   has been undone: its team's leaving-map byte, which an infantryman in
+//!   the playfield sets every visit. The one writer that clears it is the
+//!   team's new mission target on the playfield, and a counted visit sets
+//!   it again as the turn would, so the sleeper sleeps on
+//!   (`Simulation::visit_sleeper`).
 //!
 //! The sleeper keeps its Logic slot, so the pass's cursor and its
 //! removal-closes-the-gap rule are unchanged, and the world work each turn
@@ -279,6 +281,13 @@ impl Simulation {
     pub fn disguisers_planned(&self) -> u64 {
         self.fire_answers.disguisers()
     }
+
+    /// How many infantrymen whose turn set their team's leaving-map byte
+    /// Phase 3 of the object pass planned side by side so far, instead of
+    /// leaving the turn to the serial walk (`combat::parallel_fire`).
+    pub fn team_latches_planned(&self) -> u64 {
+        self.fire_answers.team_latches()
+    }
 }
 
 /// How many steady objects' AI visits were counted instead of run so far
@@ -343,10 +352,11 @@ impl Simulation {
             return SleepVisit::Awake;
         };
         let frame = self.session.binary_frame();
+        let category = self.substrate.entities.category_of(id);
         let sleeps_on = frame < wake_at
             && !self.bombs.has_bomb(id)
             && !self.unit_voice_visit_interest.contains(&id)
-            && match self.substrate.entities.category_of(id) {
+            && match category {
                 Some(EntityCategory::Structure) => {
                     self.substrate.entities.owner_of(id).is_some_and(|owner| {
                         power_note(&self.power_states, self.session.binary_frame(), owner) == note
@@ -379,6 +389,16 @@ impl Simulation {
         if !sleeps_on {
             self.substrate.entities.wake(id);
             return SleepVisit::Awake;
+        }
+        // The one write a resting infantryman's turn makes outside himself:
+        // in the playfield, his team's leaving-map byte, which a new mission
+        // target on the playfield clears. The visit stands for that turn, so
+        // it sets the byte, before a checked turn's state is taken.
+        if category == Some(EntityCategory::Infantry)
+            && self.substrate.entities.in_playfield(id)
+            && self.team_script_vm.member_team_unlatched(id)
+        {
+            self.team_script_vm.mark_member_team_leaving_map(id);
         }
         self.idle_sleep.counted += 1;
         if self.idle_sleep.check {

@@ -4,7 +4,10 @@
 
 //! Team order is the order of the live slots at the start of the pass.
 //! Keep identity and write stamp together. Only teams with a center to
-//! publish carry that payload. Leaders scan on the worker that found them.
+//! publish carry that payload. The pages collect the due patrol leaders,
+//! whose target scans then run as a work list of their own: a scan costs
+//! far more than a team's plan, and the patrols gather on few pages. The
+//! answers keep team order.
 
 use super::{CenterPlan, PatrolReads, PatrolScans, TeamOrder};
 
@@ -35,8 +38,6 @@ struct Page {
 struct Work {
     page: Page,
     recruits: Vec<u64>,
-    scans: PatrolScans,
-    #[cfg(all(test, tests_sim_teams))]
     leaders: Vec<u64>,
 }
 
@@ -93,11 +94,7 @@ impl Orders {
                         out.recruits.push(order.id);
                     }
                     if let Some(leader) = order.patrol_leader {
-                        #[cfg(all(test, tests_sim_teams))]
                         out.leaders.push(leader);
-                        if let Some(reads) = reads {
-                            reads.guard(leader, &mut out.scans);
-                        }
                     }
                 }
                 out
@@ -106,14 +103,39 @@ impl Orders {
         let mut plans = Plans::default();
         plans.orders.len = len;
         plans.orders.pages.reserve_exact(pages.len());
+        let mut leaders = Vec::new();
         for page in pages {
             plans.orders.pages.push(page.page);
-            plans.scans.append(page.scans);
             plans.recruits.extend(page.recruits);
-            #[cfg(all(test, tests_sim_teams))]
-            plans.leaders.extend(page.leaders);
+            leaders.extend(page.leaders);
+        }
+        if let Some(reads) = reads {
+            plans.scans = Self::scan(&leaders, reads);
+        }
+        #[cfg(all(test, tests_sim_teams))]
+        {
+            plans.leaders = leaders;
         }
         plans
+    }
+
+    /// The due patrol leaders' target scans, one work item each, with the
+    /// answers in the leaders' order. Each scan answers as it would alone,
+    /// so the work's split over threads changes nothing.
+    fn scan(leaders: &[u64], reads: &PatrolReads<'_>) -> PatrolScans {
+        let mut scans = PatrolScans::default();
+        if leaders.is_empty() {
+            return scans;
+        }
+        let answers = crate::sim::parallel::map(leaders, |&leader| {
+            let mut answer = PatrolScans::default();
+            reads.guard(leader, &mut answer);
+            answer
+        });
+        for answer in answers {
+            scans.append(answer);
+        }
+        scans
     }
 
     /// Read the wake mask again after each dispatched turn. Work on this
@@ -177,6 +199,7 @@ mod tests {
                     zone: None,
                     closest: Some(at as u64),
                     patrol_continues: false,
+                    patrol_scan: None,
                 }),
             })
         });

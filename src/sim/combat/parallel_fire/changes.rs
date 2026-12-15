@@ -43,6 +43,8 @@ struct Page {
     clear_sleep: Mask,
     edits: Mask,
     infantry: Mask,
+    /// Pure infantrymen whose turn sets their team's leaving-map byte.
+    latches: Mask,
     actions: Vec<Action>,
     units: Vec<Unit>,
     tails: Vec<GattlingTail>,
@@ -137,10 +139,14 @@ impl Page {
                 sleep,
                 loop_over,
                 blocked,
+                latch_team,
                 ..
             } => {
                 self.loops += u8::from(loop_over);
                 self.blocked += u8::from(blocked);
+                if latch_team {
+                    self.latches |= bit;
+                }
                 if decrement_fear
                     || clear_firing_latch
                     || snap_facing.is_some()
@@ -287,6 +293,7 @@ impl Batch {
             answers.finished_loops += u64::from(page.loops);
             answers.blocked_men += u64::from(page.blocked);
             answers.disguisers += u64::from(page.disguisers);
+            answers.team_latches += u64::from(page.latches.count_ones());
             answers.note_gattling_tails(&page.tails);
             page.apply_turns(entities, actors, frame, sleep);
         }
@@ -294,6 +301,19 @@ impl Batch {
 
     pub(crate) fn tails(&self) -> impl Iterator<Item = GattlingTail> + '_ {
         self.0.iter().flat_map(|page| page.tails.iter().copied())
+    }
+
+    /// The pure infantrymen whose turn sets their team's leaving-map byte
+    /// again, in candidate order, for the world caller to latch after the
+    /// pure plans (`PostTurnPlan::PureInfantry::latch_team`).
+    pub(crate) fn team_latches<'a>(
+        &'a self,
+        candidates: &'a [MoveCandidate],
+    ) -> impl Iterator<Item = u64> + 'a {
+        self.0
+            .iter()
+            .zip(candidates.chunks(WIDTH))
+            .flat_map(|(page, actors)| members(page.latches).map(move |offset| actors[offset].id))
     }
 
     pub(crate) fn looping_sounds(&self) -> impl Iterator<Item = usize> + '_ {
@@ -368,6 +388,7 @@ mod tests {
                     sleep: (index % 8 == 0).then_some((370, 1)),
                     loop_over: index % 4 == 0,
                     blocked: index % 10 == 0,
+                    latch_team: index % 9 < 2,
                 }
             } else {
                 PostTurnPlan::PureUnit {
@@ -403,6 +424,24 @@ mod tests {
             let mut answers = FireAnswers::default();
             batch.apply_turns(&mut changed, &actors, frame, true, &mut answers);
             assert_eq!(batch.tails().collect::<Vec<_>>(), tails);
+            // The team latches, in candidate order across the pages.
+            let latches: Vec<u64> = actors
+                .iter()
+                .zip(&turns)
+                .filter(|(_, turn)| {
+                    matches!(
+                        turn,
+                        PostTurnPlan::PureInfantry {
+                            latch_team: true,
+                            ..
+                        }
+                    )
+                })
+                .map(|(actor, _)| actor.id)
+                .collect();
+            assert!(latches.len() > 2, "pages carry latches");
+            assert_eq!(batch.team_latches(&actors).collect::<Vec<_>>(), latches);
+            assert_eq!(answers.team_latches(), latches.len() as u64);
             assert_eq!(
                 batch
                     .looping_sounds()

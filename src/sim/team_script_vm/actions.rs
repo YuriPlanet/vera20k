@@ -236,6 +236,24 @@ pub(crate) trait SimTeamActions {
         effects: &mut FrameEffects<'_>,
     );
 
+    fn team_patrol_scan(
+        &mut self,
+        team_id: u64,
+        leader: u64,
+        waypoint_target: TeamTarget,
+        rules: &RuleSet,
+        registry: Option<&OverlayTypeRegistry>,
+        effects: &mut FrameEffects<'_>,
+    ) -> bool;
+
+    fn team_patrol_orders(
+        &mut self,
+        team_id: u64,
+        rules: &RuleSet,
+        registry: Option<&OverlayTypeRegistry>,
+        effects: &mut FrameEffects<'_>,
+    );
+
     fn team_action_do_mission(
         &mut self,
         team_id: u64,
@@ -1717,35 +1735,66 @@ impl SimTeamActions for Simulation {
                     team_id,
                     rules,
                 ) {
-                    let threat =
-                        self.direct_greatest_threat(rules, registry, leader, ScanMission::Guard);
-                    let focus = self
-                        .team_script_vm()
-                        .vm()
-                        .teams
-                        .get(&team_id)
-                        .and_then(|team| team.focus);
-                    // Team6ECE1A compares Abstract pointers, including Dummy.
-                    if threat.is_some()
-                        || focus.is_none_or(|focus| {
-                            !NavTargetRef::from(focus.target_kind()).same_pointer(
-                                waypoint_target.target_kind().into(),
-                                self.resolved_terrain(),
-                            )
-                        })
-                    {
-                        self.team_assign_mission_target(
-                            team_id,
-                            threat.map(TeamTarget::from).map(TeamTarget::target_kind),
-                            rules,
-                        );
-                        self.apply_call_follow_ups(rules, effects);
-                    }
+                    self.team_patrol_scan(team_id, leader, waypoint_target, rules, registry, effects);
                 }
             }
             Some(false) => {}
             None => log::error!("Team {team_id} Script16 has an invalid PatrolScan divisor"),
         }
+        self.team_patrol_orders(team_id, rules, registry, effects);
+    }
+
+    /// Script 16's due scan by `leader`, a target scan with the patrol mask
+    /// around the leader's own location: a threat it finds, or with none a
+    /// focus that is not the waypoint, becomes the team's mission target.
+    /// Returns whether it assigned one; without, the team and the members'
+    /// orders stand as they were. A continuing patrol runs this step alone
+    /// (`team_ai::continue_patrol`).
+    fn team_patrol_scan(
+        &mut self,
+        team_id: u64,
+        leader: u64,
+        waypoint_target: TeamTarget,
+        rules: &RuleSet,
+        registry: Option<&OverlayTypeRegistry>,
+        effects: &mut FrameEffects<'_>,
+    ) -> bool {
+        let threat = self.direct_greatest_threat(rules, registry, leader, ScanMission::Guard);
+        let focus = self
+            .team_script_vm()
+            .vm()
+            .teams
+            .get(&team_id)
+            .and_then(|team| team.focus);
+        // The focus and the waypoint are compared as retained pointers, the
+        // shared off-map cell included.
+        let assign = threat.is_some()
+            || focus.is_none_or(|focus| {
+                !NavTargetRef::from(focus.target_kind()).same_pointer(
+                    waypoint_target.target_kind().into(),
+                    self.resolved_terrain(),
+                )
+            });
+        if assign {
+            self.team_assign_mission_target(
+                team_id,
+                threat.map(TeamTarget::from).map(TeamTarget::target_kind),
+                rules,
+            );
+            self.apply_call_follow_ups(rules, effects);
+        }
+        assign
+    }
+
+    /// Script 16's orders after its scan: the members attack an object focus
+    /// and move to any other.
+    fn team_patrol_orders(
+        &mut self,
+        team_id: u64,
+        rules: &RuleSet,
+        registry: Option<&OverlayTypeRegistry>,
+        effects: &mut FrameEffects<'_>,
+    ) {
         if self
             .team_script_vm()
             .vm()

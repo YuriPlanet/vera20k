@@ -23,10 +23,13 @@
 //! plus a tiny `group_overrides` table updated whenever `team_recruit` recruits
 //! a member and assigns its `object_group`.
 //!
-//! Each worker owns a range of team slots, including the centers and
-//! target searches due in that range. The results stay in pass order.
+//! Each worker owns a range of team slots, including the centers due in
+//! that range; the due patrol leaders' target searches then run as their
+//! own work list. The results stay in pass order.
 //! An ongoing patrol can consume only its center update while every
-//! member still holds its orders.
+//! member still holds its orders. When its scan is due on that update and
+//! its focus is the waypoint itself, it consumes the scan as well: a scan
+//! that finds nothing leaves the team and every order as they were.
 //!
 //! ## Dependency rules
 //! - Part of `sim/team_script_vm/`; takes only narrow component/map borrows and
@@ -102,6 +105,10 @@ pub(super) struct CenterPlan {
     pub(super) zone: Option<TeamTarget>,
     pub(super) closest: Option<u64>,
     pub(super) patrol_continues: bool,
+    /// The leader whose due patrol scan a continuing patrol still runs
+    /// after its center: only a threat it finds gives the members new
+    /// orders. `None` when no scan is due.
+    pub(super) patrol_scan: Option<u64>,
 }
 
 /// Precomputed per-pass team centers and per-`(owner, class)` recruit index.
@@ -251,6 +258,9 @@ impl TeamPassPrep {
                     .get(&team_id)?
                     .members()
                     .all(|id| entities.unchanged_in_pass(id));
+        }
+        if !plan.patrol_continues {
+            plan.patrol_scan = None;
         }
         Some(plan)
     }
@@ -413,6 +423,7 @@ fn prepare_range<'a>(
                 || team.zone.is_none()
                 || team.closest_member.is_none())
         {
+            let leader = order.patrol_leader;
             let (result, stamped) = view.dummy.detached_stamps(|| {
                 let (zone, closest) = compute_team_center_readonly(
                     view.playfield_bounds,
@@ -437,12 +448,13 @@ fn prepare_range<'a>(
                     team_id,
                     view.rules,
                 );
-                let patrol_continues =
-                    view.scans_batched && patrol_orders_hold(view, team_id, patrol_period);
+                let patrol_continues = view.scans_batched
+                    && patrol_orders_hold(view, team_id, patrol_period, leader);
                 CenterPlan {
                     zone,
                     closest,
                     patrol_continues,
+                    patrol_scan: leader.filter(|_| patrol_continues),
                 }
             });
             order.center = (!stamped).then_some(result);
@@ -523,11 +535,22 @@ fn prepare_range<'a>(
 }
 
 /// A formed ground patrol may already be carrying out every order.
-/// The center is still updated on its normal turn. A scan, regroup,
-/// target change, new waypoint or member in need of an order still
-/// takes the full script at its turn.
-fn patrol_orders_hold(view: &TeamPrepView<'_>, id: u64, period: i32) -> bool {
-    use super::actions::patrol_scan_due;
+/// The center is still updated on its normal turn. A regroup, target
+/// change, new waypoint or member in need of an order still takes the
+/// full script at its turn.
+///
+/// A due scan holds only with its `leader` planned and a focus on the
+/// waypoint itself. Its commit runs the scan alone: one that finds nothing
+/// leaves that focus, so the members' move orders stand, and a threat
+/// gives the orders again then (`team_ai::continue_patrol`). An engaged
+/// patrol takes its due scan in the full script.
+fn patrol_orders_hold(
+    view: &TeamPrepView<'_>,
+    id: u64,
+    period: i32,
+    leader: Option<u64>,
+) -> bool {
+    use super::actions::{canonical_team_cell, patrol_scan_due};
     use super::team_ai::{member_is_live_joined, team_member_distance};
     use crate::rules::mission_data::MissionType;
     use crate::sim::components::NavTargetRef;
@@ -538,11 +561,15 @@ fn patrol_orders_hold(view: &TeamPrepView<'_>, id: u64, period: i32) -> bool {
     let Some(focus) = team.focus else {
         return false;
     };
+    let scan_due = match patrol_scan_due(period, true, view.session.binary_frame(), id) {
+        Some(false) => false,
+        Some(true) if leader.is_some() => true,
+        _ => return false,
+    };
     if team.members.is_empty()
         || team.suspended
         || team.under_strength
         || !team_update_can_wait(view.session, view.teams, view.houses, team)
-        || patrol_scan_due(period, true, view.session.binary_frame(), id) != Some(false)
     {
         return false;
     }
@@ -568,8 +595,9 @@ fn patrol_orders_hold(view: &TeamPrepView<'_>, id: u64, period: i32) -> bool {
         // An engaged patrol keeps any existing attack order. The leader's
         // periodic legality check, a fresh target and a join all still run
         // in order, as does any aircraft or transport-specific work.
-        if !view.rules.ra2()
-            && super::actions::team_attack_check_due(true, view.session.binary_frame(), id)
+        if scan_due
+            || (!view.rules.ra2()
+                && super::actions::team_attack_check_due(true, view.session.binary_frame(), id))
         {
             return false;
         }
@@ -588,6 +616,19 @@ fn patrol_orders_hold(view: &TeamPrepView<'_>, id: u64, period: i32) -> bool {
         });
     };
     if terrain.native_fixed_cell_index(x, y).is_none() {
+        return false;
+    }
+    // The scan compares the focus with the waypoint as retained pointers
+    // and makes any other focus the mission target again, which orders
+    // the members anew.
+    if scan_due
+        && !NavTargetRef::from(focus.target_kind()).same_pointer(
+            canonical_team_cell(Some(terrain), (wx, wy))
+                .target_kind()
+                .into(),
+            Some(terrain),
+        )
+    {
         return false;
     }
     // A member fighting under Aggressive= can ignore a distant move
@@ -1443,7 +1484,9 @@ mod tests {
             .is_some()
         };
         assert!(ongoing(&prepare(&sim), &sim));
-        assert!(take(prepare(&sim), &sim).patrol_continues);
+        let plan = take(prepare(&sim), &sim);
+        assert!(plan.patrol_continues);
+        assert_eq!(plan.patrol_scan, None, "no scan is due");
         let before = prepare(&sim);
         sim.entities_mut_for_test()
             .get_mut(member)
@@ -1462,8 +1505,29 @@ mod tests {
         sim.session_mut_for_test()
             .set_binary_frame_for_test(frame(true));
         sim.answer_team_patrol_scans(&[], &rules, None);
+        // A due scan holds with the focus on the waypoint: the plan names
+        // the leader whose scan the update still runs.
+        assert!(ongoing(&prepare(&sim), &sim));
+        let plan = take(prepare(&sim), &sim);
+        assert!(plan.patrol_continues);
+        assert_eq!(plan.patrol_scan, Some(member));
+        // The scan makes any other focus the mission target again, which
+        // orders the members anew: the full script runs.
+        let focus = |sim: &mut Simulation, focus: TeamTarget| {
+            sim.team_script_vm_mut()
+                .vm_mut()
+                .teams
+                .get_mut(&id)
+                .unwrap()
+                .focus = Some(focus);
+        };
+        focus(&mut sim, TeamTarget::Cell { x: 23, y: 22 });
         assert!(!ongoing(&prepare(&sim), &sim));
-        assert!(!take(prepare(&sim), &sim).patrol_continues);
+        let plan = take(prepare(&sim), &sim);
+        assert!(!plan.patrol_continues);
+        assert_eq!(plan.patrol_scan, None);
+        focus(&mut sim, TeamTarget::Cell { x: 24, y: 22 });
+        assert!(ongoing(&prepare(&sim), &sim));
 
         let enemy = sim
             .spawn_object("HTNK", "Russians", 23, 22, 0, &rules)
@@ -1509,6 +1573,155 @@ mod tests {
             .set_binary_frame_for_test(attack_frame(true));
         sim.answer_team_patrol_scans(&[], &rules, None);
         assert_eq!(ongoing(&prepare(&sim), &sim), rules.ra2());
+        // An engaged patrol takes its due scan in the full script.
+        sim.session_mut_for_test()
+            .set_binary_frame_for_test(frame(true));
+        sim.answer_team_patrol_scans(&[], &rules, None);
+        assert!(!ongoing(&prepare(&sim), &sim));
+    }
+
+    /// A patrol whose scan falls due while every member holds its move
+    /// order to the waypoint takes its update through the precomputed
+    /// center and that scan alone, and ends as the full update leaves it:
+    /// after an empty scan the team and its member stand as they were, and
+    /// a threat the scan finds still becomes the mission target the members
+    /// are sent to attack.
+    #[test]
+    fn a_continuing_patrol_runs_its_due_scan_as_the_full_update_does() {
+        use crate::rules::mission_data::MissionType;
+        use crate::sim::components::NavTargetRef;
+        use crate::sim::mission::MissionId;
+        use crate::sim::team_script_vm::{TeamScriptAction, actions::patrol_scan_due};
+        use crate::sim::world::FrameEffects;
+
+        let rules = RuleSet::from_ini(&clear_ground_ini(
+            "[InfantryTypes]\n0=E1\n\
+             [E1]\nStrength=125\nArmor=none\nSpeed=4\nSight=6\nGuardRange=6\nCost=200\n\
+             ThreatPosed=10\nPrimary=GUN\n\
+             Locomotor={4A582744-9839-11D1-B709-00A024DDAFD1}\n\
+             [Weapons]\n0=GUN\n\
+             [GUN]\nDamage=10\nROF=20\nRange=6\nProjectile=SHOT\nSpeed=100\nWarhead=SA\n\
+             [Projectiles]\n0=SHOT\n\
+             [SHOT]\nInviso=yes\nAG=yes\n\
+             [Warheads]\n0=SA\n\
+             [SA]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+        ))
+        .expect("parse armed team rules");
+        let period = rules.general.patrol_scan_frames();
+        let action = TeamScriptAction {
+            action_id: 16,
+            argument: 2,
+        };
+        let waypoint = TeamTarget::Cell { x: 24, y: 22 };
+        // One E1 patrolling to waypoint 2 and still far from it, on a frame
+        // its scan is due; with `threat`, an enemy stands within its range.
+        let patrol = |threat: bool| {
+            let (mut sim, teams, ..) = formed_teams(&rules, 0x9A, 1, vec![action]);
+            sim.session_mut_for_test()
+                .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Skirmish);
+            let id = teams[0];
+            let member = {
+                let team = sim
+                    .team_script_vm_mut()
+                    .vm_mut()
+                    .teams
+                    .get_mut(&id)
+                    .unwrap();
+                team.focus = Some(waypoint);
+                team.mission_target = Some(waypoint);
+                team.reforming = false;
+                for member in &mut team.members {
+                    member.initiated = true;
+                }
+                team.members[0].id
+            };
+            sim.session_mut_for_test()
+                .install_waypoints(&std::collections::HashMap::from([(
+                    2,
+                    crate::map::waypoints::Waypoint {
+                        index: 2,
+                        rx: 24,
+                        ry: 22,
+                    },
+                )]));
+            let enemy = threat.then(|| {
+                sim.spawn_object("E1", "Americans", 11, 10, 0, &rules)
+                    .unwrap()
+            });
+            sim.resolve_type_handles(&rules);
+            sim.entities_mut_for_test()
+                .mission_mut_for_test(member)
+                .unwrap()
+                .set_current_for_test(MissionId::from_known(MissionType::Move), 0);
+            sim.entities_mut_for_test()
+                .get_mut(member)
+                .unwrap()
+                .navigation
+                .set_nav_com_for_test(Some(NavTargetRef::cell(24, 22)));
+            sim.batch_target_scans();
+            let frame = (1..=1000)
+                .find(|&frame| {
+                    team_own_turn(true, frame, id)
+                        && patrol_scan_due(period, true, frame, id) == Some(true)
+                })
+                .unwrap();
+            sim.session_mut_for_test().set_binary_frame_for_test(frame);
+            (sim, id, member, enemy)
+        };
+        // The team's update after the pass's precompute, which `full`
+        // throws away first, so that the update runs the whole script.
+        let update = |sim: &mut Simulation, id: u64, full: bool| {
+            let dummy = sim.effective_shared_cell_dummy();
+            let mut prep = sim.plan_team_patrols(&rules, None, |world, reads| {
+                prepare_live_teams(&world.team_prep_view(&rules, &dummy), reads)
+            });
+            let at = (0..prep.turn_count())
+                .find(|&at| prep.team_at(at) == Some(id))
+                .unwrap();
+            let plan = prep.continuing_patrol(
+                at,
+                id,
+                sim.team_script_vm().vm(),
+                sim.entities(),
+                sim.occupancy(),
+                sim.raw_cell_occupation(),
+            );
+            if full {
+                prep.invalidate();
+            }
+            sim.team_ai(
+                at,
+                id,
+                &rules,
+                None,
+                &mut FrameEffects::default(),
+                None,
+                period,
+                &mut prep,
+            );
+            plan
+        };
+        for threat in [false, true] {
+            let (mut fast, id, member, enemy) = patrol(threat);
+            let (mut full, ..) = patrol(threat);
+            let before = fast.team_script_vm().vm().teams[&id].clone();
+            let plan = update(&mut fast, id, false).expect("the patrol continues");
+            assert_eq!(plan.patrol_scan, Some(member), "threat {threat}");
+            update(&mut full, id, true);
+            let team = |sim: &Simulation| sim.team_script_vm().vm().teams[&id].clone();
+            assert_eq!(team(&fast), team(&full), "threat {threat}");
+            assert_eq!(fast.state_hash(), full.state_hash(), "threat {threat}");
+            let after = team(&fast);
+            match enemy {
+                None => {
+                    assert_eq!(after.focus, Some(waypoint));
+                    assert_eq!(after.mission_target, before.mission_target);
+                }
+                Some(enemy) => {
+                    assert_eq!(after.mission_target, Some(TeamTarget::Object(enemy)));
+                }
+            }
+        }
     }
 
     #[test]

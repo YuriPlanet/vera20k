@@ -121,10 +121,11 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
     ),
     (
         "sim/entity_store.rs",
-        9,
+        10,
         "defines `par_select`, `par_map`, `par_filter_map` and \
          `par_filter_map_of_owners`, whose closures are their callers' (pinned \
-         here); its own debug check reads held Anims only",
+         here), plus `apply_parallel_clocks` (disjoint slot chunks of `sleep` \
+         and `aux` only); its own debug check reads held Anims only",
     ),
     (
         "sim/entity_store/ground_motion.rs",
@@ -229,9 +230,10 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
     ),
     (
         "sim/team_script_vm/parallel_team/pages.rs",
-        1,
-        "Team center reads and patrol target scans run inside independent detached scopes. \
-         Stamped answers fall back to ordered processing.",
+        2,
+        "Team center reads run inside independent detached scopes on the page workers, \
+         and the due patrol leaders' target scans inside their own on a work list of \
+         their own. Stamped answers fall back to ordered processing.",
     ),
     (
         "sim/commander_bridge.rs",

@@ -113,6 +113,10 @@ pub(crate) struct PostTurnView<'a> {
     pub(crate) active_wave_links: &'a ActiveWaveLinks,
     pub(crate) object_custom_sounds: &'a BTreeMap<u64, SoundReference>,
     pub(crate) teams: &'a dyn TeamRoster,
+    /// Whether any live team's leaving-map byte is clear
+    /// ([`TeamRoster::has_any_unlatched_leaving_map`], asked once for the
+    /// pass): with none, no infantryman's plan asks for his team.
+    pub(crate) any_unlatched_team: bool,
     pub(crate) houses: &'a Houses,
     pub(crate) zone_grid: Option<&'a ZoneGrid>,
     pub(crate) resolved_terrain: Option<&'a ResolvedTerrainGrid>,
@@ -192,6 +196,10 @@ pub struct FireAnswers {
     /// pass planned side by side so far ([`PostTurnPlan::PureUnit`]'s
     /// `disguiser`), for sim-bench and tests.
     disguisers: u64,
+    /// Infantrymen whose turn set their team's leaving-map byte that the
+    /// pass planned side by side so far ([`PostTurnPlan::PureInfantry`]'s
+    /// `latch_team`), for sim-bench and tests.
+    team_latches: u64,
     /// Tests: offer nothing, so every fire visit decides again.
     #[cfg(test)]
     off: bool,
@@ -267,6 +275,12 @@ impl FireAnswers {
     /// How many `CanDisguise=` Units the passes planned side by side so far.
     pub(crate) fn disguisers(&self) -> u64 {
         self.disguisers
+    }
+
+    /// How many infantrymen whose turn set their team's leaving-map byte the
+    /// passes planned side by side so far.
+    pub(crate) fn team_latches(&self) -> u64 {
+        self.team_latches
     }
 
     /// Drop the offer, once its visit has ended.
@@ -398,7 +412,7 @@ pub(crate) enum PostTurnPlan {
     },
     /// Infantry post-movement turn has no world side effects beyond optional
     /// fear decay, firing-latch clear, pure sequencer/locomotion `Do_Action`,
-    /// and sleep state recording.
+    /// sleep state recording and his team's leaving-map latch.
     PureInfantry {
         slot: EntitySlot,
         decrement_fear: bool,
@@ -411,6 +425,12 @@ pub(crate) enum PostTurnPlan {
         loop_over: bool,
         /// His failed-path byte (`+0x6DC`) was set, with a NavCom.
         blocked: bool,
+        /// He stands in the playfield and his team's leaving-map byte is
+        /// clear, so his turn sets it again. The commit sets it after the
+        /// pure plans and ahead of the deferred visits, in candidate order
+        /// (`Batch::team_latches`). These writes only ever set the byte,
+        /// so their order among themselves leaves the same team.
+        latch_team: bool,
     },
     /// Needs serial `visit_live_object(PostMovement)`.
     Deferred,
@@ -726,6 +746,8 @@ pub(crate) fn apply_pure_post_turn_batch(
                 sleep,
                 loop_over: _,
                 blocked: _,
+                // The team's latch is the world caller's (`Batch::team_latches`).
+                latch_team: _,
             } => {
                 if collect_sound_ids {
                     sound_updates.push((slot, candidate.id));
@@ -1409,11 +1431,15 @@ fn compute_pure_infantry(
         return PostTurnPlan::Deferred;
     }
     // `infantry_action_turn` early guards (`infantry_action.rs:886-968`).
-    if (status.in_playfield() && view.teams.member_team_leaving_map(stable_id) == Some(false))
-        || (matches!(
-            entity.navigation.nav_com(),
-            Some(NavTargetRef::Object { .. })
-        ) && obj.thief)
+    // The team's leaving-map byte, which an infantryman in the playfield sets
+    // on his turn, is not one: the plan carries the write (`latch_team`).
+    let latch_team = view.any_unlatched_team
+        && status.in_playfield()
+        && view.teams.member_team_unlatched(stable_id);
+    if (matches!(
+        entity.navigation.nav_com(),
+        Some(NavTargetRef::Object { .. })
+    ) && obj.thief)
         || queued_mission_commences_after_move(view, mission, stable_id)
     {
         return PostTurnPlan::Deferred;
@@ -1903,6 +1929,7 @@ fn compute_pure_infantry(
         sleep,
         loop_over: complete,
         blocked: entity.navigation.nav_com().is_some() && infantry.cell_entry_blocked(),
+        latch_team,
     }
 }
 
@@ -1986,6 +2013,7 @@ pub(crate) fn view_for_test<'a>(
         active_wave_links: &sim.active_wave_links,
         object_custom_sounds: custom_sounds,
         teams: &*sim.team_script_vm,
+        any_unlatched_team: sim.team_script_vm.has_any_unlatched_leaving_map(),
         houses: &sim.houses,
         zone_grid: sim.map.zone_grid.as_ref(),
         resolved_terrain: sim.map.resolved_terrain.as_ref(),
@@ -2794,6 +2822,7 @@ mod tests {
                 sleep: None,
                 loop_over: false,
                 blocked: false,
+                latch_team: false,
             }
         );
         assert_eq!(plans[1], PostTurnPlan::Deferred);
@@ -2808,6 +2837,7 @@ mod tests {
                 sleep: None,
                 loop_over: false,
                 blocked: false,
+                latch_team: false,
             }
         );
         assert_eq!(plans[3], PostTurnPlan::Deferred);
@@ -2822,6 +2852,7 @@ mod tests {
                 sleep: None,
                 loop_over: false,
                 blocked: false,
+                latch_team: false,
             }
         );
 
@@ -2968,6 +2999,7 @@ mod tests {
                 sleep: None,
                 loop_over: false,
                 blocked: false,
+                latch_team: false,
             }
         );
         assert_eq!(plans[1], PostTurnPlan::Deferred);
@@ -2983,6 +3015,7 @@ mod tests {
                 sleep: None,
                 loop_over: false,
                 blocked: false,
+                latch_team: false,
             }
         );
         // Without a Walk sequence in minimal rules, `Do_Action(DO_WALK)` refuses
@@ -2998,6 +3031,7 @@ mod tests {
                 sleep: None,
                 loop_over: false,
                 blocked: false,
+                latch_team: false,
             }
         );
         assert_eq!(
@@ -3011,6 +3045,7 @@ mod tests {
                 sleep: None,
                 loop_over: false,
                 blocked: false,
+                latch_team: false,
             }
         );
     }

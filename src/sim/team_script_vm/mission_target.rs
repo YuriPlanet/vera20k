@@ -146,6 +146,11 @@ pub fn team_assign_mission_target(
                 },
             );
             team.leaving_map = !in_playfield;
+            // On the playfield the byte stays clear until an infantry
+            // member's next turn there sets it again. No member is woken for
+            // that: a pure post-movement plan carries the write
+            // (`parallel_fire::PostTurnPlan::PureInfantry`), and a sleeping
+            // infantryman's counted visit makes it (`world::idle_sleep`).
             if !in_playfield {
                 for &member in &members {
                     team_member_set_destination(
@@ -164,11 +169,6 @@ pub fn team_assign_mission_target(
                         rules,
                     );
                 }
-            } else {
-                // Every visit of an infantry member in the playfield sets the
-                // byte again (`InfantryClass::AI @ 0x0051BE3E`); a sleeping
-                // one must take that visit (`world::idle_sleep`).
-                crate::sim::teams::team_members_wake(entities, &members);
             }
         }
     }

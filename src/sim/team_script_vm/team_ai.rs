@@ -485,11 +485,7 @@ impl SimTeamAi for Simulation {
             self.occupancy(),
             self.raw_cell_occupation(),
         ) {
-            self.team_script_vm_mut().vm_mut().teams.publish_center(
-                team_id,
-                plan.zone,
-                plan.closest,
-            );
+            continue_patrol(self, team_id, plan, rules, registry, frame_effects);
             return;
         }
         // `0x006E9149..0x006E9174`: a suspended team waits out its timer.
@@ -569,14 +565,15 @@ impl SimTeamAi for Simulation {
                     self.raw_cell_occupation(),
                 )
             {
+                if plan.patrol_continues {
+                    continue_patrol(self, team_id, plan, rules, registry, frame_effects);
+                    return;
+                }
                 self.team_script_vm_mut().vm_mut().teams.publish_center(
                     team_id,
                     plan.zone,
                     plan.closest,
                 );
-                if plan.patrol_continues {
-                    return;
-                }
             } else {
                 self.team_calc_center(team_id, rules);
             }
@@ -1068,6 +1065,60 @@ impl SimTeamAi for Simulation {
             self.resolved_terrain(),
             target,
         )
+    }
+}
+
+/// The update of a patrol whose members all hold their orders
+/// (`parallel_team::CenterPlan::patrol_continues`): its center, then the
+/// scan due by its planned leader, if any. Script action 16 would find
+/// the same: the scan runs as it would there, and only a scan that makes a
+/// new mission target gives the members new orders. Without one the
+/// members' orders already serve the focus, so the action's move orders
+/// change nothing and are not given.
+fn continue_patrol(
+    sim: &mut Simulation,
+    team_id: u64,
+    plan: super::parallel_team::CenterPlan,
+    rules: &RuleSet,
+    registry: Option<&OverlayTypeRegistry>,
+    frame_effects: &mut FrameEffects<'_>,
+) {
+    sim.team_script_vm_mut()
+        .vm_mut()
+        .teams
+        .publish_center(team_id, plan.zone, plan.closest);
+    let Some(leader) = plan.patrol_scan else {
+        return;
+    };
+    // The plan holds while the team and its members stand as they did, so
+    // the leader is the one the script would pick now.
+    debug_assert!(
+        !crate::sim::live_read_check_enabled()
+            || team_leader(
+                sim.object_placement_scope_depth(),
+                sim.entities(),
+                sim.interner(),
+                sim.team_script_vm().vm(),
+                team_id,
+                rules,
+            ) == Some(leader),
+        "team {team_id}'s planned patrol leader {leader} is no longer its leader"
+    );
+    let vm = sim.team_script_vm().vm();
+    let Some(waypoint) = vm
+        .teams
+        .get(&team_id)
+        .and_then(|team| script_action_at(vm.definitions.script(team.script_id), team.cursor))
+        .map(|action| action.argument)
+    else {
+        return;
+    };
+    let waypoint_target = super::actions::canonical_team_cell(
+        sim.resolved_terrain(),
+        sim.session().waypoint_cell(waypoint).unwrap_or((0, 0)),
+    );
+    if sim.team_patrol_scan(team_id, leader, waypoint_target, rules, registry, frame_effects) {
+        sim.team_patrol_orders(team_id, rules, registry, frame_effects);
     }
 }
 

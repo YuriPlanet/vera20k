@@ -37,6 +37,10 @@ use crate::util::small_ids::SmallIds;
 /// those same ways change, so that a pass can tell a team it read is as it
 /// was.
 ///
+/// VERA-only as well: the teams changed since the VM's derived tables last
+/// read them ([`Self::take_changed`]), so that those read again only what
+/// a write may have reached.
+///
 /// Neither index nor the stamps are saved or hashed; a load builds the
 /// slots and starts with every team unread. Debug builds under the
 /// live-read check compare each slot with its id and each [`Self::naming`]
@@ -53,6 +57,40 @@ pub(super) struct TeamArray {
     /// Writes since planning, one bit per original slot. An empty
     /// journal requires the scheduler to recheck the full frozen order.
     turn_wakes: Vec<u32>,
+    /// The teams handed out for writing, added or removed since the derived
+    /// tables last caught up. The centre's publication and the take-up of
+    /// the mission target as the focus write only fields those tables do
+    /// not read, so they leave it.
+    changed: ChangedTeams,
+}
+
+/// The teams a write may have changed since the derived tables last read
+/// them, each at least once, or every team.
+#[derive(Debug, Clone, Default)]
+struct ChangedTeams {
+    ids: Vec<u64>,
+    /// Every team may have changed: after a load, a walk of every team for
+    /// writing, or more marks than the list keeps.
+    all: bool,
+}
+
+impl ChangedTeams {
+    /// Note team `id` of `teams`.
+    fn mark(&mut self, id: u64, teams: usize) {
+        if self.all || self.ids.last() == Some(&id) {
+            return;
+        }
+        if self.ids.len() > 2 * teams + SPARE_GAPS {
+            self.mark_all();
+        } else {
+            self.ids.push(id);
+        }
+    }
+
+    fn mark_all(&mut self) {
+        self.all = true;
+        self.ids.clear();
+    }
 }
 
 /// One place in the array: a team, or the gap a removed one left.
@@ -314,6 +352,7 @@ impl TeamArray {
         slot.written = self.writes;
         Self::wake_turn(&mut self.turn_wakes, index);
         self.named.mark(*id, self.slot_of.len());
+        self.changed.mark(*id, self.slot_of.len());
         Some(team)
     }
 
@@ -321,6 +360,16 @@ impl TeamArray {
     #[inline]
     pub(super) fn writes(&self) -> u64 {
         self.writes
+    }
+
+    /// Hand the teams handed out for writing, added or removed since the
+    /// last call over to the derived tables: `false` when every team may
+    /// have changed, else `true` with each changed id in `into` (some more
+    /// than once). `into` comes back with the list's allocation.
+    pub(super) fn take_changed(&mut self, into: &mut Vec<u64>) -> bool {
+        into.clear();
+        std::mem::swap(into, &mut self.changed.ids);
+        !std::mem::take(&mut self.changed.all)
     }
 
     /// Team `id`'s write stamp, which changes with every way to it for
@@ -368,6 +417,7 @@ impl TeamArray {
             }
         };
         self.named.mark(id, self.slot_of.len());
+        self.changed.mark(id, self.slot_of.len());
         replaced
     }
 
@@ -378,6 +428,7 @@ impl TeamArray {
         Self::wake_turn(&mut self.turn_wakes, slot);
         if team.is_some() {
             self.writes = self.writes.wrapping_add(1);
+            self.changed.mark(*id, self.slot_of.len());
         }
         self.named.read(*id, None);
         if self.slots.len() > 2 * self.slot_of.len() + SPARE_GAPS {
@@ -420,6 +471,7 @@ impl TeamArray {
 
     pub(super) fn values_mut(&mut self) -> impl DoubleEndedIterator<Item = &mut TeamScriptState> {
         self.named.mark_all();
+        self.changed.mark_all();
         self.writes += 1;
         self.finish_turns();
         self.all_written = self.writes;
@@ -509,6 +561,7 @@ impl<'de> Deserialize<'de> for TeamArray {
         }));
         array.index_from(0);
         array.named.mark_all();
+        array.changed.mark_all();
         Ok(array)
     }
 }
@@ -735,5 +788,53 @@ mod tests {
                 .write_stamp(&2)
                 .is_some_and(|stamp| Some(stamp) != after[1])
         );
+    }
+
+    /// The derived tables' list of changed teams names each team that a way
+    /// for writing, an addition or a removal reached, once per run of
+    /// writes, and every team after a walk of all for writing or a load. A
+    /// read, the centre's publication and the take-up of the focus leave it.
+    #[test]
+    fn the_changed_list_names_the_teams_a_write_reached() {
+        let mut array = TeamArray::default();
+        for id in [1, 2, 3] {
+            array.insert(id, team(id));
+        }
+        let mut changed = Vec::new();
+        assert!(array.take_changed(&mut changed));
+        assert_eq!(changed, [1, 2, 3]);
+        assert!(array.take_changed(&mut changed) && changed.is_empty());
+
+        assert!(array.get(&2).is_some());
+        array.publish_center(2, Some(TeamTarget::Cell { x: 3, y: 4 }), Some(9));
+        assert!(
+            array.take_changed(&mut changed) && changed.is_empty(),
+            "a read and a centre"
+        );
+
+        array.get_mut(&3).unwrap().cursor = 4;
+        array.get_mut(&3).unwrap().cursor = 5;
+        array.get_mut(&1).unwrap().mission_target = Some(TeamTarget::Object(5));
+        array.remove(&2);
+        assert!(array.remove(&2).is_none());
+        assert!(array.take_changed(&mut changed));
+        assert_eq!(changed, [3, 1, 2]);
+
+        assert!(array.focused_team(1, false).is_some());
+        assert!(
+            array.take_changed(&mut changed) && changed.is_empty(),
+            "the focus take-up"
+        );
+
+        let _ = array.values_mut();
+        assert!(
+            !array.take_changed(&mut changed),
+            "a walk of every team for writing"
+        );
+        assert!(array.take_changed(&mut changed) && changed.is_empty());
+
+        let mut loaded: TeamArray =
+            serde_json::from_str(&serde_json::to_string(&array).unwrap()).unwrap();
+        assert!(!loaded.take_changed(&mut changed), "a load");
     }
 }

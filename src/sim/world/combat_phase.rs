@@ -21,6 +21,10 @@ impl Simulation {
         rules: &RuleSet,
         object_ctx: &mut techno_ai::ObjectAiCtx<'_>,
     ) -> Vec<Deferred> {
+        // The plans ask each infantryman's team for its leaving-map byte
+        // through the teams' derived tables; bring them up to the teams'
+        // writes in the movement phases first.
+        self.team_script_vm.sync_action3_cache();
         let changes = {
             let _area = crate::sim::frame_profile::area(crate::sim::frame_profile::phase::FIRING);
             let post_view = crate::sim::combat::parallel_fire::PostTurnView {
@@ -44,6 +48,7 @@ impl Simulation {
                 active_wave_links: &self.active_wave_links,
                 object_custom_sounds: &self.object_custom_sounds,
                 teams: &*self.team_script_vm,
+                any_unlatched_team: self.team_script_vm.has_any_unlatched_leaving_map(),
                 houses: &self.houses,
                 zone_grid: self.map.zone_grid.as_ref(),
                 resolved_terrain: self.map.resolved_terrain.as_ref(),
@@ -93,6 +98,15 @@ impl Simulation {
                 self.idle_sleep.is_on(),
                 &mut self.fire_answers,
             );
+            // A pure infantryman in the playfield sets his team's
+            // leaving-map byte again, as his serial turn would, in candidate
+            // order and, like the pure plans' other writes, ahead of the
+            // deferred visits. Nothing in this phase clears the byte, so the
+            // first member's write latches the team and the rest find it
+            // set; the team pass reads it at the team's next update.
+            for id in changes.team_latches(candidates) {
+                self.team_script_vm.mark_member_team_leaving_map(id);
+            }
         }
         // The pure Gattlings' tails, in candidate order: each stage
         // call, its loop's sound events and any report draw on Main,
