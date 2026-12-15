@@ -61,6 +61,7 @@ pub use mission_handlers::techno_unlimbo_idle_mode;
 use mission_handlers::*;
 pub(crate) use scan_batch::ScanBatch;
 pub(in crate::sim::world) use scan_batch::{AdmissionScan, ScanAnswer};
+pub(super) use target_scan::PASSIVE_SCAN_CONSTRUCTION_DELAY_FRAMES;
 pub use target_scan::PassiveScan;
 pub(crate) use target_scan::direct_greatest_threat;
 pub(super) use target_scan::passive_block_acts;
@@ -2221,6 +2222,10 @@ mod ares_self_heal_tests;
 #[cfg(all(test, tests_sim_world_techno))]
 #[path = "techno_ai/mirage_disguise_tests.rs"]
 mod mirage_disguise_tests;
+
+#[cfg(all(test, tests_sim_world_techno))]
+#[path = "techno_ai/targeting_delay_tests.rs"]
+mod targeting_delay_tests;
 
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;

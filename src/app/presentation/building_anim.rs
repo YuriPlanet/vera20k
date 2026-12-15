@@ -561,7 +561,9 @@ pub fn set_local_tactical_radar(
     let Some(rt) = match_state.sim_runtime.runtime() else {
         return;
     };
-    let available = available || rt.simulation.session().replay_observer();
+    let available = available
+        || rt.simulation.session().replay_observer()
+        || rt.simulation.session().watcher_observes();
     let presentation = &mut match_state.match_presentation;
     let (has_radar, radar_anim) = presentation.radar_mut().tactical_radar_parts_mut();
     if let Some(sound) = set_tactical_radar(
@@ -572,6 +574,139 @@ pub fn set_local_tactical_radar(
         available,
     ) {
         match_state.match_audio.sound_events_mut().push(sound);
+    }
+}
+
+/// Maintain persistent looping-sound and unit-voice handle state while a
+/// watcher fast-forwards through history with audio muted.
+///
+/// One-shot sounds, EVA announcements and radar pings are dropped without
+/// decoding audio or capturing a presentation frame (`ensure_frame`), while
+/// uncounted loops (`AnimationStarted`, `ObjectSoundStarted`, `GattlingLoop`,
+/// loopable `VocAtCoord`, and loopable `TriggerAudio` including numeric sound
+/// slots) are silently bound via `bind_inaudible_*` and their
+/// stop/release/detach/move/destroy transitions are applied in order. When
+/// catch-up finishes and normal playback resumes, every surviving ambient,
+/// building working sound or movement loop immediately starts at live spatial
+/// volume, and any loop that ended mid-catch-up stays stopped.
+pub fn sync_catch_up_looping_sounds(
+    events: &[crate::sim::world::SimSoundEvent],
+    sim: crate::sim::world::ClientWorld<'_>,
+    rules: &crate::rules::ruleset::RuleSet,
+    process_assets: &ProcessAssets,
+    sfx_player: &mut Option<SfxPlayer>,
+) {
+    let (Some(sfx), Some(catalog)) = (sfx_player.as_mut(), process_assets.audio_catalog()) else {
+        return;
+    };
+    sync_catch_up_looping_sounds_with_registry(events, sim, rules, catalog.sounds(), sfx);
+}
+
+fn sync_catch_up_looping_sounds_with_registry(
+    events: &[crate::sim::world::SimSoundEvent],
+    sim: crate::sim::world::ClientWorld<'_>,
+    rules: &crate::rules::ruleset::RuleSet,
+    registry: &crate::rules::sound_ini::SoundRegistry,
+    sfx: &mut SfxPlayer,
+) {
+    use crate::audio::events::SoundSource;
+    use crate::sim::world::{SimSoundEvent, TriggerSoundTarget};
+
+    let names = Some(rules.sound_names());
+    for event in events {
+        match event {
+            SimSoundEvent::AnimationStarted {
+                anim_id, sound_id, ..
+            } => {
+                let name = sound_id.resolve(names).unwrap_or_default();
+                if !name.is_empty() {
+                    sfx.bind_inaudible_animation_sound(*anim_id, name, registry);
+                }
+            }
+            SimSoundEvent::ObjectSoundStarted {
+                owner, sound_id, ..
+            } => {
+                let name = sim.interner().resolve(*sound_id);
+                if !name.is_empty() {
+                    sfx.bind_inaudible_animation_sound(*owner, name, registry);
+                }
+            }
+            SimSoundEvent::GattlingLoop {
+                owner, sound_id, ..
+            } => {
+                let name = sound_id.resolve(names).unwrap_or_default();
+                if !name.is_empty() {
+                    sfx.bind_inaudible_animation_sound(*owner, name, registry);
+                }
+            }
+            SimSoundEvent::AnimationStopped { anim_id, .. } => {
+                sfx.stop_animation_sound(*anim_id);
+            }
+            SimSoundEvent::GattlingLoopStop { owner } => {
+                sfx.stop_animation_sound(*owner);
+            }
+            SimSoundEvent::GattlingLoopRelease { owner }
+            | SimSoundEvent::ObjectSoundReleased { owner } => {
+                sfx.release_animation_sound(*owner);
+            }
+            SimSoundEvent::ObjectSoundDetached { owner } => {
+                sfx.detach_animation_sound(*owner);
+            }
+            SimSoundEvent::VocAtCoord {
+                sound_id,
+                coordinate,
+                flags,
+            } => {
+                let name = sound_id.resolve(names).unwrap_or_default();
+                if !name.is_empty() {
+                    let coord = [coordinate.x, coordinate.y, coordinate.z];
+                    sfx.bind_inaudible_coord_loop(
+                        name,
+                        coord,
+                        *flags,
+                        SoundSource::from_coordinate(coord),
+                        registry,
+                    );
+                }
+            }
+            SimSoundEvent::TriggerAudio { reference, target } => {
+                if matches!(target, TriggerSoundTarget::Eva) {
+                    continue;
+                }
+                let Some(name) = reference.sound(registry) else {
+                    if let TriggerSoundTarget::Object { owner, .. } = target {
+                        sfx.stop_animation_sound(*owner);
+                    }
+                    continue;
+                };
+                match target {
+                    TriggerSoundTarget::Coordinate { coordinate, flags } => {
+                        let coord = [coordinate.x, coordinate.y, coordinate.z];
+                        sfx.bind_inaudible_coord_loop(
+                            name,
+                            coord,
+                            *flags,
+                            SoundSource::from_coordinate(coord),
+                            registry,
+                        );
+                    }
+                    TriggerSoundTarget::Object { owner, .. } => {
+                        sfx.bind_inaudible_animation_sound(*owner, name, registry);
+                    }
+                    TriggerSoundTarget::Centered | TriggerSoundTarget::Eva => {}
+                }
+            }
+            SimSoundEvent::VocStopAtCoord { coordinate, flags } => {
+                sfx.stop_sound_at_coord([coordinate.x, coordinate.y, coordinate.z], *flags);
+            }
+            SimSoundEvent::UnitVoiceDestroyed { owner } => {
+                sfx.destroy_unit_voice(*owner);
+            }
+            SimSoundEvent::UnitVoiceMoved { from, to } => {
+                sfx.move_unit_voice(*from, *to);
+            }
+            _ => {}
+        }
     }
 }
 
@@ -919,5 +1054,120 @@ mod tests {
             Some("Americans"),
         );
         assert!(ctx.shrouded(5, 5));
+    }
+
+    #[test]
+    fn catch_up_looping_sounds_bind_ambients_and_clear_stopped_loops() {
+        use crate::audio::sfx::{SfxPlayer, SpatialGain};
+        use crate::rules::ini_parser::IniFile;
+        use crate::rules::ruleset::RuleSet;
+        use crate::rules::sound_ini::{SoundReference, SoundRegistry};
+        use crate::sim::anim_class::AnimWorldCoord;
+        use crate::sim::components::DriveCoord;
+        use crate::sim::world::{SimSoundEvent, Simulation, TriggerSoundTarget};
+
+        let sound_ini = IniFile::from_str(
+            "[SoundList]\n\
+             0=AmbientLoop\n\
+             1=PowerPlantHum\n\
+             2=OneShotBoom\n\
+             [AmbientLoop]\n\
+             Sounds=ambient\n\
+             Control=loop\n\
+             Loop=0\n\
+             [PowerPlantHum]\n\
+             Sounds=hum\n\
+             Control=loop\n\
+             Loop=0\n\
+             [OneShotBoom]\n\
+             Sounds=boom\n",
+        );
+        let registry = SoundRegistry::from_ini(&sound_ini);
+        let rules = RuleSet::from_ini(&IniFile::from_str("[General]\n")).unwrap();
+        let mut sim = Simulation::with_seed(9);
+        let hum_id = sim.intern("PowerPlantHum");
+        let ambient_name = rules.sound_name("AmbientLoop");
+        let boom_name = rules.sound_name("OneShotBoom");
+        let origin = AnimWorldCoord::from_cell_sub_z(
+            0,
+            0,
+            crate::util::fixed_math::SimFixed::ZERO,
+            crate::util::fixed_math::SimFixed::ZERO,
+            0,
+        );
+
+        let Some(mut sfx) = SfxPlayer::new() else {
+            return;
+        };
+        // Start two building working loops before a mid-match catch-up so we can
+        // verify detach and invalid-slot TriggerAudio stop events clear them.
+        for owner in [200u64, 201u64] {
+            assert!(sfx.play_animation_sound_spatial(
+                owner,
+                "PowerPlantHum",
+                SpatialGain::CENTRED_FULL,
+                &registry,
+            ));
+            assert!(sfx.loop_handle_sound_id(owner).is_some());
+        }
+
+        let events = vec![
+            SimSoundEvent::AnimationStarted {
+                anim_id: 100,
+                sound_id: ambient_name,
+                world: origin,
+            },
+            SimSoundEvent::AnimationStarted {
+                anim_id: 101,
+                sound_id: boom_name,
+                world: origin,
+            },
+            SimSoundEvent::ObjectSoundStarted {
+                owner: 102,
+                sound_id: hum_id,
+                world: origin,
+            },
+            SimSoundEvent::ObjectSoundDetached { owner: 200 },
+            // Numeric sound slot (0 = AmbientLoop) on a trigger waypoint coordinate.
+            SimSoundEvent::TriggerAudio {
+                reference: SoundReference::Index(0),
+                target: TriggerSoundTarget::Coordinate {
+                    coordinate: DriveCoord {
+                        x: 256,
+                        y: 256,
+                        z: 0,
+                    },
+                    flags: 1,
+                },
+            },
+            // Invalid numeric slot on an object target stops the live handle.
+            SimSoundEvent::TriggerAudio {
+                reference: SoundReference::Index(99),
+                target: TriggerSoundTarget::Object {
+                    owner: 201,
+                    world: origin,
+                },
+            },
+        ];
+        sync_catch_up_looping_sounds_with_registry(
+            &events,
+            sim.client_world(),
+            &rules,
+            &registry,
+            &mut sfx,
+        );
+
+        // One-shots are not retained; stopped/detached loops are cleared.
+        assert_eq!(sfx.loop_handle_sound_id(101u64), None);
+        assert_eq!(sfx.loop_handle_sound_id(200u64), None);
+        assert_eq!(sfx.loop_handle_sound_id(201u64), None);
+        // Numeric-slot looping trigger sound at a coordinate is retained silently.
+        assert_eq!(sfx.coordinate_sound_observation().len(), 1);
+        // Surviving map ambient and building working loops are retained silently
+        // and immediately become live once normal post-catch-up updates run.
+        assert!(sfx.update_looping_sound(100u64, Some(SpatialGain::CENTRED_FULL), &registry));
+        assert!(sfx.loop_handle_sound_id(100u64).is_some());
+        assert!(sfx.update_looping_sound(102u64, Some(SpatialGain::CENTRED_FULL), &registry));
+        assert!(sfx.loop_handle_sound_id(102u64).is_some());
     }
 }

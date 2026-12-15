@@ -2719,7 +2719,7 @@ pub(crate) fn watching_mouse(
     }
 }
 
-/// A launcher's watcher starts on the observer's sidebar, with the whole map.
+/// Every watcher starts on the observer's sidebar, with the whole map and radar.
 pub(crate) fn begin_watching_on_observers_view(
     platform: &crate::app::PlatformState,
     match_state: &mut crate::app::match_runtime::state::MatchState,

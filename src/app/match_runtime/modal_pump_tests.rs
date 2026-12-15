@@ -4,7 +4,7 @@ use super::{
 };
 
 fn lend_plain_frame(host: &mut crate::app::match_runtime::sim_host::SimHost) {
-    use super::{FrameEffects, FrameFinish, SIM_TICK_MS, ThreadedTick, TickLane};
+    use super::{CatchUpPass, FrameEffects, FrameFinish, SIM_TICK_MS, ThreadedTick, TickLane};
 
     assert!(host.lend(Box::new(|runtime| {
         let native_frame = runtime.simulation.session().binary_frame();
@@ -17,6 +17,7 @@ fn lend_plain_frame(host: &mut crate::app::match_runtime::sim_host::SimHost) {
                 detailed_eva_text: false,
                 prefix_eva_text: Default::default(),
                 deferred: None,
+                catch_up_pass: CatchUpPass::None,
             },
             output: runtime.advance_frame(
                 &[],

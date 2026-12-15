@@ -39,6 +39,7 @@ pub(super) fn decode(bytes: &[u8], source: u32) -> Result<GameSnapshot, Snapshot
                 ("TerrainTypeReadState", &["minimap_color"]),
                 ("TerrainObjectState", &["minimap_color"]),
                 ("ResolvedTerrainCell", &["terrain_object_minimap_color"]),
+                super::migration::COMMANDER_TEAM_FIELD,
             ],
             absent_fills: &[("BuildingPart", "grinding_weapon", &[0; 12])],
             removed_fields: &[],
@@ -61,6 +62,7 @@ pub(super) fn decode(bytes: &[u8], source: u32) -> Result<GameSnapshot, Snapshot
                 ("TerrainTypeReadState", &["minimap_color"]),
                 ("TerrainObjectState", &["minimap_color"]),
                 ("ResolvedTerrainCell", &["terrain_object_minimap_color"]),
+                super::migration::COMMANDER_TEAM_FIELD,
             ],
             absent_fills: &[
                 ("PathBatch", "paced", &[0; 8]),
@@ -145,6 +147,7 @@ fn initial_layout() -> save_codec::PreviousLayout {
             ("TerrainTypeReadState", &["minimap_color"]),
             ("TerrainObjectState", &["minimap_color"]),
             ("ResolvedTerrainCell", &["terrain_object_minimap_color"]),
+            super::migration::COMMANDER_TEAM_FIELD,
         ],
         absent_fills: &[
             (

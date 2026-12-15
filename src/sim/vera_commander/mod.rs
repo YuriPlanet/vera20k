@@ -36,6 +36,7 @@ pub(crate) mod paradrop;
 mod power_margin;
 mod production;
 mod route;
+mod team;
 mod view;
 
 use std::collections::BTreeMap;
@@ -234,6 +235,12 @@ pub fn run_vera_commanders(
     if due.is_empty() {
         return false;
     }
+    // Alliance-level team coordination runs before individual thinks so all
+    // commanders due this frame read a consistent directive and every house's
+    // CommanderState is intact in `sim`. Only cliques with a member in `due`
+    // re-evaluate on this frame so enemy stagger schedules don't couple them.
+    let due_owners: Vec<InternedId> = due.iter().map(|&(owner, _, _)| owner).collect();
+    let team_briefs = team::coordinate(sim, rules, frame, &due_owners);
     // Lent out for the thinks, which need the simulation.
     let mut cache = std::mem::take(
         sim.commander_profiles_mut()
@@ -325,6 +332,7 @@ pub fn run_vera_commanders(
         production: bool,
         tuning: BrainTuning,
         house_profiles: model::Profiles,
+        team_brief: Option<team::TeamBrief>,
         state: CommanderState,
         dice: Dice,
         memo: army::reach::Memo,
@@ -363,6 +371,7 @@ pub fn run_vera_commanders(
         let routes = cache.routes.remove(&owner).unwrap_or_default();
         let spy_cache = cache.spy_watch.remove(&owner).unwrap_or_default();
         let dangers = cache.dangers.remove(&owner).unwrap_or_default();
+        let team_brief = team_briefs.get(&owner).copied();
         let own_count = cache.world_index.owner_entity_count(owner);
         let due_order = jobs.len();
         jobs.push(HouseJob {
@@ -372,6 +381,7 @@ pub fn run_vera_commanders(
             production,
             tuning,
             house_profiles,
+            team_brief,
             state,
             dice,
             memo,
@@ -410,6 +420,7 @@ pub fn run_vera_commanders(
             &mut job.spy_cache,
             &mut job.dangers,
             Some(&cache.world_index),
+            job.team_brief,
         );
         job.groups = groups;
         job.log = log;
@@ -440,6 +451,7 @@ pub fn run_vera_commanders(
                 &mut job.spy_cache,
                 &mut job.dangers,
                 Some(world_index),
+                job.team_brief,
             );
             job.groups = groups;
             job.log = log;
@@ -821,6 +833,7 @@ fn think_with(
         &mut army::spy_watch::SpyWatchCache::default(),
         &mut route::Dangers::default(),
         None,
+        None,
     );
     report(sim, owner, sim.session().binary_frame(), log);
     groups
@@ -860,6 +873,7 @@ fn think_and_route(
         &mut army::spy_watch::SpyWatchCache::default(),
         &mut route::Dangers::default(),
         None,
+        None,
     );
     report(sim, owner, sim.session().binary_frame(), log);
     groups
@@ -885,6 +899,7 @@ fn think_with_cache(
     spy_cache: &mut army::spy_watch::SpyWatchCache,
     dangers_buf: &mut route::Dangers,
     world_index: Option<&view::FrameWorldIndex>,
+    team_brief: Option<team::TeamBrief>,
 ) -> (Vec<Vec<CommandEnvelope>>, Vec<String>) {
     let view_opt = match world_index {
         Some(index) => view::View::read_with_index(
@@ -980,6 +995,7 @@ fn think_with_cache(
             profiles,
             &state.memory,
             &mut state.army,
+            team_brief,
             &mut log,
         );
     }
@@ -994,6 +1010,13 @@ fn think_with_cache(
                 profiles,
             ));
         state.wanted_building = None;
+        state.team.report = None;
+        // If this house was in an active alliance, leave any owned `team.plan`
+        // intact until the next `team::coordinate` tick hands it off to the new
+        // canonical leader (and clears this house's team state).
+        if team_brief.is_none() {
+            state.team.plan = None;
+        }
         state.plan = army::last_stand::run(
             sim,
             rules,
@@ -1052,7 +1075,7 @@ fn think_with_cache(
         ));
     let mut outlook = army::reach::Outlook::default();
     if controls_forces {
-        outlook = army::think_keeping(
+        let (army_outlook, team_report) = army::think_keeping(
             sim,
             rules,
             &view,
@@ -1066,8 +1089,14 @@ fn think_with_cache(
             memo,
             broken_ends,
             dangers_buf,
+            team_brief,
             &mut log,
         );
+        outlook = army_outlook;
+        state.team.report = team_report;
+        if team_brief.is_none() {
+            state.team.plan = None;
+        }
         army::spy_watch::post(
             sim,
             &view,

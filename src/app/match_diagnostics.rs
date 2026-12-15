@@ -624,6 +624,17 @@ impl MatchDiagnosticsState {
         self.replay_log.as_mut()
     }
 
+    /// Whether the active replay segment still needs its initial startup
+    /// record attached (before any ticks or scenario services are recorded).
+    pub fn replay_startup_needed(&self) -> bool {
+        !self.is_replay_playback()
+            && self.replay_log.as_ref().is_none_or(|log| {
+                log.startup.is_none()
+                    && log.ticks.is_empty()
+                    && log.initial_scenario_services.is_empty()
+            })
+    }
+
     #[cfg(feature = "debug-tools")]
     pub fn request_toggle_reveal(&mut self) {
         self.pending_toggle_reveal = true;

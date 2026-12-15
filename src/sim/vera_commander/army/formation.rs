@@ -1,7 +1,92 @@
 //! Rally the army and decide when and where to commit a wave.
 
 use super::*;
+use crate::sim::commander_state::{TeamPosture, TeamRole};
+use crate::sim::vera_commander::team::{TeamBrief, team_scaled_odds};
 
+/// Coarse front proposal computed from one commander's own sightings alone,
+/// published into [`crate::sim::commander_state::TeamReport`] without leaking
+/// any enemy entity IDs or fog data.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct FrontProposal {
+    pub primary: Option<(u16, u16)>,
+    pub alt: Option<(u16, u16)>,
+    pub defense: i64,
+    pub raw_odds: i64,
+    pub score: i64,
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the think's inputs, kept explicit"
+)]
+pub(super) fn propose_front(
+    sim: &Simulation,
+    rules: &RuleSet,
+    memory: &Memory,
+    profiles: &Profiles,
+    tuning: &BrainTuning,
+    state: &ArmyState,
+    buildings: &[(u64, (u16, u16), InternedId)],
+    bands: &[Band<'_>],
+    fliers: &[&Own],
+    commit_force: &Force,
+    enemy_units: &Force,
+    hidden: &Force,
+    frame: u32,
+) -> FrontProposal {
+    let pick = |sites: &[(u64, (u16, u16), InternedId)]| {
+        choose_target(
+            sim,
+            rules,
+            memory,
+            profiles,
+            tuning,
+            state.strategy.approach,
+            sites,
+            bands,
+            fliers,
+            commit_force.value.max(1),
+            &state.avoid,
+            &state.unreachable,
+            &state.repulses,
+            frame,
+            state.lean,
+        )
+    };
+    let Some(primary) = pick(buildings) else {
+        return FrontProposal::default();
+    };
+    let mut def = defenses_on_way(memory, profiles, state.rally, primary.cell, tuning.guard_radius);
+    // Match `gather_with_team`'s `StrikeAway=` accounting so distant enemy
+    // houses on other fronts in 2v2/3v3 don't crush `front_raw_odds` or
+    // inflate `front_defense` compared to what the army actually faces.
+    if tuning.strike_away {
+        let (there, away) =
+            groups::split_army(memory, profiles, &state.groups, frame, primary.cell, state.rally);
+        def.merge(&there);
+        def.merge(&away.scaled(groups::AWAY_PERCENT));
+    } else {
+        def.merge(enemy_units);
+    }
+    def.merge(&hidden.scaled(50));
+    let raw_odds = ratio(commit_force, &def, profiles);
+    let distant: Vec<_> = buildings
+        .iter()
+        .copied()
+        .filter(|&(_, site, _)| distance_sq(site, primary.cell) >= 28 * 28)
+        .collect();
+    let alt = pick(&distant).map(|t| t.cell);
+    FrontProposal {
+        primary: Some(primary.cell),
+        alt,
+        defense: def.value,
+        raw_odds,
+        score: primary.score,
+    }
+}
+
+#[cfg(all(test, tests_sim_commander))]
 #[allow(
     clippy::too_many_arguments,
     reason = "the think's inputs, kept explicit"
@@ -26,6 +111,58 @@ pub(super) fn gather(
     unexplored: &[(u16, u16)],
     raided: bool,
     dangers: Option<&Dangers>,
+    log: &mut Vec<String>,
+) {
+    gather_with_team(
+        sim,
+        rules,
+        view,
+        memory,
+        profiles,
+        tuning,
+        state,
+        orders,
+        land_open,
+        main,
+        bands,
+        fliers,
+        buildings,
+        enemy_units,
+        enemy_defenses,
+        hidden,
+        unexplored,
+        raided,
+        dangers,
+        None,
+        log,
+    );
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the think's inputs, kept explicit"
+)]
+pub(super) fn gather_with_team(
+    sim: &Simulation,
+    rules: &RuleSet,
+    view: &View,
+    memory: &Memory,
+    profiles: &Profiles,
+    tuning: &BrainTuning,
+    state: &mut ArmyState,
+    orders: &mut Orders<'_>,
+    land_open: bool,
+    main: &[&Own],
+    bands: &[Band<'_>],
+    fliers: &[&Own],
+    buildings: &[(u64, (u16, u16), InternedId)],
+    enemy_units: &Force,
+    enemy_defenses: &Force,
+    hidden: &Force,
+    unexplored: &[(u16, u16)],
+    raided: bool,
+    dangers: Option<&Dangers>,
+    team_brief: Option<TeamBrief>,
     log: &mut Vec<String>,
 ) {
     let frame = view.frame;
@@ -71,9 +208,63 @@ pub(super) fn gather(
     let independent = choose(buildings);
     let mut target = independent;
     let mut partner = None;
-    let front = (tuning.next_gen && !raided)
+    let team_assault = team_brief.filter(|b| {
+        b.posture == TeamPosture::Assault
+            && matches!(b.role, TeamRole::Spearhead | TeamRole::Flank)
+    });
+    // Island allies (`!land_open`) or split-land allies that cannot reach the
+    // shared sector (and have no personally land-reachable building there) are
+    // never held back by land team coordination.
+    let sector_reachable = |sector: Option<(u16, u16)>| {
+        land_open
+            && sector.is_none_or(|c| {
+                ground_connected(sim, state.rally, c)
+                    || buildings.iter().any(|&(id, site, _)| {
+                        distance_sq(site, c) <= 28 * 28
+                            && !state.unreachable.contains(&id)
+                            && bands
+                                .iter()
+                                .any(|b| b.value > 0 && reaches(sim, b.reach, site, 5))
+                    })
+            })
+    };
+    let team_hold = team_brief.is_some_and(|b| {
+        if !land_open {
+            return false;
+        }
+        match (b.posture, b.role) {
+            (TeamPosture::Buildup, _) => {
+                sector_reachable(b.sector) && (b.sector.is_some() || frame < 5400)
+            }
+            (TeamPosture::Stage, _) => sector_reachable(b.sector),
+            (TeamPosture::Defend, TeamRole::Anchor | TeamRole::Responder) => true,
+            (TeamPosture::Defend, _) => false,
+            (TeamPosture::Assault, TeamRole::Spearhead | TeamRole::Flank) => {
+                frame.saturating_sub(b.since) < b.launch_delay
+            }
+            (TeamPosture::Assault, _) => sector_reachable(b.sector),
+        }
+    });
+    // Under TeamCommand Assault, prioritize a personally known building near
+    // the alliance's shared focus/flank sector (within 28 cells).
+    let mut team_sector_matched = false;
+    if let Some(brief) = team_assault
+        && let Some(sector) = brief.sector
+    {
+        let nearby: Vec<_> = buildings
+            .iter()
+            .copied()
+            .filter(|&(_, site, _)| distance_sq(site, sector) <= 28 * 28)
+            .collect();
+        if let Some(joint) = choose(&nearby) {
+            target = Some(joint);
+            team_sector_matched = true;
+        }
+    }
+    let coop_front = (tuning.next_gen && !raided)
         .then(|| cooperation::offensive(sim, view))
         .flatten();
+    let front = coop_front.filter(|_| team_brief.is_none());
     if let Some((ally, cell)) = front
         && let Some(own) = target
     {
@@ -94,20 +285,140 @@ pub(super) fn gather(
     let rested =
         state.retreat_frame == 0 || frame.saturating_sub(state.retreat_frame) >= RETREAT_COOLDOWN;
     let main_force = force_of(main, profiles);
+    // Fair-play coordinated sweep: during a team Assault, if this member has
+    // not personally scouted any enemy building near the shared sector yet, it
+    // advances toward the sector ping with a real wave once a partner commits
+    // (or after a short beat) and engages whatever its own units sight.
+    let team_sector_sweep = team_assault
+        .filter(|brief| {
+            !team_hold
+                && !team_sector_matched
+                && !tuning.turtle
+                && rested
+                && !raided
+                && (brief.partner_advancing || frame.saturating_sub(brief.since) >= 90)
+        })
+        .and_then(|brief| Some((brief, brief.sector?)));
+    let log_on = super::super::logging_enabled();
+    if let Some((brief, sector)) = team_sector_sweep {
+        let mut group = assault(sim, bands, fliers, sector);
+        let guard = keep_guard(view, profiles, tuning, state, &group);
+        group.retain(|unit| !guard.contains(&unit.id));
+        let force = force_of(&group, profiles);
+        let mobile = group.iter().filter(|u| u.kind != Kind::Infantry).count();
+        let center = centroid(&group).unwrap_or(state.rally);
+        let minimum = i64::from(tuning.min_attack_value);
+        let screening = state.strategy.approach == Approach::Defend
+            && force.value < i64::from(tuning.full_attack_value);
+        let support_wing = brief.attackers >= 2 && brief.combined_value >= minimum * 2;
+        let sweep_floor = if brief.role == TeamRole::Flank || support_wing {
+            minimum / 2
+        } else {
+            minimum * 4 / 5
+        };
+        let sweep_mobile = if brief.role == TeamRole::Flank || support_wing {
+            2
+        } else {
+            3
+        };
+        if !screening
+            && force.value >= sweep_floor
+            && mobile >= sweep_mobile
+            && !local_fight(view, profiles, tuning, &group, &force, center, sector, true).withdraw
+        {
+            let way = dangers.and_then(|dangers| {
+                let fire = dangers.defense_fire_at(profiles, &force);
+                let reach = group_reach(sim, profiles, &group);
+                let direct =
+                    army_way_with_fire(sim, dangers, &fire, force.hp, reach, center, sector)?;
+                Some(tactics::maybe_flank_way_with_fire(
+                    sim,
+                    memory,
+                    profiles,
+                    tuning,
+                    dangers,
+                    &fire,
+                    force.hp,
+                    reach,
+                    state.lean,
+                    &group,
+                    center,
+                    sector,
+                    direct,
+                ))
+            });
+            let (via, turns) = match &way {
+                Some(way) => {
+                    let turns = turns_before_end(way);
+                    (turns.first().copied(), turns)
+                }
+                None => (None, Vec::new()),
+            };
+            if log_on {
+                log.push(format!(
+                    "team assault ({:?}): {} units worth {} sweep toward shared front {:?} (combined {}, delay {}f)",
+                    brief.role,
+                    group.len(),
+                    force.value,
+                    sector,
+                    brief.combined_value,
+                    brief.launch_delay
+                ));
+            }
+            state.attack = Some(AttackRecord {
+                frame,
+                units: group.iter().map(|unit| unit.id).collect(),
+                value: force.value,
+                odds: 100,
+                destroyed: memory.destroyed,
+                defense: 0,
+            });
+            state.target = None;
+            state.target_cell = sector;
+            launch(state, memory, &group, frame);
+            state.guard = guard;
+            state.via = via;
+            state.route = turns;
+            state.step = toward(center, via.unwrap_or(sector), tuning.step_cells);
+            state.step_frame = frame;
+            let launched = |unit: &&Own| state.wave.contains(&unit.id);
+            let marching: Vec<_> = main.iter().copied().filter(launched).collect();
+            let reserve: Vec<_> = away.into_iter().filter(|u| !launched(u)).collect();
+            let cut_off: Vec<_> = elsewhere.into_iter().filter(|u| !launched(u)).collect();
+            orders.attack_move(state, &reserve, post);
+            hold_elsewhere(sim, profiles, state, orders, &cut_off, tuning);
+            let step = state.step;
+            orders.attack_move(state, &marching, step);
+            return;
+        }
+    }
+    // If we are assigned to a team Assault sector where we have not personally
+    // scouted a building yet, either sweep to that sector above or wait briefly
+    // for our partner—never fall through and launch onto an unrelated front.
+    let team_hold = team_hold
+        || team_assault.is_some_and(|b| b.sector.is_some() && !team_sector_matched);
     let searching = buildings.is_empty() && !unexplored.is_empty();
-    let meeting = front.filter(|_| searching).and_then(|(ally, cell)| {
+    let meeting = coop_front.filter(|_| searching).and_then(|(ally, cell)| {
         cooperation::rendezvous(view.base_center, cell, unexplored).map(|site| (ally, site))
     });
+    let team_lead = team_brief
+        .filter(|b| b.posture != TeamPosture::Defend && searching)
+        .and_then(|b| b.sector)
+        .and_then(|cell| cooperation::rendezvous(view.base_center, cell, unexplored));
     let lead = if tuning.next_gen && searching {
-        meeting.map(|(_, site)| site).or_else(|| {
-            (unexplored.len() > 1)
-                .then(|| scouting::likely_start(view.base_center, frame, &state.groups, unexplored))
-                .flatten()
-        })
+        meeting
+            .map(|(_, site)| site)
+            .or(team_lead)
+            .or_else(|| {
+                (unexplored.len() > 1)
+                    .then(|| {
+                        scouting::likely_start(view.base_center, frame, &state.groups, unexplored)
+                    })
+                    .flatten()
+            })
     } else {
         None
     };
-    let log_on = super::super::logging_enabled();
     if let Some(target) = target {
         // The guard stays home; the rest goes.
         let group = assault(sim, bands, fliers, target.cell);
@@ -196,11 +507,30 @@ pub(super) fn gather(
         };
         let could_reinforce =
             partner.is_some() && force.value >= minimum * 3 / 4 && mobile >= 3;
+        let could_team_go = !team_hold
+            && team_assault.is_some_and(|brief| {
+                let support_wing = brief.attackers >= 2 && brief.combined_value >= minimum * 2;
+                if brief.role == TeamRole::Flank || support_wing {
+                    force.value >= minimum / 2 && mobile >= 2
+                } else {
+                    (force.value >= minimum * 4 / 5 && mobile >= 3)
+                        || (force.value >= minimum && mobile >= 2)
+                }
+            });
+        let could_buildup_escape = team_brief.is_some_and(|brief| {
+            brief.posture == TeamPosture::Buildup
+                && could_solo
+                && (force.value >= full / 2
+                    || (frame.saturating_sub(brief.since) >= 1200 && force.value >= minimum)
+                    || (frame.saturating_sub(brief.since) >= 1800
+                        && force.value >= minimum * 3 / 2))
+        });
         let can_go = !tuning.turtle
+            && (!team_hold || could_buildup_escape)
             && rested
             && !raided
             && !screening
-            && (could_solo || could_reinforce);
+            && (could_solo || could_reinforce || could_team_go);
         let want_hold_log =
             log_on && frame.saturating_sub(state.mode_frame) % 900 < 30 && !main.is_empty();
         if can_go || want_hold_log {
@@ -307,11 +637,59 @@ pub(super) fn gather(
                 && raw_odds >= 85
                 && force.value >= minimum * 3 / 4
                 && mobile >= 3;
-            let go = can_go
-                && (solo || reinforce)
+            // Coordinated Assault launch: evaluate combined Lanchester odds using
+            // the exact same square-law scaling as the alliance coordinator so
+            // synchronized allies launch together without suiciding into hard counters.
+            let team_go = team_assault.is_some_and(|brief| {
+                let support_wing = brief.attackers >= 2 && brief.combined_value >= minimum * 2;
+                let size_ok = if brief.role == TeamRole::Flank || support_wing {
+                    force.value >= minimum / 2 && mobile >= 2
+                } else {
+                    (force.value >= minimum * 4 / 5 && mobile >= 3)
+                        || (force.value >= minimum && mobile >= 2)
+                };
+                let scaled = team_scaled_odds(raw_odds, force.value, brief.combined_value);
+                let need_scaled = if brief.relaxed && brief.combined_value >= full {
+                    60
+                } else if brief.relaxed {
+                    90
+                } else if brief.partner_advancing {
+                    105
+                } else {
+                    120
+                };
+                !team_hold && size_ok && (scaled >= need_scaled || raw_odds >= 85)
+            });
+            // Escape valve: never freeze a booming solo-ready army indefinitely in
+            // Buildup if a teammate is cut off or behind on another front.
+            let buildup_escape = team_brief.is_some_and(|brief| {
+                brief.posture == TeamPosture::Buildup
+                    && solo
+                    && (force.value >= full / 2
+                        || (frame.saturating_sub(brief.since) >= 1200
+                            && force.value >= minimum
+                            && raw_odds >= 150)
+                        || (frame.saturating_sub(brief.since) >= 1800
+                            && force.value >= minimum * 3 / 2))
+            });
+            let go = !tuning.turtle
+                && (!team_hold || buildup_escape)
+                && rested
+                && !raided
+                && !screening
+                && (solo || reinforce || team_go)
                 && (!tuning.next_gen
-                    || !local_fight(view, profiles, tuning, &group, &force, center, target.cell)
-                        .withdraw);
+                    || !local_fight(
+                        view,
+                        profiles,
+                        tuning,
+                        &group,
+                        &force,
+                        center,
+                        target.cell,
+                        team_brief.is_some(),
+                    )
+                    .withdraw);
             if go {
                 let (via, turns) = match &way {
                     Some(way) => {
@@ -333,6 +711,19 @@ pub(super) fn gather(
                     ),
                 };
                 if log_on {
+                    if let Some(brief) = team_assault {
+                        log.push(format!(
+                            "team assault ({:?}): {} units worth {} launch onto {:?} (combined {}, delay {}f, solo ready {}, matched sector {})",
+                            brief.role,
+                            group.len(),
+                            force.value,
+                            target.cell,
+                            brief.combined_value,
+                            brief.launch_delay,
+                            solo,
+                            team_sector_matched
+                        ));
+                    }
                     if tuning.next_gen
                         && let Some(site) = memory.objects.get(&target.id)
                         && let Some(profile) = profiles.get(site.type_id)
@@ -458,6 +849,7 @@ pub(super) fn gather(
             }
         }
     } else if !tuning.turtle
+        && !team_hold
         && buildings.is_empty()
         && main_force.value >= i64::from(tuning.min_attack_value)
         && (unexplored.len() <= 1 || lead.is_some())
@@ -502,8 +894,17 @@ pub(super) fn gather(
         match search {
             Some(cell)
                 if tuning.next_gen
-                    && local_fight(view, profiles, tuning, searchers, &ready, center, cell)
-                        .withdraw => {}
+                    && local_fight(
+                        view,
+                        profiles,
+                        tuning,
+                        searchers,
+                        &ready,
+                        center,
+                        cell,
+                        team_brief.is_some(),
+                    )
+                    .withdraw => {}
             Some(cell) => {
                 if log_on {
                     if let Some((ally, _)) = meeting {

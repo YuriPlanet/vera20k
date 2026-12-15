@@ -1671,6 +1671,26 @@ impl SfxPlayer {
             .keep_loop_sound(owner, &registry_key(sound_id), loopable);
     }
 
+    /// Retain a loopable coordinate-bound sound (`VocAtCoord`) silently while
+    /// fast-forwarding, skipping one-shot sounds so catch-up neither decodes
+    /// WAVs nor fills the coordinate request pool with expired one-shots.
+    pub fn bind_inaudible_coord_loop(
+        &mut self,
+        sound_id: &str,
+        coordinate: [i32; 3],
+        flags: u32,
+        source: SoundSource,
+        registry: &SoundRegistry,
+    ) -> bool {
+        let Some(entry) = registered_entry(sound_id, registry) else {
+            return false;
+        };
+        if !EntryFacts::from(entry).is_loopable() {
+            return false;
+        }
+        self.play_sound_at_coord(sound_id, coordinate, flags, source, None, registry)
+    }
+
     /// `VocClass::PlayAtCoord750E20`: retain an independent coordinate
     /// request, including an initially inaudible one. The 200-node request
     /// pool is distinct from SoundArbiter's 300 events. Original750EC0 reaps

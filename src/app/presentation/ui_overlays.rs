@@ -2160,7 +2160,9 @@ fn phobos_insignia_type<'r>(
     disguised: bool,
 ) -> Option<&'r crate::rules::object_type::ObjectType> {
     let globals = rules.phobos_draw_globals();
-    let is_observer = observer_id.is_some_and(|player| sim.session().is_observer_house(player));
+    let is_observer = sim.session().watcher_observes()
+        || sim.session().replay_observer()
+        || observer_id.is_some_and(|player| sim.session().is_observer_house(player));
     let allied_with_player = |owner: crate::sim::intern::InternedId| {
         observer_id.is_some_and(|player| {
             sim.house_alliances()
@@ -2329,6 +2331,8 @@ fn ares_insignia_visible(
     show_enemy: bool,
 ) -> bool {
     show_enemy
+        || sim.session().watcher_observes()
+        || sim.session().replay_observer()
         || viewer.is_some_and(|viewer| {
             sim.house_alliances()
                 .is_allied(sim.interner(), owner, viewer)
@@ -2473,6 +2477,8 @@ fn power_off_marker_admitted(sim: &crate::sim::world::Simulation, entity: &Objec
     entity.category() == EntityCategory::Structure
         && entity.hud.toggled_off()
         && (sim.house_is_human_player(entity.owner())
+            || session.watcher_observes()
+            || session.replay_observer()
             || session
                 .current_house()
                 .is_some_and(|player| session.is_observer_house(player)))
@@ -4722,5 +4728,64 @@ mod tests {
             Some(owner),
             Some(&use_storage),
         ));
+    }
+
+    #[test]
+    fn observer_views_admit_enemy_insignia_and_power_off_markers() {
+        use crate::app::presentation::frame::PresentationFrame;
+        use crate::rules::ruleset::RuleSet;
+
+        let ini_text = "[General]\nAres=yes\nPhobos=yes\n\
+             [BuildingTypes]\n0=PLANT\n\
+             [PLANT]\nStrength=100\nPowered=yes\nPower=-100\n";
+        let _ares = crate::rules::ares_switch::read_ares_way(true);
+        let rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(ini_text))
+            .expect("observer overlay rules");
+        let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0xCAFE);
+        let building = sim
+            .spawn_object("PLANT", "Americans", 8, 8, 0, &rules)
+            .expect("building placement");
+        assert!(sim.go_building_offline(
+            building,
+            &rules,
+            &mut crate::sim::world::FrameEffects::empty(),
+        ));
+
+        let owner = sim.interner().get("Americans").expect("owner house");
+        let enemy = sim.interner().get("Russians").expect("enemy house");
+        sim.houses_mut_for_test()
+            .get_mut(&enemy)
+            .expect("enemy house")
+            .set_is_human_for_test(true);
+        sim.session_mut_for_test()
+            .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Wol);
+        sim.session_mut_for_test()
+            .set_current_house_for_test(Some(enemy));
+        sim.install_watcher();
+
+        let frame = PresentationFrame::of_test(&sim, &rules);
+        let record = frame.object(building).expect("building record");
+
+        // Following an enemy player hides enemy-only insignia and power-off markers.
+        assert!(!super::ares_insignia_visible(&sim, owner, Some(enemy), false));
+        assert!(!super::power_off_marker_admitted(&sim, record));
+
+        // Live-watch Observer Mode reveals both.
+        assert!(sim.observe());
+        assert!(super::ares_insignia_visible(&sim, owner, Some(enemy), false));
+        assert!(super::power_off_marker_admitted(&sim, record));
+
+        // Tabbing back to the enemy player restores player visibility.
+        assert!(sim.follow_house(enemy));
+        assert!(!super::ares_insignia_visible(&sim, owner, Some(enemy), false));
+        assert!(!super::power_off_marker_admitted(&sim, record));
+
+        // Replay observer view uses the same observer visibility rules.
+        sim.set_replay_observer(true);
+        assert!(super::ares_insignia_visible(&sim, owner, Some(enemy), false));
+        assert!(super::power_off_marker_admitted(&sim, record));
+        sim.set_replay_observer(false);
+        assert!(!super::ares_insignia_visible(&sim, owner, Some(enemy), false));
+        assert!(!super::power_off_marker_admitted(&sim, record));
     }
 }

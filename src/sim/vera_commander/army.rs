@@ -42,7 +42,9 @@ use strikes::{hold_drones, hunt_with_drones, lead_navy, note_strike_losses, stri
 mod bridges;
 mod cooperation;
 mod formation;
-use formation::{choose_target, gather};
+#[cfg(all(test, tests_sim_commander))]
+use formation::gather;
+use formation::{choose_target, gather_with_team, propose_front};
 pub(crate) mod expand;
 mod kite;
 mod home_guard;
@@ -59,13 +61,16 @@ pub(crate) mod spy_watch;
 mod superweapons;
 pub(super) mod tactics;
 pub(crate) use obstacles::StructureAvoidance;
-use scouting::{ore_fields, scout};
+use scouting::ore_fields;
+#[cfg(all(test, tests_sim_commander))]
+use scouting::scout;
 pub(crate) use bridges::{blew, hut_given_up, look_trip_id};
 #[cfg(all(test, tests_sim_commander))]
 use bridges::{HUT_SHUN_FRAMES, HUT_STALL_FRAMES, follow_hut_trips};
 use bridges::{blow_bridges, engineers};
 
 use super::Dice;
+use super::team::TeamBrief;
 use super::groups::{self, EnemyGroup, Hunt};
 use super::model::{
     Force, Kind, Part, Profile, Profiles, distance_sq, edge, isqrt, ratio, toward,
@@ -89,7 +94,7 @@ pub(crate) use crate::sim::commander_state::{
 };
 // Enemies destroyed this close to an attack's middle count as its
 // progress, as they do for kill credit (`commander_bridge`).
-use crate::sim::commander_state::{Approach, PROGRESS_CELLS};
+use crate::sim::commander_state::{Approach, PROGRESS_CELLS, TeamPosture, TeamReport, TeamRole};
 
 const MOVE: u8 = 1;
 const ATTACK_MOVE: u8 = 2;
@@ -106,6 +111,7 @@ pub(super) const GUARD_AREA: u8 = 12;
 pub(super) const WATCH_MOVE: u8 = 13;
 pub(super) const STRIKE_ATTACK: u8 = 14;
 pub(super) const STRIKE_MOVE: u8 = 15;
+pub(super) const TEAM_RELIEF: u8 = 16;
 
 /// Frames after a retreat before the army sets out again.
 const RETREAT_COOLDOWN: u32 = 450;
@@ -536,6 +542,65 @@ impl<'a> Orders<'a> {
         self.move_with_kind(state, units, STRIKE_MOVE, cell);
     }
 
+    /// Attack-move `units` toward `waypoint` while tagging them with
+    /// `TEAM_RELIEF` keyed by `final_dest` so intermediate route waypoints do
+    /// not break relief-squad continuity across thinks.
+    pub(super) fn team_relief_move(
+        &mut self,
+        state: &mut ArmyState,
+        units: &[&Own],
+        waypoint: (u16, u16),
+        final_dest: (u16, u16),
+    ) {
+        let dest_key = cell_key(final_dest);
+        for (step, group) in self.group_by_snapped_cell(units, waypoint) {
+            let mut ids = Vec::new();
+            for unit in group {
+                if self.held(unit.id) {
+                    continue;
+                }
+                let idle = !unit.deployed
+                    && matches!(
+                        unit.mission,
+                        None | Some(
+                            MissionType::Guard
+                                | MissionType::AreaGuard
+                                | MissionType::Sleep
+                                | MissionType::Stop
+                                | MissionType::None
+                        )
+                    );
+                let already = state.orders.get(&unit.id).is_some_and(|last| {
+                    last.kind == TEAM_RELIEF
+                        && distance_sq(decode_cell_key(last.target), final_dest) <= 24 * 24
+                        && !idle
+                        && self.frame.saturating_sub(last.frame) < 90
+                });
+                if already {
+                    continue;
+                }
+                state.orders.insert(
+                    unit.id,
+                    LastOrder {
+                        kind: TEAM_RELIEF,
+                        target: dest_key,
+                        frame: self.frame,
+                    },
+                );
+                ids.push(unit.id);
+            }
+            self.push(
+                ids.into_iter()
+                    .map(|entity_id| Command::AttackMove {
+                        entity_id,
+                        target: None,
+                        destination: Some(TargetKind::Cell(step.0, step.1)),
+                    })
+                    .collect(),
+            );
+        }
+    }
+
     fn move_with_kind(
         &mut self,
         state: &mut ArmyState,
@@ -813,13 +878,17 @@ fn cell_key(cell: (u16, u16)) -> u64 {
     (1 << 40) | (u64::from(cell.0) << 16) | u64::from(cell.1)
 }
 
+fn decode_cell_key(key: u64) -> (u16, u16) {
+    (((key >> 16) & 0xFFFF) as u16, (key & 0xFFFF) as u16)
+}
+
 /// A routine regroup or a change of scout route can wait for a recent
 /// move to finish. Defense and retreat orders always take precedence.
 fn keep_heading(state: &ArmyState, unit: &Own, next: (u16, u16), frame: u32) -> bool {
     let Some(last) = state.orders.get(&unit.id) else {
         return false;
     };
-    if !matches!(last.kind, MOVE | ATTACK_MOVE)
+    if !matches!(last.kind, MOVE | ATTACK_MOVE | TEAM_RELIEF)
         || frame.saturating_sub(last.frame) >= 210
         || !matches!(unit.mission, Some(MissionType::Move | MissionType::Attack))
     {
@@ -1001,6 +1070,20 @@ pub(crate) fn reachable_near(
 pub(crate) fn infantry_reach_near(sim: &Simulation, around: (u16, u16)) -> Option<Reach> {
     let cell = zone_cell(sim, MovementZone::Infantry, around)?;
     reach_at(sim, MovementZone::Infantry, cell)
+}
+
+/// Whether a ground unit near `from` can reach within 6 cells of `to`.
+/// Falls back to `true` when no zone grid is built (e.g. minimal unit tests).
+pub(crate) fn ground_connected(sim: &Simulation, from: (u16, u16), to: (u16, u16)) -> bool {
+    if sim.zone_grid().is_none() {
+        return true;
+    }
+    let start = reach_at(sim, MovementZone::Normal, from)
+        .or_else(|| {
+            zone_cell(sim, MovementZone::Normal, from)
+                .and_then(|cell| reach_at(sim, MovementZone::Normal, cell))
+        });
+    start.is_some_and(|reach| reaches(sim, reach, to, 6))
 }
 
 /// A cell of `zone` near `around`, for a unit of that zone to start from.
@@ -1764,7 +1847,7 @@ pub(crate) fn think(
     dice: &mut Dice,
     log: &mut Vec<String>,
 ) {
-    think_keeping(
+    let _ = think_keeping(
         sim,
         rules,
         view,
@@ -1778,6 +1861,7 @@ pub(crate) fn think(
         &mut reach::Memo::default(),
         None,
         &mut Dangers::default(),
+        None,
         log,
     );
 }
@@ -1785,7 +1869,9 @@ pub(crate) fn think(
 /// One think of the army; `memo` is what it keeps of its land reach from
 /// one think to the next, never saved. `broken_ends` may supply a per-frame
 /// cached scan of fallen bridges shared across commanders. Returns what it
-/// learned of its land way, for the production plan.
+/// learned of its land way (for the production plan) and, when coordinated by
+/// an active alliance (`team_brief.is_some()`), this house's fair-play
+/// [`TeamReport`].
 #[allow(
     clippy::too_many_arguments,
     reason = "the think's inputs, kept explicit"
@@ -1804,8 +1890,9 @@ pub(crate) fn think_keeping(
     memo: &mut reach::Memo,
     broken_ends: Option<&[reach::Fallen]>,
     dangers_buf: &mut Dangers,
+    team_brief: Option<TeamBrief>,
     log: &mut Vec<String>,
-) -> reach::Outlook {
+) -> (reach::Outlook, Option<TeamReport>) {
     let frame = view.frame;
     let mut outlook = reach::Outlook::default();
     // The army it started with, as each enemy is taken to have.
@@ -2588,7 +2675,57 @@ pub(crate) fn think_keeping(
         }
     }
 
-    if tuning.next_gen && !tuning.turtle && state.mode == Mode::Gather && alarms.is_empty() {
+    let mut team_relief_sent: Vec<&Own> = Vec::new();
+    if let Some(brief) = team_brief
+        && !tuning.turtle
+        && brief.posture == TeamPosture::Defend
+        && brief.role == TeamRole::Responder
+        && !raided
+    {
+        // Pivot an outbound push immediately to stabilize a threatened ally
+        // when just launched or close enough to save a collapsing base.
+        if state.mode == Mode::Advance {
+            let near_anchor = centroid(&land)
+                .is_none_or(|c| distance_sq(c, brief.defend_cell) <= 85 * 85);
+            if frame.saturating_sub(state.mode_frame) < 450
+                || (brief.defend_need >= 3000 && near_anchor)
+            {
+                log.push(format!(
+                    "team defense (Responder): recalling advance to relieve ally at {:?}",
+                    brief.defend_cell
+                ));
+                set_mode(state, Mode::Gather, frame);
+                recalled_for_raid = true;
+            }
+        }
+        if state.mode == Mode::Gather {
+            // Minor local alarms already took their own defenders above; send
+            // only remaining uncommitted fighters so a stray scout never aborts
+            // an active relief column.
+            let relief_pool: Vec<&Own> = land
+                .iter()
+                .copied()
+                .filter(|unit| !defenders.iter().any(|d| d.id == unit.id))
+                .collect();
+            team_relief_sent = cooperation::reinforce_team(
+                sim,
+                view,
+                profiles,
+                dangers,
+                state,
+                orders,
+                &relief_pool,
+                brief,
+                log,
+            );
+            defenders.extend(team_relief_sent.iter().copied());
+        }
+    } else if team_brief.is_none_or(|b| b.posture == TeamPosture::Buildup)
+        && tuning.next_gen
+        && !tuning.turtle
+        && state.mode == Mode::Gather
+        && alarms.is_empty()
+    {
         defenders.extend(cooperation::reinforce(
             sim, view, profiles, state, orders, &walkers, log,
         ));
@@ -2778,7 +2915,7 @@ pub(crate) fn think_keeping(
     if tuning.cheap_scout {
         // Pick and direct the scout from free units, then remove it from the
         // main army on the same tick.
-        scout(
+        scouting::scout_with_team(
             sim,
             view,
             memory,
@@ -2791,6 +2928,7 @@ pub(crate) fn think_keeping(
             &unexplored,
             enemy_home,
             dangers,
+            team_brief,
             log,
         );
         main.retain(|unit| Some(unit.id) != state.scout);
@@ -2811,7 +2949,7 @@ pub(crate) fn think_keeping(
             .retain(|id| main.iter().any(|unit| unit.id == *id));
 
         // Scouting while no enemy building is known.
-        scout(
+        scouting::scout_with_team(
             sim,
             view,
             memory,
@@ -2824,6 +2962,7 @@ pub(crate) fn think_keeping(
             &unexplored,
             enemy_home,
             dangers,
+            team_brief,
             log,
         );
     }
@@ -2931,8 +3070,17 @@ pub(crate) fn think_keeping(
         .collect();
     let bands = bands(sim, profiles, &main_walkers);
     let start_army = state.start_army;
+    let hidden_force = hidden_enemy(
+        sim,
+        view,
+        memory,
+        profiles,
+        tuning,
+        &enemy_units,
+        start_army,
+    );
     match state.mode {
-        Mode::Gather => gather(
+        Mode::Gather => gather_with_team(
             sim,
             rules,
             view,
@@ -2948,21 +3096,14 @@ pub(crate) fn think_keeping(
             &enemy_buildings,
             &enemy_units,
             &enemy_defenses,
-            &hidden_enemy(
-                sim,
-                view,
-                memory,
-                profiles,
-                tuning,
-                &enemy_units,
-                start_army,
-            ),
+            &hidden_force,
             &unexplored,
             raided || threatened,
             dangers,
+            team_brief,
             log,
         ),
-        Mode::Advance => advance(
+        Mode::Advance => advance_with_team(
             sim,
             rules,
             view,
@@ -2977,6 +3118,7 @@ pub(crate) fn think_keeping(
             &enemy_buildings,
             destroyed_at,
             dangers,
+            team_brief,
             log,
         ),
         Mode::Retreat => {
@@ -3087,7 +3229,102 @@ pub(crate) fn think_keeping(
         &outlook.mends,
         log,
     );
-    outlook
+    let team_report = (tuning.team_command && team_brief.is_some()).then(|| {
+        let mut distress_value = 0i64;
+        let mut worst_distress = 0i64;
+        let mut distress_cell = state.rally;
+        for alarm in &alarms {
+            if alarm.approach.is_none() {
+                distress_value += alarm.raiders.value;
+                if alarm.raiders.value > worst_distress {
+                    worst_distress = alarm.raiders.value;
+                    distress_cell = alarm.cell;
+                }
+            } else if alarm.force.value >= 2500
+                && distance_sq(alarm.cell, view.base_center) <= 30 * 30
+            {
+                let weight = alarm.force.value / 2;
+                distress_value += weight;
+                if weight > worst_distress {
+                    worst_distress = weight;
+                    distress_cell = alarm.cell;
+                }
+            }
+        }
+        let home_units: Vec<&Own> = land
+            .iter()
+            .copied()
+            .filter(|u| distance_sq(u.cell, view.base_center) <= home_radius * home_radius)
+            .collect();
+        let mut home_defense_value = force_of(&home_units, profiles).value;
+        for b in &own_buildings {
+            if b.kind == Kind::Defense && near_base(view, b.cell) {
+                home_defense_value += force_of(&[*b], profiles).value;
+            }
+        }
+        // Report actual commit-able field force (main army net of home guard,
+        // plus any units currently deployed on team relief so a Responder's
+        // reported strength stays steady while marching to aid an Anchor).
+        let mut commit_pool: Vec<&Own> = main.clone();
+        commit_pool.extend(team_relief_sent.iter().copied());
+        let commit_force = force_of(&commit_pool, profiles);
+        let guard_keep = i64::from(tuning.home_guard_percent.clamp(0, 33));
+        let commit_value = commit_force.value * (100 - guard_keep) / 100;
+        let mobile_count = commit_pool
+            .iter()
+            .filter(|u| u.kind != Kind::Infantry && Some(u.id) != state.scout)
+            .count()
+            .min(usize::from(u16::MAX)) as u16;
+        let proposal = propose_front(
+            sim,
+            rules,
+            memory,
+            profiles,
+            tuning,
+            state,
+            &enemy_buildings,
+            &bands,
+            &main_fliers,
+            &commit_force,
+            &enemy_units,
+            &hidden_force,
+            frame,
+        );
+        let rested = state.retreat_frame == 0
+            || frame.saturating_sub(state.retreat_frame) >= RETREAT_COOLDOWN;
+        let ready_to_push = !raided
+            && !threatened
+            && rested
+            && commit_value >= i64::from(tuning.min_attack_value) * 4 / 5
+            && mobile_count >= 3
+            && land_open;
+        let advancing = state.mode == Mode::Advance
+            && state.wave.len() >= 3
+            && frame.saturating_sub(state.progress_frame) <= 900;
+        TeamReport {
+            frame,
+            base: view.base_center,
+            rally: state.rally,
+            army_value: commit_value,
+            mobile_count,
+            ready_to_push,
+            land_open,
+            distress_value,
+            home_defense_value,
+            distress_cell,
+            front_ping: proposal.primary,
+            alt_front_ping: proposal.alt,
+            front_defense: proposal.defense,
+            front_raw_odds: proposal.raw_odds,
+            front_score: proposal.score,
+            mode: state.mode,
+            mode_frame: state.mode_frame,
+            army_centroid: centroid(&land).unwrap_or(state.rally),
+            retreat_frame: state.retreat_frame,
+            advancing,
+        }
+    });
+    (outlook, team_report)
 }
 
 /// Cells the rally point keeps beyond the base's front.
@@ -3326,6 +3563,7 @@ fn local_fight(
     force: &Force,
     center: (u16, u16),
     target_cell: (u16, u16),
+    team_active: bool,
 ) -> LocalFight {
     // Trailing reinforcements can catch up but cannot win a fight that
     // has already started on the far side of the map.
@@ -3376,17 +3614,23 @@ fn local_fight(
     }
     let mut odds = ratio(force, &local, profiles);
     if tuning.next_gen && !local.is_empty() && !view.allies.is_empty() {
-        // Give partial credit only to friendly units actually at this fight.
-        // A declared attack alone is no reason to stay outnumbered.
+        // Give credit only to friendly units visibly fighting beside us.
+        // Under an active team coordinator, widen the visible radius slightly
+        // so synchronized waves fighting shoulder-to-shoulder don't retreat apart.
+        let (ally_radius, ally_weight) = if team_active && tuning.team_command {
+            (16, 80)
+        } else {
+            (10, 50)
+        };
         let mut together = force.clone();
         for ally in &view.allies {
-            if distance_sq(ally.cell, center) <= 10 * 10
+            if distance_sq(ally.cell, center) <= ally_radius * ally_radius
                 && view.sight.sees(ally.cell)
                 && let Some(p) = profiles.get(ally.type_id)
                 && p.kind.fights()
                 && !p.airport_bound
             {
-                together.add_weighted(ally.type_id, p, p.hp, 50);
+                together.add_weighted(ally.type_id, p, p.hp, ally_weight);
             }
         }
         odds = odds.max(ratio(&together, &local, profiles));
@@ -3419,6 +3663,11 @@ fn local_fight(
     clippy::too_many_arguments,
     reason = "the think's inputs, kept explicit"
 )]
+#[cfg(all(test, tests_sim_commander))]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the think's inputs, kept explicit"
+)]
 fn advance(
     sim: &Simulation,
     rules: &RuleSet,
@@ -3436,11 +3685,59 @@ fn advance(
     dangers: Option<&Dangers>,
     log: &mut Vec<String>,
 ) {
+    advance_with_team(
+        sim,
+        rules,
+        view,
+        memory,
+        profiles,
+        tuning,
+        state,
+        orders,
+        main,
+        bands,
+        fliers,
+        buildings,
+        destroyed_at,
+        dangers,
+        None,
+        log,
+    );
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the think's inputs, kept explicit"
+)]
+fn advance_with_team(
+    sim: &Simulation,
+    rules: &RuleSet,
+    view: &View,
+    memory: &Memory,
+    profiles: &Profiles,
+    tuning: &BrainTuning,
+    state: &mut ArmyState,
+    orders: &mut Orders<'_>,
+    main: &[&Own],
+    bands: &[Band<'_>],
+    fliers: &[&Own],
+    buildings: &[(u64, (u16, u16), InternedId)],
+    destroyed_at: &[(u16, u16)],
+    dangers: Option<&Dangers>,
+    team_brief: Option<TeamBrief>,
+    log: &mut Vec<String>,
+) {
     let frame = view.frame;
     // A new target wants a new way to it.
     let mut new_way = false;
+    let team_sweep_sector = team_brief
+        .filter(|b| b.posture == TeamPosture::Assault)
+        .and_then(|b| b.sector)
+        .filter(|&s| state.target.is_none() && distance_sq(s, state.target_cell) <= 12 * 12);
     // The target: kept while it stands, else the best one left that the
-    // attacking units reach.
+    // attacking units reach. During a coordinated team sector sweep, only lock
+    // onto buildings near the shared sector so a distant sighting cannot yank
+    // the wave away from its ally's front.
     let alive = state
         .target
         .is_some_and(|id| memory.objects.contains_key(&id));
@@ -3457,6 +3754,13 @@ fn advance(
             .collect();
         let total = force_of(main, profiles).value;
         let lean = state.lean;
+        let sweep_nearby: Vec<_> = team_sweep_sector.map_or_else(Vec::new, |sector| {
+            buildings
+                .iter()
+                .copied()
+                .filter(|&(_, site, _)| distance_sq(site, sector) <= 32 * 32)
+                .collect()
+        });
         // After breaking into a base, finish reachable targets there before
         // marching back to a newly discovered outpost across the map.
         let nearby: Vec<_> = buildings
@@ -3468,28 +3772,29 @@ fn advance(
                     && distance_sq(site, state.target_cell) <= 16 * 16
             })
             .collect();
-        let next = choose_target(
-            sim,
-            rules,
-            memory,
-            profiles,
-            tuning,
-            state.strategy.approach,
-            if nearby.is_empty() {
-                buildings
+        let next = if team_sweep_sector.is_some() {
+            if sweep_nearby.is_empty() {
+                None
             } else {
-                &nearby
-            },
-            &attacking,
-            fliers,
-            total,
-            &state.avoid,
-            &state.unreachable,
-            &state.repulses,
-            frame,
-            lean,
-        )
-        .or_else(|| {
+                choose_target(
+                    sim,
+                    rules,
+                    memory,
+                    profiles,
+                    tuning,
+                    state.strategy.approach,
+                    &sweep_nearby,
+                    bands,
+                    fliers,
+                    total,
+                    &state.avoid,
+                    &state.unreachable,
+                    &state.repulses,
+                    frame,
+                    lean,
+                )
+            }
+        } else {
             choose_target(
                 sim,
                 rules,
@@ -3497,8 +3802,12 @@ fn advance(
                 profiles,
                 tuning,
                 state.strategy.approach,
-                buildings,
-                bands,
+                if nearby.is_empty() {
+                    buildings
+                } else {
+                    &nearby
+                },
+                &attacking,
                 fliers,
                 total,
                 &state.avoid,
@@ -3507,7 +3816,26 @@ fn advance(
                 frame,
                 lean,
             )
-        });
+            .or_else(|| {
+                choose_target(
+                    sim,
+                    rules,
+                    memory,
+                    profiles,
+                    tuning,
+                    state.strategy.approach,
+                    buildings,
+                    bands,
+                    fliers,
+                    total,
+                    &state.avoid,
+                    &state.unreachable,
+                    &state.repulses,
+                    frame,
+                    lean,
+                )
+            })
+        };
         match next {
             Some(target) => {
                 if state.target != Some(target.id) {
@@ -3532,6 +3860,11 @@ fn advance(
                 state.target = Some(target.id);
                 state.target_cell = target.cell;
             }
+            None if team_sweep_sector.is_some() => {
+                // Keep the planned defense-avoiding sweep route intact while
+                // marching toward the shared sector without a nearby sighting yet.
+                state.target = None;
+            }
             None => {
                 state.target = None;
                 state.via = None;
@@ -3555,7 +3888,11 @@ fn advance(
         && !memory.is_explored(state.target_cell)
         && !view.sight.sees(state.target_cell)
         && frame.saturating_sub(state.progress_frame) <= STALL_FRAMES;
-    if state.target.is_none() && !checking_start && !checking_area {
+    let checking_team_front = team_sweep_sector.is_some_and(|sector| {
+        centroid(main).is_none_or(|c| distance_sq(c, sector) > 12 * 12)
+            && frame.saturating_sub(state.progress_frame) <= STALL_FRAMES
+    });
+    if state.target.is_none() && !checking_start && !checking_area && !checking_team_front {
         // Nothing known: look for the enemy.
         match search_cell(
             sim,
@@ -3694,7 +4031,16 @@ fn advance(
         met,
         odds,
         withdraw,
-    } = local_fight(view, profiles, tuning, &group, &force, center, target_cell);
+    } = local_fight(
+        view,
+        profiles,
+        tuning,
+        &group,
+        &force,
+        center,
+        target_cell,
+        team_brief.is_some(),
+    );
     if withdraw {
         log.push(format!(
             "retreat: {} units worth {} meet {} near {:?} (odds {}%: {}), and {} they cannot hit",
