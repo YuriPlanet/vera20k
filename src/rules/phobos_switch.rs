@@ -156,7 +156,11 @@
 //! `CreateAnimsOnZeroDamage`/`Conventional.IgnoreUnits` and `[AudioVisual]`
 //! `WarheadAnimZAdjust` fallbacks), the powered spawner blackout (a
 //! BuildingType's `Powered.KillSpawns`) and the missile target cell
-//! (`[CombatDamage] MissileSpawnAttackCell`), the beacon placement options
+//! (`[CombatDamage] MissileSpawnAttackCell`), voxel debris and the
+//! VoxelAnim water/trailer block (a TechnoType's `DebrisMinimums` and
+//! `DebrisTypes.Limit`, and a VoxelAnimType's `Trailer.SpawnDelay`,
+//! `ExplodeOnWater`, `Warhead.Detonate`, `WakeAnim`, `SplashAnims`,
+//! `SplashAnims.PickRandom` and `ExtraShadow`), the beacon placement options
 //! (`[General] AllowBeaconHotKeyInSinglePlayer`/`AutoRemoveEarliestBeacon`),
 //! and the custom overpower thresholds (a BuildingType's
 //! `Overpower.KeepOnline`/`Overpower.ChargeWeapon` and a WarheadType's

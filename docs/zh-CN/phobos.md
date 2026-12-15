@@ -65,6 +65,7 @@ lang: zh-CN
 - [按飞行器类型设置 CurleyShuffle](phobos-aircraft-curley-shuffle.md)（`AircraftType` 的可空覆盖，未设置时继承全局攻击间隙换位开关）
 - [信标放置](phobos-beacon-placement.md)
 - [自定义水面尾迹](phobos-custom-wake.md)
+- [VXL 碎片数量限制与 Voxel 碎片的落水行为](phobos-voxel-debris.md)
 - [战机攻击时强制地面单位散开](phobos-firing-force-scatter.md)
 - [降落动画和坠毁时的旋转](phobos-fly-landing-and-crash-spin.md)
 - [跳跃喷气单位的爬升和转向](phobos-jumpjet-climb.md)

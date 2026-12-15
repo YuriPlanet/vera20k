@@ -562,6 +562,14 @@ pub fn anim_class_roots(rules: &RuleSet) -> Vec<String> {
     for name in &rules.combat_damage.splash_list {
         insert(name);
     }
+    // Phobos `VoxelAnimTypeExt::WakeAnim`/`SplashAnims`: a water landing may
+    // construct one of these instead of the two stock lists.
+    for kind in rules.voxel_anim_types_iter() {
+        let authored = kind.splash_anims.iter().flatten();
+        for name in kind.wake_anims.iter().chain(authored) {
+            insert(name);
+        }
+    }
     // SelectAnim48A594 returns this retained AnimType for LightningWarhead.
     insert(&rules.general.weather_con_bolt_explosion);
     // Bullet46A2A1 substitutes this after an Iron Curtain area receipt2.

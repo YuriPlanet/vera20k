@@ -250,7 +250,8 @@ pub(crate) fn voxel_anim_visitor<'a>(
                 if let Some(shadow) = shadow {
                     images.render_shadow(None, false, 0, shadow.native_size());
                 }
-                let page = |entry: UnitSpriteEntry| (ObjectTexture::UnitPosePage(entry.page), entry);
+                let page =
+                    |entry: UnitSpriteEntry| (ObjectTexture::UnitPosePage(entry.page), entry);
                 if !images.render_part(false, body.native_size()).stale {
                     return Some((page(body), shadow.map(page)));
                 }

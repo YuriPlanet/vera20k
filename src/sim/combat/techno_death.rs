@@ -411,6 +411,10 @@ pub(super) fn throw_debris_for_death(
     origin: glam::IVec3,
     voxel_debris: &mut Vec<crate::sim::voxel_anim::VoxelDebrisSpawn>,
     explosion_effects: &mut Vec<ExplosionEffect>,
+    // `pThis->Transporter != nullptr`: Phobos' `0x702299` replacement returns
+    // `SkipGameCode` at its first line, so a techno still inside a transport
+    // throws no debris and costs no draw.
+    transported: bool,
 ) {
     use crate::sim::voxel_anim::{DebrisTypeData, throw_death_debris};
 
@@ -423,6 +427,10 @@ pub(super) fn throw_debris_for_death(
         min_debris: object_type.min_debris,
         debris_types: &debris_types,
         debris_maximums: &object_type.debris_maximums,
+        debris_minimums: &object_type.debris_minimums,
+        debris_types_limit: object_type.debris_types_limit,
+        phobos: rules.phobos(),
+        transported,
         debris_anim_count: object_type.debris_anims.len(),
         metallic_debris_count: rules.general.metallic_debris.len(),
     };

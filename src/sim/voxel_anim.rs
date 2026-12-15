@@ -175,6 +175,16 @@ impl VoxelAnimObject {
         }
     }
 
+    /// Reconstruct the trailer phase from the saved countdown. Meteors
+    /// start with a shortened lifetime, so their phase includes that offset.
+    pub(crate) fn trailer_due(&self, frame: u32, phobos: bool, lifetime: i32, delay: i32) -> bool {
+        if !phobos {
+            return frame.is_multiple_of(2);
+        }
+        let elapsed = lifetime.saturating_sub(self.duration);
+        elapsed > 0 && (elapsed - 1) % delay.max(1) == 0
+    }
+
     pub(crate) fn replace_bounce(&mut self, body: BounceState) {
         self.bounce = body;
     }
@@ -543,6 +553,15 @@ pub(crate) fn debris_budget(minimum: i32, maximum: i32, rng: &mut SimRng) -> i32
     rng.next_range_i32_inclusive(minimum, maximum - 1)
 }
 
+/// `0x702299`'s pool draw: `RandomRanged(MinDebris, MaxDebris)`, still behind
+/// native's `MaxDebris > 0` gate at `0x00702291`.
+pub(crate) fn debris_budget_phobos(minimum: i32, maximum: i32, rng: &mut SimRng) -> i32 {
+    if maximum <= 0 {
+        return 0;
+    }
+    rng.next_range_i32_inclusive(minimum, maximum)
+}
+
 /// Ordered list-pick/constructor loop shared by Techno702403..70256C and
 /// Bullet469E34..469EB4. List resolution belongs to the host; a constructor
 /// finishes, with all its RNG/identity/Logic effects, before the next pick.
@@ -591,6 +610,20 @@ pub struct DebrisTypeData<'a> {
     pub debris_types: &'a [Option<VoxelAnimTypeId>],
     /// `+0x330` vector, positionally paired with `debris_types`.
     pub debris_maximums: &'a [i32],
+    /// Phobos `TechnoTypeExt::DebrisMinimums`, positionally paired with
+    /// `debris_maximums`. An index past the end repeats the last entry, and an
+    /// empty list means 0, as `0x702299`'s replacement reads it.
+    pub debris_minimums: &'a [i32],
+    /// Phobos `TechnoTypeExt::DebrisTypes_Limit`: after one full pass over the
+    /// typed list the block ends instead of restarting it. `None` follows the
+    /// extension's default, `min(DebrisTypes.Count, DebrisMaximums.Count) > 1`.
+    pub debris_types_limit: Option<bool>,
+    /// The Phobos switch: with it on, the typed block is `0x702299`'s
+    /// replacement (`src/Misc/Hooks.BugFixes.cpp`), not the stock selector.
+    pub phobos: bool,
+    /// Phobos `0x702299`'s first line (`Hooks.BugFixes.cpp:149`): a techno
+    /// still held by a transport skips the whole block, RNG included.
+    pub transported: bool,
     /// `+0x5C4` vector, count at `+0x5D4`.
     pub debris_anim_count: usize,
     /// `RulesClass+0x14C`.
@@ -672,6 +705,102 @@ pub(crate) fn throw_typed_debris(
     }
 
     Ok(budget)
+}
+
+/// Phobos `AnimExt::HandleDebrisImpact`'s splash index rule, applied to
+/// whichever list the type or the `[CombatDamage] SplashList=` fallback
+/// supplies: `SplashAnims.PickRandom=yes` draws `RandomRanged(0, len - 1)`,
+/// otherwise water plays index 0 and a meteor the last entry. Stock
+/// `0x74A035..099` and `0x74A13E..1C0` use the same two positions.
+pub(crate) fn pick_anim_index(
+    len: usize,
+    pick_random: bool,
+    prefer_last: bool,
+    rng: &mut SimRng,
+) -> Option<usize> {
+    if len == 0 {
+        return None;
+    }
+    if pick_random {
+        return Some(rng.next_range_i32_inclusive(0, len as i32 - 1) as usize);
+    }
+    Some(if prefer_last { len - 1 } else { 0 })
+}
+
+/// `0x702299`'s replacement (`src/Misc/Hooks.BugFixes.cpp`): Phobos owns the
+/// whole typed debris block, and `DebrisTypes.Limit=` only chooses whether a
+/// finished pass restarts. Per entry it draws
+/// `RandomRanged(min, max(maximum, 1))` — the bounds are not sorted by the
+/// caller, so an authored floor above the cap still spans them — clamps the
+/// draw to what is left of the pool, and stops the block the moment the pool
+/// is spent. `DebrisMinimums` repeats its last entry for the indices past it.
+pub(crate) fn throw_typed_debris_phobos(
+    mut budget: i32,
+    types: &[Option<VoxelAnimTypeId>],
+    maximums: &[i32],
+    minimums: &[i32],
+    limit: bool,
+    owner_house: Option<InternedId>,
+    host: &mut impl VoxelDebrisHost,
+) -> Result<i32, NativeX87Error> {
+    let entries = typed_debris_count(types.len(), maximums.len());
+    if entries == 0 || budget <= 0 {
+        return Ok(budget);
+    }
+    let mut index = 0usize;
+    let mut iterations = 0u32;
+    while budget > 0 {
+        // Phobos' block is `while (true)` over `RandomRanged(min, max(max, 1))`
+        // with no ceiling, so a list whose entries can all draw 0 spins there.
+        // VERA keeps its recovery bound: an authored `DebrisMaximums` entry of
+        // 0 or less still draws over `0..=1`, so this only stops a stream that
+        // would never drain.
+        if iterations >= DEBRIS_LOOP_ITERATION_CEILING {
+            break;
+        }
+        iterations += 1;
+        let maximum = maximums[index].max(1);
+        let minimum = match minimums.len() {
+            0 => 0,
+            len => minimums[index.min(len - 1)].max(0),
+        };
+        // `Random__RandomRanged` sorts reversed bounds and consumes no draw
+        // when they coincide; the draw precedes the pool clamp, as native does.
+        let mut count = host.rng().next_range_i32_inclusive(minimum, maximum);
+        if count > budget {
+            count = budget;
+        }
+        if count > 0
+            && let Some(type_id) = types[index]
+        {
+            for _ in 0..count {
+                let origin = host.voxel_origin();
+                host.construct_voxel(type_id, owner_house, origin)?;
+            }
+        }
+        budget = budget.wrapping_sub(count);
+        // Native returns as soon as the pool is spent, which also skips the
+        // SHP arms; a finished pass either restarts or ends the block.
+        if budget <= 0 {
+            return Ok(0);
+        }
+        index += 1;
+        if index < entries {
+            continue;
+        }
+        if limit {
+            break;
+        }
+        index = 0;
+    }
+
+    Ok(budget)
+}
+
+/// `min(DebrisTypes.Count, DebrisMaximums.Count)`: the entries both lists
+/// carry, which is what `0x702299` walks and what its `limit` default counts.
+pub(crate) const fn typed_debris_count(types: usize, maximums: usize) -> usize {
+    if types < maximums { types } else { maximums }
 }
 
 /// The whole debris block of `TechnoClass::ReceiveDamage @ 0x00701900`, read
@@ -770,6 +899,12 @@ pub fn throw_death_debris(
     owner_house: Option<InternedId>,
     host: &mut impl VoxelDebrisHost,
 ) -> Result<(), NativeX87Error> {
+    // Phobos `Hooks.BugFixes.cpp:149`: `if (pThis->Transporter) return
+    // SkipGameCode;` — a techno still inside its transport reaches nothing
+    // below, so it neither throws debris nor advances the shared stream.
+    if data.phobos && data.transported {
+        return Ok(());
+    }
     // `Random__RandomRanged` sorts reversed bounds and consumes no draw when
     // they coincide; `next_range_i32_inclusive` models that helper directly.
     // The signed form is what native computes: `DEC EDI` at `0x007022AD` puts
@@ -779,15 +914,49 @@ pub fn throw_death_debris(
     // `MinDebris == MaxDebris - 1` (`(0,1)`, `(1,2)`, three at `(2,3)`), which
     // is a coincident span costing no draw, and none is higher — so only a
     // modded rules file inverts it.
-    let mut budget = debris_budget(data.min_debris, data.max_debris, host.rng());
+    // Phobos' `0x702299` replacement draws the pool over `MinDebris..=MaxDebris`
+    // ("Fix the debris count to be in range of Min, Max instead of Min, Max-1");
+    // stock keeps native's `MaxDebris - 1` top.
+    let mut budget = if data.phobos {
+        // Bound actual constructors too. A single oversized entry or an
+        // animation-only list would bypass the typed iteration limit.
+        debris_budget_phobos(data.min_debris, data.max_debris, host.rng())
+            .min(DEBRIS_LOOP_ITERATION_CEILING as i32)
+    } else {
+        debris_budget(data.min_debris, data.max_debris, host.rng())
+    };
 
-    budget = throw_typed_debris(
-        budget,
-        data.debris_types,
-        data.debris_maximums,
-        owner_house,
-        host,
-    )?;
+    let limit = data.debris_types_limit.unwrap_or_else(|| {
+        typed_debris_count(data.debris_types.len(), data.debris_maximums.len()) > 1
+    });
+    budget = if data.phobos {
+        throw_typed_debris_phobos(
+            budget,
+            data.debris_types,
+            data.debris_maximums,
+            data.debris_minimums,
+            limit,
+            owner_house,
+            host,
+        )?
+    } else {
+        throw_typed_debris(
+            budget,
+            data.debris_types,
+            data.debris_maximums,
+            owner_house,
+            host,
+        )?
+    };
+
+    // `0x702299` gates the metallic arm on `min(DebrisTypes.Count,
+    // DebrisMaximums.Count)`, while stock `0x007024D2` tests `DebrisTypes.Count`
+    // alone. The two agree unless the type lists names but no maximum.
+    let typed_empty = if data.phobos {
+        typed_debris_count(data.debris_types.len(), data.debris_maximums.len()) == 0
+    } else {
+        data.debris_types.is_empty()
+    };
 
     if data.debris_anim_count > 0 {
         throw_shp_debris(
@@ -796,7 +965,7 @@ pub fn throw_death_debris(
             data.debris_anim_count,
             host,
         )?;
-    } else if data.debris_types.is_empty() {
+    } else if typed_empty {
         // No count gate here, unlike the arm above: `0x007024D2` tests only
         // `DebrisTypes.Count` and `0x007024DA` only the budget, then
         // `0x00702525 MOV EAX,[Rules+0x14C] / DEC EAX` feeds the list length
@@ -806,6 +975,12 @@ pub fn throw_death_debris(
         // `0x00702560 MOV EDX,[ECX + EAX*4]`, which is why the caller resolves
         // the name with `.get()` and drops the row rather than inventing one.
         // Native ReadString128 retains15 stock entries, including unread D.
+        // Phobos' replacement walks `maxMetallicIndex >= 0` instead, so an
+        // empty or wholly unresolved `MetallicDebris=` neither throws nor
+        // draws there.
+        if data.phobos && data.metallic_debris_count == 0 {
+            return Ok(());
+        }
         throw_shp_debris(
             budget,
             ShpDebrisSource::RulesMetallicDebris,
@@ -846,9 +1021,57 @@ mod tests {
             min_debris,
             debris_types,
             debris_maximums,
+            debris_minimums: &[],
+            debris_types_limit: None,
+            phobos: false,
+            transported: false,
             debris_anim_count,
             metallic_debris_count,
         }
+    }
+
+    fn phobos_data<'a>(
+        max_debris: i32,
+        min_debris: i32,
+        debris_types: &'a [Option<VoxelAnimTypeId>],
+        debris_maximums: &'a [i32],
+        debris_minimums: &'a [i32],
+        debris_types_limit: Option<bool>,
+    ) -> DebrisTypeData<'a> {
+        DebrisTypeData {
+            max_debris,
+            min_debris,
+            debris_types,
+            debris_maximums,
+            debris_minimums,
+            debris_types_limit,
+            phobos: true,
+            transported: false,
+            debris_anim_count: 0,
+            metallic_debris_count: 0,
+        }
+    }
+
+    /// One `0x702299`-style typed pass over a numeric host: how many pieces it
+    /// constructed and the pool it left for the SHP arms.
+    fn phobos_typed(
+        budget: i32,
+        types: &[Option<VoxelAnimTypeId>],
+        maximums: &[i32],
+        minimums: &[i32],
+        limit: bool,
+        rng: &mut SimRng,
+    ) -> (usize, i32) {
+        let mut host = NumericDebrisHost {
+            rng,
+            voxel_type: tire(),
+            receipt: DeathDebris::default(),
+            next_id: 0,
+        };
+        let left =
+            throw_typed_debris_phobos(budget, types, maximums, minimums, limit, None, &mut host)
+                .expect("the debris block stays inside the verified x87 domain");
+        (host.receipt.voxels.len(), left)
     }
 
     /// Each live identity contributes to the world hash independently of the
@@ -967,6 +1190,32 @@ mod tests {
         throw_death_debris(input, None, &mut host)
             .expect("the debris block stays inside the verified x87 domain");
         host.receipt
+    }
+
+    /// The whole block under Phobos: the pool reaches `MaxDebris`, where the stock
+    /// block's `MaxDebris - 1` span tops out one piece lower.
+    #[test]
+    fn phobos_pool_uses_the_authored_max_debris_through_the_block() {
+        let types = [Some(VoxelAnimTypeId(0))];
+        let phobos = phobos_data(3, 3, &types, &[10], &[], Some(true));
+        let stock = data(3, 2, &types, &[10], 0, 0);
+        let mut rng = SimRng::new(9);
+        let phobos_pieces = throw(&phobos, &mut rng).voxels.len();
+        let mut rng = SimRng::new(9);
+        let stock_pieces = throw(&stock, &mut rng).voxels.len();
+        assert_eq!(phobos_pieces, 3);
+        assert_eq!(stock_pieces, 2, "the stock pool tops out at MaxDebris - 1");
+    }
+
+    /// `DebrisTypes.Limit` unset follows `min(DebrisTypes.Count,
+    /// DebrisMaximums.Count) > 1`: two entries take one pass, not a restart.
+    #[test]
+    fn phobos_limit_defaults_to_one_pass_for_a_multi_entry_list() {
+        let pair = [Some(VoxelAnimTypeId(0)), Some(VoxelAnimTypeId(1))];
+        let unset = phobos_data(9, 9, &pair, &[2, 2], &[2, 2], None);
+        let mut rng = SimRng::new(4);
+        let thrown = throw(&unset, &mut rng).voxels.len();
+        assert_eq!(thrown, 4, "one pass, then the SHP arms take the rest");
     }
 
     #[test]
@@ -1115,6 +1364,30 @@ mod tests {
     }
 
     #[test]
+    fn trailers_follow_stock_even_frames_or_the_saved_phobos_countdown() {
+        let kind = tire();
+        let mut piece = spawn_debris_piece(
+            1,
+            0,
+            VoxelAnimTypeId(0),
+            &kind,
+            None,
+            IVec3::ZERO,
+            &mut SimRng::new(3),
+        )
+        .expect("in domain");
+        for (frame, expected) in [(11, true), (12, false), (13, false), (14, true)] {
+            assert_eq!(piece.begin_ai_visit(), VoxelAnimAiStep::Flight);
+            assert_eq!(
+                piece.trailer_due(frame, false, kind.duration, 1),
+                frame % 2 == 0
+            );
+            assert_eq!(piece.trailer_due(frame, true, kind.duration, 3), expected);
+            assert!(piece.trailer_due(frame, true, kind.duration, 0));
+        }
+    }
+
+    #[test]
     fn gsi_05_14_a_marked_piece_deletes_before_the_duration_decrement() {
         // `+0x110` is tested at the top of the AI, above the decrement, so a
         // marked object never spends another tick of its duration.
@@ -1132,5 +1405,126 @@ mod tests {
         piece.marked_for_deletion = true;
         assert_eq!(piece.begin_ai_visit(), VoxelAnimAiStep::Delete);
         assert_eq!(piece.duration, 150, "the decrement sits below the gate");
+    }
+
+    /// `0x702299`'s replacement with `DebrisTypes.Limit=yes`: one pass, each
+    /// entry capped by its own `DebrisMaximums`, and the rest of the pool left
+    /// for the SHP arms instead of restarted.
+    #[test]
+    fn phobos_debris_limit_stops_after_one_pass() {
+        let types = [Some(VoxelAnimTypeId(0)), Some(VoxelAnimTypeId(1))];
+        let mut rng = SimRng::new(7);
+        let (thrown, left) = phobos_typed(5, &types, &[1, 1], &[1, 1], true, &mut rng);
+        assert_eq!(thrown, 2);
+        assert_eq!(left, 3);
+    }
+
+    /// The per-entry draw is `RandomRanged(min, max(maximum, 1))`: a floor the
+    /// stock selector never reads, a cap that never falls below 1, a floor
+    /// above the cap spanning both, and `DebrisMinimums` repeating its last
+    /// entry for every index past it.
+    #[test]
+    fn phobos_debris_draws_each_entry_between_its_floor_and_cap() {
+        let types = [Some(VoxelAnimTypeId(0))];
+        for seed in 0..8 {
+            let mut rng = SimRng::new(seed);
+            let (thrown, _) = phobos_typed(20, &types, &[3], &[2], true, &mut rng);
+            assert!((2..=3).contains(&thrown), "seed {seed} threw {thrown}");
+        }
+
+        // `max(1, DebrisMaximums[i])`: a 0 cap still spans 0..=1, where the
+        // stock divisor would pin every entry to 0.
+        let mut saw_one = false;
+        for seed in 0..8 {
+            let mut rng = SimRng::new(seed);
+            let (thrown, _) = phobos_typed(3, &types, &[0], &[], true, &mut rng);
+            assert!(thrown <= 1, "seed {seed} threw {thrown}");
+            saw_one |= thrown == 1;
+        }
+        assert!(saw_one, "max(1, 0) allows one piece");
+
+        // The floor is not clamped to the cap; `RandomRanged` sorts the pair.
+        for seed in 0..8 {
+            let mut rng = SimRng::new(seed);
+            let (thrown, _) = phobos_typed(6, &types, &[1], &[3], true, &mut rng);
+            assert!((1..=3).contains(&thrown), "seed {seed} threw {thrown}");
+        }
+
+        // One floor authored for two entries: index 1 repeats it rather than
+        // reading 0.
+        let pair = [Some(VoxelAnimTypeId(0)), Some(VoxelAnimTypeId(1))];
+        let mut rng = SimRng::new(2);
+        let (thrown, left) = phobos_typed(5, &pair, &[2, 2], &[2], true, &mut rng);
+        assert_eq!(thrown, 4, "both entries take the repeated floor");
+        assert_eq!(left, 1);
+    }
+
+    /// The pool is drawn over `MinDebris..=MaxDebris`, one frame above the
+    /// stock top, and the entry that would cross it throws only the remainder.
+    #[test]
+    fn phobos_debris_pool_reaches_max_debris_and_clamps_the_crossing_entry() {
+        let mut rng = SimRng::new(3);
+        assert_eq!(debris_budget_phobos(3, 3, &mut rng), 3);
+        // Stock draws `MinDebris..=MaxDebris - 1`, so `MinDebris=2,
+        // MaxDebris=3` is a coincident span costing no draw.
+        assert_eq!(debris_budget(2, 3, &mut rng), 2);
+
+        let types = [Some(VoxelAnimTypeId(0)), Some(VoxelAnimTypeId(1))];
+        for seed in 0..8 {
+            let mut rng = SimRng::new(seed);
+            let (thrown, left) = phobos_typed(4, &types, &[3, 3], &[3, 3], true, &mut rng);
+            assert_eq!(thrown, 4, "seed {seed}");
+            assert_eq!(left, 0, "the spent pool skips the SHP arms");
+        }
+    }
+
+    /// Phobos `HandleDebrisImpact`'s splash index over whichever resolved list
+    /// plays: only `SplashAnims.PickRandom=yes` draws, water takes index 0 and
+    /// a meteor the last entry, and an empty list plays nothing.
+    #[test]
+    fn phobos_splash_index_draws_only_under_pick_random() {
+        let mut rng = SimRng::new(5);
+        assert_eq!(pick_anim_index(0, false, false, &mut rng), None);
+        assert_eq!(pick_anim_index(2, false, false, &mut rng), Some(0));
+        assert_eq!(pick_anim_index(3, false, true, &mut rng), Some(2));
+        assert_eq!(
+            rng.logical_view(),
+            SimRng::new(5).logical_view(),
+            "neither the water nor the meteor position draws"
+        );
+
+        let picks: Vec<usize> = (0..32)
+            .map(|_| pick_anim_index(2, true, false, &mut rng).expect("two entries"))
+            .collect();
+        assert!(
+            picks.contains(&0) && picks.contains(&1),
+            "PickRandom=yes draws over both entries: {picks:?}"
+        );
+    }
+
+    /// Phobos' `maxMetallicIndex >= 0` gate: an empty `MetallicDebris=` list
+    /// neither throws nor draws, where stock still spends the budget.
+    #[test]
+    fn phobos_skips_an_empty_metallic_list_without_a_draw() {
+        let input = phobos_data(5, 4, &[], &[], &[], None);
+        let mut rng = SimRng::new(5);
+        assert!(throw(&input, &mut rng).is_empty());
+        // Only the pool draw `RandomRanged(4, 5)` remains; the spent pool would
+        // otherwise buy four `RulesMetallicDebris` picks over an empty list.
+        let mut expected = SimRng::new(5);
+        let _ = expected.next_range_i32_inclusive(4, 5);
+        assert_eq!(rng.logical_view(), expected.logical_view());
+    }
+
+    /// Phobos `0x702299`'s `pThis->Transporter` gate: a techno still inside a
+    /// transport reaches nothing, so the block costs no draw.
+    #[test]
+    fn phobos_skips_a_transported_death_without_a_draw() {
+        let types = [Some(VoxelAnimTypeId(0))];
+        let mut input = phobos_data(3, 3, &types, &[10], &[], Some(true));
+        input.transported = true;
+        let mut rng = SimRng::new(9);
+        assert!(throw(&input, &mut rng).is_empty());
+        assert_eq!(rng.logical_view(), SimRng::new(9).logical_view());
     }
 }

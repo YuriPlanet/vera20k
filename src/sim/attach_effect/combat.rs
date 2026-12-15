@@ -591,15 +591,16 @@ fn attach_effect_warhead_detonation(
 
 impl Simulation {
     /// Detonate the given shots through the ordinary bullet receiver chain.
+    /// Returns the bridge-state receipt the caller publishes.
     pub(crate) fn commit_attach_effect_detonations(
         &mut self,
         detonations: &[crate::sim::projectile::ProjectileDetonation],
         rules: &crate::rules::ruleset::RuleSet,
         overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         effects: &mut crate::sim::world::FrameEffects<'_>,
-    ) {
+    ) -> bool {
         if detonations.is_empty() {
-            return;
+            return false;
         }
         let mut run =
             crate::sim::combat::world_receiver::ReceiverRun::default().with_effects(effects);
@@ -611,13 +612,14 @@ impl Simulation {
             overlay_registry,
         );
         let navigation = run.finish();
-        let _ = self.absorb_noncombat_damage_effects(
+        self.absorb_noncombat_damage_effects(
             rules,
             commit.effects,
             commit.under_attack_events,
             navigation,
             effects,
-        );
+        )
+        .bridge_state_changed
     }
 
     /// Phobos `TechnoClass_ReceiveDamage_ReflectDamage` (`0x701E18`): every

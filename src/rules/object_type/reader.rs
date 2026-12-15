@@ -106,6 +106,23 @@ impl ObjectType {
         // its unset default only at use: `SelfHealGainType::NoHeal` must stay
         // distinct from an absent key.
         let self_heal_gain_type = phobos_read(|| SelfHealGainType::read_ini(section, None));
+        // `DebrisMaximums=`/`DebrisMinimums=` are read before the literal so
+        // the Phobos `DebrisTypes.Limit` default can see the maximum's length.
+        let debris_maximums: Vec<i32> = if crate::rules::ares_switch::ares_way() {
+            crate::rules::ares_switch::not_ares_read(|| {
+                section.read_ares_int_list("DebrisMaximums")
+            })
+        } else {
+            section.read_int_list("DebrisMaximums")
+        }
+        .unwrap_or_default();
+        let debris_minimums = phobos_read(|| {
+            section
+                .read_phobos_int_list("DebrisMinimums")
+                .unwrap_or_default()
+        });
+        let debris_types_limit =
+            phobos_read(|| section.read_phobos_nullable_bool("DebrisTypes.Limit", None));
         if category == ObjectCategory::Aircraft {
             // Phobos `AircraftTypeExt::LoadFromINIFile` reads `VoicePickup`
             // here; the probe makes the key itself select Phobos. The fixed
@@ -801,7 +818,7 @@ impl ObjectType {
             phobos_passengers_by_size: crate::rules::ares_switch::not_ares_read(|| {
                 section.read_ares_bool("Passengers.BySize", true)
             }),
-phobos_invulnerability: crate::rules::phobos_switch::phobos_read(|| {
+            phobos_invulnerability: crate::rules::phobos_switch::phobos_read(|| {
                 crate::rules::invulnerability_rules::PhobosInvulnerability::parse(section)
             }),
             phobos_warp_out: crate::rules::phobos_switch::phobos_read(|| {
@@ -2060,14 +2077,9 @@ phobos_invulnerability: crate::rules::phobos_switch::phobos_read(|| {
             debris_types: Vec::new(),
             // Ares 3.0 TechnoTypeClass_LoadFromINI_ListLength (1005BF90,
             // hook 0x7125DF) reads it through ParseList<int> (1005B030).
-            debris_maximums: if ares_way {
-                crate::rules::ares_switch::not_ares_read(|| {
-                    section.read_ares_int_list("DebrisMaximums")
-                })
-            } else {
-                section.read_int_list("DebrisMaximums")
-            }
-            .unwrap_or_default(),
+            debris_maximums,
+            debris_minimums,
+            debris_types_limit,
             debris_anims: Vec::new(),
             close_range: section.read_bool("CloseRange", false),
             stupid_hunt: section.read_bool("StupidHunt", false),

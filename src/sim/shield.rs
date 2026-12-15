@@ -1418,6 +1418,8 @@ impl ShieldWorld<'_> {
             rules,
             type_name,
             world_coord,
+            0,
+            0x600,
             owner_house,
             owner_object,
             None,

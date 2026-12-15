@@ -717,6 +717,8 @@ impl Simulation {
         rules: &RuleSet,
         type_name: InternedId,
         world_coord: AnimWorldCoord,
+        delay: u16,
+        draw_flags: u32,
         owner_house: InternedId,
         owner_object: Option<u64>,
         invoker: Option<u64>,
@@ -744,6 +746,8 @@ impl Simulation {
             rules,
             type_name,
             world_coord,
+            delay,
+            draw_flags,
             owner_house,
             owner_object,
             invoker,
@@ -752,8 +756,8 @@ impl Simulation {
 }
 
 /// `AnimExt::CreateRandomAnim`'s construction half: a new anim at
-/// `world_coord` with the `AnimClass` constructor defaults (`loop=1`,
-/// flags `0x600`) and `owner_house` installed through the same
+/// `world_coord` with the `AnimClass` constructor's `delay` and `flags`, and
+/// `owner_house` installed through the same
 /// `SetAnimOwnerHouseKind(..., false, true)` tail the combat producer
 /// uses for `SetOwnerObject`. `invoker` is retained for the native call's
 /// invoker house; this owner keeps the invoker House.
@@ -780,13 +784,16 @@ pub(crate) fn spawn_owned_anim(
     rules: &RuleSet,
     type_name: InternedId,
     world_coord: AnimWorldCoord,
+    delay: u16,
+    draw_flags: u32,
     owner_house: InternedId,
     owner_object: Option<u64>,
     invoker: Option<u64>,
 ) -> Option<AnimId> {
     let (rx, ry, sub_x, sub_y, z) = world_coord.to_cell_sub_z();
     let descriptor = AnimClassSpawnDescriptor {
-        draw_flags: 0x600,
+        delay,
+        draw_flags,
         owner: owner_object,
         ..AnimClassSpawnDescriptor::new(type_name, rx, ry, sub_x, sub_y, z)
     };
@@ -830,16 +837,26 @@ pub(crate) fn pick_random_anim_type(
     rules: &RuleSet,
     names: &[String],
 ) -> Option<InternedId> {
-    let anims: Vec<&str> = names
-        .iter()
-        .map(String::as_str)
-        .filter(|name| rules.has_anim_type(name))
-        .collect();
+    let anims = resolved_anim_names(rules, names);
     if anims.is_empty() {
         return None;
     }
     let pick = rng.next_range_i32_inclusive(0, anims.len() as i32 - 1) as usize;
     Some(interner.intern(anims.get(pick)?))
+}
+
+/// The name half every Phobos anim list shares: `ValueableVector<AnimTypeClass*>`
+/// drops a name that has no `[AnimTypes]` entry while reading
+/// (`detail::read<AnimTypeClass*>`), so later index picks — the
+/// `CreateRandomAnim` draw above and `HandleDebrisImpact`'s
+/// `SplashAnims.PickRandom` — count only the names that resolved, in authored
+/// order.
+pub(crate) fn resolved_anim_names<'a>(rules: &RuleSet, names: &'a [String]) -> Vec<&'a str> {
+    names
+        .iter()
+        .map(String::as_str)
+        .filter(|name| rules.has_anim_type(name))
+        .collect()
 }
 
 pub fn spawn_anim_at_world(

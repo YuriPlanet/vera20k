@@ -212,7 +212,7 @@ impl StagedPlayerSave {
         let expected = rules.simulation_config_hash();
         if snapshot.rules_hash != expected
             && snapshot.rules_hash != CONVERTED_RULES_HASH
-            && !rules.matches_previous_pathfinder_save(
+            && !rules.matches_previous_simulation_save(
                 saved.processed_rules().ini(),
                 snapshot.rules_hash,
             )

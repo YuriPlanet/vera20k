@@ -42,6 +42,9 @@ pub(crate) const DEFAULT_ANGULAR_VELOCITIES: [NativeF64Bits; 2] =
 const DEFAULT_MIN_Z_VEL: f64 = 3.5;
 const DEFAULT_MAX_Z_VEL: f64 = 5.0;
 const DEFAULT_MAX_XY_VEL: f64 = 15.0;
+/// Phobos `Trailer.SpawnDelay` (`Valueable<int>`, `VoxelAnimTypeExt` constructor):
+/// the stock TrailerAnim cadence is every other tick.
+pub const DEFAULT_TRAILER_SPAWN_DELAY: i32 = 2;
 
 /// One `[VoxelAnims]` entry.
 ///
@@ -113,6 +116,40 @@ pub struct VoxelAnimType {
     pub warhead: Option<String>,
     /// `+0x2FC`. Particle system carried while alive.
     pub attached_system: Option<String>,
+    /// Phobos `VoxelAnimTypeExt::Trailer_SpawnDelay` (`Trailer.SpawnDelay=`,
+    /// `Valueable<int>`, default 2): ticks between `TrailerAnim=` spawns. The
+    /// stock Trailer74A70E cadence is every other tick, which 2 restores.
+    #[serde(default = "default_trailer_spawn_delay")]
+    pub trailer_spawn_delay: i32,
+    /// Phobos `VoxelAnimTypeExt::ExplodeOnWater` (`ExplodeOnWater=`, default
+    /// false): a water landing runs the dry expiry — `ExpireAnim=`, its area
+    /// damage and light — instead of the Wake/Splash pair.
+    #[serde(default)]
+    pub explode_on_water: bool,
+    /// Phobos `VoxelAnimTypeExt::Warhead_Detonate` (`Warhead.Detonate=`,
+    /// default false): detonate the expiry warhead whole — its `AnimList=`,
+    /// light and damage — instead of only applying its damage and flash. No
+    /// `Bright=` requirement; `Bright` only decides the flash.
+    #[serde(default)]
+    pub warhead_detonate: bool,
+    /// Phobos `VoxelAnimTypeExt::WakeAnim` (`WakeAnim=`, list): the water
+    /// landing's Wake candidates, one picked at random, meteors included.
+    /// Empty follows `[General] Wake=` for a non-meteor and plays none for a
+    /// meteor, as in stock.
+    #[serde(default)]
+    pub wake_anims: Vec<String>,
+    /// Phobos `VoxelAnimTypeExt::SplashAnims` (`SplashAnims=`,
+    /// `NullableVector`): `None` when the key is absent, so
+    /// `[CombatDamage] SplashList=` still supplies the splash; `Some` —
+    /// including an authored empty list — replaces that fallback whole. The
+    /// pick is the first entry on water and the last for a meteor.
+    #[serde(default)]
+    pub splash_anims: Option<Vec<String>>,
+    /// Phobos `VoxelAnimTypeExt::SplashAnims_PickRandom`
+    /// (`SplashAnims.PickRandom=`, default false): draw a random entry of the
+    /// effective splash list instead of the first/last pick.
+    #[serde(default)]
+    pub splash_anims_pick_random: bool,
     /// The `ShareBodyData`/`ShareTurretData`/`ShareBarrelData` flags. All
     /// three destinations are the single body VXL slot (`+0xB0`/`+0xB4`) —
     /// the type has only one model — so only the `ShareSource=` offset
@@ -158,6 +195,12 @@ impl VoxelAnimType {
             damage_radius: 0,
             warhead: None,
             attached_system: None,
+            trailer_spawn_delay: DEFAULT_TRAILER_SPAWN_DELAY,
+            explode_on_water: false,
+            warhead_detonate: false,
+            wake_anims: Vec::new(),
+            splash_anims: None,
+            splash_anims_pick_random: false,
             share_body_data: false,
             share_turret_data: false,
             share_barrel_data: false,
@@ -212,6 +255,35 @@ impl VoxelAnimType {
             .map(str::to_string);
         out.damage = read_damage(section, out.damage);
         out.damage_radius = section.read_int("DamageRadius", out.damage_radius);
+
+        // Phobos VoxelAnimTypeExt (`src/Ext/VoxelAnimType/Body.cpp`,
+        // `LoadFromINIFile`). The read is recorded as a Phobos input, so a
+        // retail file without these keys leaves the switch off and every
+        // value at its stock default.
+        crate::rules::phobos_switch::phobos_read(|| {
+            out.trailer_spawn_delay = section
+                .read_phobos_nullable_int("Trailer.SpawnDelay", None)
+                .unwrap_or(DEFAULT_TRAILER_SPAWN_DELAY);
+            out.explode_on_water = section
+                .read_phobos_nullable_bool("ExplodeOnWater", None)
+                .unwrap_or(false);
+            out.warhead_detonate = section
+                .read_phobos_nullable_bool("Warhead.Detonate", None)
+                .unwrap_or(false);
+            out.wake_anims = read_anim_name_list(section, "WakeAnim").unwrap_or_default();
+            out.splash_anims = match section.read_name("SplashAnims", 0x800) {
+                Some(value) if value.eq_ignore_ascii_case("<default>") => None,
+                _ => read_anim_name_list(section, "SplashAnims"),
+            };
+            out.splash_anims_pick_random = section
+                .read_phobos_nullable_bool("SplashAnims.PickRandom", None)
+                .unwrap_or(false);
+            // `ExtraShadow=` is documented on `[VoxelAnimType]` but Phobos has
+            // no consumer for `VoxelAnimTypeExt::ExtraShadow` (its only reader
+            // is `AnimTypeExt` for `AnimClass::DrawIt @ 0x423365`), so VERA
+            // neither stores nor applies it here.
+            let _ = section.read_phobos_nullable_bool("ExtraShadow", None);
+        });
         out
     }
 
@@ -228,6 +300,23 @@ impl VoxelAnimType {
 /// value, including a previous contact write. Shared by cold and retained reads.
 pub(crate) fn read_damage(section: &IniSection, current: i32) -> i32 {
     section.read_int("Damage", current)
+}
+
+fn default_trailer_spawn_delay() -> i32 {
+    DEFAULT_TRAILER_SPAWN_DELAY
+}
+
+/// Phobos `ValueableVector<AnimTypeClass*>` over its comma-only `strtok_s`:
+/// an absent or empty value leaves the list empty, and every token that is not
+/// a none marker is kept for the anim lookup.
+fn read_anim_name_list(section: &IniSection, key: &str) -> Option<Vec<String>> {
+    section.read_list(key, 0x800).map(|tokens| {
+        tokens
+            .into_iter()
+            .filter(|token| !crate::rules::ini_parser::is_native_none_type_name(token))
+            .map(str::to_owned)
+            .collect()
+    })
 }
 
 /// VoxelAnimTypeReadINI74B107..167 runs these reads on every reached body,
@@ -367,5 +456,50 @@ mod tests {
         let vat = VoxelAnimType::from_ini_section("ZEROSPIN", ini.section("ZEROSPIN").unwrap());
         assert_eq!(f64::from_bits(vat.min_angular_velocity.bits()), 0.0);
         assert_eq!(vat.max_angular_velocity, DEFAULT_MAX_ANGULAR_VELOCITY);
+    }
+
+    #[test]
+    fn phobos_water_and_trailer_keys_are_read() {
+        let ini = section(
+            "[WET]\nTrailerAnim=TRLR\nTrailer.SpawnDelay=7\nExplodeOnWater=yes\n\
+             Warhead.Detonate=yes\nWakeAnim=WAKEA,WAKEB\nSplashAnims=SPL1,SPL2\n\
+             SplashAnims.PickRandom=yes\nExtraShadow=no\n",
+        );
+        let vat = VoxelAnimType::from_ini_section("WET", ini.section("WET").unwrap());
+        assert_eq!(vat.trailer_spawn_delay, 7);
+        assert!(vat.explode_on_water);
+        assert!(vat.warhead_detonate);
+        assert_eq!(vat.wake_anims, ["WAKEA", "WAKEB"]);
+        assert_eq!(
+            vat.splash_anims.as_deref(),
+            Some(["SPL1".to_owned(), "SPL2".to_owned()].as_slice())
+        );
+        assert!(vat.splash_anims_pick_random);
+    }
+
+    #[test]
+    fn phobos_water_and_trailer_defaults_keep_the_stock_behavior() {
+        let ini = section("[DRY]\nDuration=75\n");
+        let vat = VoxelAnimType::from_ini_section("DRY", ini.section("DRY").unwrap());
+        // The stock Trailer74A70E cadence is every other tick.
+        assert_eq!(vat.trailer_spawn_delay, DEFAULT_TRAILER_SPAWN_DELAY);
+        assert!(!vat.explode_on_water);
+        assert!(!vat.warhead_detonate);
+        assert!(vat.wake_anims.is_empty() && vat.splash_anims.is_none());
+        assert!(!vat.splash_anims_pick_random);
+
+        // A `none` token is not an animation name, so the list stays empty:
+        // `WakeAnim=` falls back to `[General] Wake=`, while an authored
+        // `SplashAnims=` still replaces `SplashList=` with nothing.
+        let ini = section("[NONE]\nWakeAnim=none\nSplashAnims=<none>\n");
+        let vat = VoxelAnimType::from_ini_section("NONE", ini.section("NONE").unwrap());
+        assert!(vat.wake_anims.is_empty());
+        assert_eq!(vat.splash_anims.as_deref(), Some([].as_slice()));
+
+        for value in ["", "<DeFaUlT>"] {
+            let ini = section(&format!("[RESET]\nDuration=75\nSplashAnims={value}\n"));
+            let vat = VoxelAnimType::from_ini_section("RESET", ini.section("RESET").unwrap());
+            assert!(vat.splash_anims.is_none(), "use the global list for {value:?}");
+        }
     }
 }

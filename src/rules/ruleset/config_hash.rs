@@ -33,12 +33,24 @@ impl RuleSet {
             .section_or_empty("General")
             .read_bool("AStarCorridor", false);
         self.general.astar_corridor
-            && (self.config_hash_with_pathfinder(Some(b"astar-corridor-v19")) == saved
-                || self.config_hash_with_pathfinder(enabled.then_some(b"astar-corridor-v18"))
+            && (self.config_hash_for_save(Some(b"astar-corridor-v19"), false) == saved
+                || self.config_hash_for_save(enabled.then_some(b"astar-corridor-v18"), false)
                     == saved)
     }
 
+    /// Only player saves may use the digest from before the Phobos debris
+    /// settings were included. All other rules and bound assets must match.
+    pub fn matches_previous_simulation_save(&self, ini: &super::IniFile, saved: u64) -> bool {
+        let pathfinder: Option<&[u8]> = self.general.astar_corridor.then_some(b"astar-corridor-v20");
+        (self.phobos() && self.config_hash_for_save(pathfinder, false) == saved)
+            || self.matches_previous_pathfinder_save(ini, saved)
+    }
+
     fn config_hash_with_pathfinder(&self, pathfinder: Option<&[u8]>) -> u64 {
+        self.config_hash_for_save(pathfinder, true)
+    }
+
+    fn config_hash_for_save(&self, pathfinder: Option<&[u8]>, include_voxel_debris: bool) -> u64 {
         let mut hasher = crate::util::state_hasher::StateHasher::new();
         // v34: Country starting-veterancy; optional extensions add domains below.
         b"rules-simulation-config-v34".hash(&mut hasher);
@@ -2572,6 +2584,35 @@ impl RuleSet {
             )
                 .hash(&mut hasher);
         }
+        // Phobos VoxelAnimTypeExt: the trailer cadence, the water landing's
+        // wake/splash lists and the two expiry switches change what a match
+        // plays, so a Phobos game hashes them. Their defaults never depend on
+        // a key, and games without Phobos stay off the digest.
+        if include_voxel_debris && self.phobos() {
+            b"phobos-voxel-anim-behaviour-v1".hash(&mut hasher);
+            Self::by_upper_id(self.object_list.iter().map(|object| {
+                (
+                    &object.id,
+                    (
+                        &object.debris_maximums,
+                        &object.debris_minimums,
+                        object.debris_types_limit,
+                    ),
+                )
+            }))
+            .hash(&mut hasher);
+            for voxel_anim in &self.voxel_anim_types {
+                (
+                    voxel_anim.trailer_spawn_delay,
+                    voxel_anim.explode_on_water,
+                    voxel_anim.warhead_detonate,
+                    &voxel_anim.wake_anims,
+                    &voxel_anim.splash_anims,
+                    voxel_anim.splash_anims_pick_random,
+                )
+                    .hash(&mut hasher);
+            }
+        }
         self.anim_type_references.hash(&mut hasher);
         self.combat_damage.ammo_crate_damage.hash(&mut hasher);
         // Native retained defaults can differ with identical incoming INIs.
@@ -3705,5 +3746,24 @@ mod tests {
         let original = RuleSet::from_ini(&off).unwrap();
         let unused = original.config_hash_with_pathfinder(Some(b"astar-corridor-v19"));
         assert!(!original.matches_previous_pathfinder_save(&off, unused));
+    }
+
+    #[test]
+    fn pre_debris_phobos_saves_match_only_the_full_previous_digest() {
+        for corridor in [true, false] {
+            let ini = IniFile::from_str(&format!(
+                "[General]\nPhobos=yes\nAStarCorridor={corridor}\n"
+            ));
+            let rules = RuleSet::from_ini(&ini).unwrap();
+            assert!(rules.phobos());
+            assert_eq!(rules.general.astar_corridor, corridor);
+            let path: Option<&[u8]> = corridor.then_some(b"astar-corridor-v20");
+            let old = rules.config_hash_for_save(path, false);
+            assert_ne!(old, rules.simulation_config_hash());
+            assert!(rules.matches_previous_simulation_save(&ini, old));
+            assert!(!rules.matches_previous_simulation_save(&ini, old ^ 1));
+            let previous = rules.config_hash_for_save(Some(b"astar-corridor-v19"), false);
+            assert_eq!(rules.matches_previous_simulation_save(&ini, previous), corridor);
+        }
     }
 }
