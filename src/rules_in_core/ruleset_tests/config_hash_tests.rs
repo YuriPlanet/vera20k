@@ -1901,6 +1901,38 @@ fn simulation_config_hash_names_the_refinery_that_uses_normal_active_anims() {
 }
 
 #[test]
+fn simulation_config_hash_tracks_storage_tiberium_index() {
+    let make = |index: i32| {
+        RuleSet::from_ini(&IniFile::from_str(&format!(
+            "[General]\nStorage.TiberiumIndex={index}\n\
+             [Tiberiums]\n0=Riparius\n[Riparius]\nValue=25\n"
+        )))
+        .expect("tiberium rules")
+    };
+    let unset = make(-1);
+    let zero = make(0);
+    let one = make(1);
+    assert_eq!(unset.general.phobos_storage_tiberium_index, -1);
+    assert_eq!(zero.general.phobos_storage_tiberium_index, 0);
+    assert_eq!(one.general.phobos_storage_tiberium_index, 1);
+    assert_ne!(
+        unset.simulation_config_hash(),
+        one.simulation_config_hash(),
+        "the configured storage type changes what an unload stores"
+    );
+    assert_ne!(
+        unset.simulation_config_hash(),
+        zero.simulation_config_hash(),
+        "slot zero is a configured type, not the unset default"
+    );
+    assert_ne!(
+        zero.simulation_config_hash(),
+        one.simulation_config_hash(),
+        "the digest names the slot, not just that a slot is configured"
+    );
+}
+
+#[test]
 fn simulation_config_hash_tracks_phobos_custom_unit_repair_keys() {
     let ini = IniFile::from_str(
         "[General]\nPhobos=yes\n[BuildingTypes]\n0=DEPOT\n[DEPOT]\nStrength=1000\nUnitRepair=yes\n",
