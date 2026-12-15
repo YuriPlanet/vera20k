@@ -89,6 +89,7 @@ impl RandomMapStorageDecision {
             // The JZ at 0x00599D48..0x00599D95 skips this call when the cached
             // tuple matches. On a miss, MapClass::Resize @ 0x00565C10 invokes
             // CellClass::Constructor @ 0x0047BBF0 on the fixed dummy in place.
+            let _canonical = shared_cell_dummy.attach_canonical();
             shared_cell_dummy.reconstruct_for_map_resize();
         }
     }

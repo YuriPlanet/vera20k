@@ -245,6 +245,15 @@ impl SimRuntime {
         })
     }
 
+    fn attach_canonical_for_frame(&self) -> crate::map::resolved_terrain::CanonicalAttachRun {
+        let dummy = self.simulation.effective_shared_cell_dummy();
+        debug_assert!(
+            !dummy.detached_on_this_thread(),
+            "a simulation frame ran inside a detached run of its Dummy"
+        );
+        dummy.attach_canonical()
+    }
+
     /// The production frame transaction: advance one lane-tagged frame using
     /// the bound immutable resources. Callers cannot substitute rules, maps,
     /// registries, definitions, or navigation (the simulation pins its own
@@ -256,6 +265,7 @@ impl SimRuntime {
         lane: crate::sim::world::TickLane,
         effects: &mut crate::sim::world::FrameEffects<'_>,
     ) -> Result<crate::sim::world::SimFrameOutput, crate::sim::world::FrameAdvanceError> {
+        let _canonical = self.attach_canonical_for_frame();
         self.simulation
             .advance_app_frame(commands, &self.resources.rules, tick_ms, lane, effects)
     }
@@ -263,6 +273,7 @@ impl SimRuntime {
         &mut self,
         effects: &mut crate::sim::world::FrameEffects<'_>,
     ) -> Result<crate::sim::world::SimFrameOutput, crate::sim::world::FrameAdvanceError> {
+        let _canonical = self.attach_canonical_for_frame();
         self.simulation
             .resume_outcome_wait(&self.resources.rules, effects)
     }
@@ -271,6 +282,7 @@ impl SimRuntime {
         &mut self,
         effects: &mut crate::sim::world::FrameEffects<'_>,
     ) -> Result<crate::sim::world::SimFrameOutput, crate::sim::world::FrameAdvanceError> {
+        let _canonical = self.attach_canonical_for_frame();
         self.simulation
             .resume_after_trigger_movie(&self.resources.rules, effects)
     }
@@ -292,6 +304,7 @@ impl SimRuntime {
         &mut self,
         effects: &mut crate::sim::world::FrameEffects<'_>,
     ) -> Result<crate::sim::world::SimFrameOutput, crate::sim::world::FrameAdvanceError> {
+        let _canonical = self.attach_canonical_for_frame();
         self.simulation
             .resume_after_network_failure(&self.resources.rules, effects)
     }
@@ -300,6 +313,7 @@ impl SimRuntime {
         &mut self,
         effects: &mut crate::sim::world::FrameEffects<'_>,
     ) -> Result<crate::sim::world::SimFrameOutput, crate::sim::world::FrameAdvanceError> {
+        let _canonical = self.attach_canonical_for_frame();
         self.simulation
             .resume_network_wait(&self.resources.rules, effects)
     }
@@ -308,6 +322,7 @@ impl SimRuntime {
         &mut self,
         effects: &mut crate::sim::world::FrameEffects<'_>,
     ) -> Result<crate::sim::world::SimFrameOutput, crate::sim::world::FrameAdvanceError> {
+        let _canonical = self.attach_canonical_for_frame();
         self.simulation
             .leave_network_wait(&self.resources.rules, effects)
     }

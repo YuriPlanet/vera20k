@@ -384,6 +384,7 @@ pub fn commit_restored_simulation(
     live_dummy: SharedCellDummy,
     process_main: &MainRng,
 ) -> Simulation {
+    let _canonical = live_dummy.attach_canonical();
     live_dummy.adopt_prepared_load_state(&simulation.effective_shared_cell_dummy());
     simulation.bind_shared_cell_dummy(live_dummy);
     simulation.install_fresh_process_main(process_main);

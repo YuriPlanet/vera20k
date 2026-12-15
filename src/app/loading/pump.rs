@@ -1803,6 +1803,7 @@ fn pump_loading(state: &mut AppState, show_progress: bool) -> anyhow::Result<Loa
                     )
                 },
             );
+            let _canonical = shared_cell_dummy.attach_canonical();
             if matches!(startup, LoadingStartup::Network(_))
                 && !cfg!(all(
                     feature = "wasm-net",
@@ -2009,6 +2010,7 @@ fn pump_map_construction(
                 )
             },
         );
+        let _canonical = shared_cell_dummy.attach_canonical();
         constructing.load.step(init::FreshMapLoadServices {
             gpu: &renderer.gpu,
             batch: &renderer.batch_renderer,
