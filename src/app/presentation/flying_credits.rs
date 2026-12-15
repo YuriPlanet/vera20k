@@ -31,44 +31,45 @@ impl FlyingCredits {
     ///10044497..1004459D has already consumed the pending sum/deadline.
     /// Test visibility at GetCoords BEFORE adding the text's height lift.
     pub fn admit(&mut self, sim: ClientWorld<'_>, rules: &RuleSet, event: BountyText) {
-        let Some(viewer) = sim.session().current_house() else {
+        let observer_view = sim.session().is_observer_view();
+        let viewer = sim.session().active_player_view_house();
+        if !observer_view && viewer.is_none() {
             return;
-        };
+        }
         let Some(terrain) = sim.resolved_terrain() else {
             return;
         };
-        let cells = crate::map::resolved_terrain::NativeCellQuery::isolated(terrain);
-        if crate::sim::vision::point_is_shrouded(
-            sim.fog(),
-            &cells,
-            viewer,
-            DriveCoord {
-                x: event.coord.x,
-                y: event.coord.y,
-                z: event.coord.z,
-            },
-        ) {
-            return;
-        }
-        // `FlyingStrings::AddMoneyString`'s display filter compares the
-        // source House (or the explicit `pOwner`) with the viewer before the
-        // anchor's visual-character test.
-        if let Some(display_to) = event.display_to {
-            let source = event
-                .display_owner
-                .or_else(|| sim.entities().get(event.entity_id).map(|actor| actor.owner()));
-            let Some(source) = source else {
-                return;
-            };
-            if !crate::sim::combat::can_target_house(
-                display_to,
-                source,
+        if let Some(viewer) = viewer {
+            let cells = crate::map::resolved_terrain::NativeCellQuery::isolated(terrain);
+            if crate::sim::vision::point_is_shrouded(
+                sim.fog(),
+                &cells,
                 viewer,
-                sim.houses(),
-                sim.house_alliances(),
-                sim.interner(),
+                DriveCoord {
+                    x: event.coord.x,
+                    y: event.coord.y,
+                    z: event.coord.z,
+                },
             ) {
                 return;
+            }
+            if let Some(display_to) = event.display_to {
+                let source = event
+                    .display_owner
+                    .or_else(|| sim.entities().get(event.entity_id).map(|actor| actor.owner()));
+                let Some(source) = source else {
+                    return;
+                };
+                if !crate::sim::combat::can_target_house(
+                    display_to,
+                    source,
+                    viewer,
+                    sim.houses(),
+                    sim.house_alliances(),
+                    sim.interner(),
+                ) {
+                    return;
+                }
             }
         }
         let Some(actor) = sim.entities().get(event.entity_id) else {
@@ -77,14 +78,14 @@ impl FlyingCredits {
         let observer = super::instances::observer_draw_context(
             sim,
             actor,
-            Some(sim.interner().resolve(viewer)),
-            Some(viewer),
+            viewer.map(|v| sim.interner().resolve(v)),
+            viewer,
             Some(rules),
         );
         if actor.visual_character(
             observer.cloaking_stages,
             observer.invisible,
-            actor.seldom.discovery.owned_by_current_house(),
+            !observer_view && actor.seldom.discovery.owned_by_current_house(),
             VisualCharacterQuery::screen(
                 true,
                 observer.observer_present,

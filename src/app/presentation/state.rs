@@ -771,14 +771,25 @@ impl MatchPresentationState {
 /// Each owner's colour under the relation-colours toggle, as `local_owner`
 /// sees the houses: its own blue, its allies green, everyone else red.
 /// Passive houses (civilians, tech buildings) and owners the world does not
-/// know keep their own colour. `None` without a local house: an observer's
-/// houses keep their player colours.
+/// know keep their own colour. `None` without a local house or for an
+/// observer view (including a seated multiplayer observer house): observers
+/// keep the players' own colours.
 pub(crate) fn relation_house_colors(
     sim: &crate::sim::world::Simulation,
     house_colors: &HouseColorMap,
     local_owner: Option<&str>,
 ) -> Option<HouseColorMap> {
+    if sim.session().is_observer_view() {
+        return None;
+    }
     let local = local_owner?;
+    if sim
+        .interner()
+        .get(local)
+        .is_some_and(|id| sim.session().is_observer_house(id))
+    {
+        return None;
+    }
     let allied = crate::map::houses::ally_test(sim.house_alliances().as_map(), local);
     Some(
         house_colors
@@ -820,7 +831,17 @@ pub(crate) fn team_house_colors(
     teams: Option<&HashMap<String, Option<u8>>>,
     palette: &crate::rules::team_colors::EnemyTeamPalette,
 ) -> Option<HouseColorMap> {
+    if sim.session().is_observer_view() {
+        return None;
+    }
     let local = local_owner?;
+    if sim
+        .interner()
+        .get(local)
+        .is_some_and(|id| sim.session().is_observer_house(id))
+    {
+        return None;
+    }
     let allied = crate::map::houses::ally_test(sim.house_alliances().as_map(), local);
     let team_of_owner = |owner: &str| teams.and_then(|teams| team_of(teams, owner));
 
@@ -917,7 +938,10 @@ mod relation_colour_tests {
     fn relation_colours_spare_passive_houses_and_observers() {
         let mut sim = Simulation::with_seed(1);
         let mut colors = HouseColorMap::new();
-        for (index, name) in ["Player", "Friend", "Foe", "Civ"].into_iter().enumerate() {
+        for (index, name) in ["Player", "Friend", "Foe", "Civ", "Obs"]
+            .into_iter()
+            .enumerate()
+        {
             let id = sim.intern(name);
             let mut house = HouseState::new(id, index as i32, None, true, 0, 10);
             house.set_multiplay_passive_for_test(name == "Civ");
@@ -926,12 +950,24 @@ mod relation_colour_tests {
         }
         sim.house_alliances_mut_for_test()
             .insert("PLAYER".into(), ["FRIEND".into()].into());
+        let observer = sim.interner().get("Obs").unwrap();
+        sim.session_mut_for_test()
+            .install_observer_houses_for_test(vec![observer]);
 
         let seen = relation_house_colors(&sim, &colors, Some("Player")).unwrap();
         assert_eq!(seen["Player"], RELATION_SELF);
         assert_eq!(seen["Friend"], RELATION_ALLY);
         assert_eq!(seen["Foe"], RELATION_ENEMY);
         assert_eq!(seen["Civ"], colors["Civ"]);
+        assert_eq!(relation_house_colors(&sim, &colors, Some("Obs")), None);
+        sim.session_mut_for_test()
+            .set_current_house_for_test(Some(observer));
+        let local = sim
+            .session()
+            .current_house()
+            .map(|house| sim.interner().resolve(house));
+        assert_eq!(local, Some("Obs"));
+        assert_eq!(relation_house_colors(&sim, &colors, local), None);
         assert_eq!(relation_house_colors(&sim, &colors, None), None);
     }
 
@@ -992,9 +1028,17 @@ mod relation_colour_tests {
         // otherwise.
         assert_eq!(seen["Civ"], colors["Civ"]);
 
-        // No local house: an observer keeps the player colours.
+        // No local house or a seated observer house: observers keep player colours.
         assert_eq!(
             team_house_colors(&sim, &colors, None, Some(&teams), &palette),
+            None
+        );
+        let obs = sim.intern("Obs");
+        sim.register_house(HouseState::new(obs, 6, None, true, 0, 10));
+        sim.session_mut_for_test()
+            .install_observer_houses_for_test(vec![obs]);
+        assert_eq!(
+            team_house_colors(&sim, &colors, Some("Obs"), Some(&teams), &palette),
             None
         );
 

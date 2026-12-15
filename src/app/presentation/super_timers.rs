@@ -663,9 +663,7 @@ pub(crate) fn update_super_timers(
     });
     let scenario = sim.session().scenario_timer_view();
     let grouped = settings.grouped_super_timers();
-    let local = (!sim.session().watcher_observes() && !sim.session().replay_observer())
-        .then(|| sim.session().current_house())
-        .flatten();
+    let local = sim.session().active_player_view_house();
     // Teams are the match's REAL launch teams, kept for the whole game in the
     // app-owned SkirmishLaunchSession. Do not infer them from
     // sim.house_alliances(): MakeAlly/MakeEnemy, triggers and the Paranoid AI
@@ -767,6 +765,12 @@ pub(crate) fn update_super_timers(
     let alliances = sim.house_alliances();
     let local_name = local.map(|house| sim.interner().resolve(house));
     let team_rgb = |row: &TeamSuperRow| {
+        // In any observer view there is no "own" side: keep each team's
+        // representative house colour instead of painting unteamed blue and
+        // named teams red.
+        if local.is_none() {
+            return house_rgb(Some(row.representative));
+        }
         let same_team = match (row.team, local_team) {
             (TeamKey::Named(team), Some(own)) => team == own,
             (TeamKey::Unteamed, None) => true,

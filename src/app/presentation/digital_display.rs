@@ -124,13 +124,19 @@ pub(crate) fn digital_display_instances(
     }
     let is_building = entity.category() == EntityCategory::Structure;
     let is_infantry = entity.category() == EntityCategory::Infantry;
-    let viewer = local_owner.and_then(|name| sim.interner().get(name));
-    let observer = viewer.is_none();
+    // Any observer view (live watch Observer Mode, replay Observer Mode, a
+    // seated multiplayer observer house, or no current house) uses the
+    // `VisibleToHouses.Observer` branch instead of testing against a player.
+    let player = (!sim.session().is_observer_view())
+        .then(|| {
+            local_owner
+                .and_then(|name| sim.interner().get(name))
+                .filter(|&viewer| !sim.session().is_observer_house(viewer))
+        })
+        .flatten();
     let selected = entity.selection.is_selected();
     let hovering = hovered_id == Some(entity.stable_id());
     let frame = sim.session().binary_frame() as i32;
-    // Phobos `TemporalTargetingMe || IsIronCurtained()`. `IsIronCurtained`
-    // (`0x0041BF40`) only tests the timer, so a Force Shield counts too.
     let special_state = entity.temporal.is_warped()
         || crate::sim::superweapon::invulnerability::is_invulnerable(
             entity.invulnerability.as_ref(),
@@ -143,24 +149,19 @@ pub(crate) fn digital_display_instances(
 
     for (slot, index) in indices.enumerate() {
         let display = &rules.digital_display_types().types()[index];
-        // `DigitalDisplayTypeClass::CanShow`.
-        if observer {
-            if !display.visible_to_houses_observer {
-                continue;
-            }
-        } else {
-            let viewer = viewer.expect("non-observer viewer");
-            // `CanTargetHouse(flags, Owner, CurrentPlayer)` tests the viewer.
-            if !crate::sim::combat::can_target_house(
+        let visible = match player {
+            Some(player) => crate::sim::combat::can_target_house(
                 display.visible_to_houses,
                 owner,
-                viewer,
+                player,
                 sim.houses(),
                 sim.house_alliances(),
                 sim.interner(),
-            ) {
-                continue;
-            }
+            ),
+            None => display.visible_to_houses_observer,
+        };
+        if !visible {
+            continue;
         }
         if !display.visible_in_special_state && special_state {
             continue;

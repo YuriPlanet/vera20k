@@ -37,11 +37,12 @@ pub fn values_for_display(
                 .health(entity.stable_id())
                 .map_or(0, |h| h.current());
             let mut maximum = object.strength;
-            if entity
-                .seldom
-                .disguise
-                .as_ref()
-                .is_some_and(|d| d.is_disguised())
+            if !sim.session().is_observer_view()
+                && entity
+                    .seldom
+                    .disguise
+                    .as_ref()
+                    .is_some_and(|d| d.is_disguised())
                 && !viewer.is_some_and(|viewer| {
                     sim.house_alliances()
                         .is_allied(sim.interner(), entity.owner(), viewer)
