@@ -78,7 +78,7 @@ pub fn nodes() -> NodeSpec {
     let edit = NodeSpec::new(NodeKind::Edit)
         .id(EDIT_ID.into())
         .with(Prop::Visible, Value::Bool(false))
-        .with(Prop::TextInset, Value::Int(EDIT_INSET_X));
+        .with(Prop::TextInset, Value::Rect(RectPx::new(EDIT_INSET_X, 0, EDIT_INSET_X, 0)));
     PAGE.nodes()
         .child(text(PROMPT_TEXT, ShellAlign::H_CENTER).label(LIST_PROMPT_KEY))
         .child(edit)
@@ -285,10 +285,21 @@ mod tests {
                     .any(|(prop, value)| *prop == Prop::Id && *value == Value::Int(i32::from(EDIT_ID)))
             })
             .expect("edit node");
+        assert!(edit.props.iter().any(|(prop, value)| {
+            *prop == Prop::TextInset
+                && *value == Value::Rect(RectPx::new(EDIT_INSET_X, 0, EDIT_INSET_X, 0))
+        }));
+
+        // Creating the full page tree in a real Gui must accept every node
+        // (regression for H1: wrong Value kind on Prop::TextInset caused
+        // Gui::create_tree to roll back the entire Play Profiles edit node).
+        let mut gui = vera20k_gui::Gui::new(256);
+        let root = gui
+            .create_tree(&tree, None)
+            .expect("Play Profiles tree must pass Gui::create_tree validation");
         assert!(
-            edit.props
-                .iter()
-                .any(|(prop, value)| *prop == Prop::TextInset && *value == Value::Int(EDIT_INSET_X))
+            gui.find_id(root, i32::from(EDIT_ID)).is_some(),
+            "Play Profiles edit control must exist in the created Gui tree"
         );
 
         let layout = compute_layout(800, 600);

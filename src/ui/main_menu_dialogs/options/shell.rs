@@ -1085,6 +1085,51 @@ fn audio_output_popup(face: RectPx, layout: &LauncherOptionsLayout, rows: usize)
     Some(RectPx::new(x, y, face.w * 2, h))
 }
 
+/// Bounds for the Extensions Copilot dropdown so long co-pilot lists stay clear
+/// of the status line and neighboring controls (such as Android's
+/// `ClassicTouch` checkbox below or `Phobos` above).
+fn copilot_popup_bounds(
+    rect: RectPx,
+    layout: &LauncherOptionsLayout,
+    rows: usize,
+) -> (Option<i32>, Option<i32>) {
+    let face = vera20k_gui::shell::combobox::combo_face_rect(rect, layout.scale);
+    let row_h = vera20k_gui::shell::list::ListMetrics::combo(layout.scale)
+        .row_h
+        .max(1);
+    let mut floor = layout.status_help.y;
+    let mut ceiling = 0;
+    for &(control, other) in &layout.controls {
+        if matches!(
+            control,
+            Control::Label(_) | Control::Setting(Setting::List(LauncherComboId::Copilot))
+        ) {
+            continue;
+        }
+        let overlaps_x = other.x < face.x + face.w && other.x + other.w > face.x;
+        if !overlaps_x {
+            continue;
+        }
+        if other.y >= face.y + face.h {
+            floor = floor.min(other.y);
+        } else if other.y + other.h <= face.y {
+            ceiling = ceiling.max(other.y + other.h);
+        }
+    }
+    let below_rows = ((floor - (face.y + face.h + 1)) / row_h).max(0) as usize;
+    let above_rows = ((face.y - 1 - ceiling) / row_h).max(0) as usize;
+    if rows <= below_rows {
+        return (None, None);
+    }
+    if above_rows > below_rows {
+        let cap = above_rows.max(1);
+        let visible_rows = (rows > cap).then_some(cap as i32);
+        (visible_rows, Some(floor))
+    } else {
+        (Some(below_rows.max(1) as i32), None)
+    }
+}
+
 /// A list's rows on a layout, the row and text its face shows, and what a pick
 /// of each row publishes.
 pub struct LauncherList {
@@ -1660,6 +1705,18 @@ impl OptionsDialogState {
                             } else {
                                 node
                             }
+                        }
+                        None if combo == LauncherComboId::Copilot => {
+                            let (visible_rows, flip_below) =
+                                copilot_popup_bounds(rect, layout, rows);
+                            let mut node = node;
+                            if let Some(cap) = visible_rows {
+                                node = node.with(Prop::VisibleRows, Value::Int(cap));
+                            }
+                            if let Some(limit) = flip_below {
+                                node = node.with(Prop::PopupFlipBelow, Value::Int(limit));
+                            }
+                            node
                         }
                         None => node,
                     }
@@ -3380,6 +3437,56 @@ mod tests {
                 "MixEditionPlaylists must be reachable in offline in-game pause options at {size:?}"
             );
         }
+    }
+
+    #[test]
+    fn copilot_dropdown_stays_clear_of_status_line_and_neighbors_for_long_lists() {
+        for (w, h) in [(800, 600), (1920, 1080)] {
+            let layout = LauncherOptionsLayout::responsive(w, h, Category::Extensions);
+            let face = layout.combo_rect(LauncherComboId::Copilot).unwrap();
+            for count in [1usize, 6] {
+                let names: Vec<String> = (1..=count)
+                    .map(|i| format!("copilot_{i}.wasm"))
+                    .collect();
+                let mut dialog = state();
+                dialog.select_category(Category::Extensions);
+                dialog.set_copilots(names.clone(), names[0].clone());
+                dialog.shell_mouse_down(face.x + face.w / 2, face.y + face.h / 2, &layout);
+                let popup = dialog.shell_popup(&layout).unwrap();
+                assert_eq!(popup.combo, LauncherComboId::Copilot);
+                assert!(
+                    popup.rect.y >= 0 && popup.rect.y + popup.rect.h <= layout.status_help.y,
+                    "{w}x{h} count={count}: popup {:?} exceeds status_help {:?}",
+                    popup.rect,
+                    layout.status_help
+                );
+                for (other, rect) in layout.settings() {
+                    if other != Setting::List(LauncherComboId::Copilot) {
+                        assert!(
+                            disjoint(popup.rect, rect),
+                            "{w}x{h} count={count}: Copilot popup {:?} overlaps {other:?} {rect:?}",
+                            popup.rect
+                        );
+                    }
+                }
+            }
+        }
+
+        // Simulate Android's ClassicTouch checkbox directly beneath Copilot:
+        // even a 2-row list must flip upward instead of overlapping it.
+        let mut android_like = LauncherOptionsLayout::responsive(800, 600, Category::Extensions);
+        let copilot = android_like.combo_rect(LauncherComboId::Copilot).unwrap();
+        let obstacle = RectPx::new(copilot.x - 7, copilot.y + copilot.h + 30, copilot.w, 19);
+        android_like.controls.push((
+            Control::Setting(Setting::Checkbox(LauncherCheckboxId::AutoRepair)),
+            obstacle,
+        ));
+        let (visible_rows, flip_below) = copilot_popup_bounds(copilot, &android_like, 2);
+        assert_eq!(flip_below, Some(obstacle.y));
+        assert!(visible_rows.is_none());
+        let (capped_rows, capped_flip) = copilot_popup_bounds(copilot, &android_like, 7);
+        assert_eq!(capped_flip, Some(obstacle.y));
+        assert!(capped_rows.is_some_and(|rows| (1..=4).contains(&rows)));
     }
 
     #[cfg(target_os = "android")]
