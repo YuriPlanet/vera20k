@@ -405,6 +405,7 @@ fn original_dead_missing_cell_candidate_runs_fire_probe_before_health_rejection(
         }),
         scanner_facts: attacker_facts(firer, world.substrate.entities.mission(1).unwrap(), obj),
         fixed_weapon: None,
+        slot_weapons: None,
         harvester_immune: false,
         harvester_unit_ids: Vec::new(),
         frame: 0,

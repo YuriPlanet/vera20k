@@ -297,7 +297,7 @@ pub(crate) fn update_damage_spark_after_ai(
     );
     if let Some(entity) = substrate.entities.get_mut(id) {
         let note = entity.note_names();
-        entity.seldom.spark_particle_system.bind(system, note);
+        entity.bind_spark_particle_system(system, note);
     }
 }
 

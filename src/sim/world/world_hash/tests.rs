@@ -1109,8 +1109,8 @@ mod mission_authority_hash_tests {
         }
         {
             let base = MissionLeafState::infantry_raw_for_test(7, 12);
-            let base_hash = hash_leaf(base);
-            let mut water = base;
+            let base_hash = hash_leaf(base.clone());
+            let mut water = base.clone();
             water.set_infantry_water_state(false);
             let mut land = base;
             land.set_infantry_water_state(true);
@@ -1120,8 +1120,8 @@ mod mission_authority_hash_tests {
                     MissionLeafState::infantry_raw_for_test(8, 12),
                 ),
                 ("Doing", MissionLeafState::infantry_raw_for_test(7, 13)),
-                ("water state", water),
-                ("land state", land),
+                ("water state", water.clone()),
+                ("land state", land.clone()),
             ] {
                 assert_ne!(
                     base_hash,

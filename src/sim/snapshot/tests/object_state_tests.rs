@@ -521,7 +521,7 @@ fn native_tiberium_cargo_identity_roundtrips_and_changes_miner_and_slave_hashes(
         }];
         let mut miner_record = None;
         if slave {
-            *entity.seldom.slave = crate::sim::slave_manager::SlaveLink::for_test(None, cargo);
+            entity.set_slave_for_test(crate::sim::slave_manager::SlaveLink::for_test(None, cargo));
         } else {
             let mut miner = Miner::new(MinerKind::War, &MinerConfig::default(), 40);
             miner.set_cargo_for_test(cargo);
@@ -556,8 +556,12 @@ fn native_tiberium_cargo_identity_roundtrips_and_changes_miner_and_slave_hashes(
         // Same presentation/value/amount; only the native slot differs.
         cargo[0].tiberium_type = TiberiumTypeId(0);
         if slave {
-            *restored.substrate.entities.get_mut(1).unwrap().seldom.slave =
-                crate::sim::slave_manager::SlaveLink::for_test(None, cargo);
+            restored
+                .substrate
+                .entities
+                .get_mut(1)
+                .unwrap()
+                .set_slave_for_test(crate::sim::slave_manager::SlaveLink::for_test(None, cargo));
         } else {
             restored
                 .substrate
@@ -591,7 +595,10 @@ fn slave_manager_roundtrips_and_hashes_its_nodes_and_links() {
             })
             .into_iter()
             .collect();
-        *slave.seldom.slave = crate::sim::slave_manager::SlaveLink::for_test(Some(1), cargo);
+        slave.set_slave_for_test(crate::sim::slave_manager::SlaveLink::for_test(
+            Some(1),
+            cargo,
+        ));
         sim.substrate.entities.insert(slave);
     }
     super::super::adopt_manager_caches_for_test(&mut sim);
@@ -644,13 +651,15 @@ fn slave_manager_roundtrips_and_hashes_its_nodes_and_links() {
     assert_ne!(changed_order.state_hash(), source_hash);
 
     let mut changed_owner = restored;
-    *changed_owner
+    changed_owner
         .substrate
         .entities
         .get_mut(2)
         .unwrap()
-        .seldom
-        .slave = crate::sim::slave_manager::SlaveLink::for_test(Some(3), Vec::new());
+        .set_slave_for_test(crate::sim::slave_manager::SlaveLink::for_test(
+            Some(3),
+            Vec::new(),
+        ));
     assert_ne!(changed_owner.state_hash(), source_hash);
 }
 
@@ -2000,10 +2009,10 @@ fn exact_mission_schema_round_trips_raw_ids_leaves_archives_and_locomotors() {
     leaves[5].set_infantry_water_state(true);
 
     let mut sim = Simulation::new();
-    for (index, &leaf) in leaves.iter().enumerate() {
+    for (index, leaf) in leaves.iter().enumerate() {
         let id = index as u64 + 1;
         let mut entity = GameEntity::test_default(id, "MTNK", "Americans", 5, 5);
-        entity.mission_leaf = leaf;
+        entity.mission_leaf = leaf.clone();
         entity
             .seldom
             .suspended_attack_target
@@ -2036,7 +2045,7 @@ fn exact_mission_schema_round_trips_raw_ids_leaves_archives_and_locomotors() {
     let bytes = GameSnapshot::save(&sim, 1, 2, "mission-schema", 3);
     let loaded = GameSnapshot::load(&bytes).expect("load exact Mission schema");
 
-    for (index, &leaf) in leaves.iter().enumerate() {
+    for (index, leaf) in leaves.iter().enumerate() {
         let entity = loaded
             .sim
             .substrate
@@ -2049,7 +2058,7 @@ fn exact_mission_schema_round_trips_raw_ids_leaves_archives_and_locomotors() {
         } else {
             TargetKind::Cell(index as u16, (index + 1) as u16)
         });
-        assert_eq!(entity.mission_leaf, leaf);
+        assert_eq!(entity.mission_leaf, *leaf);
         assert_eq!(
             entity.seldom.suspended_attack_target.target(),
             expected_suspended_target,

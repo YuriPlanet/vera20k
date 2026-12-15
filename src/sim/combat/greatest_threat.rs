@@ -907,6 +907,10 @@ struct ScanContext<'a> {
     /// skips `techno_target_facts`, `what_weapon_should_i_use`, and
     /// `resolve_weapon_index_against`.
     fixed_weapon: Option<(i32, Option<SelectedWeapon<'a>>)>,
+    /// VERA-only: for multi-weapon scanners (`fixed_weapon.is_none()`), slot 0
+    /// and slot 1 weapons resolved once per scan so `evaluate_candidate` avoids
+    /// repeating `weapon_record_against` and `selected_weapon` per candidate.
+    slot_weapons: Option<[Option<(Option<&'a WeaponType>, Option<SelectedWeapon<'a>>)>; 2]>,
     /// VERA-only: [`crate::sim::scenario_session::ScenarioSession::truce_harvester_types`]
     /// resolved once per scan, so the HarvesterImmune gate
     /// (`0x006F8009..0x006F8047`) compares ids instead of re-uppercasing each
@@ -1163,6 +1167,9 @@ struct ScanState {
     /// VERA-only: the scanner's half of the G2b probe's facts, read at the
     /// first probe. A scan changes nothing of the scanner.
     probe_firer: Option<super::fire_error_world::FirerPart>,
+    /// VERA-only: reusable target-independent weapon slot facts for the G2b
+    /// probe across all candidates of this scan.
+    probe_weapons: super::fire_error_world::ProbeWeaponCache,
     /// VERA-only: the Scenario stream (Scenario+0x218) the scan draws from,
     /// copied from the world at its first draw and handed back through
     /// [`ThreatScanOutcome`] for the caller to commit. Only the computer's
@@ -1896,6 +1903,23 @@ pub(crate) fn greatest_threat(
         );
         (index, selected)
     });
+    let slot_weapons = fixed_weapon.is_none().then(|| {
+        std::array::from_fn(|slot| {
+            let index = slot as i32;
+            let record = weapon_record_against(
+                scanner,
+                attacker_obj,
+                index,
+                entities,
+                rules,
+                interner,
+                None,
+            )?;
+            let weapon = record.weapon(rules);
+            let selected = selected_weapon(rules, index, record);
+            Some((weapon, selected))
+        })
+    });
     let ctx = ScanContext {
         entities,
         scanner,
@@ -1932,6 +1956,7 @@ pub(crate) fn greatest_threat(
         fire_world,
         scanner_facts: facts,
         fixed_weapon,
+        slot_weapons,
         harvester_immune,
         harvester_unit_ids: fire_world.map_or_else(Vec::new, |world| {
             world.truce_harvester_types(rules, interner)
@@ -3962,10 +3987,38 @@ fn evaluate_candidate(
             // candidate's current weapon, `0x006F85D3..0x006F85DD`), so the pair can
             // diverge only on that data error.
             let target = Some(super::TargetKind::Entity(candidate.stable_id()));
-            let mut records: [Option<Option<WeaponRecord<'_>>>; 2] = [None; 2];
-            let mut record_at = |index: i32| -> Option<WeaponRecord<'_>> {
-                if let Some(slot) = usize::try_from(index).ok().and_then(|i| records.get_mut(i)) {
-                    *slot.get_or_insert_with(|| {
+            let weapon_index = if let Some(slots) = &ctx.slot_weapons {
+                what_weapon_should_i_use(
+                    ctx.rules,
+                    ctx.attacker_obj,
+                    scanner_facts,
+                    Some(&candidate_facts),
+                    |index| {
+                        if let Some(entry) =
+                            usize::try_from(index).ok().and_then(|i| slots.get(i))
+                        {
+                            entry.as_ref().and_then(|(weapon, _)| *weapon)
+                        } else {
+                            weapon_record_against(
+                                ctx.scanner,
+                                ctx.attacker_obj,
+                                index,
+                                ctx.entities,
+                                ctx.rules,
+                                ctx.interner,
+                                target,
+                            )
+                            .and_then(|record| record.weapon(ctx.rules))
+                        }
+                    },
+                )
+            } else {
+                what_weapon_should_i_use(
+                    ctx.rules,
+                    ctx.attacker_obj,
+                    scanner_facts,
+                    Some(&candidate_facts),
+                    |index| {
                         weapon_record_against(
                             ctx.scanner,
                             ctx.attacker_obj,
@@ -3975,33 +4028,36 @@ fn evaluate_candidate(
                             ctx.interner,
                             target,
                         )
-                    })
-                } else {
-                    weapon_record_against(
-                        ctx.scanner,
-                        ctx.attacker_obj,
-                        index,
-                        ctx.entities,
-                        ctx.rules,
-                        ctx.interner,
-                        target,
-                    )
-                }
+                        .and_then(|record| record.weapon(ctx.rules))
+                    },
+                )
             };
-            let weapon_index = what_weapon_should_i_use(
-                ctx.rules,
-                ctx.attacker_obj,
-                scanner_facts,
-                Some(&candidate_facts),
-                |index| record_at(index).and_then(|record| record.weapon(ctx.rules)),
-            );
-            let selected = record_at(weapon_index)
-                .and_then(|record| selected_weapon(ctx.rules, weapon_index, record));
-            (weapon_index, selected, cell_land)
+            let owned_selected = if ctx.slot_weapons.is_some()
+                && usize::try_from(weapon_index).is_ok_and(|i| i < 2)
+            {
+                None
+            } else {
+                weapon_record_against(
+                    ctx.scanner,
+                    ctx.attacker_obj,
+                    weapon_index,
+                    ctx.entities,
+                    ctx.rules,
+                    ctx.interner,
+                    target,
+                )
+                .and_then(|record| selected_weapon(ctx.rules, weapon_index, record))
+            };
+            (weapon_index, owned_selected, cell_land)
         };
     let selected = match &ctx.fixed_weapon {
         Some((_, fixed)) => fixed.as_ref(),
-        None => owned_selected.as_ref(),
+        None => match (&ctx.slot_weapons, usize::try_from(weapon_index).ok()) {
+            (Some(slots), Some(slot)) if slot < 2 => {
+                slots[slot].as_ref().and_then(|(_, selected)| selected.as_ref())
+            }
+            _ => owned_selected.as_ref(),
+        },
     };
     // G2b — GetFireError without range, immediately after SelectWeapon
     // (6F7CDB..6F7CF1). Its native cell getters can move the shared dummy even
@@ -4855,9 +4911,16 @@ fn bridge_layer_rejects_candidate(
     let cells = NativeCellQuery::canonical(terrain);
     let attacker_cell = cells.lookup_world(attacker.x, attacker.y);
     let candidate_cell = cells.lookup_world(candidate.x, candidate.y);
-    cells.flags(attacker_cell) & 0x100 != 0
-        && cells.flags(candidate_cell) & 0x100 != 0
-        && attacker_on_bridge != candidate_on_bridge
+    if attacker_on_bridge == candidate_on_bridge {
+        return false;
+    }
+    if !terrain.has_bridge_height_flags()
+        && matches!(attacker_cell, NativeCellIdentity::Real(_))
+        && matches!(candidate_cell, NativeCellIdentity::Real(_))
+    {
+        return false;
+    }
+    cells.flags(attacker_cell) & 0x100 != 0 && cells.flags(candidate_cell) & 0x100 != 0
 }
 
 /// Evaluate_Candidate's GetFireError probe: the scanner's own code against
@@ -4921,6 +4984,7 @@ fn probe_is_illegal(
         candidate_mission,
         Some(candidate_obj),
         preselected,
+        Some(&mut state.probe_weapons),
         false,
     ) == super::fire_error::FireError::Illegal
 }

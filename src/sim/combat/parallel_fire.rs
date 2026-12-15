@@ -1492,7 +1492,7 @@ fn compute_pure_infantry(
         }
         let decays = crate::sim::infantry::can_decay_fear(obj);
         let next_fear = if decays { fear - 1 } else { fear };
-        if !ares_form && next_fear == 0 && entity.ammo().is_some_and(|ammo| ammo.current() == 0) {
+        if !ares_form && next_fear == 0 && entity.ammo_current() == 0 {
             // Non-Ares empty-ammo refill when fear crosses 0 (`0x005200E1`).
             return PostTurnPlan::Deferred;
         }
@@ -1823,7 +1823,7 @@ fn compute_pure_infantry(
         };
         if !keeps
             && moving_opt == Some(false)
-            && entity.seldom.tether.partner().is_none()
+            && !entity.is_tethered()
             && status.in_playfield()
             && !foot_can_reach_navigation_cell(
                 view.playfield_bounds,

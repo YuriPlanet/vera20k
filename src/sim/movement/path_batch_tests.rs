@@ -2565,8 +2565,10 @@ fn a_new_master_refuses_only_an_infantrymans_answer() {
     for (type_name, infantry) in [("E1", true), ("TANK", false)] {
         let serve = |hut| {
             move |foot: &mut GameEntity| {
-                *foot.seldom.slave =
-                    crate::sim::slave_manager::SlaveLink::for_test(Some(hut), Vec::new());
+                foot.set_slave_for_test(crate::sim::slave_manager::SlaveLink::for_test(
+                    Some(hut),
+                    Vec::new(),
+                ));
             }
         };
         let (mut sim, foot, huts) = answered(&rules, type_name, |foot, huts| serve(huts[0])(foot));

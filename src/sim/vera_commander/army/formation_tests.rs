@@ -783,8 +783,12 @@ fn next_gen_new_crews_join_a_committed_wave_without_retreating() {
         .unwrap();
     view.own = vec![crew(id)];
     for (frame, master) in [(3420, Some(99)), (3450, None)] {
-        *sim.entity_mut_for_test(id).unwrap().seldom.slave =
-            crate::sim::slave_manager::SlaveLink::for_test(master, Vec::new());
+        sim.entity_mut_for_test(id)
+            .unwrap()
+            .set_slave_for_test(crate::sim::slave_manager::SlaveLink::for_test(
+                master,
+                Vec::new(),
+            ));
         view.frame = frame;
         let mut orders = Orders::new(view.owner, u64::from(frame), frame);
         last_stand::run(

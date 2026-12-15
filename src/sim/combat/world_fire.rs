@@ -3350,7 +3350,7 @@ pub(super) fn emit_admitted_fire(
         }
         if let Some(firer) = world.substrate.entities.get_mut(snap.stable_id) {
             let note = firer.note_names();
-            firer.seldom.fire_particle_system.bind(system, note);
+            firer.bind_fire_particle_system(system, note);
         }
     }
     // FireAt6FF1AD..6FF1F5: after successful Bullet::Fire and recoil, before
@@ -3382,7 +3382,7 @@ pub(super) fn emit_admitted_fire(
         );
         if let Some(firer) = world.substrate.entities.get_mut(snap.stable_id) {
             let note = firer.note_names();
-            firer.seldom.spark_particle_system.bind(system, note);
+            firer.bind_spark_particle_system(system, note);
         }
     }
     // FireAt6FF1FB..6FF26E: an IsRailgun weapon with no live +314 system runs
@@ -3442,7 +3442,7 @@ pub(super) fn emit_admitted_fire(
             });
         if !detached && let Some(firer) = world.substrate.entities.get_mut(snap.stable_id) {
             let note = firer.note_names();
-            firer.seldom.railgun_particle_system.bind(system, note);
+            firer.bind_railgun_particle_system(system, note);
         }
     }
     // GetROF (`0x006FCFA0`) reads its weapon through GetWeapon (vt+0x3F8,

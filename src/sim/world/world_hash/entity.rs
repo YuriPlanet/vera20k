@@ -480,9 +480,9 @@ pub(super) fn hash_entity_owed(
         b"ares-sonar-timer-v1".hash(hasher);
         entity.seldom.ares.sonar_timer.hash(hasher);
     }
-    if entity.seldom.ares.ares_disable_weapons != crate::sim::timer::CdTimer::default() {
+    if entity.ares_disable_weapons() != crate::sim::timer::CdTimer::default() {
         b"ares-disable-weapons-timer-v1".hash(hasher);
-        entity.seldom.ares.ares_disable_weapons.hash(hasher);
+        entity.ares_disable_weapons().hash(hasher);
     }
     if entity.seldom.ares.ares_self_heal_combat != crate::sim::timer::CdTimer::default() {
         b"ares-self-heal-combat-timer-v1".hash(hasher);

@@ -32,7 +32,9 @@ fn a_split_load_keeps_every_bale_through_both_installs_and_resaving_body() {
     };
     sim.update_miner_for_test(id, |miner| miner.set_cargo_for_test(vec![first]))
         .unwrap();
-    *sim.entity_mut_for_test(id).unwrap().seldom.slave = SlaveLink::for_test(None, vec![later; 3]);
+    sim.entity_mut_for_test(id)
+        .unwrap()
+        .set_slave_for_test(SlaveLink::for_test(None, vec![later; 3]));
     let check = |sim: &crate::sim::world::Simulation| {
         let entity = sim.entities().get(id).unwrap();
         assert!(entity.seldom.slave.cargo().is_empty());
@@ -132,12 +134,14 @@ fn a_previous_layout_moves_every_cache_into_the_store_block_body() {
         resource_type: crate::sim::miner::ResourceType::Ore,
         value: 25,
     };
-    *snapshot
+    snapshot
         .sim
         .entity_mut_for_test(split)
         .unwrap()
-        .seldom
-        .slave = crate::sim::slave_manager::SlaveLink::for_test(None, vec![ore]);
+        .set_slave_for_test(crate::sim::slave_manager::SlaveLink::for_test(
+            None,
+            vec![ore],
+        ));
     snapshot.layout = OLD_LAYOUT;
 
     let mut old = save_codec::serialize_previous(&snapshot, &previous).expect("old layout");

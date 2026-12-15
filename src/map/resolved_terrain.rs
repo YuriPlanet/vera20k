@@ -1697,6 +1697,61 @@ impl ResolvedTerrainGrid {
         self.cells.refresh_hot();
     }
 
+    /// Whether any cell in the grid may have `LandType::Water` (conservatively
+    /// `true` while unrefreshed direct mutations or a cell shadow are active).
+    #[inline]
+    pub fn has_water(&self) -> bool {
+        self.cells.summary().has_water
+    }
+
+    /// Single terrain level shared by every cell when the grid is non-empty
+    /// and has no sloped cells (`None` when levels vary, slopes exist, or
+    /// unrefreshed direct mutations are pending).
+    #[inline]
+    pub fn uniform_flat_level(&self) -> Option<u8> {
+        self.cells.summary().uniform_flat_level()
+    }
+
+    /// Whether no pair of real cells can form a cliff (`>= 4` level step)
+    /// under either signed or unsigned level rules, and no cell has a
+    /// bridge-deck height flag.
+    #[inline]
+    pub fn no_cliffs(&self) -> bool {
+        self.cells.summary().no_cliffs()
+    }
+
+    /// Whether every cell shares one flat level with zero slopes and zero
+    /// bridge-deck height flags.
+    #[inline]
+    pub fn uniform_flat_no_cliffs(&self) -> bool {
+        self.cells.summary().uniform_flat_no_cliffs()
+    }
+
+    /// Whether any cell may carry a structural or anchor bridge-deck flag.
+    #[inline]
+    pub fn has_bridge_height_flags(&self) -> bool {
+        self.cells.summary().any_bridge_height_flag
+    }
+
+    /// Whether every cell `(x, y)` inside `[x_min..=x_max] x [y_min..=y_max]`
+    /// resolves to a real allocated cell without stamping the shared fallback
+    /// cell.
+    #[inline]
+    pub fn rect_all_allocated(&self, x_min: i32, y_min: i32, x_max: i32, y_max: i32) -> bool {
+        if x_min < 0 || y_min < 0 || x_min > x_max || y_min > y_max {
+            return false;
+        }
+        if x_max >= i32::from(self.width) || y_max >= i32::from(self.height) {
+            return false;
+        }
+        if self.native_allocated.is_none() {
+            return usize::from(self.width) * usize::from(self.height) <= self.cells.len();
+        }
+        self.interior_cells().is_some_and(|interior| {
+            interior.rect_all_allocated(x_min as u16, y_min as u16, x_max as u16, y_max as u16)
+        })
+    }
+
     pub fn radar_color_valid(&self, rx: u16, ry: u16) -> bool {
         self.index(rx, ry)
             .and_then(|index| self.radar_color_valid.get(index))

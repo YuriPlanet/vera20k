@@ -356,13 +356,9 @@ impl AftermathTail {
         }
         if self.disable_weapons > 0
             && let Some(entity) = substrate.entities.get_mut(target)
-            && entity.seldom.ares.ares_disable_weapons.remaining(frame) < self.disable_weapons
+            && entity.ares_disable_weapons().remaining(frame) < self.disable_weapons
         {
-            entity
-                .seldom
-                .ares
-                .ares_disable_weapons
-                .start(frame, self.disable_weapons);
+            entity.start_ares_disable_weapons(frame, self.disable_weapons);
         }
         if self.flash > 0
             && substrate

@@ -481,6 +481,7 @@ impl GameEntityWire {
                 rocking: self.rocking,
             })
         });
+        let seldom_fire_flags = GameEntity::compute_seldom_fire_flags(&seldom);
         let entity = GameEntity {
             stable_id: self.stable_id,
             attachments,
@@ -506,6 +507,7 @@ impl GameEntityWire {
             mission_leaf: self.mission_leaf,
             drain: self.drain,
             names_unread: NamesUnread::default(),
+            seldom_fire_flags,
             seldom,
         };
         (entity, hot)
@@ -860,10 +862,13 @@ mod tests {
     ))]
     #[test]
     fn mobile_slots_keep_their_movement_fields_together() {
-        use std::mem::{offset_of, size_of};
-        // Rare states live in the attachments, so the slot holds only the
-        // fields an ordinary object uses.
-        assert_eq!(size_of::<Option<GameEntity>>(), 400);
+        use std::mem::{align_of, offset_of, size_of};
+        // Rare states live in the attachments, and each slot is 384 B
+        // (3 x 128 B cache lines) aligned to 128 B so hot movement fields do
+        // not straddle cache-line boundaries across slots.
+        assert_eq!(size_of::<GameEntity>(), 384);
+        assert_eq!(size_of::<Option<GameEntity>>(), 384);
+        assert_eq!(align_of::<Option<GameEntity>>(), 128);
         assert_eq!(offset_of!(GameEntity, position), 0);
         assert!(offset_of!(GameEntity, locomotor) + size_of::<Option<LocomotorState>>() <= 128);
         assert!(
@@ -871,5 +876,45 @@ mod tests {
                 + size_of::<crate::sim::components::FootSpeedState>()
                 <= 256
         );
+    }
+
+    #[test]
+    fn seldom_fire_flags_track_mutations_and_wire_round_trip() {
+        let mut entity = GameEntity::test_default(19, "MTNK", "Americans", 8, 8);
+        assert_eq!(entity.seldom_fire_flags, 0);
+
+        entity.attach_tether(42);
+        assert!(entity.is_tethered());
+        assert_ne!(entity.seldom_fire_flags, 0);
+        let (_, loaded) = round_trip_bytes(&entity);
+        assert!(loaded.is_tethered());
+        assert_eq!(loaded.seldom_fire_flags, entity.seldom_fire_flags);
+        entity.forget_tether(42);
+        assert!(!entity.is_tethered());
+        assert_eq!(entity.seldom_fire_flags, 0);
+
+        entity.set_slave_owner(Some(77));
+        assert!(entity.is_enslaved());
+        let (_, loaded) = round_trip_bytes(&entity);
+        assert!(loaded.is_enslaved());
+        entity.set_slave_owner(None);
+        assert!(!entity.is_enslaved());
+        assert_eq!(entity.seldom_fire_flags, 0);
+
+        let note = entity.note_names();
+        entity.bind_fire_particle_system(Some(5), note);
+        assert!(entity.has_live_fire_particles());
+        assert!(entity.live_particles().fire);
+        let (_, loaded) = round_trip_bytes(&entity);
+        assert!(loaded.has_live_fire_particles());
+        entity.release_fire_particle_system();
+        assert!(!entity.has_live_fire_particles());
+        assert_eq!(entity.seldom_fire_flags, 0);
+
+        entity.start_ares_disable_weapons(10, 30);
+        assert!(entity.ares_weapons_disabled(20));
+        assert!(!entity.ares_weapons_disabled(45));
+        let (_, loaded) = round_trip_bytes(&entity);
+        assert!(loaded.ares_weapons_disabled(20));
     }
 }

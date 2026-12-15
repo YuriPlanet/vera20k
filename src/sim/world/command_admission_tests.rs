@@ -561,8 +561,12 @@ fn an_enslaved_unit_refuses_its_own_orders_and_bunker_ejection() {
     let enslaved = sim
         .spawn_object("ENGINEER", "Americans", 10, 8, 0, &rules)
         .unwrap();
-    *sim.entity_mut_for_test(enslaved).unwrap().seldom.slave =
-        crate::sim::slave_manager::SlaveLink::for_test(Some(free), Vec::new());
+    sim.entity_mut_for_test(enslaved)
+        .unwrap()
+        .set_slave_for_test(crate::sim::slave_manager::SlaveLink::for_test(
+            Some(free),
+            Vec::new(),
+        ));
     // EjectBunker names the bunker but issues the order to its occupant.
     let bunker_type = sim.interner.intern("GAPOWR");
     sim.substrate.entities.insert_pair(

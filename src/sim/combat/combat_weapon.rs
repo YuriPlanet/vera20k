@@ -1288,7 +1288,7 @@ pub(crate) fn attacker_facts_with_effective_mission(
         mission_is_unload: effective_mission.known() == Some(MissionType::Unload),
         is_overpowered_building: entity.building.tesla_charge.is_overpowered(),
         aircraft_spawn_collision: false,
-        ammo: entity.ammo().map_or(-1, |ammo| ammo.current()),
+        ammo: entity.ammo_current(),
     }
 }
 

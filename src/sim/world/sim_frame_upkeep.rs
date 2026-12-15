@@ -580,6 +580,9 @@ pub(crate) fn spawn_wakes_for_frame(
     let Some(terrain) = resolved_terrain.as_ref() else {
         return;
     };
+    if !terrain.has_water() {
+        return;
+    }
     let binary_frame = session.binary_frame();
     let rules_context = crate::sim::movement::SpeedRules::new(rules, &*interner, houses);
     let water_land = crate::rules::terrain_rules::LandType::Water.as_index();

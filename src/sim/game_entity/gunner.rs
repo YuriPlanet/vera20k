@@ -21,6 +21,10 @@ pub(crate) struct TurretSelection {
 }
 
 impl TurretSelection {
+    pub(super) const fn current_weapon_number(&self) -> i32 {
+        self.current_weapon_number
+    }
+
     /// The Techno constructor's values.
     pub(crate) const fn constructed() -> Self {
         Self {
@@ -32,7 +36,12 @@ impl TurretSelection {
 }
 
 impl GameEntity {
+    #[inline]
     pub fn current_weapon_number(&self) -> i32 {
+        if (self.effective_seldom_fire_flags() & super::SELDOM_FIRE_WEAPON_NUMBER) == 0 {
+            debug_assert_eq!(self.seldom.turret_selection.current_weapon_number, 0);
+            return 0;
+        }
         self.seldom.turret_selection.current_weapon_number
     }
 
@@ -70,6 +79,7 @@ impl GameEntity {
         };
         let mode = if (0..limit).contains(&mode) { mode } else { 0 };
         self.seldom.turret_selection.current_weapon_number = mode;
+        self.set_seldom_fire_flag(super::SELDOM_FIRE_WEAPON_NUMBER, mode != 0);
         self.seldom.turret_selection.current_turret_index =
             object.gunner_turrets.turret_for_weapon(mode);
     }
@@ -153,6 +163,7 @@ impl GameEntity {
     #[cfg(any(test, feature = "test-support"))]
     pub fn set_gunner_selection_for_test(&mut self, weapon: i32, turret: i32) {
         self.seldom.turret_selection.current_weapon_number = weapon;
+        self.set_seldom_fire_flag(super::SELDOM_FIRE_WEAPON_NUMBER, weapon != 0);
         self.seldom.turret_selection.current_turret_index = turret;
     }
 }

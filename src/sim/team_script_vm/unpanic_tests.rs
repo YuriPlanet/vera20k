@@ -109,7 +109,7 @@ fn unpanic_uses_the_type_gate_and_preserves_stance_and_clocks() {
         infantry.set_fear_level_for_test(77);
         infantry.set_is_prone_for_test(true);
         let mut expected = *infantry;
-        let leaf = entity.mission_leaf;
+        let leaf = entity.mission_leaf.clone();
         let stage_slot = sim
             .entities_mut_for_test()
             .stage_mut_for_test(actor)

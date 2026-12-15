@@ -888,13 +888,13 @@ impl Simulation {
             listener.seldom.damage_smoke_system_id.forget();
         }
         if clear_fire_system {
-            listener.seldom.fire_particle_system.forget();
+            listener.release_fire_particle_system();
         }
         if clear_spark_system {
-            listener.seldom.spark_particle_system.forget();
+            listener.forget_spark_particle_system();
         }
         if clear_railgun_system {
-            listener.seldom.railgun_particle_system.forget();
+            listener.forget_railgun_particle_system();
         }
         if clear_natural_system {
             listener.building.natural_particle_system.forget();

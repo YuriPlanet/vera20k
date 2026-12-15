@@ -2232,10 +2232,10 @@ impl EntityStore {
             entity.clear_live_contact_with(stable_id);
             // Drop a dangling tether to the departing entity (the BREAK
             // cascade a limbo'd dock partner would otherwise miss).
-            entity.seldom.tether.forget(stable_id);
+            entity.forget_tether(stable_id);
             if entity.stable_id() == stable_id {
                 entity.seldom.radio_contacts.clear_all();
-                entity.seldom.tether.release();
+                entity.release_tether();
             }
         }
     }

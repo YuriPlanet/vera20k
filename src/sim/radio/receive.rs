@@ -3772,7 +3772,7 @@ fn techno_tether(
         );
     }
     if let Some(entity) = substrate.entities.get_mut(techno) {
-        entity.seldom.tether.attach(from);
+        entity.attach_tether(from);
     }
     transmit_object_message(
         substrate,
@@ -3822,7 +3822,7 @@ fn techno_untether(
             RadioMessage::Untether,
         );
     }
-    entity.seldom.tether.release();
+    entity.release_tether();
     if let Some(from) = sender {
         transmit_object_message(
             substrate,
