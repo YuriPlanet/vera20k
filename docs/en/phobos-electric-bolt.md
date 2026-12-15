@@ -38,9 +38,10 @@ Only the drawing is skipped: the geometry, the random draws and the bolt's
 lifetime are untouched.
 
 `Bolt.Arcs` sets the number of recursive midpoint subdivisions the stock
-subdivision loop makes. `0` (and any value below the stock count) shortens the
-loop and draws straight segments; values above Phobos' fixed 8-entry stack bound
-are clamped to 8 in VERA20k instead of writing past the native array.
+subdivision loop makes. `0` (and any negative value) skips subdivision entirely
+and draws straight lines; `1..7` perform fewer subdivision levels than stock.
+Values above Phobos' fixed 8-entry stack bound are clamped to 8 in VERA20k
+instead of writing past the native array.
 
 `Bolt.Duration` is clamped to `1..=31` and converted to the native EBolt
 lifetime `1 << (duration - 1)`, so the bolt is drawn for exactly that many

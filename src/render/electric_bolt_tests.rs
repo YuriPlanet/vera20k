@@ -553,23 +553,38 @@ fn phobos_arcs_bound_subdivision_and_disable_skips_strands() {
     assert_eq!(state30, state8, "arcs beyond the 8-entry stack clamp to 8");
 
     // Disable1 skips the first outer strand (colour 1), Disable2 the second
-    // outer (colour 2) and Disable3 the centre (palette colour 15).
-    let (second_outer, ..) = run(0, [true, false, true]);
-    assert_eq!(second_outer.len(), 1);
+    // outer (colour 2) and Disable3 the centre (palette colour 15). Each
+    // drawn piece emits [strand 1, strand 2, strand 0]; compare subdivided
+    // geometry so the two outer strands are distinguishable.
+    assert_eq!(depth8.len() % 3, 0);
+    let expected = |slot: usize| {
+        depth8
+            .iter()
+            .skip(slot)
+            .step_by(3)
+            .copied()
+            .collect::<Vec<_>>()
+    };
+    let (first_outer, first_state, _) = run(8, [false, true, true]);
+    let (second_outer, second_state, _) = run(8, [true, false, true]);
+    let (center, center_state, _) = run(8, [true, true, false]);
     assert_eq!(
-        second_outer[0].blend,
-        crate::render::surface_line::SurfaceLineBlend::Replace(palette().ordinary)
+        first_outer,
+        expected(0),
+        "Disable2/3 keep the first outer strand"
     );
-    let (center, ..) = run(0, [true, true, false]);
-    assert_eq!(center.len(), 1);
     assert_eq!(
-        center[0].blend,
-        crate::render::surface_line::SurfaceLineBlend::Replace(palette().center)
+        second_outer,
+        expected(1),
+        "Disable1/3 keep the second outer strand"
+    );
+    assert_eq!(center, expected(2), "Disable1/2 keep the centre strand");
+    assert_eq!(
+        [first_state, second_state, center_state],
+        [state8.clone(), state8.clone(), state8.clone()],
+        "disabled strands keep the subdivision Main draws"
     );
     let (none, none_state, _) = run(8, [true; 3]);
     assert!(none.is_empty());
-    assert_eq!(
-        none_state, state8,
-        "disabled strands keep the subdivision Main draws"
-    );
+    assert_eq!(none_state, state8, "all strands disabled still subdivides");
 }
