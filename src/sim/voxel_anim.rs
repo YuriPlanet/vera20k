@@ -46,10 +46,6 @@ pub struct VoxelAnimObject {
     /// decrements it while non-zero and runs the expiry arm once it is not
     /// positive.
     duration: i32,
-    /// The Phobos trailer timer starts expired, even for a meteor whose
-    /// randomized lifetime differs from the type's duration.
-    #[serde(default)]
-    last_trailer_frame: Option<u32>,
     /// `+0x110`. Queued for removal; the AI deletes on its next visit.
     marked_for_deletion: bool,
     /// Owner house, or `None` — Bullet debris passes null; Techno death
@@ -179,22 +175,14 @@ impl VoxelAnimObject {
         }
     }
 
-    pub(crate) fn last_trailer_frame(&self) -> Option<u32> {
-        self.last_trailer_frame
-    }
-
-    pub(crate) fn trailer_due(&mut self, frame: u32, phobos: bool, delay: i32) -> bool {
+    /// Reconstruct the trailer phase from the saved countdown. Meteors
+    /// start with a shortened lifetime, so their phase includes that offset.
+    pub(crate) fn trailer_due(&self, frame: u32, phobos: bool, lifetime: i32, delay: i32) -> bool {
         if !phobos {
             return frame.is_multiple_of(2);
         }
-        if self
-            .last_trailer_frame
-            .is_some_and(|last| frame.wrapping_sub(last) < delay.max(1) as u32)
-        {
-            return false;
-        }
-        self.last_trailer_frame = Some(frame);
-        true
+        let elapsed = lifetime.saturating_sub(self.duration);
+        elapsed > 0 && (elapsed - 1) % delay.max(1) == 0
     }
 
     pub(crate) fn replace_bounce(&mut self, body: BounceState) {
@@ -413,7 +401,6 @@ pub fn spawn_debris_piece(
             native_unique_id,
             type_id,
             duration: launch.duration,
-            last_trailer_frame: None,
             marked_for_deletion: false,
             owner_house,
             location: launch.start.to_array(),
@@ -475,7 +462,6 @@ pub fn spawn_debris_piece(
         native_unique_id,
         type_id,
         duration: voxel_anim_type.duration,
-        last_trailer_frame: None,
         marked_for_deletion: false,
         owner_house,
         location: origin.to_array(),
@@ -1378,28 +1364,27 @@ mod tests {
     }
 
     #[test]
-    fn trailer_timing_uses_stock_even_frames_or_a_per_piece_phobos_timer() {
+    fn trailers_follow_stock_even_frames_or_the_saved_phobos_countdown() {
+        let kind = tire();
         let mut piece = spawn_debris_piece(
             1,
             0,
             VoxelAnimTypeId(0),
-            &tire(),
+            &kind,
             None,
             IVec3::ZERO,
             &mut SimRng::new(3),
         )
         .expect("in domain");
-        assert!(!piece.trailer_due(11, false, 1));
-        assert!(piece.trailer_due(12, false, 1));
-        assert_eq!(piece.last_trailer_frame(), None);
-        piece.duration = 137;
-        assert!(piece.trailer_due(13, true, 3));
-        assert!(!piece.trailer_due(15, true, 3));
-        assert!(piece.trailer_due(16, true, 3));
-        assert!(piece.trailer_due(17, true, 0));
-        assert!(piece.trailer_due(u32::MAX, true, 2));
-        assert!(!piece.trailer_due(0, true, 2));
-        assert!(piece.trailer_due(1, true, 2));
+        for (frame, expected) in [(11, true), (12, false), (13, false), (14, true)] {
+            assert_eq!(piece.begin_ai_visit(), VoxelAnimAiStep::Flight);
+            assert_eq!(
+                piece.trailer_due(frame, false, kind.duration, 1),
+                frame % 2 == 0
+            );
+            assert_eq!(piece.trailer_due(frame, true, kind.duration, 3), expected);
+            assert!(piece.trailer_due(frame, true, kind.duration, 0));
+        }
     }
 
     #[test]

@@ -72,6 +72,10 @@ cadence; 1 spawns it every tick, and a non-positive value reads as 1. The
 trailer is created as `GameCreate<AnimClass>(..., 1, 1)` — delay 1 — with the
 piece's owner house.
 
+VERA20k derives the phase from the saved lifetime countdown. A meteor
+starts with a randomly shortened lifetime, so its first trailer may be offset
+by part of an interval.
+
 `TrailerAnim` itself is the stock key: no retail `[VoxelAnims]` section authors
 it, so a stock game spawns nothing.
 

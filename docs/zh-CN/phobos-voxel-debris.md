@@ -44,6 +44,8 @@ Phobos 的金属碎片分支只在 `[General] MetallicDebris=` 至少有一项�
 
 `Trailer.SpawnDelay` 是两次生成 `TrailerAnim=` 之间相隔的游戏帧。Phobos 为每片碎片维护一个初始即到期的计时器，所以第一次飞行就会生成一次尾迹，之后每隔 `Trailer.SpawnDelay` 帧再生成。默认值 2 就是原版隔帧的节奏；1 表示每帧都生成，非正值按 1 处理。尾迹动画按 `GameCreate<AnimClass>(..., 1, 1)` 以 delay 1 生成，并带上碎片的所属方。
 
+VERA20k 根据存档中的剩余寿命计算尾迹间隔。流星的初始寿命会随机缩短，因此第一段尾迹的出现时间可能有偏差。
+
 `TrailerAnim` 本身是原有键：原版没有任何 `[VoxelAnims]` 段写入它，所以原版不会生成尾迹。
 
 ## 落水行为

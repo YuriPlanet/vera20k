@@ -371,6 +371,7 @@ impl Simulation {
             && debris.trailer_due(
                 self.session.binary_frame(),
                 rules.phobos(),
+                kind.duration,
                 kind.trailer_spawn_delay,
             )
         {
