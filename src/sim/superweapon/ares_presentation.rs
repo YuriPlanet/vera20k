@@ -210,10 +210,14 @@ pub fn ares_timer_visible(
     let Some(sw) = rules.super_weapon(interner.resolve(view.sw_type())) else {
         return true;
     };
-    let relation = match session.current_house() {
-        Some(player) if session.is_observer_house(player) => HouseMask::ALLIES,
-        Some(player) => ares_house_relation(interner, alliances, view.owner(), player),
-        None => HouseMask::ENEMIES,
+    let relation = if session.watcher_observes() || session.replay_observer() {
+        HouseMask::ALLIES
+    } else {
+        match session.current_house() {
+            Some(player) if session.is_observer_house(player) => HouseMask::ALLIES,
+            Some(player) => ares_house_relation(interner, alliances, view.owner(), player),
+            None => HouseMask::ENEMIES,
+        }
     };
     sw.presentation.timer_visibility.intersects(relation)
 }

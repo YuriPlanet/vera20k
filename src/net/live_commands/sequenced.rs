@@ -46,10 +46,21 @@ const UNREADABLE_REPEAT_MS: u32 = 1_000;
 // Ticks kept for one pace report's tick-cost percentile.
 const MAX_TICK_COSTS: usize = 256;
 // VERA watching (relay README "Watchers"): the relay never pushes to a
-// watcher, so it pulls this often. It starts a whole match behind and keeps
-// every frame it reads, so it has read a match to its end before the relay
-// forgets it (300 s after its end), however long its world takes to play it.
+// watcher, so it pulls on a 100 ms cadence once caught up. While behind the
+// relay's stream edge it drives each next PULL from the previous reply
+// (waiting for all `WATCH_PULL_PACKS` PACKs or a brief settle window), kept
+// inside a sliding 1-second cap (`WATCH_CATCH_UP_PULL_BUDGET = 24` per
+// `1,050 ms`, ~22.9 pulls/s) leaving >8 pulls/s headroom below the relay's
+// 32/s per-watcher archive-pull budget (`WATCHER_ARCHIVE_PULLS_PER_SECOND`)
+// against network jitter and sharing the relay-wide 512/s archive pool cleanly
+// across ~22+ concurrent catching-up watchers. It keeps every frame it reads
+// so it reaches the match's end before the relay forgets it (300 s after end).
 const WATCH_PULL_INTERVAL_MS: u32 = 100;
+const WATCH_PULL_PACKS: u8 = 4;
+const WATCH_CATCH_UP_PULL_BUDGET: usize = 24;
+const WATCH_PULL_BUDGET_WINDOW_MS: u32 = 1_050;
+const WATCH_PULL_SETTLE_MS: u32 = 32;
+const WATCH_PULL_MAX_RETRY_MS: u32 = 500;
 const WATCH_REORDER_WINDOW: u64 = 2048;
 // The relay's agreed samples kept until this world reaches their frames.
 const WATCH_SAMPLES: usize = 16;
@@ -491,6 +502,21 @@ impl CommittedFrame {
     }
 }
 
+/// One in-flight catch-up `PULL` issued by a watcher while behind the relay's
+/// stream edge.
+#[derive(Debug, Clone, Copy)]
+struct WatchPull {
+    cursor: u64,
+    sent_at: u32,
+    status_at: Option<u32>,
+    last_pack_at: Option<u32>,
+    packs: u8,
+    /// Consecutive unanswered silence retries of the same cursor (0 on the
+    /// initial pull), used to back off when the relay's archive budget or the
+    /// link drops pulls.
+    retries: u8,
+}
+
 /// VERA: a game that watches the match instead of playing in it (relay
 /// README "Watchers"). Its `local_source` is the player it follows; it
 /// pulls the stream and sends nothing into it.
@@ -503,6 +529,132 @@ struct Watch {
     samples: VecDeque<(u32, u32)>,
     /// Sources whose departure this game has read.
     departed: u32,
+    /// Current catch-up `PULL` waiting for its `STATUS` + `PACK` reply.
+    pull: Option<WatchPull>,
+    /// Send timestamps (`now` ms) of `PULL`s inside the sliding 1-second window
+    /// that keeps catch-up pulls safely under the relay's 32/s archive budget.
+    pull_window: VecDeque<u32>,
+    /// Smoothed round-trip time (ms) from `PULL` send to `STATUS` arrival,
+    /// avoiding duplicate pulls on high-RTT links while catching up.
+    srtt_ms: Option<u32>,
+}
+
+impl Watch {
+    fn new(delay_seconds: u32) -> Self {
+        Self {
+            delay_seconds,
+            samples: VecDeque::new(),
+            departed: 0,
+            pull: None,
+            pull_window: VecDeque::new(),
+            srtt_ms: None,
+        }
+    }
+
+    fn note_event(&mut self, event: &OrderEvent, pack_end: bool, now: u32) {
+        let Some(pull) = &mut self.pull else {
+            return;
+        };
+        match event {
+            OrderEvent::Status(_) => {
+                if pull.status_at.is_none() {
+                    pull.status_at = Some(now);
+                    if pull.retries == 0 {
+                        let rtt = now.wrapping_sub(pull.sent_at);
+                        if rtt < 0x8000_0000 {
+                            self.srtt_ms = Some(match self.srtt_ms {
+                                Some(old) => (old.saturating_mul(7).saturating_add(rtt)) / 8,
+                                None => rtt,
+                            });
+                        }
+                    }
+                }
+            }
+            OrderEvent::Entry(entry) if pack_end => {
+                let seq = order_entry_sequence(entry);
+                if seq >= pull.cursor {
+                    pull.packs = pull.packs.saturating_add(1);
+                    pull.last_pack_at = Some(now);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn prune_pull_window(&mut self, now: u32) {
+        while let Some(&sent) = self.pull_window.front() {
+            let age = now.wrapping_sub(sent);
+            if age >= WATCH_PULL_BUDGET_WINDOW_MS && age < 0x8000_0000 {
+                self.pull_window.pop_front();
+            } else {
+                break;
+            }
+        }
+    }
+
+    /// Whether the watcher should emit a `PULL` now, and whether it is a
+    /// silence retry of the previous in-flight `PULL`.
+    fn pull_due(&mut self, behind: bool, now: u32, last_control: Option<u32>) -> Option<bool> {
+        self.prune_pull_window(now);
+        if !behind {
+            self.pull = None;
+            return service_due(last_control, now, WATCH_PULL_INTERVAL_MS as i32).then_some(false);
+        }
+        if self.pull_window.len() >= WATCH_CATCH_UP_PULL_BUDGET {
+            return None;
+        }
+        let Some(pull) = self.pull else {
+            return Some(false);
+        };
+        if pull.packs >= WATCH_PULL_PACKS {
+            return Some(false);
+        }
+        if pull.status_at.is_some() || pull.packs > 0 {
+            let last_reply = pull.last_pack_at.or(pull.status_at).unwrap_or(pull.sent_at);
+            return (now.wrapping_sub(last_reply) as i32 >= WATCH_PULL_SETTLE_MS as i32)
+                .then_some(false);
+        }
+        let base_retry_ms = self.srtt_ms.map_or(WATCH_PULL_INTERVAL_MS, |rtt| {
+            rtt.saturating_mul(2)
+                .saturating_add(48)
+                .clamp(WATCH_PULL_INTERVAL_MS, WATCH_PULL_MAX_RETRY_MS)
+        });
+        let shift = u32::from(pull.retries.min(3));
+        let retry_ms = base_retry_ms
+            .saturating_mul(1u32 << shift)
+            .min(WATCH_PULL_MAX_RETRY_MS);
+        (now.wrapping_sub(pull.sent_at) as i32 >= retry_ms as i32).then_some(true)
+    }
+
+    fn record_pull(&mut self, cursor: u64, now: u32, behind: bool, retried: bool) {
+        let retries = if retried {
+            self.pull
+                .map_or(1, |prev| prev.retries.saturating_add(1))
+        } else {
+            0
+        };
+        self.pull_window.push_back(now);
+        self.pull = behind.then_some(WatchPull {
+            cursor,
+            sent_at: now,
+            status_at: None,
+            last_pack_at: None,
+            packs: 0,
+            retries,
+        });
+    }
+}
+
+fn order_entry_sequence(entry: &OrderEntry) -> u64 {
+    match entry {
+        OrderEntry::Batch { sequence, .. }
+        | OrderEntry::FrameEnd { sequence, .. }
+        | OrderEntry::Departure { sequence, .. }
+        | OrderEntry::Pause { sequence, .. }
+        | OrderEntry::Rate { sequence, .. }
+        | OrderEntry::Speed { sequence, .. }
+        | OrderEntry::Desync { sequence, .. } => *sequence,
+    }
 }
 
 #[derive(Debug)]
@@ -657,11 +809,7 @@ impl SequencedSession {
         }
         let mut session = Self::with_roster(houses, local_source, identity, cert.tick_hz);
         session.pacing = cert.pacing;
-        session.watch = watch_delay.map(|delay_seconds| Watch {
-            delay_seconds,
-            samples: VecDeque::new(),
-            departed: 0,
-        });
+        session.watch = watch_delay.map(Watch::new);
         Ok(session)
     }
 
@@ -847,6 +995,16 @@ impl SequencedSession {
     pub(super) fn mark_started_for_test(&mut self) {
         self.started = true;
         self.ever_started = true;
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(super) fn next_sequence_for_test(&self) -> u64 {
+        self.next_sequence
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(super) fn remote_next_sequence_for_test(&self) -> u64 {
+        self.remote_next_sequence
     }
 
     pub(super) fn frontier(&self) -> u32 {
@@ -1065,6 +1223,9 @@ impl SequencedSession {
                 self.note_unreadable(now);
                 continue;
             }
+            if let Some(watch) = &mut self.watch {
+                watch.note_event(&received.event, received.pack_end, now);
+            }
             if let Err(error) = self.receive(received.event, received.received_at) {
                 self.fail(error);
             }
@@ -1263,15 +1424,24 @@ impl SequencedSession {
     }
 
     fn service_delivery(&mut self, transport: &mut LanUdpTransport, now: u32) {
-        if self.watch.is_some() {
-            // Ready until the start, then a Pull from the cursor: the relay
-            // pushes nothing to a watcher.
+        if let Some(watch) = &mut self.watch {
+            // Ready until the start, then Pull from the cursor: the relay
+            // pushes nothing to a watcher. While behind the stream edge, pull
+            // reply-driven within the relay's archive-pull budget.
             let sent = if !self.started {
+                watch.pull = None;
                 service_due(self.last_control, now, READY_REQUEST_INTERVAL_MS as i32)
                     && transport.configure_watch(self.agreement).is_ok()
             } else {
-                service_due(self.last_control, now, WATCH_PULL_INTERVAL_MS as i32)
+                let behind = self.next_sequence < self.remote_next_sequence;
+                if let Some(retried) = watch.pull_due(behind, now, self.last_control)
                     && transport.pull_ordering(self.next_sequence).is_ok()
+                {
+                    watch.record_pull(self.next_sequence, now, behind, retried);
+                    true
+                } else {
+                    false
+                }
             };
             if sent {
                 self.last_control = Some(now);
@@ -1500,6 +1670,9 @@ impl SequencedSession {
                 OrderError::NotConfigured => {
                     self.started = false;
                     self.last_control = None;
+                    if let Some(watch) = &mut self.watch {
+                        watch.pull = None;
+                    }
                 }
                 // The relay session takes BatchGap's acceptance and resends
                 // the rest by its RTO (spec §6.4).
@@ -2783,11 +2956,7 @@ mod stall_tests {
 
         // A watcher's own silence counts: the relay has dropped it.
         let mut session = session_for(&[0, 1]);
-        session.watch = Some(Watch {
-            delay_seconds: 120,
-            samples: VecDeque::new(),
-            departed: 0,
-        });
+        session.watch = Some(Watch::new(120));
         session.last_response = Some(1_000);
         session.skip_unheard_gap(1_000);
         session.skip_unheard_gap(21_000);
@@ -3475,11 +3644,7 @@ mod watch_tests {
 
     fn watcher() -> SequencedSession {
         let mut session = session_for(&[0, 1]);
-        session.watch = Some(Watch {
-            delay_seconds: 120,
-            samples: VecDeque::new(),
-            departed: 0,
-        });
+        session.watch = Some(Watch::new(120));
         session.mark_started_for_test();
         session
     }
@@ -3561,5 +3726,144 @@ mod watch_tests {
                 remote: 9
             })
         ));
+    }
+
+    /// While behind the relay's stream edge, a watcher pulls immediately on
+    /// receiving a full 4-PACK reply, stays strictly inside the sliding
+    /// archive-pull cap below the relay's 32/s limit, and returns to the
+    /// steady 100 ms cadence once caught up.
+    #[test]
+    fn catch_up_watch_pulls_reply_driven_within_relay_budget() {
+        let mut watch = Watch::new(0);
+        let status = OrderEvent::Status(started_status());
+        let mut cursor = 1u64;
+        let mut sent_times = Vec::new();
+        let mut last_control = None;
+
+        // First pull goes out immediately when behind.
+        assert_eq!(watch.pull_due(true, 0, last_control), Some(false));
+        watch.record_pull(cursor, 0, true, false);
+        last_control = Some(0);
+        sent_times.push(0u32);
+
+        // Simulate 40 rapid 4-PACK replies spaced 16 ms apart.
+        let mut now = 16u32;
+        for _ in 0..40 {
+            watch.note_event(&status, false, now);
+            for pack in 0..WATCH_PULL_PACKS {
+                let seq = cursor + u64::from(pack);
+                let entry = OrderEvent::Entry(OrderEntry::FrameEnd {
+                    sequence: seq,
+                    frame: seq as u32,
+                });
+                watch.note_event(&entry, true, now);
+            }
+            cursor += u64::from(WATCH_PULL_PACKS);
+            if let Some(retried) = watch.pull_due(true, now, last_control) {
+                assert!(!retried);
+                watch.record_pull(cursor, now, true, retried);
+                last_control = Some(now);
+                sent_times.push(now);
+            }
+            now += 16;
+        }
+
+        // Must have sent more than steady 100 ms cadence would in 640 ms,
+        // yet never exceeded `WATCH_CATCH_UP_PULL_BUDGET` in any 1,050 ms span.
+        assert_eq!(sent_times.len(), WATCH_CATCH_UP_PULL_BUDGET);
+        for &t in &sent_times {
+            let in_window = sent_times
+                .iter()
+                .filter(|&&s| s >= t && s < t + WATCH_PULL_BUDGET_WINDOW_MS)
+                .count();
+            assert!(in_window <= WATCH_CATCH_UP_PULL_BUDGET);
+        }
+
+        // Once the first timestamp ages past the sliding window, pulling resumes.
+        let reopen = WATCH_PULL_BUDGET_WINDOW_MS;
+        assert_eq!(watch.pull_due(true, reopen, last_control), Some(false));
+        watch.record_pull(cursor, reopen, true, false);
+        last_control = Some(reopen);
+
+        // Caught up (`behind == false`): clears in-flight pull and returns to 100 ms.
+        assert_eq!(watch.pull_due(false, reopen + 32, last_control), None);
+        assert!(watch.pull.is_none());
+        assert_eq!(
+            watch.pull_due(false, reopen + WATCH_PULL_INTERVAL_MS, last_control),
+            Some(false)
+        );
+    }
+
+    /// On a high-RTT link (160 ms), catch-up pulling waits for the in-flight
+    /// reply instead of spamming duplicate PULLs, settles briefly on partial
+    /// replies (< 4 PACKs), and retries after an RTT-scaled timeout on loss.
+    #[test]
+    fn catch_up_watch_avoids_high_rtt_duplicates_and_recovers_loss() {
+        let mut watch = Watch::new(0);
+        let status = OrderEvent::Status(started_status());
+
+        // Seed SRTT at 160 ms from the first PULL -> STATUS exchange.
+        assert_eq!(watch.pull_due(true, 1000, None), Some(false));
+        watch.record_pull(1, 1000, true, false);
+        watch.note_event(&status, false, 1160);
+        for pack in 0..WATCH_PULL_PACKS {
+            let seq = 1 + u64::from(pack);
+            watch.note_event(
+                &OrderEvent::Entry(OrderEntry::FrameEnd {
+                    sequence: seq,
+                    frame: seq as u32,
+                }),
+                true,
+                1160,
+            );
+        }
+        assert_eq!(watch.srtt_ms, Some(160));
+        assert_eq!(watch.pull_due(true, 1160, Some(1000)), Some(false));
+
+        // Second pull at 1160: must NOT duplicate at +100 ms or +250 ms while in flight.
+        watch.record_pull(5, 1160, true, false);
+        assert_eq!(watch.pull_due(true, 1260, Some(1160)), None);
+        assert_eq!(watch.pull_due(true, 1410, Some(1160)), None);
+
+        // Partial 2-PACK reply at 1320 (e.g. two PACKs lost): waits settle window, then pulls.
+        watch.note_event(&status, false, 1320);
+        watch.note_event(
+            &OrderEvent::Entry(OrderEntry::FrameEnd {
+                sequence: 5,
+                frame: 5,
+            }),
+            true,
+            1320,
+        );
+        watch.note_event(
+            &OrderEvent::Entry(OrderEntry::FrameEnd {
+                sequence: 6,
+                frame: 6,
+            }),
+            true,
+            1320,
+        );
+        assert_eq!(watch.pull_due(true, 1336, Some(1160)), None);
+        assert_eq!(
+            watch.pull_due(true, 1320 + WATCH_PULL_SETTLE_MS, Some(1160)),
+            Some(false)
+        );
+
+        // Third pull lost completely: retries once RTT-scaled timeout (2*160 + 48 = 368 ms) passes,
+        // and consecutive unanswered retries back off to `WATCH_PULL_MAX_RETRY_MS` (500 ms).
+        let lost_at = 1320 + WATCH_PULL_SETTLE_MS;
+        watch.record_pull(7, lost_at, true, false);
+        assert_eq!(watch.pull_due(true, lost_at + 350, Some(lost_at)), None);
+        assert_eq!(
+            watch.pull_due(true, lost_at + 368, Some(lost_at)),
+            Some(true)
+        );
+        let retry_at = lost_at + 368;
+        watch.record_pull(7, retry_at, true, true);
+        assert_eq!(watch.pull_due(true, retry_at + 499, Some(retry_at)), None);
+        assert_eq!(
+            watch.pull_due(true, retry_at + WATCH_PULL_MAX_RETRY_MS, Some(retry_at)),
+            Some(true)
+        );
     }
 }

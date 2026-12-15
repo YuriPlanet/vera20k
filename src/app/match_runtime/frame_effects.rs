@@ -152,6 +152,10 @@ pub(crate) struct FrameClientBoundary<'a> {
     /// Sounds of the player's own automatic orders this game skips
     /// ([`crate::app::match_audio::QuietSounds`]).
     quiet: Option<&'a mut crate::app::match_audio::QuietSounds>,
+    /// True while a watcher is fast-forwarding with audio muted: skip
+    /// synchronous one-shot sound/radar dispatch mid-tick (the frame tail
+    /// syncs persistent looping handles in order instead).
+    catch_up_muted: bool,
 }
 
 impl<'a> FrameClientBoundary<'a> {
@@ -180,7 +184,15 @@ impl<'a> FrameClientBoundary<'a> {
             defer_verdict_to_clip: false,
             eva_text: None,
             quiet: None,
+            catch_up_muted: false,
         }
+    }
+
+    /// Suppress synchronous mid-frame sound/radar dispatch while a watcher
+    /// fast-forwards; the frame tail maintains looping sound handles directly.
+    pub(crate) fn with_catch_up_muted(mut self, muted: bool) -> Self {
+        self.catch_up_muted = muted;
+        self
     }
 
     /// Skip the sounds the player's own automatic orders cause. `None`, as
@@ -531,6 +543,10 @@ impl SoundBoundary for FrameClientBoundary<'_> {
             .get(delivered..)
             .expect("frame sound prefix shrank after synchronous delivery");
         if pending.is_empty() {
+            return;
+        }
+        if self.catch_up_muted {
+            self.delivered = delivered + pending.len();
             return;
         }
         let frame = sim.session().tick();

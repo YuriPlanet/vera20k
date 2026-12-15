@@ -1118,7 +1118,6 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
                     rules_source,
                     &state.shell_rules,
                     &mut state.audio.sfx_player,
-                    state.external_launch.is_external(),
                 );
             }
             installed.map_err(|error| error.to_string())
@@ -1268,19 +1267,16 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
 
 /// VERA watching (docs/en/Networking.md "Watching"): the live session that
 /// `install_gameplay` made says whether this game watches its match. Its world
-/// is then a watcher's before its first frame: it sends nothing, also in the
-/// seat of the player it follows, whose sight it starts with, and Tab may
-/// change its view (`match_runtime::watching`).
-/// A launcher's watcher (docs/en/spawn.md "Watching") stands in source 0's seat
-/// only because a world needs a current House: it starts on the observer's
-/// sidebar (`watching::begin_on_observers_view`).
+/// is then a watcher's before its first frame: it sends nothing, starts on the
+/// observer's view with the whole map and radar (`begin_watching_on_observers_view`),
+/// and Tab cycles through the active players' views and back
+/// (`match_runtime::watching`).
 fn install_watcher(
     platform: &crate::app::PlatformState,
     match_state: &mut crate::app::match_runtime::state::MatchState,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
     sfx_player: &mut Option<crate::audio::sfx::SfxPlayer>,
-    external_launch: bool,
 ) {
     if !match_state.is_watching() {
         return;
@@ -1288,15 +1284,13 @@ fn install_watcher(
     if let Some(runtime) = match_state.sim_runtime.write_sim(SimWrite::Lifecycle) {
         runtime.simulation.install_watcher();
     }
-    if external_launch {
-        crate::app::input_driver::begin_watching_on_observers_view(
-            platform,
-            match_state,
-            rules_source,
-            shell_rules,
-            sfx_player,
-        );
-    }
+    crate::app::input_driver::begin_watching_on_observers_view(
+        platform,
+        match_state,
+        rules_source,
+        shell_rules,
+        sfx_player,
+    );
 }
 
 /// Build overlay classification data for the minimap from map overlay entries.
@@ -1342,5 +1336,208 @@ mod game_speed_tests {
         ));
 
         assert_eq!(sim.projected_in_game_options_speed(), Some(4));
+    }
+
+    /// Production boundary for every watched match (lobby and external launch
+    /// alike): `install_watcher` starts in Observer Mode with whole-map sight
+    /// and tactical radar, and `input_driver::watching_key(Tab)` cycles
+    /// through each active human player and back to Observer Mode.
+    #[test]
+    fn install_watcher_starts_in_observer_mode_and_tab_cycles_players_and_back() {
+        use std::net::{Ipv4Addr, SocketAddrV4};
+        use std::num::NonZeroU32;
+        use winit::dpi::PhysicalSize;
+        use winit::keyboard::KeyCode;
+
+        use crate::app::match_runtime::session::{MatchSession, NetworkReturnContext};
+        use crate::app::match_runtime::sim_host::SimHost;
+        use crate::app::match_runtime::state::{MatchControlState, MatchState};
+        use crate::app::presentation::state::{MatchPresentationInit, MatchPresentationState};
+        use crate::app::shell_rules::{RulesSource, ShellRules};
+        use crate::app::frontend::startup_options::ScreenSize;
+        use crate::app::state::{PlatformState, PlatformWindow};
+        use crate::net::live_commands::{LiveCommandMode, LiveCommandSession, StartupAgreement};
+        use crate::net::reliable::{LanConnectionConfig, LanConnections, RetryTiming};
+        use crate::net::udp::{LanUdpTransport, UdpBindConfig};
+        use crate::sim::house_state::HouseState;
+        use crate::sim::runtime::SimRuntime;
+        use crate::sim::scenario_session::ScenarioGameMode;
+        use crate::sim::world::Simulation;
+
+        let mut sim = Simulation::with_seed(11);
+        let [ann, bob] = ["Ann", "Bob"].map(|name| {
+            let id = sim.intern(name);
+            sim.houses_mut_for_test()
+                .register(HouseState::new(id, 0, None, true, 0, 10));
+            id
+        });
+        let sim_session = sim.session_mut_for_test();
+        sim_session.set_game_mode(ScenarioGameMode::Wol);
+        sim_session.set_current_house_for_test(Some(ann));
+
+        let mut sim_runtime = SimHost::without_drivers_for_test();
+        sim_runtime.install(Some(SimRuntime::from_simulation(sim)));
+
+        let profile: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
+            "tools/map_observation.command-bar.example.json",
+        ))
+        .unwrap();
+        let launch: crate::skirmish_launch::SkirmishLaunchSession =
+            serde_json::from_value(profile["launch"].clone()).unwrap();
+        let mut session = MatchSession::default();
+        session.enter_network(NetworkReturnContext::Wol);
+        session
+            .accept_network_setup(launch, false, Some(7), false)
+            .unwrap();
+        session
+            .admit_local_network_watcher(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 30_011))
+            .unwrap();
+
+        let bind = SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0);
+        let transport = LanUdpTransport::bind(
+            UdpBindConfig {
+                primary: bind,
+                alternate: bind,
+            },
+            LanConnections::new(
+                LanConnectionConfig::default(),
+                RetryTiming::LAN_GUEST_COMPLETED_GLOBAL,
+            ),
+        )
+        .unwrap();
+        let rate = NonZeroU32::new(1).unwrap();
+        let agreement =
+            StartupAgreement::new([(0, 0)], [0], 1, 10, 30, rate, 0, 0, "", "").unwrap();
+        let live =
+            LiveCommandSession::new(agreement, transport, 0, 1, rate, LiveCommandMode::Wol, None)
+                .unwrap();
+
+        let platform = PlatformState::new(
+            PlatformWindow::headless(PhysicalSize::new(1024, 768)),
+            false,
+            None,
+            ScreenSize {
+                width: 1024,
+                height: 768,
+            },
+            "test",
+            "test".into(),
+        );
+        let mut match_state = MatchState {
+            campaign_names: Default::default(),
+            session,
+            network_wait: Default::default(),
+            network_failure: None,
+            live_network: Some(live),
+            lan_service: None,
+            startup: Default::default(),
+            sim_runtime,
+            input: crate::app::input::state::MatchInputState::new(Default::default()),
+            messages: Default::default(),
+            match_presentation: MatchPresentationState::new(MatchPresentationInit {
+                high_terrain_lift: crate::render::locomotor_visual::HighTerrainLift::Native,
+                sidebar_layout_spec: Default::default(),
+                tooltips: Default::default(),
+                in_game_options: Default::default(),
+                target_lines: Default::default(),
+                digital_display_enabled: false,
+                show_placement_preview: false,
+                #[cfg(feature = "phobos")]
+                show_flash_on_selecting: false,
+                show_power_plant_enhancer_range: false,
+                show_weeds_counter: false,
+                type_select_use_ifv_mode: false,
+                superweapon_sidebar_required_significance: 0,
+                software_cursor: None,
+                ra2_shell_cursor: None,
+            }),
+            menus: Default::default(),
+            match_audio: Default::default(),
+            match_diagnostics: Default::default(),
+            network_quality: Default::default(),
+            #[cfg(feature = "telemetry-dashboard")]
+            telemetry_timing: Default::default(),
+            #[cfg(feature = "telemetry-dashboard")]
+            telemetry_history: Default::default(),
+            #[cfg(feature = "telemetry-dashboard")]
+            report_history: Default::default(),
+            #[cfg(feature = "telemetry-dashboard")]
+            telemetry_tick_rate: Default::default(),
+            map_meta: Default::default(),
+            control: MatchControlState::new(0),
+            scenario_outcome: None,
+            scenario_exit: None,
+            scenario_elapsed_clock: Default::default(),
+            ui_modules: None,
+            cheat_panel: Default::default(),
+            observer_stats: Default::default(),
+        };
+        let shell_rules = ShellRules::new(None);
+        let mut sfx_player = None;
+
+        super::install_watcher(
+            &platform,
+            &mut match_state,
+            RulesSource::MatchThenShell,
+            &shell_rules,
+            &mut sfx_player,
+        );
+
+        let session_view = |ms: &MatchState| {
+            let s = ms.sim_runtime.runtime().unwrap().simulation.session();
+            (
+                s.watcher_observes(),
+                s.current_house(),
+                ms.control.sandbox_full_visibility(),
+                ms.match_presentation.radar().has_radar(),
+            )
+        };
+        assert_eq!(session_view(&match_state), (true, Some(ann), true, true));
+
+        let press_tab = |ms: &mut MatchState, sfx: &mut Option<crate::audio::sfx::SfxPlayer>| {
+            assert!(crate::app::input_driver::watching_key(
+                &platform,
+                ms,
+                RulesSource::MatchThenShell,
+                &shell_rules,
+                sfx,
+                KeyCode::Tab,
+                true,
+                false,
+            ));
+            // Key repeat and release are consumed without advancing again.
+            assert!(crate::app::input_driver::watching_key(
+                &platform,
+                ms,
+                RulesSource::MatchThenShell,
+                &shell_rules,
+                sfx,
+                KeyCode::Tab,
+                true,
+                true,
+            ));
+            assert!(crate::app::input_driver::watching_key(
+                &platform,
+                ms,
+                RulesSource::MatchThenShell,
+                &shell_rules,
+                sfx,
+                KeyCode::Tab,
+                false,
+                false,
+            ));
+        };
+
+        press_tab(&mut match_state, &mut sfx_player);
+        assert_eq!(session_view(&match_state), (false, Some(ann), false, false));
+
+        press_tab(&mut match_state, &mut sfx_player);
+        assert_eq!(session_view(&match_state), (false, Some(bob), false, false));
+
+        press_tab(&mut match_state, &mut sfx_player);
+        assert_eq!(session_view(&match_state), (true, Some(bob), true, true));
+
+        press_tab(&mut match_state, &mut sfx_player);
+        assert_eq!(session_view(&match_state), (false, Some(ann), false, false));
     }
 }
