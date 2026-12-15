@@ -1304,8 +1304,8 @@ pub(crate) fn techno_target_facts<'a>(
     rules: &'a RuleSet,
     interner: &'a StringInterner,
 ) -> TargetFacts<'a> {
-    let cell = terrain.and_then(|grid| grid.cell(target.position.rx(), target.position.ry()));
-    let cell_land_type = cell
+    let cell_land_type = terrain
+        .and_then(|grid| grid.hot_cell_at(target.position.rx(), target.position.ry()))
         .map(|cell| cell.land_type)
         .unwrap_or(LandType::Clear.as_index());
     TargetFacts::Techno {

@@ -841,11 +841,15 @@ fn sampled_slope_change(
     on_bridge: bool,
     resolved_terrain: Option<&ResolvedTerrainGrid>,
 ) -> Option<u8> {
-    super::slope_transition::state_for_entity(entity)?;
-    let slope = resolved_terrain
-        .and_then(|terrain| terrain.cell(entity.position.rx(), entity.position.ry()))
-        .map(|cell| cell.slope_type)?;
-    super::slope_transition::process_entry_changes(entity, on_bridge, slope).then_some(slope)
+    let state = super::slope_transition::state_for_entity(entity)?;
+    let (_, slope) = resolved_terrain
+        .and_then(|terrain| terrain.ground_fields_at(entity.position.rx(), entity.position.ry()))?;
+    let changed = if on_bridge {
+        state.current_slope() != 0 || state.previous_slope() != 0
+    } else {
+        state.current_slope() != slope
+    };
+    changed.then_some(slope)
 }
 
 fn can_pure_cross_cell(

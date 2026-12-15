@@ -565,6 +565,10 @@ pub struct TriggerRuntime {
     /// Triggers Wasm extension modules made, with their bindings and queued
     /// records (RFC 0001 section 7). Empty without modules.
     module: ModuleTriggers,
+    /// Derived cache: `(trigger_types.len(), any_has_event_24)` so cell arrivals
+    /// skip scanning `map_tags` when no trigger definition listens for zone entry.
+    #[serde(skip)]
+    has_event24_cache: Option<(usize, bool)>,
     /// The empty stand-in of a presentation copy of the world
     /// ([`Self::detached`]). Debug builds refuse reads of it.
     #[serde(skip)]

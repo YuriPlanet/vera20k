@@ -1684,6 +1684,14 @@ impl ResolvedTerrainGrid {
         Some((hot.level, hot.slope_type))
     }
 
+    /// Dense 8-byte hot terrain record for allocated `(rx, ry)` without
+    /// touching the cold ~256-byte `ResolvedTerrainCell` record.
+    #[inline]
+    pub fn hot_cell_at(&self, rx: u16, ry: u16) -> Option<HotTerrainCell> {
+        let index = self.index(rx, ry)?;
+        self.cells.get_hot(index)
+    }
+
     /// Flush any direct non-shadowed cell mutations into the dense hot column.
     pub fn refresh_hot_cells(&mut self) {
         self.cells.refresh_hot();

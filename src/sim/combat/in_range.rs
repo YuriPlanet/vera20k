@@ -1284,7 +1284,7 @@ pub(crate) fn is_on_bridge_for_firing(
     let flags = |dx: i32, dy: i32| {
         let x = u16::try_from(i32::from(rx) + dx).ok()?;
         let y = u16::try_from(i32::from(ry) + dy).ok()?;
-        terrain.cell(x, y).map(|cell| cell.bridge_facts.raw_flags)
+        terrain.hot_cell_at(x, y).map(|cell| cell.raw_flags)
     };
     let Some(own) = flags(0, 0) else {
         return false;

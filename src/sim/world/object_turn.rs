@@ -2210,6 +2210,9 @@ impl Simulation {
             // deterministic deferred world commit; then fused Phase 2 post-move
             // & Phase 3 post-turn parallel compute + deterministic commits.
             if walked.is_ok() && !candidates.is_empty() {
+                if let Some(terrain) = self.map.resolved_terrain.as_mut() {
+                    terrain.refresh_hot_cells();
+                }
                 let (admitted, ended) = match self.run_movement_phase(
                     candidates,
                     &dummy,
@@ -2242,6 +2245,9 @@ impl Simulation {
                 // followed by deterministic post-move commits, pure Phase 3
                 // commits, Gattling tails, and serial deferred shooters.
                 if walked.is_ok() {
+                    if let Some(terrain) = self.map.resolved_terrain.as_mut() {
+                        terrain.refresh_hot_cells();
+                    }
                     let deferred_post = self.prepare_combat_phase(
                         candidates, &admitted, &ended, &dummy, rules, &mut object_ctx,
                     );

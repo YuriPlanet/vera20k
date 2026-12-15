@@ -556,7 +556,9 @@ impl Simulation {
                 id,
                 registry,
             );
-            self.apply_call_follow_ups(rules, effects);
+            if !self.substrate.call_follow_ups.is_empty() {
+                self.apply_call_follow_ups(rules, effects);
+            }
         }
         if !track_survives(&self.substrate.entities, id) {
             return;
@@ -578,7 +580,9 @@ impl Simulation {
                     rules,
                 )
             {
-                self.apply_call_follow_ups(rules, effects);
+                if !self.substrate.call_follow_ups.is_empty() {
+                    self.apply_call_follow_ups(rules, effects);
+                }
                 return;
             }
             // 0x00739F21..0x00739F59 come first: a `PoweredUnit=` type whose
@@ -592,7 +596,9 @@ impl Simulation {
                 id,
                 rules,
             );
-            self.apply_call_follow_ups(rules, effects);
+            if !self.substrate.call_follow_ups.is_empty() {
+                self.apply_call_follow_ups(rules, effects);
+            }
             //739F7D..73A234: Eaten consumes the unit before docking, boarding
             //and the Foot sight/mission tail.
             if self.foot_per_cell_eaten(id, rules, registry, effects) {
@@ -2564,7 +2570,9 @@ impl Simulation {
             rules,
             registry,
         );
-        self.apply_call_follow_ups(rules, &mut FrameEffects::default());
+        if !self.substrate.call_follow_ups.is_empty() {
+            self.apply_call_follow_ups(rules, &mut FrameEffects::default());
+        }
         //4D8657..4D868D compares the two coarse threat buckets and migrates
         //the cached contribution BEFORE4D870E replaces retained Foot+55C.
         spatial_threat_at_per_cell(
@@ -2584,46 +2592,57 @@ impl Simulation {
             &mut self.map.overlay_grid,
             id,
         );
-        crate::sim::world::techno_ai_cloak::uncloak_on_sensor_neighbour_after_cell_entry(
-            self.playfield_bounds(),
-            &mut self.substrate,
-            &self.interner,
-            &self.house_alliances,
-            &mut self.sound_events,
-            self.map.resolved_terrain.as_ref(),
-            self.session.binary_frame(),
-            id,
-            rules,
-        );
-        per_cell_range_stop(
-            self.playfield_bounds(),
-            self.playfield_size_height(),
-            self.object_placement_scope_depth(),
-            &mut self.substrate,
-            &mut self.interner,
-            &self.terrain_objects,
-            &self.session,
-            &self.debug_tools,
-            &mut self.scenario_rng,
-            &self.fog,
-            &self.house_alliances,
-            &mut self.lifecycle_test_events,
-            &mut self.sound_events,
-            &*self.team_script_vm,
-            &self.houses,
-            self.map.zone_grid.as_ref(),
-            &self.map.path_grid,
-            &self.map.resolved_terrain,
-            &self.map.shared_cell_dummy,
-            self.map.overlay_grid.as_ref(),
-            &self.ares_firestorm,
-            &self.ares_tunnels,
-            &self.trigger_runtime,
-            id,
-            rules,
-            registry,
-        );
-        self.apply_call_follow_ups(rules, effects);
+        if self
+            .substrate
+            .entities
+            .get(id)
+            .is_some_and(|e| e.cloak().is_some_and(|c| c.is_fully_cloaked()))
+        {
+            crate::sim::world::techno_ai_cloak::uncloak_on_sensor_neighbour_after_cell_entry(
+                self.playfield_bounds(),
+                &mut self.substrate,
+                &self.interner,
+                &self.house_alliances,
+                &mut self.sound_events,
+                self.map.resolved_terrain.as_ref(),
+                self.session.binary_frame(),
+                id,
+                rules,
+            );
+        }
+        if self.substrate.entities.attack_target_of(id).is_some() {
+            per_cell_range_stop(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &self.debug_tools,
+                &mut self.scenario_rng,
+                &self.fog,
+                &self.house_alliances,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &*self.team_script_vm,
+                &self.houses,
+                self.map.zone_grid.as_ref(),
+                &self.map.path_grid,
+                &self.map.resolved_terrain,
+                &self.map.shared_cell_dummy,
+                self.map.overlay_grid.as_ref(),
+                &self.ares_firestorm,
+                &self.ares_tunnels,
+                &self.trigger_runtime,
+                id,
+                rules,
+                registry,
+            );
+            if !self.substrate.call_follow_ups.is_empty() {
+                self.apply_call_follow_ups(rules, effects);
+            }
+        }
         self.dispatch_foot_cell_tag_events(
             id,
             crate::sim::world::UninitContext::new(rules).with_effects(effects),
@@ -2728,29 +2747,37 @@ impl Simulation {
         }
         // 0x004D8DA7..0x004D8DF5: another house's object arriving over the
         // player's shroud leaves the selection.
-        deselect_over_player_shroud(
-            &mut self.substrate.entities,
-            &self.session,
-            &self.fog,
-            &mut self.lifecycle_outputs,
-            self.map.resolved_terrain.as_ref(),
-            id,
-            |_, session, _, _, _, owner| house_is_human_player(session, &self.houses, owner),
-        );
-        // `0x006F5090`'s head lets a held Temporal target go, then caches the
-        // Cell of its GetCoords (`0x006F50B9..0x006F50F6`) for the tail.
-        Self::temporal_release_if_warping(
-            &mut self.substrate,
-            &mut self.houses,
-            &mut self.power_states,
-            id,
-            rules.ares_form(),
-        );
-        let cell = self
+        let (is_selected, has_temporal, cell) = self
             .substrate
             .entities
             .get(id)
-            .map(|entity| (entity.position.rx(), entity.position.ry()));
+            .map_or((false, false, None), |e| {
+                (
+                    e.seldom.selection.is_selected(),
+                    e.temporal.is_stored(),
+                    Some((e.position.rx(), e.position.ry())),
+                )
+            });
+        if is_selected {
+            deselect_over_player_shroud(
+                &mut self.substrate.entities,
+                &self.session,
+                &self.fog,
+                &mut self.lifecycle_outputs,
+                self.map.resolved_terrain.as_ref(),
+                id,
+                |_, session, _, _, _, owner| house_is_human_player(session, &self.houses, owner),
+            );
+        }
+        if has_temporal {
+            Self::temporal_release_if_warping(
+                &mut self.substrate,
+                &mut self.houses,
+                &mut self.power_states,
+                id,
+                rules.ares_form(),
+            );
+        }
         //6F50FA calls the existing cloak/sensor owner before Tag34: its
         //Deselect arm is live, its cloak-field arm dormant without a
         //CloakGenerator field.
@@ -2764,7 +2791,9 @@ impl Simulation {
             id,
             registry,
         );
-        self.apply_call_follow_ups(rules, effects);
+        if !self.substrate.call_follow_ups.is_empty() {
+            self.apply_call_follow_ups(rules, effects);
+        }
         //6F5100..6F5115: attached Tag, actor=this, zero cell/source. This
         //follows earlier cell/line callbacks and precedes playfield promotion.
         self.dispatch_object_tag_event(
@@ -2795,9 +2824,7 @@ impl Simulation {
                 cell,
                 UninitContext::new(rules).with_effects(effects),
             );
-            if reason == PerCellReason::Arrival {
-                // TS `TechnoClass::Per_Cell_Process` calls `Trigger_Veins` at
-                // its arrival tail, not on every in-cell callback.
+            if reason == PerCellReason::Arrival && rules.general.vein_attack.is_some() {
                 let mut vein_world = crate::sim::veinhole::VeinWorld {
                     placement_scope_depth: self.object_placement_scope.depth(),
                     substrate: &mut self.substrate,

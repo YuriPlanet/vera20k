@@ -2830,7 +2830,7 @@ fn phobos_is_in_air(
 
 fn phobos_cell_is_water(ctx: &ScanContext<'_>, candidate: &GameEntity) -> bool {
     ctx.terrain
-        .and_then(|terrain| terrain.cell(candidate.position.rx(), candidate.position.ry()))
+        .and_then(|terrain| terrain.hot_cell_at(candidate.position.rx(), candidate.position.ry()))
         .is_some_and(|cell| {
             cell.land_type == crate::rules::terrain_rules::LandType::Water.as_index()
         })
@@ -4073,7 +4073,7 @@ fn evaluate_candidate(
     {
         let cell_land_type = candidate_cell_land_type.unwrap_or_else(|| {
             ctx.terrain
-                .and_then(|grid| grid.cell(candidate.position.rx(), candidate.position.ry()))
+                .and_then(|grid| grid.hot_cell_at(candidate.position.rx(), candidate.position.ry()))
                 .map_or(
                     crate::rules::terrain_rules::LandType::Clear.as_index(),
                     |cell| cell.land_type,

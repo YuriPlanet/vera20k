@@ -600,6 +600,22 @@ impl Simulation {
         let Some(terrain) = context.terrain().or(self.map.resolved_terrain.as_ref()) else {
             return;
         };
+        let trigger_count = self.trigger_runtime.definitions.trigger_types.len();
+        let has_event24 = match self.trigger_runtime.has_event24_cache {
+            Some((len, has)) if len == trigger_count => has,
+            _ => {
+                let has = self.trigger_runtime.definitions.any_trigger_has_event(24);
+                self.trigger_runtime.has_event24_cache = Some((trigger_count, has));
+                has
+            }
+        };
+        if self.trigger_runtime.cell_tags.is_empty()
+            && !has_event24
+            && terrain.native_fixed_cell_index(cell.0, cell.1).is_some()
+        {
+            self.trigger_runtime.map_cursor = self.trigger_runtime.map_tags.len() as i32;
+            return;
+        }
         let mut identity = NativeCellQuery::canonical(terrain).lookup(cell);
         let direct_tag = (terrain.native_cell_flags(identity) & 0x500 == 0 || status.on_bridge())
             .then(|| self.trigger_runtime.cell_tags.get(&identity).copied())
@@ -737,6 +753,10 @@ impl Simulation {
         // A83DBC cursor. Actions may detach a tag, destroy one (adjusting this
         // cursor), or enter another cell synchronously. Neither a snapshot of
         // the vector nor a local index preserves those callbacks' behavior.
+        if !has_event24 {
+            self.trigger_runtime.map_cursor = self.trigger_runtime.map_tags.len() as i32;
+            return;
+        }
         self.trigger_runtime.map_cursor = 0;
         while let Some(&tag) = self
             .trigger_runtime
