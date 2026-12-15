@@ -84,6 +84,24 @@ pub(crate) use vera20k_sim_world::sim::authority_tokens::{
     AirMembershipAuthority, AnimHolderAuthority, OwnerChangeAuthority, UnreadNamesAuthority,
 };
 
+/// Slot bucket shift for parallel Phase 1 steady-foot clock commits.
+/// Fixed size independent of worker thread count so execution is deterministic.
+pub(crate) const CLOCK_BUCKET_SHIFT: usize = 10;
+pub(crate) const CLOCK_BUCKET_SIZE: usize = 1 << CLOCK_BUCKET_SHIFT;
+
+/// Compact per-slot work item for [`EntityStore::apply_parallel_clocks`].
+#[derive(Clone, Copy)]
+pub(crate) struct ParallelClockEntry {
+    pub(crate) slot: EntitySlot,
+    pub(crate) logic_idx: u32,
+    pub(crate) flags: u8,
+}
+
+impl ParallelClockEntry {
+    pub(crate) const FLAG_ADVANCE_STAGE: u8 = 1 << 0;
+    pub(crate) const FLAG_TARGET_CHECK_COUNTED: u8 = 1 << 1;
+}
+
 /// Container for all game entities, keyed by stable_id.
 ///
 /// All iteration methods return entities in ascending stable_id order, which
@@ -3781,6 +3799,105 @@ impl EntityStore {
             cell.wake_quiet_keep_written();
             self.cols.hot.stage_mut(idx).advance(now);
         }
+    }
+
+    /// Number of allocated dense entity slots (including removed tombstones).
+    #[inline]
+    pub(crate) fn slot_len(&self) -> usize {
+        self.cols.ids.len()
+    }
+
+    /// Apply counter-only Phase 1 steady-foot clock commits in parallel over
+    /// disjoint [`CLOCK_BUCKET_SIZE`] slot ranges of `sleep` and `hot.aux`.
+    ///
+    /// Returns `(steady_applied, target_checks_applied, rejected_logic_indices)`
+    /// where `rejected_logic_indices` (sorted ascending) holds any entry whose
+    /// slot generation/id or `STEADY` mark no longer matched, so the caller can
+    /// fall back to the serial Phase 1 walk for it.
+    pub(crate) fn apply_parallel_clocks(
+        &mut self,
+        buckets: &[Vec<ParallelClockEntry>],
+        initial_logic: &[u64],
+        stage_now: i32,
+    ) -> (u64, u64, Vec<usize>) {
+        let ids = self.cols.ids.as_slice();
+        let gens = self.cols.generations.as_slice();
+        let mut work: Vec<(
+            usize,
+            &[u64],
+            &[Option<NonZeroU32>],
+            &mut [SleepCell],
+            &mut [components::HotAux],
+            &[ParallelClockEntry],
+            u64,
+            u64,
+            Vec<usize>,
+        )> = ids
+            .chunks(CLOCK_BUCKET_SIZE)
+            .zip(gens.chunks(CLOCK_BUCKET_SIZE))
+            .zip(self.cols.sleep.chunks_mut(CLOCK_BUCKET_SIZE))
+            .zip(self.cols.hot.aux_mut_slice().chunks_mut(CLOCK_BUCKET_SIZE))
+            .zip(buckets.iter())
+            .enumerate()
+            .filter_map(|(b, ((((id_c, gen_c), sleep_c), aux_c), entries))| {
+                (!entries.is_empty()).then_some((
+                    b << CLOCK_BUCKET_SHIFT,
+                    id_c,
+                    gen_c,
+                    sleep_c,
+                    aux_c,
+                    entries.as_slice(),
+                    0u64,
+                    0u64,
+                    Vec::new(),
+                ))
+            })
+            .collect();
+
+        crate::sim::parallel::for_each_mut(
+            &mut work,
+            |(base, id_c, gen_c, sleep_c, aux_c, entries, steady_out, checks_out, rejected)| {
+                let base_slot = *base;
+                let mut steady = 0u64;
+                let mut checks = 0u64;
+                for entry in *entries {
+                    let local = entry.slot.index() - base_slot;
+                    let logic_idx = entry.logic_idx as usize;
+                    if gen_c[local] != Some(entry.slot.generation())
+                        || id_c[local] != initial_logic[logic_idx]
+                        || (sleep_c[local].marks & STEADY) == 0
+                    {
+                        rejected.push(logic_idx);
+                        continue;
+                    }
+                    let cell = &mut sleep_c[local];
+                    cell.owed = cell.owed.wrapping_add(1);
+                    if entry.flags & ParallelClockEntry::FLAG_ADVANCE_STAGE != 0 {
+                        cell.wake_quiet_keep_written();
+                        aux_c[local].stage_mut().advance(stage_now);
+                    }
+                    steady += 1;
+                    checks += u64::from(
+                        (entry.flags & ParallelClockEntry::FLAG_TARGET_CHECK_COUNTED) != 0,
+                    );
+                }
+                *steady_out = steady;
+                *checks_out = checks;
+            },
+        );
+
+        let mut total_steady = 0u64;
+        let mut total_checks = 0u64;
+        let mut rejected_all = Vec::new();
+        for (_, _, _, _, _, _, steady, checks, rejected) in work {
+            total_steady += steady;
+            total_checks += checks;
+            rejected_all.extend(rejected);
+        }
+        if !rejected_all.is_empty() {
+            rejected_all.sort_unstable();
+        }
+        (total_steady, total_checks, rejected_all)
     }
 
     /// Keep a building's relight light at `frame` for the draw

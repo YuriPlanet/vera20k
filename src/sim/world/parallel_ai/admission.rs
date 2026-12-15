@@ -11,6 +11,7 @@ use super::{
     BTreeSet, BombList, EntitySlot, EntityStore, IdleSleep, MoveCandidate, Phase1WorldInvalidation,
     PreMovePlan, SharedCellDummy, SteadyHandler,
 };
+use crate::sim::entity_store::{CLOCK_BUCKET_SHIFT, CLOCK_BUCKET_SIZE, ParallelClockEntry};
 use crate::sim::world::techno_ai::{AdmissionScan, ScanAnswer};
 
 const WIDTH: usize = 128;
@@ -249,6 +250,7 @@ impl Batch {
         }
     }
 
+    #[cfg(test)]
     pub(in crate::sim::world) fn ordered(&self) -> impl Iterator<Item = Visit<'_>> {
         self.0.iter().flat_map(|page| {
             page.order.iter().map(|entry| match *entry {
@@ -256,6 +258,170 @@ impl Batch {
                 Entry::Exception(i) => Visit::Full(&page.exceptions[usize::from(i)].1),
             })
         })
+    }
+
+    /// Partition all counter-only `Entry::Clock` entries into fixed-width slot
+    /// buckets for parallel column updates and record their `MoveCandidate`s in
+    /// ascending `initial_logic` order. Clocks carrying a bomb, pending voice, or
+    /// out-of-range slot are routed to `serial_fallbacks` instead.
+    pub(in crate::sim::world) fn collect_parallel_clocks(
+        &self,
+        ids: &[u64],
+        slot_len: usize,
+        bombs: &BombList,
+        voices: &BTreeSet<u64>,
+        buckets: &mut Vec<Vec<ParallelClockEntry>>,
+        clock_candidates: &mut Vec<(u32, MoveCandidate)>,
+        serial_fallbacks: &mut Vec<usize>,
+    ) {
+        let num_buckets = slot_len.div_ceil(CLOCK_BUCKET_SIZE);
+        if buckets.len() < num_buckets {
+            buckets.resize_with(num_buckets, Vec::new);
+        }
+        for bucket in buckets.iter_mut() {
+            bucket.clear();
+        }
+        let has_bombs = !bombs.records().is_empty();
+        let has_voices = !voices.is_empty();
+        for (page_idx, page) in self.0.iter().enumerate() {
+            let base = page_idx * WIDTH;
+            for (offset, entry) in page.order.iter().enumerate() {
+                let Entry::Clock(clock) = *entry else {
+                    continue;
+                };
+                let idx = base + offset;
+                let id = ids[idx];
+                let slot_idx = clock.slot.index();
+                if slot_idx >= slot_len
+                    || (has_bombs && bombs.has_bomb(id))
+                    || (has_voices && voices.contains(&id))
+                {
+                    serial_fallbacks.push(idx);
+                    continue;
+                }
+                let mut flags = 0u8;
+                if clock.advance_stage {
+                    flags |= ParallelClockEntry::FLAG_ADVANCE_STAGE;
+                }
+                if clock.target_check_counted {
+                    flags |= ParallelClockEntry::FLAG_TARGET_CHECK_COUNTED;
+                }
+                buckets[slot_idx >> CLOCK_BUCKET_SHIFT].push(ParallelClockEntry {
+                    slot: clock.slot,
+                    logic_idx: idx as u32,
+                    flags,
+                });
+                clock_candidates.push((
+                    idx as u32,
+                    MoveCandidate {
+                        id,
+                        slot: clock.slot,
+                        entered_quiet: clock.entered_quiet,
+                        body_frame_before_process: clock.body_frame_before_process,
+                    },
+                ));
+            }
+        }
+    }
+
+    /// Route every `Entry::Clock` into `serial_fallbacks` (used when an active
+    /// Ares firestorm requires per-entity environmental validation in order).
+    pub(in crate::sim::world) fn collect_all_clocks_as_fallbacks(
+        &self,
+        serial_fallbacks: &mut Vec<usize>,
+    ) {
+        for (page_idx, page) in self.0.iter().enumerate() {
+            let base = page_idx * WIDTH;
+            for (offset, entry) in page.order.iter().enumerate() {
+                if matches!(*entry, Entry::Clock(_)) {
+                    serial_fallbacks.push(base + offset);
+                }
+            }
+        }
+    }
+
+    #[inline]
+    pub(in crate::sim::world) fn clock_at(&self, index: usize) -> Option<Clock> {
+        let page = self.0.get(index / WIDTH)?;
+        match *page.order.get(index % WIDTH)? {
+            Entry::Clock(clock) => Some(clock),
+            Entry::Exception(_) => None,
+        }
+    }
+
+    /// Iterate only non-`NonEntity` exceptions merged with any sorted
+    /// `extra_clocks` (fallback/rejected clock indices) in ascending
+    /// `initial_logic` index order.
+    pub(in crate::sim::world) fn serial_visits<'a>(
+        &'a self,
+        extra_clocks: &'a [usize],
+    ) -> SerialVisits<'a> {
+        SerialVisits {
+            batch: self,
+            page_idx: 0,
+            exc_idx: 0,
+            extra_clocks,
+            extra_pos: 0,
+        }
+    }
+}
+
+pub(in crate::sim::world) struct SerialVisits<'a> {
+    batch: &'a Batch,
+    page_idx: usize,
+    exc_idx: usize,
+    extra_clocks: &'a [usize],
+    extra_pos: usize,
+}
+
+impl<'a> SerialVisits<'a> {
+    #[inline]
+    fn peek_exception(&mut self) -> Option<(usize, &'a PreMovePlan)> {
+        while let Some(page) = self.batch.0.get(self.page_idx) {
+            while let Some(&(offset, ref plan)) = page.exceptions.get(self.exc_idx) {
+                if matches!(plan, PreMovePlan::NonEntity) {
+                    self.exc_idx += 1;
+                    continue;
+                }
+                return Some((self.page_idx * WIDTH + usize::from(offset), plan));
+            }
+            self.page_idx += 1;
+            self.exc_idx = 0;
+        }
+        None
+    }
+}
+
+impl<'a> Iterator for SerialVisits<'a> {
+    type Item = (usize, Visit<'a>);
+
+    #[inline]
+    fn next(&mut self) -> Option<Self::Item> {
+        let next_exc = self.peek_exception();
+        let next_extra = self.extra_clocks.get(self.extra_pos).copied();
+        match (next_exc, next_extra) {
+            (Some((exc_i, _plan)), Some(clk_i)) if clk_i < exc_i => {
+                self.extra_pos += 1;
+                let clock = self
+                    .batch
+                    .clock_at(clk_i)
+                    .expect("serial fallback index must refer to a Clock entry");
+                Some((clk_i, Visit::Clock(clock)))
+            }
+            (Some((exc_i, plan)), _) => {
+                self.exc_idx += 1;
+                Some((exc_i, Visit::Full(plan)))
+            }
+            (None, Some(clk_i)) => {
+                self.extra_pos += 1;
+                let clock = self
+                    .batch
+                    .clock_at(clk_i)
+                    .expect("serial fallback index must refer to a Clock entry");
+                Some((clk_i, Visit::Clock(clock)))
+            }
+            (None, None) => None,
+        }
     }
 }
 

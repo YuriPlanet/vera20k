@@ -92,6 +92,10 @@ pub struct PassScratch {
     non_entities: Vec<usize>,
     deferred_phase1: Vec<usize>,
     candidates: Vec<movement::parallel_pass::MoveCandidate>,
+    clock_buckets: Vec<Vec<crate::sim::entity_store::ParallelClockEntry>>,
+    clock_candidates: Vec<(u32, movement::parallel_pass::MoveCandidate)>,
+    serial_clock_fallbacks: Vec<usize>,
+    exception_candidates: Vec<(u32, movement::parallel_pass::MoveCandidate)>,
     bullet_ids: Vec<u64>,
     anim_ids: Vec<u64>,
     other_non_entities: Vec<u64>,
@@ -109,6 +113,12 @@ impl PassScratch {
         self.non_entities.clear();
         self.deferred_phase1.clear();
         self.candidates.clear();
+        for bucket in &mut self.clock_buckets {
+            bucket.clear();
+        }
+        self.clock_candidates.clear();
+        self.serial_clock_fallbacks.clear();
+        self.exception_candidates.clear();
         self.bullet_ids.clear();
         self.anim_ids.clear();
         self.other_non_entities.clear();
@@ -1917,32 +1927,62 @@ impl Simulation {
                 deferred_phase1,
             );
             let candidates = &mut scratch.candidates;
+            let clock_buckets = &mut scratch.clock_buckets;
+            let clock_candidates = &mut scratch.clock_candidates;
+            let serial_clock_fallbacks = &mut scratch.serial_clock_fallbacks;
+            let exception_candidates = &mut scratch.exception_candidates;
             #[cfg(feature = "debug-tools")]
             let mut debug_before_list: Vec<
                 Option<crate::sim::debug_event_log::DebugObservation>,
             > = Vec::new();
+            #[cfg(feature = "debug-tools")]
+            let mut exception_debug_before: Vec<
+                Option<crate::sim::debug_event_log::DebugObservation>,
+            > = Vec::new();
             {
-                // Every object takes its turn at its own place in Logic order:
-                // a deferred one its visit, a planned one its commit, or the
-                // visit when something woke it since. A count then comes where
-                // the visit it stands for would, with the world work a
-                // building's visit ends with, so idle sleep changes no result
-                // (`world::idle_sleep`). The work still pending runs after the
-                // walk.
+                // Apply counter-only steady-foot Clock commits in parallel over
+                // fixed-width slot buckets before the serial exception walk so
+                // the main thread only visits deferred turns and exceptions.
                 let binary_frame = self.session.binary_frame();
                 let house_heal_due = super::techno_ai::house_heal_frame(binary_frame, rules);
                 let phobos_rules = rules.phobos();
                 if self.scan_batch.is_none() || self.map.resolved_terrain.is_none() {
                     self.substrate.entities.begin_pass();
                 }
+                let firestorm_active = rules.ares() && self.ares_firestorm.any_active();
+                let mut parallel_clocks_rejected: Vec<usize> = Vec::new();
+                if firestorm_active {
+                    pre_plans.collect_all_clocks_as_fallbacks(serial_clock_fallbacks);
+                } else {
+                    pre_plans.collect_parallel_clocks(
+                        initial_logic,
+                        self.substrate.entities.slot_len(),
+                        &self.bombs,
+                        &self.unit_voice_visit_interest,
+                        clock_buckets,
+                        clock_candidates,
+                        serial_clock_fallbacks,
+                    );
+                    let (steady_added, checks_added, rejected) = self
+                        .substrate
+                        .entities
+                        .apply_parallel_clocks(clock_buckets, initial_logic, binary_frame as i32);
+                    self.idle_sleep.steady += steady_added;
+                    self.idle_sleep.steady_target_checks += checks_added;
+                    if !rejected.is_empty() {
+                        serial_clock_fallbacks.extend_from_slice(&rejected);
+                        serial_clock_fallbacks.sort_unstable();
+                        serial_clock_fallbacks.dedup();
+                        parallel_clocks_rejected = rejected;
+                    }
+                }
                 let mut deferred_turn = 0usize;
                 // Only a world visit or a building commit can change these
                 // dependencies. Local clocks and scan claims cannot.
                 let mut changes = None;
-                for (idx, (&stable_id, visit)) in
-                    initial_logic.iter().zip(pre_plans.ordered()).enumerate()
-                {
+                for (idx, visit) in pre_plans.serial_visits(serial_clock_fallbacks) {
                     use super::parallel_ai::{PreMovePlan, Visit};
+                    let stable_id = initial_logic[idx];
                     if matches!(visit, Visit::Full(PreMovePlan::NonEntity)) {
                         continue;
                     }
@@ -1999,9 +2039,9 @@ impl Simulation {
                             stable_id,
                         )
                     {
-                        candidates.push(candidate);
+                        exception_candidates.push((idx as u32, candidate));
                         #[cfg(feature = "debug-tools")]
-                        debug_before_list.push(None);
+                        exception_debug_before.push(None);
                         continue;
                     }
                     let plan = visit.expand();
@@ -2039,9 +2079,9 @@ impl Simulation {
                                             slot,
                                         )
                                     {
-                                        candidates.push(candidate);
+                                        exception_candidates.push((idx as u32, candidate));
                                         #[cfg(feature = "debug-tools")]
-                                        debug_before_list.push(None);
+                                        exception_debug_before.push(None);
                                     }
                                 } else {
                                     // A building's visit is its whole turn, and
@@ -2152,9 +2192,9 @@ impl Simulation {
                                         &mut object_ctx.effects,
                                     );
                                 }
-                                candidates.push(candidate);
+                                exception_candidates.push((idx as u32, candidate));
                                 #[cfg(feature = "debug-tools")]
-                                debug_before_list.push(None);
+                                exception_debug_before.push(None);
                                 continue;
                             }
                         }
@@ -2177,9 +2217,9 @@ impl Simulation {
                     leave_turn_stream(&mut self.scenario_rng, self.turn_streams, stable_id);
                     match visited {
                         Ok(Some(suspended)) => {
-                            candidates.push(suspended.candidate);
+                            exception_candidates.push((idx as u32, suspended.candidate));
                             #[cfg(feature = "debug-tools")]
-                            debug_before_list.push(suspended.debug_before);
+                            exception_debug_before.push(suspended.debug_before);
                         }
                         Ok(None) => {}
                         Err(error) => {
@@ -2201,6 +2241,63 @@ impl Simulation {
                         let receipt = self.commit_no_fire(rules, &mut object_ctx.effects);
                         outcome.bridge_state_changed |= receipt.bridge_state_changed;
                         outcome.destroyed_structure |= receipt.structure_destroyed;
+                    }
+                    // Merge parallel Clock candidates and serial exception
+                    // candidates back into ascending Logic index order,
+                    // dropping any Clock candidate rejected pre-walk or removed
+                    // from Logic during the walk.
+                    let logic_removed = self.substrate.logic.removals() != logic_removals_before;
+                    candidates.reserve(clock_candidates.len() + exception_candidates.len());
+                    let mut ci = 0usize;
+                    let mut ei = 0usize;
+                    let mut rej_pos = 0usize;
+                    while ci < clock_candidates.len() || ei < exception_candidates.len() {
+                        let take_clock = match (
+                            clock_candidates.get(ci),
+                            exception_candidates.get(ei),
+                        ) {
+                            (Some(&(c_idx, _)), Some(&(e_idx, _))) => c_idx < e_idx,
+                            (Some(_), None) => true,
+                            (None, Some(_)) => false,
+                            (None, None) => break,
+                        };
+                        if take_clock {
+                            let (c_idx, cand) = clock_candidates[ci];
+                            ci += 1;
+                            let c_idx_usize = c_idx as usize;
+                            while parallel_clocks_rejected
+                                .get(rej_pos)
+                                .is_some_and(|&r| r < c_idx_usize)
+                            {
+                                rej_pos += 1;
+                            }
+                            if parallel_clocks_rejected.get(rej_pos) == Some(&c_idx_usize) {
+                                rej_pos += 1;
+                                continue;
+                            }
+                            if logic_removed
+                                && (!self.substrate.logic.survives_at(
+                                    c_idx_usize,
+                                    cand.id,
+                                    initial_appended_mark,
+                                ) || self
+                                    .substrate
+                                    .entities
+                                    .resolve_slot(Some(cand.slot), cand.id)
+                                    .is_none())
+                            {
+                                continue;
+                            }
+                            candidates.push(cand);
+                            #[cfg(feature = "debug-tools")]
+                            debug_before_list.push(None);
+                        } else {
+                            let (_, cand) = exception_candidates[ei];
+                            candidates.push(cand);
+                            #[cfg(feature = "debug-tools")]
+                            debug_before_list.push(exception_debug_before[ei].take());
+                            ei += 1;
+                        }
                     }
                 }
             }

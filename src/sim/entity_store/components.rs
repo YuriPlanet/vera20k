@@ -577,6 +577,11 @@ impl HotAux {
     }
 
     #[inline]
+    pub(super) fn stage_mut(&mut self) -> &mut StageClass {
+        &mut self.stage
+    }
+
+    #[inline]
     pub(crate) const fn move_sound(self) -> MoveSoundState {
         self.move_sound
     }
@@ -936,6 +941,11 @@ impl HotComponents {
     #[inline]
     pub(super) fn stage_mut(&mut self, slot: usize) -> &mut StageClass {
         &mut self.aux[slot].stage
+    }
+
+    #[inline]
+    pub(super) fn aux_mut_slice(&mut self) -> &mut [HotAux] {
+        &mut self.aux
     }
 
     #[inline]
