@@ -1674,7 +1674,6 @@ pub(crate) struct PreparedShot {
     pub(crate) fire: super::fire_coord::FireCoordinate,
     pub(crate) launch_source: FireAtLaunchSource,
     pub(crate) base_damage: i32,
-    #[cfg(feature = "phobos")]
     pub(crate) phobos_firepower: crate::util::native_x87::NativeF64Bits,
     pub(crate) alternate_single_burst: bool,
     pub(crate) impact: ProjectileCoord,
@@ -1813,7 +1812,6 @@ pub(super) fn try_prepare_shot(
     );
     let base_damage =
         damage::attacker::fire_damage(weapon.damage, weapon.fire_damage_zeroed(), &damage_stages);
-    #[cfg(feature = "phobos")]
     let phobos_firepower = phobos_firepower_multiplier(&damage_stages);
     let weapon_record =
         combat_weapon::get_weapon_record(firer, obj, selected.index, entities, rules, interner);
@@ -1996,7 +1994,6 @@ pub(super) fn try_prepare_shot(
         fire,
         launch_source,
         base_damage,
-        #[cfg(feature = "phobos")]
         phobos_firepower,
         alternate_single_burst,
         impact,
@@ -3136,7 +3133,6 @@ pub(super) fn emit_admitted_fire(
         launch_source: FireAtLaunchSource,
         prism_support_count: i32,
         base_damage: i32,
-        #[cfg(feature = "phobos")]
         phobos_firepower: crate::util::native_x87::NativeF64Bits,
         alternate_single_burst: bool,
     }
@@ -3145,7 +3141,6 @@ pub(super) fn emit_admitted_fire(
         launch_source,
         prism_support_count,
         base_damage,
-        #[cfg(feature = "phobos")]
         phobos_firepower,
         alternate_single_burst,
     } = if let Some(prep) = prepared.as_deref() {
@@ -3154,7 +3149,6 @@ pub(super) fn emit_admitted_fire(
             launch_source: prep.launch_source,
             prism_support_count: 0,
             base_damage: prep.base_damage,
-            #[cfg(feature = "phobos")]
             phobos_firepower: prep.phobos_firepower,
             alternate_single_burst: prep.alternate_single_burst,
         }
@@ -3216,7 +3210,6 @@ pub(super) fn emit_admitted_fire(
             weapon.fire_damage_zeroed(),
             &damage_stages,
         );
-        #[cfg(feature = "phobos")]
         let phobos_firepower = phobos_firepower_multiplier(&damage_stages);
         let alternate_single_burst = rules.alternates_single_burst_unit_sides()
             && snap.category == crate::map::entities::EntityCategory::Unit
@@ -3241,7 +3234,6 @@ pub(super) fn emit_admitted_fire(
             launch_source,
             prism_support_count,
             base_damage,
-            #[cfg(feature = "phobos")]
             phobos_firepower,
             alternate_single_burst,
         }
@@ -3641,8 +3633,11 @@ pub(super) fn emit_admitted_fire(
             } else {
                 payload
             };
-            #[cfg(feature = "phobos")]
-            let payload = payload.with_firepower_multiplier(phobos_firepower);
+            let payload = if rules.phobos() {
+                payload.with_firepower_multiplier(phobos_firepower)
+            } else {
+                payload
+            };
             let bullet = super::FiredBullet {
                 native_unique_id,
                 source_id: snap.stable_id,

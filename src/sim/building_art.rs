@@ -134,6 +134,12 @@ pub struct BuildingArt {
     /// world hash. A load starts from the idle block again.
     #[serde(skip)]
     turret_anim: TurretAnimState,
+    /// Presentation-only slot-9 turret animation frame computed by
+    /// `TurretAnimState::frame` when Phobos is active. Kept separate from
+    /// `AnimRuntime.current_frame` (which stays on the deterministic facing
+    /// frame) so save/load never diverges `Simulation::state_hash()`.
+    #[serde(skip)]
+    turret_anim_draw_frame: Option<i32>,
     /// Ares BuildingExt `FreeUnits_Done` (`+0xC`): a Place has reached the
     /// free-unit block (BuildingClass_Place_SkipFreeUnits, `10036860`).
     #[serde(default)]
@@ -302,6 +308,12 @@ impl BuildingArt {
 
     pub fn factory_unload_roof(&self) -> Option<bool> {
         self.factory_unload_roof
+    }
+
+    /// Presentation-only Phobos slot-9 turret frame, if computed on the last
+    /// animation step.
+    pub fn turret_anim_draw_frame(&self) -> Option<i32> {
+        self.turret_anim_draw_frame
     }
 
     /// PowerDown451690's turret branch writes Building+5FC = -1 (4516EE).
@@ -494,6 +506,7 @@ impl Default for BuildingArt {
             actually_placed: false,
             factory_unload_roof: None,
             turret_anim: TurretAnimState::default(),
+            turret_anim_draw_frame: None,
             free_units_done: false,
             tint_sample: None,
         }
@@ -2030,19 +2043,19 @@ pub(crate) fn aim_building_turret_anim(
         crate::util::direction_tables::DRAGON_FRAME_TABLE
             [usize::from(crate::util::direction_tables::step32_from_facing16(facing))],
     );
-    let frame = if phobos {
-        let Some(entity) = entities.get_mut(id) else {
-            return;
-        };
-        entity
-            .building_art
-            .turret_anim
-            .frame(shape_facing, low_power, object)
-    } else {
-        shape_facing
-    };
+    if phobos {
+        if let Some(entity) = entities.get_mut(id) {
+            let frame = entity
+                .building_art
+                .turret_anim
+                .frame(shape_facing, low_power, object);
+            entity.building_art.turret_anim_draw_frame = Some(frame);
+        }
+    } else if let Some(entity) = entities.get_mut(id) {
+        entity.building_art.turret_anim_draw_frame = None;
+    }
     if let Some(anim) = anims.get_mut(anim_id) {
-        anim.hold_at_frame(frame);
+        anim.hold_at_frame(shape_facing);
     }
 }
 
