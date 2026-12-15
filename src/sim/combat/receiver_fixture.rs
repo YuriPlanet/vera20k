@@ -779,6 +779,7 @@ pub fn emit_projectile_detonations(
                 rules,
                 overlay_registry,
                 detonations,
+                Vec::new(),
                 out,
                 &mut Vec::new(),
             )

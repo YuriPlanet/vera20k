@@ -97,6 +97,7 @@ pub struct PassScratch {
     serial_clock_fallbacks: Vec<usize>,
     exception_candidates: Vec<(u32, movement::parallel_pass::MoveCandidate)>,
     bullet_ids: Vec<u64>,
+    stepped_appended_bullets: Vec<u64>,
     anim_ids: Vec<u64>,
     other_non_entities: Vec<u64>,
 }
@@ -120,6 +121,7 @@ impl PassScratch {
         self.serial_clock_fallbacks.clear();
         self.exception_candidates.clear();
         self.bullet_ids.clear();
+        self.stepped_appended_bullets.clear();
         self.anim_ids.clear();
         self.other_non_entities.clear();
     }
@@ -2430,23 +2432,38 @@ impl Simulation {
                     }
                 }
 
-                // Phase 4a: parallel projectile flight & collision probe, then
-                // deterministic serial detonations/trailers/expirations.
+                // Phase 4a: batch initial projectiles plus newly-appended
+                // Phase 1-3 projectiles into one flight and read-only AoE pass,
+                // commit pure flights, then deterministically commit prepared
+                // detonations/expiries and deferred turns in active-object order.
+                let stepped_appended_bullets = &mut scratch.stepped_appended_bullets;
+                self.substrate.logic.collect_appended_projectiles(
+                    initial_appended_mark,
+                    initial_logic.len(),
+                    |id| self.projectiles.get(id).is_some(),
+                    bullet_ids,
+                    stepped_appended_bullets,
+                );
+                let phase4_appended_mark = self.substrate.logic.append_watermark();
+                let phase4_removals_before = self.substrate.logic.removals();
                 if !bullet_ids.is_empty() {
-                    let deferred_bullets = {
+                    let post_flight_bullets = {
                         let _area = crate::sim::frame_profile::area(
                             crate::sim::frame_profile::phase::BULLETS,
                         );
+                        let truce_harvesters =
+                            self.session.truce_harvester_types(rules, &self.interner);
                         let plans = {
                             let view = crate::sim::combat::parallel_bullets::ParallelBulletView {
                                 projectiles: &self.projectiles,
                                 entities: &self.substrate.entities,
                                 occupancy: &self.substrate.occupancy,
-                                terrain_objects: self.terrain_objects.objects(),
+                                terrain_objects: &self.terrain_objects,
                                 interner: &self.interner,
                                 alliances: &self.house_alliances,
                                 terrain: self.map.resolved_terrain.as_ref(),
                                 overlays: self.map.overlay_grid.as_ref(),
+                                overlay_registry,
                                 ares_firestorm: &self.ares_firestorm,
                                 map_size: super::map_size_diamond(
                                     self.playfield_bounds(),
@@ -2458,35 +2475,91 @@ impl Simulation {
                                         &self.trigger_runtime,
                                         &self.ext_modules,
                                     ),
+                                rule_handles: self.resolved_rule_handles(),
+                                scenario_no_damage: self.session.no_damage(),
+                                harvester_immune: self.session.harvester_immune(),
+                                truce_harvesters: &truce_harvesters,
                                 rules,
                                 dummy: &dummy,
                             };
                             crate::sim::combat::parallel_bullets::compute_bullet_batch(
                                 &view,
-                                &bullet_ids,
+                                bullet_ids,
                             )
                         };
                         crate::sim::combat::parallel_bullets::apply_pure_bullet_batch(
                             &mut self.projectiles,
-                            &bullet_ids,
+                            bullet_ids,
                             plans,
                         )
                     };
-                    for stable_id in deferred_bullets {
-                        if self.substrate.logic.removals() != logic_removals_before
+                    let mut phase4_bridge_changed = false;
+                    for step in post_flight_bullets {
+                        let stable_id = step.id();
+                        if self.substrate.logic.removals() != phase4_removals_before
                             && !self
                                 .substrate
                                 .logic
                                 .first_append_number(stable_id)
-                                .is_some_and(|num| num < initial_appended_mark)
+                                .is_some_and(|num| num < phase4_appended_mark)
                         {
                             continue;
                         }
-                        if let Err(error) =
-                            visit_full_turn(self, stable_id, rules, &mut object_ctx, &mut outcome)
-                        {
-                            walked = Err(error);
-                            break;
+                        match step {
+                            crate::sim::combat::parallel_bullets::BulletPostFlight::Prepared(
+                                id,
+                                prepared,
+                            ) if !phase4_bridge_changed
+                                && !self.substrate.entities.contains(id)
+                                && self
+                                    .projectiles
+                                    .get(id)
+                                    .is_some_and(|stored| prepared.matches_stored(stored)) =>
+                            {
+                                #[cfg(any(test, feature = "test-support"))]
+                                let _draw_context = crate::sim::rng::observe_logic_object(id);
+                                enter_turn_stream(&mut self.scenario_rng, self.turn_streams, id);
+                                let ai = self.commit_prepared_logic_bullet(
+                                    id,
+                                    *prepared,
+                                    rules,
+                                    &mut object_ctx,
+                                );
+                                if has_world_follow_ups(
+                                    &self.substrate.anims,
+                                    &self.substrate.discovery_follow_ups,
+                                ) {
+                                    self.apply_world_follow_ups(rules, &mut object_ctx.effects);
+                                }
+                                phase4_bridge_changed |= ai.bridge_state_changed;
+                                outcome.bridge_state_changed |= ai.bridge_state_changed;
+                                outcome.destroyed_structure |= ai.destroyed_structure;
+                                outcome.ownership_changed |= ai.ownership_changed();
+                                leave_turn_stream(&mut self.scenario_rng, self.turn_streams, id);
+                            }
+                            crate::sim::combat::parallel_bullets::BulletPostFlight::Prepared(
+                                id,
+                                _,
+                            )
+                            | crate::sim::combat::parallel_bullets::BulletPostFlight::Deferred(
+                                id,
+                            ) => {
+                                let saved_bridge = outcome.bridge_state_changed;
+                                outcome.bridge_state_changed = false;
+                                let visit = visit_full_turn(
+                                    self,
+                                    id,
+                                    rules,
+                                    &mut object_ctx,
+                                    &mut outcome,
+                                );
+                                phase4_bridge_changed |= outcome.bridge_state_changed;
+                                outcome.bridge_state_changed |= saved_bridge;
+                                if let Err(error) = visit {
+                                    walked = Err(error);
+                                    break;
+                                }
+                            }
                         }
                     }
                 }
@@ -2653,10 +2726,24 @@ impl Simulation {
                 }
             }
             if walked.is_ok() {
+                let stepped_appended_bullets = &scratch.stepped_appended_bullets;
                 let mut cursor = initial_logic.len();
-                while let Some(stable_id) =
-                    self.substrate.logic.next_appended_at(&mut appended_mark, &mut cursor)
+                let mut stepped_pos = 0usize;
+                while let Some((stable_id, append_num)) = self
+                    .substrate
+                    .logic
+                    .next_appended_entry_at(&mut appended_mark, &mut cursor)
                 {
+                    while stepped_appended_bullets
+                        .get(stepped_pos)
+                        .is_some_and(|&skipped| skipped < append_num)
+                    {
+                        stepped_pos += 1;
+                    }
+                    if stepped_appended_bullets.get(stepped_pos) == Some(&append_num) {
+                        stepped_pos += 1;
+                        continue;
+                    }
                     if let Err(error) =
                         visit_full_turn(self, stable_id, rules, &mut object_ctx, &mut outcome)
                     {

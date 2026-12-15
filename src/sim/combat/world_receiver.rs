@@ -320,12 +320,9 @@ pub(crate) fn collect_area(
         &world.interner,
         rule_handles,
         origin.into(),
-        &combat_aoe::AoELayerContext {
+        &combat_aoe::AoEReadContext {
             occupancy: Some(&world.substrate.occupancy),
-            terrain: world.map.resolved_terrain.as_mut(),
-            overlay_grid: world.map.overlay_grid.as_mut(),
-            overlay_registry,
-            scenario_rng: Some(&mut world.scenario_rng),
+            terrain: world.map.resolved_terrain.as_ref(),
             air_impact,
             impact_z,
         },
@@ -455,12 +452,9 @@ pub(crate) fn collect_area(
         collector.capture_cell(
             &spread_cell,
             &world.substrate.entities,
-            &combat_aoe::AoELayerContext {
+            &combat_aoe::AoEReadContext {
                 occupancy: Some(&world.substrate.occupancy),
-                terrain: world.map.resolved_terrain.as_mut(),
-                overlay_grid: world.map.overlay_grid.as_mut(),
-                overlay_registry,
-                scenario_rng: Some(&mut world.scenario_rng),
+                terrain: world.map.resolved_terrain.as_ref(),
                 air_impact,
                 impact_z,
             },
@@ -471,12 +465,9 @@ pub(crate) fn collect_area(
     }
     collector.finish(
         &world.substrate.entities,
-        &combat_aoe::AoELayerContext {
+        &combat_aoe::AoEReadContext {
             occupancy: Some(&world.substrate.occupancy),
-            terrain: world.map.resolved_terrain.as_mut(),
-            overlay_grid: world.map.overlay_grid.as_mut(),
-            overlay_registry,
-            scenario_rng: Some(&mut world.scenario_rng),
+            terrain: world.map.resolved_terrain.as_ref(),
             air_impact,
             impact_z,
         },
@@ -575,6 +566,7 @@ pub(crate) fn apply_area_damage_in_run(
         warhead,
         affects_tiberium,
         origin,
+        None,
         run.effects(),
     );
     let mut effects = DeathEffects::default();
@@ -663,6 +655,9 @@ struct AreaAtImpact<'r> {
 
 /// The shared first half of Apply_area_damage489280: wall routing and
 /// receiver collection, including the air query at the exact impact.
+/// `prepared` holds receivers a worker gathered ahead for this detonation;
+/// they replace the collection only while it would still change nothing on
+/// the map and every input it was gathered for still matches.
 fn collect_area_at<'r>(
     world: &mut Simulation,
     rules: &RuleSet,
@@ -672,6 +667,7 @@ fn collect_area_at<'r>(
     warhead: &'r WarheadType,
     affects_tiberium: bool,
     origin: (u64, Option<InternedId>, InternedId),
+    prepared: Option<combat_aoe::PreparedArea>,
     effects: &mut FrameEffects<'_>,
 ) -> AreaAtImpact<'r> {
     // Kratos `MapClass_DamageArea` (hook `0x489280`): one `TransactMoney` per entry.
@@ -703,23 +699,54 @@ fn collect_area_at<'r>(
             (rx, ry),
             warhead,
         );
-    let aoe = collect_area(
-        world,
-        rules,
-        overlay_registry,
-        (rx, ry),
-        damage,
-        warhead,
-        affects_tiberium,
-        origin,
-        Some(combat_aoe::AoEAirImpact {
-            sub_x,
-            sub_y,
-            z_leptons,
-        }),
-        z_leptons.div_euclid(LEPTONS_PER_LEVEL as i32),
-        effects,
-    );
+    let air_impact = combat_aoe::AoEAirImpact {
+        sub_x,
+        sub_y,
+        z_leptons,
+    };
+    // Receiver test fixtures intercept the collection itself.
+    #[cfg(any(test, feature = "test-support"))]
+    let prepared = prepared.filter(|_| world.receiver_fixture.is_none());
+    let prepared = prepared.filter(|prepared| {
+        let key = combat_aoe::AreaDamageKey {
+            cell: (rx, ry),
+            air_impact,
+            damage,
+            origin: origin.into(),
+            scenario_no_damage: world.session.no_damage(),
+            harvester_immune: world.session.harvester_immune(),
+        };
+        prepared.key == key
+            && world.map.resolved_terrain.as_ref().is_some_and(|terrain| {
+                combat_aoe::area_collection_reads_only(
+                    terrain,
+                    world.map.overlay_grid.as_ref(),
+                    overlay_registry,
+                    (rx, ry),
+                    damage,
+                    warhead,
+                    affects_tiberium,
+                    key.scenario_no_damage,
+                    rules.ares(),
+                )
+            })
+    });
+    let aoe = match prepared {
+        Some(prepared) => prepared.result,
+        None => collect_area(
+            world,
+            rules,
+            overlay_registry,
+            (rx, ry),
+            damage,
+            warhead,
+            affects_tiberium,
+            origin,
+            Some(air_impact),
+            z_leptons.div_euclid(LEPTONS_PER_LEVEL as i32),
+            effects,
+        ),
+    };
     AreaAtImpact {
         continuation: AreaDamageContinuation {
             cell: (rx, ry),
@@ -3867,6 +3894,7 @@ fn emit_detonation_receivers<'r>(
     detonation: &ProjectileDetonation,
     warhead: &'r WarheadType,
     trigger_skip: bool,
+    prepared: Option<combat_aoe::PreparedArea>,
     out: &mut CombatEmit,
     pings: &mut Vec<UnderAttackEvent>,
 ) -> (Option<AreaDamageContinuation<'r>>, bool) {
@@ -4140,6 +4168,7 @@ fn emit_detonation_receivers<'r>(
                     source_house,
                     detonation.payload.warhead,
                 ),
+                prepared,
                 run.effects(),
             );
             #[cfg(any(test, feature = "test-support"))]
@@ -4248,6 +4277,17 @@ fn emit_detonation_receivers<'r>(
             (None, crit_active)
         }
     }
+}
+
+/// The house an ordinary bullet detonation's area damage carries, for a
+/// worker that gathers the area's receivers ahead of the commit.
+pub(crate) fn planned_detonation_house(
+    entities: &EntityStore,
+    projectiles: &ProjectileStore,
+    detonation: &ProjectileDetonation,
+    phobos: bool,
+) -> Option<InternedId> {
+    detonation_source_house(entities, projectiles, detonation, phobos)
 }
 
 /// The detonating bullet's Location (`+0x9C`) and OnBridge, which
@@ -4708,16 +4748,23 @@ fn emit_detonation_anim(
 ///
 /// The selected animation constructs synchronously inside the tail, so its
 /// common identity and constructor RNG precede the next cluster's draws.
+///
+/// `prepared_areas` holds, per detonation in order, area receivers a worker
+/// gathered ahead for its first cluster; a missing entry collects as usual.
 pub(crate) fn commit_projectile_detonations_inline(
     world: &mut Simulation,
     run: &mut ReceiverRun,
     rules: &RuleSet,
     overlay_registry: Option<&OverlayTypeRegistry>,
     projectile_detonations: &[ProjectileDetonation],
+    prepared_areas: Vec<Option<combat_aoe::PreparedArea>>,
     emit: &mut CombatEmit,
     under_attack_events: &mut Vec<UnderAttackEvent>,
 ) {
+    let mut prepared_areas = prepared_areas.into_iter();
     for request in projectile_detonations {
+        // Taken before any early exit, so each request keeps its own entry.
+        let mut prepared = prepared_areas.next().flatten();
         let current = world.projectiles.current_detonation(*request);
         let detonation = &current;
         let Some(warhead) = world
@@ -4810,6 +4857,7 @@ pub(crate) fn commit_projectile_detonations_inline(
                 &clustered,
                 warhead,
                 trigger_skip,
+                prepared.take(),
                 emit,
                 under_attack_events,
             );
@@ -5033,6 +5081,19 @@ pub(crate) fn commit_projectiles(
     rules: &RuleSet,
     overlay_registry: Option<&OverlayTypeRegistry>,
 ) -> LogicProjectileCommit {
+    commit_projectiles_with_areas(world, run, detonations, Vec::new(), rules, overlay_registry)
+}
+
+/// [`commit_projectiles`] with area receivers a worker gathered ahead: one
+/// entry per detonation, in order (see [`commit_projectile_detonations_inline`]).
+pub(crate) fn commit_projectiles_with_areas(
+    world: &mut Simulation,
+    run: &mut ReceiverRun,
+    detonations: &[ProjectileDetonation],
+    prepared_areas: Vec<Option<combat_aoe::PreparedArea>>,
+    rules: &RuleSet,
+    overlay_registry: Option<&OverlayTypeRegistry>,
+) -> LogicProjectileCommit {
     let mut emit = CombatEmit::default();
     let mut under_attack_events = Vec::new();
     commit_projectile_detonations_inline(
@@ -5041,6 +5102,7 @@ pub(crate) fn commit_projectiles(
         rules,
         overlay_registry,
         detonations,
+        prepared_areas,
         &mut emit,
         &mut under_attack_events,
     );

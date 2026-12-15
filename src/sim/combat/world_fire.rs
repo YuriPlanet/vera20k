@@ -4722,6 +4722,7 @@ pub(crate) fn tick_combat(
         rules,
         overlay_registry,
         projectile_detonations,
+        Vec::new(),
         &mut emit,
         &mut under_attack_events,
     );

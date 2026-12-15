@@ -795,10 +795,36 @@ impl Simulation {
                 impact,
             );
         }
-        outcome.bridge_state_changed |= self.commit_logic_projectile_detonations(
+        self.finish_logic_bullet(
+            id,
+            &result.detonations,
+            Vec::new(),
+            terminal,
+            rules,
+            ctx,
+            &mut outcome,
+        );
+        outcome
+    }
+
+    /// The end of every Bullet slot once its flight is stepped: the
+    /// detonations commit while the bullet is still registered, then a
+    /// detonated or expired (`terminal`) bullet retires.
+    fn finish_logic_bullet(
+        &mut self,
+        id: u64,
+        detonations: &[crate::sim::projectile::ProjectileDetonation],
+        prepared_areas: Vec<Option<crate::sim::combat::combat_aoe::PreparedArea>>,
+        terminal: bool,
+        rules: &RuleSet,
+        ctx: &mut ObjectAiCtx<'_>,
+        outcome: &mut ObjectAiOutcome,
+    ) {
+        outcome.bridge_state_changed |= self.commit_logic_projectile_detonations_with_areas(
             rules,
             ctx.overlay_registry,
-            &result.detonations,
+            detonations,
+            prepared_areas,
             &mut ctx.effects,
         );
         if terminal {
@@ -808,6 +834,34 @@ impl Simulation {
             );
             debug_assert!(retired);
         }
+    }
+
+    /// One Bullet slot whose flight a parallel worker already stepped to a
+    /// detonation or expiry: store the stepped bullet, then end the slot as
+    /// [`Self::visit_logic_bullet`] does, without flying the bullet again.
+    /// The caller checks first that the stored bullet is still the one the
+    /// worker read.
+    pub(super) fn commit_prepared_logic_bullet(
+        &mut self,
+        id: u64,
+        prepared: crate::sim::combat::parallel_bullets::PreparedBulletTurn,
+        rules: &RuleSet,
+        ctx: &mut ObjectAiCtx<'_>,
+    ) -> ObjectAiOutcome {
+        let _area = crate::sim::frame_profile::area(crate::sim::frame_profile::phase::BULLETS);
+        let mut outcome = ObjectAiOutcome::visited();
+        let (updated, detonations, prepared_areas) = prepared.into_commit();
+        self.projectiles.commit_pure_flight(id, updated);
+        // A prepared turn always detonated or expired.
+        self.finish_logic_bullet(
+            id,
+            &detonations,
+            prepared_areas,
+            true,
+            rules,
+            ctx,
+            &mut outcome,
+        );
         outcome
     }
 
