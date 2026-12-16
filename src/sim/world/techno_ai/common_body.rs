@@ -1225,6 +1225,7 @@ pub(super) fn techno_common_steps(
         &sim.substrate.occupancy,
         &sim.substrate.entities,
         &sim.substrate.spawn_managers,
+        &sim.substrate.capture_managers,
         &sim.bombs,
         &mut sim.substrate.call_follow_ups,
         &sim.substrate.voxel_anims,
@@ -1415,6 +1416,7 @@ pub(super) fn illegal_target_drop_step(
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
     spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
+    capture_managers: &crate::sim::capture_manager::CaptureManagerStore,
     bombs: &crate::sim::bomb::BombList,
     call_follow_ups: &mut CallFollowUps,
     voxel_anims: &VoxelAnimStore,
@@ -1435,6 +1437,7 @@ pub(super) fn illegal_target_drop_step(
         occupancy,
         entities,
         spawn_managers,
+        capture_managers,
         bombs,
         voxel_anims,
         interner,
@@ -1483,6 +1486,7 @@ pub(in crate::sim::world) fn illegal_target_drops(
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
     spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
+    capture_managers: &crate::sim::capture_manager::CaptureManagerStore,
     bombs: &crate::sim::bomb::BombList,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
@@ -1545,6 +1549,7 @@ pub(in crate::sim::world) fn illegal_target_drops(
         occupancy,
         entities,
         spawn_managers,
+        capture_managers,
         bombs,
         voxel_anims,
         interner,
@@ -1673,6 +1678,7 @@ pub(super) fn target_reach_step(
         &sim.substrate.occupancy,
         &sim.substrate.entities,
         &sim.substrate.spawn_managers,
+        &sim.substrate.capture_managers,
         &sim.bombs,
         &sim.substrate.voxel_anims,
         &sim.interner,
@@ -2054,7 +2060,7 @@ pub(super) fn techno_after_acquisition(
     if !quiet || sim.bombs.has_bomb(id) {
         if sim.bombs.has_bomb(id)
             || sim.substrate.slave_managers.get(id).is_some()
-            || entity.capture_manager().is_some()
+            || sim.substrate.capture_managers.get(id).is_some()
         {
             let Some((updated, updated_status)) =
                 update_attached_managers(sim, id, rules, ctx, outcome)

@@ -58,6 +58,7 @@ fn respond(sim: &mut Simulation, rules: &RuleSet) {
         &sim.substrate.occupancy,
         &mut sim.substrate.entities,
         &sim.substrate.spawn_managers,
+        &sim.substrate.capture_managers,
         &sim.bombs,
         &mut sim.substrate.call_follow_ups,
         &sim.substrate.voxel_anims,

@@ -614,10 +614,15 @@ fn unit_transport_can_enter_matches_original_radio_controls() {
         if input["parasite"].as_bool().unwrap_or(false) {
             passenger.parasite_mut().set_eater_for_test(Some(99));
         }
+        let passenger_id = passenger.stable_id();
+        sim.substrate
+            .entities
+            .insert_with_hot_for_test(passenger, passenger_hot);
         if input["controlling"].as_bool().unwrap_or(false)
             || input["empty_controller"].as_bool().unwrap_or(false)
         {
-            passenger.set_capture_manager_for_test(Box::new(
+            sim.substrate.capture_managers.install(
+                passenger_id,
                 CaptureManagerState::with_victims_for_test(
                     1,
                     false,
@@ -627,11 +632,8 @@ fn unit_transport_can_enter_matches_original_radio_controls() {
                         &[]
                     },
                 ),
-            ));
+            );
         }
-        sim.substrate
-            .entities
-            .insert_with_hot_for_test(passenger, passenger_hot);
         if input["building"].as_bool().unwrap_or(false) {
             sim.substrate.occupancy.add(
                 10,
@@ -743,6 +745,7 @@ fn ares_aircraft_transport_refuses_a_disallowed_passenger() {
         super::can_load_query(
             &sim.substrate.occupancy,
             &sim.substrate.entities,
+            &sim.substrate.capture_managers,
             &sim.interner,
             &sim.house_alliances,
             &sim.ares_tunnels,
@@ -756,6 +759,7 @@ fn ares_aircraft_transport_refuses_a_disallowed_passenger() {
         super::can_load_query(
             &sim.substrate.occupancy,
             &sim.substrate.entities,
+            &sim.substrate.capture_managers,
             &sim.interner,
             &sim.house_alliances,
             &sim.ares_tunnels,

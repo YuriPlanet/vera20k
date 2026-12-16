@@ -654,6 +654,7 @@ fn building_contact_constructor_matches_original_slots_before_hello() {
             &sim.houses,
             &mut sim.scenario_rng,
             &mut sim.substrate.spawn_managers,
+            &mut sim.substrate.capture_managers,
             &mut entity,
             &mut hot,
             rules.object("BASE"),

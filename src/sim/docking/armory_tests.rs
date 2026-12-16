@@ -106,6 +106,7 @@ fn armory_promotes_trainee_to_elite_and_spends_one_ammo() {
         radio::receive::can_load_query(
             &sim.substrate.occupancy,
             &sim.substrate.entities,
+            &sim.substrate.capture_managers,
             &sim.interner,
             &sim.house_alliances,
             &sim.ares_tunnels,
@@ -157,6 +158,7 @@ fn armory_without_ammo_key_promotes_exactly_one_trainee() {
         radio::receive::can_load_query(
             &sim.substrate.occupancy,
             &sim.substrate.entities,
+            &sim.substrate.capture_managers,
             &sim.interner,
             &sim.house_alliances,
             &sim.ares_tunnels,
@@ -189,6 +191,7 @@ fn armory_without_ammo_key_promotes_exactly_one_trainee() {
         radio::receive::can_load_query(
             &sim.substrate.occupancy,
             &sim.substrate.entities,
+            &sim.substrate.capture_managers,
             &sim.interner,
             &sim.house_alliances,
             &sim.ares_tunnels,
@@ -255,6 +258,7 @@ fn armory_with_zero_ammo_refuses_trainees() {
         radio::receive::can_load_query(
             &sim.substrate.occupancy,
             &sim.substrate.entities,
+            &sim.substrate.capture_managers,
             &sim.interner,
             &sim.house_alliances,
             &sim.ares_tunnels,

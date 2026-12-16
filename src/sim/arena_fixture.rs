@@ -379,19 +379,17 @@ pub fn install_action_infestation(entity: &mut crate::sim::game_entity::GameEnti
 }
 
 /// Explicit retained-count prior for a drawing comparison. Capture and release
-/// gameplay remains covered by the production Mastermind fixture.
+/// gameplay remains covered by the production Mastermind fixture. The caller
+/// installs the record into the world's store once the controller is stored.
 pub fn install_status_capture_count(
-    entity: &mut crate::sim::game_entity::GameEntity,
     capacity: i32,
     infinite: bool,
     count: u32,
-) {
+) -> crate::sim::capture_manager::CaptureManagerState {
     let victims: Vec<_> = (0..count).map(|index| u64::from(index) + 10_000).collect();
-    entity.install_capture_manager(Box::new(
-        crate::sim::capture_manager::CaptureManagerState::with_victims_for_test(
-            capacity, infinite, &victims,
-        ),
-    ));
+    crate::sim::capture_manager::CaptureManagerState::with_victims_for_test(
+        capacity, infinite, &victims,
+    )
 }
 
 /// Explicit status-consumer ammo prior. Construction, pending release/debit

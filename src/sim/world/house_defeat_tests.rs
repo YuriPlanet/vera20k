@@ -834,12 +834,8 @@ fn native_blowup_subsets_corpus() {
                         .mind_control = MindControlLink::controlled_by_for_test(controller);
                 }
                 sim.substrate
-                    .entities
-                    .get_mut(controller)
-                    .unwrap()
-                    .install_capture_manager(Box::new(CaptureManagerState::with_nodes_for_test(
-                        &nodes,
-                    )));
+                    .capture_managers
+                    .install(controller, CaptureManagerState::with_nodes_for_test(&nodes));
             }
         }
         let subset = match input["subset"].as_str().unwrap() {
@@ -964,12 +960,8 @@ fn native_blowup_all_corpus() {
                         .mind_control = MindControlLink::controlled_by_for_test(controller);
                 }
                 sim.substrate
-                    .entities
-                    .get_mut(controller)
-                    .unwrap()
-                    .install_capture_manager(Box::new(CaptureManagerState::with_nodes_for_test(
-                        &nodes,
-                    )));
+                    .capture_managers
+                    .install(controller, CaptureManagerState::with_nodes_for_test(&nodes));
             }
         }
         let mut warpers = Vec::new();
@@ -1077,9 +1069,7 @@ fn native_blowup_all_corpus() {
             let nodes = input["controllers"][controller].as_array().unwrap();
             let manager = sim
                 .substrate
-                .entities
-                .get(ids[n])
-                .and_then(|entity| entity.capture_manager())
+                .capture_manager(ids[n])
                 .expect("a living controller keeps its manager");
             for (node, native_owner) in nodes.iter().zip(native_owners) {
                 let victim = node[0].as_u64().unwrap() as usize;

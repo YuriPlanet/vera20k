@@ -645,10 +645,7 @@ fn check_lethal_capture(second_type: &str) {
         .spawn_object(second_type, "Russians", 23, 20, 0, &rules)
         .unwrap();
     let captives = |sim: &Simulation| {
-        sim.entities()
-            .get(firer)
-            .unwrap()
-            .capture_manager()
+        sim.capture_manager(firer)
             .unwrap()
             .victims()
             .collect::<Vec<_>>()

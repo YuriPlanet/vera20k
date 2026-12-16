@@ -122,6 +122,7 @@ fn plain_warhead_strike(
     let _ = commit_damage_events(
         &records,
         &mut entities,
+        None,
         &mut occupancy,
         rules,
         &mut interner,
@@ -517,6 +518,7 @@ fn a_techno_speaks_its_voice_feedback_only_on_the_half_strength_crossing() {
         let _ = commit_damage_events(
             &records,
             &mut entities,
+            None,
             &mut occupancy,
             &rules,
             &mut interner,

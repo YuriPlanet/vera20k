@@ -569,12 +569,7 @@ impl Simulation {
                 &crate::sim::mission::authority::LiveReadyInputProvider { rules },
             );
         }
-        if self
-            .substrate
-            .entities
-            .get(id)
-            .is_some_and(|entity| entity.capture_manager().is_some())
-        {
+        if self.substrate.capture_manager(id).is_some() {
             self.free_all_captures(id, rules, Some(rules.overlay_registry()), effects);
         }
         ares_update_spawn_manager(

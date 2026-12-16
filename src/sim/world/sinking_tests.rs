@@ -564,6 +564,7 @@ fn retained_health_one_ship_is_illegal_as_firer_and_target() {
             occupancy: &sim.substrate.occupancy,
             entities: &sim.substrate.entities,
             spawn_managers: &sim.substrate.spawn_managers,
+            capture_managers: &sim.substrate.capture_managers,
             bombs: &sim.bombs,
             voxel_anims: &sim.substrate.voxel_anims,
             interner: &sim.interner,

@@ -323,6 +323,7 @@ fn a_gi_reads_its_nearby_enemies_and_its_target() {
             runtime.simulation.occupancy(),
             runtime.simulation.entities(),
             runtime.simulation.spawn_managers(),
+            runtime.simulation.capture_managers(),
             runtime.simulation.bombs(),
             runtime.simulation.voxel_anims(),
             runtime.simulation.interner(),

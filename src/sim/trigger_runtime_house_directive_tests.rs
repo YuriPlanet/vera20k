@@ -245,6 +245,7 @@ fn house_directive_base_control_and_saved_return_use_reverse_live_lists_and_shar
     assert!(
         can_capture(
             &sim.substrate.entities,
+            &sim.substrate.capture_managers,
             &sim.interner,
             sim.session.binary_frame(),
             ids[3],
@@ -289,11 +290,12 @@ fn house_directive_base_control_and_saved_return_use_reverse_live_lists_and_shar
             "House control is a separate native gate"
         );
         assert_eq!(
-            techno_original_owner(&sim.substrate.entities, id),
+            techno_original_owner(&sim.substrate.entities, &sim.substrate.capture_managers, id),
             Some(houses[1])
         );
         assert!(!can_capture(
             &sim.substrate.entities,
+            &sim.substrate.capture_managers,
             &sim.interner,
             sim.session.binary_frame(),
             ids[3],
@@ -341,7 +343,11 @@ fn house_directive_base_control_and_saved_return_use_reverse_live_lists_and_shar
         &[ids[0], ids[2], ids[1]]
     );
     assert_eq!(
-        techno_original_owner(&loaded.substrate.entities, ids[1]),
+        techno_original_owner(
+            &loaded.substrate.entities,
+            &loaded.substrate.capture_managers,
+            ids[1]
+        ),
         Some(houses[1])
     );
     assert!(!loaded.can_capture(ids[3], ids[1], &rules));
@@ -368,7 +374,11 @@ fn house_directive_base_control_and_saved_return_use_reverse_live_lists_and_shar
         assert_eq!(e.seldom.mind_control.house_controller(), None);
         assert_eq!(e.seldom.mind_control.house_original_owner(), None);
         assert_eq!(
-            techno_original_owner(&loaded.substrate.entities, id),
+            techno_original_owner(
+                &loaded.substrate.entities,
+                &loaded.substrate.capture_managers,
+                id
+            ),
             Some(houses[1])
         );
     }
@@ -401,7 +411,14 @@ fn house_directive_ordinary_capture_keeps_controller_but_clears_original_and_res
         Some(houses[0])
     );
     assert_eq!(entity.seldom.mind_control.house_original_owner(), None);
-    assert_eq!(techno_original_owner(&sim.substrate.entities, ids[1]), None);
+    assert_eq!(
+        techno_original_owner(
+            &sim.substrate.entities,
+            &sim.substrate.capture_managers,
+            ids[1]
+        ),
+        None
+    );
     assert_ne!(sim.state_hash(), hash);
     assert!(run(
         &mut sim,
@@ -431,7 +448,11 @@ fn house_directive_ordinary_capture_keeps_controller_but_clears_original_and_res
         true
     ));
     assert_eq!(
-        techno_original_owner(&sim.substrate.entities, ids[1]),
+        techno_original_owner(
+            &sim.substrate.entities,
+            &sim.substrate.capture_managers,
+            ids[1]
+        ),
         Some(houses[2])
     );
     assert!(run(
@@ -474,7 +495,11 @@ fn house_directive_transferred_base_dies_with_original_house() {
         true
     ));
     assert_eq!(
-        techno_original_owner(&sim.substrate.entities, ids[1]),
+        techno_original_owner(
+            &sim.substrate.entities,
+            &sim.substrate.capture_managers,
+            ids[1]
+        ),
         Some(houses[1])
     );
     assert_eq!(
@@ -490,7 +515,14 @@ fn house_directive_transferred_base_dies_with_original_house() {
         Some(&registry),
         &mut FrameEffects::default(),
     );
-    assert_eq!(techno_original_owner(&sim.substrate.entities, ids[2]), None);
+    assert_eq!(
+        techno_original_owner(
+            &sim.substrate.entities,
+            &sim.substrate.capture_managers,
+            ids[2]
+        ),
+        None
+    );
     assert!(run(
         &mut sim,
         &rules,

@@ -699,6 +699,7 @@ fn sourceless_infantry_hit_takes_the_refused_scatter_arm_and_the_fear_ladder() {
         let _ = commit_damage_events(
             &[EntityDamageEvent::area(2, 10, 0, RAD_NO_ATTACKER, None, wh)],
             &mut entities,
+            None,
             &mut OccupancyGrid::new(),
             &rules,
             &mut interner,

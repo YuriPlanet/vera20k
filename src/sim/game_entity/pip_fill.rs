@@ -52,6 +52,7 @@ impl GameEntity {
     pub fn techno_pip_fill_level(
         &self,
         miner: Option<&crate::sim::miner::Miner>,
+        capture_manager: Option<&crate::sim::capture_manager::CaptureManagerState>,
         object: &ObjectType,
         rules: &RuleSet,
         controlled_count: Option<i32>,
@@ -66,7 +67,7 @@ impl GameEntity {
                 maximum,
             ),
             PipScale::MindControl => {
-                let Some(manager) = self.capture_manager() else {
+                let Some(manager) = capture_manager else {
                     return 0;
                 };
                 (controlled_count.unwrap_or_else(|| manager.count()), maximum)

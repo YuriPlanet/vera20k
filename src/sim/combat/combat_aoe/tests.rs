@@ -239,6 +239,7 @@ impl ReceiverCommit {
         crate::sim::combat::commit_damage_events(
             hits,
             entities,
+            None,
             occupancy,
             rules,
             interner,

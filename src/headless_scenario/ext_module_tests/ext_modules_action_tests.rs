@@ -243,6 +243,7 @@ fn range_and_disable_weapons_modifiers_reach_their_owners() {
         occupancy: sim.occupancy(),
         entities: sim.entities(),
         spawn_managers: sim.spawn_managers(),
+        capture_managers: sim.capture_managers(),
         bombs: sim.bombs(),
         voxel_anims: sim.voxel_anims(),
         interner: sim.interner(),

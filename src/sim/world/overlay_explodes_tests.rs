@@ -145,6 +145,7 @@ fn queued_retail_mtnk_ground_attack_reaches_exploding_rock() {
             &sim.substrate.occupancy,
             &sim.substrate.entities,
             &sim.substrate.spawn_managers,
+            &sim.substrate.capture_managers,
             &sim.bombs,
             &sim.substrate.voxel_anims,
             &sim.interner,

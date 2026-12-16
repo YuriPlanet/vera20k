@@ -243,6 +243,7 @@ fn retail_loaded_ifv_survives_transport_snapshot_unload_and_reentry() {
         sim.playfield_bounds(),
         &sim.substrate.occupancy,
         &sim.substrate.entities,
+        &sim.substrate.capture_managers,
         &sim.interner,
         &sim.type_tech_levels,
         &sim.house_alliances,

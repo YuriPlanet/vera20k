@@ -159,7 +159,7 @@ pub struct ControlNode {
 
 /// Retained `CaptureManagerClass` fields; the owner (`+0x48`) is the entity
 /// storing this value.
-#[derive(Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct CaptureManagerState {
     /// `+0x3C` weapon 0's signed `Damage=`: the link limit.
     max_control: i32,
@@ -178,26 +178,8 @@ pub struct CaptureManagerState {
     overload_pip_countdown: i32,
 }
 
-// `clone_from` keeps the target's node buffer: an infinite manager counts its
-// overload check down every frame, and the entity cache copy
-// (`CaptureManagerStore::update`) follows each count.
-impl Clone for CaptureManagerState {
-    fn clone(&self) -> Self {
-        Self {
-            nodes: self.nodes.clone(),
-            ..*self
-        }
-    }
-
-    fn clone_from(&mut self, source: &Self) {
-        let mut nodes = std::mem::take(&mut self.nodes);
-        nodes.clone_from(&source.nodes);
-        *self = Self { nodes, ..*source };
-    }
-}
-
-/// World-owned controller managers. The entity's manager box is a derived
-/// read/save cache; this table is the only gameplay writer.
+/// World-owned controller managers, keyed by the controller's stable id.
+/// The entity carries no copy; this table is the only reader and writer.
 #[derive(Debug, Clone, Default)]
 pub struct CaptureManagerStore {
     records: BTreeMap<u64, CaptureManagerState>,
@@ -217,95 +199,73 @@ impl CaptureManagerStore {
         self.records.get(&controller)
     }
 
-    /// Mutate the authoritative record, then mirror it into the entity cache.
+    /// Install the record `Init_Managers` built for a new controller.
+    pub(crate) fn install(&mut self, controller: u64, manager: CaptureManagerState) {
+        self.records.insert(controller, manager);
+    }
+
     pub(crate) fn update<T>(
         &mut self,
-        entities: &mut EntityStore,
         controller: u64,
-        mut update: impl FnMut(&mut CaptureManagerState) -> T,
+        update: impl FnOnce(&mut CaptureManagerState) -> T,
     ) -> Option<T> {
-        let record = self.records.get_mut(&controller)?;
-        let result = update(record);
-        if entities
-            .get(controller)
-            .and_then(|entity| entity.capture_manager())
-            == Some(&*record)
-        {
-            return Some(result);
-        }
-        if let Some(cached) = entities
-            .get_mut(controller)
-            .and_then(|entity| entity.capture_manager_mut())
-        {
-            cached.clone_from(record);
-        } else if let Some(entity) = entities.get_mut(controller) {
-            entity.install_capture_manager(Box::new(record.clone()));
-        }
-        Some(result)
+        self.records.get_mut(&controller).map(update)
     }
 
-    pub(crate) fn import_cache(&mut self, entity: &GameEntity, controller: u64) {
-        if let Some(manager) = entity.capture_manager().cloned() {
-            self.records.insert(controller, manager);
-        }
-    }
-
-    fn remove(&mut self, entities: &mut EntityStore, controller: u64) {
+    fn remove(&mut self, controller: u64) {
         self.records.remove(&controller);
-        if let Some(entity) = entities.get_mut(controller) {
-            entity.clear_capture_manager();
-        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn remove_for_test(&mut self, controller: u64) {
+        self.remove(controller);
     }
 }
 
 impl ObjectSubstrate {
     pub(crate) fn capture_manager(&self, controller: u64) -> Option<&CaptureManagerState> {
-        self.capture_managers.get(controller).or_else(|| {
-            self.entities
-                .get(controller)
-                .and_then(|entity| entity.capture_manager())
-        })
+        self.capture_managers.get(controller)
     }
 
     pub(crate) fn update_capture_manager<T>(
         &mut self,
         controller: u64,
-        update: impl FnMut(&mut CaptureManagerState) -> T,
+        update: impl FnOnce(&mut CaptureManagerState) -> T,
     ) -> Option<T> {
-        if self.capture_managers.get(controller).is_none() {
-            self.import_capture_manager_cache(controller);
+        self.capture_managers.get(controller)?;
+        // A node's victim is a name the pointer-expiry index reads.
+        if let Some(entity) = self.entities.get_mut(controller) {
+            let _ = entity.note_names();
         }
-        self.capture_managers
-            .update(&mut self.entities, controller, update)
+        self.capture_managers.update(controller, update)
     }
 
-    pub(crate) fn import_capture_manager_cache(&mut self, controller: u64) {
-        if let Some(entity) = self.entities.get(controller) {
-            self.capture_managers.import_cache(entity, controller);
+    /// A fixture's write to `controller`'s record, noting its names first as
+    /// a gameplay writer does.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn capture_manager_mut_for_test(
+        &mut self,
+        controller: u64,
+    ) -> Option<&mut CaptureManagerState> {
+        self.capture_managers.get(controller)?;
+        if let Some(entity) = self.entities.get_mut(controller) {
+            let _ = entity.note_names();
         }
+        self.capture_managers.records.get_mut(&controller)
     }
 
     pub(crate) fn remove_capture_manager(&mut self, controller: u64) {
-        self.capture_managers.remove(&mut self.entities, controller);
+        self.capture_managers.remove(controller);
     }
 
     #[cfg(debug_assertions)]
     pub(crate) fn debug_assert_capture_managers(&self) {
-        for (id, entity) in self.entities.iter_sorted() {
-            debug_assert_eq!(
-                entity.capture_manager(),
-                self.capture_managers.get(id),
-                "capture manager cache differs from its authoritative record"
+        for &controller in self.capture_managers.records.keys() {
+            debug_assert!(
+                self.entities.get(controller).is_some(),
+                "capture manager table contains a missing controller"
             );
         }
-        debug_assert_eq!(
-            self.capture_managers.records.len(),
-            self.entities
-                .iter_sorted()
-                .filter(|(_, entity)| entity.capture_manager().is_some())
-                .count(),
-            "capture manager table contains a missing controller"
-        );
     }
 }
 
@@ -519,6 +479,7 @@ impl Simulation {
     ) -> Vec<CaptureLinkCoordinates> {
         capture_link_coordinates(
             &self.substrate.entities,
+            &self.substrate.capture_managers,
             &self.interner,
             &self.terrain_objects,
             self.map.resolved_terrain.as_ref(),
@@ -535,6 +496,7 @@ impl Simulation {
 /// positive timer remainder. No RNG draws, timer writes or detach calls.
 pub fn capture_link_coordinates(
     entities: &EntityStore,
+    capture_managers: &CaptureManagerStore,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
     terrain: Option<&ResolvedTerrainGrid>,
@@ -545,6 +507,7 @@ pub fn capture_link_coordinates(
 ) -> Vec<CaptureLinkCoordinates> {
     capture_link_coordinates_inner(
         entities,
+        capture_managers,
         interner,
         terrain_objects,
         terrain,
@@ -567,6 +530,7 @@ impl Simulation {
     ) -> Vec<CaptureLinkCoordinates> {
         selected_capture_link_coordinates(
             &self.substrate.entities,
+            &self.substrate.capture_managers,
             &self.interner,
             &self.terrain_objects,
             self.map.resolved_terrain.as_ref(),
@@ -583,6 +547,7 @@ impl Simulation {
 /// and their origin follows the outermost hull the chain rides in.
 pub fn selected_capture_link_coordinates(
     entities: &EntityStore,
+    capture_managers: &CaptureManagerStore,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
     terrain: Option<&ResolvedTerrainGrid>,
@@ -593,6 +558,7 @@ pub fn selected_capture_link_coordinates(
 ) -> Vec<CaptureLinkCoordinates> {
     let mut links = capture_link_coordinates_inner(
         entities,
+        capture_managers,
         interner,
         terrain_objects,
         terrain,
@@ -608,13 +574,14 @@ pub fn selected_capture_link_coordinates(
     let Some(entity) = entities.get(id) else {
         return links;
     };
-    if entity.capture_manager().is_some() {
+    if capture_managers.get(id).is_some() {
         return links;
     }
     if let Some(cargo) = entity.passenger_role().cargo() {
         for passenger in cargo.passengers() {
             links.extend(capture_link_coordinates_inner(
                 entities,
+                capture_managers,
                 interner,
                 terrain_objects,
                 terrain,
@@ -631,6 +598,7 @@ pub fn selected_capture_link_coordinates(
 
 fn capture_link_coordinates_inner(
     entities: &EntityStore,
+    capture_managers: &CaptureManagerStore,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
     terrain: Option<&ResolvedTerrainGrid>,
@@ -650,7 +618,7 @@ fn capture_link_coordinates_inner(
         return Vec::new();
     };
     let controller_attack_target = entities.attack_target_of(id);
-    let Some(manager) = controller.capture_manager() else {
+    let Some(manager) = capture_managers.get(id) else {
         return Vec::new();
     };
     let Some(object) = interner.object_type(controller.type_ref(), rules) else {
@@ -951,6 +919,7 @@ impl CaptureControllerFacts {
     /// other weapon is would crash there, which no stock type authors.
     pub(crate) fn of(
         entities: &EntityStore,
+        capture_managers: &CaptureManagerStore,
         interner: &StringInterner,
         controller: &GameEntity,
         rules: &RuleSet,
@@ -959,7 +928,7 @@ impl CaptureControllerFacts {
         let _ = interner;
         #[cfg(not(feature = "phobos"))]
         let _ = entities;
-        let manager = controller.capture_manager()?;
+        let manager = capture_managers.get(controller.stable_id())?;
         #[cfg(feature = "phobos")]
         let (ignore_size, release_victim) = {
             let object = interner.object_type(controller.type_ref(), rules)?;
@@ -1191,6 +1160,7 @@ impl Simulation {
     pub fn capture_effective_count(&self, controller_id: u64, rules: &RuleSet) -> Option<i32> {
         capture_effective_count(
             &self.substrate.entities,
+            &self.substrate.capture_managers,
             &self.interner,
             controller_id,
             rules,
@@ -1204,13 +1174,14 @@ impl Simulation {
 #[cfg(feature = "phobos")]
 pub fn capture_effective_count(
     entities: &EntityStore,
+    capture_managers: &CaptureManagerStore,
     interner: &StringInterner,
     controller_id: u64,
     rules: &RuleSet,
 ) -> Option<i32> {
     let controller = entities.get(controller_id)?;
     let object = interner.object_type(controller.type_ref(), rules)?;
-    let manager = controller.capture_manager()?;
+    let manager = capture_managers.get(controller_id)?;
     Some(if rules.mind_control_ignore_size_for(object) {
         manager.count()
     } else {
@@ -1225,6 +1196,7 @@ impl Simulation {
     pub fn capture_effective_count(&self, controller_id: u64, _rules: &RuleSet) -> Option<i32> {
         capture_effective_count(
             &self.substrate.entities,
+            &self.substrate.capture_managers,
             &self.interner,
             controller_id,
             _rules,
@@ -1235,31 +1207,29 @@ impl Simulation {
 /// Non-Phobos builds keep the stock node count for shared callers.
 #[cfg(not(feature = "phobos"))]
 pub fn capture_effective_count(
-    entities: &EntityStore,
+    _entities: &EntityStore,
+    capture_managers: &CaptureManagerStore,
     _interner: &StringInterner,
     controller_id: u64,
     _rules: &RuleSet,
 ) -> Option<i32> {
-    entities
-        .get(controller_id)?
-        .capture_manager()
+    capture_managers
+        .get(controller_id)
         .map(CaptureManagerState::count)
 }
 
 /// `IsFull`/`CannotControlAnyMore` over the effective count.
 pub(crate) fn capture_manager_is_full(
     entities: &EntityStore,
+    capture_managers: &CaptureManagerStore,
     interner: &StringInterner,
     controller_id: u64,
     rules: &RuleSet,
 ) -> bool {
-    let Some(manager) = entities
-        .get(controller_id)
-        .and_then(|controller| controller.capture_manager())
-    else {
+    let Some(manager) = capture_managers.get(controller_id) else {
         return false;
     };
-    let count = capture_effective_count(entities, interner, controller_id, rules)
+    let count = capture_effective_count(entities, capture_managers, interner, controller_id, rules)
         .unwrap_or_else(|| manager.count());
     manager.is_full(count)
 }
@@ -1313,6 +1283,7 @@ impl Simulation {
     pub(crate) fn can_capture(&self, controller_id: u64, target_id: u64, rules: &RuleSet) -> bool {
         can_capture(
             &self.substrate.entities,
+            &self.substrate.capture_managers,
             &self.interner,
             self.session.binary_frame(),
             controller_id,
@@ -1345,6 +1316,7 @@ fn ra2_can_capture_victim(
 /// CanCapture for the live pair.
 pub(crate) fn can_capture(
     entities: &EntityStore,
+    capture_managers: &CaptureManagerStore,
     interner: &StringInterner,
     binary_frame: u32,
     controller_id: u64,
@@ -1361,10 +1333,12 @@ pub(crate) fn can_capture(
         return false;
     };
     if rules.ra2() {
-        return controller.capture_manager().is_some()
+        return capture_managers.get(controller_id).is_some()
             && ra2_can_capture_victim(controller.owner(), target, target_obj, binary_frame);
     }
-    let Some(controller) = CaptureControllerFacts::of(entities, interner, controller, rules) else {
+    let Some(controller) =
+        CaptureControllerFacts::of(entities, capture_managers, interner, controller, rules)
+    else {
         return false;
     };
     can_capture_facts(
@@ -1456,7 +1430,7 @@ impl Simulation {
         };
         let (Some(controller_object), Some(manager)) = (
             self.object_type(controller.type_ref(), rules),
-            controller.capture_manager(),
+            self.substrate.capture_manager(controller_id),
         ) else {
             return false;
         };
@@ -1476,12 +1450,7 @@ impl Simulation {
             return true;
         }
         loop {
-            let Some(manager) = self
-                .substrate
-                .entities
-                .get(controller_id)
-                .and_then(|controller| controller.capture_manager())
-            else {
+            let Some(manager) = self.substrate.capture_manager(controller_id) else {
                 break;
             };
             let count = manager.count();
@@ -1525,6 +1494,7 @@ impl Simulation {
         }
         if !can_capture(
             &self.substrate.entities,
+            &self.substrate.capture_managers,
             &self.interner,
             self.session.binary_frame(),
             controller_id,
@@ -1549,9 +1519,7 @@ impl Simulation {
         {
             let released: Vec<u64> = self
                 .substrate
-                .entities
-                .get(controller_id)
-                .and_then(|controller| controller.capture_manager())
+                .capture_manager(controller_id)
                 .filter(|manager| manager.max_control == 1)
                 .map(|manager| manager.victims().rev().collect())
                 .unwrap_or_default();
@@ -2050,10 +2018,9 @@ impl Simulation {
         frame_effects: &mut FrameEffects<'_>,
     ) {
         let initial = self.projectiles.current_detonation(detonation);
-        let Some(firer) = self.substrate.entities.get(initial.source_id) else {
-            return;
-        };
-        if firer.capture_manager().is_none() {
+        if self.substrate.entities.get(initial.source_id).is_none()
+            || self.substrate.capture_manager(initial.source_id).is_none()
+        {
             return;
         }
         // 469249 casts to Object, not Techno. Terrain can raise the events
@@ -2513,12 +2480,7 @@ impl Simulation {
         registry: Option<&OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
     ) -> bool {
-        let Some(manager) = self
-            .substrate
-            .entities
-            .get(controller_id)
-            .and_then(|controller| controller.capture_manager())
-        else {
+        let Some(manager) = self.substrate.capture_manager(controller_id) else {
             return false;
         };
         let matches: Vec<(usize, InternedId)> = manager
@@ -2713,9 +2675,7 @@ impl Simulation {
     ) {
         let victims: Vec<u64> = self
             .substrate
-            .entities
-            .get(controller_id)
-            .and_then(|controller| controller.capture_manager())
+            .capture_manager(controller_id)
             .map(|manager| manager.victims().rev().collect())
             .unwrap_or_default();
         for victim in victims {
@@ -3170,16 +3130,19 @@ pub(crate) fn capture_overload_hit(
     // Only an infinite manager overloads; checking it before the
     // effective-count lookup keeps finite managers off the size scan.
     let infinite = substrate
-        .entities
-        .get(controller_id)
-        .and_then(|controller| controller.capture_manager())
+        .capture_manager(controller_id)
         .map(|manager| manager.infinite)?;
     if !infinite {
         return None;
     }
     // Phobos `GetControlledCount`: size-aware when IgnoreSize=false.
-    let effective_count =
-        capture_effective_count(&substrate.entities, interner, controller_id, rules);
+    let effective_count = capture_effective_count(
+        &substrate.entities,
+        &substrate.capture_managers,
+        interner,
+        controller_id,
+        rules,
+    );
     let position = substrate
         .entities
         .get(controller_id)

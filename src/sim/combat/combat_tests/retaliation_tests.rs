@@ -265,6 +265,7 @@ fn gsi_04_07_a_garrison_retaliates_with_its_occupants_weapon() {
         &sim.substrate.entities,
         &sim.substrate.slave_managers,
         &sim.substrate.spawn_managers,
+        &sim.substrate.capture_managers,
         &sim.bombs,
         &sim.substrate.voxel_anims,
         &sim.interner,
@@ -304,6 +305,7 @@ fn gsi_04_07_a_garrison_retaliates_with_its_occupants_weapon() {
         &sim.substrate.entities,
         &sim.substrate.slave_managers,
         &sim.substrate.spawn_managers,
+        &sim.substrate.capture_managers,
         &sim.bombs,
         &sim.substrate.voxel_anims,
         &sim.interner,
@@ -694,23 +696,35 @@ fn gsi_04_07_damage_full_capture_manager_blocks_retaliation() {
                 crate::sim::capture_manager::MindControlLink::controlled_by_for_test(2);
             insert_marked(&mut entities, controlled);
         }
+        insert_marked(&mut entities, victim);
         // The stock tower's link limit (`[MultipleMindControlTower] Damage=3`).
-        victim.install_capture_manager(Box::new(
+        let mut capture_managers = crate::sim::capture_manager::CaptureManagerStore::default();
+        capture_managers.install(
+            2,
             crate::sim::capture_manager::CaptureManagerState::with_victims_for_test(
                 3, false, &links,
             ),
-        ));
-        insert_marked(&mut entities, victim);
+        );
 
         let event = EntityDamageEvent::area(2, 1, 0, 1, Some(source_owner), hit_wh);
-        commit_hits(
+        let _ = commit_damage_events(
             &[event],
             &mut entities,
+            Some(&mut capture_managers),
+            &mut OccupancyGrid::new(),
             &rules,
             &mut interner,
             &mut crate::sim::houses::Houses::default(),
-            0,
+            &HouseAllianceMap::new(),
+            &mut SimRng::new(5),
+            &mut SimRng::new(7),
+            &mut Vec::new(),
             None,
+            None,
+            None,
+            0,
+            &mut None,
+            &mut None,
         );
 
         let (victim, victim_hot) = entities.get_with_hot(2).expect("tower survives");
@@ -719,8 +733,8 @@ fn gsi_04_07_damage_full_capture_manager_blocks_retaliation() {
             mission: victim_hot.mission().current(),
             suspended: victim_hot.mission().suspended(),
             target: victim_hot.attack_target().target(),
-            links: victim
-                .capture_manager()
+            links: capture_managers
+                .get(victim.stable_id())
                 .expect("manager retained")
                 .victims()
                 .collect(),
@@ -816,6 +830,7 @@ fn gsi_04_07_damage_receiver_updates_grudge_before_retaliation() {
             zero_wh,
         )],
         &mut entities,
+        None,
         &mut occupancy,
         &rules,
         &mut interner,
@@ -858,6 +873,7 @@ fn gsi_04_07_damage_receiver_updates_grudge_before_retaliation() {
             hit_wh,
         )],
         &mut entities,
+        None,
         &mut occupancy,
         &rules,
         &mut interner,
@@ -948,6 +964,7 @@ fn fix_original_bugs_keeps_the_target_against_an_equal_threat() {
             &sim.substrate.entities,
             &sim.substrate.slave_managers,
             &sim.substrate.spawn_managers,
+            &sim.substrate.capture_managers,
             &sim.bombs,
             &sim.substrate.voxel_anims,
             &sim.interner,

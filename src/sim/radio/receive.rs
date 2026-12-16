@@ -580,6 +580,7 @@ pub(crate) enum CanLoad {
 /// A8E7AC context skips contact/passenger capacity, not the other gates.
 pub(crate) fn can_load(
     entities: &EntityStore,
+    capture_managers: &crate::sim::capture_manager::CaptureManagerStore,
     interner: &StringInterner,
     alliances: &HouseAlliances,
     ares_tunnels: &AresTunnels,
@@ -678,7 +679,7 @@ pub(crate) fn can_load(
     // sender's Size= within SizeLimit= it answers ROGER; otherwise the later
     // arms decide (`0x0043C4F8`). `tunnel` is `None` without Ares.
     if let Some(tunnel) = tunnel {
-        if let Some(manager) = unit.capture_manager()
+        if let Some(manager) = capture_managers.get(from)
             && (manager.has_any() || unit.seldom.mind_control.is_mind_controlled())
         {
             return CanLoad::Answer(RadioResponse::Negatory);
@@ -699,8 +700,8 @@ pub(crate) fn can_load(
             _ => false,
         };
         if class_refused
-            || unit
-                .capture_manager()
+            || capture_managers
+                .get(from)
                 .is_some_and(|manager| manager.has_any())
         {
             return CanLoad::Answer(RadioResponse::Negatory);
@@ -756,8 +757,8 @@ pub(crate) fn can_load(
         // count" field is commented out) and treats that as unlimited healing;
         // only captives/mind-controlled are refused. On the RA2 profile drop
         // the Ammo==0 refusal. YR keeps the finite-count contract unchanged.
-        let refused = unit
-            .capture_manager()
+        let refused = capture_managers
+            .get(from)
             .is_some_and(|manager| manager.has_any())
             || unit.seldom.mind_control.is_mind_controlled()
             || (!rules.ra2() && building.ammo().map_or(0, |ammo| ammo.current()) == 0);
@@ -772,8 +773,8 @@ pub(crate) fn can_load(
     // admits exactly one soldier. Captives and mind-controlled infantry are
     // refused just as they are at the Hospital.
     if building_type.armory() && unit.category() == EntityCategory::Infantry {
-        let refused = unit
-            .capture_manager()
+        let refused = capture_managers
+            .get(from)
             .is_some_and(|manager| manager.has_any())
             || unit.seldom.mind_control.is_mind_controlled()
             || crate::sim::docking::armory::promotions_remaining(building) <= 0;
@@ -821,6 +822,7 @@ fn building_can_load(
     };
     match can_load(
         &substrate.entities,
+        &substrate.capture_managers,
         interner,
         alliances,
         ares_tunnels,
@@ -862,6 +864,7 @@ fn building_can_load(
 pub(crate) fn can_load_query(
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
+    capture_managers: &crate::sim::capture_manager::CaptureManagerStore,
     interner: &StringInterner,
     alliances: &HouseAlliances,
     ares_tunnels: &AresTunnels,
@@ -875,6 +878,7 @@ pub(crate) fn can_load_query(
             return unit_can_enter_radio(
                 occupancy,
                 entities,
+                capture_managers,
                 interner,
                 alliances,
                 carrier_id,
@@ -898,6 +902,7 @@ pub(crate) fn can_load_query(
     }
     match can_load(
         entities,
+        capture_managers,
         interner,
         alliances,
         ares_tunnels,
@@ -1527,6 +1532,7 @@ fn unit_object_arms(
         RadioMessage::CanEnter => unit_can_enter_radio(
             &substrate.occupancy,
             &substrate.entities,
+            &substrate.capture_managers,
             interner,
             alliances,
             unit,
@@ -1878,6 +1884,7 @@ fn unit_docking(
 pub(crate) fn unit_can_enter_radio(
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
+    capture_managers: &crate::sim::capture_manager::CaptureManagerStore,
     interner: &StringInterner,
     alliances: &HouseAlliances,
     unit: u64,
@@ -1927,8 +1934,8 @@ pub(crate) fn unit_can_enter_radio(
         .is_some()
         || passenger.seldom.mind_control.is_mind_controlled()
         || passenger.parasite().eater().is_some()
-        || passenger
-            .capture_manager()
+        || capture_managers
+            .get(passenger.stable_id())
             .is_some_and(|manager| manager.has_any())
     {
         return RadioResponse::None;

@@ -49,6 +49,7 @@ pub(crate) struct ListenerStores<'a> {
     pub(crate) waves: &'a mut WaveStore,
     pub(crate) terrain: &'a mut TerrainObjectStore,
     pub(crate) spawn_managers: &'a SpawnManagerStore,
+    pub(crate) capture_managers: &'a crate::sim::capture_manager::CaptureManagerStore,
 }
 
 /// Sorted, deduplicated IDs held by a single listener: inline up to 2 IDs
@@ -262,8 +263,9 @@ impl ExpiryListeners {
             waves,
             terrain,
             spawn_managers,
+            capture_managers,
         } = stores;
-        self.refresh_entities(entities, spawn_managers);
+        self.refresh_entities(entities, spawn_managers, capture_managers);
         let entities = &*entities;
         // A full scan visits shared anims. The touch log also names local
         // anims, including VERA's presentation anims, which keep their owner
@@ -335,6 +337,7 @@ impl ExpiryListeners {
                         id,
                         expired,
                         spawn_managers,
+                        capture_managers,
                     )
                 }) {
                     reached.push((id, ObjectKind::Entity));
@@ -346,6 +349,7 @@ impl ExpiryListeners {
                                 entities.attack_target_at(slot),
                                 id,
                                 spawn_managers,
+                                capture_managers,
                                 |name| names.push(name),
                             )
                         })
@@ -400,6 +404,7 @@ impl ExpiryListeners {
                     id,
                     expired,
                     stores.spawn_managers,
+                    stores.capture_managers,
                 )
             })
             .into_iter()
@@ -445,7 +450,12 @@ impl ExpiryListeners {
         reached
     }
 
-    fn refresh_entities(&mut self, entities: &mut EntityStore, spawn_managers: &SpawnManagerStore) {
+    fn refresh_entities(
+        &mut self,
+        entities: &mut EntityStore,
+        spawn_managers: &SpawnManagerStore,
+        capture_managers: &crate::sim::capture_manager::CaptureManagerStore,
+    ) {
         let unread = entities.take_unread_names();
         #[cfg(any(test, feature = "test-support"))]
         let unread = self.after_fixture_notes(unread);
@@ -466,6 +476,7 @@ impl ExpiryListeners {
                     entities.attack_target_at(slot),
                     id,
                     spawn_managers,
+                    capture_managers,
                     |name| names.push(name),
                 )
             })
@@ -879,6 +890,7 @@ mod tests {
         waves: WaveStore,
         terrain: TerrainObjectStore,
         spawn_managers: SpawnManagerStore,
+        capture_managers: crate::sim::capture_manager::CaptureManagerStore,
     }
 
     impl Stores {
@@ -891,6 +903,7 @@ mod tests {
                 waves: &mut self.waves,
                 terrain: &mut self.terrain,
                 spawn_managers: &self.spawn_managers,
+                capture_managers: &self.capture_managers,
             }
         }
     }
@@ -991,13 +1004,7 @@ mod tests {
         let mut entities = EntityStore::new();
         let (e1, hot1) = attacker(1, 3);
         entities.insert_with_hot_for_test(e1, hot1);
-        let mut controller = GameEntity::test_default(2, "YURI", "Russians", 12, 12);
-        controller.install_capture_manager(Box::new(CaptureManagerState::with_victims_for_test(
-            3,
-            false,
-            &[3],
-        )));
-        entities.insert(controller);
+        entities.insert(GameEntity::test_default(2, "YURI", "Russians", 12, 12));
         entities.insert(GameEntity::test_default(3, "HTNK", "Russians", 14, 14));
         let (mut docked, docked_hot) = attacker(4, 3);
         docked.mark_live_contact_with(3);
@@ -1009,6 +1016,10 @@ mod tests {
             entities,
             ..Stores::default()
         };
+        stores.capture_managers.install(
+            2,
+            CaptureManagerState::with_victims_for_test(3, false, &[3]),
+        );
         let mut index = ExpiryListeners::default();
 
         // Itself, the entities naming it once or twice (one through its
@@ -1028,8 +1039,8 @@ mod tests {
         assert_eq!(reach(&mut index, &mut stores, 4), [1, 6]);
         assert_eq!(reach(&mut index, &mut stores, 3), [2, 3, 5, 6]);
         // A walk over every entity makes it re-read them all.
+        stores.capture_managers.remove_for_test(2);
         for entity in stores.entities.values_mut() {
-            entity.clear_capture_manager();
             if let Some(parasite) = entity.parasite_if_stored_mut() {
                 parasite.set_eater_for_test(None);
             }

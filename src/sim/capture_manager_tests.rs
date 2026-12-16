@@ -490,9 +490,7 @@ fn stock_gate_refuses_a_mind_controlled_mcv_deploy() {
 
 fn victims(sim: &Simulation, controller: u64) -> Vec<u64> {
     sim.substrate
-        .entities
-        .get(controller)
-        .and_then(|entity| entity.capture_manager())
+        .capture_manager(controller)
         .map(|manager| manager.victims().collect())
         .unwrap_or_default()
 }
@@ -982,14 +980,13 @@ fn native_overload_update_corpus() {
             "{name}: constructor pip countdown"
         );
         let (entity, mut hot) = sim.substrate.entities.hot_slot_mut_for_test(mind).unwrap();
-        entity.install_capture_manager(Box::new(manager));
         if input.get("kill").is_some() {
             // Dies to the first damaging row, as the fixture's owner does.
             hot.health_mut().set_for_test(50);
         }
         let location = crate::sim::movement::ground_pose::position_world_coord(&entity.position);
         let location = glam::IVec3::new(location.x, location.y, location.z);
-        sim.substrate.import_capture_manager_cache(mind);
+        sim.substrate.capture_managers.install(mind, manager);
         sim.scenario_rng = SimRng::new(input["seed"].as_u64().unwrap());
         let native_location = ints(
             &input
@@ -1029,10 +1026,7 @@ fn native_overload_update_corpus() {
             // the legacy killing callback does not establish its lifetime.
             if let (Some(native), Some(manager)) = (
                 native_frames.get(&frame),
-                sim.substrate
-                    .entities
-                    .get(mind)
-                    .and_then(|entity| entity.capture_manager()),
+                sim.substrate.capture_manager(mind),
             ) {
                 assert_eq!(
                     manager.overload_pip_countdown,
@@ -1143,12 +1137,7 @@ fn native_overload_update_corpus() {
                 (final_state["lean"].as_f64().unwrap() as f32).to_bits(),
                 "{name}: final native sideways rate"
             );
-            let manager = sim
-                .substrate
-                .entities
-                .get(mind)
-                .and_then(|entity| entity.capture_manager())
-                .unwrap();
+            let manager = sim.substrate.capture_manager(mind).unwrap();
             assert_eq!(
                 manager.overload_countdown,
                 final_state["countdown"].as_i64().unwrap() as i32,
@@ -1242,7 +1231,7 @@ fn native_joined_overload_preserves_constructor_rng_ids_and_rate_words() {
     let compare_actor = |world: &Simulation, id: u64, expected: &Value| {
         let (actor, core) = world.substrate.entities.get_with_core(id).unwrap();
         let status = core.status();
-        let manager = actor.capture_manager().unwrap();
+        let manager = world.substrate.capture_manager(id).unwrap();
         let point = crate::sim::movement::ground_pose::object_location(
             actor,
             status.on_bridge(),
@@ -1278,8 +1267,7 @@ fn native_joined_overload_preserves_constructor_rng_ids_and_rate_words() {
         let mind = world
             .spawn_object("MIND", "Americans", 8, 8, 128, &rules)
             .unwrap();
-        let entity = world.substrate.entities.get_mut(mind).unwrap();
-        let manager = entity.capture_manager_mut().unwrap();
+        let manager = world.substrate.capture_manager_mut_for_test(mind).unwrap();
         assert_eq!(json!(manager.max_control), row["context"]["manager_max"]);
         assert_eq!(
             json!(u8::from(manager.infinite)),
@@ -1315,8 +1303,6 @@ fn native_joined_overload_preserves_constructor_rng_ids_and_rate_words() {
                 )
             );
         }
-        // Spawn imported the record before the fixture wrote the cache.
-        world.substrate.import_capture_manager_cache(mind);
         world.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(
             row["native_cursor_before"].as_u64().unwrap() as u32,
         ));
@@ -1471,13 +1457,7 @@ fn mind_control_state_round_trips_and_is_hashed() {
         .expect("mind-control links resolve");
     assert_eq!(victims(&restored, yuri), [gi]);
     let americans = restored.interner.get("Americans").unwrap();
-    let manager = restored
-        .substrate
-        .entities
-        .get(yuri)
-        .unwrap()
-        .capture_manager()
-        .unwrap();
+    let manager = restored.substrate.capture_manager(yuri).unwrap();
     assert_eq!(manager.original_owner(gi), Some(americans));
     assert_eq!(
         (
@@ -1492,15 +1472,17 @@ fn mind_control_state_round_trips_and_is_hashed() {
     assert!(entity.seldom.mind_control.ring_anim.is_some());
 
     let linked = restored.state_hash();
-    {
-        let entity = restored.substrate.entities.get_mut(yuri).unwrap();
-        entity.capture_manager_mut().unwrap().overload_pip_countdown = 4;
-    }
+    restored
+        .substrate
+        .capture_manager_mut_for_test(yuri)
+        .unwrap()
+        .overload_pip_countdown = 4;
     assert_ne!(restored.state_hash(), linked, "the pip countdown is hashed");
-    {
-        let entity = restored.substrate.entities.get_mut(yuri).unwrap();
-        entity.capture_manager_mut().unwrap().overload_pip_countdown = 5;
-    }
+    restored
+        .substrate
+        .capture_manager_mut_for_test(yuri)
+        .unwrap()
+        .overload_pip_countdown = 5;
     assert_eq!(restored.state_hash(), linked);
     restored
         .substrate
@@ -1518,8 +1500,11 @@ fn mind_control_state_round_trips_and_is_hashed() {
         .seldom
         .mind_control = MindControlLink::controlled_by_for_test(yuri);
     let without_ring = restored.state_hash();
-    let entity = restored.substrate.entities.get_mut(yuri).unwrap();
-    entity.capture_manager_mut().unwrap().pointer_expired(gi);
+    restored
+        .substrate
+        .capture_manager_mut_for_test(yuri)
+        .unwrap()
+        .pointer_expired(gi);
     assert_ne!(restored.state_hash(), without_ring, "the nodes are hashed");
 }
 
@@ -1612,15 +1597,18 @@ fn a_due_ivan_bomb_precedes_the_same_turn_mastermind_overload() {
     let cycle = rules.mind_control.overload_frames[1] + 1;
     let attach_countdown = fuse_visits % cycle;
     for _ in 0..=cycle {
-        let controller = scene.simulation().entities().get(mind).unwrap();
-        if controller.capture_manager().unwrap().overload_countdown == attach_countdown {
+        let manager = scene.simulation().capture_manager(mind).unwrap();
+        if manager.overload_countdown == attach_countdown {
             break;
         }
         scene.step();
     }
-    let controller = scene.simulation().entities().get(mind).unwrap();
     assert_eq!(
-        controller.capture_manager().unwrap().overload_countdown,
+        scene
+            .simulation()
+            .capture_manager(mind)
+            .unwrap()
+            .overload_countdown,
         attach_countdown
     );
     let ivan = scene
@@ -1634,7 +1622,7 @@ fn a_due_ivan_bomb_precedes_the_same_turn_mastermind_overload() {
 
     for _ in 0..=fuse_visits {
         let sim = scene.simulation();
-        let (controller, controller_status) = sim.entities().get_with_status(mind).unwrap();
+        let (_, controller_status) = sim.entities().get_with_status(mind).unwrap();
         assert!(controller_status.is_object_alive());
         let expired = sim
             .bombs
@@ -1642,7 +1630,7 @@ fn a_due_ivan_bomb_precedes_the_same_turn_mastermind_overload() {
             .unwrap()
             .expired(sim.session.binary_frame() as i32);
         if expired {
-            assert_eq!(controller.capture_manager().unwrap().overload_countdown, 0);
+            assert_eq!(sim.capture_manager(mind).unwrap().overload_countdown, 0);
             assert!(
                 sim.substrate.entities.health(mind).unwrap().current()
                     <= rules.combat_damage.ivan_damage
@@ -1736,6 +1724,7 @@ fn control_link_timer_selection_ports_cleanup_and_snapshot_share_the_manager() {
     let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
     let lines = capture_link_coordinates(
         &sim.substrate.entities,
+        &sim.substrate.capture_managers,
         &sim.interner,
         &sim.terrain_objects,
         sim.map.resolved_terrain.as_ref(),
@@ -1764,6 +1753,7 @@ fn control_link_timer_selection_ports_cleanup_and_snapshot_share_the_manager() {
     assert_eq!(
         capture_link_coordinates(
             &sim.substrate.entities,
+            &sim.substrate.capture_managers,
             &sim.interner,
             &sim.terrain_objects,
             sim.map.resolved_terrain.as_ref(),
@@ -1789,6 +1779,7 @@ fn control_link_timer_selection_ports_cleanup_and_snapshot_share_the_manager() {
     assert_eq!(
         capture_link_coordinates(
             &saved.sim.substrate.entities,
+            &saved.sim.substrate.capture_managers,
             &saved.sim.interner,
             &saved.sim.terrain_objects,
             saved.sim.map.resolved_terrain.as_ref(),
@@ -1799,6 +1790,7 @@ fn control_link_timer_selection_ports_cleanup_and_snapshot_share_the_manager() {
         ),
         capture_link_coordinates(
             &sim.substrate.entities,
+            &sim.substrate.capture_managers,
             &sim.interner,
             &sim.terrain_objects,
             sim.map.resolved_terrain.as_ref(),
@@ -1822,6 +1814,7 @@ fn control_link_timer_selection_ports_cleanup_and_snapshot_share_the_manager() {
     assert!(
         capture_link_coordinates(
             &restored.substrate.entities,
+            &restored.substrate.capture_managers,
             &restored.interner,
             &restored.terrain_objects,
             restored.map.resolved_terrain.as_ref(),
@@ -1846,6 +1839,7 @@ fn control_link_timer_selection_ports_cleanup_and_snapshot_share_the_manager() {
     assert!(
         capture_link_coordinates(
             &sim.substrate.entities,
+            &sim.substrate.capture_managers,
             &sim.interner,
             &sim.terrain_objects,
             sim.map.resolved_terrain.as_ref(),
@@ -1865,6 +1859,7 @@ fn control_link_timer_selection_ports_cleanup_and_snapshot_share_the_manager() {
         .set_selected_for_test(true);
     let selected = capture_link_coordinates(
         &sim.substrate.entities,
+        &sim.substrate.capture_managers,
         &sim.interner,
         &sim.terrain_objects,
         sim.map.resolved_terrain.as_ref(),
@@ -1888,6 +1883,7 @@ fn control_link_timer_selection_ports_cleanup_and_snapshot_share_the_manager() {
     assert_eq!(
         capture_link_coordinates(
             &sim.substrate.entities,
+            &sim.substrate.capture_managers,
             &sim.interner,
             &sim.terrain_objects,
             sim.map.resolved_terrain.as_ref(),
@@ -1909,6 +1905,7 @@ fn control_link_timer_selection_ports_cleanup_and_snapshot_share_the_manager() {
     assert_eq!(
         capture_link_coordinates(
             &sim.substrate.entities,
+            &sim.substrate.capture_managers,
             &sim.interner,
             &sim.terrain_objects,
             sim.map.resolved_terrain.as_ref(),
@@ -1924,6 +1921,7 @@ fn control_link_timer_selection_ports_cleanup_and_snapshot_share_the_manager() {
     assert!(
         capture_link_coordinates(
             &sim.substrate.entities,
+            &sim.substrate.capture_managers,
             &sim.interner,
             &sim.terrain_objects,
             sim.map.resolved_terrain.as_ref(),
@@ -1973,12 +1971,19 @@ fn mind_control_size_limits_finite_capacity_and_release_victim() {
         let gi = spawn(&mut sim, &rules, "E1", "Americans", 13, 10);
         assert!(sim.capture_unit(tower, first, &rules, None, &mut FrameEffects::default()));
         assert_eq!(
-            capture_effective_count(&sim.substrate.entities, &sim.interner, tower, &rules),
+            capture_effective_count(
+                &sim.substrate.entities,
+                &sim.substrate.capture_managers,
+                &sim.interner,
+                tower,
+                &rules
+            ),
             Some(2)
         );
         assert!(
             !can_capture(
                 &sim.substrate.entities,
+                &sim.substrate.capture_managers,
                 &sim.interner,
                 sim.session.binary_frame(),
                 tower,
@@ -1990,6 +1995,7 @@ fn mind_control_size_limits_finite_capacity_and_release_victim() {
         assert!(
             can_capture(
                 &sim.substrate.entities,
+                &sim.substrate.capture_managers,
                 &sim.interner,
                 sim.session.binary_frame(),
                 tower,
@@ -2000,12 +2006,19 @@ fn mind_control_size_limits_finite_capacity_and_release_victim() {
         );
         assert!(sim.capture_unit(tower, gi, &rules, None, &mut FrameEffects::default()));
         assert_eq!(
-            capture_effective_count(&sim.substrate.entities, &sim.interner, tower, &rules),
+            capture_effective_count(
+                &sim.substrate.entities,
+                &sim.substrate.capture_managers,
+                &sim.interner,
+                tower,
+                &rules
+            ),
             Some(3)
         );
         assert!(
             !can_capture(
                 &sim.substrate.entities,
+                &sim.substrate.capture_managers,
                 &sim.interner,
                 sim.session.binary_frame(),
                 tower,
@@ -2039,7 +2052,13 @@ fn mind_control_size_limits_finite_capacity_and_release_victim() {
         "ReleaseVictim frees the oldest node until the size fits"
     );
     assert_eq!(
-        capture_effective_count(&sim.substrate.entities, &sim.interner, tower, &release),
+        capture_effective_count(
+            &sim.substrate.entities,
+            &sim.substrate.capture_managers,
+            &sim.interner,
+            tower,
+            &release
+        ),
         Some(2)
     );
 }
@@ -2228,6 +2247,7 @@ fn ra2_can_capture_matches_game_exe_gates() {
 
     assert!(!can_capture(
         &sim.substrate.entities,
+        &sim.substrate.capture_managers,
         &sim.interner,
         now,
         controller,
@@ -2237,6 +2257,7 @@ fn ra2_can_capture_matches_game_exe_gates() {
     rules.set_ra2_for_test(true);
     assert!(can_capture(
         &sim.substrate.entities,
+        &sim.substrate.capture_managers,
         &sim.interner,
         now,
         controller,
@@ -2248,6 +2269,7 @@ fn ra2_can_capture_matches_game_exe_gates() {
     let immune = spawn(&mut sim, &rules, "DOG", "Russians", 12, 10);
     assert!(!can_capture(
         &sim.substrate.entities,
+        &sim.substrate.capture_managers,
         &sim.interner,
         now,
         controller,
@@ -2257,6 +2279,7 @@ fn ra2_can_capture_matches_game_exe_gates() {
     let friendly = spawn(&mut sim, &rules, "HTNK", "YuriCountry", 11, 10);
     assert!(!can_capture(
         &sim.substrate.entities,
+        &sim.substrate.capture_managers,
         &sim.interner,
         now,
         controller,

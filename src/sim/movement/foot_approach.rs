@@ -949,6 +949,7 @@ fn approach_infantry_deploy_arm(
             &substrate.occupancy,
             &substrate.entities,
             &substrate.spawn_managers,
+            &substrate.capture_managers,
             bombs,
             &substrate.voxel_anims,
             &*interner,

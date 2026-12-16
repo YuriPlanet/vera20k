@@ -165,13 +165,7 @@ fn ordinary_overload_pip_uses_ten_manager_visits_and_queries_preserve_rng() {
             scene.simulation().scenario_rng().native_state_hex(),
             scene.simulation().mapgen_rng().native_state_hex(),
         );
-        let manager_before = scene
-            .simulation()
-            .entities()
-            .get(scene.mind())
-            .unwrap()
-            .capture_manager()
-            .cloned();
+        let manager_before = scene.simulation().capture_manager(scene.mind()).cloned();
         for _ in 0..4 {
             assert_eq!(pip_frames(&scene, None), [1, 1, 1, expected]);
             assert_eq!(pip_frames(&scene, Some(scene.mind())), [1, 1, 1, expected]);
@@ -186,13 +180,7 @@ fn ordinary_overload_pip_uses_ten_manager_visits_and_queries_preserve_rng() {
         );
         assert_eq!(
             manager_before,
-            scene
-                .simulation()
-                .entities()
-                .get(scene.mind())
-                .unwrap()
-                .capture_manager()
-                .cloned()
+            scene.simulation().capture_manager(scene.mind()).cloned()
         );
         if visits_since_pulse < 10 {
             scene.step();
@@ -562,8 +550,12 @@ fn internal_snapshot_continues_real_overload_links_rocking_and_next_pulse() {
     for _ in 0..70 {
         scene.step();
         restored.step();
-        let (live, live_core) = scene.simulation().entities().get_with_core(scene.mind()).unwrap();
-        let (replay, replay_core) = restored
+        let (_, live_core) = scene
+            .simulation()
+            .entities()
+            .get_with_core(scene.mind())
+            .unwrap();
+        let (_, replay_core) = restored
             .simulation()
             .entities()
             .get_with_core(restored.mind())
@@ -572,8 +564,8 @@ fn internal_snapshot_continues_real_overload_links_rocking_and_next_pulse() {
         assert_eq!(pip_frames(&scene, None), pip_frames(&restored, None));
         assert_eq!(scene.words(), restored.words());
         assert_eq!(
-            live.capture_manager(),
-            replay.capture_manager(),
+            scene.simulation().capture_manager(scene.mind()),
+            restored.simulation().capture_manager(restored.mind()),
             "owned countdown/voice/node state continues"
         );
         assert_eq!(spark_ids(&scene), spark_ids(&restored));

@@ -277,6 +277,7 @@ impl CombatStrike<'_, '_, '_> {
             occupancy: &world.substrate.occupancy,
             entities: &world.substrate.entities,
             spawn_managers: &world.substrate.spawn_managers,
+            capture_managers: &world.substrate.capture_managers,
             bombs: &world.bombs,
             voxel_anims: &world.substrate.voxel_anims,
             interner: &world.interner,

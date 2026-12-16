@@ -1584,6 +1584,7 @@ impl Simulation {
                         &self.substrate.occupancy,
                         &mut self.substrate.entities,
                         &self.substrate.spawn_managers,
+                        &self.substrate.capture_managers,
                         &self.bombs,
                         &mut self.substrate.call_follow_ups,
                         &self.substrate.voxel_anims,

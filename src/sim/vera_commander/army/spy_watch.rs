@@ -755,9 +755,7 @@ pub(crate) fn plan_with_cache(
                 // look for targets (`0x007091D6`'s capture gate): a Yuri Clone
                 // that took a spy over catches no other.
                 && !sim
-                    .entities()
-                    .get(unit.id)
-                    .and_then(|entity| entity.capture_manager())
+                    .capture_manager(unit.id)
                     .is_some_and(|manager| manager.is_full(manager.count()))
         })
         .collect();

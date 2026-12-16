@@ -495,12 +495,7 @@ impl Simulation {
                 UninitContext::new(rules).with_effects(effects),
             );
         }
-        if self
-            .substrate
-            .entities
-            .get(target)
-            .is_some_and(|entity| entity.capture_manager().is_some())
-        {
+        if self.substrate.capture_manager(target).is_some() {
             self.free_all_captures(target, rules, registry, effects);
         }
     }

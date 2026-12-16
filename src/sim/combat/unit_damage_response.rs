@@ -339,9 +339,16 @@ pub(crate) fn unit_damage_response(
     if !(object.harvester || object.weeder)
         || unit.techno_pip_fill_level(
             substrate.miners.get(id),
+            substrate.capture_managers.get(id),
             object,
             rules,
-            capture_effective_count(&substrate.entities, interner, id, rules),
+            capture_effective_count(
+                &substrate.entities,
+                &substrate.capture_managers,
+                interner,
+                id,
+                rules,
+            ),
         ) <= 0
         || unit_core
             .health()

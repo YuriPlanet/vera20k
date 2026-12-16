@@ -261,6 +261,7 @@ impl Clone for FixturePolicy {
 /// scenario or admitting fixture objects into the production Logic vector.
 fn with_world<R>(
     entities: &mut EntityStore,
+    mut capture_managers: Option<&mut crate::sim::capture_manager::CaptureManagerStore>,
     occupancy: &mut OccupancyGrid,
     interner: &mut StringInterner,
     mut houses: Option<&mut crate::sim::houses::Houses>,
@@ -276,6 +277,9 @@ fn with_world<R>(
 ) -> R {
     let mut world = Simulation::new();
     world.substrate.entities = std::mem::take(entities);
+    if let Some(store) = capture_managers.as_deref_mut() {
+        world.substrate.capture_managers = std::mem::take(store);
+    }
     // A hand-placed fixture object out of limbo stands on the map: native
     // Unlimbo marks it (`ObjectClass::Mark 0x005F58F7`, `+0x74`), which
     // `Apply_area_damage`'s dispatch reads. Mark such objects for the phase
@@ -375,6 +379,9 @@ fn with_world<R>(
         }
     }
     *entities = world.substrate.entities;
+    if let Some(store) = capture_managers {
+        *store = world.substrate.capture_managers;
+    }
     *occupancy = world.substrate.occupancy;
     *interner = world.interner;
     if let Some(houses) = houses {
@@ -565,6 +572,7 @@ pub fn tick_combat_with_fog_and_main_rng(
 pub fn commit_damage_events(
     damage_events: &[EntityDamageEvent],
     entities: &mut EntityStore,
+    capture_managers: Option<&mut crate::sim::capture_manager::CaptureManagerStore>,
     occupancy: &mut OccupancyGrid,
     rules: &RuleSet,
     interner: &mut StringInterner,
@@ -585,6 +593,7 @@ pub fn commit_damage_events(
     ));
     with_world(
         entities,
+        capture_managers,
         occupancy,
         interner,
         Some(houses),
@@ -640,6 +649,7 @@ pub fn commit_area_damage_receivers(
     ));
     with_world(
         entities,
+        None,
         occupancy,
         interner,
         Some(houses),
@@ -694,6 +704,7 @@ pub fn handle_entity_deaths(
 ) -> DeathEffects {
     with_world(
         entities,
+        None,
         occupancy,
         interner,
         Some(houses),
@@ -747,6 +758,7 @@ pub fn emit_projectile_detonations(
     let mut fixture_terrain = terrain_area_state.cloned();
     with_world(
         entities,
+        None,
         &mut fixture_occupancy,
         interner,
         None,
@@ -806,6 +818,7 @@ pub fn resolve_attacker_fire(
     let mut fixture_terrain = terrain_area_state.cloned();
     with_world(
         entities,
+        None,
         &mut fixture_occupancy,
         interner,
         None,
@@ -876,6 +889,7 @@ pub(crate) fn tick_combat_with_fog_and_main_rng_with_terrain_area(
 ) -> CombatTickResult {
     with_world(
         entities,
+        None,
         occupancy,
         interner,
         Some(houses),

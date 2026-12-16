@@ -51,6 +51,7 @@ fn passenger_lists_gate_building_and_transport_can_load() {
         crate::sim::radio::receive::can_load_query(
             &sim.substrate.occupancy,
             &sim.substrate.entities,
+            &sim.substrate.capture_managers,
             &sim.interner,
             &sim.house_alliances,
             &sim.ares_tunnels,

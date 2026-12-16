@@ -98,6 +98,7 @@ pub(super) fn hash_entity(
     hot: crate::sim::entity_store::HotRow,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
+    capture_managers: &crate::sim::capture_manager::CaptureManagerStore,
     miners: &crate::sim::miner::MinerStore,
     bombs: &crate::sim::bomb::BombList,
     frame: u32,
@@ -1051,7 +1052,7 @@ pub(super) fn hash_entity(
     // CaptureManager capacity and MCNode order gate future fire/mission
     // decisions. As with SpawnManager, absent managers add no bytes so
     // worlds without a mind-control controller keep legacy hashes.
-    if let Some(manager) = entity.capture_manager() {
+    if let Some(manager) = capture_managers.get(entity.stable_id()) {
         3u8.hash(hasher);
         manager.hash(hasher);
     }
