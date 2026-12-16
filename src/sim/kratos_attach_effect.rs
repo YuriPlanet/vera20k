@@ -204,6 +204,10 @@ pub struct KratosAeState {
     pub body_spin_time: i32,
     #[serde(default)]
     pub body_spin_flip: bool,
+    #[serde(default)]
+    pub turret_spin_time: i32,
+    #[serde(default)]
+    pub turret_spin_flip: bool,
     pub stats: KratosAeStats,
 }
 
@@ -216,6 +220,8 @@ impl Default for KratosAeState {
             passenger_ids: Vec::new(),
             body_spin_time: 0,
             body_spin_flip: false,
+            turret_spin_time: 0,
+            turret_spin_flip: false,
             stats: KratosAeStats::IDENTITY,
         }
     }
@@ -792,10 +798,21 @@ struct KratosAeDamageTrigger {
     peaceful: bool,
 }
 
+#[derive(Clone)]
+pub(crate) struct KratosAeBroadcastAction {
+    host: u64,
+    data: crate::rules::kratos_attach_effect::KratosAeBroadcastData,
+    activation: crate::rules::kratos_attach_effect::KratosAeActivation,
+    max_attach_techno: i32,
+    host_house: Option<InternedId>,
+    source: KratosAeAttachContext,
+}
+
 #[derive(Default)]
 pub(crate) struct KratosAeFrameActions {
     destroy_self: Vec<KratosAeDestroyTrigger>,
     damage_self: Vec<KratosAeDamageTrigger>,
+    broadcast: Vec<KratosAeBroadcastAction>,
 }
 
 struct KratosAePendingAttach {
@@ -971,7 +988,7 @@ fn copy_resolve_source(
 
 const KRATOS_TRIGGER_REPEAT_CAP: i32 = 4096;
 
-fn kratos_entity_alive(entities: &EntityStore, id: u64) -> bool {
+pub(crate) fn kratos_entity_alive(entities: &EntityStore, id: u64) -> bool {
     entities
         .get_with_core(id)
         .is_some_and(|(entity, core)| entity_alive(entity, &core))
@@ -1330,6 +1347,52 @@ pub(crate) fn update_entity(
                 } else {
                     state.instances[idx].damage_timer = effect.damage_self.rof.max(0);
                 }
+            }
+        }
+        if !state.instances[idx].ended && effect.broadcast.enabled() {
+            let ready = state.instances[idx]
+                .counters
+                .get("broadcast:ready")
+                .copied()
+                .unwrap_or(0);
+            if ready <= frame as i32 {
+                let data = if effect.broadcast.data.enabled {
+                    effect.broadcast.data.clone()
+                } else {
+                    effect.broadcast.elite_data.clone()
+                };
+                let host_house = entities.get(id).map(|entity| entity.owner());
+                let source = state.instances[idx]
+                    .source
+                    .entity
+                    .zip(state.instances[idx].source.house)
+                    .map(|(source_entity, source_house)| KratosAeAttachContext {
+                        source_entity: Some(source_entity),
+                        source_house: Some(source_house),
+                        ..Default::default()
+                    })
+                    .unwrap_or(KratosAeAttachContext {
+                        source_entity: Some(id),
+                        source_house: host_house,
+                        ..Default::default()
+                    });
+                actions.broadcast.push(KratosAeBroadcastAction {
+                    host: id,
+                    data: data.clone(),
+                    activation: effect.broadcast.activation.clone(),
+                    max_attach_techno: effect.broadcast.max_attach_techno,
+                    host_house,
+                    source,
+                });
+                let count = state.instances[idx].bump_counter("broadcast:trigger");
+                let limit = effect.broadcast.activation.triggered_times;
+                if limit > 0 && count >= limit {
+                    state.instances[idx].ended = true;
+                }
+                state.instances[idx].counters.insert(
+                    "broadcast:ready".to_owned(),
+                    frame.saturating_add(data.rate.max(0) as u32) as i32,
+                );
             }
         }
         if !state.instances[idx].ended && effect.counter.activation.enabled {
@@ -2198,6 +2261,42 @@ pub(crate) fn update_entity(
                 state.body_spin_time -= 1;
                 if state.body_spin_time <= -period {
                     state.body_spin_flip = true;
+                }
+            }
+        }
+        facing.snap(rad as u16, frame);
+    }
+    // `TechnoStatus::OnUpdate_TurretSpin` (`Status/TurretSpin.cpp`): the last
+    // live TurretSpin module drives the barrel facing.
+    let turret_spin = state.instances.iter().rev().find_map(|instance| {
+        if !instance.started || instance.ended {
+            return None;
+        }
+        let effect = types.get(instance.type_index)?;
+        effect
+            .turret_spin
+            .enabled()
+            .then_some((effect.turret_spin.speed, effect.turret_spin.sweep_period))
+    });
+    if let Some((speed, period)) = turret_spin
+        && kratos_entity_alive(entities, id)
+        && let Some(entity) = entities.get_mut(id)
+        && let Some(facing) = entity.barrel_facing.as_mut()
+    {
+        let mut rad = i32::from(facing.current(frame));
+        if period <= 0 {
+            rad = (rad + speed).rem_euclid(65536);
+        } else {
+            rad = (rad + state.turret_spin_time * speed).rem_euclid(65536);
+            if state.turret_spin_flip {
+                state.turret_spin_time += 1;
+                if state.turret_spin_time >= period {
+                    state.turret_spin_flip = false;
+                }
+            } else {
+                state.turret_spin_time -= 1;
+                if state.turret_spin_time <= -period {
+                    state.turret_spin_flip = true;
                 }
             }
         }
@@ -3693,6 +3792,148 @@ impl Simulation {
         self.apply_call_follow_ups(rules, effects);
     }
 
+    fn apply_kratos_broadcast_action(&mut self, action: KratosAeBroadcastAction, rules: &RuleSet) {
+        if !kratos_entity_alive(&self.substrate.entities, action.host) {
+            return;
+        }
+        let Some(host_coord) = self.substrate.entities.get(action.host).map(|entity| {
+            crate::sim::movement::ground_pose::position_world_coord(&entity.position)
+        }) else {
+            return;
+        };
+        let types = rules.kratos_attach_effect_types().types();
+        let mut candidates: Vec<(u64, f64)> = self
+            .substrate
+            .entities
+            .iter_sorted()
+            .filter_map(|(id, entity)| {
+                if id == action.host || !kratos_entity_alive(&self.substrate.entities, id) {
+                    return None;
+                }
+                let coord =
+                    crate::sim::movement::ground_pose::position_world_coord(&entity.position);
+                let dx = f64::from(coord.x) - f64::from(host_coord.x);
+                let dy = f64::from(coord.y) - f64::from(host_coord.y);
+                let dist_cells = (dx * dx + dy * dy).sqrt() / 256.0;
+                if action.data.range_max >= 0.0 && dist_cells > action.data.range_max {
+                    return None;
+                }
+                if dist_cells < action.data.range_min {
+                    return None;
+                }
+                Some((id, dist_cells))
+            })
+            .collect();
+        candidates.sort_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)));
+        let mut attach_requests: Vec<(u64, Vec<String>, Vec<f64>, KratosAeAttachContext)> =
+            Vec::new();
+        let mut attached_techno = 0;
+        for (candidate_id, _) in candidates {
+            if action.max_attach_techno > 0 && attached_techno >= action.max_attach_techno {
+                break;
+            }
+            let Some(candidate) = self.substrate.entities.get(candidate_id) else {
+                continue;
+            };
+            let candidate_house = candidate.owner();
+            let same_house = action.host_house == Some(candidate_house);
+            let allied = action.host_house.is_some_and(|house| {
+                self.house_alliances
+                    .is_allied(&self.interner, house, candidate_house)
+            });
+            let civilian = crate::sim::world::house_type_is_civilian(
+                &self.interner,
+                &self.houses,
+                candidate_house,
+                rules,
+            );
+            let Some((candidate_type, candidate_category)) = self
+                .interner
+                .object_type(candidate.type_ref(), rules)
+                .map(|object| (object.id.clone(), category_of(candidate.category())))
+            else {
+                continue;
+            };
+            let in_air = {
+                let coord =
+                    crate::sim::movement::ground_pose::position_world_coord(&candidate.position);
+                let cells = self
+                    .map
+                    .resolved_terrain
+                    .as_ref()
+                    .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
+                let height = crate::sim::movement::air_movement::object_height_in_query(
+                    coord,
+                    false,
+                    cells.as_ref(),
+                );
+                crate::sim::movement::air_movement::object_flight_predicate(true, || height, true)
+            };
+            if in_air && (!action.data.full_airspace || !action.activation.filter.affect_in_air) {
+                continue;
+            }
+            if !action.activation.filter.allows_house(
+                action.host_house.map(|house| house.index()),
+                Some(candidate_house.index()),
+                same_house,
+                allied,
+                civilian,
+            ) {
+                continue;
+            }
+            if !action
+                .activation
+                .filter
+                .allows_techno_type(&candidate_type, candidate_category)
+            {
+                continue;
+            }
+            let marks = marks_of_entity(&mut self.substrate.entities, candidate_id, types);
+            if !action.activation.filter.allows_marks(&marks) {
+                continue;
+            }
+            if !action.data.types.is_empty() {
+                attach_requests.push((
+                    candidate_id,
+                    action.data.types.clone(),
+                    action.data.attach_chances.clone(),
+                    action.source,
+                ));
+            }
+            if !action.data.get_types.is_empty() {
+                attach_requests.push((
+                    action.host,
+                    action.data.get_types.clone(),
+                    action.data.get_chances.clone(),
+                    KratosAeAttachContext {
+                        source_entity: Some(candidate_id),
+                        source_house: Some(candidate_house),
+                        ..Default::default()
+                    },
+                ));
+            }
+            attached_techno += 1;
+        }
+        let Self {
+            substrate,
+            interner,
+            scenario_rng,
+            ..
+        } = self;
+        for (target, effects, chances, ctx) in attach_requests {
+            attach_types(
+                &mut substrate.entities,
+                interner,
+                scenario_rng,
+                target,
+                &effects,
+                &chances,
+                ctx,
+                rules,
+            );
+        }
+    }
+
     fn apply_kratos_ae_actions(
         &mut self,
         id: u64,
@@ -3724,6 +3965,9 @@ impl Simulation {
                     self.queue_kratos_c4_damage(id, None, rules);
                 }
             }
+        }
+        for action in actions.broadcast {
+            self.apply_kratos_broadcast_action(action, rules);
         }
         for tick in actions.damage_self {
             if self.substrate.entities.get(id).is_none() {

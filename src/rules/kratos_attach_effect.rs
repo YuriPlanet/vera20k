@@ -3055,6 +3055,963 @@ impl KratosAeRevenge {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct KratosAeTurretSpin {
+    pub activation: KratosAeActivation,
+    pub speed: i32,
+    pub sweep_period: i32,
+}
+
+impl Default for KratosAeTurretSpin {
+    fn default() -> Self {
+        Self {
+            activation: KratosAeActivation::default(),
+            speed: 0,
+            sweep_period: 0,
+        }
+    }
+}
+
+impl KratosAeTurretSpin {
+    pub fn enabled(&self) -> bool {
+        self.speed != 0 || self.sweep_period > 0
+    }
+
+    fn read(&self, section: &IniSection) -> Self {
+        let title = "TurretSpin.";
+        Self {
+            activation: KratosAeActivation::read(section, title, &self.activation),
+            speed: section.read_int(&format!("{title}Speed"), self.speed),
+            sweep_period: section.read_int(&format!("{title}SweepPeriod"), self.sweep_period),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct KratosAeBroadcastData {
+    pub enabled: bool,
+    pub types: Vec<String>,
+    pub attach_chances: Vec<f64>,
+    pub get_types: Vec<String>,
+    pub get_chances: Vec<f64>,
+    pub rate: i32,
+    pub range_min: f64,
+    pub range_max: f64,
+    pub full_airspace: bool,
+}
+
+impl Default for KratosAeBroadcastData {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            types: Vec::new(),
+            attach_chances: Vec::new(),
+            get_types: Vec::new(),
+            get_chances: Vec::new(),
+            rate: 15,
+            range_min: 0.0,
+            range_max: -1.0,
+            full_airspace: false,
+        }
+    }
+}
+
+impl KratosAeBroadcastData {
+    fn read(&self, section: &IniSection, title: &str) -> Self {
+        let types = read_effect_list(section, &format!("{title}Types"), &self.types);
+        let attach_chances = read_chance_list(
+            section,
+            &format!("{title}AttachChances"),
+            &self.attach_chances,
+        );
+        let get_types = read_effect_list(section, &format!("{title}GetTypes"), &self.get_types);
+        let get_chances =
+            read_chance_list(section, &format!("{title}GetChances"), &self.get_chances);
+        let rate = section.read_int(&format!("{title}Rate"), self.rate);
+        let range_min = section.read_double(&format!("{title}RangeMin"), self.range_min);
+        let range_max = section.read_double(&format!("{title}RangeMax"), self.range_max);
+        let full_airspace = section.read_bool(&format!("{title}FullAirspace"), self.full_airspace);
+        Self {
+            enabled: (!types.is_empty() || !get_types.is_empty()) && range_max != 0.0,
+            types,
+            attach_chances,
+            get_types,
+            get_chances,
+            rate,
+            range_min,
+            range_max,
+            full_airspace,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct KratosAeBroadcast {
+    pub activation: KratosAeActivation,
+    pub data: KratosAeBroadcastData,
+    pub elite_data: KratosAeBroadcastData,
+    pub max_attach_techno: i32,
+    pub max_attach_bullet: i32,
+}
+
+impl Default for KratosAeBroadcast {
+    fn default() -> Self {
+        Self {
+            activation: KratosAeActivation::default(),
+            data: KratosAeBroadcastData::default(),
+            elite_data: KratosAeBroadcastData::default(),
+            max_attach_techno: -1,
+            max_attach_bullet: -1,
+        }
+    }
+}
+
+impl KratosAeBroadcast {
+    pub fn enabled(&self) -> bool {
+        self.data.enabled || self.elite_data.enabled
+    }
+
+    fn read(&self, section: &IniSection) -> Self {
+        let title = "Broadcast.";
+        let activation = KratosAeActivation::read(section, title, &self.activation);
+        let base = self.data.read(section, title);
+        let elite = self.elite_data.read(section, &format!("{title}Elite"));
+        let data = if base.enabled {
+            base
+        } else {
+            self.data.clone()
+        };
+        let elite_data = if elite.enabled { elite } else { data.clone() };
+        Self {
+            activation,
+            data,
+            elite_data,
+            max_attach_techno: section
+                .read_int(&format!("{title}MaxAttachTechno"), self.max_attach_techno),
+            max_attach_bullet: section
+                .read_int(&format!("{title}MaxAttachBullet"), self.max_attach_bullet),
+        }
+    }
+}
+
+/// Level-two modules whose gameplay owner is still being wired. Their keys
+/// are parsed here so a section never silently drops a configured module.
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct KratosAeResidualModules {
+    pub transform: KratosAeTransform,
+    pub teleport: KratosAeTeleport,
+    pub gift_box: KratosAeGiftBox,
+    pub host: KratosAeGiftBox,
+    pub destroy_anim: KratosAeDestroyAnim,
+    pub info: KratosAeInfo,
+    pub attack_beacon: KratosAeAttackBeacon,
+    pub fire_super: KratosAeFireSuper,
+    pub auto_weapon: KratosAeAutoWeapon,
+    pub extra_fire: KratosAeExtraFire,
+    pub stand: KratosAeStand,
+    pub pump: KratosAePump,
+    pub scatter: KratosAeScatter,
+    pub ecm: KratosAeEcm,
+    pub anti_bullet: KratosAeAntiBullet,
+    pub black_hole: KratosAeBlackHole,
+    pub vector_enabled: bool,
+}
+
+impl KratosAeResidualModules {
+    pub fn enabled(&self) -> bool {
+        self.transform.enabled
+            || self.teleport.enabled
+            || self.gift_box.enabled
+            || self.host.enabled
+            || self.destroy_anim.enabled
+            || self.info.enabled
+            || self.attack_beacon.enabled
+            || self.fire_super.enabled
+            || self.auto_weapon.enabled
+            || self.extra_fire.enabled
+            || self.stand.enabled
+            || self.pump.enabled
+            || self.scatter.enabled
+            || self.ecm.enabled
+            || self.anti_bullet.enabled
+            || self.black_hole.enabled
+            || self.vector_enabled
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct KratosAeTransform {
+    pub activation: KratosAeActivation,
+    pub enabled: bool,
+    pub transform_to: String,
+}
+
+impl KratosAeTransform {
+    fn read(&self, section: &IniSection) -> Self {
+        let activation = KratosAeActivation::read(section, "Transform.", &self.activation);
+        let transform_to = section.read_string("Transform.Type", &self.transform_to, NAME_CAP);
+        Self {
+            activation,
+            enabled: !transform_to.is_empty(),
+            transform_to,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct KratosAeTeleport {
+    pub activation: KratosAeActivation,
+    pub enabled: bool,
+    pub mode: String,
+    pub offset: [i32; 3],
+    pub is_on_target: bool,
+    pub is_on_turret: bool,
+    pub move_to: [i32; 3],
+    pub move_forward: bool,
+    pub clear_target: bool,
+    pub freezing_in_air: bool,
+    pub super_teleport: bool,
+    pub delay: i32,
+    pub range_min: f64,
+    pub range_max: f64,
+    pub distance: f64,
+}
+
+impl KratosAeTeleport {
+    fn read(&self, section: &IniSection) -> Self {
+        let title = "Teleport.";
+        let activation = KratosAeActivation::read(section, title, &self.activation);
+        let mode = section.read_string(&format!("{title}Mode"), &self.mode, NAME_CAP);
+        let offset = section.read_coord3(&format!("{title}Offset"), self.offset);
+        let move_to = section.read_coord3(&format!("{title}MoveTo"), self.move_to);
+        let range_min = section.read_double(&format!("{title}RangeMin"), self.range_min);
+        let range_max = section.read_double(&format!("{title}RangeMax"), self.range_max);
+        let distance = section.read_double(&format!("{title}Distance"), self.distance);
+        let enabled = activation.enabled
+            || section.read_bool(&format!("{title}Enable"), false)
+            || !mode.is_empty()
+            || offset != [0; 3]
+            || move_to != [0; 3]
+            || range_max != 0.0
+            || distance != 0.0;
+        Self {
+            activation,
+            enabled,
+            mode,
+            offset,
+            is_on_target: section.read_bool(&format!("{title}IsOnTarget"), self.is_on_target),
+            is_on_turret: section.read_bool(&format!("{title}IsOnTurret"), self.is_on_turret),
+            move_to,
+            move_forward: section.read_bool(&format!("{title}MoveForward"), self.move_forward),
+            clear_target: section.read_bool(&format!("{title}ClearTarget"), self.clear_target),
+            freezing_in_air: section
+                .read_bool(&format!("{title}FreezingInAir"), self.freezing_in_air),
+            super_teleport: section
+                .read_bool(&format!("{title}SuperTeleport"), self.super_teleport),
+            delay: section.read_int(&format!("{title}Delay"), self.delay),
+            range_min,
+            range_max,
+            distance,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct KratosAeGiftBox {
+    pub activation: KratosAeActivation,
+    pub enabled: bool,
+    pub title: String,
+    pub dynamic: bool,
+    pub dynamic_from_source: bool,
+    pub gifts: Vec<String>,
+    pub nums: Vec<i32>,
+    pub chances: Vec<f64>,
+    pub random_type: bool,
+    pub random_weights: Vec<i32>,
+    pub delay: i32,
+    pub random_delay: [i32; 2],
+    pub remove: bool,
+    pub destroy: bool,
+    pub random_range: i32,
+    pub empty_cell: bool,
+    pub open_when_destroyed: bool,
+    pub open_when_health_percent: bool,
+    pub open_health_percent: f64,
+    pub is_transform: bool,
+    pub inherit_health: bool,
+    pub health_percent: f64,
+    pub inherit_target: bool,
+    pub inherit_experience: bool,
+    pub attach_effects: Vec<String>,
+    pub attach_chances: Vec<f64>,
+}
+
+impl Default for KratosAeGiftBox {
+    fn default() -> Self {
+        Self {
+            activation: KratosAeActivation::default(),
+            enabled: false,
+            title: String::new(),
+            dynamic: false,
+            dynamic_from_source: false,
+            gifts: Vec::new(),
+            nums: Vec::new(),
+            chances: Vec::new(),
+            random_type: false,
+            random_weights: Vec::new(),
+            delay: 0,
+            random_delay: [0, 0],
+            remove: true,
+            destroy: false,
+            random_range: 0,
+            empty_cell: false,
+            open_when_destroyed: false,
+            open_when_health_percent: false,
+            open_health_percent: 0.0,
+            is_transform: false,
+            inherit_health: false,
+            health_percent: 1.0,
+            inherit_target: true,
+            inherit_experience: true,
+            attach_effects: Vec::new(),
+            attach_chances: Vec::new(),
+        }
+    }
+}
+
+impl KratosAeGiftBox {
+    fn read(&self, section: &IniSection, title: &str) -> Self {
+        let activation = KratosAeActivation::read(section, title, &self.activation);
+        let dynamic = section.read_bool(&format!("{title}Dynamic"), self.dynamic);
+        let dynamic_from_source = section.read_bool(
+            &format!("{title}DynamicFromSource"),
+            self.dynamic_from_source,
+        );
+        let gifts = section
+            .read_list(&format!("{title}Types"), LIST_CAP)
+            .map(|tokens| tokens.into_iter().map(str::to_owned).collect())
+            .unwrap_or_else(|| self.gifts.clone());
+        let nums = section
+            .read_int_list(&format!("{title}Nums"))
+            .unwrap_or_else(|| self.nums.clone());
+        let chances = read_chance_list(section, &format!("{title}Chances"), &self.chances);
+        let random_weights = section
+            .read_int_list(&format!("{title}RandomWeights"))
+            .unwrap_or_else(|| self.random_weights.clone());
+        let open_health_percent = section.read_double(
+            &format!("{title}OpenWhenHealthPercent"),
+            self.open_health_percent,
+        );
+        let enabled = !gifts.is_empty() || dynamic || dynamic_from_source;
+        Self {
+            activation,
+            enabled,
+            title: title.to_owned(),
+            dynamic,
+            dynamic_from_source,
+            gifts,
+            nums,
+            chances,
+            random_type: section.read_bool(&format!("{title}RandomType"), self.random_type),
+            random_weights,
+            delay: section.read_int(&format!("{title}Delay"), self.delay),
+            random_delay: read_minmax(section, &format!("{title}RandomDelay"), self.random_delay),
+            remove: section.read_bool(&format!("{title}Remove"), self.remove),
+            destroy: section.read_bool(&format!("{title}Explodes"), self.destroy),
+            random_range: section.read_int(&format!("{title}RandomRange"), self.random_range),
+            empty_cell: section.read_bool(&format!("{title}RandomToEmptyCell"), self.empty_cell),
+            open_when_destroyed: section.read_bool(
+                &format!("{title}OpenWhenDestroyed"),
+                self.open_when_destroyed,
+            ),
+            open_when_health_percent: open_health_percent > 0.0 && open_health_percent < 1.0,
+            open_health_percent,
+            is_transform: section.read_bool(&format!("{title}IsTransform"), self.is_transform),
+            inherit_health: section
+                .read_bool(&format!("{title}InheritHealth"), self.inherit_health),
+            health_percent: section
+                .read_double(&format!("{title}HealthPercent"), self.health_percent),
+            inherit_target: section
+                .read_bool(&format!("{title}InheritTarget"), self.inherit_target),
+            inherit_experience: section.read_bool(
+                &format!("{title}InheritExperience"),
+                self.inherit_experience,
+            ),
+            attach_effects: section
+                .read_list(&format!("{title}AttachEffects"), LIST_CAP)
+                .map(|tokens| tokens.into_iter().map(str::to_owned).collect())
+                .unwrap_or_else(|| self.attach_effects.clone()),
+            attach_chances: read_chance_list(
+                section,
+                &format!("{title}AttachChances"),
+                &self.attach_chances,
+            ),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct KratosAeDestroyAnim {
+    pub activation: KratosAeActivation,
+    pub enabled: bool,
+    pub anims: Vec<String>,
+    pub random: bool,
+    pub play_in_air: bool,
+    pub wreck: bool,
+}
+
+impl KratosAeDestroyAnim {
+    fn read(&self, section: &IniSection) -> Self {
+        let title = "DestroyAnim.";
+        let activation = KratosAeActivation::read(section, title, &self.activation);
+        let anims = section
+            .read_list(&format!("{title}Types"), LIST_CAP)
+            .or_else(|| section.read_list(&format!("{title}Anim"), LIST_CAP))
+            .map(|tokens| tokens.into_iter().map(str::to_owned).collect())
+            .unwrap_or_else(|| self.anims.clone());
+        Self {
+            enabled: !anims.is_empty(),
+            activation,
+            anims,
+            random: section.read_bool(&format!("{title}Random"), self.random),
+            play_in_air: section.read_bool(&format!("{title}PlayInAir"), self.play_in_air),
+            wreck: section.read_bool(&format!("{title}OnWreck"), self.wreck),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct KratosAeInfo {
+    pub activation: KratosAeActivation,
+    pub enabled: bool,
+    pub text: String,
+}
+
+impl KratosAeInfo {
+    fn read(&self, section: &IniSection) -> Self {
+        let activation = KratosAeActivation::read(section, "Info.", &self.activation);
+        let text = section.read_string("Info.Text", &self.text, NAME_CAP);
+        let enabled = activation.enabled || !text.is_empty();
+        Self {
+            activation,
+            enabled,
+            text,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct KratosAeAttackBeacon {
+    pub activation: KratosAeActivation,
+    pub enabled: bool,
+    pub enable_key: bool,
+    pub types: Vec<String>,
+    pub nums: Vec<i32>,
+    pub rate: i32,
+    pub range_min: f64,
+    pub range_max: f64,
+    pub force: bool,
+    pub count: i32,
+    pub target_to_cell: bool,
+}
+
+impl Default for KratosAeAttackBeacon {
+    fn default() -> Self {
+        Self {
+            activation: KratosAeActivation::default(),
+            enabled: false,
+            enable_key: false,
+            types: Vec::new(),
+            nums: Vec::new(),
+            rate: 0,
+            range_min: 0.0,
+            range_max: -1.0,
+            force: false,
+            count: 1,
+            target_to_cell: false,
+        }
+    }
+}
+
+impl KratosAeAttackBeacon {
+    fn read(&self, section: &IniSection) -> Self {
+        let title = "AttackBeacon.";
+        let activation = KratosAeActivation::read(section, title, &self.activation);
+        let enable_key = section.read_bool(&format!("{title}Enable"), self.enable_key);
+        let types = section
+            .read_list(&format!("{title}Types"), LIST_CAP)
+            .map(|tokens| tokens.into_iter().map(str::to_owned).collect())
+            .unwrap_or_else(|| self.types.clone());
+        let elite_types: Vec<String> = section
+            .read_list(&format!("{title}EliteTypes"), LIST_CAP)
+            .map(|tokens| tokens.into_iter().map(str::to_owned).collect())
+            .unwrap_or_default();
+        Self {
+            enabled: enable_key || !types.is_empty() || !elite_types.is_empty(),
+            activation,
+            enable_key,
+            types,
+            nums: section
+                .read_int_list(&format!("{title}Nums"))
+                .unwrap_or_else(|| self.nums.clone()),
+            rate: section.read_int(&format!("{title}Rate"), self.rate),
+            range_min: section.read_double(&format!("{title}RangeMin"), self.range_min),
+            range_max: section.read_double(&format!("{title}RangeMax"), self.range_max),
+            force: section.read_bool(&format!("{title}Force"), self.force),
+            count: section.read_int(&format!("{title}Count"), self.count),
+            target_to_cell: section.read_bool(&format!("{title}TargetToCell"), self.target_to_cell),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct KratosAeFireSuper {
+    pub activation: KratosAeActivation,
+    pub enabled: bool,
+    pub types: Vec<String>,
+    pub chances: Vec<f64>,
+    pub init_delay: i32,
+    pub delay: i32,
+    pub launch_count: i32,
+    pub real_launch: bool,
+    pub weapon_index: i32,
+    pub to_target: bool,
+    pub reload: i32,
+}
+
+impl KratosAeFireSuper {
+    fn read(&self, section: &IniSection) -> Self {
+        let title = "FireSuperWeapon.";
+        let activation = KratosAeActivation::read(section, title, &self.activation);
+        let types = section
+            .read_list(&format!("{title}Types"), LIST_CAP)
+            .or_else(|| section.read_list("FireSuper.Types", LIST_CAP))
+            .map(|tokens| tokens.into_iter().map(str::to_owned).collect())
+            .unwrap_or_else(|| self.types.clone());
+        Self {
+            enabled: !types.is_empty(),
+            activation,
+            types,
+            chances: read_chance_list(section, &format!("{title}Chances"), &self.chances),
+            init_delay: section.read_int(&format!("{title}InitDelay"), self.init_delay),
+            delay: section.read_int(&format!("{title}Delay"), self.delay),
+            launch_count: section.read_int(&format!("{title}LaunchCount"), self.launch_count),
+            real_launch: section.read_bool(&format!("{title}RealLaunch"), self.real_launch),
+            weapon_index: section.read_int(&format!("{title}Weapon"), self.weapon_index),
+            to_target: section.read_bool(&format!("{title}ToTarget"), self.to_target),
+            reload: section.read_int(&format!("{title}Reload"), self.reload),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct KratosAeAutoWeapon {
+    pub activation: KratosAeActivation,
+    pub enabled: bool,
+    pub weapon_index: i32,
+    pub weapon_types: Vec<String>,
+    pub random_types_num: i32,
+    pub fire_once: bool,
+    pub fire_to_target: bool,
+    pub is_on_target: bool,
+    pub is_on_turret: bool,
+    pub is_attacker_mark: bool,
+    pub attack_from_spawn_owner: bool,
+}
+
+impl KratosAeAutoWeapon {
+    fn read(&self, section: &IniSection) -> Self {
+        let title = "AutoWeapon.";
+        let activation = KratosAeActivation::read(section, title, &self.activation);
+        let weapon_index = section.read_int(&format!("{title}WeaponIndex"), self.weapon_index);
+        let weapon_types = section
+            .read_list(&format!("{title}Types"), LIST_CAP)
+            .map(|tokens| tokens.into_iter().map(str::to_owned).collect())
+            .unwrap_or_else(|| self.weapon_types.clone());
+        let elite_types: Vec<String> = section
+            .read_list(&format!("{title}EliteTypes"), LIST_CAP)
+            .map(|tokens| tokens.into_iter().map(str::to_owned).collect())
+            .unwrap_or_default();
+        let enabled = weapon_index >= 0 || !weapon_types.is_empty() || !elite_types.is_empty();
+        Self {
+            activation,
+            enabled,
+            weapon_index,
+            weapon_types,
+            random_types_num: section
+                .read_int(&format!("{title}RandomTypesNum"), self.random_types_num),
+            fire_once: section.read_bool(&format!("{title}FireOnce"), self.fire_once),
+            fire_to_target: section.read_bool(&format!("{title}FireToTarget"), self.fire_to_target),
+            is_on_target: section.read_bool(&format!("{title}IsOnTarget"), self.is_on_target),
+            is_on_turret: section.read_bool(&format!("{title}IsOnTurret"), self.is_on_turret),
+            is_attacker_mark: section
+                .read_bool(&format!("{title}IsAttackerMark"), self.is_attacker_mark),
+            attack_from_spawn_owner: section.read_bool(
+                &format!("{title}AttackFromSpawnOwner"),
+                self.attack_from_spawn_owner,
+            ),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct KratosAeExtraFire {
+    pub activation: KratosAeActivation,
+    pub enabled: bool,
+    pub primary: Vec<String>,
+    pub secondary: Vec<String>,
+    pub weapon_x: Vec<String>,
+}
+
+impl KratosAeExtraFire {
+    fn read(&self, section: &IniSection) -> Self {
+        let title = "ExtraFire.";
+        let activation = KratosAeActivation::read(section, title, &self.activation);
+        let primary = section
+            .read_list(&format!("{title}Primary"), LIST_CAP)
+            .map(|tokens| tokens.into_iter().map(str::to_owned).collect())
+            .unwrap_or_else(|| self.primary.clone());
+        let secondary = section
+            .read_list(&format!("{title}Secondary"), LIST_CAP)
+            .map(|tokens| tokens.into_iter().map(str::to_owned).collect())
+            .unwrap_or_else(|| self.secondary.clone());
+        let elite_primary: Vec<String> = section
+            .read_list(&format!("{title}ElitePrimary"), LIST_CAP)
+            .map(|tokens| tokens.into_iter().map(str::to_owned).collect())
+            .unwrap_or_default();
+        let mut weapon_x: Vec<String> = Vec::new();
+        for index in 1..=128 {
+            if let Some(tokens) = section.read_list(&format!("{title}Weapon{index}"), LIST_CAP) {
+                for token in tokens {
+                    if !token.is_empty() {
+                        weapon_x.push(token.to_owned());
+                    }
+                }
+            }
+        }
+        if weapon_x.is_empty() {
+            weapon_x = self.weapon_x.clone();
+        }
+        let enabled = !primary.is_empty()
+            || !secondary.is_empty()
+            || !weapon_x.is_empty()
+            || !elite_primary.is_empty();
+        Self {
+            activation,
+            enabled,
+            primary,
+            secondary,
+            weapon_x,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct KratosAeStand {
+    pub activation: KratosAeActivation,
+    pub enabled: bool,
+    pub type_name: String,
+    pub offset: KratosAeOffset,
+}
+
+impl Default for KratosAeStand {
+    fn default() -> Self {
+        let offset = KratosAeOffset::default();
+        Self {
+            activation: KratosAeActivation::default(),
+            enabled: false,
+            type_name: String::new(),
+            offset,
+        }
+    }
+}
+
+impl KratosAeStand {
+    fn read(&self, section: &IniSection) -> Self {
+        let title = "Stand.";
+        let activation = KratosAeActivation::read(section, title, &self.activation);
+        let type_name = section.read_string(&format!("{title}Type"), &self.type_name, NAME_CAP);
+        let offset = self.offset.read(section, title);
+        Self {
+            enabled: !type_name.is_empty(),
+            activation,
+            type_name,
+            offset,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct KratosAePump {
+    pub activation: KratosAeActivation,
+    pub enabled: bool,
+    pub range: i32,
+    pub gravity: i32,
+    pub power_by_self: bool,
+    pub lobber: bool,
+    pub inaccurate: bool,
+    pub scatter_min: f64,
+    pub scatter_max: f64,
+}
+
+impl Default for KratosAePump {
+    fn default() -> Self {
+        Self {
+            activation: KratosAeActivation::default(),
+            enabled: false,
+            range: 0,
+            gravity: 0,
+            power_by_self: false,
+            lobber: false,
+            inaccurate: false,
+            scatter_min: 0.0,
+            scatter_max: 0.0,
+        }
+    }
+}
+
+impl KratosAePump {
+    fn read(&self, section: &IniSection) -> Self {
+        let title = "Pump.";
+        let activation = KratosAeActivation::read(section, title, &self.activation);
+        let range = section.read_int(&format!("{title}Range"), self.range);
+        Self {
+            enabled: range > 0,
+            activation,
+            range,
+            gravity: section.read_int(&format!("{title}Gravity"), self.gravity),
+            power_by_self: section.read_bool(&format!("{title}PowerBySelf"), self.power_by_self),
+            lobber: section.read_bool(&format!("{title}Lobber"), self.lobber),
+            inaccurate: section.read_bool(&format!("{title}Inaccurate"), self.inaccurate),
+            scatter_min: section.read_double(&format!("{title}ScatterMin"), self.scatter_min),
+            scatter_max: section.read_double(&format!("{title}ScatterMax"), self.scatter_max),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct KratosAeScatter {
+    pub activation: KratosAeActivation,
+    pub enabled: bool,
+    pub move_to_flh: [i32; 3],
+    pub panic: bool,
+}
+
+impl KratosAeScatter {
+    fn read(&self, section: &IniSection) -> Self {
+        let title = "Scatter.";
+        let activation = KratosAeActivation::read(section, title, &self.activation);
+        let move_to_flh = section.read_coord3(&format!("{title}MoveToFLH"), self.move_to_flh);
+        let panic = section.read_bool(&format!("{title}Panic"), self.panic);
+        Self {
+            enabled: activation.enabled || move_to_flh != [0; 3] || panic,
+            activation,
+            move_to_flh,
+            panic,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct KratosAeEcm {
+    pub activation: KratosAeActivation,
+    pub enabled: bool,
+    pub chance: f64,
+    pub rate: i32,
+    pub lock_duration: i32,
+    pub feedback: bool,
+    pub feedback_to_source_target: bool,
+    pub to_techno_chance: f64,
+    pub force_retarget: bool,
+    pub no_owner: bool,
+    pub around: String,
+    pub range_min: f64,
+    pub range_max: f64,
+    pub full_airspace: bool,
+}
+
+impl Default for KratosAeEcm {
+    fn default() -> Self {
+        Self {
+            activation: KratosAeActivation::default(),
+            enabled: false,
+            chance: 0.0,
+            rate: 15,
+            lock_duration: 0,
+            feedback: false,
+            feedback_to_source_target: false,
+            to_techno_chance: 0.0,
+            force_retarget: false,
+            no_owner: false,
+            around: String::new(),
+            range_min: 0.0,
+            range_max: 1.0,
+            full_airspace: false,
+        }
+    }
+}
+
+impl KratosAeEcm {
+    fn read(&self, section: &IniSection) -> Self {
+        let title = "ECM.";
+        let activation = KratosAeActivation::read(section, title, &self.activation);
+        let chance = section.read_double(&format!("{title}Chance"), self.chance);
+        let feedback = section.read_bool(&format!("{title}Feedback"), self.feedback);
+        let feedback_to_source_target = section.read_bool(
+            &format!("{title}FeedbackToSourceTarget"),
+            self.feedback_to_source_target,
+        );
+        let range_max = section
+            .read_double(&format!("{title}RangeMax"), self.range_max)
+            .max(0.0);
+        let range_min = section
+            .read_double(&format!("{title}RangeMin"), self.range_min)
+            .max(0.0)
+            .min(range_max);
+        Self {
+            enabled: chance > 0.0 && (feedback || feedback_to_source_target || range_max > 0.0),
+            activation,
+            chance,
+            rate: section.read_int(&format!("{title}Rate"), self.rate),
+            lock_duration: section.read_int(&format!("{title}LockDuration"), self.lock_duration),
+            feedback,
+            feedback_to_source_target,
+            to_techno_chance: section
+                .read_double(&format!("{title}ToTechnoChance"), self.to_techno_chance),
+            force_retarget: section
+                .read_bool(&format!("{title}ForceRetarget"), self.force_retarget),
+            no_owner: section.read_bool(&format!("{title}NoOwner"), self.no_owner),
+            around: section.read_string(&format!("{title}Around"), &self.around, NAME_CAP),
+            range_min,
+            range_max,
+            full_airspace: section.read_bool(&format!("{title}FullAirspace"), self.full_airspace),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct KratosAeAntiBullet {
+    pub activation: KratosAeActivation,
+    pub enabled: bool,
+    pub enable_key: bool,
+    pub weapon: i32,
+    pub one_shot_one_kill: bool,
+    pub harmless: bool,
+    pub self_affect: bool,
+    pub for_passengers: bool,
+    pub scan_all: bool,
+    pub range: f64,
+    pub elite_range: f64,
+    pub rate: i32,
+}
+
+impl Default for KratosAeAntiBullet {
+    fn default() -> Self {
+        Self {
+            activation: KratosAeActivation::default(),
+            enabled: false,
+            enable_key: false,
+            weapon: -1,
+            one_shot_one_kill: true,
+            harmless: false,
+            self_affect: true,
+            for_passengers: false,
+            scan_all: false,
+            range: 0.0,
+            elite_range: 0.0,
+            rate: 0,
+        }
+    }
+}
+
+impl KratosAeAntiBullet {
+    fn read(&self, section: &IniSection) -> Self {
+        let title = "AntiMissile.";
+        let activation = KratosAeActivation::read(section, title, &self.activation);
+        let enable_key = section.read_bool(&format!("{title}Enable"), self.enable_key);
+        let range = section.read_double(&format!("{title}Range"), self.range);
+        Self {
+            enabled: enable_key || activation.enabled,
+            activation,
+            enable_key,
+            weapon: section.read_int(&format!("{title}Weapon"), self.weapon),
+            one_shot_one_kill: section
+                .read_bool(&format!("{title}OneShotOneKill"), self.one_shot_one_kill),
+            harmless: section.read_bool(&format!("{title}Harmless"), self.harmless),
+            self_affect: section.read_bool(&format!("{title}Self"), self.self_affect),
+            for_passengers: section
+                .read_bool(&format!("{title}ForPassengers"), self.for_passengers),
+            scan_all: section.read_bool(&format!("{title}ScanAll"), self.scan_all),
+            range,
+            elite_range: section.read_double(&format!("{title}EliteRange"), range),
+            rate: section.read_int(&format!("{title}Rate"), self.rate),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct KratosAeBlackHole {
+    pub activation: KratosAeActivation,
+    pub enabled: bool,
+    pub range: f64,
+    pub full_airspace: bool,
+    pub rate: i32,
+    pub offset: [i32; 3],
+    pub is_on_turret: bool,
+    pub dont_scan: bool,
+    pub weight: f64,
+    pub capture_speed: f64,
+    pub damage: i32,
+    pub damage_delay: i32,
+    pub clear_target: bool,
+}
+
+impl Default for KratosAeBlackHole {
+    fn default() -> Self {
+        Self {
+            activation: KratosAeActivation::default(),
+            enabled: false,
+            range: 0.0,
+            full_airspace: false,
+            rate: 0,
+            offset: [0; 3],
+            is_on_turret: true,
+            dont_scan: false,
+            weight: -1.0,
+            capture_speed: 30.6,
+            damage: 0,
+            damage_delay: 0,
+            clear_target: false,
+        }
+    }
+}
+
+impl KratosAeBlackHole {
+    fn read(&self, section: &IniSection) -> Self {
+        let title = "BlackHole.";
+        let activation = KratosAeActivation::read(section, title, &self.activation);
+        let range = section.read_double(&format!("{title}Range"), self.range);
+        let elite_range = section.read_double(&format!("{title}EliteRange"), range);
+        let dont_scan = section.read_bool(&format!("{title}DontScan"), self.dont_scan);
+        let enabled = (range != 0.0 || elite_range != 0.0) && !dont_scan;
+        Self {
+            activation,
+            enabled,
+            range,
+            full_airspace: section.read_bool(&format!("{title}FullAirspace"), self.full_airspace),
+            rate: section.read_int(&format!("{title}Rate"), self.rate),
+            offset: section.read_coord3(&format!("{title}Offset"), self.offset),
+            is_on_turret: section.read_bool(&format!("{title}IsOnTurret"), self.is_on_turret),
+            dont_scan,
+            weight: section.read_double(&format!("{title}Weight"), self.weight),
+            capture_speed: section.read_double(&format!("{title}CaptureSpeed"), self.capture_speed),
+            damage: section.read_int(&format!("{title}Damage"), self.damage),
+            damage_delay: section.read_int(&format!("{title}Damage.Delay"), self.damage_delay),
+            clear_target: section.read_bool(&format!("{title}ClearTarget"), self.clear_target),
+        }
+    }
+}
+
 /// One Kratos AE type, the merged read of every Rules pass's section of this
 /// name.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -3111,6 +4068,9 @@ pub struct KratosAeType {
     pub damage_reaction: KratosAeDamageReaction,
     pub damage_control: KratosAeDamageControl,
     pub revenge: KratosAeRevenge,
+    pub turret_spin: KratosAeTurretSpin,
+    pub broadcast: KratosAeBroadcast,
+    pub residual: KratosAeResidualModules,
 }
 
 impl KratosAeType {
@@ -3168,6 +4128,9 @@ impl KratosAeType {
             damage_reaction: KratosAeDamageReaction::default(),
             damage_control: KratosAeDamageControl::default(),
             revenge: KratosAeRevenge::default(),
+            turret_spin: KratosAeTurretSpin::default(),
+            broadcast: KratosAeBroadcast::default(),
+            residual: KratosAeResidualModules::default(),
         }
     }
 
@@ -3258,6 +4221,32 @@ impl KratosAeType {
         value.damage_reaction = value.damage_reaction.read(section);
         value.damage_control = value.damage_control.read(section);
         value.revenge = value.revenge.read(section);
+        value.turret_spin = value.turret_spin.read(section);
+        value.broadcast = value.broadcast.read(section);
+        value.residual = KratosAeResidualModules {
+            transform: value.residual.transform.read(section),
+            teleport: value.residual.teleport.read(section),
+            gift_box: value.residual.gift_box.read(section, "GiftBox."),
+            host: value.residual.host.read(section, "Host."),
+            destroy_anim: value.residual.destroy_anim.read(section),
+            info: value.residual.info.read(section),
+            attack_beacon: value.residual.attack_beacon.read(section),
+            fire_super: value.residual.fire_super.read(section),
+            auto_weapon: value.residual.auto_weapon.read(section),
+            extra_fire: value.residual.extra_fire.read(section),
+            stand: value.residual.stand.read(section),
+            pump: value.residual.pump.read(section),
+            scatter: value.residual.scatter.read(section),
+            ecm: value.residual.ecm.read(section),
+            anti_bullet: value.residual.anti_bullet.read(section),
+            black_hole: value.residual.black_hole.read(section),
+            vector_enabled: section.read_bool("Vector.Enable", false)
+                || section.keys().any(|key| {
+                    key.len() > 7
+                        && key[..7].eq_ignore_ascii_case("Vector.")
+                        && !key.eq_ignore_ascii_case("Vector.Enable")
+                }),
+        };
         // `Inheritable=` is applied after `DiscardOnTransform=`, as in
         // `AttachEffectData::Read`: the key wins with its negated value.
         if let Some(inheritable) = section.read_bool_value("Inheritable") {
@@ -3293,6 +4282,9 @@ impl KratosAeType {
             || self.damage_reaction.enabled()
             || self.damage_control.enabled()
             || self.revenge.enabled()
+            || self.turret_spin.enabled()
+            || self.broadcast.enabled()
+            || self.residual.enabled()
     }
 
     pub fn effective_duration(&self) -> i32 {
@@ -3752,6 +4744,26 @@ fn looks_like_kratos_ae(section: &IniSection) -> bool {
         "DamageReaction.",
         "DamageControl.",
         "Revenge.",
+        "Broadcast.",
+        "Transform.",
+        "Teleport.",
+        "GiftBox.",
+        "Host.",
+        "DestroyAnim.",
+        "Info.",
+        "AttackBeacon.",
+        "FireSuperWeapon.",
+        "FireSuper.",
+        "AutoWeapon.",
+        "ExtraFire.",
+        "Stand.",
+        "Pump.",
+        "Scatter.",
+        "ECM.",
+        "AntiMissile.",
+        "AntiBullet.",
+        "BlackHole.",
+        "Vector.",
     ];
     section.physical_keys().any(|key| {
         EXACT.iter().any(|name| name.eq_ignore_ascii_case(key))

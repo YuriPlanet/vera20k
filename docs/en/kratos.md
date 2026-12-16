@@ -411,17 +411,18 @@ attach effects) and `DamageControl` (priority-ranked evasion add/mul and reduce/
 modifiers, prevent with regroup, per-frame counters and triggered attach effects) before
 armor/verses; `Revenge` (`DamageSelfPercent`, `DamageEnemyPercent`, `DamageSourcePercent`,
 `Realtime`/death end, `FromSource`/`ToSource`, `ActiveOnce`, chance/warhead filters and
-triggered AE on the revenge target) on real damage.
+triggered AE on the revenge target) on real damage; `TurretSpin` (`Speed`/`SweepPeriod`
+turret-heading sweep) and `Broadcast` (`Rate`-paced range scan attaching `Types`/`GetTypes`
+with filters, distance ordering and `MaxAttachTechno`).
 
-Residual: the remaining effect/status modules (`Animation` Idle/Active/Hit/Done playback,
+Residual: the remaining effect/status modules are parsed into `KratosAeType` but their
+runtime consumers are not wired (`Animation` Idle/Active/Hit/Done playback,
 `Deselect` and `Paintball` UI/render consumers, `OverrideWeapon` execution,
-`Stand`,
-`FireSuper`,
-`GiftBox`, `Transform`, `Teleport`, `ECM`, `BlackHole`, `TurretSpin`,
-`AttackBeacon`, `ExtraFire`, `AutoWeapon`, `Broadcast`, `Host`, `Info`,
-`DamageSelf.Decloak`/`WarheadAnim`, `AttachNeedMoney`/`ReceiverNeedMoney`,
-`PenetratesIronCurtain`, bullet-target attachment and `EffectData` dynamic activation gates)
-are not implemented; `DamageReaction`/`DamageControl` lethal checks compare incoming damage
+`Stand`, `FireSuper`, `GiftBox`, `Transform`, `Teleport`, `ECM`, `BlackHole`,
+`AttackBeacon`, `ExtraFire`, `AutoWeapon`, `Host`, `Info`, `DestroyAnim`, `Pump`,
+`Scatter`, `AntiBullet`, `Vector`, `Offset`, `DamageSelf.Decloak`/`WarheadAnim`,
+`AttachNeedMoney`/`ReceiverNeedMoney`, `PenetratesIronCurtain`, bullet-target
+attachment and `EffectData` dynamic activation gates); `DamageReaction`/`DamageControl` lethal checks compare incoming damage
 against current health instead of the armor-estimated real damage, and their response
 animations/DamageText UI and elite `ResetTimes` handling are not wired. `Revenge` weapon
 counterattacks (`Types`/`WeaponIndex`) are parsed but not fired; reflected damage uses the

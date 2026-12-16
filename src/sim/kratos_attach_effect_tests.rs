@@ -832,6 +832,63 @@ fn revenge_reflects_damage_to_the_attacker() {
 }
 
 #[test]
+fn turret_spin_turns_the_barrel_heading_each_frame() {
+    let rules = rules_with("", "[Spinner]\nDuration=-1\nTurretSpin.Speed=512\n");
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x5A_AA_35);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let id = sim
+        .spawn_object("TARGET", "Russians", 21, 20, 0, &rules)
+        .expect("target");
+    sim.substrate.entities.get_mut(id).unwrap().barrel_facing =
+        Some(crate::sim::movement::facing_class::FacingClass::new(0, 5));
+    let _ = sim.kratos_ae_attach_one(
+        id,
+        "Spinner",
+        crate::sim::kratos_attach_effect::KratosAeAttachContext::default(),
+        &rules,
+    );
+    sim.update_kratos_attach_effects(id, &rules, &mut FrameEffects::empty());
+    assert_eq!(
+        sim.substrate
+            .entities
+            .get(id)
+            .unwrap()
+            .barrel_facing
+            .unwrap()
+            .destination(),
+        512
+    );
+    sim.update_kratos_attach_effects(id, &rules, &mut FrameEffects::empty());
+    assert_eq!(
+        sim.substrate
+            .entities
+            .get(id)
+            .unwrap()
+            .barrel_facing
+            .unwrap()
+            .destination(),
+        1024
+    );
+}
+
+#[test]
+fn broadcast_attaches_effect_to_targets_in_range() {
+    let (mut sim, rules, firer, target) = scene(
+        "",
+        "[Relay]\nDuration=-1\nBroadcast.Types=Buff\nBroadcast.RangeMax=5\nBroadcast.Rate=0\nBroadcast.AffectsEnemies=yes\n[Buff]\nDuration=-1\nStatus.FirepowerMultiplier=2\n",
+    );
+    let _ = sim.kratos_ae_attach_one(
+        firer,
+        "Relay",
+        crate::sim::kratos_attach_effect::KratosAeAttachContext::default(),
+        &rules,
+    );
+    sim.update_kratos_attach_effects(firer, &rules, &mut FrameEffects::empty());
+    assert_eq!(ae_count(&sim, target), 1);
+}
+
+#[test]
 fn immune_emp_clears_the_lock_counter() {
     let (mut sim, rules, _firer, target) = scene(
         "",

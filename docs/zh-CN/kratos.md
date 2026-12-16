@@ -241,13 +241,16 @@ Kratos 的 AttachEffectTypes 没有独立的类型注册表：规则中任意段
 次数与触发附加 AE）和 `DamageControl`（按优先级结算的加算/乘算闪避、减伤/刚毅段、免死与强制剩 1 血，
 含每帧次数与触发附加 AE），在护甲/弹头修正前改写入射伤害；`Revenge`（`DamageSelfPercent`、
 `DamageEnemyPercent`、`DamageSourcePercent`、`Realtime`/致死触发、`FromSource`/`ToSource`、`ActiveOnce`、
-弹头过滤与对报复目标附加 AE）在真实伤害阶段生效。
+弹头过滤与对报复目标附加 AE）在真实伤害阶段生效；`TurretSpin`（`Speed`/`SweepPeriod`
+转动炮塔朝向）和 `Broadcast`（按 `Rate` 对范围内候选附加 `Types`/`GetTypes`，含过滤、
+距离排序与 `MaxAttachTechno` 上限）。
 
-残差：其余 Kratos 效果/状态模块（`Animation` 的 Idle/Active/Hit/Done 动画、`Deselect` 与
+残差：其余 Kratos 效果/状态模块的键已解析进 `KratosAeType`，但运行时消费者尚未接线：
+`Animation` 的 Idle/Active/Hit/Done 动画、`Deselect` 与
 `Paintball` 的界面/绘制消费者、`OverrideWeapon` 的武器替换执行、`Stand`、
 `FireSuper`、`GiftBox`、`Transform`、`Teleport`、`ECM`、`BlackHole`、
-`TurretSpin`、`AttackBeacon`、`ExtraFire`、`AutoWeapon`、`Broadcast`、`Host`、
-`Info`、`Immune` 的心灵控制/寄生/超时空/磁电消费者、`DamageSelf.Decloak`/`WarheadAnim`、
+`AttackBeacon`、`ExtraFire`、`AutoWeapon`、`Host`、`Info`、`DestroyAnim`、`Pump`、
+`Scatter`、`AntiBullet`、`Vector`、`Offset`、`Immune` 的心灵控制/寄生/超时空/磁电消费者、`DamageSelf.Decloak`/`WarheadAnim`、
 `AttachNeedMoney`/`ReceiverNeedMoney`、`PenetratesIronCurtain`、Bullet 目标附着及
 `EffectData` 的动态激活条件）尚未实现；`DamageReaction`/`DamageControl` 的致死判定暂以入射伤害对比
 当前血量，未按护甲估算真实伤害，响应动画/伤害文字界面和精英 `ResetTimes` 也尚未接线；`Revenge` 的

@@ -259,17 +259,18 @@ Chance/Filter/`TriggeredTimes`), `BodySpin` (`Speed`, `SweepPeriod` Rumpf-Drehun
 Add/Mul-Ausweichen- und Reduce/Fortitude-Segmente, Prevent mit Regroup, Frame-Zähler und
 ausgelöste AE-Anhänge) vor Rüstung/Verses; `Revenge` (`DamageSelfPercent`,
 `DamageEnemyPercent`, `DamageSourcePercent`, `Realtime`/Todesende, `FromSource`/`ToSource`,
-`ActiveOnce`, Chance-/Warhead-Filter und ausgelöste AE am Racheziel) bei echtem Schaden.
+`ActiveOnce`, Chance-/Warhead-Filter und ausgelöste AE am Racheziel) bei echtem Schaden;
+`TurretSpin` (`Speed`/`SweepPeriod` Turm-Drehung) und `Broadcast` (`Rate`-getakteter
+Bereichsscan mit `Types`/`GetTypes`, Filtern, Entfernungssortierung und `MaxAttachTechno`).
 
-Residuen: Die übrigen Effekt-/Statusmodule (`Animation` Idle/Active/Hit/Done,
+Residuen: Die übrigen Effekt-/Statusmodule werden in `KratosAeType` gelesen, ihre
+Laufzeitkonsumenten sind aber noch nicht angeschlossen (`Animation` Idle/Active/Hit/Done,
 `Deselect`- und `Paintball`-UI-/Render-Konsumenten, `OverrideWeapon`-Ausführung,
-`Stand`,
-`FireSuper`,
-`GiftBox`, `Transform`, `Teleport`, `ECM`, `BlackHole`, `TurretSpin`,
-`AttackBeacon`, `ExtraFire`, `AutoWeapon`, `Broadcast`, `Host`, `Info`,
-`DamageSelf.Decloak`/`WarheadAnim`, `AttachNeedMoney`/`ReceiverNeedMoney`,
-`PenetratesIronCurtain`, Bullet-Zielanbringung und dynamische `EffectData`-Aktivierungsgates)
-sind nicht implementiert; `DamageReaction`/`DamageControl`-Tödlichkeitsprüfungen vergleichen
+`Stand`, `FireSuper`, `GiftBox`, `Transform`, `Teleport`, `ECM`, `BlackHole`,
+`AttackBeacon`, `ExtraFire`, `AutoWeapon`, `Host`, `Info`, `DestroyAnim`, `Pump`,
+`Scatter`, `AntiBullet`, `Vector`, `Offset`, `DamageSelf.Decloak`/`WarheadAnim`,
+`AttachNeedMoney`/`ReceiverNeedMoney`, `PenetratesIronCurtain`, Bullet-Zielanbringung
+und dynamische `EffectData`-Aktivierungsgates); `DamageReaction`/`DamageControl`-Tödlichkeitsprüfungen vergleichen
 eingehenden Schaden mit aktueller Gesundheit statt mit rüstungsgeschätztem Realschaden;
 Reaktionsanimationen/DamageText-UI und Elite-`ResetTimes` sind nicht angeschlossen;
 `Revenge`-Waffenkonter (`Types`/`WeaponIndex`) werden gelesen, aber nicht abgefeuert;
