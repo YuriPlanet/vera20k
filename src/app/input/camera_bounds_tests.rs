@@ -178,6 +178,50 @@ fn zoomed_out_panning_allows_a_bounded_border_and_ignores_clicks_there() {
 }
 
 #[test]
+fn clicks_follow_the_rendered_pixel_at_half_pixel_map_edges() {
+    use crate::ui::main_menu_dialogs::options::ZoomGeometry;
+
+    let mut input = MatchInputState::new(Default::default());
+    input.set_zoom_immediate(0.25);
+    let scaled = ZoomGeometry {
+        percent: 150,
+        src_width: 800,
+        src_height: 600,
+        origin: (25, 30),
+    };
+    let high_dpi = ZoomGeometry {
+        percent: 350,
+        ..scaled
+    };
+    for (frame, camera, left, top, width, height) in [
+        (None, (-202., -122.), 50, 30, 300, 150),
+        (Some(scaled), (-204., -124.), 76, 46, 450, 225),
+        // The first visible x (31) rounds down after a divide and multiply by 3.5.
+        (Some(high_dpi), (-35., -71.), 30, 61, 1050, 525),
+    ] {
+        input.set_camera_position(camera.0, camera.1);
+        let (ox, oy) = frame.map_or((0, 0), |f| f.origin);
+        // Left and top are the last black pixels before the map starts.
+        for (x, y, outside) in [
+            (left, top + 1, true),
+            (left + 1, top, true),
+            (left + 1, top + 1, false),
+            (left + width, top + height, false),
+            (left + width + 1, top + height, true),
+            (left + width, top + height + 1, true),
+        ] {
+            let pixel = ((ox + x) as f32, (oy + y) as f32);
+            input.set_cursor_from_window(pixel, frame, false);
+            assert_eq!(
+                outside_map(&input, (0., 0., 1200., 600.)),
+                outside,
+                "frame {frame:?} at {pixel:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn repeated_scroll_at_the_roof_stays_still_and_reverses_immediately() {
     let mut input = MatchInputState::new(Default::default());
     input.set_cursor_position(440., 290.);

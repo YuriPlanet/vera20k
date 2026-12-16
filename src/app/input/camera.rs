@@ -3136,10 +3136,22 @@ pub fn cursor_outside_map(input: &MatchInputState, sim_runtime: &SimHost) -> boo
 }
 
 fn outside_map(input: &MatchInputState, (x, y, w, h): (f32, f32, f32, f32)) -> bool {
-    let zoom = input.zoom_level();
-    let px = input.camera_x().round() + (input.cursor_x().floor() + 0.5) / zoom;
-    let py = input.camera_y().round() + (input.cursor_y().floor() + 0.5) / zoom;
-    px < x || py < y || px >= x + w || py >= y + h
+    // Match world_block_corner in tactical_a.wgsl. The 1/64 pixel shift
+    // decides which side owns a pixel exactly on a projected map edge.
+    let scale = input.cursor_frame_scale();
+    let zoom = input.zoom_level() * scale;
+    let shift = if zoom == 1.0 { 0.0 } else { 1.0 / 64.0 };
+    let outside = |cursor: f32, camera: f32, start: f32, extent: f32| {
+        // Convert the first covered pixel back to the cursor's space.
+        // Multiplying a stored coordinate by 3.5 can lose a pixel to rounding.
+        let edge = |world: f32| {
+            let projected = (world - camera.round()) * zoom + shift;
+            (projected - 0.5).ceil() / scale
+        };
+        cursor < edge(start) || cursor >= edge(start + extent)
+    };
+    outside(input.cursor_x(), input.camera_x(), x, w)
+        || outside(input.cursor_y(), input.camera_y(), y, h)
 }
 
 /// Video-only: fit the entire playable map into one frame and pin the camera

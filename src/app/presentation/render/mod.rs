@@ -784,14 +784,21 @@ pub fn render_game<S>(
         .input
         .armed_building_type()
         .map(str::to_owned);
-    let cursor_cell = (armed_super_weapon.is_some() || armed_building.is_some()).then(|| {
-        crate::app::input::camera::screen_point_to_world_cell(
+    let cursor_cell = if (armed_super_weapon.is_some() || armed_building.is_some())
+        && !crate::app::input::camera::cursor_outside_map(
+            state.match_state.input,
+            state.match_state.sim_runtime,
+        )
+    {
+        Some(crate::app::input::camera::screen_point_to_world_cell(
             state.match_state.input,
             state.match_state.sim_runtime,
             state.match_state.input.cursor_x(),
             state.match_state.input.cursor_y(),
-        )
-    });
+        ))
+    } else {
+        None
+    };
     let sim_runtime = state.match_state.sim_runtime.presentation();
     let simulation = sim_runtime.map(|runtime| &runtime.simulation);
     let rules = sim_runtime
