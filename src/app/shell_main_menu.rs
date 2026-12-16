@@ -740,6 +740,11 @@ pub fn open_launcher_options_dialog(
                 .game_config()
                 .is_some_and(|cfg| !crate::app::mods::installed(&cfg.paths).is_empty()));
     dialog.set_menu_plan(plan);
+    dialog.set_profile_choices(crate::app::persistence::play_profiles::profile_choices(
+        config.game_config().map(|cfg| cfg.paths.settings_dir()),
+        config.active_mod_profile(),
+        options_profile,
+    ));
     dialog.set_has_installed_mods(has_mods);
     dialog.select_category(
         main_menu

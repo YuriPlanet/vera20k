@@ -153,8 +153,11 @@ pub struct SequencedTiming {
 }
 
 /// Authenticated relay capability and the latest contiguous pause marker.
-/// A client still finishes `frame` before it is stopped; this state never
-/// pauses a local simulation ahead of another participant's canonical input.
+/// `available` reports whether this client may request pause/resume (always
+/// `false` for live watchers); `paused` reports whether the healthy stream is
+/// paused after `frame`. A client still finishes `frame` before it is stopped;
+/// this state never pauses a local simulation ahead of another participant's
+/// canonical input.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct MultiplayerPauseStatus {
     pub available: bool,
@@ -1180,12 +1183,13 @@ impl SequencedSession {
 
     pub(super) fn pause_status(&self) -> MultiplayerPauseStatus {
         MultiplayerPauseStatus {
-            available: self.started
+            available: self.watch.is_none()
+                && self.started
                 && !self.failed()
                 && self.active_sources != 0
                 && self.pause_supported_sources & self.active_sources == self.active_sources,
             pending: self.pause_request.is_some(),
-            paused: self.pause.paused,
+            paused: !self.failed() && self.pause.paused,
             frame: self.pause.frame,
             epoch: self.pause.epoch,
         }
@@ -4164,5 +4168,40 @@ mod watch_tests {
             session.recovery_status(15_050, 0),
             Some(super::super::NetworkRecoveryStatus::CatchingUp { frames: 200 })
         );
+    }
+
+    #[test]
+    fn watcher_cannot_pause_match_even_after_seeing_pause_markers() {
+        let mut session = watcher();
+        session.started = true;
+        session.active_sources = 0b11;
+        session.pause_supported_sources = 0b11;
+        session
+            .receive(
+                OrderEvent::Entry(OrderEntry::Pause {
+                    sequence: 1,
+                    frame: 0,
+                    epoch: 1,
+                    paused: true,
+                    source: 1,
+                }),
+                Instant::now(),
+            )
+            .unwrap();
+        session.assemble().unwrap();
+
+        let status = session.pause_status();
+        assert!(status.paused, "watcher still reflects stream pause state");
+        assert!(
+            !status.available,
+            "watcher must never expose Pause All Players"
+        );
+        assert!(!session.request_pause(false));
+        assert!(!session.pause_status().pending);
+
+        session.watch = None;
+        assert!(session.pause_status().available);
+        assert!(session.request_pause(false));
+        assert!(session.pause_status().pending);
     }
 }

@@ -442,6 +442,24 @@ pub(crate) fn bullet_effects(
     invoker_house: Option<InternedId>,
     victim_house: Option<InternedId>,
 ) -> BulletEffects {
+    // Kratos AnimExtHook `0x469C46` replaces the same tail as Phobos:
+    // one animation at the already-chosen placement, carrying the bullet's
+    // retained source house and living firing Techno
+    // (`SetAnimOwner`/`SetAnimCreater`).
+    if rules.kratos() {
+        let owner_house = context.kratos_owner_house;
+        let creator = context.kratos_creator;
+        let mut effect = placed_effect(selection.name, placement);
+        effect.owner_house = owner_house;
+        effect.kratos_creator = creator;
+        context.admit(effect);
+        let mut effect = placed_effect(selection.name, placement);
+        effect.owner_house = owner_house;
+        effect.kratos_creator = creator;
+        let mut effects = BulletEffects::new();
+        effects.push(effect);
+        return effects;
+    }
     if !rules.phobos() {
         context.admit(placed_effect(selection.name, placement));
         let mut effects = BulletEffects::new();
@@ -619,6 +637,7 @@ pub(crate) fn placed_effect_with_z_adjust(
         world_z,
         z_adjust,
         owner_house: None,
+        kratos_creator: None,
         death: None,
     }
 }
@@ -1206,6 +1225,8 @@ mod phobos_enhancement_tests {
             dirty_cells: &mut world.dirty_cells,
             alpha_shapes: &mut world.alpha_shapes,
             rules,
+            kratos_owner_house: None,
+            kratos_creator: None,
         }
     }
 

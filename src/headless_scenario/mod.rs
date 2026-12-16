@@ -190,6 +190,16 @@ pub fn check_campaign_stage(
     )
 }
 
+/// [`loader::load_replay_start`]: rebuild an authored map from the values
+/// recorded at frame zero.
+pub fn load_replay_start(
+    retail_dir: &Path,
+    map: &str,
+    startup: &crate::sim::replay::ReplayStartup,
+) -> anyhow::Result<HeadlessScenario> {
+    loader::load_replay_start(&HeadlessPlugins, retail_dir, map, startup)
+}
+
 /// [`loader::verify_replay`]: reconstruct an authored replay with the same
 /// loader and playback cursor as the client.
 pub fn verify_replay(

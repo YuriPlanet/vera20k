@@ -31,7 +31,6 @@ pub const LAUNCHER_LABEL_SPECS: &[(&str, &str)] = &[
     ("GUI:UIOptions", "UI Options"),
     ("GUI:AudioOptions", "Audio Options"),
     ("GUI:VisualDetails", "Visual Details"),
-    ("GUI:Difficulty", "Difficulty"),
     ("GUI:Tooltips", "Tooltips"),
     ("GUI:ScrollRate", "Scroll Rate"),
     ("GUI:TargetLines", "Target Lines"),
@@ -42,9 +41,6 @@ pub const LAUNCHER_LABEL_SPECS: &[(&str, &str)] = &[
     ("GUI:Blank", ""),
     ("TXT_LOW", "Low"),
     ("TXT_HIGH", "High"),
-    ("TXT_EASY", "Easy"),
-    ("TXT_NORMAL", "Normal"),
-    ("TXT_HARD", "Hard"),
     ("TXT_SLOWEST", "Slowest"),
     ("TXT_SLOWER", "Slower"),
     ("TXT_SLOW", "Slow"),
@@ -974,6 +970,8 @@ impl LeftSupportPowerScale {
 /// `OptionsDialogState::shell_list`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LauncherComboId {
+    /// Switch the active Play Profile on the launcher main page.
+    Profile,
     Font,
     Zoom,
     Sidebar,
@@ -1055,7 +1053,6 @@ pub const PLACEMENT_OFFSET_LIMIT: i32 = 64;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LauncherTrackbarId {
     Detail,
-    Difficulty,
     Scroll,
     Score,
     Sound,
@@ -1082,16 +1079,11 @@ impl LauncherTrackbarId {
     #[cfg(target_os = "android")]
     pub const OFFSET_AXES: [Self; 2] = [Self::PlacementOffsetX, Self::PlacementOffsetY];
 
-    /// The names a plaque-less slider prints for its positions. The 0x497
-    /// init sets each trackbar's range and position; every change sends
-    /// WM_HSCROLL (0x0061E609..0x0061E6AF), whose handler (0x0055FF68) names
-    /// the position (tables 0x0082A248, of which Detail shows entries 0 and
-    /// 2, 0x0082A254 and 0x0082A260), so the resource captions never show.
-    /// Game Speed's names come from the in-game menu.
+    /// The available captions for sliders without a value plaque.
+    /// Game Speed gets its captions from the in-game menu.
     const fn steps(self) -> &'static [&'static str] {
         match self {
             Self::Detail => &["TXT_LOW", "TXT_HIGH"],
-            Self::Difficulty => &["TXT_EASY", "TXT_NORMAL", "TXT_HARD"],
             Self::Scroll => &[
                 "TXT_SLOWEST",
                 "TXT_SLOWER",
@@ -1131,8 +1123,7 @@ impl LauncherTrackbarId {
         }
     }
 
-    /// The value plaque's reserve; Detail, Difficulty and Scroll turn the
-    /// plaque off (`0x4AC` with 0). Sidebar Columns uses a value plaque.
+    /// Detail and Scroll show captions above their tracks instead of a plaque.
     pub const fn plaque_reserve(self) -> i32 {
         match self {
             Self::Score | Self::Sound | Self::Voice | Self::SidebarColumns => 50,
@@ -1146,13 +1137,9 @@ impl LauncherTrackbarId {
         matches!(self, Self::Score | Self::Sound | Self::Voice)
     }
 
-    /// Whether a running match keeps it as the match began: the campaign
-    /// difficulty is taken when a game starts, and the team colour strength is
-    /// baked into a battle's colour tables when it loads, so the in-game menu
-    /// shows them greyed. gamemd's in-game menu has no Difficulty either, so a
-    /// mission's restart keeps its own.
+    /// Team colour strength is baked into the colour tables at match load.
     pub const fn fixed_in_match(self) -> bool {
-        matches!(self, Self::Difficulty | Self::HouseColorStrength)
+        matches!(self, Self::HouseColorStrength)
     }
 }
 
@@ -1291,9 +1278,6 @@ pub enum LauncherCheckboxId {
     /// Cheat Panel in offline Skirmish and Campaign. Default off; never
     /// admitted in online matches or replays.
     AllowCheats,
-    /// `[VERA] MenuLevel=`: show every VERA20k page, hardware control, and
-    /// power-user tool (`Full`) or keep menus retail-clean (`Simple`).
-    ShowAllVeraOptions,
     /// `[VERA] AutomationAllowed=`: allow Wasm client modules (including a
     /// player co-pilot) to send automated orders in offline Skirmish. Online
     /// rooms decide this per room (`HostRules::automation_allowed`).
@@ -1341,8 +1325,8 @@ impl Setting {
         if self == Self::Slider(LauncherTrackbarId::SidebarColumns) {
             return ("VERA:SidebarColumns", "VERA:SidebarColumnsHelp");
         }
-        if self == Self::Checkbox(LauncherCheckboxId::ShowAllVeraOptions) {
-            return ("VERA:ShowAllVeraOptions", "VERA:ShowAllVeraOptionsHelp");
+        if self == Self::List(LauncherComboId::Profile) {
+            return ("VERA:Profiles", "VERA:ProfileMenuHelp");
         }
         ROWS.iter()
             .find(|row| row.setting == self)
@@ -1430,12 +1414,6 @@ pub const ROWS: &[Row] = {
         ),
         row!(Display, Checkbox(OriginalShape), "OriginalShape"),
         row!(Display, Checkbox(PerformanceStats), "PerformanceStats"),
-        row!(
-            Gameplay,
-            Slider(Difficulty),
-            "GUI:Difficulty",
-            "STT:MainOptSliderDifficulty"
-        ),
         row!(Gameplay, Checkbox(ShiftQueue), "ShiftQueue"),
         row!(
             Gameplay,
@@ -1725,6 +1703,8 @@ pub enum LauncherOptionsEvent {
     AudioOutputSelected(String),
     /// A language tag.
     LanguageSelected(String),
+    /// The main Options page applies this after committing its pending edits.
+    ProfileSelected(String),
     /// A player co-pilot `.wasm` file name in `Copilots/`, or empty for Off.
     CopilotSelected(String),
     /// A VERA box's new state ([`LauncherCheckboxId::publishes`]).
@@ -1830,7 +1810,6 @@ impl Default for LauncherOptionsValues {
         let mut positions = [0; S::COUNT];
         for (id, value) in [
             (S::Detail, 1),
-            (S::Difficulty, 1),
             (S::Scroll, 3),
             (S::Score, 4),
             (S::Sound, 7),
@@ -1892,7 +1871,6 @@ impl IndexMut<LauncherTrackbarId> for LauncherOptionsValues {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LauncherOptionsPacked {
     pub detail_level: i32,
-    pub difficulty: i32,
     pub unit_action_lines: bool,
     pub show_hidden: bool,
     pub tooltips: bool,
@@ -1900,6 +1878,25 @@ pub struct LauncherOptionsPacked {
     pub score_volume: f32,
     pub sound_volume: f32,
     pub voice_volume: f32,
+}
+
+impl LauncherOptionsValues {
+    /// Compare the pending sliders and checkboxes to their projection on entry.
+    pub fn pack(&self) -> LauncherOptionsPacked {
+        use LauncherCheckboxId as C;
+        use LauncherTrackbarId as S;
+        let v = self;
+        LauncherOptionsPacked {
+            detail_level: if v[S::Detail] == 0 { 0 } else { 2 },
+            unit_action_lines: v[C::TargetLines],
+            show_hidden: v[C::ShowHidden],
+            tooltips: v[C::Tooltips],
+            scroll_rate: 6 - i32::from(v[S::Scroll]),
+            score_volume: f32::from(v[S::Score]) * 0.1,
+            sound_volume: f32::from(v[S::Sound]) * 0.1,
+            voice_volume: f32::from(v[S::Voice]) * 0.1,
+        }
+    }
 }
 
 /// gamemd-derived: the fresh launcher trackbars created by primary-proc slice
@@ -1966,7 +1963,9 @@ pub struct OptionsDialogState {
     category: Category,
     /// Resolved menu visibility governing Options, Pause, and Esc menus.
     menu_plan: crate::util::play_profiles::MenuPlan,
-    /// Whether any mod is installed or active (shows the Mods button in Simple).
+    /// Choices supplied by the same source as the Skirmish quick selector.
+    profile_choices: Vec<crate::ui::skirmish_shell::SkirmishProfileChoice>,
+    /// Whether any mod is installed or active (shows the Mods button in Basic).
     has_installed_mods: bool,
     pending_update_check: bool,
     /// The controls on the GUI tree: hit tests, captures, hover, the open
@@ -2005,7 +2004,6 @@ impl OptionsDialogState {
         use LauncherTrackbarId as Slider;
         for id in [
             Slider::Detail,
-            Slider::Difficulty,
             Slider::Scroll,
             Slider::Score,
             Slider::Sound,
@@ -2041,6 +2039,7 @@ impl OptionsDialogState {
             pending_result: None,
             category: Category::ALL[0],
             menu_plan: crate::util::play_profiles::MenuPlan::full(),
+            profile_choices: Vec::new(),
             has_installed_mods: true,
             pending_update_check: false,
             shell: shell::ShellGui::default(),
@@ -2063,7 +2062,14 @@ impl OptionsDialogState {
         self.menu_plan = plan;
     }
 
-    /// Whether any mod is installed or active (used to show `Mods` in Simple mode).
+    pub fn set_profile_choices(
+        &mut self,
+        choices: Vec<crate::ui::skirmish_shell::SkirmishProfileChoice>,
+    ) {
+        self.profile_choices = choices;
+    }
+
+    /// Whether any mod is installed or active (used to show `Mods` in Basic).
     pub fn has_installed_mods(&self) -> bool {
         self.has_installed_mods
     }
@@ -2232,20 +2238,7 @@ impl OptionsDialogState {
     /// `OptionsClass__ApplyFromLauncherDialog @ 0x0055FAA0` maps the six
     /// positions and three normalized checkboxes exactly as below.
     pub fn pack(&self) -> LauncherOptionsPacked {
-        use LauncherCheckboxId as C;
-        use LauncherTrackbarId as S;
-        let v = &self.values;
-        LauncherOptionsPacked {
-            detail_level: if v[S::Detail] == 0 { 0 } else { 2 },
-            difficulty: i32::from(v[S::Difficulty]),
-            unit_action_lines: v[C::TargetLines],
-            show_hidden: v[C::ShowHidden],
-            tooltips: v[C::Tooltips],
-            scroll_rate: 6 - i32::from(v[S::Scroll]),
-            score_volume: f32::from(v[S::Score]) * 0.1,
-            sound_volume: f32::from(v[S::Sound]) * 0.1,
-            voice_volume: f32::from(v[S::Voice]) * 0.1,
-        }
+        self.values.pack()
     }
 
     /// Make this the in-game menu's dialog: give its Game Speed slider its
@@ -2429,6 +2422,14 @@ impl OptionsDialogState {
             E::AudioOutputSelected(id) => self.audio_output = id.clone(),
             E::LanguageSelected(tag) if *tag == self.language => return,
             E::LanguageSelected(tag) => self.language = tag.clone(),
+            E::ProfileSelected(id)
+                if self
+                    .profile_choices
+                    .iter()
+                    .any(|choice| choice.active && choice.id == *id) =>
+            {
+                return;
+            }
             E::CopilotSelected(file) if *file == self.copilot => return,
             E::CopilotSelected(file) => self.copilot = file.clone(),
             _ => {}
@@ -2574,8 +2575,8 @@ mod tests {
     #[test]
     fn thumb_down_captures_without_jump_and_captured_motion_is_x_only() {
         let mut state = state(true);
-        let layout = page(Category::Gameplay);
-        let id = LauncherTrackbarId::Difficulty;
+        let layout = page(Category::Controls);
+        let id = LauncherTrackbarId::Scroll;
         let rect = layout.trackbar_rect(id).unwrap();
         let before = state.trackbar_position(id);
         let left = state.shell_trackbar_thumb_left(id, rect, layout.scale);
@@ -2584,7 +2585,7 @@ mod tests {
         assert_eq!(state.trackbar_position(id), before);
         assert_eq!(state.shell_trackbar_hold(), Some((id, true)));
         state.shell_mouse_move(rect.x + rect.w - 1, y - 400, &layout);
-        assert_eq!(state.trackbar_position(id), 2);
+        assert_eq!(state.trackbar_position(id), id.maximum());
         state.shell_mouse_up(rect.x + rect.w - 1, y - 400, &layout);
         assert_eq!(state.shell_trackbar_hold(), None);
     }
@@ -2776,10 +2777,7 @@ mod tests {
             .flat_map(|page| page.settings())
             .collect();
         let count = |kind: fn(&Setting) -> bool| placed.iter().filter(|s| kind(s)).count();
-        // Every checkbox except `ShowAllVeraOptions`, which lives exclusively on
-        // the launcher's main Options screen (`shell::launcher_pages`).
         let boxes = LauncherCheckboxId::COUNT
-            - 1
             - 2 * usize::from(!HAS_VSYNC)
             - usize::from(!HAS_HD_MAP_PREVIEWS);
         assert_eq!(count(|s| matches!(s, Setting::Checkbox(_))), boxes);

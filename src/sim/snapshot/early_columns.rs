@@ -47,6 +47,7 @@ pub(super) fn decode(bytes: &[u8], source: u32) -> Result<GameSnapshot, Snapshot
                 super::migration::ANIM_FIRING_ANIM_FIELD,
                 super::migration::SELDOM_WARHEAD_ANIM_INTERVAL_FIELD,
                 super::migration::WARHEAD_ANIM_RUNTIME_FIELD,
+                super::migration::ANIM_KRATOS_DAMAGE_FIELDS,
             ],
             absent_fills: &[
                 (
@@ -61,6 +62,11 @@ pub(super) fn decode(bytes: &[u8], source: u32) -> Result<GameSnapshot, Snapshot
                     &[0, 0, 0, 0],
                 ),
                 ("Simulation", "warhead_anim_runtime", &[0; 8]),
+                (
+                    "AnimObject",
+                    "kratos_damage_timer",
+                    &[0xFF, 0xFF, 0xFF, 0xFF, 0, 0, 0, 0],
+                ),
             ],
             removed_fields: &[],
             absent_variants: &[],
@@ -90,6 +96,7 @@ pub(super) fn decode(bytes: &[u8], source: u32) -> Result<GameSnapshot, Snapshot
                 super::migration::ANIM_FIRING_ANIM_FIELD,
                 super::migration::SELDOM_WARHEAD_ANIM_INTERVAL_FIELD,
                 super::migration::WARHEAD_ANIM_RUNTIME_FIELD,
+                super::migration::ANIM_KRATOS_DAMAGE_FIELDS,
             ],
             absent_fills: &[
                 ("PathBatch", "paced", &[0; 8]),
@@ -103,6 +110,11 @@ pub(super) fn decode(bytes: &[u8], source: u32) -> Result<GameSnapshot, Snapshot
                 (
                     "TurretSelection",
                     "charge_turret_timer",
+                    &[0xFF, 0xFF, 0xFF, 0xFF, 0, 0, 0, 0],
+                ),
+                (
+                    "AnimObject",
+                    "kratos_damage_timer",
                     &[0xFF, 0xFF, 0xFF, 0xFF, 0, 0, 0, 0],
                 ),
             ],
@@ -193,6 +205,7 @@ fn initial_layout() -> save_codec::PreviousLayout {
             super::migration::ANIM_FIRING_ANIM_FIELD,
             super::migration::SELDOM_WARHEAD_ANIM_INTERVAL_FIELD,
             super::migration::WARHEAD_ANIM_RUNTIME_FIELD,
+            super::migration::ANIM_KRATOS_DAMAGE_FIELDS,
         ],
         absent_fills: &[
             (
@@ -215,6 +228,11 @@ fn initial_layout() -> save_codec::PreviousLayout {
                 &[0, 0, 0, 0],
             ),
             ("Simulation", "warhead_anim_runtime", &[0; 8]),
+            (
+                "AnimObject",
+                "kratos_damage_timer",
+                &[0xFF, 0xFF, 0xFF, 0xFF, 0, 0, 0, 0],
+            ),
             (
                 "TechnoTypeReferences",
                 "deploying_anim_reverse_for_undeploy",

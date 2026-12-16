@@ -346,12 +346,8 @@ fn prepare_detonation_area(
     }
     let (rx, ry, sub_x, sub_y, z_leptons) = projectile_impact_cell(detonation.impact);
     let damage = detonation.payload.area_damage();
-    let source_house = planned_detonation_house(
-        view.entities,
-        view.projectiles,
-        detonation,
-        view.rules.phobos(),
-    );
+    let source_house =
+        planned_detonation_house(view.entities, view.projectiles, detonation, view.rules);
     let origin = AoEDamageOrigin::from((
         detonation.source_id,
         source_house,
@@ -922,7 +918,10 @@ mod tests {
             }
         }
         let (_, hp_after) = hit_frame.expect("Inviso=yes shooter must hit target");
-        assert_eq!(hp_after, 250, "Inviso=yes shot should apply exact 50 damage");
+        assert_eq!(
+            hp_after, 250,
+            "Inviso=yes shot should apply exact 50 damage"
+        );
         assert!(
             sim_inv.projectiles.is_empty(),
             "Inviso=yes shot batched in Phase 4a must retire on the same tick"
@@ -1320,7 +1319,10 @@ mod tests {
         assert!(sim_one.substrate.entities.get(veh1).is_none());
         let (crew_one, hp_one) = crew_summary(&sim_one);
         assert_eq!(crew_one, 1, "first shell must eject one crewman");
-        assert!(hp_one > 0, "ejected crewman must be alive after shell 1 (hp={hp_one})");
+        assert!(
+            hp_one > 0,
+            "ejected crewman must be alive after shell 1 (hp={hp_one})"
+        );
 
         let (mut sim_two, veh2) = setup(&[961, 962]);
         step_one_frame(&mut sim_two, &rules);
@@ -1456,7 +1458,10 @@ mod tests {
         let gen0 = sim.substrate.entities.airborne_generation();
         sim.substrate.entities.set_air_membership(air, Some(0), 1);
         let gen1 = sim.substrate.entities.airborne_generation();
-        assert!(gen1 > gen0, "joining airborne set must advance airborne_generation");
+        assert!(
+            gen1 > gen0,
+            "joining airborne set must advance airborne_generation"
+        );
 
         sim.substrate.entities.set_air_membership(air, Some(0), 1);
         assert_eq!(
@@ -1467,6 +1472,9 @@ mod tests {
 
         sim.substrate.entities.set_air_membership(air, None, 0);
         let gen2 = sim.substrate.entities.airborne_generation();
-        assert!(gen2 > gen1, "leaving airborne set must advance airborne_generation");
+        assert!(
+            gen2 > gen1,
+            "leaving airborne set must advance airborne_generation"
+        );
     }
 }

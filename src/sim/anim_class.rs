@@ -64,6 +64,7 @@ mod damage_fire;
 mod firing_anim;
 mod flaming_guy;
 mod follow_ups;
+pub(crate) mod kratos_damage;
 mod lifecycle;
 mod object;
 pub(crate) mod parallel_anim;
@@ -339,3 +340,7 @@ pub(in crate::sim) mod meteor_tests;
 #[cfg(all(test, tests_sim_a_b))]
 #[path = "anim_damage_tests.rs"]
 mod damage_tests;
+
+#[cfg(all(test, tests_sim_a_b))]
+#[path = "anim_kratos_damage_tests.rs"]
+mod kratos_damage_tests;

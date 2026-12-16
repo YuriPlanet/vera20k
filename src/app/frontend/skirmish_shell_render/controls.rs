@@ -538,10 +538,8 @@ pub enum ControlPaint {
         disabled: bool,
         rect: RectPx,
     },
-    /// A trackbar window with its thumb's window-relative left edge
-    /// ([`vera20k_gui::shell::trackbar::TrackbarRange::thumb_left`]). `plaque` is off where
-    /// the owner sends `0x4AC` with 0 (Options Detail/Difficulty/Scroll, BBB).
-    /// `disabled` is the window's `WS_DISABLED` style (`0x0061E0B0`).
+    /// Slider with a window-relative thumb position. Detail and Scroll
+    /// display their values as captions above the track.
     Trackbar {
         rect: RectPx,
         thumb_left: i32,

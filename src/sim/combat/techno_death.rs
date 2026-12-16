@@ -433,6 +433,7 @@ pub(super) fn throw_debris_for_death(
         transported,
         debris_anim_count: object_type.debris_anims.len(),
         metallic_debris_count: rules.general.metallic_debris.len(),
+        kratos: rules.kratos_debris.voxel_debris_enabled(rules.kratos()),
     };
     // Native702443/70254B lifts SHP debris by20 leptons. Voxel74950C
     // applies its own10-lepton lift through the existing numeric owner.
@@ -567,6 +568,56 @@ impl crate::sim::voxel_anim::ShpDebrisHost for DeathDebrisWorldHost<'_, '_> {
             self.anim_coord,
             None,
             self.explosion_effects,
+            None,
+            None,
+        )
+    }
+
+    fn construct_kratos_metallic(
+        &mut self,
+        index: usize,
+        owner_house: Option<InternedId>,
+    ) -> Result<(), crate::util::native_x87::NativeX87Error> {
+        let name = self.debris_name(
+            crate::sim::voxel_anim::ShpDebrisSource::RulesMetallicDebris,
+            index,
+        );
+        let origin = self.voxel_origin;
+        let coord = crate::sim::anim_class::AnimWorldCoord {
+            x: origin.x,
+            y: origin.y,
+            z: origin.z,
+        };
+        emit_debris_anim(
+            self.object_placement_scope_depth,
+            &mut *self.substrate,
+            &mut *self.interner,
+            &mut *self.terrain_objects,
+            self.ore_growth_config,
+            &mut *self.ore_growth_state,
+            self.session,
+            &mut *self.rng,
+            &mut *self.native_unique_ids_slot,
+            &mut *self.lifecycle_test_events,
+            self.receiver_fixture,
+            &mut *self.sounds,
+            &mut *self.projectiles,
+            &mut *self.waves,
+            &mut *self.houses,
+            self.effect_anims,
+            &mut *self.resolved_terrain,
+            self.shared_cell_dummy,
+            &mut *self.overlay_grid,
+            &mut *self.smudge_grid_slot,
+            &mut *self.dirty_cells,
+            &mut *self.alpha_shapes,
+            self.rules,
+            name,
+            coord,
+            owner_house.map(crate::sim::combat::destruction_effects::DeathAnimFollowUp::Owner),
+            self.explosion_effects,
+            owner_house,
+            None,
         )
     }
 }

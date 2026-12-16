@@ -49,6 +49,8 @@ pub enum PageLabel {
     /// The category's name, in a retail band heading's place.
     Heading,
     Section(Category),
+    /// A short explanation of the active set of menus.
+    ProfileDescription,
     /// A list's or slider's caption, over its face or track.
     Caption(Setting),
     /// One of VERA's translation keys.
@@ -220,10 +222,9 @@ pub const OPTIONS_PAGE: MenuPageSpec = MenuPageSpec {
 };
 
 /// Whether the `Mods` button appears above `Main Menu` on `LauncherMain`:
-/// always on `Full` (on platforms with mods), and on `Simple` only when a mod
-/// is installed or active.
+/// with every setting shown, or when a mod is installed or active.
 pub const fn show_mods_button(plan: MenuPlan, has_mods: bool) -> bool {
-    HAS_MODS && (plan.level().is_full() || has_mods)
+    HAS_MODS && (plan.is_full() || has_mods)
 }
 
 /// The launcher page's slide column: its top buttons, and whether a button
@@ -234,7 +235,7 @@ pub fn launcher_slide_column(category: Category) -> Option<(u32, bool)> {
 }
 
 /// Same as [`launcher_slide_column`], reflecting the active [`MenuPlan`]'s
-/// visible right-rail subpages (`Keyboard`, visible optional subpages, `Profiles`)
+/// visible right-rail subpages (`Keyboard`, `Profiles`, visible optional subpages)
 /// and whether `Mods` stands above `Main Menu`.
 pub fn launcher_slide_column_for(
     category: Category,
@@ -396,6 +397,30 @@ fn game_controls(
         }
         out.push((Control::Setting(setting), px(dlu_rect(x, y, w, h))));
     }
+}
+
+/// These preferences have one value for the player, with the same visibility
+/// on every page that offers a shortcut to them.
+fn preference_visible(plan: MenuPlan, id: LauncherCheckboxId) -> bool {
+    use LauncherCheckboxId as Check;
+    let key = match id {
+        Check::RightClickOrders => OptionsControlKey::RightClickOrders,
+        Check::MouseWheelZoom => OptionsControlKey::MouseWheelZoom,
+        Check::ScrollWheelQueue => OptionsControlKey::ScrollWheelQueue,
+        Check::ShiftQueue => OptionsControlKey::ShiftQueue,
+        Check::WideMainMenu => OptionsControlKey::WideMainMenu,
+        _ => return true,
+    };
+    plan.shows_option(key)
+}
+
+fn page_settings(category: Category, plan: MenuPlan) -> Vec<Setting> {
+    let mut settings = category.settings();
+    settings.retain(|setting| match *setting {
+        Setting::Checkbox(id) => preference_visible(plan, id),
+        _ => true,
+    });
+    settings
 }
 
 /// The rows of `settings` from `first_row` DLUs down, each authored rect put
@@ -653,7 +678,7 @@ impl LauncherOptionsLayout {
             Control::Label(PageLabel::Blank),
             px(dlu_rect(2, 355, 303, 12)),
         ));
-        let end = page_rows(&mut controls, &category.settings(), FIRST_ROW, px);
+        let end = page_rows(&mut controls, &page_settings(category, plan), FIRST_ROW, px);
         controls.extend(page_button(category, end, px));
         let size = (width.max(0) as u32, height.max(0) as u32);
         Self {
@@ -670,7 +695,7 @@ impl LauncherOptionsLayout {
         }
     }
 
-    /// Local settings and Simple-mode pause tabs share Game Controls' navigation.
+    /// Local settings and Basic-mode pause tabs share Game Controls' navigation.
     /// Full network settings keep the category column and put the child dialogs
     /// on their respective pages.
     fn has_match_tabs(&self) -> bool {
@@ -739,7 +764,7 @@ impl LauncherOptionsLayout {
         )
     }
 
-    /// Same as [`Self::in_game`], applying `plan` so Simple mode keeps the
+    /// Same as [`Self::in_game`], applying `plan` so Basic mode keeps the
     /// uncluttered retail pause menu (Game Controls, Sound, Keyboard, Back;
     /// plus Android Controls).
     #[allow(clippy::too_many_arguments)]
@@ -762,7 +787,7 @@ impl LauncherOptionsLayout {
             simple_links.push(LauncherButton::InGameSound);
             simple_links.push(LauncherButton::InGameKeyboard);
             // Non-relay Internet matches host the Connection (latency fudge) and
-            // Internet speed sliders on Gameplay, so keep that tab reachable in Simple.
+            // Internet speed sliders on Gameplay, so keep that tab reachable in Basic.
             if ff_group {
                 simple_links.push(LauncherButton::Category(Category::Gameplay));
             }
@@ -808,8 +833,7 @@ impl LauncherOptionsLayout {
         } else {
             IN_GAME_FIRST_ROW
         };
-        let settings: Vec<Setting> = category
-            .settings()
+        let settings: Vec<Setting> = page_settings(category, plan)
             .into_iter()
             .filter(|setting| match setting {
                 // The clips play in a skirmish only (`app::commander_feedback`),
@@ -874,7 +898,7 @@ impl LauncherOptionsLayout {
             }
             return layout;
         }
-        // Simple-mode tabs already place Sound and Keyboard on the rail.
+        // Basic-mode tabs already place Sound and Keyboard on the rail.
         if simple_tabs {
             return layout;
         }
@@ -906,7 +930,7 @@ impl LauncherOptionsLayout {
         Self::esc_menu_with_plan(width, height, scale, MenuPlan::full(), text_width)
     }
 
-    /// Same as [`Self::esc_menu`], applying `plan` so Simple hides
+    /// Same as [`Self::esc_menu`], applying `plan` so Basic hides
     /// `Performance Stats` and `Set Window Size` until enabled.
     pub fn esc_menu_with_plan(
         width: i32,
@@ -1197,7 +1221,7 @@ impl OptionsDialogState {
     /// Where the open list hangs, on the tree's geometry: under the painted
     /// face, its rows on this window's dropdown device metrics. Unlike the
     /// template's 74-DLU drop allocation (ComboDropWin `0x006180CF..0x00618205`,
-    /// five whole rows), it grows with the choices, so it never scrolls.
+    /// five whole rows), it grows until the list reaches its visible row limit.
     pub fn shell_popup_rect(&self) -> Option<RectPx> {
         let node = self.shell.gui.popup()?;
         Some(self.shell.gui.combo_drop_down(node)?.popup.rect)
@@ -1214,6 +1238,19 @@ impl OptionsDialogState {
         let text = match label {
             PageLabel::Heading => self.text(layout.category.heading()),
             PageLabel::Section(category) => self.text(category.heading()),
+            PageLabel::ProfileDescription => {
+                let key = self
+                    .profile_choices
+                    .iter()
+                    .find(|c| c.active)
+                    .and_then(|c| c.description_key);
+                // User descriptions may be several lines long. They remain available
+                // on hover and on the Profiles page.
+                return (
+                    tr(key.unwrap_or("VERA:ProfileMenuHelp")).into(),
+                    ShellAlign::V_CENTER,
+                );
+            }
             PageLabel::Caption(Setting::Slider(LauncherTrackbarId::GameSpeed)) => {
                 self.game_speed_caption.as_str().into()
             }
@@ -1462,6 +1499,26 @@ impl OptionsDialogState {
                 |font| crate::i18n::tr(font.label()),
                 E::FontSelected,
             ),
+            LauncherComboId::Profile => {
+                let shown = self.profile_choices.iter().position(|choice| choice.active);
+                let name = shown
+                    .map(|index| self.profile_choices[index].label.as_str())
+                    .unwrap_or_default();
+                LauncherList {
+                    face: crate::i18n::tr_fill("VERA:ProfileMenuCaption", &[("name", &name)]),
+                    shown,
+                    rows: self
+                        .profile_choices
+                        .iter()
+                        .map(|choice| choice.label.clone())
+                        .collect(),
+                    picks: self
+                        .profile_choices
+                        .iter()
+                        .map(|choice| E::ProfileSelected(choice.id.clone()))
+                        .collect(),
+                }
+            }
             LauncherComboId::Language => {
                 let tags = self
                     .languages
@@ -1514,6 +1571,18 @@ impl OptionsDialogState {
                 )
             }
         }
+    }
+
+    /// Profile descriptions may be user text, so never interpret them as string keys.
+    pub fn hovered_profile_description(&self) -> Option<&str> {
+        let node = self.shell.gui.popup()?;
+        if self.shell.control_of(node)? != Control::Setting(Setting::List(LauncherComboId::Profile))
+        {
+            return None;
+        }
+        let row = self.shell.gui.combo_drop_down(node)?.hot_row?;
+        let description = &self.profile_choices.get(row)?.description;
+        (!description.is_empty()).then_some(description)
     }
 
     /// The status help the line shows, a string-table or `VERA:` key: what
@@ -1606,6 +1675,12 @@ impl OptionsDialogState {
             match control {
                 Control::Label(label) => {
                     let (caption, align) = self.page_label(layout, label);
+                    if label == PageLabel::ProfileDescription {
+                        node = node.with(
+                            Prop::Color,
+                            Value::Rgba(vera20k_gui::Rgba(244, 209, 113, 255)),
+                        );
+                    }
                     node.with(Prop::Text, Value::Text(caption.into_owned()))
                         .with(Prop::Align, Value::Int(i32::from(align.0)))
                 }
@@ -1706,6 +1781,9 @@ impl OptionsDialogState {
                                 node
                             }
                         }
+                        None if combo == LauncherComboId::Profile => node
+                            .with(Prop::VisibleRows, Value::Int(8))
+                            .with(Prop::PopupFlipBelow, Value::Int(layout.status_help.y)),
                         None if combo == LauncherComboId::Copilot => {
                             let (visible_rows, flip_below) =
                                 copilot_popup_bounds(rect, layout, rows);
@@ -2083,6 +2161,101 @@ mod tests {
     }
 
     #[test]
+    fn options_leave_difficulty_to_campaigns_and_only_show_gameplay_for_queues() {
+        use crate::util::play_profiles::{MenuPlan, OptionsControlKey, UiElement};
+        use LauncherCheckboxId as Check;
+        use LauncherTrackbarId as Slider;
+
+        assert!(!super::super::ROWS.iter().any(|row| row.id == "Difficulty"));
+        let queues = [
+            (OptionsControlKey::ShiftQueue, Check::ShiftQueue),
+            (
+                OptionsControlKey::BuildingProductionQueue,
+                Check::BuildingProductionQueue,
+            ),
+        ];
+        for plan in [
+            MenuPlan::simple(),
+            MenuPlan::simple().with_element(UiElement::Options(queues[0].0)),
+            MenuPlan::simple().with_element(UiElement::Options(queues[1].0)),
+            MenuPlan::full(),
+            MenuPlan::full()
+                .without_element(UiElement::Options(queues[0].0))
+                .without_element(UiElement::Options(queues[1].0)),
+        ] {
+            for layout in [
+                LauncherOptionsLayout::responsive_with_plan(
+                    640,
+                    480,
+                    Category::LauncherMain,
+                    plan,
+                    false,
+                ),
+                LauncherOptionsLayout::responsive_with_plan(
+                    800,
+                    600,
+                    Category::LauncherMain,
+                    plan,
+                    false,
+                ),
+                LauncherOptionsLayout::wide_with_plan(
+                    1280,
+                    720,
+                    Category::LauncherMain,
+                    plan,
+                    false,
+                )
+                .unwrap(),
+            ] {
+                let section = |cat| layout.rect(Control::Label(PageLabel::Section(cat)));
+                let gameplay = section(Category::Gameplay);
+                assert_eq!(
+                    gameplay.is_some(),
+                    queues.iter().any(|&(key, _)| plan.shows_option(key))
+                );
+                for (key, check) in queues {
+                    assert_eq!(
+                        layout.checkbox_rect(check).is_some(),
+                        plan.shows_option(key)
+                    );
+                    if let Some(rect) = layout.checkbox_rect(check) {
+                        let heading = gameplay.unwrap();
+                        assert!(heading.y + heading.h <= rect.y);
+                        assert!(disjoint(rect, section(Category::Interface).unwrap()));
+                    }
+                }
+                let sliders: Vec<_> = trackbars(&layout).into_iter().map(|(id, _)| id).collect();
+                assert_eq!(
+                    sliders,
+                    [
+                        Slider::Detail,
+                        Slider::Scroll,
+                        Slider::Score,
+                        Slider::Sound,
+                        Slider::Voice
+                    ]
+                );
+                assert!(layout.trackbar_rect(Slider::Voice).unwrap().y < layout.status_help.y);
+                if layout.is_wide() {
+                    assert_eq!(
+                        section(Category::Display).unwrap().y,
+                        section(Category::Interface).unwrap().y
+                    );
+                }
+                let settings: Vec<_> = layout.settings().collect();
+                for (i, (a, rect)) in settings.iter().enumerate() {
+                    for (b, other) in &settings[i + 1..] {
+                        assert!(
+                            disjoint(*rect, *other),
+                            "{a:?} {rect:?} overlaps {b:?} {other:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn launcher_main_aligns_display_columns_and_centers_the_volume_captions() {
         use LauncherCheckboxId as Check;
         use LauncherComboId as Combo;
@@ -2126,9 +2299,7 @@ mod tests {
                 }
             }
             assert!(previous.y + previous.h < gameplay.y);
-            for id in [Slider::Difficulty, Slider::Scroll] {
-                assert_eq!(layout.trackbar_rect(id).unwrap().x, zoom.x);
-            }
+            assert_eq!(layout.trackbar_rect(Slider::Scroll).unwrap().x, zoom.x);
 
             let wanted = dialog.shell_wanted(&layout);
             let [score, sound, voice] = [Slider::Score, Slider::Sound, Slider::Voice].map(|id| {
@@ -3060,6 +3231,251 @@ mod tests {
     }
 
     #[test]
+    fn launcher_profile_picker_stays_put_and_emits_only_a_new_selection() {
+        use crate::ui::skirmish_shell::SkirmishProfileChoice;
+        use crate::util::play_profiles::{ADVANCED_PROFILE_ID, DEFAULT_PROFILE_ID};
+
+        for (w, h) in [(640, 480), (800, 600), (1280, 800), (1920, 1080)] {
+            let layout = |plan| {
+                LauncherOptionsLayout::responsive_with_plan(
+                    w,
+                    h,
+                    Category::LauncherMain,
+                    plan,
+                    false,
+                )
+            };
+            let basic = layout(MenuPlan::simple());
+            let advanced = layout(MenuPlan::full());
+            let id = LauncherComboId::Profile;
+            let face = basic.combo_rect(id).unwrap();
+            assert_eq!(advanced.combo_rect(id), Some(face));
+            let profiles = LauncherButton::Exit(LauncherParentResult::Profiles);
+            assert_eq!(basic.button_rect(profiles), advanced.button_rect(profiles));
+            for page in [&basic, &advanced] {
+                for (other, rect) in page.settings() {
+                    if other != Setting::List(id) {
+                        assert!(face.y + face.h <= rect.y, "selector overlaps {other:?}");
+                    }
+                }
+            }
+            for (page, active) in [(&basic, 0), (&advanced, 1)] {
+                let mut dialog = state();
+                let ids = [DEFAULT_PROFILE_ID, ADVANCED_PROFILE_ID];
+                dialog.set_profile_choices(
+                    ids.iter()
+                        .enumerate()
+                        .map(|(i, &id)| SkirmishProfileChoice {
+                            id: id.into(),
+                            label: ["Basic", "Advanced"][i].into(),
+                            description: format!("Description {i}"),
+                            description_key: None,
+                            active: active == i,
+                        })
+                        .collect(),
+                );
+                let list = dialog.shell_list(id, page);
+                assert_eq!(list.shown, Some(active));
+                assert!(list.face.contains(&list.rows[active]));
+                for row in [active, 1 - active] {
+                    dialog.shell_mouse_down(face.x + 5, face.y + 5, page);
+                    dialog.shell_mouse_up(face.x + 5, face.y + 5, page);
+                    let popup = dialog.shell_popup(page).unwrap();
+                    assert_eq!((popup.combo, popup.rows, popup.selected), (id, 2, active));
+                    assert!(popup.rect.y + popup.rect.h <= page.status_help.y);
+                    let hit = popup.row_rect(row);
+                    let (x, y) = (hit.x + 5, hit.y + hit.h / 2);
+                    dialog.shell_mouse_move(x, y, page);
+                    assert_eq!(
+                        dialog.hovered_profile_description().unwrap(),
+                        format!("Description {row}")
+                    );
+                    dialog.shell_mouse_down(x, y, page);
+                    dialog.shell_mouse_up(x, y, page);
+                    assert!(!dialog.shell_list_open());
+                    let output = dialog.drain_output();
+                    assert!(output.result.is_none());
+                    if row == active {
+                        assert!(output.events.is_empty());
+                    } else {
+                        assert_eq!(
+                            output.events,
+                            [LauncherOptionsEvent::ProfileSelected(ids[row].into())]
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn profile_picker_scrolls_to_custom_profiles_without_selecting_on_wheel_or_cancel() {
+        use crate::ui::skirmish_shell::SkirmishProfileChoice;
+
+        let mut dialog = state();
+        let layout = page(Category::LauncherMain);
+        dialog.set_profile_choices(
+            (0..15)
+                .map(|i| SkirmishProfileChoice {
+                    id: format!("profile-{i}"),
+                    label: format!("Custom {i}"),
+                    description: format!("Note {i}"),
+                    description_key: None,
+                    active: i == 0,
+                })
+                .collect(),
+        );
+        let face = layout.combo_rect(LauncherComboId::Profile).unwrap();
+        let click = |dialog: &mut OptionsDialogState, x, y| {
+            dialog.shell_mouse_down(x, y, &layout);
+            dialog.shell_mouse_up(x, y, &layout);
+        };
+        click(&mut dialog, face.x + 5, face.y + 5);
+        let popup = dialog.shell_popup(&layout).unwrap();
+        assert!(popup.rect.y >= face.y + face.h);
+        assert!(popup.rect.y + popup.rect.h < layout.status_help.y);
+        assert!(dialog.shell_close_list());
+        assert!(dialog.drain_output().events.is_empty());
+        click(&mut dialog, face.x + 5, face.y + 5);
+        let x = popup.rect.x + 8;
+        let y = popup.rect.y + popup.rect.h - popup.row_height / 2;
+        assert!(dialog.shell_mouse_wheel(-20.0, x, y, &layout));
+        assert!(dialog.drain_output().events.is_empty());
+        dialog.shell_mouse_move(x, y, &layout);
+        assert_eq!(dialog.hovered_profile_description(), Some("Note 14"));
+        click(&mut dialog, x, y);
+        assert_eq!(
+            dialog.drain_output().events,
+            [LauncherOptionsEvent::ProfileSelected("profile-14".into())]
+        );
+    }
+
+    #[test]
+    fn global_controls_follow_each_profile_in_options_and_pause_menus() {
+        use crate::util::play_profiles::UiElement;
+        use LauncherCheckboxId as Check;
+        use OptionsControlKey as Key;
+
+        let cases = [
+            (
+                Key::RightClickOrders,
+                Check::RightClickOrders,
+                Category::Controls,
+            ),
+            (
+                Key::MouseWheelZoom,
+                Check::MouseWheelZoom,
+                Category::Controls,
+            ),
+            (
+                Key::ScrollWheelQueue,
+                Check::ScrollWheelQueue,
+                Category::Controls,
+            ),
+            (Key::ShiftQueue, Check::ShiftQueue, Category::Gameplay),
+            (Key::WideMainMenu, Check::WideMainMenu, Category::General),
+        ];
+        for (key, id, category) in cases {
+            let item = UiElement::Options(key);
+            for (plan, expected) in [
+                (MenuPlan::simple(), false),
+                (MenuPlan::simple().with_element(item), true),
+                (MenuPlan::full().without_element(item), false),
+                (MenuPlan::full(), true),
+            ] {
+                let launcher =
+                    |page| LauncherOptionsLayout::responsive_with_plan(800, 600, page, plan, false);
+                assert_eq!(
+                    launcher(category).checkbox_rect(id).is_some(),
+                    expected,
+                    "{key:?}"
+                );
+                if id == Check::WideMainMenu {
+                    assert_eq!(
+                        launcher(Category::Experimental).checkbox_rect(id).is_some(),
+                        expected
+                    );
+                    assert!(!expected || plan.shows_general_page());
+                }
+                for template in [PauseMenuTemplate::Offline, PauseMenuTemplate::Internet] {
+                    let menu = in_game_menu((800, 600), category, template);
+                    let layout = LauncherOptionsLayout::in_game_with_plan(
+                        (800, 600),
+                        menu.page_column(),
+                        category,
+                        template,
+                        menu.internet.is_some(),
+                        true,
+                        (800, 600),
+                        plan,
+                    );
+                    assert_eq!(layout.checkbox_rect(id).is_some(), expected, "{key:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn mouse_controls_fit_once_with_or_without_the_enhancements_page() {
+        use crate::util::play_profiles::UiElement;
+        use LauncherCheckboxId as Check;
+        use OptionsControlKey as Key;
+
+        let mouse = [
+            (Key::RightClickOrders, Check::RightClickOrders),
+            (Key::MouseWheelZoom, Check::MouseWheelZoom),
+            (Key::ScrollWheelQueue, Check::ScrollWheelQueue),
+        ];
+        for mask in 0..8 {
+            for mut plan in [
+                MenuPlan::simple(),
+                MenuPlan::full(),
+                MenuPlan::full().without_element(UiElement::Options(Key::EnhancementsPage)),
+            ] {
+                for (i, (key, _)) in mouse.iter().enumerate() {
+                    let item = UiElement::Options(*key);
+                    plan = if mask & (1 << i) == 0 {
+                        plan.without_element(item)
+                    } else {
+                        plan.with_element(item)
+                    };
+                }
+                for (w, h) in [(640, 480), (800, 600), (1280, 720)] {
+                    let page = |category| {
+                        if w == 1280 {
+                            LauncherOptionsLayout::wide_with_plan(w, h, category, plan, false)
+                                .unwrap()
+                        } else {
+                            LauncherOptionsLayout::responsive_with_plan(w, h, category, plan, false)
+                        }
+                    };
+                    let main = page(Category::LauncherMain);
+                    let enhancements = page(Category::Enhancements);
+                    let extra_page = main
+                        .button_rect(LauncherButton::Category(Category::Enhancements))
+                        .is_some();
+                    assert!(main.combo_rect(LauncherComboId::Zoom).is_some());
+                    for (key, id) in mouse {
+                        let visible = plan.shows_option(key);
+                        assert_eq!(main.checkbox_rect(id).is_some(), visible && !extra_page);
+                        if extra_page {
+                            assert_eq!(enhancements.checkbox_rect(id).is_some(), visible);
+                        }
+                    }
+                    for layout in [&main, &enhancements] {
+                        let settings: Vec<_> = layout.settings().collect();
+                        for (i, (a, rect)) in settings.iter().enumerate() {
+                            for (b, other) in &settings[i + 1..] {
+                                assert!(disjoint(*rect, *other), "{a:?} overlaps {b:?} at {w}x{h}");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn menu_plan_streamlines_options_pause_and_esc_menus() {
         use crate::util::play_profiles::{FeatureGroup, UiElement};
 
@@ -3087,7 +3503,7 @@ mod tests {
                 true,
             ),
         ] {
-            // Simple rail keeps only Keyboard + Profiles (+ Mods when installed) + Back.
+            // Basic rail keeps only Keyboard + Profiles (+ Mods when installed) + Back.
             let kb = layout
                 .button_rect(LauncherButton::Exit(LauncherParentResult::Keyboard))
                 .expect("Keyboard");
@@ -3117,32 +3533,54 @@ mod tests {
                 launcher_slide_column_for(Category::LauncherMain, simple, has_mods),
                 Some((2, HAS_MODS && has_mods))
             );
-            // Language sits right on LauncherMain, ShowAllVeraOptions is always present,
-            // and hardware/enhancement extras stay hidden in Simple.
+            // Language sits right on LauncherMain, the profile selector is always present,
+            // and hardware/enhancement extras stay hidden in Basic.
             assert!(layout.combo_rect(LauncherComboId::Language).is_some());
             assert!(layout.combo_rect(LauncherComboId::Display).is_none());
             assert!(layout.combo_rect(LauncherComboId::GraphicsApi).is_none());
             assert!(layout.combo_rect(LauncherComboId::AudioOutput).is_none());
             assert!(layout.checkbox_rect(LauncherCheckboxId::VSync).is_none());
-            assert!(layout.checkbox_rect(LauncherCheckboxId::LockCursor).is_none());
-            assert!(layout.checkbox_rect(LauncherCheckboxId::OriginalShape).is_none());
-            assert!(layout
-                .checkbox_rect(LauncherCheckboxId::RenderInterpolation)
-                .is_none());
-            assert!(layout.checkbox_rect(LauncherCheckboxId::ShiftQueue).is_none());
-            assert!(layout
-                .checkbox_rect(LauncherCheckboxId::BuildingProductionQueue)
-                .is_none());
-            assert!(layout
-                .checkbox_rect(LauncherCheckboxId::ShowAllVeraOptions)
-                .is_some());
-            assert!(layout.checkbox_rect(LauncherCheckboxId::FullScreen).is_some());
+            assert!(
+                layout
+                    .checkbox_rect(LauncherCheckboxId::LockCursor)
+                    .is_none()
+            );
+            assert!(
+                layout
+                    .checkbox_rect(LauncherCheckboxId::OriginalShape)
+                    .is_none()
+            );
+            assert!(
+                layout
+                    .checkbox_rect(LauncherCheckboxId::RenderInterpolation)
+                    .is_none()
+            );
+            assert!(
+                layout
+                    .checkbox_rect(LauncherCheckboxId::ShiftQueue)
+                    .is_none()
+            );
+            assert!(
+                layout
+                    .checkbox_rect(LauncherCheckboxId::BuildingProductionQueue)
+                    .is_none()
+            );
+            assert!(layout.combo_rect(LauncherComboId::Profile).is_some());
+            assert!(
+                layout
+                    .checkbox_rect(LauncherCheckboxId::FullScreen)
+                    .is_some()
+            );
             assert!(layout.checkbox_rect(LauncherCheckboxId::Tooltips).is_some());
-            assert!(layout.trackbar_rect(LauncherTrackbarId::Difficulty).is_some());
+            assert!(
+                layout
+                    .rect(Control::Label(PageLabel::Section(Category::Gameplay)))
+                    .is_none()
+            );
         }
 
-        // Full restores Display, Audio Output, General/Enhancements/Experimental/Extensions,
-        // and keeps ShowAllVeraOptions in the same slot on 4:3.
+        // Advanced restores Display, Audio Output, General/Enhancements/Experimental/Extensions,
+        // and keeps the profile selector in the same slot on 4:3.
         let simple_43 = LauncherOptionsLayout::responsive_with_plan(
             800,
             600,
@@ -3158,9 +3596,9 @@ mod tests {
             false,
         );
         assert_eq!(
-            simple_43.checkbox_rect(LauncherCheckboxId::ShowAllVeraOptions),
-            full_43.checkbox_rect(LauncherCheckboxId::ShowAllVeraOptions),
-            "Show all VERA options must stay in the exact same slot across Simple and Full"
+            simple_43.combo_rect(LauncherComboId::Profile),
+            full_43.combo_rect(LauncherComboId::Profile),
+            "Profile selector must stay in the same slot across Basic and Advanced"
         );
         assert!(full_43.combo_rect(LauncherComboId::Language).is_none());
         assert_eq!(
@@ -3185,7 +3623,7 @@ mod tests {
             Some((6, HAS_MODS))
         );
 
-        // Pinning only System::DisplayDevice on Simple moves Language off LauncherMain
+        // Pinning only System::DisplayDevice on Basic moves Language off LauncherMain
         // and surfaces General on the rail so Language stays reachable.
         let display_only =
             MenuPlan::simple().with_element(UiElement::System(SystemElement::DisplayDevice));
@@ -3212,7 +3650,7 @@ mod tests {
             .button_rect(LauncherButton::CheckForUpdates)
             .is_none());
 
-        // Pinning RenderInterpolation on Simple stays clear of Language, GraphicsApi, and Gameplay.
+        // With no queue controls the UI section follows Display directly.
         let interp_only =
             MenuPlan::simple().with_element(UiElement::Options(OptionsControlKey::RenderInterpolation));
         let interp_with_gfx = interp_only.with_group(FeatureGroup::System);
@@ -3260,54 +3698,16 @@ mod tests {
                         "RenderInterpolation {interp:?} must not overlap {obstacle:?}"
                     );
                 }
-                let gameplay_heading = layout
-                    .rect(Control::Label(PageLabel::Section(Category::Gameplay)))
-                    .expect("Gameplay section heading");
+                let ui_heading = layout
+                    .rect(Control::Label(PageLabel::Section(Category::Interface)))
+                    .expect("UI section heading");
                 if !layout.is_wide() {
-                    assert!(
-                        interp.y + interp.h <= gameplay_heading.y,
-                        "RenderInterpolation {interp:?} must stay above Gameplay heading {gameplay_heading:?}"
-                    );
+                    assert!(interp.y + interp.h <= ui_heading.y);
                 }
             }
         }
 
-        // ShowAllVeraOptions stays at the exact same rect between Simple and Full on both 4:3 and Wide.
-        let main_43_simple =
-            LauncherOptionsLayout::new_with_plan(800, 600, Category::LauncherMain, simple, false);
-        let main_43_full = LauncherOptionsLayout::new_with_plan(
-            800,
-            600,
-            Category::LauncherMain,
-            MenuPlan::full(),
-            false,
-        );
-        assert_eq!(
-            main_43_simple.checkbox_rect(LauncherCheckboxId::ShowAllVeraOptions),
-            main_43_full.checkbox_rect(LauncherCheckboxId::ShowAllVeraOptions),
-        );
-        let main_wide_simple = LauncherOptionsLayout::wide_with_plan(
-            1920,
-            1080,
-            Category::LauncherMain,
-            simple,
-            false,
-        )
-        .expect("wide 1920x1080");
-        let main_wide_full = LauncherOptionsLayout::wide_with_plan(
-            1920,
-            1080,
-            Category::LauncherMain,
-            MenuPlan::full(),
-            false,
-        )
-        .expect("wide 1920x1080");
-        assert_eq!(
-            main_wide_simple.checkbox_rect(LauncherCheckboxId::ShowAllVeraOptions),
-            main_wide_full.checkbox_rect(LauncherCheckboxId::ShowAllVeraOptions),
-        );
-
-        // Simple in-game pause menu shows retail Sound + Keyboard (+ Android Controls) + Back only.
+        // Basic in-game pause menu shows retail Sound + Keyboard (+ Android Controls) + Back only.
         let menu = in_game_menu((800, 600), Category::GameControls, PauseMenuTemplate::Offline);
         let pause_simple = LauncherOptionsLayout::in_game_with_plan(
             (800, 600),
@@ -3338,7 +3738,7 @@ mod tests {
             cfg!(target_os = "android")
         );
 
-        // Network Controls page in Simple mode keeps rail-style Sound/Keyboard with zero duplicates.
+        // Network Controls page in Basic mode keeps rail-style Sound/Keyboard with zero duplicates.
         let net_menu = in_game_menu((800, 600), Category::Controls, PauseMenuTemplate::Network);
         let net_controls_simple = LauncherOptionsLayout::in_game_with_plan(
             (800, 600),
@@ -3359,7 +3759,7 @@ mod tests {
             .count();
         assert_eq!(kb_count, 1);
 
-        // Non-relay Internet match keeps Gameplay reachable in Simple so Connection stays accessible;
+        // Non-relay Internet match keeps Gameplay reachable in Basic so Connection stays accessible;
         // relay Internet match omits it.
         let inet_menu = in_game_menu((800, 600), Category::GameControls, PauseMenuTemplate::Internet);
         let inet_non_relay = LauncherOptionsLayout::in_game_with_plan(
@@ -3389,7 +3789,7 @@ mod tests {
             .button_rect(LauncherButton::Category(Category::Gameplay))
             .is_none());
 
-        // Simple Esc menu shows Full Screen + Language only (hiding Performance Stats & Set Window Size).
+        // Basic Esc menu shows Full Screen + Language only (hiding Performance Stats & Set Window Size).
         let esc_simple = LauncherOptionsLayout::esc_menu_with_plan(
             800,
             600,

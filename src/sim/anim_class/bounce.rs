@@ -7,9 +7,10 @@ use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::art_data::AnimTypeRuntimeConfig;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::anim_class::kratos_damage::KratosAnimSnapshot;
 use crate::sim::anim_class::lifecycle::anim_absolute_coord;
 use crate::sim::anim_class::lifecycle::destroy_anim;
-use crate::sim::anim_class::spawn::spawn_named_anim;
+use crate::sim::anim_class::spawn::{spawn_named_anim, spawn_named_anim_with_owner};
 use crate::sim::bounce::{BounceOutcome, BounceState};
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::dirty_cells::DirtyCells;
@@ -234,6 +235,7 @@ impl Simulation {
             return Ok(None);
         }
         let mut bridge_state_changed = false;
+        let mut landing_snapshot = None;
         if outcome == BounceOutcome::Bounced {
             if let Some((damage, warhead_ref)) = anim_bounce_contact(
                 &mut self.substrate,
@@ -267,6 +269,7 @@ impl Simulation {
             }
         } else {
             // Stopped (`0x00423976`).
+            landing_snapshot = KratosAnimSnapshot::capture(&self.substrate.anims, id);
             destroy_anim(
                 self.object_placement_scope_depth(),
                 &mut self.substrate,
@@ -298,8 +301,17 @@ impl Simulation {
         if let Some(anim) = self.substrate.anims.get_mut(id) {
             anim.world_coord = location;
         }
-        bridge_state_changed |=
-            self.anim_bounce_landing(config, rules, overlay_registry, position, frame_effects)?;
+        // The Stopped arm above destroyed the anim; `landing_snapshot` keeps
+        // its owner/creator and Kratos damage state for the landing arm.
+        bridge_state_changed |= self.anim_bounce_landing_with_snapshot(
+            id,
+            config,
+            rules,
+            overlay_registry,
+            position,
+            landing_snapshot,
+            frame_effects,
+        )?;
         destroy_anim(
             self.object_placement_scope_depth(),
             &mut self.substrate,
@@ -368,7 +380,14 @@ pub(super) fn anim_bounce_contact(
         id,
     );
     if let (Some(bounce_anim), Some(coord)) = (config.bounce_anim.as_deref(), coord) {
-        spawn_named_anim(
+        // Kratos hook 0x423991 sets the BounceAnim's Owner from the bouncing
+        // anim; stock leaves it houseless.
+        let bounce_owner = if rules.kratos() {
+            substrate.anims.get(id).and_then(|anim| anim.owner_house)
+        } else {
+            None
+        };
+        spawn_named_anim_with_owner(
             object_placement_scope.depth(),
             substrate,
             interner,
@@ -394,6 +413,7 @@ pub(super) fn anim_bounce_contact(
             0,
             BOUNCE_CONTACT_DRAW_FLAGS,
             0,
+            bounce_owner,
         );
     }
     // Tiberian Sun's BounceSound= at the same coordinates, with or without
@@ -422,12 +442,36 @@ pub(super) fn anim_bounce_contact(
 impl Simulation {
     /// The landing arm proper (`0x00423C4A..0x00423EF8`); see
     /// [`Self::anim_bounce_step`].
+    #[cfg(test)]
     pub(super) fn anim_bounce_landing(
         &mut self,
+        id: AnimId,
         config: &AnimTypeRuntimeConfig,
         rules: &RuleSet,
         overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         position: glam::IVec3,
+        frame_effects: &mut FrameEffects<'_>,
+    ) -> Result<bool, RuntimeOverlayError> {
+        self.anim_bounce_landing_with_snapshot(
+            id,
+            config,
+            rules,
+            overlay_registry,
+            position,
+            None,
+            frame_effects,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn anim_bounce_landing_with_snapshot(
+        &mut self,
+        id: AnimId,
+        config: &AnimTypeRuntimeConfig,
+        rules: &RuleSet,
+        overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+        position: glam::IVec3,
+        snapshot: Option<KratosAnimSnapshot>,
         frame_effects: &mut FrameEffects<'_>,
     ) -> Result<bool, RuntimeOverlayError> {
         let location = AnimWorldCoord {
@@ -441,6 +485,16 @@ impl Simulation {
                 &self.map.shared_cell_dummy,
                 position,
             );
+        let kratos_takeover =
+            rules.kratos() && rules.combat_damage.allow_anim_damage_take_over_by_kratos;
+        let owner_house = snapshot
+            .and_then(KratosAnimSnapshot::owner_house)
+            .or_else(|| {
+                self.substrate
+                    .anims
+                    .get(id)
+                    .and_then(|anim| anim.owner_house)
+            });
         if bounce_cell_is_water(
             &self.substrate.occupancy,
             &self.substrate.entities,
@@ -451,6 +505,106 @@ impl Simulation {
             rules,
         ) && !above_deck
         {
+            let mut bridge_state_changed = false;
+            if rules.kratos() && !rules.phobos() {
+                // Kratos `0x423CD5` hook (`src/Hooks/AnimExtHook.cpp`):
+                // Explosion_Damage(true, false) applies the anim's area
+                // damage (or its `Weapon=` bullet) with its own house as
+                // source but no warhead light, only when both
+                // AllowDamageIfDebrisHitWater and
+                // AllowAnimDamageTakeOverByKratos are on; then Wake (custom or
+                // stock, even for a meteor) and the custom Splash or stock
+                // SplashList pick, each owned by the landing anim.
+                if kratos_takeover && rules.combat_damage.allow_damage_if_debris_hit_water {
+                    bridge_state_changed = self.kratos_anim_damage_with_snapshot(
+                        id,
+                        config,
+                        rules,
+                        true,
+                        false,
+                        overlay_registry,
+                        frame_effects,
+                        snapshot,
+                    );
+                }
+                let wake = if let Some(name) = config.kratos_wake_anim_on_water.as_deref() {
+                    rules.has_anim_type(name).then_some(name)
+                } else {
+                    Some(rules.general.wake.name.as_str())
+                };
+                if let Some(wake) = wake {
+                    spawn_named_anim_with_owner(
+                        self.object_placement_scope_depth(),
+                        &mut self.substrate,
+                        &mut self.interner,
+                        &mut self.terrain_objects,
+                        &self.ore_growth_config,
+                        &mut self.ore_growth_state,
+                        &self.session,
+                        &mut self.scenario_rng,
+                        &mut self.native_unique_ids,
+                        &mut self.lifecycle_test_events,
+                        &mut self.sound_events,
+                        &mut self.projectiles,
+                        &mut self.waves,
+                        &mut self.map.resolved_terrain,
+                        &self.map.shared_cell_dummy,
+                        &mut self.map.overlay_grid,
+                        &mut self.map.smudge_grid,
+                        &mut self.dirty_cells,
+                        &mut self.alpha_shapes,
+                        rules,
+                        wake,
+                        location,
+                        0,
+                        BOUNCE_CONTACT_DRAW_FLAGS,
+                        0,
+                        owner_house,
+                    );
+                }
+                let splash = if let Some(name) = config.kratos_expire_anim_on_water.as_deref() {
+                    rules.has_anim_type(name).then_some(name)
+                } else if config.is_meteor {
+                    rules.combat_damage.splash_list.last().map(String::as_str)
+                } else {
+                    rules.combat_damage.splash_list.first().map(String::as_str)
+                };
+                if let Some(splash) = splash {
+                    let splash_coord = AnimWorldCoord {
+                        z: location.z.wrapping_add(BOUNCE_SPLASH_LIFT_LEPTONS),
+                        ..location
+                    };
+                    spawn_named_anim_with_owner(
+                        self.object_placement_scope_depth(),
+                        &mut self.substrate,
+                        &mut self.interner,
+                        &mut self.terrain_objects,
+                        &self.ore_growth_config,
+                        &mut self.ore_growth_state,
+                        &self.session,
+                        &mut self.scenario_rng,
+                        &mut self.native_unique_ids,
+                        &mut self.lifecycle_test_events,
+                        &mut self.sound_events,
+                        &mut self.projectiles,
+                        &mut self.waves,
+                        &mut self.map.resolved_terrain,
+                        &self.map.shared_cell_dummy,
+                        &mut self.map.overlay_grid,
+                        &mut self.map.smudge_grid,
+                        &mut self.dirty_cells,
+                        &mut self.alpha_shapes,
+                        rules,
+                        splash,
+                        splash_coord,
+                        0,
+                        BOUNCE_CONTACT_DRAW_FLAGS,
+                        0,
+                        owner_house,
+                    );
+                }
+                return Ok(bridge_state_changed);
+            }
             //423CDB..423DE2: a meteor uses the LAST splash, without a Wake.
             if !config.is_meteor {
                 let wake = &rules.general.wake.name;
@@ -520,13 +674,17 @@ impl Simulation {
                     0,
                 );
             }
-            return Ok(false);
+            return Ok(bridge_state_changed);
         }
         //423C4A..423EFD: only the explosion prefix requires ExpireAnim.
         //The Spawns/IsTiberium continuation still runs without it or a Warhead.
         let mut bridge_state_changed = false;
+        // Kratos' owner hooks 0x423E75 (ExpireAnim) and 0x423F8C (Spawns)
+        // copy the landing anim's Owner to each spawned anim whenever Kratos
+        // is on; stock leaves them houseless.
+        let kratos_owner = if rules.kratos() { owner_house } else { None };
         if let Some(expire) = config.expire_anim.as_deref() {
-            spawn_named_anim(
+            spawn_named_anim_with_owner(
                 self.object_placement_scope_depth(),
                 &mut self.substrate,
                 &mut self.interner,
@@ -552,8 +710,23 @@ impl Simulation {
                 0,
                 BOUNCE_EXPIRE_DRAW_FLAGS,
                 BOUNCE_EXPIRE_Z_ADJUST,
+                kratos_owner,
             );
-            if let (Some(warhead_name), Ok(damage)) = (
+            if kratos_takeover {
+                // Kratos hook 0x423E7B: dry landing uses
+                // `Explosion_Damage(true, true)` and skips stock/Ares damage
+                // and flash, then continues after the ExpireAnim prefix.
+                bridge_state_changed = self.kratos_anim_damage_with_snapshot(
+                    id,
+                    config,
+                    rules,
+                    true,
+                    true,
+                    overlay_registry,
+                    frame_effects,
+                    snapshot,
+                );
+            } else if let (Some(warhead_name), Ok(damage)) = (
                 config.warhead.as_deref(),
                 X87Chop53::load_f64(config.damage).and_then(X87Chop53::ftol_i64),
             ) && let Some(warhead) = rules.warhead(warhead_name)
@@ -614,7 +787,7 @@ impl Simulation {
                 .next_range_i32_inclusive(0, config.spawn_count);
             let count = bounce_spawn_count(true, config.spawn_count, first, second);
             for _ in 0..count {
-                spawn_named_anim(
+                spawn_named_anim_with_owner(
                     self.object_placement_scope_depth(),
                     &mut self.substrate,
                     &mut self.interner,
@@ -640,6 +813,7 @@ impl Simulation {
                     0,
                     BOUNCE_CONTACT_DRAW_FLAGS,
                     0,
+                    kratos_owner,
                 );
             }
         }

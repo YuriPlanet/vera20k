@@ -2284,11 +2284,10 @@ impl App {
             let now_u32 = crate::app::match_runtime::frame_pacer::wall_clock_ms() as u32;
             let pass_lapsed =
                 crate::app::shell_wol::relay_pass_lapsed(state.frontend.wol.as_ref(), now_u32);
-            let pause_status = crate::app::input::pause_menu::multiplayer_control(
+            let pause_status = crate::app::input::pause_menu::multiplayer_status_notice(
                 &state.match_state.sim_runtime,
                 state.match_state.live_network.as_ref(),
-            )
-            .and_then(|control| control.status);
+            );
             let main_tick_frozen = state.match_state.main_tick_frozen();
             let scroll_text = state
                 .frontend

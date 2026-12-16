@@ -97,7 +97,7 @@ fn first_launcher_edit_previews_the_same_profile_that_apply_imports() {
 }
 
 #[test]
-fn match_defaults_follow_the_game_sliders_and_use_launch_codes() {
+fn match_defaults_keep_the_campaign_preference_and_use_launch_codes() {
     let dev = devices();
     for (position, speed) in [6, 5, 4, 3, 2, 1, 8, 0].into_iter().enumerate() {
         for difficulty in 0..=2 {
@@ -113,6 +113,20 @@ fn match_defaults_follow_the_game_sliders_and_use_launch_codes() {
                 json!({"gameSpeed":speed, "difficulty":difficulty, "offlineCheats":false, "originalAi":false})
             );
         }
+    }
+}
+
+#[test]
+fn difficulty_is_a_campaign_default_and_is_absent_from_settings_rows() {
+    let before = read(b"[Options]\nDifficulty=2\n");
+    let dev = devices();
+    let changes = BTreeMap::from([("Score".into(), json!(40))]);
+    let (after, rows) = controls::edit(&before, &changes, &dev).unwrap();
+    assert!(rows.iter().all(|row| row["id"] != "Difficulty"));
+    assert_eq!(controls::match_defaults(&after)["difficulty"], 2);
+    for value in [json!(-1), json!(3), json!(1.5), json!(true)] {
+        let changes = BTreeMap::from([("Difficulty".into(), value)]);
+        assert!(controls::edit(&before, &changes, &dev).is_err());
     }
 }
 

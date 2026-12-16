@@ -77,8 +77,11 @@ pub const MAX_DESCRIPTION_CHARS: usize = 240;
 /// Maximum profile author length in Unicode scalar values.
 pub const MAX_AUTHOR_CHARS: usize = 48;
 
-/// Built-in writable default profile identifier.
+/// Basic retains the original Default ID and any saved customizations.
 pub const DEFAULT_PROFILE_ID: &str = "default";
+
+/// Outside the custom slug alphabet so an existing "advanced" file stays accessible.
+pub const ADVANCED_PROFILE_ID: &str = "@advanced";
 
 /// Built-in read-only Classic YR preset identifier.
 pub const CLASSIC_YR_PROFILE_ID: &str = "classic-yr";
@@ -153,40 +156,6 @@ pub enum SettingScope {
     Local,
     /// Gameplay rule; applies in offline Skirmish / custom rooms (Quick Match & standard rooms stay standardized).
     Skirmish,
-}
-
-/// Player-controlled menu complexity level stored in `[VERA] MenuLevel=`.
-///
-/// Play Profiles and mods can layer feature groups or individual pins on top,
-/// but only the player's `Show all VERA options` checkbox changes this level.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum MenuLevel {
-    /// Uncluttered retail-style menus out of the box, with profile overlays on top.
-    #[default]
-    Simple,
-    /// Every VERA20k page, hardware control, and power-user tool shown.
-    Full,
-}
-
-impl MenuLevel {
-    pub const fn ini_value(self) -> &'static str {
-        match self {
-            Self::Simple => "Simple",
-            Self::Full => "Full",
-        }
-    }
-
-    pub fn from_ini_value(raw: &str) -> Self {
-        if raw.trim().eq_ignore_ascii_case("full") {
-            Self::Full
-        } else {
-            Self::Simple
-        }
-    }
-
-    pub const fn is_full(self) -> bool {
-        matches!(self, Self::Full)
-    }
 }
 
 /// Maximum number of entries accepted in any one `visible` JSON array.
@@ -342,10 +311,8 @@ impl SkirmishControlKey {
 
 /// Optional Main Menu → Options pages and controls toggled through [`MenuPlan`].
 ///
-/// Core display/audio/retail controls on the main Options screen, `Language`
-/// (on Main when `DisplayDevice` is hidden, or on `General` otherwise), the
-/// `Show all VERA options` toggle, and the essential rail buttons (`Keyboard`,
-/// `Profiles`, `Main Menu`) always stay accessible so no profile can trap a player.
+/// Core display, audio and gameplay controls, Profile, Keyboard, Profiles and
+/// Main Menu are always available. Language is on Main or General.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum OptionsControlKey {
     /// Optional right-rail `Enhancements` page.
@@ -380,11 +347,14 @@ pub enum OptionsControlKey {
     SkipIntro,
     /// `Show String Keys` checkbox on the `General` page.
     ShowStringKeys,
+    RightClickOrders,
+    MouseWheelZoom,
+    ScrollWheelQueue,
 }
 
 impl OptionsControlKey {
     /// Canonical list of all optional Main Menu → Options pages and controls.
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 19] = [
         Self::EnhancementsPage,
         Self::ExperimentalPage,
         Self::ExtensionsPage,
@@ -401,6 +371,9 @@ impl OptionsControlKey {
         Self::VeraIcon,
         Self::SkipIntro,
         Self::ShowStringKeys,
+        Self::RightClickOrders,
+        Self::MouseWheelZoom,
+        Self::ScrollWheelQueue,
     ];
 
     pub const fn as_str(self) -> &'static str {
@@ -421,6 +394,9 @@ impl OptionsControlKey {
             Self::VeraIcon => "VeraIcon",
             Self::SkipIntro => "SkipIntro",
             Self::ShowStringKeys => "ShowStringKeys",
+            Self::RightClickOrders => "RightClickOrders",
+            Self::MouseWheelZoom => "MouseWheelZoom",
+            Self::ScrollWheelQueue => "ScrollWheelQueue",
         }
     }
 
@@ -449,6 +425,9 @@ impl OptionsControlKey {
             Self::VeraIcon => "VERA:VeraIcon",
             Self::SkipIntro => "VERA:SkipIntro",
             Self::ShowStringKeys => "VERA:ShowStringKeys",
+            Self::RightClickOrders => "VERA:RightClickOrders",
+            Self::MouseWheelZoom => "VERA:MouseWheelZoom",
+            Self::ScrollWheelQueue => "VERA:ScrollWheelQueue",
         }
     }
 
@@ -470,6 +449,9 @@ impl OptionsControlKey {
             Self::VeraIcon => "VERA:VeraIconHelp",
             Self::SkipIntro => "VERA:SkipIntroHelp",
             Self::ShowStringKeys => "VERA:ShowStringKeysHelp",
+            Self::RightClickOrders => "VERA:RightClickOrdersHelp",
+            Self::MouseWheelZoom => "VERA:MouseWheelZoomHelp",
+            Self::ScrollWheelQueue => "VERA:ScrollWheelQueueHelp",
         }
     }
 }
@@ -481,8 +463,6 @@ pub enum LobbyElement {
     TeamMenu,
     /// Bulk Seat Actions dropdown.
     SeatMenu,
-    /// Quick Profile Switcher dropdown on Skirmish Setup.
-    ProfileMenu,
     /// Saved Skirmish Setups button.
     Setups,
     /// Wide Skirmish Switch Layout button.
@@ -490,10 +470,9 @@ pub enum LobbyElement {
 }
 
 impl LobbyElement {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 4] = [
         Self::TeamMenu,
         Self::SeatMenu,
-        Self::ProfileMenu,
         Self::Setups,
         Self::LayoutSwitch,
     ];
@@ -502,7 +481,6 @@ impl LobbyElement {
         match self {
             Self::TeamMenu => "TeamMenu",
             Self::SeatMenu => "SeatMenu",
-            Self::ProfileMenu => "ProfileMenu",
             Self::Setups => "Setups",
             Self::LayoutSwitch => "LayoutSwitch",
         }
@@ -519,7 +497,6 @@ impl LobbyElement {
         match self {
             Self::TeamMenu => "VERA:QuickTeamSetup",
             Self::SeatMenu => "VERA:BulkSeatActions",
-            Self::ProfileMenu => "VERA:SkirmishProfileMenu",
             Self::Setups => "VERA:Setups",
             Self::LayoutSwitch => "VERA:SwitchLayout",
         }
@@ -529,7 +506,6 @@ impl LobbyElement {
         match self {
             Self::TeamMenu => "VERA:QuickTeamSetupHelp",
             Self::SeatMenu => "VERA:BulkSeatActionsHelp",
-            Self::ProfileMenu => "VERA:SkirmishProfileMenuHelp",
             Self::Setups => "VERA:SetupsHelp",
             Self::LayoutSwitch => "VERA:SwitchLayoutHelp",
         }
@@ -716,9 +692,11 @@ impl UiElement {
         Self::Options(OptionsControlKey::VeraIcon),
         Self::Options(OptionsControlKey::SkipIntro),
         Self::Options(OptionsControlKey::ShowStringKeys),
+        Self::Options(OptionsControlKey::RightClickOrders),
+        Self::Options(OptionsControlKey::MouseWheelZoom),
+        Self::Options(OptionsControlKey::ScrollWheelQueue),
         Self::Lobby(LobbyElement::TeamMenu),
         Self::Lobby(LobbyElement::SeatMenu),
-        Self::Lobby(LobbyElement::ProfileMenu),
         Self::Lobby(LobbyElement::Setups),
         Self::Lobby(LobbyElement::LayoutSwitch),
         Self::System(SystemElement::DisplayDevice),
@@ -837,7 +815,6 @@ const VERA_RULES_ELEMENTS: &[UiElement] = &[
 const LOBBY_TOOLS_ELEMENTS: &[UiElement] = &[
     UiElement::Lobby(LobbyElement::TeamMenu),
     UiElement::Lobby(LobbyElement::SeatMenu),
-    UiElement::Lobby(LobbyElement::ProfileMenu),
     UiElement::Lobby(LobbyElement::Setups),
     UiElement::Lobby(LobbyElement::LayoutSwitch),
 ];
@@ -876,6 +853,9 @@ const ENHANCEMENTS_ELEMENTS: &[UiElement] = &[
     UiElement::Options(OptionsControlKey::OriginalShape),
     UiElement::Options(OptionsControlKey::RenderInterpolation),
     UiElement::Options(OptionsControlKey::ShiftQueue),
+    UiElement::Options(OptionsControlKey::RightClickOrders),
+    UiElement::Options(OptionsControlKey::MouseWheelZoom),
+    UiElement::Options(OptionsControlKey::ScrollWheelQueue),
     UiElement::Options(OptionsControlKey::BuildingProductionQueue),
 ];
 
@@ -981,16 +961,9 @@ impl FeatureGroup {
 
 /// Resolved menu visibility across Main Menu Options, Skirmish Setup,
 /// Skirmish Game Options, In-Game Pause Menu, and Front-End Esc Menu.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct MenuPlan {
-    level: MenuLevel,
     shown: u64,
-}
-
-impl Default for MenuPlan {
-    fn default() -> Self {
-        Self::simple()
-    }
 }
 
 impl MenuPlan {
@@ -998,53 +971,32 @@ impl MenuPlan {
     const RULE_BITS: u64 = (1u64 << SkirmishControlKey::ALL.len()) - 1;
 
     pub const fn simple() -> Self {
-        Self {
-            level: MenuLevel::Simple,
-            shown: 0,
-        }
+        Self { shown: 0 }
     }
 
     pub const fn full() -> Self {
         Self {
-            level: MenuLevel::Full,
             shown: Self::ALL_BITS,
         }
     }
 
-    pub const fn from_level(level: MenuLevel) -> Self {
-        match level {
-            MenuLevel::Simple => Self::simple(),
-            MenuLevel::Full => Self::full(),
-        }
+    pub const fn is_full(self) -> bool {
+        self.shown == Self::ALL_BITS
     }
 
-    /// Resolve a [`MenuPlan`] from the player's [`MenuLevel`] and an ordered
-    /// stack of profile overlays (typically `[&default.visible]` or
-    /// `[&default.visible, &active.visible]`).
-    ///
-    /// Within one layer, `groups` and `show` add elements and `hide` removes
-    /// them; later layers override earlier ones.
-    pub fn resolve(level: MenuLevel, layers: &[&VisibleControls]) -> Self {
-        let mut shown = if level.is_full() { Self::ALL_BITS } else { 0 };
-        for layer in layers {
-            for &group in &layer.groups {
-                shown |= group.bits();
-            }
-            for &element in &layer.show {
-                shown |= element.bit();
-            }
-            for &element in &layer.hide {
-                shown &= !element.bit();
-            }
+    /// The active profile owns the whole menu. Individual exclusions win over groups.
+    pub fn resolve(visible: &VisibleControls) -> Self {
+        let mut plan = Self::simple();
+        for &group in &visible.groups {
+            plan = plan.with_group(group);
         }
-        Self {
-            level,
-            shown: shown & Self::ALL_BITS,
+        for &element in &visible.show {
+            plan.surface_element(element);
         }
-    }
-
-    pub const fn level(self) -> MenuLevel {
-        self.level
+        for &element in &visible.hide {
+            plan = plan.without_element(element);
+        }
+        plan
     }
 
     pub const fn shows(self, element: UiElement) -> bool {
@@ -1116,21 +1068,18 @@ impl MenuPlan {
 
     pub const fn with_element(self, element: UiElement) -> Self {
         Self {
-            level: self.level,
             shown: (self.shown | element.bit()) & Self::ALL_BITS,
         }
     }
 
     pub const fn without_element(self, element: UiElement) -> Self {
         Self {
-            level: self.level,
             shown: self.shown & !element.bit(),
         }
     }
 
     pub const fn with_group(self, group: FeatureGroup) -> Self {
         Self {
-            level: self.level,
             shown: (self.shown | group.bits()) & Self::ALL_BITS,
         }
     }
@@ -1235,9 +1184,9 @@ const LEFT_SW_SCALE_OPTIONS: &[&str] = &["75", "100"];
 
 /// Canonical allowlist of every portable setting a Play Profile may store.
 ///
-/// Machine-local paths, online credentials, display/audio hardware picks,
-/// interface language, mod selection, and keyboard bindings are intentionally
-/// omitted so shared profiles are always safe to import.
+/// A profile may show or hide a control without storing its value. Mouse
+/// controls, Shift-click batching, widescreen menus and zoom stay in VERA.INI
+/// alongside device choices, language and key bindings.
 pub const SETTING_SPECS: &[SettingSpec] = &[
     // --- Skirmish / Gameplay rules ---
     SettingSpec {
@@ -1683,16 +1632,6 @@ pub const SETTING_SPECS: &[SettingSpec] = &[
         skirmish_control: None,
     },
     SettingSpec {
-        key: "WideMainMenu",
-        label_key: "VERA:WideMainMenu",
-        help_key: "VERA:WideMainMenuHelp",
-        category: SettingCategory::Visuals,
-        scope: SettingScope::Local,
-        kind: SettingKind::Bool,
-        default: SettingDefault::Bool(false),
-        skirmish_control: None,
-    },
-    SettingSpec {
         key: "OriginalShape",
         label_key: "VERA:OriginalShape",
         help_key: "VERA:OriginalShapeHelp",
@@ -1774,49 +1713,9 @@ pub const SETTING_SPECS: &[SettingSpec] = &[
     },
     // --- Controls ---
     SettingSpec {
-        key: "ShiftQueue",
-        label_key: "VERA:ShiftQueue",
-        help_key: "VERA:ShiftQueueHelp",
-        category: SettingCategory::Controls,
-        scope: SettingScope::Local,
-        kind: SettingKind::Bool,
-        default: SettingDefault::Bool(false),
-        skirmish_control: None,
-    },
-    SettingSpec {
-        key: "RightClickOrders",
-        label_key: "VERA:RightClickOrders",
-        help_key: "VERA:RightClickOrdersHelp",
-        category: SettingCategory::Controls,
-        scope: SettingScope::Local,
-        kind: SettingKind::Bool,
-        default: SettingDefault::Bool(false),
-        skirmish_control: None,
-    },
-    SettingSpec {
         key: "MinimapBeacons",
         label_key: "VERA:MinimapBeacons",
         help_key: "VERA:MinimapBeaconsHelp",
-        category: SettingCategory::Controls,
-        scope: SettingScope::Local,
-        kind: SettingKind::Bool,
-        default: SettingDefault::Bool(false),
-        skirmish_control: None,
-    },
-    SettingSpec {
-        key: "MouseWheelZoom",
-        label_key: "VERA:MouseWheelZoom",
-        help_key: "VERA:MouseWheelZoomHelp",
-        category: SettingCategory::Controls,
-        scope: SettingScope::Local,
-        kind: SettingKind::Bool,
-        default: SettingDefault::Bool(false),
-        skirmish_control: None,
-    },
-    SettingSpec {
-        key: "ScrollWheelQueue",
-        label_key: "VERA:ScrollWheelQueue",
-        help_key: "VERA:ScrollWheelQueueHelp",
         category: SettingCategory::Controls,
         scope: SettingScope::Local,
         kind: SettingKind::Bool,
@@ -1832,12 +1731,7 @@ pub fn setting_spec(key: &str) -> Option<&'static SettingSpec> {
         .find(|spec| spec.key.eq_ignore_ascii_case(key))
 }
 
-/// Additive and subtractive menu visibility overlay carried by a Play Profile.
-///
-/// Layered over the player's `[VERA] MenuLevel=` (`Simple` or `Full`):
-/// - `Default`'s overlay applies under every profile ("your menus").
-/// - Another active profile's overlay layers on top.
-/// - Within one layer, `groups` and `show` add items and `hide` removes them.
+/// Menu groups and individual controls for one profile.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct VisibleControls {
     /// Coarse feature groups shown by this profile.
@@ -1853,51 +1747,29 @@ impl VisibleControls {
         self.groups.is_empty() && self.show.is_empty() && self.hide.is_empty()
     }
 
-    /// Set whether every element in `group` is shown relative to `base_plan`
-    /// (the plan beneath this profile's layer), keeping the overlay minimal.
-    pub fn set_group_visible(&mut self, group: FeatureGroup, base_plan: MenuPlan, visible: bool) {
+    /// A group choice replaces any individual exceptions in that group.
+    pub fn set_group_visible(&mut self, group: FeatureGroup, visible: bool) {
+        for element in group.elements() {
+            self.hide.remove(element);
+            self.show.remove(element);
+        }
         if visible {
-            for &element in group.elements() {
-                self.hide.remove(&element);
-                self.show.remove(&element);
-            }
-            if base_plan.shows_group(group) {
-                self.groups.remove(&group);
-            } else {
-                self.groups.insert(group);
-            }
+            self.groups.insert(group);
         } else {
             self.groups.remove(&group);
-            for &element in group.elements() {
-                self.show.remove(&element);
-                if base_plan.shows(element) {
-                    self.hide.insert(element);
-                } else {
-                    self.hide.remove(&element);
-                }
-            }
         }
     }
 
-    /// Set whether one `element` is shown relative to `base_plan`, keeping the
-    /// overlay minimal.
-    pub fn set_element_visible(&mut self, element: UiElement, base_plan: MenuPlan, visible: bool) {
-        let covered_by_own_group = self.groups.iter().any(|group| group.contains(element));
-        let shown_without_pin = base_plan.shows(element) || covered_by_own_group;
-        if visible {
-            self.hide.remove(&element);
-            if shown_without_pin {
-                self.show.remove(&element);
-            } else {
-                self.show.insert(element);
-            }
-        } else {
-            self.show.remove(&element);
-            if shown_without_pin {
+    /// Store only exceptions to the profile's own groups.
+    pub fn set_element_visible(&mut self, element: UiElement, visible: bool) {
+        self.show.remove(&element);
+        self.hide.remove(&element);
+        if self.groups.iter().any(|group| group.contains(element)) {
+            if !visible {
                 self.hide.insert(element);
-            } else {
-                self.hide.remove(&element);
             }
+        } else if visible {
+            self.show.insert(element);
         }
     }
 }
@@ -1905,7 +1777,7 @@ impl VisibleControls {
 /// One VERA20k Play Profile.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlayProfile {
-    /// Stable filename-safe identifier (`"default"`, `"classic-yr"`, or a custom slug).
+    /// Stable built-in identifier or custom filename slug.
     pub id: String,
     /// Human-readable profile name.
     pub name: String,
@@ -1913,8 +1785,7 @@ pub struct PlayProfile {
     pub description: String,
     /// Optional creator label for shared profiles.
     pub author: String,
-    /// True for read-only built-in starter presets (`classic-yr`, `skirmish-sandbox`).
-    /// `default` is built-in in discovery but writable like VS Code's Default profile.
+    /// Editing a read-only preset creates a custom copy.
     pub built_in_preset: bool,
     /// Sparse allowlisted portable settings explicitly configured by this profile.
     /// Omitted keys are left untouched when activating this profile.
@@ -1927,6 +1798,9 @@ pub struct PlayProfile {
     /// Preserved on JSON round-trip for forward compatibility; v1 does not
     /// silently overwrite `<settings_dir>/veraui.ini`.
     pub hud_layout: Option<String>,
+    /// For recognizing an unchanged mod on upgrade. Never serialized or copied
+    /// into a personal profile.
+    pub legacy_mod_fingerprint: Option<String>,
 }
 
 /// Errors produced when decoding or encoding external profile files or share codes.
@@ -1995,7 +1869,8 @@ impl WireVisible {
 
 /// Whether `id` is one of the read-only built-in or mod-shipped presets.
 pub fn is_built_in_preset_id(id: &str) -> bool {
-    id.eq_ignore_ascii_case(CLASSIC_YR_PROFILE_ID)
+    id.eq_ignore_ascii_case(ADVANCED_PROFILE_ID)
+        || id.eq_ignore_ascii_case(CLASSIC_YR_PROFILE_ID)
         || id.eq_ignore_ascii_case(SKIRMISH_SANDBOX_PROFILE_ID)
         || id.eq_ignore_ascii_case(MOD_PROFILE_ID)
 }
@@ -2138,21 +2013,25 @@ fn is_windows_reserved_stem(stem: &str) -> bool {
     )
 }
 
+fn normalize_bool(raw: &serde_json::Value) -> Option<SettingValue> {
+    match raw {
+        serde_json::Value::Bool(v) => Some(SettingValue::Bool(*v)),
+        serde_json::Value::String(s) => match s.trim().to_ascii_lowercase().as_str() {
+            "yes" | "true" | "1" | "on" => Some(SettingValue::Bool(true)),
+            "no" | "false" | "0" | "off" => Some(SettingValue::Bool(false)),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 /// Normalize one candidate JSON value against its allowlisted [`SettingSpec`].
 pub fn normalize_setting_value(
     spec: &SettingSpec,
     raw: &serde_json::Value,
 ) -> Option<SettingValue> {
     match spec.kind {
-        SettingKind::Bool => match raw {
-            serde_json::Value::Bool(v) => Some(SettingValue::Bool(*v)),
-            serde_json::Value::String(s) => match s.trim().to_ascii_lowercase().as_str() {
-                "yes" | "true" | "1" | "on" => Some(SettingValue::Bool(true)),
-                "no" | "false" | "0" | "off" => Some(SettingValue::Bool(false)),
-                _ => None,
-            },
-            _ => None,
-        },
+        SettingKind::Bool => normalize_bool(raw),
         SettingKind::Int { min, max } => {
             let n = json_to_i64(raw)?;
             let clamped = n.clamp(i64::from(min), i64::from(max)) as i32;
@@ -2323,19 +2202,46 @@ pub fn is_modified_from_default(spec: &SettingSpec, value: &SettingValue) -> boo
 }
 
 impl PlayProfile {
-    /// Built-in writable Default profile: empty override map (keeps standard defaults
-    /// and standard Skirmish Game Options visibility).
+    /// Basic and Advanced are always reusable. Explicit customization makes
+    /// a personal copy, while ordinary Options edits stay in VERA.INI.
     pub fn default_profile() -> Self {
         Self {
             id: DEFAULT_PROFILE_ID.to_owned(),
-            name: String::from("Default"),
-            description: String::from("Standard VERA20k settings and Skirmish menu."),
+            name: String::from("Basic"),
+            description: String::from("Everyday settings and a simpler Skirmish menu."),
             author: String::from("VERA20k"),
-            built_in_preset: false,
+            built_in_preset: true,
             settings: BTreeMap::new(),
             superweapon_limits: None,
             visible: VisibleControls::default(),
             hud_layout: None,
+            legacy_mod_fingerprint: None,
+        }
+    }
+
+    /// Advanced is a menu preset, with no gameplay or personal overrides.
+    /// Keeping the groups in the profile also preserves them on copy and share.
+    pub fn advanced_profile() -> Self {
+        Self {
+            id: ADVANCED_PROFILE_ID.to_owned(),
+            name: String::from("Advanced"),
+            description: String::from("All settings, Skirmish tools and in-game controls."),
+            visible: VisibleControls {
+                groups: FeatureGroup::ALL.into_iter().collect(),
+                ..Default::default()
+            },
+            ..Self::default_profile()
+        }
+    }
+
+    /// Legacy presets remain loadable for saved selections and per-mod memory.
+    pub fn legacy_preset(id: &str) -> Option<Self> {
+        if id.eq_ignore_ascii_case(CLASSIC_YR_PROFILE_ID) {
+            Some(Self::classic_yr_preset())
+        } else if id.eq_ignore_ascii_case(SKIRMISH_SANDBOX_PROFILE_ID) {
+            Some(Self::skirmish_sandbox_preset())
+        } else {
+            None
         }
     }
 
@@ -2375,6 +2281,7 @@ impl PlayProfile {
             superweapon_limits: Some(BTreeMap::new()),
             visible: VisibleControls::default(),
             hud_layout: None,
+            legacy_mod_fingerprint: None,
         }
     }
 
@@ -2417,6 +2324,7 @@ impl PlayProfile {
                 hide: BTreeSet::new(),
             },
             hud_layout: None,
+            legacy_mod_fingerprint: None,
         }
     }
 
@@ -2453,6 +2361,7 @@ impl PlayProfile {
             copy.author.clear();
         }
         copy.built_in_preset = false;
+        copy.legacy_mod_fingerprint = None;
         copy
     }
 
@@ -2472,13 +2381,13 @@ impl PlayProfile {
     /// Unknown or machine-local setting keys are dropped; valid keys are clamped
     /// to their allowlisted domain.
     pub fn from_json_bytes(bytes: &[u8]) -> Result<Self, ProfileError> {
-        Self::parse_json_bytes(bytes, false, "Imported Profile")
+        Self::parse_json_bytes(bytes, false, None)
     }
 
     /// Strict parser for clipboard JSON imports: refuses bare `{"version":1}`
     /// objects that carry neither a profile name nor any recognized settings.
     pub fn from_clipboard_json_bytes(bytes: &[u8]) -> Result<Self, ProfileError> {
-        Self::parse_json_bytes(bytes, true, "Imported Profile")
+        Self::parse_json_bytes(bytes, true, None)
     }
 
     /// Parse and validate a mod-shipped `veraprofile.json` as a read-only preset.
@@ -2493,7 +2402,7 @@ impl PlayProfile {
         } else {
             fallback.as_str()
         };
-        let mut profile = Self::parse_json_bytes(bytes, false, fallback_name)?;
+        let mut profile = Self::parse_json_bytes(bytes, false, Some(fallback_name))?;
         profile.id = MOD_PROFILE_ID.to_owned();
         profile.built_in_preset = true;
         Ok(profile)
@@ -2502,7 +2411,7 @@ impl PlayProfile {
     fn parse_json_bytes(
         bytes: &[u8],
         require_payload: bool,
-        fallback_name: &str,
+        mod_fallback: Option<&str>,
     ) -> Result<Self, ProfileError> {
         if bytes.len() > MAX_PROFILE_BYTES {
             return Err(ProfileError::TooLarge);
@@ -2601,13 +2510,13 @@ impl PlayProfile {
         }
 
         let name = if raw_name.is_empty() {
-            fallback_name.to_owned()
+            mod_fallback.unwrap_or("Imported Profile").to_owned()
         } else {
             raw_name
         };
 
         let id = slugify_id(&name);
-        Ok(Self {
+        let mut profile = Self {
             id,
             name,
             description,
@@ -2617,7 +2526,37 @@ impl PlayProfile {
             superweapon_limits,
             visible,
             hud_layout,
-        })
+            legacy_mod_fingerprint: None,
+        };
+        if mod_fallback.is_some() {
+            profile.legacy_mod_fingerprint = profile.previous_mod_fingerprint(&wire.settings);
+        }
+        Ok(profile)
+    }
+
+    /// Older versions counted these five booleans in a mod's fingerprint.
+    /// Reconstruct only that fingerprint, without admitting the values to the
+    /// active settings, the editor, or share codes.
+    fn previous_mod_fingerprint(
+        &self,
+        raw: &BTreeMap<String, serde_json::Value>,
+    ) -> Option<String> {
+        use OptionsControlKey::*;
+        let mut previous = None;
+        for (key, value) in raw {
+            if let Some(
+                key @ (RightClickOrders | MouseWheelZoom | ScrollWheelQueue | ShiftQueue
+                | WideMainMenu),
+            ) = OptionsControlKey::parse(key)
+                && let Some(value) = normalize_bool(value)
+            {
+                previous
+                    .get_or_insert_with(|| self.clone())
+                    .settings
+                    .insert(key.as_str().to_owned(), value);
+            }
+        }
+        previous.map(|profile| profile.overlay_fingerprint())
     }
 
     /// Encode this profile as a compact `VP1-…` share code for clipboard exchange.
@@ -2856,17 +2795,14 @@ pub fn profiles_dir(settings_dir: &Path) -> PathBuf {
 
 /// Canonical path for profile `id` inside `settings_dir/PlayProfiles/`.
 pub fn profile_file_path(settings_dir: &Path, id: &str) -> PathBuf {
-    let safe_id = if id.eq_ignore_ascii_case(DEFAULT_PROFILE_ID) {
-        DEFAULT_PROFILE_ID.to_owned()
-    } else {
-        slugify_id(id)
-    };
+    let safe_id = canonical_profile_id(id);
     profiles_dir(settings_dir).join(format!("{safe_id}{FILE_EXTENSION}"))
 }
 
-fn canonical_profile_id(id: &str) -> String {
-    if id.eq_ignore_ascii_case(DEFAULT_PROFILE_ID) {
-        DEFAULT_PROFILE_ID.to_owned()
+/// Keep the built-in ID distinct from a custom profile named Advanced.
+pub fn canonical_profile_id(id: &str) -> String {
+    if id.trim().eq_ignore_ascii_case(ADVANCED_PROFILE_ID) {
+        ADVANCED_PROFILE_ID.to_owned()
     } else {
         slugify_id(id)
     }
@@ -2954,8 +2890,7 @@ pub fn load_mod_profile(mod_dir: &Path, mod_title: &str) -> Option<PlayProfile> 
     }
 }
 
-/// List all available Play Profiles: Default, built-in starter presets, then
-/// custom saved `.veraprofile.json` files sorted by display name.
+/// List the two menu profiles and saved profiles sorted by display name.
 pub fn list_profiles(settings_dir: &Path) -> Vec<PlayProfile> {
     list_profiles_with_mod(settings_dir, None)
 }
@@ -2966,32 +2901,12 @@ pub fn list_profiles_with_mod(
     settings_dir: &Path,
     mod_profile: Option<&PlayProfile>,
 ) -> Vec<PlayProfile> {
-    let mut default = PlayProfile::default_profile();
-    let default_path = profile_file_path(settings_dir, DEFAULT_PROFILE_ID);
-    if let Ok(Some(bytes)) = read_bounded_bytes(&default_path, MAX_PROFILE_BYTES) {
-        match PlayProfile::from_json_bytes(&bytes) {
-            Ok(mut loaded) => {
-                loaded.id = DEFAULT_PROFILE_ID.to_owned();
-                loaded.name = String::from("Default");
-                loaded.built_in_preset = false;
-                default = loaded;
-            }
-            Err(error) => {
-                log::warn!(
-                    "Ignoring unreadable Default play profile {}: {error}",
-                    default_path.display()
-                );
-            }
-        }
-    }
-
-    let mut out = Vec::with_capacity(4);
+    let mut out = Vec::with_capacity(3);
     if let Some(shipped) = mod_profile {
         out.push(shipped.clone());
     }
-    out.push(default);
-    out.push(PlayProfile::classic_yr_preset());
-    out.push(PlayProfile::skirmish_sandbox_preset());
+    out.push(load_profile(settings_dir, DEFAULT_PROFILE_ID));
+    out.push(PlayProfile::advanced_profile());
 
     let dir = profiles_dir(settings_dir);
     let mut by_id: BTreeMap<String, (bool, PlayProfile)> = BTreeMap::new();
@@ -3071,21 +2986,28 @@ pub fn load_exact_profile_with_mod(
         if let Ok(Some(bytes)) = read_bounded_bytes(&default_path, MAX_PROFILE_BYTES)
             && let Ok(mut loaded) = PlayProfile::from_json_bytes(&bytes)
         {
-            loaded.id = DEFAULT_PROFILE_ID.to_owned();
-            loaded.name = String::from("Default");
-            loaded.built_in_preset = false;
-            return Some(loaded);
+            // Preserve explicit overrides from an older writable Default.
+            // A reset or empty file is the same as a fresh Basic profile.
+            if !loaded.visible.is_empty()
+                || !loaded.settings.is_empty()
+                || loaded.superweapon_limits.is_some()
+                || loaded.hud_layout.is_some()
+            {
+                loaded.id = DEFAULT_PROFILE_ID.to_owned();
+                loaded.name = String::from("Basic");
+                return Some(loaded);
+            }
         }
         return Some(PlayProfile::default_profile());
     }
     if wanted.eq_ignore_ascii_case(MOD_PROFILE_ID) {
         return mod_profile.cloned();
     }
-    if wanted.eq_ignore_ascii_case(CLASSIC_YR_PROFILE_ID) {
-        return Some(PlayProfile::classic_yr_preset());
+    if wanted.eq_ignore_ascii_case(ADVANCED_PROFILE_ID) {
+        return Some(PlayProfile::advanced_profile());
     }
-    if wanted.eq_ignore_ascii_case(SKIRMISH_SANDBOX_PROFILE_ID) {
-        return Some(PlayProfile::skirmish_sandbox_preset());
+    if let Some(legacy) = PlayProfile::legacy_preset(wanted) {
+        return Some(legacy);
     }
 
     let canonical = slugify_id(wanted);
@@ -3333,7 +3255,7 @@ fn sanitize_remembered_profile_id(raw: &str, allow_mod_id: bool) -> Option<Strin
     if trimmed.eq_ignore_ascii_case(MOD_PROFILE_ID) {
         return allow_mod_id.then(|| MOD_PROFILE_ID.to_owned());
     }
-    Some(slugify_id(trimmed))
+    Some(canonical_profile_id(trimmed))
 }
 
 /// Path to the local pre-override baseline store under `settings_dir/PlayProfiles/`.
@@ -3540,39 +3462,36 @@ mod tests {
             unique_copy_name(["Classic YR (Custom)", "Classic YR (Custom 2)"], "Classic YR", "Custom"),
             "Classic YR (Custom 3)"
         );
-        // VisibleControls toggles stay minimal against base plans at both Simple and Full.
+        // Visibility toggles stay minimal against the profile's own groups.
         let mut vis = VisibleControls::default();
-        let simple_base = MenuPlan::simple();
-        vis.set_group_visible(FeatureGroup::MatchOptions, simple_base, true);
+        vis.set_group_visible(FeatureGroup::MatchOptions, true);
         assert!(vis.groups.contains(&FeatureGroup::MatchOptions));
         assert!(vis.show.is_empty() && vis.hide.is_empty());
         // Turning off one member of an enabled group records only a hide pin.
         vis.set_element_visible(
             UiElement::Rule(SkirmishControlKey::TechLevel),
-            simple_base,
             false,
         );
-        let plan = MenuPlan::resolve(MenuLevel::Simple, &[&vis]);
+        let plan = MenuPlan::resolve(&vis);
         assert!(plan.shows(UiElement::Rule(SkirmishControlKey::Bases)));
         assert!(!plan.shows(UiElement::Rule(SkirmishControlKey::TechLevel)));
         // Turning the whole group off returns to a clean empty overlay.
-        vis.set_group_visible(FeatureGroup::MatchOptions, simple_base, false);
+        vis.set_group_visible(FeatureGroup::MatchOptions, false);
         assert!(vis.is_empty());
 
-        // At Full level, hiding a group records only hide pins and restoring clears them.
-        let full_base = MenuPlan::full();
-        vis.set_group_visible(FeatureGroup::LobbyTools, full_base, false);
-        assert!(vis.groups.is_empty() && vis.show.is_empty());
-        assert_eq!(vis.hide.len(), FeatureGroup::LobbyTools.elements().len());
-        let hidden_plan = MenuPlan::resolve(MenuLevel::Full, &[&vis]);
+        let advanced = PlayProfile::advanced_profile();
+        let mut vis = advanced.visible.clone();
+        vis.set_group_visible(FeatureGroup::LobbyTools, false);
+        assert!(vis.show.is_empty() && vis.hide.is_empty());
+        let hidden_plan = MenuPlan::resolve(&vis);
         assert!(!hidden_plan.shows_group(FeatureGroup::LobbyTools));
         assert!(hidden_plan.shows_group(FeatureGroup::MatchOptions));
-        vis.set_group_visible(FeatureGroup::LobbyTools, full_base, true);
-        assert!(vis.is_empty());
+        vis.set_group_visible(FeatureGroup::LobbyTools, true);
+        assert_eq!(vis, advanced.visible);
     }
 
     #[test]
-    fn menu_plan_partition_layering_language_invariant_and_legacy_v1_import() {
+    fn menu_plan_partition_language_invariant_and_legacy_v1_import() {
         // Every UiElement has a unique bit < TOTAL_COUNT and round-trips its token.
         let mut seen_bits = 0u64;
         for element in UiElement::ALL {
@@ -3597,8 +3516,7 @@ mod tests {
         }
         assert_eq!(group_union, MenuPlan::ALL_BITS);
 
-        // Simple shows no optional elements and places Language on the main page;
-        // Full shows every element and shows General on the rail.
+        // Basic keeps Language on the main page. Advanced exposes every optional control.
         let simple = MenuPlan::simple();
         assert!(!simple.shows_any_skirmish_rule());
         assert!(simple.shows_main_page_language());
@@ -3610,43 +3528,40 @@ mod tests {
         assert!(!full.shows_main_page_language());
         assert!(full.shows_general_page());
 
-        // Language reachability invariant holds even when pinning only DisplayDevice on Simple.
+        // Language reachability invariant holds even when pinning only DisplayDevice on Basic.
         let only_display = MenuPlan::simple().with_element(UiElement::System(SystemElement::DisplayDevice));
         assert!(!only_display.shows_main_page_language());
         assert!(only_display.shows_general_page());
 
-        // Built-in presets: Default & Classic YR have empty menu overlays;
-        // Skirmish Sandbox enables MatchOptions + VeraRules only (leaves Main Menu Options clean).
+        // Basic and the legacy Classic YR preset have no extra controls.
+        // Skirmish Sandbox only adds the two groups of match rules.
         assert!(PlayProfile::default_profile().visible.is_empty());
         assert!(PlayProfile::classic_yr_preset().visible.is_empty());
-        let sandbox_plan = MenuPlan::resolve(
-            MenuLevel::Simple,
-            &[&PlayProfile::skirmish_sandbox_preset().visible],
-        );
+        let sandbox_plan = MenuPlan::resolve(&PlayProfile::skirmish_sandbox_preset().visible);
         assert_eq!(sandbox_plan.skirmish_rules(), SkirmishControlKey::ALL.to_vec());
         assert!(!sandbox_plan.shows_option(OptionsControlKey::EnhancementsPage));
         assert!(!sandbox_plan.shows_general_page());
 
-        // Layering: Default overlay applies beneath active profile; later layer overrides earlier;
-        // within a layer `hide` beats `show`; `surface_rule` beats `hide`.
-        let default_layer = VisibleControls {
-            groups: [FeatureGroup::MatchOptions].into_iter().collect(),
-            show: BTreeSet::new(),
-            hide: BTreeSet::new(),
-        };
-        let active_layer = VisibleControls {
-            groups: BTreeSet::new(),
-            show: [UiElement::Lobby(LobbyElement::Setups)].into_iter().collect(),
-            hide: [UiElement::Rule(SkirmishControlKey::TechLevel)]
-                .into_iter()
-                .collect(),
-        };
-        let mut layered = MenuPlan::resolve(MenuLevel::Simple, &[&default_layer, &active_layer]);
-        assert!(layered.shows(UiElement::Rule(SkirmishControlKey::FogOfWar)));
-        assert!(!layered.shows(UiElement::Rule(SkirmishControlKey::TechLevel)));
-        assert!(layered.shows_lobby(LobbyElement::Setups));
-        layered.surface_rule(SkirmishControlKey::TechLevel);
-        assert!(layered.shows(UiElement::Rule(SkirmishControlKey::TechLevel)));
+        // Both profiles are safe to activate without changing any match or player setting.
+        let advanced = PlayProfile::advanced_profile();
+        for profile in [PlayProfile::default_profile(), advanced.clone()] {
+            assert!(profile.settings.is_empty());
+            assert!(profile.superweapon_limits.is_none());
+        }
+        assert_eq!(MenuPlan::resolve(&advanced.visible), full);
+        let shared = PlayProfile::from_share_code(&advanced.to_share_code().unwrap()).unwrap();
+        assert_eq!(MenuPlan::resolve(&shared.visible), full);
+
+        // A hide pin takes priority over a group or show pin. A changed rule can still surface.
+        let mut visible = advanced.visible;
+        let tech = UiElement::Rule(SkirmishControlKey::TechLevel);
+        visible.show.insert(tech);
+        visible.hide.insert(tech);
+        let mut plan = MenuPlan::resolve(&visible);
+        assert!(!plan.shows(tech));
+        assert!(plan.shows(UiElement::Rule(SkirmishControlKey::FogOfWar)));
+        plan.surface_rule(SkirmishControlKey::TechLevel);
+        assert_eq!(plan, full);
 
         // Legacy v1 `skirmish_game_options` and `options_menu` read cleanly into `show`
         // and round-trip as `groups`/`show`/`hide` without emitting legacy fields.
@@ -3663,11 +3578,34 @@ mod tests {
         }"#;
         let parsed = PlayProfile::from_json_bytes(raw).unwrap();
         assert!(parsed.visible.groups.contains(&FeatureGroup::LobbyTools));
-        assert!(parsed.visible.show.contains(&UiElement::Battle(BattleElement::EditLayout)));
-        assert!(parsed.visible.show.contains(&UiElement::Rule(SkirmishControlKey::TechLevel)));
-        assert!(parsed.visible.show.contains(&UiElement::Options(OptionsControlKey::EnhancementsPage)));
-        assert!(parsed.visible.show.contains(&UiElement::Options(OptionsControlKey::WideMainMenu)));
-        assert!(parsed.visible.hide.contains(&UiElement::Lobby(LobbyElement::ProfileMenu)));
+        assert!(
+            parsed.visible.hide.is_empty(),
+            "old pins cannot hide the profile selector"
+        );
+        assert!(
+            parsed
+                .visible
+                .show
+                .contains(&UiElement::Battle(BattleElement::EditLayout))
+        );
+        assert!(
+            parsed
+                .visible
+                .show
+                .contains(&UiElement::Rule(SkirmishControlKey::TechLevel))
+        );
+        assert!(
+            parsed
+                .visible
+                .show
+                .contains(&UiElement::Options(OptionsControlKey::EnhancementsPage))
+        );
+        assert!(
+            parsed
+                .visible
+                .show
+                .contains(&UiElement::Options(OptionsControlKey::WideMainMenu))
+        );
 
         let exported = parsed.to_json_pretty().unwrap();
         assert!(!exported.contains("skirmish_game_options"));
@@ -3676,6 +3614,56 @@ mod tests {
         let code = parsed.to_share_code().unwrap();
         let decoded = PlayProfile::from_share_code(&code).unwrap();
         assert_eq!(decoded.visible, parsed.visible);
+    }
+
+    #[test]
+    fn old_profiles_discard_global_values_but_round_trip_their_visibility() {
+        let old = br#"{
+            "version":1,"name":"Custom",
+            "settings":{"RightClickOrders":true,"MouseWheelZoom":false,"ScrollWheelQueue":true,
+                "ShiftQueue":true,"WideMainMenu":true,"Zoom":150,"MinimapBeacons":true},
+            "visible":{"groups":["enhancements","general"],
+                "hide":["options:RightClickOrders","options:MouseWheelZoom","options:ScrollWheelQueue",
+                    "options:ShiftQueue","options:WideMainMenu"]}
+        }"#;
+        let mut profile = PlayProfile::from_json_bytes(old).unwrap();
+        assert_eq!(profile.settings.len(), 1);
+        assert_eq!(profile.settings["MinimapBeacons"], SettingValue::Bool(true));
+        assert_eq!(
+            PlayProfile::from_mod_json_bytes(old, "Mod")
+                .unwrap()
+                .settings,
+            profile.settings
+        );
+        for key in [
+            "RightClickOrders",
+            "MouseWheelZoom",
+            "ScrollWheelQueue",
+            "ShiftQueue",
+            "WideMainMenu",
+        ] {
+            assert!(setting_spec(key).is_none());
+            assert!(!profile.set_setting(key, SettingValue::Bool(true)));
+            let element = UiElement::Options(OptionsControlKey::parse(key).unwrap());
+            assert!(profile.visible.hide.contains(&element));
+            // Even a manually constructed profile cannot export these values.
+            profile
+                .settings
+                .insert(key.into(), SettingValue::Bool(true));
+        }
+        assert!(setting_spec("Zoom").is_none());
+        for key in [
+            "ColorVisionMode",
+            "HouseColorStrength",
+            "OriginalShape",
+            "SmoothOnlineMenus",
+        ] {
+            assert!(setting_spec(key).is_some(), "{key}");
+        }
+        let shared = PlayProfile::from_share_code(&profile.to_share_code().unwrap()).unwrap();
+        assert_eq!(shared.visible, profile.visible);
+        assert_eq!(shared.settings.len(), 1);
+        assert_eq!(shared.settings["MinimapBeacons"], SettingValue::Bool(true));
     }
 
     #[test]
@@ -3790,10 +3778,14 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
 
         let initial = list_profiles(&dir);
-        assert_eq!(initial.len(), 3);
+        assert_eq!(initial.len(), 2);
         assert_eq!(initial[0].id, DEFAULT_PROFILE_ID);
-        assert_eq!(initial[1].id, CLASSIC_YR_PROFILE_ID);
-        assert_eq!(initial[2].id, SKIRMISH_SANDBOX_PROFILE_ID);
+        assert_eq!(initial[1].id, ADVANCED_PROFILE_ID);
+        assert!(initial.iter().all(|profile| profile.built_in_preset));
+        assert!(save_profile(&dir, &initial[0]).is_err());
+        assert!(save_profile(&dir, &initial[1]).is_err());
+        assert!(!delete_profile(&dir, ADVANCED_PROFILE_ID).unwrap());
+        assert_eq!(load_profile(&dir, ADVANCED_PROFILE_ID), initial[1]);
 
         assert!(save_profile(&dir, &PlayProfile::classic_yr_preset()).is_err());
         assert!(!delete_profile(&dir, CLASSIC_YR_PROFILE_ID).unwrap());
@@ -3808,12 +3800,12 @@ mod tests {
         std::fs::write(profiles_dir(&dir).join("broken.veraprofile.json"), b"{bad").unwrap();
 
         let listed = list_profiles(&dir);
-        assert_eq!(listed.len(), 4);
-        assert_eq!(listed[3].id, "my-chaos-setup");
+        assert_eq!(listed.len(), 3);
+        assert_eq!(listed[2].id, "my-chaos-setup");
         assert_eq!(load_profile(&dir, "my-chaos-setup").name, "My Chaos Setup!");
 
         assert!(delete_profile(&dir, "my-chaos-setup").unwrap());
-        assert_eq!(list_profiles(&dir).len(), 3);
+        assert_eq!(list_profiles(&dir).len(), 2);
 
         // Local baseline round-trips cleanly, is invisible to list_profiles, and cleans up when empty.
         let mut baseline = ProfileBaseline::default();
@@ -3824,7 +3816,7 @@ mod tests {
         baseline.superweapon_limits = Some(BTreeMap::from([("NukeSpecial".to_owned(), 4)]));
         save_baseline(&dir, &baseline).unwrap();
         assert!(baseline_file_path(&dir).exists());
-        assert_eq!(list_profiles(&dir).len(), 3);
+        assert_eq!(list_profiles(&dir).len(), 2);
         assert_eq!(load_baseline(&dir), baseline);
         save_baseline(&dir, &ProfileBaseline::default()).unwrap();
         assert!(!baseline_file_path(&dir).exists());
@@ -3858,7 +3850,7 @@ mod tests {
         );
         let second = first.duplicate_as(long_name, second_id.clone());
         save_profile(&dir, &second).unwrap();
-        assert_eq!(list_profiles(&dir).len(), 5);
+        assert_eq!(list_profiles(&dir).len(), 4);
 
         // Non-canonical dropped file (`My Profile.veraprofile.json`) lists cleanly,
         // canonicalizes on save without leaving a duplicate, and deletes cleanly.
@@ -3884,8 +3876,17 @@ mod tests {
 
         let listed = list_profiles(&dir);
         assert_eq!(listed.iter().filter(|p| p.id == "my-profile").count(), 1);
-        assert_eq!(listed.iter().filter(|p| p.id == DEFAULT_PROFILE_ID).count(), 1);
-        assert_eq!(listed.iter().filter(|p| p.id == CLASSIC_YR_PROFILE_ID).count(), 1);
+        assert_eq!(
+            listed.iter().filter(|p| p.id == DEFAULT_PROFILE_ID).count(),
+            1
+        );
+        assert_eq!(
+            listed
+                .iter()
+                .filter(|p| p.id == CLASSIC_YR_PROFILE_ID)
+                .count(),
+            0
+        );
 
         let mut loaded = load_profile(&dir, "my-profile");
         loaded.name = "My Profile Edited".to_owned();

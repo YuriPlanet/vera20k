@@ -424,6 +424,16 @@ pub struct WarheadType {
     /// per-entry floor of the typed debris loop, repeating its last entry past
     /// the end. Empty means zero.
     debris_minimums: Vec<i32>,
+    /// Phobos `WarheadTypeExt::Rocker.AmplitudeMultiplier`
+    /// (`Valueable<double>`, default 1.0): scales the damage/override-derived
+    /// area rocker force before the native 4.0 cap. Read in every build and
+    /// applied only while the Phobos switch is on.
+    rocker_amplitude_multiplier: f64,
+    /// Phobos `WarheadTypeExt::Rocker.AmplitudeOverride` (`Nullable<int>`):
+    /// `Some` replaces the bullet damage passed to the area rocker force
+    /// calculation; `None` keeps the damage. Read in every build and applied
+    /// only while the Phobos switch is on.
+    rocker_amplitude_override: Option<i32>,
     /// Phobos `WarheadTypeExt::CombatLightDetailLevel` (`Nullable<int>`): the
     /// lowest game detail level at which this warhead's flash may be created;
     /// `None` inherits `[AudioVisual] CombatLightDetailLevel`.
@@ -474,7 +484,7 @@ pub struct WarheadType {
     pub affects_invoker_only: bool,
     pub affects_invoker_only_reverse: bool,
     pub affects_invoker_only_ignore_invoker_state: Option<bool>,
-    /// Phobos `EffectsRequireVerses` (`Body.cpp:501`, default true): the
+    /// Phobos `EffectsRequireVerses` (`Body.cpp:522`, default true): the
     /// per-target pass skips a target whose armor this warhead's Verses zero.
     pub effects_require_verses: bool,
     /// Phobos `ApplyPerTargetEffectsOnDetonate` (`Body.cpp:442`,
@@ -709,6 +719,16 @@ impl WarheadType {
         &self.debris_minimums
     }
 
+    /// Phobos `Rocker.AmplitudeMultiplier=`.
+    pub fn rocker_amplitude_multiplier(&self) -> f64 {
+        self.rocker_amplitude_multiplier
+    }
+
+    /// Phobos `Rocker.AmplitudeOverride=`: `None` keeps the bullet damage.
+    pub fn rocker_amplitude_override(&self) -> Option<i32> {
+        self.rocker_amplitude_override
+    }
+
     /// Phobos `CombatLightDetailLevel`: `None` inherits the global value.
     pub fn combat_light_detail_level(&self, global: i32) -> i32 {
         self.combat_light_detail_level.unwrap_or(global)
@@ -803,7 +823,9 @@ impl WarheadType {
                 .is_present("AffectsOwner")
                 .then(|| section.read_bool("AffectsOwner", false)),
             affects_enemies: section.read_bool("AffectsEnemies", true),
-            affects_neutral: section.read_bool("AffectsNeutral", true),
+            affects_neutral: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_bool("AffectsNeutral", true)
+            }),
             psychic_damage: section.read_bool("PsychicDamage", false),
             // Conventional, Sparky, AnimList and EMEffect keep constructor
             // defaults here: the ordered Rules processor owns those reads
@@ -905,6 +927,12 @@ impl WarheadType {
                 section
                     .read_phobos_int_list("DebrisMinimums")
                     .unwrap_or_default()
+            }),
+            rocker_amplitude_multiplier: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_double("Rocker.AmplitudeMultiplier", 1.0)
+            }),
+            rocker_amplitude_override: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_int("Rocker.AmplitudeOverride", None)
             }),
             combat_light_detail_level: crate::rules::phobos_switch::phobos_read(|| {
                 section.read_phobos_nullable_int("CombatLightDetailLevel", None)
@@ -1373,6 +1401,108 @@ mod tests {
         );
     }
 
+    /// Phobos `Rocker.AmplitudeMultiplier` (`Valueable<double>`) and
+    /// `Rocker.AmplitudeOverride` (`Nullable<int>`) read through the Phobos
+    /// switch, including `<default>`/none reset, `%` and binary32 rounding.
+    #[test]
+    fn warhead_rocker_amplitude_keys_read_through_phobos_switch() {
+        use crate::rules::ruleset::RuleSet;
+
+        fn rules(general: &str, warhead: &str) -> RuleSet {
+            RuleSet::from_ini(&IniFile::from_str(&format!(
+                "[General]\n{general}\n[Warheads]\n0=W\n[W]\nRocker=yes\n{warhead}\n\
+                 Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n"
+            )))
+            .expect("warhead rocker fixture")
+        }
+
+        let plain = rules("FixtureOnly=1", "");
+        assert!(!plain.phobos());
+        let stock = plain.warhead("W").unwrap();
+        assert_eq!(stock.rocker_amplitude_multiplier(), 1.0);
+        assert_eq!(stock.rocker_amplitude_override(), None);
+
+        let authored = rules(
+            "FixtureOnly=1",
+            "Rocker.AmplitudeMultiplier=1.5\nRocker.AmplitudeOverride=250",
+        );
+        assert!(authored.phobos(), "a rocker amplitude key opens Phobos");
+        let warhead = authored.warhead("W").unwrap();
+        assert_eq!(warhead.rocker_amplitude_multiplier(), 1.5);
+        assert_eq!(warhead.rocker_amplitude_override(), Some(250));
+
+        let percent = rules("FixtureOnly=1", "Rocker.AmplitudeMultiplier=50%");
+        assert_eq!(
+            percent.warhead("W").unwrap().rocker_amplitude_multiplier(),
+            0.5
+        );
+        let rounded = rules("FixtureOnly=1", "Rocker.AmplitudeMultiplier=0.333333333");
+        assert_eq!(
+            rounded
+                .warhead("W")
+                .unwrap()
+                .rocker_amplitude_multiplier()
+                .to_bits(),
+            f64::from(0.333_333_333_f32).to_bits(),
+            "Phobos Parser<double> narrows the authored value through binary32"
+        );
+        for reset in ["<default>", "none", "<none>", ""] {
+            let cleared = rules(
+                "FixtureOnly=1",
+                &format!("Rocker.AmplitudeOverride={reset}"),
+            );
+            assert_eq!(
+                cleared.warhead("W").unwrap().rocker_amplitude_override(),
+                None,
+                "{reset:?} leaves the nullable override unset"
+            );
+        }
+
+        let master_off = rules(
+            "Phobos=no",
+            "Rocker.AmplitudeMultiplier=2\nRocker.AmplitudeOverride=100",
+        );
+        assert!(!master_off.phobos(), "[General] Phobos=no keeps it off");
+
+        fn digest(rules: &mut RuleSet) -> u64 {
+            rules.source_ini_hash = 0;
+            rules.simulation_config_hash()
+        }
+        let mut base = rules(
+            "FixtureOnly=1",
+            "Rocker.AmplitudeMultiplier=1.5\nRocker.AmplitudeOverride=100",
+        );
+        let base_hash = digest(&mut base);
+        let mut changed_multiplier = rules(
+            "FixtureOnly=1",
+            "Rocker.AmplitudeMultiplier=2\nRocker.AmplitudeOverride=100",
+        );
+        assert_ne!(
+            base_hash,
+            digest(&mut changed_multiplier),
+            "Rocker.AmplitudeMultiplier is part of the Phobos digest"
+        );
+        let mut changed_override = rules(
+            "FixtureOnly=1",
+            "Rocker.AmplitudeMultiplier=1.5\nRocker.AmplitudeOverride=101",
+        );
+        assert_ne!(
+            base_hash,
+            digest(&mut changed_override),
+            "Rocker.AmplitudeOverride is part of the Phobos digest"
+        );
+        let mut off_base = rules("Phobos=no", "");
+        let mut off_changed = rules(
+            "Phobos=no",
+            "Rocker.AmplitudeMultiplier=2\nRocker.AmplitudeOverride=100",
+        );
+        assert_eq!(
+            digest(&mut off_base),
+            digest(&mut off_changed),
+            "with Phobos=no the rocker keys stay out of the stock digest"
+        );
+    }
+
     /// Phobos `CombatLightDetailLevel`, `CheckColored`, `CombatLightChance`
     /// and `CLIsBlack`: inherited defaults, per-warhead overrides, the
     /// `%` chance form and the master switch.
@@ -1616,5 +1746,128 @@ mod tests {
             wh.delay_kill_at_max_f64.to_bits(),
             f64::from(7.1_f32).to_bits()
         );
+    }
+
+    /// Phobos `WarheadTypeExt::LoadFromINIFile` defaults (`Body.h:506..526`)
+    /// and `Valueable<AffectedVeterancy>` whole-token failure.
+    #[test]
+    fn phobos_trigger_keys_read_defaults_and_reject_unknown_veterancy() {
+        let ini = IniFile::from_str(
+            "[Default]\nFixtureOnly=1\n\
+             [Set]\nAffectsNeutral=no\nAffectsBelowPercent=0.5\n\
+             AffectsAbovePercent=0.25\nAffectsVeterancy=elite,rookie\n\
+             EffectsRequireVerses=no\n\
+             [BadRank]\nAffectsVeterancy=rookie,typo\n",
+        );
+        let default = WarheadType::from_ini_section("Default", ini.section("Default").unwrap());
+        assert!(default.affects_neutral);
+        assert!(default.effects_require_verses);
+        assert_eq!(default.affects_below_percent, 1.0);
+        assert_eq!(default.affects_above_percent, 0.0);
+        assert_eq!(
+            default.affects_veterancy,
+            crate::rules::phobos_airburst::AffectedVeterancy::ALL
+        );
+        assert!(!default.health_check());
+        assert!(!default.veterancy_check());
+
+        let set = WarheadType::from_ini_section("Set", ini.section("Set").unwrap());
+        assert!(!set.affects_neutral);
+        assert!(!set.effects_require_verses);
+        assert_eq!(set.affects_below_percent, 0.5);
+        assert_eq!(set.affects_above_percent, 0.25);
+        assert!(set.health_check());
+        assert!(set.veterancy_check());
+        assert_eq!(
+            set.affects_veterancy.bits(),
+            crate::rules::phobos_airburst::AffectedVeterancy::ELITE.bits()
+                | crate::rules::phobos_airburst::AffectedVeterancy::ROOKIE.bits()
+        );
+
+        let bad = WarheadType::from_ini_section("BadRank", ini.section("BadRank").unwrap());
+        assert_eq!(
+            bad.affects_veterancy,
+            crate::rules::phobos_airburst::AffectedVeterancy::ALL,
+            "one unknown token abandons the whole value"
+        );
+    }
+
+    #[test]
+    fn phobos_trigger_singular_affect_keys_are_ignored() {
+        let ini =
+            IniFile::from_str("[Singular]\nAffectBelowPercent=0.5\nAffectAbovePercent=0.25\n");
+        let wh = WarheadType::from_ini_section("Singular", ini.section("Singular").unwrap());
+        assert_eq!(wh.affects_below_percent, 1.0);
+        assert_eq!(wh.affects_above_percent, 0.0);
+        assert!(!wh.health_check());
+    }
+
+    #[test]
+    fn phobos_trigger_percent_values_parse_with_percent_scale() {
+        let ini =
+            IniFile::from_str("[Percent]\nAffectsBelowPercent=50%\nAffectsAbovePercent=25%\n");
+        let wh = WarheadType::from_ini_section("Percent", ini.section("Percent").unwrap());
+        assert_eq!(wh.affects_below_percent, 0.5);
+        assert_eq!(wh.affects_above_percent, 0.25);
+        assert!(wh.health_check());
+    }
+
+    #[test]
+    fn phobos_trigger_keys_retain_previous_layer_values() {
+        use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
+        use crate::rules::ruleset::RuleSet;
+
+        let mut layers = RulesLayerStack::new(IniFile::from_str(
+            "[Warheads]\n0=W\n[W]\n\
+             AffectsBelowPercent=0.5\nAffectsAbovePercent=0.25\n\
+             AffectsVeterancy=veteran\nAffectsNeutral=no\nEffectsRequireVerses=no\n",
+        ));
+        layers.push(
+            RulesLayerKind::Scenario,
+            IniFile::from_str(
+                "[W]\nAffectsBelowPercent=junk\nAffectsAbovePercent=junk\n\
+                 AffectsVeterancy=veteran,typo\nAffectsNeutral=junk\n\
+                 EffectsRequireVerses=junk\n",
+            ),
+        );
+        let rules = RuleSet::from_rules_layers(&layers).expect("layered trigger fixture");
+        let wh = rules.warhead("W").expect("warhead");
+        assert_eq!(wh.affects_below_percent, 0.5);
+        assert_eq!(wh.affects_above_percent, 0.25);
+        assert_eq!(
+            wh.affects_veterancy,
+            crate::rules::phobos_airburst::AffectedVeterancy::VETERAN
+        );
+        assert!(!wh.affects_neutral);
+        assert!(!wh.effects_require_verses);
+    }
+
+    /// Each trigger-condition key is a Phobos key: Auto mode selects the
+    /// extension from any one alone, and a master `Phobos=no` still keeps it off.
+    #[test]
+    fn trigger_conditions_are_phobos_switch_inputs() {
+        use crate::rules::ruleset::RuleSet;
+
+        fn rules(general: &str, warhead: &str) -> RuleSet {
+            RuleSet::from_ini(&IniFile::from_str(&format!(
+                "[General]\n{general}\n[Warheads]\n0=W\n[W]\n{warhead}\n"
+            )))
+            .expect("trigger warhead fixture")
+        }
+
+        for warhead in [
+            "AffectsBelowPercent=0.5\n",
+            "AffectsAbovePercent=0.1\n",
+            "AffectsVeterancy=rookie\n",
+            "AffectsNeutral=no\n",
+            "EffectsRequireVerses=no\n",
+        ] {
+            let neutral = rules("FixtureOnly=1", warhead);
+            assert!(neutral.phobos(), "{warhead} selects Phobos in Auto");
+            let off = rules("Phobos=no", warhead);
+            assert!(!off.phobos(), "{warhead} respects Phobos=no");
+        }
+        let neutral = rules("FixtureOnly=1", "AffectsNeutral=no\n");
+        assert!(!neutral.warhead("W").unwrap().affects_neutral);
     }
 }

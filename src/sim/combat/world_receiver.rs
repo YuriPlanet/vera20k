@@ -38,7 +38,9 @@ mod receiver_fixture_gates;
 
 #[path = "receiver_helpers.rs"]
 mod receiver_helpers;
-use receiver_helpers::{detonation_source_house, start_uncloaking_for_damage};
+use receiver_helpers::{
+    detonation_source_house, kratos_bullet_anim_identity, start_uncloaking_for_damage,
+};
 
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
@@ -1611,10 +1613,36 @@ fn commit_entity(
         // same caller-owned field. Techno reads its current pointed value.
         let mut receiver_event = *event;
         receiver_event.damage = caller_damage.read(&world.voxel_type_damage, rules);
-        let event = &receiver_event;
+        // Phobos `TechnoClass_ReceiveDamage_Shield` (`0x701900`,
+        // `Ext/Techno/Hooks.ReceiveDamage.cpp:16..34`): every direct
+        // ReceiveDamage checks the warhead triggers before its body. A refusal
+        // zeroes `args->Damage` and returns from the hook, so the shield block
+        // is skipped and native's `0x7019D8` floor still applies one point
+        // unless IgnoreDefenses skips that path.
+        let receive_trigger_refused = rules.phobos()
+            && receiver_warhead.is_some_and(|warhead| {
+                world
+                    .substrate
+                    .entities
+                    .get_with_core(target_id)
+                    .is_some_and(|(target, core)| {
+                        warhead_trigger_refuses(
+                            &world.interner,
+                            &world.houses,
+                            rules,
+                            warhead,
+                            target,
+                            core.health(),
+                            (attacker_id != 0).then_some(attacker_id),
+                        )
+                    })
+            });
+        if receive_trigger_refused {
+            receiver_event.damage = 0;
+        }
         // Firestorm 2.0 `TechnoClass::Take_Damage @ 0x006325A0` opens with a
         // heal taking every Tiberian Sun limpet off (`sim::limpet`).
-        if event.damage < 0 {
+        if receiver_event.damage < 0 {
             clear_limpets(
                 world.playfield_bounds(),
                 world.playfield_size_height(),
@@ -1638,11 +1666,13 @@ fn commit_entity(
                 run.effects(),
             );
         }
+        let event = &receiver_event;
         // Phobos `TechnoClass_ReceiveDamage @ 0x701900+0x6` runs the shield
         // before gamemd's receiver body and replaces `args->Damage` with the
         // surviving damage. The stage owns the mutation here, before the
         // otherwise-immutable resolver is entered.
-        let mut shield_receipt = if event.receiver_flags.ignore_defenses {
+        let mut shield_receipt = if receive_trigger_refused || event.receiver_flags.ignore_defenses
+        {
             None
         } else {
             match world.substrate.entities.get(target_id) {
@@ -1793,7 +1823,8 @@ fn commit_entity(
             caller_damage.write(&mut world.voxel_type_damage, rules, 0);
         }
         // Phobos attach-effect armor multipliers apply to positive defended hits.
-        let receiver_ae_armor = if !event.receiver_flags.ignore_defenses
+        let receiver_ae_armor = if !receive_trigger_refused
+            && !event.receiver_flags.ignore_defenses
             && post_shield_input >= 0
             && receiver_warhead.is_some()
         {
@@ -3436,6 +3467,8 @@ fn continue_area_damage(
             coord,
             None,
             &mut death.explosion_effects,
+            None,
+            None,
         ) {
             log::warn!("barrel explosion animation did not construct: {error}");
         }
@@ -3819,7 +3852,7 @@ fn ares_damage_occupants(
                 &world.substrate.entities,
                 &world.projectiles,
                 &current,
-                rules.phobos(),
+                rules,
             ),
             current.payload.warhead,
             ReceiverCallFlags {
@@ -3991,7 +4024,7 @@ fn emit_detonation_receivers<'r>(
                     &world.substrate.entities,
                     &world.projectiles,
                     detonation,
-                    rules.phobos(),
+                    rules,
                 ),
                 invoker: world
                     .substrate
@@ -4210,12 +4243,14 @@ fn emit_detonation_receivers<'r>(
             }
 
             // `0x00469A69..0x00469A75`: the bullet's live Owner's house;
-            // Phobos keeps `BulletExt::FirerHouse` once the owner is gone.
+            // Phobos keeps `BulletExt::FirerHouse` once the owner is gone;
+            // Kratos' `0x469A75` hook does the same with its saved source
+            // house.
             let source_house = detonation_source_house(
                 &world.substrate.entities,
                 &world.projectiles,
                 detonation,
-                rules.phobos(),
+                rules,
             );
             let area = collect_area_at(
                 world,
@@ -4294,7 +4329,7 @@ fn emit_detonation_receivers<'r>(
                     &world.substrate.entities,
                     &world.projectiles,
                     &current,
-                    true,
+                    rules,
                 );
                 crit_active = super::crit::detonate(
                     world,
@@ -4347,9 +4382,9 @@ pub(crate) fn planned_detonation_house(
     entities: &EntityStore,
     projectiles: &ProjectileStore,
     detonation: &ProjectileDetonation,
-    phobos: bool,
+    rules: &RuleSet,
 ) -> Option<InternedId> {
-    detonation_source_house(entities, projectiles, detonation, phobos)
+    detonation_source_house(entities, projectiles, detonation, rules)
 }
 
 /// The detonating bullet's Location (`+0x9C`) and OnBridge, which
@@ -4406,11 +4441,12 @@ fn emit_warhead_debris(
     rules: &RuleSet,
     detonation: &ProjectileDetonation,
     warhead: &WarheadType,
+    source_house: Option<InternedId>,
     out: &mut CombatEmit,
 ) {
     use crate::sim::voxel_anim::{
-        ShpDebrisSource, debris_budget, debris_budget_phobos, throw_shp_debris, throw_typed_debris,
-        throw_typed_debris_phobos, typed_debris_count,
+        ShpDebrisSource, debris_budget, debris_budget_phobos, kratos_play_expand_debris,
+        throw_shp_debris, throw_typed_debris, throw_typed_debris_phobos, typed_debris_count,
     };
 
     let phobos = rules.phobos();
@@ -4447,7 +4483,7 @@ fn emit_warhead_debris(
         budget
     };
     let phobos_owner = phobos
-        .then(|| detonation_source_house(&substrate.entities, &*projectiles, detonation, true))
+        .then(|| detonation_source_house(&substrate.entities, &*projectiles, detonation, rules))
         .flatten();
     let phobos_typed =
         phobos && typed_debris_count(warhead.debris_types.len(), warhead.debris_maximums.len()) > 0;
@@ -4511,7 +4547,22 @@ fn emit_warhead_debris(
         follow_up,
         shp_z_lift: if phobos { 0 } else { 20 },
     };
-    let result = if phobos {
+    // Kratos' `0x469D5C` hook sits inside the stock debris block that Phobos'
+    // `0x469D1A` hook skips, so Phobos owns this path while it is enabled.
+    let kratos_voxel = rules.kratos_debris.voxel_debris_enabled(rules.kratos())
+        && !phobos
+        && !warhead.debris_types.is_empty();
+    let result = if kratos_voxel {
+        let types = rules.warhead_debris_types(warhead);
+        kratos_play_expand_debris(
+            budget,
+            &types,
+            &warhead.debris_maximums,
+            rules.general.metallic_debris.len(),
+            source_house,
+            &mut host,
+        )
+    } else if phobos {
         if phobos_typed {
             let types = rules.warhead_debris_types(warhead);
             let count =
@@ -4613,6 +4664,15 @@ impl crate::sim::voxel_anim::ShpDebrisHost for WarheadDebrisHost<'_, '_> {
             y: location.y,
             z: location.z.wrapping_add(self.shp_z_lift),
         };
+        let (kratos_owner_house, kratos_creator) = if self.rules.kratos() {
+            kratos_bullet_anim_identity(
+                &self.substrate.entities,
+                &*self.projectiles,
+                &self.detonation,
+            )
+        } else {
+            (None, None)
+        };
         emit_debris_anim(
             self.object_placement_scope_depth,
             &mut *self.substrate,
@@ -4641,6 +4701,59 @@ impl crate::sim::voxel_anim::ShpDebrisHost for WarheadDebrisHost<'_, '_> {
             coord,
             self.follow_up,
             self.anims,
+            kratos_owner_house,
+            kratos_creator,
+        )
+    }
+
+    fn construct_kratos_metallic(
+        &mut self,
+        index: usize,
+        owner_house: Option<InternedId>,
+    ) -> Result<(), crate::util::native_x87::NativeX87Error> {
+        // Kratos `0x469D5C` takes `pBullet->GetCoords()` once and passes it to
+        // `PlayExpandDebirs`; its metallic GameCreate keeps the raw coordinate
+        // (no SHP 20-lepton lift) and assigns the firing house as owner.
+        let location = bullet_location(&*self.projectiles, &self.detonation).0;
+        let coord = crate::sim::anim_class::AnimWorldCoord {
+            x: location.x,
+            y: location.y,
+            z: location.z,
+        };
+        emit_debris_anim(
+            self.object_placement_scope_depth,
+            &mut *self.substrate,
+            &mut *self.interner,
+            &mut *self.terrain_objects,
+            self.ore_growth_config,
+            &mut *self.ore_growth_state,
+            self.session,
+            &mut *self.rng,
+            &mut *self.native_unique_ids_slot,
+            &mut *self.lifecycle_test_events,
+            self.receiver_fixture,
+            &mut *self.sounds,
+            &mut *self.projectiles,
+            &mut *self.waves,
+            &mut *self.houses,
+            self.effect_anims,
+            &mut *self.resolved_terrain,
+            self.shared_cell_dummy,
+            &mut *self.overlay_grid,
+            &mut *self.smudge_grid_slot,
+            &mut *self.dirty_cells,
+            &mut *self.alpha_shapes,
+            self.rules,
+            self.rules
+                .general
+                .metallic_debris
+                .get(index)
+                .map(String::as_str),
+            coord,
+            owner_house.map(super::destruction_effects::DeathAnimFollowUp::Owner),
+            self.anims,
+            owner_house,
+            None,
         )
     }
 }
@@ -4835,12 +4948,13 @@ fn emit_detonation_anim(
                 );
             }
         } else if let Some(selection) = selection {
-            let invoker_house = detonation_source_house(
-                &substrate.entities,
-                &*projectiles,
-                detonation,
-                rules.phobos(),
-            );
+            let invoker_house =
+                detonation_source_house(&substrate.entities, &*projectiles, detonation, rules);
+            let (kratos_owner_house, kratos_creator) = if rules.kratos() {
+                kratos_bullet_anim_identity(&substrate.entities, &*projectiles, detonation)
+            } else {
+                (None, None)
+            };
             let victim_house = match detonation.target {
                 ProjectileTarget::Entity(id) => {
                     substrate.entities.get(id).map(|target| target.owner())
@@ -4874,6 +4988,8 @@ fn emit_detonation_anim(
                 dirty_cells: &mut *dirty_cells,
                 alpha_shapes: &mut *alpha_shapes,
                 rules,
+                kratos_owner_house,
+                kratos_creator,
             };
             let _ = detonation_anim::bullet_effects(
                 playfield_bounds,
@@ -5163,6 +5279,12 @@ pub(crate) fn commit_projectile_detonations_inline(
             //46A2A1..46A2FB returns immediately after the nullify Anim.
             // The ordinary outer cluster successor still follows that return.
             if area_continuation.is_none() || area_result != AreaDamageResult::IronCurtain {
+                let source_house = receiver_helpers::detonation_source_house(
+                    &world.substrate.entities,
+                    &world.projectiles,
+                    &live_tail,
+                    rules,
+                );
                 emit_warhead_debris(
                     world.object_placement_scope_depth(),
                     &mut world.substrate,
@@ -5189,6 +5311,7 @@ pub(crate) fn commit_projectile_detonations_inline(
                     rules,
                     &live_tail,
                     warhead,
+                    source_house,
                     emit,
                 );
                 if rules.phobos() {

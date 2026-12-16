@@ -8,9 +8,15 @@ and the default Auto setting enables it when a game's data calls for it.
 
 Kratos plays in a game whose rules, art, mode or map hold a key that only a Kratos reader reads
 (`src/rules/kratos_switch.rs`). The prone firing reader uses the final infantry Image after rules, mode and map overrides. Its ART reads
-travel with the processed rules; the answer is decided once, when the Rules are projected, and
-stored with them, so a save, a replay and every player in an online match reach it again from
-the same files. The log names the deciding key, e.g.
+travel with the processed rules; the dedicated AnimType ART keys (`Damage.InitDelay`,
+`Damage.KillByCreater`, `Warhead.PlayAnim`, `Weapon.AllowDamage`, `WakeAnimOnWater`,
+`ExpireAnimOnWater`) are read when the ART registry
+is installed, after the Rules projection, and can still turn Auto on unless `[General] Kratos=`
+or the launch setting decides. Startup rules also scan the fixed ART snapshot for these keys, so
+the multiplayer rules digest and rules parts carry that answer before a match installs the
+registry. The answer is stored with the Rules, so a save, a replay and
+every player in an online match reach it again from the same files. The log names the deciding
+key, e.g.
 `Kratos plays in this game: [GI] PrimaryCrawlingFLH is a Kratos key`, so a modder can see why.
 
 A key that a stock, Ares or Phobos reader also reads in that section does not turn Kratos on:
@@ -172,6 +178,69 @@ RESIDUAL: `TechnoClass::IsUnderEMP` is not gated, so code that asks that one pre
 (EMP sparkles, deploy, navcom) still sees the object as operable. The movement arms above cover
 every place the original refuses to advance a frozen techno, which is what the key is for.
 
+## Animation damage takeover
+
+`[CombatDamage] AllowAnimDamageTakeOverByKratos=` (default `yes`) makes Kratos' animation damage
+replace the stock/Ares animation damage path. `AllowDamageIfDebrisHitWater=` (default `yes`)
+lets a bouncing debris animation deal its Kratos damage when it lands in water. With Phobos
+active, Phobos' `0x423CC7` water hook skips the `0x423CD5` hook, so this water damage does not
+act in a Kratos+Phobos game.
+
+```ini
+[CombatDamage]
+AllowAnimDamageTakeOverByKratos=yes
+AllowDamageIfDebrisHitWater=yes
+
+[KRATOS_ANIM]
+Damage=20
+Damage.Delay=4
+Damage.InitDelay=1
+Damage.KillByCreater=yes
+Warhead=HE
+Warhead.PlayAnim=yes
+Weapon=KRATOS_GUN
+Weapon.AllowDamage=yes
+```
+
+On an `[AnimType]` section:
+
+- `Damage=` is the animation's damage. `Damage.InitDelay=` is the delay before the first pulse
+  (defaults to `Damage.Delay`; set `0` for the first frame) and `Damage.Delay=` is the wait after
+  each pulse (default `0`). `Damage.Delay=` and `Weapon=` are shared with Ares' AnimType reader,
+  so they do not turn Kratos on by themselves; set `[General] Kratos=yes` (or another Kratos
+  key) when a Kratos game uses only those two.
+- `Damage.KillByCreater=yes` makes the pre-update check whether the animation's owning/attached
+  Techno is dead, reproducing Kratos' `OnUpdate_Damage`: that check's local `pCreater` shadows
+  the stored creator, so an owner-only animation (one no `SetAnimCreater` path gave a creator,
+  unlike bullet animations) still damages with no attacker. A creator installed explicitly, as
+  the bullet hooks do, receives credit for kills and the owner house is carried with the damage;
+  a dead creator is cleared and later damage has no attacker. With `no` (the default) the dead
+  latch starts set and no creator is attributed.
+- The warhead arm uses `Warhead=` (an existing warhead section) for area damage; `Warhead.PlayAnim=yes`
+  also plays the warhead's damage animation at the impact cell through the default `AnimClass`
+  constructor (`drawFlags 0x600`, `ZAdjust 0`, no owner).
+- A present `Weapon=` selects the weapon arm instead of the warhead arm. `Weapon.AllowDamage=yes`
+  takes the weapon's damage instead of `Damage=`. The weapon must already exist in the rules
+  registry (declared in `WeaponTypes` when Ares rules are read, or referenced by a TechnoType
+  weapon slot); an unresolved weapon or one without a warhead logs a warning and deals nothing.
+  A weapon without a projectile also logs a warning, but still restarts `Damage.Delay`.
+- Bullet warhead animations and death debris inherit the bullet's source house and creator, so
+  Kratos damage from them keeps its attacker.
+
+The frame hook is `0x424513` (`AnimClass::AI` damage, resume `0x42464C`), the pre-update hook is
+`0x423AC0`, and the bounce landing hooks are `0x423CD5` (water) and `0x423E7B` (dry land). The
+implementation lives in `src/sim/anim_class/kratos_damage.rs`; the per-animation timer and
+creator latch are persistent save fields with a hash marker only when set.
+
+RESIDUAL: when Phobos is active, its `0x423CC7` hook skips the Kratos `0x423CD5`
+water hook, so the Kratos custom water wake/splash selection does not run there
+and VERA falls back to the stock water presentation (see the Phobos residual
+below). Kratos also skips Phobos' multi-effect bullet warhead animation path and
+creates one animation; VERA does the same while Kratos is on. The pre-update
+timer/creator latch runs once the animation's type is a damage candidate, so an
+animation switched by `Next=` from a non-candidate type into a candidate type
+starts that state on the new type's first update rather than from construction.
+
 ## Allow AI attack friendlies
 
 `[CombatDamage] AllowAIAttackFriendlies=` (boolean, default no) stops a computer house's
@@ -190,6 +259,114 @@ hooks `TechnoClass_Update_NotHuman_ClearTarget_Stand` at `0x6FA45D`
 reads the key in `rules::kratos_ai_attack_friendlies` (inside `kratos_read`, so its presence
 turns Kratos on in Auto) and skips the drop in `world::techno_ai::allied_target_drop_step`.
 The separate Kratos Stand condition on the same hook is not ported.
+
+## Debris water behavior, animation damage and VXL debris
+
+Kratos changes how bouncing animations landing on water behave, takes over landing-animation damage
+through `Explosion_Damage`, and changes how VXL debris is produced. `[CombatDamage]`
+`AllowDamageIfDebrisHitWater=` and `AllowAnimDamageTakeOverByKratos=`, `[AudioVisual]`
+`AllowMakeVoxelDebrisByKratos=`, and the ART keys `WakeAnimOnWater=`,
+`ExpireAnimOnWater=`, `Weapon.AllowDamage=` and `Warhead.PlayAnim=` can turn Kratos on in Auto;
+`Weapon=` and `Damage.Delay=` are shared with Ares and do not select Kratos on their own.
+
+```ini
+[CombatDamage]
+AllowDamageIfDebrisHitWater=yes
+AllowAnimDamageTakeOverByKratos=yes
+
+[AudioVisual]
+AllowMakeVoxelDebrisByKratos=yes
+
+[MET]
+WakeAnimOnWater=WAKE
+ExpireAnimOnWater=SPLASH
+Weapon=MYWEAPON
+Weapon.AllowDamage=no
+Warhead.PlayAnim=no
+```
+
+`AllowDamageIfDebrisHitWater=` (default yes) lets an animation landing on water deal damage through
+`Explosion_Damage` (by default its own `Damage=` and `Warhead=`, or the `Weapon=` path below), with
+the landing animation's house as the source and without the warhead flash. With `no` the Kratos
+water branch still picks the wake and splash animations below, but skips the damage takeover.
+`AllowAnimDamageTakeOverByKratos=` (default yes) controls the `Explosion_Damage` takeover: the
+water hook (`0x423CD5`) only calls it when both this switch and `AllowDamageIfDebrisHitWater=` are
+on; the dry-landing hook (`0x423E7B`) checks this switch alone and otherwise keeps the stock
+landing damage path. Turning either switch off still spawns the water wake and splash. When Phobos
+is enabled, the Phobos water hook runs first (`0x423CC7` skips Kratos' `0x423CD5`), so these Kratos
+water settings are inactive. Upstream, Phobos' `AnimType` water keys (`ExplodeOnWater=`,
+`WakeAnim=`, `SplashAnims=`, `SplashAnims.PickRandom=`) take over there, but VERA currently ports
+only the same-named `VoxelAnimType` keys and not the Phobos `AnimType`/`AnimClass` water path, so
+enabling Phobos in VERA falls back to stock water behavior; this is a known residual.
+
+`WakeAnimOnWater=` and `ExpireAnimOnWater=` are read in an `[AnimType]` ART section.
+`none` or an empty value restores the stock fallback (`[General] Wake=` and the
+`[CombatDamage] SplashList=` entry), and an unknown animation name plays nothing rather
+than falling back. Kratos always plays the wake, including for `IsMeteor=yes`, and both
+spawned animations inherit the landing animation's owner house; the splash is lifted by
+3 leptons. The keys also turn Kratos on in Auto from ART alone.
+
+Kratos' `0x469C46` hook (when Phobos is off) gives the animation selected by a warhead's
+`AnimList=`/`SplashList=` its ownership: `Owner=` comes from the bullet's retained firing house,
+and when the firing unit is still alive at detonation it is also stored as the animation's
+`pCreater`. A landing `Explosion_Damage` passes that still-live `pCreater` as the attacker object
+to the area damage or the `Weapon=` bullet (a dead `pCreater` is dropped as Kratos' `IsDead` rule
+does); if the firer died but the bullet retained its firing house, the animation still keeps its
+owner house.
+
+`Explosion_Damage` reads the ART `Damage=` and `Warhead=` keys and supports Kratos'
+`Weapon=`, `Weapon.AllowDamage=` and `Warhead.PlayAnim=`:
+
+- `Weapon=` looks up an **already registered** weapon by name through `WeaponTypeClass::Find`; it
+  does not allocate a weapon type. A missing weapon, `Warhead=` or `Projectile=` logs a warning
+  and returns without falling back to the animation's `Warhead=` branch.
+- Damage defaults to the animation's `Damage=`; `Weapon.AllowDamage=yes` uses the weapon's
+  `Damage=` instead. A zero initial damage returns immediately unless `Weapon.AllowDamage=` is on.
+  The weapon path detonates once with the landing animation's house as source and the still-live
+  `pCreater` as the attacker object (`Bright` is the landing flash or the weapon's `Bright`) and
+  does not run the animation's area-damage branch.
+- Without `Weapon=`, the animation's `Warhead=` and damage run as area damage with the landing
+  animation's house as source and the still-live `pCreater` as the attacker object; the warhead
+  flash is off for water landings and on for dry landings.
+  `Warhead.PlayAnim=yes` then selects and constructs the warhead animation through
+  `SelectDamageAnimation`; that animation has no owner house.
+
+`AllowMakeVoxelDebrisByKratos=` (default yes) makes Kratos' `PlayExpandDebirs` own VXL
+debris for both dying technos (`0x702299` hook) and warhead detonations (`0x469D5C`
+hook, only when the warhead has `DebrisTypes=`). The piece budget is
+`RandomRanged(MinDebris, MaxDebris)` inclusive, with a negative minimum clamped to 0
+and a maximum below the minimum raised to it. Entries pair `DebrisTypes[i]` with
+`DebrisMaximums[i]` up to the shorter list:
+
+- when the raw maximums sum to at most the budget, every typed piece is created first
+  (a negative cap creates zero) and the remainder is `budget - raw maximum sum`, which draws
+  uniformly from `[General] MetallicDebris=`, each metallic animation owned by the dying or firing
+  house; a negative cap therefore increases the metallic remainder;
+- when the raw maximums sum above the budget, each piece picks a type weighted by its
+  `DebrisMaximums[i]` value (a nonpositive value has weight one); the first hit on an entry always
+  creates one piece even when its cap is zero or negative, later hits create until the raw cap is
+  reached, and an exhausted pick retries the same slot.
+
+The techno hook resumes the game's SHP debris arm with the same budget, so a type with
+`DebrisAnims=` still plays those animations. The warhead path owns the bullet debris only
+when Phobos is off and `DebrisTypes=` is non-empty; otherwise the Phobos or stock arm runs.
+While Phobos is on, its `0x469D1A` warhead hook skips the stock block containing Kratos'
+`0x469D5C` hook, while dying technos still enter Kratos at the shared `0x702299` hook
+(after Phobos' transported gate). Source:
+[AnimExtHook.cpp](https://github.com/ra2diy/KratosPP/blob/v0.2.4/src/Hooks/AnimExtHook.cpp),
+[AnimStatus.cpp](https://github.com/ra2diy/KratosPP/blob/v0.2.4/src/Ext/AnimType/AnimStatus.cpp),
+[AnimDamageData.h](https://github.com/ra2diy/KratosPP/blob/v0.2.4/src/Ext/AnimType/AnimDamageData.h),
+[ExpandAnimsManager.cpp](https://github.com/ra2diy/KratosPP/blob/v0.2.4/src/Ext/Common/ExpandAnimsManager.cpp),
+[TechnoExtHook.cpp](https://github.com/ra2diy/KratosPP/blob/v0.2.4/src/Hooks/TechnoExtHook.cpp) and
+[BulletExtHook.cpp](https://github.com/ra2diy/KratosPP/blob/v0.2.4/src/Hooks/BulletExtHook.cpp).
+
+RESIDUAL: Kratos' SHP-debris owner hooks (`0x7024B0`, `0x70256C`, `0x469EB4`) are
+not ported, so stock SHP debris keeps no owner house; the ported animation owner
+hooks are `0x423991` (BounceAnim), `0x423E75` (ExpireAnim), `0x423F8C` (Spawns),
+`0x4242E1` (TrailerAnim) and `0x469C46` (warhead-anim Owner and `pCreater`).
+A malformed list whose sum of positive maximums cannot cover the budget stops
+after a bounded number of retries instead of looping forever, and the metallic
+spillover caused by negative caps also has a bounded limit.
 
 ## Original project and authors
 
@@ -219,9 +396,20 @@ The features ported here originate with:
 - Frozen types (`Wreck`) -
   **双杀步枪 (ChrisLv_CN)**, `src/Ext/TechnoType/Status/Freeze.cpp` and
   `src/Hooks/TechnoExtHook.cpp`.
+- Animation damage takeover (`AllowAnimDamageTakeOverByKratos`, `Damage.*`, `Warhead.PlayAnim`,
+  `Weapon.AllowDamage`) -
+  **双杀步枪 (ChrisLv_CN)**, `src/Ext/AnimType/AnimStatus.cpp`, `src/Ext/Helper/Status.cpp`,
+  `src/Hooks/AnimExtHook.cpp` and `src/Hooks/BulletExtHook.cpp`.
 - AI attacking friendlies (`AllowAIAttackFriendlies`) -
   **双杀步枪 (ChrisLv_CN)**, `src/Ext/Common/CommonStatus.h` and
   `src/Hooks/StandExtHook.cpp`.
+- Debris water behavior, animation damage and VXL debris (`AllowDamageIfDebrisHitWater`,
+  `AllowAnimDamageTakeOverByKratos`, `WakeAnimOnWater`, `ExpireAnimOnWater`,
+  `Weapon.AllowDamage`, `Warhead.PlayAnim`, `AllowMakeVoxelDebrisByKratos`) -
+  **双杀步枪 (ChrisLv_CN)**, `src/Hooks/AnimExtHook.cpp`,
+  `src/Ext/AnimType/AnimStatus.cpp`, `src/Ext/AnimType/AnimDamageData.h`,
+  `src/Hooks/TechnoExtHook.cpp`, `src/Hooks/BulletExtHook.cpp` and
+  `src/Ext/Common/ExpandAnimsManager.cpp`.
 
 ## VERA20K porting credits
 
@@ -230,8 +418,10 @@ requests that carried each chain:
 
 - **1372704087** — the Kratos switch, the prone firing offset (`CrawlingFLH`), the warhead
   payout (`ShowMeTheMoney`), the anti-air-only projectile (`AAOnly`), the weapon money gate
-  (`NoMoneyNoTalk`), frozen types (`Wreck`) and the AI friendly-target switch
-  (`AllowAIAttackFriendlies`).
+  (`NoMoneyNoTalk`), frozen types (`Wreck`), animation damage takeover, the AI friendly-target
+  switch (`AllowAIAttackFriendlies`), and debris water behavior/VXL debris
+  (`AllowDamageIfDebrisHitWater`, `WakeAnimOnWater`, `ExpireAnimOnWater`,
+  `AllowMakeVoxelDebrisByKratos`).
 
 简体中文：[Kratos 扩展支持](../zh-CN/kratos.md) · [扩展支持与原作者](../zh-CN/credits.md).
 
