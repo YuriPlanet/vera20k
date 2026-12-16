@@ -2404,17 +2404,6 @@ impl App {
         );
     }
 
-    fn battlefield_wheel(state: &mut AppState, lines: f32) {
-        crate::app::input::camera::wheel_zoom(
-            &state.platform,
-            &state.renderer,
-            state.frontend.chrome.screen(),
-            state.match_state.camera_mut(),
-            &state.settings,
-            lines,
-        );
-    }
-
     /// The wheel on the screen's page. ComboDropWin consumes no mouse-wheel
     /// selection or scroll; VERA's open drop-down lists take it on every
     /// shell page (a closed combo takes none). The pages left out have no
@@ -2667,7 +2656,14 @@ impl App {
                         &state.settings,
                     )
                 {
-                    Self::battlefield_wheel(state, lines);
+                    crate::app::input::camera::wheel_zoom(
+                        &state.platform,
+                        &state.renderer,
+                        state.frontend.chrome.screen(),
+                        state.match_state.camera_mut(),
+                        &state.settings,
+                        lines,
+                    );
                 } else if let Some(action) =
                     crate::app::presentation::sidebar_actions::wheel_notch(lines)
                 {
@@ -4022,7 +4018,14 @@ impl ApplicationHandler for App {
                             crate::app::input::chrome_input::SidebarScroll::ObserverWheel(lines),
                         );
                     } else {
-                        Self::battlefield_wheel(state, lines);
+                        crate::app::input::camera::wheel_zoom(
+                            &state.platform,
+                            &state.renderer,
+                            state.frontend.chrome.screen(),
+                            state.match_state.camera_mut(),
+                            &state.settings,
+                            lines,
+                        );
                     }
                     return;
                 }
