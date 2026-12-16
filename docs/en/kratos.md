@@ -413,14 +413,19 @@ armor/verses; `Revenge` (`DamageSelfPercent`, `DamageEnemyPercent`, `DamageSourc
 `Realtime`/death end, `FromSource`/`ToSource`, `ActiveOnce`, chance/warhead filters and
 triggered AE on the revenge target) on real damage; `TurretSpin` (`Speed`/`SweepPeriod`
 turret-heading sweep) and `Broadcast` (`Rate`-paced range scan attaching `Types`/`GetTypes`
-with filters, distance ordering and `MaxAttachTechno`).
+with filters, distance ordering and `MaxAttachTechno`); `Teleport` (`MoveTo`/`Offset`
+facing-relative FLH, `RangeMin`/`RangeMax`, `Distance`, `Delay`, `ClearTarget` and
+`TriggeredTimes` relocate the host), `Scatter` (first converts `MoveToFLH` into a
+destination cell, then pushes the scatter follow-up) and `BlackHole` (per-frame
+`Range`/filter/distance scan pulling non-host units toward the host with
+`CaptureSpeed`, `FullAirspace`/`ClearTarget`).
 
 Residual: the remaining effect/status modules are parsed into `KratosAeType` but their
 runtime consumers are not wired (`Animation` Idle/Active/Hit/Done playback,
 `Deselect` and `Paintball` UI/render consumers, `OverrideWeapon` execution,
-`Stand`, `FireSuper`, `GiftBox`, `Transform`, `Teleport`, `ECM`, `BlackHole`,
+`Stand`, `FireSuper`, `GiftBox`, `Transform`, `ECM`,
 `AttackBeacon`, `ExtraFire`, `AutoWeapon`, `Host`, `Info`, `DestroyAnim`, `Pump`,
-`Scatter`, `AntiBullet`, `Vector`, `Offset`, `DamageSelf.Decloak`/`WarheadAnim`,
+`AntiBullet`, `Vector`, `Offset`, `DamageSelf.Decloak`/`WarheadAnim`,
 `AttachNeedMoney`/`ReceiverNeedMoney`, `PenetratesIronCurtain`, bullet-target
 attachment and `EffectData` dynamic activation gates); `DamageReaction`/`DamageControl` lethal checks compare incoming damage
 against current health instead of the armor-estimated real damage, and their response

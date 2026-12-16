@@ -902,3 +902,101 @@ fn immune_emp_clears_the_lock_counter() {
     sim.update_kratos_attach_effects(target, &rules, &mut FrameEffects::empty());
     assert_eq!(sim.entities().get(target).unwrap().emp_remaining(), 0);
 }
+
+#[test]
+fn teleport_moves_the_host_by_move_to_offsets() {
+    let (mut sim, rules, _firer, target) = scene(
+        "",
+        "[Warp]\nDuration=-1\nTeleport.Enable=yes\nTeleport.MoveTo=0,512,0\n",
+    );
+    let before = crate::sim::movement::ground_pose::position_world_coord(
+        &sim.entities().get(target).unwrap().position,
+    );
+    let _ = sim.kratos_ae_attach_one(
+        target,
+        "Warp",
+        crate::sim::kratos_attach_effect::KratosAeAttachContext::default(),
+        &rules,
+    );
+    sim.update_kratos_attach_effects(target, &rules, &mut FrameEffects::empty());
+    let after = crate::sim::movement::ground_pose::position_world_coord(
+        &sim.entities().get(target).unwrap().position,
+    );
+    let dx = i64::from(after.x) - i64::from(before.x);
+    let dy = i64::from(after.y) - i64::from(before.y);
+    assert_eq!(
+        dx * dx + dy * dy,
+        512 * 512,
+        "MoveTo F/L/H offset is applied"
+    );
+}
+
+#[test]
+fn scatter_sets_a_destination_cell_from_move_to_flh() {
+    let (mut sim, rules, _firer, target) = scene(
+        "",
+        "[Advance]\nDuration=-1\nScatter.Enable=yes\nScatter.MoveToFLH=0,512,0\n",
+    );
+    let before = crate::sim::movement::ground_pose::position_world_coord(
+        &sim.entities().get(target).unwrap().position,
+    );
+    let _ = sim.kratos_ae_attach_one(
+        target,
+        "Advance",
+        crate::sim::kratos_attach_effect::KratosAeAttachContext::default(),
+        &rules,
+    );
+    sim.update_kratos_attach_effects(target, &rules, &mut FrameEffects::empty());
+    let target_entity = sim.entities().get(target).unwrap();
+    let nav = target_entity.navigation.nav_com();
+    assert!(matches!(
+        nav,
+        Some(crate::sim::components::NavTargetRef::Cell { .. })
+    ));
+    if let Some(crate::sim::components::NavTargetRef::Cell { rx, ry }) = nav {
+        let destination = crate::sim::sim_geo::DriveCoord {
+            x: i32::from(rx) * 256 + 128,
+            y: i32::from(ry) * 256 + 128,
+            z: before.z,
+        };
+        let dx = i64::from(destination.x) - i64::from(before.x);
+        let dy = i64::from(destination.y) - i64::from(before.y);
+        assert_eq!(
+            (dx, dy),
+            (-512, 0),
+            "2-cell left offset resolves to the destination cell"
+        );
+    }
+}
+
+#[test]
+fn black_hole_pulls_enemy_units_toward_the_host() {
+    let (mut sim, rules, firer, target) = scene(
+        "",
+        "[Pull]\nDuration=-1\nBlackHole.Range=5\nBlackHole.CaptureSpeed=10\nBlackHole.AffectsCivilian=yes\n",
+    );
+    let before = crate::sim::movement::ground_pose::position_world_coord(
+        &sim.entities().get(target).unwrap().position,
+    );
+    let attached = sim.kratos_ae_attach_one(
+        firer,
+        "Pull",
+        crate::sim::kratos_attach_effect::KratosAeAttachContext::default(),
+        &rules,
+    );
+    assert!(
+        matches!(
+            attached,
+            crate::sim::kratos_attach_effect::KratosAeAttachResult::Attached
+                | crate::sim::kratos_attach_effect::KratosAeAttachResult::Merged
+        ),
+        "Pull loads into the Kratos AE catalog"
+    );
+    assert_eq!(ae_count(&sim, firer), 1);
+    sim.update_kratos_attach_effects(firer, &rules, &mut FrameEffects::empty());
+    let after = crate::sim::movement::ground_pose::position_world_coord(
+        &sim.entities().get(target).unwrap().position,
+    );
+    assert!(after.x < before.x, "enemy target is pulled toward the host");
+    assert_eq!(after.y, before.y);
+}

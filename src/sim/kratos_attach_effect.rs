@@ -28,7 +28,9 @@ use crate::sim::houses::Houses;
 use crate::sim::intern::{InternedId, StringInterner};
 use crate::sim::projectile::ProjectileCoord;
 use crate::sim::rng::SimRng;
+use crate::sim::sim_geo::DriveCoord;
 use crate::sim::world::Simulation;
+use crate::util::native_trig::facing_step_world_xy;
 
 /// Who attached an instance (`AttachEffectScript::pSource`/`pSourceHouse`).
 #[derive(
@@ -808,11 +810,38 @@ pub(crate) struct KratosAeBroadcastAction {
     source: KratosAeAttachContext,
 }
 
+#[derive(Clone)]
+pub(crate) struct KratosAeTeleportAction {
+    id: u64,
+    destination: DriveCoord,
+    clear_target: bool,
+}
+
+#[derive(Clone)]
+pub(crate) struct KratosAeScatterAction {
+    id: u64,
+    destination: Option<(u16, u16)>,
+}
+
+#[derive(Clone)]
+pub(crate) struct KratosAeBlackHoleAction {
+    host: u64,
+    host_house: Option<InternedId>,
+    range: f64,
+    full_airspace: bool,
+    capture_speed: f64,
+    clear_target: bool,
+    activation: crate::rules::kratos_attach_effect::KratosAeActivation,
+}
+
 #[derive(Default)]
 pub(crate) struct KratosAeFrameActions {
     destroy_self: Vec<KratosAeDestroyTrigger>,
     damage_self: Vec<KratosAeDamageTrigger>,
     broadcast: Vec<KratosAeBroadcastAction>,
+    teleport: Vec<KratosAeTeleportAction>,
+    scatter: Vec<KratosAeScatterAction>,
+    black_hole: Vec<KratosAeBlackHoleAction>,
 }
 
 struct KratosAePendingAttach {
@@ -1160,6 +1189,17 @@ fn kratos_remove_map(effects: &[String], levels: &[i32]) -> Vec<(String, i32)> {
     map
 }
 
+/// Kratos `GetFLHAbsoluteCoords` for an F/L/H offset from a world coordinate.
+fn kratos_flh_world(origin: DriveCoord, flh: [i32; 3], facing: u16) -> DriveCoord {
+    let forward = facing_step_world_xy([0, 0], facing, flh[0]);
+    let left = facing_step_world_xy([0, 0], facing.wrapping_sub(0x4000), flh[1]);
+    DriveCoord {
+        x: origin.x.wrapping_add(forward[0]).wrapping_add(left[0]),
+        y: origin.y.wrapping_add(forward[1]).wrapping_add(left[1]),
+        z: origin.z.wrapping_add(flh[2]),
+    }
+}
+
 /// Per-frame `AttachEffect::CheckDurationAndDisable`: advance initial delays
 /// and lifetime, run `Next` hand-off and fold the status cache.
 pub(crate) fn update_entity(
@@ -1392,6 +1432,164 @@ pub(crate) fn update_entity(
                 state.instances[idx].counters.insert(
                     "broadcast:ready".to_owned(),
                     frame.saturating_add(data.rate.max(0) as u32) as i32,
+                );
+            }
+        }
+        if !state.instances[idx].ended
+            && effect.residual.teleport.enabled
+            && entities
+                .get(id)
+                .is_some_and(|entity| category_of(entity.category()) != KratosAeCategory::Building)
+        {
+            if started_now {
+                state.instances[idx].counters.insert(
+                    "teleport:delay".to_owned(),
+                    effect.residual.teleport.delay.max(0),
+                );
+            }
+            let timer = state.instances[idx]
+                .counters
+                .get("teleport:delay")
+                .copied()
+                .unwrap_or(0);
+            if timer > 0 {
+                state.instances[idx]
+                    .counters
+                    .insert("teleport:delay".to_owned(), timer - 1);
+            } else {
+                let facing = entities
+                    .get_mut_with_body_facing(id)
+                    .map(|(_, facing)| facing.current(frame))
+                    .unwrap_or(0);
+                if let Some(host) = entities.get(id) {
+                    let host_coord =
+                        crate::sim::movement::ground_pose::position_world_coord(&host.position);
+                    let teleport = &effect.residual.teleport;
+                    let mut destination = if teleport.move_to != [0; 3] {
+                        Some(kratos_flh_world(host_coord, teleport.move_to, facing))
+                    } else {
+                        host.navigation.nav_com().and_then(|target| match target {
+                            crate::sim::components::NavTargetRef::Cell { rx, ry } => {
+                                Some(DriveCoord {
+                                    x: i32::from(rx) * 256 + 128,
+                                    y: i32::from(ry) * 256 + 128,
+                                    z: host_coord.z,
+                                })
+                            }
+                            crate::sim::components::NavTargetRef::Object { id: target } => {
+                                entities.get(target).map(|target| {
+                                    crate::sim::movement::ground_pose::position_world_coord(
+                                        &target.position,
+                                    )
+                                })
+                            }
+                        })
+                    };
+                    if let Some(target) = destination.as_mut()
+                        && teleport.offset != [0; 3]
+                    {
+                        *target = kratos_flh_world(*target, teleport.offset, facing);
+                    }
+                    if let Some(mut target) = destination {
+                        let dx = f64::from(target.x.wrapping_sub(host_coord.x));
+                        let dy = f64::from(target.y.wrapping_sub(host_coord.y));
+                        let dz = f64::from(target.z.wrapping_sub(host_coord.z));
+                        let distance = (dx * dx + dy * dy + dz * dz).sqrt();
+                        let min_distance = teleport.range_min.max(0.0) * 256.0;
+                        let max_distance = teleport.range_max;
+                        let in_range = distance > min_distance
+                            && (max_distance < 0.0 || distance < max_distance * 256.0);
+                        if in_range {
+                            let limit = teleport.distance.max(0.0) * 256.0;
+                            if limit > 0.0 && distance > limit {
+                                let scale = limit / distance;
+                                target.x = host_coord.x
+                                    + ((target.x - host_coord.x) as f64 * scale) as i32;
+                                target.y = host_coord.y
+                                    + ((target.y - host_coord.y) as f64 * scale) as i32;
+                                target.z = host_coord.z
+                                    + ((target.z - host_coord.z) as f64 * scale) as i32;
+                            }
+                            actions.teleport.push(KratosAeTeleportAction {
+                                id,
+                                destination: target,
+                                clear_target: teleport.clear_target,
+                            });
+                            state.instances[idx]
+                                .counters
+                                .insert("teleport:delay".to_owned(), teleport.delay.max(0));
+                            let count = state.instances[idx].bump_counter("teleport:trigger");
+                            let limit = teleport.activation.triggered_times;
+                            if limit > 0 && count >= limit {
+                                state.instances[idx].ended = true;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if !state.instances[idx].ended
+            && effect.residual.scatter.enabled
+            && entities
+                .get(id)
+                .is_some_and(|entity| category_of(entity.category()) != KratosAeCategory::Building)
+        {
+            let force_moving = state.instances[idx]
+                .counters
+                .get("scatter:force")
+                .copied()
+                .unwrap_or(0)
+                != 0;
+            if !force_moving && effect.residual.scatter.move_to_flh != [0; 3] {
+                let facing = entities
+                    .get_mut_with_body_facing(id)
+                    .map(|(_, facing)| facing.current(frame))
+                    .unwrap_or(0);
+                if let Some(host) = entities.get(id) {
+                    let host_coord =
+                        crate::sim::movement::ground_pose::position_world_coord(&host.position);
+                    let target =
+                        kratos_flh_world(host_coord, effect.residual.scatter.move_to_flh, facing);
+                    actions.scatter.push(KratosAeScatterAction {
+                        id,
+                        destination: Some((
+                            crate::util::lepton::lepton_to_cell(target.x)
+                                .clamp(0, i32::from(u16::MAX)) as u16,
+                            crate::util::lepton::lepton_to_cell(target.y)
+                                .clamp(0, i32::from(u16::MAX)) as u16,
+                        )),
+                    });
+                    state.instances[idx]
+                        .counters
+                        .insert("scatter:force".to_owned(), 1);
+                }
+            } else {
+                actions.scatter.push(KratosAeScatterAction {
+                    id,
+                    destination: None,
+                });
+            }
+        }
+        if !state.instances[idx].ended && effect.residual.black_hole.enabled {
+            let ready = state.instances[idx]
+                .counters
+                .get("blackhole:ready")
+                .copied()
+                .unwrap_or(0);
+            if ready <= frame as i32 {
+                let host_house = entities.get(id).map(|entity| entity.owner());
+                actions.black_hole.push(KratosAeBlackHoleAction {
+                    host: id,
+                    host_house,
+                    range: effect.residual.black_hole.range,
+                    full_airspace: effect.residual.black_hole.full_airspace,
+                    capture_speed: effect.residual.black_hole.capture_speed,
+                    clear_target: effect.residual.black_hole.clear_target,
+                    activation: effect.residual.black_hole.activation.clone(),
+                });
+                state.instances[idx].counters.insert(
+                    "blackhole:ready".to_owned(),
+                    frame.saturating_add(effect.residual.black_hole.rate.max(0) as u32) as i32,
                 );
             }
         }
@@ -3934,6 +4132,119 @@ impl Simulation {
         }
     }
 
+    fn apply_kratos_black_hole_action(&mut self, action: KratosAeBlackHoleAction, rules: &RuleSet) {
+        if !kratos_entity_alive(&self.substrate.entities, action.host) {
+            return;
+        }
+        let Some(host_coord) = self.substrate.entities.get(action.host).map(|entity| {
+            crate::sim::movement::ground_pose::position_world_coord(&entity.position)
+        }) else {
+            return;
+        };
+        let types = rules.kratos_attach_effect_types().types();
+        let max_distance = action.range.max(0.0) * 256.0;
+        let mut candidates: Vec<(u64, f64)> = self
+            .substrate
+            .entities
+            .iter_sorted()
+            .filter_map(|(id, entity)| {
+                if id == action.host || !kratos_entity_alive(&self.substrate.entities, id) {
+                    return None;
+                }
+                let coord =
+                    crate::sim::movement::ground_pose::position_world_coord(&entity.position);
+                let dx = f64::from(coord.x) - f64::from(host_coord.x);
+                let dy = f64::from(coord.y) - f64::from(host_coord.y);
+                let dist = (dx * dx + dy * dy).sqrt();
+                if dist > max_distance {
+                    return None;
+                }
+                Some((id, dist))
+            })
+            .collect();
+        candidates.sort_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)));
+        let mut moves: Vec<(u64, [i32; 2], bool)> = Vec::new();
+        for (candidate_id, dist) in candidates {
+            let Some(candidate) = self.substrate.entities.get(candidate_id) else {
+                continue;
+            };
+            let candidate_house = candidate.owner();
+            let same_house = action.host_house == Some(candidate_house);
+            let allied = action.host_house.is_some_and(|house| {
+                self.house_alliances
+                    .is_allied(&self.interner, house, candidate_house)
+            });
+            let civilian = crate::sim::world::house_type_is_civilian(
+                &self.interner,
+                &self.houses,
+                candidate_house,
+                rules,
+            );
+            let Some((candidate_type, candidate_category)) = self
+                .interner
+                .object_type(candidate.type_ref(), rules)
+                .map(|object| (object.id.clone(), category_of(candidate.category())))
+            else {
+                continue;
+            };
+            let coord =
+                crate::sim::movement::ground_pose::position_world_coord(&candidate.position);
+            let in_air = {
+                let cells = self
+                    .map
+                    .resolved_terrain
+                    .as_ref()
+                    .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
+                let height = crate::sim::movement::air_movement::object_height_in_query(
+                    coord,
+                    false,
+                    cells.as_ref(),
+                );
+                crate::sim::movement::air_movement::object_flight_predicate(true, || height, true)
+            };
+            if in_air && (!action.full_airspace || !action.activation.filter.affect_in_air) {
+                continue;
+            }
+            if !action.activation.filter.allows_house(
+                action.host_house.map(|house| house.index()),
+                Some(candidate_house.index()),
+                same_house,
+                allied,
+                civilian,
+            ) {
+                continue;
+            }
+            if !action
+                .activation
+                .filter
+                .allows_techno_type(&candidate_type, candidate_category)
+            {
+                continue;
+            }
+            let marks = marks_of_entity(&mut self.substrate.entities, candidate_id, types);
+            if !action.activation.filter.allows_marks(&marks) {
+                continue;
+            }
+            let dx = f64::from(host_coord.x.wrapping_sub(coord.x));
+            let dy = f64::from(host_coord.y.wrapping_sub(coord.y));
+            let step = action.capture_speed.min(dist);
+            let scale = if dist > 0.0 { step / dist } else { 0.0 };
+            let next = [
+                coord.x.wrapping_add((dx * scale) as i32),
+                coord.y.wrapping_add((dy * scale) as i32),
+            ];
+            moves.push((candidate_id, next, action.clear_target));
+        }
+        for (target, xy, clear_target) in moves {
+            if let Some(entity) = self.substrate.entities.get_mut(target) {
+                entity.position.put_world_xy(xy);
+            }
+            if clear_target {
+                self.substrate.call_follow_ups.target(target, None, true);
+            }
+        }
+    }
+
     fn apply_kratos_ae_actions(
         &mut self,
         id: u64,
@@ -3968,6 +4279,37 @@ impl Simulation {
         }
         for action in actions.broadcast {
             self.apply_kratos_broadcast_action(action, rules);
+        }
+        for action in actions.teleport {
+            if let Some((entity, attack_target)) = self
+                .substrate
+                .entities
+                .get_mut_with_attack_target(action.id)
+            {
+                entity.position.put_location(action.destination);
+                if action.clear_target {
+                    let note = entity.note_names();
+                    attack_target.set(None, note);
+                }
+            }
+        }
+        for action in actions.scatter {
+            if let Some((rx, ry)) = action.destination {
+                self.substrate.call_follow_ups.destination(
+                    action.id,
+                    Some(crate::sim::components::NavTargetRef::cell(rx, ry)),
+                    true,
+                );
+            } else {
+                self.substrate.call_follow_ups.scatter(
+                    action.id,
+                    None,
+                    crate::sim::movement::ScatterFlags::new(true, false),
+                );
+            }
+        }
+        for action in actions.black_hole {
+            self.apply_kratos_black_hole_action(action, rules);
         }
         for tick in actions.damage_self {
             if self.substrate.entities.get(id).is_none() {

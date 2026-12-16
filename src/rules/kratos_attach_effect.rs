@@ -3258,7 +3258,7 @@ impl KratosAeTransform {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct KratosAeTeleport {
     pub activation: KratosAeActivation,
     pub enabled: bool,
@@ -3275,6 +3275,28 @@ pub struct KratosAeTeleport {
     pub range_min: f64,
     pub range_max: f64,
     pub distance: f64,
+}
+
+impl Default for KratosAeTeleport {
+    fn default() -> Self {
+        Self {
+            activation: KratosAeActivation::default(),
+            enabled: false,
+            mode: String::new(),
+            offset: [0; 3],
+            is_on_target: false,
+            is_on_turret: false,
+            move_to: [0; 3],
+            move_forward: false,
+            clear_target: false,
+            freezing_in_air: false,
+            super_teleport: false,
+            delay: 0,
+            range_min: 0.0,
+            range_max: -1.0,
+            distance: 0.0,
+        }
+    }
 }
 
 impl KratosAeTeleport {
@@ -3968,8 +3990,13 @@ pub struct KratosAeBlackHole {
 
 impl Default for KratosAeBlackHole {
     fn default() -> Self {
+        let mut activation = KratosAeActivation::default();
+        activation.filter.affects_owner = false;
+        activation.filter.affects_allies = false;
+        activation.filter.affects_enemies = true;
+        activation.filter.affects_civilian = false;
         Self {
-            activation: KratosAeActivation::default(),
+            activation,
             enabled: false,
             range: 0.0,
             full_airspace: false,
@@ -3993,6 +4020,12 @@ impl KratosAeBlackHole {
         let range = section.read_double(&format!("{title}Range"), self.range);
         let elite_range = section.read_double(&format!("{title}EliteRange"), range);
         let dont_scan = section.read_bool(&format!("{title}DontScan"), self.dont_scan);
+        let capture_speed = section.read_double(&format!("{title}CaptureSpeed"), 0.0);
+        let capture_speed = if capture_speed != 0.0 {
+            capture_speed * 2.55
+        } else {
+            self.capture_speed
+        };
         let enabled = (range != 0.0 || elite_range != 0.0) && !dont_scan;
         Self {
             activation,
@@ -4004,7 +4037,7 @@ impl KratosAeBlackHole {
             is_on_turret: section.read_bool(&format!("{title}IsOnTurret"), self.is_on_turret),
             dont_scan,
             weight: section.read_double(&format!("{title}Weight"), self.weight),
-            capture_speed: section.read_double(&format!("{title}CaptureSpeed"), self.capture_speed),
+            capture_speed,
             damage: section.read_int(&format!("{title}Damage"), self.damage),
             damage_delay: section.read_int(&format!("{title}Damage.Delay"), self.damage_delay),
             clear_target: section.read_bool(&format!("{title}ClearTarget"), self.clear_target),

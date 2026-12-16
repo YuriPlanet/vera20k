@@ -261,14 +261,19 @@ ausgelöste AE-Anhänge) vor Rüstung/Verses; `Revenge` (`DamageSelfPercent`,
 `DamageEnemyPercent`, `DamageSourcePercent`, `Realtime`/Todesende, `FromSource`/`ToSource`,
 `ActiveOnce`, Chance-/Warhead-Filter und ausgelöste AE am Racheziel) bei echtem Schaden;
 `TurretSpin` (`Speed`/`SweepPeriod` Turm-Drehung) und `Broadcast` (`Rate`-getakteter
-Bereichsscan mit `Types`/`GetTypes`, Filtern, Entfernungssortierung und `MaxAttachTechno`).
+Bereichsscan mit `Types`/`GetTypes`, Filtern, Entfernungssortierung und `MaxAttachTechno`);
+`Teleport` (`MoveTo`/`Offset` als ausrichtungsrelative FLH, `RangeMin`/`RangeMax`,
+`Distance`, `Delay`, `ClearTarget` und `TriggeredTimes` versetzen den Host), `Scatter`
+(erster Frame wandelt `MoveToFLH` in eine Zielzelle um, danach Scatter-Follow-up) und
+`BlackHole` (frame-weiser `Range`/Filter-/Entfernungsscan zieht Nicht-Host-Einheiten mit
+`CaptureSpeed`, `FullAirspace`/`ClearTarget` zum Host).
 
 Residuen: Die übrigen Effekt-/Statusmodule werden in `KratosAeType` gelesen, ihre
 Laufzeitkonsumenten sind aber noch nicht angeschlossen (`Animation` Idle/Active/Hit/Done,
 `Deselect`- und `Paintball`-UI-/Render-Konsumenten, `OverrideWeapon`-Ausführung,
-`Stand`, `FireSuper`, `GiftBox`, `Transform`, `Teleport`, `ECM`, `BlackHole`,
+`Stand`, `FireSuper`, `GiftBox`, `Transform`, `ECM`,
 `AttackBeacon`, `ExtraFire`, `AutoWeapon`, `Host`, `Info`, `DestroyAnim`, `Pump`,
-`Scatter`, `AntiBullet`, `Vector`, `Offset`, `DamageSelf.Decloak`/`WarheadAnim`,
+`AntiBullet`, `Vector`, `Offset`, `DamageSelf.Decloak`/`WarheadAnim`,
 `AttachNeedMoney`/`ReceiverNeedMoney`, `PenetratesIronCurtain`, Bullet-Zielanbringung
 und dynamische `EffectData`-Aktivierungsgates); `DamageReaction`/`DamageControl`-Tödlichkeitsprüfungen vergleichen
 eingehenden Schaden mit aktueller Gesundheit statt mit rüstungsgeschätztem Realschaden;
