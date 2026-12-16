@@ -622,8 +622,6 @@ export function clearLiveRoomState(): void {
   rm.members = [];
   resetRoomReports(rm);
   rm.hostOptions = null;
-  rm.autoReady = true;
-  rm.startSentAsAutoReady = false;
   rm.officialMapFileName = null;
   rm.officialRuleset = null;
   rm.roomEdition = 'yr';
@@ -636,6 +634,10 @@ export function clearLiveRoomState(): void {
   rm.qmAutoStarted = false;
   rm.stagingDigest = '';
   rm.randomMapMeta = null;
+  rm.seed = 4242;
+  rm.seedFromHostOptions = false;
+  rm.autoReady = true;
+  rm.startSuppressedAutoReady = false;
   state.activeRoom.joined = false;
   state.activeRoom.optionsTab = 'options';
   state.activeRoom.closedSeats = 0;

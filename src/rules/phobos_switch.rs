@@ -62,7 +62,10 @@
 //! and optional self-damage (`[General] AllowDamageOnSelf` and a WarheadType's
 //! `AllowDamageOnSelf`, with the airborne `DamageSelf` fix), optional warhead
 //! decloaking (`[General] DecloakDamagedTargets` and a WarheadType's
-//! `DecloakDamagedTargets`), the armed building guard retry (`[General]
+//! `DecloakDamagedTargets`), local-only screen shake (`[General]
+//! ShakeIsLocal` and a WarheadType's `ShakeIsLocal`), warhead rocker amplitude
+//! (`Rocker.AmplitudeMultiplier` and `Rocker.AmplitudeOverride`), the armed
+//! building guard retry (`[General]
 //! BuildingGuardRetryDelay` and a BuildingType's `GuardRetryDelay`), the
 //! building start direction (`[General]
 //! BuildingStartFacing`/`BuildingStartFacing.Random` and a BuildingType's
@@ -169,7 +172,9 @@
 //! BuildingType's `Powered.KillSpawns`) and the missile target cell
 //! (`[CombatDamage] MissileSpawnAttackCell`), voxel debris and the
 //! VoxelAnim water/trailer block (a TechnoType's `DebrisMinimums` and
-//! `DebrisTypes.Limit`, and a VoxelAnimType's `Trailer.SpawnDelay`,
+//! `DebrisTypes.Limit`, a WarheadType's `DebrisAnims`,
+//! `DebrisTypes.Limit` and `DebrisMinimums`, with `[General]`/WarheadType
+//! `Debris.Conventional`, and a VoxelAnimType's `Trailer.SpawnDelay`,
 //! `ExplodeOnWater`, `Warhead.Detonate`, `WakeAnim`, `SplashAnims`,
 //! `SplashAnims.PickRandom` and `ExtraShadow`), the beacon placement options
 //! (`[General] AllowBeaconHotKeyInSinglePlayer`/`AutoRemoveEarliestBeacon`),

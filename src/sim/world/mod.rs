@@ -1045,6 +1045,11 @@ pub struct Simulation {
     frame_profiling: bool,
     #[serde(skip)]
     frame_profile: crate::sim::frame_profile::FrameProfile,
+    /// App-local battlefield rectangle in world pixels for presentation-only
+    /// Phobos detonation gates (`[Warhead] ShakeIsLocal=`). The app installs
+    /// the current camera view before a tick; never saved or hashed.
+    #[serde(skip)]
+    pub(crate) local_tactical_view: Option<crate::sim::combat::LocalTacticalView>,
     /// Native `0xA8E7AC`, the placement/destruction scope
     /// ([`ObjectPlacementScope`]): balanced at frame boundaries, not saved
     /// or hashed, changed only through its brackets.
@@ -1209,10 +1214,10 @@ pub struct Simulation {
     /// the render-side fire-event approximation.
     #[serde(default)]
     pub(crate) projectiles: crate::sim::projectile::ProjectileStore,
-    /// Phobos per-warhead-type animation creation counters. Transient across a
-    /// save, like `Seldom::wh_anim_remaining_creation_interval`: a load
-    /// restarts the gate.
-    #[serde(skip)]
+    /// Phobos per-warhead-type animation creation counters. Saved with the world
+    /// (`WarheadTypeExt::RemainingAnimCreationInterval`) so a load resumes the
+    /// remaining gate count as Phobos does.
+    #[serde(default)]
     pub(crate) warhead_anim_runtime: gated::WarheadAnimRuntime,
     /// Persistent WaveClass registrations. They have their own logic lifetime;
     /// this is not a one-frame weapon-fire presentation list.

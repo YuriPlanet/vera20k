@@ -245,8 +245,6 @@ export function resetLauncherState(app: LauncherTestApp): void {
   app.state.online.features = [];
   app.state.online.room.inRoom = false;
   resetRoomReports(app.state.online.room);
-  app.state.online.room.autoReady = true;
-  app.state.online.room.startSentAsAutoReady = false;
   app.state.online.room.roomProbe = null;
   app.state.online.room.localMapPath = null;
   app.state.online.room.localMapProbe = null;
@@ -255,6 +253,10 @@ export function resetLauncherState(app: LauncherTestApp): void {
   app.state.online.room.qmAutoStarted = false;
   app.state.online.room.stagingDigest = '';
   app.state.online.room.randomMapMeta = null;
+  app.state.online.room.seed = 4242;
+  app.state.online.room.seedFromHostOptions = false;
+  app.state.online.room.autoReady = true;
+  app.state.online.room.startSuppressedAutoReady = false;
   app.state.online.room.activeMatchId = null;
   app.state.online.lastPageSender = null;
   app.state.online.maintenanceMessage = null;
@@ -263,11 +265,6 @@ export function resetLauncherState(app: LauncherTestApp): void {
   app.state.activeRoom.modeId = 1;
   app.state.activeRoom.mode = 'Battle';
   app.state.activeRoom.options.superweaponLimit = 0;
-  app.state.activeRoom.options.fixOriginalBugs = false;
-  app.state.activeRoom.options.unitRebalance = false;
-  app.state.activeRoom.options.retailPathfinding = false;
-  app.state.activeRoom.options.wasmBudget = 0;
-  app.state.activeRoom.options.automationAllowed = false;
   app.state.activeRoom.spectatorQueue = [];
   app.state.engine.veraBin = null;
   app.state.engine.matchDefaults = null;

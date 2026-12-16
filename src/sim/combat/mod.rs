@@ -166,7 +166,8 @@ pub(crate) use combat_targeting::build_attacker_snapshot;
 pub(crate) use detonation_anim::projectile_impact_cell;
 pub(crate) use effects::DeathEffects;
 pub use effects::{
-    AresUnitLost, CombatLightRequest, ExplosionEffect, ScreenShakeUpdate, SmudgeSpawnRequest,
+    AresUnitLost, CombatLightRequest, ExplosionEffect, LocalTacticalView, ScreenShakeUpdate,
+    SmudgeSpawnRequest,
     TiberiumReductionRequest, UnderAttackEvent, UnderAttackLine, UnitLostEvent,
 };
 pub use in_range::can_fire_at_target;

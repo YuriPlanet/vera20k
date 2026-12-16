@@ -496,6 +496,9 @@ pub enum ShpDebrisSource {
     TypeDebrisAnims,
     /// `RulesClass+0x140` / `+0x14C` — `[General] MetallicDebris=`.
     RulesMetallicDebris,
+    /// Phobos `WarheadTypeExt::DebrisAnims=` (resolved to existing
+    /// AnimTypes), used by the warhead debris hook.
+    WarheadDebrisAnims,
 }
 
 /// One `VoxelAnimClass` the death block asks the world to construct.

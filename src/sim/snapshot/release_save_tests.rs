@@ -130,6 +130,8 @@ module_attach_routines: "module-attach-routines", 0xA335_AD26, Skirmish;
     phobos_drop_pod: "phobos-drop-pod", 0xA9AA_2420, Skirmish;
     phobos_weapon_firing: "phobos-weapon-firing", 0xE1DC_533C, Skirmish;
     phobos_firing_anim: "phobos-firing-anim", 0xF102_E7F2, Skirmish;
+    phobos_warhead_anim: "phobos-warhead-anim", 0xF090_57D6, Skirmish;
+    kratos_anim_damage: "kratos-anim-damage", 0xF6CB_DF0F, Skirmish;
 }
 
 const TUNNEL_FIXTURE: &str = "v0.3.9-tunnel";

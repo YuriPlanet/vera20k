@@ -153,8 +153,6 @@ export interface LauncherOnlineRoomState {
   rankedByLobby: boolean | null;
   mapStatusMap: Record<string, number>;
   hostOptions: Record<string, unknown> | null;
-  autoReady: boolean;
-  startSentAsAutoReady: boolean;
   pendingReadyPayload: PendingGuestReadyPayload | null;
   readyTogglePending: boolean;
   localMapPath: string | null;
@@ -176,6 +174,9 @@ export interface LauncherOnlineRoomState {
   randomMapMeta: Record<string, unknown> | null;
   roomChatLines: ChatMessage[];
   seed: number;
+  seedFromHostOptions: boolean;
+  autoReady: boolean;
+  startSuppressedAutoReady: boolean;
 }
 
 export interface LauncherOnlineQmState {
@@ -330,11 +331,6 @@ export interface ActiveRoomOptions {
   noHarvesterAutoAttack: boolean;
   terrainDeformation: boolean;
   buildingQueue: boolean;
-  fixOriginalBugs: boolean;
-  unitRebalance: boolean;
-  retailPathfinding: boolean;
-  wasmBudget: number;
-  automationAllowed: boolean;
   bans: ActiveRoomBans;
 }
 
@@ -361,11 +357,6 @@ export function freshRoomOptions(): ActiveRoomOptions {
     noHarvesterAutoAttack: true,
     terrainDeformation: true,
     buildingQueue: false,
-    fixOriginalBugs: false,
-    unitRebalance: false,
-    retailPathfinding: false,
-    wasmBudget: 0,
-    automationAllowed: false,
     bans: {
       yuri: false,
       france: false,
@@ -661,8 +652,6 @@ export function createInitialLauncherState(): LauncherState {
         rankedByLobby: null,
         mapStatusMap: {},
         hostOptions: null,
-        autoReady: true,
-        startSentAsAutoReady: false,
         pendingReadyPayload: null,
         readyTogglePending: false,
         localMapPath: null,
@@ -684,6 +673,9 @@ export function createInitialLauncherState(): LauncherState {
         randomMapMeta: null,
         roomChatLines: [],
         seed: Math.floor(Math.random() * 0x7fffffff),
+        seedFromHostOptions: false,
+        autoReady: true,
+        startSuppressedAutoReady: false,
       },
       qm: {
         inQueue: false,

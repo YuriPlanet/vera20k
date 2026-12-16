@@ -241,6 +241,7 @@ fn queue_garrison_click(runtime: SimRuntime, house: u64) -> SimRuntime {
                 typing: false,
             },
             detailed_eva_text: false,
+            campaign_faction_colors: false,
         },
     };
     let click = try_queue_context_order(

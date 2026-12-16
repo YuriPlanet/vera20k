@@ -2446,6 +2446,7 @@ impl App {
                     | ScreenPage::MovieList
                     | ScreenPage::Replays
                     | ScreenPage::Mods
+                    | ScreenPage::PlayProfiles
                     | ScreenPage::Campaign
                     | ScreenPage::LanLobby
                     | ScreenPage::Wol
@@ -3270,6 +3271,17 @@ impl ApplicationHandler for App {
         }
         let shell_capture_active = self.shell_capture.is_some();
         let hidden_run_active = self.hidden_run.is_some();
+        // Take the raw contact before either Android classic controls or the
+        // touch mapper can turn its release into a battlefield click.
+        if !shell_capture_active
+            && !hidden_run_active
+            && let WindowEvent::Touch(touch) = &event
+            && let Some(state) = self.state.as_mut()
+            && state.loading.campaign_touch(touch)
+        {
+            state.platform.window.request_redraw();
+            return;
+        }
         // Set while this call re-dispatches a touch's mouse events: those carry
         // the parked touch cursor, not the hardware pointer.
         let from_touch = self.dispatching_touch;
@@ -3619,6 +3631,34 @@ impl ApplicationHandler for App {
         }
 
         let Some(state) = &mut self.state else { return };
+        use crate::app::loading::pump::CampaignButton;
+        let consumed = match &event {
+            WindowEvent::KeyboardInput {
+                event,
+                is_synthetic,
+                ..
+            } => state.loading.campaign_input(
+                CampaignButton::Key(event.physical_key),
+                event.state.is_pressed(),
+                *is_synthetic || from_touch,
+                event.repeat,
+                Some(&event.logical_key),
+            ),
+            WindowEvent::MouseInput {
+                button, state: edge, ..
+            } => state.loading.campaign_input(
+                CampaignButton::Mouse(*button),
+                edge.is_pressed(),
+                from_touch,
+                false,
+                None,
+            ),
+            _ => false,
+        };
+        if consumed {
+            state.platform.window.request_redraw();
+            return;
+        }
         crate::app::state::sync_cursor_space(
             &state.renderer,
             state.frontend.chrome.screen(),
@@ -4306,6 +4346,9 @@ impl ApplicationHandler for App {
                 }
             }
             WindowEvent::Focused(active) => {
+                if !active {
+                    state.loading.clear_campaign_focus_buttons();
+                }
                 #[cfg(target_os = "horizon")]
                 if !active {
                     crate::app::input::ime::cancel_pointer(&mut state.platform.ime);
@@ -4339,7 +4382,6 @@ impl ApplicationHandler for App {
                     super::shell_play_profiles::refresh_play_profiles_page(
                         &state.config,
                         route_page == ScreenPage::PlayProfiles,
-                        &state.frontend.skirmish_shell_state,
                         &mut state.frontend.play_profiles,
                         &mut state.dialogs,
                         &state.settings,

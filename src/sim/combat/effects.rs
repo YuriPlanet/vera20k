@@ -26,6 +26,10 @@ pub struct ExplosionEffect {
     /// constructs (`pAnim->Owner = pInvoker`). `None` keeps the constructor's
     /// unowned state.
     pub owner_house: Option<InternedId>,
+    /// Kratos `SetAnimCreater(pAnim, pBullet)` (`Ext/AnimHook.cpp` hook
+    /// `0x469C46` / `0x469EB4`): the living firing Techno that gets kill
+    /// credit and is excluded from the animation's own area damage.
+    pub kratos_creator: Option<u64>,
     /// A death producer's own constructor call (`Death_Explosion`, the
     /// Aircraft death arm, `DestructionEffects`, the infantry InfDeath arms):
     /// `AnimClass(type, coord, delay, 1, 0x600, 0, 0)` at an exact
@@ -37,7 +41,9 @@ pub struct ExplosionEffect {
     pub death: Option<destruction_effects::DeathAnimSpawn>,
 }
 
-pub use vera20k_sim_world::sim::combat::{CombatLightRequest, ScreenShakeUpdate};
+pub use vera20k_sim_world::sim::combat::{
+    CombatLightRequest, LocalTacticalView, ScreenShakeUpdate,
+};
 
 /// One smudge producer payload. Production commits it synchronously through
 /// the world receiver; phase-level combat fixtures retain it in their result as

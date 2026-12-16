@@ -126,6 +126,8 @@ fn list(id: List, p: &mut Profile, change: Option<&Value>, devices: &Devices) ->
         };
     }
     match id {
+        // Switching profiles is an action on the game's Options page, outside ROWS.
+        List::Profile => bail!("Play Profiles must be switched in the game"),
         List::Zoom => field!(
             p.zoom(),
             devices.max_zoom.clone(),
@@ -306,7 +308,6 @@ fn slider(id: Slider, p: &mut Profile, pos: u8, change: Option<&Value>) -> Resul
         ),
         Detail => (0, 1, 1, i32::from(pos), ""),
         Scroll => (0, 6, 1, i32::from(pos), ""),
-        Difficulty => (0, 2, 1, i32::from(pos), ""),
         GameSpeed => (
             0,
             crate::ui::shell::game_speed::MAX_POSITION,
@@ -341,7 +342,6 @@ fn slider(id: Slider, p: &mut Profile, pos: u8, change: Option<&Value>) -> Resul
                 p.choose_detail_level(n * 2);
             }
             Scroll => p.choose_scroll_rate(6 - n),
-            Difficulty => p.choose_difficulty(n),
             GameSpeed => p.choose_game_speed(SpeedContext::Offline.stored_speed(n)),
             SidebarColumns => unreachable!(),
         }
@@ -351,7 +351,6 @@ fn slider(id: Slider, p: &mut Profile, pos: u8, change: Option<&Value>) -> Resul
     };
     let names: &[&str] = match id {
         Detail => &["Low", "High"],
-        Difficulty => &["Easy", "Normal", "Hard"],
         Scroll => &[
             "Slowest", "Slower", "Slow", "Medium", "Fast", "Faster", "Fastest",
         ],
@@ -378,6 +377,17 @@ pub(super) fn edit(
     devices: &Devices,
 ) -> Result<(Profile, Vec<Value>)> {
     let mut p = before.clone();
+    // Older desktop clients can still submit a campaign preference. The
+    // launcher reads it through match defaults, outside the settings rows.
+    const LEGACY_DIFFICULTY: &str = "Difficulty";
+    if let Some(value) = changes.get(LEGACY_DIFFICULTY) {
+        let level = value
+            .as_i64()
+            .and_then(|v| i32::try_from(v).ok())
+            .filter(|level| (0..=crate::ui::campaign_shell::DIFFICULTY_MAX).contains(level))
+            .context("Invalid campaign difficulty")?;
+        p.choose_difficulty(level);
+    }
     let values = launcher_values_from_profile(&p);
     let labels = ui::LauncherOptionsLabels::resolve(&|_| None);
     let mut rows = vec![];
@@ -457,7 +467,7 @@ pub(super) fn edit(
     ensure!(
         changes
             .keys()
-            .all(|k| rows.iter().any(|r| r["id"] == k.as_str())),
+            .all(|k| k == LEGACY_DIFFICULTY || rows.iter().any(|r| r["id"] == k.as_str())),
         "Unknown game option"
     );
     Ok((p, rows))

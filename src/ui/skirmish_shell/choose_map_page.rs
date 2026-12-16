@@ -607,6 +607,36 @@ pub fn pointer(
     take_events(controller, events, modal, layout, lists, last_mode_row)
 }
 
+/// Move the highlight through the filtered maps without accepting a map or
+/// moving focus from the search box. A list with no selection starts at the
+/// first visible row so the first Down press never skips a result.
+pub fn move_highlight(
+    controller: &DialogController,
+    modal: &mut ChooseMapModalState,
+    layout: &ChooseMapModalLayout,
+    step: isize,
+) -> bool {
+    if controller.top_id() != Some(DIALOG)
+        || controller.gui().popup().is_some()
+        || controller.gui().pressed().is_some()
+        || modal.is_hidden()
+        || modal.message_box.is_some()
+        || modal.use_selection.is_some()
+    {
+        return false;
+    }
+    let Some(last) = modal.map_row_count().checked_sub(1) else {
+        return false;
+    };
+    let row = modal
+        .highlighted_filtered_index
+        .map_or(modal.map_top_index, |row| row.saturating_add_signed(step))
+        .min(last);
+    modal.highlighted_filtered_index = Some(row);
+    modal.keep_highlight_in_view(layout);
+    true
+}
+
 /// The wheel over the chooser: three rows a notch on the list under the
 /// pointer, the map list when it is over neither (gamemd's list has no wheel
 /// case, `0x00618D40`; the chooser's lists take it as the other VERA lists

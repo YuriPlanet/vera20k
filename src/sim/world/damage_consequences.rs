@@ -13,11 +13,12 @@ use crate::sim::anim_class::EffectAnims;
 use crate::sim::anim_class::effect_anim_constructor;
 use crate::sim::anim_class::spawn_anim_at_world_with_constructor;
 use crate::sim::anim_class::spawn_combat_explosion_anim_with_z_adjust;
+use crate::sim::anim_class::{AnimId, assign_combat_explosion_owner_house};
 use crate::sim::combat::destruction_effects::admit_death_anim;
 use crate::sim::combat::{DeathEffects, UnderAttackEvent};
 use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::houses::Houses;
-#[cfg(all(test, tests_sim_world_c_o))]
+use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
 use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::ore_growth::OreGrowthConfig;
@@ -395,6 +396,14 @@ pub(super) fn commit_work_pending(
         || smudge_grid.is_some_and(|grid| grid.has_dirty())
 }
 
+/// Result of [`admit_explosion_effect`]: the constructed ordinary animation,
+/// when one was admitted. Deliberately not `#[must_use]`: most call sites only
+/// need the admission side effect.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct ExplosionAdmission {
+    pub anim: Option<AnimId>,
+}
+
 /// One constructor authority for immediate native tails and deferred receiver
 /// packets. Bullet469C40 calls this before its next Cluster draw469057.
 pub(crate) fn admit_explosion_effect(
@@ -421,7 +430,7 @@ pub(crate) fn admit_explosion_effect(
     alpha_shapes: &mut AlphaShapes,
     rules: &RuleSet,
     fx: crate::sim::combat::ExplosionEffect,
-) {
+) -> ExplosionAdmission {
     match fx.death {
         Some(spawn) => {
             admit_death_anim(
@@ -449,9 +458,10 @@ pub(crate) fn admit_explosion_effect(
                 fx.shp_name,
                 spawn,
             );
+            ExplosionAdmission::default()
         }
         None => {
-            spawn_combat_explosion_anim_with_z_adjust(
+            let anim = spawn_combat_explosion_anim_with_z_adjust(
                 object_placement_scope_depth,
                 substrate,
                 interner,
@@ -486,7 +496,98 @@ pub(crate) fn admit_explosion_effect(
                 // The impact packet keeps no hold on its anim.
                 false,
             );
+            if let (Some(id), Some(creator)) = (anim, fx.kratos_creator) {
+                substrate.set_anim_kratos_creator(id, Some(creator));
+            }
+            ExplosionAdmission { anim }
         }
+    }
+}
+
+/// The world fields needed to admit and own one combat explosion animation.
+/// Bundled so the Phobos Bullet animation tail can construct an animation and
+/// then resolve its owner House between constructor and next scatter draws.
+pub(crate) struct ExplosionAdmissionContext<'a> {
+    pub object_placement_scope_depth: u32,
+    pub substrate: &'a mut ObjectSubstrate,
+    pub interner: &'a mut StringInterner,
+    pub terrain_objects: &'a mut TerrainObjectStore,
+    pub ore_growth_config: &'a OreGrowthConfig,
+    pub ore_growth_state: &'a mut OreGrowthState,
+    pub session: &'a ScenarioSession,
+    pub rng: &'a mut SimRng,
+    pub native_unique_ids_slot: &'a mut Option<NativeUniqueIdCursor>,
+    pub lifecycle_test_events: &'a mut LifecycleTestEvents,
+    pub sounds: &'a mut FrameChannel<SimSoundEvent>,
+    pub projectiles: &'a mut ProjectileStore,
+    pub warhead_anim_runtime: &'a mut crate::sim::world::gated::WarheadAnimRuntime,
+    pub waves: &'a mut WaveStore,
+    pub houses: &'a mut Houses,
+    pub effect_anims: &'a EffectAnims,
+    pub resolved_terrain: &'a mut Option<ResolvedTerrainGrid>,
+    pub shared_cell_dummy: &'a SharedCellDummy,
+    pub overlay_grid: &'a mut Option<OverlayGrid>,
+    pub smudge_grid_slot: &'a mut Option<SmudgeGrid>,
+    pub dirty_cells: &'a mut DirtyCells,
+    pub alpha_shapes: &'a mut AlphaShapes,
+    pub rules: &'a RuleSet,
+    /// Kratos `SetAnimOwner(pAnim, pBullet)`: the bullet's retained source
+    /// house for the animation this detonation constructs.
+    pub kratos_owner_house: Option<InternedId>,
+    /// Kratos `SetAnimCreater(pAnim, pBullet)`: the living firing Techno.
+    pub kratos_creator: Option<u64>,
+}
+
+impl ExplosionAdmissionContext<'_> {
+    pub(crate) fn admit(&mut self, fx: crate::sim::combat::ExplosionEffect) -> ExplosionAdmission {
+        admit_explosion_effect(
+            self.object_placement_scope_depth,
+            &mut *self.substrate,
+            &mut *self.interner,
+            &mut *self.terrain_objects,
+            self.ore_growth_config,
+            &mut *self.ore_growth_state,
+            self.session,
+            &mut *self.rng,
+            &mut *self.native_unique_ids_slot,
+            &mut *self.lifecycle_test_events,
+            &mut *self.sounds,
+            &mut *self.projectiles,
+            &mut *self.waves,
+            &mut *self.houses,
+            self.effect_anims,
+            &mut *self.resolved_terrain,
+            self.shared_cell_dummy,
+            &mut *self.overlay_grid,
+            &mut *self.smudge_grid_slot,
+            &mut *self.dirty_cells,
+            &mut *self.alpha_shapes,
+            self.rules,
+            fx,
+        )
+    }
+
+    /// Phobos `0x469C46`: construction precedes `SetAnimOwnerHouseKind`, so
+    /// apply the already-selected owner (and its LightConvert remap) to the
+    /// constructed animation rather than baking it into the constructor.
+    pub(crate) fn apply_anim_owner_house(
+        &mut self,
+        type_name: InternedId,
+        animation: Option<AnimId>,
+        owner_house: Option<InternedId>,
+    ) {
+        let (Some(animation), Some(owner_house)) = (animation, owner_house) else {
+            return;
+        };
+        assign_combat_explosion_owner_house(
+            &mut *self.substrate,
+            &mut *self.interner,
+            &*self.houses,
+            self.rules,
+            type_name,
+            animation,
+            owner_house,
+        );
     }
 }
 

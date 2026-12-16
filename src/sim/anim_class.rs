@@ -64,6 +64,7 @@ mod damage_fire;
 mod firing_anim;
 mod flaming_guy;
 mod follow_ups;
+pub(crate) mod kratos_damage;
 mod lifecycle;
 mod object;
 pub(crate) mod parallel_anim;
@@ -94,6 +95,7 @@ pub(crate) use object::anim_own_sort_term;
 pub(crate) use object::{AnimDisplayState, anim_display_sort_key, anim_world_coords};
 pub use object::{AnimDrawRuntime, AnimObject, AnimRemap, AnimRuntime};
 pub use spawn::AnimConstructorDraws;
+pub(crate) use spawn::assign_combat_explosion_owner_house;
 pub(crate) use spawn::anim_stage_and_frames;
 pub(crate) use spawn::effect_anim_constructor;
 pub(crate) use spawn::pick_random_anim_type;
@@ -338,3 +340,7 @@ pub(in crate::sim) mod meteor_tests;
 #[cfg(all(test, tests_sim_a_b))]
 #[path = "anim_damage_tests.rs"]
 mod damage_tests;
+
+#[cfg(all(test, tests_sim_a_b))]
+#[path = "anim_kratos_damage_tests.rs"]
+mod kratos_damage_tests;

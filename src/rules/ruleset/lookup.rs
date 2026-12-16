@@ -993,6 +993,15 @@ impl RuleSet {
         self.kratos
     }
 
+    /// Kratos `[CombatDamage] AllowAIAttackFriendlies=`: whether a computer
+    /// house's `TechnoClass::AI_Update` allied-target drop is skipped. False
+    /// without the per-game Kratos switch, including under the Off setting.
+    #[inline]
+    pub fn allows_ai_attack_friendlies(&self) -> bool {
+        self.kratos_ai_attack_friendlies
+            .allows_ai_attack_friendlies(self.kratos())
+    }
+
     /// Whether NPatch plays in this game: its Rules layers or map hold a key
     /// of an NPatch piece that runs in every build
     /// (`rules::npatch_switch`). Sim and presentation read this one answer.

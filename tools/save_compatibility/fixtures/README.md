@@ -104,7 +104,9 @@ and executes the saved command before it accepts the fixture.
 | `vera-team-command.sav` | converted from `phobos-terrain-radar-color` | `skirmish` |
 | `phobos-drop-pod.sav` | converted from `vera-team-command` | `skirmish` |
 | `phobos-weapon-firing.sav` | converted from `phobos-drop-pod` | `skirmish` |
-| `phobos-firing-anim.sav` | current writer (converted from `phobos-weapon-firing`) | `skirmish` |
+| `phobos-firing-anim.sav` | `phobos-weapon-firing` (converted) | `skirmish` |
+| `phobos-warhead-anim.sav` | `phobos-firing-anim` (converted) | `skirmish` |
+| `kratos-anim-damage.sav` | current writer (converted from `phobos-warhead-anim`) | `skirmish` |
 
 The Kratos writer revision is in PR #5080. In a fresh clone, fetch it with
 `git fetch origin pull/5080/head` before checking out `bc55c35e7`. The Wasm
@@ -407,13 +409,14 @@ charge-turret timer (keeping its saved rearm countdown) and a clear skip latch
 (keeping every mission-target reset). It was the current writer's frozen player
 save until the next layout change added another.
 
-The `phobos-firing-anim` fixture is the `phobos-weapon-firing` world converted
-through the firing-anim writer's migration, layout `0xF102E7F2`. It adds
-`AnimObject::firing_anim`, storing each anim's Phobos `AnimExt` firing-animation
-tracking (weapon, `Fire_At` weapon index, burst index, last facing and owner
-coordinate) for the `Anim.Update=` hook. Every earlier world converts with
-`None`, so its anims are not tracked and keep the stock firing animation. It is
-the current writer's frozen player save.
+The `phobos-warhead-anim` fixture is the `phobos-firing-anim` world converted
+through the warhead-animation writer's migration, layout `0xF09057D6`. It adds
+`Seldom::wh_anim_remaining_creation_interval` for Phobos
+`TechnoExt::WHAnimRemainingCreationInterval` and
+`Simulation::warhead_anim_runtime` for per-warhead-type
+`WarheadTypeExt::RemainingAnimCreationInterval` counters. Every earlier world
+converts with count 0 and an empty map, so no animation-creation gate is
+pending. It is the current writer's frozen player save.
 
 The `a17a144ca` fixture represents a unit after Chronosphere arrival with a live
 erase head and a clear warp-out flag. The shooter still holds its Attack order.

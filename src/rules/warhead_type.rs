@@ -396,6 +396,44 @@ pub struct WarheadType {
     /// `[General] DecloakDamagedTargets` value. The key is read in every build
     /// and only applied while the Phobos switch is on.
     decloak_damaged_targets: Option<bool>,
+    /// Phobos `WarheadTypeExt::ShakeIsLocal` (`Nullable<bool>`): when true,
+    /// `BulletClass::DetonateAtCoord` skips its shake block (including both
+    /// Main RNG draws) unless the detonation point is inside the local
+    /// tactical view. `None` falls back to
+    /// [`crate::rules::ruleset::RuleSet::shake_is_local_for`]'s
+    /// `[General] ShakeIsLocal` value. The key is read in every build and only
+    /// applied while the Phobos switch is on.
+    shake_is_local: Option<bool>,
+    /// Phobos `WarheadTypeExt::DebrisAnims` (`NullableVector<AnimTypeClass*>`):
+    /// `Some` replaces `[General] MetallicDebris` for the warhead's SHP debris
+    /// arm; `None` (absent, blank or `<default>`) inherits the global list.
+    /// Names resolve when used: an unknown token is dropped, so a present list
+    /// with no valid name throws nothing. Read in every build through the
+    /// Phobos switch and applied only while it is on.
+    debris_anims: Option<Vec<String>>,
+    /// Phobos `WarheadTypeExt::Debris.Conventional` (`Nullable<bool>`): when
+    /// true, a detonation on a water cell skips the whole debris block. `None`
+    /// falls back to [`crate::rules::ruleset::RuleSet::debris_conventional_for`]'s
+    /// `[General] Debris.Conventional` value.
+    debris_conventional: Option<bool>,
+    /// Phobos `WarheadTypeExt::DebrisTypes.Limit` (`Nullable<bool>`): `Some`
+    /// ends the typed loop after one pass when true and restarts it when false;
+    /// `None` inherits `typed_debris_count(...) > 1`.
+    debris_types_limit: Option<bool>,
+    /// Phobos `WarheadTypeExt::DebrisMinimums` (`ValueableVector<int>`): the
+    /// per-entry floor of the typed debris loop, repeating its last entry past
+    /// the end. Empty means zero.
+    debris_minimums: Vec<i32>,
+    /// Phobos `WarheadTypeExt::Rocker.AmplitudeMultiplier`
+    /// (`Valueable<double>`, default 1.0): scales the damage/override-derived
+    /// area rocker force before the native 4.0 cap. Read in every build and
+    /// applied only while the Phobos switch is on.
+    rocker_amplitude_multiplier: f64,
+    /// Phobos `WarheadTypeExt::Rocker.AmplitudeOverride` (`Nullable<int>`):
+    /// `Some` replaces the bullet damage passed to the area rocker force
+    /// calculation; `None` keeps the damage. Read in every build and applied
+    /// only while the Phobos switch is on.
+    rocker_amplitude_override: Option<i32>,
     /// Phobos `WarheadTypeExt::CombatLightDetailLevel` (`Nullable<int>`): the
     /// lowest game detail level at which this warhead's flash may be created;
     /// `None` inherits `[AudioVisual] CombatLightDetailLevel`.
@@ -651,6 +689,46 @@ impl WarheadType {
         self.decloak_damaged_targets
     }
 
+    /// Phobos `ShakeIsLocal`: `Some` is the authored per-warhead value; `None`
+    /// falls back to the `[General]` global.
+    pub fn shake_is_local(&self) -> Option<bool> {
+        self.shake_is_local
+    }
+
+    /// Phobos `DebrisAnims`: `Some` is the authored raw animation-name list
+    /// (possibly resolving to no existing type); `None` inherits
+    /// `[General] MetallicDebris`.
+    pub fn debris_anims(&self) -> Option<&[String]> {
+        self.debris_anims.as_deref()
+    }
+
+    /// Phobos `Debris.Conventional`: `Some` is the authored per-warhead value;
+    /// `None` falls back to the `[General]` global.
+    pub fn debris_conventional(&self) -> Option<bool> {
+        self.debris_conventional
+    }
+
+    /// Phobos `DebrisTypes.Limit`: `Some` is the authored per-warhead value;
+    /// `None` inherits whether `typed_debris_count(...) > 1`.
+    pub fn debris_types_limit(&self) -> Option<bool> {
+        self.debris_types_limit
+    }
+
+    /// Phobos `DebrisMinimums`: the authored floor list, empty when unset.
+    pub fn debris_minimums(&self) -> &[i32] {
+        &self.debris_minimums
+    }
+
+    /// Phobos `Rocker.AmplitudeMultiplier=`.
+    pub fn rocker_amplitude_multiplier(&self) -> f64 {
+        self.rocker_amplitude_multiplier
+    }
+
+    /// Phobos `Rocker.AmplitudeOverride=`: `None` keeps the bullet damage.
+    pub fn rocker_amplitude_override(&self) -> Option<i32> {
+        self.rocker_amplitude_override
+    }
+
     /// Phobos `CombatLightDetailLevel`: `None` inherits the global value.
     pub fn combat_light_detail_level(&self, global: i32) -> i32 {
         self.combat_light_detail_level.unwrap_or(global)
@@ -821,6 +899,38 @@ impl WarheadType {
             }),
             decloak_damaged_targets: crate::rules::phobos_switch::phobos_read(|| {
                 section.read_phobos_nullable_bool("DecloakDamagedTargets", None)
+            }),
+            shake_is_local: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_bool("ShakeIsLocal", None)
+            }),
+            debris_anims: crate::rules::phobos_switch::phobos_read(|| {
+                // Phobos `NullableVector<AnimTypeClass*>`: ReadString returns 0
+                // for an absent or blank value (retain), `<default>` restores
+                // the global fallback, and unknown names stay in the raw list
+                // until the consumer drops them like `AnimTypeClass::Find`.
+                crate::rules::native_processing::read_nullable_type_vector(
+                    section,
+                    "DebrisAnims",
+                    None,
+                    |name| Some(name.to_owned()),
+                )
+            }),
+            debris_conventional: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_bool("Debris.Conventional", None)
+            }),
+            debris_types_limit: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_bool("DebrisTypes.Limit", None)
+            }),
+            debris_minimums: crate::rules::phobos_switch::phobos_read(|| {
+                section
+                    .read_phobos_int_list("DebrisMinimums")
+                    .unwrap_or_default()
+            }),
+            rocker_amplitude_multiplier: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_double("Rocker.AmplitudeMultiplier", 1.0)
+            }),
+            rocker_amplitude_override: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_int("Rocker.AmplitudeOverride", None)
             }),
             combat_light_detail_level: crate::rules::phobos_switch::phobos_read(|| {
                 section.read_phobos_nullable_int("CombatLightDetailLevel", None)
@@ -1116,6 +1226,281 @@ mod tests {
         );
     }
 
+    /// Phobos `ShakeIsLocal` is a nullable per-warhead key over a `[General]`
+    /// fallback; either key turns the Phobos switch on, and `Phobos=no` keeps
+    /// the feature off.
+    #[test]
+    fn shake_is_local_reads_through_phobos_switch() {
+        use crate::rules::ruleset::RuleSet;
+
+        fn rules(general: &str, warhead: &str) -> RuleSet {
+            RuleSet::from_ini(&IniFile::from_str(&format!(
+                "[General]\n{general}\n[Warheads]\n0=W\n[W]\n{warhead}\n\
+                 Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n"
+            )))
+            .expect("local-shake fixture")
+        }
+
+        let stock = rules("FixtureOnly=1", "");
+        assert!(!stock.phobos());
+        let stock_warhead = stock.warhead("W").unwrap();
+        assert_eq!(stock_warhead.shake_is_local(), None);
+        assert!(!stock.shake_is_local_for(stock_warhead));
+
+        let global = rules("ShakeIsLocal=yes", "");
+        assert!(global.phobos(), "the global key opens the switch");
+        let inherited = global.warhead("W").unwrap();
+        assert_eq!(inherited.shake_is_local(), None);
+        assert!(global.shake_is_local_for(inherited));
+
+        let warhead = rules("FixtureOnly=1", "ShakeIsLocal=yes");
+        assert!(warhead.phobos(), "the warhead key opens the switch");
+        let own = warhead.warhead("W").unwrap();
+        assert_eq!(own.shake_is_local(), Some(true));
+        assert!(warhead.shake_is_local_for(own));
+
+        let override_no = rules("ShakeIsLocal=yes", "ShakeIsLocal=no");
+        assert!(override_no.phobos());
+        let overridden = override_no.warhead("W").unwrap();
+        assert_eq!(overridden.shake_is_local(), Some(false));
+        assert!(
+            !override_no.shake_is_local_for(overridden),
+            "the warhead's no overrides the global yes"
+        );
+
+        let master_off = rules("Phobos=no\nShakeIsLocal=yes", "ShakeIsLocal=yes");
+        assert!(!master_off.phobos(), "[General] Phobos=no keeps it off");
+        let disabled = master_off.warhead("W").unwrap();
+        assert!(
+            !master_off.shake_is_local_for(disabled),
+            "the master switch overrides the local-shake keys"
+        );
+    }
+
+    /// Phobos `DebrisAnims`, `Debris.Conventional` (global and warhead),
+    /// `DebrisTypes.Limit` and `DebrisMinimums` are read through the Phobos
+    /// switch, with `NullableVector` `<default>`/blank handling and digest
+    /// coverage.
+    #[test]
+    fn warhead_debris_enhancements_read_through_phobos_switch() {
+        use crate::rules::ruleset::RuleSet;
+
+        fn rules(general: &str, warhead: &str) -> RuleSet {
+            RuleSet::from_ini(&IniFile::from_str(&format!(
+                "[General]\n{general}\n[Warheads]\n0=W\n[W]\n{warhead}\n\
+                 [Animations]\n0=A\n1=B\n\
+                 Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n"
+            )))
+            .expect("warhead debris fixture")
+        }
+
+        let plain = rules("FixtureOnly=1", "");
+        assert!(!plain.phobos());
+        let stock = plain.warhead("W").unwrap();
+        assert_eq!(stock.debris_anims(), None);
+        assert_eq!(stock.debris_conventional(), None);
+        assert_eq!(stock.debris_types_limit(), None);
+        assert!(stock.debris_minimums().is_empty());
+        assert!(!plain.general.debris_conventional);
+        assert!(!plain.debris_conventional_for(stock));
+
+        let global = rules("Debris.Conventional=yes", "");
+        assert!(global.phobos(), "the global key opens the switch");
+        assert!(global.general.debris_conventional);
+        let inherited = global.warhead("W").unwrap();
+        assert_eq!(inherited.debris_conventional(), None);
+        assert!(global.debris_conventional_for(inherited));
+
+        let override_no = rules("Debris.Conventional=yes", "Debris.Conventional=no");
+        assert!(override_no.phobos());
+        let overridden = override_no.warhead("W").unwrap();
+        assert_eq!(overridden.debris_conventional(), Some(false));
+        assert!(!override_no.debris_conventional_for(overridden));
+
+        let all = rules(
+            "FixtureOnly=1",
+            "DebrisAnims=A,Missing,B\nDebris.Conventional=yes\n\
+             DebrisTypes.Limit=no\nDebrisMinimums=2,3",
+        );
+        assert!(all.phobos(), "a warhead debris key opens the switch");
+        let warhead = all.warhead("W").unwrap();
+        assert_eq!(
+            warhead.debris_anims(),
+            Some(&["A".to_owned(), "Missing".to_owned(), "B".to_owned()][..])
+        );
+        assert_eq!(warhead.debris_conventional(), Some(true));
+        assert_eq!(warhead.debris_types_limit(), Some(false));
+        assert_eq!(warhead.debris_minimums(), &[2, 3]);
+        assert!(all.has_anim_type("A"));
+        assert!(!all.has_anim_type("Missing"));
+
+        let defaulted = rules("FixtureOnly=1", "DebrisAnims=<default>\nDebrisMinimums=1");
+        assert_eq!(defaulted.warhead("W").unwrap().debris_anims(), None);
+        let blank = rules("FixtureOnly=1", "DebrisAnims=\nDebrisMinimums=");
+        assert_eq!(blank.warhead("W").unwrap().debris_anims(), None);
+        assert!(blank.warhead("W").unwrap().debris_minimums().is_empty());
+
+        let master_off = rules(
+            "Phobos=no\nDebris.Conventional=yes",
+            "Debris.Conventional=yes\nDebrisAnims=A\nDebrisMinimums=1",
+        );
+        assert!(!master_off.phobos(), "[General] Phobos=no keeps it off");
+        assert!(!master_off.debris_conventional_for(master_off.warhead("W").unwrap()));
+
+        fn digest(rules: &mut RuleSet) -> u64 {
+            rules.source_ini_hash = 0;
+            rules.simulation_config_hash()
+        }
+        let mut base = rules(
+            "Debris.Conventional=no",
+            "DebrisAnims=A\nDebris.Conventional=no\n\
+             DebrisTypes.Limit=no\nDebrisMinimums=1,2\n",
+        );
+        let base_hash = digest(&mut base);
+        for (name, general, warhead) in [
+            (
+                "DebrisAnims",
+                "Debris.Conventional=no",
+                "DebrisAnims=B\nDebris.Conventional=no\n\
+                 DebrisTypes.Limit=no\nDebrisMinimums=1,2\n",
+            ),
+            (
+                "DebrisMinimums",
+                "Debris.Conventional=no",
+                "DebrisAnims=A\nDebris.Conventional=no\n\
+                 DebrisTypes.Limit=no\nDebrisMinimums=1,3\n",
+            ),
+            (
+                "DebrisTypes.Limit",
+                "Debris.Conventional=no",
+                "DebrisAnims=A\nDebris.Conventional=no\n\
+                 DebrisTypes.Limit=yes\nDebrisMinimums=1,2\n",
+            ),
+            (
+                "global Debris.Conventional",
+                "Debris.Conventional=yes",
+                "DebrisAnims=A\nDebris.Conventional=no\n\
+                 DebrisTypes.Limit=no\nDebrisMinimums=1,2\n",
+            ),
+        ] {
+            let mut other = rules(general, warhead);
+            assert_ne!(
+                base_hash,
+                digest(&mut other),
+                "{name} is part of the rules digest"
+            );
+        }
+        let mut off_base = rules("Phobos=no", "");
+        let mut off_changed = rules("Phobos=no", "DebrisAnims=A\nDebris.Conventional=yes");
+        assert_eq!(
+            digest(&mut off_base),
+            digest(&mut off_changed),
+            "with Phobos=no the debris keys stay out of the stock digest"
+        );
+    }
+
+    /// Phobos `Rocker.AmplitudeMultiplier` (`Valueable<double>`) and
+    /// `Rocker.AmplitudeOverride` (`Nullable<int>`) read through the Phobos
+    /// switch, including `<default>`/none reset, `%` and binary32 rounding.
+    #[test]
+    fn warhead_rocker_amplitude_keys_read_through_phobos_switch() {
+        use crate::rules::ruleset::RuleSet;
+
+        fn rules(general: &str, warhead: &str) -> RuleSet {
+            RuleSet::from_ini(&IniFile::from_str(&format!(
+                "[General]\n{general}\n[Warheads]\n0=W\n[W]\nRocker=yes\n{warhead}\n\
+                 Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n"
+            )))
+            .expect("warhead rocker fixture")
+        }
+
+        let plain = rules("FixtureOnly=1", "");
+        assert!(!plain.phobos());
+        let stock = plain.warhead("W").unwrap();
+        assert_eq!(stock.rocker_amplitude_multiplier(), 1.0);
+        assert_eq!(stock.rocker_amplitude_override(), None);
+
+        let authored = rules(
+            "FixtureOnly=1",
+            "Rocker.AmplitudeMultiplier=1.5\nRocker.AmplitudeOverride=250",
+        );
+        assert!(authored.phobos(), "a rocker amplitude key opens Phobos");
+        let warhead = authored.warhead("W").unwrap();
+        assert_eq!(warhead.rocker_amplitude_multiplier(), 1.5);
+        assert_eq!(warhead.rocker_amplitude_override(), Some(250));
+
+        let percent = rules("FixtureOnly=1", "Rocker.AmplitudeMultiplier=50%");
+        assert_eq!(
+            percent.warhead("W").unwrap().rocker_amplitude_multiplier(),
+            0.5
+        );
+        let rounded = rules("FixtureOnly=1", "Rocker.AmplitudeMultiplier=0.333333333");
+        assert_eq!(
+            rounded
+                .warhead("W")
+                .unwrap()
+                .rocker_amplitude_multiplier()
+                .to_bits(),
+            f64::from(0.333_333_333_f32).to_bits(),
+            "Phobos Parser<double> narrows the authored value through binary32"
+        );
+        for reset in ["<default>", "none", "<none>", ""] {
+            let cleared = rules(
+                "FixtureOnly=1",
+                &format!("Rocker.AmplitudeOverride={reset}"),
+            );
+            assert_eq!(
+                cleared.warhead("W").unwrap().rocker_amplitude_override(),
+                None,
+                "{reset:?} leaves the nullable override unset"
+            );
+        }
+
+        let master_off = rules(
+            "Phobos=no",
+            "Rocker.AmplitudeMultiplier=2\nRocker.AmplitudeOverride=100",
+        );
+        assert!(!master_off.phobos(), "[General] Phobos=no keeps it off");
+
+        fn digest(rules: &mut RuleSet) -> u64 {
+            rules.source_ini_hash = 0;
+            rules.simulation_config_hash()
+        }
+        let mut base = rules(
+            "FixtureOnly=1",
+            "Rocker.AmplitudeMultiplier=1.5\nRocker.AmplitudeOverride=100",
+        );
+        let base_hash = digest(&mut base);
+        let mut changed_multiplier = rules(
+            "FixtureOnly=1",
+            "Rocker.AmplitudeMultiplier=2\nRocker.AmplitudeOverride=100",
+        );
+        assert_ne!(
+            base_hash,
+            digest(&mut changed_multiplier),
+            "Rocker.AmplitudeMultiplier is part of the Phobos digest"
+        );
+        let mut changed_override = rules(
+            "FixtureOnly=1",
+            "Rocker.AmplitudeMultiplier=1.5\nRocker.AmplitudeOverride=101",
+        );
+        assert_ne!(
+            base_hash,
+            digest(&mut changed_override),
+            "Rocker.AmplitudeOverride is part of the Phobos digest"
+        );
+        let mut off_base = rules("Phobos=no", "");
+        let mut off_changed = rules(
+            "Phobos=no",
+            "Rocker.AmplitudeMultiplier=2\nRocker.AmplitudeOverride=100",
+        );
+        assert_eq!(
+            digest(&mut off_base),
+            digest(&mut off_changed),
+            "with Phobos=no the rocker keys stay out of the stock digest"
+        );
+    }
+
     /// Phobos `CombatLightDetailLevel`, `CheckColored`, `CombatLightChance`
     /// and `CLIsBlack`: inherited defaults, per-warhead overrides, the
     /// `%` chance form and the master switch.
@@ -1214,7 +1599,11 @@ mod tests {
         let plain = digest("[AudioVisual]\n", "", "FixtureOnly=1");
         for (label, global, warhead) in [
             ("global detail", "CombatLightDetailLevel=2\n", ""),
-            ("global colored", "CombatLightDetailLevel.CheckColored=yes\n", ""),
+            (
+                "global colored",
+                "CombatLightDetailLevel.CheckColored=yes\n",
+                "",
+            ),
             ("warhead detail", "", "CombatLightDetailLevel=1\n"),
             (
                 "warhead colored",

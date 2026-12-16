@@ -1892,6 +1892,18 @@ impl Simulation {
     }
 
     #[cfg(any(test, feature = "test-support"))]
+    pub fn warhead_anim_runtime_for_test(&self) -> &crate::sim::warhead_anim::WarheadAnimRuntime {
+        &self.warhead_anim_runtime
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn warhead_anim_runtime_mut_for_test(
+        &mut self,
+    ) -> &mut crate::sim::warhead_anim::WarheadAnimRuntime {
+        &mut self.warhead_anim_runtime
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
     pub fn interner_mut_for_test(&mut self) -> &mut crate::sim::intern::StringInterner {
         &mut self.interner
     }

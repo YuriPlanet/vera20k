@@ -38,7 +38,9 @@ mod receiver_fixture_gates;
 
 #[path = "receiver_helpers.rs"]
 mod receiver_helpers;
-use receiver_helpers::{detonation_source_house, start_uncloaking_for_damage};
+use receiver_helpers::{
+    detonation_source_house, kratos_bullet_anim_identity, start_uncloaking_for_damage,
+};
 
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
@@ -3434,7 +3436,10 @@ fn continue_area_damage(
             rules,
             rules.general.barrel_explode.as_deref(),
             coord,
+            None,
             &mut death.explosion_effects,
+            None,
+            None,
         ) {
             log::warn!("barrel explosion animation did not construct: {error}");
         }
@@ -3818,7 +3823,7 @@ fn ares_damage_occupants(
                 &world.substrate.entities,
                 &world.projectiles,
                 &current,
-                rules.phobos(),
+                rules.phobos() || rules.kratos(),
             ),
             current.payload.warhead,
             ReceiverCallFlags {
@@ -3990,7 +3995,7 @@ fn emit_detonation_receivers<'r>(
                     &world.substrate.entities,
                     &world.projectiles,
                     detonation,
-                    rules.phobos(),
+                    rules.phobos() || rules.kratos(),
                 ),
                 invoker: world
                     .substrate
@@ -4214,7 +4219,7 @@ fn emit_detonation_receivers<'r>(
                 &world.substrate.entities,
                 &world.projectiles,
                 detonation,
-                rules.phobos(),
+                rules.phobos() || rules.kratos(),
             );
             let area = collect_area_at(
                 world,
@@ -4408,12 +4413,76 @@ fn emit_warhead_debris(
     out: &mut CombatEmit,
 ) {
     use crate::sim::voxel_anim::{
-        ShpDebrisSource, debris_budget, throw_shp_debris, throw_typed_debris,
+        ShpDebrisSource, debris_budget, debris_budget_phobos, throw_shp_debris, throw_typed_debris,
+        throw_typed_debris_phobos, typed_debris_count,
     };
 
-    let budget = debris_budget(warhead.min_debris, warhead.max_debris, &mut *rng);
-    if budget <= 0 {
-        return;
+    let phobos = rules.phobos();
+    let budget = if phobos {
+        // Stock `0x469D12` tests the warhead's MaxDebris before Phobos' hook
+        // at `0x469D1A`, so a non-positive cap skips everything including the
+        // water check and the budget draw.
+        if warhead.max_debris <= 0 {
+            return;
+        }
+        if rules.debris_conventional_for(warhead) {
+            // Phobos `Hooks.DetonateLogics.cpp:227`: `pThis->GetCell()` is the
+            // live Bullet cell, tested before the budget draw.
+            let location = bullet_location(&*projectiles, detonation).0;
+            if super::detonation_anim::land_at(
+                resolved_terrain.as_ref(),
+                shared_cell_dummy,
+                location,
+            ) == i32::from(crate::rules::terrain_rules::LandType::Water.as_index())
+            {
+                return;
+            }
+        }
+        let budget = debris_budget_phobos(warhead.min_debris, warhead.max_debris, &mut *rng);
+        if budget <= 0 {
+            return;
+        }
+        budget
+    } else {
+        let budget = debris_budget(warhead.min_debris, warhead.max_debris, &mut *rng);
+        if budget <= 0 {
+            return;
+        }
+        budget
+    };
+    let phobos_owner = phobos
+        .then(|| detonation_source_house(&substrate.entities, &*projectiles, detonation, true))
+        .flatten();
+    let phobos_typed =
+        phobos && typed_debris_count(warhead.debris_types.len(), warhead.debris_maximums.len()) > 0;
+    let mut custom_debris_anims: Option<Vec<String>> = None;
+    let mut shp_source = ShpDebrisSource::RulesMetallicDebris;
+    let mut shp_count = rules.general.metallic_debris.len();
+    let mut follow_up = None;
+    if phobos && !phobos_typed {
+        if let Some(raw) = warhead.debris_anims() {
+            // `NullableVector<AnimTypeClass*>` resolves each token with
+            // `AnimTypeClass::Find`: unknown names are dropped, so a list with
+            // no existing animation has `maxIndex < 0` and does nothing.
+            let resolved: Vec<String> = raw
+                .iter()
+                .filter(|name| rules.has_anim_type(name))
+                .cloned()
+                .collect();
+            if resolved.is_empty() {
+                return;
+            }
+            shp_source = ShpDebrisSource::WarheadDebrisAnims;
+            shp_count = resolved.len();
+            custom_debris_anims = Some(resolved);
+        } else if shp_count == 0 {
+            // The fallback `[General] MetallicDebris` arm also does nothing
+            // when it is empty.
+            return;
+        }
+        follow_up = Some(
+            super::destruction_effects::DeathAnimFollowUp::SetAnimOwnerHouseKind(phobos_owner),
+        );
     }
     let mut host = WarheadDebrisHost {
         object_placement_scope_depth,
@@ -4442,8 +4511,30 @@ fn emit_warhead_debris(
         detonation: *detonation,
         anims: &mut out.effects.explosion_effects,
         voxels: &mut out.effects.voxel_debris,
+        custom_debris_anims,
+        follow_up,
+        shp_z_lift: if phobos { 0 } else { 20 },
     };
-    let result = if warhead.debris_types.is_empty() {
+    let result = if phobos {
+        if phobos_typed {
+            let types = rules.warhead_debris_types(warhead);
+            let count =
+                typed_debris_count(warhead.debris_types.len(), warhead.debris_maximums.len());
+            let limit = warhead.debris_types_limit().unwrap_or(count > 1);
+            throw_typed_debris_phobos(
+                budget,
+                &types,
+                &warhead.debris_maximums,
+                warhead.debris_minimums(),
+                limit,
+                phobos_owner,
+                &mut host,
+            )
+            .map(|_| ())
+        } else {
+            throw_shp_debris(budget, shp_source, shp_count, &mut host)
+        }
+    } else if warhead.debris_types.is_empty() {
         throw_shp_debris(
             budget,
             ShpDebrisSource::RulesMetallicDebris,
@@ -4452,8 +4543,7 @@ fn emit_warhead_debris(
         )
     } else {
         let types = rules.warhead_debris_types(warhead);
-        // `DebrisMinimums`/`DebrisTypes.Limit` are TechnoType keys; a
-        // warhead's typed debris keeps the stock cycling selector.
+        // Stock warhead debris keeps the stock cycling selector.
         throw_typed_debris(budget, &types, &warhead.debris_maximums, None, &mut host).map(|_| ())
     };
     if let Err(error) = result {
@@ -4490,6 +4580,11 @@ struct WarheadDebrisHost<'w, 'r> {
     detonation: ProjectileDetonation,
     anims: &'w mut Vec<ExplosionEffect>,
     voxels: &'w mut Vec<crate::sim::voxel_anim::VoxelDebrisSpawn>,
+    custom_debris_anims: Option<Vec<String>>,
+    follow_up: Option<super::destruction_effects::DeathAnimFollowUp>,
+    /// Stock `0x469E65` lifts SHP debris by 20 leptons after `GetCoords`;
+    /// Phobos' hook passes raw `GetCoords()` to both debris arms.
+    shp_z_lift: i32,
 }
 
 impl crate::sim::voxel_anim::ShpDebrisHost for WarheadDebrisHost<'_, '_> {
@@ -4502,17 +4597,34 @@ impl crate::sim::voxel_anim::ShpDebrisHost for WarheadDebrisHost<'_, '_> {
         source: crate::sim::voxel_anim::ShpDebrisSource,
         index: usize,
     ) -> Result<(), crate::util::native_x87::NativeX87Error> {
-        debug_assert_eq!(
-            source,
-            crate::sim::voxel_anim::ShpDebrisSource::RulesMetallicDebris
-        );
-        //469E50 reads live GetCoords per piece, independently of the
-        // impact argument and Inviso-scattered explosion placement.
+        let name = match source {
+            crate::sim::voxel_anim::ShpDebrisSource::RulesMetallicDebris => {
+                self.rules.general.metallic_debris.get(index)
+            }
+            crate::sim::voxel_anim::ShpDebrisSource::WarheadDebrisAnims => self
+                .custom_debris_anims
+                .as_ref()
+                .and_then(|names| names.get(index)),
+            crate::sim::voxel_anim::ShpDebrisSource::TypeDebrisAnims => None,
+        };
+        // Stock 469E50 reads live GetCoords per piece, independently of the
+        // impact argument and Inviso-scattered explosion placement, then adds
+        // 20 at 469E65. Phobos' replacement keeps raw GetCoords() for both
+        // arms (Hooks.DetonateLogics.cpp:239,287).
         let location = bullet_location(&*self.projectiles, &self.detonation).0;
         let coord = crate::sim::anim_class::AnimWorldCoord {
             x: location.x,
             y: location.y,
-            z: location.z.wrapping_add(20),
+            z: location.z.wrapping_add(self.shp_z_lift),
+        };
+        let (kratos_owner_house, kratos_creator) = if self.rules.kratos() {
+            kratos_bullet_anim_identity(
+                &self.substrate.entities,
+                &*self.projectiles,
+                &self.detonation,
+            )
+        } else {
+            (None, None)
         };
         emit_debris_anim(
             self.object_placement_scope_depth,
@@ -4538,13 +4650,12 @@ impl crate::sim::voxel_anim::ShpDebrisHost for WarheadDebrisHost<'_, '_> {
             &mut *self.dirty_cells,
             &mut *self.alpha_shapes,
             self.rules,
-            self.rules
-                .general
-                .metallic_debris
-                .get(index)
-                .map(String::as_str),
+            name.map(String::as_str),
             coord,
+            self.follow_up,
             self.anims,
+            kratos_owner_house,
+            kratos_creator,
         )
     }
 }
@@ -4743,8 +4854,13 @@ fn emit_detonation_anim(
                 &substrate.entities,
                 &*projectiles,
                 detonation,
-                rules.phobos(),
+                rules.phobos() || rules.kratos(),
             );
+            let (kratos_owner_house, kratos_creator) = if rules.kratos() {
+                kratos_bullet_anim_identity(&substrate.entities, &*projectiles, detonation)
+            } else {
+                (None, None)
+            };
             let victim_house = match detonation.target {
                 ProjectileTarget::Entity(id) => {
                     substrate.entities.get(id).map(|target| target.owner())
@@ -4754,16 +4870,37 @@ fn emit_detonation_anim(
                 | ProjectileTarget::DummyCell
                 | ProjectileTarget::None => None,
             };
-            for effect in detonation_anim::bullet_effects(
+            let mut admission = crate::sim::world::damage_consequences::ExplosionAdmissionContext {
+                object_placement_scope_depth,
+                substrate: &mut *substrate,
+                interner: &mut *interner,
+                terrain_objects: &mut *terrain_objects,
+                ore_growth_config,
+                ore_growth_state: &mut *ore_growth_state,
+                session,
+                rng: &mut *rng,
+                native_unique_ids_slot: &mut *native_unique_ids_slot,
+                lifecycle_test_events: &mut *lifecycle_test_events,
+                sounds: &mut *sounds,
+                projectiles: &mut *projectiles,
+                warhead_anim_runtime: &mut *warhead_anim_runtime,
+                waves: &mut *waves,
+                houses: &mut *houses,
+                effect_anims,
+                resolved_terrain: &mut map.resolved_terrain,
+                shared_cell_dummy: &map.shared_cell_dummy,
+                overlay_grid: &mut map.overlay_grid,
+                smudge_grid_slot: &mut map.smudge_grid,
+                dirty_cells: &mut *dirty_cells,
+                alpha_shapes: &mut *alpha_shapes,
+                rules,
+                kratos_owner_house,
+                kratos_creator,
+            };
+            let _ = detonation_anim::bullet_effects(
                 playfield_bounds,
                 playfield_size_height,
-                &mut substrate.entities,
-                &mut *interner,
-                &mut *rng,
-                &mut *warhead_anim_runtime,
-                &mut *houses,
-                map.resolved_terrain.as_ref(),
-                &map.shared_cell_dummy,
+                &mut admission,
                 rules,
                 warhead,
                 detonation.payload.warhead,
@@ -4774,33 +4911,7 @@ fn emit_detonation_anim(
                 crit_active,
                 invoker_house,
                 victim_house,
-            ) {
-                crate::sim::world::damage_consequences::admit_explosion_effect(
-                    object_placement_scope_depth,
-                    &mut *substrate,
-                    &mut *interner,
-                    &mut *terrain_objects,
-                    ore_growth_config,
-                    &mut *ore_growth_state,
-                    session,
-                    &mut *rng,
-                    &mut *native_unique_ids_slot,
-                    &mut *lifecycle_test_events,
-                    &mut *sounds,
-                    &mut *projectiles,
-                    &mut *waves,
-                    &mut *houses,
-                    effect_anims,
-                    &mut map.resolved_terrain,
-                    &map.shared_cell_dummy,
-                    &mut map.overlay_grid,
-                    &mut map.smudge_grid,
-                    &mut *dirty_cells,
-                    &mut *alpha_shapes,
-                    rules,
-                    effect,
-                );
-            }
+            );
         }
     }
 }
@@ -4889,17 +5000,35 @@ pub(crate) fn commit_projectile_detonations_inline(
                     &clustered,
                     warhead,
                 );
+            // Phobos `BulletClass_Logics_NewChecks` (`0x4690D4`): when
+            // `ShakeIsLocal` resolves true and `TacticalClass::CoordsToClient`
+            // reports the detonation outside the current view, the hook
+            // returns `SkipShaking` (`0x469130`). That skips only the axis
+            // pair draws below and still runs the detonation body.
+            let local_shake_visible = !rules.shake_is_local_for(warhead)
+                || world.local_tactical_view.is_none_or(|view| {
+                    let point = crate::util::lepton::absolute_leptons_to_screen(
+                        clustered.impact.x,
+                        clustered.impact.y,
+                        clustered.impact.z,
+                    );
+                    view.contains_world_point(point)
+                });
             // BulletClass::DetonateAtCoord prologue @0x004690B0 reads each
             // axis pair before its special/damage chain (0x004690CE..0x0046912B).
             // The native tests either bound for nonzero, then calls the shared
             // RandomRanged @0x0065C7E0 on g_MainRng @0x00886B88, X before Y.
-            let shake_x = (!trigger_skip && (warhead.shake_x_lo != 0 || warhead.shake_x_hi != 0))
+            let shake_x = (!trigger_skip
+                && local_shake_visible
+                && (warhead.shake_x_lo != 0 || warhead.shake_x_hi != 0))
                 .then(|| {
                     world
                         .main_rng
                         .next_range_i32_inclusive(warhead.shake_x_lo, warhead.shake_x_hi)
                 });
-            let shake_y = (!trigger_skip && (warhead.shake_y_lo != 0 || warhead.shake_y_hi != 0))
+            let shake_y = (!trigger_skip
+                && local_shake_visible
+                && (warhead.shake_y_lo != 0 || warhead.shake_y_hi != 0))
                 .then(|| {
                     world
                         .main_rng
@@ -5200,3 +5329,7 @@ mod building_hit_fire_tests;
 #[cfg(all(test, tests_sim_combat_d_z))]
 #[path = "phobos_bullet_init_tests.rs"]
 mod phobos_bullet_init_tests;
+
+#[cfg(all(test, tests_sim_combat_d_z))]
+#[path = "phobos_warhead_debris_tests.rs"]
+mod phobos_warhead_debris_tests;

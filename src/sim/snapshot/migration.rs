@@ -534,6 +534,32 @@ pub(super) const SKIP_TARGET_CHANGE_RESET_SEQUENCE_FIELD: (&str, &[&str]) = (
 // and its zero tag reads as `None`, an anim with no firing-anim tracking.
 const PHOBOS_FIRING_ANIM: u32 = 0xF102_E7F2;
 pub(super) const ANIM_FIRING_ANIM_FIELD: (&str, &[&str]) = ("AnimObject", &["firing_anim"]);
+
+// The warhead-animation writer stores Phobos'
+// `TechnoExt::WHAnimRemainingCreationInterval` on each saved Techno and the
+// per-warhead-type `WarheadTypeExt::RemainingAnimCreationInterval` map on the
+// simulation. Every earlier writer lacked both; four zero bytes decode as the
+// constructor count 0 and an empty map as every warhead's count 0.
+const PHOBOS_WARHEAD_ANIM: u32 = 0xF090_57D6;
+pub(super) const SELDOM_WARHEAD_ANIM_INTERVAL_FIELD: (&str, &[&str]) =
+    ("Seldom", &["wh_anim_remaining_creation_interval"]);
+pub(super) const WARHEAD_ANIM_RUNTIME_FIELD: (&str, &[&str]) =
+    ("Simulation", &["warhead_anim_runtime"]);
+
+// The Kratos anim-damage writer stores Kratos `AnimStatus` on every saved
+// anim: the damage cooldown clock, whether its initial start happened, the
+// creating Techno and whether that creator died. Every earlier writer lacked
+// all four; an unstarted clock and false/None reads as a new anim's state.
+const KRATOS_ANIM_DAMAGE: u32 = 0xF6CB_DF0F;
+pub(super) const ANIM_KRATOS_DAMAGE_FIELDS: (&str, &[&str]) = (
+    "AnimObject",
+    &[
+        "kratos_damage_timer",
+        "kratos_damage_timer_started",
+        "kratos_creator",
+        "kratos_creator_dead",
+    ],
+);
 const BEFORE_CLASSIFIED_CAMEOS: &[(&str, &str)] = &[
     CAMEO_CLASS,
     SCOPED_CAMEO,
@@ -656,7 +682,7 @@ pub fn supports(header: &GameSnapshotHeader) -> bool {
         && previous_layout(header.layout).is_some()
         && header.compatibility().matches_build()
         && SNAPSHOT_ENVELOPE_VERSION == MIGRATION_ENVELOPE_VERSION
-        && snapshot_layout() == PHOBOS_FIRING_ANIM
+        && snapshot_layout() == KRATOS_ANIM_DAMAGE
 }
 
 pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
@@ -2692,7 +2718,9 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
         | PHOBOS_TERRAIN_RADAR_COLOR
         | VERA_TEAM_COMMAND
         | PHOBOS_DROP_POD
-        | PHOBOS_WEAPON_FIRING => &[],
+        | PHOBOS_WEAPON_FIRING
+        | PHOBOS_FIRING_ANIM
+        | PHOBOS_WARHEAD_ANIM => &[],
         _ => return None,
     };
     // The PipScale writer already has the spawner and weed-storage fields;
@@ -2894,6 +2922,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             | VERA_TEAM_COMMAND
             | PHOBOS_DROP_POD
             | PHOBOS_WEAPON_FIRING
+            | PHOBOS_FIRING_ANIM
+            | PHOBOS_WARHEAD_ANIM
             | PLAN_ORDERS
     ) {
         &[]
@@ -2911,13 +2941,29 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
         ]
     };
     let always_absent_fields: &'static [(&'static str, &'static [&'static str])] =
-        if source == PHOBOS_WEAPON_FIRING {
-            &[ANIM_FIRING_ANIM_FIELD]
+        if source == PHOBOS_WARHEAD_ANIM {
+            &[ANIM_KRATOS_DAMAGE_FIELDS]
+        } else if source == PHOBOS_FIRING_ANIM {
+            &[
+                SELDOM_WARHEAD_ANIM_INTERVAL_FIELD,
+                WARHEAD_ANIM_RUNTIME_FIELD,
+                ANIM_KRATOS_DAMAGE_FIELDS,
+            ]
+        } else if source == PHOBOS_WEAPON_FIRING {
+            &[
+                ANIM_FIRING_ANIM_FIELD,
+                SELDOM_WARHEAD_ANIM_INTERVAL_FIELD,
+                WARHEAD_ANIM_RUNTIME_FIELD,
+                ANIM_KRATOS_DAMAGE_FIELDS,
+            ]
         } else if source == PHOBOS_DROP_POD {
             &[
                 CHARGE_TURRET_TIMER_FIELD,
                 SKIP_TARGET_CHANGE_RESET_SEQUENCE_FIELD,
                 ANIM_FIRING_ANIM_FIELD,
+                SELDOM_WARHEAD_ANIM_INTERVAL_FIELD,
+                WARHEAD_ANIM_RUNTIME_FIELD,
+                ANIM_KRATOS_DAMAGE_FIELDS,
             ]
         } else if source == VERA_TEAM_COMMAND {
             &[
@@ -2926,6 +2972,9 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 CHARGE_TURRET_TIMER_FIELD,
                 SKIP_TARGET_CHANGE_RESET_SEQUENCE_FIELD,
                 ANIM_FIRING_ANIM_FIELD,
+                SELDOM_WARHEAD_ANIM_INTERVAL_FIELD,
+                WARHEAD_ANIM_RUNTIME_FIELD,
+                ANIM_KRATOS_DAMAGE_FIELDS,
             ]
         } else if source == PHOBOS_TERRAIN_RADAR_COLOR {
             &[
@@ -2935,6 +2984,9 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 CHARGE_TURRET_TIMER_FIELD,
                 SKIP_TARGET_CHANGE_RESET_SEQUENCE_FIELD,
                 ANIM_FIRING_ANIM_FIELD,
+                SELDOM_WARHEAD_ANIM_INTERVAL_FIELD,
+                WARHEAD_ANIM_RUNTIME_FIELD,
+                ANIM_KRATOS_DAMAGE_FIELDS,
             ]
         } else if source == MODULE_ATTACH_ROUTINES {
             &[
@@ -2948,6 +3000,9 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 CHARGE_TURRET_TIMER_FIELD,
                 SKIP_TARGET_CHANGE_RESET_SEQUENCE_FIELD,
                 ANIM_FIRING_ANIM_FIELD,
+                SELDOM_WARHEAD_ANIM_INTERVAL_FIELD,
+                WARHEAD_ANIM_RUNTIME_FIELD,
+                ANIM_KRATOS_DAMAGE_FIELDS,
             ]
         } else if source == OVERLAY_IDS_ABOVE_A_BYTE {
             &[
@@ -2962,6 +3017,9 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 CHARGE_TURRET_TIMER_FIELD,
                 SKIP_TARGET_CHANGE_RESET_SEQUENCE_FIELD,
                 ANIM_FIRING_ANIM_FIELD,
+                SELDOM_WARHEAD_ANIM_INTERVAL_FIELD,
+                WARHEAD_ANIM_RUNTIME_FIELD,
+                ANIM_KRATOS_DAMAGE_FIELDS,
             ]
         } else if source == PHOBOS_FACTORY_RESTRICTIONS {
             &[
@@ -2977,6 +3035,9 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 CHARGE_TURRET_TIMER_FIELD,
                 SKIP_TARGET_CHANGE_RESET_SEQUENCE_FIELD,
                 ANIM_FIRING_ANIM_FIELD,
+                SELDOM_WARHEAD_ANIM_INTERVAL_FIELD,
+                WARHEAD_ANIM_RUNTIME_FIELD,
+                ANIM_KRATOS_DAMAGE_FIELDS,
             ]
         } else if source == PHOBOS_TERRAIN_OBJECTS {
             &[
@@ -2996,6 +3057,9 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 CHARGE_TURRET_TIMER_FIELD,
                 SKIP_TARGET_CHANGE_RESET_SEQUENCE_FIELD,
                 ANIM_FIRING_ANIM_FIELD,
+                SELDOM_WARHEAD_ANIM_INTERVAL_FIELD,
+                WARHEAD_ANIM_RUNTIME_FIELD,
+                ANIM_KRATOS_DAMAGE_FIELDS,
             ]
         } else if matches!(source, PLAN_ORDERS | PHOBOS_CHRONO_TELEPORT) {
             &[
@@ -3018,6 +3082,9 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 CHARGE_TURRET_TIMER_FIELD,
                 SKIP_TARGET_CHANGE_RESET_SEQUENCE_FIELD,
                 ANIM_FIRING_ANIM_FIELD,
+                SELDOM_WARHEAD_ANIM_INTERVAL_FIELD,
+                WARHEAD_ANIM_RUNTIME_FIELD,
+                ANIM_KRATOS_DAMAGE_FIELDS,
             ]
         } else if source == PHOBOS_TERRAIN_ANIMATION {
             &[
@@ -3041,6 +3108,9 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 CHARGE_TURRET_TIMER_FIELD,
                 SKIP_TARGET_CHANGE_RESET_SEQUENCE_FIELD,
                 ANIM_FIRING_ANIM_FIELD,
+                SELDOM_WARHEAD_ANIM_INTERVAL_FIELD,
+                WARHEAD_ANIM_RUNTIME_FIELD,
+                ANIM_KRATOS_DAMAGE_FIELDS,
             ]
         } else if source == PHOBOS_GRINDING_EXTRAS {
             &[
@@ -3066,6 +3136,9 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 CHARGE_TURRET_TIMER_FIELD,
                 SKIP_TARGET_CHANGE_RESET_SEQUENCE_FIELD,
                 ANIM_FIRING_ANIM_FIELD,
+                SELDOM_WARHEAD_ANIM_INTERVAL_FIELD,
+                WARHEAD_ANIM_RUNTIME_FIELD,
+                ANIM_KRATOS_DAMAGE_FIELDS,
             ]
         } else if matches!(source, AI_BUILDING_QUEUE | CLASSIFIED_CAMEOS) {
             &[
@@ -3092,6 +3165,9 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 CHARGE_TURRET_TIMER_FIELD,
                 SKIP_TARGET_CHANGE_RESET_SEQUENCE_FIELD,
                 ANIM_FIRING_ANIM_FIELD,
+                SELDOM_WARHEAD_ANIM_INTERVAL_FIELD,
+                WARHEAD_ANIM_RUNTIME_FIELD,
+                ANIM_KRATOS_DAMAGE_FIELDS,
             ]
         } else {
             &[
@@ -3119,6 +3195,9 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 CHARGE_TURRET_TIMER_FIELD,
                 SKIP_TARGET_CHANGE_RESET_SEQUENCE_FIELD,
                 ANIM_FIRING_ANIM_FIELD,
+                SELDOM_WARHEAD_ANIM_INTERVAL_FIELD,
+                WARHEAD_ANIM_RUNTIME_FIELD,
+                ANIM_KRATOS_DAMAGE_FIELDS,
             ]
         };
     Some(save_codec::PreviousLayout {
@@ -3135,8 +3214,15 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 "terrain_object_minimap_color",
                 NONE_OPTION,
             ),
+            ("AnimObject", "kratos_damage_timer", UNSTARTED_TIMER),
             ("Seldom", "auto_death_timer", UNSTARTED_TIMER),
             ("Seldom", "passenger_deletion_timer", UNSTARTED_TIMER),
+            (
+                "Seldom",
+                "wh_anim_remaining_creation_interval",
+                &[0, 0, 0, 0],
+            ),
+            ("Simulation", "warhead_anim_runtime", EMPTY_MAP),
             ("TurretSelection", "charge_turret_timer", UNSTARTED_TIMER),
             (
                 "InfantryMissionLeaf",
@@ -3243,7 +3329,9 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             | PHOBOS_TERRAIN_RADAR_COLOR
             | VERA_TEAM_COMMAND
             | PHOBOS_DROP_POD
-            | PHOBOS_WEAPON_FIRING => &[],
+            | PHOBOS_WEAPON_FIRING
+            | PHOBOS_FIRING_ANIM
+            | PHOBOS_WARHEAD_ANIM => &[],
             _ => &[(
                 "GameEntity",
                 &[
@@ -3325,7 +3413,9 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             | PHOBOS_TERRAIN_RADAR_COLOR
             | VERA_TEAM_COMMAND
             | PHOBOS_DROP_POD
-            | PHOBOS_WEAPON_FIRING => &[],
+            | PHOBOS_WEAPON_FIRING
+            | PHOBOS_FIRING_ANIM
+            | PHOBOS_WARHEAD_ANIM => &[],
             _ => &[
                 ("WeaponSlot", "BunkerAir"),
                 ADAPTIVE_PROFILE,
@@ -3359,7 +3449,7 @@ pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
     crate::sim::game_entity::clear_legacy_miner_decode();
     crate::sim::game_entity::clear_legacy_slave_manager_decode();
     let target = snapshot_layout();
-    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || target != PHOBOS_FIRING_ANIM {
+    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || target != KRATOS_ANIM_DAMAGE {
         return Err(MigrationError::UnsupportedTarget(target));
     }
 
@@ -3496,7 +3586,7 @@ pub fn migrate_named(mut bytes: Vec<u8>, description: &str) -> Result<Vec<u8>, M
         let preamble = GameSnapshot::read_preamble(&bytes)?;
         GameSnapshot::validate_version(preamble.envelope_version)?;
         if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-            || snapshot_layout() != PHOBOS_FIRING_ANIM
+            || snapshot_layout() != KRATOS_ANIM_DAMAGE
         {
             return Err(MigrationError::UnsupportedTarget(snapshot_layout()));
         }
@@ -3576,6 +3666,9 @@ mod tests {
                 CHARGE_TURRET_TIMER_FIELD,
                 SKIP_TARGET_CHANGE_RESET_SEQUENCE_FIELD,
                 ANIM_FIRING_ANIM_FIELD,
+                SELDOM_WARHEAD_ANIM_INTERVAL_FIELD,
+                WARHEAD_ANIM_RUNTIME_FIELD,
+                ANIM_KRATOS_DAMAGE_FIELDS,
             ])
             .collect()
     }
@@ -3681,12 +3774,42 @@ mod tests {
 
     #[test]
     fn the_current_writer_layout_is_the_audited_migration_target() {
-        assert_eq!(snapshot_layout(), PHOBOS_FIRING_ANIM);
+        assert_eq!(snapshot_layout(), KRATOS_ANIM_DAMAGE);
+        let warhead_anim = previous_layout(PHOBOS_WARHEAD_ANIM).expect("the warhead-anim writer");
+        assert!(warhead_anim.absent_fields.is_empty());
+        assert!(warhead_anim.common_absent_fields.is_empty());
+        assert_eq!(
+            warhead_anim.always_absent_fields,
+            [ANIM_KRATOS_DAMAGE_FIELDS]
+        );
+        assert!(warhead_anim.removed_fields.is_empty());
+        assert!(warhead_anim.absent_variants.is_empty());
+        let firing_anim = previous_layout(PHOBOS_FIRING_ANIM).expect("the firing-anim writer");
+        assert!(firing_anim.absent_fields.is_empty());
+        assert!(firing_anim.common_absent_fields.is_empty());
+        assert_eq!(
+            firing_anim.always_absent_fields,
+            [
+                SELDOM_WARHEAD_ANIM_INTERVAL_FIELD,
+                WARHEAD_ANIM_RUNTIME_FIELD,
+                ANIM_KRATOS_DAMAGE_FIELDS,
+            ]
+        );
+        assert!(firing_anim.removed_fields.is_empty());
+        assert!(firing_anim.absent_variants.is_empty());
         let weapon_firing =
             previous_layout(PHOBOS_WEAPON_FIRING).expect("the weapon-firing writer");
         assert!(weapon_firing.absent_fields.is_empty());
         assert!(weapon_firing.common_absent_fields.is_empty());
-        assert_eq!(weapon_firing.always_absent_fields, [ANIM_FIRING_ANIM_FIELD]);
+        assert_eq!(
+            weapon_firing.always_absent_fields,
+            [
+                ANIM_FIRING_ANIM_FIELD,
+                SELDOM_WARHEAD_ANIM_INTERVAL_FIELD,
+                WARHEAD_ANIM_RUNTIME_FIELD,
+                ANIM_KRATOS_DAMAGE_FIELDS,
+            ]
+        );
         assert!(weapon_firing.removed_fields.is_empty());
         assert!(weapon_firing.absent_variants.is_empty());
         let drop_pod = previous_layout(PHOBOS_DROP_POD).expect("the drop-pod writer");
@@ -3698,6 +3821,9 @@ mod tests {
                 CHARGE_TURRET_TIMER_FIELD,
                 SKIP_TARGET_CHANGE_RESET_SEQUENCE_FIELD,
                 ANIM_FIRING_ANIM_FIELD,
+                SELDOM_WARHEAD_ANIM_INTERVAL_FIELD,
+                WARHEAD_ANIM_RUNTIME_FIELD,
+                ANIM_KRATOS_DAMAGE_FIELDS,
             ]
         );
         assert!(drop_pod.removed_fields.is_empty());
@@ -3713,6 +3839,9 @@ mod tests {
                 CHARGE_TURRET_TIMER_FIELD,
                 SKIP_TARGET_CHANGE_RESET_SEQUENCE_FIELD,
                 ANIM_FIRING_ANIM_FIELD,
+                SELDOM_WARHEAD_ANIM_INTERVAL_FIELD,
+                WARHEAD_ANIM_RUNTIME_FIELD,
+                ANIM_KRATOS_DAMAGE_FIELDS,
             ]
         );
         assert!(team_command.removed_fields.is_empty());
@@ -3730,6 +3859,9 @@ mod tests {
                 CHARGE_TURRET_TIMER_FIELD,
                 SKIP_TARGET_CHANGE_RESET_SEQUENCE_FIELD,
                 ANIM_FIRING_ANIM_FIELD,
+                SELDOM_WARHEAD_ANIM_INTERVAL_FIELD,
+                WARHEAD_ANIM_RUNTIME_FIELD,
+                ANIM_KRATOS_DAMAGE_FIELDS,
             ]
         );
         assert!(radar_color.removed_fields.is_empty());
@@ -3751,6 +3883,9 @@ mod tests {
                 CHARGE_TURRET_TIMER_FIELD,
                 SKIP_TARGET_CHANGE_RESET_SEQUENCE_FIELD,
                 ANIM_FIRING_ANIM_FIELD,
+                SELDOM_WARHEAD_ANIM_INTERVAL_FIELD,
+                WARHEAD_ANIM_RUNTIME_FIELD,
+                ANIM_KRATOS_DAMAGE_FIELDS,
             ]
         );
         assert!(attach_routines.removed_fields.is_empty());
@@ -3795,6 +3930,9 @@ mod tests {
                 CHARGE_TURRET_TIMER_FIELD,
                 SKIP_TARGET_CHANGE_RESET_SEQUENCE_FIELD,
                 ANIM_FIRING_ANIM_FIELD,
+                SELDOM_WARHEAD_ANIM_INTERVAL_FIELD,
+                WARHEAD_ANIM_RUNTIME_FIELD,
+                ANIM_KRATOS_DAMAGE_FIELDS,
             ]
         );
         assert!(terrain_objects.removed_fields.is_empty());
@@ -3823,6 +3961,9 @@ mod tests {
                 CHARGE_TURRET_TIMER_FIELD,
                 SKIP_TARGET_CHANGE_RESET_SEQUENCE_FIELD,
                 ANIM_FIRING_ANIM_FIELD,
+                SELDOM_WARHEAD_ANIM_INTERVAL_FIELD,
+                WARHEAD_ANIM_RUNTIME_FIELD,
+                ANIM_KRATOS_DAMAGE_FIELDS,
             ]
         );
         assert!(restrictions.removed_fields.is_empty());
@@ -3845,6 +3986,9 @@ mod tests {
                 CHARGE_TURRET_TIMER_FIELD,
                 SKIP_TARGET_CHANGE_RESET_SEQUENCE_FIELD,
                 ANIM_FIRING_ANIM_FIELD,
+                SELDOM_WARHEAD_ANIM_INTERVAL_FIELD,
+                WARHEAD_ANIM_RUNTIME_FIELD,
+                ANIM_KRATOS_DAMAGE_FIELDS,
             ]
         );
         assert!(wide_overlays.removed_fields.is_empty());
@@ -3877,7 +4021,7 @@ mod tests {
             migrate(&mut bytes).unwrap();
             assert_eq!(
                 GameSnapshot::read_header(&bytes).unwrap().layout,
-                PHOBOS_FIRING_ANIM
+                KRATOS_ANIM_DAMAGE
             );
             GameSnapshot::load_with_resources(&bytes).unwrap();
         });
@@ -3908,7 +4052,7 @@ mod tests {
             migrate(&mut bytes).unwrap();
             assert_eq!(
                 GameSnapshot::read_header(&bytes).unwrap().layout,
-                PHOBOS_FIRING_ANIM
+                KRATOS_ANIM_DAMAGE
             );
             GameSnapshot::load_with_resources(&bytes).unwrap();
         });
@@ -4001,7 +4145,7 @@ mod tests {
             migrate(&mut bytes).unwrap();
             assert_eq!(
                 GameSnapshot::read_header(&bytes).unwrap().layout,
-                PHOBOS_FIRING_ANIM
+                KRATOS_ANIM_DAMAGE
             );
             // This writer's overlay high byte and terrain radar defaults sit
             // inside the converted world, so the body grows by their bytes;
@@ -4072,13 +4216,14 @@ mod tests {
             migrate(&mut bytes).unwrap();
             assert_eq!(
                 GameSnapshot::read_header(&bytes).unwrap().layout,
-                PHOBOS_FIRING_ANIM
+                KRATOS_ANIM_DAMAGE
             );
-            // Eight bytes of empty attached-routine map, plus the radar color's four
+            // Eight bytes of empty attached-routine map, eight bytes of empty
+            // warhead-animation runtime map, plus the radar color's four
             // Option fields over this fixture's saved terrain types and cells, plus
             // the twelve absent Option fields of a saved processed type's DropPod
             // overrides.
-            assert_eq!(bytes.len(), original_len + EMPTY_MAP.len() + 9 + 12);
+            assert_eq!(bytes.len(), original_len + 2 * EMPTY_MAP.len() + 9 + 12);
             GameSnapshot::load_with_resources(&bytes).unwrap();
         });
     }
@@ -4106,7 +4251,7 @@ mod tests {
         let converted = migrate_named(source, "converted").unwrap();
         assert_eq!(
             GameSnapshot::read_header(&converted).unwrap().layout,
-            PHOBOS_FIRING_ANIM
+            KRATOS_ANIM_DAMAGE
         );
     }
 
@@ -4183,7 +4328,7 @@ mod tests {
             .to_vec();
             migrate(&mut bytes).unwrap();
             let header = GameSnapshot::read_header(&bytes).unwrap();
-            assert_eq!(header.layout, PHOBOS_FIRING_ANIM);
+            assert_eq!(header.layout, KRATOS_ANIM_DAMAGE);
             GameSnapshot::load_with_resources(&bytes).unwrap();
         });
     }
@@ -4286,7 +4431,7 @@ mod tests {
             migrate(&mut current).unwrap();
             assert_eq!(
                 GameSnapshot::read_preamble(&current).unwrap().layout,
-                PHOBOS_FIRING_ANIM
+                KRATOS_ANIM_DAMAGE
             );
             let _: GameSnapshot = save_codec::deserialize(&current).unwrap();
             GameSnapshot::load_with_resources(&current).unwrap();
@@ -5663,7 +5808,7 @@ mod tests {
             let mut updated = original.to_vec();
             migrate(&mut updated).unwrap();
             let migrated = GameSnapshot::read_preamble(&updated).unwrap();
-            assert_eq!(migrated.layout, PHOBOS_FIRING_ANIM);
+            assert_eq!(migrated.layout, KRATOS_ANIM_DAMAGE);
             GameSnapshot::load_with_resources(&updated).unwrap();
         });
     }
@@ -5755,7 +5900,7 @@ mod tests {
         let error = migrate(&mut bytes).unwrap_err();
         assert_eq!(bytes, original);
         if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-            || snapshot_layout() != PHOBOS_FIRING_ANIM
+            || snapshot_layout() != KRATOS_ANIM_DAMAGE
         {
             assert!(matches!(error, MigrationError::UnsupportedTarget(_)));
             return;
@@ -6045,7 +6190,7 @@ mod tests {
             migrate(&mut bytes).unwrap();
             assert_eq!(
                 GameSnapshot::read_header(&bytes).unwrap().layout,
-                PHOBOS_FIRING_ANIM
+                KRATOS_ANIM_DAMAGE
             );
             GameSnapshot::load_with_resources(&bytes).unwrap();
         });
@@ -6074,8 +6219,8 @@ mod tests {
         let current = save_codec::serialize(&entity).unwrap();
         assert_eq!(
             current.len(),
-            old.len() + 8 + 1,
-            "the two new entity fields add their wire bytes"
+            old.len() + 8 + 1 + 4,
+            "the two new entity fields and the warhead interval counter add their wire bytes"
         );
 
         let mut missing = Vec::new();
@@ -6112,7 +6257,7 @@ mod tests {
             migrate(&mut bytes).unwrap();
             assert_eq!(
                 GameSnapshot::read_header(&bytes).unwrap().layout,
-                PHOBOS_FIRING_ANIM
+                KRATOS_ANIM_DAMAGE
             );
             GameSnapshot::load_with_resources(&bytes).unwrap();
         });
@@ -6128,7 +6273,7 @@ mod tests {
             migrate(&mut bytes).unwrap();
             assert_eq!(
                 GameSnapshot::read_header(&bytes).unwrap().layout,
-                PHOBOS_FIRING_ANIM
+                KRATOS_ANIM_DAMAGE
             );
             GameSnapshot::load_with_resources(&bytes).unwrap();
         });
@@ -6183,7 +6328,7 @@ mod tests {
     fn firing_anim_tracking_survives_a_current_writer_save_round_trip() {
         crate::test_fixture::on_game_stack(|| {
             let bytes = crate::test_fixture::bytes(
-                "tools/save_compatibility/fixtures/phobos-firing-anim.sav",
+                "tools/save_compatibility/fixtures/kratos-anim-damage.sav",
             )
             .to_vec();
             let mut snapshot = GameSnapshot::load_with_resources(&bytes).unwrap();
@@ -6241,6 +6386,100 @@ mod tests {
                 .expect("the saved anim survives the round trip")
                 .firing_anim_state_for_test();
             assert_eq!(restored, expected);
+        });
+    }
+
+    #[test]
+    fn warhead_anim_counters_resume_with_zeroes_from_an_older_writer() {
+        crate::test_fixture::on_game_stack(|| {
+            let stored = crate::test_fixture::bytes(
+                "tools/save_compatibility/fixtures/brutal-queues-a4464d4c8.sav",
+            );
+            let mut converted = super::super::storage::decode(stored).unwrap();
+            migrate(&mut converted).unwrap();
+            assert_eq!(
+                GameSnapshot::read_preamble(&converted).unwrap().layout,
+                KRATOS_ANIM_DAMAGE
+            );
+            let snapshot: GameSnapshot = save_codec::deserialize(&converted).unwrap();
+            let mut objects = 0;
+            for (id, entity) in snapshot.sim.entities().iter_sorted() {
+                assert_eq!(
+                    entity.warhead_anim_interval_remaining_for_test(),
+                    0,
+                    "old object {id} resumes with an idle shared interval counter"
+                );
+                objects += 1;
+            }
+            assert!(objects > 0, "the converted world holds its saved objects");
+            assert!(
+                snapshot
+                    .sim
+                    .warhead_anim_runtime_for_test()
+                    .is_empty_for_test(),
+                "every old warhead type resumes with count 0"
+            );
+        });
+    }
+
+    #[test]
+    fn warhead_anim_counters_survive_a_current_writer_save_round_trip() {
+        crate::test_fixture::on_game_stack(|| {
+            let bytes = crate::test_fixture::bytes(
+                "tools/save_compatibility/fixtures/kratos-anim-damage.sav",
+            )
+            .to_vec();
+            let mut snapshot = GameSnapshot::load_with_resources(&bytes).unwrap();
+            let entity_id = 9002;
+            snapshot.sim.entities_mut_for_test().insert(
+                crate::sim::game_entity::GameEntity::test_default(
+                    entity_id,
+                    "APC",
+                    "Americans",
+                    5,
+                    5,
+                ),
+            );
+            let warhead = snapshot.sim.interner_mut_for_test().intern("WH");
+            assert!(
+                snapshot
+                    .sim
+                    .warhead_anim_runtime_mut_for_test()
+                    .interval_allows(warhead, 2)
+            );
+            assert!(
+                snapshot
+                    .sim
+                    .entity_mut_for_test(entity_id)
+                    .unwrap()
+                    .warhead_anim_interval_allows_for_test(3)
+            );
+            let saved = GameSnapshot::save_validated(
+                &snapshot.sim,
+                snapshot.map_hash,
+                snapshot.rules_hash,
+                "warhead-anim round-trip",
+                12345,
+            );
+            let mut reloaded = GameSnapshot::deserialize_admitted(&saved).unwrap();
+            assert_eq!(
+                reloaded
+                    .sim
+                    .warhead_anim_runtime_for_test()
+                    .remaining_for_test(warhead),
+                Some(2),
+                "the per-warhead-type counter survives save/load"
+            );
+            let entity = reloaded.sim.entity_mut_for_test(entity_id).unwrap();
+            assert_eq!(
+                entity.warhead_anim_interval_remaining_for_test(),
+                3,
+                "the Techno's shared counter survives save/load"
+            );
+            assert!(
+                !entity.warhead_anim_interval_allows_for_test(3),
+                "a reloaded Techno still gates its next interval detonation"
+            );
         });
     }
 

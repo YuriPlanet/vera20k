@@ -778,14 +778,11 @@ impl App {
         mut dialog: crate::ui::main_menu_dialogs::OptionsDialogState,
     ) {
         let output = dialog.drain_output();
-        let menu_level_toggled = output.events.iter().any(|event| {
-            matches!(
-                event,
-                crate::ui::main_menu_dialogs::options::LauncherOptionsEvent::Toggled(
-                    crate::ui::main_menu_dialogs::options::LauncherCheckboxId::ShowAllVeraOptions,
-                    _
-                )
-            )
+        let profile_id = output.events.iter().find_map(|event| match event {
+            crate::ui::main_menu_dialogs::options::LauncherOptionsEvent::ProfileSelected(id) => {
+                Some(id.clone())
+            }
+            _ => None,
         });
         let rules_source = crate::app::shell_rules::RulesSource::of(
             state.frontend.chrome.shell_route(),
@@ -813,22 +810,30 @@ impl App {
                 &state.strings,
             ));
             dialog.set_languages(crate::i18n::choices(), crate::i18n::selected_language());
-        }
-        if menu_level_toggled {
-            let plan = crate::app::persistence::play_profiles::menu_plan(
+            dialog.set_profile_choices(crate::app::persistence::play_profiles::profile_choices(
                 state.config.game_config().map(|cfg| cfg.paths.settings_dir()),
                 state.config.active_mod_profile(),
                 &state.settings,
+            ));
+        }
+        if let Some(id) = profile_id {
+            crate::app::persistence::launcher_apply::switch_play_profile(
+                &mut state.platform,
+                &state.config,
+                &mut state.renderer,
+                &mut state.shell_art,
+                &mut state.frontend,
+                &mut state.dialogs,
+                &mut state.shell_layout,
+                &mut state.match_state,
+                &mut state.process_assets,
+                &state.strings,
+                &mut state.audio,
+                &mut state.settings,
+                dialog.pack(),
+                &id,
             );
-            dialog.set_menu_plan(plan);
-            if !crate::ui::main_menu_dialogs::options::shell::launcher_category_visible(
-                dialog.category(),
-                plan,
-            ) {
-                dialog.select_category(crate::ui::main_menu_dialogs::options::Category::LauncherMain);
-            }
-            dialog.shell_close_list();
-            state.platform.window.request_redraw();
+            return;
         }
         match output.result {
             Some(
@@ -3375,7 +3380,7 @@ impl App {
                 );
             }
             SkirmishLeave::SwitchProfile(target_id) => {
-                super::shell_play_profiles::switch_profile_by_id_from_skirmish(
+                let result = super::shell_play_profiles::switch_profile_by_id(
                     &mut state.platform,
                     &state.config,
                     &mut state.renderer,
@@ -3390,6 +3395,14 @@ impl App {
                     &mut state.settings,
                     &target_id,
                 );
+                if let Ok(Some(message)) | Err(message) = result {
+                    state
+                        .frontend
+                        .skirmish_shell_state
+                        .statics_mut()
+                        .hover(&message, Instant::now());
+                    state.platform.window.request_redraw();
+                }
             }
             SkirmishLeave::OpenPlayProfiles => {
                 super::shell_play_profiles::open_play_profiles_page(
