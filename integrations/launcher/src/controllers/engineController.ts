@@ -50,6 +50,7 @@ import {
   saveCampaignMedal,
 } from '../features/campaignMeta';
 import { resolveOnlineGameMode } from '../features/onlineCompat';
+import { countryForSkirmishLaunch, skirmishSidePools } from '../features/skirmishCountries';
 import {
   openEnhancedExitDiagModal,
   openPostMatchModal,
@@ -1174,7 +1175,6 @@ export function createEngineController(deps: EngineControllerDeps) {
     }
     const selectedMap = state.localMaps.find((m) => m.path === sk.mapPath);
     clampSkirmishSeatsToMap(getSkirmishMapWaypoints(selectedMap));
-    const selectableIndices = getSelectableCountries().map((c) => c.index);
     // Older engines only report network rules, which exclude offline settings
     // such as per-factory queues. Leave the optional check unset on those builds.
     const expectedRulesDigest =
@@ -1182,6 +1182,18 @@ export function createEngineController(deps: EngineControllerDeps) {
 
     try {
       await loadMatchDefaults();
+      const selectableIndices = getSelectableCountries().map((c) => c.index);
+      const sidePools = skirmishSidePools(state.engine.liveProbeJson?.countries);
+      const countries: number[] = [];
+      for (const seat of sk.seats) {
+        const country = countryForSkirmishLaunch(seat.sideIndex, sidePools);
+        if (country === null) {
+          const player = seat.isAi ? seat.name : state.user.name;
+          showToast(`${player} · ${tr().countries.RandomSideUnavailable}`, 'warning');
+          return;
+        }
+        countries.push(country);
+      }
       const gameSpeed = rematch?.gameSpeed ?? skirmishSpeed();
       const cheats = rematch?.offlineCheats ?? offlineCheats('skirmish');
       const res = await launchSkirmish({
@@ -1211,10 +1223,10 @@ export function createEngineController(deps: EngineControllerDeps) {
         selectableCountryIndices: selectableIndices,
         expectedVersion: state.engine.liveProbeJson?.version ?? null,
         expectedRulesDigest,
-        seats: sk.seats.map((s) => ({
+        seats: sk.seats.map((s, i) => ({
           name: s.isAi ? s.name : state.user.name,
           isAi: s.isAi,
-          sideIndex: s.sideIndex,
+          sideIndex: countries[i],
           colorIndex: s.colorIndex,
           team: sk.gameMode === 2 ? -1 : s.team,
           start: s.start,

@@ -266,6 +266,9 @@ export const ES_LOCALE: ExtraLocaleBundle = {
     },
     countries: {
       Random: 'Aleatorio',
+      RandomAllies: 'Aliado al azar',
+      RandomSoviets: 'Soviético al azar',
+      RandomSideUnavailable: 'No hay países disponibles para este bando. Elige otro país.',
       America: 'Estados Unidos',
       Korea: 'Corea',
       France: 'Francia',

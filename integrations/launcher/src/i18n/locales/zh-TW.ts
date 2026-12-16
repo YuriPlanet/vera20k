@@ -266,6 +266,9 @@ export const ZH_TW_LOCALE: ExtraLocaleBundle = {
     },
     countries: {
       Random: '隨機',
+      RandomAllies: '隨機盟軍',
+      RandomSoviets: '隨機蘇軍',
+      RandomSideUnavailable: '所選陣營沒有可用的國家。請選擇其他國家。',
       America: '美國',
       Korea: '韓國',
       France: '法國',
