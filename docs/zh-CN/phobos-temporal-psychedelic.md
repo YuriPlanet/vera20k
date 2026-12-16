@@ -33,7 +33,7 @@ Psychedelic.StackingMode=                  ; 可空枚举；未设置继承全�
 
 原版 `TemporalClass::Update`（`0x0071A84E`）会先加入头部武器自身的原始伤害，再以深度 1 对第一个辅助链节点调用 `SumChainDamage`（`0x0071AB10`）。Phobos 在该地址用函数跳转替换为循环，最多处理 50 个辅助链节点；头部武器自身的原始伤害不变。每个辅助节点使用自己的武器和目标：
 
-- `Temporal.ApplyMultiplier`：先乘以该辅助节点所属方当前的火焰（firepower）倍率，再除以目标当前装甲倍率（单位/国家/附加效果/等级装甲，包括 Ares AttachEffect 装甲几率抽签）。装甲助手以 `realHit=false` 调用，因此不会添加 HitAnim 或启动计时器。
+- `Temporal.ApplyMultiplier`：先乘以该辅助节点当前的火力倍率，再除以目标当前装甲倍率（单位/国家/附加效果/等级装甲，包括 Phobos AttachEffect 装甲几率抽签）。装甲助手以 `realHit=false` 调用，因此不会添加 HitAnim 或启动计时器。
 - `Temporal.ApplyVersus`：以距离 0 和目标装甲对应的 `Verses` 条目调用 `MapClass::GetTotalDamage`（`0x00489180`）。目标为步兵时，已部署步兵额外乘以 Phobos 的 `Damage.Deployed`（Ares 拥有键的 Phobos 本地 `Valueable<double>` 副本，默认 1.0），否则趴下步兵乘以原版 `ProneDamage`。
 - 每个弹头的 `Temporal.ApplyVersus` / `Temporal.ApplyMultiplier` 会覆盖全局值；`<default>`、`none` 和 `<none>` 会清除它并恢复继承。`Temporal.ApplyVersus` 先以经过火力倍率缩放的值调用内核，再按 Phobos 的顺序乘上装甲倒数与 `ProneDamage`/`Damage.Deployed` 倍率，每一步整数转换都以原版 `ftol` 截断。
 

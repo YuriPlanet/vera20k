@@ -2024,6 +2024,136 @@ fn phobos_temporal_chain_applies_prone_and_deployed_warhead_damage() {
     );
 }
 
+fn temporal_chain_with_helpers(rules: &RuleSet, helpers: usize) -> i32 {
+    let mut sim = sim(0x7E3);
+    let target = spawn(&mut sim, rules, "HTNK", "Americans", 20, 20);
+    let head = spawn(&mut sim, rules, "CLEG", "Russians", 2, 2);
+    let mut attackers = vec![head];
+    for index in 0..helpers {
+        let rx = 3 + (index % 16) as u16;
+        let ry = 2 + (index / 16) as u16;
+        attackers.push(spawn(&mut sim, rules, "CLEGU", "Allies2", rx, ry));
+    }
+    chain(&mut sim, rules, target, &attackers, 1000);
+    sim.temporal_update_head(
+        head,
+        rules,
+        None,
+        &mut crate::sim::world::FrameEffects::default(),
+    );
+    1000 - link(&sim, head).warp_remaining
+}
+
+#[test]
+fn phobos_temporal_chain_stops_after_fifty_helpers() {
+    let stock = phobos_temporal_rules("", "", "");
+    let phobos = phobos_temporal_rules(
+        "Phobos=yes",
+        "Temporal.ApplyVersus=no\nTemporal.ApplyMultiplier=no",
+        "",
+    );
+    assert_eq!(temporal_chain_with_helpers(&stock, 0), 8);
+    assert_eq!(temporal_chain_with_helpers(&stock, 1), 13);
+    assert_eq!(temporal_chain_with_helpers(&stock, 50), 8 + 50 * 5);
+    assert_eq!(temporal_chain_with_helpers(&phobos, 50), 8 + 50 * 5);
+    assert_eq!(
+        temporal_chain_with_helpers(&stock, 51),
+        8 + 51 * 5,
+        "stock SumChainDamage recurses through 51 helper links"
+    );
+    assert_eq!(
+        temporal_chain_with_helpers(&phobos, 51),
+        8 + 50 * 5,
+        "the Phobos hook handles at most 50 helper links"
+    );
+}
+
+fn temporal_restricted_armor_rules() -> RuleSet {
+    let mut text = RULES.replace("[General]\n", "[General]\nPhobos=yes\n");
+    text = text.replace(
+        "[CombatDamage]\n",
+        "[CombatDamage]\nTemporal.ApplyMultiplier=yes\n",
+    );
+    text = text.replace(
+        "[HTNK]\nStrength=400",
+        "[HTNK]\nArmor=heavy\nAttachEffect.AttachTypes=AE_ARMOR\nStrength=400",
+    );
+    text.push_str(
+        "[AttachEffectTypes]\n0=AE_ARMOR\n\
+         [AE_ARMOR]\nDuration=-1\nArmorMultiplier=0.5\n\
+         ArmorMultiplier.Chance=100%\nArmorMultiplier.Delay=10\n\
+         ArmorMultiplier.HitAnim=WARPAWAY\n",
+    );
+    rules_from(&text, ART)
+}
+
+#[test]
+fn phobos_temporal_armor_read_skips_real_hit_effects() {
+    let rules = temporal_restricted_armor_rules();
+    assert!(rules.phobos());
+    let mut sim = sim(0x7E3);
+    let target = spawn(&mut sim, &rules, "HTNK", "Americans", 20, 20);
+    sim.update_phobos_attach_effects(target, &rules);
+    sim.substrate
+        .entities
+        .get_mut(target)
+        .unwrap()
+        .seldom
+        .crate_multipliers
+        .set_armor_multiplier_for_test(crate::util::native_x87::NativeF64Bits::from_bits(
+            4.0_f64.to_bits(),
+        ));
+    assert_eq!(
+        sim.entities()
+            .get(target)
+            .unwrap()
+            .phobos_attach_effects()
+            .instances()
+            .len(),
+        1
+    );
+    let anims_before = sim.substrate.anims.local_ids().len();
+    let head = spawn(&mut sim, &rules, "CLEG", "Russians", 2, 2);
+    let helper = spawn(&mut sim, &rules, "CLEGU", "Allies2", 3, 2);
+    chain(&mut sim, &rules, target, &[head, helper], 1000);
+    sim.temporal_update_head(
+        head,
+        &rules,
+        None,
+        &mut crate::sim::world::FrameEffects::default(),
+    );
+    assert_eq!(
+        1000 - link(&sim, head).warp_remaining,
+        10,
+        "restricted armor multiplier halves the 5-damage helper hit: 8 + 5 / (4 * 0.5)"
+    );
+    sim.substrate
+        .entities
+        .get_mut(head)
+        .unwrap()
+        .temporal_mut()
+        .link
+        .as_mut()
+        .unwrap()
+        .warp_remaining = 1000;
+    sim.temporal_update_head(
+        head,
+        &rules,
+        None,
+        &mut crate::sim::world::FrameEffects::default(),
+    );
+    assert_eq!(
+        1000 - link(&sim, head).warp_remaining,
+        10,
+        "realHit=false does not start ArmorMultiplier.Delay, so the next read still applies it"
+    );
+    assert_eq!(
+        sim.substrate.anims.local_ids().len(),
+        anims_before,
+        "realHit=false does not spawn ArmorMultiplier.HitAnim"
+    );
+}
+
 /// A flat 32x32 clear map with its playfield, zones and path grid.
 fn arena(seed: u64, rules: &RuleSet) -> (Simulation, crate::sim::pathfinding::PathGrid) {
     let mut sim = sim(seed);

@@ -39,9 +39,9 @@ Phobos replaces `0x0071AB10` with a loop (`LJMP` at that address) that handles
 at most 50 helper links; the head's own raw weapon damage is unchanged. Every
 helper link uses its own weapon and target:
 
-- `Temporal.ApplyMultiplier`: scales the warp damage by the helper owner's
-  current firepower multiplier, then divides it by the target's current armor
-  multiplier (unit/country/AE/rank armor, including Ares AttachEffect armor
+- `Temporal.ApplyMultiplier`: scales the warp damage by the helper's current
+  firepower multiplier, then divides it by the target's current armor
+  multiplier (unit/country/AE/rank armor, including Phobos AttachEffect armor
   chance draws). The armor helper uses `realHit=false`, so no HitAnim or timer
   starts are added.
 - `Temporal.ApplyVersus`: passes the warp damage through

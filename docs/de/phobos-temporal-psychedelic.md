@@ -42,9 +42,9 @@ der Rohschaden der Kopfwaffe bleibt unverändert. Jeder Hilfsknoten nutzt seine
 eigene Waffe und sein Ziel:
 
 - `Temporal.ApplyMultiplier`: multipliziert den Warp-Schaden mit dem aktuellen
-  Feuerkraft-Multiplikator des Besitzerhauses und teilt ihn anschließend durch
+  Feuerkraft-Multiplikator des Hilfsknotens und teilt ihn anschließend durch
   den aktuellen Panzerungsmultiplikator des Ziels (Einheit/Land/AE/Rang,
-  einschließlich Ares-AttachEffect-Panzerungschancen). Der Panzerungshelfer
+  einschließlich Phobos-AttachEffect-Panzerungschancen). Der Panzerungshelfer
   läuft mit `realHit=false`, sodass weder HitAnim noch Timerstart hinzukommen.
 - `Temporal.ApplyVersus`: schickt den Warp-Schaden bei Distanz 0 und dem
   `Verses`-Eintrag der Zielpanzerung durch `MapClass::GetTotalDamage`

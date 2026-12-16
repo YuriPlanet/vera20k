@@ -4609,6 +4609,29 @@ mod tests {
     }
 
     #[test]
+    fn pre_temporal_psychedelic_saves_match_before_the_temporal_digest() {
+        for corridor in [true, false] {
+            let ini = IniFile::from_str(&format!(
+                "[General]\nPhobos=yes\nAStarCorridor={corridor}\n\
+                 [CombatDamage]\nTemporal.ApplyVersus=yes\nTemporal.ApplyMultiplier=yes\n\
+                 Psychedelic.StackingMode=add\n\
+                 [Warheads]\n0=W\n[W]\nPsychedelic=yes\nTemporal.ApplyVersus=no\n\
+                 Temporal.ApplyMultiplier=yes\nPsychedelic.StackingMode=max\n\
+                 Damage.Deployed=2.5\n\
+                 Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n"
+            ));
+            let rules = RuleSet::from_ini(&ini).unwrap();
+            assert!(rules.phobos());
+            let path: Option<&[u8]> = corridor.then_some(b"astar-corridor-v20");
+            let before =
+                rules.config_hash_for_save(path, true, true, true, true, true, true, true, false);
+            assert_ne!(before, rules.simulation_config_hash());
+            assert!(rules.matches_previous_simulation_save(&ini, before));
+            assert!(!rules.matches_previous_simulation_save(&ini, before ^ 1));
+        }
+    }
+
+    #[test]
     fn pre_parasite_settings_saves_match_before_the_parasite_digest() {
         for corridor in [true, false] {
             for kratos in ["", "Kratos=yes\n"] {
