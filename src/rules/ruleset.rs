@@ -1204,6 +1204,8 @@ pub struct RuleSet {
     /// Kratos `[CombatDamage] AllowAIAttackFriendlies=`.
     pub kratos_ai_attack_friendlies:
         crate::rules::kratos_ai_attack_friendlies::KratosAiAttackFriendlies,
+    /// Kratos debris and water-landing switches.
+    pub kratos_debris: crate::rules::kratos_debris::KratosDebrisRules,
     /// Pre-resolved bridge-related warhead names (`[CombatDamage]
     /// IonCannonWarhead=`, `C4Warhead=`, `CrushWarhead=`). Resolution to interned IDs happens
     /// at world init.

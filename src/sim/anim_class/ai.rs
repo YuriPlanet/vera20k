@@ -542,6 +542,13 @@ impl Simulation {
             // a mod's trailer can be unbindable here. It is then not spawned.
             let constructor =
                 effect_anim_constructor(&self.interner, &self.effect_anims, rules, trailer_type);
+            // Kratos hook 0x4242E1 copies the parent anim's Owner onto the
+            // trailer it constructs.
+            let kratos_owner = if rules.kratos() {
+                self.anim(id).and_then(|anim| anim.owner_house)
+            } else {
+                None
+            };
             match spawn_anim_at_world_with_constructor(
                 self.object_placement_scope_depth(),
                 &mut self.substrate,
@@ -567,7 +574,11 @@ impl Simulation {
                 world_coord,
                 constructor,
             ) {
-                Ok(_) => {}
+                Ok(spawned) => {
+                    if let Some(house) = kratos_owner {
+                        self.substrate.set_anim_owner_house(spawned, house);
+                    }
+                }
                 Err(error) => log::warn!("trailer animation not spawned: {error}"),
             }
             let Some(reread) = self.anim(id).map(AnimGates::of) else {
@@ -2425,11 +2436,7 @@ pub(super) fn advance_runtime_boundary(
     }
 
     let reverse = config.reverse || runtime.constructor_reverse;
-    let upper_end = if last_loop {
-        effective_end
-    } else {
-        loop_end
-    };
+    let upper_end = if last_loop { effective_end } else { loop_end };
     // 0x0042470C..0x00424738: Shadow adds the forward LoopEnd-Start boundary
     // even on the final loop. It does not replace the ordinary End test.
     if !(stage >= upper_end

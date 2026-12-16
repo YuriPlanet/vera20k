@@ -804,6 +804,12 @@ pub struct AnimTypeRuntimeConfig {
     /// them as it does `StopSound=`. See docs/en/ts-anim-sounds.md.
     pub bounce_sound: Option<String>,
     pub expire_sound: Option<String>,
+    /// Kratos `[AnimType] WakeAnimOnWater=`: `None` keeps `[General] Wake=`;
+    /// an authored name (including one no AnimType resolves) replaces it.
+    pub kratos_wake_anim_on_water: Option<String>,
+    /// Kratos `[AnimType] ExpireAnimOnWater=`: `None` keeps the stock
+    /// `SplashList=` choice; an authored name replaces it.
+    pub kratos_expire_anim_on_water: Option<String>,
 }
 
 /// Every field folds in declaration order, as the derive did, and the Ares
@@ -906,6 +912,8 @@ impl std::hash::Hash for AnimTypeRuntimeConfig {
             stop_sound,
             bounce_sound,
             expire_sound,
+            kratos_wake_anim_on_water,
+            kratos_expire_anim_on_water,
         } = self;
         art_body_read.hash(state);
         image.hash(state);
@@ -988,6 +996,11 @@ impl std::hash::Hash for AnimTypeRuntimeConfig {
         if bounce_sound.is_some() || expire_sound.is_some() {
             bounce_sound.hash(state);
             expire_sound.hash(state);
+        }
+        if kratos_wake_anim_on_water.is_some() || kratos_expire_anim_on_water.is_some() {
+            b"kratos-water-anims-v1".hash(state);
+            kratos_wake_anim_on_water.hash(state);
+            kratos_expire_anim_on_water.hash(state);
         }
         if *ares_make_infantry_owner != crate::rules::ares_warhead::HouseSelector::Invoker
             || ares_custom_palette.is_some()
@@ -1223,11 +1236,13 @@ pub const fn anim_translucency_source_alpha(draw_bits: u32) -> f32 {
 /// `Weapon=` and `Damage.Delay=` are shared with Ares' AnimType reader, so
 /// they never decide the Kratos switch; a mod that only sets those keeps the
 /// stock/Ares reading and needs `[General] Kratos=yes`.
-const KRATOS_ANIM_ONLY_KEYS: [&str; 4] = [
+const KRATOS_ANIM_ONLY_KEYS: [&str; 6] = [
     "Damage.InitDelay",
     "Damage.KillByCreater",
     "Warhead.PlayAnim",
     "Weapon.AllowDamage",
+    "WakeAnimOnWater",
+    "ExpireAnimOnWater",
 ];
 
 fn anim_section_kratos_only_key(section: &IniSection) -> Option<&'static str> {
@@ -1429,7 +1444,24 @@ fn parse_anim_runtime_config(section: &IniSection) -> AnimTypeRuntimeConfig {
         stop_sound: None,
         bounce_sound: None,
         expire_sound: None,
+        kratos_wake_anim_on_water: crate::rules::kratos_switch::kratos_read(|| {
+            read_kratos_water_anim(section, "WakeAnimOnWater")
+        }),
+        kratos_expire_anim_on_water: crate::rules::kratos_switch::kratos_read(|| {
+            read_kratos_water_anim(section, "ExpireAnimOnWater")
+        }),
     }
+}
+
+/// Kratos `ExpireAnimData::LoadFromINI` replaces the stock water anim only
+/// when `IsNotNone` accepts the value; `none` (and an empty value) falls back.
+/// A non-`none` name that names no AnimType stays `Some` so the landing
+/// spawns nothing instead of falling back.
+fn read_kratos_water_anim(section: &IniSection, key: &str) -> Option<String> {
+    section
+        .read_name(key, 0x80)
+        .filter(|name| !name.eq_ignore_ascii_case("none"))
+        .map(str::to_owned)
 }
 
 /// VERA's bound on an AnimType's or VoxelAnimType's `SpawnCount=`. Each
@@ -1816,6 +1848,8 @@ impl AnimTypeRuntimeConfig {
             || self.is_flaming_guy
             || self.random_rate_logic_frames.is_some()
             || self.random_loop_delay.is_some()
+            || self.kratos_wake_anim_on_water.is_some()
+            || self.kratos_expire_anim_on_water.is_some()
     }
 }
 

@@ -715,7 +715,9 @@ pub(crate) fn presentation_anim_orphaned(
     anims.get(id).is_some_and(|anim| {
         anim.is_presentation()
             && (anim.runtime.inactive
-                || anim.owner_entity.is_some_and(|owner| !entities.is_object_alive(owner)))
+                || anim
+                    .owner_entity
+                    .is_some_and(|owner| !entities.is_object_alive(owner)))
     })
 }
 

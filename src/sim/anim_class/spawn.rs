@@ -2202,6 +2202,67 @@ pub(crate) fn spawn_named_anim<'k>(
     draw_flags: u32,
     z_adjust: i32,
 ) -> bool {
+    spawn_named_anim_with_owner(
+        object_placement_scope_depth,
+        substrate,
+        interner,
+        terrain_objects,
+        ore_growth_config,
+        ore_growth_state,
+        session,
+        rng,
+        native_unique_ids_slot,
+        lifecycle_test_events,
+        sounds,
+        projectiles,
+        waves,
+        resolved_terrain,
+        shared_cell_dummy,
+        overlay_grid,
+        smudge_grid_slot,
+        dirty_cells,
+        alpha_shapes,
+        rules,
+        type_name,
+        coord,
+        delay,
+        draw_flags,
+        z_adjust,
+        None,
+    )
+}
+
+/// [`spawn_named_anim`] plus Kratos' post-constructor `pAnim->Owner = owner`
+/// write (`AnimExtHook.cpp` `0x423CD5`): the water wake and splash take the
+/// landing chunk's owner house when it has one.
+pub(crate) fn spawn_named_anim_with_owner<'k>(
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    rng: &mut crate::sim::rng::SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    alpha_shapes: &mut AlphaShapes,
+    rules: &RuleSet,
+    type_name: impl Into<InternKey<'k>>,
+    coord: AnimWorldCoord,
+    delay: u16,
+    draw_flags: u32,
+    z_adjust: i32,
+    owner_house: Option<crate::sim::intern::InternedId>,
+) -> bool {
     let type_name = type_name.into();
     let type_id = interner.intern_key(type_name);
     let (rx, ry, sub_x, sub_y, z) = coord.to_cell_sub_z();
@@ -2237,7 +2298,12 @@ pub(crate) fn spawn_named_anim<'k>(
         descriptor,
         coord,
     ) {
-        Ok(_) => true,
+        Ok(anim) => {
+            if let Some(house) = owner_house {
+                substrate.set_anim_owner_house(anim, house);
+            }
+            true
+        }
         Err(error) => {
             log::debug!(
                 "anim [{}] did not construct: {error}",

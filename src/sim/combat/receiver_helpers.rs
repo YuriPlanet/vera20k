@@ -70,18 +70,21 @@ pub(super) fn kratos_bullet_anim_identity(
 }
 
 /// Resolve the firing house for a detonation, falling back to the projectile's
-/// retained firer house under Phobos when the firing unit has already expired.
+/// retained firer house when the firing unit has already expired. That
+/// fallback belongs to Phobos and Kratos; both keep the source house on the
+/// bullet and read it when the live object is gone (`Kratos` `0x469A75`).
 pub(super) fn detonation_source_house(
     entities: &EntityStore,
     projectiles: &ProjectileStore,
     detonation: &ProjectileDetonation,
-    phobos: bool,
+    rules: &RuleSet,
 ) -> Option<InternedId> {
+    let retain_firer_house = rules.phobos() || rules.kratos();
     entities
         .get(detonation.source_id)
         .map(|source| source.owner())
         .or_else(|| {
-            phobos.then(|| {
+            retain_firer_house.then(|| {
                 detonation.payload.source_house().or_else(|| {
                     projectiles
                         .get(detonation.projectile_id)

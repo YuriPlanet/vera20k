@@ -12,7 +12,7 @@ VERA20K 正在用 Rust 原生移植 [Kratos PP](https://github.com/ChrisLv-CN/Kr
 ## Kratos 开关
 
 当一局游戏的规则、美术（ART）、模式或地图里含有只有 Kratos 读取器才会读的键时，Kratos 在这局
-游戏中生效（`src/rules/kratos_switch.rs`）。卧倒射击点取自规则、模式和地图覆盖后的最终步兵 Image，其 ART 键随处理后的规则一起保存；专属 AnimType ART 键（`Damage.InitDelay`、`Damage.KillByCreater`、`Warhead.PlayAnim`、`Weapon.AllowDamage`）在规则投影之后安装 ART 注册表时读取，只要 `[General] Kratos=` 和启动设置没有直接决定开关，它们仍可让 Auto 启用；启动规则也会扫描固定的 ART 快照，使联机规则摘要和规则部件在对局安装 ART 注册表前就采用同一答案。开关结果存入规则集，所以存档、回放和联机中的每一方都能从
+游戏中生效（`src/rules/kratos_switch.rs`）。卧倒射击点取自规则、模式和地图覆盖后的最终步兵 Image，其 ART 键随处理后的规则一起保存；专属 AnimType ART 键（`Damage.InitDelay`、`Damage.KillByCreater`、`Warhead.PlayAnim`、`Weapon.AllowDamage`、`WakeAnimOnWater`、`ExpireAnimOnWater`）在规则投影之后安装 ART 注册表时读取，只要 `[General] Kratos=` 和启动设置没有直接决定开关，它们仍可让 Auto 启用；启动规则也会扫描固定的 ART 快照，使联机规则摘要和规则部件在对局安装 ART 注册表前就采用同一答案。开关结果存入规则集，所以存档、回放和联机中的每一方都能从
 同一份文件得到同一答案。判定用的键会写入日志，例如
 `Kratos plays in this game: [GI] PrimaryCrawlingFLH is a Kratos key`，模组作者据此能看出原因。
 
@@ -136,7 +136,7 @@ Weapon.AllowDamage=yes
 
 帧伤害钩子为 `0x424513`（`AnimClass::AI`，返回 `0x42464C`），预更新钩子为 `0x423AC0`，弹跳落地钩子为 `0x423CD5`（水面）和 `0x423E7B`（干地）。实现位于 `src/sim/anim_class/kratos_damage.rs`；每个动画的计时器和创建者状态是持久存档字段，仅在非默认时写入哈希标记。
 
-残差：`0x423CD5` 的 Kratos 自定义落水尾流／水花选择尚未移植，VERA 在 Kratos 伤害后仍使用原版尾流和 `SplashList=` 表现（与 Phobos 同用时因 Phobos 的 `0x423CC7` 钩子跳过 `0x423CD5`，整段落水钩子都不执行）。Kratos 开启时会跳过 Phobos 的子弹弹头多动画路径只创建一个动画，VERA 也是如此。预更新计时器／创建者状态只在动画类型是伤害候选时运行，因此通过 `Next=` 从非候选动画切换成候选动画时，该状态从新类型第一次更新才初始化，而不是从创建时开始。
+残差：与 Phobos 同用时，Phobos 的 `0x423CC7` 钩子会跳过 Kratos 的 `0x423CD5` 落水钩子，因此 Kratos 的自定义落水尾流／水花选择不会生效，VERA 退回原版落水表现（见下方 Phobos 残差）。Kratos 开启时会跳过 Phobos 的子弹弹头多动画路径只创建一个动画，VERA 也是如此。预更新计时器／创建者状态只在动画类型是伤害候选时运行，因此通过 `Next=` 从非候选动画切换成候选动画时，该状态从新类型第一次更新才初始化，而不是从创建时开始。
 
 ## 允许 AI 攻击友军
 
@@ -156,6 +156,53 @@ Kratos 在 `CombatDamageData` 中定义该值（`src/Ext/Common/CommonStatus.h`�
 中读取该键（位于 `kratos_read` 内，因此 Auto 下其存在会启用 Kratos），并在
 `world::techno_ai::allied_target_drop_step` 中跳过丢弃步骤。同一钩子里的 Kratos Stand
 条件尚未移植。
+
+## 碎片落水、动画伤害与 VXL 碎片
+
+Kratos 改变了弹跳动画落到水面时的行为，并用 `Explosion_Damage` 接管落地动画的伤害；它也改变了 VXL 碎片的产生方式。`[CombatDamage]` 的 `AllowDamageIfDebrisHitWater=`、`AllowAnimDamageTakeOverByKratos=`，`[AudioVisual]` 的 `AllowMakeVoxelDebrisByKratos=`，以及 ART 中的 `WakeAnimOnWater=`、`ExpireAnimOnWater=`、`Weapon.AllowDamage=`、`Warhead.PlayAnim=` 都能在 Auto 下启用 Kratos；`Weapon=` 和 `Damage.Delay=` 与 Ares 共用键名，单独出现不会选中 Kratos。
+
+```ini
+[CombatDamage]
+AllowDamageIfDebrisHitWater=yes
+AllowAnimDamageTakeOverByKratos=yes
+
+[AudioVisual]
+AllowMakeVoxelDebrisByKratos=yes
+
+[MET]
+WakeAnimOnWater=WAKE
+ExpireAnimOnWater=SPLASH
+Weapon=MYWEAPON
+Weapon.AllowDamage=no
+Warhead.PlayAnim=no
+```
+
+`AllowDamageIfDebrisHitWater=`（默认 yes）允许落水的动画按 `Explosion_Damage` 的规则造成伤害（默认用动画自身的 `Damage=` 和 `Warhead=`，也可以走下面的 `Weapon=` 路径），伤害来源为落地动画所属阵营，且不带弹头闪光。设为 `no` 时，Kratos 的落水分支仍会选择下方的水面与溅落动画，但不会调用伤害接管。`AllowAnimDamageTakeOverByKratos=`（默认 yes）控制 `Explosion_Damage` 接管：水面分支（`0x423CD5`）只有在它和 `AllowDamageIfDebrisHitWater=` 同时开启时才接管伤害；干燥地面分支（`0x423E7B`）只检查它，开启时接管，关闭时回到原版落地伤害逻辑。关闭任一开关都不影响水面 wake/splash 的生成。开启 Phobos 时，Phobos 的落水钩子先执行（`0x423CC7` 会跳过 Kratos 的 `0x423CD5`），因此这两个 Kratos 落水设置不生效。上游此时由 Phobos 的 `AnimType` 落水键（`ExplodeOnWater=`、`WakeAnim=`、`SplashAnims=`、`SplashAnims.PickRandom=`）接管，但 VERA 目前只移植了 `VoxelAnimType` 上的同名键，尚未移植 Phobos 的 `AnimType`/`AnimClass` 落水路径，所以在 VERA 中同时开启 Phobos 会退回原版落水表现；这是已知残差。
+
+`WakeAnimOnWater=` 和 `ExpireAnimOnWater=` 写在 `[AnimType]` 的 ART 段中。`none` 或空值恢复原版回退（`[General] Wake=` 与 `[CombatDamage] SplashList=` 的对应项），未知动画名不播放动画，也不回退。Kratos 即使对 `IsMeteor=yes` 也会播放水面动画，两个生成的动画都继承落地动画的所属阵营，溅落动画抬高 3 lepton。这两个键仅凭 ART 也能在 Auto 下启用 Kratos。
+
+Kratos 在 `0x469C46`（Phobos 关闭时）为弹头 `AnimList=`/`SplashList=` 选中的动画设置归属：`Owner=` 取弹丸保留的发射阵营；发射单位在引爆时仍存活时，还把该单位记为动画的 `pCreater`。后续落地 `Explosion_Damage` 会把这个仍存活的 `pCreater` 作为攻击者对象传给范围伤害或 `Weapon=` 弹丸（`pCreater` 已死亡时按 Kratos 的 `IsDead` 规则丢弃）；开火者已死亡但弹丸保留了发射阵营时，动画仍保留所属阵营。
+
+`Explosion_Damage` 主要使用 ART 的 `Damage=`、`Warhead=`，并支持 Kratos 的 `Weapon=`、`Weapon.AllowDamage=` 与 `Warhead.PlayAnim=`：
+
+- `Weapon=` 通过 `WeaponTypeClass::Find` 按名称查找**已注册**的武器，不会新建武器类型；找不到武器、缺少 `Warhead=` 或缺少 `Projectile=` 时会记录警告并直接返回，不回退到动画自身的 `Warhead=` 分支。
+- 默认伤害来自动画的 `Damage=`；`Weapon.AllowDamage=yes` 时改用武器的 `Damage=`。初始伤害为 0 且没有启用 `Weapon.AllowDamage=` 时直接返回。武器路径以落地动画的所属阵营为来源，并以仍存活的 `pCreater` 作为攻击者对象，触发一次弹头引爆（`Bright` 取落地闪光与武器 `Bright` 的或），不执行动画自身的范围伤害分支。
+- 没有 `Weapon=` 时，按动画的 `Warhead=` 和伤害执行范围伤害，来源为落地动画所属阵营、仍存活的 `pCreater` 为攻击者对象；水面落地的弹头闪光关闭，干燥地面开启。`Warhead.PlayAnim=yes` 时再按 `SelectDamageAnimation` 选择并生成弹头动画，该动画不带所属阵营。
+
+`AllowMakeVoxelDebrisByKratos=`（默认 yes）让 Kratos 的 `PlayExpandDebirs` 接管单位死亡（`0x702299` 钩子）和弹头爆炸（`0x469D5C` 钩子，仅弹头有 `DebrisTypes=` 时）的 VXL 碎片。碎片总数为两端包含的 `RandomRanged(MinDebris, MaxDebris)`；负的最小值按 0 处理，最大值小于最小值时提升到最小值。`DebrisTypes[i]` 与 `DebrisMaximums[i]` 按较短列表配对：
+
+- 最大值之和不超过总数时，先按每个类型的原始最大值（负值按 0 个生成）生成所有有类型的碎片，余量为 `总数 - 原始最大值之和`，从 `[General] MetallicDebris=` 中均匀抽取，生成金属动画并归属死亡或开火阵营；因此负上限会增大金属余量；
+- 最大值之和大于总数时，每次按 `DebrisMaximums[i]` 作为权重（非正值按权重 1）抽取类型；某个索引第一次被抽中时无条件生成一个该类型碎片，即使其上限为 0 或负数；之后最多生成到该类型的原始上限，达到上限后的抽取重试同一轮。
+
+单位钩子会带着同一份总数回到原版的 SHP 碎片分支，因此带 `DebrisAnims=` 的类型仍会播放这些动画。弹头路径仅在 Phobos 关闭且 `DebrisTypes=` 非空时接管，否则走 Phobos 或原版分支。开启 Phobos 时，其 `0x469D1A` 弹头钩子会跳过包含 Kratos `0x469D5C` 钩子的原版代码块；单位死亡仍由 Kratos 在共享的 `0x702299` 钩子处接管（位于 Phobos 的运输载具跳过之后）。源码：
+[AnimExtHook.cpp](https://github.com/ra2diy/KratosPP/blob/v0.2.4/src/Hooks/AnimExtHook.cpp)、
+[AnimStatus.cpp](https://github.com/ra2diy/KratosPP/blob/v0.2.4/src/Ext/AnimType/AnimStatus.cpp)、
+[AnimDamageData.h](https://github.com/ra2diy/KratosPP/blob/v0.2.4/src/Ext/AnimType/AnimDamageData.h)、
+[ExpandAnimsManager.cpp](https://github.com/ra2diy/KratosPP/blob/v0.2.4/src/Ext/Common/ExpandAnimsManager.cpp)、
+[TechnoExtHook.cpp](https://github.com/ra2diy/KratosPP/blob/v0.2.4/src/Hooks/TechnoExtHook.cpp) 与
+[BulletExtHook.cpp](https://github.com/ra2diy/KratosPP/blob/v0.2.4/src/Hooks/BulletExtHook.cpp)。
+
+未移植项：Kratos 的 SHP 碎片归属钩子（`0x7024B0`、`0x70256C`、`0x469EB4`）尚未接入，因此原版 SHP 碎片不带所属阵营。已接入的动画归属钩子包括 `0x423991`（BounceAnim）、`0x423E75`（ExpireAnim）、`0x423F8C`（Spawns）、`0x4242E1`（TrailerAnim）与 `0x469C46`（弹头动画的 Owner 与 `pCreater`）。若某个畸形列表的正上限之和不足以凑满总数，重试会在有限次数后停止，而不会无限循环；负上限造成的金属余量溢出也有有限上限。
 
 ## 原作者与项目
 
@@ -184,6 +231,12 @@ VERA20K 的 GPLv3 组合作品保留该许可证。
   `src/Ext/Helper/Status.cpp`、`src/Hooks/AnimExtHook.cpp` 与 `src/Hooks/BulletExtHook.cpp`。
 - 允许 AI 攻击友军（`AllowAIAttackFriendlies`）— **双杀步枪（ChrisLv_CN）**，
   `src/Ext/Common/CommonStatus.h` 与 `src/Hooks/StandExtHook.cpp`。
+- 碎片落水、动画伤害与 VXL 碎片（`AllowDamageIfDebrisHitWater`、`AllowAnimDamageTakeOverByKratos`、
+  `WakeAnimOnWater`、`ExpireAnimOnWater`、`Weapon.AllowDamage`、`Warhead.PlayAnim`、
+  `AllowMakeVoxelDebrisByKratos`）— **双杀步枪（ChrisLv_CN）**，
+  `src/Hooks/AnimExtHook.cpp`、`src/Ext/AnimType/AnimStatus.cpp`、`src/Ext/AnimType/AnimDamageData.h`、
+  `src/Hooks/TechnoExtHook.cpp`、`src/Hooks/BulletExtHook.cpp`
+  与 `src/Ext/Common/ExpandAnimsManager.cpp`。
 
 ## VERA20K 移植署名
 
@@ -191,7 +244,10 @@ VERA20K 的 GPLv3 组合作品保留该许可证。
 标注每个链条对应的合并 PR 作者：
 
 - **1372704087** — Kratos 的逐局开关、卧倒射击点（`CrawlingFLH`）、只打空中的抛射体
-（`AAOnly`）、武器金钱门控（`NoMoneyNoTalk`）、动画伤害接管与允许 AI 攻击友军（`AllowAIAttackFriendlies`）。
+  （`AAOnly`）、武器金钱门控（`NoMoneyNoTalk`）、动画伤害接管、允许 AI 攻击友军
+  （`AllowAIAttackFriendlies`），以及碎片落水与 VXL 碎片
+  （`AllowDamageIfDebrisHitWater`、`WakeAnimOnWater`、`ExpireAnimOnWater`、
+  `AllowMakeVoxelDebrisByKratos`）。
 
 ## 添加一个功能
 

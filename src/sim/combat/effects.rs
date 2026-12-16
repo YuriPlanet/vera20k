@@ -22,9 +22,10 @@ pub struct ExplosionEffect {
     /// combat row uses [`crate::sim::anim_class::COMBAT_EXPLOSION_Z_ADJUST`];
     /// the Phobos Bullet tail substitutes the warhead's `AnimZAdjust`.
     pub z_adjust: i32,
-    /// Phobos' `0x469C46` tail assigns the invoker House to every animation it
-    /// constructs (`pAnim->Owner = pInvoker`). `None` keeps the constructor's
-    /// unowned state.
+    /// Phobos' `0x469C46` tail (and Kratos' hook at the same address when
+    /// Phobos is off) assigns the invoker House to every animation it
+    /// constructs (`pAnim->Owner`). `None` keeps the constructor's unowned
+    /// state.
     pub owner_house: Option<InternedId>,
     /// Kratos `SetAnimCreater(pAnim, pBullet)` (`Ext/AnimHook.cpp` hook
     /// `0x469C46` / `0x469EB4`): the living firing Techno that gets kill
