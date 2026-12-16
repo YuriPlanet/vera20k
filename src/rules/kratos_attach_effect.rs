@@ -2937,6 +2937,124 @@ impl KratosAeDamageControl {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct KratosAeRevenge {
+    pub activation: KratosAeActivation,
+    pub chance: f64,
+    pub types: Vec<String>,
+    pub weapon_index: i32,
+    pub attach_effects: Vec<String>,
+    pub attach_chances: Vec<f64>,
+    pub damage_self_percent: f64,
+    pub damage_enemy_percent: f64,
+    pub damage_source_percent: f64,
+    pub fire_flh: [i32; 3],
+    pub is_on_turret: bool,
+    pub is_on_target: bool,
+    pub realtime: bool,
+    pub from_source: bool,
+    pub to_source: bool,
+    pub active_once: bool,
+    pub only_reaction_warheads: Vec<String>,
+    pub not_reaction_warheads: Vec<String>,
+    pub triggered_times: i32,
+}
+
+impl Default for KratosAeRevenge {
+    fn default() -> Self {
+        Self {
+            activation: KratosAeActivation::default(),
+            chance: 1.0,
+            types: Vec::new(),
+            weapon_index: -1,
+            attach_effects: Vec::new(),
+            attach_chances: Vec::new(),
+            damage_self_percent: 1.0,
+            damage_enemy_percent: 0.0,
+            damage_source_percent: 0.0,
+            fire_flh: [0; 3],
+            is_on_turret: true,
+            is_on_target: false,
+            realtime: false,
+            from_source: false,
+            to_source: false,
+            active_once: false,
+            only_reaction_warheads: Vec::new(),
+            not_reaction_warheads: Vec::new(),
+            triggered_times: -1,
+        }
+    }
+}
+
+impl KratosAeRevenge {
+    pub fn enabled(&self) -> bool {
+        self.chance > 0.0
+            && (!self.types.is_empty()
+                || self.weapon_index > -1
+                || !self.attach_effects.is_empty()
+                || self.damage_self_percent != 1.0
+                || self.damage_enemy_percent != 0.0
+                || self.damage_source_percent != 0.0)
+    }
+
+    fn read(&self, section: &IniSection) -> Self {
+        let title = "Revenge.";
+        let activation = KratosAeActivation::read(section, title, &self.activation);
+        let types = read_effect_list(section, &format!("{title}Types"), &self.types);
+        let attach_effects = read_effect_list(
+            section,
+            &format!("{title}AttachEffects"),
+            &self.attach_effects,
+        );
+        let attach_chances = read_chance_list(
+            section,
+            &format!("{title}AttachChances"),
+            &self.attach_chances,
+        );
+        let only_reaction_warheads = read_effect_list(
+            section,
+            &format!("{title}OnlyReactionWarheads"),
+            &self.only_reaction_warheads,
+        );
+        let not_reaction_warheads = read_effect_list(
+            section,
+            &format!("{title}NotReactionWarheads"),
+            &self.not_reaction_warheads,
+        );
+        Self {
+            activation,
+            chance: section.read_double(&format!("{title}Chance"), self.chance),
+            types,
+            weapon_index: section.read_int(&format!("{title}WeaponIndex"), self.weapon_index),
+            attach_effects,
+            attach_chances,
+            damage_self_percent: section.read_double(
+                &format!("{title}DamageSelfPercent"),
+                self.damage_self_percent,
+            ),
+            damage_enemy_percent: section.read_double(
+                &format!("{title}DamageEnemyPercent"),
+                self.damage_enemy_percent,
+            ),
+            damage_source_percent: section.read_double(
+                &format!("{title}DamageSourcePercent"),
+                self.damage_source_percent,
+            ),
+            fire_flh: section.read_coord3(&format!("{title}FireFLH"), self.fire_flh),
+            is_on_turret: section.read_bool(&format!("{title}IsOnTurret"), self.is_on_turret),
+            is_on_target: section.read_bool(&format!("{title}IsOnTarget"), self.is_on_target),
+            realtime: section.read_bool(&format!("{title}Realtime"), self.realtime),
+            from_source: section.read_bool(&format!("{title}FromSource"), self.from_source),
+            to_source: section.read_bool(&format!("{title}ToSource"), self.to_source),
+            active_once: section.read_bool(&format!("{title}ActiveOnce"), self.active_once),
+            only_reaction_warheads,
+            not_reaction_warheads,
+            triggered_times: section
+                .read_int(&format!("{title}TriggeredTimes"), self.triggered_times),
+        }
+    }
+}
+
 /// One Kratos AE type, the merged read of every Rules pass's section of this
 /// name.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -2992,6 +3110,7 @@ pub struct KratosAeType {
     pub body_spin: KratosAeBodySpin,
     pub damage_reaction: KratosAeDamageReaction,
     pub damage_control: KratosAeDamageControl,
+    pub revenge: KratosAeRevenge,
 }
 
 impl KratosAeType {
@@ -3048,6 +3167,7 @@ impl KratosAeType {
             body_spin: KratosAeBodySpin::default(),
             damage_reaction: KratosAeDamageReaction::default(),
             damage_control: KratosAeDamageControl::default(),
+            revenge: KratosAeRevenge::default(),
         }
     }
 
@@ -3137,6 +3257,7 @@ impl KratosAeType {
         value.body_spin = value.body_spin.read(section);
         value.damage_reaction = value.damage_reaction.read(section);
         value.damage_control = value.damage_control.read(section);
+        value.revenge = value.revenge.read(section);
         // `Inheritable=` is applied after `DiscardOnTransform=`, as in
         // `AttachEffectData::Read`: the key wins with its negated value.
         if let Some(inheritable) = section.read_bool_value("Inheritable") {
@@ -3171,6 +3292,7 @@ impl KratosAeType {
             || self.body_spin.enabled()
             || self.damage_reaction.enabled()
             || self.damage_control.enabled()
+            || self.revenge.enabled()
     }
 
     pub fn effective_duration(&self) -> i32 {
@@ -3629,6 +3751,7 @@ fn looks_like_kratos_ae(section: &IniSection) -> bool {
         "TurretSpin.",
         "DamageReaction.",
         "DamageControl.",
+        "Revenge.",
     ];
     section.physical_keys().any(|key| {
         EXACT.iter().any(|name| name.eq_ignore_ascii_case(key))

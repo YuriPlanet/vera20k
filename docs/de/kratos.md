@@ -257,11 +257,13 @@ Chance/Filter/`TriggeredTimes`), `BodySpin` (`Speed`, `SweepPeriod` Rumpf-Drehun
 `DamageReaction` (`Evasion`/`Reduce`/`Fortitude`/`Prevent` mit Chance, Verzögerung,
 `TriggeredTimes` und ausgelösten AE-Anhängen) und `DamageControl` (prioritätsgeordnete
 Add/Mul-Ausweichen- und Reduce/Fortitude-Segmente, Prevent mit Regroup, Frame-Zähler und
-ausgelöste AE-Anhänge) vor Rüstung/Verses.
+ausgelöste AE-Anhänge) vor Rüstung/Verses; `Revenge` (`DamageSelfPercent`,
+`DamageEnemyPercent`, `DamageSourcePercent`, `Realtime`/Todesende, `FromSource`/`ToSource`,
+`ActiveOnce`, Chance-/Warhead-Filter und ausgelöste AE am Racheziel) bei echtem Schaden.
 
 Residuen: Die übrigen Effekt-/Statusmodule (`Animation` Idle/Active/Hit/Done,
 `Deselect`- und `Paintball`-UI-/Render-Konsumenten, `OverrideWeapon`-Ausführung,
-`Stand`, `Revenge`,
+`Stand`,
 `FireSuper`,
 `GiftBox`, `Transform`, `Teleport`, `ECM`, `BlackHole`, `TurretSpin`,
 `AttackBeacon`, `ExtraFire`, `AutoWeapon`, `Broadcast`, `Host`, `Info`,
@@ -269,7 +271,10 @@ Residuen: Die übrigen Effekt-/Statusmodule (`Animation` Idle/Active/Hit/Done,
 `PenetratesIronCurtain`, Bullet-Zielanbringung und dynamische `EffectData`-Aktivierungsgates)
 sind nicht implementiert; `DamageReaction`/`DamageControl`-Tödlichkeitsprüfungen vergleichen
 eingehenden Schaden mit aktueller Gesundheit statt mit rüstungsgeschätztem Realschaden;
-Reaktionsanimationen/DamageText-UI und Elite-`ResetTimes` sind nicht angeschlossen. Die meisten
+Reaktionsanimationen/DamageText-UI und Elite-`ResetTimes` sind nicht angeschlossen;
+`Revenge`-Waffenkonter (`Types`/`WeaponIndex`) werden gelesen, aber nicht abgefeuert;
+reflektierter Schaden nutzt den direkten Schadens-Follow-up mit C4-Warhead und
+`ignore_defenses` statt gamemds warheadlosem `TakeDamage(amount, crewed)`. Die meisten
 Schlüssel werden bereits gelesen, aber noch nicht verwendet.
 
 Quellen:

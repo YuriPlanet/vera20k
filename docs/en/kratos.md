@@ -409,11 +409,13 @@ target/source/initial-source removal, `AttachTo`/`AttachFrom`, `Delay`, `Trigger
 (`Evasion`/`Reduce`/`Fortitude`/`Prevent` with chance, delay, `TriggeredTimes` and triggered
 attach effects) and `DamageControl` (priority-ranked evasion add/mul and reduce/fortitude
 modifiers, prevent with regroup, per-frame counters and triggered attach effects) before
-armor/verses.
+armor/verses; `Revenge` (`DamageSelfPercent`, `DamageEnemyPercent`, `DamageSourcePercent`,
+`Realtime`/death end, `FromSource`/`ToSource`, `ActiveOnce`, chance/warhead filters and
+triggered AE on the revenge target) on real damage.
 
 Residual: the remaining effect/status modules (`Animation` Idle/Active/Hit/Done playback,
 `Deselect` and `Paintball` UI/render consumers, `OverrideWeapon` execution,
-`Stand`, `Revenge`,
+`Stand`,
 `FireSuper`,
 `GiftBox`, `Transform`, `Teleport`, `ECM`, `BlackHole`, `TurretSpin`,
 `AttackBeacon`, `ExtraFire`, `AutoWeapon`, `Broadcast`, `Host`, `Info`,
@@ -421,8 +423,11 @@ Residual: the remaining effect/status modules (`Animation` Idle/Active/Hit/Done 
 `PenetratesIronCurtain`, bullet-target attachment and `EffectData` dynamic activation gates)
 are not implemented; `DamageReaction`/`DamageControl` lethal checks compare incoming damage
 against current health instead of the armor-estimated real damage, and their response
-animations/DamageText UI and elite `ResetTimes` handling are not wired. Most of their keys
-are already parsed into the data model but not consumed yet.
+animations/DamageText UI and elite `ResetTimes` handling are not wired. `Revenge` weapon
+counterattacks (`Types`/`WeaponIndex`) are parsed but not fired; reflected damage uses the
+direct-damage follow-up path with the C4 warhead and `ignore_defenses` rather than gamemd's
+no-warhead `TakeDamage(amount, crewed)` call. Most of their keys are already parsed into the
+data model but not consumed yet.
 
 Sources:
 [AttachEffectData.h](https://github.com/ra2diy/KratosPP/blob/v0.2.4/src/Ext/EffectType/AttachEffectData.h),

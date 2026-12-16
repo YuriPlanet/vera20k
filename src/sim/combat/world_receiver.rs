@@ -1980,6 +1980,77 @@ fn commit_entity(
                 resolved.outcome.post_object_damage = Some(after);
             }
         }
+        // Kratos `Revenge`: real-damage allocation/reflection and triggered AE
+        // attachments, queued reflection hits go through the direct damage
+        // follow-up path without a source attacker.
+        let mut revenge_followups: Vec<crate::sim::kratos_attach_effect::RevengeReflection> =
+            Vec::new();
+        if rules.kratos()
+            && let Some(warhead) = receiver_warhead
+            && let Some(resolved) = receiver_outcome.as_mut()
+            && resolved.outcome.apply_object_damage
+            && resolved.outcome.hp_delta > 0
+        {
+            let before = resolved.outcome.hp_delta;
+            let health_now = world
+                .substrate
+                .entities
+                .health(target_id)
+                .map(|health| health.current())
+                .unwrap_or(0);
+            let lethal = before >= health_now;
+            let (after, reflections) = crate::sim::kratos_attach_effect::apply_revenge_on_damage(
+                &mut world.substrate.entities,
+                &world.interner,
+                &mut world.main_rng,
+                rules,
+                target_id,
+                before,
+                &warhead.id,
+                event.attacker_id,
+                event.receiver_flags.ignore_defenses,
+                lethal,
+                current_tick,
+                &world.houses,
+                &world.house_alliances,
+                world.map.resolved_terrain.as_ref(),
+            );
+            if after != before {
+                resolved.outcome.hp_delta = after;
+                resolved.outcome.post_object_damage = Some(after);
+            }
+            revenge_followups = reflections;
+        }
+        for reflection in revenge_followups {
+            if reflection.damage <= 0 {
+                continue;
+            }
+            let crewed = world
+                .substrate
+                .entities
+                .get(reflection.target_id)
+                .and_then(|entity| world.interner.object_type(entity.type_ref(), rules))
+                .is_some_and(|object| object.crewed);
+            let warhead_ref = world.interner.intern(&rules.bridge_warheads.c4_name);
+            let event = crate::sim::combat::EntityDamageEvent::direct_receiver(
+                reflection.target_id,
+                reflection.damage,
+                0,
+                crate::sim::combat::RAD_NO_ATTACKER,
+                reflection.source_house,
+                warhead_ref,
+                crate::sim::combat::ReceiverCallFlags {
+                    ignore_defenses: true,
+                    arg6: crewed,
+                },
+            );
+            world
+                .substrate
+                .call_follow_ups
+                .push(crate::sim::world::CallFollowUp::Damage(
+                    crate::sim::world::DamageNote::Object(event),
+                ));
+        }
         // Kratos `Vampire` (`OnReceiveDamageEnd`): heals the attacker from the
         // real damage packet after the receiver's damage reaction rewrites it.
         if rules.kratos()

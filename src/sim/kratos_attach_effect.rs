@@ -3025,6 +3025,274 @@ fn kratos_bingo(rng: &mut SimRng, chance: f64) -> bool {
 /// `TechnoStatus::OnReceiveDamageEnd_Vampire` (`Vampire.cpp:8..44`):
 /// every live `Vampire` AE on the attacker rolls its chance and heals the
 /// attacker for `-(realDamage * Percent)`. The count ends the instance.
+/// A reflected `TakeDamage` that the receiver queues as a direct follow-up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct RevengeReflection {
+    pub target_id: u64,
+    pub damage: i32,
+    pub source_house: Option<InternedId>,
+}
+
+fn marks_of_entity(entities: &mut EntityStore, id: u64, types: &[KratosAeType]) -> Vec<String> {
+    let Some(entity) = entities.get_mut(id) else {
+        return Vec::new();
+    };
+    let state = entity.take_kratos_attach_effects();
+    let marks = state.mark_names(types);
+    put_state(entities, id, state);
+    marks
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn apply_revenge_on_damage(
+    entities: &mut EntityStore,
+    interner: &StringInterner,
+    rng: &mut SimRng,
+    rules: &RuleSet,
+    target_id: u64,
+    real_damage: i32,
+    warhead_id: &str,
+    attacker_id: u64,
+    ignore_defenses: bool,
+    lethal: bool,
+    tick: u64,
+    houses: &Houses,
+    alliances: &HouseAlliances,
+    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+) -> (i32, Vec<RevengeReflection>) {
+    if !rules.kratos() || real_damage <= 0 || !kratos_entity_alive(entities, target_id) {
+        return (real_damage, Vec::new());
+    }
+    let Some(target_house) = entities.get(target_id).map(|entity| entity.owner()) else {
+        return (real_damage, Vec::new());
+    };
+    let types = rules.kratos_attach_effect_types().types();
+    let target_marks = {
+        let state = entities
+            .get_mut(target_id)
+            .expect("target checked")
+            .take_kratos_attach_effects();
+        let marks = state.mark_names(types);
+        put_state(entities, target_id, state);
+        marks
+    };
+    let target_civilian =
+        crate::sim::world::house_type_is_civilian(interner, houses, target_house, rules);
+    let attacker_valid = attacker_id != 0 && kratos_entity_alive(entities, attacker_id);
+    let tick = tick.min(i32::MAX as u64) as i32;
+    let mut state = entities
+        .get_mut(target_id)
+        .expect("target checked")
+        .take_kratos_attach_effects();
+    let mut reflected: Vec<RevengeReflection> = Vec::new();
+    let mut attachments: Vec<(u64, Vec<String>, Vec<f64>, KratosAeAttachContext)> = Vec::new();
+    let mut new_damage = real_damage;
+    for index in 0..state.instances.len() {
+        let Some(effect) = types
+            .get(state.instances[index].type_index)
+            .map(|effect| effect.revenge.clone())
+        else {
+            continue;
+        };
+        if !effect.enabled() {
+            continue;
+        }
+        let instance = &mut state.instances[index];
+        if !instance.started || instance.ended {
+            continue;
+        }
+        if effect.active_once {
+            match instance.counters.get("revenge:frame").copied() {
+                None => {
+                    instance.counters.insert("revenge:frame".to_owned(), tick);
+                }
+                Some(frame) if frame != tick => {
+                    instance.ended = true;
+                    continue;
+                }
+                Some(_) => {}
+            }
+        }
+        if !reaction_warhead_on_mark(
+            &effect.only_reaction_warheads,
+            &effect.not_reaction_warheads,
+            warhead_id,
+        ) {
+            continue;
+        }
+        if effect.activation.deactive_when_civilian && target_civilian {
+            continue;
+        }
+        let (revenger_id, revenger_house) = if effect.from_source {
+            let Some(source_id) = instance.source.entity else {
+                instance.ended = true;
+                continue;
+            };
+            if !kratos_entity_alive(entities, source_id) {
+                instance.ended = true;
+                continue;
+            }
+            let house = instance.source.house.or_else(|| {
+                entities
+                    .get(source_id)
+                    .map(|entity| entity.owner())
+                    .filter(|_| kratos_entity_alive(entities, source_id))
+            });
+            (Some(source_id), house)
+        } else {
+            (Some(target_id), Some(target_house))
+        };
+        let revenge_target = if effect.to_source {
+            instance
+                .source
+                .entity
+                .filter(|id| kratos_entity_alive(entities, *id))
+        } else {
+            attacker_valid.then_some(attacker_id)
+        };
+        if !kratos_bingo(rng, effect.chance) {
+            continue;
+        }
+        if !ignore_defenses {
+            if effect.damage_self_percent != 1.0 {
+                new_damage = (f64::from(real_damage) * effect.damage_self_percent) as i32;
+            }
+            if effect.damage_source_percent != 0.0
+                && let Some(source_id) = instance.source.entity
+                && kratos_entity_alive(entities, source_id)
+            {
+                let amount = (f64::from(real_damage) * effect.damage_source_percent) as i32;
+                if amount != 0 {
+                    reflected.push(RevengeReflection {
+                        target_id: source_id,
+                        damage: amount,
+                        source_house: revenger_house,
+                    });
+                }
+            }
+            if effect.damage_enemy_percent != 0.0
+                && let Some(revenge_target_id) = revenge_target
+            {
+                let amount = (f64::from(real_damage) * effect.damage_enemy_percent) as i32;
+                if amount != 0 && revenge_target_id != target_id {
+                    reflected.push(RevengeReflection {
+                        target_id: revenge_target_id,
+                        damage: amount,
+                        source_house: revenger_house,
+                    });
+                }
+            }
+        }
+        if effect.realtime || lethal {
+            let count = instance.bump_counter("revenge:trigger");
+            if effect.active_once || (effect.triggered_times > 0 && count >= effect.triggered_times)
+            {
+                instance.ended = true;
+            }
+            if let Some(revenge_target_id) = revenge_target
+                && !effect.attach_effects.is_empty()
+            {
+                let revenger_house = revenger_house.unwrap_or(target_house);
+                let Some(revenge_target_house) =
+                    entities.get(revenge_target_id).map(|entity| entity.owner())
+                else {
+                    continue;
+                };
+                let civilian = crate::sim::world::house_type_is_civilian(
+                    interner,
+                    houses,
+                    revenge_target_house,
+                    rules,
+                );
+                let same_house = revenger_house == revenge_target_house;
+                let allied = alliances.is_allied(interner, revenger_house, revenge_target_house);
+                let target_in_air = entities.get(revenge_target_id).is_some_and(|entity| {
+                    let coord =
+                        crate::sim::movement::ground_pose::position_world_coord(&entity.position);
+                    let cells =
+                        terrain.map(crate::map::resolved_terrain::NativeCellQuery::canonical);
+                    let height = crate::sim::movement::air_movement::object_height_in_query(
+                        coord,
+                        false,
+                        cells.as_ref(),
+                    );
+                    crate::sim::movement::air_movement::object_flight_predicate(
+                        true,
+                        || height,
+                        true,
+                    )
+                });
+                if !effect.activation.filter.affect_in_air && target_in_air {
+                    continue;
+                }
+                if !effect.activation.filter.allows_house(
+                    Some(revenger_house.index()),
+                    Some(revenge_target_house.index()),
+                    same_house,
+                    allied,
+                    civilian,
+                ) {
+                    continue;
+                }
+                let Some((target_type_id, target_category)) = entities
+                    .get(revenge_target_id)
+                    .and_then(|entity| interner.object_type(entity.type_ref(), rules))
+                    .map(|object| {
+                        (
+                            object.id.clone(),
+                            category_of(
+                                entities
+                                    .get(revenge_target_id)
+                                    .expect("target checked")
+                                    .category(),
+                            ),
+                        )
+                    })
+                else {
+                    continue;
+                };
+                let target_marks = if revenge_target_id == target_id {
+                    target_marks.clone()
+                } else {
+                    marks_of_entity(entities, revenge_target_id, types)
+                };
+                if !effect
+                    .activation
+                    .filter
+                    .allows_techno_type(&target_type_id, target_category)
+                    || !effect.activation.filter.allows_marks(&target_marks)
+                {
+                    continue;
+                }
+                attachments.push((
+                    revenge_target_id,
+                    effect.attach_effects.clone(),
+                    effect.attach_chances.clone(),
+                    KratosAeAttachContext {
+                        source_entity: revenger_id,
+                        source_house: Some(revenger_house),
+                        ..Default::default()
+                    },
+                ));
+            }
+        }
+    }
+    put_state(entities, target_id, state);
+    for (attach_target, effects, chances, ctx) in attachments {
+        attach_types(
+            entities,
+            interner,
+            rng,
+            attach_target,
+            &effects,
+            &chances,
+            ctx,
+            rules,
+        );
+    }
+    (new_damage, reflected)
+}
+
 pub(crate) fn apply_vampire_on_damage(
     entities: &mut EntityStore,
     interner: &StringInterner,

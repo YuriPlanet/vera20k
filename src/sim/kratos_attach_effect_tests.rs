@@ -796,6 +796,42 @@ fn damage_control_evasion_and_prevent_regroup() {
 }
 
 #[test]
+fn revenge_reduces_self_damage_and_attaches_effect_to_attacker() {
+    let (mut sim, rules, firer, target) = scene(
+        "",
+        "AttachEffectTypes=Thorns\n[Thorns]\nDuration=-1\nRevenge.Chance=1\nRevenge.Realtime=yes\nRevenge.DamageSelfPercent=0.5\nRevenge.AttachEffects=Tag\n[Tag]\nDuration=-1\nMark.Names=Tagged\n",
+    );
+    sim.update_kratos_attach_effects(target, &rules, &mut FrameEffects::empty());
+    detonate_with_damage(&mut sim, &rules, firer, target, 100);
+    assert_eq!(
+        sim.entities().health(target).map(|health| health.current()),
+        Some(450)
+    );
+    assert_eq!(ae_count(&sim, firer), 1, "attacker receives Tag");
+}
+
+#[test]
+fn revenge_reflects_damage_to_the_attacker() {
+    let (mut sim, rules, firer, target) = scene(
+        "",
+        "AttachEffectTypes=Thorns\n[Thorns]\nDuration=-1\nRevenge.Chance=1\nRevenge.Realtime=yes\nRevenge.DamageSelfPercent=0.5\nRevenge.DamageEnemyPercent=1.0\n",
+    );
+    sim.update_kratos_attach_effects(target, &rules, &mut FrameEffects::empty());
+    detonate_with_damage(&mut sim, &rules, firer, target, 100);
+    assert_eq!(
+        sim.entities().health(target).map(|health| health.current()),
+        Some(450)
+    );
+    let mut effects = FrameEffects::empty();
+    sim.apply_call_follow_ups(&rules, &mut effects);
+    assert_eq!(
+        sim.entities().health(firer).map(|health| health.current()),
+        Some(400),
+        "100 real damage is reflected to the attacker"
+    );
+}
+
+#[test]
 fn immune_emp_clears_the_lock_counter() {
     let (mut sim, rules, _firer, target) = scene(
         "",
