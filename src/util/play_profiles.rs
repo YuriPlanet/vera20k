@@ -347,11 +347,14 @@ pub enum OptionsControlKey {
     SkipIntro,
     /// `Show String Keys` checkbox on the `General` page.
     ShowStringKeys,
+    RightClickOrders,
+    MouseWheelZoom,
+    ScrollWheelQueue,
 }
 
 impl OptionsControlKey {
     /// Canonical list of all optional Main Menu → Options pages and controls.
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 19] = [
         Self::EnhancementsPage,
         Self::ExperimentalPage,
         Self::ExtensionsPage,
@@ -368,6 +371,9 @@ impl OptionsControlKey {
         Self::VeraIcon,
         Self::SkipIntro,
         Self::ShowStringKeys,
+        Self::RightClickOrders,
+        Self::MouseWheelZoom,
+        Self::ScrollWheelQueue,
     ];
 
     pub const fn as_str(self) -> &'static str {
@@ -388,6 +394,9 @@ impl OptionsControlKey {
             Self::VeraIcon => "VeraIcon",
             Self::SkipIntro => "SkipIntro",
             Self::ShowStringKeys => "ShowStringKeys",
+            Self::RightClickOrders => "RightClickOrders",
+            Self::MouseWheelZoom => "MouseWheelZoom",
+            Self::ScrollWheelQueue => "ScrollWheelQueue",
         }
     }
 
@@ -416,6 +425,9 @@ impl OptionsControlKey {
             Self::VeraIcon => "VERA:VeraIcon",
             Self::SkipIntro => "VERA:SkipIntro",
             Self::ShowStringKeys => "VERA:ShowStringKeys",
+            Self::RightClickOrders => "VERA:RightClickOrders",
+            Self::MouseWheelZoom => "VERA:MouseWheelZoom",
+            Self::ScrollWheelQueue => "VERA:ScrollWheelQueue",
         }
     }
 
@@ -437,6 +449,9 @@ impl OptionsControlKey {
             Self::VeraIcon => "VERA:VeraIconHelp",
             Self::SkipIntro => "VERA:SkipIntroHelp",
             Self::ShowStringKeys => "VERA:ShowStringKeysHelp",
+            Self::RightClickOrders => "VERA:RightClickOrdersHelp",
+            Self::MouseWheelZoom => "VERA:MouseWheelZoomHelp",
+            Self::ScrollWheelQueue => "VERA:ScrollWheelQueueHelp",
         }
     }
 }
@@ -677,6 +692,9 @@ impl UiElement {
         Self::Options(OptionsControlKey::VeraIcon),
         Self::Options(OptionsControlKey::SkipIntro),
         Self::Options(OptionsControlKey::ShowStringKeys),
+        Self::Options(OptionsControlKey::RightClickOrders),
+        Self::Options(OptionsControlKey::MouseWheelZoom),
+        Self::Options(OptionsControlKey::ScrollWheelQueue),
         Self::Lobby(LobbyElement::TeamMenu),
         Self::Lobby(LobbyElement::SeatMenu),
         Self::Lobby(LobbyElement::Setups),
@@ -835,6 +853,9 @@ const ENHANCEMENTS_ELEMENTS: &[UiElement] = &[
     UiElement::Options(OptionsControlKey::OriginalShape),
     UiElement::Options(OptionsControlKey::RenderInterpolation),
     UiElement::Options(OptionsControlKey::ShiftQueue),
+    UiElement::Options(OptionsControlKey::RightClickOrders),
+    UiElement::Options(OptionsControlKey::MouseWheelZoom),
+    UiElement::Options(OptionsControlKey::ScrollWheelQueue),
     UiElement::Options(OptionsControlKey::BuildingProductionQueue),
 ];
 
@@ -1163,9 +1184,9 @@ const LEFT_SW_SCALE_OPTIONS: &[&str] = &["75", "100"];
 
 /// Canonical allowlist of every portable setting a Play Profile may store.
 ///
-/// Machine-local paths, online credentials, display/audio hardware picks,
-/// interface language, mod selection, and keyboard bindings are intentionally
-/// omitted so shared profiles are always safe to import.
+/// A profile may show or hide a control without storing its value. Mouse
+/// controls, Shift-click batching, widescreen menus and zoom stay in VERA.INI
+/// alongside device choices, language and key bindings.
 pub const SETTING_SPECS: &[SettingSpec] = &[
     // --- Skirmish / Gameplay rules ---
     SettingSpec {
@@ -1611,16 +1632,6 @@ pub const SETTING_SPECS: &[SettingSpec] = &[
         skirmish_control: None,
     },
     SettingSpec {
-        key: "WideMainMenu",
-        label_key: "VERA:WideMainMenu",
-        help_key: "VERA:WideMainMenuHelp",
-        category: SettingCategory::Visuals,
-        scope: SettingScope::Local,
-        kind: SettingKind::Bool,
-        default: SettingDefault::Bool(false),
-        skirmish_control: None,
-    },
-    SettingSpec {
         key: "OriginalShape",
         label_key: "VERA:OriginalShape",
         help_key: "VERA:OriginalShapeHelp",
@@ -1702,49 +1713,9 @@ pub const SETTING_SPECS: &[SettingSpec] = &[
     },
     // --- Controls ---
     SettingSpec {
-        key: "ShiftQueue",
-        label_key: "VERA:ShiftQueue",
-        help_key: "VERA:ShiftQueueHelp",
-        category: SettingCategory::Controls,
-        scope: SettingScope::Local,
-        kind: SettingKind::Bool,
-        default: SettingDefault::Bool(false),
-        skirmish_control: None,
-    },
-    SettingSpec {
-        key: "RightClickOrders",
-        label_key: "VERA:RightClickOrders",
-        help_key: "VERA:RightClickOrdersHelp",
-        category: SettingCategory::Controls,
-        scope: SettingScope::Local,
-        kind: SettingKind::Bool,
-        default: SettingDefault::Bool(false),
-        skirmish_control: None,
-    },
-    SettingSpec {
         key: "MinimapBeacons",
         label_key: "VERA:MinimapBeacons",
         help_key: "VERA:MinimapBeaconsHelp",
-        category: SettingCategory::Controls,
-        scope: SettingScope::Local,
-        kind: SettingKind::Bool,
-        default: SettingDefault::Bool(false),
-        skirmish_control: None,
-    },
-    SettingSpec {
-        key: "MouseWheelZoom",
-        label_key: "VERA:MouseWheelZoom",
-        help_key: "VERA:MouseWheelZoomHelp",
-        category: SettingCategory::Controls,
-        scope: SettingScope::Local,
-        kind: SettingKind::Bool,
-        default: SettingDefault::Bool(false),
-        skirmish_control: None,
-    },
-    SettingSpec {
-        key: "ScrollWheelQueue",
-        label_key: "VERA:ScrollWheelQueue",
-        help_key: "VERA:ScrollWheelQueueHelp",
         category: SettingCategory::Controls,
         scope: SettingScope::Local,
         kind: SettingKind::Bool,
@@ -1827,6 +1798,9 @@ pub struct PlayProfile {
     /// Preserved on JSON round-trip for forward compatibility; v1 does not
     /// silently overwrite `<settings_dir>/veraui.ini`.
     pub hud_layout: Option<String>,
+    /// For recognizing an unchanged mod on upgrade. Never serialized or copied
+    /// into a personal profile.
+    pub legacy_mod_fingerprint: Option<String>,
 }
 
 /// Errors produced when decoding or encoding external profile files or share codes.
@@ -2039,21 +2013,25 @@ fn is_windows_reserved_stem(stem: &str) -> bool {
     )
 }
 
+fn normalize_bool(raw: &serde_json::Value) -> Option<SettingValue> {
+    match raw {
+        serde_json::Value::Bool(v) => Some(SettingValue::Bool(*v)),
+        serde_json::Value::String(s) => match s.trim().to_ascii_lowercase().as_str() {
+            "yes" | "true" | "1" | "on" => Some(SettingValue::Bool(true)),
+            "no" | "false" | "0" | "off" => Some(SettingValue::Bool(false)),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 /// Normalize one candidate JSON value against its allowlisted [`SettingSpec`].
 pub fn normalize_setting_value(
     spec: &SettingSpec,
     raw: &serde_json::Value,
 ) -> Option<SettingValue> {
     match spec.kind {
-        SettingKind::Bool => match raw {
-            serde_json::Value::Bool(v) => Some(SettingValue::Bool(*v)),
-            serde_json::Value::String(s) => match s.trim().to_ascii_lowercase().as_str() {
-                "yes" | "true" | "1" | "on" => Some(SettingValue::Bool(true)),
-                "no" | "false" | "0" | "off" => Some(SettingValue::Bool(false)),
-                _ => None,
-            },
-            _ => None,
-        },
+        SettingKind::Bool => normalize_bool(raw),
         SettingKind::Int { min, max } => {
             let n = json_to_i64(raw)?;
             let clamped = n.clamp(i64::from(min), i64::from(max)) as i32;
@@ -2237,6 +2215,7 @@ impl PlayProfile {
             superweapon_limits: None,
             visible: VisibleControls::default(),
             hud_layout: None,
+            legacy_mod_fingerprint: None,
         }
     }
 
@@ -2302,6 +2281,7 @@ impl PlayProfile {
             superweapon_limits: Some(BTreeMap::new()),
             visible: VisibleControls::default(),
             hud_layout: None,
+            legacy_mod_fingerprint: None,
         }
     }
 
@@ -2344,6 +2324,7 @@ impl PlayProfile {
                 hide: BTreeSet::new(),
             },
             hud_layout: None,
+            legacy_mod_fingerprint: None,
         }
     }
 
@@ -2380,6 +2361,7 @@ impl PlayProfile {
             copy.author.clear();
         }
         copy.built_in_preset = false;
+        copy.legacy_mod_fingerprint = None;
         copy
     }
 
@@ -2399,13 +2381,13 @@ impl PlayProfile {
     /// Unknown or machine-local setting keys are dropped; valid keys are clamped
     /// to their allowlisted domain.
     pub fn from_json_bytes(bytes: &[u8]) -> Result<Self, ProfileError> {
-        Self::parse_json_bytes(bytes, false, "Imported Profile")
+        Self::parse_json_bytes(bytes, false, None)
     }
 
     /// Strict parser for clipboard JSON imports: refuses bare `{"version":1}`
     /// objects that carry neither a profile name nor any recognized settings.
     pub fn from_clipboard_json_bytes(bytes: &[u8]) -> Result<Self, ProfileError> {
-        Self::parse_json_bytes(bytes, true, "Imported Profile")
+        Self::parse_json_bytes(bytes, true, None)
     }
 
     /// Parse and validate a mod-shipped `veraprofile.json` as a read-only preset.
@@ -2420,7 +2402,7 @@ impl PlayProfile {
         } else {
             fallback.as_str()
         };
-        let mut profile = Self::parse_json_bytes(bytes, false, fallback_name)?;
+        let mut profile = Self::parse_json_bytes(bytes, false, Some(fallback_name))?;
         profile.id = MOD_PROFILE_ID.to_owned();
         profile.built_in_preset = true;
         Ok(profile)
@@ -2429,7 +2411,7 @@ impl PlayProfile {
     fn parse_json_bytes(
         bytes: &[u8],
         require_payload: bool,
-        fallback_name: &str,
+        mod_fallback: Option<&str>,
     ) -> Result<Self, ProfileError> {
         if bytes.len() > MAX_PROFILE_BYTES {
             return Err(ProfileError::TooLarge);
@@ -2528,13 +2510,13 @@ impl PlayProfile {
         }
 
         let name = if raw_name.is_empty() {
-            fallback_name.to_owned()
+            mod_fallback.unwrap_or("Imported Profile").to_owned()
         } else {
             raw_name
         };
 
         let id = slugify_id(&name);
-        Ok(Self {
+        let mut profile = Self {
             id,
             name,
             description,
@@ -2544,7 +2526,37 @@ impl PlayProfile {
             superweapon_limits,
             visible,
             hud_layout,
-        })
+            legacy_mod_fingerprint: None,
+        };
+        if mod_fallback.is_some() {
+            profile.legacy_mod_fingerprint = profile.previous_mod_fingerprint(&wire.settings);
+        }
+        Ok(profile)
+    }
+
+    /// Older versions counted these five booleans in a mod's fingerprint.
+    /// Reconstruct only that fingerprint, without admitting the values to the
+    /// active settings, the editor, or share codes.
+    fn previous_mod_fingerprint(
+        &self,
+        raw: &BTreeMap<String, serde_json::Value>,
+    ) -> Option<String> {
+        use OptionsControlKey::*;
+        let mut previous = None;
+        for (key, value) in raw {
+            if let Some(
+                key @ (RightClickOrders | MouseWheelZoom | ScrollWheelQueue | ShiftQueue
+                | WideMainMenu),
+            ) = OptionsControlKey::parse(key)
+                && let Some(value) = normalize_bool(value)
+            {
+                previous
+                    .get_or_insert_with(|| self.clone())
+                    .settings
+                    .insert(key.as_str().to_owned(), value);
+            }
+        }
+        previous.map(|profile| profile.overlay_fingerprint())
     }
 
     /// Encode this profile as a compact `VP1-…` share code for clipboard exchange.
@@ -3602,6 +3614,56 @@ mod tests {
         let code = parsed.to_share_code().unwrap();
         let decoded = PlayProfile::from_share_code(&code).unwrap();
         assert_eq!(decoded.visible, parsed.visible);
+    }
+
+    #[test]
+    fn old_profiles_discard_global_values_but_round_trip_their_visibility() {
+        let old = br#"{
+            "version":1,"name":"Custom",
+            "settings":{"RightClickOrders":true,"MouseWheelZoom":false,"ScrollWheelQueue":true,
+                "ShiftQueue":true,"WideMainMenu":true,"Zoom":150,"MinimapBeacons":true},
+            "visible":{"groups":["enhancements","general"],
+                "hide":["options:RightClickOrders","options:MouseWheelZoom","options:ScrollWheelQueue",
+                    "options:ShiftQueue","options:WideMainMenu"]}
+        }"#;
+        let mut profile = PlayProfile::from_json_bytes(old).unwrap();
+        assert_eq!(profile.settings.len(), 1);
+        assert_eq!(profile.settings["MinimapBeacons"], SettingValue::Bool(true));
+        assert_eq!(
+            PlayProfile::from_mod_json_bytes(old, "Mod")
+                .unwrap()
+                .settings,
+            profile.settings
+        );
+        for key in [
+            "RightClickOrders",
+            "MouseWheelZoom",
+            "ScrollWheelQueue",
+            "ShiftQueue",
+            "WideMainMenu",
+        ] {
+            assert!(setting_spec(key).is_none());
+            assert!(!profile.set_setting(key, SettingValue::Bool(true)));
+            let element = UiElement::Options(OptionsControlKey::parse(key).unwrap());
+            assert!(profile.visible.hide.contains(&element));
+            // Even a manually constructed profile cannot export these values.
+            profile
+                .settings
+                .insert(key.into(), SettingValue::Bool(true));
+        }
+        assert!(setting_spec("Zoom").is_none());
+        for key in [
+            "ColorVisionMode",
+            "HouseColorStrength",
+            "OriginalShape",
+            "SmoothOnlineMenus",
+        ] {
+            assert!(setting_spec(key).is_some(), "{key}");
+        }
+        let shared = PlayProfile::from_share_code(&profile.to_share_code().unwrap()).unwrap();
+        assert_eq!(shared.visible, profile.visible);
+        assert_eq!(shared.settings.len(), 1);
+        assert_eq!(shared.settings["MinimapBeacons"], SettingValue::Bool(true));
     }
 
     #[test]
