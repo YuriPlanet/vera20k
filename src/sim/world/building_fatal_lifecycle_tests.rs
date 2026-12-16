@@ -1531,7 +1531,7 @@ impl Fixture {
         in_logic
             .substrate
             .logic
-            .try_push(first, super::ObjectKind::Smudge)
+            .try_push_for_test(first, super::ObjectKind::Smudge)
             .unwrap();
         assert_eq!(
             in_logic.restore_after_snapshot_load(),

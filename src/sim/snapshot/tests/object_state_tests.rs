@@ -1292,7 +1292,7 @@ fn gsi_04_15_active_tube_detachment_and_exact_z_roundtrip_hash() {
         .set_cell_marked_for_test(false);
     sim.substrate
         .logic
-        .try_push(entity_id, crate::sim::world::ObjectKind::Entity)
+        .try_push_for_test(entity_id, crate::sim::world::ObjectKind::Entity)
         .expect("active TubeMovement fixture enters LogicClass order");
     // Native in-scenario load restarts Scenario RNG from Seed0; isolate
     // TubeMovement persistence on that same post-load cursor.

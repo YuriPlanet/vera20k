@@ -179,7 +179,7 @@ impl Simulation {
         // Fast path for plain presentation local animations (muzzle flashes,
         // impact puffs, trails) that have no world-affecting hooks.
         if is_presentation
-            && super::store::is_local_anim_id(id)
+            && super::is_local_anim_id(id)
             && !(rules.ares() && !config.alpha_image.is_empty())
             && !config.is_flaming_guy
             && !gates.firing_anim_tracked
@@ -499,8 +499,7 @@ impl Simulation {
                 config.trailer_seperation,
                 rules.ares(),
             )
-            && (super::store::is_local_anim_id(id)
-                || !self.substrate.pending_delete.contains_object(&id))
+            && (super::is_local_anim_id(id) || !self.substrate.pending_delete.contains_object(&id))
             && rules.art().anim_runtime_config(trailer_name).is_some()
         {
             // The trailer spawns at GetCoords after the body moved the anim.
@@ -709,8 +708,7 @@ impl Simulation {
         }
         // AnimAI4243AE..4243B6 checks Object+90 after first-AI/delay.
         // FlamingGuyAI can retire this receiver before the ordinary tail.
-        if !super::store::is_local_anim_id(id) && self.substrate.pending_delete.contains_object(&id)
-        {
+        if !super::is_local_anim_id(id) && self.substrate.pending_delete.contains_object(&id) {
             return Ok(false);
         }
         // Phobos `AnimExt::VeinAttackAI` (hook 0x4243BC): an `IsVeins=`

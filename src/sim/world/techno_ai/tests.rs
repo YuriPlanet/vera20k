@@ -968,7 +968,9 @@ fn insert_interned_walker(
 /// store, so a fixture entity has to be a scheduler member or the walk skips
 /// it and every assertion passes vacuously.
 fn register_in_logic(logic: &mut LogicVector, entities: &mut EntityStore, id: u64) {
-    logic.try_push(id, ObjectKind::Entity).expect("logic slot");
+    logic
+        .try_push_for_test(id, ObjectKind::Entity)
+        .expect("logic slot");
     entities
         .get_mut(id)
         .expect("fixture entity")

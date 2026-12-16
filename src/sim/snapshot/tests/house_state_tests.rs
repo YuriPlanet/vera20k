@@ -271,7 +271,7 @@ fn wave_active_inactive_dummy_links_roundtrip_with_identical_hash() {
         sim.substrate.entities.insert_pair((entity, hot));
         sim.substrate
             .logic
-            .try_push(stable_id, crate::sim::world::ObjectKind::Entity)
+            .try_push_for_test(stable_id, crate::sim::world::ObjectKind::Entity)
             .expect("owner Logic registration");
     }
 

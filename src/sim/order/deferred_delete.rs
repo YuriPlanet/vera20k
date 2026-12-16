@@ -43,21 +43,21 @@ pub struct DeferredDeleteQueue {
 }
 
 impl DeferredDeleteQueue {
-    pub(crate) fn queue_object(&mut self, id: u64) {
+    pub fn queue_object(&mut self, id: u64) {
         self.append(DeferredDeleteTicket::Object(id));
     }
-    pub(crate) fn queue_tag(&mut self, id: usize) {
+    pub fn queue_tag(&mut self, id: usize) {
         self.append(DeferredDeleteTicket::Tag(id));
     }
-    pub(crate) fn queue_trigger(&mut self, id: usize) {
+    pub fn queue_trigger(&mut self, id: usize) {
         self.append(DeferredDeleteTicket::Trigger(id));
     }
-    pub(super) fn queue_disk_laser(&mut self, id: u64) {
+    pub fn queue_disk_laser(&mut self, id: u64) {
         self.append(DeferredDeleteTicket::DiskLaser(id));
     }
-    pub(crate) fn queue_overlay(&mut self, id: u64) -> Result<(), ()> {
-        self.entries.try_reserve(1).map_err(|_| ())?;
-        self.last.try_reserve(1).map_err(|_| ())?;
+    pub fn queue_overlay(&mut self, id: u64) -> Result<(), std::collections::TryReserveError> {
+        self.entries.try_reserve(1)?;
+        self.last.try_reserve(1)?;
         self.append(DeferredDeleteTicket::Overlay(id));
         Ok(())
     }
@@ -68,10 +68,10 @@ impl DeferredDeleteQueue {
     pub fn contains_overlay(&self, id: u64) -> bool {
         self.last.contains_key(&DeferredDeleteTicket::Overlay(id))
     }
-    pub(crate) fn remove_object(&mut self, id: u64) {
+    pub fn remove_object(&mut self, id: u64) {
         self.remove(DeferredDeleteTicket::Object(id));
     }
-    pub(super) fn remove(&mut self, ticket: DeferredDeleteTicket) {
+    pub fn remove(&mut self, ticket: DeferredDeleteTicket) {
         let mut at = self.last.remove(&ticket);
         while let Some(i) = at {
             let removed = self.entries[i].take().expect("a queued ticket is present");
@@ -86,7 +86,7 @@ impl DeferredDeleteQueue {
 
     /// The drain advances monotonically. A saved continuation can instead
     /// start at any live index, as can a new scan after an interruption.
-    pub(super) fn ticket(&mut self, index: usize) -> Option<DeferredDeleteTicket> {
+    pub fn ticket(&mut self, index: usize) -> Option<DeferredDeleteTicket> {
         if index < self.cursor.rank {
             self.cursor = Cursor::default();
         }
@@ -117,7 +117,7 @@ impl DeferredDeleteQueue {
             _ => None,
         })
     }
-    pub(crate) fn hash_state(&self, hasher: &mut impl std::hash::Hasher) {
+    pub fn hash_state(&self, hasher: &mut impl std::hash::Hasher) {
         self.live.hash(hasher);
         for ticket in self.retained_tickets() {
             // Preserve the established object-only fold. Non-Object tickets
@@ -138,7 +138,7 @@ impl DeferredDeleteQueue {
     }
 
     /// Compact only after callbacks can no longer observe the drain cursor.
-    pub(super) fn finish_drain(&mut self) {
+    pub fn finish_drain(&mut self) {
         self.cursor = Cursor::default();
         if self.entries.len() != self.live {
             self.entries.retain(Option::is_some);
@@ -162,7 +162,7 @@ impl DeferredDeleteQueue {
     /// Check every derived index against the sole serialized order source.
     /// Native history tests call this before and after every saved boundary.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn assert_consistent_for_test(&self) {
+    pub fn assert_consistent_for_test(&self) {
         let mut check = self.clone();
         check.reindex();
         assert_eq!(self.last, check.last);
@@ -191,15 +191,15 @@ impl DeferredDeleteQueue {
             .count()
     }
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn clear_for_test(&mut self) {
+    pub fn clear_for_test(&mut self) {
         *self = Self::default();
     }
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn remove_ticket_for_test(&mut self, ticket: DeferredDeleteTicket) {
+    pub fn remove_ticket_for_test(&mut self, ticket: DeferredDeleteTicket) {
         self.remove(ticket);
     }
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn swap_for_test(&mut self, a: usize, b: usize) {
+    pub fn swap_for_test(&mut self, a: usize, b: usize) {
         self.finish_drain();
         self.entries.swap(a, b);
         self.reindex();
@@ -235,7 +235,7 @@ impl<'de> Deserialize<'de> for DeferredDeleteQueue {
     }
 }
 
-#[cfg(all(test, tests_sim_world_c_o))]
+#[cfg(all(test, tests_sim_order))]
 mod tests {
     use super::*;
     use crate::util::save_codec;

@@ -1,36 +1,14 @@
+// Copyright (c) 2026 Halvor Nikolai Rusten and VERA20K contributors.
+// SPDX-License-Identifier: GPL-3.0-only
+// Additional GPLv3 Section 7 terms apply where applicable; see LEGAL.md.
+
 //! Active objects take turns in registration order. Only the ordered IDs
 //! are saved. Append numbers survive removals and distinguish a returning
 //! object from the registration it replaced during a turn.
 
-use super::substrate::ObjectKind;
+use super::ObjectKind;
 use crate::util::lookup_hash::LookupMap;
 use vera20k_sim_storage::sim::slots::EntitySlot;
-
-/// Registration commits this object-local flag after insertion succeeds.
-/// Loading reconstructs it from the saved turn order. It is independent of
-/// placement, life and deletion state.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct LogicMembership {
-    member: bool,
-}
-
-impl LogicMembership {
-    /// The object is in the active vector.
-    pub const fn is_member(self) -> bool {
-        self.member
-    }
-
-    /// RegisterObject's set or UnregisterObject's clear.
-    pub(in crate::sim::world) fn mark(&mut self, member: bool) {
-        self.member = member;
-    }
-
-    /// Install a fixture's membership.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn set_for_test(&mut self, member: bool) {
-        self.member = member;
-    }
-}
 
 /// Insertion-ordered, membership-gated active-object order.
 #[derive(Debug, Default, Clone)]
@@ -81,14 +59,9 @@ impl LogicVector {
         self.try_push_with_slot(id, kind, None)
     }
 
-    #[cfg(test)]
-    pub(crate) fn try_push(&mut self, id: u64, kind: ObjectKind) -> Result<(), LogicInsertError> {
-        self.try_push_with_slot(id, kind, None)
-    }
-
     /// Reserve every column before changing the order. The caller commits
     /// object-local membership only after this succeeds.
-    pub(crate) fn try_push_with_slot(
+    pub fn try_push_with_slot(
         &mut self,
         id: u64,
         kind: ObjectKind,
@@ -136,11 +109,11 @@ impl LogicVector {
 
     /// Erase just the first occurrence. Normal registrations are unique.
     /// A repeated ID in a fixture takes over the first position on removal.
-    pub(crate) fn remove_first(&mut self, id: u64) -> bool {
+    pub fn remove_first(&mut self, id: u64) -> bool {
         let repeated = self.len() > self.first.len();
         let index = self.first.remove(&id).map(|n| self.position(n));
         debug_assert!(
-            !crate::sim::live_read_check_enabled()
+            !crate::util::debug_checks::live_read_check_enabled()
                 || self
                     .order
                     .iter()
@@ -178,18 +151,18 @@ impl LogicVector {
     /// Whether deferred tombstoned removals are currently active.
     #[cfg(any(test, feature = "test-support"))]
     #[inline]
-    pub(crate) fn is_deferred_removals(&self) -> bool {
+    pub fn is_deferred_removals(&self) -> bool {
         self.deferred_removals
     }
 
     /// Keep snapshot positions stable throughout the object pass.
-    pub(crate) fn begin_deferred_removals(&mut self) {
+    pub fn begin_deferred_removals(&mut self) {
         self.deferred_removals = true;
     }
 
     /// Compact any deferred tombstones in one linear pass and restore eager
     /// compaction so `&[u64]` slice readers see a dense vector.
-    pub(crate) fn flush_deferred_removals(&mut self) {
+    pub fn flush_deferred_removals(&mut self) {
         self.deferred_removals = false;
         self.compact_deferred();
     }
@@ -240,11 +213,7 @@ impl LogicVector {
     /// Ensure the parallel `entity_slots` column matches `entities`'s current
     /// layout version. O(1) no-op on ticks without compaction or unresolved
     /// entries.
-    pub(crate) fn sync_entity_slots(
-        &mut self,
-        layout: u64,
-        resolve: impl Fn(u64) -> Option<EntitySlot>,
-    ) {
+    pub fn sync_entity_slots(&mut self, layout: u64, resolve: impl Fn(u64) -> Option<EntitySlot>) {
         self.compact_deferred();
         if self.synced_layout == Some(layout) {
             return;
@@ -268,7 +237,7 @@ impl LogicVector {
 
     /// Cached generational `EntitySlot`s parallel to [`Self::as_slice`].
     #[inline]
-    pub(crate) fn entity_slots(&self) -> &[Option<EntitySlot>] {
+    pub fn entity_slots(&self) -> &[Option<EntitySlot>] {
         debug_assert_eq!(
             self.tombstones, 0,
             "LogicVector::entity_slots called with unflushed deferred removals"
@@ -276,11 +245,8 @@ impl LogicVector {
         &self.entity_slots
     }
 
-    /// The kind `id`'s registration named, if `id` is in the order and that
-    /// is known. VERA-only: a hint that spares
-    /// [`Simulation::classify_object`](super::Simulation::classify_object)
-    /// probing every store; it confirms the hint with that kind's store.
-    pub(crate) fn kind_of(&self, id: u64) -> Option<ObjectKind> {
+    /// A registration hint. The world still confirms it with the live store.
+    pub fn kind_of(&self, id: u64) -> Option<ObjectKind> {
         match self.kinds[self.first_position(id)?] {
             SlotKind::Live(kind) => Some(kind),
             _ => None,
@@ -289,7 +255,7 @@ impl LogicVector {
 
     /// Record the kind of `id`, which the order holds since a load or a test
     /// order ([`Self::from_order`] knows no kinds).
-    pub(crate) fn note_kind(&mut self, id: u64, kind: ObjectKind) {
+    pub fn note_kind(&mut self, id: u64, kind: ObjectKind) {
         if let Some(i) = self.first_position(id) {
             self.kinds[i] = SlotKind::Live(kind);
             if kind != ObjectKind::Entity {
@@ -309,7 +275,7 @@ impl LogicVector {
 
     /// Iterate live ids in Logic order, skipping any deferred tombstones.
     #[inline]
-    pub(crate) fn iter(&self) -> impl Iterator<Item = u64> + '_ {
+    pub fn iter(&self) -> impl Iterator<Item = u64> + '_ {
         self.order
             .iter()
             .copied()
@@ -319,7 +285,7 @@ impl LogicVector {
 
     /// Whether `id` is currently registered in the Logic vector.
     #[inline]
-    pub(crate) fn contains(&self, id: u64) -> bool {
+    pub fn contains(&self, id: u64) -> bool {
         self.first.contains_key(&id)
     }
 
@@ -333,6 +299,10 @@ impl LogicVector {
         &self.order
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.first.is_empty()
+    }
+
     pub fn len(&self) -> usize {
         self.order.len() - self.tombstones
     }
@@ -341,13 +311,13 @@ impl LogicVector {
     /// Used with [`Self::append_watermark`] to distinguish a surviving pre-pass
     /// slot from an id that was removed and re-appended during the same pass.
     #[inline]
-    pub(crate) fn first_append_number(&self, id: u64) -> Option<u64> {
+    pub fn first_append_number(&self, id: u64) -> Option<u64> {
         self.first.get(&id).copied()
     }
 
     /// Map a sparse list of path timer changes back to the dense
     /// pre-movement pages before the first removal in this pass.
-    pub(super) fn visit_positions(&self, id: u64, mut visit: impl FnMut(usize)) {
+    pub fn visit_positions(&self, id: u64, mut visit: impl FnMut(usize)) {
         debug_assert_eq!(self.tombstones, 0);
         let Some(first) = self.first_position(id) else {
             return;
@@ -367,7 +337,7 @@ impl LogicVector {
     /// first deletion. Tombstones preserve positions during the pass. On a
     /// compacted or repeated entry use the first registration still present.
     #[inline]
-    pub(super) fn survives_at(&self, index: usize, id: u64, before: u64) -> bool {
+    pub fn survives_at(&self, index: usize, id: u64, before: u64) -> bool {
         (self.order.get(index) == Some(&id)
             && self.kinds[index] != SlotKind::Tombstone
             && self.appended[index] < before)
@@ -377,21 +347,21 @@ impl LogicVector {
     /// During the object pass, removals mark slots without shifting them.
     /// The ID in each original slot stays valid until the final compaction.
     #[inline]
-    pub(super) fn turn_at(&self, index: usize, before: u64) -> Option<u64> {
+    pub fn turn_at(&self, index: usize, before: u64) -> Option<u64> {
         debug_assert!(self.deferred_removals && self.appended[index] < before);
         let id = self.order[index];
         self.survives_at(index, id, before).then_some(id)
     }
 
     #[inline]
-    pub(super) fn prefetch(&self, index: usize) -> (Option<EntitySlot>, u64) {
+    pub fn prefetch(&self, index: usize) -> (Option<EntitySlot>, u64) {
         (self.entity_slots[index], self.order[index])
     }
 
     /// Only a live registration can direct a phase. An unresolved slot falls
     /// back to the stores, just as it does immediately after loading.
     #[inline]
-    pub(super) fn kind_at(&self, index: usize, id: u64) -> Option<ObjectKind> {
+    pub fn kind_at(&self, index: usize, id: u64) -> Option<ObjectKind> {
         if self.order.get(index) == Some(&id)
             && let SlotKind::Live(kind) = self.kinds[index]
         {
@@ -403,7 +373,7 @@ impl LogicVector {
     /// Monotonic removal counter for skipping membership probes when no
     /// object was removed since a snapshot of [`Self::as_slice`].
     #[inline]
-    pub(crate) fn removals(&self) -> u64 {
+    pub fn removals(&self) -> u64 {
         // Every append either still has a live position or has been removed.
         self.next - self.len() as u64
     }
@@ -412,13 +382,13 @@ impl LogicVector {
     /// Passing it to [`Self::next_appended_entry_at`] walks objects appended after
     /// this point in exact append order, even as earlier slots are removed.
     #[inline]
-    pub(crate) fn append_watermark(&self) -> u64 {
+    pub fn append_watermark(&self) -> u64 {
         self.next
     }
 
     /// Next surviving id whose append number is at least `*mark`.
-    #[cfg(test)]
-    pub(crate) fn next_appended_since(&self, mark: &mut u64) -> Option<u64> {
+    #[cfg(all(test, tests_sim_order))]
+    fn next_appended_since(&self, mark: &mut u64) -> Option<u64> {
         self.next_appended_at(mark, &mut 0)
     }
 
@@ -437,17 +407,13 @@ impl LogicVector {
         start..numbers.len()
     }
 
-    #[cfg(test)]
-    pub(super) fn next_appended_at(&self, mark: &mut u64, cursor: &mut usize) -> Option<u64> {
+    #[cfg(all(test, tests_sim_order))]
+    fn next_appended_at(&self, mark: &mut u64, cursor: &mut usize) -> Option<u64> {
         self.next_appended_entry_at(mark, cursor).map(|(id, _)| id)
     }
 
     /// Next surviving `(id, append_number)` whose append number is at least `*mark`.
-    pub(super) fn next_appended_entry_at(
-        &self,
-        mark: &mut u64,
-        cursor: &mut usize,
-    ) -> Option<(u64, u64)> {
+    pub fn next_appended_entry_at(&self, mark: &mut u64, cursor: &mut usize) -> Option<(u64, u64)> {
         for i in self.appended_since(*mark, *cursor) {
             let number = self.appended[i];
             *mark = number + 1;
@@ -462,7 +428,7 @@ impl LogicVector {
     /// Collect live slots appended at or after `since_mark` that hold a
     /// projectile into `bullet_ids`, and record their strictly-ascending append
     /// numbers in `appended_numbers` so the tail pass can skip them.
-    pub(super) fn collect_appended_projectiles(
+    pub fn collect_appended_projectiles(
         &self,
         since_mark: u64,
         start_cursor: usize,
@@ -494,7 +460,7 @@ impl LogicVector {
 
     /// Test-only: make exactly the next append fail before reserving or mutating.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn force_next_insert_failure_for_test(&mut self) {
+    pub fn force_next_insert_failure_for_test(&mut self) {
         self.fail_next_insert = true;
     }
 }
@@ -520,7 +486,7 @@ impl<'de> serde::Deserialize<'de> for LogicVector {
     }
 }
 
-#[cfg(all(test, tests_sim_world_c_o))]
+#[cfg(all(test, tests_sim_order))]
 mod tests {
     use super::*;
 
@@ -529,8 +495,8 @@ mod tests {
     #[test]
     fn the_kind_follows_the_id_through_removal_and_load() {
         let mut v = LogicVector::new();
-        v.try_push(1, ObjectKind::Projectile).unwrap();
-        v.try_push(2, ObjectKind::Anim).unwrap();
+        v.try_push_for_test(1, ObjectKind::Projectile).unwrap();
+        v.try_push_for_test(2, ObjectKind::Anim).unwrap();
         assert_eq!(v.kind_of(1), Some(ObjectKind::Projectile));
         assert!(v.remove_first(1));
         assert_eq!(v.kind_of(1), None);
@@ -569,7 +535,7 @@ mod tests {
                     n => u64::from(n),
                 };
                 if seed >> 31 == 0 {
-                    order.try_push(id, kind(id)).unwrap();
+                    order.try_push_for_test(id, kind(id)).unwrap();
                     expected.push((id, next));
                     next += 1;
                 } else {
@@ -620,7 +586,7 @@ mod tests {
     fn snapshot_and_append_cursor_handle_replacement_compaction_and_repeats() {
         let mut v = LogicVector::new();
         for id in [1, 2, 3, 3, 4] {
-            v.try_push(id, ObjectKind::Entity).unwrap();
+            v.try_push_for_test(id, ObjectKind::Entity).unwrap();
         }
         let start = v.append_watermark();
         let mut mark = start;
@@ -628,9 +594,9 @@ mod tests {
         v.begin_deferred_removals();
         assert!(v.remove_first(2));
         assert!(v.remove_first(3));
-        v.try_push(2, ObjectKind::Projectile).unwrap();
-        v.try_push(5, ObjectKind::Anim).unwrap();
-        v.try_push(6, ObjectKind::Wave).unwrap();
+        v.try_push_for_test(2, ObjectKind::Projectile).unwrap();
+        v.try_push_for_test(5, ObjectKind::Anim).unwrap();
+        v.try_push_for_test(6, ObjectKind::Wave).unwrap();
         assert_eq!(v.turn_at(2, start), Some(3));
         assert_eq!(v.turn_at(1, start), None);
         assert_eq!(v.turn_at(4, start), Some(4));
@@ -642,7 +608,7 @@ mod tests {
         assert_eq!(v.kind_at(4, 4), Some(ObjectKind::Entity));
         assert_eq!(v.next_appended_at(&mut mark, &mut cursor), Some(6));
         assert_eq!(v.next_appended_at(&mut mark, &mut cursor), None);
-        v.try_push(7, ObjectKind::Anim).unwrap();
+        v.try_push_for_test(7, ObjectKind::Anim).unwrap();
         assert_eq!(v.next_appended_at(&mut mark, &mut cursor), Some(7));
         v.flush_deferred_removals();
     }
@@ -661,10 +627,10 @@ mod tests {
     fn remove_first_finds_the_first_slot_through_appends_removals_and_loads() {
         let mut v = LogicVector::new();
         for id in 1..=5 {
-            v.try_push(id, ObjectKind::Entity).unwrap();
+            v.try_push_for_test(id, ObjectKind::Entity).unwrap();
         }
         assert!(v.remove_first(3));
-        v.try_push(3, ObjectKind::Entity).unwrap();
+        v.try_push_for_test(3, ObjectKind::Entity).unwrap();
         assert!(v.remove_first(1));
         assert!(!v.remove_first(1));
         assert!(v.remove_first(4));
@@ -675,7 +641,7 @@ mod tests {
         assert!(loaded.remove_first(3));
         assert!(loaded.remove_first(7));
         assert_eq!(loaded.snapshot(), [2, 7]);
-        loaded.try_push(7, ObjectKind::Entity).unwrap();
+        loaded.try_push_for_test(7, ObjectKind::Entity).unwrap();
         assert!(loaded.remove_first(7));
         assert_eq!(loaded.snapshot(), [2, 7]);
     }
@@ -692,61 +658,17 @@ mod tests {
     }
 
     #[test]
-    fn entity_slots_stay_in_lockstep_across_push_remove_load_and_compaction() {
-        let mut store = crate::sim::entity_store::EntityStore::new();
-        let mut v = LogicVector::new();
-        for id in 1..=100u64 {
-            let entity = crate::sim::game_entity::GameEntity::test_default(
-                id,
-                "MTNK",
-                "Americans",
-                10,
-                10,
-            );
-            store.insert(entity);
-            let slot = store.slot_of(id);
-            v.try_push_with_slot(id, ObjectKind::Entity, slot).unwrap();
-        }
-        v.try_push_with_slot(999, ObjectKind::Projectile, None)
-            .unwrap();
-        v.sync_entity_slots(store.slot_layout_version(), |id| store.slot_of(id));
-        assert_eq!(v.entity_slots().len(), v.len());
-        assert_eq!(v.entity_slots()[0], store.slot_of(1));
-        assert_eq!(v.entity_slots()[100], None);
-
-        // Remove 65 entities to trigger EntityStore compaction and verify
-        // sync_entity_slots refreshes shifted generational slots.
-        let version_before = store.slot_layout_version();
-        for id in 1..=65u64 {
-            assert!(v.remove_first(id));
-            assert!(store.remove(id).is_some());
-        }
-        assert_ne!(store.slot_layout_version(), version_before);
-        v.sync_entity_slots(store.slot_layout_version(), |id| store.slot_of(id));
-        for (&id, &slot) in v.as_slice().iter().zip(v.entity_slots().iter()) {
-            assert_eq!(slot, store.slot_of(id), "slot mismatch for id {id}");
-        }
-
-        // Loaded vector resolves slots on first sync.
-        let mut loaded: LogicVector = serde_json::from_str("[66, 999, 100]").unwrap();
-        loaded.sync_entity_slots(store.slot_layout_version(), |id| store.slot_of(id));
-        assert_eq!(loaded.entity_slots()[0], store.slot_of(66));
-        assert_eq!(loaded.entity_slots()[1], None);
-        assert_eq!(loaded.entity_slots()[2], store.slot_of(100));
-    }
-
-    #[test]
     fn deferred_removals_preserve_order_repeats_appends_and_flush_cleanly() {
         let mut v = LogicVector::new();
         for id in [10, 20, 30, 20, 40] {
-            v.try_push(id, ObjectKind::Entity).unwrap();
+            v.try_push_for_test(id, ObjectKind::Entity).unwrap();
         }
         let mut mark = v.append_watermark();
         v.begin_deferred_removals();
         assert!(v.remove_first(20));
         assert!(v.remove_first(40));
-        v.try_push(50, ObjectKind::Anim).unwrap();
-        v.try_push(60, ObjectKind::Anim).unwrap();
+        v.try_push_for_test(50, ObjectKind::Anim).unwrap();
+        v.try_push_for_test(60, ObjectKind::Anim).unwrap();
         assert!(v.remove_first(50));
         assert_eq!(v.len(), 4);
         assert_eq!(v.iter().collect::<Vec<_>>(), vec![10, 30, 20, 60]);
@@ -768,15 +690,15 @@ mod tests {
         // Removing an absent u64::MAX while deferred tombstones are pending
         // must not trip the slot-index check.
         let mut v = LogicVector::new();
-        v.try_push(1, ObjectKind::Entity).unwrap();
-        v.try_push(2, ObjectKind::Entity).unwrap();
+        v.try_push_for_test(1, ObjectKind::Entity).unwrap();
+        v.try_push_for_test(2, ObjectKind::Entity).unwrap();
         v.begin_deferred_removals();
         assert!(v.remove_first(1));
         assert!(!v.remove_first(u64::MAX));
 
         // Storing u64::MAX directly must remain visible to iter/snapshot/serde,
         // survive compaction of other tombstones, and remove cleanly.
-        v.try_push(u64::MAX, ObjectKind::Entity).unwrap();
+        v.try_push_for_test(u64::MAX, ObjectKind::Entity).unwrap();
         assert_eq!(v.iter().collect::<Vec<_>>(), vec![2, u64::MAX]);
         assert_eq!(v.snapshot(), vec![2, u64::MAX]);
         v.flush_deferred_removals();

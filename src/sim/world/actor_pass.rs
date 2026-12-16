@@ -378,6 +378,46 @@ mod tests {
     use crate::sim::arena_fixture::rival_arena;
     use crate::sim::mission::{MissionId, MissionType};
     #[test]
+    fn entity_slots_stay_in_lockstep_across_push_remove_load_and_compaction() {
+        use crate::sim::world::{LogicVector, ObjectKind};
+        let mut store = crate::sim::entity_store::EntityStore::new();
+        let mut v = LogicVector::new();
+        for id in 1..=100u64 {
+            let entity =
+                crate::sim::game_entity::GameEntity::test_default(id, "MTNK", "Americans", 10, 10);
+            store.insert(entity);
+            let slot = store.slot_of(id);
+            v.try_push_with_slot(id, ObjectKind::Entity, slot).unwrap();
+        }
+        v.try_push_with_slot(999, ObjectKind::Projectile, None)
+            .unwrap();
+        v.sync_entity_slots(store.slot_layout_version(), |id| store.slot_of(id));
+        assert_eq!(v.entity_slots().len(), v.len());
+        assert_eq!(v.entity_slots()[0], store.slot_of(1));
+        assert_eq!(v.entity_slots()[100], None);
+
+        // Remove 65 entities to trigger EntityStore compaction and verify
+        // sync_entity_slots refreshes shifted generational slots.
+        let version_before = store.slot_layout_version();
+        for id in 1..=65u64 {
+            assert!(v.remove_first(id));
+            assert!(store.remove(id).is_some());
+        }
+        assert_ne!(store.slot_layout_version(), version_before);
+        v.sync_entity_slots(store.slot_layout_version(), |id| store.slot_of(id));
+        for (&id, &slot) in v.as_slice().iter().zip(v.entity_slots().iter()) {
+            assert_eq!(slot, store.slot_of(id), "slot mismatch for id {id}");
+        }
+
+        // Loaded vector resolves slots on first sync.
+        let mut loaded: LogicVector = serde_json::from_str("[66, 999, 100]").unwrap();
+        loaded.sync_entity_slots(store.slot_layout_version(), |id| store.slot_of(id));
+        assert_eq!(loaded.entity_slots()[0], store.slot_of(66));
+        assert_eq!(loaded.entity_slots()[1], None);
+        assert_eq!(loaded.entity_slots()[2], store.slot_of(100));
+    }
+
+    #[test]
     fn only_a_stationary_mover_waits_and_a_hit_target_or_order_wakes_it() {
         for extra in ["", "IsGattling=yes\nRateDown=1\n"] {
             check_blocked_mover(extra);

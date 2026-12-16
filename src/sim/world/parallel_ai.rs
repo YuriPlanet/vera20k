@@ -1289,12 +1289,12 @@ mod tests {
 
     #[test]
     fn logic_remove_and_reappend_is_filtered_by_initial_append_watermark() {
-        let mut logic = crate::sim::world::logic_vector::LogicVector::new();
+        let mut logic = crate::sim::world::LogicVector::new();
         logic
-            .try_push(10, crate::sim::world::ObjectKind::Entity)
+            .try_push_for_test(10, crate::sim::world::ObjectKind::Entity)
             .unwrap();
         logic
-            .try_push(20, crate::sim::world::ObjectKind::Entity)
+            .try_push_for_test(20, crate::sim::world::ObjectKind::Entity)
             .unwrap();
         let initial_mark = logic.append_watermark();
         let removals_before = logic.removals();
@@ -1304,7 +1304,7 @@ mod tests {
 
         assert!(logic.remove_first(20));
         logic
-            .try_push(20, crate::sim::world::ObjectKind::Entity)
+            .try_push_for_test(20, crate::sim::world::ObjectKind::Entity)
             .unwrap();
         assert_ne!(logic.removals(), removals_before);
         // Re-appended id has append_number >= initial_mark, so Phase 1-3 skips
@@ -1315,8 +1315,12 @@ mod tests {
                 .is_some_and(|n| n < initial_mark)
         );
         let mut mark = initial_mark;
-        assert_eq!(logic.next_appended_since(&mut mark), Some(20));
-        assert_eq!(logic.next_appended_since(&mut mark), None);
+        let mut cursor = 0;
+        assert_eq!(
+            logic.next_appended_entry_at(&mut mark, &mut cursor),
+            Some((20, initial_mark))
+        );
+        assert_eq!(logic.next_appended_entry_at(&mut mark, &mut cursor), None);
     }
 
     #[test]

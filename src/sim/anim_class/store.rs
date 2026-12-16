@@ -12,6 +12,7 @@ use crate::sim::intern::InternedId;
 use crate::sim::touch_log::{TouchLogs, Touched};
 use crate::util::dense_id_map::DenseIdMap;
 use crate::util::lookup_hash::{LookupMap, LookupSet};
+use vera20k_sim_order::sim::{LOCAL_ANIM_ID_BASE, is_local_anim_id};
 
 /// Animation objects by id. Every `&mut AnimObject` goes through the store,
 /// which notes it in a touch log for each [`AnimTouchReader`].
@@ -68,17 +69,6 @@ pub struct AnimStore {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EffectAnims {
     presentation: bool,
-}
-
-/// The first local anim id ([`AnimStore`]'s `local`). Shared ids count up
-/// from 1 ([`crate::sim::world::ObjectSubstrate::allocate_stable_id`]) and
-/// never reach it, and it sits below the sound-handle owner tags
-/// (`1 << 57` to `1 << 62`), so a local anim's sound owner stays its own.
-const LOCAL_ANIM_ID_BASE: AnimId = 1 << 56;
-
-/// Whether `id` names a local anim, one only this game runs and draws.
-pub(crate) fn is_local_anim_id(id: u64) -> bool {
-    id >= LOCAL_ANIM_ID_BASE
 }
 
 /// A product derived from the anims that re-derives from the touch log.

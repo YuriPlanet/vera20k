@@ -118,7 +118,8 @@ pub(crate) use spawn::{AnimConstructorInput, anim_constructor_draws};
 pub use store::AnimStore;
 pub(crate) use store::effect_anims_presented;
 pub use store::present_effect_anims;
-pub(crate) use store::{AnimTouchReader, EffectAnims, is_local_anim_id};
+pub(crate) use store::{AnimTouchReader, EffectAnims};
+pub(crate) use vera20k_sim_order::sim::is_local_anim_id;
 
 #[cfg(all(test, tests_sim_a_b))]
 #[path = "anim_animated_tiberium_tests.rs"]

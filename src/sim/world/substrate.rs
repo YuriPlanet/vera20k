@@ -25,7 +25,10 @@ use crate::sim::occupancy::{
 use crate::sim::particles::ParticleSystemStore;
 use crate::sim::voxel_anim::VoxelAnimStore;
 
-pub use super::deferred_delete::{DeferredDeleteQueue, DeferredDeleteTicket};
+pub use vera20k_sim_order::sim::{
+    ObjectKind,
+    deferred_delete::{DeferredDeleteQueue, DeferredDeleteTicket},
+};
 
 /// Monotonic source for the AirTracker's registration order. Each airborne
 /// entity stores the value assigned when it entered its bucket; this counter
@@ -104,79 +107,29 @@ impl StableIdCursor {
     }
 }
 
-/// Declares [`ObjectKind`] and [`ObjectKind::ALL`] from one list, so every
-/// walk over `ALL` covers a new kind.
-macro_rules! object_kinds {
-    ($($(#[$doc:meta])* $kind:ident,)+) => {
-        /// The ObjectClass kinds the stores hold, one per store. Object IDs are
-        /// unique across stores (one monotonic `next_stable_object_id`
-        /// namespace), so an ID names one kind ([`Simulation::classify_object`]).
-        /// Each lifecycle dispatch matches on the kind without a wildcard, so a
-        /// new kind must take a side in every one:
-        ///
-        /// | Kind | Logic | Pointer expiry | Ready to delete |
-        /// | --- | --- | --- | --- |
-        /// | `Entity` | member | listens | `!ObjectAlive` |
-        /// | `Anim` | member | listens | out of Logic |
-        /// | `VoxelAnim` | member | Object's (`0x005F5230`): nothing to clear | VERA removes it on its AI's Delete (`visit_voxel_anim`); native's UnInit (`0x005F65F0`) queues it |
-        /// | `Spotlight` | member | `0x00436A00`, apart from the roster | `!ObjectAlive` |
-        /// | `ParticleSystem` | member | listens | done and empty (`0x0062FE60`) |
-        /// | `Terrain` | member | `0x0071CFD0`: Object's retained successor relink | dead and out of Logic |
-        /// | `Projectile` | member | listens | out of Logic |
-        /// | `Wave` | member | listens | out of Logic |
-        /// | `Smudge` | never | Object's: nothing to clear | `!ObjectAlive` |
-        /// | `Particle` | never: its type's Logic byte (`+0x234`, zeroed at `0x00644DB5`) is clear, so Unlimbo skips RegisterObject (`0x005F4FEF`); its system runs it | Object's: nothing to clear | `!ObjectAlive` (`0x005F6690`) |
-        ///
-        /// A snapshot restore registers every kind's IDs (`RestoredObjectIndex`).
-        ///
-        /// [`Simulation::classify_object`]: super::Simulation::classify_object
-        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-        pub enum ObjectKind {
-            $($(#[$doc])* $kind,)+
-        }
-
-        impl ObjectKind {
-            /// Every kind, in the order [`Simulation::classify_object`] probes
-            /// the stores it has not already asked.
-            ///
-            /// [`Simulation::classify_object`]: super::Simulation::classify_object
-            pub(crate) const ALL: [Self; [$(ObjectKind::$kind),+].len()] = [$(Self::$kind),+];
-        }
-    };
+/// Registration commits this object-local flag after insertion succeeds.
+/// Loading reconstructs it from the saved turn order. It is independent of
+/// placement, life and deletion state.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct LogicMembership {
+    member: bool,
 }
 
-object_kinds! {
-    Entity,
-    Anim,
-    VoxelAnim,
-    Spotlight,
-    ParticleSystem,
-    Terrain,
-    Projectile,
-    Wave,
-    Smudge,
-    /// A `ParticleClass` (vtable `0x007EF954`) in its system or detached
-    /// from it; the Display Air layer holds it (`reveal_particle`). Finding
-    /// one walks the systems, so it is probed last.
-    Particle,
-}
+impl LogicMembership {
+    /// The object is in the active vector.
+    pub const fn is_member(self) -> bool {
+        self.member
+    }
 
-impl ObjectKind {
-    /// Whether this kind's objects join LogicClass (`RegisterObject @
-    /// 0x0055BAA0`). A smudge never does, and a particle is run by its
-    /// system's AI.
-    pub(crate) const fn joins_logic(self) -> bool {
-        match self {
-            Self::Smudge | Self::Particle => false,
-            Self::Entity
-            | Self::Anim
-            | Self::VoxelAnim
-            | Self::Spotlight
-            | Self::ParticleSystem
-            | Self::Terrain
-            | Self::Projectile
-            | Self::Wave => true,
-        }
+    /// Only lifecycle registration and load reconstruction can change this flag.
+    pub(in crate::sim::world) fn mark(&mut self, member: bool) {
+        self.member = member;
+    }
+
+    /// Install a fixture's membership.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_for_test(&mut self, member: bool) {
+        self.member = member;
     }
 }
 

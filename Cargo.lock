@@ -4627,6 +4627,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "vera20k-sim-order"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "vera20k-sim-storage",
+ "vera20k-util",
+]
+
+[[package]]
 name = "vera20k-sim-pathfinding"
 version = "0.1.0"
 dependencies = [
@@ -4685,6 +4695,7 @@ dependencies = [
  "vera20k-rules",
  "vera20k-sim-base",
  "vera20k-sim-bridge",
+ "vera20k-sim-order",
  "vera20k-sim-pathfinding",
  "vera20k-sim-production",
  "vera20k-sim-radiation",
