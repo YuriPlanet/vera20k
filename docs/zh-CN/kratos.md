@@ -55,6 +55,7 @@ Kratos=yes
 - [允许 AI 攻击友军](kratos-ai-attack-friendlies.md)（`AllowAIAttackFriendlies`）
 - [碎片落水、动画伤害与 VXL 碎片](kratos-debris-water-and-vxl.md)（`AllowDamageIfDebrisHitWater`、`WakeAnimOnWater`、`ExpireAnimOnWater`、`AllowMakeVoxelDebrisByKratos`）
 - [移动建造节点](kratos-mobile-base-nodes.md)（`AllowUnitAsBaseNormal`、`AllowJumpjetAsBaseNormal`、`AllowStandAsBaseNormal`、`BaseNormal`、`EligibileForAllyBuilding`）
+- [血量文字](kratos-health-text.md)（`HealthText.*`）
 
 ## 原作者与项目
 
@@ -97,6 +98,10 @@ VERA20K 的 GPLv3 组合作品保留该许可证。
   `AllowStandAsBaseNormal`、`BaseNormal`、`EligibileForAllyBuilding`）—
   **双杀步枪（ChrisLv_CN）**，`src/Ext/TechnoType/BaseNormalData.h`、
   `src/Ext/TechnoType/BaseNormal.cpp` 与 `src/Hooks/MapExtHook.cpp`。
+- 血量文字（`HealthText.*`）— **双杀步枪（ChrisLv_CN）**，
+  `src/Ext/TechnoType/HealthTextData.h`、`src/Ext/TechnoType/HealthText.cpp`、
+  `src/Ext/Common/PrintTextData.h`、`src/Ext/Common/PrintTextManager.cpp`
+  与 `src/Hooks/TechnoExtHook.cpp`。
 
 ## VERA20K 移植署名
 
@@ -108,8 +113,8 @@ VERA20K 的 GPLv3 组合作品保留该许可证。
   （`NoMoneyNoTalk`）、冻结类型（`Wreck`）、动画伤害接管、允许 AI 攻击友军
   （`AllowAIAttackFriendlies`）、碎片落水与 VXL 碎片
   （`AllowDamageIfDebrisHitWater`、`WakeAnimOnWater`、`ExpireAnimOnWater`、
-  `AllowMakeVoxelDebrisByKratos`）以及移动建造节点（`Allow*AsBaseNormal`、非建筑的
-  `BaseNormal`/`EligibileForAllyBuilding`）。
+  `AllowMakeVoxelDebrisByKratos`）、移动建造节点（`Allow*AsBaseNormal`、非建筑的
+  `BaseNormal`/`EligibileForAllyBuilding`）和血量文字（`HealthText.*`）。
 
 ## 添加一个功能
 

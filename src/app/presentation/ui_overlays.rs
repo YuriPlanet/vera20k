@@ -1873,6 +1873,11 @@ pub(crate) struct TechnoExtras {
     pub info_text: Vec<StatusTextOverlayInstances>,
     ///709A90's group tail follows this parent's pip scale, not a global sweep.
     pub group: StatusTextOverlayInstances,
+    /// Kratos `HealthText` glyph/shadow overlay (text mode; empty in SHP mode).
+    pub health_text: StatusTextOverlayInstances,
+    /// Kratos `HealthText` custom SHP glyphs: normalised file name and the
+    /// per-character centered instances in draw order.
+    pub health_text_shapes: Option<(String, Vec<SpriteInstance>)>,
     ///6F5E8D..5EDE: after health/pips/group, plain600 at the caller point.
     pub talk_bubble: Option<SpriteInstance>,
 }
@@ -1896,6 +1901,11 @@ impl TechnoExtras {
             .chain(&mut self.scale)
             .chain(&mut self.self_heal)
             .chain(&mut self.talk_bubble)
+            .chain(
+                self.health_text_shapes
+                    .iter_mut()
+                    .flat_map(|(_, shapes)| shapes.iter_mut()),
+            )
             .chain(self.digital_shapes.iter_mut().map(|(_, shape)| shape));
         let labels = self
             .digital_text
@@ -1903,6 +1913,7 @@ impl TechnoExtras {
             .map(|(_, text)| text)
             .chain(&mut self.info_text)
             .chain(std::iter::once(&mut self.group))
+            .chain(std::iter::once(&mut self.health_text))
             .flat_map(|label| label.text.iter_mut().chain(&mut label.rectangles));
         for piece in sprites.chain(labels) {
             piece.position[0] += offset[0];
@@ -1920,6 +1931,8 @@ impl TechnoExtras {
             self.background = None;
             self.shield_background = None;
             self.fills.clear();
+            self.health_text = StatusTextOverlayInstances::default();
+            self.health_text_shapes = None;
         }
         if hidden & hide::PIPS != 0 {
             self.scale.clear();
