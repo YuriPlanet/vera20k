@@ -7,7 +7,7 @@
 
 use std::collections::BTreeMap;
 
-use super::{Columns, EntityStore, GameEntity, HotRow, SleepCell};
+use super::{Columns, EntityStore, GameEntity, HotRow};
 use crate::sim::game_entity::{GameEntityWire, GameEntityWireRef};
 
 impl Columns {
@@ -16,13 +16,13 @@ impl Columns {
         self.entities.reserve(additional);
         self.owners.reserve(additional);
         self.classes.reserve(additional);
-        self.sleep.reserve(additional);
+        self.rest.reserve(additional);
         self.hot.reserve(additional);
     }
 
     /// The map key is authoritative for ordering even while loading a save
     /// that has yet to pass identity validation.
-    fn put(&mut self, id: u64, entity: GameEntity, hot: HotRow, cell: SleepCell) -> (usize, bool) {
+    fn put(&mut self, id: u64, entity: GameEntity, hot: HotRow) -> (usize, bool) {
         let edit = self.slots.place(id);
         let i = edit.index();
         let mut changed_owner = false;
@@ -35,7 +35,7 @@ impl Columns {
         self.indexes.add(id, &entity);
         edit.write(&mut self.owners, entity.owner());
         self.classes.write(edit, entity.category());
-        edit.write(&mut self.sleep, cell);
+        self.rest.write(edit);
         self.hot.write(edit, hot);
         edit.write(&mut self.entities, Some(entity));
         (i, changed_owner)
@@ -51,7 +51,7 @@ impl EntityStore {
         let stored = self.len();
         self.touched.note(id, stored);
         self.looks.note(id, stored);
-        let (index, changed_owner) = self.cols.put(id, entity, hot, self.fresh_cell());
+        let (index, changed_owner) = self.cols.put(id, entity, hot);
         if changed_owner {
             self.owner_changes = self.owner_changes.wrapping_add(1);
         }
@@ -63,7 +63,7 @@ impl EntityStore {
     pub fn remove(&mut self, stable_id: u64) -> Option<GameEntity> {
         let slot = self.cols.slots.remove(stable_id)?;
         self.removals = self.removals.wrapping_add(1);
-        self.wake_slot(slot);
+        self.cols.rest.wake(slot);
         self.blocker_changes.mark(slot);
         let cols = &mut self.cols;
         let removed = cols.entities[slot]
@@ -92,7 +92,7 @@ impl EntityStore {
         let cols = &mut self.cols;
         cols.slots.compact(|src, dest| {
             cols.owners[dest] = cols.owners[src];
-            cols.sleep[dest] = cols.sleep[src];
+            cols.rest.move_row(src, dest);
             cols.hot.move_row(src, dest);
         });
         let kept = cols.slots.len();
@@ -100,7 +100,7 @@ impl EntityStore {
         debug_assert_eq!(cols.entities.len(), kept);
         cols.owners.truncate(kept);
         cols.classes.compact();
-        cols.sleep.truncate(kept);
+        cols.rest.truncate(kept);
         cols.hot.truncate(kept);
     }
 }
@@ -129,7 +129,7 @@ impl<'de> serde::Deserialize<'de> for EntityStore {
         store.cols.reserve(entities.len());
         for (id, wire) in entities {
             let (entity, hot) = wire.into_parts();
-            store.cols.put(id, entity, hot, SleepCell::default());
+            store.cols.put(id, entity, hot);
         }
         Ok(store)
     }

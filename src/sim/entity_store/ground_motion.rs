@@ -91,7 +91,7 @@ impl<'a> GroundSteps<'a> {
         debug_assert_eq!(entities.cols.slots.ids()[index], id);
         debug_assert_eq!(self.edits[index], EMPTY_EDIT);
         entities.note_hand_out_without_expiry(id, index);
-        entities.wake_slot_preserving_steady(index);
+        entities.cols.rest.wake_preserving_steady(index);
         self.edits[index] = step;
         self.count += 1;
     }

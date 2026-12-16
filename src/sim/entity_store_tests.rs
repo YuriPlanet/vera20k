@@ -3,7 +3,7 @@
 use super::*;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::game_entity::GameEntityWireRef;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[test]
 fn picture_records_and_their_index_share_live_slots_across_holes() {
@@ -443,13 +443,7 @@ fn reads(store: &EntityStore, ids: &[u64]) -> Vec<Option<(usize, String, HotRow,
             let (slot, entity) = store.get_in_slot(id)?;
             assert!(std::ptr::eq(store.get(id)?, entity));
             let hot = store.hot_of(id)?;
-            let cell = store.cell(id)?;
-            let marks = [
-                cell.wake_at,
-                cell.note.into(),
-                cell.fit_until,
-                cell.marks.into(),
-            ];
+            let marks = store.sleep_marks_for_test(id)?;
             Some((slot, serde_json::to_string(entity).unwrap(), hot, marks))
         })
         .collect()
@@ -1050,7 +1044,7 @@ fn mission_visits_are_current_through_sleep_save_compaction_and_wake() {
     let s30 = store.slot_of(30).unwrap();
     store.count_visit_and_tick_stage_at_slot(s30, 30, None);
     store.record_sleep_after_turn_at_slot(s30, 30, 50, Some((100, 7)));
-    assert_eq!(store.cell(30).unwrap().fit_until, 51);
+    assert_eq!(store.fit_until_for_test(30), 51);
     assert!(store.sleeps_until(30).is_none());
     store.record_sleep_after_turn_at_slot(s30, 30, 51, Some((100, 7)));
     store.count_mission_ai_visit(30);
@@ -1059,7 +1053,7 @@ fn mission_visits_are_current_through_sleep_save_compaction_and_wake() {
     assert_eq!(store.mission_ai_counter(30), Some(3));
     store.tick_native_stage_at_slot(s30, 30, 10);
     assert_eq!(store.sleeps_until_at(s30), None);
-    assert_eq!(store.cell(30).unwrap().fit_until, 0);
+    assert_eq!(store.fit_until_for_test(30), 0);
     assert_eq!(store.mission_ai_counter(30), Some(3));
     assert_eq!(store.mission(30).unwrap().ai_counter(), 3);
     // While awake (wake_at == 0), fit_until is preserved when a cold wake
@@ -1067,7 +1061,7 @@ fn mission_visits_are_current_through_sleep_save_compaction_and_wake() {
     store.record_sleep_after_turn_at_slot(s30, 30, 120, Some((200, 1)));
     let _ = store.get_mut(30).unwrap();
     assert_eq!(store.mission(30).unwrap().ai_counter(), 3);
-    assert_eq!(store.cell(30).unwrap().fit_until, 121);
+    assert_eq!(store.fit_until_for_test(30), 121);
 }
 
 #[test]
@@ -1326,4 +1320,24 @@ fn conditional_clock_edits_look_up_once_and_leave_refused_rows_asleep() {
     for reader in [TouchReader::BlockerPlane, TouchReader::ExpiryListeners] {
         assert_eq!(store.take_touched(reader), Touched::Ids(vec![1]));
     }
+}
+
+#[test]
+fn pass_wrap_clears_stamps_and_new_rows_inherit_the_current_pass() {
+    let mut store = store_of([1, 3]);
+    store.begin_pass();
+    store.get_mut(1);
+    assert!(store.written_this_pass(1));
+    for _ in 1..=u16::MAX {
+        store.begin_pass();
+    }
+    assert_eq!(store.current_pass(), 1);
+    assert!(store.unchanged_in_pass(1));
+    store.insert(make_entity(2));
+    assert!(store.written_this_pass(2));
+    store.remove(1);
+    store.compact();
+    assert!(store.written_this_pass(2));
+    assert!(store.unchanged_in_pass(3));
+    assert_eq!(store.clone().current_pass(), 0);
 }

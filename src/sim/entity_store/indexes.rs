@@ -118,7 +118,7 @@ impl EntityStore {
         let slot = self.slot(holder)?;
         self.blocker_changes.mark(slot);
         self.touched.note(holder, self.cols.slots.len());
-        self.wake_slot(slot);
+        self.cols.rest.wake(slot);
         let entity = self.cols.entities[slot].as_mut()?;
         // A held Anim is one of the names the pointer-expiry index reads.
         let _ = entity.note_names();
@@ -167,7 +167,7 @@ impl EntityStore {
         self.touched.note(stable_id, self.len());
         if let Some(idx) = self.slot(stable_id) {
             self.blocker_changes.mark(idx);
-            self.wake_slot(idx);
+            self.cols.rest.wake(idx);
             if let Some(e) = self.cols.entities[idx].as_mut()
                 && e.owner() != new_owner
             {
@@ -223,7 +223,7 @@ impl EntityStore {
         };
         self.blocker_changes.mark(idx);
         self.touched.note(stable_id, self.cols.slots.len());
-        self.wake_slot(idx);
+        self.cols.rest.wake(idx);
         let Some(entity) = self.cols.entities[idx].as_mut() else {
             return;
         };

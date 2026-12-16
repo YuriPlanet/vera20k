@@ -192,7 +192,7 @@ impl EntityStore {
     pub(crate) fn status_mut(&mut self, stable_id: u64) -> Option<&mut HotStatus> {
         let slot = self.slot(stable_id)?;
         self.note_hand_out_without_expiry(stable_id, slot);
-        self.wake_slot(slot);
+        self.cols.rest.wake(slot);
         Some(self.cols.hot.status_mut(slot))
     }
 
@@ -202,7 +202,7 @@ impl EntityStore {
     pub(crate) fn health_mut(&mut self, stable_id: u64) -> Option<&mut Health> {
         let slot = self.slot(stable_id)?;
         self.note_hand_out_without_expiry(stable_id, slot);
-        self.wake_slot(slot);
+        self.cols.rest.wake(slot);
         Some(self.cols.hot.health_mut(slot))
     }
 
@@ -212,7 +212,7 @@ impl EntityStore {
     pub(crate) fn mission_mut(&mut self, stable_id: u64) -> Option<&mut MissionCom> {
         let slot = self.slot(stable_id)?;
         self.note_hand_out_without_expiry(stable_id, slot);
-        self.wake_slot(slot);
+        self.cols.rest.wake(slot);
         Some(self.cols.hot.mission_mut(slot))
     }
 

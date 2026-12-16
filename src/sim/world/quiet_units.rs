@@ -8,7 +8,7 @@
 //! questions at once, side by side ([`quiet_candidate`],
 //! [`super::steady_ai::mark_resting_after_pass`]); when all answer off, the store
 //! marks the unit quiet. Every mutable hand-out clears the mark
-//! (`EntityStore::wake_slot`), so while it is set the unit's state is what it
+//! through the store, so while it is set the unit's state is what it
 //! was when it was set, and only the frame moves on. Each answer in [`quiet_candidate`]
 //! therefore still holds: it reads the unit's own state and type, and the
 //! frame only where a later frame cannot turn it on again (a spent curtain
