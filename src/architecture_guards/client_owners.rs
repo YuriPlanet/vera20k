@@ -591,6 +591,8 @@ const KEPT_STATICS: &[(&str, &str, usize, Why)] = &[
     ("app/match_runtime/frame_pacer.rs", "OnceLock", 1, PROCESS_INPUT),
     ("app/persistence/startup_backend.rs", "Atomic*", 1, PANIC_HOOK),
     ("app/persistence/startup_backend.rs", "OnceLock", 2, PANIC_HOOK),
+    // The single immutable value for actors with no optional artwork.
+    ("app/presentation/frame.rs", "LazyLock", 1, BUILT_ONCE),
     ("app/presentation/health_templates.rs", "LazyLock", 1, BUILT_ONCE),
     ("app/presentation/instances/overlays.rs", "OnceLock", 1, PROCESS_INPUT),
     ("app/presentation/render/build_instances.rs", "Once", 1, LOG_ONCE),

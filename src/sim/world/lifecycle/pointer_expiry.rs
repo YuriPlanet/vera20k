@@ -164,11 +164,6 @@ impl Simulation {
         {
             manager.expiry_names().try_for_each(&mut name)?;
         }
-        // A fixture or a not-yet-mirrored cache may still name an id the store
-        // no longer has; naming extra ids only widens the listener index.
-        if let Some(manager) = listener.spawn_manager() {
-            manager.expiry_names().try_for_each(&mut name)?;
-        }
         if let Some(manager) = listener.capture_manager() {
             manager.victims().try_for_each(&mut name)?;
         }

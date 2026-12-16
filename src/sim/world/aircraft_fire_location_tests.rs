@@ -238,11 +238,7 @@ fn fixture_with_art(input: &Value, art: &IniFile) -> (Simulation, RuleSet) {
                 100,
             );
             assert!(manager.is_some());
-            sim.substrate
-                .entities
-                .get_mut(4)
-                .unwrap()
-                .install_spawn_manager(manager.unwrap());
+            sim.substrate.spawn_managers.install(4, *manager.unwrap());
         }
         if input.get("blocker_cells").is_some() {
             // Let Mark(DOWN) publish the native packet's explicit ground-list
@@ -602,6 +598,7 @@ fn fire_location_live_inputs_and_rng_match_original_search() {
             sim.playfield_bounds(),
             &sim.substrate.occupancy,
             &sim.substrate.entities,
+            &sim.substrate.spawn_managers,
             &sim.substrate.voxel_anims,
             &sim.interner,
             &sim.terrain_objects,
@@ -660,6 +657,7 @@ fn fire_location_reads_restored_reservations_cargo_and_current_house() {
                     world.playfield_bounds(),
                     &world.substrate.occupancy,
                     &world.substrate.entities,
+                    &world.substrate.spawn_managers,
                     &world.substrate.voxel_anims,
                     &world.interner,
                     &world.terrain_objects,
@@ -696,6 +694,7 @@ fn a_live_objects_cell_nav_com_holds_its_cell_against_a_landing_aircraft() {
             sim.playfield_bounds(),
             &sim.substrate.occupancy,
             &sim.substrate.entities,
+            &sim.substrate.spawn_managers,
             &sim.interner,
             sim.map.resolved_terrain.as_ref(),
             1,
@@ -711,6 +710,7 @@ fn a_live_objects_cell_nav_com_holds_its_cell_against_a_landing_aircraft() {
             sim.playfield_bounds(),
             &sim.substrate.occupancy,
             &sim.substrate.entities,
+            &sim.substrate.spawn_managers,
             &sim.interner,
             sim.map.resolved_terrain.as_ref(),
             1,
@@ -805,10 +805,7 @@ fn retail_hornet_launch_move_ignores_an_unmarked_sinking_aegis() {
         .unwrap();
     let hornet = sim
         .substrate
-        .entities
-        .get(carrier)
-        .unwrap()
-        .spawn_manager()
+        .spawn_manager(carrier)
         .as_ref()
         .unwrap()
         .slots()[0]
@@ -816,10 +813,7 @@ fn retail_hornet_launch_move_ignores_an_unmarked_sinking_aegis() {
         .unwrap();
     assert_eq!(
         sim.substrate
-            .entities
-            .get(carrier)
-            .unwrap()
-            .spawn_manager()
+            .spawn_manager(carrier)
             .as_ref()
             .unwrap()
             .slots()
@@ -894,11 +888,16 @@ fn retail_hornet_launch_move_ignores_an_unmarked_sinking_aegis() {
     let (ship_entity, ship_status) = sim.substrate.entities.get_with_status(ship).unwrap();
     assert!(ship_status.cell_marked());
     assert!(!ship_status.on_bridge());
-    assert!(ship_entity.spawn_manager().is_none());
+    assert!(
+        sim.substrate
+            .spawn_manager(ship_entity.stable_id())
+            .is_none()
+    );
     assert!(!aircraft_cell_free_for_landing(
         sim.playfield_bounds(),
         &sim.substrate.occupancy,
         &sim.substrate.entities,
+        &sim.substrate.spawn_managers,
         &sim.interner,
         sim.map.resolved_terrain.as_ref(),
         hornet,
@@ -932,6 +931,7 @@ fn retail_hornet_launch_move_ignores_an_unmarked_sinking_aegis() {
         sim.playfield_bounds(),
         &sim.substrate.occupancy,
         &sim.substrate.entities,
+        &sim.substrate.spawn_managers,
         &sim.interner,
         sim.map.resolved_terrain.as_ref(),
         hornet,
@@ -946,6 +946,7 @@ fn retail_hornet_launch_move_ignores_an_unmarked_sinking_aegis() {
             &sim.substrate.occupancy,
             &sim.substrate.raw_cell_occupation,
             &sim.substrate.entities,
+            &sim.substrate.spawn_managers,
             &sim.substrate.voxel_anims,
             &sim.interner,
             &sim.terrain_objects,
@@ -966,6 +967,7 @@ fn retail_hornet_launch_move_ignores_an_unmarked_sinking_aegis() {
             &sim.substrate.occupancy,
             &sim.substrate.raw_cell_occupation,
             &sim.substrate.entities,
+            &sim.substrate.spawn_managers,
             &sim.substrate.voxel_anims,
             &sim.interner,
             &sim.terrain_objects,

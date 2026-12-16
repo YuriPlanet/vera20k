@@ -224,7 +224,7 @@ fn group_forces_gather_thresholds_and_advance_retreat_rules() {
         });
     }
     let mut g_mem = Memory::default();
-    let _ = g_view.remember(&sim, &profiles, &mut g_mem, 9000, &mut Vec::new());
+    g_view.remember(&mut g_mem);
     let (e_units, e_def) = g_view.known_enemy(&g_mem, &profiles);
     let buildings = vec![(500, (40, 10), powr_ty)];
     let group_tuning = BrainTuning {
@@ -267,7 +267,6 @@ fn group_forces_gather_thresholds_and_advance_retreat_rules() {
         &e_units,
         &e_def,
         &Force::default(),
-        &[],
         false,
         None,
         &mut log,
@@ -294,7 +293,6 @@ fn group_forces_gather_thresholds_and_advance_retreat_rules() {
         &e_units,
         &e_def,
         &Force::default(),
-        &[],
         false,
         None,
         &mut log,
@@ -364,7 +362,7 @@ fn group_forces_gather_thresholds_and_advance_retreat_rules() {
         invulnerable: false,
     });
     let mut a_mem = Memory::default();
-    let _ = a_view.remember(&sim, &profiles, &mut a_mem, 9000, &mut Vec::new());
+    a_view.remember(&mut a_mem);
     let adv_buildings = vec![(700, (52, 10), powr_ty)];
     let mut adv_group = ArmyState {
         mode: Mode::Advance,
@@ -426,10 +424,9 @@ fn group_forces_gather_thresholds_and_advance_retreat_rules() {
     );
 }
 
-/// A scout's death must not turn a recent retreat or a base alarm into a
-/// fresh, unopposed search order. A rested force still sweeps unknown land.
+/// Only a rested force advances on an enemy without buildings.
 #[test]
-fn next_gen_search_respects_alarms_and_regrouping() {
+fn an_advance_on_mobile_contacts_respects_alarms_and_regrouping() {
     use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
     let rules = RuleSet::from_ini(&clear_ground_ini(
         "[VehicleTypes]\n0=TEST\n[TEST]\nStrength=300\nCost=1000\nSpeed=6\nMovementZone=Normal\nPrimary=TestGun\n\
@@ -452,6 +449,17 @@ fn next_gen_search_respects_alarms_and_regrouping() {
     let mut view = huts_view(6500, tanks, vec![]);
     view.owner = sim.interner().get("Russians").unwrap();
     view.starts = vec![(10, 10), (40, 10)];
+    view.seen.push(Seen {
+        id: 80,
+        owner: sim.interner().get("Americans").unwrap(),
+        type_id: view.own[0].type_id,
+        kind: Kind::Vehicle,
+        cell: (40, 10),
+        hp: 300,
+        on_bridge: false,
+        cargo: vec![],
+        invulnerable: false,
+    });
     let units: Vec<_> = view.own.iter().collect();
     let bands = bands(&sim, &profiles, &units);
     let tuning = BrainTuning {
@@ -468,11 +476,13 @@ fn next_gen_search_respects_alarms_and_regrouping() {
         };
         let empty = Force::default();
         let mut orders = Orders::new(view.owner, 6500, 6500);
+        let mut memory = Memory::default();
+        view.remember(&mut memory);
         gather(
             &sim,
             &rules,
             view,
-            &Memory::default(),
+            &memory,
             &profiles,
             &tuning,
             &mut state,
@@ -485,7 +495,6 @@ fn next_gen_search_respects_alarms_and_regrouping() {
             &empty,
             &empty,
             &empty,
-            &view.starts[1..],
             raided,
             None,
             &mut Vec::new(),
@@ -527,27 +536,9 @@ fn next_gen_search_respects_alarms_and_regrouping() {
         })
         .collect();
     assert_eq!(run(&view, false, 0, 0), Mode::Gather);
-    // More than one unchecked start remains. A pair of enemies at
-    // the farther one warrants a sweep, without granting a target id.
-    view.starts.push((11, 17));
+    // A public start on its own does not make an enemy.
     view.seen.clear();
     assert_eq!(run(&view, false, 0, 0), Mode::Gather);
-    for id in 80..82 {
-        view.seen.push(Seen {
-            id,
-            owner: sim.interner().get("Americans").unwrap(),
-            type_id: units[0].type_id,
-            kind: Kind::Vehicle,
-            cell: (39, 10),
-            hp: 300,
-            on_bridge: false,
-            cargo: vec![],
-            invulnerable: false,
-        });
-    }
-    assert_eq!(run(&view, false, 0, 0), Mode::Advance);
-    assert_eq!(run(&view, true, 0, 0), Mode::Gather);
-    assert_eq!(run(&view, false, 0, 6400), Mode::Gather);
 }
 
 #[test]
@@ -948,7 +939,7 @@ fn team_command_holds_in_buildup_and_stage_then_launches_on_assault_and_sweeps_u
         invulnerable: false,
     });
     let mut mem = Memory::default();
-    let _ = view.remember(&sim, &profiles, &mut mem, 9000, &mut Vec::new());
+    view.remember(&mut mem);
     let (e_units, e_def) = view.known_enemy(&mem, &profiles);
     let buildings = vec![(500, (48, 48), powr_ty)];
     let tuning = BrainTuning {
@@ -990,7 +981,6 @@ fn team_command_holds_in_buildup_and_stage_then_launches_on_assault_and_sweeps_u
             &e_units,
             &e_def,
             &Force::default(),
-            &[],
             false,
             None,
             Some(brief),
@@ -1184,7 +1174,7 @@ fn team_command_island_bypass_and_sweep_route_preservation() {
         invulnerable: false,
     });
     let mut mem = Memory::default();
-    let _ = view.remember(&sim, &profiles, &mut mem, 9000, &mut Vec::new());
+    view.remember(&mut mem);
     let (e_units, e_def) = view.known_enemy(&mem, &profiles);
     let distant_buildings = vec![(600, (58, 58), powr_ty)];
     let tuning = BrainTuning {
@@ -1236,7 +1226,6 @@ fn team_command_island_bypass_and_sweep_route_preservation() {
         &e_units,
         &e_def,
         &Force::default(),
-        &[],
         false,
         None,
         Some(buildup),
@@ -1300,7 +1289,7 @@ fn team_command_island_bypass_and_sweep_route_preservation() {
         invulnerable: false,
     });
     let mut split_mem = Memory::default();
-    let _ = split_view.remember(&split_sim, &split_profiles, &mut split_mem, 9000, &mut Vec::new());
+    split_view.remember(&mut split_mem);
     let (se_units, se_def) = split_view.known_enemy(&split_mem, &split_profiles);
     let split_buildings = vec![
         (700, (18, 48), split_powr_ty),
@@ -1335,7 +1324,6 @@ fn team_command_island_bypass_and_sweep_route_preservation() {
         &se_units,
         &se_def,
         &Force::default(),
-        &[],
         false,
         None,
         Some(split_buildup),
@@ -1411,7 +1399,7 @@ fn team_command_island_bypass_and_sweep_route_preservation() {
         cargo: Vec::new(),
         invulnerable: false,
     });
-    let _ = adv_view.remember(&sim, &profiles, &mut mem, 9000, &mut Vec::new());
+    adv_view.remember(&mut mem);
     let with_nearby = vec![(600, (58, 58), powr_ty), (601, (18, 48), powr_ty)];
     let mut orders3 = Orders::new(owner, 4890, 4890);
     advance_with_team(

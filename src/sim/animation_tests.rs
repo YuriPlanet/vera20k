@@ -35,9 +35,13 @@ fn tick_body_frame(
     let due = foot_body_frame_due(
         entity,
         status,
-        crate::sim::movement::FacingClass::default(),
         has_attack_target,
-        rules,
+        crate::sim::movement::motion_query::is_moving_now(
+            entity,
+            crate::sim::movement::FacingClass::default(),
+            rules,
+            binary_frame,
+        ),
         cadence,
         hover_attack,
         deploy_to_land,
@@ -625,6 +629,34 @@ fn raw_infantry_frames_match_whole_original_selector_rows() {
         }
     }
     assert_eq!(compared, 516);
+}
+
+#[test]
+fn invalid_walk_rate_does_not_disable_idle_or_air_steps() {
+    let (mut actor, status) = gsi_13_06_active_shp_unit("DRON", LocomotorKind::Drive);
+    actor.position.set_exact_z_leptons_for_test(Some(256));
+    let due = |moving, rate, air, frame| {
+        foot_body_frame_due(
+            &actor,
+            status,
+            false,
+            moving,
+            FootBodyCadence {
+                walk_rate: rate,
+                idle_rate: 2,
+            },
+            false,
+            false,
+            air,
+            None,
+            frame,
+        )
+    };
+    assert!(!due(true, 0, 0, 2));
+    assert!(due(false, 0, 0, 2));
+    assert!(due(true, 0, 3, 3));
+    assert!(!due(true, 0, 3, 2));
+    assert!(due(true, -1, 0, i32::MIN as u32));
 }
 
 #[test]

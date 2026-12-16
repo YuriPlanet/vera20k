@@ -121,6 +121,8 @@ pub struct ProcessAssets {
     /// [`Self::set_per_factory_queues`]).
     /// A network match plays its room's instead ([`Self::use_personal_rules`]).
     personal_rules: crate::rules::personal_rules::PersonalRules,
+    /// A scenario can select its rules before an assetless launch recovers.
+    deferred_personal_rules: Option<Box<crate::rules::personal_rules::PersonalRules>>,
     manager: Option<AssetManager>,
     leased: bool,
     /// Frozen launch policy, including deferred recovery after assetless startup.
@@ -274,6 +276,7 @@ impl ProcessAssets {
             mod_name: None,
             selected_ini_roots: None,
             personal_rules: Default::default(),
+            deferred_personal_rules: None,
             manager: None,
             leased: false,
             load_audio_index,
@@ -531,6 +534,13 @@ impl ProcessAssets {
         }
     }
 
+    pub fn set_production_queue_limit(&mut self, total: i32) {
+        self.personal_rules.set_production_queue_limit(total);
+        if let Some(rules) = self.native_rules.as_mut() {
+            rules.set_production_queue_limit(total);
+        }
+    }
+
     pub fn set_retail_pathfinding(&mut self, on: bool) {
         self.personal_rules.set_retail_pathfinding(on);
         if let Some(rules) = self.native_rules.as_mut() {
@@ -564,14 +574,13 @@ impl ProcessAssets {
 
     /// Play `rules` from the next scenario on, and digest them for a network
     /// start (`NativeRulesProcessOwner::use_personal_rules`); a network match
-    /// plays the ones `MatchSession::network_personal_rules` picks. Before the
-    /// rules load the player's own apply when the sources select.
-    pub fn use_personal_rules(
-        &mut self,
-        rules: crate::rules::personal_rules::PersonalRules,
-    ) {
+    /// plays the ones `MatchSession::network_personal_rules` picks. Keep the
+    /// scenario's selection through a failed or deferred source load.
+    pub fn use_personal_rules(&mut self, rules: crate::rules::personal_rules::PersonalRules) {
         if let Some(owner) = self.native_rules.as_mut() {
             owner.use_personal_rules(rules);
+        } else {
+            self.deferred_personal_rules = Some(Box::new(rules));
         }
     }
 
@@ -600,7 +609,10 @@ impl ProcessAssets {
     /// Offline games play the player's own switches.
     pub fn use_own_personal_rules(&mut self) {
         self.clear_room_inis();
-        self.use_personal_rules(self.personal_rules.clone());
+        self.deferred_personal_rules = None;
+        if let Some(owner) = self.native_rules.as_mut() {
+            owner.use_personal_rules(self.personal_rules.clone());
+        }
         self.use_own_phobos_setting();
     }
 
@@ -776,9 +788,14 @@ impl ProcessAssets {
         let sounds =
             std::sync::Arc::clone(self.audio_catalog.as_ref().unwrap().definitions.sounds());
         let eva = std::sync::Arc::clone(self.audio_catalog.as_ref().unwrap().definitions.eva());
+        let selected = self
+            .deferred_personal_rules
+            .as_deref()
+            .unwrap_or(&self.personal_rules);
         let startup = crate::rules::retail_sources::RetailRulesSources::select(assets)?
-            .with_personal_rules(self.personal_rules.clone())
+            .with_personal_rules(selected.clone())
             .into_startup(sounds, eva)?;
+        self.deferred_personal_rules = None;
         let (rules, projection, owner) = startup.into_parts();
         let startup_rules = StartupRuleSettings::from_rules(rules.as_ref(), owner.fixed_art());
         self.native_rules = Some(owner);
@@ -1275,6 +1292,7 @@ impl ProcessAssets {
             unit_rebalance: rules.personal_rules().unit_rebalance(),
             retail_pathfinding: rules.personal_rules().retail_pathfinding(),
             per_factory_queues: rules.personal_rules().per_factory_queues(),
+            production_queue_limit: rules.personal_rules().production_queue_limit(),
             wasm_budget: rules.personal_rules().wasm_budget(),
             automation_allowed: rules.personal_rules().automation_allowed(),
             // As the digest counts it.
@@ -2258,6 +2276,63 @@ mod tests {
         assert!(
             assets.lease_for_loading().is_none(),
             "manager is truly gone"
+        );
+    }
+
+    #[test]
+    fn production_queue_limit_stays_out_of_campaign_after_rules_recovery() {
+        use crate::map::source::test_support::TestDirectory;
+
+        let dir = TestDirectory::new("campaign-queue-recovery");
+        let mut process = ProcessAssets::new(MediaArchiveMode::STOCK_DIGITAL, false);
+        process.set_production_queue_limit(1_000);
+        let mut campaign = process.personal_rules().clone();
+        campaign.set_production_queue_limit(0);
+        process.use_personal_rules(campaign);
+        let missing = AssetManager::from_loose_root_for_test(dir.path());
+        assert!(process.initialize_sources_if_needed(&missing).is_err());
+        assert!(!process.has_native_rules());
+
+        dir.write("rulesmd.ini", b"[General]\nBuildSpeed=.7\n");
+        dir.write("artmd.ini", b"[Test]\n");
+        let manager = AssetManager::from_loose_root_for_test(dir.path());
+        process.initialize_sources_if_needed(&manager).unwrap();
+        let limit = |process: &ProcessAssets| {
+            process
+                .native_rules()
+                .unwrap()
+                .personal_rules()
+                .production_queue_limit()
+        };
+        assert_eq!(limit(&process), None);
+        assert_eq!(
+            process.personal_rules().production_queue_limit(),
+            Some(1_000)
+        );
+        process.use_own_personal_rules();
+        assert_eq!(limit(&process), Some(1_000));
+    }
+
+    #[test]
+    fn production_queue_limit_follows_the_latest_selection_before_rules_load() {
+        use crate::map::source::test_support::TestDirectory;
+
+        let dir = TestDirectory::new("deferred-queue-return");
+        dir.write("rulesmd.ini", b"[General]\nBuildSpeed=.7\n");
+        dir.write("artmd.ini", b"[Test]\n");
+        let manager = AssetManager::from_loose_root_for_test(dir.path());
+        let mut process = ProcessAssets::new(MediaArchiveMode::STOCK_DIGITAL, false);
+        process.use_personal_rules(Default::default());
+        process.use_own_personal_rules();
+        process.set_production_queue_limit(1_000);
+        process.initialize_sources_if_needed(&manager).unwrap();
+        assert_eq!(
+            process
+                .native_rules()
+                .unwrap()
+                .personal_rules()
+                .production_queue_limit(),
+            Some(1_000)
         );
     }
 

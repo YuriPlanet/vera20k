@@ -167,6 +167,7 @@ pub enum SkirmishControlKey {
     SuperweaponLimit,
     TechLevel,
     UpgradeCrateLimit,
+    ProductionQueueLimit,
     Bases,
     FogOfWar,
     MultiEngineer,
@@ -186,10 +187,11 @@ pub enum SkirmishControlKey {
 
 impl SkirmishControlKey {
     /// Every control Skirmish Game Options knows how to display, in canonical order.
-    pub const ALL: [Self; 18] = [
+    pub const ALL: [Self; 19] = [
         Self::SuperweaponLimit,
         Self::TechLevel,
         Self::UpgradeCrateLimit,
+        Self::ProductionQueueLimit,
         Self::Bases,
         Self::FogOfWar,
         Self::MultiEngineer,
@@ -230,6 +232,7 @@ impl SkirmishControlKey {
             Self::SuperweaponLimit => "SuperweaponLimit",
             Self::TechLevel => "TechLevel",
             Self::UpgradeCrateLimit => "UpgradeCrateLimit",
+            Self::ProductionQueueLimit => "ProductionQueueLimit",
             Self::Bases => "Bases",
             Self::FogOfWar => "FogOfWar",
             Self::MultiEngineer => "MultiEngineer",
@@ -258,7 +261,10 @@ impl SkirmishControlKey {
     pub const fn is_slider(self) -> bool {
         matches!(
             self,
-            Self::SuperweaponLimit | Self::TechLevel | Self::UpgradeCrateLimit
+            Self::SuperweaponLimit
+                | Self::TechLevel
+                | Self::UpgradeCrateLimit
+                | Self::ProductionQueueLimit
         )
     }
 
@@ -267,6 +273,7 @@ impl SkirmishControlKey {
             Self::SuperweaponLimit => "VERA:SuperweaponLimit",
             Self::TechLevel => "VERA:TechLevel",
             Self::UpgradeCrateLimit => "VERA:UpgradeCrateLimit",
+            Self::ProductionQueueLimit => "VERA:ProductionQueueLimit",
             Self::Bases => "VERA:Bases",
             Self::FogOfWar => "VERA:FogOfWar",
             Self::MultiEngineer => "VERA:MultiEngineer",
@@ -290,6 +297,7 @@ impl SkirmishControlKey {
             Self::SuperweaponLimit => "VERA:SuperweaponLimitHelp",
             Self::TechLevel => "VERA:TechLevelHelp",
             Self::UpgradeCrateLimit => "VERA:UpgradeCrateLimitHelp",
+            Self::ProductionQueueLimit => "VERA:ProductionQueueLimitHelp",
             Self::Bases => "VERA:BasesHelp",
             Self::FogOfWar => "VERA:FogOfWarHelp",
             Self::MultiEngineer => "VERA:MultiEngineerHelp",
@@ -661,6 +669,7 @@ impl UiElement {
         Self::Rule(SkirmishControlKey::SuperweaponLimit),
         Self::Rule(SkirmishControlKey::TechLevel),
         Self::Rule(SkirmishControlKey::UpgradeCrateLimit),
+        Self::Rule(SkirmishControlKey::ProductionQueueLimit),
         Self::Rule(SkirmishControlKey::Bases),
         Self::Rule(SkirmishControlKey::FogOfWar),
         Self::Rule(SkirmishControlKey::MultiEngineer),
@@ -800,6 +809,7 @@ const MATCH_OPTIONS_ELEMENTS: &[UiElement] = &[
 const VERA_RULES_ELEMENTS: &[UiElement] = &[
     UiElement::Rule(SkirmishControlKey::SuperweaponLimit),
     UiElement::Rule(SkirmishControlKey::UpgradeCrateLimit),
+    UiElement::Rule(SkirmishControlKey::ProductionQueueLimit),
     UiElement::Rule(SkirmishControlKey::ExtraUpgradeCrates),
     UiElement::Rule(SkirmishControlKey::TerrainDeformation),
     UiElement::Rule(SkirmishControlKey::FixOriginalBugs),
@@ -1093,6 +1103,18 @@ impl MenuPlan {
     }
 }
 
+/// Skirmish queue sizes include the active build. Zero preserves the game rules.
+/// Profiles, the slider and the rules layer all use the same steps.
+pub const PRODUCTION_QUEUE_LIMITS: [i32; 6] = [0, 50, 100, 250, 500, 1000];
+
+pub fn admitted_production_queue_limit(total: i32) -> i32 {
+    if PRODUCTION_QUEUE_LIMITS.contains(&total) {
+        total
+    } else {
+        0
+    }
+}
+
 /// Allowed value domain of a portable setting.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingKind {
@@ -1103,6 +1125,8 @@ pub enum SettingKind {
     OffOrRange { min: i32, max: i32 },
     /// `0` (Off) or `2..=(1 << max_exp)` (displayed as powers of two on sliders).
     Pow2OrOff { max_exp: u8 },
+    /// Ordered numeric choices. Save the number rather than the slider position.
+    Steps(&'static [i32]),
     /// Fixed set of canonical choice tokens.
     Choice { options: &'static [&'static str] },
 }
@@ -1218,6 +1242,16 @@ pub const SETTING_SPECS: &[SettingSpec] = &[
         kind: SettingKind::Pow2OrOff { max_exp: 10 },
         default: SettingDefault::Int(0),
         skirmish_control: Some(SkirmishControlKey::UpgradeCrateLimit),
+    },
+    SettingSpec {
+        key: "ProductionQueueLimit",
+        label_key: "VERA:ProductionQueueLimit",
+        help_key: "VERA:ProductionQueueLimitHelp",
+        category: SettingCategory::SkirmishRules,
+        scope: SettingScope::Skirmish,
+        kind: SettingKind::Steps(&PRODUCTION_QUEUE_LIMITS),
+        default: SettingDefault::Int(0),
+        skirmish_control: Some(SkirmishControlKey::ProductionQueueLimit),
     },
     SettingSpec {
         key: "ExtraUpgradeCrates",
@@ -2056,6 +2090,10 @@ pub fn normalize_setting_value(
             };
             Some(SettingValue::Int(value))
         }
+        SettingKind::Steps(steps) => {
+            let value = i32::try_from(json_to_i64(raw)?).ok()?;
+            steps.contains(&value).then_some(SettingValue::Int(value))
+        }
         SettingKind::Choice { options } => {
             let token = match raw {
                 serde_json::Value::String(s) => s.trim().to_owned(),
@@ -2137,6 +2175,11 @@ pub fn cycle_setting_value(spec: &SettingSpec, current: &SettingValue) -> Settin
             };
             SettingValue::Int(next)
         }
+        SettingKind::Steps(steps) => {
+            let now = current.as_int().unwrap_or(0);
+            let next = steps.iter().find(|&&n| n > now).or_else(|| steps.first());
+            SettingValue::Int(next.copied().unwrap_or(now))
+        }
         SettingKind::Choice { options } => {
             let now = current.as_choice().unwrap_or("");
             let index = options
@@ -2183,6 +2226,15 @@ pub fn cycle_setting_value_backward(spec: &SettingSpec, current: &SettingValue) 
                 p
             };
             SettingValue::Int(prev)
+        }
+        SettingKind::Steps(steps) => {
+            let now = current.as_int().unwrap_or(0);
+            let next = steps
+                .iter()
+                .rev()
+                .find(|&&n| n < now)
+                .or_else(|| steps.last());
+            SettingValue::Int(next.copied().unwrap_or(now))
         }
         SettingKind::Choice { options } => {
             let now = current.as_choice().unwrap_or("");
@@ -2257,6 +2309,7 @@ impl PlayProfile {
         settings.insert("UpgradeSymbols".to_owned(), SettingValue::Bool(false));
         settings.insert("ExtraUpgradeCrates".to_owned(), SettingValue::Bool(false));
         settings.insert("UpgradeCrateLimit".to_owned(), SettingValue::Int(0));
+        settings.insert("ProductionQueueLimit".to_owned(), SettingValue::Int(0));
         settings.insert("SuperweaponLimit".to_owned(), SettingValue::Int(0));
         settings.insert("TerrainDeformation".to_owned(), SettingValue::Bool(false));
         settings.insert("FixOriginalBugs".to_owned(), SettingValue::Bool(false));
@@ -3410,6 +3463,37 @@ pub fn save_baseline(settings_dir: &Path, baseline: &ProfileBaseline) -> io::Res
 #[cfg(all(test, tests_util))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn production_queue_limit_cycles_over_exact_totals_and_round_trips() {
+        let spec = setting_spec("ProductionQueueLimit").unwrap();
+        let mut current = spec.default.to_value();
+        assert_eq!(current, SettingValue::Int(0));
+        for total in [50, 100, 250, 500, 1000, 0] {
+            let next = cycle_setting_value(spec, &current);
+            assert_eq!(next, SettingValue::Int(total));
+            assert_eq!(cycle_setting_value_backward(spec, &next), current);
+            assert_eq!(
+                normalize_setting_value(spec, &serde_json::json!(total)),
+                Some(next.clone())
+            );
+            current = next;
+        }
+        for invalid in [-1, 1, 29, 30, 75, 1001, i32::MAX] {
+            assert_eq!(
+                normalize_setting_value(spec, &serde_json::json!(invalid)),
+                None
+            );
+        }
+        let mut profile = PlayProfile::skirmish_sandbox_preset()
+            .duplicate_as("Long queues", "queue-test".to_owned());
+        profile
+            .settings
+            .insert(spec.key.into(), SettingValue::Int(250));
+        let copy =
+            PlayProfile::from_json_bytes(profile.to_json_pretty().unwrap().as_bytes()).unwrap();
+        assert_eq!(copy.settings.get(spec.key), Some(&SettingValue::Int(250)));
+    }
 
     #[test]
     fn json_and_share_code_round_trip_preserve_settings_visibility_and_layout() {

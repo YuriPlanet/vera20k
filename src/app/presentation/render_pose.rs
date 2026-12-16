@@ -24,70 +24,33 @@ pub struct RenderPose {
     pub slope: Option<crate::sim::movement::slope_transition::SlopeRenderPhase>,
 }
 
-/// Fly DrawMatrix4CF632/4CF659 reads SecondaryFacing for both its cache key
-/// and rotation, like its separate ShadowMatrix. PrimaryFacing may already
-/// point elsewhere while the plane turns. Other locomotors keep their owner.
-pub(crate) fn body_draw_facing(
-    entity: &GameEntity,
-    body_facing: crate::sim::movement::FacingClass,
-    binary_frame: u32,
-) -> u16 {
-    draw_facing(
-        entity.locomotor.as_ref(),
-        entity.barrel_facing.as_ref(),
-        &body_facing,
-        binary_frame,
-    )
-}
-
-fn draw_facing(
-    locomotor: Option<&crate::sim::movement::locomotor::LocomotorState>,
-    barrel: Option<&crate::sim::movement::FacingClass>,
-    body: &crate::sim::movement::FacingClass,
-    binary_frame: u32,
-) -> u16 {
-    if locomotor
-        .is_some_and(|loco| loco.active_kind() == crate::rules::locomotor_type::LocomotorKind::Fly)
-    {
-        barrel.map_or_else(
-            || body.current(binary_frame),
-            |facing| facing.current(binary_frame),
-        )
-    } else {
-        body.current(binary_frame)
-    }
-}
-
-fn fly_bank_direction(
-    entity: &GameEntity,
-    binary_frame: u32,
-) -> Option<crate::sim::movement::facing_class::RotationDirection> {
-    entity
-        .locomotor
-        .as_ref()
-        .filter(|loco| loco.active_kind() == crate::rules::locomotor_type::LocomotorKind::Fly)
-        .and_then(|_| entity.barrel_facing.as_ref())
-        .and_then(|facing| facing.rotation_direction_at(binary_frame))
-}
-
 impl RenderPose {
     /// `entity`'s pose at binary `frame`, its buildings on high terrain
     /// placed as `high_terrain` says.
     pub fn read(
         entity: &GameEntity,
-        body_facing: crate::sim::movement::FacingClass,
+        primary: u16,
         on_bridge: bool,
         ion_blast_lift: i8,
         frame: u32,
         high_terrain: crate::render::locomotor_visual::HighTerrainLift,
     ) -> Self {
         let (x, y) = crate::render::locomotor_visual::screen_position(entity, high_terrain);
-        let body = body_draw_facing(entity, body_facing, frame);
+        let secondary = entity.barrel_facing.as_ref();
+        let turret = secondary.map_or(primary, |f| f.current(frame));
+        // A plane banks and draws its body and shadow with the secondary facing.
+        let fly = entity
+            .locomotor
+            .as_ref()
+            .is_some_and(|l| l.active_kind() == crate::rules::locomotor_type::LocomotorKind::Fly);
         Self {
             screen: [x, y],
-            body,
+            body: if fly { turret } else { primary },
+            turret,
             barrel: entity.barrel_elevation().current(frame),
-            fly_bank_direction: fly_bank_direction(entity, frame),
+            fly_bank_direction: secondary
+                .filter(|_| fly)
+                .and_then(|f| f.rotation_direction_at(frame)),
             angles: entity.rocking().map_or([0.; 2], |r| r.angles_native()),
             rocket_pitch: entity
                 .locomotor
@@ -99,10 +62,6 @@ impl RenderPose {
             slope: crate::sim::movement::slope_transition::phase_for_entity(
                 entity, on_bridge, frame,
             ),
-            turret: entity
-                .barrel_facing
-                .as_ref()
-                .map_or(body, |f| f.current(frame)),
         }
     }
 }

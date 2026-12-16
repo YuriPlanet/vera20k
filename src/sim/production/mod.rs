@@ -159,7 +159,7 @@ pub(in crate::sim) use self::factory_lifecycle::{
     abandon_house_factories, cancel_production_notes, delete_building_factory,
     detach_building_category_cancel, plan_building_production_detach, queue_factory_update,
     recalculate_strips, recheck_commander_orders, refresh_factory_rates_for_house,
-    update_single_factory_queue,
+    step_factories_for_frame, update_single_factory_queue,
 };
 pub use self::production_queue::exit_produced_object;
 pub use crate::sim::ai_base_building::BuildingExit;

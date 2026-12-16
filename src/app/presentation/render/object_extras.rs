@@ -188,7 +188,7 @@ pub(super) fn draw_status_runs(
             debug_assert!(end > next);
             pieces.clear();
             for run in &runs[next..end] {
-                draw_status_prefix(&mut pass, batch, overlay, buffer, run, 1);
+                draw_status_prefix(&mut pass, batch, overlay, buffer, font, run, 1);
                 let (index, instance) = pulse_marker(run, instances).unwrap();
                 pieces.push(PackedCompositePiece {
                     index,
@@ -250,7 +250,7 @@ pub(super) fn draw_status_run<'a>(
     run: &ObjectExtrasRun,
     rank_count: u32,
 ) {
-    draw_status_prefix(pass, batch, overlay, buffer, run, rank_count);
+    draw_status_prefix(pass, batch, overlay, buffer, font, run, rank_count);
     let ObjectExtrasRun::Status { self_heal, .. } = run else {
         unreachable!("line parents fence status attachment passes");
     };
@@ -314,6 +314,9 @@ fn status_instances<'a>(
         self_heal,
         group_rectangles,
         group_text,
+        health_text_rectangles,
+        health_text_text,
+        health_text_shapes,
         digital_text,
         digital_shapes,
         talk_bubble,
@@ -344,11 +347,24 @@ fn status_instances<'a>(
         first = first.min(*index);
         last = last.max(*index + 1);
     }
+    if let Some((_, range)) = health_text_shapes {
+        if !range.is_empty() {
+            first = first.min(range.start);
+            last = last.max(range.end);
+        }
+    }
     for (_, rectangles, text) in digital_text {
         first = first.min(rectangles.start);
         last = last.max(text.end);
     }
-    for range in [fills, scale, group_rectangles, group_text] {
+    for range in [
+        fills,
+        scale,
+        group_rectangles,
+        group_text,
+        health_text_rectangles,
+        health_text_text,
+    ] {
         if !range.is_empty() {
             first = first.min(range.start);
             last = last.max(range.end);
@@ -362,6 +378,7 @@ fn draw_status_prefix<'a>(
     batch: &'a BatchRenderer,
     overlay: &'a SelectionOverlay,
     buffer: &'a wgpu::Buffer,
+    font: Option<&'a BatchTexture>,
     run: &ObjectExtrasRun,
     rank_count: u32,
 ) {
@@ -376,6 +393,9 @@ fn draw_status_prefix<'a>(
         shield_background,
         fills,
         scale,
+        health_text_rectangles,
+        health_text_text,
+        health_text_shapes,
         ..
     } = run
     else {
@@ -404,6 +424,32 @@ fn draw_status_prefix<'a>(
     };
     if let (Some(index), Some(shape)) = (rank, rank_shape) {
         batch.draw_passthrough_range(pass, shape.texture(), buffer, *index, rank_count);
+    }
+    // Kratos `TechnoClass::DrawHealthBar` hooks (0x6F65D1 building, 0x6F683C
+    // mobile) call `HealthText::DrawHealthBar` before the stock pips draw.
+    // Text mode uses the GAME.FNT surface material; custom SHP digits use the
+    // centered `DSurface::DrawSHP` (flags 0x600) passthrough material.
+    draw_status_text_material(
+        pass,
+        batch,
+        overlay.white_texture(),
+        font,
+        buffer,
+        health_text_rectangles.clone(),
+        health_text_text.clone(),
+        batch.surface_camera_bind_group(),
+    );
+    if let Some((name, range)) = health_text_shapes
+        && let Some(shape) = overlay.health_text_shape(name)
+        && !range.is_empty()
+    {
+        batch.draw_with_buffer_passthrough_range(
+            pass,
+            shape.texture(),
+            buffer,
+            range.start,
+            range.end - range.start,
+        );
     }
     draw_health_bar(
         pass,
@@ -632,6 +678,9 @@ fn rank_run_end(runs: &[ObjectExtrasRun], start: usize) -> usize {
         talk_bubble: None,
         group_rectangles,
         group_text,
+        health_text_rectangles,
+        health_text_text,
+        health_text_shapes,
         digital_text,
         digital_shapes,
     } = &runs[start]
@@ -642,6 +691,9 @@ fn rank_run_end(runs: &[ObjectExtrasRun], start: usize) -> usize {
         || !scale.is_empty()
         || !group_rectangles.is_empty()
         || !group_text.is_empty()
+        || !health_text_rectangles.is_empty()
+        || !health_text_text.is_empty()
+        || health_text_shapes.is_some()
         || !digital_text.is_empty()
         || !digital_shapes.is_empty()
     {
@@ -665,6 +717,9 @@ fn rank_run_end(runs: &[ObjectExtrasRun], start: usize) -> usize {
         talk_bubble: None,
         group_rectangles,
         group_text,
+        health_text_rectangles,
+        health_text_text,
+        health_text_shapes,
         digital_text,
         digital_shapes,
     }) = runs.get(end)
@@ -673,6 +728,9 @@ fn rank_run_end(runs: &[ObjectExtrasRun], start: usize) -> usize {
             || !scale.is_empty()
             || !group_rectangles.is_empty()
             || !group_text.is_empty()
+            || !health_text_rectangles.is_empty()
+            || !health_text_text.is_empty()
+            || health_text_shapes.is_some()
             || !digital_text.is_empty()
             || !digital_shapes.is_empty()
             || *index != *first + (end - start) as u32

@@ -35,8 +35,8 @@ pub(crate) fn assign_tether_redraws(frame: &PresentationFrame, planned: &mut Pla
         let Some(record) = frame.object(object.parent.id) else {
             continue;
         };
-        object.tether_redraws = record.tether_draw.redraws.to_vec();
-        object.drawn_by_tether = record.tether_draw.drawn_by_tether;
+        object.tether_redraws = record.details().tether_draw.redraws.to_vec();
+        object.drawn_by_tether = record.details().tether_draw.drawn_by_tether;
     }
 }
 
@@ -52,7 +52,7 @@ pub(crate) struct TetherDraw {
 
 /// `entity`'s tether draws in the world of `entities`.
 pub(crate) fn tether_draw(entity: &GameEntity, entities: &EntityStore) -> TetherDraw {
-    if entity.seldom.tether.partner().is_none() {
+    if !entity.is_tethered() {
         return TetherDraw::default();
     }
     match entity.category() {
@@ -82,11 +82,10 @@ pub(crate) fn tether_draw(entity: &GameEntity, entities: &EntityStore) -> Tether
                 .seldom
                 .radio_contacts
                 .slot(0)
-                .and_then(|contact| entities.get_with_hot(contact))
-                .is_some_and(|(building, hot)| {
-                    let mission = hot.mission();
+                .and_then(|contact| entities.get_with_core_and_mission(contact))
+                .is_some_and(|(building, _, mission)| {
                     building.category() == EntityCategory::Structure
-                        && (gets_unload(mission)
+                        && (gets_unload(*mission)
                             || mission.queued().known() == Some(MissionType::Unload))
                 }),
         },

@@ -249,14 +249,9 @@ pub struct MatchInputState {
     camera_y: f32,
     /// Camera-owned requests awaiting Tactical__AI's next single commit.
     pending_camera_scroll: crate::app::input::camera::PendingCameraScroll,
-    /// Current zoom level for the game viewport. 1.0 = native pixel scale,
-    /// above 1.0 = zoomed in (world appears larger), below 1.0 = zoomed out
-    /// (see more map). Animated each frame toward `zoom_target`.
-    zoom_level: f32,
-    /// Target zoom level — mouse wheel sets this; `zoom_level` eases toward it.
-    zoom_target: f32,
-    /// Lower zoom floor for a whole-map video. Only `--features video` sets
-    /// it; the game's wheel range keeps its native 0.5 floor.
+    /// Local camera only. A saved view restores its distance at rest.
+    zoom: crate::app::input::camera::ZoomMotion,
+    /// Lower zoom floor for a whole-map video.
     #[cfg(feature = "video")]
     zoom_floor_override: Option<f32>,
     /// World-space anchor point for zoom animation. The camera adjusts each frame
@@ -1226,24 +1221,27 @@ impl MatchInputState {
     }
 
     pub fn zoom_level(&self) -> f32 {
-        self.zoom_level
+        self.zoom.level()
     }
 
     pub fn zoom_target(&self) -> f32 {
-        self.zoom_target
+        self.zoom.target()
+    }
+
+    pub(super) fn zoom_mut(&mut self) -> &mut crate::app::input::camera::ZoomMotion {
+        &mut self.zoom
     }
 
     pub fn set_zoom_level(&mut self, level: f32) {
-        self.zoom_level = level;
+        self.zoom.set_level(level);
     }
 
     pub fn set_zoom_target(&mut self, target: f32) {
-        self.zoom_target = target;
+        self.zoom.set_target(target);
     }
 
     pub fn set_zoom_immediate(&mut self, level: f32) {
-        self.zoom_level = level;
-        self.zoom_target = level;
+        self.zoom = crate::app::input::camera::ZoomMotion::new(level);
     }
 
     pub fn zoom_anchor_world(&self) -> [f32; 2] {
@@ -1396,8 +1394,7 @@ impl MatchInputState {
             camera_x: 0.0,
             camera_y: 0.0,
             pending_camera_scroll: Default::default(),
-            zoom_level: 1.0,
-            zoom_target: 1.0,
+            zoom: crate::app::input::camera::ZoomMotion::new(1.0),
             #[cfg(feature = "video")]
             zoom_floor_override: None,
             zoom_anchor_world: [0.0, 0.0],

@@ -148,6 +148,7 @@ pub(super) fn reload(scene: &mut HeadlessScenario) {
     crate::sim::production::validate_restored_factory_state(
         loaded.entities(),
         loaded.slave_managers(),
+        loaded.spawn_managers(),
         loaded.interner(),
         loaded.production(),
         rules,

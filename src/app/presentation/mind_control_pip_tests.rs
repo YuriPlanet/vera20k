@@ -593,8 +593,8 @@ fn internal_snapshot_continues_real_overload_links_rocking_and_next_pulse() {
             let a = scene.simulation().entities().get(id).unwrap();
             let b = restored.simulation().entities().get(id).unwrap();
             assert_eq!(
-                (a.owner(), a.seldom.mind_control),
-                (b.owner(), b.seldom.mind_control)
+                (a.owner(), *a.seldom.mind_control),
+                (b.owner(), *b.seldom.mind_control)
             );
         }
         if live_core.health().current() < health {

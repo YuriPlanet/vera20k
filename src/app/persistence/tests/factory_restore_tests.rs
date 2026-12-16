@@ -438,7 +438,7 @@ fn factory_restore_preserves_supported_held_states_and_constructor_graphs() {
                     status.in_playfield(),
                     entity.techno_ctor_random_word(),
                     entity.seldom.spawn_owner_id,
-                    entity.spawn_manager().map(|manager| {
+                    saved.spawn_manager(id).map(|manager| {
                         manager
                             .slots()
                             .iter()
@@ -505,11 +505,13 @@ fn factory_restore_preserves_supported_held_states_and_constructor_graphs() {
                         status.in_playfield(),
                         entity.techno_ctor_random_word(),
                         entity.seldom.spawn_owner_id,
-                        entity.spawn_manager().map(|manager| manager
+                        restored.spawn_manager(id).map(|manager| {
+                        manager
                             .slots()
                             .iter()
                             .map(|slot| slot.spawn())
-                            .collect::<Vec<_>>()),
+                            .collect::<Vec<_>>()
+                            }),
                         entity.seldom.slave.owner(),
                         restored
                             .slave_manager_record_for_test(entity.stable_id())

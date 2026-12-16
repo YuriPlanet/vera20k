@@ -20,23 +20,41 @@ impl RuleSet {
     /// [`StateHasher`](crate::util::state_hasher::StateHasher).
     pub fn simulation_config_hash(&self) -> u64 {
         self.config_hash_with_pathfinder(
-            self.general.astar_corridor.then_some(b"astar-corridor-v20"),
+            self.general.astar_corridor.then_some(b"astar-corridor-v21"),
         )
     }
 
-    /// The preceding save writer hashed the corridor's earlier routes. The
-    /// one before it used the original routes unless the saved rules
+    /// Older saves used earlier corridor rules. The oldest of these
+    /// used the original routes unless the saved rules
     /// explicitly enabled the corridor. Validate the entire old digest
     /// before upgrading a player save. Live matches and replays use the current one.
     pub fn matches_previous_pathfinder_save(&self, ini: &super::IniFile, saved: u64) -> bool {
         let enabled = ini
             .section_or_empty("General")
             .read_bool("AStarCorridor", false);
-        self.general.astar_corridor
-            && [false, true].into_iter().any(|include_affects_neutral| {
-                [false, true].into_iter().any(|include_kratos_base_normal| {
-                    self.config_hash_for_save_with_compat(
-                        Some(b"astar-corridor-v19"),
+        if !self.general.astar_corridor {
+            return false;
+        }
+        if self.config_hash_with_pathfinder(Some(b"astar-corridor-v20")) == saved {
+            return true;
+        }
+        [false, true].into_iter().any(|include_affects_neutral| {
+            [false, true].into_iter().any(|include_kratos_base_normal| {
+                self.config_hash_for_save_with_compat(
+                    Some(b"astar-corridor-v19"),
+                    false,
+                    false,
+                    false,
+                    false,
+                    false,
+                    false,
+                    false,
+                    false,
+                    include_affects_neutral,
+                    include_kratos_base_normal,
+                ) == saved
+                    || self.config_hash_for_save_with_compat(
+                        enabled.then_some(b"astar-corridor-v18"),
                         false,
                         false,
                         false,
@@ -48,47 +66,34 @@ impl RuleSet {
                         include_affects_neutral,
                         include_kratos_base_normal,
                     ) == saved
-                        || self.config_hash_for_save_with_compat(
-                            enabled.then_some(b"astar-corridor-v18"),
-                            false,
-                            false,
-                            false,
-                            false,
-                            false,
-                            false,
-                            false,
-                            false,
-                            include_affects_neutral,
-                            include_kratos_base_normal,
-                        ) == saved
-                        || self.config_hash_for_save_with_compat(
-                            Some(b"astar-corridor-v19"),
-                            false,
-                            false,
-                            false,
-                            false,
-                            true,
-                            false,
-                            false,
-                            false,
-                            include_affects_neutral,
-                            include_kratos_base_normal,
-                        ) == saved
-                        || self.config_hash_for_save_with_compat(
-                            enabled.then_some(b"astar-corridor-v18"),
-                            false,
-                            false,
-                            false,
-                            false,
-                            true,
-                            false,
-                            false,
-                            false,
-                            include_affects_neutral,
-                            include_kratos_base_normal,
-                        ) == saved
-                })
+                    || self.config_hash_for_save_with_compat(
+                        Some(b"astar-corridor-v19"),
+                        false,
+                        false,
+                        false,
+                        false,
+                        true,
+                        false,
+                        false,
+                        false,
+                        include_affects_neutral,
+                        include_kratos_base_normal,
+                    ) == saved
+                    || self.config_hash_for_save_with_compat(
+                        enabled.then_some(b"astar-corridor-v18"),
+                        false,
+                        false,
+                        false,
+                        false,
+                        true,
+                        false,
+                        false,
+                        false,
+                        include_affects_neutral,
+                        include_kratos_base_normal,
+                    ) == saved
             })
+        })
     }
 
     /// Only player saves may use the digests from before the Phobos warhead
@@ -219,6 +224,7 @@ impl RuleSet {
         )
     }
 
+    #[cfg(all(test, tests_rules_o_z))]
     fn config_hash_for_save_with_kratos_base_normal(
         &self,
         pathfinder: Option<&[u8]>,
@@ -1718,6 +1724,25 @@ impl RuleSet {
                         object.health_bar_permanent_pip_scale(),
                     )
                 })
+                .collect::<Vec<_>>()
+                .hash(&mut hasher);
+        }
+        // Kratos HealthText is display-only; custom text rules join the digest
+        // only while Kratos plays so a game that authors none keeps its old
+        // identity.
+        if self.kratos()
+            && self.object_list.iter().any(|object| {
+                let class = crate::rules::kratos_health_text::HealthTextClass::from_object_category(
+                    object.category,
+                );
+                *object.kratos_health_text()
+                    != crate::rules::kratos_health_text::HealthTextData::default_for(class)
+            })
+        {
+            b"kratos-health-text-v1".hash(&mut hasher);
+            self.object_list
+                .iter()
+                .map(|object| (&object.id, object.kratos_health_text()))
                 .collect::<Vec<_>>()
                 .hash(&mut hasher);
         }
@@ -4307,10 +4332,13 @@ mod tests {
         let ini = IniFile::from_str("[General]\n");
         let rules = RuleSet::from_ini(&ini).unwrap();
         assert!(rules.general.astar_corridor);
-        let saved = rules.config_hash_with_pathfinder(Some(b"astar-corridor-v19"));
-        assert_ne!(saved, rules.simulation_config_hash());
-        assert!(rules.matches_previous_pathfinder_save(&ini, saved));
-        assert!(!rules.matches_previous_pathfinder_save(&ini, saved ^ 1));
+        for tag in [b"astar-corridor-v20", b"astar-corridor-v19"] {
+            let saved = rules.config_hash_with_pathfinder(Some(tag));
+            assert_ne!(saved, rules.simulation_config_hash());
+            assert!(rules.matches_previous_pathfinder_save(&ini, saved));
+            assert!(rules.matches_previous_simulation_save(&ini, saved));
+            assert!(!rules.matches_previous_pathfinder_save(&ini, saved ^ 1));
+        }
         // With the corridor off no version is hashed, so there is no
         // previous digest to upgrade from.
         let off = IniFile::from_str("[General]\nAStarCorridor=no\n");
@@ -4727,7 +4755,7 @@ mod tests {
             .astar_corridor
             .then_some(b"astar-corridor-v20");
         assert_eq!(
-            plain.simulation_config_hash(),
+            plain.config_hash_with_pathfinder(path),
             plain.config_hash_for_save_with_kratos_base_normal(
                 path, true, true, true, true, true, false,
             ),
@@ -4738,6 +4766,7 @@ mod tests {
         let old = unit.config_hash_for_save_with_kratos_base_normal(
             path, true, true, true, true, true, false,
         );
+        assert_ne!(unit.config_hash_with_pathfinder(path), old);
         assert_ne!(unit.simulation_config_hash(), old);
         assert!(unit.matches_previous_simulation_save(&unit_ini, old));
 
@@ -4770,6 +4799,7 @@ mod tests {
         let old_all_on = phobos_kratos.config_hash_for_save_with_kratos_base_normal(
             path, true, true, true, true, true, false,
         );
+        assert_ne!(phobos_kratos.config_hash_with_pathfinder(path), old_all_on);
         assert_ne!(phobos_kratos.simulation_config_hash(), old_all_on);
         assert!(
             phobos_kratos.matches_previous_simulation_save(&phobos_ini, old_all_on),

@@ -29,8 +29,8 @@ pub trait PickSource: Copy {
     fn terrain(&self) -> Option<&crate::map::resolved_terrain::ResolvedTerrainGrid> {
         None
     }
-    /// Last displayed unit anchor in projected world pixels, independent of camera motion.
-    fn painted_anchor(&self, _id: u64) -> Option<[f32; 2]> {
+    /// Anchors of the units actually drawn, independent of camera motion.
+    fn painted_anchors(&self) -> Option<&PaintedAnchors> {
         None
     }
     /// Type facts are supplied by the live presentation view. Bare stores used
@@ -208,8 +208,8 @@ impl PickSource for PresentedWorld<'_> {
     fn terrain(&self) -> Option<&crate::map::resolved_terrain::ResolvedTerrainGrid> {
         self.sim.resolved_terrain()
     }
-    fn painted_anchor(&self, id: u64) -> Option<[f32; 2]> {
-        self.painted_anchors?.get(&id).copied()
+    fn painted_anchors(&self) -> Option<&PaintedAnchors> {
+        self.painted_anchors
     }
     fn type_invisible(&self, entity: &crate::sim::game_entity::GameEntity) -> bool {
         self.rules
@@ -249,7 +249,10 @@ impl PickSource for PresentedWorld<'_> {
 }
 impl ScreenPickSource for PresentedWorld<'_> {
     fn screen_position(&self, entity: &crate::sim::game_entity::GameEntity) -> (f32, f32) {
-        if let Some([x, y]) = self.painted_anchor(entity.stable_id()) {
+        if let Some(&[x, y]) = self
+            .painted_anchors
+            .and_then(|drawn| drawn.get(&entity.stable_id()))
+        {
             return (x, y);
         }
         let (x, y) = crate::render::locomotor_visual::screen_position(entity, self.high_terrain);
@@ -345,28 +348,27 @@ pub fn hover_object_at_point(
     local_owner: &str,
     ignore_visibility: bool,
 ) -> Option<HoverObject> {
-    hover_object_with_spans(
+    tactical_hover_object_at_point(
         source,
-        None,
+        None::<std::iter::Empty<_>>,
         world_x,
         world_y,
         local_owner,
         ignore_visibility,
+        false,
     )
 }
 
-/// [`hover_object_at_point`], scoring only the objects whose span in
-/// `pick_spans` lies near the point ([`may_pick`]), without reading the
-/// others. `pick_spans` is captured from `source`'s world; the pick finds the
-/// same object.
-pub fn hover_object_with_spans(
+/// Pick from nearby spans in display order. Tooltips need just the
+/// object, including in an observer view with no player to classify it for.
+pub fn pick_object_with_spans<'a>(
     source: impl PickWorld,
-    pick_spans: Option<&[(u64, ScreenSpan)]>,
+    pick_spans: Option<impl Iterator<Item = (&'a u64, ScreenSpan)>>,
     world_x: f32,
     world_y: f32,
-    local_owner: &str,
+    viewer: Option<InternedId>,
     ignore_visibility: bool,
-) -> Option<HoverObject> {
+) -> Option<CellObjectMember> {
     let sim = source.simulation();
     let fog = (!ignore_visibility).then_some(sim.fog());
     let pick = |order: &mut dyn Iterator<Item = &u64>| {
@@ -374,27 +376,29 @@ pub fn hover_object_with_spans(
             source,
             order,
             fog,
-            sim.interner().get(local_owner),
+            viewer,
             world_x,
             world_y,
             sim.resolved_terrain(),
         )
     };
-    let picked = match pick_spans {
+    match pick_spans {
         Some(spans) => {
-            let picked = pick(
-                &mut spans
-                    .iter()
-                    .filter(|&&(id, span)| {
-                        // The committed span can already be past a unit the player
-                        // still sees under the cursor. Keep native encounter order.
-                        may_pick(span, world_x, world_y)
-                            || source.painted_anchor(id).is_some_and(|[x, y]| {
-                                pick_distance_sq(x - world_x, y - world_y) < PICK_DISTANCE_THRESHOLD
-                            })
-                    })
-                    .map(|(id, _)| id),
-            );
+            // A drawn unit may have moved beyond the span at its new position.
+            // Test the anchors on screen once, keeping the draw list's order
+            // for ties. Most cursor positions have no more than one candidate.
+            let nearby: Vec<u64> = source
+                .painted_anchors()
+                .into_iter()
+                .flatten()
+                .filter_map(|(&id, &[x, y])| {
+                    (pick_distance_sq(x - world_x, y - world_y) < PICK_DISTANCE_THRESHOLD)
+                        .then_some(id)
+                })
+                .collect();
+            let picked = pick(&mut spans.filter_map(|(id, span)| {
+                (may_pick(span, world_x, world_y) || nearby.contains(id)).then_some(id)
+            }));
             // The cross-check picks again over every drawn object: debug
             // builds only.
             if cfg!(debug_assertions) {
@@ -408,12 +412,7 @@ pub fn hover_object_with_spans(
             picked
         }
         None => pick(&mut tactical_queries::display_draw_ids(sim, source.rules()).iter()),
-    };
-    let stable_id = match picked? {
-        CellObjectMember::Entity(id) => id,
-        CellObjectMember::Terrain(id) => return Some(HoverObject::Terrain(id)),
-    };
-    hover_object_by_id(sim, stable_id, local_owner)
+    }
 }
 
 /// Whether an object whose span is `span` can win the pick at `x`, `y`: its
@@ -430,9 +429,9 @@ fn may_pick(span: ScreenSpan, x: f32, y: f32) -> bool {
 /// Native Display (0x004AAEEC) sets Techno+0x431 and Techno AI (0x006F9E65)
 /// clears it. This immediate suppression does not retain that old flag until
 /// its object's next AI visit; lock/pause transition timing remains a residual.
-pub fn tactical_hover_object_at_point(
+pub fn tactical_hover_object_at_point<'a>(
     source: impl PickWorld,
-    pick_spans: Option<&[(u64, ScreenSpan)]>,
+    pick_spans: Option<impl Iterator<Item = (&'a u64, ScreenSpan)>>,
     world_x: f32,
     world_y: f32,
     local_owner: &str,
@@ -442,14 +441,18 @@ pub fn tactical_hover_object_at_point(
     if input_locked {
         return None;
     }
-    hover_object_with_spans(
+    let sim = source.simulation();
+    match pick_object_with_spans(
         source,
         pick_spans,
         world_x,
         world_y,
-        local_owner,
+        sim.interner().get(local_owner),
         ignore_visibility,
-    )
+    )? {
+        CellObjectMember::Entity(id) => hover_object_by_id(sim, id, local_owner),
+        CellObjectMember::Terrain(id) => Some(HoverObject::Terrain(id)),
+    }
 }
 
 /// Classify an identity already picked by a retained input source (radar or
@@ -2195,6 +2198,51 @@ mod tests {
             assert_eq!(tap.outcome, crate::app::types::TypeSelectOutcome::Empty);
             assert!(tap.across_map, "selection {selection:?}");
         }
+    }
+
+    #[test]
+    fn a_moving_unit_remains_selectable_at_its_painted_anchor() {
+        let mut sim = crate::sim::world::Simulation::new();
+        let viewer = sim.intern("viewer");
+        let typ = sim.intern("HTNK");
+        let (unit, hot) = item83_entity(1, 10, 10, viewer, typ, EntityCategory::Unit, false);
+        let (x, y) =
+            crate::render::locomotor_visual::screen_position(&unit, HighTerrainLift::Native);
+        sim.entities_mut_for_test()
+            .insert_with_hot_for_test(unit, hot);
+        sim.resubmit_entity_display_for_test(1);
+        let mut drawn = PaintedAnchors::default();
+        drawn.insert(1, [x + 48.0, y]);
+        let world = PresentedWorld {
+            sim: &sim,
+            rules: None,
+            painted_anchors: Some(&drawn),
+            translucent_viewer: None,
+            high_terrain: HighTerrainLift::Native,
+        };
+        let span = ScreenSpan {
+            x,
+            top: y,
+            bottom: y,
+        };
+        let pick = |pixel| {
+            tactical_hover_object_at_point(
+                world,
+                Some(std::iter::once((&1, span))),
+                pixel,
+                y,
+                "viewer",
+                true,
+                false,
+            )
+        };
+        assert_eq!(
+            pick(x + 48.0)
+                .and_then(|hit| hit.techno())
+                .map(|hit| hit.stable_id),
+            Some(1)
+        );
+        assert_eq!(pick(x), None);
     }
 
     #[test]

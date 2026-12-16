@@ -83,6 +83,7 @@ impl ManagerStores {
             // Live records stay; an old layout's decoded slots add to them.
             miners: sim.substrate.miners.records().clone(),
             slave_managers: sim.substrate.slave_managers.records().clone(),
+            spawn_managers: sim.substrate.spawn_managers.records().clone(),
             ..Self::default()
         };
         stores
@@ -94,12 +95,12 @@ impl ManagerStores {
         stores
             .slave_managers
             .extend(crate::sim::game_entity::take_legacy_slave_managers());
+        stores
+            .spawn_managers
+            .extend(crate::sim::game_entity::take_legacy_spawn_managers());
         for (id, entity) in sim.substrate.entities.iter_sorted() {
             if let Some(record) = entity.capture_manager() {
                 stores.capture_managers.insert(id, record.clone());
-            }
-            if let Some(record) = entity.spawn_manager() {
-                stores.spawn_managers.insert(id, record.clone());
             }
             if let Some(record) = entity.cloak() {
                 stores.cloaks.insert(id, *record);

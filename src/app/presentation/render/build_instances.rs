@@ -456,16 +456,19 @@ pub(super) fn build_world_instances(
             shp_inputs.as_ref().map(|input| input.building_viewport),
         );
         use crate::app::presentation::display_members::ObjectKind;
-        for member in frame.display_members(&runtime.simulation).objects() {
+        for member in frame
+            .display_members(&runtime.simulation)
+            .objects(Some(window))
+        {
             let objects = &mut planned_objects;
             let slot = match member.kind {
-                ObjectKind::Record { slot, span } if window.reaches(span) => slot,
+                ObjectKind::Record { slot, span } if window.reaches(span) => slot as usize,
                 ObjectKind::Record { slot, .. } => {
                     // The cross-check runs the visitors on the passed-by
                     // object into a scratch list: debug builds only.
                     if cfg!(debug_assertions) {
                         let draws_nothing = frame
-                            .record_at(slot)
+                            .record_at(slot as usize)
                             .zip(instances::layer_draw_band(member.layer))
                             .is_none_or(|(entity, band)| {
                                 let mut scratch =
@@ -681,7 +684,6 @@ pub(super) fn build_world_instances(
         let full_visibility = match_state.sandbox_full_visibility();
         let shows = |object: &crate::app::presentation::frame::ObjectRecord| {
             object.category() != crate::map::entities::EntityCategory::Structure
-                && object.upgrades != [0; crate::sim::crates::UPGRADE_KINDS]
                 && crate::app::presentation::ui_overlays::upgrade_symbols_admitted(
                     sim,
                     object,
@@ -692,8 +694,8 @@ pub(super) fn build_world_instances(
         match_state.match_presentation.upgrade_gains_mut().note(
             sim.session().binary_frame(),
             frame
-                .objects()
-                .map(|object| (object.stable_id(), object.upgrades, shows(object))),
+                .upgraded()
+                .map(|object| (object.stable_id(), object.details().upgrades, shows(object))),
             crate::app::match_runtime::frame_pacer::wall_clock_ms(),
         );
     }
@@ -765,7 +767,7 @@ pub(super) fn build_world_instances(
                 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
                 if settings.upgrade_symbols()
                     && entity.category() != crate::map::entities::EntityCategory::Structure
-                    && entity.upgrades != [0; crate::sim::crates::UPGRADE_KINDS]
+                    && entity.details().upgrades != [0; crate::sim::crates::UPGRADE_KINDS]
                     && crate::app::presentation::ui_overlays::upgrade_symbols_admitted(
                         sim,
                         entity,
@@ -773,13 +775,13 @@ pub(super) fn build_world_instances(
                         match_state.sandbox_full_visibility(),
                     )
                 {
-                    let coord = entity.hud.get_coords;
+                    let coord = entity.hud.center();
                     let (x, y) =
                         crate::util::lepton::absolute_leptons_to_screen(coord.x, coord.y, coord.z);
                     let camera = [match_state.input.camera_x(), match_state.input.camera_y()];
                     status.group.rectangles.extend(
                         crate::app::presentation::upgrade_icons::object_instances(
-                            entity.upgrades,
+                            entity.details().upgrades,
                             match_state
                                 .match_presentation
                                 .upgrade_gains()
@@ -802,14 +804,15 @@ pub(super) fn build_world_instances(
                 // health-bar visibility admission the pips already passed.
                 // Only the local house and its allies: an enemy's row is
                 // never drawn, even when its body is in view.
-                let viewer_allied = sim.session().is_observer_view()
-                    || local_owner.as_deref().is_some_and(|viewer| {
-                        crate::map::houses::is_allied_with(
-                            sim.house_alliances().as_map(),
-                            viewer,
-                            sim.interner().resolve(entity.owner()),
-                        )
-                    });
+                let viewer_allied = entity.hud.has_info()
+                    && (sim.session().is_observer_view()
+                        || local_owner.as_deref().is_some_and(|viewer| {
+                            crate::map::houses::is_allied_with(
+                                sim.house_alliances().as_map(),
+                                viewer,
+                                sim.interner().resolve(entity.owner()),
+                            )
+                        }));
                 // Buildings' convenience rows (repair/reload) are drawn once
                 // by build_building_status_instances, which owns the building
                 // status anchor. Drawing them here as well produced two repair
@@ -824,7 +827,7 @@ pub(super) fn build_world_instances(
                 {
                     let font = &renderer.bit_font;
                     let camera = [match_state.input.camera_x(), match_state.input.camera_y()];
-                    let coord = entity.hud.get_coords;
+                    let coord = entity.hud.center();
                     let (base_x, base_y) =
                         crate::util::lepton::absolute_leptons_to_screen(coord.x, coord.y, coord.z);
                     let tint = [1.0_f32, 1.0, 1.0];
@@ -893,7 +896,34 @@ pub(super) fn build_world_instances(
                     status.digital_text = digital.texts;
                     status.digital_shapes = digital.shapes;
                 }
-                if !entity.sinking.is_active() && !entity.passenger_role.is_inside_transport() {
+                // Kratos HealthText: anchored on the stock health bar and
+                // drawn with the status strip; built here because the GAME.FNT
+                // atlas lives on the renderer.
+                if let Some(rules) = crate::app::shell_rules::active_rules(
+                    rules_source,
+                    shell_rules,
+                    match_state.sim_runtime.rules(),
+                ) && let Some(health_text) =
+                    crate::app::presentation::kratos_health_text::health_text_instances(
+                        sim,
+                        entity,
+                        rules,
+                        overlay,
+                        &renderer.bit_font,
+                        hovered,
+                        local_owner.as_deref(),
+                        crate::app::presentation::ui_overlays::StatusViewport {
+                            camera: [match_state.input.camera_x(), match_state.input.camera_y()],
+                            size: [sw, sh],
+                            zoom: match_state.input.zoom_level(),
+                            ignore_visibility: match_state.sandbox_full_visibility(),
+                        },
+                    )
+                {
+                    status.health_text = health_text.text;
+                    status.health_text_shapes = health_text.shapes;
+                }
+                if !entity.sinking && !entity.inside_transport {
                     if let (Some(frame), Some(shape)) = (
                         match_state
                             .match_presentation
@@ -902,7 +932,7 @@ pub(super) fn build_world_instances(
                             .frame_for(entity.stable_id(), speech_wall_ms),
                         overlay.talk_bubble(),
                     ) {
-                        let coord = entity.hud.get_coords;
+                        let coord = entity.hud.center();
                         let point = crate::util::lepton::absolute_leptons_to_screen(
                             coord.x, coord.y, coord.z,
                         );
@@ -1481,38 +1511,33 @@ pub(super) fn update_minimap(
             // production transaction includes composition, queue upload, and
             // only then the acknowledgement of the minimap's own backlog.
             let view = runtime.view();
-            let viewer = (!view.session().is_observer_view())
-                .then_some(local_owner)
-                .flatten()
+            let viewer = local_owner
+                .filter(|_| !view.session().is_observer_view())
                 .and_then(|owner| view.interner().get(owner));
-            let effective_fog_of_war = view.effective_fog_of_war(
-                viewer.or_else(|| view.session().active_player_view_house()),
-            );
-            Ok::<_, std::convert::Infallible>(
-                minimap.update_unit_dots(
-                    renderer.gpu.device(),
-                    renderer.gpu.queue(),
-                    frame,
-                    view.logic_order(),
-                    view.houses(),
-                    colors.effective_house_color_map(),
-                    view.session().tick(),
-                    view.session().binary_frame(),
-                    viewer,
-                    view.fog(),
-                    view.house_alliances(),
-                    full_visibility,
-                    view.control_projection(),
-                    Some(&runtime.resources.rules),
-                    Some(view.interner()),
-                    view.overlay_grid(),
-                    map_view.overlay_radar_colors(),
-                    view.resolved_terrain(),
-                    beacon_art.map(|art| (art, beacon_draws.as_slice())),
-                    colors.relation_color_generation(),
-                    translucent_fog && effective_fog_of_war,
-                ),
-            )
+            let effective_fog_of_war = view
+                .effective_fog_of_war(viewer.or_else(|| view.session().active_player_view_house()));
+            Ok::<_, std::convert::Infallible>(minimap.update_unit_dots(
+                renderer.gpu.device(),
+                renderer.gpu.queue(),
+                frame,
+                view.houses(),
+                colors.effective_house_color_map(),
+                view.session().tick(),
+                view.session().binary_frame(),
+                viewer,
+                view.fog(),
+                view.house_alliances(),
+                full_visibility,
+                view.control_projection(),
+                Some(&runtime.resources.rules),
+                Some(view.interner()),
+                view.overlay_grid(),
+                map_view.overlay_radar_colors(),
+                view.resolved_terrain(),
+                beacon_art.map(|art| (art, beacon_draws.as_slice())),
+                colors.relation_color_generation(),
+                translucent_fog && effective_fog_of_war,
+            ))
         });
         match transaction {
             Ok(_) => {}
@@ -1619,7 +1644,7 @@ pub(super) fn build_ui_instances(
         // Health 0 skips only the CaptureManager links (`0x006D47A4` jumps
         // to the airstrike check at `0x006D47FB`).
         for entity in frame.line_sources() {
-            if let Some(designation) = entity.place.airstrike_designation {
+            if let Some(designation) = entity.airstrike_designation() {
                 let rules = &runtime.resources.rules;
                 let style = crate::app::presentation::airstrike_lines::FlareStyle {
                     color: designation.color,

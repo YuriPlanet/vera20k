@@ -54,7 +54,6 @@ use crate::sim::vision::FogState;
 use crate::sim::world::gated::DebugTools;
 use crate::sim::world::jumpjet_cruise::airborne_jumpjet_bound_for;
 use crate::sim::world::network_commands::network_timing_host_house;
-use crate::sim::world::object_entry::mover_can_enter;
 use crate::sim::world::world_commands::command_actor_outside_scope;
 use crate::sim::world::world_commands::decode_native_command_record;
 use crate::sim::world::world_commands::encode_archive_record;
@@ -951,98 +950,49 @@ fn queued_commands_with_rules<'a>(
 }
 
 impl Simulation {
-    /// Read-only keyboard-slot projection of each object's control group
-    /// (Techno+214, or a network game's local slot) and the accepted local
-    /// assignment queue. It preserves immediate assign/recall input before the
-    /// next ingress without retaining a second membership list.
-    /// Native731060 stores parameter-1; digit0 registers parameter10.
+    /// Group members by keyboard digit, including assignments waiting for ingress.
     pub fn projected_control_groups(&self) -> [Vec<u64>; 10] {
-        projected_control_groups(
+        let digit = self.projected_control_digit();
+        let mut groups: [Vec<u64>; 10] = Default::default();
+        for (id, entity) in self.substrate.entities.iter_sorted() {
+            if let Some(key) = digit(entity) {
+                groups[usize::from(key)].push(id);
+            }
+        }
+        groups
+    }
+
+    /// Take the queued orders in their admission order just once. A frame
+    /// already visiting each object can label it without another world walk.
+    pub fn projected_control_digit(
+        &self,
+    ) -> impl Fn(&crate::sim::game_entity::GameEntity) -> Option<u8> + Sync + '_ {
+        let assignments: Vec<(i32, std::collections::HashSet<u64>)> = queued_commands(
             &self.substrate.entities,
             &self.session,
             &self.houses,
             &self.pending_commands,
             &self.local_commands,
         )
-    }
-}
-
-/// Read-only keyboard-slot projection of each object's control group
-/// (Techno+214, or a network game's local slot) and the accepted local
-/// assignment queue. It preserves immediate assign/recall input before the
-/// next ingress without retaining a second membership list.
-/// Native731060 stores parameter-1; digit0 registers parameter10.
-pub fn projected_control_groups(
-    entities: &EntityStore,
-    session: &ScenarioSession,
-    houses: &Houses,
-    pending_commands: &DoList<
-        crate::sim::world::queued_command::QueuedCommand,
-        { crate::sim::command_queue::NETWORK_COMMAND_CAPACITY },
-    >,
-    local_commands: &LocalCommandStage<
-        crate::sim::world::queued_command::QueuedCommand,
-        { crate::sim::command_queue::NETWORK_SOURCE_COMMAND_CAPACITY },
-    >,
-) -> [Vec<u64>; 10] {
-    project_control_groups(
-        entities,
-        session,
-        houses,
-        pending_commands,
-        local_commands,
-        entities.iter_sorted().map(|(_, entity)| entity),
-    )
-}
-
-fn project_control_groups<'a>(
-    entity_store: &'a EntityStore,
-    session: &'a ScenarioSession,
-    houses: &'a Houses,
-    pending_commands: &'a DoList<
-        crate::sim::world::queued_command::QueuedCommand,
-        { crate::sim::command_queue::NETWORK_COMMAND_CAPACITY },
-    >,
-    local_commands: &'a LocalCommandStage<
-        crate::sim::world::queued_command::QueuedCommand,
-        { crate::sim::command_queue::NETWORK_SOURCE_COMMAND_CAPACITY },
-    >,
-    entities: impl Iterator<Item = &'a crate::sim::game_entity::GameEntity>,
-) -> [Vec<u64>; 10] {
-    // The queued assignments, in queue order; usually none. Each object's
-    // group follows from its own stored group and these alone.
-    let assignments: Vec<(i32, std::collections::HashSet<u64>)> = queued_commands(
-        entity_store,
-        session,
-        houses,
-        pending_commands,
-        local_commands,
-    )
-    .filter_map(|command| match command.payload {
-        Command::AssignControlGroup { group, entity_ids } => {
-            Some((group, entity_ids.into_iter().collect()))
-        }
-        _ => None,
-    })
-    .collect();
-    let control = (!assignments.is_empty()).then(|| control_projection(session, houses));
-    let mut slots = std::array::from_fn(|_| Vec::new());
-    for entity in entities {
-        let current = entity.control_group();
-        let group = control.as_ref().map_or(current, |control| {
-            assignments
-                .iter()
-                .fold(current, |current, (group, selected)| {
-                    crate::sim::world::Simulation::assigned_control_group(
-                        control, entity, current, *group, selected,
-                    )
-                })
-        });
-        if (0..10).contains(&group) {
-            slots[((group + 1) % 10) as usize].push(entity.stable_id());
+        .filter_map(|command| match command.payload {
+            Command::AssignControlGroup { group, entity_ids } => {
+                Some((group, entity_ids.into_iter().collect()))
+            }
+            _ => None,
+        })
+        .collect();
+        let control = self.control_projection();
+        move |entity| {
+            let group =
+                assignments
+                    .iter()
+                    .fold(entity.control_group(), |group, (new, selected)| {
+                        Self::assigned_control_group(&control, entity, group, *new, selected)
+                    });
+            // Stored group zero is the first key. Group nine is digit zero.
+            (0..10).contains(&group).then(|| ((group + 1) % 10) as u8)
         }
     }
-    slots
 }
 
 impl Simulation {
@@ -1857,7 +1807,7 @@ fn group_destination_candidate_facts(
         height: target.height,
         previous_cell: None,
     };
-    let can_enter_code = mover_can_enter(
+    let can_enter_code = crate::sim::world::entry_reads(
         playfield_bounds,
         object_placement_scope_depth,
         occupancy,
@@ -1875,11 +1825,13 @@ fn group_destination_candidate_facts(
         resolved_terrain,
         overlays,
         ares_firestorm,
+        rules,
+    )
+    .mover_can_enter(
         id,
         candidate,
         args,
         crate::sim::movement::infantry_entry::EntryQueryMode::CheckLocomotor,
-        rules,
     )
     .unwrap_or_else(|error| {
         log::warn!("group destination entry for {id}: {error}");
@@ -2218,7 +2170,7 @@ fn keep_jumpjets_off_promised_cells(
                 let y = i16::try_from(i32::from(from.1) + dy)
                     .ok()
                     .filter(|y| *y >= 0)?;
-                let clear = mover_can_enter(
+                let clear = crate::sim::world::entry_reads(
                     playfield_bounds,
                     object_placement_scope_depth,
                     occupancy,
@@ -2236,11 +2188,13 @@ fn keep_jumpjets_off_promised_cells(
                     terrain,
                     overlays,
                     ares_firestorm,
+                    rules,
+                )
+                .mover_can_enter(
                     id,
                     (x, y),
                     InfantryEntryArgs::REPAIR,
                     crate::sim::movement::infantry_entry::EntryQueryMode::CheckLocomotor,
-                    rules,
                 )
                 .is_ok_and(|code| code == 0);
                 (clear && !promised((x, y), &given)).then_some((x, y))

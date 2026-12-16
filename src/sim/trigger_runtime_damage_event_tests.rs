@@ -503,7 +503,7 @@ fn damage_event_predicates_match_original_discrete_controls() {
                 case["raw"].as_str().unwrap()
             ),
         );
-        let typ = sim.trigger_runtime.definitions.tag_type("TAG").unwrap();
+        let typ = sim.trigger_runtime.tag_type_for_test("TAG").unwrap();
         let tag = shared_trigger_tag(
             &sim.session,
             &mut sim.scenario_rng,
@@ -512,7 +512,7 @@ fn damage_event_predicates_match_original_discrete_controls() {
         );
         let live = sim.trigger_runtime.tag(tag).unwrap().triggers[0];
         let trigger_type = sim.trigger_runtime.trigger(live).unwrap().type_index;
-        let events = &sim.trigger_runtime.definitions.trigger_types[trigger_type].events;
+        let events = &sim.trigger_runtime.tables().trigger_types[trigger_type].events;
         assert_eq!(events.len(), 1, "{name}: counted event reader");
         assert_eq!(
             events[0].condition.kind,
@@ -536,8 +536,9 @@ fn damage_event_predicates_match_original_discrete_controls() {
         );
         // Represent the supplied native sentinel by a distinct retained Rust
         // identity. Neither representation may be replaced by actor/House.
-        sim.trigger_runtime.definitions.trigger_types[trigger_type].events[0].retained_house =
-            Some(houses[2]);
+        sim.trigger_runtime
+            .definitions
+            .retain_house(trigger_type, 0, Some(houses[2]));
         sim.trigger_runtime.triggers[live].as_mut().unwrap().timer = timer(&case["timer_before"]);
         install_rng_boundary(&mut sim, &corpus["predicate_rng"]["full_seed31"]);
         let mut persistence = integer(&case["initial_persistence"]) != 0;
@@ -583,7 +584,7 @@ fn damage_event_predicates_match_original_discrete_controls() {
         );
         assert_eq!(case["event54"], case["event54_before"], "{name}");
         assert_eq!(
-            sim.trigger_runtime.definitions.trigger_types[trigger_type].events[0].retained_house,
+            sim.trigger_runtime.tables().trigger_types[trigger_type].events[0].retained_house,
             Some(houses[2]),
             "{name}: retained House"
         );
@@ -614,7 +615,7 @@ fn damage_event_single_register_history_matches_original() {
         "[Triggers]\nDAMAGE=Country0,<none>,Damage,0,1,1,1,0\n\
          [Tags]\nTAG=2,Damage,DAMAGE\n[Events]\nDAMAGE=1,38,0,0\n",
     );
-    let typ = sim.trigger_runtime.definitions.tag_type("TAG").unwrap();
+    let typ = sim.trigger_runtime.tag_type_for_test("TAG").unwrap();
     let tag = shared_trigger_tag(
         &sim.session,
         &mut sim.scenario_rng,
@@ -639,7 +640,7 @@ fn damage_event_single_register_history_matches_original() {
         assert_eq!(row["prior"]["event_house"], 0);
         assert!(before.retained_house.is_none());
         assert!(
-            sim.trigger_runtime.definitions.trigger_types[trigger_type].events[0]
+            sim.trigger_runtime.tables().trigger_types[trigger_type].events[0]
                 .retained_house
                 .is_none()
         );
@@ -673,7 +674,7 @@ fn damage_event_single_register_history_matches_original() {
         assert!(after.retained_house.is_none(), "{name}: live House");
         assert_eq!(row["event_house"], 0);
         assert!(
-            sim.trigger_runtime.definitions.trigger_types[trigger_type].events[0]
+            sim.trigger_runtime.tables().trigger_types[trigger_type].events[0]
                 .retained_house
                 .is_none(),
             "{name}: shared event House"

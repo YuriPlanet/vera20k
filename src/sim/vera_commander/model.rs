@@ -206,7 +206,7 @@ pub(crate) struct Profile {
     pub is_tech_building: bool,
     pub is_weapons_factory: bool,
     pub is_power_plant: bool,
-    pub is_gap_generator: bool,
+    pub invisible: bool,
     pub building_worth: i64,
     pub naval_vehicle: bool,
     pub show_occupant_pips: bool,
@@ -328,6 +328,11 @@ fn reach_of(weapon: &crate::rules::weapon_type::WeaponType, rules: &RuleSet) -> 
 }
 
 impl Profile {
+    /// Remaining value of this part, before adding any passengers.
+    pub(crate) fn value(&self, hp: i32) -> i64 {
+        i64::from(self.cost) * i64::from(hp.clamp(0, self.hp)) / i64::from(self.hp.max(1))
+    }
+
     /// `object`'s profile. A `Gunner=` carrier without its gunner fires the
     /// first weapon of its list.
     pub(crate) fn of(object: &ObjectType, rules: &RuleSet) -> Self {
@@ -598,7 +603,8 @@ impl Profile {
                     .build_power_types
                     .iter()
                     .any(|id| id.eq_ignore_ascii_case(&object.id)),
-            is_gap_generator: object.category == ObjectCategory::Building && object.gap_generator,
+            invisible: object.invisible
+                || (object.category == ObjectCategory::Building && object.invisible_in_game),
             building_worth: {
                 let cost = i64::from(object.cost.max(100));
                 if object.construction_yard {
@@ -2036,29 +2042,28 @@ impl Force {
             return;
         }
         let value = i64::from(profile.cost) * hp / i64::from(profile.hp.max(1));
-        match self.parts.binary_search_by_key(&part, |&(p, _)| p) {
-            Ok(idx) => {
-                let share = &mut self.parts[idx].1;
-                share.count += percent;
-                share.hp += hp;
-                share.value += value;
-            }
-            Err(idx) => {
-                self.parts.insert(
-                    idx,
-                    (
-                        part,
-                        Share {
-                            count: percent,
-                            hp,
-                            value,
-                        },
-                    ),
-                );
-            }
-        }
         self.hp += hp;
         self.value += value;
+        self.add_share(
+            part,
+            Share {
+                count: percent,
+                hp,
+                value,
+            },
+        );
+    }
+
+    fn add_share(&mut self, part: Part, share: Share) {
+        match self.parts.binary_search_by_key(&part, |&(p, _)| p) {
+            Ok(idx) => {
+                let current = &mut self.parts[idx].1;
+                current.count += share.count;
+                current.hp += share.hp;
+                current.value += share.value;
+            }
+            Err(idx) => self.parts.insert(idx, (part, share)),
+        }
     }
 
     /// Adds a unit of `type_id` with `hp` health and the passengers of
@@ -2127,16 +2132,9 @@ impl Force {
 
     pub(crate) fn merge(&mut self, other: &Force) {
         for &(part, share) in &other.parts {
-            match self.parts.binary_search_by_key(&part, |&(p, _)| p) {
-                Ok(idx) => {
-                    let own = &mut self.parts[idx].1;
-                    own.count += share.count;
-                    own.hp += share.hp;
-                    own.value += share.value;
-                }
-                Err(idx) => self.parts.insert(idx, (part, share)),
-            }
+            self.add_share(part, share);
         }
+        // Scaling rounds the total separately from each part.
         self.hp += other.hp;
         self.value += other.value;
     }
@@ -2284,25 +2282,17 @@ pub(crate) fn unit_value(
     let Some(profile) = profiles.get(type_id) else {
         return 0;
     };
-    let part_val = |p: &Profile, part_hp: i32| {
-        let clamped = i64::from(part_hp.clamp(0, p.hp));
-        if clamped <= 0 {
-            0
-        } else {
-            i64::from(p.cost) * clamped / i64::from(p.hp.max(1))
-        }
-    };
     if profile.gunner
         && let Some(&gunner) = cargo.first()
         && let Some(armed) = profiles.part(Part::Gunner(type_id, gunner))
     {
-        return part_val(armed, carried_hp(armed, profile, hp));
+        return armed.value(carried_hp(armed, profile, hp));
     }
-    let mut total = part_val(profile, hp);
+    let mut total = profile.value(hp);
     if profile.open_topped || profile.occupy_fire {
         for &rider in cargo {
             if let Some(riding) = profiles.part(Part::Rider(type_id, rider)) {
-                total += part_val(riding, carried_hp(riding, profile, hp));
+                total += riding.value(carried_hp(riding, profile, hp));
             }
         }
     }

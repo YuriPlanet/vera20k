@@ -354,23 +354,14 @@ pub(crate) fn due(
 /// defends the base, so a post that lost its watcher wants one again only
 /// once they are gone.
 fn raided(view: &View, profiles: &Profiles, tuning: &BrainTuning) -> bool {
-    let radius = tuning.base_radius;
-    let buildings: Vec<(u16, u16)> = view
+    let buildings = view
         .own
         .iter()
         .filter(|object| object.kind.building())
-        .map(|object| object.cell)
-        .collect();
+        .map(|building| (building.cell, tuning.base_radius));
     let mut raid = Force::default();
-    for enemy in view.seen.iter().filter(|enemy| enemy.kind.fights()) {
-        let Some(profile) = profiles.get(enemy.type_id) else {
-            continue;
-        };
-        if !profile.airport_bound
-            && buildings
-                .iter()
-                .any(|&cell| distance_sq(cell, enemy.cell) <= radius * radius)
-        {
+    for enemy in view.intruders(profiles, buildings) {
+        if let Some(profile) = profiles.get(enemy.type_id) {
             raid.add(enemy.type_id, profile, enemy.hp);
         }
     }
@@ -1348,7 +1339,7 @@ pub(crate) fn post(
     log: &mut Vec<String>,
 ) {
     for (&id, &post) in watch.watchers.iter().zip(&watch.posts) {
-        let Some(unit) = view.own.iter().find(|unit| unit.id == id) else {
+        let Some(unit) = view.unit(id) else {
             continue;
         };
         // Where it can stand by the post; none it reaches: left alone.

@@ -7,7 +7,7 @@
 
 use super::*;
 use crate::rules::ruleset::RuleSet;
-use crate::sim::cloak_disguise::{CloakRuntime, DisguiseRuntime};
+use crate::sim::cloak_disguise::CloakRuntime;
 use crate::sim::ext_modules::cell_ref;
 use crate::sim::house_state::HouseState;
 use crate::sim::runtime::{SimResources, SimRuntime};
@@ -99,9 +99,7 @@ fn scene() -> Scene {
     let gi = sim.interner().get("E1").expect("E1");
     sim.entity_mut_for_test(spy)
         .expect("spy")
-        .seldom
-        .disguise
-        .get_or_insert_with(|| DisguiseRuntime::new(0))
+        .disguise_mut_for_test()
         .acquire(0, Some(gi), Some(player));
     let mut cloak = CloakRuntime::new(0);
     cloak.set_state_for_test(2);

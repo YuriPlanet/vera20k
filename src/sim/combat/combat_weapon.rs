@@ -2694,7 +2694,7 @@ mod tests {
             ));
         // The fixture entities' names were interned by `test_default`.
         sim.interner = crate::sim::intern::test_interner();
-        sim.substrate
+        *sim.substrate
             .entities
             .get_mut(1)
             .unwrap()

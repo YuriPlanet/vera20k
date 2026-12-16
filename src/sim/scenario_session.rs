@@ -1599,6 +1599,32 @@ impl ScenarioSession {
         self.rule_policy
     }
 
+    /// Keep campaign and extension orders on their authored rules.
+    pub(crate) fn stock_battle_orders(&self, rules: &crate::rules::ruleset::RuleSet) -> bool {
+        !self.uses_campaign_world()
+            && !rules.ares()
+            && !rules.ares_form()
+            && !rules.phobos()
+            && !rules.kratos()
+            && !rules.npatch()
+    }
+
+    /// Repeated orders can share a turn in very large corridor battles.
+    /// This decision reads only game state. Campaign scripts, modules
+    /// and extensions keep their authored timings.
+    pub fn can_stagger_orders(
+        &self,
+        rules: &crate::rules::ruleset::RuleSet,
+        modules: &crate::sim::ext_state::ExtModules,
+        objects: usize,
+    ) -> bool {
+        objects >= 32_768
+            && rules.general.astar_corridor
+            && self.rule_policy.allows_idle_object_sleep()
+            && modules.is_empty()
+            && self.stock_battle_orders(rules)
+    }
+
     /// Map House construction and campaign presentation survive a lockstep
     /// admission. A stock slot launch can independently use campaign rules.
     pub const fn uses_campaign_world(&self) -> bool {

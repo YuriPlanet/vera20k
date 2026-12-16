@@ -1631,6 +1631,110 @@ fn ai_building_queue_respects_power_budget_and_truncates_on_power_loss() {
     );
 }
 
+/// After a Soviet Battle Lab, either defense alone fits the power budget.
+/// Even when planning ahead, Easy must put a power plant between them.
+#[test]
+fn ai_building_queue_easy_adds_power_between_defenses_after_the_battle_lab() {
+    use crate::rules::vera_ai::AiProfile;
+    use crate::sim::house_state::HouseDifficulty;
+    use crate::sim::scenario_session::ScenarioGameMode;
+
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map("XMP03T4.MAP")
+    else {
+        return;
+    };
+    let mut rules = retail.rules;
+    for (queue, fix) in [(false, false), (true, false), (false, true), (true, true)] {
+        rules.general.building_production_queue = queue;
+        rules.general.fix_original_bugs = fix;
+        let mut sim = Simulation::new();
+        sim.session.set_game_mode(ScenarioGameMode::Skirmish);
+        sim.intern_rule_type_ids(&rules);
+        sim.resolve_type_handles(&rules);
+        crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
+        let owner = sim.interner.intern("Russians");
+        let mut house = HouseState::new(owner, 1, Some(owner), false, 10_000, 10);
+        house.set_difficulty_for_test(HouseDifficulty::Easy);
+        house.play_ai_profile(AiProfile::Original, &rules, 0, 0);
+        sim.houses.register(house);
+        for (name, x, y) in [
+            ("NACNST", 5, 5),
+            ("NAPOWR", 12, 5),
+            ("NAHAND", 18, 5),
+            ("NARADR", 5, 12),
+            ("NATECH", 12, 12),
+        ] {
+            sim.spawn_object(name, "Russians", x, y, 0, &rules).unwrap();
+        }
+
+        let index = |name| rules.building_type_index(name).unwrap();
+        let node = |name, packed_cell| BasePlanNode {
+            type_or_control: index(name),
+            packed_cell,
+            filled: packed_cell != 0,
+            retry_count: 0,
+        };
+        sim.houses
+            .get_mut(&owner)
+            .unwrap()
+            .base_plan_mut()
+            .set_nodes_for_test(vec![
+                node("NATECH", pack_base_plan_cell(12, 12)),
+                node("TESLA", 0),
+                node("NAFLAK", 0),
+            ]);
+        let tesla = rules.object("TESLA").unwrap().power_drain();
+        let flak = rules.object("NAFLAK").unwrap().power_drain();
+        assert!(tesla > 0 && flak > 0);
+        let power = sim.power_states.house_mut(owner);
+        let base_drain = 200;
+        power.set_total_drain_for_test(base_drain);
+        power.set_total_output_for_test(base_drain + tesla + flak);
+
+        let case = format!("queue={queue}, fix={fix}");
+        run_choose_building(&mut sim, &rules, owner);
+        run_choose_building(&mut sim, &rules, owner);
+        let production = sim.houses[&owner].ai_production();
+        assert_eq!(production.building_choice(), index("TESLA"), "{case}");
+        let flak_order = [index("NAFLAK")];
+        assert_eq!(
+            production.queued_buildings(),
+            if queue { &flak_order[..] } else { &[] },
+            "{case}"
+        );
+
+        // Losing spare capacity must drop just the second order.
+        sim.power_states
+            .house_mut(owner)
+            .set_total_output_for_test(base_drain + tesla.max(flak));
+        run_choose_building(&mut sim, &rules, owner);
+        let production = sim.houses[&owner].ai_production();
+        assert_eq!(production.building_choice(), index("TESLA"), "{case}");
+        assert!(production.queued_buildings().is_empty(), "{case}");
+
+        sim.spawn_object("TESLA", "Russians", 18, 12, 0, &rules)
+            .unwrap();
+        let house = sim.houses.get_mut(&owner).unwrap();
+        house.base_plan_mut().nodes_mut_for_test()[1] = node("TESLA", pack_base_plan_cell(18, 12));
+        house.ai_production_mut().advance_building_choice(queue);
+        sim.power_states
+            .house_mut(owner)
+            .set_total_drain_for_test(base_drain + tesla);
+
+        // One decision inserts the plant, the next chooses it for construction.
+        run_choose_building(&mut sim, &rules, owner);
+        run_choose_building(&mut sim, &rules, owner);
+        let house = &sim.houses[&owner];
+        let plant = index(if fix { "NANRCT" } else { "NAPOWR" });
+        assert_eq!(house.ai_production().building_choice(), plant, "{case}");
+        assert_eq!(
+            house.base_plan().nodes()[3].type_or_control,
+            index("NAFLAK"),
+            "{case}"
+        );
+    }
+}
+
 /// Regression (#6368): a building whose prerequisite is not yet on the map is
 /// never pre-queued into the AI tail.
 #[test]

@@ -3493,16 +3493,6 @@ fn mutable_handouts_and_setters_are_owner_operations() {
             "private to the entity store. Its ground motion pass splits the column alongside disjoint actor rows",
         ),
         (
-            "sim/entity_store/components.rs",
-            "aux_mut_slice",
-            "private to the entity store. Its parallel Phase 1 clock commit writes disjoint slot buckets",
-        ),
-        (
-            "sim/entity_store/components.rs",
-            "cohorts_mut",
-            "private to the entity store. Its parallel Phase 3 bucket commit writes disjoint slot ranges",
-        ),
-        (
             "sim/combat/parallel_fire/changes.rs",
             "deferred_mut",
             "crate-private reusable scratch slice populated and drained within one Phase 3 combat pass",
@@ -3511,11 +3501,6 @@ fn mutable_handouts_and_setters_are_owner_operations() {
             "sim/world/parallel_ai/admission.rs",
             "prepare_pages",
             "module-private reusable worker page slice filled in parallel and drained within one Phase 1 pass",
-        ),
-        (
-            "sim/world/techno_ai/scan_batch.rs",
-            "active_slots_mut",
-            "crate-private reusable patrol scan scratch slice filled in parallel and consumed within one team pass",
         ),
         (
             "util/dense_id_map.rs",
@@ -3551,7 +3536,7 @@ fn mutable_handouts_and_setters_are_owner_operations() {
         (
             "sim/slave_manager.rs",
             "set_owner",
-            "closed SlaveSlot owner write updating both the seldom slave link and GameEntity's seldom_fire_flags mask",
+            "the slave manager owns the link between a worker and its master",
         ),
         (
             "map/resolved_terrain/deformation.rs",

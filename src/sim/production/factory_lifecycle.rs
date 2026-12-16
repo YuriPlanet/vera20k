@@ -1456,7 +1456,10 @@ pub(in crate::sim) fn queue_factory_update(
     owner: InternedId,
     category: ProductionCategory,
 ) {
-    let plan = super::QueueUpdateCategories::for_update(rules.ares_form(), category);
+    // A yard can take over or leave while a different yard is frozen.
+    // Recheck both queues for every change in producer availability.
+    let update_defenses = rules.ares_form() || rules.fixes_original_bugs();
+    let plan = super::QueueUpdateCategories::for_update(update_defenses, category);
     let before = call_follow_ups.len();
     update_single_factory_queue(
         entities,
@@ -1851,6 +1854,17 @@ pub fn step_factories(
     ext_modules: &crate::sim::ext_modules::ExtModules,
     houses: &mut Houses,
 ) {
+    step_factories_for_frame(production, session, debug_tools, ext_modules, houses, None);
+}
+
+pub(in crate::sim) fn step_factories_for_frame(
+    production: &mut ProductionState,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    ext_modules: &crate::sim::ext_modules::ExtModules,
+    houses: &mut Houses,
+    producers: Option<&EntityStore>,
+) {
     let frame = session.binary_frame();
     let mut instant_requests = Vec::new();
     if let Some(owner) = trainer_owner(debug_tools)
@@ -1867,7 +1881,13 @@ pub fn step_factories(
         };
         instant_requests.push(super::InstantBuildRequest { owner, kinds });
     }
-    super::factory_world::step_factories_with_houses(production, houses, frame, &instant_requests);
+    super::factory_world::step_available_factories(
+        production,
+        houses,
+        frame,
+        &instant_requests,
+        producers,
+    );
 }
 
 /// `StripClass::Recalculate @ 0x006AA600` over the current player's builds.
@@ -2062,6 +2082,7 @@ pub struct FactoryRestoreError {
 pub fn validate_restored_factory_state(
     entities: &EntityStore,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
+    spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     interner: &StringInterner,
     production: &ProductionState,
     rules: &RuleSet,
@@ -2216,8 +2237,7 @@ pub fn validate_restored_factory_state(
         let Some(parent) = factory.object().and_then(|object| object.entity_id) else {
             continue;
         };
-        let entity = entities.get(parent).expect("validated factory root");
-        let spawn_alias = entity.spawn_manager().is_some_and(|manager| {
+        let spawn_alias = spawn_managers.get(parent).is_some_and(|manager| {
             manager
                 .slots()
                 .iter()

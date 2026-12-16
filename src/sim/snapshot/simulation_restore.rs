@@ -651,7 +651,7 @@ impl Simulation {
                     grid.width(),
                     grid.height(),
                     grid.cell_storage_len(),
-                    grid.retained_neighbor_count_storage_len(),
+                    grid.retained_neighbor_counts().len(),
                 )
             })
             .ok_or(SnapshotRestoreError::MissingMapAuthorityComponent {

@@ -79,7 +79,6 @@ use super::{ExplosionEffect, SmudgeSpawnRequest};
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
 use crate::sim::anim_class::EffectAnims;
-use crate::sim::anim_class::clear_building_damage_fire_slots;
 use crate::sim::anim_class::spawn_anim_at_world_with_constructor;
 use crate::sim::ares_tiberium::ares_tiberium_explosive_anim;
 use crate::sim::ares_tiberium::ares_unit_tiberium_explosive;
@@ -1199,33 +1198,7 @@ impl Simulation {
         effects: &mut FrameEffects<'_>,
     ) {
         // 1. `0x004415F9..0x00441617`.
-        clear_building_damage_fire_slots(
-            self.object_placement_scope_depth(),
-            &mut self.substrate,
-            &mut self.interner,
-            &self.building_upgrade_art_names,
-            &mut self.terrain_objects,
-            &self.ore_growth_config,
-            &mut self.ore_growth_state,
-            &self.session,
-            &mut self.scenario_rng,
-            &mut self.native_unique_ids,
-            &mut self.fog,
-            &mut self.lifecycle_test_events,
-            &mut self.sound_events,
-            &mut self.projectiles,
-            &mut self.waves,
-            &mut self.expiry_listeners,
-            &mut self.map.resolved_terrain,
-            &self.map.shared_cell_dummy,
-            &mut self.map.overlay_grid,
-            &mut self.map.smudge_grid,
-            &mut self.dirty_cells,
-            &self.power_states,
-            &mut self.alpha_shapes,
-            building_id,
-            rules,
-        );
+        self.clear_building_damage_fire_slots(building_id, rules);
         // Ares 3.0 10015A90 (hook 0x0044161C): the destroyed building shows
         // its production to nobody (`sim::spy_infiltration`).
         if rules.ares()

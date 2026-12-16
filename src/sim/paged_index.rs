@@ -42,7 +42,7 @@ impl<T> Default for PagedIndex<T> {
     }
 }
 
-impl<T: Copy> PagedIndex<T> {
+impl<T> PagedIndex<T> {
     #[inline]
     pub fn len(&self) -> usize {
         self.len
@@ -68,6 +68,18 @@ impl<T: Copy> PagedIndex<T> {
         block.entries[id as usize & (PAGE_LEN - 1)].as_ref()
     }
 
+    #[inline]
+    pub(crate) fn update<R>(&mut self, id: u64, update: impl FnOnce(&mut T) -> R) -> Option<R> {
+        let page = id >> PAGE_BITS;
+        let item = if page >= PAGE_LIMIT {
+            self.sparse.get_mut(&id)?
+        } else {
+            let block = self.pages.get_mut(page as usize)?.as_mut()?;
+            block.entries[id as usize & (PAGE_LEN - 1)].as_mut()?
+        };
+        Some(update(item))
+    }
+
     pub fn insert(&mut self, id: u64, value: T) -> Option<T> {
         let page = id >> PAGE_BITS;
         if page >= PAGE_LIMIT {
@@ -81,7 +93,7 @@ impl<T: Copy> PagedIndex<T> {
         }
         let block = self.pages[page].get_or_insert_with(|| {
             Box::new(Page {
-                entries: [None; PAGE_LEN],
+                entries: [const { None }; PAGE_LEN],
                 live: 0,
             })
         });
@@ -116,32 +128,40 @@ impl<T: Copy> PagedIndex<T> {
         self.sparse.clear();
         self.len = 0;
     }
+
+    /// Visit live IDs in numeric order. Sparse IDs follow the directory.
+    pub(crate) fn ordered(&self) -> impl Iterator<Item = (u64, &T)> {
+        let pages = self
+            .pages
+            .iter()
+            .enumerate()
+            .filter_map(|(page, block)| Some((page * PAGE_LEN, block.as_deref()?)))
+            .flat_map(|(start, block)| {
+                block
+                    .entries
+                    .iter()
+                    .enumerate()
+                    .filter_map(move |(offset, value)| {
+                        Some(((start + offset) as u64, value.as_ref()?))
+                    })
+            });
+        let mut high: Vec<_> = self.sparse.iter().map(|(&id, value)| (id, value)).collect();
+        high.sort_unstable_by_key(|&(id, _)| id);
+        pages.chain(high)
+    }
 }
 
-/// Team membership is saved as a map in ascending member order. The
-/// directory already has that order. Every sparse key follows its last ID.
 impl<T: Serialize> Serialize for PagedIndex<T> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut map = serializer.serialize_map(Some(self.len))?;
-        for (page, block) in self.pages.iter().enumerate() {
-            let Some(block) = block else { continue };
-            for (offset, value) in block.entries.iter().enumerate() {
-                if let Some(value) = value {
-                    let id = (page * PAGE_LEN + offset) as u64;
-                    map.serialize_entry(&id, value)?;
-                }
-            }
-        }
-        let mut high: Vec<_> = self.sparse.iter().collect();
-        high.sort_unstable_by_key(|&(&id, _)| id);
-        for (id, value) in high {
-            map.serialize_entry(id, value)?;
+        for (id, value) in self.ordered() {
+            map.serialize_entry(&id, value)?;
         }
         map.end()
     }
 }
 
-impl<'de, T: Copy + Deserialize<'de>> Deserialize<'de> for PagedIndex<T> {
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for PagedIndex<T> {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let mut index = Self::default();
         for (id, value) in BTreeMap::<u64, T>::deserialize(deserializer)? {
@@ -154,6 +174,28 @@ impl<'de, T: Copy + Deserialize<'de>> Deserialize<'de> for PagedIndex<T> {
 #[cfg(all(test, tests_sim_p_s))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mutating_an_owned_value_preserves_order_and_page_lifetimes() {
+        let mut rows = PagedIndex::default();
+        for id in [u64::MAX, 129, 64, 63, 0] {
+            rows.insert(id, vec![id]);
+            assert_eq!(rows.update(id, |row| row.push(13)), Some(()));
+        }
+        assert_eq!(rows.remove(&64), Some(vec![64, 13]));
+        assert!(rows.update(64, |_| panic!("missing row")).is_none());
+        let keys: Vec<_> = rows
+            .ordered()
+            .map(|(id, row)| {
+                assert_eq!(row, &[id, 13]);
+                id
+            })
+            .collect();
+        assert_eq!(keys, [0, 63, 129, u64::MAX]);
+        let bytes = serde_json::to_vec(&rows).unwrap();
+        let other: PagedIndex<Vec<u64>> = serde_json::from_slice(&bytes).unwrap();
+        assert!(rows.ordered().eq(other.ordered()));
+    }
 
     #[test]
     fn holes_replacement_and_high_ids_roundtrip_in_key_order() {

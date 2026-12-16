@@ -317,7 +317,7 @@ fn guarding_pick(art: &str, target: &str, ra2: bool, controller: Option<u64>) ->
     insert_live(&mut store, scanner);
     let mut vehicle = make_entity_owned(20, "MTNK", 6, 5, 300, "Soviet");
     if let Some(id) = controller {
-        vehicle.seldom.mind_control =
+        *vehicle.seldom.mind_control =
             crate::sim::capture_manager::MindControlLink::controlled_by_for_test(id);
     }
     insert_live(&mut store, vehicle);
@@ -513,6 +513,7 @@ fn an_illegal_shot_is_still_in_range() {
     let code = crate::sim::combat::fire_error_world::FireSubject {
         occupancy: &sim.substrate.occupancy,
         entities: &sim.substrate.entities,
+        spawn_managers: &sim.substrate.spawn_managers,
         bombs: &sim.bombs,
         voxel_anims: &sim.substrate.voxel_anims,
         interner: &sim.interner,

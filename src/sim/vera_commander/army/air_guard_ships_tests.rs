@@ -331,7 +331,6 @@ fn an_idle_navy_waits_on_the_side_towards_the_threat() {
             &mut orders,
             &naval,
             &[],
-            &[],
             &mut Vec::new(),
         );
         sent_to(&commands(orders), 3)

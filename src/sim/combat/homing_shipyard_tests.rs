@@ -78,6 +78,7 @@ impl Scene {
         assert_eq!(selected.weapon.id, "HoverMissile");
         let target = self.world.substrate.entities.get(self.target).unwrap();
         let shot = world_fire::AdmittedFire {
+            prepared: None,
             snap: build_attacker_snapshot(
                 actor,
                 self.world

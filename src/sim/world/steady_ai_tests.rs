@@ -104,6 +104,44 @@ fn frame(sim: &mut Simulation, rules: &RuleSet) -> (u64, String, String) {
     )
 }
 
+/// A wounded self-repairing unit still takes its shared repair pulse,
+/// including while moving and when it reaches its destination.
+#[test]
+fn steady_self_repair_matches_full_visits_between_and_on_pulses() {
+    let mut rules = rules();
+    rules.general.repair_rate_minutes = 0.01;
+    for name in ["MTNK", "E1"] {
+        rules.object_mut_for_test(name).unwrap().self_healing = true;
+    }
+    let mut steady = movers(&rules, true);
+    let mut full = movers(&rules, false);
+    for sim in [&mut steady, &mut full] {
+        for id in [TANK, GI] {
+            sim.substrate
+                .entities
+                .health_mut_for_test(id)
+                .unwrap()
+                .set(90);
+        }
+    }
+    let mut rested = [false; 2];
+    for step in 0..200 {
+        assert_eq!(
+            frame(&mut steady, &rules),
+            frame(&mut full, &rules),
+            "step {step}"
+        );
+        for (i, id) in [TANK, GI].into_iter().enumerate() {
+            rested[i] |= steady.steady_for_test(id);
+        }
+    }
+    assert_eq!(rested, [true; 2]);
+    for id in [TANK, GI] {
+        let hp = steady.substrate.entities.health(id).unwrap().current();
+        assert!((110..115).contains(&hp), "object {id} had {hp} health");
+    }
+}
+
 /// Both movers go steady between their timers, and each thing a counted
 /// visit would miss makes it run: the mission and scan timers on the way and
 /// after arriving, a hand-out (the tank damaged, then repaired, whose
@@ -406,6 +444,31 @@ impl super::SoundBoundary for HeardLoops {
             self.calls.push((owner, format!("move {world:?}")));
         }
     }
+}
+
+impl super::FrameClient for HeardLoops {
+    fn sound(&mut self) -> Option<&mut dyn super::SoundBoundary> {
+        Some(self)
+    }
+}
+
+#[test]
+fn only_live_sound_clients_need_per_actor_positions() {
+    struct Deferred;
+    impl super::FrameClient for Deferred {}
+    let mut heard = HeardLoops::default();
+    assert!(!FrameEffects::empty().has_sound_boundary());
+    assert!(
+        !FrameEffects::for_client(&mut Deferred)
+            .reborrow()
+            .has_sound_boundary()
+    );
+    assert!(
+        FrameEffects::for_client(&mut heard)
+            .reborrow()
+            .has_sound_boundary()
+    );
+    assert!(FrameEffects::for_sound(&mut heard).has_sound_boundary());
 }
 
 /// Retail Prism Tanks (a charge turret) and Gattling Tanks of one human

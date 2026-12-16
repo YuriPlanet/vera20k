@@ -3,6 +3,29 @@
 use super::*;
 use crate::sim::game_entity::GameEntity;
 
+#[test]
+fn picture_records_and_their_index_share_live_slots_across_holes() {
+    let mut store = EntityStore::new();
+    for id in (1..=12).rev() {
+        let entity = GameEntity::test_default(id, "MTNK", "Americans", 5, 5);
+        store.insert_pair((entity, HotRow::constructed(id as u32, 100 + id as i32)));
+    }
+    let mut picture = (Vec::new(), Vec::new());
+    for removed in [None, Some(4), Some(9)] {
+        if let Some(id) = removed {
+            store.remove(id);
+        }
+        picture = store.par_map(picture, |id, entity, hot| ((entity.stable_id(), *hot), id));
+        let (records, index) = &picture;
+        let expected = store
+            .iter_with_hot()
+            .map(|(id, _, row)| (id, row))
+            .collect::<Vec<_>>();
+        assert_eq!(records, &expected);
+        assert!(index.iter().copied().eq(records.iter().map(|&(id, _)| id)));
+    }
+}
+
 /// The descending cursor visits what a copy of the ids taken at its
 /// start would, in the same order: an entity removed before its turn is
 /// passed over, one stored during the walk (a fresh, higher id) is not
@@ -180,7 +203,7 @@ fn hiding_building_wakes_only_actors_centred_in_the_changed_cells() {
         .set_foundation_for_test("3x3".into());
     store.insert(structure);
     store.sleep_until(6, 100, 1);
-    store.owe_visit(6);
+    store.count_mission_ai_visit(6);
     let visits = store.mission_ai_counter(6);
     store.begin_pass();
 
@@ -219,52 +242,21 @@ fn hiding_building_wakes_only_actors_centred_in_the_changed_cells() {
     assert!(store.is_steady(5), "the removal offset runs only on entry");
 }
 
-/// The owner walk on the worker pool picks what the owner walk on this
-/// thread selects, in the same ascending order: only the owners kept,
-/// an owner change seen, removed entities passed over.
+/// The owner column used by the commander's sight check sees ownership
+/// changes and skips removed entities.
 #[test]
-fn par_filter_map_of_owners_picks_as_values_of_owners() {
+fn live_slots_track_owner_changes_and_removals() {
     let mut store = EntityStore::new();
-    for id in 1..=40 {
-        store.insert(make_entity(id));
-    }
     let russians = crate::sim::intern::test_intern("Russians");
-    for id in (3..=40).step_by(3) {
-        store.change_owner(id, russians);
-    }
-    store.remove(9);
-    store.remove(10);
-    let here: Vec<u64> = store
-        .values_of_owners(|_, owner| owner == russians)
-        .map(GameEntity::stable_id)
-        .collect();
-    let pooled = store.par_filter_map_of_owners(
-        |owner| owner == russians,
-        |id, entity| {
-            assert_eq!(entity.owner(), russians);
-            Some(id)
-        },
-    );
-    assert_eq!(pooled, here);
-    assert_eq!(pooled, [3, 6, 12, 15, 18, 21, 24, 27, 30, 33, 36, 39]);
-
-    // A store big enough for the worker pool answers the same way.
-    let mut big = EntityStore::new();
-    let last = OWNER_WALK_POOLED_FROM as u64 + 100;
-    for id in 1..=last {
-        big.insert(make_entity(id));
+    for id in 1..=4_200 {
+        store.insert(make_entity(id));
         if id % 7 == 0 {
-            big.change_owner(id, russians);
+            store.change_owner(id, russians);
         }
     }
-    big.remove(14);
-    let here: Vec<u64> = big
-        .values_of_owners(|_, owner| owner == russians)
-        .map(GameEntity::stable_id)
-        .collect();
-    let pooled = big.par_filter_map_of_owners(|owner| owner == russians, |id, _| Some(id));
-    assert_eq!(pooled, here);
-    assert_eq!(pooled.len() as u64, last / 7 - 1);
+    store.remove(14);
+    let ids = store.live_slots().filter(|row| row.owner() == russians).map(|row| row.id());
+    assert!(ids.eq((7..=4_200).step_by(7).filter(|&id| id != 14)));
 }
 
 /// A save writes the store as the former `BTreeMap` storage did, so the
@@ -286,7 +278,7 @@ fn saved_form_is_the_ordered_map_form() {
         .map(|id| {
             (
                 id,
-                GameEntityWireRef::from_parts(store.get(id).unwrap(), store.hot_of(id).unwrap(), 0),
+                GameEntityWireRef::from_parts(store.get(id).unwrap(), store.hot_of(id).unwrap()),
             )
         })
         .collect();
@@ -421,7 +413,7 @@ fn store_of(ids: impl IntoIterator<Item = u64>) -> EntityStore {
 
 /// What `store` reads by id for each of `ids`: the entity's slot,
 /// saved cold record, hot SoA row, and sleep cell's marks.
-fn reads(store: &EntityStore, ids: &[u64]) -> Vec<Option<(usize, String, HotRow, [u32; 5])>> {
+fn reads(store: &EntityStore, ids: &[u64]) -> Vec<Option<(usize, String, HotRow, [u32; 4])>> {
     ids.iter()
         .map(|&id| {
             let (slot, entity) = store.get_in_slot(id)?;
@@ -430,7 +422,6 @@ fn reads(store: &EntityStore, ids: &[u64]) -> Vec<Option<(usize, String, HotRow,
             let cell = store.cell(id)?;
             let marks = [
                 cell.wake_at,
-                cell.owed,
                 cell.note.into(),
                 cell.fit_until,
                 cell.marks.into(),
@@ -513,7 +504,7 @@ fn hot_soa_columns_track_insert_compact_and_wire_roundtrip() {
     store.unit_death_counter_mut(1).unwrap().set_for_test(3);
     *store.estimated_health_mut(1).unwrap() = EstimatedHealth::from_raw(77);
     store
-        .turret_rotation_latch_mut(1)
+        .turret_rotation_latch_mut_for_test(1)
         .unwrap()
         .set_for_test(true);
     store.last_fire_frame_mut(1).unwrap().set_for_test(99);
@@ -540,12 +531,12 @@ fn hot_soa_columns_track_insert_compact_and_wire_roundtrip() {
     assert!(store.written_this_pass(2));
     assert!(store.sleeps_until(2).is_none());
 
-    // Mutating hot columns on a sleeping slot with owed visits settles them,
-    // and dual entity+hot mutators update both sides cleanly.
+    // A counter started during sleep remains visible across unrelated writes.
     store.sleep_until(3, 80, 1);
-    store.owe_visit(3);
-    store.owe_visit(3);
     let visits_before = store.mission(3).unwrap().ai_counter();
+    store.count_mission_ai_visit(3);
+    store.count_mission_ai_visit(3);
+    assert_eq!(store.mission(3).unwrap().ai_counter(), visits_before + 2);
     store.focus(3);
     store.body_frame_counter_mut(3).unwrap().set_for_test(33);
     store.last_fire_frame_mut(3).unwrap().set_for_test(333);
@@ -553,7 +544,6 @@ fn hot_soa_columns_track_insert_compact_and_wire_roundtrip() {
     store.lift_by_ion_blast(3, -6);
     store.flashing_mut(3).unwrap().start(11);
     assert!(store.sleeps_until(3).is_none());
-    assert_eq!(store.owed_visits(3), 0);
     assert_eq!(
         store.mission(3).unwrap().ai_counter(),
         visits_before + 2
@@ -689,7 +679,7 @@ fn generational_slots_reject_removal_replacement_compaction_and_reuse() {
     store.advance_turret_anim_frame_at_slot(slot30_before, 30);
     assert_eq!(store.turret_anim_frame_at(slot30_after).frame(), 1);
     assert_eq!(store.turret_anim_frame_at(slot40).frame(), 0);
-    store.publish_resting_marks_at_slot(slot30_before, 30, Some(true), true, false, false, None);
+    store.publish_resting_marks_at_slot(slot30_before, 30, Some(true), true, false, false);
     assert!(store.is_quiet_at(slot30_after));
     assert!(store.is_steady_at(slot30_after));
     assert!(store.is_locomotor_resting_at(slot30_after));
@@ -732,14 +722,14 @@ fn generational_slots_reject_removal_replacement_compaction_and_reuse() {
     // `focus_slot` and `focused_slot` stay in sync across stale handles,
     // replacement, removal, and compaction.
     store.focus_slot(slot40_before_shift, 40);
-    assert_eq!(store.focused_slot(40), Some(slot40_after_shift));
+    assert_eq!(store.slot_of(40), Some(slot40_after_shift));
     store.focus_slot(slot25, 25);
-    assert_eq!(store.focused_slot(25), Some(slot25));
+    assert_eq!(store.slot_of(25), Some(slot25));
     store.insert(GameEntity::test_default(25, "MTNK", "Americans", 9, 9));
-    let slot25_replaced = store.focused_slot(25).expect("focused replaced 25");
+    let slot25_replaced = store.slot_of(25).expect("focused replaced 25");
     assert_ne!(slot25_replaced, slot25);
     store.remove(25);
-    assert_eq!(store.focused_slot(25), None);
+    assert_eq!(store.slot_of(25), None);
 
     // `Clone` and `Deserialize` both yield valid generational handles.
     let cloned = store.clone();
@@ -821,14 +811,14 @@ fn touch_logs_name_each_handed_out_id_once_per_take() {
 
 /// Warming by slot is a hint (`util::prefetch`): it hands nothing out, wakes
 /// nothing, looks nothing up and notes nothing in the logs, so the store reads
-/// and saves as before, its sleeper, owed visits and marks included. A slot
+/// and saves as before, its sleeper, visit count and marks included. A slot
 /// whose object is gone, or one past the end, warms nothing.
 #[test]
 fn warming_by_slot_reads_and_wakes_nothing() {
     let ids = [2, 3, 5, 8];
     let mut store = store_of(ids);
     store.sleep_until(5, 50, 1);
-    store.owe_visit(5);
+    store.count_mission_ai_visit(5);
     store.set_quiet(8);
     store.take_touched(TouchReader::BlockerPlane);
     store.take_touched(TouchReader::ExpiryListeners);
@@ -843,8 +833,8 @@ fn warming_by_slot_reads_and_wakes_nothing() {
         for &slot in slots {
             store.warm_at_slot(slot);
             store.warm_movement_at(slot);
-            store.warm_steady_count_at(slot, false);
-            store.warm_steady_count_at(slot, true);
+            store.warm_with_slot_hint(Some(slot), store.id_at_slot(slot).unwrap_or(5));
+            store.warm_with_slot_hint(None, 8);
         }
     }
     warm_all(&store, &slots);
@@ -867,7 +857,7 @@ fn warming_by_slot_reads_and_wakes_nothing() {
 }
 
 /// One hand-out for a visit's counter step and stage tick leaves the
-/// store as the two calls did: the entities, owed visits settled, sleep
+/// store as the two calls did: the entities, visits counted, sleep
 /// cells and their stamps, and the touch logs.
 #[test]
 fn counting_a_visit_and_ticking_its_stage_at_once_matches_the_two_calls() {
@@ -875,8 +865,8 @@ fn counting_a_visit_and_ticking_its_stage_at_once_matches_the_two_calls() {
     for stage in [None, Some(7)] {
         let mut apart = store_of(ids);
         apart.sleep_until(5, 50, 1);
-        apart.owe_visit(5);
-        apart.owe_visit(5);
+        apart.count_mission_ai_visit(5);
+        apart.count_mission_ai_visit(5);
         apart.set_quiet(8);
         let mut once = apart.clone();
         for store in [&mut apart, &mut once] {
@@ -981,26 +971,27 @@ fn slot_hint_helpers_validate_removal_replacement_shift_and_compaction() {
 }
 
 #[test]
-fn dense_stage_and_owed_visit_columns_preserve_wire_and_settle_on_wake() {
+fn mission_visits_are_current_through_sleep_save_compaction_and_wake() {
     let mut store = store_of([10, 20, 30]);
+    let s10 = store.slot_of(10).unwrap();
     store.restart_native_stage(20, 4, 12, 3);
     let s20 = store.slot_of(20).unwrap();
     let hand_outs_before = store.hand_outs();
 
-    // Pure dense steady commit increments owed visits and ticks stage without
+    // Pure dense steady commit counts visits and ticks stage without
     // handing out or waking the cold GameEntity.
     store.count_visit_and_tick_stage_at_slot(s20, 20, Some(15));
     store.count_visit_and_tick_stage_at_slot(s20, 20, Some(18));
     assert_eq!(store.hand_outs(), hand_outs_before);
     assert_eq!(store.mission_ai_counter(20), Some(2));
-    assert_eq!(store.mission(20).unwrap().ai_counter(), 0);
+    assert_eq!(store.mission(20).unwrap().ai_counter(), 2);
     assert_eq!(store.stage(20).unwrap().value(), 6);
 
-    // Reverting one visit decrements owed cleanly before any cold wake.
-    store.unowe_visit(20);
+    // Reverting one visit updates the counter before any cold wake.
+    store.undo_probe_visit(20);
     assert_eq!(store.mission_ai_counter(20), Some(1));
 
-    // Serialization preserves both the dense stage and settled ai_counter.
+    // Serialization preserves both the dense stage and current ai_counter.
     let bytes = save(&store);
     let restored: EntityStore = crate::util::save_codec::deserialize(&bytes).unwrap();
     assert_eq!(restored.stage(20), store.stage(20));
@@ -1014,7 +1005,7 @@ fn dense_stage_and_owed_visit_columns_preserve_wire_and_settle_on_wake() {
     assert_ne!(s20_after.index(), s20.index());
     assert_eq!(store.stage_at(s20_after).value(), 6);
 
-    // Waking via get_mut settles awake owed visits into dense MissionCom.
+    // Waking via get_mut preserves the dense mission count.
     let _ = store.get_mut(20).unwrap();
     assert_eq!(store.mission(20).unwrap().ai_counter(), 1);
     assert_eq!(store.mission_ai_counter(20), Some(1));
@@ -1022,30 +1013,37 @@ fn dense_stage_and_owed_visit_columns_preserve_wire_and_settle_on_wake() {
     // Direct-slot estimated health recovery works with valid and stale slots.
     store.debit_estimated_health(20, 25);
     assert_eq!(store.estimated_health(20).unwrap().get(), 75);
-    let moved = store.apply_estimated_health_recover_at_slot(s20, 20, 100, 4);
-    assert!(moved);
-    assert!(store.estimated_health(20).unwrap().get() > 75);
+    store.debit_estimated_health(30, 20);
+    let other = store.estimated_health(30);
+    assert!(store.recover_estimated_health(20, Some(s20), 4));
+    assert_eq!(store.estimated_health(20).unwrap().get(), 76);
+    assert!(!store.recover_estimated_health(20, Some(s20_after), 8));
+    assert!(store.recover_estimated_health(20, None, 12));
+    assert_eq!(store.estimated_health(20).unwrap().get(), 77);
+    assert!(!store.recover_estimated_health(10, Some(s10), 12));
+    assert_eq!(store.estimated_health(20).unwrap().get(), 77);
+    assert_eq!(store.estimated_health(30), other);
 
-    // Accumulate awake owed visits, enter sleep, accrue sleeping owed visits,
-    // then wake via a wake_marks_only hot mutator: sleep/fit marks clear while
-    // total owed visits survive untouched until a cold wake settles them.
+    // Wakes caused by either a stage tick or a mutable handout leave the
+    // visited mission count untouched.
     let s30 = store.slot_of(30).unwrap();
     store.count_visit_and_tick_stage_at_slot(s30, 30, None);
-    store.fit_to_sleep(30, 50);
+    store.record_sleep_after_turn_at_slot(s30, 30, 50, Some((100, 7)));
     assert_eq!(store.cell(30).unwrap().fit_until, 51);
-    store.sleep_until(30, 100, 7);
-    store.owe_visit(30);
-    store.owe_visit(30);
+    assert!(store.sleeps_until(30).is_none());
+    store.record_sleep_after_turn_at_slot(s30, 30, 51, Some((100, 7)));
+    store.count_mission_ai_visit(30);
+    store.count_mission_ai_visit(30);
     assert_eq!(store.sleeps_until_at(s30), Some((100, 7)));
     assert_eq!(store.mission_ai_counter(30), Some(3));
     store.tick_native_stage_at_slot(s30, 30, 10);
     assert_eq!(store.sleeps_until_at(s30), None);
     assert_eq!(store.cell(30).unwrap().fit_until, 0);
     assert_eq!(store.mission_ai_counter(30), Some(3));
-    assert_eq!(store.mission(30).unwrap().ai_counter(), 0);
+    assert_eq!(store.mission(30).unwrap().ai_counter(), 3);
     // While awake (wake_at == 0), fit_until is preserved when a cold wake
-    // settles owed visits.
-    store.fit_to_sleep(30, 120);
+    // preserves the count.
+    store.record_sleep_after_turn_at_slot(s30, 30, 120, Some((200, 1)));
     let _ = store.get_mut(30).unwrap();
     assert_eq!(store.mission(30).unwrap().ai_counter(), 3);
     assert_eq!(store.cell(30).unwrap().fit_until, 121);
@@ -1151,75 +1149,52 @@ fn in_place_replacement_across_categories_updates_all_registries_and_layout_vers
 }
 
 #[test]
-fn steady_summary_survives_steady_preserving_updates_and_clears_on_wake() {
-    use crate::rules::ini_parser::IniFile;
-    use crate::rules::ruleset::RuleSet;
-
-    let rules = RuleSet::from_ini(&IniFile::from_str(
-        "[VehicleTypes]\n0=MTNK\n[MTNK]\nStrength=300\n",
-    ))
-    .unwrap();
-    let obj = rules.object("MTNK").unwrap();
-
+fn movement_keeps_resting_marks_and_reads_the_current_pose() {
     let mut store = EntityStore::new();
     let entity = GameEntity::test_default(10, "MTNK", "Americans", 2, 2);
     store.insert(entity);
     store.health_mut_for_test(10).unwrap().set_for_test(300);
 
     let slot = store.slot_of(10).unwrap();
-    let summary = SteadySummary::of(
-        store.get_slot(slot).unwrap(),
-        store.hot_at(slot),
-        obj,
-        None,
-    );
-    assert!(summary.is_valid());
-    assert_eq!(summary.health(), 300);
-    assert!(!summary.is_hurt());
-    assert!(!summary.on_bridge());
-    assert!(!summary.may_be_high_or_offmap());
-
-    store.publish_resting_marks_at_slot(slot, 10, Some(true), true, false, false, Some(summary));
+    assert_eq!(store.health_at(slot).current(), 300);
+    assert!(!store.status_at(slot).on_bridge());
+    store.publish_resting_marks_at_slot(slot, 10, Some(true), true, false, false);
     assert!(store.is_steady_at(slot));
     assert!(store.is_quiet_at(slot));
-    assert_eq!(store.steady_summary_at(slot), summary);
 
-    // Pure steady commits preserve STEADY + SteadySummary while clearing QUIET.
     store.count_visit_and_tick_stage_at_slot(slot, 10, Some(5));
     assert!(store.is_steady_at(slot));
     assert!(!store.is_quiet_at(slot));
-    assert!(store.steady_summary_at(slot).is_valid());
 
-    // Dispatch epilogue updates SteadySummary::dispatch_timer in place.
+    // A scan deadline and a mission deadline advance independently.
+    store.begin_pass();
+    store.complete_steady_scan(slot, 10, 10, 7, false);
+    assert_eq!(store.passive_scan_at(slot).last_scan_frame(), 10);
+    assert!(!store.passive_scan_at(slot).timer().due(16));
+    assert!(store.passive_scan_at(slot).timer().due(17));
+    assert!(store.written_this_pass_at(slot));
+
     store.write_steady_dispatch_epilogue_at_slot(slot, 10, 12, 15);
     assert!(store.is_steady_at(slot));
-    assert_eq!(
-        store.steady_summary_at(slot).dispatch_timer(),
-        store.mission_at(slot).dispatch_timer()
-    );
+    let deadline = store.mission_at(slot).dispatch_timer();
+    assert!(!deadline.due(26));
+    assert!(deadline.due(27));
 
-    // Pure ground move onto a bridge syncs on_bridge and may_be_high_or_offmap.
-    store.with_steady_preserving_mut_hot_at_slot(slot, 10, true, None, |_e, mut hot| {
+    store.edit_movement(slot, 10, true, |_, mut hot| {
         hot.status_mut().on_bridge_mut().store(true);
     });
     assert!(store.is_steady_at(slot));
-    assert!(store.steady_summary_at(slot).on_bridge());
-    assert!(store.steady_summary_at(slot).may_be_high_or_offmap());
-
-    // Non-preserving move clears STEADY and invalidates SteadySummary.
-    store.with_steady_preserving_mut_at_slot(slot, 10, false, None, |_| {});
+    assert!(store.status_at(slot).on_bridge());
+    store.edit_movement(slot, 10, false, |_, _| {});
     assert!(!store.is_steady_at(slot));
-    assert!(!store.steady_summary_at(slot).is_valid());
-
-    // wake_all also clears SteadySummary.
-    store.publish_resting_marks_at_slot(slot, 10, None, true, false, false, Some(summary));
-    assert!(store.steady_summary_at(slot).is_valid());
+    store.publish_resting_marks_at_slot(slot, 10, None, true, false, false);
+    assert!(store.is_steady_at(slot));
     store.wake_all();
     assert!(!store.is_steady_at(slot));
-    assert!(!store.steady_summary_at(slot).is_valid());
+}
 
-    // Extreme wrapping coordinates (65536 cells = wraps to 0i16 if truncated)
-    // must report `may_be_high_or_offmap == true` and NEVER stamp the Dummy.
+#[test]
+fn checking_extreme_coordinates_leaves_the_shared_cell_untouched() {
     let terrain = crate::map::resolved_terrain::test_grid(
         8,
         8,
@@ -1239,13 +1214,15 @@ fn steady_summary_survives_steady_preserving_updates_and_clears_on_wake() {
             y: 128,
             z: 0,
         });
-    let offmap_summary = SteadySummary::of(
-        &offmap,
-        offmap_hot,
-        obj,
-        Some(&terrain),
-    );
-    assert!(offmap_summary.may_be_high_or_offmap());
+    let (_, stamped) = terrain.shared_cell_dummy().detached_stamps(|| {
+        crate::sim::movement::air_movement::is_high_flying(
+            &offmap,
+            offmap_hot.status(),
+            Some(&terrain),
+            None,
+        )
+    });
+    assert!(stamped);
     assert_eq!(terrain.dummy_cell_requested_coord(), (-9, -9));
 }
 

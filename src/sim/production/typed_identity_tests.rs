@@ -392,6 +392,7 @@ fn typed_duplicate_paid_start_place_and_promotion_preserve_constructor_type() {
         validate_restored_factory_state(
             &runtime.simulation.substrate.entities,
             &runtime.simulation.substrate.slave_managers,
+            &runtime.simulation.substrate.spawn_managers,
             &runtime.simulation.interner,
             &runtime.simulation.production,
             &runtime.resources.rules,
@@ -498,6 +499,7 @@ fn typed_duplicate_snapshot_rebind_continues_paid_queue_and_rejects_wrong_identi
         validate_restored_factory_state(
             &restored.substrate.entities,
             &restored.substrate.slave_managers,
+            &restored.substrate.spawn_managers,
             &restored.interner,
             &restored.production,
             rules,
@@ -538,6 +540,7 @@ fn typed_duplicate_snapshot_rebind_continues_paid_queue_and_rejects_wrong_identi
                 validate_restored_factory_state(
                     &bad.substrate.entities,
                     &bad.substrate.slave_managers,
+                    &bad.substrate.spawn_managers,
                     &bad.interner,
                     &bad.production,
                     rules
@@ -660,6 +663,7 @@ fn typed_duplicate_snapshot_rebind_continues_paid_queue_and_rejects_wrong_identi
             validate_restored_factory_state(
                 &runtime.simulation.substrate.entities,
                 &runtime.simulation.substrate.slave_managers,
+                &runtime.simulation.substrate.spawn_managers,
                 &runtime.simulation.interner,
                 &runtime.simulation.production,
                 &runtime.resources.rules,
@@ -697,6 +701,7 @@ fn typed_duplicate_snapshot_rebind_continues_paid_queue_and_rejects_wrong_identi
             validate_restored_factory_state(
                 &runtime.simulation.substrate.entities,
                 &runtime.simulation.substrate.slave_managers,
+                &runtime.simulation.substrate.spawn_managers,
                 &runtime.simulation.interner,
                 &runtime.simulation.production,
                 &runtime.resources.rules,
@@ -853,7 +858,7 @@ fn name_only_compatibility_and_shared_creators_keep_their_native_type_families()
     }
     let host = held(&runtime.simulation, owner, ProductionCategory::Vehicle).unwrap();
     assert_type(&runtime, host, ObjectCategory::Vehicle, "HOST");
-    let entity = runtime.simulation.entities().get(host).unwrap();
+    runtime.simulation.entities().get(host).unwrap();
     let slaves: Vec<_> = runtime
         .simulation
         .substrate
@@ -862,8 +867,9 @@ fn name_only_compatibility_and_shared_creators_keep_their_native_type_families()
         .unwrap()
         .slaves()
         .collect();
-    let spawns: Vec<_> = entity
-        .spawn_manager()
+    let spawns: Vec<_> = runtime
+        .simulation
+        .spawn_manager(host)
         .unwrap()
         .slots()
         .iter()

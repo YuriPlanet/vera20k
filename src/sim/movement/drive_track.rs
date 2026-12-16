@@ -3438,6 +3438,7 @@ pub(crate) fn occupant_can_use_track(
 /// Drive and Ship answer [`occupant_can_use_track`] over their retained track
 /// progress and the owner's path queue head; Walk, Hover and every other class
 /// inherit the base slot `0x004B6640`, which always answers false.
+#[cfg(all(test, tests_sim_world_c_o))]
 pub(crate) fn occupant_slot_a4_answers_true(
     occupant: &crate::sim::game_entity::GameEntity,
 ) -> bool {

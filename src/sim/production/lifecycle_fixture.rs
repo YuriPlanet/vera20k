@@ -296,20 +296,19 @@ pub fn prerequisite_loss_cancellation_fixture(
 }
 
 pub(super) fn children(sim: &Simulation, parent: u64) -> Vec<u64> {
-    let ids: Vec<_> =
-        if let Some(manager) = sim.substrate.entities.get(parent).unwrap().spawn_manager() {
-            manager
-                .slots()
-                .iter()
-                .map(|slot| slot.spawn().unwrap())
-                .collect()
-        } else {
-            sim.substrate
-                .slave_managers
-                .get(parent)
-                .map(|manager| manager.slaves().collect())
-                .unwrap_or_default()
-        };
+    let ids: Vec<_> = if let Some(manager) = sim.substrate.spawn_manager(parent) {
+        manager
+            .slots()
+            .iter()
+            .map(|slot| slot.spawn().unwrap())
+            .collect()
+    } else {
+        sim.substrate
+            .slave_managers
+            .get(parent)
+            .map(|manager| manager.slaves().collect())
+            .unwrap_or_default()
+    };
     for &id in &ids {
         let (child, status) = sim
             .substrate

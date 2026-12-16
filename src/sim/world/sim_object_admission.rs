@@ -684,7 +684,7 @@ pub(crate) fn next_live_object(
     // large battle do not fit the cache, so ask for the one a few
     // slots on now and its turn finds it loaded (`util::prefetch`).
     if let Some(&ahead) = logic.get(walk.next + WARM_AHEAD) {
-        entities.warm(ahead);
+        entities.warm_with_slot_hint(None, ahead);
     }
     walk.next += 1;
     Some(id)

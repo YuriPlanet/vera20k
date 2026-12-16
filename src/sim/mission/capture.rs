@@ -19,7 +19,6 @@ use crate::sim::mission::authority::LiveReadyInputProvider;
 use crate::sim::mission::authority::mission_queue_exact;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::ScatterFlags;
-use crate::sim::movement::assign_null_destination;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::world::owner_is_human;
 use crate::sim::world::{FrameEffects, Simulation};
@@ -137,33 +136,7 @@ pub(crate) fn mission_capture(
         });
     if hunts {
         let _ = sim.assign_target_represented(id, None, rules, effects);
-        assign_null_destination(
-            sim.playfield_bounds(),
-            sim.playfield_size_height(),
-            sim.object_placement_scope_depth(),
-            &mut sim.substrate,
-            &mut sim.interner,
-            &sim.terrain_objects,
-            &sim.session,
-            &sim.debug_tools,
-            &mut sim.scenario_rng,
-            &sim.fog,
-            &sim.house_alliances,
-            &mut sim.lifecycle_test_events,
-            &mut sim.sound_events,
-            &*sim.team_script_vm,
-            &sim.houses,
-            sim.map.zone_grid.as_ref(),
-            &sim.map.path_grid,
-            &sim.map.resolved_terrain,
-            &sim.map.shared_cell_dummy,
-            sim.map.overlay_grid.as_ref(),
-            &sim.ares_firestorm,
-            &sim.ares_tunnels,
-            &sim.trigger_runtime,
-            id,
-            rules,
-        );
+        sim.assign_null_destination(id, rules);
         sim.apply_call_follow_ups(rules, effects);
         let now = sim.session.binary_frame();
         let _ = mission_queue_exact(

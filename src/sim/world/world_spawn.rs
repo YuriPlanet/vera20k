@@ -62,8 +62,6 @@ use crate::sim::intern::StringInterner;
 use crate::sim::intern::{InternKey, InternedId};
 use crate::sim::mission::authority::mission_queue_exact;
 use crate::sim::mission::authority::mission_ready_to_commence;
-use crate::sim::movement::foot_mark::foot_mark_put;
-use crate::sim::movement::foot_mark::foot_mark_remove;
 use crate::sim::movement::locomotor_owner::locomotor_mark_all_occupation_bits;
 use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::native_identity::next_native_runtime_id;
@@ -95,7 +93,6 @@ use crate::sim::world::lifecycle::ObjectPlacementScope;
 use crate::sim::world::lifecycle::discover_techno;
 use crate::sim::world::lifecycle::object_placement_scope_active;
 use crate::sim::world::object_entry::aircraft_can_enter_cell;
-use crate::sim::world::object_entry::foot_can_enter;
 use crate::sim::world::planning::initialize_planning_token;
 use crate::sim::world::sim_combat_commit::terrain_cell_level;
 use crate::sim::world::sim_frame_upkeep::move_unit_voice;
@@ -757,6 +754,7 @@ impl Simulation {
                     &self.session,
                     &self.houses,
                     &mut self.scenario_rng,
+                    &mut self.substrate.spawn_managers,
                     &mut ge,
                     &mut hot,
                     authored_health::map_object_type(map_ent.category, &map_ent.type_id, rules),
@@ -1137,7 +1135,7 @@ fn constructed_upgrade_host(
     // its native shared-cell query order before4408C8 selects the host.
     if let Some(terrain) = map.resolved_terrain.as_ref() {
         let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
-        let _ = super::object_entry::classify_object(
+        let _ = crate::sim::world::entry_reads(
             playfield_bounds,
             object_placement_scope.depth(),
             occupancy,
@@ -1156,6 +1154,8 @@ fn constructed_upgrade_host(
             map.overlay_grid.as_ref(),
             ares_firestorm,
             rules,
+        )
+        .classify_object(
             crate::sim::occupancy::CellObjectMember::Entity(temporary),
             cells.lookup_world(x, y),
             crate::sim::movement::infantry_entry::InfantryEntryArgs::REPAIR,
@@ -2625,7 +2625,6 @@ impl Simulation {
         }
         substrate.entities.insert_with_hot(ge, hot);
         substrate.import_capture_manager_cache(stable_id);
-        substrate.import_spawn_manager_cache(stable_id);
         substrate.import_cloak_cache(stable_id);
         if let Some(object) = obj
             && let Some(kind) = miner_kind_for_object(object)
@@ -2665,9 +2664,7 @@ impl Simulation {
         debug_assert!(status.in_limbo() && !status.cell_marked());
         let spawn_children = self
             .substrate
-            .entities
-            .get(stable_id)
-            .and_then(|entity| entity.spawn_manager())
+            .spawn_manager(stable_id)
             .map(|manager| {
                 manager
                     .slots()
@@ -3148,7 +3145,7 @@ fn constructor_unlimbo_placement(
         // even with A8E7AC raised.47C632 supplies the inner scope bypass.
         // Object5F4F22 performs a second +1AC when the scope is clear;
         // retain that second Map lookup and foundation-query order.
-        let admitted = super::object_entry::classify_object(
+        let admitted = crate::sim::world::entry_reads(
             playfield_bounds,
             object_placement_scope_depth,
             occupancy,
@@ -3167,6 +3164,8 @@ fn constructor_unlimbo_placement(
             overlays,
             ares_firestorm,
             rules,
+        )
+        .classify_object(
             crate::sim::occupancy::CellObjectMember::Entity(stable_id),
             cell,
             crate::sim::movement::infantry_entry::InfantryEntryArgs::REPAIR,
@@ -3176,7 +3175,7 @@ fn constructor_unlimbo_placement(
         }
         if !object_placement_scope_active(object_placement_scope_depth)
             && !matches!(
-                super::object_entry::classify_object(
+                crate::sim::world::entry_reads(
                     playfield_bounds,
                     object_placement_scope_depth,
                     occupancy,
@@ -3194,10 +3193,12 @@ fn constructor_unlimbo_placement(
                     resolved_terrain,
                     overlays,
                     ares_firestorm,
-                    rules,
+                    rules
+                )
+                .classify_object(
                     crate::sim::occupancy::CellObjectMember::Entity(stable_id),
                     cells.lookup_world(x, y),
-                    crate::sim::movement::infantry_entry::InfantryEntryArgs::REPAIR,
+                    crate::sim::movement::infantry_entry::InfantryEntryArgs::REPAIR
                 ),
                 Ok(0)
             )
@@ -3210,7 +3211,7 @@ fn constructor_unlimbo_placement(
         // Unlimbo layer asks; Mark(PUT) owns the rest.
         return PlacementEvidence::EvaluateMark;
     }
-    match foot_can_enter(
+    match crate::sim::world::entry_reads(
         playfield_bounds,
         object_placement_scope_depth,
         occupancy,
@@ -3228,10 +3229,12 @@ fn constructor_unlimbo_placement(
         resolved_terrain,
         overlays,
         ares_firestorm,
+        rules,
+    )
+    .foot_can_enter(
         stable_id,
         cell,
         crate::sim::movement::infantry_entry::InfantryEntryArgs::REPAIR,
-        rules,
     ) {
         Ok(0) => PlacementEvidence::FootEntryAdmitted,
         Ok(_) => PlacementEvidence::RejectedEarly,
@@ -3695,20 +3698,7 @@ impl Simulation {
         // type's CanPlaceAt tests the origin for no house, and the unit is put
         // back (`0x0073953B..0x00739565` / `0x0073959C..0x007395B4`) before
         // either outcome acts.
-        foot_mark_remove(
-            self.playfield_bounds(),
-            &mut self.substrate,
-            &self.interner,
-            &mut self.lifecycle_test_events,
-            &mut self.map.zone_grid,
-            &mut self.map.path_grid,
-            &self.map.structure_navigation_cells,
-            &mut self.map.resolved_terrain,
-            &mut self.map.overlay_grid,
-            stable_id,
-            rules,
-            registry,
-        );
+        self.foot_mark_remove(stable_id, rules, registry);
         locomotor_mark_all_occupation_bits(
             &mut self.substrate,
             &mut self.lifecycle_test_events,
@@ -3777,26 +3767,7 @@ impl Simulation {
             true,
             rules.ares_form(),
         );
-        foot_mark_put(
-            self.playfield_bounds(),
-            self.object_placement_scope_depth(),
-            &mut self.substrate,
-            &self.interner,
-            &self.session,
-            &self.fog,
-            &mut self.lifecycle_test_events,
-            &mut self.houses,
-            &mut self.map.zone_grid,
-            &mut self.map.path_grid,
-            &self.map.structure_navigation_cells,
-            &mut self.map.resolved_terrain,
-            &mut self.map.overlay_grid,
-            &mut self.power_states,
-            &self.trigger_runtime,
-            stable_id,
-            rules,
-            registry,
-        );
+        self.foot_mark_put(stable_id, rules, registry);
         if !placeable {
             log::info!("MCV deploy blocked at origin {origin:?}");
             // `0x007394E0..0x0073950A`: EVA CannotDeployHere only for the
@@ -3845,16 +3816,7 @@ impl Simulation {
             {
                 crate::sim::movement::drive_do_turn(body_facing, u16::from(deploy_facing) << 8, now);
             }
-            crate::sim::radio::transmit_object_message_to_contact(
-                &mut self.substrate,
-                &self.interner,
-                &self.house_alliances,
-                &self.houses,
-                &self.ares_tunnels,
-                &self.terrain_objects,
-                self.map.resolved_terrain.as_ref(),
-                self.session.binary_frame(),
-                &mut self.lifecycle_test_events,
+            self.transmit_object_message_to_contact(
                 stable_id,
                 crate::sim::radio::RadioMessage::Break,
                 rules,
@@ -3972,20 +3934,7 @@ impl Simulation {
         // recalculation and raw head occupation; this applies equally to a
         // Slave Miner's DeploysInto transaction. Original Steam739660..739711
         // and failure739A6E..739AA7 are retained in mcv-placement-causality.
-        foot_mark_remove(
-            self.playfield_bounds(),
-            &mut self.substrate,
-            &self.interner,
-            &mut self.lifecycle_test_events,
-            &mut self.map.zone_grid,
-            &mut self.map.path_grid,
-            &self.map.structure_navigation_cells,
-            &mut self.map.resolved_terrain,
-            &mut self.map.overlay_grid,
-            stable_id,
-            rules,
-            registry,
-        );
+        self.foot_mark_remove(stable_id, rules, registry);
         locomotor_mark_all_occupation_bits(
             &mut self.substrate,
             &mut self.lifecycle_test_events,
@@ -4023,26 +3972,7 @@ impl Simulation {
                 true,
                 rules.ares_form(),
             );
-            foot_mark_put(
-                self.playfield_bounds(),
-                self.object_placement_scope_depth(),
-                &mut self.substrate,
-                &self.interner,
-                &self.session,
-                &self.fog,
-                &mut self.lifecycle_test_events,
-                &mut self.houses,
-                &mut self.map.zone_grid,
-                &mut self.map.path_grid,
-                &self.map.structure_navigation_cells,
-                &mut self.map.resolved_terrain,
-                &mut self.map.overlay_grid,
-                &mut self.power_states,
-                &self.trigger_runtime,
-                stable_id,
-                rules,
-                registry,
-            );
+            self.foot_mark_put(stable_id, rules, registry);
             if let Some(entity) = self.substrate.entities.get_mut(stable_id) {
                 entity.seldom.mcv_deploy_pending.clear();
             }
@@ -4103,26 +4033,7 @@ impl Simulation {
                 true,
                 rules.ares_form(),
             );
-            foot_mark_put(
-                self.playfield_bounds(),
-                self.object_placement_scope_depth(),
-                &mut self.substrate,
-                &self.interner,
-                &self.session,
-                &self.fog,
-                &mut self.lifecycle_test_events,
-                &mut self.houses,
-                &mut self.map.zone_grid,
-                &mut self.map.path_grid,
-                &self.map.structure_navigation_cells,
-                &mut self.map.resolved_terrain,
-                &mut self.map.overlay_grid,
-                &mut self.power_states,
-                &self.trigger_runtime,
-                stable_id,
-                rules,
-                registry,
-            );
+            self.foot_mark_put(stable_id, rules, registry);
             //739AA7 clears+68C only after both original restoration calls.
             if let Some(entity) = self.substrate.entities.get_mut(stable_id) {
                 entity.seldom.mcv_deploy_pending.clear();
@@ -4130,16 +4041,7 @@ impl Simulation {
             return false;
         }
         // 0x0073971F: OVER_OUT to radio contact 0.
-        crate::sim::radio::transmit_object_message_to_contact(
-            &mut self.substrate,
-            &self.interner,
-            &self.house_alliances,
-            &self.houses,
-            &self.ares_tunnels,
-            &self.terrain_objects,
-            self.map.resolved_terrain.as_ref(),
-            self.session.binary_frame(),
-            &mut self.lifecycle_test_events,
+        self.transmit_object_message_to_contact(
             stable_id,
             crate::sim::radio::RadioMessage::Break,
             rules,
@@ -4290,7 +4192,14 @@ impl Simulation {
             self.apply_call_follow_ups(rules, frame_effects);
             // Phobos `[General] GatherWhenMCVDeploy=` skips the native
             // regroup (hook at `0x739920`) while keeping every earlier write.
-            let gather = !rules.phobos() || rules.general.gather_when_mcv_deploy;
+            // The commander already supplies the rally. A second order
+            // here recalls the entire army, including map-scripted teams.
+            let gather = if rules.phobos() {
+                rules.general.gather_when_mcv_deploy
+            } else {
+                !self.session.stock_battle_orders(rules)
+                    || !self.houses[&owner_id].commander_controls_units(rules)
+            };
             // A Wasm module that claims Forces owns this house's unit orders.
             if gather
                 && !module_claims(

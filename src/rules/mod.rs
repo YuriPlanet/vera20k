@@ -132,6 +132,7 @@ pub mod kratos_base_normal;
 pub mod kratos_crawling_flh;
 pub mod kratos_debris;
 pub mod kratos_freeze;
+pub mod kratos_health_text;
 pub mod kratos_switch;
 pub(crate) mod npatch_side_features;
 pub mod npatch_switch;
@@ -309,6 +310,8 @@ mod kratos_base_normal_tests;
 mod kratos_crawling_flh_tests;
 #[cfg(all(test, tests_rules_a_n))]
 mod kratos_debris_tests;
+#[cfg(all(test, tests_rules_a_n))]
+mod kratos_health_text_tests;
 pub mod locomotor_type;
 pub mod mind_control_rules;
 pub mod missile_spawn;

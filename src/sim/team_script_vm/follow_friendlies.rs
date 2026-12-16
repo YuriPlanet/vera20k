@@ -77,7 +77,7 @@ pub(super) fn team_follow_friendly_center(
             let Some(candidate) = slot.entity() else {
                 continue;
             };
-            if teams.member_team.get(&candidate.stable_id()) == Some(&team_id)
+            if teams.team_of(candidate.stable_id()) == Some(team_id)
                 // 6EAF7E/6EB079: the CANDIDATE asks whether the team
                 // owner is allied. Do not turn this into a mutual test.
                 || !alliances

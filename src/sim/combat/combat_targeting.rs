@@ -290,6 +290,7 @@ pub(crate) fn should_retaliate(
     occupancy: &crate::sim::occupancy::OccupancyGrid,
     entity_store: &EntityStore,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
+    spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     bombs: &crate::sim::bomb::BombList,
     voxel_anims: &VoxelAnimStore,
     string_interner: &StringInterner,
@@ -354,7 +355,7 @@ pub(crate) fn should_retaliate(
     // `0x0070883C` a SpawnManager; `0x0070884A` a human's object that already
     // has a Target; `0x00708867` the mission's `Retaliate=`.
     if capture_manager_is_full(entities, interner, victim.stable_id(), rules)
-        || victim.spawn_manager().is_some()
+        || spawn_managers.get(victim_id).is_some()
         || ((human || rules.npatch_fixes()) && victim_target.is_some())
         || crate::sim::mission::control::current_control(rules, &victim_mission)
             .is_some_and(|entry| !entry.retaliate)
@@ -373,6 +374,7 @@ pub(crate) fn should_retaliate(
     let mut subject = super::fire_error_world::FireSubject {
         occupancy,
         entities: entity_store,
+        spawn_managers,
         bombs,
         voxel_anims,
         interner: string_interner,
@@ -547,6 +549,7 @@ pub(crate) fn should_retaliate(
 pub(crate) fn slave_miner_should_return_fire(
     occupancy: &crate::sim::occupancy::OccupancyGrid,
     entity_store: &EntityStore,
+    spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     bombs: &crate::sim::bomb::BombList,
     voxel_anims: &VoxelAnimStore,
@@ -642,6 +645,7 @@ pub(crate) fn slave_miner_should_return_fire(
     let mut subject = super::fire_error_world::FireSubject {
         occupancy,
         entities: entity_store,
+        spawn_managers,
         bombs,
         voxel_anims,
         interner: string_interner,
@@ -720,6 +724,7 @@ pub(crate) fn should_retaliate_from_substrate(
         &substrate.occupancy,
         &substrate.entities,
         &substrate.slave_managers,
+        &substrate.spawn_managers,
         bombs,
         &substrate.voxel_anims,
         interner,
@@ -774,6 +779,7 @@ pub(crate) fn resolve_retaliation_action(
         if super::world_fire::retaliation_reaches(
             &substrate.occupancy,
             &substrate.entities,
+            &substrate.spawn_managers,
             bombs,
             &substrate.voxel_anims,
             interner,
@@ -841,6 +847,7 @@ pub(crate) fn maybe_queue_slave_miner_return_fire(
     if !slave_miner_should_return_fire(
         &substrate.occupancy,
         &substrate.entities,
+        &substrate.spawn_managers,
         &substrate.slave_managers,
         bombs,
         &substrate.voxel_anims,

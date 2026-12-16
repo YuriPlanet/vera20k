@@ -369,7 +369,7 @@ fn trigger_move_sound_tail(sim: &mut Simulation, rules: &RuleSet) {
         .body_frame_counter_mut_for_test(1)
         .expect("test Foot exists")
         .set_for_test(before.wrapping_add(1));
-    Simulation::tick_move_sound_after_process(
+    Simulation::tick_after_motion(
         &sim.interner,
         &sim.session,
         &mut sim.main_rng,
@@ -378,6 +378,8 @@ fn trigger_move_sound_tail(sim: &mut Simulation, rules: &RuleSet) {
         &sim.houses,
         1,
         before,
+        false,
+        None,
         rules,
     );
 }
@@ -413,7 +415,7 @@ fn move_sound_start_consumes_exactly_one_main_draw() {
     let entity = sim.substrate.entities.get_mut(1).unwrap();
     entity.set_falling_down_for_test(true);
     let before = sim.substrate.entities.body_frame_counter(1).unwrap().get();
-    Simulation::tick_move_sound_after_process(
+    Simulation::tick_after_motion(
         &sim.interner,
         &sim.session,
         &mut sim.main_rng,
@@ -422,6 +424,8 @@ fn move_sound_start_consumes_exactly_one_main_draw() {
         &sim.houses,
         1,
         before,
+        false,
+        None,
         &configured_rules,
     );
     sim.substrate

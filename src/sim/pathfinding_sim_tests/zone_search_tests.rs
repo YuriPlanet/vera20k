@@ -28,8 +28,7 @@ use crate::sim::components::NavTargetRef;
 use crate::sim::movement::foot_path_zone_precheck;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::world::Simulation;
-use crate::sim::world::foot_can_enter;
-use crate::sim::world::infantry_can_enter;
+
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::install_fixture_path_grid;
 
@@ -156,7 +155,7 @@ fn wrapper_rejection_precedes_the_marker_transaction() {
                 foot_entry: &MarkerBoundary,
                 urgency: 2,
             },
-            Some(&counts),
+            Some(counts.view(None)),
             None,
         );
         assert_eq!(
@@ -259,7 +258,7 @@ fn caller_count_bridge_detour(
             Some(mz),
             Some(&terrain),
             None,
-            counts,
+            counts.map(|plane| plane.view(None)),
             true,
             None,
         )
@@ -294,10 +293,10 @@ fn caller_count_bridge_detour(
         goal,
         Some((
             HierarchyGate {
-                level0_zones: level0,
-                marked_level0: precheck.marked(0),
-                blocker_neighbor_counts: &zero_counts,
-                level0_route: precheck.route(0),
+                route_zones: level0,
+                marked_zones: precheck.marked(0),
+                blocker_neighbor_counts: zero_counts.view(None),
+                zone_route: precheck.route(0),
             },
             &mut RouteProgress {
                 index: 0,
@@ -443,29 +442,13 @@ fn gsi_04_12_interaction_order_entry_threads_exact_blocker_counts() {
         .unwrap()
         .native_cell_identity((5, 0));
     assert_eq!(
-        infantry_can_enter(
-            sim.playfield_bounds(),
-            sim.object_placement_scope_depth(),
-            &sim.test_parts().substrate.occupancy,
-            &sim.test_parts().substrate.raw_cell_occupation,
-            &sim.test_parts().substrate.entities, &sim.test_parts().substrate.slave_managers,
-            &sim.test_parts().interner,
-            &sim.test_parts().terrain_objects,
-            &sim.test_parts().session,
-            &sim.test_parts().debug_tools,
-            &sim.test_parts().fog,
-            &sim.test_parts().house_alliances,
-            &*sim.test_parts().team_script_vm,
-            &sim.test_parts().houses,
-            sim.test_parts().map.resolved_terrain.as_ref(),
-            sim.test_parts().map.overlay_grid.as_ref(),
-            &sim.test_parts().ares_firestorm,
-            engineer_id,
-            target_cell,
-            crate::sim::movement::infantry_entry::InfantryEntryArgs::REPAIR,
-            &rules,
-        )
-        .expect("Capture target admission uses the live Building NavCom"),
+        sim.entry_reads(&rules)
+            .infantry_can_enter(
+                engineer_id,
+                target_cell,
+                crate::sim::movement::infantry_entry::InfantryEntryArgs::REPAIR
+            )
+            .expect("Capture target admission uses the live Building NavCom"),
         crate::sim::movement::infantry_entry::InfantryEntryClass::Clear
     );
 
@@ -509,33 +492,17 @@ fn gsi_04_12_interaction_order_entry_threads_exact_blocker_counts() {
     ] {
         let terrain = sim.test_parts().map.resolved_terrain.as_ref().unwrap();
         assert_eq!(
-            foot_can_enter(
-                sim.playfield_bounds(),
-                sim.object_placement_scope_depth(),
-                &sim.test_parts().substrate.occupancy,
-                &sim.test_parts().substrate.raw_cell_occupation,
-                &sim.test_parts().substrate.entities, &sim.test_parts().substrate.slave_managers,
-                &sim.test_parts().interner,
-                &sim.test_parts().terrain_objects,
-                &sim.test_parts().session,
-                &sim.test_parts().debug_tools,
-                &sim.test_parts().fog,
-                &sim.test_parts().house_alliances,
-                &*sim.test_parts().team_script_vm,
-                &sim.test_parts().houses,
-                sim.test_parts().map.resolved_terrain.as_ref(),
-                sim.test_parts().map.overlay_grid.as_ref(),
-                &sim.test_parts().ares_firestorm,
-                engineer_id,
-                terrain.native_cell_identity(candidate),
-                crate::sim::movement::infantry_entry::InfantryEntryArgs {
-                    direction,
-                    height: 4,
-                    previous_cell: Some(terrain.native_cell_identity(previous)),
-                },
-                &rules,
-            )
-            .expect("live Capture corridor admission"),
+            sim.entry_reads(&rules)
+                .foot_can_enter(
+                    engineer_id,
+                    terrain.native_cell_identity(candidate),
+                    crate::sim::movement::infantry_entry::InfantryEntryArgs {
+                        direction,
+                        height: 4,
+                        previous_cell: Some(terrain.native_cell_identity(previous)),
+                    }
+                )
+                .expect("live Capture corridor admission"),
             0,
             "physical corridor {previous:?} -> {candidate:?}"
         );
@@ -625,7 +592,7 @@ fn tube_hierarchy_gate_uses_raw_invalid_labels_and_goal_bridge_flag() {
             Some(MovementZone::Normal),
             Some(terrain),
             None,
-            Some(&counts),
+            Some(counts.view(None)),
             true,
             None,
         )
@@ -963,7 +930,7 @@ fn water_rows_reject_split_labels_before_the_cell_astar() {
             Some(mz),
             Some(&terrain),
             None,
-            Some(&counts),
+            Some(counts.view(None)),
             MoverSearchFacts {
                 urgency: 0,
                 foot_entry: &crate::sim::pathfinding::WalkableEntry::new(&grid),

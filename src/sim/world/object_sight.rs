@@ -246,14 +246,6 @@ fn release_viewers<'a>(
 ) -> ViewersSlice<'a> {
     let clients = fog_viewers_slice(session, houses, reveal_viewers);
     let client_slice = clients.as_slice();
-    if fog.all_source_sight_viewers_in(client_slice) {
-        debug_assert!(
-            fog.source_sight_viewers(id)
-                .all(|viewer| client_slice.contains(&viewer)),
-            "FogState::all_source_sight_viewers_in missed a viewer for source {id}"
-        );
-        return clients;
-    }
     let mut others = fog
         .source_sight_viewers(id)
         .filter(|viewer| !client_slice.contains(viewer))
@@ -1605,33 +1597,23 @@ pub(crate) fn refresh_object_sight(
     // walks no cells and touches no admissions, updating only the per-client
     // cached source geometry.
     let owner = entity.owner();
-    if !fog.journaling()
-        && fog.width() > 0
-        && fog.height() > 0
-        && !(entity.seldom.sight.is_zero() && radius == 0)
-    {
+    if fog.width() > 0 && fog.height() > 0 && !(entity.seldom.sight.is_zero() && radius == 0) {
         let clients = fog_viewers_slice(session, &*houses, reveal_viewers);
         let client_slice = clients.as_slice();
-        if fog.all_source_sight_viewers_in(client_slice)
-            && client_slice.iter().all(|&viewer| {
-                !vision::reveal_admits(alliances, owner, viewer, config, interner)
-                    && !crate::sim::limpet::seen_through_by(entity, viewer)
-            })
-            && fog.can_fast_refresh_unadmitted(stable_id, owner)
-        {
-            if !client_slice.is_empty() {
-                let override_radius = (radius != 0).then_some(radius);
-                let geometry = vision::entity_sight_geometry(
-                    entity,
-                    status.on_bridge(),
-                    owner,
-                    config,
-                    terrain,
-                    config.sight_ability(entity, interner, rules),
-                    override_radius,
-                );
-                fog.fast_refresh_unadmitted_source_sight(stable_id, client_slice, owner, geometry);
-            }
+        if client_slice.iter().all(|&viewer| {
+            !vision::reveal_admits(alliances, owner, viewer, config, interner)
+                && !crate::sim::limpet::seen_through_by(entity, viewer)
+        }) && fog.refresh_unadmitted_sight(stable_id, client_slice, owner, || {
+            vision::entity_sight_geometry(
+                entity,
+                status.on_bridge(),
+                owner,
+                config,
+                terrain,
+                config.sight_ability(entity, interner, rules),
+                (radius != 0).then_some(radius),
+            )
+        }) {
             return;
         }
     }

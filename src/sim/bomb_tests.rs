@@ -358,6 +358,7 @@ fn native_fire_error_corpus() {
         let code = crate::sim::combat::fire_error_world::FireSubject {
             occupancy: &sim.substrate.occupancy,
             entities: &sim.substrate.entities,
+            spawn_managers: &sim.substrate.spawn_managers,
             bombs: &sim.bombs,
             voxel_anims: &sim.substrate.voxel_anims,
             interner: &sim.interner,
@@ -1075,6 +1076,7 @@ fn ares_death_bombs_wait_for_their_carrier_and_resist_engineers() {
     let code = crate::sim::combat::fire_error_world::FireSubject {
         occupancy: &sim.substrate.occupancy,
         entities: &sim.substrate.entities,
+        spawn_managers: &sim.substrate.spawn_managers,
         bombs: &sim.bombs,
         voxel_anims: &sim.substrate.voxel_anims,
         interner: &sim.interner,

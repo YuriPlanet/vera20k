@@ -30,7 +30,7 @@ The default WS endpoints are `wss://wss.vera20k.com/game/primary/<relay>` and `w
 
 ## LAN (`wasm-lan`)
 
-`python3 tools/wasm/build.py --network --lan` builds the `wasm-lan` package and adds [`lan_rtc.js`](../../tools/wasm/lan_rtc.js). The feature requires `wasm-net` and reuses its `WS_PROXY_URL`; without it the LAN menu still reports unsupported. Browser LAN play is browser-to-browser only and does not interoperate with desktop builds (their build identities differ too).
+`python3 tools/wasm/build.py --network --lan` builds the `wasm-lan` package and adds [`lan_rtc.js`](../../tools/wasm/lan_rtc.js). The feature requires `wasm-net` and reuses its `WS_PROXY_URL`; without it the LAN menu still reports unsupported. Browser LAN uses WebRTC between browsers. For a match with desktop players, use VERA Online.
 
 The gateway's `/lan/signal` only coordinates the handshake. It groups browsers by public address (full IPv4, IPv6 /64), assigns each member a virtual `10.20.0.N` address and forwards WebRTC offers, answers and candidates within the group. Game datagrams never pass through the gateway. Each pair of members opens a `negotiated`, `ordered:false`, `maxRetransmits:0` DataChannel; the lower address sends the offer.
 
@@ -115,6 +115,6 @@ Before release, cover native default, native `wasm`, native `wasm-net`, WASM `wa
 
 Runtime acceptance still requires complete two-client matches, matching committed-frame digests between browser and unchanged desktop logic, catch-up after a temporary disconnection, explicit exit and starting another match. Only those runs can establish that online play works; compilation or UDP echo is insufficient. Report validation results with delivery, rather than retaining run logs in this document.
 
-Interop tests require identical source and feature sets on both clients: the existing build identity includes every Cargo feature but the test groups and the thread pool (`wasm-threads`, [build check](Networking.md#build-check)). This adaptation does not relax that check. Build the desktop test client corresponding to the browser online package with `--no-default-features --features wasm-net`; it still uses native networking. Do not assume an existing older desktop installation can join the new build.
+For a mixed VERA Online match, build the desktop client with the normal release features (`--no-default-features`) and the browser package with `--network` from the same source. The optional `--lan` and `--threads` switches also work online with that desktop build. Desktop clients use native networking. The [build check](Networking.md#build-check) still separates different source revisions and gameplay features, even when the version label matches.
 
 This work connects existing online play and optional browser-to-browser LAN play (above). It does not add browser LAN play with desktop clients, arbitrary direct-IP connections, third-party lobby networks, a new protocol, random map generation or simulation restoration after page reload. Browser background throttling, long synchronous asset operations and WS head-of-line blocking still need runtime observation; the original relay's process-restart recovery limits remain. Support for 30 protocol sources does not establish browser performance at 30 players and 20,000 units.

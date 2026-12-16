@@ -399,6 +399,7 @@ impl ClientView<'_> {
             occupancy: self.runtime.simulation.occupancy(),
             raw_occupation: self.runtime.simulation.raw_cell_occupation(),
             entities: self.runtime.simulation.entities(),
+            spawn_managers: self.runtime.simulation.spawn_managers(),
             miners: self.runtime.simulation.miners(),
             bombs: self.runtime.simulation.bombs(),
             voxel_anims: self.runtime.simulation.voxel_anims(),

@@ -84,6 +84,9 @@ pub struct SelectionOverlay {
     /// Phobos `Pips.Shield.Background`/`Pips.Background`: custom shield-board
     /// SHPs keyed by file name, loaded once per match.
     shield_backgrounds: NamedStrips,
+    /// Kratos `HealthText` custom digit SHPs keyed by their normalised file
+    /// name, loaded once per match while Kratos plays.
+    health_text_shapes: NamedStrips,
 }
 
 /// Strips loaded from the files rules keys name, by name, each also at an
@@ -706,6 +709,7 @@ impl SelectionOverlay {
             insignia_shapes: NamedStrips::default(),
             ares_bomb_images: NamedStrips::default(),
             shield_backgrounds: NamedStrips::default(),
+            health_text_shapes: NamedStrips::default(),
         }
     }
 
@@ -886,6 +890,52 @@ impl SelectionOverlay {
     /// One custom insignia SHP by normalized file name, when loaded.
     pub fn insignia_shape(&self, name: &str) -> Option<&CenteredShapeStrip> {
         self.insignia_shapes.get(name)
+    }
+
+    /// Load every Kratos `HealthText` custom SHP (`UseSHP=yes`) named by the
+    /// rules, once per match. Kratos `PrintTextManager` uses PALETTE.PAL
+    /// (`PALETTE_PAL`), the same palette as the stock pips.
+    pub fn load_health_text_shapes(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        batch: &BatchRenderer,
+        assets: &AssetManager,
+        rules: &crate::rules::ruleset::RuleSet,
+    ) {
+        if !rules.kratos() {
+            return;
+        }
+        let mut names = std::collections::BTreeSet::new();
+        for object in rules.all_objects() {
+            for state in object.kratos_health_text().states.iter() {
+                if state.use_shp && !state.shp.eq_ignore_ascii_case("none") {
+                    names.insert(state.shp.clone());
+                }
+            }
+        }
+        for name in names {
+            let strip = CenteredShapeStrip::from_assets_on_device(
+                device,
+                queue,
+                batch,
+                assets,
+                PictureSizes::Art(rules.art()),
+                &name,
+                "palette.pal",
+            );
+            if strip.is_none() {
+                log::warn!("HealthText: cannot load {name}");
+            }
+            if let Some(strip) = strip {
+                self.health_text_shapes.insert(name, strip);
+            }
+        }
+    }
+
+    /// One Kratos `HealthText` custom SHP by normalised file name, when loaded.
+    pub fn health_text_shape(&self, name: &str) -> Option<&CenteredShapeStrip> {
+        self.health_text_shapes.get(name)
     }
 
     /// The Crazy Ivan bomb clock art (BOMBCURS.SHP), when the assets have it.

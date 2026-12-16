@@ -768,6 +768,13 @@ pub fn is_disguised_to(
 }
 
 impl crate::sim::game_entity::GameEntity {
+    /// Only a worn disguise can affect targeting or the displayed identity.
+    /// The runtime also keeps timers and an earlier identity after it ends.
+    #[inline]
+    pub fn active_disguise(&self) -> Option<&DisguiseRuntime> {
+        self.disguise_state().filter(|d| d.is_disguised())
+    }
+
     /// vtable `+0xC8` `IsDisguisedTo(observer)` for a represented object: the
     /// inputs of [`is_disguised_to`] read from live state. `HouseClass::IsAlliedWith
     /// @ 0x004F9A90` is one-way (the asker's ally bits): the object's owner asks
@@ -782,7 +789,7 @@ impl crate::sim::game_entity::GameEntity {
         alliances: Option<&crate::sim::house_diplomacy::HouseAlliances>,
         interner: &crate::sim::intern::StringInterner,
     ) -> bool {
-        let Some(disguise) = self.seldom.disguise.as_ref() else {
+        let Some(disguise) = self.active_disguise() else {
             return false;
         };
         // Building and Aircraft keep the Techno base (`0x0041C020`): the raw
@@ -825,11 +832,7 @@ impl crate::sim::game_entity::GameEntity {
         owner_allied_with_player: bool,
     ) -> Option<InternedId> {
         use crate::map::entities::EntityCategory;
-        let worn = self
-            .seldom
-            .disguise
-            .as_ref()
-            .and_then(DisguiseRuntime::house);
+        let worn = self.disguise_state().and_then(DisguiseRuntime::house);
         match self.category() {
             EntityCategory::Unit | EntityCategory::Infantry
                 if owner_allied_with_player && !skip_own =>
@@ -945,19 +948,6 @@ pub struct DisguiseRuntime {
 impl Default for DisguiseRuntime {
     fn default() -> Self {
         Self::new(0)
-    }
-}
-
-impl crate::sim::game_entity::GameEntity {
-    /// The disguise runtime, created at `frame` when the object has none yet.
-    /// Native keeps the disguise fields inline; sparse Rust storage creates
-    /// them on the first disguise write, stamped with that frame. A stored
-    /// object's writer that puts a disguise on also calls
-    /// `EntityStore::note_look`, which the atlas check reads.
-    pub(crate) fn disguise_mut(&mut self, frame: u32) -> &mut DisguiseRuntime {
-        self.seldom
-            .disguise
-            .get_or_insert_with(|| DisguiseRuntime::new(frame))
     }
 }
 
@@ -1109,7 +1099,7 @@ impl crate::sim::world::Simulation {
     pub fn clear_disguise(&mut self, id: u64) -> bool {
         let entities = &mut self.substrate.entities;
         let Some(category) = entities.get(id).and_then(|entity| {
-            let disguise = entity.seldom.disguise.as_ref()?;
+            let disguise = entity.disguise_state()?;
             disguise.is_disguised().then_some(entity.category())
         }) else {
             return false;
@@ -1118,7 +1108,7 @@ impl crate::sim::world::Simulation {
         entities.note_look(id);
         if let Some(disguise) = entities
             .get_mut(id)
-            .and_then(|entity| entity.seldom.disguise.as_mut())
+            .and_then(|entity| entity.existing_disguise_mut())
         {
             disguise.clear(category);
         }
@@ -1165,12 +1155,7 @@ pub(crate) fn forced_disguise_type(
     ) {
         return None;
     }
-    if let Some(kind) = entity
-        .seldom
-        .disguise
-        .as_ref()
-        .and_then(DisguiseRuntime::type_id)
-    {
+    if let Some(kind) = entity.disguise_state().and_then(DisguiseRuntime::type_id) {
         return Some(kind);
     }
     if entity.category() != EntityCategory::Infantry {
@@ -1248,29 +1233,27 @@ pub(crate) fn disguise_as(
             else {
                 return;
             };
-            Some(
-                match target.seldom.disguise.as_ref().filter(|d| d.is_disguised()) {
-                    Some(disguise) => (
-                        forced_disguise_type(
-                            &*entities,
-                            interner,
-                            session,
-                            houses,
-                            target.stable_id(),
-                            rules,
-                        ),
-                        // In lockstep multiplayer each peer has its own local
-                        // current house, so only offline games fall back to it
-                        // when a disguised target holds no disguise house.
-                        disguise.house().or_else(|| {
-                            (!session.execution_topology().is_lockstep())
-                                .then(|| session.current_house())
-                                .flatten()
-                        }),
+            Some(match target.active_disguise() {
+                Some(disguise) => (
+                    forced_disguise_type(
+                        &*entities,
+                        interner,
+                        session,
+                        houses,
+                        target.stable_id(),
+                        rules,
                     ),
-                    None => (Some(target.type_ref()), Some(target.owner())),
-                },
-            )
+                    // In lockstep multiplayer each peer has its own local
+                    // current house, so only offline games fall back to it
+                    // when a disguised target holds no disguise house.
+                    disguise.house().or_else(|| {
+                        (!session.execution_topology().is_lockstep())
+                            .then(|| session.current_house())
+                            .flatten()
+                    }),
+                ),
+                None => (Some(target.type_ref()), Some(target.owner())),
+            })
         }
         EntityCategory::Structure | EntityCategory::Aircraft if target_present => None,
         EntityCategory::Structure | EntityCategory::Aircraft => return,
@@ -1344,7 +1327,7 @@ pub(crate) fn unit_disguise_step(
         return Ok(None);
     }
     let frame = session.binary_frame();
-    let worn = entity.seldom.disguise.as_ref();
+    let worn = entity.disguise_state();
     // Both original calls ask ILoco+10, not the queued Move/NavCom. The
     // predicate has no intervening simulation writer on this route.
     let moving = crate::sim::movement::motion_query::is_moving(entity)
@@ -1487,7 +1470,7 @@ pub(crate) fn update_unit_disguise(
             if let Some(disguise) = substrate
                 .entities
                 .get_mut(id)
-                .and_then(|e| e.seldom.disguise.as_mut())
+                .and_then(|e| e.existing_disguise_mut())
             {
                 disguise.clear_unit();
             }
@@ -1857,7 +1840,7 @@ mod tests {
             let worn_house = sim
                 .entities()
                 .get(spy)
-                .and_then(|e| e.seldom.disguise.as_ref())
+                .and_then(|e| e.disguise_state())
                 .and_then(DisguiseRuntime::house);
             (worn_house, sim.state_hash())
         };

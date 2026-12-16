@@ -273,7 +273,7 @@ impl LogicVector {
     }
 
     /// Compact any pending tombstones in place without changing the deferred mode.
-    pub(crate) fn compact_deferred(&mut self) {
+    fn compact_deferred(&mut self) {
         if self.slots.tombstones == 0 {
             return;
         }
@@ -428,7 +428,7 @@ impl LogicVector {
 
     /// Map a sparse list of path timer changes back to the dense
     /// pre-movement pages before the first removal in this pass.
-    pub(super) fn collect_positions(&self, id: u64, out: &mut Vec<usize>) {
+    pub(super) fn visit_positions(&self, id: u64, mut visit: impl FnMut(usize)) {
         debug_assert_eq!(self.slots.tombstones, 0);
         let Some(number) = self.first_append_number(id) else {
             return;
@@ -437,9 +437,13 @@ impl LogicVector {
             return;
         };
         debug_assert_eq!(self.order[first], id);
-        out.push(first);
+        visit(first);
         if self.slots.repeats != 0 {
-            out.extend((first + 1..self.order.len()).filter(|&i| self.order[i] == id));
+            for i in first + 1..self.order.len() {
+                if self.order[i] == id {
+                    visit(i);
+                }
+            }
         }
     }
 
@@ -454,13 +458,18 @@ impl LogicVector {
             || self.first_append_number(id).is_some_and(|n| n < before)
     }
 
-    /// Cached generational handle for speculative prefetch. Compaction may
-    /// have moved the id away since the snapshot.
+    /// During the object pass, removals mark slots without shifting them.
+    /// The ID in each original slot stays valid until the final compaction.
     #[inline]
-    pub(super) fn hint_at(&self, index: usize, id: u64) -> Option<EntitySlot> {
-        (self.order.get(index) == Some(&id))
-            .then(|| self.slots.entity_slots[index])
-            .flatten()
+    pub(super) fn turn_at(&self, index: usize, before: u64) -> Option<u64> {
+        debug_assert!(self.slots.deferred_removals && self.slots.appended[index] < before);
+        let id = self.order[index];
+        self.survives_at(index, id, before).then_some(id)
+    }
+
+    #[inline]
+    pub(super) fn prefetch(&self, index: usize) -> (Option<EntitySlot>, u64) {
+        (self.slots.entity_slots[index], self.order[index])
     }
 
     /// Only a live registration can direct a phase. An unresolved slot falls
@@ -661,8 +670,9 @@ mod tests {
         v.try_push(2, ObjectKind::Projectile).unwrap();
         v.try_push(5, ObjectKind::Anim).unwrap();
         v.try_push(6, ObjectKind::Wave).unwrap();
-        assert!(v.survives_at(2, 3, start));
-        assert!(!v.survives_at(1, 2, start));
+        assert_eq!(v.turn_at(2, start), Some(3));
+        assert_eq!(v.turn_at(1, start), None);
+        assert_eq!(v.turn_at(4, start), Some(4));
         assert_eq!(v.next_appended_at(&mut mark, &mut cursor), Some(2));
         assert!(v.remove_first(5));
         v.compact_deferred();
@@ -714,9 +724,9 @@ mod tests {
         let mut live: LogicVector = serde_json::from_str("[7, 2, 7, 3, 7]").unwrap();
         assert!(live.remove_first(2));
         let mut slots = Vec::new();
-        live.collect_positions(7, &mut slots);
-        live.collect_positions(2, &mut slots);
-        live.collect_positions(3, &mut slots);
+        live.visit_positions(7, |index| slots.push(index));
+        live.visit_positions(2, |index| slots.push(index));
+        live.visit_positions(3, |index| slots.push(index));
         assert_eq!(slots, [0, 1, 3, 2]);
     }
 

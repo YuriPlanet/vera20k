@@ -761,6 +761,7 @@ fn restore_accepts_a_queued_tail_left_by_a_refused_start_next() {
     super::validate_restored_factory_state(
         &sim.substrate.entities,
         &sim.substrate.slave_managers,
+        &sim.substrate.spawn_managers,
         &sim.interner,
         &sim.production,
         rules,

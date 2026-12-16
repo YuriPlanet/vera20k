@@ -1766,7 +1766,7 @@ impl HouseState {
     }
 
     /// Whether VERA AI's commander owns this house's unit orders and suppresses
-    /// native computer auto-hijacks (`RespondToBaseAttack` and idle `AreaGuard`).
+    /// automatic base responses, idle patrols and stock MCV regroups.
     pub(crate) fn commander_controls_units(&self, rules: &crate::rules::ruleset::RuleSet) -> bool {
         self.plays_commander()
             && self

@@ -4,7 +4,6 @@
 
 use super::*;
 use crate::sim::movement::infantry_entry::InfantryEntryArgs;
-use crate::sim::world::foot_entry_receiver;
 
 #[test]
 #[ignore = "requires retail SOV01 assets"]
@@ -12,6 +11,8 @@ fn sov01_transport_crosses_water_below_golden_gate() {
     let retail = retail_dir().expect("active retail install");
     let map = std::env::var("VERA20K_SOV01_MAP").unwrap_or_else(|_| "SOV01UMD.MAP".into());
     let mut scenario = headless_scenario::load(&retail, &map, SEED).expect("retail SOV01");
+    // The campaign triggers bring in reinforcements during the crossing.
+    vera20k_sim_teams::attach(&mut scenario.runtime.simulation);
     let owner_name = prepare_commanding_house(&mut scenario);
     let start = (66, 104);
     let goal = (66, 95);
@@ -46,28 +47,10 @@ fn sov01_transport_crosses_water_below_golden_gate() {
     {
         let sim = scenario.sim();
         let terrain = sim.test_parts().map.resolved_terrain.as_ref().unwrap();
-        let receiver = foot_entry_receiver(
-            sim.playfield_bounds(),
-            sim.object_placement_scope_depth(),
-            &sim.test_parts().substrate.occupancy,
-            &sim.test_parts().substrate.raw_cell_occupation,
-            &sim.test_parts().substrate.entities, &sim.test_parts().substrate.slave_managers,
-            &sim.test_parts().interner,
-            &sim.test_parts().terrain_objects,
-            &sim.test_parts().session,
-            &sim.test_parts().debug_tools,
-            &sim.test_parts().fog,
-            &sim.test_parts().house_alliances,
-            &*sim.test_parts().team_script_vm,
-            &sim.test_parts().houses,
-            sim.test_parts().map.resolved_terrain.as_ref(),
-            sim.test_parts().map.overlay_grid.as_ref(),
-            &sim.test_parts().ares_firestorm,
-            id,
-            &scenario.runtime.resources.rules,
-            None,
-        )
-        .unwrap();
+        let receiver = sim
+            .entry_reads(&scenario.runtime.resources.rules)
+            .receiver(id)
+            .unwrap();
         let zones = sim
             .test_parts().map
             .zone_grid

@@ -84,6 +84,9 @@ pub struct RulesSettings {
     /// Experimental per-factory independent queues. Left out while off.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub per_factory_queues: bool,
+    /// Offline override. Network rooms keep their own rules and omit it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub production_queue_limit: Option<i32>,
     /// The per-frame Wasm module budget from VERA.INI (`[VERA] WasmBudget`,
     /// RFC 0001); 0 for the mod's own. Left out at 0, so a game without it
     /// has the parts it had before the setting was named here.
@@ -303,6 +306,7 @@ impl RulesParts {
                 unit_rebalance: false,
                 retail_pathfinding: false,
                 per_factory_queues: false,
+                production_queue_limit: None,
                 wasm_budget: 0,
                 automation_allowed: false,
                 ares: "auto",
@@ -439,6 +443,7 @@ mod tests {
         all.unit_rebalance = true;
         all.retail_pathfinding = true;
         all.per_factory_queues = true;
+        all.production_queue_limit = Some(250);
         all.wasm_budget = 1;
         all.automation_allowed = true;
         let settings = serde_json::to_value(&all).unwrap();
@@ -446,6 +451,7 @@ mod tests {
         let mut own = crate::rules::personal_rules::PersonalRules::default();
         own.set_fix_original_bugs(true);
         own.set_unit_rebalance(true);
+        own.set_production_queue_limit(250);
         own.set_retail_pathfinding(true);
         let personal = serde_json::to_value(own).unwrap();
         for key in personal.as_object().unwrap().keys() {

@@ -14,6 +14,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::sim::intern::InternedId;
+use crate::util::dense_id_map::DenseIdMap;
 
 /// A wanted building whose node failed to find a site this often is no
 /// longer moved ahead in the base plan, until its next try comes: every
@@ -408,8 +409,7 @@ pub struct ArmyState {
     pub pickets: Vec<(u64, (u16, u16))>,
     #[serde(default)]
     pub picket_frame: u32,
-    /// The map's ore fields, a cell of each block that holds ore, and when
-    /// they were last found.
+    /// Centers of active ore fields and the shared survey's frame.
     #[serde(default)]
     pub ore: Vec<(u16, u16)>,
     #[serde(default)]
@@ -503,8 +503,8 @@ pub struct Remembered {
 /// What the commander remembers of the match.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Memory {
-    /// Enemy objects by id.
-    pub objects: BTreeMap<u64, Remembered>,
+    /// Enemy objectives in stable id order. One survey replaces them together.
+    pub objects: DenseIdMap<Remembered>,
     /// The exploration blocks it has seen, one bit each, row by row.
     pub explored: Vec<u64>,
     /// Blocks per row of [`Self::explored`].

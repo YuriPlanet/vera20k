@@ -306,7 +306,7 @@ impl ShpInputs<'_> {
             ];
             diagnostics.record_actor_draw(
                 entity.stable_id(),
-                || entity.actor_motion_observation(&self.runtime.simulation),
+                self.frame.traced.as_ref(),
                 self.runtime.simulation.session().binary_frame(),
                 point,
                 native,
@@ -518,7 +518,7 @@ pub(crate) fn shp_visitor<'a>(
         let mut observer = entity.seen.observer;
         // Infantry's draw (0x00518DDF) and the shared remap (0x00705DAB) both
         // ask vt+0x440 (0x0070EE30) before taking the disguise.
-        let active_disguise = entity.disguise.as_ref().filter(|disguise| {
+        let active_disguise = entity.details().disguise.as_ref().filter(|disguise| {
             disguise.is_disguised()
                 && DrawState::draws_disguise(entity, sim.session().binary_frame(), observer)
         });
@@ -727,7 +727,7 @@ pub(crate) fn shp_visitor<'a>(
         // 0 (a human player's placement, idle for a frame before its
         // Construction mission begins) draws its Buildup at the completed
         // body's frame; a null Buildup draws neither body nor bib.
-        let structure_art = entity.place.structure;
+        let structure_art = entity.structure_art();
         let image = structure_art.map(|art| {
             art.image[usize::from(rules.is_none_or(|rules| rules.has_buildup(type_str)))]
         });
@@ -888,7 +888,7 @@ pub(crate) fn shp_visitor<'a>(
                     type_id: name.clone(),
                     facing: 0,
                     // A door a module holds open shows its last opening frame.
-                    frame: if entity.place.structure.and_then(|art| art.module_door) == Some(true) {
+                    frame: if entity.structure_art().and_then(|art| art.module_door) == Some(true) {
                         half.saturating_sub(1)
                     } else {
                         shp_frame.min(*half)
@@ -988,7 +988,7 @@ pub(crate) fn shp_visitor<'a>(
         // instead. Physical position still owns shroud, depth and the
         // extra's side/ground/height queries; on a smoothed frame depth and
         // those queries read the drawn point.
-        let light_cell = match (entity.category(), entity.scene.radar.navigation_cell_words) {
+        let light_cell = match (entity.category(), entity.radar.navigation_cell_words) {
             (EntityCategory::Infantry, Some((x, y)))
                 if !crate::app::presentation::lighting::phobos_jumpjet_level_light(
                     entity,
@@ -1010,7 +1010,7 @@ pub(crate) fn shp_visitor<'a>(
             )
         };
         let palette_light = if entity.category() == EntityCategory::Structure {
-            let crate::sim::components::DriveCoord { x, y, .. } = entity.hud.get_coords;
+            let crate::sim::components::DriveCoord { x, y, .. } = entity.hud.center();
             let coords_cell = (
                 crate::util::lepton::lepton_to_cell(x) as u16,
                 crate::util::lepton::lepton_to_cell(y) as u16,
@@ -1056,7 +1056,7 @@ pub(crate) fn shp_visitor<'a>(
                     crate::app::presentation::lighting::shp_colour_word(entity, sim, rules, || {
                         let cell = if entity.category() == EntityCategory::Structure {
                             let crate::sim::components::DriveCoord { x, y, .. } =
-                                entity.hud.get_coords;
+                                entity.hud.center();
                             ((x / 256) as u16, (y / 256) as u16)
                         } else {
                             (pos.rx(), pos.ry())
@@ -1746,7 +1746,11 @@ fn ares_shp_unit_shadow_admitted(
     decision: crate::render::draw_state::DrawDecision,
 ) -> bool {
     matches!(decision.native_visual_state, 0 | 1)
-        && entity.cloak.as_ref().is_none_or(|cloak| cloak.state() == 0)
+        && entity
+            .details()
+            .cloak
+            .as_ref()
+            .is_none_or(|cloak| cloak.state() == 0)
         && !object.is_some_and(|object| object.underwater || object.visceroid())
 }
 
@@ -1774,13 +1778,11 @@ fn ares_shp_unit_shadow_piece(
         [
             entity.hud.location.x,
             entity.hud.location.y,
-            entity.place.world_z_leptons,
+            entity.hud.location.z,
         ],
         |p| p.coord,
     );
-    let fly = entity.locomotor.as_ref().is_some_and(|locomotor| {
-        locomotor.active_kind() == crate::rules::locomotor_type::LocomotorKind::Fly
-    });
+    let fly = entity.locomotor == Some(crate::rules::locomotor_type::LocomotorKind::Fly);
     let point_y =
         crate::render::unit_shadow::shadow_point_y(xyz, entity.on_bridge(), fly, |coord| {
             super::foot_depth::depth_cell(terrain, None, None, coord)
@@ -2211,7 +2213,7 @@ fn factory_unload_art<'a>(
 ) -> Option<FactoryUnloadArt<'a>> {
     // VERA: a Wasm module's `DoorOpen` write holds the door drawn open or
     // shut (`ext_modules::held`), whatever the mission.
-    let held = entity.place.structure.and_then(|art| art.module_door);
+    let held = entity.structure_art().and_then(|art| art.module_door);
     let unloading =
         entity.mission.effective().known() == Some(crate::sim::mission::MissionType::Unload);
     if !held.unwrap_or(unloading) {
@@ -2221,15 +2223,12 @@ fn factory_unload_art<'a>(
     // made at its start, where gamemd switches to the front door once a
     // Floating Disc releases contact 0 before the door has closed.
     let live_roof = entity
-        .place
-        .contact0
-        .as_ref()
+        .first_contact()
         .and_then(|product| sim.interner().object_type(product.type_ref, rules))
         .is_some_and(|object| object.jumpjet || object.balloon_hover);
     let roof = if unloading {
         entity
-            .place
-            .structure
+            .structure_art()
             .and_then(|art| art.factory_unload_roof)
             .unwrap_or(live_roof)
     } else {
@@ -3203,6 +3202,7 @@ impl<'r> ShpUnitLayout<'r> {
             crate::rules::shp_vehicle_sequence::UnitShpReadState::facings,
         );
         let disguised = entity
+            .details()
             .disguise
             .as_ref()
             .is_some_and(|disguise| disguise.is_disguised());

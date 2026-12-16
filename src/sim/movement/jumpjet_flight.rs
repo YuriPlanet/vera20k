@@ -1324,10 +1324,7 @@ pub fn state3_translate(
 /// Not modelled: `0x0053A130`'s constant-false arm.
 pub fn process(runtime: &mut JumpjetRuntime, host: &mut impl JumpjetFlightHost) -> i32 {
     let state = runtime.phase;
-    if !runtime.moving
-        && !(crate::sim::movement::locomotor_ready::LocomotorReadyState::Jumpjet { state })
-            .is_moving_now()
-    {
+    if !runtime.moving && !runtime.is_moving_now() {
         return state;
     }
     let destination = [

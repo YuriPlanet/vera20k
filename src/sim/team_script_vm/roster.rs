@@ -7,7 +7,6 @@
 //!   trait.
 
 use std::any::Any;
-use std::hash::Hasher;
 
 use serde::{Deserialize, Serialize};
 
@@ -43,6 +42,7 @@ use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::TypeTechLevels;
 use crate::sim::world::WorldMap;
 use crate::sim::world::lifecycle::ObjectPlacementScope;
+use crate::util::state_hasher::FrameHasher;
 
 impl TeamView for TeamScriptState {
     fn id(&self) -> u64 {
@@ -119,22 +119,6 @@ impl TeamRoster for TeamScriptVm {
         Self::member_team_leaving_map(self, entity_id)
     }
 
-    fn has_any_unlatched_leaving_map(&self) -> bool {
-        Self::has_any_unlatched_leaving_map(self)
-    }
-
-    fn member_team_unlatched(&self, entity_id: u64) -> bool {
-        Self::member_team_unlatched(self, entity_id)
-    }
-
-    fn has_any_unlatched_infantry_team(&self) -> bool {
-        Self::has_any_unlatched_infantry_team(self)
-    }
-
-    fn infantry_team_unlatched(&self, entity_id: u64) -> bool {
-        Self::infantry_team_unlatched(self, entity_id)
-    }
-
     fn member_team_loadable(&self, entity_id: u64) -> Option<bool> {
         Self::member_team_loadable(self, entity_id)
     }
@@ -175,8 +159,8 @@ impl TeamRoster for TeamScriptVm {
         Self::retains_dummy_cell(self, terrain)
     }
 
-    fn hash_state(&self, current_frame: i32, mut hasher: &mut dyn Hasher) {
-        Self::hash_state(self, current_frame, &mut hasher);
+    fn hash_state(&self, current_frame: i32, hasher: &mut FrameHasher) {
+        Self::hash_state(self, current_frame, hasher);
     }
 
     fn mark_member_team_leaving_map(&mut self, entity_id: u64) {
@@ -201,14 +185,6 @@ impl TeamRoster for TeamScriptVm {
 
     fn detach_target(&mut self, target: TargetKind, terrain: Option<&ResolvedTerrainGrid>) {
         Self::detach_target(self, target.into(), terrain);
-    }
-
-    fn sync_action3_cache(&mut self) {
-        Self::sync_action3_cache(self);
-    }
-
-    fn sync_unlatched_infantry(&mut self, entities: &EntityStore) {
-        Self::sync_unlatched_infantry(self, entities);
     }
 
     fn definitions(&self) -> &TeamDefinitions {
@@ -356,7 +332,7 @@ impl TeamRoster for TeamScriptVm {
         {
             team.slot_counts[slot] = team.slot_counts[slot].wrapping_sub(1);
         }
-        self.unlink_member(team_id, entity_id);
+        self.teams.unlink_member(team_id, entity_id);
         self.finish_member_removal(team_id, other_initiated);
         true
     }

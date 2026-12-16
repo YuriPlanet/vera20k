@@ -389,6 +389,7 @@ fn retail_harrier_team_strikes_the_enemy_miner_and_goes_home() {
             crate::sim::production::validate_restored_factory_state(
                 loaded.entities(),
                 loaded.slave_managers(),
+                loaded.spawn_managers(),
                 loaded.interner(),
                 loaded.production(),
                 rules,

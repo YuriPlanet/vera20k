@@ -105,7 +105,7 @@ fn arena(jets: &[(u64, (u16, u16))]) -> Arena {
         })
         .collect();
     let view = View {
-        sight: Default::default(),
+        formation: Default::default(),
         frame: 300,
         owner: InternedId::default(),
         enemies: Vec::new(),

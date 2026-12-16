@@ -105,26 +105,22 @@ impl Dice {
 #[derive(Default)]
 pub struct ProfilesCache {
     kept: Option<KeptProfiles>,
-    routes: BTreeMap<InternedId, harvester_route::Routes>,
-    /// Shared raw ore scan across all VERA AI commanders, refreshed at most
-    /// once every `FIELD_FRAMES`.
-    raw_ore: Option<(u32, Vec<harvester_route::RawOre>)>,
-    /// What each commander keeps of its land reach between thinks
-    /// (`ReachRefresh=`, [`army::reach::Memo`]); a loaded game starts
-    /// without it.
-    reach: BTreeMap<InternedId, army::reach::Memo>,
-    /// What each commander keeps of its spy-watch post layout between thinks
-    /// (`SpyWatch=`, [`army::spy_watch::SpyWatchCache`]); a loaded game starts
-    /// without it.
-    spy_watch: BTreeMap<InternedId, army::spy_watch::SpyWatchCache>,
-    /// Reusable per-house route threat grids (`Dangers`), keeping backing
-    /// tile arrays allocated across thinks; never saved or hashed.
-    dangers: BTreeMap<InternedId, route::Dangers>,
+    houses: BTreeMap<InternedId, HouseScratch>,
     /// Reusable per-frame entity/spatial index shared across due houses;
     /// rebuilt in-place each think tick to avoid repeated Vec allocations.
     world_index: view::FrameWorldIndex,
     #[cfg(test)]
     builds: usize,
+}
+
+/// Travels with one house's analysis and returns to the cache together.
+/// Only the house's CommanderState is saved.
+#[derive(Default)]
+struct HouseScratch {
+    memo: army::reach::Memo,
+    routes: harvester_route::Routes,
+    spy_cache: army::spy_watch::SpyWatchCache,
+    dangers: route::Dangers,
 }
 
 impl Clone for ProfilesCache {
@@ -166,7 +162,9 @@ impl ProfilesCache {
             kept.names = interner.len();
             return kept;
         }
-        self.spy_watch.clear();
+        for scratch in self.houses.values_mut() {
+            scratch.spy_cache = Default::default();
+        }
         #[cfg(test)]
         {
             self.builds += 1;
@@ -195,6 +193,20 @@ impl ProfilesCache {
 #[inline]
 pub fn driver() -> crate::sim::commander_bridge::CommanderTickFn {
     run_vera_commanders
+}
+
+/// Align nearby thinks so the commanders can share their world index
+/// and plan in parallel. The first turn still runs when promised. The next
+/// can move up to fourteen frames later, then the original interval holds.
+/// Half a standard think period gives two surveys per cycle. Offset them
+/// from the frame digest so neither has to share that tick.
+fn next_think(frame: u32, interval: i32, group: bool) -> u32 {
+    let next = frame.saturating_add(interval.max(1) as u32);
+    if group && interval >= 30 && interval % 15 == 0 {
+        next.saturating_add((17 - next % 15) % 15)
+    } else {
+        next
+    }
 }
 
 /// Every VERA AI commander due this frame thinks and gives its orders.
@@ -289,41 +301,14 @@ pub fn run_vera_commanders(
     }
 
     // Shared read-only per-frame snapshots rebuilt in-place once for all due houses.
-    cache.world_index.rebuild(sim, rules, &profiles.table);
-    let broken_ends = if prepared
-        .iter()
-        .any(|(_, forces, _, tuning)| *forces && tuning.repairable_reach)
-    {
-        let map_size = (sim.session().map_width(), sim.session().map_height());
-        Some(army::reach::broken_ends(sim, map_size))
-    } else {
-        None
-    };
-    let raw_ore_stale = cache
-        .raw_ore
-        .as_ref()
-        .is_none_or(|&(at, _)| frame.saturating_sub(at) >= harvester_route::FIELD_FRAMES);
-    if prepared.len() > 1
-        && raw_ore_stale
-        && prepared.iter().any(|(owner, forces, _, tuning)| {
-            *forces
-                && tuning.harvester_route
-                && cache.world_index.owner_has_miner(*owner)
-                && cache
-                    .routes
-                    .get(owner)
-                    .is_none_or(|routes| routes.fields_stale(frame))
-                && harvester_route::house_has_due_harvester(
-                    sim,
-                    rules,
-                    cache.world_index.owner_slots(*owner),
-                    cache.routes.get(owner),
-                    frame,
-                )
-        })
-    {
-        cache.raw_ore = Some((frame, harvester_route::read_raw_ore(sim, rules)));
-    }
+    let group = sim.houses().order().len() >= 12
+        && sim
+            .session()
+            .can_stagger_orders(rules, sim.ext_modules(), sim.entities().len());
+    cache
+        .world_index
+        .rebuild(sim, rules, &profiles.table, group);
+    let raw_ore = harvester_route::OreScan::default();
 
     struct HouseJob {
         due_order: usize,
@@ -335,10 +320,7 @@ pub fn run_vera_commanders(
         team_brief: Option<team::TeamBrief>,
         state: CommanderState,
         dice: Dice,
-        memo: army::reach::Memo,
-        routes: harvester_route::Routes,
-        spy_cache: army::spy_watch::SpyWatchCache,
-        dangers: route::Dangers,
+        scratch: HouseScratch,
         own_count: usize,
         groups: Vec<Vec<CommandEnvelope>>,
         log: Vec<String>,
@@ -349,28 +331,28 @@ pub fn run_vera_commanders(
     // readable through `&Simulation` during analysis.
     let mut jobs: Vec<HouseJob> = Vec::with_capacity(prepared.len());
     for (owner, forces, production, tuning) in prepared {
-        let Some(state) = sim
-            .houses()
-            .get(&owner)
-            .and_then(|house| house.vera_commander())
-            .cloned()
-        else {
-            continue;
-        };
         let (own_fire, enemy_fire) = if tuning.house_fire {
             house_fires(sim, owner)
         } else {
             (100, 100)
+        };
+        // Allies read the last announced orders while the jobs run.
+        // Only this commander reads its observations. Pass that storage
+        // to the job after weighting the previous enemy contacts.
+        let Some(previous) = sim.vera_commander_mut(owner) else {
+            continue;
+        };
+        let memory = std::mem::take(&mut previous.memory);
+        let state = CommanderState {
+            memory,
+            ..previous.clone()
         };
         let house_profiles = profiles
             .table
             .with_settings(tuning.focus_fire, own_fire, enemy_fire);
         // One draw of the match's RNG for the think's choices.
         let dice = Dice::new(sim.draw_commander_dice_seed());
-        let memo = cache.reach.remove(&owner).unwrap_or_default();
-        let routes = cache.routes.remove(&owner).unwrap_or_default();
-        let spy_cache = cache.spy_watch.remove(&owner).unwrap_or_default();
-        let dangers = cache.dangers.remove(&owner).unwrap_or_default();
+        let scratch = std::mem::take(cache.houses.entry(owner).or_default());
         let team_brief = team_briefs.get(&owner).copied();
         let own_count = cache.world_index.owner_entity_count(owner);
         let due_order = jobs.len();
@@ -384,10 +366,7 @@ pub fn run_vera_commanders(
             team_brief,
             state,
             dice,
-            memo,
-            routes,
-            spy_cache,
-            dangers,
+            scratch,
             own_count,
             groups: Vec::new(),
             log: Vec::new(),
@@ -397,14 +376,12 @@ pub fn run_vera_commanders(
     // Phase 2 (independent per-house analysis on immutable `&Simulation`):
     // hold the shared fallback cell detached unconditionally so single-house
     // and multi-house ticks produce bit-identical results across thread counts.
-    let broken_slice = broken_ends.as_deref();
-    if jobs.len() == 1 {
-        let job = &mut jobs[0];
+    let analyze = |job: &mut HouseJob| {
         let _detached = sim
             .resolved_terrain()
             .map(|terrain| terrain.detach_cell_dummy());
         let dice = std::mem::replace(&mut job.dice, Dice::new(0));
-        let (groups, log) = think_with_cache(
+        (job.groups, job.log) = think_with_cache(
             sim,
             rules,
             &job.house_profiles,
@@ -413,51 +390,16 @@ pub fn run_vera_commanders(
             &mut job.state,
             dice,
             job.forces,
-            &mut job.memo,
-            broken_slice,
-            &mut job.routes,
-            harvester_route::RawOreSource::Mutable(&mut cache.raw_ore),
-            &mut job.spy_cache,
-            &mut job.dangers,
+            &mut job.scratch,
+            &raw_ore,
             Some(&cache.world_index),
             job.team_brief,
         );
-        job.groups = groups;
-        job.log = log;
-    } else if jobs.len() > 1 {
-        let shared_raw_ore = cache
-            .raw_ore
-            .as_ref()
-            .map(|(at, cells)| (*at, cells.as_slice()));
-        let world_index = &cache.world_index;
-        let analyze = |job: &mut HouseJob| {
-            let _detached = sim
-                .resolved_terrain()
-                .map(|terrain| terrain.detach_cell_dummy());
-            let dice = std::mem::replace(&mut job.dice, Dice::new(0));
-            let (groups, log) = think_with_cache(
-                sim,
-                rules,
-                &job.house_profiles,
-                &job.tuning,
-                job.owner,
-                &mut job.state,
-                dice,
-                job.forces,
-                &mut job.memo,
-                broken_slice,
-                &mut job.routes,
-                harvester_route::RawOreSource::Shared(shared_raw_ore),
-                &mut job.spy_cache,
-                &mut job.dangers,
-                Some(world_index),
-                job.team_brief,
-            );
-            job.groups = groups;
-            job.log = log;
-        };
-        // Schedule the largest houses first to cut tail stragglers, then
-        // restore exact house order for the serial commit phase.
+    };
+    if let [job] = jobs.as_mut_slice() {
+        analyze(job);
+    } else {
+        // Start with the largest armies. Commit in house order.
         jobs.sort_unstable_by_key(|job| (std::cmp::Reverse(job.own_count), job.due_order));
         crate::sim::parallel::for_each_mut(&mut jobs, analyze);
         jobs.sort_unstable_by_key(|job| job.due_order);
@@ -466,11 +408,8 @@ pub fn run_vera_commanders(
     // Phase 3 (serial deterministic commit in exact house order).
     let mut spawned = false;
     for mut job in jobs {
-        cache.reach.insert(job.owner, job.memo);
-        cache.routes.insert(job.owner, job.routes);
-        cache.spy_watch.insert(job.owner, job.spy_cache);
-        cache.dangers.insert(job.owner, job.dangers);
-        job.state.next_think = frame.saturating_add(job.tuning.think_frames.max(1) as u32);
+        cache.houses.insert(job.owner, job.scratch);
+        job.state.next_think = next_think(frame, job.tuning.think_frames, group);
         let wanted = job.state.wanted_building;
         let forgive = frame >= job.state.site_retry_frame;
         if forgive {
@@ -817,6 +756,10 @@ fn think_with(
     controls_forces: bool,
     memo: &mut army::reach::Memo,
 ) -> Vec<Vec<CommandEnvelope>> {
+    let mut scratch = HouseScratch {
+        memo: std::mem::take(memo),
+        ..Default::default()
+    };
     let (groups, log) = think_with_cache(
         sim,
         rules,
@@ -826,15 +769,12 @@ fn think_with(
         state,
         dice,
         controls_forces,
-        memo,
-        None,
-        &mut harvester_route::Routes::default(),
-        harvester_route::RawOreSource::Shared(None),
-        &mut army::spy_watch::SpyWatchCache::default(),
-        &mut route::Dangers::default(),
+        &mut scratch,
+        &Default::default(),
         None,
         None,
     );
+    *memo = scratch.memo;
     report(sim, owner, sim.session().binary_frame(), log);
     groups
 }
@@ -857,6 +797,10 @@ fn think_and_route(
     controls_forces: bool,
     routes: &mut harvester_route::Routes,
 ) -> Vec<Vec<CommandEnvelope>> {
+    let mut scratch = HouseScratch {
+        routes: std::mem::take(routes),
+        ..Default::default()
+    };
     let (groups, log) = think_with_cache(
         sim,
         rules,
@@ -866,15 +810,12 @@ fn think_and_route(
         state,
         dice,
         controls_forces,
-        &mut army::reach::Memo::default(),
-        None,
-        routes,
-        harvester_route::RawOreSource::Shared(None),
-        &mut army::spy_watch::SpyWatchCache::default(),
-        &mut route::Dangers::default(),
+        &mut scratch,
+        &Default::default(),
         None,
         None,
     );
+    *routes = scratch.routes;
     report(sim, owner, sim.session().binary_frame(), log);
     groups
 }
@@ -892,16 +833,18 @@ fn think_with_cache(
     state: &mut CommanderState,
     mut dice: Dice,
     controls_forces: bool,
-    memo: &mut army::reach::Memo,
-    broken_ends: Option<&[army::reach::Fallen]>,
-    routes: &mut harvester_route::Routes,
-    raw_ore: harvester_route::RawOreSource<'_>,
-    spy_cache: &mut army::spy_watch::SpyWatchCache,
-    dangers_buf: &mut route::Dangers,
+    scratch: &mut HouseScratch,
+    raw_ore: &harvester_route::OreScan,
     world_index: Option<&view::FrameWorldIndex>,
     team_brief: Option<team::TeamBrief>,
 ) -> (Vec<Vec<CommandEnvelope>>, Vec<String>) {
-    let view_opt = match world_index {
+    let HouseScratch {
+        memo,
+        routes,
+        spy_cache,
+        dangers: dangers_buf,
+    } = scratch;
+    let view = match world_index {
         Some(index) => view::View::read_with_index(
             sim,
             rules,
@@ -909,61 +852,31 @@ fn think_with_cache(
             owner,
             tuning.rate_garrisons,
             tuning.multi_tactics,
-            Some(&state.memory),
             index,
         ),
-        None => view::View::read_with_memory(
+        None => view::View::read(
             sim,
             rules,
             profiles,
             owner,
             tuning.rate_garrisons,
             tuning.multi_tactics,
-            Some(&state.memory),
         ),
     };
-    let Some(mut view) = view_opt else {
+    let Some(mut view) = view else {
         return (Vec::new(), Vec::new());
     };
-    let unexplored_before = view
-        .starts
-        .iter()
-        .skip(1)
-        .filter(|&&cell| !state.memory.start_seen(cell))
-        .count();
-    let mut destroyed_at = Vec::new();
-    let forgotten = view.remember(
-        sim,
-        profiles,
-        &mut state.memory,
-        tuning.memory_frames,
-        &mut destroyed_at,
-    );
+    view.remember(&mut state.memory);
+    state.army.scout = None;
+    state.army.strategy.scouting = Default::default();
+    state.army.strategy.perimeter = None;
+    state.army.explore_again = false;
+    if tuning.expand_bases || (controls_forces && tuning.mend_routes) {
+        raw_ore.survey(sim, rules, &view, &mut state.army);
+    }
     let frame = view.frame;
     let log_on = logging_enabled();
     let mut log = Vec::new();
-    if log_on {
-        for (type_id, cell) in forgotten {
-            log.push(format!(
-                "{} at {:?} is gone",
-                sim.interner().resolve(type_id),
-                cell
-            ));
-        }
-        let unexplored: Vec<(u16, u16)> = view
-            .starts
-            .iter()
-            .skip(1)
-            .copied()
-            .filter(|&cell| !state.memory.start_seen(cell))
-            .collect();
-        if frame < tuning.think_frames.max(1) as u32 || unexplored_before != unexplored.len() {
-            log.push(format!(
-                "start places {:?}, not yet seen {:?}",
-                view.starts, unexplored
-            ));
-        }
-    }
     // A paradrop that is ready and its own to drop (`ParaDrops=`).
     let paradrop = if controls_forces {
         paradrop::land(&view, &state.memory, profiles, tuning, &mut state.army);
@@ -1006,7 +919,6 @@ fn think_with_cache(
                 sim,
                 rules,
                 &view,
-                &state.memory,
                 profiles,
             ));
         state.wanted_building = None;
@@ -1070,7 +982,6 @@ fn think_with_cache(
             sim,
             rules,
             &view,
-            &state.memory,
             profiles,
         ));
     let mut outlook = army::reach::Outlook::default();
@@ -1084,10 +995,9 @@ fn think_with_cache(
             tuning,
             &mut state.army,
             &mut orders,
-            &destroyed_at,
+            &[],
             &mut dice,
             memo,
-            broken_ends,
             dangers_buf,
             team_brief,
             &mut log,
@@ -1125,7 +1035,7 @@ fn think_with_cache(
     // Where its harvesters mine, weighed for each trip (`HarvesterRoute=`).
     // Nothing commits it yet to open a way it cannot drive.
     if controls_forces && tuning.harvester_route {
-        harvester_route::route_with_ore(
+        harvester_route::route(
             sim,
             rules,
             &view,
@@ -1137,15 +1047,6 @@ fn think_with_cache(
             &mut orders.groups,
             &mut log,
         );
-    }
-    if state.army.explore_again {
-        state.army.explore_again = false;
-        state.army.explore_frame = frame;
-        state.memory.explored.clear();
-        state.memory.seen_starts.clear();
-        if log_on {
-            log.push("nothing left to look at: exploring the map again".to_owned());
-        }
     }
     let factories = production::Factories::of(&view, profiles, rules, sim);
     let mut free_engineers = 0usize;
@@ -1233,14 +1134,12 @@ fn think_with_cache(
                 model::distance_sq(tech.1, view.base_center) <= 45 * 45 && reachable_tech(tech)
             })
     };
-    // A bridge that joins its home to ore, or one on the way to the enemy
-    // whose hut it has yet to find, wants an engineer too (`MendRoutes=`).
+    // A reachable bridge hut can justify training an engineer.
     let mends = &outlook.mends;
     let wants_engineer = wants_tech_engineer
         || (!has_engineer
             && (state.army.land_reach == Some(false) && !view.huts.is_empty()
                 || (tuning.mend_bridges && !mends.ore.is_empty())
-                || !mends.look.is_empty()
                 || tuning.mend_bridges
                     && view.huts.iter().any(|&(id, cell)| {
                         !army::blew(&state.army, cell)
@@ -1275,7 +1174,7 @@ fn think_with_cache(
     } else {
         0
     };
-    let planned = production::planning_enemy(&state.memory, profiles, tuning, sim);
+    let planned = production::planning_enemy(&view, &state.memory, profiles, tuning, sim);
     let (gunner_seats, rider_seats) = army::free_seats(&view, profiles, tuning, &state.army);
     // Repairers it wants more of: an engineer for an empty carrier kept for
     // one, else such a carrier first.
@@ -1416,7 +1315,6 @@ fn think_with_cache(
         land_reach,
         naval_reach: state.army.naval_reach.unwrap_or(false),
         wants_engineer,
-        finding: tuning.next_gen && !state.memory.objects.values().any(|o| o.building),
         ferry,
         transports_wanted: if ferry {
             // Enough to carry what waits at home in two trips.
@@ -2399,3 +2297,23 @@ mod air_tests;
 #[cfg(all(test, tests_sim_commander))]
 #[path = "island_tests.rs"]
 mod island_tests;
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn shared_thinks_hold_the_period_after_one_phase_change() {
+    for frame in 0..30 {
+        for interval in [1, 25, 30, 31, 35, 45, 60] {
+            let ordinary = next_think(frame, interval, false);
+            let aligned = next_think(frame, interval, true);
+            assert_eq!(ordinary, frame + interval as u32);
+            if matches!(interval, 30 | 45 | 60) {
+                assert_eq!(aligned % 15, 2);
+                assert!((ordinary..ordinary + 15).contains(&aligned));
+            } else {
+                assert_eq!(aligned, ordinary);
+            }
+            assert_eq!(next_think(aligned, interval, true) - aligned, interval as u32);
+        }
+    }
+    assert_eq!(next_think(u32::MAX - 2, 30, true), u32::MAX);
+}

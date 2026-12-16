@@ -66,6 +66,7 @@ a game loads carry it, so a save, a replay and every peer reach the same answer.
 - [Allow AI attack friendlies](kratos-ai-attack-friendlies.md) (`AllowAIAttackFriendlies`)
 - [Debris water behavior, animation damage and VXL debris](kratos-debris-water-and-vxl.md) (`AllowDamageIfDebrisHitWater`, `WakeAnimOnWater`, `ExpireAnimOnWater`, `AllowMakeVoxelDebrisByKratos`)
 - [Mobile base nodes](kratos-mobile-base-nodes.md) (`AllowUnitAsBaseNormal`, `AllowJumpjetAsBaseNormal`, `AllowStandAsBaseNormal`, `BaseNormal`, `EligibileForAllyBuilding`)
+- [Health text](kratos-health-text.md) (`HealthText.*`)
 
 ## Original project and authors
 
@@ -113,6 +114,10 @@ The features ported here originate with:
   `AllowStandAsBaseNormal`, `BaseNormal`, `EligibileForAllyBuilding`) -
   **双杀步枪 (ChrisLv_CN)**, `src/Ext/TechnoType/BaseNormalData.h`,
   `src/Ext/TechnoType/BaseNormal.cpp` and `src/Hooks/MapExtHook.cpp`.
+- Health text (`HealthText.*`) -
+  **双杀步枪 (ChrisLv_CN)**, `src/Ext/TechnoType/HealthTextData.h`,
+  `src/Ext/TechnoType/HealthText.cpp`, `src/Ext/Common/PrintTextData.h`,
+  `src/Ext/Common/PrintTextManager.cpp` and `src/Hooks/TechnoExtHook.cpp`.
 
 ## VERA20K porting credits
 
@@ -124,8 +129,8 @@ requests that carried each chain:
 (`NoMoneyNoTalk`), frozen types (`Wreck`), animation damage takeover, the AI friendly-target
   switch (`AllowAIAttackFriendlies`), debris water behavior/VXL debris
   (`AllowDamageIfDebrisHitWater`, `WakeAnimOnWater`, `ExpireAnimOnWater`,
-  `AllowMakeVoxelDebrisByKratos`) and mobile base nodes (`Allow*AsBaseNormal`, non-building
-  `BaseNormal`/`EligibileForAllyBuilding`).
+  `AllowMakeVoxelDebrisByKratos`), mobile base nodes (`Allow*AsBaseNormal`, non-building
+  `BaseNormal`/`EligibileForAllyBuilding`), and health text (`HealthText.*`).
 
 简体中文：[Kratos 扩展支持](../zh-CN/kratos.md) · [扩展支持与原作者](../zh-CN/credits.md).
 

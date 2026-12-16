@@ -298,45 +298,7 @@ pub(crate) use projectile_delivery::ares_inviso_obstacle;
 pub(crate) use projectile_delivery::ares_shrapnel_flak_placement;
 pub(crate) use techno_death::building_death_announcement;
 
-/// One Unit's post-Foot Facing slot output for this tick — the write half of
-/// `UnitClass::Facing_Update @ 0x00736990` plus the `Fire_At_Target @
-/// 0x00736DF0` case-2 hull turn, carried from the combat read window to
-/// `unit_post::apply_unit_facing`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct UnitFacingUpdate {
-    pub entity_id: u64,
-    /// Turret (`+0x3A0`) destination. `None` means native calls no `Set` on the
-    /// turret this frame — the difference between holding an aim and swinging
-    /// back to the hull.
-    pub turret_destination: Option<u16>,
-    /// Apply the native `TurretSpins` arm after the optional arm-A aim Set.
-    /// The writer samples the barrel's Current and performs this second Set.
-    pub turret_spins: bool,
-    /// Hull (`+0x388`) destination. Set by `Fire_At_Target` case 2 when a
-    /// TURRETLESS vehicle is refused for facing while stationary, and by the
-    /// `Facing_Update` arm-A mid-arc pin.
-    pub hull_destination: Option<u16>,
-    /// True when `turret_destination` is arm B's idle return (`Set` at
-    /// `0x00736BDD`), which native runs AFTER the `+0x6AF` store at
-    /// `0x00736B16`; false for arm A's aim `Set` at `0x00736A89`, which runs
-    /// before it. `apply_unit_facing` commits the latch between the two.
-    pub turret_destination_is_idle_return: bool,
-}
-
-impl UnitFacingUpdate {
-    fn from_facing_update(
-        entity_id: u64,
-        update: crate::sim::movement::turret::FacingUpdate,
-    ) -> Self {
-        Self {
-            entity_id,
-            turret_destination: update.turret_destination,
-            turret_spins: update.turret_spins,
-            hull_destination: update.hull_destination,
-            turret_destination_is_idle_return: update.turret_destination_is_idle_return,
-        }
-    }
-}
+pub use crate::sim::movement::turret::UnitFacingUpdate;
 
 /// TechnoClass vt+0x80, whether an object counts as a vehicle, by its class:
 /// a Unit that is not `NonVehicle=` (`0x00746400`, UnitType `+0xE1B`), a

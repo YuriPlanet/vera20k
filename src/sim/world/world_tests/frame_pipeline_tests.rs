@@ -99,6 +99,7 @@ fn combatant_selection_ingress_precedes_destroy_and_is_not_replayed_at_tail() {
     // infantry_health_zero_alive_true control pins. Do not add a health gate.
     assert!(try_select_object(
         &mut sim.substrate.entities,
+        &sim.substrate.spawn_managers,
         &mut sim.substrate.call_follow_ups,
         &sim.interner,
         &sim.session,

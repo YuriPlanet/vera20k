@@ -28,9 +28,7 @@ fn scene(patch: &str) -> Option<(RuleSet, OverlayTypeRegistry, Simulation, u64, 
         sim.entities()
             .get(mirage)
             .unwrap()
-            .seldom
-            .disguise
-            .as_ref()
+            .disguise_state()
             .unwrap()
             .is_disguised()
     );
@@ -159,9 +157,7 @@ fn attack_cursor_disguise_rule_and_firing_blink_reach_click_admission() {
         .entities()
         .get(mirage)
         .unwrap()
-        .seldom
-        .disguise
-        .as_ref()
+        .disguise_state()
         .unwrap()
         .blink_timer();
     assert!(
@@ -208,10 +204,7 @@ fn attack_cursor_disguise_keeps_permanent_and_terrain_weapon_exceptions() {
     let frame = sim.session().binary_frame();
     sim.entity_mut_for_test(mirage)
         .unwrap()
-        .seldom
-        .disguise
-        .as_mut()
-        .unwrap()
+        .existing_disguise_for_test()
         .acquire(frame, Some(kind), Some(house));
     assert!(disguised_to_actor(&sim, actor, mirage));
     assert_eq!(

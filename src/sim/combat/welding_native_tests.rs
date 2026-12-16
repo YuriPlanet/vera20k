@@ -419,6 +419,7 @@ fn original_fireat_live_spark_guard_refuses_a_direct_shot_without_launch_side_ef
     let object = rules.object("FV").unwrap();
     let target = TargetKind::Entity(roles["target"]);
     let shot = AdmittedFire {
+        prepared: None,
         snap: build_attacker_snapshot(
             actor,
             actor_hot.body_facing(),

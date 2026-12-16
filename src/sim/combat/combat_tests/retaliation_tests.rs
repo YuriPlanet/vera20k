@@ -262,7 +262,9 @@ fn gsi_04_07_a_garrison_retaliates_with_its_occupants_weapon() {
     );
     assert!(!combat_targeting::should_retaliate(
         &sim.substrate.occupancy,
-        &sim.substrate.entities, &sim.substrate.slave_managers,
+        &sim.substrate.entities,
+        &sim.substrate.slave_managers,
+        &sim.substrate.spawn_managers,
         &sim.bombs,
         &sim.substrate.voxel_anims,
         &sim.interner,
@@ -299,7 +301,9 @@ fn gsi_04_07_a_garrison_retaliates_with_its_occupants_weapon() {
         .add_for_test(occupant_id);
     assert!(combat_targeting::should_retaliate(
         &sim.substrate.occupancy,
-        &sim.substrate.entities, &sim.substrate.slave_managers,
+        &sim.substrate.entities,
+        &sim.substrate.slave_managers,
+        &sim.substrate.spawn_managers,
         &sim.bombs,
         &sim.substrate.voxel_anims,
         &sim.interner,
@@ -686,7 +690,7 @@ fn gsi_04_07_damage_full_capture_manager_blocks_retaliation() {
             let mut controlled = make_entity(id, "LINK", 10 + offset as u16, 5, 100);
             controlled.set_owner_for_test(victim_owner);
             controlled.set_type_ref_for_test(link_type);
-            controlled.seldom.mind_control =
+            *controlled.seldom.mind_control =
                 crate::sim::capture_manager::MindControlLink::controlled_by_for_test(2);
             insert_marked(&mut entities, controlled);
         }
@@ -943,6 +947,7 @@ fn fix_original_bugs_keeps_the_target_against_an_equal_threat() {
             &sim.substrate.occupancy,
             &sim.substrate.entities,
             &sim.substrate.slave_managers,
+            &sim.substrate.spawn_managers,
             &sim.bombs,
             &sim.substrate.voxel_anims,
             &sim.interner,

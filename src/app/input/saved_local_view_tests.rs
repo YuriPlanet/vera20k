@@ -111,8 +111,7 @@ fn saved_view_replaces_reused_ids_and_preserves_order_and_raw_bookmarks() {
         // This owner restores only established saved facts. A future input
         // lifecycle change must not be smuggled in as blanket initialization.
         outgoing.press_held_key(winit::keyboard::KeyCode::KeyA);
-        outgoing.zoom_level = 2.0;
-        outgoing.zoom_target = 2.0;
+        outgoing.set_zoom_immediate(2.0);
         let prepared = PreparedSavedLocalView::new(saved, &sim, &rules).unwrap();
         commit(prepared, &mut outgoing);
         assert_eq!(outgoing.selection_order, [3, 1]);
@@ -141,8 +140,8 @@ fn saved_view_replaces_reused_ids_and_preserves_order_and_raw_bookmarks() {
             expected,
         );
         assert!(outgoing.is_key_held(winit::keyboard::KeyCode::KeyA));
-        assert_eq!(outgoing.zoom_level, 2.0);
-        assert_eq!(outgoing.zoom_target, 2.0);
+        assert_eq!(outgoing.zoom_level(), 2.0);
+        assert_eq!(outgoing.zoom_target(), 2.0);
     }
 }
 

@@ -1822,6 +1822,25 @@ mod tests {
     use crate::sim::intern;
     use crate::sim::vision::apply_gap_generators;
 
+    #[test]
+    fn shroud_composition_uniform_matches_rust_and_webgl() {
+        let module = naga::front::wgsl::parse_str(compose_shader_source()).expect("shroud shader");
+        let (_, params) = module
+            .types
+            .iter()
+            .find(|(_, ty)| ty.name.as_deref() == Some("ComposeParams"))
+            .expect("composition uniform");
+        let naga::TypeInner::Struct { members, span } = &params.inner else {
+            panic!("expected a uniform struct");
+        };
+        assert_eq!(*span as usize, std::mem::size_of::<ComposeParams>());
+        assert_eq!(span % 16, 0, "WebGL2 requires whole 16-byte blocks");
+        assert_eq!(
+            members[2].offset as usize,
+            std::mem::offset_of!(ComposeParams, scale)
+        );
+    }
+
     /// Frames stack in columns of as many as the limit holds; a canvas or a
     /// column count past the limit is refused rather than asserted.
     #[test]

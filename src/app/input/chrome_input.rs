@@ -1419,7 +1419,14 @@ pub fn scroll_sidebar(
                     settings,
                 )
             {
-                crate::app::input::camera::wheel_zoom(&mut match_state.input, lines);
+                crate::app::input::camera::wheel_zoom(
+                    platform,
+                    renderer,
+                    frontend.screen,
+                    match_state.camera_mut(),
+                    settings,
+                    lines,
+                );
                 return;
             }
             let Some(action) = wheel_notch(lines) else {

@@ -772,6 +772,9 @@ pub struct ObjectType {
     health_bar_permanent: bool,
     /// Phobos `HealthBar.Hide=`: draw no health bar, pips or shield bar.
     health_bar_hide: bool,
+    /// Kratos `HealthText.*`: resolved `[AudioVisual]` defaults plus this
+    /// section's overrides, read by `kratos_health_text`.
+    kratos_health_text: crate::rules::kratos_health_text::HealthTextData,
     /// Phobos `HealthBar.HidePips=`: hide a building's health pips, keeping
     /// the bracket, shield bar and pip scale.
     health_bar_hide_pips: bool,

@@ -1302,9 +1302,7 @@ impl SimRoutineOracle<'_> {
                     &self.sim.interner,
                 );
                 let blink = entity
-                    .seldom
-                    .disguise
-                    .as_ref()
+                    .disguise_state()
                     .map_or(0, |d| d.blink_remaining(self.binary_frame));
                 matches!(
                     disguise_rejects_candidate(disguised, self.actor_detect_disguise, blink, true),

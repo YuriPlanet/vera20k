@@ -90,8 +90,8 @@
 //!   make no queue callback: warp alone keeps producing, while release alone
 //!   preserves a hold caused by another building's loss. Ares adds that
 //!   callback (hooks `0x004521C8`, `0x00452218`), run at the next factory
-//!   sweep (`building_power::ares_refresh_temporal_factories`). GoOffline/GoOnline's
-//!   independent +660 owner is called by map input and trigger61/62.
+//!   sweep. Fix Original Gameplay Bugs enables the same refresh.
+//!   GoOffline/GoOnline's power switch remains separate from the freeze.
 //!   Not wired:
 //!   - `HouseClass::CanBuild`'s upgrade-prerequisite scan
 //!     (`0x004F7DE6..0x004F7E4E`: an upgrade prerequisite counts only on an
@@ -144,7 +144,6 @@ use crate::sim::game_entity::GameEntity;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
-use crate::sim::movement::assign_null_destination;
 use crate::sim::movement::teleport_movement::process_teleport;
 use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::occupancy::OccupancyGrid;
@@ -489,12 +488,7 @@ impl Simulation {
         registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) {
-        if self
-            .substrate
-            .entities
-            .get(target)
-            .is_some_and(|entity| entity.spawn_manager().is_some())
-        {
+        if self.substrate.spawn_manager(target).is_some() {
             crate::sim::spawn_manager::kill_all_spawns_with_context(
                 self,
                 target,
@@ -534,7 +528,7 @@ impl Simulation {
             &mut self.houses,
             &mut self.power_states,
             attacker,
-            ares,
+            rules.refreshes_temporal_factories(),
         );
         let Some(target) = target else {
             return;
@@ -673,8 +667,11 @@ impl Simulation {
             (entity.category() == EntityCategory::Structure).then_some(entity.owner())
         }) {
             Self::invalidate_house_power(&self.houses, &mut self.power_states, owner, false); //71B126, before release
-            self.substrate
-                .set_building_online_for_temporal(target, false, ares); //71B12F
+            self.substrate.set_building_online_for_temporal(
+                target,
+                false,
+                rules.refreshes_temporal_factories(),
+            );
             self.houses.request_house_tech_tree_recheck(owner); //71B13A
         }
         // 0x0071B14E..0x0071B162: a victim that was itself warping lets go.
@@ -683,7 +680,7 @@ impl Simulation {
             &mut self.houses,
             &mut self.power_states,
             target,
-            ares,
+            rules.refreshes_temporal_factories(),
         );
         // 0x0071B167..0x0071B175: with a current House (`0x00A83D4C`), the
         // victim's Deselect (vt+0x150, `ObjectClass::Deselect`).
@@ -919,7 +916,7 @@ impl Simulation {
                     &mut self.houses,
                     &mut self.power_states,
                     head,
-                    rules.ares_form(),
+                    rules.refreshes_temporal_factories(),
                 );
                 return;
             }
@@ -1726,36 +1723,33 @@ impl Simulation {
     /// DecideUnitFate (`0x004723E4..0x004723F3`).
     /// Ordinary Stop only clears TarCom; the due Attack handler invokes this
     /// before its cadence draw. Native deadline/LetGo controls are retained in
-    /// `tools/spatial_oracle/temporal_stop.json`. `ares` is the game's
-    /// `RuleSet::ares_form`, for [`Self::temporal_let_go`].
+    /// `tools/spatial_oracle/temporal_stop.json`.
     pub(crate) fn temporal_release_if_warping(
         substrate: &mut ObjectSubstrate,
         houses: &mut Houses,
         power_states: &mut PowerStates,
         attacker: u64,
-        ares: bool,
+        refresh_factories: bool,
     ) {
         if substrate
             .entities
             .get(attacker)
             .is_some_and(|entity| entity.temporal().is_warping_someone())
         {
-            Self::temporal_let_go(substrate, houses, power_states, attacker, ares);
+            Self::temporal_let_go(substrate, houses, power_states, attacker, refresh_factories);
         }
     }
 
     /// `TemporalClass::LetGo @ 0x0071ABC0`: a head hands the chain and its
     /// progress to the next attacker, a lone head frees the target (a building
     /// comes back online), a chained link unlinks. LetGo never idles its own
-    /// attacker. `ares` is the game's `RuleSet::ares_form`: the building's
-    /// return queues the Ares factory refresh
-    /// ([`ObjectSubstrate::set_building_online_for_temporal`]).
+    /// attacker. Only the last release can bring a factory back online.
     pub(crate) fn temporal_let_go(
         substrate: &mut ObjectSubstrate,
         houses: &mut Houses,
         power_states: &mut PowerStates,
         attacker: u64,
-        ares: bool,
+        refresh_factories: bool,
     ) {
         // The link as the let-go read it: the walk below rewrites it and its
         // neighbours through `substrate`.
@@ -1774,7 +1768,7 @@ impl Simulation {
                     }
                 } else if let Some(target) = link.target {
                     substrate.clear_temporal_target(target);
-                    substrate.set_building_online_for_temporal(target, true, ares); //71AC3D
+                    substrate.set_building_online_for_temporal(target, true, refresh_factories);
                     if let Some(owner) = substrate.entities.get(target).and_then(|entity| {
                         (entity.category() == EntityCategory::Structure).then_some(entity.owner())
                     }) {
@@ -1944,7 +1938,7 @@ pub(crate) fn temporal_pointer_expired(
             &mut *houses,
             &mut *power_states,
             listener,
-            rules.ares_form(),
+            rules.refreshes_temporal_factories(),
         );
     } else if target == Some(expired) {
         substrate.temporal_clear_fields(listener);
@@ -1962,20 +1956,25 @@ impl Simulation {
     /// TemporalClass returns to the gunner, which lets go of the IFV's victim
     /// (`0x00746557`).
     /// Returns whether the manager moved, so the passenger owner can run
-    /// the callback's conditional burst/GetROF/rearm continuation. `ares` is
-    /// the game's `RuleSet::ares_form`, for [`Self::temporal_let_go`].
+    /// the callback's conditional burst/GetROF/rearm continuation.
     pub(crate) fn temporal_remove_gunner(
         substrate: &mut ObjectSubstrate,
         houses: &mut Houses,
         power_states: &mut PowerStates,
         ifv: u64,
         gunner: u64,
-        ares: bool,
+        refresh_factories: bool,
     ) -> bool {
         if !substrate.temporal_move_link(ifv, gunner) {
             return false;
         }
-        Self::temporal_release_if_warping(substrate, houses, power_states, gunner, ares);
+        Self::temporal_release_if_warping(
+            substrate,
+            houses,
+            power_states,
+            gunner,
+            refresh_factories,
+        );
         true
     }
 
@@ -2305,33 +2304,7 @@ impl Simulation {
                 .get(id)
                 .is_some_and(|entity| entity.navigation.nav_com().is_some());
         if clears_destination {
-            assign_null_destination(
-                self.playfield_bounds(),
-                self.playfield_size_height(),
-                self.object_placement_scope_depth(),
-                &mut self.substrate,
-                &mut self.interner,
-                &self.terrain_objects,
-                &self.session,
-                &self.debug_tools,
-                &mut self.scenario_rng,
-                &self.fog,
-                &self.house_alliances,
-                &mut self.lifecycle_test_events,
-                &mut self.sound_events,
-                &*self.team_script_vm,
-                &self.houses,
-                self.map.zone_grid.as_ref(),
-                &self.map.path_grid,
-                &self.map.resolved_terrain,
-                &self.map.shared_cell_dummy,
-                self.map.overlay_grid.as_ref(),
-                &self.ares_firestorm,
-                &self.ares_tunnels,
-                &self.trigger_runtime,
-                id,
-                rules,
-            );
+            self.assign_null_destination(id, rules);
             self.apply_call_follow_ups(rules, &mut ctx.effects);
         }
         true

@@ -279,12 +279,7 @@ impl Reader<'_> {
                 Some(_) => return (0, Status::Unsupported),
             },
             "DisguiseType" | "DisguiseOwner" => {
-                let Some(disguise) = entity
-                    .seldom
-                    .disguise
-                    .as_ref()
-                    .filter(|disguise| disguise.is_disguised())
-                else {
+                let Some(disguise) = entity.active_disguise() else {
                     return (0, Status::Ok);
                 };
                 if name == "DisguiseOwner" {
@@ -359,6 +354,7 @@ impl Reader<'_> {
                     let (in_range, can_fire) = target_check(
                         self.occupancy,
                         self.entities,
+                        self.spawn_managers,
                         self.bombs,
                         self.voxel_anims,
                         self.interner,
@@ -621,6 +617,7 @@ impl Reader<'_> {
         let (error, no_damage, in_range) = engage_check(
             self.occupancy,
             self.entities,
+            self.spawn_managers,
             self.bombs,
             self.voxel_anims,
             self.interner,

@@ -164,7 +164,7 @@ impl MegaMission {
 pub(crate) fn mega_mission(entities: &EntityStore, id: u64) -> MegaMission {
     entities
         .get(id)
-        .map(|entity| entity.seldom.mega_mission)
+        .map(|entity| *entity.seldom.mega_mission)
         .unwrap_or_default()
 }
 
@@ -297,7 +297,7 @@ pub(crate) fn foot_continue_mega_mission(
         destination,
         target,
         ..
-    } = entity.seldom.mega_mission;
+    } = *entity.seldom.mega_mission;
     if let Some(destination) = destination {
         foot_queue_mission_now(
             &substrate.occupancy,
@@ -435,6 +435,7 @@ impl Simulation {
         }) = foot_arrival_step(
             &self.substrate.occupancy,
             &self.substrate.entities,
+            &self.substrate.spawn_managers,
             &self.bombs,
             &self.substrate.voxel_anims,
             &self.interner,
@@ -525,6 +526,7 @@ impl Simulation {
 pub(crate) fn foot_arrival_step(
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
+    spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     bombs: &crate::sim::bomb::BombList,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
@@ -542,7 +544,7 @@ pub(crate) fn foot_arrival_step(
     registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
 ) -> Option<ArrivalStep> {
     let entity = entities.get(id)?;
-    let mega = entity.seldom.mega_mission;
+    let mega = *entity.seldom.mega_mission;
     // Phobos `0x4DF3BA` / `0x4DF42A`: an extended mission aircraft holds its
     // target at Arrival_Target_Handler without an auxiliary-range scan.
     let extended_aircraft = entity.category() == EntityCategory::Aircraft
@@ -556,6 +558,7 @@ pub(crate) fn foot_arrival_step(
         foot_in_auxiliary_search_range(
             occupancy,
             entities,
+            spawn_managers,
             bombs,
             voxel_anims,
             interner,
@@ -640,6 +643,7 @@ fn foot_queue_mission_now(
 fn foot_in_auxiliary_search_range(
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
+    spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     bombs: &crate::sim::bomb::BombList,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
@@ -666,6 +670,7 @@ fn foot_in_auxiliary_search_range(
         return crate::sim::world::can_fire_at(
             occupancy,
             entities,
+            spawn_managers,
             bombs,
             voxel_anims,
             interner,
@@ -705,7 +710,7 @@ impl crate::sim::world::ObjectSubstrate {
     /// NONE, no MegaDestination or MegaTarget, HaveAttackMoveTarget clear.
     pub(crate) fn foot_clear_all_tarcom(&mut self, id: u64) {
         if let Some(entity) = self.entities.get_mut(id) {
-            entity.seldom.mega_mission = MegaMission::default();
+            entity.seldom.mega_mission = Default::default();
         }
     }
 }

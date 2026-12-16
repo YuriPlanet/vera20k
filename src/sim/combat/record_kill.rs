@@ -710,43 +710,16 @@ impl crate::sim::world::Simulation {
             rules,
             gained.as_mut(),
         );
-        // The commanders that see the death as itself are found now; inside
-        // the object pass, which of them have it in sight is asked at its
-        // end (`vera_commander::KillWitnesses`), where a commander's object
-        // that dies now still sees the deaths before its own.
         if witness_terminal {
-            self.kill_witnesses.fall(
-                &self.substrate.entities,
-                &self.interner,
-                &self.houses,
-                rules,
-                victim_id,
-            );
-        }
-        if witness_terminal
-            && let Some(kill) = crate::sim::commander_bridge::kill_seen_by_commanders(
+            crate::sim::commander_bridge::report_enemy_loss(
                 &self.substrate.entities,
                 &self.interner,
                 &self.house_alliances,
                 &self.session,
                 &self.fog,
-                &self.houses,
+                &mut self.houses,
                 rules,
                 victim_id,
-            )
-            && let Some(kill) = self.kill_witnesses.keep(kill)
-        {
-            crate::sim::commander_bridge::credit_witnessed_kills(
-                &self.substrate.entities,
-                &self.interner,
-                &self.house_alliances,
-                &self.session,
-                &mut self.houses,
-                self.map.resolved_terrain.as_ref(),
-                &self.power_states,
-                rules,
-                std::slice::from_ref(&kill),
-                &[],
             );
         }
         // Wasm module `ExperienceGained` on each recipient, `other` the

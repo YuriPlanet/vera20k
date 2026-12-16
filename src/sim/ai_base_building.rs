@@ -558,57 +558,78 @@ pub(crate) fn update_production_choices(
     ) {
         return;
     }
-    let choose_units = |entities: &EntityStore,
-                        interner: &StringInterner,
-                        type_tech_levels: &TypeTechLevels,
-                        production: &ProductionState,
-                        session: &ScenarioSession,
-                        debug_tools: &DebugTools,
-                        rng: &mut SimRng,
-                        teams: &dyn TeamRoster,
-                        houses: &mut Houses,
-                        triggers: &TriggerRuntime,
-                        ext_modules: &ExtModules,
-                        kinds: &[UnitChoiceKind]| {
-        for &kind in kinds {
+    let demand = ai_unit_choice::TeamDemand::new(teams, &substrate.entities, owner);
+    let choose_units = |rng: &mut SimRng, houses: &mut Houses, kinds: &[UnitChoiceKind]| {
+        let mut choose = |kind| {
             ai_unit_choice::choose(
-                entities,
+                &demand,
                 interner,
                 type_tech_levels,
                 production,
                 session,
                 debug_tools,
-                &mut *rng,
-                teams,
-                &mut *houses,
+                rng,
+                houses,
                 triggers,
                 ext_modules,
                 rules,
-                owner,
                 kind,
             );
-            // NPSE 2.0 House::Update's C33AB0 wrapper (4F90F2/4F9252)
-            // always asks land, then naval. Mode-2 admission below still
-            // reads the original three choices only.
+        };
+        for &kind in kinds {
+            choose(kind);
+            // NPSE asks land, then naval. Mode 2 still checks only the
+            // original three choices below.
             if rules.npatch() && kind == UnitChoiceKind::Unit {
-                ai_unit_choice::choose(
-                    entities,
-                    interner,
-                    type_tech_levels,
-                    production,
-                    session,
-                    debug_tools,
-                    &mut *rng,
-                    teams,
-                    &mut *houses,
-                    triggers,
-                    ext_modules,
-                    rules,
-                    owner,
-                    UnitChoiceKind::NavalUnit,
-                );
+                choose(UnitChoiceKind::NavalUnit);
             }
         }
+    };
+    let choose_building = |rng: &mut SimRng, houses: &mut Houses| {
+        choose_building(
+            playfield_bounds,
+            playfield_size_height,
+            object_placement_scope_depth,
+            substrate,
+            interner,
+            type_tech_levels,
+            production,
+            terrain_objects,
+            session,
+            debug_tools,
+            rng,
+            houses,
+            zone_grid,
+            path_grid,
+            terrain,
+            overlays,
+            power_states,
+            triggers,
+            ext_modules,
+            rules,
+            owner,
+            registry,
+        );
+    };
+    let has_factory = |houses: &Houses, ty: &ObjectType| {
+        find_factory(
+            &substrate.entities,
+            interner,
+            type_tech_levels,
+            production,
+            session,
+            debug_tools,
+            houses,
+            triggers,
+            ext_modules,
+            rules,
+            owner,
+            ty,
+            true,
+            true,
+            true,
+        )
+        .is_some()
     };
     const ALL: [UnitChoiceKind; 3] = [
         UnitChoiceKind::Unit,
@@ -619,20 +640,7 @@ pub(crate) fn update_production_choices(
         if let Some(house) = houses.get_mut(&owner) {
             house.ai_production_mut().clear_building_choice();
         }
-        choose_units(
-            &substrate.entities,
-            interner,
-            type_tech_levels,
-            production,
-            session,
-            debug_tools,
-            rng,
-            teams,
-            houses,
-            triggers,
-            ext_modules,
-            &ALL,
-        );
+        choose_units(rng, houses, &ALL);
         return;
     }
     // A campaign runs mode 0's choices (`0x004F9099..0x004F90A1`).
@@ -642,139 +650,28 @@ pub(crate) fn update_production_choices(
         0
     };
     match mode {
-        0 => {
-            choose_building(
-                playfield_bounds,
-                playfield_size_height,
-                object_placement_scope_depth,
-                substrate,
-                interner,
-                type_tech_levels,
-                production,
-                terrain_objects,
-                session,
-                debug_tools,
-                rng,
-                houses,
-                zone_grid,
-                path_grid,
-                terrain,
-                overlays,
-                power_states,
-                triggers,
-                ext_modules,
-                rules,
-                owner,
-                registry,
-            );
-            choose_units(
-                &substrate.entities,
-                interner,
-                type_tech_levels,
-                production,
-                session,
-                debug_tools,
-                rng,
-                teams,
-                houses,
-                triggers,
-                ext_modules,
-                &ALL,
-            );
-        }
-        1 => {
-            choose_building(
-                playfield_bounds,
-                playfield_size_height,
-                object_placement_scope_depth,
-                substrate,
-                interner,
-                type_tech_levels,
-                production,
-                terrain_objects,
-                session,
-                debug_tools,
-                rng,
-                houses,
-                zone_grid,
-                path_grid,
-                terrain,
-                overlays,
-                power_states,
-                triggers,
-                ext_modules,
-                rules,
-                owner,
-                registry,
-            );
+        0 | 1 => {
+            choose_building(rng, houses);
+            if mode == 0 {
+                choose_units(rng, houses, &ALL);
+                return;
+            }
             let choice = houses
                 .get(&owner)
                 .map_or(-1, |house| house.ai_production().building_choice);
-            let buildable = rules.building_type_at(choice).is_some_and(|ty| {
-                find_factory(
-                    &substrate.entities,
-                    interner,
-                    type_tech_levels,
-                    production,
-                    session,
-                    debug_tools,
-                    &*houses,
-                    triggers,
-                    ext_modules,
-                    rules,
-                    owner,
-                    ty,
-                    true,
-                    true,
-                    true,
-                )
-                .is_some()
-            });
+            let buildable = rules
+                .building_type_at(choice)
+                .is_some_and(|ty| has_factory(houses, ty));
             if !buildable {
-                choose_units(
-                    &substrate.entities,
-                    interner,
-                    type_tech_levels,
-                    production,
-                    session,
-                    debug_tools,
-                    rng,
-                    teams,
-                    houses,
-                    triggers,
-                    ext_modules,
-                    &ALL,
-                );
+                choose_units(rng, houses, &ALL);
             }
         }
         2 => {
-            choose_units(
-                &substrate.entities,
-                interner,
-                type_tech_levels,
-                production,
-                session,
-                debug_tools,
-                rng,
-                teams,
-                houses,
-                triggers,
-                ext_modules,
-                &[UnitChoiceKind::Unit],
-            );
+            choose_units(rng, houses, &[UnitChoiceKind::Unit]);
             if !unit_choice_is_harvester(interner, &*houses, rules, owner) {
                 choose_units(
-                    &substrate.entities,
-                    interner,
-                    type_tech_levels,
-                    production,
-                    session,
-                    debug_tools,
                     rng,
-                    teams,
                     houses,
-                    triggers,
-                    ext_modules,
                     &[UnitChoiceKind::Infantry, UnitChoiceKind::Aircraft],
                 );
             }
@@ -787,52 +684,10 @@ pub(crate) fn update_production_choices(
                 index != -1
                     && !rules
                         .type_array_at(kind.category(), index)
-                        .is_some_and(|ty| {
-                            find_factory(
-                                &substrate.entities,
-                                interner,
-                                type_tech_levels,
-                                production,
-                                session,
-                                debug_tools,
-                                &*houses,
-                                triggers,
-                                ext_modules,
-                                rules,
-                                owner,
-                                ty,
-                                true,
-                                true,
-                                true,
-                            )
-                            .is_some()
-                        })
+                        .is_some_and(|ty| has_factory(houses, ty))
             });
             if none_chosen || unbuildable {
-                choose_building(
-                    playfield_bounds,
-                    playfield_size_height,
-                    object_placement_scope_depth,
-                    substrate,
-                    interner,
-                    type_tech_levels,
-                    production,
-                    terrain_objects,
-                    session,
-                    debug_tools,
-                    rng,
-                    houses,
-                    zone_grid,
-                    path_grid,
-                    terrain,
-                    overlays,
-                    power_states,
-                    triggers,
-                    ext_modules,
-                    rules,
-                    owner,
-                    registry,
-                );
+                choose_building(rng, houses);
             }
         }
         _ => {}

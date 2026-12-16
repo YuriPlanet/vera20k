@@ -327,6 +327,39 @@ pub(crate) struct Edges<'a> {
 }
 
 impl Edges<'_> {
+    /// False proves there are no enemy or ambiguous cells inside the square.
+    /// Include the partial segments at each side. Occupants outside the
+    /// square can only send us through the ordinary ring walk.
+    #[inline]
+    pub(crate) fn may_offer(self, shift: u8, xs: [u16; 2], ys: [u16; 2]) -> bool {
+        let first = usize::from(xs[0]) >> 3;
+        let last = usize::from(xs[1]) >> 3;
+        (ys[0]..=ys[1]).any(|y| {
+            let base = usize::from(y) << (shift - 3);
+            self.grid.rows.seg_houses[base + first..=base + last]
+                .iter()
+                .any(|mask| mask & self.non_ally_mask != 0)
+        })
+    }
+
+    /// The two horizontal edges include the corners. The vertical edges
+    /// skip them. At radius zero the rows coincide and offer the centre twice.
+    #[inline]
+    pub(crate) fn ring(
+        self,
+        shift: u8,
+        xs: [u16; 2],
+        ys: [u16; 2],
+        mut visit: impl FnMut(u16, u16, bool),
+    ) {
+        self.paired::<true>(shift, ys, xs, &mut visit);
+        if ys[0] < ys[1] {
+            self.paired::<false>(shift, xs, [ys[0] + 1, ys[1] - 1], |y, x, single| {
+                visit(x, y, single)
+            });
+        }
+    }
+
     /// Walk candidate cells along a paired edge (`lines[0]` then `lines[1]`
     /// for each `at` in `span[0]..=span[1]`), invoking `visit(at, line,
     /// single_non_ally)`. When `single_non_ally` is `true`, every occupant in
@@ -334,7 +367,7 @@ impl Edges<'_> {
     /// `EntityStore`, so the first occupant on the cell's active layer is the
     /// exact target offered by the ordinary cell walk.
     #[inline]
-    pub(crate) fn paired<const ROW: bool>(
+    fn paired<const ROW: bool>(
         self,
         shift: u8,
         lines: [u16; 2],
@@ -455,6 +488,90 @@ mod tests {
             result.push((x, y));
         });
         assert_eq!(result, [(42, 61), (42, 63), (54, 63), (54, 64)]);
+    }
+
+    #[test]
+    fn only_a_proven_allied_square_can_skip_the_walk() {
+        let mut grid = TargetGrid::default();
+        grid.rows.reset(128 * 128 / 64);
+        for x in 58..=74 {
+            grid.rows.replace_cell(7, 63, x, (x % 2) as u8);
+        }
+        let check = |grid: &TargetGrid| {
+            Edges {
+                grid,
+                non_ally_mask: !3,
+            }
+            .may_offer(7, [58, 74], [50, 70])
+        };
+        assert!(!check(&grid));
+        for (x, y) in [(58, 50), (74, 70), (64, 63)] {
+            for tag in [2, CELL_MIXED_OR_OVERFLOW, CELL_EMPTY] {
+                grid.rows.replace_cell(7, y, x, tag);
+                assert_eq!(check(&grid), tag != CELL_EMPTY);
+            }
+        }
+        grid.rows.replace_cell(7, 62, 57, 2);
+        assert!(
+            check(&grid),
+            "a partial segment may short-circuit only when all eight agree"
+        );
+    }
+
+    #[test]
+    fn published_rings_offer_exactly_the_non_allied_cells_including_center_ties() {
+        let mut grid = TargetGrid::default();
+        for axis in [&mut grid.rows, &mut grid.columns] {
+            axis.reset(128 * 128 / 64);
+        }
+        let tag = |x: u16, y: u16| match (x * 17 + y * 31) % 37 {
+            0 => CELL_MIXED_OR_OVERFLOW,
+            1..=4 => 2,
+            5 => 1,
+            _ => CELL_EMPTY,
+        };
+        for x in 0..128 {
+            for y in 0..128 {
+                grid.rows.replace_cell(7, y, x, tag(x, y));
+                grid.columns.replace_cell(7, x, y, tag(x, y));
+            }
+        }
+        let scan = Edges {
+            grid: &grid,
+            non_ally_mask: !3,
+        };
+        for (x, y) in [
+            (0u16, 0u16),
+            (7, 9),
+            (34, 32),
+            (63, 64),
+            (64, 64),
+            (103, 111),
+        ] {
+            for r in 0..=x.min(y).min(127 - x).min(127 - y) {
+                let xs = [x - r, x + r];
+                let ys = [y - r, y + r];
+                let mut hits = vec![];
+                if scan.may_offer(7, xs, ys) {
+                    scan.ring(7, xs, ys, |x, y, single| hits.push((x, y, single)));
+                }
+                let expected = crate::map::cell_index::square_ring_cells(
+                    (i32::from(x), i32::from(y)),
+                    i32::from(r),
+                )
+                .filter_map(|(x, y)| {
+                    let (x, y) = (x as u16, y as u16);
+                    match tag(x, y) {
+                        CELL_EMPTY | 1 => None,
+                        other => Some((x, y, other != CELL_MIXED_OR_OVERFLOW)),
+                    }
+                });
+                assert!(
+                    hits.into_iter().eq(expected),
+                    "centre ({x}, {y}), radius {r}"
+                );
+            }
+        }
     }
 
     #[test]

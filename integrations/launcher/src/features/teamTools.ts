@@ -31,6 +31,9 @@ export type TeamPresetId =
   | 'free-for-all';
 
 export type TeamToolId = 'starts' | 'colors' | 'balance' | TeamPresetId;
+export const TEAM_SIDE_PRESETS = ['west-east', 'north-south'] as const;
+export type TeamSidePreset = typeof TEAM_SIDE_PRESETS[number];
+export type SkirmishTeamToolId = TeamToolId | TeamSidePreset;
 
 export type ToolRefusal =
   | 'two-teams-needed'
@@ -40,7 +43,9 @@ export type ToolRefusal =
   | 'few-ai-3'
   | 'few-ai-4'
   | 'no-free-team'
-  | 'mode-needs-teams';
+  | 'mode-needs-teams'
+  | 'map-starts-needed'
+  | 'starts-aligned';
 
 export interface TeamSeatView {
   isAi: boolean;
@@ -228,6 +233,65 @@ export function computePresetTeams(
   });
 
   return { ok: true, teams };
+}
+
+/**
+ * Solo presets sort the occupied pins on the preview, where x grows to the right
+ * and y grows down. Preserve the first claim on each actual waypoint. Fill any
+ * remaining seats from the outer edges, counting existing picks on each side.
+ * Once the starts are known, Team A gets the left or top half (and the odd seat).
+ */
+export function planTeamSides(
+  tool: TeamSidePreset,
+  spawns: readonly SpawnPoint[],
+  picks: readonly number[],
+  maxTeams: number
+): { ok: true; starts: number[]; teams: number[] } | { ok: false; refusal: ToolRefusal } {
+  if (maxTeams < 2) return { ok: false, refusal: 'no-free-team' };
+  if (picks.length < 2) return { ok: false, refusal: 'no-ai' };
+
+  const byNumber = new Map(spawns.map((p) => [p.n, p]));
+  if (
+    spawns.length < picks.length || byNumber.size !== spawns.length ||
+    spawns.some(({ n, x, y }) => !Number.isSafeInteger(n) || n < 1 || !Number.isFinite(x) || !Number.isFinite(y))
+  ) {
+    return { ok: false, refusal: 'map-starts-needed' };
+  }
+  const axis = tool === 'west-east' ? 'x' : 'y';
+  const cross = axis === 'x' ? 'y' : 'x';
+  const compare = (a: SpawnPoint, b: SpawnPoint) =>
+    a[axis] - b[axis] || a[cross] - b[cross] || a.n - b.n;
+  const ordered = [...spawns].sort(compare);
+  const taken = new Set<number>();
+  const kept = picks.map((n) => {
+    const pin = byNumber.get(n);
+    if (!pin || taken.has(n)) return null;
+    taken.add(n);
+    return pin;
+  });
+
+  const teamASize = Math.ceil(picks.length / 2);
+  const takenOnA = ordered.slice(0, Math.ceil(ordered.length / 2)).filter((p) => taken.has(p.n)).length;
+  const free = ordered.filter((p) => !taken.has(p.n));
+  const missing = picks.length - taken.size;
+  const fromA = Math.min(missing, Math.max(0, teamASize - takenOnA));
+  const fromB = missing - fromA;
+  const fill = [...free.slice(0, fromA), ...free.slice(free.length - fromB)];
+  let next = 0;
+  const assigned = kept.map((pin) => pin ?? fill[next++]);
+  // A tie across the midpoint can put every seat on one edge. Move only
+  // an automatically filled seat when an opposite edge is still free.
+  const coordinate = assigned[0][axis];
+  if (assigned.every((pin) => pin[axis] === coordinate)) {
+    const auto = kept.indexOf(null);
+    const opposite = ordered[0][axis] === coordinate ? ordered[ordered.length - 1] : ordered[0];
+    if (auto < 0 || opposite[axis] === coordinate) return { ok: false, refusal: 'starts-aligned' };
+    assigned[auto] = opposite;
+  }
+  const sorted = [...assigned].sort(compare);
+  const teamA = new Set(sorted.slice(0, teamASize).map((p) => p.n));
+  const starts = assigned.map((p) => p.n);
+  return { ok: true, starts, teams: starts.map((n) => teamA.has(n) ? 0 : 1) };
 }
 
 /** Computes unavailability refusals for all Quick Team Setup menu items. */

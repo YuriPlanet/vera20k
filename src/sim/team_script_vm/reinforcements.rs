@@ -1234,6 +1234,7 @@ impl SimTeamReinforcements for Simulation {
                                 return None;
                             }
                             (self
+                                .entry_reads(rules)
                                 .mover_can_enter(
                                     member,
                                     candidate,
@@ -1243,7 +1244,6 @@ impl SimTeamReinforcements for Simulation {
                                         previous_cell: None,
                                     },
                                     EntryQueryMode::CheckLocomotor,
-                                    rules,
                                 )
                                 .expect("reinforcement uses its shared class admission receiver")
                                 == 0)

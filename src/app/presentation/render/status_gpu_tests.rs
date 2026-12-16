@@ -1107,7 +1107,7 @@ fn native_status_controls(fixture: &'static str, type_name: &str, category: Enti
                             .unwrap_or(false)
                             .then_some(owner),
                     );
-                    entity.seldom.disguise = Some(disguise);
+                    *entity.disguise_mut_for_test() = disguise;
                 }
                 let cell = ((xyz[0] / 256) as u16, (xyz[1] / 256) as u16);
                 if let Some(bits) = input["cell_bits"].as_u64() {
@@ -1176,7 +1176,7 @@ fn native_status_controls(fixture: &'static str, type_name: &str, category: Enti
                         "{} original CountDockedSpawns6B7D50",
                         row["name"]
                     );
-                    entity.set_spawn_manager_for_test(Box::new(manager));
+                    sim.install_spawn_manager_for_test(entity.stable_id(), manager);
                 }
                 if object.passengers > 0 || object.max_number_occupants > 0 {
                     use crate::sim::passenger::{PassengerCargo, PassengerRole};
@@ -1343,6 +1343,9 @@ fn native_status_controls(fixture: &'static str, type_name: &str, category: Enti
                     .lifecycle_mut_for_test()
                     .set_in_limbo_for_test(false);
                 sim.entities_mut_for_test().insert_pair((entity, hot));
+                if let Some(miner) = status_miner {
+                    sim.install_miner_record_for_test(id, miner);
+                }
                 sim.resubmit_entity_display_for_test(id);
                 if let Some(start) = actor["bomb_start_frame"].as_i64() {
                     // Drawing-consumer prior established by native Attach.
@@ -1992,6 +1995,9 @@ fn native_status_controls(fixture: &'static str, type_name: &str, category: Enti
                             scale: scale.clone(),
                             group_rectangles: 0..0,
                             group_text: 0..0,
+                            health_text_rectangles: 0..0,
+                            health_text_text: 0..0,
+                            health_text_shapes: None,
                             digital_text: Vec::new(),
                             digital_shapes: Vec::new(),
                             talk_bubble: None,

@@ -657,7 +657,7 @@ fn retail_mirage_unit_route_matches_original_observer_dispatch() {
             continue;
         }
         let actor = sim.entity_mut_for_test(id).unwrap();
-        let disguise = actor.seldom.disguise.as_mut().unwrap();
+        let disguise = actor.existing_disguise_for_test();
         if input["raw_disguised"].as_bool().unwrap() {
             disguise.acquire(
                 input["creation"].as_i64().unwrap() as u32,
@@ -826,9 +826,8 @@ fn disguise_viewer_sees_through_per_disguise_blinking_visibility() {
         super::super::helpers::observer_draw_context(
             sim.client_world(),
             entity,
-            Some("Americans"),
             Some(americans),
-            Some(rules),
+            rules,
         )
         .disguise_owner_visible
     };

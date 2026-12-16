@@ -133,30 +133,29 @@ pub(super) fn object_attack_is_admitted(
         target.owner(),
     );
     //70025D..70030F: this is the firing blink, not the reacquisition timer.
-    let disguise_admitted =
-        rules.general.attack_cursor_on_disguise
-            || sim
-                .interner()
-                .object_type(target.type_ref(), rules)
-                .is_some_and(|target_type| target_type.perma_disguise)
-            || target.seldom.disguise.as_ref().is_some_and(|disguise| {
-                disguise.blink_remaining(sim.session().binary_frame()) != 0
-            })
-            || !target.is_disguised_to(
-                actor.owner(),
-                Some(sim.fog()),
-                Some(sim.house_alliances()),
-                sim.interner(),
-            )
-            || (target
-                .disguise_house(true, sim.session().current_house(), false)
-                .is_none()
-                && sim.fires_at_terrain(
-                    actor_id,
-                    &TargetKind::Entity(target_id),
-                    rules,
-                    Some(rules.overlay_registry()),
-                ));
+    let disguise_admitted = rules.general.attack_cursor_on_disguise
+        || sim
+            .interner()
+            .object_type(target.type_ref(), rules)
+            .is_some_and(|target_type| target_type.perma_disguise)
+        || target
+            .disguise_state()
+            .is_some_and(|disguise| disguise.blink_remaining(sim.session().binary_frame()) != 0)
+        || !target.is_disguised_to(
+            actor.owner(),
+            Some(sim.fog()),
+            Some(sim.house_alliances()),
+            sim.interner(),
+        )
+        || (target
+            .disguise_house(true, sim.session().current_house(), false)
+            .is_none()
+            && sim.fires_at_terrain(
+                actor_id,
+                &TargetKind::Entity(target_id),
+                rules,
+                Some(rules.overlay_registry()),
+            ));
     if !allied && disguise_admitted {
         return true;
     }

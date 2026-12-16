@@ -23,7 +23,13 @@ fn world_sample(center: vec2f, scale: f32) -> vec2i {
     return vec2i(floor((center - vec2f(1.0 / 64.0)) / scale));
 }
 
-struct ComposeParams { target_size: vec2f, canvas: vec2f, scale: f32 };
+// Match the 32-byte Rust uniform on WebGL2. The scale and its three
+// padding words occupy the second 16-byte block.
+struct ComposeParams {
+    target_size: vec2f,
+    canvas: vec2f,
+    @size(16) scale: f32,
+};
 @group(0) @binding(0) var<uniform> cell: ComposeParams;
 @group(0) @binding(1) var frames: texture_2d<u32>;
 

@@ -15,7 +15,6 @@ use crate::map::resolved_terrain::TerrainTileAnimation;
 use crate::rules::rule_policy::RulePolicy;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::anim_class::scalar_delete_load_terrain_anims;
-use crate::sim::anim_class::spawn_anim_at_world;
 use crate::sim::anim_class::{AnimDrawRuntime, AnimWorldCoord};
 use crate::sim::campaign_carry_over::restore_stage_carry_over;
 use crate::sim::components::AnimClassSpawnDescriptor;
@@ -173,11 +172,6 @@ impl<'a> SimView<'a> {
 
     pub fn overlay_grid(&self) -> Option<&'a crate::sim::overlay_grid::OverlayGrid> {
         self.simulation.map.overlay_grid.as_ref()
-    }
-
-    /// Logic scheduling order, consumed separately by the radar pipeline.
-    pub fn logic_order(&self) -> &'a [u64] {
-        self.simulation.logic_order()
     }
 
     pub fn display_layers(&self) -> &'a super::world::display_layers::DisplayLayers {
@@ -932,30 +926,7 @@ pub fn spawn_terrain_tile_animations(
         // path); the refused launch removes the anim. The map plays on
         // without a notice: only that tile's decoration is missing, and the
         // log names the anim and cell for the modder.
-        let id = match spawn_anim_at_world(
-            sim.object_placement_scope_depth(),
-            &mut sim.substrate,
-            &mut sim.interner,
-            &mut sim.terrain_objects,
-            &sim.ore_growth_config,
-            &mut sim.ore_growth_state,
-            &sim.session,
-            &mut sim.scenario_rng,
-            &mut sim.native_unique_ids,
-            &mut sim.lifecycle_test_events,
-            &mut sim.sound_events,
-            &mut sim.projectiles,
-            &mut sim.waves,
-            &mut sim.map.resolved_terrain,
-            &sim.map.shared_cell_dummy,
-            &mut sim.map.overlay_grid,
-            &mut sim.map.smudge_grid,
-            &mut sim.dirty_cells,
-            &mut sim.alpha_shapes,
-            rules,
-            descriptor,
-            world,
-        ) {
+        let id = match sim.spawn_anim_at_world(rules, descriptor, world) {
             Ok(id) => id,
             Err(error) => {
                 log::warn!(

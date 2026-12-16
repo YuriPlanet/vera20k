@@ -177,6 +177,54 @@ fn a_hunter_sees_a_hostile_admitted_during_the_pass_at_its_next_run() {
     );
 }
 
+#[test]
+fn tethered_scanners_use_the_live_turn_and_a_new_link_invalidates_a_pick() {
+    let Some(fixture) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
+        return;
+    };
+    let rules = &fixture.rules;
+    let (mut sim, hunter) = hunting_tank_scene(rules);
+    let partner = sim
+        .spawn_object("MTNK", "Americans", 14, 12, 0, rules)
+        .unwrap();
+    batch_target_scans(&mut sim.scan_batch);
+    sim.substrate
+        .entities
+        .get_mut(hunter)
+        .unwrap()
+        .attach_tether(partner);
+    sim.answer_batched_work(rules, None);
+    assert!(
+        sim.scan_batch
+            .as_ref()
+            .unwrap()
+            .answer_for(hunter)
+            .is_none()
+    );
+    finish_batched_scans(&mut sim.scan_batch);
+    sim.substrate
+        .entities
+        .get_mut(hunter)
+        .unwrap()
+        .release_tether();
+    sim.answer_batched_work(rules, None);
+    assert!(
+        sim.scan_batch
+            .as_ref()
+            .unwrap()
+            .answer_for(hunter)
+            .is_some()
+    );
+    sim.substrate
+        .entities
+        .get_mut(hunter)
+        .unwrap()
+        .attach_tether(partner);
+    let used = batched_scans_used(sim.scan_batch.as_ref());
+    let _ = run_mission(&mut sim, rules, hunter);
+    assert_eq!(batched_scans_used(sim.scan_batch.as_ref()), used);
+}
+
 /// A hit during the pass can move the hunter's house's enemy (ReceiveDamage
 /// `0x00701E68` -> `HouseClass::UpdateAngerNodes @ 0x00504790`), whose
 /// objects `Calculate_Threat_Score @ 0x0070CD10` favours with
@@ -473,6 +521,7 @@ fn guard_range_pick_beyond_weapon_range_reuses_batched_scan_while_unmoved() {
     let taken = take_batched_scan(
         &sim.substrate.occupancy,
         &sim.substrate.entities,
+        &sim.substrate.spawn_managers,
         &sim.bombs,
         &sim.substrate.voxel_anims,
         &sim.interner,
@@ -511,6 +560,7 @@ fn guard_range_pick_beyond_weapon_range_reuses_batched_scan_while_unmoved() {
     let rejected = take_batched_scan(
         &sim.substrate.occupancy,
         &sim.substrate.entities,
+        &sim.substrate.spawn_managers,
         &sim.bombs,
         &sim.substrate.voxel_anims,
         &sim.interner,
@@ -549,6 +599,7 @@ fn guard_range_pick_beyond_weapon_range_reuses_batched_scan_while_unmoved() {
     let rearm_unmoved = take_batched_scan(
         &sim.substrate.occupancy,
         &sim.substrate.entities,
+        &sim.substrate.spawn_managers,
         &sim.bombs,
         &sim.substrate.voxel_anims,
         &sim.interner,
@@ -584,6 +635,7 @@ fn guard_range_pick_beyond_weapon_range_reuses_batched_scan_while_unmoved() {
     let rearm_moved = take_batched_scan(
         &sim.substrate.occupancy,
         &sim.substrate.entities,
+        &sim.substrate.spawn_managers,
         &sim.bombs,
         &sim.substrate.voxel_anims,
         &sim.interner,
@@ -624,6 +676,7 @@ fn guard_range_pick_beyond_weapon_range_reuses_batched_scan_while_unmoved() {
     let hunt_taken = take_batched_scan(
         &sim.substrate.occupancy,
         &sim.substrate.entities,
+        &sim.substrate.spawn_managers,
         &sim.bombs,
         &sim.substrate.voxel_anims,
         &sim.interner,
@@ -711,6 +764,7 @@ fn rearming_scanner_rejects_moved_batched_pick_beyond_weapon_range() {
         take_batched_scan(
             &sim.substrate.occupancy,
             &sim.substrate.entities,
+            &sim.substrate.spawn_managers,
             &sim.bombs,
             &sim.substrate.voxel_anims,
             &sim.interner,

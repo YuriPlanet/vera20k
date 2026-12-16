@@ -36,8 +36,6 @@ use crate::sim::mission::MissionId;
 use crate::sim::mission::authority::LiveReadyInputProvider;
 use crate::sim::mission::authority::leave_destination_represented;
 use crate::sim::mission::authority::mission_queue_exact;
-use crate::sim::movement::foot_mark::foot_mark_put;
-use crate::sim::movement::foot_mark::foot_mark_remove;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::movement::navcom::locomotor_stop_moving;
 use crate::sim::movement::path_batch::PathBatch;
@@ -61,14 +59,13 @@ use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vision::FogState;
 use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::world::CallFollowUps;
+use crate::sim::world::EntryReadContext;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::SimSoundEvent;
 use crate::sim::world::Simulation;
 use crate::sim::world::WorldMap;
-use crate::sim::world::foot_can_enter;
-use crate::sim::world::foot_entry_receiver;
 use crate::sim::world::gated::DebugTools;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::house_return_cell;
@@ -468,7 +465,7 @@ pub struct Code2Chain {
     pub jams: bool,
     /// The [`Self::name_bit`] of each object the walk followed: the first of
     /// each list it read, after the mover it skips.
-    pub named: u64,
+    pub named: u32,
     /// Whether every search whose mover the walk did not follow walks the
     /// same: no list it read began with the mover it skips, and no lookup
     /// fell off the map, which stamps the shared Dummy.
@@ -476,10 +473,10 @@ pub struct Code2Chain {
 }
 
 impl Code2Chain {
-    /// Object `id`'s bit in [`Self::named`], one of 62: a mover whose bit is
-    /// clear is not in the chain.
-    pub(crate) fn name_bit(id: u64) -> u64 {
-        1 << (id % 62)
+    /// A clear bit rules out this mover. A collision just makes the
+    /// search check the chain itself.
+    pub(crate) fn name_bit(id: u64) -> u32 {
+        1 << (id % 32)
     }
 }
 
@@ -611,50 +608,6 @@ pub fn astar_code2_chain(
     Ok(chain)
 }
 
-/// Values retained by Foot4D3810 after its virtual+4C and+320 calls. Both
-/// packed coordinates are local copies; they do not alias CellClass Dummy.
-struct FootZoneQuery {
-    source: DriveCoord,
-    current: DriveCoord,
-    destination: (i16, i16),
-    movement_zone: MovementZone,
-    on_bridge: bool,
-    in_tube: bool,
-    allow_destination_fringe: bool,
-}
-
-fn query_foot_zone(
-    cells: &NativeCellQuery<'_>,
-    zones: &ZoneGrid,
-    bounds: PlayfieldBounds,
-    size: (i32, i32),
-    query: &FootZoneQuery,
-) -> Result<bool, String> {
-    //4D38DB reads the destination's raw structural bit before +BC. The
-    //earlier +320 return remains on the native stack as CanReach argument6.
-    let destination_bridge = cells.flags(cells.lookup(query.destination)) & 0x100 != 0;
-    let source_bridge = ground_pose::navigation_should_be_on_bridge(
-        cells,
-        query.source,
-        query.current,
-        query.on_bridge,
-        query.in_tube,
-    )?;
-    zones
-        .can_reach_native(
-            cells,
-            ZoneQueryCell::Copied(((query.source.x / 256) as i16, (query.source.y / 256) as i16)),
-            ZoneQueryCell::Copied(query.destination),
-            query.movement_zone,
-            source_bridge,
-            destination_bridge,
-            query.allow_destination_fringe,
-            bounds,
-            size,
-        )
-        .ok_or_else(|| "Foot precheck requires native zone topology".into())
-}
-
 pub use vera20k_sim_world::sim::movement::state::coord_cell;
 
 /// `max(|dx|, |dy|)` over packed cell words, the shape at 0x4D3B7D..0x4D3BBD
@@ -775,10 +728,10 @@ pub(crate) fn foot_path_request_runs(
     } else {
         super::path_batch::WaitingRequest::NoQueue
     };
-    if Simulation::defer_path_search(
+    if super::path_batch::defer_path_search_in(
         path_batch_slot,
-        &map.resolved_terrain,
-        &map.overlay_grid,
+        map.resolved_terrain.as_ref(),
+        map.overlay_grid.as_ref(),
         &substrate.entities,
         request.entity_id,
         waiting,
@@ -839,28 +792,11 @@ impl Simulation {
             actor.clear_live_path_head();
         }
         let Some(answer) = find_path_target_answer(
-            self.playfield_bounds(),
+            &self.entry_reads(rules),
             self.playfield_size_height(),
-            self.object_placement_scope_depth(),
-            &self.substrate.occupancy,
-            &self.substrate.raw_cell_occupation,
-            &self.substrate.entities,
-            &self.substrate.slave_managers,
-            &self.interner,
-            &self.terrain_objects,
-            &self.session,
-            &self.debug_tools,
-            &self.fog,
-            &self.house_alliances,
-            &*self.team_script_vm,
-            &self.houses,
             self.map.zone_grid.as_ref(),
-            self.map.resolved_terrain.as_ref(),
-            self.map.overlay_grid.as_ref(),
-            &self.ares_firestorm,
             id,
             request.destination,
-            rules,
         )?
         else {
             self.substrate.clear_path_head(id);
@@ -928,32 +864,7 @@ impl Simulation {
                 {
                     return Ok(FindPathResult::Failed);
                 }
-                let answer = foot_stop_driver(
-                    self.playfield_bounds(),
-                    self.playfield_size_height(),
-                    self.object_placement_scope_depth(),
-                    &mut self.substrate,
-                    &mut self.interner,
-                    &self.terrain_objects,
-                    &self.session,
-                    &self.debug_tools,
-                    &mut self.scenario_rng,
-                    &self.fog,
-                    &self.house_alliances,
-                    &mut self.lifecycle_test_events,
-                    &mut self.sound_events,
-                    &*self.team_script_vm,
-                    &self.houses,
-                    self.map.zone_grid.as_ref(),
-                    &self.map.path_grid,
-                    &self.map.resolved_terrain,
-                    &self.map.shared_cell_dummy,
-                    self.map.overlay_grid.as_ref(),
-                    &self.ares_firestorm,
-                    &self.trigger_runtime,
-                    id,
-                    rules,
-                );
+                let answer = self.foot_stop_driver(id, rules);
                 self.apply_call_follow_ups(rules, frame_effects);
                 answer?;
                 let failure = finish_find_path_failure(
@@ -1054,7 +965,7 @@ impl Simulation {
 /// 0x4D55C0; the Unit's and the Aircraft's slot IS 0x4D55C0, which only
 /// calls the active locomotor's Stop_Moving (+0x48,
 /// [`crate::sim::movement::navcom::locomotor_stop_moving`]).
-pub(crate) fn foot_stop_driver(
+fn foot_stop_driver(
     playfield_bounds: Option<PlayfieldBounds>,
     playfield_size_height: Option<i32>,
     object_placement_scope_depth: u32,
@@ -1160,20 +1071,7 @@ impl Simulation {
         if self.map.path_grid.is_none() {
             return Err("Find_Path core requires PathGrid; no native failure inferred".into());
         }
-        foot_mark_remove(
-            self.playfield_bounds(),
-            &mut self.substrate,
-            &self.interner,
-            &mut self.lifecycle_test_events,
-            &mut self.map.zone_grid,
-            &mut self.map.path_grid,
-            &self.map.structure_navigation_cells,
-            &mut self.map.resolved_terrain,
-            &mut self.map.overlay_grid,
-            id,
-            rules,
-            registry,
-        );
+        self.foot_mark_remove(id, rules, registry);
         // 4D3E17..4D3E2C: target redirection and Mark0 may have changed Path[0].
         if !request.retain_head {
             self.substrate.clear_path_head(id);
@@ -1226,7 +1124,9 @@ impl Simulation {
                     rules,
                     false,
                 );
-                let counts = self.movement_pass_cache.current_blocker_plane();
+                let counts = self
+                    .movement_pass_cache
+                    .current_blocker_plane(self.map.overlay_grid.as_ref());
                 //The track_fresh_response oracle substitutes the whole AStar
                 //core 0x4CBBA0 for a CoreNull row, so no +1AC call happens
                 //inside it; the replay must not run the search that would
@@ -1240,64 +1140,31 @@ impl Simulation {
                 crate::sim::pathfinding::zone_search::PathSearchFailure::CellSearchExhausted,
             ))
                 } else {
-                    let playfield_bounds = self.playfield_bounds();
-                    let placement_depth = self.object_placement_scope_depth();
-                    let threat_memo = self.map.zone_grid.as_ref().and_then(|zones| {
-                        let coeff = foot_path_threat_coefficient(
-                            &self.substrate.entities,
-                            &*self.team_script_vm,
-                            id,
-                        );
-                        if !crate::sim::pathfinding::zone_hierarchy::is_active_threat_coefficient(
-                            coeff,
-                        ) {
-                            return None;
-                        }
-                        let actor = self.substrate.entities.get(id)?;
-                        let owner = actor.owner();
-                        let threat_gen = self
-                            .houses
-                            .get(&owner)
-                            .map_or(0, |h| h.spatial_threat_generation());
-                        let key = (
-                            owner,
-                            threat_gen,
+                    if let Some(zones) = self.map.zone_grid.as_ref()
+                        && let Some(actor) = self.substrate.entities.get(id)
+                        && let Some(key) = super::ApproachThreatMemoCache::path_key(
+                            &self.houses,
+                            actor.owner(),
                             request.snapshot().movement_zone,
-                            coeff.bits(),
-                        );
-                        Some(
-                            self.approach_threat_memos
-                                .memo_for(zones.hierarchy_generation(), key),
+                            actor.navigation.path_threat_coefficient_for_team(
+                                self.team_script_vm.member_avoids_threats(id),
+                            ),
                         )
-                    });
+                    {
+                        self.approach_threat_memos
+                            .memo_for(zones.hierarchy_generation(), key);
+                    }
                     foot_core_search(
-                        playfield_bounds,
-                        placement_depth,
-                        &self.substrate.occupancy,
-                        &self.substrate.raw_cell_occupation,
-                        &self.substrate.entities,
-                        &self.substrate.slave_managers,
-                        &self.interner,
-                        &self.terrain_objects,
-                        &self.session,
-                        &self.debug_tools,
-                        &self.fog,
-                        &self.house_alliances,
-                        &*self.team_script_vm,
-                        &self.houses,
+                        self.entry_reads(rules)
+                            .prepared(entry_facts(&self.path_batch)),
                         self.map.zone_grid.as_ref(),
-                        self.map.resolved_terrain.as_ref(),
-                        self.map.overlay_grid.as_ref(),
-                        &self.ares_firestorm,
                         request,
                         goal,
-                        rules,
                         grid,
                         counts,
                         MoverLift::Marked,
                         super::path_batch::GroupRoute::for_unit(self.path_batch.as_ref(), id),
-                        entry_facts(&self.path_batch),
-                        threat_memo,
+                        &self.approach_threat_memos,
                         None,
                     )
                     .0
@@ -1354,26 +1221,7 @@ impl Simulation {
                 .install_directions(directions, request.retain_head);
         }
         //4D3EAC restores Mark1 before the timer and follower continuation.
-        foot_mark_put(
-            self.playfield_bounds(),
-            self.object_placement_scope_depth(),
-            &mut self.substrate,
-            &self.interner,
-            &self.session,
-            &self.fog,
-            &mut self.lifecycle_test_events,
-            &mut self.houses,
-            &mut self.map.zone_grid,
-            &mut self.map.path_grid,
-            &self.map.structure_navigation_cells,
-            &mut self.map.resolved_terrain,
-            &mut self.map.overlay_grid,
-            &mut self.power_states,
-            &self.trigger_runtime,
-            id,
-            rules,
-            registry,
-        );
+        self.foot_mark_put(id, rules, registry);
         if let Err(super::movement_path::MovePathFailure::Search(
             crate::sim::pathfinding::zone_search::PathSearchFailure::CellEntryUnavailable(cause),
         )) = &searched
@@ -1593,39 +1441,37 @@ impl Simulation {
 /// fact it reads needs its place in a batched answer's key
 /// (`path_batch::FootSearchKey`).
 pub(super) fn foot_core_search(
-    playfield_bounds: Option<PlayfieldBounds>,
-    object_placement_scope_depth: u32,
-    occupancy: &OccupancyGrid,
-    raw_occupation: &RawCellOccupationGrid,
-    entities: &EntityStore,
-    slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
-    interner: &StringInterner,
-    terrain_objects: &TerrainObjectStore,
-    session: &ScenarioSession,
-    debug_tools: &DebugTools,
-    fog: &FogState,
-    alliances: &HouseAlliances,
-    teams: &dyn TeamRoster,
-    houses: &Houses,
+    live: EntryReadContext<'_>,
     zone_grid: Option<&ZoneGrid>,
-    resolved_terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
-    overlays: Option<&OverlayGrid>,
-    ares_firestorm: &FirestormHouses,
     request: &FootPathRequest,
     goal: DriveCoord,
-    rules: &RuleSet,
     grid: &crate::sim::pathfinding::PathGrid,
-    counts: &crate::sim::pathfinding::BlockerNeighborCounts,
+    counts: crate::sim::pathfinding::BlockerView<'_>,
     lift: MoverLift,
     group: super::path_batch::GroupRoute,
-    facts: Option<&crate::sim::world::EntryFacts>,
-    threat_memo: Option<&ThreatPrecheckMemo>,
+    memos: &super::ApproachThreatMemoCache,
     keep_searching: Option<&dyn Fn(u32) -> bool>,
 ) -> (
     Result<Vec<i32>, super::movement_path::MovePathFailure>,
     bool,
     Option<crate::sim::pathfinding::FileApproach>,
 ) {
+    let EntryReadContext {
+        playfield_bounds,
+        occupancy,
+        raw_occupation,
+        entities,
+        interner,
+        terrain_objects,
+        session,
+        alliances,
+        teams,
+        houses,
+        terrain: resolved_terrain,
+        rules,
+        facts,
+        ..
+    } = live;
     let id = request.entity_id;
     let frame = session.binary_frame();
     // Original42ACF0 runs at429C1A after FootMark0 (4D3E11), before
@@ -1661,7 +1507,18 @@ pub(super) fn foot_core_search(
     // search fails at the first class question.
     let object = interner.object_type(actor.type_ref(), rules);
     let is_train = object.is_some_and(|object| object.is_train);
-    let threat_coefficient = foot_path_threat_coefficient(entities, teams, id);
+    let threat_coefficient = actor
+        .navigation
+        .path_threat_coefficient_for_team(teams.member_avoids_threats(id));
+    let threat_memo = zone_grid.and_then(|zones| {
+        let key = super::ApproachThreatMemoCache::path_key(
+            houses,
+            actor.owner(),
+            request.snapshot().movement_zone,
+            threat_coefficient,
+        )?;
+        memos.get_prepared(zones.hierarchy_generation(), &key)
+    });
     let entry = FootSearchEntry {
         occupancy,
         entities,
@@ -1669,28 +1526,7 @@ pub(super) fn foot_core_search(
         terrain: resolved_terrain,
         binary_frame: session.binary_frame(),
         markers: marker_search,
-        receiver: foot_entry_receiver(
-            playfield_bounds,
-            object_placement_scope_depth,
-            occupancy,
-            raw_occupation,
-            entities,
-            slave_managers,
-            interner,
-            terrain_objects,
-            session,
-            debug_tools,
-            fog,
-            alliances,
-            teams,
-            houses,
-            resolved_terrain,
-            overlays,
-            ares_firestorm,
-            id,
-            rules,
-            facts,
-        ),
+        receiver: live.receiver(id),
         chains: facts.filter(|_| lift == MoverLift::Emulated),
         threat_coefficient,
         // Trains have directional rail constraints. A team avoiding threats
@@ -2124,29 +1960,22 @@ pub(crate) fn find_path_failure_tail(
 /// level -1, no source and flag 1, 0x4D3A6F..0x4D3A8C), which selects the
 /// redirect ([`Self::find_path_goal_for_answer`]).
 pub(super) fn find_path_target_answer(
-    playfield_bounds: Option<PlayfieldBounds>,
+    live: &EntryReadContext<'_>,
     playfield_size_height: Option<i32>,
-    object_placement_scope_depth: u32,
-    occupancy: &OccupancyGrid,
-    raw_occupation: &RawCellOccupationGrid,
-    entities: &EntityStore,
-    slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
-    interner: &StringInterner,
-    terrain_objects: &TerrainObjectStore,
-    session: &ScenarioSession,
-    debug_tools: &DebugTools,
-    fog: &FogState,
-    alliances: &HouseAlliances,
-    teams: &dyn TeamRoster,
-    houses: &Houses,
     zone_grid: Option<&ZoneGrid>,
-    resolved_terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
-    overlays: Option<&OverlayGrid>,
-    ares_firestorm: &FirestormHouses,
     id: u64,
     destination: DriveCoord,
-    rules: &RuleSet,
 ) -> Result<Option<u8>, String> {
+    let EntryReadContext {
+        playfield_bounds,
+        entities,
+        interner,
+        session,
+        teams,
+        terrain: resolved_terrain,
+        rules,
+        ..
+    } = *live;
     if !foot_path_zone_precheck(
         playfield_bounds,
         playfield_size_height,
@@ -2165,30 +1994,8 @@ pub(super) fn find_path_target_answer(
     let terrain = resolved_terrain.ok_or("Find_Path goal requires map cells")?;
     let target = ((destination.x / 256) as i16, (destination.y / 256) as i16);
     let cell = terrain.native_cell_identity(target);
-    foot_can_enter(
-        playfield_bounds,
-        object_placement_scope_depth,
-        occupancy,
-        raw_occupation,
-        entities,
-        slave_managers,
-        interner,
-        terrain_objects,
-        session,
-        debug_tools,
-        fog,
-        alliances,
-        teams,
-        houses,
-        resolved_terrain,
-        overlays,
-        ares_firestorm,
-        id,
-        cell,
-        InfantryEntryArgs::REPAIR,
-        rules,
-    )
-    .map(Some)
+    live.foot_can_enter(id, cell, InfantryEntryArgs::REPAIR)
+        .map(Some)
 }
 
 impl Simulation {
@@ -3142,21 +2949,29 @@ fn actor_can_reach_navigation_cell(
     let bounds = playfield_bounds.ok_or("Foot precheck requires playfield bounds")?;
     let size = map_size_diamond(playfield_bounds, playfield_size_height)
         .ok_or("Foot precheck requires original Map Size")?;
-    query_foot_zone(
+    // Check team waypoints first. An off-map waypoint can update the
+    // fallback cell read by the destination and bridge checks.
+    let destination_bridge = cells.flags(cells.lookup(destination)) & 0x100 != 0;
+    let source_bridge = ground_pose::navigation_should_be_on_bridge(
         &cells,
-        zones,
-        bounds,
-        size,
-        &FootZoneQuery {
-            source,
-            current: ground_pose::position_world_coord(&actor.position),
-            destination,
-            movement_zone: object.movement_zone,
-            on_bridge: status.on_bridge(),
-            in_tube: actor.active_tube().is_some(),
+        source,
+        ground_pose::position_world_coord(&actor.position),
+        status.on_bridge(),
+        actor.active_tube().is_some(),
+    )?;
+    zones
+        .can_reach_native(
+            &cells,
+            ZoneQueryCell::Copied(((source.x / 256) as i16, (source.y / 256) as i16)),
+            ZoneQueryCell::Copied(destination),
+            object.movement_zone,
+            source_bridge,
+            destination_bridge,
             allow_destination_fringe,
-        },
-    )
+            bounds,
+            size,
+        )
+        .ok_or_else(|| "Foot precheck requires native zone topology".into())
 }
 
 #[cfg(any(test, feature = "test-support"))]

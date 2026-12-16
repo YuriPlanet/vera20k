@@ -126,6 +126,7 @@ fn live_shot<'r>(
         None => None,
     };
     let shot = coordinates.map(|(target_coords, target_type_ref)| AdmittedFire {
+        prepared: None,
         snap: build_attacker_snapshot(
             entity,
             entities.body_facing_at(slot),
@@ -275,6 +276,7 @@ impl CombatStrike<'_, '_, '_> {
         Some(ask(&fire_error_world::FireSubject {
             occupancy: &world.substrate.occupancy,
             entities: &world.substrate.entities,
+            spawn_managers: &world.substrate.spawn_managers,
             bombs: &world.bombs,
             voxel_anims: &world.substrate.voxel_anims,
             interner: &world.interner,

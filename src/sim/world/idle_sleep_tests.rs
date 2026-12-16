@@ -125,7 +125,7 @@ fn every_turn_sleeping_would_skip_changes_only_the_owed_counters() {
 }
 
 #[test]
-fn starting_repair_wakes_the_building_with_its_owed_visits() {
+fn starting_repair_wakes_the_building_with_its_visit_count() {
     use crate::sim::production::{RepairControl, toggle_repair};
     let rules = rules();
     let (mut asleep, grid) = power_plant(&rules, true);

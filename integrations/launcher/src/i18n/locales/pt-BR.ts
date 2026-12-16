@@ -266,6 +266,9 @@ export const PT_BR_LOCALE: ExtraLocaleBundle = {
     },
     countries: {
       Random: 'Aleatório',
+      RandomAllies: 'Aliado aleatório',
+      RandomSoviets: 'Soviético aleatório',
+      RandomSideUnavailable: 'Não há países disponíveis para este lado. Escolha outro país.',
       America: 'Estados Unidos',
       Korea: 'Coreia',
       France: 'França',
@@ -457,6 +460,8 @@ export const PT_BR_LOCALE: ExtraLocaleBundle = {
       playersVsAi: 'Jogadores contra IA',
       aiTeamsN: (n) => `IAs em ${n} equipes`,
       freeForAll: 'Sem equipes',
+      westEast: 'Oeste contra Leste',
+      northSouth: 'Norte contra Sul',
       fillEasyAi: 'Preencher com IA fácil',
       fillNormalAi: 'Preencher com IA normal',
       fillHardAi: 'Preencher com IA brutal',
@@ -475,6 +480,8 @@ export const PT_BR_LOCALE: ExtraLocaleBundle = {
         fewAi: (n) => `precisa de ${n}+ IAs`,
         noFreeTeam: 'nenhuma equipe livre',
         modeNeedsTeams: 'este modo precisa de equipes',
+        mapStartsNeeded: 'cada jogador precisa de um início diferente',
+        startsAligned: 'inícios alinhados',
       },
     },
     maps: {

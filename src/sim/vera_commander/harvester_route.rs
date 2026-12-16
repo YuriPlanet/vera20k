@@ -9,9 +9,7 @@
 //! wait on them while full fields lie farther out.
 //!
 //! So each time one of its harvesters sets out empty, the commander weighs
-//! the map's known ore fields for that trip (cells currently in sight, or
-//! previously explored outside any hostile Gap Generator when Fog of War is
-//! off): what the
+//! all ore fields on the map for that trip. It considers what the
 //! harvester would bring back from each (the ore's worth per bale, by its
 //! `[Tiberiums]` `Value=`: gems are worth twice ore in the stock rules), over
 //! the frames the trip takes there, loading and back to the nearest refinery
@@ -25,8 +23,7 @@
 //!
 //! It leaves out fields:
 //! - near an enemy defense it knows (within its reach and a little more),
-//!   near an enemy building it knows or, while some enemy has no building it
-//!   knows, a start place it has not seen yet (the enemy's doorstep), or,
+//!   near an enemy building, or,
 //!   away from its own base, with enemy fighters it saw lately next to them;
 //! - where several of its harvesters were lost lately;
 //! - its harvesters cannot drive to: behind water, a broken bridge or a wall,
@@ -49,7 +46,6 @@ use super::army::{Reach, reach_of};
 use super::model::{Kind, Part, Profiles, distance_sq, isqrt};
 use super::view::{Memory, Own, View};
 use crate::map::bridge_facts::BRIDGE_FLAG_STRUCTURAL;
-use crate::map::entities::EntityCategory;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::terrain_rules::LandType;
 use crate::sim::combat::TargetKind;
@@ -74,8 +70,8 @@ pub(crate) const CELLS_EACH: i64 = 4;
 /// A harvester setting out changes field only for one this many percent
 /// better than the one it goes to.
 pub(crate) const KEEP_PERCENT: i64 = 20;
-/// The fields read for a think stand for the thinks this many frames after.
-pub(crate) const FIELD_FRAMES: u32 = 90;
+/// How long a commander keeps its saved survey of expansion and bridge sites.
+const FIELD_FRAMES: u32 = 90;
 /// A harvester standing idle this many frames gets a field.
 pub(crate) const IDLE_FRAMES: u32 = 450;
 /// An idle harvester, or one on a spent field, sent off waits this many
@@ -112,11 +108,11 @@ pub(crate) const LOSS_AVOID_FRAMES: u32 = 5400;
 /// commits to a way yet (`|_, _| false`).
 pub(crate) type Opens<'a> = &'a dyn Fn(Reach, (u16, u16)) -> bool;
 
-/// One raw harvestable ore cell on the map before per-house vision filtering.
+/// One harvestable ore cell in the map survey.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct RawOre {
-    pub cell: OreCell,
-    pub gem: bool,
+struct RawOre {
+    cell: OreCell,
+    gem: bool,
 }
 
 /// Dense bounding-box index mapping ore cells to field indices (`u32::MAX` = none),
@@ -212,10 +208,9 @@ impl CellFieldGrid {
     }
 }
 
-/// Cached clustered fields and cell-to-field index for one house.
+/// Map-wide fields and their cell index, shared by every commander.
 #[derive(Clone, Debug)]
 struct CachedFields {
-    frame: u32,
     fields: Vec<Field>,
     cell_index: CellFieldGrid,
 }
@@ -230,8 +225,6 @@ pub(crate) struct Routes {
     harvesters: BTreeMap<u64, Tracked>,
     /// Where its harvesters were lost, and when, the latest last.
     losses: Vec<((u16, u16), u32)>,
-    /// The fields it read last, their cell index, and when.
-    fields: Option<CachedFields>,
 }
 
 /// One of its harvesters as it last saw it.
@@ -245,14 +238,6 @@ struct Tracked {
 }
 
 impl Routes {
-    /// Whether cached ore fields need refreshing at `frame`.
-    #[inline]
-    pub(crate) fn fields_stale(&self, frame: u32) -> bool {
-        self.fields
-            .as_ref()
-            .is_none_or(|cached| frame.saturating_sub(cached.frame) >= FIELD_FRAMES)
-    }
-
     /// The harvesters it has weighed a trip for.
     #[cfg(test)]
     pub(crate) fn trips_for_test(&self) -> &BTreeMap<u64, (u16, u16)> {
@@ -269,12 +254,6 @@ impl Routes {
     #[cfg(test)]
     pub(crate) fn lose_for_test(&mut self, cell: (u16, u16), frame: u32) {
         self.losses.push((cell, frame));
-    }
-
-    /// The scan frame of the cached field snapshot, if any.
-    #[cfg(test)]
-    pub(crate) fn cached_fields_frame_for_test(&self) -> Option<u32> {
-        self.fields.as_ref().map(|cached| cached.frame)
     }
 }
 
@@ -356,8 +335,8 @@ impl Field {
 }
 
 /// Harvestable raw ore cells inside the playfield and not on structural high
-/// bridge spans. Shared across VERA AI houses on `ProfilesCache`.
-pub(crate) fn read_raw_ore(sim: &Simulation, rules: &RuleSet) -> Vec<RawOre> {
+/// bridge spans. Shared by the commanders thinking this frame.
+fn read_raw_ore(sim: &Simulation, rules: &RuleSet) -> Vec<RawOre> {
     let (Some(terrain), Some(overlays)) = (sim.resolved_terrain(), sim.overlay_grid()) else {
         return Vec::new();
     };
@@ -580,8 +559,7 @@ pub(crate) struct Threats {
     /// Known enemy defenses (an occupied building that fires included):
     /// where, and how far their ground fire reaches, in cells.
     defenses: Vec<((u16, u16), i32)>,
-    /// Known enemy buildings, and enemy start places it has not seen while
-    /// some enemy has no building it knows.
+    /// Enemy buildings.
     bases: Vec<(u16, u16)>,
     /// Enemy fighters it saw lately, with what each is worth.
     army: Vec<((u16, u16), i64)>,
@@ -604,7 +582,15 @@ impl Threats {
         let mut defenses = Vec::new();
         let mut bases = Vec::new();
         let mut army = Vec::new();
-        let mut enemies_with_base: Vec<InternedId> = Vec::new();
+        let mut fighter = |cell, profile: &super::model::Profile| {
+            if profile.kind.fights()
+                && profile.hits_ground()
+                && profile.hits_land
+                && !profile.only_submerged
+            {
+                army.push((cell, i64::from(profile.cost)));
+            }
+        };
         for object in memory.objects.values() {
             let Some(profile) = profiles.get(object.type_id) else {
                 continue;
@@ -636,34 +622,15 @@ impl Threats {
                 }
                 if profile.kind.building() && profile.cost > 0 && !profile.capturable_tech {
                     bases.push(object.cell);
-                    if !enemies_with_base.contains(&object.owner) {
-                        enemies_with_base.push(object.owner);
-                    }
                 }
-            } else if !object.lost
-                && profile.kind.fights()
-                && profile.hits_ground()
-                && profile.hits_land
-                && !profile.only_submerged
-                && frame.saturating_sub(object.seen) <= ARMY_FRAMES
-            {
-                army.push((object.cell, i64::from(profile.cost)));
+            } else if !object.lost && frame.saturating_sub(object.seen) <= ARMY_FRAMES {
+                fighter(object.cell, profile);
             }
         }
-        // A start place it has not seen may hold an enemy's base only while
-        // some enemy has no base building it knows: once it knows one of each,
-        // the start places it has not seen are empty.
-        let unfound = view
-            .enemies
-            .iter()
-            .any(|enemy| !enemies_with_base.contains(enemy));
-        if unfound {
-            bases.extend(
-                view.starts
-                    .iter()
-                    .skip(1)
-                    .filter(|&&start| !memory.start_seen(start)),
-            );
+        for unit in view.formation_members() {
+            if let Some(profile) = profiles.get(unit.type_id) {
+                fighter(unit.cell, profile);
+            }
         }
         let home = view
             .own
@@ -991,168 +958,59 @@ fn actively_working(harvester: &Harvester<'_>) -> bool {
         )
 }
 
-/// Shared or lazily populated map-wide raw ore snapshot passed to
-/// [`route_with_ore`]. Single-house ticks pass [`RawOreSource::Mutable`] so
-/// `read_raw_ore` runs lazily only after confirming at least one harvester is
-/// due; multi-house parallel ticks pass [`RawOreSource::Shared`] after
-/// pre-refreshing once when any due house needs it.
-pub(crate) enum RawOreSource<'a> {
-    Mutable(&'a mut Option<(u32, Vec<RawOre>)>),
-    Shared(Option<(u32, &'a [RawOre])>),
-}
+/// One lazy field index for all commanders thinking on this frame. Never
+/// retain a map read across frames: a load would have to reconstruct it.
+#[derive(Default)]
+pub(super) struct OreScan(vera20k_util::util::sync::OnceLock<CachedFields>);
 
-/// Fast read-only pre-check for multi-house ticks: whether `owner` has any
-/// harvester that may need field routing at `frame`, avoiding eager map-wide
-/// ore scans when every harvester is mid-trip or docked.
-pub(crate) fn house_has_due_harvester(
-    sim: &Simulation,
-    rules: &RuleSet,
-    owner_slots: &[u32],
-    routes: Option<&Routes>,
-    frame: u32,
-) -> bool {
-    let entities = sim.entities();
-    let interner = sim.interner();
-    for &slot_idx in owner_slots {
-        let Some(object) = entities.live_slot(slot_idx as usize) else {
-            continue;
-        };
-        if object.status().in_limbo() || !object.hot().is_alive() {
-            continue;
+impl OreScan {
+    /// Bridge and expansion orders use the same ore as harvester routes.
+    pub(super) fn survey(
+        &self,
+        sim: &Simulation,
+        rules: &RuleSet,
+        view: &View,
+        army: &mut crate::sim::commander_state::ArmyState,
+    ) {
+        // The saved timestamp owns the decision. Zero denotes no prior survey.
+        if army.ore_frame != 0 && view.frame.saturating_sub(army.ore_frame) < FIELD_FRAMES {
+            return;
         }
-        let Some(entity) = object.entity() else {
-            continue;
-        };
-        let id = entity.stable_id();
-        if crate::sim::commander_bridge::in_team(sim, id) {
-            continue;
-        }
-        let Some(miner) = sim.miner(id) else {
-            continue;
-        };
-        if !entity.is_harvester(Some(miner)) {
-            continue;
-        }
-        let Some(ty) = interner.object_type(entity.type_ref(), rules) else {
-            continue;
-        };
-        if !ty.harvester || ty.weeder {
-            continue;
-        }
-        let docked = entity.seldom.tether.partner().is_some()
-            || entity
-                .seldom
-                .radio_contacts
-                .slot(0)
-                .and_then(|contact| entities.get(contact))
-                .is_some_and(|contact| contact.category() == EntityCategory::Structure);
-        if docked {
-            continue;
-        }
-        let hot_mission = object.hot().mission();
-        let mission = hot_mission.effective().known();
-        let state = entity.miner_state(Some(miner), hot_mission);
-        let cargo = miner.cargo().len() as i64;
-        let capacity = i64::from(miner.capacity_bales());
-        let cell = (entity.position.rx(), entity.position.ry());
-        let tracked = routes.and_then(|r| r.harvesters.get(&id).copied());
-        let moved = tracked.is_none_or(|t| t.cell != cell);
-        let harvesting = mission == Some(MissionType::Harvest);
-        let in_trips = routes.is_some_and(|r| r.trips.contains_key(&id));
-        if harvesting && state == Some(MinerState::SearchOre) && cargo == 0 && !in_trips {
-            return true;
-        }
-        let rested = tracked
-            .and_then(|t| t.sent)
-            .is_none_or(|sent| frame.saturating_sub(sent) >= REORDER_FRAMES);
-        if rested {
-            let idle_now = match mission {
-                Some(MissionType::Harvest) => match state {
-                    Some(MinerState::WaitNoOre) => true,
-                    Some(MinerState::SearchOre) => !moved,
-                    _ => false,
-                },
-                Some(MissionType::Guard | MissionType::AreaGuard | MissionType::Sleep) | None => {
-                    true
-                }
-                _ => false,
-            };
-            let idle_since = if idle_now {
-                tracked
-                    .and_then(|t| t.idle_since)
-                    .filter(|_| !moved)
-                    .or(Some(frame))
-            } else {
-                None
-            };
-            if cargo < capacity
-                && state != Some(MinerState::WaitNoOre)
-                && idle_since.is_some_and(|since| frame.saturating_sub(since) >= IDLE_FRAMES)
-            {
-                return true;
-            }
-            if harvesting
-                && matches!(state, Some(MinerState::SearchOre | MinerState::Harvest))
-                && cargo > 0
-                && cargo * 2 < capacity
-            {
-                return true;
-            }
-        }
-    }
-    routes.is_some_and(|r| {
-        !r.trips.is_empty()
-            && r.harvesters.keys().any(|&tracked_id| {
-                !entities
-                    .get_with_hot(tracked_id)
-                    .is_some_and(|(_, hot)| !hot.status().in_limbo() && hot.is_alive())
+        army.ore = self
+            .read(sim, rules)
+            .fields
+            .iter()
+            .filter(|field| field.cells.len() >= 6)
+            .map(|field| {
+                let (x0, y0, x1, y1) = field.bounds;
+                (x0 + (x1 - x0) / 2, y0 + (y1 - y0) / 2)
             })
-    })
+            .collect();
+        army.ore_frame = view.frame.max(1);
+    }
+
+    fn read(&self, sim: &Simulation, rules: &RuleSet) -> &CachedFields {
+        self.0.get_or_init(|| {
+            let fields = cluster_fields(read_raw_ore(sim, rules).into_iter());
+            let cell_index = CellFieldGrid::from_fields(&fields);
+            CachedFields { fields, cell_index }
+        })
+    }
 }
 
 /// Every think: note its harvesters lost since the last, and send each that
 /// sets out empty, stood idle `IDLE_FRAMES`, works a spent field or heads for
 /// a field where harvesters were just lost, to the best field for its trip
 /// (module docs). Off unless `HarvesterRoute=`.
-#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn route(
+pub(super) fn route(
     sim: &Simulation,
     rules: &RuleSet,
     view: &View,
     memory: &Memory,
     profiles: &Profiles,
     routes: &mut Routes,
-    raw_ore: &mut Option<(u32, Vec<RawOre>)>,
-    opens: Opens<'_>,
-    groups: &mut Vec<Vec<CommandEnvelope>>,
-    log: &mut Vec<String>,
-) {
-    route_with_ore(
-        sim,
-        rules,
-        view,
-        memory,
-        profiles,
-        routes,
-        RawOreSource::Mutable(raw_ore),
-        opens,
-        groups,
-        log,
-    );
-}
-
-/// Harvester routing accepting either a mutable lazy raw-ore slot (single-house
-/// ticks) or a pre-refreshed read-only slice (parallel multi-house ticks).
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn route_with_ore(
-    sim: &Simulation,
-    rules: &RuleSet,
-    view: &View,
-    memory: &Memory,
-    profiles: &Profiles,
-    routes: &mut Routes,
-    raw_ore: RawOreSource<'_>,
+    raw_ore: &OreScan,
     opens: Opens<'_>,
     groups: &mut Vec<Vec<CommandEnvelope>>,
     log: &mut Vec<String>,
@@ -1238,42 +1096,7 @@ pub(crate) fn route_with_ore(
     if due.is_empty() {
         return;
     }
-    let fog_of_war = sim.session().game_options().fog_of_war;
-    let read =
-        match routes.fields.take() {
-            Some(cached) if frame.saturating_sub(cached.frame) < FIELD_FRAMES => cached,
-            _ => {
-                let owned_local: Vec<RawOre>;
-                let (scan_frame, shared) = match raw_ore {
-                    RawOreSource::Mutable(slot) => match slot {
-                        Some((at, cells)) if frame.saturating_sub(*at) < FIELD_FRAMES => {
-                            (*at, cells.as_slice())
-                        }
-                        _ => {
-                            *slot = Some((frame, read_raw_ore(sim, rules)));
-                            (frame, slot.as_ref().expect("just populated").1.as_slice())
-                        }
-                    },
-                    RawOreSource::Shared(shared_raw_ore) => match shared_raw_ore {
-                        Some((at, cells)) if frame.saturating_sub(at) < FIELD_FRAMES => (at, cells),
-                        _ => {
-                            owned_local = read_raw_ore(sim, rules);
-                            (frame, owned_local.as_slice())
-                        }
-                    },
-                };
-                let fields =
-                    cluster_fields(shared.iter().copied().filter(|entry| {
-                        view.knows_static_cell(entry.cell.cell, memory, fog_of_war)
-                    }));
-                let cell_index = CellFieldGrid::from_fields(&fields);
-                CachedFields {
-                    frame: scan_frame,
-                    fields,
-                    cell_index,
-                }
-            }
-        };
+    let read = raw_ore.read(sim, rules);
     send(
         sim,
         rules,
@@ -1290,7 +1113,6 @@ pub(crate) fn route_with_ore(
         &read.fields,
         &read.cell_index,
     );
-    routes.fields = Some(read);
 }
 
 /// [`route`] for the harvesters `due`, on `fields`.

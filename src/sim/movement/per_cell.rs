@@ -16,12 +16,9 @@ use super::ground_pose::position_world_coord;
 use super::locomotor::MovementLayer;
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
-use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::aircraft::aircraft_may_leave_map;
-use crate::sim::ares_firestorm::FirestormHouses;
-use crate::sim::ares_tunnel::AresTunnels;
 use crate::sim::ares_tunnel::ares_can_enter_tunnel;
 use crate::sim::ares_tunnel::ares_tunnel_type;
 use crate::sim::bridge_state::BridgeRuntimeState;
@@ -39,11 +36,8 @@ use crate::sim::mission::authority::LiveReadyInputProvider;
 use crate::sim::mission::authority::mission_queue_exact;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::foot_range_stop::foot_per_cell_range_stop;
-use crate::sim::movement::infantry_scatter::set_infantry_null_destination;
 use crate::sim::movement::locomotion::power::locomotor_power_off;
 use crate::sim::movement::scatter::scatter_cell_objects;
-use crate::sim::movement::track_path::assign_null_destination;
-use crate::sim::movement::track_path::set_unit_null_destination;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::overlay_grid::OverlayGrid;
@@ -73,9 +67,7 @@ use crate::sim::world::client_world;
 use crate::sim::world::deselect_over_player_shroud;
 use crate::sim::world::each_represented_player_map;
 use crate::sim::world::entity_object_type;
-use crate::sim::world::foot_can_enter;
-use crate::sim::world::gated::DebugTools;
-use crate::sim::world::gated::LifecycleTestEvents;
+
 use crate::sim::world::house_return_cell;
 use crate::sim::world::lifecycle::drop_as_bomb;
 use crate::sim::world::lifecycle::leave_techno_discovery;
@@ -161,6 +153,62 @@ fn foot_is_leaving_map(
             terrain,
         )
     })
+}
+
+/// Infantry and vehicles refresh the footprint first. The border uses
+/// the radius that the footprint just recorded for each viewer.
+fn refresh_arrival_sight(
+    bounds: Option<PlayfieldBounds>,
+    height: Option<i32>,
+    depth: u32,
+    substrate: &mut ObjectSubstrate,
+    map: &crate::sim::world::WorldMap,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    fog: &mut crate::sim::vision::FogState,
+    alliances: &HouseAlliances,
+    houses: &mut Houses,
+    reveal_viewers: &crate::sim::vision::RevealViewers,
+    dirty_cells: &mut DirtyCells,
+    power_states: &mut PowerStates,
+    triggers: &TriggerRuntime,
+    id: u64,
+    rules: &RuleSet,
+    effects: &mut FrameEffects<'_>,
+) {
+    refresh_object_sight(
+        bounds,
+        height,
+        depth,
+        &substrate.occupancy,
+        &mut substrate.entities,
+        &mut substrate.discovery_follow_ups,
+        interner,
+        session,
+        fog,
+        alliances,
+        houses,
+        reveal_viewers,
+        &map.path_grid,
+        map.resolved_terrain.as_ref(),
+        dirty_cells,
+        power_states,
+        triggers,
+        id,
+        rules,
+        0,
+        effects,
+    );
+    refresh_object_sight_border(
+        &substrate.entities,
+        session,
+        fog,
+        houses,
+        reveal_viewers,
+        &map.resolved_terrain,
+        id,
+        UninitContext::new(rules),
+    );
 }
 
 impl Simulation {
@@ -399,28 +447,10 @@ impl Simulation {
             super::ground_pose::object_location(entity, status.on_bridge(), Some(terrain));
         let cell = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain)
             .lookup_world(location.x, location.y);
-        let refused = foot_can_enter(
-            self.playfield_bounds(),
-            self.object_placement_scope_depth(),
-            &self.substrate.occupancy,
-            &self.substrate.raw_cell_occupation,
-            &self.substrate.entities,
-            &self.substrate.slave_managers,
-            &self.interner,
-            &self.terrain_objects,
-            &self.session,
-            &self.debug_tools,
-            &self.fog,
-            &self.house_alliances,
-            &*self.team_script_vm,
-            &self.houses,
-            self.map.resolved_terrain.as_ref(),
-            self.map.overlay_grid.as_ref(),
-            &self.ares_firestorm,
+        let refused = self.entry_reads(rules).foot_can_enter(
             id,
             cell,
             crate::sim::movement::infantry_entry::InfantryEntryArgs::REPAIR,
-            rules,
         ) == Ok(7);
         if !refused
             || status.on_bridge()
@@ -548,36 +578,15 @@ impl Simulation {
         registry: Option<&OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) {
-        // 739ED3..739EE2: +1B8 (41BEA0) samples physical packed XY once,
-        // before MCV/arrival callbacks. This is not the navigation/head cell.
-        let Some((entry_cell, mcv_pending, mut pre_snapshot)) = self
-            .substrate
-            .entities
-            .get_with_hot(id)
-            .map(|(entity, hot)| {
-                let status = hot.status();
-                let entry_cell =
-                    super::foot_path::coord_cell(position_world_coord(&entity.position));
-                let mcv_pending =
-                    !status.is_dying() && entity.seldom.mcv_deploy_pending.is_pending();
-                let survives =
-                    status.is_object_alive() && !status.in_limbo() && !entity.is_falling_down();
-                let mission = hot.mission().effective().known();
-                let has_contact = entity.seldom.radio_contacts.slot(0).is_some();
-                let has_tether = entity.seldom.tether.partner().is_some();
-                let type_ref = entity.type_ref();
-                (
-                    entry_cell,
-                    mcv_pending,
-                    (survives, mission, has_contact, has_tether, type_ref),
-                )
-            })
-        else {
+        // Crushing uses the physical cell from before any arrival callback.
+        let Some((entity, status)) = self.substrate.entities.get_with_status(id) else {
             return;
         };
-        // Unit739EC0 invokes the MCV receiver before normal crush/Foot tail,
-        // for reasons 2 and 0 only (`0x00739EDF..0x00739EEA`).
-        if reason != PerCellReason::During && mcv_pending {
+        let entry_cell = super::foot_path::coord_cell(position_world_coord(&entity.position));
+        if reason != PerCellReason::During
+            && !status.is_dying()
+            && entity.seldom.mcv_deploy_pending.is_pending()
+        {
             crate::sim::mcv_deploy::per_cell_process(
                 &self.substrate.entities,
                 &mut self.substrate.call_follow_ups,
@@ -587,26 +596,14 @@ impl Simulation {
             if !self.substrate.call_follow_ups.is_empty() {
                 self.apply_call_follow_ups(rules, effects);
             }
-            let Some((entity, hot)) = self.substrate.entities.get_with_hot(id) else {
-                return;
-            };
-            let status = hot.status();
-            let survives =
-                status.is_object_alive() && !status.in_limbo() && !entity.is_falling_down();
-            if !survives {
-                return;
-            }
-            pre_snapshot = (
-                survives,
-                hot.mission().effective().known(),
-                entity.seldom.radio_contacts.slot(0).is_some(),
-                entity.seldom.tether.partner().is_some(),
-                entity.type_ref(),
-            );
-        } else if !pre_snapshot.0 {
+        }
+        let Some((entity, status)) = self.substrate.entities.get_with_status(id) else {
+            return;
+        };
+        if !status.is_object_alive() || status.in_limbo() || entity.is_falling_down() {
             return;
         }
-        let (_, mut mission, mut has_contact, mut has_tether, type_ref) = pre_snapshot;
+        let type_ref = entity.type_ref();
         let ares = rules.ares_form();
         let mut pre_sight_mutated = false;
         // 0x0073A31F..0x0073A5EA, before the Ready/Commence below: a tethered
@@ -629,11 +626,7 @@ impl Simulation {
                     }
                     return;
                 }
-                if let Some((entity, hot)) = self.substrate.entities.get_with_hot(id) {
-                    mission = hot.mission().effective().known();
-                    has_contact = entity.seldom.radio_contacts.slot(0).is_some();
-                    has_tether = entity.seldom.tether.partner().is_some();
-                } else {
+                if self.substrate.entities.get(id).is_none() {
                     return;
                 }
             }
@@ -656,17 +649,22 @@ impl Simulation {
                 if !self.substrate.call_follow_ups.is_empty() {
                     self.apply_call_follow_ups(rules, effects);
                     pre_sight_mutated = true;
-                    if let Some((entity, hot)) = self.substrate.entities.get_with_hot(id) {
-                        mission = hot.mission().effective().known();
-                        has_contact = entity.seldom.radio_contacts.slot(0).is_some();
-                        has_tether = entity.seldom.tether.partner().is_some();
-                    } else {
-                        return;
-                    }
                 }
             }
-            //739F7D..73A234: Eaten consumes the unit before docking, boarding
-            //and the Foot sight/mission tail.
+            // Either callback can change the mission or release a contact.
+            let contacts = |entities: &EntityStore| {
+                let (slot, unit) = entities.get_in_hot_slot(id)?;
+                Some((
+                    entities.mission_at(slot).effective().known(),
+                    unit.seldom.radio_contacts.slot(0).is_some(),
+                    unit.seldom.tether.partner().is_some(),
+                ))
+            };
+            let Some((mut mission, mut has_contact, mut has_tether)) =
+                contacts(&self.substrate.entities)
+            else {
+                return;
+            };
             if mission == Some(MissionType::Eaten)
                 && self.foot_per_cell_eaten(id, rules, registry, effects)
             {
@@ -684,17 +682,11 @@ impl Simulation {
                 if self.unit_dock_now(id, rules, registry, effects) {
                     return;
                 }
-                if let Some((entity, hot)) = self.substrate.entities.get_with_hot(id) {
-                    mission = hot.mission().effective().known();
-                    has_contact = entity.seldom.radio_contacts.slot(0).is_some();
-                    has_tether = entity.seldom.tether.partner().is_some();
-                } else {
+                let Some(current) = contacts(&self.substrate.entities) else {
                     return;
-                }
+                };
+                (mission, has_contact, has_tether) = current;
             }
-            // Unit73A5EA..73A7CF attaches at PerCell2, before clearance,
-            // sight, Ready and Foot's tail. Drive4B20CD..4B2115 retires its
-            // track before this callback.
             if mission == Some(MissionType::Enter)
                 && has_contact
                 && let Some(transport) = unit_per_cell_transport(
@@ -732,38 +724,24 @@ impl Simulation {
         if reason == PerCellReason::Arrival
             && (!pre_sight_mutated || per_cell_owner_alive(&self.substrate.entities, id))
         {
-            refresh_object_sight(
+            refresh_arrival_sight(
                 self.playfield_bounds(),
                 self.playfield_size_height(),
                 self.object_placement_scope_depth(),
-                &self.substrate.occupancy,
-                &mut self.substrate.entities,
-                &mut self.substrate.discovery_follow_ups,
+                &mut self.substrate,
+                &self.map,
                 &self.interner,
                 &self.session,
                 &mut self.fog,
                 &self.house_alliances,
                 &mut self.houses,
                 &self.reveal_viewers,
-                &self.map.path_grid,
-                self.map.resolved_terrain.as_ref(),
                 &mut self.dirty_cells,
                 &mut self.power_states,
                 &self.trigger_runtime,
                 id,
                 rules,
-                0,
                 effects,
-            );
-            refresh_object_sight_border(
-                &self.substrate.entities,
-                &self.session,
-                &mut self.fog,
-                &self.houses,
-                &self.reveal_viewers,
-                &self.map.resolved_terrain,
-                id,
-                UninitContext::new(rules),
             );
         }
         // Unit PerCell2 739EC0: after MCV retry, +6D1==0 admits
@@ -774,37 +752,25 @@ impl Simulation {
         // repeat the object AI prefix. mission_host_promote retains its
         // documented unavailable locomotor/height fallback for other inputs.
         if reason == PerCellReason::Arrival {
-            let post_sight = self.substrate.entities.get_with_hot(id).map(|(unit, hot)| {
-                let queued = hot.mission().queued() != MissionId::NONE;
-                let has_contact = unit.seldom.radio_contacts.slot(0).is_some();
-                let stopped = super::motion_query::is_moving(unit) == Some(false);
-                let is_miner = self
-                    .interner
-                    .object_type(unit.type_ref(), rules)
-                    .is_some_and(|object| object.harvester || object.weeder);
-                (queued, has_contact, stopped, is_miner)
-            });
-            let (mut post_mutated, mut has_contact, mut stopped, is_miner) = match post_sight {
-                Some((queued, has_contact, stopped, is_miner)) => {
-                    let mut mutated = false;
-                    if queued
-                        && !self
-                            .substrate
-                            .miners
-                            .get(id)
-                            .is_some_and(|miner| miner.unload_active())
-                    {
-                        self.mission_host_promote(id, self.session.binary_frame(), rules);
-                        mutated = true;
-                    }
-                    (mutated, has_contact, stopped, is_miner)
-                }
-                None => (true, false, false, false),
-            };
-            // Firestorm 2.0 UnitClass::Per_Cell_Process 0x651890..0x651975 runs
-            // the ice chain after its promotion: a heavy unit cracks or breaks
-            // the ice it arrives on (docs/en/ts-ice.md).
-            // Test composite: `Simulation::unit_arrival_ice`.
+            let is_miner = self
+                .substrate
+                .entities
+                .get(id)
+                .and_then(|unit| self.interner.object_type(unit.type_ref(), rules))
+                .is_some_and(|object| object.harvester || object.weeder);
+            if self
+                .substrate
+                .entities
+                .mission(id)
+                .is_some_and(|m| m.queued() != MissionId::NONE)
+                && !self
+                    .substrate
+                    .miners
+                    .get(id)
+                    .is_some_and(|miner| miner.unload_active())
+            {
+                self.mission_host_promote(id, self.session.binary_frame(), rules);
+            }
             if self
                 .map
                 .resolved_terrain
@@ -822,7 +788,6 @@ impl Simulation {
                     rules,
                 )
             {
-                post_mutated = true;
                 self.apply_call_follow_ups(rules, effects);
                 if ice.broke() {
                     crate::sim::world::begin_ice_sinking(
@@ -834,13 +799,13 @@ impl Simulation {
                 }
                 self.finish_explosion_ice(ice, rules, registry);
             }
-            if post_mutated && let Some(unit) = self.substrate.entities.get(id) {
-                has_contact = unit.seldom.radio_contacts.slot(0).is_some();
-                stopped = super::motion_query::is_moving(unit) == Some(false);
-            }
-            // 0x0073ACD7..0x0073ADC4: a harvester (or weeder) off Enter/Unload
-            // drops a refinery (weeder) contact at every track end.
-            if is_miner && has_contact {
+            if is_miner
+                && self
+                    .substrate
+                    .entities
+                    .get(id)
+                    .is_some_and(|unit| unit.seldom.radio_contacts.slot(0).is_some())
+            {
                 crate::sim::miner::per_cell_release_dock_contact(
                     &mut self.substrate,
                     &self.interner,
@@ -854,15 +819,12 @@ impl Simulation {
                     rules,
                     id,
                 );
-                stopped = self
-                    .substrate
-                    .entities
-                    .get(id)
-                    .is_some_and(|unit| super::motion_query::is_moving(unit) == Some(false));
             }
-            // `0x0073AE1B..0x0073AFD3`: a stopped unit its own cell refuses
-            // scatters on Enter; otherwise it blows itself up and returns before
-            // the crush and the Foot body.
+            let stopped = self
+                .substrate
+                .entities
+                .get(id)
+                .is_some_and(|unit| super::motion_query::is_moving(unit) == Some(false));
             if stopped && self.unit_per_cell_own_cell_refusal(id, rules, registry, effects) {
                 return;
             }
@@ -1858,20 +1820,7 @@ impl Simulation {
             //P2 human GAPILE output observes the original nested25/3 release,
             //with all three RNG streams unchanged by this transaction.
             if reason == PerCellReason::Arrival && has_tether {
-                crate::sim::radio::transmit_object_message_to_contact(
-                    &mut self.substrate,
-                    &self.interner,
-                    &self.house_alliances,
-                    &self.houses,
-                    &self.ares_tunnels,
-                    &self.terrain_objects,
-                    self.map.resolved_terrain.as_ref(),
-                    self.session.binary_frame(),
-                    &mut self.lifecycle_test_events,
-                    id,
-                    RadioMessage::RequestClearance,
-                    rules,
-                );
+                self.transmit_object_message_to_contact(id, RadioMessage::RequestClearance, rules);
                 // 0x0051A812..0x0051A84A: a type with two or more
                 // VoiceComment sounds plays the second at the arrival's
                 // Location (PlayAt7509E0, no owner gate or draw).
@@ -1927,38 +1876,24 @@ impl Simulation {
             if reason == PerCellReason::Arrival
                 && per_cell_owner_alive(&self.substrate.entities, id)
             {
-                refresh_object_sight(
+                refresh_arrival_sight(
                     self.playfield_bounds(),
                     self.playfield_size_height(),
                     self.object_placement_scope_depth(),
-                    &self.substrate.occupancy,
-                    &mut self.substrate.entities,
-                    &mut self.substrate.discovery_follow_ups,
+                    &mut self.substrate,
+                    &self.map,
                     &self.interner,
                     &self.session,
                     &mut self.fog,
                     &self.house_alliances,
                     &mut self.houses,
                     &self.reveal_viewers,
-                    &self.map.path_grid,
-                    self.map.resolved_terrain.as_ref(),
                     &mut self.dirty_cells,
                     &mut self.power_states,
                     &self.trigger_runtime,
                     id,
                     rules,
-                    0,
                     effects,
-                );
-                refresh_object_sight_border(
-                    &self.substrate.entities,
-                    &self.session,
-                    &mut self.fog,
-                    &self.houses,
-                    &self.reveal_viewers,
-                    &self.map.resolved_terrain,
-                    id,
-                    UninitContext::new(rules),
                 );
             }
             let mut alive_for_foot = true;
@@ -2298,33 +2233,7 @@ impl Simulation {
         registry: Option<&OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) -> Result<Option<bool>, FrameAdvanceError> {
-        assign_null_destination(
-            self.playfield_bounds(),
-            self.playfield_size_height(),
-            self.object_placement_scope_depth(),
-            &mut self.substrate,
-            &mut self.interner,
-            &self.terrain_objects,
-            &self.session,
-            &self.debug_tools,
-            &mut self.scenario_rng,
-            &self.fog,
-            &self.house_alliances,
-            &mut self.lifecycle_test_events,
-            &mut self.sound_events,
-            &*self.team_script_vm,
-            &self.houses,
-            self.map.zone_grid.as_ref(),
-            &self.map.path_grid,
-            &self.map.resolved_terrain,
-            &self.map.shared_cell_dummy,
-            self.map.overlay_grid.as_ref(),
-            &self.ares_firestorm,
-            &self.ares_tunnels,
-            &self.trigger_runtime,
-            id,
-            rules,
-        );
+        self.assign_null_destination(id, rules);
         self.apply_call_follow_ups(rules, effects);
         if let Some((entity, mut hot)) = self.substrate.entities.hot_slot_mut(id) {
             crate::sim::mission::authority::queue_entity_mission_deferred(
@@ -2530,33 +2439,7 @@ impl Simulation {
         registry: Option<&OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) {
-        assign_null_destination(
-            self.playfield_bounds(),
-            self.playfield_size_height(),
-            self.object_placement_scope_depth(),
-            &mut self.substrate,
-            &mut self.interner,
-            &self.terrain_objects,
-            &self.session,
-            &self.debug_tools,
-            &mut self.scenario_rng,
-            &self.fog,
-            &self.house_alliances,
-            &mut self.lifecycle_test_events,
-            &mut self.sound_events,
-            &*self.team_script_vm,
-            &self.houses,
-            self.map.zone_grid.as_ref(),
-            &self.map.path_grid,
-            &self.map.resolved_terrain,
-            &self.map.shared_cell_dummy,
-            self.map.overlay_grid.as_ref(),
-            &self.ares_firestorm,
-            &self.ares_tunnels,
-            &self.trigger_runtime,
-            id,
-            rules,
-        );
+        self.assign_null_destination(id, rules);
         self.apply_call_follow_ups(rules, effects);
         if let Some((entity, mut hot)) = self.substrate.entities.hot_slot_mut(id) {
             crate::sim::mission::authority::queue_entity_mission_deferred(
@@ -2769,24 +2652,13 @@ impl Simulation {
         if ares && self.ares_foot_tiberium_damage(id, rules, registry, effects) {
             return;
         }
-        let Some((slot, entity)) = self.substrate.entities.get_in_hot_slot(id) else {
-            return;
-        };
-        let category = entity.category();
-        let old_neighbor = entity.navigation.neighbor_state().cell();
-        let cur_cell = (entity.position.rx(), entity.position.ry());
-        let has_sensors = self
-            .interner
-            .object_type(entity.type_ref(), rules)
-            .is_some_and(|object| object.sensors_sight > 0);
-        let mut fully_cloaked = entity.cloak().is_some_and(|c| c.is_fully_cloaked());
-        let mut has_attack_target = self
+        if self
             .substrate
             .entities
-            .movement_columns()
-            .has_attack_target(slot);
-        let mut sensor_mutated = false;
-        if has_sensors {
+            .get(id)
+            .and_then(|unit| self.interner.object_type(unit.type_ref(), rules))
+            .is_some_and(|ty| ty.sensors_sight > 0)
+        {
             refresh_unit_sensor_at_per_cell(
                 &self.substrate.occupancy,
                 &mut self.substrate.entities,
@@ -2802,22 +2674,21 @@ impl Simulation {
             );
             if !self.substrate.call_follow_ups.is_empty() {
                 self.apply_call_follow_ups(rules, &mut FrameEffects::default());
-                sensor_mutated = true;
             }
         }
-        //4D8657..4D868D compares the two coarse threat buckets and migrates
-        //the cached contribution BEFORE4D870E replaces retained Foot+55C.
-        let threat_bucket_changed = sensor_mutated
-            || (old_neighbor != (0, 0)
-                && category != EntityCategory::Structure
-                && (ares
-                    || !(0..512).contains(&old_neighbor.0)
-                    || !(0..512).contains(&old_neighbor.1)
-                    || cur_cell.0 >= 512
-                    || cur_cell.1 >= 512
-                    || (old_neighbor.0 >> 2) != ((cur_cell.0 as i16) >> 2)
-                    || (old_neighbor.1 >> 2) != ((cur_cell.1 as i16) >> 2)));
-        if threat_bucket_changed {
+        // Read after any sensor callbacks. The threat grid owns the bucket
+        // arithmetic and must see the previous cell before it changes.
+        let Some((slot, actor)) = self.substrate.entities.get_in_hot_slot(id) else {
+            return;
+        };
+        let fully_cloaked = actor.cloak().is_some_and(|cloak| cloak.is_fully_cloaked());
+        let mut has_attack_target = self
+            .substrate
+            .entities
+            .attack_target_at(slot)
+            .target()
+            .is_some();
+        if let Some(step) = crate::sim::cell_neighbors::CellStep::of(actor) {
             spatial_threat_at_per_cell(
                 self.playfield_bounds(),
                 self.playfield_size_height(),
@@ -2827,27 +2698,15 @@ impl Simulation {
                 &mut self.houses,
                 self.map.resolved_terrain.as_ref(),
                 id,
+                step,
                 rules,
             );
-        }
-        if sensor_mutated || old_neighbor != (0, 0) {
-            Self::foot_neighbors_at_per_cell(
-                &mut self.substrate,
+            step.commit(
+                &mut self.substrate.entities,
                 &self.map.resolved_terrain,
                 &mut self.map.overlay_grid,
                 id,
             );
-        }
-        if sensor_mutated {
-            let Some((slot, entity)) = self.substrate.entities.get_in_hot_slot(id) else {
-                return;
-            };
-            fully_cloaked = entity.cloak().is_some_and(|c| c.is_fully_cloaked());
-            has_attack_target = self
-                .substrate
-                .entities
-                .movement_columns()
-                .has_attack_target(slot);
         }
         if fully_cloaked {
             crate::sim::world::techno_ai_cloak::uncloak_on_sensor_neighbour_after_cell_entry(
@@ -2864,34 +2723,33 @@ impl Simulation {
             has_attack_target = self.substrate.entities.attack_target_of(id).is_some();
         }
         if has_attack_target {
-            per_cell_range_stop(
-                self.playfield_bounds(),
-                self.playfield_size_height(),
-                self.object_placement_scope_depth(),
-                &mut self.substrate,
-                &mut self.interner,
+            if foot_per_cell_range_stop(
+                &self.substrate.occupancy,
+                &self.substrate.entities,
+                &self.interner,
                 &self.terrain_objects,
-                &self.session,
-                &self.debug_tools,
-                &mut self.scenario_rng,
-                &self.fog,
                 &self.house_alliances,
-                &mut self.lifecycle_test_events,
-                &mut self.sound_events,
-                &*self.team_script_vm,
-                &self.houses,
-                self.map.zone_grid.as_ref(),
-                &self.map.path_grid,
-                &self.map.resolved_terrain,
-                &self.map.shared_cell_dummy,
+                self.map.resolved_terrain.as_ref(),
                 self.map.overlay_grid.as_ref(),
-                &self.ares_firestorm,
-                &self.ares_tunnels,
-                &self.trigger_runtime,
+                self.session.binary_frame(),
                 id,
                 rules,
                 registry,
-            );
+            ) {
+                // Aircraft skip the class setter. Even when infantry refuse
+                // the stop, discard the next step and keep the path suffix.
+                if self.substrate.entities.get(id).is_some_and(|actor| {
+                    matches!(
+                        actor.category(),
+                        EntityCategory::Unit | EntityCategory::Infantry
+                    )
+                }) {
+                    self.assign_null_destination(id, rules);
+                }
+                if let Some(actor) = self.substrate.entities.get_mut(id) {
+                    actor.navigation.path_replay_mut().clear_live_head();
+                }
+            }
             if !self.substrate.call_follow_ups.is_empty() {
                 self.apply_call_follow_ups(rules, effects);
             }
@@ -2902,26 +2760,16 @@ impl Simulation {
         );
         // Foot4D8D31..4D8D53: a Foot whose structural deck disappeared
         // takes the same DropAsBomb as BlowUpBridge's deck traversal.
-        let Some((post_slot, entity)) = self.substrate.entities.get_in_hot_slot(id) else {
+        let Some((entity, status)) = self.substrate.entities.get_with_status(id) else {
             return;
         };
-        let post_status = self.substrate.entities.status_at(post_slot);
-        let deck_gone = post_status.on_bridge()
+        let deck_gone = status.on_bridge()
             && self.map.resolved_terrain.as_ref().is_some_and(|terrain| {
                 let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
                 let at = position_world_coord(&entity.position);
                 cells.flags(cells.lookup_world(at.x, at.y)) & 0x100 == 0
             });
-        let (
-            alive,
-            category,
-            coord_cell_xy,
-            cell,
-            is_selected,
-            has_temporal,
-            fully_cloaked,
-            in_playfield,
-        ) = if deck_gone {
+        let (entity, status) = if deck_gone {
             drop_as_bomb(
                 self.playfield_bounds(),
                 self.object_placement_scope_depth(),
@@ -2941,40 +2789,22 @@ impl Simulation {
                 id,
                 crate::sim::world::UninitContext::new(rules).with_effects(effects),
             );
-            let Some((slot, entity)) = self.substrate.entities.get_in_hot_slot(id) else {
+            let Some(current) = self.substrate.entities.get_with_status(id) else {
                 return;
             };
-            let status = self.substrate.entities.status_at(slot);
-            (
-                status.is_object_alive(),
-                entity.category(),
-                super::foot_path::coord_cell(position_world_coord(&entity.position)),
-                (entity.position.rx(), entity.position.ry()),
-                entity.seldom.selection.is_selected(),
-                entity.temporal_is_stored(),
-                entity.cloak().is_some_and(|c| c.state() == 2),
-                status.in_playfield(),
-            )
+            current
         } else {
-            (
-                post_status.is_object_alive(),
-                entity.category(),
-                super::foot_path::coord_cell(position_world_coord(&entity.position)),
-                (entity.position.rx(), entity.position.ry()),
-                entity.seldom.selection.is_selected(),
-                entity.temporal_is_stored(),
-                entity.cloak().is_some_and(|c| c.state() == 2),
-                post_status.in_playfield(),
-            )
+            (entity, status)
         };
-        // Foot4D8D59: an object that died in the Foot body skips the whole
-        // Techno tail.
-        if !alive {
+        if !status.is_object_alive() {
             return;
         }
-        // Retail Foot4D8D67..4D8DA4: physical packed Cell, mode1 Map
-        // lookup, virtual IsLeavingMap, then the shared UnInit owner.
-        // Partial worlds without a configured Map cannot admit an exit.
+        let category = entity.category();
+        let coord_cell_xy = super::foot_path::coord_cell(position_world_coord(&entity.position));
+        let cell = (entity.position.rx(), entity.position.ry());
+        let is_selected = entity.seldom.selection.is_selected();
+        let has_temporal = entity.temporal_is_stored();
+        let fully_cloaked = entity.cloak().is_some_and(|c| c.is_fully_cloaked());
         if let Some(bounds) = self.playfield_bounds()
             && !crate::sim::cell_rect::cell_is_in_playfield_height_aware(
                 (i32::from(coord_cell_xy.0), i32::from(coord_cell_xy.1)),
@@ -3042,7 +2872,7 @@ impl Simulation {
                 &mut self.houses,
                 &mut self.power_states,
                 id,
-                rules.ares_form(),
+                rules.refreshes_temporal_factories(),
             );
         }
         //6F50FA calls the existing cloak/sensor owner before Tag34: its
@@ -3065,9 +2895,8 @@ impl Simulation {
         }
         //6F5100..6F5115: attached Tag, actor=this, zero cell/source. This
         //follows earlier cell/line callbacks and precedes playfield promotion.
-        let mut tag34_ran = false;
-        if self.trigger_runtime.object_event_listened(id, 34) {
-            tag34_ran = true;
+        let tag34_ran = self.trigger_runtime.object_event_listened(id, 34);
+        if tag34_ran {
             self.dispatch_object_tag_event(
                 id,
                 34,
@@ -3076,7 +2905,7 @@ impl Simulation {
                 UninitContext::new(rules).with_effects(effects),
             );
         }
-        if !in_playfield || tag34_ran {
+        if !status.in_playfield() || tag34_ran {
             promote_entity_playfield_membership_after_move(
                 self.playfield_bounds(),
                 &mut self.substrate.entities,
@@ -3098,7 +2927,7 @@ impl Simulation {
             cell,
             UninitContext::new(rules).with_effects(effects),
         );
-        if reason == PerCellReason::Arrival && rules.general.vein_attack.is_some() {
+        if rules.general.vein_attack.is_some() {
             let mut vein_world = crate::sim::veinhole::VeinWorld {
                 placement_scope_depth: self.object_placement_scope.depth(),
                 substrate: &mut self.substrate,
@@ -3176,128 +3005,6 @@ fn discover_on_open_ground_after_cell_entry(
                 0,
             );
         }
-    }
-}
-
-/// The range stop (`0x004D882F..0x004D896E`): the class
-/// `Set_Destination(NULL, 1)` (vt `+0x480`), then `+0x5E0 = -1`, which
-/// runs even when the class refuses. See
-/// tools/spatial_oracle/walk_percell_stop.{py,json,meta.json}.
-///
-/// A Unit takes it from its locomotor's PerCell, a Jumpjet from its
-/// descent; every infantryman takes Infantry `0x0051AA40`, a Rocketeer
-/// touching down in range included.
-fn per_cell_range_stop(
-    playfield_bounds: Option<PlayfieldBounds>,
-    playfield_size_height: Option<i32>,
-    object_placement_scope_depth: u32,
-    substrate: &mut ObjectSubstrate,
-    interner: &mut StringInterner,
-    terrain_objects: &TerrainObjectStore,
-    session: &ScenarioSession,
-    debug_tools: &DebugTools,
-    rng: &mut SimRng,
-    fog: &crate::sim::vision::FogState,
-    alliances: &HouseAlliances,
-    lifecycle_test_events: &mut LifecycleTestEvents,
-    sounds: &mut FrameChannel<SimSoundEvent>,
-    teams: &dyn TeamRoster,
-    houses: &Houses,
-    zone_grid: Option<&ZoneGrid>,
-    path_grid_slot: &Option<std::sync::Arc<PathGrid>>,
-    resolved_terrain: &Option<ResolvedTerrainGrid>,
-    shared_cell_dummy: &SharedCellDummy,
-    overlays: Option<&OverlayGrid>,
-    ares_firestorm: &FirestormHouses,
-    ares_tunnels: &AresTunnels,
-    triggers: &TriggerRuntime,
-    id: u64,
-    rules: &RuleSet,
-    registry: Option<&OverlayTypeRegistry>,
-) {
-    let Some(category) = substrate.entities.get(id).map(|entity| entity.category()) else {
-        return;
-    };
-    if !foot_per_cell_range_stop(
-        &substrate.occupancy,
-        &substrate.entities,
-        &*interner,
-        terrain_objects,
-        alliances,
-        resolved_terrain.as_ref(),
-        overlays,
-        session.binary_frame(),
-        id,
-        rules,
-        registry,
-    ) {
-        return;
-    }
-    match category {
-        EntityCategory::Unit => {
-            set_unit_null_destination(
-                playfield_bounds,
-                playfield_size_height,
-                object_placement_scope_depth,
-                substrate,
-                interner,
-                terrain_objects,
-                session,
-                debug_tools,
-                rng,
-                fog,
-                alliances,
-                lifecycle_test_events,
-                sounds,
-                teams,
-                houses,
-                zone_grid,
-                path_grid_slot,
-                resolved_terrain,
-                shared_cell_dummy,
-                overlays,
-                ares_firestorm,
-                ares_tunnels,
-                triggers,
-                id,
-                rules,
-            );
-        }
-        EntityCategory::Infantry => {
-            // With no head and no destination left, the next Walk
-            // Process takes its idle tail.
-            set_infantry_null_destination(
-                playfield_bounds,
-                playfield_size_height,
-                object_placement_scope_depth,
-                &mut *substrate,
-                &mut *interner,
-                terrain_objects,
-                session,
-                debug_tools,
-                &mut *rng,
-                fog,
-                alliances,
-                &mut *lifecycle_test_events,
-                &mut *sounds,
-                teams,
-                houses,
-                zone_grid,
-                path_grid_slot,
-                resolved_terrain,
-                shared_cell_dummy,
-                overlays,
-                ares_firestorm,
-                triggers,
-                id,
-                rules,
-            );
-        }
-        _ => {}
-    }
-    if let Some(entity) = substrate.entities.get_mut(id) {
-        // Keep the backing suffix/cursor/reference; this is one DWORD.
-        entity.navigation.path_replay_mut().clear_live_head();
     }
 }
 

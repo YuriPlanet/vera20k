@@ -159,13 +159,7 @@ pub(crate) fn observe_fire_visit(world: &Simulation, id: u64, phase: &str) {
     FIRE_VISIT_TRACE.with_borrow_mut(|trace| {
         if let Some(observations) = trace {
             let actor = world.substrate.entities.get(id).cloned();
-            let mission = world.substrate.entities.mission(id).map(|mut mission| {
-                let owed = world.substrate.entities.owed_visits(id);
-                if owed != 0 {
-                    mission.add_owed_ai_visits(owed);
-                }
-                mission
-            });
+            let mission = world.substrate.entities.mission(id);
             observations.push(serde_json::json!({
                 "phase": phase,
                 "id": id,
@@ -779,7 +773,6 @@ pub fn emit_projectile_detonations(
                 rules,
                 overlay_registry,
                 detonations,
-                Vec::new(),
                 out,
                 &mut Vec::new(),
             )

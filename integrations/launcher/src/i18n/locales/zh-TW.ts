@@ -266,6 +266,9 @@ export const ZH_TW_LOCALE: ExtraLocaleBundle = {
     },
     countries: {
       Random: '隨機',
+      RandomAllies: '隨機盟軍',
+      RandomSoviets: '隨機蘇軍',
+      RandomSideUnavailable: '所選陣營沒有可用的國家。請選擇其他國家。',
       America: '美國',
       Korea: '韓國',
       France: '法國',
@@ -457,6 +460,8 @@ export const ZH_TW_LOCALE: ExtraLocaleBundle = {
       playersVsAi: '玩家對 AI',
       aiTeamsN: (n) => `AI 分成 ${n} 隊`,
       freeForAll: '自由混戰',
+      westEast: '西對東',
+      northSouth: '北對南',
       fillEasyAi: '以簡單 AI 填滿',
       fillNormalAi: '以普通 AI 填滿',
       fillHardAi: '以冷酷 AI 填滿',
@@ -475,6 +480,8 @@ export const ZH_TW_LOCALE: ExtraLocaleBundle = {
         fewAi: (n) => `至少需要 ${n} 名 AI`,
         noFreeTeam: '可用隊伍不足',
         modeNeedsTeams: '此模式必須分隊',
+        mapStartsNeeded: '每位玩家需要獨立的出生點',
+        startsAligned: '出生點在此方向上重疊',
       },
     },
     maps: {

@@ -274,6 +274,7 @@ pub(crate) fn building_hit_response(
 pub(crate) fn building_hit_retaliation(
     occupancy: &OccupancyGrid,
     entities: &mut EntityStore,
+    spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     bombs: &crate::sim::bomb::BombList,
     call_follow_ups: &mut CallFollowUps,
     voxel_anims: &VoxelAnimStore,
@@ -327,6 +328,7 @@ pub(crate) fn building_hit_retaliation(
             can_fire_at(
                 occupancy,
                 &*entities,
+                &*spawn_managers,
                 bombs,
                 voxel_anims,
                 interner,

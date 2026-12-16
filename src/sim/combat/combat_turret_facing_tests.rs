@@ -151,6 +151,7 @@ fn retail_ifv_retargets_its_turret_during_an_unfinished_turn() {
         super::fire_error_world::FireSubject {
             occupancy: &sim.substrate.occupancy,
             entities: &sim.substrate.entities,
+            spawn_managers: &sim.substrate.spawn_managers,
             bombs: &sim.bombs,
             voxel_anims: &sim.substrate.voxel_anims,
             interner: &sim.interner,
@@ -752,9 +753,7 @@ fn turret_cadence_matches_the_original() {
             );
             crate::sim::world::unit_post::apply_unit_facing(
                 &mut sim.substrate.entities,
-                &[crate::sim::combat::UnitFacingUpdate::from_facing_update(
-                    1, update,
-                )],
+                &[update],
                 &rules,
                 &sim.interner,
                 frame,

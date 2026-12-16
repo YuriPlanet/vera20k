@@ -430,14 +430,6 @@ pub(super) fn dim_color(color: [u8; 4], factor: f32) -> [u8; 4] {
     ]
 }
 
-/// Resolve a gamemd foundation name into minimap footprint dimensions.
-pub(super) fn parse_foundation_size(
-    foundation: &crate::rules::foundation::Foundation,
-) -> (u32, u32) {
-    let (w, h) = foundation.dimensions();
-    (u32::from(w), u32::from(h))
-}
-
 /// Check if an entity should be visible on the minimap (test helper).
 #[cfg(any(test, feature = "test-support"))]
 pub fn minimap_entity_visible(

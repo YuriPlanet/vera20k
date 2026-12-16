@@ -613,21 +613,12 @@ fn advance_ordinary_mover(
 
 /// Derived movement inputs that survive across object turns.
 ///
-/// The base contains retained wall/Foot bytes and derived terrain occupation.
-/// Terrain edits rebuild under their epoch. Foot writes replay the owner's
-/// bounded cell-delta journal; after a wall edit, or when the reader fell
-/// behind the journal, the retained bytes' difference from the copy the plane
-/// last took applies instead (the counts wrap, so the sum is exact either
-/// way). The entity touch log maintains building contributions (and, in
-/// fixtures without an overlay grid, mobiles).
+/// Terrain edits rebuild the fixed counts. The entity touch log updates
+/// building contributions and, in fixtures with no overlays, mobile ones.
+/// The overlay grid supplies the live wall and movement counts at query time.
 /// Debug checks compare against a fresh sum. No cache data is saved or hashed.
 #[derive(Clone, Default)]
 pub struct MovementPassCache {
-    blocker: BlockerPlaneCache,
-}
-
-#[derive(Clone, Default)]
-struct BlockerPlaneCache {
     entry: Option<BlockerPlaneEntry>,
     /// How often the plane was rebuilt from the whole map and every entity.
     #[cfg(any(test, feature = "test-support"))]
@@ -635,16 +626,10 @@ struct BlockerPlaneCache {
 }
 
 #[derive(Clone)]
-
 struct BlockerPlaneEntry {
     key: BlockerPlaneKey,
     plane: crate::sim::pathfinding::BlockerNeighborCounts,
     sources: BTreeMap<u64, bump_crush::BlockerPlaneSource>,
-    /// The overlay grid's retained wall/Foot bytes as `plane` holds them,
-    /// with the Foot journal revision and wall epoch they are current at.
-    retained: Vec<u8>,
-    foot_revision: u64,
-    wall_epoch: u64,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -665,36 +650,44 @@ impl MovementPassCache {
     /// Read the plane after `blocker_plane` brought it current. Splitting the
     /// refresh from this borrow lets the live Foot query read the Simulation
     /// without cloning the plane or owning a second admission cache.
-    pub(crate) fn current_blocker_plane(&self) -> &crate::sim::pathfinding::BlockerNeighborCounts {
-        &self
-            .blocker
+    pub(crate) fn current_blocker_plane<'a>(
+        &'a self,
+        overlays: Option<&'a crate::sim::overlay_grid::OverlayGrid>,
+    ) -> crate::sim::pathfinding::BlockerView<'a> {
+        let entry = self
             .entry
             .as_ref()
-            .expect("blocker plane refreshed before search")
-            .plane
+            .expect("blocker plane refreshed before search");
+        debug_assert_eq!(overlays.is_some(), entry.key.retained_foot);
+        entry.plane.view(overlays.map(|grid| {
+            assert_eq!(
+                (grid.width(), grid.height()),
+                (entry.key.width, entry.key.height)
+            );
+            grid.retained_neighbor_counts()
+        }))
     }
 
     /// How often the blocker plane was rebuilt from the whole map and every
     /// entity.
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn blocker_plane_world_rebuilds(&self) -> usize {
-        self.blocker.world_rebuilds
+        self.world_rebuilds
     }
 
     /// The kept plane brought current through the touch log. The synchronous
     /// Foot path request reads it between its Mark(0) and Mark(1), so the
     /// requester's own removal is included without a whole-world rebuild.
-    pub(crate) fn blocker_plane(
-        &mut self,
+    pub(crate) fn blocker_plane<'a>(
+        &'a mut self,
         entities: &mut EntityStore,
         grid: &PathGrid,
         resolved_terrain: Option<&ResolvedTerrainGrid>,
         terrain_objects: &crate::sim::terrain_object::TerrainObjectStore,
-        overlay_grid: Option<&crate::sim::overlay_grid::OverlayGrid>,
+        overlay_grid: Option<&'a crate::sim::overlay_grid::OverlayGrid>,
         interner: &crate::sim::intern::StringInterner,
         rules: &crate::rules::ruleset::RuleSet,
-    ) -> &crate::sim::pathfinding::BlockerNeighborCounts {
-        let blocker = &mut self.blocker;
+    ) -> crate::sim::pathfinding::BlockerView<'a> {
         let key = BlockerPlaneKey {
             terrain_epoch: resolved_terrain.map(ResolvedTerrainGrid::mutation_epoch),
             terrain_membership_epoch: terrain_objects.membership_epoch(),
@@ -713,31 +706,12 @@ impl MovementPassCache {
         // another key rebuilds, so a narrowed log is read only by a plane
         // that retains them.
         entities.narrow_touched(TouchReader::BlockerPlane, retained_foot);
-        match blocker
+        match self
             .entry
             .as_mut()
             .filter(|entry| entry.key == key && touched.is_some())
         {
             Some(entry) => {
-                if let Some(grid) = overlay_grid {
-                    let journal = (entry.wall_epoch == grid.blocker_plane_epoch())
-                        .then(|| grid.foot_neighbor_changes_since(entry.foot_revision))
-                        .flatten();
-                    match journal {
-                        Some(changes) => {
-                            for (index, delta) in changes {
-                                entry.plane.apply_retained_delta(index, delta);
-                                entry.retained[index] = entry.retained[index].wrapping_add(delta);
-                            }
-                        }
-                        None => entry.plane.apply_retained_difference(
-                            &mut entry.retained,
-                            grid.retained_neighbor_counts(),
-                        ),
-                    }
-                    entry.foot_revision = grid.foot_neighbor_revision();
-                    entry.wall_epoch = grid.blocker_plane_epoch();
-                }
                 for id in touched.into_iter().flatten() {
                     // With the retained Foot bytes only a building is a
                     // source (`blocker_plane_source`), and a stored object's
@@ -783,7 +757,7 @@ impl MovementPassCache {
                     grid.height(),
                     resolved_terrain,
                     terrain_objects,
-                    overlay_grid,
+                    None,
                 );
                 let mut sources = BTreeMap::new();
                 for (entity, status) in entities.values_with_status() {
@@ -799,29 +773,21 @@ impl MovementPassCache {
                         sources.insert(entity.stable_id(), source);
                     }
                 }
-                blocker.entry = Some(BlockerPlaneEntry {
+                self.entry = Some(BlockerPlaneEntry {
                     key,
                     plane,
                     sources,
-                    retained: overlay_grid
-                        .map_or_else(Vec::new, |grid| grid.retained_neighbor_counts().to_vec()),
-                    foot_revision: overlay_grid.map_or(0, |grid| grid.foot_neighbor_revision()),
-                    wall_epoch: overlay_grid.map_or(0, |grid| grid.blocker_plane_epoch()),
                 });
                 #[cfg(any(test, feature = "test-support"))]
                 {
-                    blocker.world_rebuilds += 1;
+                    self.world_rebuilds += 1;
                 }
             }
         }
-        let plane = &blocker
-            .entry
-            .as_ref()
-            .expect("plane was just ensured")
-            .plane;
+        let plane = self.current_blocker_plane(overlay_grid);
         debug_assert!(
             !crate::sim::touch_log::live_read_check_enabled()
-                || *plane
+                || plane.snapshot()
                     == bump_crush::build_blocker_neighbor_counts_with_overlays(
                         entities,
                         grid.width(),
@@ -1121,7 +1087,7 @@ mod pass_cache_tests {
     use crate::sim::occupancy::CellListInsertion;
 
     #[test]
-    fn retained_foot_changes_replay_without_world_rebuild_or_position_reconstruction() {
+    fn retained_foot_changes_are_visible_without_rebuilding_or_replaying_positions() {
         let grid = PathGrid::new(5, 5);
         let terrain = ResolvedTerrainGrid::from_cells(
             5,
@@ -1189,9 +1155,7 @@ mod pass_cache_tests {
         assert_eq!(current.count_at(1, 1), 0);
         assert_eq!(current.count_at(4, 1), 1);
         assert_eq!(cache.blocker_plane_world_rebuilds(), 1);
-        // A dormant reader can miss the bounded journal; the retained bytes'
-        // difference must recover the authoritative wrapping bytes, not
-        // inferred occupancy, without reading the whole world.
+        // Many writes between searches still respect retained byte wrap.
         for _ in 0..260 {
             overlays.adjust_foot_neighbor_source(Some(&terrain), (3, 2), false);
             overlays.adjust_foot_neighbor_source(Some(&terrain), (2, 2), true);
@@ -1215,8 +1179,8 @@ mod pass_cache_tests {
                 Some(&overlays),
                 &interner,
                 crate::rules::ruleset::RuleSet::empty_for_test()
-            ),
-            &expected
+            ).snapshot(),
+            expected
         );
         assert_eq!(cache.blocker_plane_world_rebuilds(), 1);
     }
@@ -1256,7 +1220,7 @@ mod pass_cache_tests {
                 &interner,
                 crate::rules::ruleset::RuleSet::empty_for_test(),
             )
-            .clone();
+            .snapshot();
         assert_eq!(
             before.count_at(1, 1),
             1,
@@ -1273,7 +1237,7 @@ mod pass_cache_tests {
                 &interner,
                 crate::rules::ruleset::RuleSet::empty_for_test(),
             )
-            .clone();
+            .snapshot();
         assert_eq!(again, before);
 
         // Death sequence: the object stays on the grid.
@@ -1292,7 +1256,7 @@ mod pass_cache_tests {
                 &interner,
                 crate::rules::ruleset::RuleSet::empty_for_test(),
             )
-            .clone();
+            .snapshot();
         assert_eq!(
             after.count_at(1, 1),
             0,
@@ -1308,8 +1272,7 @@ mod pass_cache_tests {
 
     /// A grid that retains its wall plane, as every production grid does, is
     /// read for that plane only: an ore write moves the grid's general epoch
-    /// and must not rebuild the blocker plane; a wall-plane write reaches it
-    /// as the retained bytes' difference, without reading the whole world.
+    /// and leaves the fixed plane intact. Wall edits are visible directly.
     #[test]
     fn ore_writes_do_not_rebuild_the_kept_blocker_plane() {
         let grid = PathGrid::new(5, 5);
@@ -1329,7 +1292,7 @@ mod pass_cache_tests {
                     &interner,
                     crate::rules::ruleset::RuleSet::empty_for_test(),
                 )
-                .clone()
+                .snapshot()
         };
         let before = plane(&mut cache, &overlays);
         let epoch = overlays.mutation_epoch();
@@ -1434,7 +1397,7 @@ Foundation=2x2
                         &interner,
                         &rules,
                     )
-                    .clone();
+                    .snapshot();
                 let built = bump_crush::build_blocker_neighbor_counts_with_overlays(
                     &entities,
                     12,

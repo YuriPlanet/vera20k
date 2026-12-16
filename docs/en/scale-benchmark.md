@@ -1,7 +1,8 @@
 # The scale benchmark
 
-VERA20k is meant to run 20,000 units and 30 players. This is the one battle
-that claim is measured on, how it is timed, and what the numbers are.
+The 30-house benchmark measures simulation and client frames separately.
+The default map tests 20,000 units. The larger map tests 70,000 units
+with either a mixed roster or 29 Adaptive VERA AI opponents.
 
 ```sh
 export RA2_DIR="/path/to/Yuri's Revenge"
@@ -12,7 +13,48 @@ python -m tools.scale_bench hashes     # equal state hashes across thread counts
 python -m tools.scale_bench sim --pools 4   # only the four-thread tick
 ```
 
-## The battle
+## The 70,000-unit battle
+
+Add `--70k` for the larger 30-house map. Each house starts with 2,700
+reinforcements in squads of ten. Both rosters use the same map, seed,
+patrol lanes and replacement triggers.
+
+```sh
+python -m tools.scale_bench sim --70k
+python -m tools.scale_bench sim --70k --adaptive
+python -m tools.scale_bench hashes --70k --ticks 3000
+python -m tools.scale_bench hashes --70k --adaptive --ticks 3000
+python -m tools.scale_bench client --70k
+```
+
+The mixed roster cycles Hard, Normal and Easy. With `--adaptive`, the human
+seat faces 29 Adaptive VERA AI opponents. The benchmark checks the profile
+and controller loaded by each computer house. A separate audit checks
+every measured tick for at least 70,000 live mobile units across 30 houses.
+It counts units whose positions changed, units with a target and projectiles
+in flight. Both rosters report house strategy updates and team creation
+checks. A check can finish without creating a team. The mixed roster
+uses team AI, so it has no commander turns. For Adaptive, the audit
+counts the commanders that made decisions, their total turns and the
+least active commander's turns. Its final state must match the timed
+runs for that roster.
+
+Compare the two rosters separately. Each standard run measures frames
+301 through 3,000. For the 70,000-unit target, all three full-pool means
+must be below 20 ms. The spread is the difference between the highest
+and lowest means divided by the lowest. Check that it stays within 5%,
+then compare the four-thread means and the 99th percentiles for both
+pools. Use the same map, rules, build profile and machine throughout.
+The hashes must agree across runs and worker counts on a given build.
+Route or AI changes can legitimately change a later build's decisions.
+
+The client runs each camera in a fresh match with the same starting
+locations. The busy view faces the fighting at (123, 423). The quieter
+view faces the home base at (83, 458). Both report the interval between
+pictures at the 99th percentile as well as draw, service and tick costs.
+The client accepts `--adaptive` too.
+
+## The default battle
 
 The battle is a map, so the benchmark and the game play the same thing.
 `python -m tools.scale_map target/scale/battle30.map --size 250 --starts 30 --battle`
@@ -86,7 +128,7 @@ report gives the median and the spread of the runs, and the benchmark fails
 when the runs of a figure differ by more than 5%. Every run of the battle must
 end in the same state hash, whatever the thread count.
 
-## Numbers
+## Historical results for the default battle
 
 Measured on an Apple M4 Mac mini (4 performance and 6 efficiency cores, 16 GB).
 
@@ -125,26 +167,33 @@ four-thread tick and the client frame each at most half their baseline.
 Where the engine differs from gamemd to reach these numbers, the difference is
 recorded beside its code as a sim-scale deviation (AGENTS.md) and listed here.
 
-- **Path searches in jams**
-  ([path_batch.rs](../../src/sim/movement/path_batch.rs)). When eight or more
-  blocked units ask in one frame for a way round every moving friendly, a
-  search stops at 4,096 expansions, where the original searches on, and its
-  unit waits BlockagePathDelay frames again, as a newly blocked unit does,
-  looking for a way through the traffic meanwhile. Blocked units' searches
-  also get a smaller budget each frame: 16,384 expansions for the ways round
-  and 32,768 for the ways through, instead of 65,527 each. In the battle's
-  busiest part this halves a frame's search work, and jammed units find
-  their way a little later.
-- **Patrol scans spread over their period**
-  ([actions.rs](../../src/sim/team_script_vm/actions.rs),
-  `team_action_patrol_waypoint`). A patrolling team's leader looks for a
-  target once every `[AI] PatrolScan=` (14 frames with the retail rules), as
-  in the original, but each team on its own frame of that period, its id
-  modulo the period, where the original has every team look on the same
-  frame. A team so turns on a threat up to 13 frames sooner or later, and,
-  as it looks on its first own turn from that frame (below), up to 16 later.
-  With a modded `PatrolScan=` of fewer than four frames a team looks on every
-  own turn, once every four frames.
+- **Path requests in traffic**
+  ([path_batch.rs](../../src/sim/movement/path_batch.rs)). The scheduler
+  selects each frame’s searches before workers begin. Three round-robin
+  queues serve up to 20 urgent detours, 44 ordinary detours and 232 fresh
+  routes. They allow 2,048, 4,096 and 8,192 expansions per search. A fresh
+  Move Together leader with a follower gets 16,384. A request that misses
+  its turn keeps its urgency or interrupted step, including across a save.
+- **Large battles** can stagger repeated orders starting at 32,768 objects
+  in skirmishes with Corridor A*. Campaigns, active external modules and
+  extension rules keep their own timings. Once 4,096 detours are waiting,
+  the search limits fall to a quarter except for fresh formation leaders.
+  A stationary unit waiting for a route may notice an opening or a new
+  passive target up to 23 ticks later. A route answer, new order,
+  damage or target wakes it. Units moving together keep checking their file.
+  A busy patrol with a standing order and at least 8,192 teams on the map
+  uses a minimum positive scan period of 48 frames. Membership changes and
+  attacks can still interrupt the patrol. VERA commanders share
+  a map survey every 15 frames when there are at least 12 houses.
+  Commanders on a 30-frame cycle can wait up to 14 extra frames once
+  to join one of the two groups, then keep the configured interval.
+- **Patrol timing**
+  ([team_ai.rs](../../src/sim/team_script_vm/team_ai.rs)). Patrols
+  divide their target scans across the period set by `[AI] PatrolScan=`
+  (14 frames with the retail rules). The team id picks a frame and the
+  leader looks on its next turn, at most three frames later. In smaller
+  battles, a positive period below four frames means every team turn.
+  The large-battle minimum above applies to repeated patrols in crowds.
 - **Patrol scans answered side by side**
   ([scan_batch.rs](../../src/sim/world/techno_ai/scan_batch.rs)). The scans of
   the leaders due in a frame are made side by side as the team step begins,

@@ -49,7 +49,6 @@ use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::movement::burrowing::live_cell_allows_burrowing;
 use crate::sim::movement::foot_coordinate::foot_should_be_on_bridge;
-use crate::sim::movement::foot_mark::foot_mark_put;
 use crate::sim::movement::foot_mark::foot_mark_remove;
 use crate::sim::movement::foot_path::estimate_zone_cost_in_query;
 use crate::sim::movement::ground_pose::foot_set_location_marked;
@@ -82,7 +81,7 @@ use crate::sim::world::WorldMap;
 use crate::sim::world::deselect_over_player_shroud;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::map_size_diamond;
-use crate::sim::world::mover_can_enter;
+
 use crate::sim::world::receive_own_health_c4;
 use crate::sim::world::reveal_uncached_object_sight;
 use crate::sim::world::world_orders::house_is_human_player;
@@ -1144,35 +1143,19 @@ impl Simulation {
             z: depth,
         };
         let cell = (location.x / 256, location.y / 256);
-        let blocked = mover_can_enter(
-            self.playfield_bounds(),
-            self.object_placement_scope_depth(),
-            &self.substrate.occupancy,
-            &self.substrate.raw_cell_occupation,
-            &self.substrate.entities,
-            &self.substrate.slave_managers,
-            &self.interner,
-            &self.terrain_objects,
-            &self.session,
-            &self.debug_tools,
-            &self.fog,
-            &self.house_alliances,
-            &*self.team_script_vm,
-            &self.houses,
-            self.map.resolved_terrain.as_ref(),
-            self.map.overlay_grid.as_ref(),
-            &self.ares_firestorm,
-            id,
-            (cell.0 as i16, cell.1 as i16),
-            crate::sim::movement::infantry_entry::InfantryEntryArgs {
-                direction: -1,
-                height: -1,
-                previous_cell: None,
-            },
-            crate::sim::movement::infantry_entry::EntryQueryMode::CheckLocomotor,
-            rules,
-        )
-        .is_ok_and(|code| code != 0);
+        let blocked = self
+            .entry_reads(rules)
+            .mover_can_enter(
+                id,
+                (cell.0 as i16, cell.1 as i16),
+                crate::sim::movement::infantry_entry::InfantryEntryArgs {
+                    direction: -1,
+                    height: -1,
+                    previous_cell: None,
+                },
+                crate::sim::movement::infantry_entry::EntryQueryMode::CheckLocomotor,
+            )
+            .is_ok_and(|code| code != 0);
         let in_playfield = crate::sim::cell_rect::cell_is_in_playfield_leptons(
             (location.x, location.y, location.z),
             self.playfield_bounds(),
@@ -1284,26 +1267,7 @@ impl Simulation {
                 );
             }
             tunnel_set_state(&mut self.substrate.entities, id, TunnelState::PreDigOut);
-            foot_mark_put(
-                self.playfield_bounds(),
-                self.object_placement_scope_depth(),
-                &mut self.substrate,
-                &self.interner,
-                &self.session,
-                &self.fog,
-                &mut self.lifecycle_test_events,
-                &mut self.houses,
-                &mut self.map.zone_grid,
-                &mut self.map.path_grid,
-                &self.map.structure_navigation_cells,
-                &mut self.map.resolved_terrain,
-                &mut self.map.overlay_grid,
-                &mut self.power_states,
-                &self.trigger_runtime,
-                id,
-                rules,
-                registry,
-            );
+            self.foot_mark_put(id, rules, registry);
         }
         tunnel_set_location(
             self.playfield_bounds(),

@@ -88,7 +88,6 @@ use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::infantry_action::DO_PARADROP;
-use crate::sim::movement::infantry_action::infantry_do_action;
 use crate::sim::movement::infantry_entry::InfantryEntryArgs;
 use crate::sim::movement::parachute_descent::attach_parachute_anim;
 use crate::sim::movement::parachute_descent::begin_parachute_descent;
@@ -107,7 +106,6 @@ use crate::sim::world::CallFollowUp;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::WorldMap;
-use crate::sim::world::foot_can_enter;
 use crate::sim::world::gated::DebugTools;
 use crate::sim::world::lifecycle::ObjectPlacementScope;
 use crate::sim::world::owner_is_human;
@@ -347,7 +345,7 @@ fn drop_passenger(
     if let Some(cell) = cell {
         #[cfg(any(test, feature = "test-support"))]
         observe(Observed::CanEnter(passenger, ammo));
-        match foot_can_enter(
+        match crate::sim::world::entry_reads(
             playfield_bounds,
             object_placement_scope.depth(),
             &substrate.occupancy,
@@ -365,11 +363,10 @@ fn drop_passenger(
             map.resolved_terrain.as_ref(),
             map.overlay_grid.as_ref(),
             ares_firestorm,
-            passenger,
-            cell,
-            InfantryEntryArgs::REPAIR,
             rules,
-        ) {
+        )
+        .foot_can_enter(passenger, cell, InfantryEntryArgs::REPAIR)
+        {
             Ok(0) => {}
             Ok(_) => return Err(DepartureFailure::Placement),
             Err(cause) => {
@@ -524,34 +521,7 @@ pub(crate) fn spawn_parachuted(
     }
     #[cfg(any(test, feature = "test-support"))]
     observe(Observed::DoAction(passenger, DO_PARADROP, true));
-    let answer = infantry_do_action(
-        sim.playfield_bounds(),
-        sim.playfield_size_height(),
-        sim.object_placement_scope_depth(),
-        &mut sim.substrate,
-        &mut sim.interner,
-        &sim.terrain_objects,
-        &sim.session,
-        &sim.debug_tools,
-        &mut sim.scenario_rng,
-        &sim.fog,
-        &sim.house_alliances,
-        &mut sim.lifecycle_test_events,
-        &mut sim.sound_events,
-        &*sim.team_script_vm,
-        &sim.houses,
-        sim.map.zone_grid.as_ref(),
-        &sim.map.path_grid,
-        &sim.map.resolved_terrain,
-        &sim.map.shared_cell_dummy,
-        sim.map.overlay_grid.as_ref(),
-        &sim.ares_firestorm,
-        &sim.trigger_runtime,
-        passenger,
-        DO_PARADROP,
-        true,
-        rules,
-    );
+    let answer = sim.infantry_do_action(passenger, DO_PARADROP, true, rules);
     sim.apply_call_follow_ups(rules, effects);
     if let Err(cause) = answer {
         log::debug!("paradrop passenger {passenger} Do_Action: {cause}");

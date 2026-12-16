@@ -553,6 +553,7 @@ export interface SkirmishSeat {
   id: string;
   name: string;
   isAi: boolean;
+  /** Country index, Random (-1), Random Allies (-2), or Random Soviets (-3). */
   sideIndex: number;
   colorIndex: number;
   team: number;

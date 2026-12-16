@@ -1430,7 +1430,7 @@ impl Simulation {
                 // removes matching teams, releasing rather than killing members.
                 let type_id = self
                     .interner
-                    .intern(&self.trigger_runtime.definitions.team_types[team]);
+                    .intern(&self.trigger_runtime.tables().team_types[team]);
                 self.destroy_teams_of_type(type_id, rules);
             }
             104 => {
@@ -1440,7 +1440,7 @@ impl Simulation {
                 if let Some(DefinitionReference::Team(team)) = reference {
                     let team_id = self
                         .interner
-                        .intern(&self.trigger_runtime.definitions.team_types[team]);
+                        .intern(&self.trigger_runtime.tables().team_types[team]);
                     self.flash_teams_of_type(team_id, value.unwrap_or(0));
                 }
             }
@@ -1450,7 +1450,7 @@ impl Simulation {
                 };
                 let team_id = self
                     .interner
-                    .intern(&self.trigger_runtime.definitions.team_types[team]);
+                    .intern(&self.trigger_runtime.tables().team_types[team]);
                 if action.kind == 4 {
                     return self.trigger_create_team(team_id, rules).is_some();
                 }
@@ -2146,7 +2146,7 @@ impl Simulation {
                         {
                             match action.kind {
                                 ACTION_ENABLE_TRIGGER => {
-                                    if self.trigger_runtime.definitions.trigger_types[target]
+                                    if self.trigger_runtime.tables().trigger_types[target]
                                         .admits_difficulty(difficulty)
                                     {
                                         self.trigger_runtime.triggers[live]
@@ -2351,7 +2351,7 @@ impl Simulation {
                 // No matching live Team leaves the previous bubble unchanged;
                 // an absent Type or an empty first Team instead clears it.
                 let actor = if let Some(DefinitionReference::Team(index)) = reference {
-                    let name = &self.trigger_runtime.definitions.team_types[index];
+                    let name = &self.trigger_runtime.tables().team_types[index];
                     let Some(team_type) = self.interner.get(name) else {
                         return false;
                     };

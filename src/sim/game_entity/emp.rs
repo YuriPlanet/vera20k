@@ -870,7 +870,7 @@ mod receiver {
                 &mut self.houses,
                 &mut self.power_states,
                 target,
-                rules.ares_form(),
+                rules.refreshes_temporal_factories(),
             );
             if self
                 .substrate
@@ -1733,38 +1733,9 @@ mod receiver {
                 .or_default();
             power.set_total_output_for_test(100);
             power.set_total_drain_for_test(75);
-            let slot = crate::sim::building_art::set_building_anim_slot(
-                sim.object_placement_scope_depth(),
-                &mut sim.substrate,
-                &mut sim.interner,
-                &sim.building_upgrade_art_names,
-                &mut sim.terrain_objects,
-                &sim.ore_growth_config,
-                &mut sim.ore_growth_state,
-                &sim.session,
-                &mut sim.scenario_rng,
-                &mut sim.native_unique_ids,
-                &mut sim.fog,
-                &mut sim.lifecycle_test_events,
-                &mut sim.sound_events,
-                &mut sim.projectiles,
-                &mut sim.waves,
-                &mut sim.expiry_listeners,
-                &mut sim.map.resolved_terrain,
-                &sim.map.shared_cell_dummy,
-                &mut sim.map.overlay_grid,
-                &mut sim.map.smudge_grid,
-                &mut sim.dirty_cells,
-                &sim.power_states,
-                &mut sim.alpha_shapes,
-                target,
-                3,
-                false,
-                false,
-                0,
-                &rules,
-            )
-            .unwrap();
+            let slot = sim
+                .set_building_anim_slot(target, 3, false, false, 0, &rules)
+                .unwrap();
             sim.visit_building_operational_for_test(
                 target,
                 &rules,
@@ -2702,6 +2673,7 @@ mod receiver {
             assert_state(&sim, 0);
             assert!(!crate::sim::world::techno_player_controllable(
                 &sim.substrate.entities,
+                &sim.substrate.spawn_managers,
                 &sim.interner,
                 &sim.session,
                 &sim.houses,
@@ -2766,6 +2738,7 @@ mod receiver {
             assert_state(&sim, 2);
             assert!(crate::sim::world::techno_player_controllable(
                 &sim.substrate.entities,
+                &sim.substrate.spawn_managers,
                 &sim.interner,
                 &sim.session,
                 &sim.houses,
@@ -2950,11 +2923,7 @@ mod receiver {
                 ],
             );
             manager.set_update_timer_for_test(CdTimer::started(90, 30));
-            sim.substrate
-                .entities
-                .get_mut(spawner)
-                .unwrap()
-                .install_spawn_manager(Box::new(manager));
+            sim.substrate.spawn_managers.install(spawner, manager);
             let wh = rules.warhead("EMPWH").unwrap();
             assert_eq!(
                 sim.deliver_ares_emp(
@@ -2969,13 +2938,7 @@ mod receiver {
             assert!(destroyed(&sim.substrate.entities, rocket));
             assert!(!destroyed(&sim.substrate.entities, child));
             let timer = |sim: &Simulation| {
-                let manager = sim
-                    .substrate
-                    .entities
-                    .get(spawner)
-                    .unwrap()
-                    .spawn_manager()
-                    .unwrap();
+                let manager = sim.substrate.spawn_manager(spawner).unwrap();
                 let update = manager.update_timer();
                 (update.start_frame(), update.duration())
             };

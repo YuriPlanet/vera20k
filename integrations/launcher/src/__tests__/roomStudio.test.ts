@@ -612,6 +612,7 @@ describe('Online Room Studio & protocol parity', () => {
 
     // Quick Team Preset: Players vs AI
     const roomTeamMenu = document.querySelector<HTMLSelectElement>('#room-team-menu')!;
+    expect(roomTeamMenu.querySelector('option[value="west-east"], option[value="north-south"]')).toBeNull();
     roomTeamMenu.value = 'players-vs-ai';
     roomTeamMenu.dispatchEvent(new Event('change'));
     expect(app.state.activeRoom.seats.filter((s) => !s.isAi).every((s) => s.team === 0)).toBe(true);
