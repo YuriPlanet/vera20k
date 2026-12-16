@@ -1002,6 +1002,34 @@ impl RuleSet {
             .allows_ai_attack_friendlies(self.kratos())
     }
 
+    /// Kratos `[CombatDamage] AllowUnitAsBaseNormal=`: whether ordinary
+    /// non-building units may lend base space. False without Kratos.
+    #[inline]
+    pub fn allows_unit_as_base_normal(&self) -> bool {
+        self.kratos_base_normal.allows_unit(self.kratos())
+    }
+
+    /// Kratos `[CombatDamage] AllowJumpjetAsBaseNormal=`: whether jumpjet
+    /// units may lend base space even while moving. False without Kratos.
+    #[inline]
+    pub fn allows_jumpjet_as_base_normal(&self) -> bool {
+        self.kratos_base_normal.allows_jumpjet(self.kratos())
+    }
+
+    /// Kratos `[CombatDamage] AllowStandAsBaseNormal=`: whether Kratos Stand
+    /// objects may lend base space. False without Kratos.
+    #[inline]
+    pub fn allows_stand_as_base_normal(&self) -> bool {
+        self.kratos_base_normal.allows_stand(self.kratos())
+    }
+
+    /// Whether the Kratos mobile-base scans can produce providers at all.
+    #[inline]
+    pub fn has_mobile_base_normal(&self) -> bool {
+        self.kratos_base_normal
+            .allows_mobile_build_area(self.kratos())
+    }
+
     /// Whether NPatch plays in this game: its Rules layers or map hold a key
     /// of an NPatch piece that runs in every build
     /// (`rules::npatch_switch`). Sim and presentation read this one answer.

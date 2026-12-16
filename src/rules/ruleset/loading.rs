@@ -2081,7 +2081,11 @@ impl RuleSet {
             .section("CombatDamage")
             .map(crate::rules::kratos_ai_attack_friendlies::KratosAiAttackFriendlies::read)
             .unwrap_or_default();
-        let kratos_debris = crate::rules::kratos_debris::KratosDebrisRules::read(ini);
+let kratos_debris = crate::rules::kratos_debris::KratosDebrisRules::read(ini);
+        let kratos_base_normal = ini
+            .section("CombatDamage")
+            .map(crate::rules::kratos_base_normal::KratosBaseNormal::read)
+            .unwrap_or_default();
 
         // [CombatDamage] IonCannonWarhead, C4Warhead and CrushWarhead: the
         // ordered Process owner's, published by from_processed_rules.
@@ -2382,6 +2386,7 @@ impl RuleSet {
             combat_damage,
             kratos_ai_attack_friendlies,
             kratos_debris,
+            kratos_base_normal,
             bridge_warheads,
             mind_control,
             missile_spawn,
