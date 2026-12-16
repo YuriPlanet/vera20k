@@ -194,6 +194,9 @@ Phobos funktioniert eigenständig und zusammen mit [Ares](ares.md) und
 - [Waffenkampf-Schlüssel](phobos-weapon-keys.md) (`ROF.RandomDelay`-Bereich, `DiskLaser.Radius`, `Bolt.Disable1..3`/`Bolt.Arcs` und `AmbientDamage.Warhead`/`AmbientDamage.IgnoreTarget`)
 - [Sprengkopf-Blitzregeln und Kampflicht](phobos-warhead-combat-light.md) (`[AudioVisual]` und pro Sprengkopf `CombatLightDetailLevel`/`CombatLightDetailLevel.CheckColored`, dazu `CombatLightChance` und `CLIsBlack`)
 - [FireOnce-Reset, Ladegeschwindigkeit des Ladeturms und Auswurf von Flugzeugpassagieren](phobos-fireonce-charge-kick.md) (`FireOnce.ResetSequence`, `ChargeTurret.Delays` und `KickOutPassengers` mit `[General] AircraftWeapon.KickOutPassengers`)
+- [Verzögerte automatische Angriffe auf ferngesteuerte Einheiten](phobos-mind-control-threat-delay.md) (`[General]` und pro Warhead `MindControl.ThreatDelay`)
+- [Nonprovocative-Warheads](phobos-nonprovocative-warheads.md) (`[Warhead] Nonprovocative`)
+- [Berserk auf Verbündete](phobos-allow-berzerk-on-allies.md) (`[CombatDamage] AllowBerzerkOnAllies`)
 
 <a id="reference-only"></a>
 ## Nur zur Referenz

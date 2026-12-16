@@ -881,6 +881,10 @@ struct ScanContext<'a> {
     /// The world GetFireError reads for Evaluate_Candidate's probe
     /// (`0x006F7CE8`) and the scan's other world reads ([`ScanWorld`]).
     fire_world: Option<ScanWorld<'a>>,
+    /// Frame and alliances for the Phobos mind-control threat gate
+    /// (`0x6F88BF`). Kept separate from `fire_world` so callers with a
+    /// world-less scan (`Harvester.CanGuardArea.RequireTarget`) still run it.
+    threat_gate: Option<ThreatGateContext<'a>>,
     /// The scanner's selection-ladder facts (`attacker_facts`), read once.
     scanner_facts: AttackerFacts,
     /// Scenario+0 bit `0x800` while the scan runs: campaign's retained map
@@ -913,6 +917,13 @@ struct ScanContext<'a> {
     /// [`crate::sim::combat::threat_range::object_threat_range`]. Zero for
     /// every scan that cannot ask it.
     area_threat_range: i32,
+}
+
+/// Frame and alliance context for the Phobos mind-control threat gate.
+#[derive(Clone, Copy)]
+pub(crate) struct ThreatGateContext<'a> {
+    pub(crate) frame: i32,
+    pub(crate) alliances: &'a HouseAlliances,
 }
 
 /// The world GetFireError reads for Evaluate_Candidate's probe
@@ -1674,6 +1685,7 @@ pub(crate) fn greatest_threat(
     los: crate::sim::combat::line_of_fire::LineOfFireInputs<'_>,
     fire_world: Option<ScanWorld<'_>>,
     scan_coord: Option<[i32; 3]>,
+    threat_gate: Option<ThreatGateContext<'_>>,
 ) -> ThreatScanOutcome {
     // The scan runs on a live scanner: its one caller,
     // `combat_targeting::greatest_threat_for_entity`, resolves it first.
@@ -1958,7 +1970,13 @@ pub(crate) fn greatest_threat(
     let asker_allies = los
         .alliances
         .map(|alliances| alliances.asker_allies(interner, attacker.owner));
-    let frame = fire_world.map_or(0, |world| world.binary_frame() as i32);
+    let threat_gate = threat_gate.or_else(|| {
+        fire_world.map(|world| ThreatGateContext {
+            frame: world.binary_frame() as i32,
+            alliances: world.alliances,
+        })
+    });
+    let frame = threat_gate.map_or(0, |gate| gate.frame);
     let scanner_as_target_base = techno_target_facts(
         scanner,
         scanner_status,
@@ -2012,6 +2030,7 @@ pub(crate) fn greatest_threat(
                 .is_some_and(|state| state.is_psycho()),
         controller_house,
         fire_world,
+        threat_gate,
         scanner_facts: facts,
         fixed_weapon,
         slot_weapons,
@@ -2547,6 +2566,23 @@ fn phobos_greatest_threat(
             }
         }
         if !zone_admits(ctx, candidate, candidate_status.on_bridge(), scanner_zone, weapon_index) {
+            continue;
+        }
+        // Phobos `Mission_Attack`'s own scan picks its target without the
+        // native `CanAutoTargetObject` path, so the `0x6F88BF` mind-control
+        // threat-delay gate is applied here before the score can pick it.
+        if let Some(gate) = ctx.threat_gate
+            && super::combat_targeting::mind_control_threat_blocked(
+                ctx.entities,
+                ctx.interner,
+                Some(gate.alliances),
+                ctx.rules,
+                ctx.scanner.owner(),
+                ctx.berserk,
+                candidate,
+                gate.frame,
+            )
+        {
             continue;
         }
         let score = match order {
@@ -4805,6 +4841,23 @@ fn evaluate_candidate(
             },
         )?
     };
+    // Phobos hook `0x6F88BF` (`TechnoClass_CanAutoTargetObject_AttackMindControlledDelay`):
+    // after the quarry terms and before ThreatAvoidance's RNG roll, so a
+    // refused candidate does not consume avoidance randomness.
+    if let Some(gate) = ctx.threat_gate
+        && super::combat_targeting::mind_control_threat_blocked(
+            ctx.entities,
+            ctx.interner,
+            Some(gate.alliances),
+            ctx.rules,
+            ctx.scanner.owner(),
+            ctx.berserk,
+            candidate,
+            gate.frame,
+        )
+    {
+        return None;
+    }
     let score = if ctx.scanner_supress {
         threat_avoidance(
             ctx,

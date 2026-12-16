@@ -3313,6 +3313,10 @@ pub(super) fn evaluate_foot_area_guard(
             Default::default(),
             None,
             None,
+            Some(crate::sim::combat::greatest_threat::ThreatGateContext {
+                frame: sim.session.binary_frame() as i32,
+                alliances: &sim.house_alliances,
+            }),
         );
         // The scan's Scenario draws and scanner writes commit as every other
         // passive scan's do before the branch reads its pick.

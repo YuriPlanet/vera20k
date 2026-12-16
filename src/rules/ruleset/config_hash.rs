@@ -2692,6 +2692,44 @@ impl RuleSet {
                 b"phobos-firing-anim-update-v1".hash(&mut hasher);
                 self.phobos_globals.firing_anim_update.hash(&mut hasher);
             }
+            if self.phobos() && self.phobos_globals.allow_berzerk_on_allies {
+                // `AllowBerzerkOnAllies` changes whether an allied Psychedelic
+                // target enters berserk, so it gets its own set-key block and
+                // keeps the old digest while off.
+                b"phobos-allow-berzerk-on-allies-v1".hash(&mut hasher);
+            }
+            if self.phobos() {
+                // Nonprovocative suppresses alerts, AI defense and retaliation
+                // for a hit; keep it in the rules digest like the other
+                // Phobos warhead behavior keys.
+                let warheads = Self::by_upper_id(
+                    self.warhead_entries()
+                        .filter(|(_, warhead)| warhead.nonprovocative())
+                        .map(|(id, _)| (id, ())),
+                );
+                if !warheads.is_empty() {
+                    b"phobos-warhead-nonprovocative-v1".hash(&mut hasher);
+                    warheads.hash(&mut hasher);
+                }
+                if self.mind_control.mind_control_threat_delay != 0 {
+                    // `[General] MindControl.ThreatDelay=`: a set-key block so
+                    // the default (0) leaves the existing digest unchanged.
+                    b"phobos-mind-control-threat-delay-v1".hash(&mut hasher);
+                    self.mind_control
+                        .mind_control_threat_delay
+                        .hash(&mut hasher);
+                }
+                let threat_delays =
+                    Self::by_upper_id(self.warhead_entries().filter_map(|(name, warhead)| {
+                        warhead
+                            .mind_control_threat_delay()
+                            .map(|delay| (name, delay))
+                    }));
+                if !threat_delays.is_empty() {
+                    b"phobos-warhead-mind-control-threat-delay-v1".hash(&mut hasher);
+                    threat_delays.hash(&mut hasher);
+                }
+            }
             let trigger_warheads = Self::by_upper_id(
                 self.warhead_entries()
                     .filter(|(_, warhead)| {

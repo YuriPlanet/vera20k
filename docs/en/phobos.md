@@ -190,6 +190,9 @@ Online players agree on it through `settings.phobos` and the agreed INI
 - [Warhead flash rules and combat lights](phobos-warhead-combat-light.md) (`[AudioVisual]` and per-warhead `CombatLightDetailLevel`/`CombatLightDetailLevel.CheckColored`, plus `CombatLightChance` and `CLIsBlack`)
 - [Custom electric bolts](phobos-electric-bolt.md) (`Bolt.Disable1/2/3`, `Bolt.Arcs`, `Bolt.Duration`, `Bolt.FollowFLH`, and `EBoltZAdjust`/`EBoltZAdjust.ClampInitialDepthForBuilding` globally and per weapon)
 - [FireOnce reset, charge turret delays and aircraft passenger kick-out](phobos-fireonce-charge-kick.md) (`FireOnce.ResetSequence`, `ChargeTurret.Delays` and `KickOutPassengers` with `[General] AircraftWeapon.KickOutPassengers`)
+- [Delayed automatic attacks on mind-controlled units](phobos-mind-control-threat-delay.md) (`[General]` and per-warhead `MindControl.ThreatDelay`)
+- [Nonprovocative warheads](phobos-nonprovocative-warheads.md) (`[Warhead] Nonprovocative`)
+- [Berserk on allies](phobos-allow-berzerk-on-allies.md) (`[CombatDamage] AllowBerzerkOnAllies`)
 
 ## Reference only
 

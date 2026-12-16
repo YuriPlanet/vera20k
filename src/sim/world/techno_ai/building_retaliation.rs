@@ -168,6 +168,7 @@ impl Simulation {
         source: Option<u64>,
         result: DamageState,
         malicious: bool,
+        notify: bool,
         rules: &RuleSet,
         effects: &mut FrameEffects<'_>,
     ) -> Option<UnderAttackEvent> {
@@ -187,6 +188,7 @@ impl Simulation {
             source,
             result,
             malicious,
+            notify,
             rules,
             effects,
         )
@@ -222,6 +224,7 @@ pub(crate) fn building_hit_response(
     source: Option<u64>,
     result: DamageState,
     malicious: bool,
+    notify: bool,
     rules: &RuleSet,
     effects: &mut FrameEffects<'_>,
 ) -> Option<UnderAttackEvent> {
@@ -236,7 +239,7 @@ pub(crate) fn building_hit_response(
     // the foundation centre; `0x004F94AE`, `0x004F950E`, `0x004F956A`).
     let (rx, ry, _, _) =
         resolve_target_coords(&TargetKind::Entity(id), entities, terrain_objects, terrain)?;
-    let ping = (!obj.insignificant && !obj.is_1x1_with_undeploy()).then(|| UnderAttackEvent {
+    let ping = (notify && !obj.insignificant && !obj.is_1x1_with_undeploy()).then(|| UnderAttackEvent {
         rx,
         ry,
         owner: building.owner(),

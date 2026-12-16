@@ -94,6 +94,9 @@ pub(crate) struct ImmunityInputs {
     pub ares_house_damage_allowed: Option<bool>,
     /// Target owner IsAlliedWith sourceHouse (Psychedelic operand).
     pub source_house_is_allied: bool,
+    /// Phobos `[CombatDamage] AllowBerzerkOnAllies=`: allow the Psychedelic
+    /// gate to accept an allied target after Phobos' `0x701D2E` hook.
+    pub allow_berzerk_on_allies: bool,
     /// Warhead Psychedelic/MindControl (warhead+0x16d).
     pub psychedelic: bool,
     /// Target ImmuneToPsionics.

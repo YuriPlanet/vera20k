@@ -187,6 +187,7 @@ fn pick(
         super::super::line_of_fire::LineOfFireInputs::default(),
         None,
         None,
+        None,
     )
     .object()
 }
@@ -437,6 +438,7 @@ fn original_dead_missing_cell_candidate_runs_fire_probe_before_health_rejection(
         harvester_immune: false,
         harvester_unit_ids: Vec::new(),
         frame: 0,
+        threat_gate: None,
         scanner_web_duration: None,
         area_threat_range: 0,
     };

@@ -219,13 +219,17 @@ pub(super) fn apply_building_receive_prelude(
     // `0x00442262` returns zero for disallowed self damage. Phobos
     // `BuildingClass_ReceiveDamage_DamageSelf @ 0x0044224F` skips that return
     // when the warhead's AllowDamageOnSelf admits the firer.
+    let warhead = interner.warhead_type(event.warhead_ref, rules);
     if event.attacker_id == event.target_id
         && !target_type.damage_self
-        && !interner
-            .warhead_type(event.warhead_ref, rules)
-            .is_some_and(|warhead| rules.allow_damage_on_self_for(warhead))
+        && !warhead.is_some_and(|warhead| rules.allow_damage_on_self_for(warhead))
     {
         return BuildingReceivePrelude::ReturnZero;
+    }
+    // Phobos `BuildingClass_ReceiveDamage_Nonprovocative1` (0x442290):
+    // skip the house attack marker and RespondToBaseAttack.
+    if rules.phobos() && warhead.is_some_and(|warhead| warhead.nonprovocative()) {
+        return BuildingReceivePrelude::Continue;
     }
     if event.attacker_id == RAD_NO_ATTACKER || target_type.is_1x1_with_undeploy() {
         return BuildingReceivePrelude::Continue;
@@ -454,12 +458,21 @@ pub(super) fn resolve_receive_damage_with_input(
 
     let allied = |asker: InternedId, other: InternedId| alliances.is_allied(interner, asker, other);
     // Techno701CA1 asks the live attacker's House about the target;
-    // Psychedelic701CE5 asks the target's House about the literal sourceHouse argument.
+    // Psychedelic701CE5 asks the target's House about the literal sourceHouse
+    // argument, while Phobos' 0x701D2E uses the live attacker's owner and
+    // falls back to sourceHouse when no attacker is present.
     let attacker_is_allied =
         source.is_some_and(|attacker| allied(attacker.owner(), target.owner()));
-    let source_house_is_allied = event
-        .source_house
-        .is_some_and(|owner| allied(target.owner(), owner));
+    // Phobos' 0x701D2E hook uses the live attacker's owner and falls back to
+    // sourceHouse when no attacker is present; a stock game keeps the original
+    // sourceHouse operand.
+    let psychedelic_source = if rules.phobos() {
+        source.map(|attacker| attacker.owner()).or(event.source_house)
+    } else {
+        event.source_house
+    };
+    let source_house_is_allied =
+        psychedelic_source.is_some_and(|owner| allied(target.owner(), owner));
     // Installed Ares TechnoClass_ReceiveDamage_Abilities1004A950 (hook
     // 0x701BFE): the rank's RADIMMUNE, PSIONICWEAPONIMMUNE, POISONIMMUNE and
     // PSIONICSIMMUNE join the type flags, and `ImmuneToBerserk` overrides the
@@ -483,7 +496,12 @@ pub(super) fn resolve_receive_damage_with_input(
     // a live attacker's owner wins over arg7 sourceHouse. CanTargetHouse10051B70
     // replaces the stock ally gate after Poison and before Psychedelic, including
     // ignoreDefenses calls. Reuse the EMP/AttachEffect policy's retained owner.
-    let ares_house_damage_allowed = if rules.ares() {
+    // Phobos hooks Ares' `CanTargetHouse` call (`AresBase+0x4AAAA`) out for
+    // `Psychedelic=yes` warheads, leaving stock `AffectsAllies=` and the
+    // `AllowBerzerkOnAllies` gate to decide.
+    let ares_house_damage_allowed = if rules.ares()
+        && !(rules.phobos() && warhead.is_some_and(|warhead| warhead.psychedelic))
+    {
         warhead.and_then(|warhead| {
             let settings = warhead.ares_rules()?;
             let owner = source.map(|entity| entity.owner()).or(event.source_house);
@@ -580,6 +598,7 @@ pub(super) fn resolve_receive_damage_with_input(
         attacker_is_allied,
         ares_house_damage_allowed,
         source_house_is_allied,
+        allow_berzerk_on_allies: rules.phobos() && rules.phobos_globals.allow_berzerk_on_allies,
         psychedelic: warhead.is_some_and(|warhead| warhead.psychedelic),
         // The Psychedelic gate is berserk (`ImmunityFlags` bit 6).
         psionics_immune: target.module_immune(

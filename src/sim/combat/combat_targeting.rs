@@ -155,6 +155,7 @@ pub(crate) fn greatest_threat_for_entity(
     los: super::line_of_fire::LineOfFireInputs<'_>,
     fire_world: Option<super::greatest_threat::ScanWorld<'_>>,
     scan_coord: Option<[i32; 3]>,
+    threat_gate: Option<super::greatest_threat::ThreatGateContext<'_>>,
 ) -> super::greatest_threat::ThreatScanOutcome {
     let Some((slot, entity)) = entities.get_in_hot_slot(attacker_id) else {
         return super::greatest_threat::ThreatScanOutcome::default();
@@ -187,6 +188,7 @@ pub(crate) fn greatest_threat_for_entity(
         los,
         fire_world,
         scan_coord,
+        threat_gate,
     )
 }
 
@@ -280,6 +282,44 @@ pub(crate) fn retaliation_weapon_index(
             super::combat_weapon::get_weapon(victim, victim_type, index, entities, rules, interner)
         },
     )
+}
+
+/// Phobos `CanAttackMindControlled` (`Ext/Techno/Hooks.Misc.cpp:647`,
+/// hooks `0x6F88BF` and `0x7089E8`): whether `retaliator` may automatically
+/// target or retaliate against `controlled` during the mind-control threat
+/// delay. An uncontrolled target (including a permanent-control victim, which
+/// writes no controller), a berserk retaliator, a missing controller or
+/// manager/node, or a retaliator not allied to the capture's original owner
+/// are all allowed. Only an allied retaliator waits until the victim's
+/// `BeControlledThreatFrame <= CurrentFrame`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn mind_control_threat_blocked(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    alliances: Option<&HouseAlliances>,
+    rules: &RuleSet,
+    retaliator_owner: InternedId,
+    retaliator_berserk: bool,
+    controlled: &GameEntity,
+    current_frame: i32,
+) -> bool {
+    if !rules.phobos() || retaliator_berserk {
+        return false;
+    }
+    let Some(controller_id) = controlled.seldom.mind_control.controller() else {
+        return false;
+    };
+    let Some(original_owner) = entities
+        .get(controller_id)
+        .and_then(|controller| controller.capture_manager())
+        .and_then(|manager| manager.original_owner(controlled.stable_id()))
+    else {
+        return false;
+    };
+    if !is_ally_by_object(alliances, interner, retaliator_owner, original_owner) {
+        return false;
+    }
+    controlled.seldom.mind_control.controlled_threat_frame() > current_frame
 }
 
 /// `TechnoClass::ShouldRetaliate @ 0x007087C0`, whose only caller is
@@ -448,6 +488,23 @@ pub(crate) fn should_retaliate(
         {
             return false;
         }
+    }
+    // Phobos hook `0x7089E8` (`TechnoClass_AllowedToRetaliate_AttackMindControlledDelay`):
+    // applied to every victim after the human C4/artillery checks and before
+    // the human mission gate.
+    if mind_control_threat_blocked(
+        entities,
+        interner,
+        Some(alliances),
+        rules,
+        victim.owner(),
+        victim.berserk().is_active(),
+        source,
+        session.binary_frame() as i32,
+    ) {
+        return false;
+    }
+    if human {
         // 0x007089E8..0x00708A26 admits Guard, Area Guard and Patrol.
         // Attack-move travels on Move. Outside campaigns its scans skip passive houses.
         // Let the hit itself identify a neutral attacker during that order.
@@ -590,7 +647,9 @@ pub(crate) fn slave_miner_should_return_fire(
                     | crate::sim::mission::MissionType::Construction
             )
         )
-        || !source_core.status().reachable_in_cell_list(source_core.is_alive())
+        || !source_core
+            .status()
+            .reachable_in_cell_list(source_core.is_alive())
     {
         return false;
     }
@@ -844,6 +903,25 @@ pub(crate) fn maybe_queue_slave_miner_return_fire(
     target_id: u64,
     attacker_id: u64,
 ) -> bool {
+    if substrate
+        .entities
+        .get(target_id)
+        .zip(substrate.entities.get(attacker_id))
+        .is_some_and(|(retaliator, controlled)| {
+            mind_control_threat_blocked(
+                &substrate.entities,
+                interner,
+                Some(alliances),
+                rules,
+                retaliator.owner(),
+                retaliator.berserk().is_active(),
+                controlled,
+                session.binary_frame() as i32,
+            )
+        })
+    {
+        return false;
+    }
     if !slave_miner_should_return_fire(
         &substrate.occupancy,
         &substrate.entities,
@@ -894,10 +972,13 @@ pub(crate) fn mark_slave_miner_return_fire_acquired(
     target_id: u64,
     attacker_id: u64,
 ) {
-    if entities.get_with_core(target_id).is_some_and(|(entity, core)| {
-        entity.category() == EntityCategory::Unit
-            && core.attack_target().target() == Some(TargetKind::Entity(attacker_id))
-    }) && let Some(scan) = entities.passive_scan_mut(target_id)
+    if entities
+        .get_with_core(target_id)
+        .is_some_and(|(entity, core)| {
+            entity.category() == EntityCategory::Unit
+                && core.attack_target().target() == Some(TargetKind::Entity(attacker_id))
+        })
+        && let Some(scan) = entities.passive_scan_mut(target_id)
     {
         scan.mark_acquired();
     }
