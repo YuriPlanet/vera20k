@@ -1169,7 +1169,7 @@ fn still_mirages_stay_on_the_parallel_plan_with_the_same_frames() {
                         .substrate
                         .entities
                         .get(*tank)
-                        .and_then(|tank| tank.seldom.disguise.as_ref())
+                        .and_then(|tank| tank.disguise_state())
                         .is_some_and(|disguise| disguise.is_disguised());
                     disguised += usize::from(now);
                     lost += usize::from(*was && !now);

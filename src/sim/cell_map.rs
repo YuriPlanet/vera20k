@@ -24,55 +24,26 @@ const _: () = assert!(
         && (INITIAL_SIDE * INITIAL_SIDE).is_multiple_of(64)
 );
 
-/// A `BTreeMap<(u16, u16), V>` with O(1) lookups: each native cell has a
-/// dense slot in one flat array.
-///
-/// It keeps the sorted map's observable behavior: iteration visits keys in
-/// ascending `(x, y)` order, and equality, `Debug` and serde see the same
-/// entries (serde writes the same map, so saves stay byte-identical). Slots
-/// are x-major (`(x << side_shift) | y`), so key order is storage order, and a
-/// bitset of filled slots lets iteration skip empty runs. Dense storage stays
-/// unallocated until the first dense insert and grows by powers of two from
-/// `64` up to `1024`, so small fixtures and 256-cell retail battles keep a
-/// tight L2 footprint with zero strip indirection. Keys outside the largest
-/// array, which no real cell produces, keep a sorted map of their own.
-pub struct CellMap<V> {
-    own: Cells<V>,
-    mark: crate::util::synced::SyncMark,
-}
-
-/// A map's cells, and what changed in them since the presentation's last sync.
+/// Values are contiguous and x-major. The same bits control membership,
+/// ordered walks and empty-region skips during target searches. A clear
+/// bit leaves an unused default value in the slot. Outside keys still
+/// merge in coordinate order for saves and checksums.
 #[derive(Clone)]
-struct Cells<V> {
-    /// Dense cells per side: power of two in `INITIAL_SIDE..=SIDE`.
+pub struct CellMap<V> {
     side: usize,
-    /// `log2(side)`, cached so lookups never call `trailing_zeros`.
     side_shift: u8,
-    /// Flat x-major cell storage (`side * side` entries), empty until the
-    /// first dense insert.
-    slots: Vec<Option<V>>,
-    /// One bit per slot, set while the slot holds a value.
+    slots: Vec<V>,
     filled: Vec<u64>,
     filled_count: usize,
     outside: BTreeMap<(u16, u16), V>,
-    /// One bit per dense slot written since the last sync, so a sync that a
-    /// moving crowd dirties still copies only the cells that changed. Empty
-    /// until dense storage is written.
+    // The presentation copy needs only the cells written since its last
+    // sync, unless the shape or outside entries changed.
     changed_cells: Vec<u64>,
-    /// The layout or `outside` changed since the last sync.
     reshaped: bool,
+    mark: crate::util::synced::SyncMark,
 }
 
 impl<V> Default for CellMap<V> {
-    fn default() -> Self {
-        Self {
-            own: Cells::default(),
-            mark: crate::util::synced::SyncMark::new(),
-        }
-    }
-}
-
-impl<V> Default for Cells<V> {
     fn default() -> Self {
         Self {
             side: INITIAL_SIDE,
@@ -83,51 +54,8 @@ impl<V> Default for Cells<V> {
             outside: BTreeMap::new(),
             changed_cells: Vec::new(),
             reshaped: true,
+            mark: Default::default(),
         }
-    }
-}
-
-impl<V: Clone> Clone for CellMap<V> {
-    fn clone(&self) -> Self {
-        Self {
-            own: self.own.clone(),
-            mark: self.mark.clone(),
-        }
-    }
-}
-
-/// Mark `slot` written since the last sync, in a dense map of `side` slots per
-/// strip.
-#[inline]
-fn note_slot(changed_cells: &mut Vec<u64>, side: usize, slot: usize) {
-    let words = side * side / 64;
-    if changed_cells.len() < words {
-        changed_cells.resize(words, 0);
-    }
-    changed_cells[slot / 64] |= 1 << (slot % 64);
-}
-
-/// A cell value the presentation copy can bring up to date in place.
-///
-/// [`CellMap::sync_into`] copies only the cells a write reached; for a value
-/// that owns a `Vec` (the occupancy lists) an ordinary `clone_from` would drop
-/// and reallocate the destination's storage on every sync. This lets the value
-/// reuse it instead.
-pub trait CellValue: Clone {
-    fn copy_cell_from(&mut self, source: &Self);
-}
-
-impl CellValue for u32 {
-    #[inline]
-    fn copy_cell_from(&mut self, source: &Self) {
-        *self = *source;
-    }
-}
-
-impl CellValue for u64 {
-    #[inline]
-    fn copy_cell_from(&mut self, source: &Self) {
-        *self = *source;
     }
 }
 
@@ -151,147 +79,50 @@ fn merge_by_key<T>(
 }
 
 impl<V: Clone> CellMap<V> {
-    #[inline]
+    pub fn sync_into(&mut self, mirror: &mut Self) {
+        // Each pair shares one change interval. Switching partners or
+        // roles retires both earlier links and starts with a full copy.
+        if self.reshaped || mirror.reshaped || !self.mark.knows(&mirror.mark) {
+            self.mark = Default::default();
+            mirror.mark = Default::default();
+            mirror.side = self.side;
+            mirror.side_shift = self.side_shift;
+            mirror.slots.clone_from(&self.slots);
+            mirror.filled.clone_from(&self.filled);
+            mirror.outside.clone_from(&self.outside);
+            mirror.changed_cells.resize(self.filled.len(), 0);
+        } else {
+            for (word, &written) in self.changed_cells.iter().enumerate() {
+                let changed = written | mirror.changed_cells[word];
+                if changed == 0 {
+                    continue;
+                }
+                mirror.filled[word] = self.filled[word];
+                for bit in SetBits(changed) {
+                    let slot = word * 64 + bit;
+                    mirror.slots[slot].clone_from(&self.slots[slot]);
+                }
+            }
+        }
+        mirror.filled_count = self.filled_count;
+        self.changed_cells.fill(0);
+        mirror.changed_cells.fill(0);
+        self.reshaped = false;
+        mirror.reshaped = false;
+        self.mark.synced(&mirror.mark);
+    }
+}
+
+impl<V> CellMap<V> {
     pub fn new() -> Self {
         Self::default()
     }
 
     #[inline]
     pub fn len(&self) -> usize {
-        self.own.len()
-    }
-}
-
-impl<V: Clone + CellValue> CellMap<V> {
-    /// Bring `mirror`, the presentation copy, up to this map: the cells
-    /// written since the last sync into it, or all of it when it is another
-    /// copy or the layout changed.
-    #[inline]
-    pub fn sync_into(&mut self, mirror: &mut Self) {
-        let (cells, copy) = (&mut self.own, &mut mirror.own);
-        let full = cells.reshaped || !self.mark.knows(&mirror.mark);
-        if full {
-            copy.side = cells.side;
-            copy.side_shift = cells.side_shift;
-            copy.slots.clone_from(&cells.slots);
-            copy.outside.clone_from(&cells.outside);
-        } else if !cells.slots.is_empty() {
-            for (word, bits) in cells.changed_cells.iter().enumerate() {
-                let mut bits = *bits;
-                while bits != 0 {
-                    let slot = word * 64 + bits.trailing_zeros() as usize;
-                    bits &= bits - 1;
-                    match (&mut copy.slots[slot], &cells.slots[slot]) {
-                        (Some(target), Some(source)) => target.copy_cell_from(source),
-                        (target, source) => *target = source.clone(),
-                    }
-                }
-            }
-        }
-        copy.filled.clone_from(&cells.filled);
-        copy.filled_count = cells.filled_count;
-        cells.changed_cells.iter_mut().for_each(|word| *word = 0);
-        cells.reshaped = false;
-        self.mark.synced(&mirror.mark);
-    }
-}
-
-impl<V: Clone> CellMap<V> {
-    #[inline]
-    pub fn get(&self, key: &(u16, u16)) -> Option<&V> {
-        self.own.get(key)
-    }
-
-    #[inline]
-    pub fn get_mut(&mut self, key: &(u16, u16)) -> Option<&mut V> {
-        self.own.get_mut(key)
-    }
-
-    /// The value at `key`, inserting `make()` first when the cell is empty.
-    #[inline]
-    pub fn get_or_insert_with(
-        &mut self,
-        key: (u16, u16),
-        make: impl FnOnce() -> V,
-    ) -> &mut V {
-        self.own.get_or_insert_with(key, make)
-    }
-
-    #[inline]
-    pub fn insert(&mut self, key: (u16, u16), value: V) -> Option<V> {
-        self.own.insert(key, value)
-    }
-
-    #[inline]
-    pub fn remove(&mut self, key: &(u16, u16)) -> Option<V> {
-        self.own.remove(key)
-    }
-
-    /// Entries in ascending `(x, y)` order.
-    #[inline]
-    pub fn iter(&self) -> impl Iterator<Item = ((u16, u16), &V)> + '_ {
-        self.own.iter()
-    }
-
-    /// Mutable entries in ascending `(x, y)` order.
-    fn iter_mut(&mut self) -> impl Iterator<Item = ((u16, u16), &mut V)> + '_ {
-        self.own.iter_mut()
-    }
-
-    #[inline]
-    pub fn values(&self) -> impl Iterator<Item = &V> + '_ {
-        self.iter().map(|(_, value)| value)
-    }
-
-    #[inline]
-    pub fn values_mut(&mut self) -> impl Iterator<Item = &mut V> + '_ {
-        self.iter_mut().map(|(_, value)| value)
-    }
-
-    /// Visit every occupied entry mutably to refresh derived transient hints
-    /// (such as cached `EntitySlot`s) without marking cells changed for
-    /// presentation sync.
-    #[inline]
-    pub fn for_each_value_mut_transient(&mut self, mut visit: impl FnMut(&mut V)) {
-        for (word, &bits) in self.own.filled.iter().enumerate() {
-            if bits == 0 {
-                continue;
-            }
-            let base = word * 64;
-            for bit in SetBits(bits) {
-                if let Some(value) = self.own.slots[base + bit].as_mut() {
-                    visit(value);
-                }
-            }
-        }
-        for value in self.own.outside.values_mut() {
-            visit(value);
-        }
-    }
-
-    /// Expose the dense L1-resident occupancy bitset `(side, side_shift, filled)`
-    /// when every entry lives in the dense x-major array (`outside` is empty).
-    #[inline]
-    pub fn dense_filled(&self) -> Option<(usize, u8, &[u64])> {
-        (self.own.outside.is_empty() && !self.own.filled.is_empty())
-            .then_some((self.own.side, self.own.side_shift, &self.own.filled))
-    }
-
-    /// Read a dense slot `(x << side_shift) | y` whose bit in `dense_filled()`
-    /// was already tested nonzero.
-    #[inline]
-    pub fn get_dense_slot(&self, slot: usize) -> Option<&V> {
-        self.own.slots.get(slot)?.as_ref()
-    }
-}
-
-impl<V: Clone> Cells<V> {
-    #[inline]
-    fn len(&self) -> usize {
         self.filled_count + self.outside.len()
     }
 
-    /// The dense slot of `key`; `None` when it lies outside the current side.
     #[inline]
     fn slot_of(&self, (x, y): (u16, u16)) -> Option<usize> {
         let (x, y) = (usize::from(x), usize::from(y));
@@ -306,193 +137,207 @@ impl<V: Clone> Cells<V> {
         )
     }
 
-    /// Relay the dense storage out to the smallest power-of-two side covering
-    /// `needed_coord` (up to [`SIDE`]).
-    #[cold]
-    fn grow(&mut self, needed_coord: usize) {
-        let new_side = (needed_coord + 1)
-            .next_power_of_two()
-            .max(INITIAL_SIDE)
-            .min(SIDE);
-        debug_assert!(new_side > self.side && new_side <= SIDE && new_side.is_power_of_two());
-        let new_shift = new_side.trailing_zeros() as u8;
-        self.reshaped = true;
-        self.changed_cells.clear();
-        if self.slots.is_empty() {
-            self.side = new_side;
-            self.side_shift = new_shift;
-            return;
-        }
-        let old_side = std::mem::replace(&mut self.side, new_side);
-        let old_shift = std::mem::replace(&mut self.side_shift, new_shift);
-        let old_mask = old_side - 1;
-        let mut old_slots = std::mem::replace(&mut self.slots, vec![None; new_side * new_side]);
-        let old_filled = std::mem::replace(&mut self.filled, vec![0; new_side * new_side / 64]);
-        for (word, mut bits) in old_filled.into_iter().enumerate() {
-            while bits != 0 {
-                let old_slot = word * 64 + bits.trailing_zeros() as usize;
-                bits &= bits - 1;
-                let x = old_slot >> old_shift;
-                let y = old_slot & old_mask;
-                let new_slot = (x << new_shift) | y;
-                self.slots[new_slot] = old_slots[old_slot].take();
-                self.filled[new_slot / 64] |= 1 << (new_slot % 64);
-            }
+    #[inline]
+    fn contains_slot(&self, slot: usize) -> bool {
+        self.filled
+            .get(slot / 64)
+            .is_some_and(|word| word & (1 << (slot % 64)) != 0)
+    }
+
+    /// The side, its shift and exactly the occupied slots, if all cells
+    /// are representable in the dense grid.
+    #[inline]
+    pub fn dense_filled(&self) -> Option<(usize, u8, &[u64])> {
+        (self.outside.is_empty() && !self.filled.is_empty()).then_some((
+            self.side,
+            self.side_shift,
+            &self.filled,
+        ))
+    }
+
+    #[inline]
+    pub fn get_dense_slot(&self, slot: usize) -> Option<&V> {
+        self.contains_slot(slot).then(|| &self.slots[slot])
+    }
+
+    #[inline]
+    pub fn get(&self, key: &(u16, u16)) -> Option<&V> {
+        if let Some(slot) = self.slot_of(*key) {
+            self.get_dense_slot(slot)
+        } else if is_dense(*key) {
+            None
+        } else {
+            self.outside.get(key)
         }
     }
 
     #[inline]
-    fn ensure_dense_slot(&mut self, key: (u16, u16)) -> usize {
-        let (x, y) = (usize::from(key.0), usize::from(key.1));
-        if (x | y) >= self.side {
-            self.grow(x.max(y));
-        }
-        if self.slots.is_empty() {
-            let total = self.side * self.side;
-            self.slots = vec![None; total];
-            self.filled = vec![0; total / 64];
-            self.changed_cells.clear();
-            self.reshaped = true;
-        }
-        (x << self.side_shift) | y
-    }
-
-    #[inline]
-    fn get(&self, key: &(u16, u16)) -> Option<&V> {
-        let (x, y) = (usize::from(key.0), usize::from(key.1));
-        if (x | y) < self.side {
-            let slot = (x << self.side_shift) | y;
-            if self
-                .filled
-                .get(slot >> 6)
-                .is_none_or(|&word| word & (1u64 << (slot & 63)) == 0)
-            {
-                return None;
-            }
-            return self.slots.get(slot)?.as_ref();
-        }
-        if (x | y) < SIDE {
+    fn live_slot_mut(&mut self, key: (u16, u16)) -> Option<usize> {
+        let slot = self.slot_of(key)?;
+        if !self.contains_slot(slot) {
             return None;
         }
-        self.outside.get(key)
+        self.changed_cells[slot / 64] |= 1 << (slot % 64);
+        Some(slot)
     }
 
     #[inline]
-    fn get_mut(&mut self, key: &(u16, u16)) -> Option<&mut V> {
-        let (x, y) = (usize::from(key.0), usize::from(key.1));
-        if (x | y) < self.side {
-            let slot = (x << self.side_shift) | y;
-            if self
-                .filled
-                .get(slot >> 6)
-                .is_none_or(|&word| word & (1u64 << (slot & 63)) == 0)
-            {
-                return None;
-            }
-            let value = self.slots.get_mut(slot)?.as_mut()?;
-            note_slot(&mut self.changed_cells, self.side, slot);
+    pub fn get_mut(&mut self, key: &(u16, u16)) -> Option<&mut V> {
+        if !is_dense(*key) {
+            let value = self.outside.get_mut(key)?;
+            self.reshaped = true;
             return Some(value);
         }
-        if (x | y) < SIDE {
-            return None;
-        }
-        if let Some(value) = self.outside.get_mut(key) {
-            self.reshaped = true;
-            Some(value)
-        } else {
-            None
-        }
+        let slot = self.live_slot_mut(*key)?;
+        Some(&mut self.slots[slot])
     }
 
-    #[inline]
-    fn get_or_insert_with(&mut self, key: (u16, u16), make: impl FnOnce() -> V) -> &mut V {
-        if !is_dense(key) {
-            self.reshaped = true;
-            return self.outside.entry(key).or_insert_with(make);
-        }
-        let slot = self.ensure_dense_slot(key);
-        note_slot(&mut self.changed_cells, self.side, slot);
-        let value = &mut self.slots[slot];
-        let was_filled = value.is_some();
-        let value = value.get_or_insert_with(make);
-        if !was_filled {
-            self.filled[slot / 64] |= 1 << (slot % 64);
-            self.filled_count += 1;
-        }
-        value
-    }
-
-    #[inline]
-    fn insert(&mut self, key: (u16, u16), value: V) -> Option<V> {
-        if !is_dense(key) {
-            self.reshaped = true;
-            return self.outside.insert(key, value);
-        }
-        let slot = self.ensure_dense_slot(key);
-        note_slot(&mut self.changed_cells, self.side, slot);
-        let previous = self.slots[slot].replace(value);
-        if previous.is_none() {
-            self.filled[slot / 64] |= 1 << (slot % 64);
-            self.filled_count += 1;
-        }
-        previous
-    }
-
-    #[inline]
-    fn remove(&mut self, key: &(u16, u16)) -> Option<V> {
-        let Some(slot) = self.slot_of(*key) else {
-            return if is_dense(*key) {
-                None
-            } else {
-                self.reshaped = true;
-                self.outside.remove(key)
-            };
-        };
-        let value = self.slots.get_mut(slot)?.take()?;
-        note_slot(&mut self.changed_cells, self.side, slot);
-        self.filled[slot / 64] &= !(1 << (slot % 64));
-        self.filled_count -= 1;
-        Some(value)
-    }
-
-    fn iter(&self) -> impl Iterator<Item = ((u16, u16), &V)> + '_ {
+    pub fn iter(&self) -> impl Iterator<Item = ((u16, u16), &V)> + '_ {
         let inside = self
             .filled
             .iter()
             .enumerate()
             .flat_map(|(word, &bits)| SetBits(bits).map(move |bit| word * 64 + bit))
-            .map(|slot| {
-                let value = self.slots[slot].as_ref();
-                (self.key_of(slot), value.expect("filled slot"))
-            });
+            .map(|slot| (self.key_of(slot), &self.slots[slot]));
         merge_by_key(
             inside,
             self.outside.iter().map(|(&key, value)| (key, value)),
         )
     }
 
-    /// Mutable entries in ascending `(x, y)` order.
+    pub fn values(&self) -> impl Iterator<Item = &V> + '_ {
+        self.iter().map(|(_, value)| value)
+    }
+
     fn iter_mut(&mut self) -> impl Iterator<Item = ((u16, u16), &mut V)> + '_ {
-        let (side, side_shift) = (self.side, self.side_shift);
         self.reshaped = true;
+        let (side, shift) = (self.side, self.side_shift);
         let inside = self
             .slots
             .chunks_exact_mut(64)
             .zip(self.filled.iter().copied())
             .enumerate()
             .filter(|&(_, (_, bits))| bits != 0)
-            .flat_map(move |(word, (chunk, _))| {
-                let base = word * 64;
-                chunk.iter_mut().enumerate().filter_map(move |(bit, value)| {
-                    let slot = base + bit;
-                    let key = ((slot >> side_shift) as u16, (slot & (side - 1)) as u16);
-                    value.as_mut().map(|value| (key, value))
-                })
+            .flat_map(move |(word, (chunk, bits))| {
+                chunk
+                    .iter_mut()
+                    .enumerate()
+                    .filter_map(move |(bit, value)| {
+                        let slot = word * 64 + bit;
+                        let key = ((slot >> shift) as u16, (slot & (side - 1)) as u16);
+                        (bits & (1 << bit) != 0).then_some((key, value))
+                    })
             });
         merge_by_key(
             inside,
             self.outside.iter_mut().map(|(&key, value)| (key, value)),
         )
+    }
+
+    pub fn values_mut(&mut self) -> impl Iterator<Item = &mut V> + '_ {
+        self.iter_mut().map(|(_, value)| value)
+    }
+
+    /// Refresh transient lookup hints without invalidating the presentation.
+    pub fn for_each_value_mut_transient(&mut self, mut visit: impl FnMut(&mut V)) {
+        for (word, &bits) in self.filled.iter().enumerate() {
+            for bit in SetBits(bits) {
+                visit(&mut self.slots[word * 64 + bit]);
+            }
+        }
+        self.outside.values_mut().for_each(visit);
+    }
+}
+
+impl<V: Default> CellMap<V> {
+    /// Grow before the first insert or when a cell exceeds the current
+    /// side. Only occupied slots need to move to their new row offsets.
+    #[cold]
+    fn grow(&mut self, needed: usize) {
+        let side = (needed + 1).next_power_of_two().max(INITIAL_SIDE);
+        debug_assert!(side >= self.side && side <= SIDE);
+        let shift = side.trailing_zeros() as u8;
+        let mut slots = Vec::with_capacity(side * side);
+        slots.resize_with(side * side, V::default);
+        let mut filled = vec![0; side * side / 64];
+        for (word, &bits) in self.filled.iter().enumerate() {
+            if bits == 0 {
+                continue;
+            }
+            let (x, y) = self.key_of(word * 64);
+            let base = ((x as usize) << shift) | y as usize;
+            filled[base / 64] = bits;
+            for bit in SetBits(bits) {
+                slots[base + bit] = std::mem::take(&mut self.slots[word * 64 + bit]);
+            }
+        }
+        self.side = side;
+        self.side_shift = shift;
+        self.slots = slots;
+        self.filled = filled;
+        self.changed_cells.resize(self.filled.len(), 0);
+        self.reshaped = true;
+    }
+
+    #[inline]
+    fn write_slot(&mut self, key: (u16, u16)) -> usize {
+        let x = usize::from(key.0);
+        let y = usize::from(key.1);
+        if self.slots.is_empty() || (x | y) >= self.side {
+            self.grow(x.max(y));
+        }
+        let slot = (x << self.side_shift) | y;
+        let mask = 1 << (slot % 64);
+        self.changed_cells[slot / 64] |= mask;
+        slot
+    }
+
+    #[inline]
+    fn fill_slot(&mut self, slot: usize, value: V) -> Option<V> {
+        let old = std::mem::replace(&mut self.slots[slot], value);
+        let mask = 1 << (slot % 64);
+        let word = &mut self.filled[slot / 64];
+        if *word & mask != 0 {
+            return Some(old);
+        }
+        *word |= mask;
+        self.filled_count += 1;
+        None
+    }
+
+    #[inline]
+    pub fn get_or_insert_with(&mut self, key: (u16, u16), make: impl FnOnce() -> V) -> &mut V {
+        if !is_dense(key) {
+            self.reshaped = true;
+            return self.outside.entry(key).or_insert_with(make);
+        }
+        let slot = self.write_slot(key);
+        if !self.contains_slot(slot) {
+            self.fill_slot(slot, make());
+        }
+        &mut self.slots[slot]
+    }
+
+    #[inline]
+    pub fn insert(&mut self, key: (u16, u16), value: V) -> Option<V> {
+        if !is_dense(key) {
+            self.reshaped = true;
+            return self.outside.insert(key, value);
+        }
+        let slot = self.write_slot(key);
+        self.fill_slot(slot, value)
+    }
+
+    #[inline]
+    pub fn remove(&mut self, key: &(u16, u16)) -> Option<V> {
+        if !is_dense(*key) {
+            self.reshaped = true;
+            return self.outside.remove(key);
+        }
+        let slot = self.live_slot_mut(*key)?;
+        self.filled[slot / 64] &= !(1 << (slot % 64));
+        self.filled_count -= 1;
+        Some(std::mem::take(&mut self.slots[slot]))
     }
 }
 
@@ -511,21 +356,21 @@ impl Iterator for SetBits {
     }
 }
 
-impl<V: Clone + PartialEq> PartialEq for CellMap<V> {
+impl<V: PartialEq> PartialEq for CellMap<V> {
     fn eq(&self, other: &Self) -> bool {
         self.len() == other.len() && self.iter().eq(other.iter())
     }
 }
 
-impl<V: Clone + Eq> Eq for CellMap<V> {}
+impl<V: Eq> Eq for CellMap<V> {}
 
-impl<V: Clone + fmt::Debug> fmt::Debug for CellMap<V> {
+impl<V: fmt::Debug> fmt::Debug for CellMap<V> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_map().entries(self.iter()).finish()
     }
 }
 
-impl<V: Clone + Serialize> Serialize for CellMap<V> {
+impl<V: Serialize> Serialize for CellMap<V> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut map = serializer.serialize_map(Some(self.len()))?;
         for (key, value) in self.iter() {
@@ -535,11 +380,11 @@ impl<V: Clone + Serialize> Serialize for CellMap<V> {
     }
 }
 
-impl<'de, V: Clone + Deserialize<'de>> Deserialize<'de> for CellMap<V> {
+impl<'de, V: Default + Deserialize<'de>> Deserialize<'de> for CellMap<V> {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         struct CellMapVisitor<V>(PhantomData<V>);
 
-        impl<'de, V: Clone + Deserialize<'de>> Visitor<'de> for CellMapVisitor<V> {
+        impl<'de, V: Default + Deserialize<'de>> Visitor<'de> for CellMapVisitor<V> {
             type Value = CellMap<V>;
 
             fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -658,7 +503,7 @@ mod tests {
         let mut mirror: CellMap<u32> = CellMap::new();
         assert!(source.get_mut(&(3, 4)).is_none());
         assert!(source.remove(&(3, 4)).is_none());
-        assert!(source.own.changed_cells.is_empty());
+        assert!(source.changed_cells.is_empty());
         source.insert((3, 4), 1);
         source.sync_into(&mut mirror);
         assert_eq!(mirror.get(&(3, 4)), Some(&1));
@@ -671,6 +516,33 @@ mod tests {
         assert_eq!(mirror.get(&(3, 4)), Some(&1));
         assert_eq!(mirror.get(&(3, 5)), Some(&2));
         assert_eq!(mirror.get(&(200, 6)), Some(&3));
+
+        // A live default and an empty cell must remain distinguishable.
+        source.insert((88, 14), 0);
+        source.sync_into(&mut mirror);
+        assert_eq!(mirror.get(&(88, 14)), Some(&0));
+        source.remove(&(88, 14));
+        source.sync_into(&mut mirror);
+        assert_eq!(mirror.get(&(88, 14)), None);
+        assert!(mirror.get_dense_slot(usize::MAX).is_none());
+
+        // Renew a dirty copy and switch between independent sources.
+        mirror.insert((8, 7), 0);
+        mirror.remove(&(200, 6));
+        *mirror.get_mut(&(3, 4)).unwrap() = 55;
+        source.sync_into(&mut mirror);
+        assert_eq!(mirror, source);
+        let mut other = source.clone();
+        other.insert((8, 7), 99);
+        other.sync_into(&mut mirror);
+        assert_eq!(mirror, other);
+        source.sync_into(&mut mirror);
+        assert_eq!(mirror, source);
+        mirror.insert((204, 5), 4);
+        mirror.sync_into(&mut other);
+        source.sync_into(&mut mirror);
+        assert_eq!(mirror, source);
+        assert_eq!(other.get(&(204, 5)), Some(&4));
 
         // An emptied cell clears in the mirror beside the cells it keeps.
         source.remove(&(3, 5));
@@ -698,19 +570,36 @@ mod tests {
     }
 
     #[test]
+    fn values_become_visible_only_after_construction() {
+        let mut cells = CellMap::new();
+        let k = (1, 3);
+        let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            cells.get_or_insert_with(k, || panic!("no value"));
+        }));
+        assert!(failed.is_err());
+        assert_eq!(cells.len(), 0);
+        assert_eq!(cells.get(&k), None);
+        cells.insert(k, 0u32);
+        assert_eq!(
+            *cells.get_or_insert_with(k, || panic!("unexpected second construction")),
+            0
+        );
+    }
+
+    #[test]
     fn retail_keys_keep_the_retail_side_until_an_extended_key_arrives() {
         let mut cells: CellMap<u32> = CellMap::new();
         cells.insert((10, 12), 10);
-        assert_eq!(cells.own.side, super::INITIAL_SIDE);
+        assert_eq!(cells.side, super::INITIAL_SIDE);
         cells.insert((200, 100), 20);
-        assert_eq!(cells.own.side, 256);
+        assert_eq!(cells.side, 256);
         cells.insert((511, 3), 1);
         cells.insert((2, 511), 2);
         cells.insert((u16::MAX, 0), 3);
-        assert_eq!(cells.own.side, super::RETAIL_SIDE);
+        assert_eq!(cells.side, super::RETAIL_SIDE);
 
         cells.insert((600, 1), 4);
-        assert_eq!(cells.own.side, super::SIDE);
+        assert_eq!(cells.side, super::SIDE);
         assert_eq!(
             cells
                 .iter()

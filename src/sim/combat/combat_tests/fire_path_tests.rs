@@ -317,7 +317,7 @@ fn guarding_pick(art: &str, target: &str, ra2: bool, controller: Option<u64>) ->
     insert_live(&mut store, scanner);
     let mut vehicle = make_entity_owned(20, "MTNK", 6, 5, 300, "Soviet");
     if let Some(id) = controller {
-        vehicle.seldom.mind_control =
+        *vehicle.seldom.mind_control =
             crate::sim::capture_manager::MindControlLink::controlled_by_for_test(id);
     }
     insert_live(&mut store, vehicle);

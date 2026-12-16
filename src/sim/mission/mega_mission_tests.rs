@@ -185,7 +185,7 @@ fn fixture(row: &Value, owner_type: &str, unread_mission: Option<i64>) -> Option
     }
     entity.locomotor = Some(locomotor);
     let current_target = target(int(&state["current_target"]))?;
-    entity.seldom.mega_mission = mega_mission(state, unread_mission)?;
+    *entity.seldom.mega_mission = mega_mission(state, unread_mission)?;
     let entity_id = entity.stable_id();
     sim.substrate
         .entities
@@ -501,7 +501,7 @@ fn extended_aircraft_holds_at_arrival_target_handler() {
             EntityCategory::Aircraft,
         );
         entity.set_type_ref_for_test(type_ref);
-        entity.seldom.mega_mission = MegaMission::attack_move(destination);
+        *entity.seldom.mega_mission = MegaMission::attack_move(destination);
         sim.substrate.entities.insert(entity);
         sim.substrate
             .entities

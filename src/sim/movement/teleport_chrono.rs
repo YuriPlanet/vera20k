@@ -90,7 +90,6 @@ use crate::sim::find_nearby_cell::{NearbyArgs, NearbyFootprint, PassabilityArgs}
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::movement::foot_mark::foot_mark_put;
-use crate::sim::movement::foot_mark::foot_mark_remove;
 use crate::sim::movement::ground_pose::foot_set_location_marked;
 use crate::sim::movement::ground_pose::set_object_height;
 use crate::sim::movement::infantry_entry::{EntryQueryMode, InfantryEntryArgs};
@@ -99,7 +98,6 @@ use crate::sim::movement::locomotor_owner::locomotor_mark_all_occupation_bits;
 use crate::sim::movement::teleport_movement::teleport_warp_anim;
 use crate::sim::movement::teleport_movement::{ChronoWarp, WarpSound};
 use crate::sim::movement::track_host::force_track;
-use crate::sim::movement::track_path::assign_null_destination;
 use crate::sim::movement::walk_head::foot_force_immediate_destination;
 use crate::sim::occupancy::CellObjectMember;
 use crate::sim::occupancy::OccupancyGrid;
@@ -120,7 +118,7 @@ use crate::sim::world::WorldMap;
 use crate::sim::world::begin_living_ship_sinking;
 use crate::sim::world::cell_objects;
 use crate::sim::world::gated::LifecycleTestEvents;
-use crate::sim::world::mover_can_enter;
+
 use crate::sim::world::next_cell_object;
 use crate::sim::world::{FrameAdvanceError, FrameEffects, ObjectAiCtx, Simulation};
 
@@ -464,20 +462,7 @@ impl Simulation {
                     true,
                     rules,
                 );
-                foot_mark_remove(
-                    self.playfield_bounds(),
-                    &mut self.substrate,
-                    &self.interner,
-                    &mut self.lifecycle_test_events,
-                    &mut self.map.zone_grid,
-                    &mut self.map.path_grid,
-                    &self.map.structure_navigation_cells,
-                    &mut self.map.resolved_terrain,
-                    &mut self.map.overlay_grid,
-                    id,
-                    rules,
-                    registry,
-                );
+                self.foot_mark_remove(id, rules, registry);
                 Self::teleport_warp_sound(
                     &mut self.interner,
                     &self.substrate,
@@ -628,33 +613,7 @@ impl Simulation {
                     entity.seldom.drop_credit.forget();
                     entity.set_archive_target(None);
                 }
-                assign_null_destination(
-                    self.playfield_bounds(),
-                    self.playfield_size_height(),
-                    self.object_placement_scope_depth(),
-                    &mut self.substrate,
-                    &mut self.interner,
-                    &self.terrain_objects,
-                    &self.session,
-                    &self.debug_tools,
-                    &mut self.scenario_rng,
-                    &self.fog,
-                    &self.house_alliances,
-                    &mut self.lifecycle_test_events,
-                    &mut self.sound_events,
-                    &*self.team_script_vm,
-                    &self.houses,
-                    self.map.zone_grid.as_ref(),
-                    &self.map.path_grid,
-                    &self.map.resolved_terrain,
-                    &self.map.shared_cell_dummy,
-                    self.map.overlay_grid.as_ref(),
-                    &self.ares_firestorm,
-                    &self.ares_tunnels,
-                    &self.trigger_runtime,
-                    id,
-                    rules,
-                );
+                self.assign_null_destination(id, rules);
                 self.apply_call_follow_ups(rules, &mut ctx.effects);
                 let delay = self
                     .substrate
@@ -707,33 +666,7 @@ impl Simulation {
                     entity.seldom.warp_in_extra_delay.keep_until(post_delay);
                     entity.set_archive_target(None);
                 }
-                assign_null_destination(
-                    self.playfield_bounds(),
-                    self.playfield_size_height(),
-                    self.object_placement_scope_depth(),
-                    &mut self.substrate,
-                    &mut self.interner,
-                    &self.terrain_objects,
-                    &self.session,
-                    &self.debug_tools,
-                    &mut self.scenario_rng,
-                    &self.fog,
-                    &self.house_alliances,
-                    &mut self.lifecycle_test_events,
-                    &mut self.sound_events,
-                    &*self.team_script_vm,
-                    &self.houses,
-                    self.map.zone_grid.as_ref(),
-                    &self.map.path_grid,
-                    &self.map.resolved_terrain,
-                    &self.map.shared_cell_dummy,
-                    self.map.overlay_grid.as_ref(),
-                    &self.ares_firestorm,
-                    &self.ares_tunnels,
-                    &self.trigger_runtime,
-                    id,
-                    rules,
-                );
+                self.assign_null_destination(id, rules);
                 self.apply_call_follow_ups(rules, &mut ctx.effects);
                 if let Some(runtime) = self
                     .substrate
@@ -1758,38 +1691,22 @@ impl Simulation {
             );
             return;
         }
-        let code = mover_can_enter(
-            self.playfield_bounds(),
-            self.object_placement_scope_depth(),
-            &self.substrate.occupancy,
-            &self.substrate.raw_cell_occupation,
-            &self.substrate.entities,
-            &self.substrate.slave_managers,
-            &self.interner,
-            &self.terrain_objects,
-            &self.session,
-            &self.debug_tools,
-            &self.fog,
-            &self.house_alliances,
-            &*self.team_script_vm,
-            &self.houses,
-            self.map.resolved_terrain.as_ref(),
-            self.map.overlay_grid.as_ref(),
-            &self.ares_firestorm,
-            id,
-            (cx, cy),
-            InfantryEntryArgs {
-                direction: -1,
-                height: -1,
-                previous_cell: None,
-            },
-            EntryQueryMode::CheckLocomotor,
-            rules,
-        )
-        .unwrap_or_else(|error| {
-            log::debug!("chrono warp {id} entry at ({cx}, {cy}): {error}");
-            0
-        });
+        let code = self
+            .entry_reads(rules)
+            .mover_can_enter(
+                id,
+                (cx, cy),
+                InfantryEntryArgs {
+                    direction: -1,
+                    height: -1,
+                    previous_cell: None,
+                },
+                EntryQueryMode::CheckLocomotor,
+            )
+            .unwrap_or_else(|error| {
+                log::debug!("chrono warp {id} entry at ({cx}, {cy}): {error}");
+                0
+            });
         if code != 7 && !naval_out_of_place {
             return;
         }

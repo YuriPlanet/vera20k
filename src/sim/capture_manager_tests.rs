@@ -404,8 +404,18 @@ fn stock_deploy_and_repack_do_not_transfer_mind_control_when_phobos_is_off() {
         .expect("deployed non-yard building")
         .0
         .stable_id();
-    let link = sim.substrate.entities.get(deployed).unwrap().seldom.mind_control;
-    assert_eq!(link.controller(), None, "stock deploy does not transfer controller");
+    let link = &sim
+        .substrate
+        .entities
+        .get(deployed)
+        .unwrap()
+        .seldom
+        .mind_control;
+    assert_eq!(
+        link.controller(),
+        None,
+        "stock deploy does not transfer controller"
+    );
     assert!(!link.permanent());
     assert_eq!(link.ring_anim(), None, "stock deploy does not transfer ring anim");
     assert!(victims(&sim, yuri).is_empty(), "controller releases the old unit");
@@ -438,7 +448,7 @@ fn stock_deploy_and_repack_do_not_transfer_mind_control_when_phobos_is_off() {
         .expect("repacked non-yard unit")
         .0
         .stable_id();
-    let repacked_link = sim
+    let repacked_link = &sim
         .substrate
         .entities
         .get(repacked)
@@ -558,13 +568,13 @@ fn native_mirage_ring_tail_uses_current_house_or_campaign_control_flags() {
         }
         let tree = sim.interner.intern("TREE01");
         let entity = sim.substrate.entities.get_mut(target).unwrap();
-        let disguise = entity.seldom.disguise.as_mut().unwrap();
+        let disguise = entity.existing_disguise_for_test();
         if input["raw_disguised"] == 1 {
             disguise.acquire(1, Some(tree), None);
         } else {
             disguise.clear_unit();
         }
-        let link = entity.seldom.mind_control;
+        let link = *entity.seldom.mind_control;
         let ring = link.ring_anim.expect("existing owner attached the ring");
         let runtime = sim.anim(ring).unwrap().runtime().clone();
         let coord = anim_absolute_coord(
@@ -600,7 +610,7 @@ fn native_mirage_ring_tail_uses_current_house_or_campaign_control_flags() {
                 "{context}: no relocation"
             );
             assert_eq!(
-                sim.substrate
+                *sim.substrate
                     .entities
                     .get(target)
                     .unwrap()
@@ -1498,9 +1508,9 @@ fn mind_control_state_round_trips_and_is_hashed() {
         .get_mut(gi)
         .unwrap()
         .seldom
-        .mind_control = MindControlLink::default();
+        .mind_control = Default::default();
     assert_ne!(restored.state_hash(), linked, "the victim link is hashed");
-    restored
+    *restored
         .substrate
         .entities
         .get_mut(gi)
@@ -1535,7 +1545,7 @@ fn a_released_captive_resumes_its_attack_move() {
     let yuri = spawn(&mut sim, &rules, "YURI", "YuriCountry", 10, 10);
     let gi = spawn(&mut sim, &rules, "E1", "Americans", 12, 10);
     let captive = sim.substrate.entities.get_mut(gi).unwrap();
-    captive.seldom.mega_mission = crate::sim::mission::mega_mission::MegaMission::attack_move(
+    *captive.seldom.mega_mission = crate::sim::mission::mega_mission::MegaMission::attack_move(
         Some(crate::sim::combat::TargetKind::Cell(30, 30)),
     );
     // Its FootClass::AI has cleared Foot+6B3 since the Unlimbo (`0x004DA54E`).

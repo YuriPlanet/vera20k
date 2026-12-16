@@ -128,7 +128,7 @@ pub(crate) fn build_target_line_strokes(
         {
             return;
         }
-        let Some(line) = entity.place.action_line else {
+        let Some(line) = entity.action_line() else {
             return;
         };
         let line = line.at_draw(entity.stable_id(), motion);
@@ -315,7 +315,7 @@ pub(crate) fn build_factory_rally_line_strokes(
         let Some(target) = entity.hud.rally_target() else {
             continue;
         };
-        let start = project(entity.hud.get_coords);
+        let start = project(entity.hud.center());
         let end = project(target);
         let word = rally_word_for_owner(owner, house_color_map, &rules.house_color_ramps);
         emit_rally_line(
@@ -340,7 +340,7 @@ fn selected_action_line_for_entity(
     {
         return None;
     }
-    entity.place.action_line
+    entity.action_line()
 }
 
 /// The world coordinate of a building's `TechnoClass::ArchiveTarget`, at its
@@ -555,8 +555,7 @@ fn target_laser_draws_at<'a>(
         return draws;
     }
     let points = entity
-        .place
-        .action_line
+        .action_line()
         .filter(|line| line.kind == SelectedLineKind::Attack)
         .map(|line| line.at_draw(entity.stable_id(), motion))
         .map(|line| [line.start, line.end]);

@@ -13,12 +13,8 @@ use crate::util::state_hasher::FrameHasher;
 /// raw latch/state dword, and signed timer dword is folded explicitly in the
 /// snapshot schema order. Current compatibility projections remain ordinary
 /// named writers until the production authority crosswalk is complete.
-///
-/// `owed_visits` are the `+0xC4` increments a sleeping object has not taken
-/// yet (`world::idle_sleep`); the hash reads the counter as settled.
 fn hash_mission_com(
     mission: &crate::sim::mission::MissionCom,
-    owed_visits: u32,
     hasher: &mut impl Hasher,
 ) {
     mission.current().raw().hash(hasher);
@@ -27,7 +23,7 @@ fn hash_mission_com(
     mission.movement_bypass_latch().hash(hasher);
     mission.handler_state().hash(hasher);
     mission.mission_start_frame().hash(hasher);
-    mission.ai_counter().wrapping_add(owed_visits).hash(hasher);
+    mission.ai_counter().hash(hasher);
     mission.dispatch_timer().start_frame().hash(hasher);
     mission.dispatch_timer().delay().hash(hasher);
 }
@@ -97,8 +93,7 @@ fn hash_mission_leaf(leaf: &crate::sim::mission::MissionLeafState, hasher: &mut 
 
 /// One entity's components, in the order the state hash folds them.
 /// `frame` is the binary frame the pending timers measure against.
-/// `owed_visits` are the visits its sleep still owes it (`world::idle_sleep`).
-pub(super) fn hash_entity_owed(
+pub(super) fn hash_entity(
     entity: &GameEntity,
     hot: crate::sim::entity_store::HotRow,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
@@ -106,7 +101,6 @@ pub(super) fn hash_entity_owed(
     miners: &crate::sim::miner::MinerStore,
     bombs: &crate::sim::bomb::BombList,
     frame: u32,
-    owed_visits: u32,
     hasher: &mut FrameHasher,
 ) {
     entity.stable_id().hash(hasher);
@@ -778,7 +772,7 @@ pub(super) fn hash_entity_owed(
     } else {
         0u8.hash(hasher);
     }
-    if let Some(disguise) = entity.seldom.disguise.as_ref() {
+    if let Some(disguise) = entity.disguise_state() {
         1u8.hash(hasher);
         disguise.hash_state(hasher);
     } else {
@@ -1061,7 +1055,7 @@ pub(super) fn hash_entity_owed(
         3u8.hash(hasher);
         manager.hash(hasher);
     }
-    if entity.seldom.mind_control != crate::sim::capture_manager::MindControlLink::default() {
+    if entity.seldom.mind_control != Default::default() {
         // The victim's MindControlledBy (+2C0) and ring (+2C8).
         0x2c0_u32.hash(hasher);
         entity.seldom.mind_control.hash(hasher);
@@ -1127,7 +1121,7 @@ pub(super) fn hash_entity_owed(
         0u8.hash(hasher);
     }
 
-    hash_mission_com(&hot.mission(), owed_visits, hasher);
+    hash_mission_com(&hot.mission(), hasher);
     hash_mission_leaf(&entity.mission_leaf, hasher);
     if let Some(post) = entity.seldom.patrol_post.cell() {
         b"foot-patrol-post-v1".hash(hasher);
@@ -1285,7 +1279,7 @@ fn hash_locomotor_payload(
         LocomotorRuntimePayload::Ship(state) => {
             8u8.hash(hasher);
             hash_slope_transition_state(state.slope(), hasher);
-            state.retained().hash(hasher);
+            state.hash_ship_motion(hasher);
         }
         LocomotorRuntimePayload::Fly(state) => {
             9u8.hash(hasher);

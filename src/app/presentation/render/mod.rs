@@ -228,14 +228,11 @@ pub fn render_game<S>(
     );
     state.renderer.ensure_depth_target((sw as u32, sh as u32));
     // What this picture draws of the world (`presentation::frame`).
-    state.match_state.match_presentation.capture_build_area(
+    state.match_state.match_presentation.request_frame_data(
         state.match_state.sim_runtime,
         state.match_state.input,
         state.settings,
-    );
-    state.match_state.match_presentation.capture_planning(
-        state.match_state.sim_runtime,
-        state.match_state.input.planning().active(),
+        state.match_state.match_diagnostics.traced_actor(),
     );
     state
         .match_state

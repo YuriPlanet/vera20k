@@ -62,7 +62,6 @@ pub(crate) use foot_approach::{
 mod foot_coordinate;
 pub mod foot_mark;
 pub mod foot_path;
-pub(crate) use foot_path::foot_can_reach_navigation_cell;
 #[cfg(all(test, tests_sim_movement))]
 mod foot_path_window_tests;
 #[cfg(all(test, tests_sim_movement))]
@@ -86,7 +85,6 @@ pub use vera20k_sim_world::sim::movement::infantry_entry;
 mod infantry_jumpjet_destination;
 mod infantry_scatter;
 pub(crate) mod locomotor_owner;
-pub(crate) use vera20k_sim_world::sim::movement::locomotor_ready;
 mod locomotor_turn;
 pub(crate) use locomotor_turn::locomotor_do_turn;
 #[cfg(any(test, feature = "test-support"))]
@@ -114,7 +112,6 @@ pub mod path_markers;
 pub(crate) use path_markers::fixture_path_replay;
 mod per_cell;
 pub use per_cell::PerCellReason;
-pub(crate) mod ready_producer;
 mod scatter;
 #[cfg(any(test, feature = "test-support"))]
 pub use infantry_scatter::answered_process;
@@ -203,7 +200,6 @@ pub(crate) use foot_path::foot_is_in_same_zone_as;
 pub(crate) use foot_path::foot_path_request_runs;
 #[cfg(any(test, feature = "test-support"))]
 pub use foot_path::foot_path_zone_precheck;
-pub(crate) use foot_path::foot_stop_driver;
 #[cfg(any(test, feature = "test-support"))]
 pub use foot_speed::current_speed_for_test;
 pub(crate) use infantry_scatter::infantry_destination_inputs_available;
@@ -234,8 +230,6 @@ pub(crate) use track_path::set_unit_null_destination;
 pub(crate) use track_path::unit_setter_receiver;
 pub(crate) use tunnel_process::tunnel_cell_allows_burrowing;
 pub(crate) use tunnel_process::tunnel_move_to;
-#[cfg(test)]
-pub(crate) use walk_host::finish_walk_navigation;
 pub(crate) use walk_host::run_walk_boundary;
 pub(crate) use walk_path::infantry_stop_driver;
 pub(crate) use walk_path::walk_stop_moving;
@@ -251,7 +245,7 @@ pub(super) struct PathfindingContext<'a> {
     pub zone_grid: Option<&'a ZoneGrid>,
     pub resolved_terrain: Option<&'a ResolvedTerrainGrid>,
     pub playfield_bounds: Option<PlayfieldBounds>,
-    pub blocker_neighbor_counts: Option<&'a crate::sim::pathfinding::BlockerNeighborCounts>,
+    pub blocker_neighbor_counts: Option<crate::sim::pathfinding::BlockerView<'a>>,
 }
 
 /// Snapshot of mover properties taken before the inner movement loop.

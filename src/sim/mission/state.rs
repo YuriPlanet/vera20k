@@ -229,15 +229,13 @@ impl MissionCom {
     }
 
     /// `+0xC4 += 1`, wrapping, for one AI visit (`0x006FA646..0x006FA64F`).
-    #[cfg(any(test, feature = "test-support"))]
     pub fn count_ai_visit(&mut self) {
         self.ai_counter = self.ai_counter.wrapping_add(1);
     }
 
-    /// The `visits` increments a sleeping object was owed
-    /// (`GameEntity::settle_sleep`).
-    pub fn add_owed_ai_visits(&mut self, visits: u32) {
-        self.ai_counter = self.ai_counter.wrapping_add(visits);
+    /// Undo the single visit counted while checking an idle turn's hash.
+    pub fn undo_probe_visit(&mut self) {
+        self.ai_counter = self.ai_counter.wrapping_sub(1);
     }
 
     /// `+0xC4 = 0` outside an assignment: Unit and Infantry PerCellProcess

@@ -6,36 +6,6 @@
 use crate::app::presentation::frame::Capture;
 use std::collections::{HashMap, HashSet};
 
-use crate::sim::game_entity::GameEntity;
-
-/// One object's part.
-#[derive(Clone, Debug, Default)]
-pub(crate) struct SceneFacts {
-    /// What the radar reads of it (`render::radar`).
-    pub(crate) radar: crate::render::radar::RadarFacts,
-}
-
-impl SceneFacts {
-    /// `location` is `ground_pose::object_location` on the live map.
-    pub(crate) fn capture(
-        entity: &GameEntity,
-        at: &Capture<'_>,
-        location: crate::sim::components::DriveCoord,
-    ) -> Self {
-        Self {
-            radar: crate::render::radar::RadarFacts::capture(
-                entity,
-                location,
-                at.sim,
-                at.rules(),
-                at.cells.as_ref(),
-                at.binary_frame,
-                at.player_viewer_id,
-            ),
-        }
-    }
-}
-
 /// The frame's part that belongs to no one object.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct SceneFrame {

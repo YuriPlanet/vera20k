@@ -609,7 +609,7 @@ fn unit_transport_can_enter_matches_original_radio_controls() {
             0,
         );
         if input["controlled"].as_bool().unwrap_or(false) {
-            passenger.seldom.mind_control = MindControlLink::controlled_by_for_test(99);
+            *passenger.seldom.mind_control = MindControlLink::controlled_by_for_test(99);
         }
         if input["parasite"].as_bool().unwrap_or(false) {
             passenger.parasite_mut().set_eater_for_test(Some(99));

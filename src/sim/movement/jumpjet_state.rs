@@ -86,6 +86,15 @@ impl JumpjetRuntime {
         self.moving
     }
 
+    /// The flight phase controls readiness. Descent still counts as motion.
+    #[inline]
+    pub fn is_moving_now(&self) -> bool {
+        !matches!(
+            self.phase,
+            jumpjet_flight::STATE_GROUND | jumpjet_flight::STATE_HOLD
+        )
+    }
+
     pub fn phase(&self) -> i32 {
         self.phase
     }

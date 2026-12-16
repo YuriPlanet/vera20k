@@ -268,26 +268,20 @@ fn a_hut_mends_from_the_bank_it_stands_on() {
     let (home, far, enemy) = (1, 2, 3);
     let near_hut = Crossing {
         banks: [bank(home, true), bank(far, false)],
-        hut: Some((7, (0, 0))),
+        hut: (7, (0, 0)),
     };
     let far_hut = Crossing {
         banks: [bank(home, false), bank(far, true)],
-        hut: Some((8, (0, 0))),
-    };
-    let unseen = Crossing {
-        banks: [bank(home, true), bank(far, true)],
-        hut: None,
+        hut: (8, (0, 0)),
     };
     let on = Crossing {
         banks: [bank(enemy, false), bank(far, true)],
-        hut: Some((9, (0, 0))),
+        hut: (9, (0, 0)),
     };
     assert_eq!(way(home, &[home], &[]), Some(Vec::new()));
     assert_eq!(way(home, &[far], &[near_hut.clone()]), Some(vec![(0, 0)]));
     // The hut stands on the far bank: an engineer on foot does not get there.
     assert_eq!(way(home, &[far], &[far_hut.clone()]), None);
-    // A hut not seen yet may stand on either bank.
-    assert_eq!(way(home, &[far], &[unseen]), Some(vec![(0, 0)]));
     // Once over the first bridge, the second's hut on that bank mends it.
     assert_eq!(
         way(home, &[enemy], &[on.clone(), far_hut, near_hut]),
@@ -300,15 +294,14 @@ fn eval_land_reach(
     sim: &Simulation,
     rules: &RuleSet,
     view: &View,
-    memory: &Memory,
+    _memory: &Memory,
     profiles: &Profiles,
     state: &ArmyState,
     reaches: &[Reach],
     to: (u16, u16),
     blocked: bool,
 ) -> LandReach {
-    let ends = broken_ends(sim, view.map_size);
-    land_reach(sim, rules, view, memory, profiles, state, &ends, reaches, to, blocked)
+    land_reach(sim, rules, view, profiles, state, reaches, to, blocked)
 }
 
 #[test]
@@ -324,41 +317,20 @@ fn the_land_way_opens_after_mending_a_seen_hut_not_one_on_the_far_bank() {
     let land = eval_land_reach(&sim, &rules, &home_view(vec![hut]), &memory, &profiles, &state, &reaches, ENEMY, false);
     let fix = land.fix().expect("a fix opens the way");
     assert_eq!(fix.huts, vec![hut]);
-    assert!(fix.unseen.is_empty() && !fix.walls);
+    assert!(!fix.walls);
     assert!(land.open());
     // Its attacks' marks do not close a way the bridge cut.
     assert!(eval_land_reach(&sim, &rules, &home_view(vec![hut]), &memory, &profiles, &state, &reaches, ENEMY, true).open());
     // A hut given up by its engineers is not counted as an open fix.
     let mut shunned = ArmyState::default();
     shunned.hut_fails.push((hut.0, 50));
-    let mut looked_west = home_view(vec![hut]);
-    looked_west.sight.add_source((WEST_CAP - 1, 21), 2);
+    let looked_west = home_view(vec![hut]);
     assert_eq!(
         eval_land_reach(&sim, &rules, &looked_west, &memory, &profiles, &shunned, &reaches, ENEMY, false),
         LandReach::No
     );
-    // Seeing only the far-bank hut while our own bank is still unseen still
-    // scouts our own bank for a near-side repair hut.
-    let far_only_unseen = eval_land_reach(
-        &sim,
-        &rules,
-        &home_view(vec![(78, EAST_HUT)]),
-        &memory,
-        &profiles,
-        &state,
-        &reaches,
-        ENEMY,
-        false,
-    );
-    assert_eq!(
-        far_only_unseen.fix().map(|fix| fix.unseen.len()),
-        Some(1),
-        "seen far-bank hut must not suppress scouting an unseen near bank"
-    );
-    // Once its own bank's hut neighborhood is looked at with no hut there, only
-    // the far-bank hut remains: nothing it can mend on foot.
-    let mut far_only = home_view(vec![(78, EAST_HUT)]);
-    far_only.sight.add_source((WEST_CAP - 3, 20), 7);
+    // A real hut on the opposite bank is unreachable from home.
+    let far_only = home_view(vec![(78, EAST_HUT)]);
     assert_eq!(
         eval_land_reach(&sim, &rules, &far_only, &memory, &profiles, &state, &reaches, ENEMY, false),
         LandReach::No
@@ -384,62 +356,31 @@ fn the_land_way_opens_after_mending_a_seen_hut_not_one_on_the_far_bank() {
 }
 
 #[test]
-fn a_fallen_bridge_whose_hut_it_has_not_looked_for_is_a_way_to_look_at() {
+fn a_fallen_bridge_with_no_hut_is_not_a_way_across() {
     let rules = rules();
-    let mut sim = plain_arena();
+    let sim = plain_arena();
     let profiles = Profiles::new(sim.interner(), &rules);
     let state = ArmyState::default();
+    let memory = Memory::default();
     let reaches = [home_reach(&sim)];
-    let land = eval_land_reach(&sim, &rules, &home_view(Vec::new()), &Memory::default(), &profiles, &state, &reaches, ENEMY, false);
-    let fix = land.fix().expect("a fix opens the way");
-    assert!(fix.huts.is_empty());
-    assert_eq!(fix.unseen.len(), 1, "one bridge to look at: {:?}", fix.unseen);
-    let look = fix.unseen[0];
-    assert!(look.0 == WEST_CAP && DECK.contains(&look.1), "its own end of the bridge: {look:?}");
-    // Both ends looked at and no hut seen: nothing mends that bridge.
-    let mut view = home_view(Vec::new());
-    view.sight.add_source((WEST_CAP, 21), 8);
     assert_eq!(
-        eval_land_reach(&sim, &rules, &view, &Memory::default(), &profiles, &state, &reaches, ENEMY, false),
+        eval_land_reach(
+            &sim,
+            &rules,
+            &home_view(Vec::new()),
+            &memory,
+            &profiles,
+            &state,
+            &reaches,
+            ENEMY,
+            false
+        ),
         LandReach::No
     );
-    // Its own end's hut neighborhood looked at: a hut can only stand on the far
-    // bank, where an engineer on foot does not get.
-    let mut view = home_view(Vec::new());
-    view.sight.add_source((WEST_CAP - 3, 20), 7);
-    assert_eq!(
-        eval_land_reach(&sim, &rules, &view, &Memory::default(), &profiles, &state, &reaches, ENEMY, false),
-        LandReach::No
-    );
-    // Under Fog of War, an explored empty bridge-bank neighborhood stays
-    // looked-at even after the scout leaves sight, avoiding infinite engineer
-    // ping-pong loops.
-    sim.session_mut_for_test()
-        .game_options_mut_for_test()
-        .fog_of_war = true;
-    let mut mem = Memory::default();
-    mem.explored_width = SIZE / crate::sim::commander_state::BLOCK + 1;
-    for y in 14..=27u16 {
-        for x in (WEST_CAP - 6)..=WEST_CAP {
-            mem.mark_explored((x, y), 50);
-        }
-    }
-    assert_eq!(
-        eval_land_reach(&sim, &rules, &home_view(Vec::new()), &mem, &profiles, &state, &reaches, ENEMY, false),
-        LandReach::No
-    );
-    // The far end looked at: the hut may stand on its own bank.
-    let mut view = home_view(Vec::new());
-    view.sight.add_source((EAST_CAP + 1, 21), 2);
-    let land = eval_land_reach(&sim, &rules, &view, &Memory::default(), &profiles, &state, &reaches, ENEMY, false);
-    assert_eq!(land.fix().map(|fix| fix.unseen.len()), Some(1));
 }
 
-/// A fallen high bridge leaves no caps: its two ends come from the map's
-/// bridge records, and its own end not looked at yet is where to look for
-/// its hut.
 #[test]
-fn a_fallen_high_bridge_is_read_from_the_bridge_records() {
+fn a_fallen_high_bridge_needs_a_real_hut() {
     use crate::sim::bridge_state::{BridgeEndpointRecord, BridgeRecordKind, BridgeRuntimeState};
 
     let rules = rules();
@@ -465,15 +406,7 @@ fn a_fallen_high_bridge_is_read_from_the_bridge_records() {
     records(&mut sim, true);
     assert_eq!(land(&sim, &home_view(Vec::new())), LandReach::No);
     records(&mut sim, false);
-    let fix = land(&sim, &home_view(Vec::new()))
-        .fix()
-        .cloned()
-        .expect("a fallen high bridge opens the way once mended");
-    assert_eq!(fix.unseen, vec![(WEST_CAP, 21)], "its own end");
-    // Its own end's hut neighborhood looked at, no hut there: nothing it mends on foot.
-    let mut view = home_view(Vec::new());
-    view.sight.add_source((WEST_CAP - 3, 21), 7);
-    assert_eq!(land(&sim, &view), LandReach::No);
+    assert_eq!(land(&sim, &home_view(Vec::new())), LandReach::No);
 }
 
 #[test]
@@ -642,10 +575,8 @@ fn a_cut_it_can_mend_keeps_its_war_factory_building_tanks() {
     assert_eq!(plan(true), (true, Some(false)), "the cut is still a cut");
 }
 
-/// With the way cut at a fallen bridge whose hut it has not seen, it trains
-/// an engineer, and the engineer goes to look for the hut (`MendRoutes=`).
 #[test]
-fn an_engineer_goes_to_look_for_the_hut_of_a_bridge_on_the_way() {
+fn no_engineer_is_sent_to_look_for_a_missing_hut() {
     let rules = rules();
     let (mut sim, owner, _) = arena(&rules, &[], 0);
     let profiles = Profiles::new(sim.interner(), &rules);
@@ -658,7 +589,7 @@ fn an_engineer_goes_to_look_for_the_hut_of_a_bridge_on_the_way() {
         state.plan.infantry.contains(&engineer)
     };
     assert!(!wants(&sim, false));
-    assert!(wants(&sim, true));
+    assert!(!wants(&sim, true));
     let id = sim
         .spawn_object("ENGINEER", "Russians", 14, 21, 0, &rules)
         .unwrap();
@@ -674,18 +605,11 @@ fn an_engineer_goes_to_look_for_the_hut_of_a_bridge_on_the_way() {
         } if *entity_id == id => Some((*target_rx, *target_ry)),
         _ => None,
     });
-    let to = to.unwrap_or_else(|| panic!("the engineer moves: {id} {sent:?}"));
-    assert!(
-        distance_sq(to, (WEST_CAP, 21)) <= 5 * 5,
-        "toward the bridge's west end: {to:?}"
-    );
+    assert!(to.is_none_or(|cell| distance_sq(cell, (WEST_CAP, 21)) > 5 * 5));
 }
 
-/// The same with a fallen high bridge, read from the map's bridge records:
-/// it trains an engineer to look for the hut (`MendRoutes=`); a standing one
-/// asks for none.
 #[test]
-fn a_fallen_high_bridge_on_the_way_wants_an_engineer_to_look_for_its_hut() {
+fn a_high_bridge_with_no_hut_needs_no_engineer() {
     use crate::sim::bridge_state::{BridgeEndpointRecord, BridgeRecordKind, BridgeRuntimeState};
 
     let rules = rules();
@@ -708,9 +632,15 @@ fn a_fallen_high_bridge_on_the_way_wants_an_engineer_to_look_for_its_hut() {
         think(sim, &rules, &profiles, &keys(on), owner, &mut state, Dice::new(1), true);
         state.plan.infantry.contains(&engineer)
     };
-    assert!(wants(&mut sim, false, true));
-    assert!(!wants(&mut sim, false, false), "the stable profile waits for a hut");
-    assert!(!wants(&mut sim, true, true), "a standing bridge: nothing to mend");
+    assert!(!wants(&mut sim, false, true));
+    assert!(
+        !wants(&mut sim, false, false),
+        "the stable profile waits for a hut"
+    );
+    assert!(
+        !wants(&mut sim, true, true),
+        "a standing bridge: nothing to mend"
+    );
 }
 
 /// When the way opens (the bridge mended), the buildings its attacks could
@@ -890,7 +820,6 @@ fn canyon_high_bridge_hut_resolves_plateau_banks_over_passable_valley() {
     );
     let fix = land.fix().expect("canyon high-bridge hut opens west->east plateau");
     assert_eq!(fix.huts, vec![hut]);
-    assert!(fix.unseen.is_empty());
 
     // A standing canyon high bridge must NOT fall back to GroundScan and report
     // a bogus cliff-to-valley broken crossing.
@@ -905,17 +834,14 @@ fn canyon_high_bridge_hut_resolves_plateau_banks_over_passable_valley() {
     assert!(bridge_by(&sim, hut.1).is_none());
 }
 
-/// Under Fog of War, an explored bridge repair hut remains in `view.huts` after
-/// the scout moves away, staying symmetric with `looked_at`.
 #[test]
-fn fog_of_war_retains_explored_bridge_repair_hut() {
+fn the_survey_finds_a_bridge_repair_hut_through_fog_without_an_observer() {
     let rules = rules();
     let (mut sim, owner, _) = arena(&rules, &[WEST_HUT], 0);
     sim.session_mut_for_test()
         .game_options_mut_for_test()
         .fog_of_war = true;
-    // Remove the lookout tank so WEST_HUT is outside live sight, while marking
-    // WEST_HUT explored in memory.
+    *sim.fog_mut_for_test() = crate::sim::vision::FogState::new(SIZE, SIZE);
     let lookout_ids: Vec<u64> = sim
         .entities()
         .iter_sorted()
@@ -926,139 +852,79 @@ fn fog_of_war_retains_explored_bridge_repair_hut() {
         sim.despawn_entity_for_test(id);
     }
     let profiles = Profiles::new(sim.interner(), &rules);
-    let mut memory = Memory::default();
-    memory.explored_width = SIZE / crate::sim::commander_state::BLOCK + 1;
-    memory.mark_explored(WEST_HUT, 10);
-    let view =
-        View::read_with_memory(&sim, &rules, &profiles, owner, false, false, Some(&memory))
-            .unwrap();
-    assert!(
-        !view.sight.sees(WEST_HUT),
-        "WEST_HUT is outside live sight under fog"
-    );
+    let view = View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
+    assert!(!sim.fog().is_cell_revealed(owner, WEST_HUT.0, WEST_HUT.1));
     assert!(
         view.huts.iter().any(|&(_, cell)| cell == WEST_HUT),
-        "explored static bridge repair hut must stay known under Fog of War"
+        "the commander knows the hut before any unit reaches it"
     );
 }
 
 #[test]
-fn overlay_grid_collapsed_ordinary_bridge_presence_skips_clean_maps() {
-    let mut grid = crate::sim::overlay_grid::OverlayGrid::new(16, 16);
-    assert!(!grid.has_collapsed_ordinary_bridge());
-    grid.place_overlay(4, 4, 100, 0);
-    assert!(grid.has_collapsed_ordinary_bridge());
-    grid.place_overlay(4, 4, 102, 0);
-    assert!(!grid.has_collapsed_ordinary_bridge());
-    grid.place_overlay(5, 5, 232, 0);
-    assert!(grid.has_collapsed_ordinary_bridge());
-}
-
-#[test]
-fn bank_looked_at_requires_hut_near_neighborhood_before_cancelling_bridge_scout() {
+fn the_nearest_reachable_contact_keeps_the_earlier_id_on_a_tie() {
     let rules = rules();
-    let (mut sim, owner, _) = arena(&rules, &[], 0);
-    sim.session_mut_for_test()
-        .game_options_mut_for_test()
-        .fog_of_war = true;
-    // Remove the lookout unit so nothing is in live sight; control exploration
-    // strictly through Memory blocks.
-    let lookout_ids: Vec<u64> = sim
-        .entities()
-        .iter_sorted()
-        .filter(|(_, e)| e.owner() == owner && (e.position.rx(), e.position.ry()) == LOOKOUT)
-        .map(|(id, _)| id)
-        .collect();
-    for id in lookout_ids {
-        sim.despawn_entity_for_test(id);
-    }
+    let (sim, owner, _) = arena(&rules, &[], 1);
     let profiles = Profiles::new(sim.interner(), &rules);
-    let state = ArmyState::default();
-    let reaches = [home_reach(&sim)];
-
-    // Find the west bank cell from an unexplored Memory first.
+    let view = View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
+    let tank = view.own.iter().find(|u| u.kind == Kind::Vehicle).unwrap();
     let mut memory = Memory::default();
-    memory.explored_width = SIZE / crate::sim::commander_state::BLOCK + 1;
-    let view =
-        View::read_with_memory(&sim, &rules, &profiles, owner, false, false, Some(&memory))
-            .unwrap();
-    let initial = eval_land_reach(
-        &sim,
-        &rules,
-        &view,
-        &memory,
-        &profiles,
-        &state,
-        &reaches,
-        ENEMY,
-        false,
+    // The closest contact is across the river. The next two are ten
+    // cells away on the same bank. Enter the higher ID first.
+    for (id, cell) in [(2, (35, 21)), (5, (28, 11)), (4, (18, 21)), (1, (12, 21))] {
+        memory.objects.insert(
+            id,
+            crate::sim::commander_state::Remembered {
+                owner: sim.interner().get("Americans").unwrap(),
+                type_id: tank.type_id,
+                cell,
+                hp: 400,
+                seen: 1,
+                building: false,
+                lost: false,
+                cargo: Vec::new(),
+            },
+        );
+    }
+    let from = (28, 21);
+    assert_eq!(
+        search_cell(&sim, &memory, &profiles, &[tank], from),
+        Some((18, 21))
     );
-    let bank = initial
-        .fix()
-        .expect("broken bridge needs hut scout")
-        .unseen[0];
+    memory.objects.get_mut(&4).unwrap().lost = true;
+    assert_eq!(
+        search_cell(&sim, &memory, &profiles, &[tank], from),
+        Some((28, 11))
+    );
+    assert_eq!(
+        search_cell(&sim, &memory, &profiles, &[], from),
+        Some((35, 21))
+    );
+}
 
-    // Exploring ONLY the single bank cell (as happens when an approaching
-    // Engineer's Sight=4 touches `bank` while a hut 5-6 cells away is still in
-    // an unseen block) must NOT cancel the bridge scout.
-    memory.mark_explored(bank, 10);
-    let view_partial =
-        View::read_with_memory(&sim, &rules, &profiles, owner, false, false, Some(&memory))
-            .unwrap();
-    let partial = eval_land_reach(
-        &sim,
-        &rules,
-        &view_partial,
-        &memory,
-        &profiles,
-        &state,
-        &reaches,
-        ENEMY,
-        false,
+#[test]
+fn route_threats_include_the_same_contacts_as_a_full_walk() {
+    let sites = RouteThreats(
+        (0..19u16)
+            .flat_map(|x| (0..19u16).map(move |y| ((x, y), i64::from(1 + x * 19 + y))))
+            .chain([((18, 0), 27), ((65535, 65535), 99)])
+            .collect(),
     );
-    let partial_fix = partial
-        .fix()
-        .expect("partial bank exploration must keep bridge repairable/unseen");
-    assert!(
-        partial_fix.unseen.contains(&bank),
-        "bank {bank:?} must remain in unseen until its HUT_NEAR neighborhood is explored"
-    );
-    let step = next_look_cell(&sim, &view_partial, &memory, bank);
-    assert_ne!(
-        step, bank,
-        "once bank itself is seen, next_look_cell must advance to an unseen cell in HUT_NEAR"
-    );
-
-    // Once the entire HUT_NEAR neighborhood around `bank` is explored with no
-    // hut found, the bridge is finally marked looked-at and dropped.
-    for dy in -HUT_NEAR..=HUT_NEAR {
-        for dx in -HUT_NEAR..=HUT_NEAR {
-            if dx * dx + dy * dy <= HUT_NEAR * HUT_NEAR
-                && let (Ok(nx), Ok(ny)) = (
-                    u16::try_from(i32::from(bank.0) + dx),
-                    u16::try_from(i32::from(bank.1) + dy),
-                )
-            {
-                memory.mark_explored((nx, ny), 20);
+    let points = [(0, 0), (0, 18), (9, 9), (18, 1), (15, 18), (65535, 65535)];
+    for from in points {
+        for to in points {
+            for radius in [0i32, 1, 3, 7, 10, 19] {
+                let full: i64 = sites
+                    .0
+                    .iter()
+                    .filter(|&&(cell, _)| distance_to_way_sq(cell, from, to) <= radius * radius)
+                    .map(|&(_, v)| v)
+                    .sum();
+                assert_eq!(
+                    sites.along(from, to, radius),
+                    full,
+                    "{from:?} to {to:?} at {radius}"
+                );
             }
         }
     }
-    let view_full =
-        View::read_with_memory(&sim, &rules, &profiles, owner, false, false, Some(&memory))
-            .unwrap();
-    let full = eval_land_reach(
-        &sim,
-        &rules,
-        &view_full,
-        &memory,
-        &profiles,
-        &state,
-        &reaches,
-        ENEMY,
-        false,
-    );
-    assert!(
-        full.fix().is_none_or(|f| !f.unseen.contains(&bank)),
-        "after full HUT_NEAR neighborhood is explored with no hut, bank must no longer be unseen"
-    );
 }

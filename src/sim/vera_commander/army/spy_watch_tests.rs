@@ -556,9 +556,7 @@ fn disguise(sim: &mut Simulation, spy: u64, model: u64, owner: InternedId) {
     let uniform = sim.entities().get(model).unwrap().type_ref();
     sim.entity_mut_for_test(spy)
         .unwrap()
-        .seldom
-        .disguise
-        .get_or_insert_with(|| crate::sim::cloak_disguise::DisguiseRuntime::new(0))
+        .disguise_mut_for_test()
         .acquire(0, Some(uniform), Some(owner));
 }
 

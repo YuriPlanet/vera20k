@@ -355,16 +355,7 @@ impl Simulation {
             {
                 return ControlFlow::Break(());
             }
-            crate::sim::radio::transmit_object_message_to_contact(
-                &mut self.substrate,
-                &self.interner,
-                &self.house_alliances,
-                &self.houses,
-                &self.ares_tunnels,
-                &self.terrain_objects,
-                self.map.resolved_terrain.as_ref(),
-                self.session.binary_frame(),
-                &mut self.lifecycle_test_events,
+            self.transmit_object_message_to_contact(
                 id,
                 crate::sim::radio::RadioMessage::Break,
                 rules,
@@ -387,16 +378,7 @@ impl Simulation {
                 frame_effects,
             );
             if answer != RadioResponse::Roger {
-                crate::sim::radio::transmit_object_message_to_contact(
-                    &mut self.substrate,
-                    &self.interner,
-                    &self.house_alliances,
-                    &self.houses,
-                    &self.ares_tunnels,
-                    &self.terrain_objects,
-                    self.map.resolved_terrain.as_ref(),
-                    self.session.binary_frame(),
-                    &mut self.lifecycle_test_events,
+                self.transmit_object_message_to_contact(
                     id,
                     crate::sim::radio::RadioMessage::Break,
                     rules,

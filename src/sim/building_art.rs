@@ -732,30 +732,7 @@ impl Simulation {
         };
         if fill_opening_slots && !refinery {
             for slot in [18, 3, 4, 5, 6] {
-                set_building_anim_slot(
-                    self.object_placement_scope_depth(),
-                    &mut self.substrate,
-                    &mut self.interner,
-                    &self.building_upgrade_art_names,
-                    &mut self.terrain_objects,
-                    &self.ore_growth_config,
-                    &mut self.ore_growth_state,
-                    &self.session,
-                    &mut self.scenario_rng,
-                    &mut self.native_unique_ids,
-                    &mut self.fog,
-                    &mut self.lifecycle_test_events,
-                    &mut self.sound_events,
-                    &mut self.projectiles,
-                    &mut self.waves,
-                    &mut self.expiry_listeners,
-                    &mut self.map.resolved_terrain,
-                    &self.map.shared_cell_dummy,
-                    &mut self.map.overlay_grid,
-                    &mut self.map.smudge_grid,
-                    &mut self.dirty_cells,
-                    &self.power_states,
-                    &mut self.alpha_shapes,
+                self.set_building_anim_slot(
                     id,
                     slot,
                     damaged,
@@ -3279,70 +3256,10 @@ mod slot_tests {
         // tests the real Anim deletion/replacement owner, not a registered
         // WallTower dynamic-name port.
         let (mut sim, rules, id) = slot_test_fixture_with("TurretAnim=N\n");
-        set_building_anim_slot(
-            sim.object_placement_scope_depth(),
-            &mut sim.substrate,
-            &mut sim.interner,
-            &sim.building_upgrade_art_names,
-            &mut sim.terrain_objects,
-            &sim.ore_growth_config,
-            &mut sim.ore_growth_state,
-            &sim.session,
-            &mut sim.scenario_rng,
-            &mut sim.native_unique_ids,
-            &mut sim.fog,
-            &mut sim.lifecycle_test_events,
-            &mut sim.sound_events,
-            &mut sim.projectiles,
-            &mut sim.waves,
-            &mut sim.expiry_listeners,
-            &mut sim.map.resolved_terrain,
-            &sim.map.shared_cell_dummy,
-            &mut sim.map.overlay_grid,
-            &mut sim.map.smudge_grid,
-            &mut sim.dirty_cells,
-            &sim.power_states,
-            &mut sim.alpha_shapes,
-            id,
-            9,
-            false,
-            false,
-            0,
-            &rules,
-        )
-        .unwrap();
-        set_building_anim_slot(
-            sim.object_placement_scope_depth(),
-            &mut sim.substrate,
-            &mut sim.interner,
-            &sim.building_upgrade_art_names,
-            &mut sim.terrain_objects,
-            &sim.ore_growth_config,
-            &mut sim.ore_growth_state,
-            &sim.session,
-            &mut sim.scenario_rng,
-            &mut sim.native_unique_ids,
-            &mut sim.fog,
-            &mut sim.lifecycle_test_events,
-            &mut sim.sound_events,
-            &mut sim.projectiles,
-            &mut sim.waves,
-            &mut sim.expiry_listeners,
-            &mut sim.map.resolved_terrain,
-            &sim.map.shared_cell_dummy,
-            &mut sim.map.overlay_grid,
-            &mut sim.map.smudge_grid,
-            &mut sim.dirty_cells,
-            &sim.power_states,
-            &mut sim.alpha_shapes,
-            id,
-            3,
-            true,
-            false,
-            0,
-            &rules,
-        )
-        .unwrap();
+        sim.set_building_anim_slot(id, 9, false, false, 0, &rules)
+            .unwrap();
+        sim.set_building_anim_slot(id, 3, true, false, 0, &rules)
+            .unwrap();
         let art = &sim.entities().get(id).unwrap().building_art;
         assert!(art.damage_state_active());
         let old9 = art.anim_slots()[9].unwrap();
@@ -3451,38 +3368,9 @@ mod slot_tests {
                     .unwrap()
                     .set_for_test(if damaged { 40 } else { 100 });
                 let slot = row["slot"]["slot"].as_u64().unwrap() as u8;
-                let anim_id = set_building_anim_slot(
-                    sim.object_placement_scope_depth(),
-                    &mut sim.substrate,
-                    &mut sim.interner,
-                    &sim.building_upgrade_art_names,
-                    &mut sim.terrain_objects,
-                    &sim.ore_growth_config,
-                    &mut sim.ore_growth_state,
-                    &sim.session,
-                    &mut sim.scenario_rng,
-                    &mut sim.native_unique_ids,
-                    &mut sim.fog,
-                    &mut sim.lifecycle_test_events,
-                    &mut sim.sound_events,
-                    &mut sim.projectiles,
-                    &mut sim.waves,
-                    &mut sim.expiry_listeners,
-                    &mut sim.map.resolved_terrain,
-                    &sim.map.shared_cell_dummy,
-                    &mut sim.map.overlay_grid,
-                    &mut sim.map.smudge_grid,
-                    &mut sim.dirty_cells,
-                    &sim.power_states,
-                    &mut sim.alpha_shapes,
-                    id,
-                    slot,
-                    damaged,
-                    false,
-                    0,
-                    &rules,
-                )
-                .unwrap();
+                let anim_id = sim
+                    .set_building_anim_slot(id, slot, damaged, false, 0, &rules)
+                    .unwrap();
                 let anim = sim.anim(anim_id).unwrap();
                 let expected = &row["copied"];
                 assert!(anim.is_building_anim(), "{row}");
@@ -3544,38 +3432,9 @@ mod slot_tests {
             .unwrap();
         config.x = 640;
         config.y = 0;
-        let first = set_building_anim_slot(
-            sim.object_placement_scope_depth(),
-            &mut sim.substrate,
-            &mut sim.interner,
-            &sim.building_upgrade_art_names,
-            &mut sim.terrain_objects,
-            &sim.ore_growth_config,
-            &mut sim.ore_growth_state,
-            &sim.session,
-            &mut sim.scenario_rng,
-            &mut sim.native_unique_ids,
-            &mut sim.fog,
-            &mut sim.lifecycle_test_events,
-            &mut sim.sound_events,
-            &mut sim.projectiles,
-            &mut sim.waves,
-            &mut sim.expiry_listeners,
-            &mut sim.map.resolved_terrain,
-            &sim.map.shared_cell_dummy,
-            &mut sim.map.overlay_grid,
-            &mut sim.map.smudge_grid,
-            &mut sim.dirty_cells,
-            &sim.power_states,
-            &mut sim.alpha_shapes,
-            id,
-            3,
-            false,
-            false,
-            0,
-            &rules,
-        )
-        .unwrap();
+        let first = sim
+            .set_building_anim_slot(id, 3, false, false, 0, &rules)
+            .unwrap();
         assert_eq!(sim.anim(first).unwrap().world_coord().x, 512);
         set_building_damage_state(
             sim.object_placement_scope_depth(),
@@ -3640,31 +3499,7 @@ mod slot_tests {
         // SetHeight5F5FA0 re-enters BuildingMark43F738 without Unlimbo.
         // Move the retained slot after PlaceDown without restarting it.
         let old_z = sim.anim(replaced).unwrap().world_coord().z;
-        crate::sim::movement::ground_pose::set_object_height(
-            sim.playfield_bounds(),
-            sim.object_placement_scope_depth(),
-            &mut sim.substrate,
-            &sim.interner,
-            &sim.building_upgrade_art_names,
-            &sim.session,
-            &sim.fog,
-            &mut sim.lifecycle_test_events,
-            &mut sim.houses,
-            &mut sim.map.zone_grid,
-            &mut sim.map.path_grid,
-            &mut sim.map.structure_navigation_cells,
-            &mut sim.map.resolved_terrain,
-            sim.map.bridge_state.as_ref(),
-            &mut sim.map.overlay_grid,
-            &mut sim.map.smudge_grid,
-            &mut sim.dirty_cells,
-            &mut sim.power_states,
-            &sim.trigger_runtime,
-            id,
-            96,
-            &rules,
-            &mut FrameEffects::default(),
-        );
+        sim.set_object_height(id, 96, &rules, &mut FrameEffects::default());
         assert_eq!(sim.anim(replaced).unwrap().world_coord().z, old_z + 96);
         assert_eq!(
             sim.entities().get(id).unwrap().building_art.anim_slots[3],
@@ -3689,38 +3524,9 @@ mod slot_tests {
     #[test]
     fn slot_uninit_clears_reference_before_deferred_physical_expiry() {
         let (mut sim, rules, id) = slot_test_fixture();
-        let anim = set_building_anim_slot(
-            sim.object_placement_scope_depth(),
-            &mut sim.substrate,
-            &mut sim.interner,
-            &sim.building_upgrade_art_names,
-            &mut sim.terrain_objects,
-            &sim.ore_growth_config,
-            &mut sim.ore_growth_state,
-            &sim.session,
-            &mut sim.scenario_rng,
-            &mut sim.native_unique_ids,
-            &mut sim.fog,
-            &mut sim.lifecycle_test_events,
-            &mut sim.sound_events,
-            &mut sim.projectiles,
-            &mut sim.waves,
-            &mut sim.expiry_listeners,
-            &mut sim.map.resolved_terrain,
-            &sim.map.shared_cell_dummy,
-            &mut sim.map.overlay_grid,
-            &mut sim.map.smudge_grid,
-            &mut sim.dirty_cells,
-            &sim.power_states,
-            &mut sim.alpha_shapes,
-            id,
-            3,
-            false,
-            false,
-            0,
-            &rules,
-        )
-        .unwrap();
+        let anim = sim
+            .set_building_anim_slot(id, 3, false, false, 0, &rules)
+            .unwrap();
         crate::sim::anim_class::destroy_anim(
             sim.object_placement_scope_depth(),
             &mut sim.substrate,
@@ -3772,38 +3578,9 @@ mod slot_tests {
     #[test]
     fn building_uninit_retains_ordinary_slots_until_scalar_destruction() {
         let (mut sim, rules, id) = slot_test_fixture();
-        let anim_id = set_building_anim_slot(
-            sim.object_placement_scope_depth(),
-            &mut sim.substrate,
-            &mut sim.interner,
-            &sim.building_upgrade_art_names,
-            &mut sim.terrain_objects,
-            &sim.ore_growth_config,
-            &mut sim.ore_growth_state,
-            &sim.session,
-            &mut sim.scenario_rng,
-            &mut sim.native_unique_ids,
-            &mut sim.fog,
-            &mut sim.lifecycle_test_events,
-            &mut sim.sound_events,
-            &mut sim.projectiles,
-            &mut sim.waves,
-            &mut sim.expiry_listeners,
-            &mut sim.map.resolved_terrain,
-            &sim.map.shared_cell_dummy,
-            &mut sim.map.overlay_grid,
-            &mut sim.map.smudge_grid,
-            &mut sim.dirty_cells,
-            &sim.power_states,
-            &mut sim.alpha_shapes,
-            id,
-            3,
-            false,
-            false,
-            0,
-            &rules,
-        )
-        .unwrap();
+        let anim_id = sim
+            .set_building_anim_slot(id, 3, false, false, 0, &rules)
+            .unwrap();
         let before_rng = (
             sim.main_rng.logical_state(),
             sim.scenario_rng.logical_state(),
@@ -3883,33 +3660,7 @@ mod slot_tests {
                 .building_art
                 .damage_state_active
         );
-        refresh_building_damage_state(
-            sim.object_placement_scope_depth(),
-            &mut sim.substrate,
-            &mut sim.interner,
-            &sim.building_upgrade_art_names,
-            &mut sim.terrain_objects,
-            &sim.ore_growth_config,
-            &mut sim.ore_growth_state,
-            &sim.session,
-            &mut sim.scenario_rng,
-            &mut sim.native_unique_ids,
-            &mut sim.fog,
-            &mut sim.lifecycle_test_events,
-            &mut sim.sound_events,
-            &mut sim.projectiles,
-            &mut sim.waves,
-            &mut sim.expiry_listeners,
-            &mut sim.map.resolved_terrain,
-            &sim.map.shared_cell_dummy,
-            &mut sim.map.overlay_grid,
-            &mut sim.map.smudge_grid,
-            &mut sim.dirty_cells,
-            &sim.power_states,
-            &mut sim.alpha_shapes,
-            id,
-            &rules,
-        );
+        sim.refresh_building_damage_state(id, &rules);
         assert_ne!(
             sim.entities().get(id).unwrap().building_art.anim_slots[3],
             Some(old)
@@ -3958,38 +3709,9 @@ mod native_slot_tests {
             art.get_mut("B").unwrap().building_anims[0].native_slot = slot;
             rules.install_art_data(art);
             let old = if has_old {
-                let old = set_building_anim_slot(
-                    sim.object_placement_scope_depth(),
-                    &mut sim.substrate,
-                    &mut sim.interner,
-                    &sim.building_upgrade_art_names,
-                    &mut sim.terrain_objects,
-                    &sim.ore_growth_config,
-                    &mut sim.ore_growth_state,
-                    &sim.session,
-                    &mut sim.scenario_rng,
-                    &mut sim.native_unique_ids,
-                    &mut sim.fog,
-                    &mut sim.lifecycle_test_events,
-                    &mut sim.sound_events,
-                    &mut sim.projectiles,
-                    &mut sim.waves,
-                    &mut sim.expiry_listeners,
-                    &mut sim.map.resolved_terrain,
-                    &sim.map.shared_cell_dummy,
-                    &mut sim.map.overlay_grid,
-                    &mut sim.map.smudge_grid,
-                    &mut sim.dirty_cells,
-                    &sim.power_states,
-                    &mut sim.alpha_shapes,
-                    id,
-                    slot,
-                    false,
-                    false,
-                    0,
-                    &rules,
-                )
-                .unwrap();
+                let old = sim
+                    .set_building_anim_slot(id, slot, false, false, 0, &rules)
+                    .unwrap();
                 let runtime = sim
                     .substrate
                     .anims
@@ -4005,38 +3727,9 @@ mod native_slot_tests {
                 None
             };
             sim.session.set_binary_frame_for_test(91);
-            let new = set_building_anim_slot(
-                sim.object_placement_scope_depth(),
-                &mut sim.substrate,
-                &mut sim.interner,
-                &sim.building_upgrade_art_names,
-                &mut sim.terrain_objects,
-                &sim.ore_growth_config,
-                &mut sim.ore_growth_state,
-                &sim.session,
-                &mut sim.scenario_rng,
-                &mut sim.native_unique_ids,
-                &mut sim.fog,
-                &mut sim.lifecycle_test_events,
-                &mut sim.sound_events,
-                &mut sim.projectiles,
-                &mut sim.waves,
-                &mut sim.expiry_listeners,
-                &mut sim.map.resolved_terrain,
-                &sim.map.shared_cell_dummy,
-                &mut sim.map.overlay_grid,
-                &mut sim.map.smudge_grid,
-                &mut sim.dirty_cells,
-                &sim.power_states,
-                &mut sim.alpha_shapes,
-                id,
-                slot,
-                false,
-                false,
-                0,
-                &rules,
-            )
-            .unwrap();
+            let new = sim
+                .set_building_anim_slot(id, slot, false, false, 0, &rules)
+                .unwrap();
             let anim = sim.anim(new).unwrap();
             assert_eq!(
                 anim.runtime().current_frame,

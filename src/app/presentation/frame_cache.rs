@@ -10,7 +10,7 @@
 use std::sync::Arc;
 
 use crate::app::match_runtime::sim_host::{LendPreparation, SimHost};
-use crate::app::presentation::frame::{LocalLooks, PresentationFrame};
+use crate::app::presentation::frame::{FrameStorage, LocalLooks, PresentationFrame};
 use crate::app::sidebar_projection::SidebarTypes;
 use crate::render::locomotor_visual::HighTerrainLift;
 use crate::util::time::{Duration, Instant};
@@ -43,14 +43,15 @@ impl CachedSlot {
         }
     }
 
-    fn retire_frame(&mut self) {
-        if let Some(mut captured) = self.frame.take() {
-            if let Some(took) = captured.capture.take() {
-                self.capture_time += took;
-                self.captures += 1;
-            }
-            captured.frame.retire();
+    fn retire_frame(&mut self) -> FrameStorage {
+        let Some(captured) = self.frame.take() else {
+            return FrameStorage::default();
+        };
+        if let Some(took) = captured.capture {
+            self.capture_time += took;
+            self.captures += 1;
         }
+        captured.frame.retire()
     }
 }
 
@@ -65,9 +66,9 @@ pub struct PresentationFrameCache {
     /// Whether frames capture the status templates' amounts
     /// (`capture_status_amounts`).
     status_amounts: bool,
-    /// Whether frames capture the local player's planning graph
-    /// (`capture_planning`); off, capture skips scanning entities for planning.
+    /// Scan for the local player's planning graph only in Planning Mode.
     capture_planning: bool,
+    traced_actor: Option<u64>,
     /// Collect base providers only while the placement outline can draw.
     capture_build_area: bool,
     /// Where frames place buildings on high terrain: the config's
@@ -90,6 +91,7 @@ impl PresentationFrameCache {
             local_looks: LocalLooks::default(),
             status_amounts: false,
             capture_planning: false,
+            traced_actor: None,
             capture_build_area: false,
             high_terrain_lift,
         }
@@ -116,9 +118,10 @@ impl PresentationFrameCache {
         {
             return Some(Arc::clone(&captured.frame));
         }
-        slot.retire_frame();
+        let previous = slot.retire_frame();
         let started = Instant::now();
         let mut frame = PresentationFrame::capture_with_looks(
+            previous,
             runtime,
             &slot.sidebar_types,
             self.status_rows,
@@ -129,6 +132,17 @@ impl PresentationFrameCache {
         );
         if self.capture_build_area {
             frame.capture_build_area(runtime);
+        }
+        if let Some(id) = self.traced_actor
+            && let Some(actor) = runtime.simulation.entities().get(id)
+        {
+            frame.traced = Some((
+                id,
+                crate::app::match_diagnostics::ActorMotionObservation::read(
+                    &runtime.simulation,
+                    actor,
+                ),
+            ));
         }
         let frame = Arc::new(frame);
         let capture = Some(started.elapsed());
@@ -265,26 +279,24 @@ impl PresentationFrameCache {
         }
     }
 
-    /// Starting placement while paused needs fresh provider cells even if the
-    /// world generation has not changed. A lent frame must survive until reclaim.
-    pub(crate) fn capture_build_area(&mut self, host: &SimHost, on: bool) {
-        if on && !self.capture_build_area && !host.is_lent() {
+    /// Newly requested data needs a fresh frame, even when paused. A
+    /// borrowed picture remains valid until the simulation returns.
+    pub(crate) fn request(
+        &mut self,
+        host: &SimHost,
+        build_area: bool,
+        planning: bool,
+        actor: Option<u64>,
+    ) {
+        let missing = (build_area && !self.capture_build_area)
+            || (planning && !self.capture_planning)
+            || (actor.is_some() && self.traced_actor != actor);
+        if missing && !host.is_lent() {
             self.slot.get_mut().retire_frame();
         }
-        self.capture_build_area = on;
-    }
-
-    /// Have frames capture the local player's planning graph while Planning
-    /// Mode is active, or skip it when inactive. Turning it on retires any
-    /// cached home frame so the next draw captures the planning graph at once.
-    pub fn capture_planning(&mut self, host: &SimHost, on: bool) {
-        if self.capture_planning == on {
-            return;
-        }
-        self.capture_planning = on;
-        if on && !host.is_lent() {
-            self.slot.get_mut().retire_frame();
-        }
+        self.capture_build_area = build_area;
+        self.capture_planning = planning;
+        self.traced_actor = actor;
     }
 }
 
@@ -344,8 +356,13 @@ mod tests {
             "planning graph must be skipped while Planning Mode is off"
         );
 
-        cache.capture_planning(&host, true);
+        cache.request(&host, false, true, None);
         let active = cache.frame(&host).expect("frame recaptured");
+        assert!(!Arc::ptr_eq(&inactive, &active));
+        assert!(
+            inactive.scene.planning.is_none(),
+            "a held frame is immutable"
+        );
         assert!(
             active
                 .scene
@@ -355,7 +372,7 @@ mod tests {
             "enabling planning capture retires the cached home frame and populates the graph"
         );
 
-        cache.capture_planning(&host, false);
+        cache.request(&host, false, false, None);
         // Re-capturing after a write skips planning again.
         host.write_sim(crate::app::match_runtime::sim_host::SimWrite::Command);
         let after = cache.frame(&host).expect("frame recaptured after write");

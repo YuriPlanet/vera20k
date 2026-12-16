@@ -718,22 +718,12 @@ impl LocomotorState {
 
     #[inline]
     pub fn active_slope_transition(&self) -> Option<&SlopeTransitionState> {
-        match (self.active_kind(), &self.runtime_payload) {
-            (LocomotorKind::Drive, LocomotorRuntimePayload::Drive(state)) => Some(state.slope()),
-            (LocomotorKind::Ship, LocomotorRuntimePayload::Ship(state)) => Some(state.slope()),
-            _ => None,
-        }
+        self.installed_track().map(|track| track.slope())
     }
 
     #[inline]
     pub fn active_slope_transition_mut(&mut self) -> Option<&mut SlopeTransitionState> {
-        match (self.kind, &mut self.runtime_payload) {
-            (LocomotorKind::Drive, LocomotorRuntimePayload::Drive(state)) => {
-                Some(state.slope_mut())
-            }
-            (LocomotorKind::Ship, LocomotorRuntimePayload::Ship(state)) => Some(state.slope_mut()),
-            _ => None,
-        }
+        self.installed_track_mut().map(|track| track.slope_mut())
     }
 
     /// The class this unit was built with: the bottom of the piggyback chain,
@@ -886,24 +876,20 @@ impl LocomotorState {
         &mut self.runtime_payload
     }
 
-    /// The active Drive object's class state, lent to its class module
-    /// (`drive_locomotion`), whose methods alone write it.
     #[inline]
-    pub fn drive_runtime_mut(
-        &mut self,
-    ) -> Option<&mut super::drive_state::DriveRuntime> {
-        match (self.kind, &mut self.runtime_payload) {
-            (LocomotorKind::Drive, LocomotorRuntimePayload::Drive(state)) => Some(state),
+    pub(super) fn installed_track(&self) -> Option<&super::drive_state::TrackRuntime> {
+        match (self.kind, &self.runtime_payload) {
+            (LocomotorKind::Drive, LocomotorRuntimePayload::Drive(state))
+            | (LocomotorKind::Ship, LocomotorRuntimePayload::Ship(state)) => Some(state),
             _ => None,
         }
     }
 
-    /// The active Ship object's class state, lent to `drive_locomotion`,
-    /// whose methods alone write it.
     #[inline]
-    pub fn ship_runtime_mut(&mut self) -> Option<&mut super::drive_state::ShipRuntime> {
+    pub(super) fn installed_track_mut(&mut self) -> Option<&mut super::drive_state::TrackRuntime> {
         match (self.kind, &mut self.runtime_payload) {
-            (LocomotorKind::Ship, LocomotorRuntimePayload::Ship(state)) => Some(state),
+            (LocomotorKind::Drive, LocomotorRuntimePayload::Drive(state))
+            | (LocomotorKind::Ship, LocomotorRuntimePayload::Ship(state)) => Some(state),
             _ => None,
         }
     }

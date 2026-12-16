@@ -23,7 +23,7 @@ use crate::sim::production::{
 use crate::sim::superweapon::chronosphere::super_placement_anims;
 use crate::sim::world::cell_objects;
 use crate::sim::world::cost_of;
-use crate::sim::world::foot_can_enter;
+
 use crate::sim::world::{FrameEffects, Simulation, TickLane};
 use crate::skirmish_launch::{AiDifficulty, LaunchCountry, LaunchStartPosition};
 
@@ -326,6 +326,8 @@ fn paid_moon_amcv_on_concrete_wall_sinks_alive_then_cleans_up() {
     launch.options.shroud = true;
     let mut scene =
         load_session(&root, "MoonPatr.yro", 0x1234_5678, launch).expect("stock Lunar Battle loads");
+    // The opponent can form teams while the Chronosphere charges.
+    vera20k_sim_teams::attach(&mut scene.runtime.simulation);
     assert!(scene.map.header.theater.eq_ignore_ascii_case("LUNAR"));
     // Parsed no is not assumed to ban manual deployment/undeployment. Native
     // 6B8CEC..6B8D00 stores Scenario bit100; its startup consumer is separate.
@@ -443,27 +445,10 @@ fn paid_moon_amcv_on_concrete_wall_sinks_alive_then_cleans_up() {
         .into_iter()
         .find(|&at| {
             at != from
-                && foot_can_enter(
-                    sim.playfield_bounds(),
-                    sim.object_placement_scope_depth(),
-                    &sim.test_parts().substrate.occupancy,
-                    &sim.test_parts().substrate.raw_cell_occupation,
-                    &sim.test_parts().substrate.entities, &sim.test_parts().substrate.slave_managers,
-                    &sim.test_parts().interner,
-                    &sim.test_parts().terrain_objects,
-                    &sim.test_parts().session,
-                    &sim.test_parts().debug_tools,
-                    &sim.test_parts().fog,
-                    &sim.test_parts().house_alliances,
-                    &*sim.test_parts().team_script_vm,
-                    &sim.test_parts().houses,
-                    sim.test_parts().map.resolved_terrain.as_ref(),
-                    sim.test_parts().map.overlay_grid.as_ref(),
-                    &sim.test_parts().ares_firestorm,
+                && sim.entry_reads(rules).foot_can_enter(
                     mover,
                     terrain.native_cell_identity((at.0 as i16, at.1 as i16)),
                     InfantryEntryArgs::REPAIR,
-                    rules,
                 ) == Ok(0)
         })
         .expect("ordinary empty AMCV source choice");
@@ -539,28 +524,8 @@ fn paid_moon_amcv_on_concrete_wall_sinks_alive_then_cleans_up() {
         .unwrap();
     assert!(flags.wall && !flags.crushable);
     assert_eq!(
-        foot_can_enter(
-            sim.playfield_bounds(),
-            sim.object_placement_scope_depth(),
-            &sim.test_parts().substrate.occupancy,
-            &sim.test_parts().substrate.raw_cell_occupation,
-            &sim.test_parts().substrate.entities, &sim.test_parts().substrate.slave_managers,
-            &sim.test_parts().interner,
-            &sim.test_parts().terrain_objects,
-            &sim.test_parts().session,
-            &sim.test_parts().debug_tools,
-            &sim.test_parts().fog,
-            &sim.test_parts().house_alliances,
-            &*sim.test_parts().team_script_vm,
-            &sim.test_parts().houses,
-            sim.test_parts().map.resolved_terrain.as_ref(),
-            sim.test_parts().map.overlay_grid.as_ref(),
-            &sim.test_parts().ares_firestorm,
-            mover,
-            target_cell,
-            InfantryEntryArgs::REPAIR,
-            &scene.runtime.resources.rules,
-        ),
+        sim.entry_reads(&scene.runtime.resources.rules)
+            .foot_can_enter(mover, target_cell, InfantryEntryArgs::REPAIR),
         Ok(7)
     );
     let health = sim.entities().health(mover).unwrap().current();

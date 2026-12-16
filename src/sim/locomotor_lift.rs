@@ -72,7 +72,6 @@ use crate::sim::mission::authority::LiveReadyInputProvider;
 use crate::sim::mission::authority::mission_queue_exact;
 use crate::sim::mission::retask::reset_orders_to_guard;
 use crate::sim::mission::{MissionId, MissionType};
-use crate::sim::movement::assign_null_destination;
 use crate::sim::movement::force_track;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::movement::locomotor_owner::end_admitted_piggyback;
@@ -821,94 +820,16 @@ impl Simulation {
                     entity.seldom.drop_credit.warped_by_house = Some(firer_house);
                 }
                 self.stun(held, UninitContext::new(rules).with_effects(effects));
-                assign_null_destination(
-                    self.playfield_bounds(),
-                    self.playfield_size_height(),
-                    self.object_placement_scope_depth(),
-                    &mut self.substrate,
-                    &mut self.interner,
-                    &self.terrain_objects,
-                    &self.session,
-                    &self.debug_tools,
-                    &mut self.scenario_rng,
-                    &self.fog,
-                    &self.house_alliances,
-                    &mut self.lifecycle_test_events,
-                    &mut self.sound_events,
-                    &*self.team_script_vm,
-                    &self.houses,
-                    self.map.zone_grid.as_ref(),
-                    &self.map.path_grid,
-                    &self.map.resolved_terrain,
-                    &self.map.shared_cell_dummy,
-                    self.map.overlay_grid.as_ref(),
-                    &self.ares_firestorm,
-                    &self.ares_tunnels,
-                    &self.trigger_runtime,
-                    held,
-                    rules,
-                );
+                self.assign_null_destination(held, rules);
                 self.apply_call_follow_ups(rules, effects);
             }
             Some(_) => {
-                assign_null_destination(
-                    self.playfield_bounds(),
-                    self.playfield_size_height(),
-                    self.object_placement_scope_depth(),
-                    &mut self.substrate,
-                    &mut self.interner,
-                    &self.terrain_objects,
-                    &self.session,
-                    &self.debug_tools,
-                    &mut self.scenario_rng,
-                    &self.fog,
-                    &self.house_alliances,
-                    &mut self.lifecycle_test_events,
-                    &mut self.sound_events,
-                    &*self.team_script_vm,
-                    &self.houses,
-                    self.map.zone_grid.as_ref(),
-                    &self.map.path_grid,
-                    &self.map.resolved_terrain,
-                    &self.map.shared_cell_dummy,
-                    self.map.overlay_grid.as_ref(),
-                    &self.ares_firestorm,
-                    &self.ares_tunnels,
-                    &self.trigger_runtime,
-                    held,
-                    rules,
-                );
+                self.assign_null_destination(held, rules);
                 self.apply_call_follow_ups(rules, effects);
                 if let Some(entity) = self.substrate.entities.get_mut(held) {
                     entity.lift_mut().may_end = true;
                 }
-                assign_null_destination(
-                    self.playfield_bounds(),
-                    self.playfield_size_height(),
-                    self.object_placement_scope_depth(),
-                    &mut self.substrate,
-                    &mut self.interner,
-                    &self.terrain_objects,
-                    &self.session,
-                    &self.debug_tools,
-                    &mut self.scenario_rng,
-                    &self.fog,
-                    &self.house_alliances,
-                    &mut self.lifecycle_test_events,
-                    &mut self.sound_events,
-                    &*self.team_script_vm,
-                    &self.houses,
-                    self.map.zone_grid.as_ref(),
-                    &self.map.path_grid,
-                    &self.map.resolved_terrain,
-                    &self.map.shared_cell_dummy,
-                    self.map.overlay_grid.as_ref(),
-                    &self.ares_firestorm,
-                    &self.ares_tunnels,
-                    &self.trigger_runtime,
-                    held,
-                    rules,
-                );
+                self.assign_null_destination(held, rules);
                 self.apply_call_follow_ups(rules, effects);
             }
             None => {}

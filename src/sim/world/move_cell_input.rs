@@ -41,8 +41,6 @@ use crate::sim::teams::TeamRoster;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::world::gated::DebugTools;
-use crate::sim::world::object_entry::building_can_enter;
-use crate::sim::world::object_entry::mover_can_enter;
 use crate::sim::world::sim_map_services::map_size_diamond;
 use crate::sim::world::world_commands::local_takes_rally_point_with;
 use crate::sim::world::world_orders::control_projection;
@@ -424,12 +422,13 @@ pub fn cell_move_action_with(
             query,
             rules,
             || {
-                mover_can_enter(
+                crate::sim::world::entry_reads(
                     playfield_bounds,
                     object_placement_scope_depth,
                     occupancy,
                     raw_occupation,
-                    entities, slave_managers,
+                    entities,
+                    slave_managers,
                     interner,
                     terrain_objects,
                     session,
@@ -441,11 +440,13 @@ pub fn cell_move_action_with(
                     resolved_terrain,
                     overlays,
                     ares_firestorm,
+                    rules,
+                )
+                .mover_can_enter(
                     id,
                     clicked,
                     InfantryEntryArgs::REPAIR,
                     EntryQueryMode::CheckLocomotor,
-                    rules,
                 )
             },
         )?
@@ -621,12 +622,13 @@ fn building_cell_move_action(
         query,
         rules,
         || {
-            building_can_enter(
+            crate::sim::world::entry_reads(
                 playfield_bounds,
                 object_placement_scope_depth,
                 occupancy,
                 raw_occupation,
-                entities, slave_managers,
+                entities,
+                slave_managers,
                 interner,
                 terrain_objects,
                 session,
@@ -638,10 +640,9 @@ fn building_cell_move_action(
                 resolved_terrain,
                 overlays,
                 ares_firestorm,
-                id,
-                clicked,
                 rules,
             )
+            .building_can_enter(id, clicked)
         },
     )
 }
@@ -1179,11 +1180,7 @@ pub fn fires_at_terrain(
         // Infantry's vt+0xD0 answers the current player for no worn
         // house (`0x005226C0`); the asker's owner stands in for it.
         TargetKind::Entity(target_id) => entities.get(target_id).is_some_and(|target| {
-            target
-                .seldom
-                .disguise
-                .as_ref()
-                .is_some_and(|disguise| disguise.is_disguised())
+            target.active_disguise().is_some()
                 && target
                     .disguise_house(true, Some(entity.owner()), false)
                     .is_none()
@@ -2166,10 +2163,7 @@ fn worn_as_terrain(
 ) -> bool {
     entities.get(target).is_some_and(|target| {
         target
-            .seldom
-            .disguise
-            .as_ref()
-            .filter(|disguise| disguise.is_disguised())
+            .active_disguise()
             .and_then(|disguise| disguise.type_id())
             .is_some_and(|worn| {
                 rules

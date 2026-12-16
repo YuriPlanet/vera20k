@@ -2446,7 +2446,7 @@ fn draw_graph_current_destination_uses_attack_target_and_mega_resume_latch() {
             .set_for_test(Some(TargetKind::Entity(2)));
         let (entity, mission) = sim.substrate.entities.get_mut_with_mission(1).unwrap();
         mission.set_current_for_test(MissionId::from_known(MissionType::Attack), 0);
-        entity.seldom.mega_mission =
+        *entity.seldom.mega_mission =
             MegaMission::for_test(true, Some(TargetKind::Cell(16, 15)), None, true);
     }
     let graph = planning_draw_graph(
@@ -2505,7 +2505,7 @@ fn draw_graph_current_destination_uses_attack_target_and_mega_resume_latch() {
                 .collect(),
         ),
     );
-    sim.substrate
+    *sim.substrate
         .entities
         .get_mut(1)
         .unwrap()
@@ -2851,7 +2851,7 @@ fn selected_active_units_without_planned_nodes_draw_destination_and_badges() {
         entity
             .navigation
             .set_nav_com_for_test(Some(NavTargetRef::cell(26, 20)));
-        entity.seldom.mega_mission =
+        *entity.seldom.mega_mission =
             MegaMission::for_test(true, Some(TargetKind::Cell(26, 20)), None, false);
     }
     let graph = sim.planning_draw_graph(owner, None, None);
@@ -2880,7 +2880,7 @@ fn selected_active_units_without_planned_nodes_draw_destination_and_badges() {
             .unwrap()
             .set_for_test(Some(TargetKind::Entity(3)));
         let entity = sim.substrate.entities.get_mut(1).unwrap();
-        entity.seldom.mega_mission =
+        *entity.seldom.mega_mission =
             MegaMission::for_test(true, Some(TargetKind::Cell(26, 20)), None, true);
     }
     let graph = sim.planning_draw_graph(owner, None, None);

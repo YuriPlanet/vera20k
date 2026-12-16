@@ -103,7 +103,7 @@ pub fn radar_entity_owner_color(
     let color_owner = if entity.disguise().is_some_and(|d| d.is_disguised()) {
         // `GameEntity::disguise_house(false, observer, ..)`, captured for
         // the frame's local player, the observer.
-        entity.radar().disguise_house[usize::from(owner_allied_with_observer)]
+        entity.radar_disguise_house(owner_allied_with_observer)
     } else {
         Some(entity.owner())
     };

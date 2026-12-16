@@ -14,7 +14,6 @@ struct Scene {
     rules: RuleSet,
     firer: u64,
     target: u64,
-    owner: crate::sim::intern::InternedId,
 }
 
 fn scene_with(anim_props: &str, general_extra: &str, combat_damage: &str) -> Scene {
@@ -55,13 +54,11 @@ fn scene_with_warhead(
     let target = sim
         .spawn_object("TARGET", "Russians", 21, 20, 0, &rules)
         .expect("target");
-    let owner = sim.entities().get(firer).expect("firer").owner();
     Scene {
         sim,
         rules,
         firer,
         target,
-        owner,
     }
 }
 

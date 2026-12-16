@@ -53,7 +53,9 @@ impl GameEntity {
 
     /// Techno destructor6F467F takes the retained animation for UnInit.
     pub(crate) fn take_deploy_anim(&mut self) -> Option<AnimId> {
-        self.seldom.deploy_attachment.deploy_anim.take()
+        let animation = self.deploy_anim()?;
+        self.seldom.deploy_attachment.deploy_anim = None;
+        Some(animation)
     }
 
     pub fn landing_for_deploy(&self) -> bool {

@@ -223,7 +223,7 @@ fn status_objects<'f>(view: &FieldView<'f>) -> Vec<StatusObject<'f>> {
             let worn = entity
                 .seen
                 .disguised_to_observer
-                .then(|| entity.disguise.as_ref())
+                .then(|| entity.details().disguise.as_ref())
                 .flatten()
                 .and_then(|disguise| Some((disguise.type_id()?, disguise.house()?)));
             if entity.seen.disguised_to_observer && worn.is_none() {
@@ -290,9 +290,8 @@ fn shield(
 ) -> Option<(i32, i32)> {
     #[cfg(feature = "phobos")]
     {
-        let shield = entity.shield().filter(|shield| shield.is_active())?;
-        let strength = rules?.shield_type(shield.type_name())?.strength();
-        Some((shield.hp(), strength))
+        let (shield, ty) = entity.shield(rules?)?;
+        shield.active.then_some((shield.hp, ty.strength()))
     }
     #[cfg(not(feature = "phobos"))]
     {

@@ -4715,6 +4715,7 @@ dependencies = [
  "vera20k-sim-pathfinding",
  "vera20k-sim-runtime",
  "vera20k-sim-snapshot",
+ "vera20k-sim-teams",
  "vera20k-skirmish-launch",
  "vera20k-util",
 ]

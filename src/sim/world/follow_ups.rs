@@ -729,7 +729,7 @@ pub(crate) enum CallFollowUp {
         id: u64,
         head: crate::sim::components::NavTargetRef,
     },
-    /// The driver stop (vt+0x500, [`crate::sim::movement::foot_stop_driver`])
+    /// The driver stop (vt+0x500, [`crate::sim::world::Simulation::foot_stop_driver`])
     /// Ares' Deactivated Unit block (TechnoClass_Update1004B320) makes on
     /// `id` after its destination drop, whose answer it does not read.
     StopDriver { id: u64 },
@@ -1414,7 +1414,6 @@ impl Simulation {
         rules: &RuleSet,
         frame_effects: &mut FrameEffects<'_>,
     ) {
-        self.fire_answers.note_visit_cross_write();
         let mut pending = self
             .substrate
             .call_follow_ups

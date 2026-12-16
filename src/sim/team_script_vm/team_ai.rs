@@ -55,7 +55,6 @@ use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::world::TypeTechLevels;
 use crate::sim::world::DebugTools;
 use crate::sim::world::lifecycle::object_placement_scope_active;
-use crate::sim::world::mover_can_enter;
 use crate::sim::world::owner_is_human;
 
 /// Script actions 53 and 54 relax the stray distance (`Rules+0x1720`
@@ -329,7 +328,9 @@ impl SimTeamAi for Simulation {
     /// ([`Self::team_update_can_wait`]). Natively every team updates every
     /// frame. A skipped update would have changed nothing that cannot wait:
     /// what it would have done, the team's next update does, up to three
-    /// frames later. That update gives the members their next orders, sees
+    /// frames later. In very large battles an unchanged patrol may wait
+    /// until its next scan or attack check ([`PatrolSchedule`]).
+    /// That update gives the members their next orders, sees
     /// them arrive, run out of ammunition or warp in, turns them on the
     /// attacker Ares' `TeamRetaliate=` made the team's target, draws what its
     /// action draws (action 48's house and building picks) and finds the
@@ -362,17 +363,14 @@ impl SimTeamAi for Simulation {
             .rule_policy()
             .unfilled_team_timeout(rules.general.dissolve_unfilled_team_delay);
         let dummy = self.effective_shared_cell_dummy();
-        // `ftol([AI] PatrolScan= * 900)`, found once for the pass.
-        let patrol_period = rules.general.patrol_scan_frames();
-        self.team_script_vm_mut().vm_mut().sync_action3_cache();
         let mut prep = self.team_script_vm_mut().vm_mut().take_pass_prep();
-        self.plan_team_patrols(rules, registry, |world, reads, patrol_scans| {
+        let schedule = self.plan_team_patrols(rules, registry, |world, reads, patrol_scans| {
             super::parallel_team::prepare_live_teams_into(
                 &world.team_prep_view(rules, &dummy),
                 reads,
                 patrol_scans,
                 &mut prep,
-            );
+            )
         });
         self.team_script_vm_mut().vm_mut().teams.watch_turns();
         let mut entities_clean = self.target_scans_batched();
@@ -391,15 +389,12 @@ impl SimTeamAi for Simulation {
                 continue;
             };
             let runs_now = || {
-                team_own_turn(
-                    self.target_scans_batched(),
-                    self.session().binary_frame(),
-                    team_id,
-                ) || !team_update_can_wait(
+                schedule.runs(
                     self.session(),
                     self.team_script_vm().vm(),
                     self.houses(),
                     team,
+                    team_id,
                 )
             };
             // The answer the precompute's walk found, while the team is as
@@ -423,14 +418,13 @@ impl SimTeamAi for Simulation {
                     registry,
                     frame_effects,
                     unfilled_team_timeout,
-                    patrol_period,
+                    schedule.period,
                     &mut prep,
                     &mut entities_clean,
                 );
             }
         }
         self.team_script_vm_mut().vm_mut().teams.finish_turns();
-        self.team_script_vm_mut().vm_mut().sync_action3_cache();
         self.team_script_vm_mut().vm_mut().restore_pass_prep(prep);
     }
 
@@ -1561,6 +1555,49 @@ fn run_planned_patrol_scan(
     }
 }
 
+/// Keep the same cadence for planning and execution, even if orders in
+/// this pass create or disband teams. A busy patrol with a standing order
+/// reconsiders it on its next scan. Keep the attack checks in between.
+#[derive(Clone, Copy)]
+pub(super) struct PatrolSchedule {
+    pub(super) period: i32,
+    batched: bool,
+    crowded: bool,
+}
+
+impl PatrolSchedule {
+    pub(super) fn new(period: i32, batched: bool, large: bool) -> Self {
+        let crowded = large && batched && period > 0;
+        Self {
+            period: if crowded { period.max(48) } else { period },
+            batched,
+            crowded,
+        }
+    }
+
+    pub(super) fn runs(
+        self,
+        session: &ScenarioSession,
+        teams: &super::TeamScriptVm,
+        houses: &Houses,
+        team: &TeamScriptState,
+        id: u64,
+    ) -> bool {
+        let frame = session.binary_frame();
+        if team_own_turn(self.batched, frame, id)
+            && (!self.crowded
+                || team.current_action(teams) != 16
+                || patrol_scan_due(self.period, true, frame, id) != Some(false)
+                || (matches!(team.focus, Some(TeamTarget::Object(_)))
+                    && super::actions::team_attack_check_due(true, frame, id)))
+        {
+            return true;
+        }
+        // Membership, timer and target changes never wait.
+        !team_update_can_wait(session, teams, houses, team)
+    }
+}
+
 /// The frames between a team's own turns ([`Simulation::team_ai_pass`]):
 /// `None`, every frame as natively, unless target scans are batched.
 pub(super) fn team_update_period(scans_batched: bool) -> Option<u32> {
@@ -1698,12 +1735,12 @@ pub(super) fn patrol_leader_due(
     patrol_period: i32,
     id: u64,
 ) -> bool {
-    team.formed
+    patrol_scan_due(patrol_period, scans_batched, binary_frame, id) == Some(true)
+        && team.formed
         && !team.reforming
         && !team.under_strength
         && !team.waits_out_suspension(binary_frame as i32)
         && !team.advance_pending
-        && patrol_scan_due(patrol_period, scans_batched, binary_frame, id) == Some(true)
         && team.current_action(teams) == 16
 }
 
@@ -1951,7 +1988,7 @@ pub(super) fn guard_slower_weight(
 
 /// `vt+0x1AC Can_Enter_Cell(cell, -1, -1, NULL, 1)` is not "move ok"
 /// (non-zero) for `member`, by its class's own answer
-/// ([`Simulation::mover_can_enter`]). An answer VERA cannot read admits.
+/// ([`EntryReadContext::mover_can_enter`]). An answer VERA cannot read admits.
 pub(super) fn team_member_refuses_cell(
     playfield_bounds: Option<PlayfieldBounds>,
     object_placement_scope_depth: u32,
@@ -1977,7 +2014,7 @@ pub(super) fn team_member_refuses_cell(
     let TeamTarget::Cell { x, y } = cell else {
         return false;
     };
-    mover_can_enter(
+    crate::sim::world::entry_reads(
         playfield_bounds,
         object_placement_scope_depth,
         occupancy,
@@ -1995,11 +2032,13 @@ pub(super) fn team_member_refuses_cell(
         terrain,
         overlays,
         ares_firestorm,
+        rules,
+    )
+    .mover_can_enter(
         member,
         (x, y),
         crate::sim::movement::infantry_entry::InfantryEntryArgs::REPAIR,
         crate::sim::movement::infantry_entry::EntryQueryMode::CheckLocomotor,
-        rules,
     )
     .is_ok_and(|code| code != 0)
 }
@@ -2033,7 +2072,7 @@ pub(crate) fn team_took_damage(
     let Some(source) = source else {
         return;
     };
-    let Some(team_id) = teams.member_team.get(&member).copied() else {
+    let Some(team_id) = teams.team_of(member) else {
         return;
     };
     let vm = &*teams;

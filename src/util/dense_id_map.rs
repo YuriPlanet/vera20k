@@ -7,7 +7,7 @@
 //! half-empty. Serializes and deserializes with the exact same map wire format
 //! as `BTreeMap<u64, V>`.
 
-use std::fmt;
+use std::{fmt, hash::Hash};
 
 use serde::de::{MapAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -22,8 +22,6 @@ pub struct DenseIdMap<V> {
     values: Vec<Option<V>>,
     /// Live `id -> slot` index. Never iterated, so hash order cannot leak.
     index_of: LookupMap<u64, u32>,
-    /// Number of live (`Some`) entries (`== index_of.len()`).
-    live: usize,
 }
 
 impl<V> Default for DenseIdMap<V> {
@@ -39,7 +37,6 @@ impl<V> DenseIdMap<V> {
             ids: Vec::new(),
             values: Vec::new(),
             index_of: LookupMap::default(),
-            live: 0,
         }
     }
 
@@ -49,18 +46,24 @@ impl<V> DenseIdMap<V> {
             ids: Vec::with_capacity(cap),
             values: Vec::with_capacity(cap),
             index_of: LookupMap::with_capacity_and_hasher(cap, Default::default()),
-            live: 0,
         }
     }
 
     #[inline]
     pub fn len(&self) -> usize {
-        self.live
+        self.index_of.len()
     }
 
     #[inline]
     pub fn is_empty(&self) -> bool {
-        self.live == 0
+        self.index_of.is_empty()
+    }
+
+    /// Drop all entries and retain the storage for the next ordered pass.
+    pub fn clear(&mut self) {
+        self.ids.clear();
+        self.values.clear();
+        self.index_of.clear();
     }
 
     #[inline]
@@ -82,36 +85,34 @@ impl<V> DenseIdMap<V> {
 
     /// Insert `value` at `id`, returning the previous value if `id` was live.
     pub fn insert(&mut self, id: u64, value: V) -> Option<V> {
-        if let Some(&slot) = self.index_of.get(&id) {
-            return self.values[slot as usize].replace(value);
-        }
+        use std::collections::hash_map::Entry;
+        let vacant = match self.index_of.entry(id) {
+            Entry::Occupied(entry) => return self.values[*entry.get() as usize].replace(value),
+            Entry::Vacant(entry) => entry,
+        };
+        let end = self.ids.len();
         if self.ids.last().is_none_or(|&last| id > last) {
-            let slot = u32::try_from(self.ids.len()).expect("DenseIdMap slot fits u32");
+            vacant.insert(u32::try_from(end).expect("DenseIdMap slot fits u32"));
             self.ids.push(id);
             self.values.push(Some(value));
-            self.index_of.insert(id, slot);
-            self.live += 1;
             return None;
         }
         let pos = self.ids.partition_point(|&existing| existing < id);
-        if self.ids.get(pos) == Some(&id) {
+        if self.ids[pos] == id {
             debug_assert!(self.values[pos].is_none());
             self.values[pos] = Some(value);
-            self.index_of
-                .insert(id, u32::try_from(pos).expect("DenseIdMap slot fits u32"));
-            self.live += 1;
+            vacant.insert(pos as u32);
             return None;
         }
-        let _ = u32::try_from(self.ids.len()).expect("DenseIdMap slot fits u32");
+        let _ = u32::try_from(end).expect("DenseIdMap slot fits u32");
         self.ids.insert(pos, id);
         self.values.insert(pos, Some(value));
-        self.index_of.insert(id, pos as u32);
-        for slot in (pos + 1)..self.ids.len() {
+        vacant.insert(pos as u32);
+        for slot in pos + 1..self.ids.len() {
             if self.values[slot].is_some() {
                 self.index_of.insert(self.ids[slot], slot as u32);
             }
         }
-        self.live += 1;
         None
     }
 
@@ -120,11 +121,10 @@ impl<V> DenseIdMap<V> {
         let slot = self.index_of.remove(id)? as usize;
         let removed = self.values[slot].take();
         debug_assert!(removed.is_some());
-        self.live -= 1;
-        if self.live == 0 {
+        if self.is_empty() {
             self.ids.clear();
             self.values.clear();
-        } else if self.ids.len() >= 64 && self.live * 2 <= self.ids.len() {
+        } else if self.ids.len() >= 64 && self.len() * 2 <= self.ids.len() {
             self.compact();
         }
         removed
@@ -132,7 +132,7 @@ impl<V> DenseIdMap<V> {
 
     /// Compact removed tombstones while preserving ascending ID order.
     pub fn compact(&mut self) {
-        if self.live == self.ids.len() {
+        if self.len() == self.ids.len() {
             return;
         }
         let mut kept = 0usize;
@@ -141,8 +141,8 @@ impl<V> DenseIdMap<V> {
                 if kept != slot {
                     self.ids[kept] = self.ids[slot];
                     self.values.swap(kept, slot);
+                    self.index_of.insert(self.ids[kept], kept as u32);
                 }
-                self.index_of.insert(self.ids[kept], kept as u32);
                 kept += 1;
             }
         }
@@ -209,10 +209,10 @@ impl<V> DenseIdMap<V> {
     /// The `index`-th live key in ascending order. O(1) when dense.
     #[inline]
     pub fn nth_key(&self, index: usize) -> Option<u64> {
-        if index >= self.live {
+        if index >= self.len() {
             return None;
         }
-        if self.live == self.ids.len() {
+        if self.len() == self.ids.len() {
             return Some(self.ids[index]);
         }
         self.keys().nth(index).copied()
@@ -236,31 +236,45 @@ impl<V> DenseIdMap<V> {
     }
 }
 
+impl<V> std::ops::Index<&u64> for DenseIdMap<V> {
+    type Output = V;
+
+    fn index(&self, id: &u64) -> &V {
+        self.get(id).expect("id absent from the map")
+    }
+}
+
+/// Keep the same ordered live entries and length as the saved map.
+impl<V: Hash> Hash for DenseIdMap<V> {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.len().hash(state);
+        for (id, value) in self.iter() {
+            id.hash(state);
+            value.hash(state);
+        }
+    }
+}
+
 impl<V: Clone> Clone for DenseIdMap<V> {
     fn clone(&self) -> Self {
-        if self.live == self.ids.len() {
+        if self.len() == self.ids.len() {
             return Self {
                 ids: self.ids.clone(),
                 values: self.values.clone(),
                 index_of: self.index_of.clone(),
-                live: self.live,
             };
         }
-        let mut out = Self::with_capacity(self.live);
+        let mut out = Self::with_capacity(self.len());
         for (&id, val) in self.iter() {
-            let slot = out.ids.len() as u32;
-            out.ids.push(id);
-            out.values.push(Some(val.clone()));
-            out.index_of.insert(id, slot);
+            out.insert(id, val.clone());
         }
-        out.live = out.ids.len();
         out
     }
 }
 
 impl<V: PartialEq> PartialEq for DenseIdMap<V> {
     fn eq(&self, other: &Self) -> bool {
-        if self.live != other.live {
+        if self.len() != other.len() {
             return false;
         }
         self.iter().eq(other.iter())
@@ -278,7 +292,7 @@ impl<V: fmt::Debug> fmt::Debug for DenseIdMap<V> {
 impl<V: Serialize> Serialize for DenseIdMap<V> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeMap;
-        let mut map = serializer.serialize_map(Some(self.live))?;
+        let mut map = serializer.serialize_map(Some(self.len()))?;
         for (k, v) in self.iter() {
             map.serialize_entry(k, v)?;
         }
@@ -369,6 +383,21 @@ mod tests {
         assert_eq!(bin_dense, bin_btree);
         let bin_decoded: DenseIdMap<u64> = crate::util::save_codec::deserialize(&bin_btree).unwrap();
         assert_eq!(bin_decoded, map);
+
+        fn digest(value: &impl std::hash::Hash) -> u64 {
+            use std::hash::Hasher;
+            let mut hasher = crate::util::state_hasher::FrameHasher::new();
+            value.hash(&mut hasher);
+            hasher.finish()
+        }
+        assert_eq!(digest(&map), digest(&ref_map));
+        assert_eq!(digest(&map), digest(&cloned));
+        map.clear();
+        assert!(map.is_empty());
+        assert_eq!(map.iter().count(), 0);
+        map.insert(1, 99);
+        assert_eq!(map[&1], 99);
+        assert_eq!(map.get(&40), None);
     }
 
     #[test]

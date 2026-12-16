@@ -153,7 +153,6 @@ pub mod sim {
             pub use piggyback::{BeginOutcome, LocomotorRuntimePayload, StashedLocomotor};
         }
         pub mod locomotor;
-        pub mod locomotor_ready;
         pub mod movement_bridge;
         pub mod nav_state;
         pub mod position;
@@ -166,8 +165,8 @@ pub mod sim {
         pub mod tunnel_movement;
 
         pub use drive_state::{
-            DriveLocomotionRuntime, DriveRuntime, ShipLocomotionRuntime, ShipRuntime,
-            TrackStateMutation,
+            DriveLocomotionRuntime, DriveRuntime, ShipLocomotionRuntime, ShipRuntime, TrackMotion,
+            TrackRuntime,
         };
         pub use facing_class::FacingClass;
         pub use hover_state::HoverRuntime;

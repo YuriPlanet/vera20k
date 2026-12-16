@@ -58,11 +58,7 @@ pub(in crate::sim) fn assert_entity_state(
     context: &str,
 ) {
     let entity = sim.substrate.entities.get(id).unwrap();
-    let state = entity
-        .seldom
-        .disguise
-        .as_ref()
-        .expect("Techno constructor state");
+    let state = entity.disguise_state().expect("Techno constructor state");
     assert_eq!(
         json!({
             "disguised": u8::from(state.is_disguised()),
@@ -104,7 +100,7 @@ fn fixture(row: &Value) -> Simulation {
         .set_sub_y_for_test(SimFixed::from_num(y % 256));
     entity.position.set_exact_z_leptons_for_test(Some(z));
     entity.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Drive));
-    entity.seldom.disguise = Some(state_from_native(&mut sim, before));
+    *entity.disguise_mut_for_test() = state_from_native(&mut sim, before);
     let origin = (entity.position.rx(), entity.position.ry());
     let entity_id = sim.substrate.entities.insert(entity);
     sim.substrate

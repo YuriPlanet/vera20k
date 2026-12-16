@@ -69,8 +69,6 @@ use crate::sim::world::SimSoundEvent;
 use crate::sim::world::WorldMap;
 use crate::sim::world::gated::DebugTools;
 use crate::sim::world::gated::LifecycleTestEvents;
-use crate::sim::world::infantry_can_enter;
-use crate::sim::world::mover_can_enter;
 use std::sync::Arc;
 
 const TELEPORT_WARP_DRAW_FLAGS: u32 = 0x600;
@@ -763,7 +761,7 @@ pub(crate) fn teleport_move_to(
         let point = resolved.unwrap_or(DriveCoord { x: 0, y: 0, z: 0 });
         let cell = NativeCellQuery::canonical(resolved_terrain.as_ref().unwrap())
             .lookup_world(point.x, point.y);
-        let answer = infantry_can_enter(
+        let answer = crate::sim::world::entry_reads(
             playfield_bounds,
             object_placement_scope_depth,
             &substrate.occupancy,
@@ -781,6 +779,9 @@ pub(crate) fn teleport_move_to(
             resolved_terrain.as_ref(),
             overlays,
             ares_firestorm,
+            rules,
+        )
+        .infantry_can_enter(
             id,
             cell,
             InfantryEntryArgs {
@@ -788,7 +789,6 @@ pub(crate) fn teleport_move_to(
                 height: -1,
                 previous_cell: None,
             },
-            rules,
         )?;
         let resolved = if answer.is_nonzero() { None } else { resolved };
         if resolved.is_some() {
@@ -1193,7 +1193,7 @@ fn teleport_unit_marked(
     // 0x007190B6..0x007190E1: each axis toward zero, as CellStruct words.
     let mut cell = ((requested.x / 256) as i16, (requested.y / 256) as i16);
     if cell != (0, 0) {
-        let code = mover_can_enter(
+        let code = crate::sim::world::entry_reads(
             playfield_bounds,
             object_placement_scope_depth,
             &substrate.occupancy,
@@ -1211,6 +1211,9 @@ fn teleport_unit_marked(
             resolved_terrain.as_ref(),
             overlays,
             ares_firestorm,
+            rules,
+        )
+        .mover_can_enter(
             id,
             cell,
             InfantryEntryArgs {
@@ -1219,7 +1222,6 @@ fn teleport_unit_marked(
                 previous_cell: None,
             },
             EntryQueryMode::CheckLocomotor,
-            rules,
         )?;
         if code != 0 {
             let object = substrate

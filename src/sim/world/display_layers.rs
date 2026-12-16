@@ -15,8 +15,25 @@ use std::hash::{Hash, Hasher};
 use crate::util::lookup_hash::LookupMap;
 
 /// Native layer index; -1 (no display) is represented by `None`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct DisplayLayer(u8);
+
+/// A picture orders each layer by ground key, submission and stable ID.
+/// Only draws with a Display registration participate in picking.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct DrawSlot {
+    pub layer: DisplayLayer,
+    pub ground_key: i32,
+    pub submission: u64,
+    pub id: u64,
+    pub registered: bool,
+}
+
+impl DrawSlot {
+    pub fn member(&self) -> Option<(DisplayLayer, u64)> {
+        self.registered.then_some((self.layer, self.id))
+    }
+}
 
 impl DisplayLayer {
     /// Layer 0, below the ground: a Tunnel locomotor travelling between
@@ -57,19 +74,24 @@ impl DisplayLayer {
     }
 }
 
-/// A member's layer, its slot in that layer's vector, and its place in
-/// submission order ([`DisplayLayers::submission_order`]).
+/// The reverse index is just a location. The layer owns both columns
+/// needed for the draw walk and moves them together on removal.
 #[derive(Debug, Clone, Copy)]
 struct Registration {
     layer: DisplayLayer,
     index: u32,
-    order: u64,
+}
+
+#[derive(Debug, Default, Clone)]
+struct Members {
+    ids: Vec<u64>,
+    order: Vec<u64>,
 }
 
 #[derive(Debug, Default, Clone)]
 pub struct DisplayLayers {
     /// Shared members per layer, each an unordered set kept by `swap_remove`.
-    layers: [Vec<u64>; 5],
+    layers: [Members; 5],
     /// Rebuilt from the vectors on deserialize; updated only by submit/remove.
     registered: LookupMap<u64, Registration>,
     /// Shared submissions so far: the next shared member's place in
@@ -80,20 +102,20 @@ pub struct DisplayLayers {
     /// Kept apart from `layers` so that a swap on their removal never moves a
     /// shared member: every game holds each shared vector in the same order.
     /// Never saved or hashed.
-    local_layers: [Vec<u64>; 5],
+    local_layers: [Members; 5],
 }
 
 impl DisplayLayers {
     /// `layer`'s shared members, as a set in no particular order (see
     /// [`Self::submit`]) and leaving out local anims ([`Self::local_members`]).
     pub fn members(&self, layer: DisplayLayer) -> &[u64] {
-        &self.layers[usize::from(layer.0)]
+        &self.layers[usize::from(layer.0)].ids
     }
 
     /// The local anims on `layer` (`crate::sim::anim_class::is_local_anim_id`),
     /// as a set in no particular order.
     pub fn local_members(&self, layer: DisplayLayer) -> &[u64] {
-        &self.local_layers[usize::from(layer.0)]
+        &self.local_layers[usize::from(layer.0)].ids
     }
 
     /// Each layer's shared members followed by its local anims.
@@ -103,7 +125,7 @@ impl DisplayLayers {
             .zip(&self.local_layers)
             .enumerate()
             .flat_map(|(index, (members, local))| {
-                [members.as_slice(), local.as_slice()]
+                [members.ids.as_slice(), local.ids.as_slice()]
                     .map(|slice| (DisplayLayer(index as u8), slice))
             })
     }
@@ -125,9 +147,35 @@ impl DisplayLayers {
     /// vectors' order numbers them: Ground ties and upper layers then follow
     /// the saved swap order until their members submit again.
     pub fn submission_order(&self, id: u64) -> Option<u64> {
-        self.registered
-            .get(&id)
-            .map(|registration| registration.order)
+        let &Registration { layer, index } = self.registered.get(&id)?;
+        let layers = if crate::sim::anim_class::is_local_anim_id(id) {
+            &self.local_layers
+        } else {
+            &self.layers
+        };
+        layers[usize::from(layer.0)]
+            .order
+            .get(index as usize)
+            .copied()
+    }
+
+    /// The sort reads the original submissions directly in registration order.
+    pub(super) fn submissions(
+        &self,
+        layer: DisplayLayer,
+    ) -> (usize, impl Fn(usize) -> (u64, u64) + '_) {
+        let index = usize::from(layer.0);
+        let shared = &self.layers[index];
+        let local = &self.local_layers[index];
+        let n = shared.ids.len();
+        (n + local.ids.len(), move |at| {
+            let (members, i) = if at < n {
+                (shared, at)
+            } else {
+                (local, at - n)
+            };
+            (members.order[i], members.ids[i])
+        })
     }
 
     /// The place in submission order of a draw made now that no other game
@@ -184,13 +232,17 @@ impl DisplayLayers {
         } else {
             &mut self.layers[usize::from(layer.0)]
         };
-        if members.try_reserve(1).is_err() || self.registered.try_reserve(1).is_err() {
+        if members.ids.try_reserve(1).is_err()
+            || members.order.try_reserve(1).is_err()
+            || self.registered.try_reserve(1).is_err()
+        {
             return false;
         }
-        let index = members.len() as u32;
+        let index = members.ids.len() as u32;
         let order = self.submissions.saturating_mul(2) | u64::from(!local);
-        members.push(id);
-        self.registered.insert(id, Registration { layer, index, order });
+        members.ids.push(id);
+        members.order.push(order);
+        self.registered.insert(id, Registration { layer, index });
         if !local {
             self.submissions += 1;
         }
@@ -202,68 +254,50 @@ impl DisplayLayers {
     /// fallback also has an original-executable witness. Every layer swaps its
     /// last member into the hole ([`Self::submit`]).
     pub fn remove(&mut self, id: u64) -> bool {
-        let Some(Registration { layer, index, .. }) = self.registered.remove(&id) else {
+        let Some(Registration { layer, index }) = self.registered.remove(&id) else {
             return false;
         };
-        let local = crate::sim::anim_class::is_local_anim_id(id);
-        if !self.erase_at(usize::from(layer.0), local, id, index) {
-            for layer in 0..self.layers.len() {
-                if self.erase_scan(layer, local, id) {
-                    break;
-                }
-            }
+        let layers = if crate::sim::anim_class::is_local_anim_id(id) {
+            &mut self.local_layers
+        } else {
+            &mut self.layers
+        };
+        let (mut row, mut at) = (usize::from(layer.0), index as usize);
+        if layers[row].ids.get(at) != Some(&id) {
+            let Some(found) = layers.iter().enumerate().find_map(|(layer, members)| {
+                members
+                    .ids
+                    .iter()
+                    .position(|&member| member == id)
+                    .map(|pos| (layer, pos))
+            }) else {
+                return true;
+            };
+            (row, at) = found;
+        }
+        let members = &mut layers[row];
+        members.ids.swap_remove(at);
+        members.order.swap_remove(at);
+        if let Some(&moved) = members.ids.get(at)
+            && let Some(registration) = self.registered.get_mut(&moved)
+        {
+            registration.index = at as u32;
         }
         true
     }
 
-    /// Erase `id` from `layer`'s vector at its cached `index`; returns false
-    /// if the cached slot does not hold `id`.
-    fn erase_at(&mut self, layer: usize, local: bool, id: u64, index: u32) -> bool {
-        let members = if local {
-            &mut self.local_layers[layer]
-        } else {
-            &mut self.layers[layer]
-        };
-        if members.get(index as usize).copied() != Some(id) {
-            return false;
-        }
-        members.swap_remove(index as usize);
-        if let Some(&moved) = members.get(index as usize)
-            && let Some(registration) = self.registered.get_mut(&moved)
-        {
-            registration.index = index;
-        }
-        true
-    }
-
-    /// Fallback scan for a stale cached layer/index: locate `id` in `layer`
-    /// and swap-remove it.
-    fn erase_scan(&mut self, layer: usize, local: bool, id: u64) -> bool {
-        let members = if local {
-            &mut self.local_layers[layer]
-        } else {
-            &mut self.layers[layer]
-        };
-        let Some(index) = members.iter().position(|&member| member == id) else {
-            return false;
-        };
-        members.swap_remove(index);
-        if let Some(&moved) = members.get(index)
-            && let Some(registration) = self.registered.get_mut(&moved)
-        {
-            registration.index = index as u32;
-        }
-        true
+    fn shared_ids(&self) -> [&[u64]; 5] {
+        self.layers.each_ref().map(|members| members.ids.as_slice())
     }
 
     pub(crate) fn fold_hash(&self, hasher: &mut impl Hasher) {
-        self.layers.hash(hasher);
+        self.shared_ids().hash(hasher);
     }
 }
 
 impl Serialize for DisplayLayers {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        self.layers.serialize(serializer)
+        self.shared_ids().serialize(serializer)
     }
 }
 
@@ -273,34 +307,31 @@ impl<'de> Deserialize<'de> for DisplayLayers {
         if crate::util::save_codec::layout::describing() {
             return Ok(Self::default());
         }
-        let mut registered = LookupMap::default();
-        let mut submissions = 0u64;
-        for (layer, members) in layers.iter().enumerate() {
-            for (index, &id) in members.iter().enumerate() {
+        let mut display = Self::default();
+        for (layer, ids) in layers.into_iter().enumerate() {
+            let members = &mut display.layers[layer];
+            members.ids = ids;
+            members.order.reserve(members.ids.len());
+            for (index, &id) in members.ids.iter().enumerate() {
                 let registration = Registration {
                     layer: DisplayLayer(layer as u8),
                     index: index as u32,
-                    order: submissions * 2 + 1,
                 };
-                submissions += 1;
+                members.order.push(display.submissions * 2 + 1);
+                display.submissions += 1;
                 if crate::sim::anim_class::is_local_anim_id(id) {
                     return Err(serde::de::Error::custom(
                         "local display identity in saved layers",
                     ));
                 }
-                if id == 0 || registered.insert(id, registration).is_some() {
+                if id == 0 || display.registered.insert(id, registration).is_some() {
                     return Err(serde::de::Error::custom(
                         "null or duplicate display identity",
                     ));
                 }
             }
         }
-        Ok(Self {
-            layers,
-            registered,
-            submissions,
-            local_layers: Default::default(),
-        })
+        Ok(display)
     }
 }
 
@@ -355,14 +386,9 @@ mod tests {
                     "cached_layer" => {
                         let layer = DisplayLayer::from_index(step["layer"].as_u64().unwrap() as u8)
                             .unwrap();
-                        display.registered.insert(
-                            id,
-                            Registration {
-                                layer,
-                                index: 0,
-                                order: 0,
-                            },
-                        );
+                        display
+                            .registered
+                            .insert(id, Registration { layer, index: 0 });
                     }
                     op => panic!("unexpected {op}"),
                 }
@@ -374,7 +400,7 @@ mod tests {
                 let layers: Vec<Vec<u64>> = display
                     .layers
                     .iter()
-                    .map(|members| sorted(members.iter().map(|id| id - 1).collect()))
+                    .map(|members| sorted(members.ids.iter().map(|id| id - 1).collect()))
                     .collect();
                 let native: Vec<Vec<u64>> = observed["layers"]
                     .as_array()
@@ -537,27 +563,33 @@ mod tests {
                 let bytes = crate::util::save_codec::serialize(&display).unwrap();
                 display = crate::util::save_codec::deserialize(&bytes).unwrap();
                 for (layer, members) in model.iter_mut().enumerate() {
-                    *members = display.layers[layer].clone();
+                    *members = display.layers[layer].ids.clone();
                 }
             }
             for (layer, members) in model.iter().enumerate() {
                 let mut held: Vec<u64> = display.layers[layer]
+                    .ids
                     .iter()
-                    .chain(&display.local_layers[layer])
+                    .chain(&display.local_layers[layer].ids)
                     .copied()
                     .collect();
+                let (count, member) = display.submissions(DisplayLayer(layer as u8));
+                assert_eq!(count, held.len());
+                for (i, &id) in held.iter().enumerate() {
+                    assert_eq!(member(i), (display.submission_order(id).unwrap(), id));
+                }
                 let mut expected_set = members.clone();
                 held.sort_unstable();
                 expected_set.sort_unstable();
                 assert_eq!(held, expected_set, "step {step}: layer {layer} set");
 
                 // Every cached slot index points directly at its id.
-                for (index, &member) in display.layers[layer].iter().enumerate() {
+                for (index, &member) in display.layers[layer].ids.iter().enumerate() {
                     let reg = display.registered[&member];
                     assert_eq!(usize::from(reg.layer.0), layer);
                     assert_eq!(reg.index as usize, index);
                 }
-                for (index, &member) in display.local_layers[layer].iter().enumerate() {
+                for (index, &member) in display.local_layers[layer].ids.iter().enumerate() {
                     let reg = display.registered[&member];
                     assert_eq!(usize::from(reg.layer.0), layer);
                     assert_eq!(reg.index as usize, index);
@@ -571,6 +603,7 @@ mod tests {
                     .filter(|&id| !is_local_anim_id(id))
                     .collect();
                 let mut actual_shared: Vec<(u64, u64)> = display.layers[layer]
+                    .ids
                     .iter()
                     .map(|&id| (display.submission_order(id).unwrap(), id))
                     .collect();

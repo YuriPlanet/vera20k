@@ -44,7 +44,8 @@ fn retail_rushhr_roof_below_viewport_keeps_its_visible_body() {
         building,
         sim.entities()
             .body_facing(building.stable_id())
-            .unwrap_or_default(),
+            .unwrap_or_default()
+            .current(sim.session().binary_frame()),
         sim.entities().on_bridge(building.stable_id()),
         sim.entities().ion_blast_lift_pixels(building.stable_id()),
         sim.session().binary_frame(),

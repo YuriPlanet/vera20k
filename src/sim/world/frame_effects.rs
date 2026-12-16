@@ -403,11 +403,11 @@ impl<'a> FrameEffects<'a> {
         }
     }
 
-    /// True when a direct sound boundary or client facade is bound for this
-    /// frame. Headless callers, sim-bench and servers leave both absent.
+    /// A lent tick records client effects but plays its audio later.
+    /// Only look up loop owners when someone takes live sound events.
     #[inline]
-    pub(crate) fn has_sound_boundary(&self) -> bool {
-        self.sound.is_some() || self.client.is_some()
+    pub(crate) fn has_sound_boundary(&mut self) -> bool {
+        self.sound().is_some()
     }
 
     fn tactical_radar(&mut self) -> Option<&mut dyn TacticalRadarBoundary> {

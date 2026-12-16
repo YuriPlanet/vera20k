@@ -824,34 +824,8 @@ impl Simulation {
             .and_then(|entity| entity.seldom.radio_contacts.slot(0))
             == Some(cargo)
         {
-            crate::sim::radio::transmit_object_message_to_contact(
-                &mut self.substrate,
-                &self.interner,
-                &self.house_alliances,
-                &self.houses,
-                &self.ares_tunnels,
-                &self.terrain_objects,
-                self.map.resolved_terrain.as_ref(),
-                self.session.binary_frame(),
-                &mut self.lifecycle_test_events,
-                aircraft,
-                RadioMessage::Untether,
-                rules,
-            );
-            crate::sim::radio::transmit_object_message_to_contact(
-                &mut self.substrate,
-                &self.interner,
-                &self.house_alliances,
-                &self.houses,
-                &self.ares_tunnels,
-                &self.terrain_objects,
-                self.map.resolved_terrain.as_ref(),
-                self.session.binary_frame(),
-                &mut self.lifecycle_test_events,
-                aircraft,
-                RadioMessage::Break,
-                rules,
-            );
+            self.transmit_object_message_to_contact(aircraft, RadioMessage::Untether, rules);
+            self.transmit_object_message_to_contact(aircraft, RadioMessage::Break, rules);
         }
         // Ares 3.0 AircraftClass_Carryall_Unload_Guard (100489D0, hook
         // 0x416CF4): the cargo's Transporter (`+0x11C`) cleared, Guard queued

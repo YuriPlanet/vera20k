@@ -149,14 +149,21 @@ pub fn self_heal_eligible(
     frame: u32,
     interval_frames: i32,
 ) -> bool {
-    if !holds_self_heal(entity, object) {
-        return false;
-    }
-    if (frame as i32).checked_rem(interval_frames) != Some(0) {
-        return false;
-    }
-    let health = health.current();
-    health != object.strength && health != 0
+    self_heal_frame(frame, interval_frames) && needs_self_heal(entity, health, object)
+}
+
+/// All ordinary self-repair shares one signed global clock.
+pub(crate) fn self_heal_frame(frame: u32, interval_frames: i32) -> bool {
+    (frame as i32).checked_rem(interval_frames) == Some(0)
+}
+
+pub(crate) fn needs_self_heal(
+    entity: &GameEntity,
+    health: super::Health,
+    object: &ObjectType,
+) -> bool {
+    let hp = health.current();
+    hp != object.strength && hp != 0 && holds_self_heal(entity, object)
 }
 
 /// Ares 3.0 `TechnoExt::ExtData::GetSelfHealAmount` (Ares.dll 10044E80):

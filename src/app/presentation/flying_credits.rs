@@ -75,13 +75,7 @@ impl FlyingCredits {
         let Some(actor) = sim.entities().get(event.entity_id) else {
             return;
         };
-        let observer = super::instances::observer_draw_context(
-            sim,
-            actor,
-            viewer.map(|v| sim.interner().resolve(v)),
-            viewer,
-            Some(rules),
-        );
+        let observer = super::instances::observer_draw_context(sim, actor, viewer, rules);
         if actor.visual_character(
             observer.cloaking_stages,
             observer.invisible,

@@ -142,6 +142,7 @@ impl PrismScene {
         )
         .unwrap();
         let shot = world_fire::AdmittedFire {
+            prepared: None,
             snap: build_attacker_snapshot(
                 actor,
                 actor_hot.body_facing(),

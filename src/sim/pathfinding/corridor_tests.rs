@@ -12,11 +12,12 @@ fn search(
         .flat_map(|y| (0..width).map(move |_| if y == start.1 { 1 } else { 2 }))
         .collect();
     let graph = ZoneLevelGraph::new(2).with_cell_zone_ids(zones, width, height);
+    let blockers = BlockerNeighborCounts::new(width, height);
     let gate = HierarchyGate {
-        level0_zones: &graph,
-        marked_level0: &MarkedZones::from_iter([1]),
-        blocker_neighbor_counts: &BlockerNeighborCounts::new(width, height),
-        level0_route: &[1],
+        route_zones: &graph,
+        marked_zones: &MarkedZones::from_iter([1]),
+        blocker_neighbor_counts: blockers.view(None),
+        zone_route: &[1],
     };
     astar_search_along_route_in::<_, true>(
         grid,
@@ -88,11 +89,12 @@ fn drivers_can_continue_straight_across_a_bending_zone() {
             })
             .collect();
         let graph = ZoneLevelGraph::new(2).with_cell_zone_ids(zones, 24, 16);
+        let blockers = BlockerNeighborCounts::new(24, 16);
         let gate = HierarchyGate {
-            level0_zones: &graph,
-            marked_level0: &MarkedZones::from_iter([1]),
-            blocker_neighbor_counts: &BlockerNeighborCounts::new(24, 16),
-            level0_route: &[1],
+            route_zones: &graph,
+            marked_zones: &MarkedZones::from_iter([1]),
+            blocker_neighbor_counts: blockers.view(None),
+            zone_route: &[1],
         };
         let driver = Driver { grid, peer };
         let path = astar_search_along_route_in::<_, true>(
@@ -985,11 +987,12 @@ fn a_tube_is_offered_once_even_when_its_entrance_is_on_the_boundary() {
         5,
         3,
     );
+    let blockers = BlockerNeighborCounts::new(5, 3);
     let gate = HierarchyGate {
-        level0_zones: &graph,
-        marked_level0: &MarkedZones::from_iter([1]),
-        blocker_neighbor_counts: &BlockerNeighborCounts::new(5, 3),
-        level0_route: &[1],
+        route_zones: &graph,
+        marked_zones: &MarkedZones::from_iter([1]),
+        blocker_neighbor_counts: blockers.view(None),
+        zone_route: &[1],
     };
     let tube = Tube(Cell::new(0));
     let path = astar_search_along_route_in::<_, true>(
@@ -1231,7 +1234,7 @@ mod bridge {
                     urgency: 1,
                     foot_entry: &driver,
                 },
-                Some(&BlockerNeighborCounts::new(48, 48)),
+                Some(BlockerNeighborCounts::new(48, 48).view(None)),
                 None,
             )
             .unwrap();

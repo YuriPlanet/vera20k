@@ -151,11 +151,12 @@ impl HoverRuntime {
         self.destination.is_some() || self.head.is_some()
     }
 
-    pub fn ready_state(&self) -> super::locomotor_ready::LocomotorReadyState {
-        super::locomotor_ready::LocomotorReadyState::Hover {
-            slot_moving: self.is_moving(),
-            speed_bits: self.speed_request.bits(),
-        }
+    /// A signed zero or NaN is stationary. Negative speeds and both
+    /// infinities still count as motion while a destination or head is held.
+    #[inline]
+    pub fn is_moving_now(&self) -> bool {
+        let magnitude = self.speed_request.bits() & !(1_u64 << 63);
+        self.is_moving() && magnitude != 0 && magnitude <= 0x7ff0_0000_0000_0000
     }
 
     #[cfg(any(test, feature = "test-support"))]

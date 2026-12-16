@@ -735,14 +735,8 @@ pub(crate) fn radiation_reaches_building(
     )
 }
 
-/// Fast read-only check whether [`apply_foot_radiation`] could apply damage to
-/// `stable_id` on `binary_frame`. Returns `false` in O(1) whenever radiation is
-/// disabled, off-cadence, or absent from the map; under Phobos checks the
-/// entity's own cell sites via [`radiation_reaches_foot`] instead of deferring
-/// the whole phase.
-/// Fast global O(1) precheck for [`foot_radiation_could_apply`]: returns `false`
-/// when radiation is disabled, off-cadence, or absent from the map, so callers
-/// can skip loading individual entity records.
+/// Workers need per-unit radiation checks only on a damage frame
+/// with an active site. Recheck a plan if another unit adds a site.
 #[inline]
 pub(crate) fn foot_radiation_globally_possible(
     receiver_fixture: &ReceiverFixture,
@@ -753,31 +747,4 @@ pub(crate) fn foot_radiation_globally_possible(
     radiation_enabled(receiver_fixture)
         && radiation_delay_admits(binary_frame, rules)
         && !radiation.is_empty()
-}
-
-pub(crate) fn foot_radiation_could_apply(
-    entities: &EntityStore,
-    voxel_anims: &VoxelAnimStore,
-    terrain_objects: &TerrainObjectStore,
-    receiver_fixture: &ReceiverFixture,
-    terrain: Option<&ResolvedTerrainGrid>,
-    radiation: &RadiationState,
-    binary_frame: u32,
-    rules: &RuleSet,
-    stable_id: u64,
-) -> bool {
-    if !foot_radiation_globally_possible(receiver_fixture, radiation, binary_frame, rules) {
-        return false;
-    }
-    radiation_reaches_foot(
-        entities,
-        voxel_anims,
-        terrain_objects,
-        receiver_fixture,
-        terrain,
-        radiation,
-        binary_frame,
-        rules,
-        stable_id,
-    )
 }

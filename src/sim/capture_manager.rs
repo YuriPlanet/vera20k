@@ -2357,11 +2357,7 @@ pub(crate) fn update_disguise_ring_visibility(
         return;
     };
     let owner = entity.owner();
-    let disguised = entity
-        .seldom
-        .disguise
-        .as_ref()
-        .is_some_and(|d| d.is_disguised());
+    let disguised = entity.active_disguise().is_some();
     if disguised && session.execution_topology().is_lockstep() {
         substrate.set_anim_viewer_hidden(ring, vec![(owner, false)], true);
         return;

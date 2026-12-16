@@ -50,7 +50,6 @@ use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::movement::foot_mark::foot_mark_put;
-use crate::sim::movement::ground_pose::set_object_height;
 use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::ore_growth::OreGrowthConfig;
 use crate::sim::ore_growth::OreGrowthState;
@@ -256,20 +255,7 @@ impl Simulation {
         if let Some(entity) = self.substrate.entities.get_mut(id) {
             entity.crash.raise();
         }
-        crate::sim::radio::transmit_object_message_to_contact(
-            &mut self.substrate,
-            &self.interner,
-            &self.house_alliances,
-            &self.houses,
-            &self.ares_tunnels,
-            &self.terrain_objects,
-            self.map.resolved_terrain.as_ref(),
-            self.session.binary_frame(),
-            &mut self.lifecycle_test_events,
-            id,
-            crate::sim::radio::RadioMessage::Break,
-            rules,
-        );
+        self.transmit_object_message_to_contact(id, crate::sim::radio::RadioMessage::Break, rules);
         self.stun(id, UninitContext::new(rules).with_effects(frame_effects));
         kill_passengers(
             &mut self.substrate.call_follow_ups,
@@ -509,31 +495,7 @@ impl Simulation {
             return;
         }
         self.substrate.aircraft_tracker_remove(id);
-        set_object_height(
-            self.playfield_bounds(),
-            self.object_placement_scope_depth(),
-            &mut self.substrate,
-            &self.interner,
-            &self.building_upgrade_art_names,
-            &self.session,
-            &self.fog,
-            &mut self.lifecycle_test_events,
-            &mut self.houses,
-            &mut self.map.zone_grid,
-            &mut self.map.path_grid,
-            &mut self.map.structure_navigation_cells,
-            &mut self.map.resolved_terrain,
-            self.map.bridge_state.as_ref(),
-            &mut self.map.overlay_grid,
-            &mut self.map.smudge_grid,
-            &mut self.dirty_cells,
-            &mut self.power_states,
-            &self.trigger_runtime,
-            id,
-            0,
-            rules,
-            frame_effects,
-        );
+        self.set_object_height(id, 0, rules, frame_effects);
         fire_death_weapon(
             &mut self.substrate,
             &mut self.interner,
@@ -612,31 +574,7 @@ impl Simulation {
                 false
             }
         } else if crashable {
-            set_object_height(
-                self.playfield_bounds(),
-                self.object_placement_scope_depth(),
-                &mut self.substrate,
-                &self.interner,
-                &self.building_upgrade_art_names,
-                &self.session,
-                &self.fog,
-                &mut self.lifecycle_test_events,
-                &mut self.houses,
-                &mut self.map.zone_grid,
-                &mut self.map.path_grid,
-                &mut self.map.structure_navigation_cells,
-                &mut self.map.resolved_terrain,
-                self.map.bridge_state.as_ref(),
-                &mut self.map.overlay_grid,
-                &mut self.map.smudge_grid,
-                &mut self.dirty_cells,
-                &mut self.power_states,
-                &self.trigger_runtime,
-                id,
-                0,
-                rules,
-                frame_effects,
-            );
+            self.set_object_height(id, 0, rules, frame_effects);
             if balloon_hover || rules.npatch_fixes() {
                 fire_death_weapon(
                     &mut self.substrate,

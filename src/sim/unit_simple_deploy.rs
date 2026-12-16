@@ -432,7 +432,7 @@ pub(crate) fn update_unit_simple_deploy(
         && let Some(disguise) = substrate
             .entities
             .get_mut(id)
-            .and_then(|e| e.seldom.disguise.as_mut())
+            .and_then(|e| e.existing_disguise_mut())
         && disguise.is_disguised()
     {
         disguise.clear_unit();
@@ -634,10 +634,7 @@ fn start_unit_deploy_anim(
     // GetRemapColour705D70 freezes the owner's current/disguised palette
     // at this producer, rather than following later owner/disguise changes.
     let remap_house = entity
-        .seldom
-        .disguise
-        .as_ref()
-        .filter(|state| state.is_disguised())
+        .active_disguise()
         .and_then(|state| state.house())
         .unwrap_or(entity.owner());
     let (rx, ry, sx, sy, z) = (

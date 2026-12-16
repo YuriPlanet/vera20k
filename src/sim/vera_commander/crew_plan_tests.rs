@@ -372,7 +372,6 @@ fn home_arena(
     sim.intern_rule_type_ids(&rules);
     sim.resolve_type_handles(&rules);
     let owner = sim.interner().get("Russians").unwrap();
-    let enemy = sim.interner().get("Americans").unwrap();
     {
         let house = sim.houses_mut_for_test().get_mut(&owner).unwrap();
         house.set_country_for_test(Some(owner));
@@ -386,22 +385,10 @@ fn home_arena(
         .iter()
         .map(|&(name, x, y)| sim.spawn_object(name, "Russians", x, y, 0, &rules).unwrap())
         .collect();
-    let mut state = super::super::CommanderState::default();
+    let state = super::super::CommanderState::default();
     for (index, name) in ["HTNK", "HTNK", "HTNK", "HTNK", "E1"].iter().enumerate() {
-        let type_id = sim.interner().get(name).unwrap();
-        state.memory.objects.insert(
-            9000 + index as u64,
-            super::super::view::Remembered {
-                owner: enemy,
-                type_id,
-                cell: (40, 40),
-                hp: if *name == "E1" { 125 } else { 400 },
-                seen: 0,
-                building: false,
-                lost: false,
-                cargo: Vec::new(),
-            },
-        );
+        sim.spawn_object(name, "Americans", 40 + index as u16, 40, 0, &rules)
+            .unwrap();
     }
     (rules, sim, owner, state, ids)
 }

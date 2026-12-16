@@ -192,45 +192,7 @@ impl Clone for NamesUnread {
     }
 }
 
-/// Bitmask flags on [`GameEntity`] summarizing whether rare fire-error fields
-/// inside `Box<Seldom>` deviate from their defaults. A clear bit guarantees
-/// the corresponding field is at its default, allowing hot combat and scan
-/// loops to skip dereferencing `Box<Seldom>`.
-const SELDOM_FIRE_TETHER: u8 = 1 << 0;
-const SELDOM_FIRE_SLAVE: u8 = 1 << 1;
-const SELDOM_FIRE_PARTICLES: u8 = 1 << 2;
-const SELDOM_FIRE_AMMO: u8 = 1 << 3;
-const SELDOM_FIRE_WEAPON_NUMBER: u8 = 1 << 4;
-const SELDOM_FIRE_ARES_DISABLE_WEAPONS: u8 = 1 << 5;
-const SELDOM_FIRE_PHOBOS_DISABLE_WEAPONS: u8 = 1 << 6;
-const SELDOM_FIRE_MODULE_MODIFIERS: u8 = 1 << 7;
-
-const fn seldom_fire_flags_conservative() -> u8 {
-    u8::MAX
-}
-
-/// Test-only dirty bitmask set when legacy test fixtures mutate
-/// `seldom.tether`, `seldom.slave`, or `seldom.*_particle_system` directly
-/// rather than through [`GameEntity`]'s synchronized mutators. Always `0`
-/// (compiled out) in production builds.
-#[cfg(any(test, feature = "test-support"))]
-static TEST_SELDOM_FIRE_DIRTY: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
-
-#[inline]
-fn test_seldom_fire_dirty_mask() -> u8 {
-    #[cfg(any(test, feature = "test-support"))]
-    {
-        TEST_SELDOM_FIRE_DIRTY.load(std::sync::atomic::Ordering::Relaxed)
-    }
-    #[cfg(not(any(test, feature = "test-support")))]
-    {
-        0
-    }
-}
-
 /// Read-only view of [`crate::sim::radio::Tether`] inside [`Seldom`].
-/// Production mutations go through [`GameEntity`] so `seldom_fire_flags` stays
-/// compiler-enforced in sync.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(transparent)]
 pub struct TetherSlot {
@@ -244,18 +206,13 @@ impl TetherSlot {
         self.inner.partner()
     }
 
-    /// Legacy fixture helper; marks the test-only dirty mask so cached reads
-    /// fall back to `Seldom` while keeping production mutations compiler-checked.
     #[cfg(any(test, feature = "test-support"))]
     pub fn set_for_test(&mut self, partner: Option<u64>) {
-        TEST_SELDOM_FIRE_DIRTY.fetch_or(SELDOM_FIRE_TETHER, std::sync::atomic::Ordering::Relaxed);
         self.inner.set_for_test(partner);
     }
 }
 
 /// Read-only view of `Sparse<SlaveLink>` inside [`Seldom`].
-/// Production mutations go through [`GameEntity`] so `seldom_fire_flags` stays
-/// compiler-enforced in sync.
 #[derive(Debug, Default, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(transparent)]
 pub struct SlaveSlot {
@@ -282,8 +239,6 @@ impl SlaveSlot {
 }
 
 /// Read-only view of `Sparse<AttachedParticleSystem>` inside [`Seldom`].
-/// Production mutations go through [`GameEntity`] so `seldom_fire_flags` stays
-/// compiler-enforced in sync.
 #[derive(Debug, Default, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(transparent)]
 pub(crate) struct ParticleSystemSlot {
@@ -298,19 +253,11 @@ impl ParticleSystemSlot {
 
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn bind(&mut self, system: Option<u64>, note: NameNote) {
-        TEST_SELDOM_FIRE_DIRTY.fetch_or(
-            SELDOM_FIRE_PARTICLES,
-            std::sync::atomic::Ordering::Relaxed,
-        );
         self.inner.bind(system, note);
     }
 
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn set_for_test(&mut self, system: Option<u64>) {
-        TEST_SELDOM_FIRE_DIRTY.fetch_or(
-            SELDOM_FIRE_PARTICLES,
-            std::sync::atomic::Ordering::Relaxed,
-        );
         self.inner.set_for_test(system);
     }
 }
@@ -460,12 +407,6 @@ pub struct GameEntity {
     /// never saved, compared or hashed.
     #[serde(skip)]
     names_unread: NamesUnread,
-    /// Compact sound bitmask summarizing whether fire-error fields inside
-    /// `Box<Seldom>` may be non-default (0 = guaranteed default). Fits inside
-    /// tail padding of the 384 B cache-line-aligned slot. Transient: rebuilt
-    /// on wire decode and defaulted conservatively on direct deserialize.
-    #[serde(skip, default = "seldom_fire_flags_conservative")]
-    seldom_fire_flags: u8,
 }
 
 /// The parasite record of an object nothing has linked: no class, no eater,
@@ -1093,13 +1034,28 @@ pub struct BuildingPart {
     pub bunker_runtime: Option<crate::sim::docking::bunker_install::BunkerRuntime>,
 }
 
-impl crate::util::sparse::SparseDefault for BuildingPart {
-    fn sparse_default() -> &'static Self {
-        static DEFAULT: std::sync::LazyLock<BuildingPart> =
-            std::sync::LazyLock::new(BuildingPart::default);
-        &DEFAULT
-    }
+// Each unused slot reads the same immutable default. Serialization
+// still sees the underlying component, including on an unwritten actor.
+macro_rules! sparse_components {
+    ($($component:ty),+ $(,)?) => {$(
+        impl SparseDefault for $component {
+            fn sparse_default() -> &'static Self {
+                static DEFAULT: std::sync::LazyLock<$component> =
+                    std::sync::LazyLock::new(<$component>::default);
+                &DEFAULT
+            }
+        }
+    )+};
 }
+
+sparse_components!(
+    BuildingPart,
+    AresPart,
+    crate::sim::capture_manager::MindControlLink,
+    crate::sim::mission::mega_mission::MegaMission,
+    crate::sim::locomotor_lift::DropCredit,
+    simple_deploy::DeployAttachment,
+);
 
 /// The part of an object's record its own turn does not read each step:
 /// state read on orders, on events, by other objects or when drawing. It is
@@ -1310,7 +1266,7 @@ pub struct Seldom {
     ///
     /// [`DropCredit`]: crate::sim::locomotor_lift::DropCredit
     #[serde(default)]
-    pub(crate) drop_credit: crate::sim::locomotor_lift::DropCredit,
+    pub(crate) drop_credit: Sparse<crate::sim::locomotor_lift::DropCredit>,
     /// Techno+0x1F8, a [`SetterForceReassign`] that `movement::track_path`
     /// owns.
     ///
@@ -1393,11 +1349,11 @@ pub struct Seldom {
     /// The Foot's MegaMission order, the attack-move (`FootClass +0x5C4..+0x5D1`),
     /// owned by `sim::mission::mega_mission`.
     #[serde(default)]
-    pub(crate) mega_mission: crate::sim::mission::mega_mission::MegaMission,
+    pub(crate) mega_mission: Sparse<crate::sim::mission::mega_mission::MegaMission>,
     /// Core disguise identity, timestamp, and reveal tuple, owned by
     /// `cloak_disguise`.
     #[serde(default)]
-    pub disguise: Option<DisguiseRuntime>,
+    disguise: Option<DisguiseRuntime>,
     /// A spawned child's SpawnOwner (`TechnoClass+0x2D4`), a [`SpawnOwner`]
     /// that `spawn_manager` owns.
     ///
@@ -1411,7 +1367,7 @@ pub struct Seldom {
     /// The victim side of mind control (`TechnoClass+0x2C0` MindControlledBy,
     /// `+0x2C8` the ring anim), written only by `capture_manager`.
     #[serde(default)]
-    pub mind_control: crate::sim::capture_manager::MindControlLink,
+    pub mind_control: Sparse<crate::sim::capture_manager::MindControlLink>,
     /// Foot `+0x68F..+0x691`, cleared by the Foot constructor
     /// (`0x004D33D2..0x004D33DE`) and written only by `sim::building_entry`.
     #[serde(default)]
@@ -1463,7 +1419,7 @@ pub struct Seldom {
     /// owns.
     ///
     /// [`DeployAttachment`]: simple_deploy::DeployAttachment
-    deploy_attachment: simple_deploy::DeployAttachment,
+    deploy_attachment: Sparse<simple_deploy::DeployAttachment>,
     /// Unit+0x68C: runtime Deploy continuation, not the type's DeployToFire;
     /// a [`DeployContinuation`] that `mcv_deploy` owns.
     ///
@@ -1683,13 +1639,6 @@ impl AresPart {
         object: &crate::rules::object_type::ObjectType,
     ) -> bool {
         self.attach_effects.is_idle(object)
-    }
-}
-
-impl crate::util::sparse::SparseDefault for AresPart {
-    fn sparse_default() -> &'static Self {
-        static DEFAULT: std::sync::LazyLock<AresPart> = std::sync::LazyLock::new(AresPart::default);
-        &DEFAULT
     }
 }
 
@@ -1967,27 +1916,46 @@ impl GameEntity {
         &mut self.seldom.house_tracking_latches
     }
 
+    /// Includes timers and the last identity even after a disguise was lost.
+    #[inline]
+    pub fn disguise_state(&self) -> Option<&DisguiseRuntime> {
+        self.seldom.disguise.as_ref()
+    }
+
+    /// The runtime exists from construction. An absent saved value is initialized at first use.
+    pub(crate) fn disguise_mut(&mut self, frame: u32) -> &mut DisguiseRuntime {
+        self.seldom
+            .disguise
+            .get_or_insert_with(|| DisguiseRuntime::new(frame))
+    }
+
+    pub(crate) fn existing_disguise_mut(&mut self) -> Option<&mut DisguiseRuntime> {
+        self.seldom.disguise.as_mut()
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn disguise_mut_for_test(&mut self) -> &mut DisguiseRuntime {
+        self.disguise_mut(0)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn existing_disguise_for_test(&mut self) -> &mut DisguiseRuntime {
+        self.existing_disguise_mut().expect("constructed disguise")
+    }
+
     /// The shared signed Techno ammo, including negative/unlimited counts.
     pub fn ammo(&self) -> Option<&TechnoAmmo> {
         self.seldom.ammo.as_ref()
     }
 
-    /// Current signed ammo count (`-1` for unlimited), skipping `Box<Seldom>`
-    /// whenever the entity holds the default unlimited count.
+    /// Current ammo count, or -1 for unlimited ammo.
     #[inline]
     pub fn ammo_current(&self) -> i32 {
-        if (self.effective_seldom_fire_flags() & SELDOM_FIRE_AMMO) == 0 {
-            debug_assert_eq!(self.seldom.ammo.as_ref().map_or(-1, |a| a.current()), -1);
-            return -1;
-        }
         self.seldom.ammo.as_ref().map_or(-1, |a| a.current())
     }
 
     /// Mutations remain on the shared ammo owner, rather than a caller's copy.
     pub fn ammo_mut(&mut self) -> Option<&mut TechnoAmmo> {
-        if self.seldom.ammo.is_some() {
-            self.seldom_fire_flags |= SELDOM_FIRE_AMMO;
-        }
         self.seldom.ammo.as_mut()
     }
 
@@ -1997,7 +1965,6 @@ impl GameEntity {
         object: &crate::rules::object_type::ObjectType,
     ) {
         let ammo = TechnoAmmo::from_type(object);
-        self.set_seldom_fire_flag(SELDOM_FIRE_AMMO, ammo.current() != -1);
         self.seldom.ammo = Some(ammo);
     }
 
@@ -2152,10 +2119,6 @@ impl GameEntity {
     #[cfg(any(test, feature = "test-support"))]
     pub fn install_ammo_for_test(&mut self, ammo: Option<TechnoAmmo>) {
         let _ = self.note_names();
-        self.set_seldom_fire_flag(
-            SELDOM_FIRE_AMMO,
-            ammo.as_ref().is_some_and(|a| a.current() != -1),
-        );
         self.seldom.ammo = ammo;
     }
 
@@ -3115,7 +3078,6 @@ impl GameEntity {
             mission_leaf: MissionLeafState::constructed(category, construction_frame as i32),
             drain: Sparse::default(),
             names_unread: NamesUnread::default(),
-            seldom_fire_flags: 0,
             // A new object holds every rare state at its default. Its
             // paralysis clock is zeroed rather than anchored at this frame:
             // a zero-length clock has no time left, whatever its anchor.
@@ -3452,7 +3414,9 @@ impl GameEntity {
     pub(crate) fn attached_anim_expired(&mut self, animation: u64) {
         self.expire_behind_anim(animation);
         self.drain.expire_anim(animation);
-        self.seldom.mind_control.anim_pointer_expired(animation);
+        if self.seldom.mind_control.is_stored() {
+            self.seldom.mind_control.anim_pointer_expired(animation);
+        }
         self.expire_deploy_anim(animation);
         self.parachute_animation_expired(animation);
     }
@@ -3616,128 +3580,35 @@ impl GameEntity {
         .0
     }
 
-    /// Compute exact `seldom_fire_flags` from a loaded [`Seldom`] record.
-    pub(super) fn compute_seldom_fire_flags(seldom: &Seldom) -> u8 {
-        let mut flags = 0u8;
-        if seldom.tether.partner().is_some() {
-            flags |= SELDOM_FIRE_TETHER;
-        }
-        if seldom.slave.owner().is_some() {
-            flags |= SELDOM_FIRE_SLAVE;
-        }
-        if seldom.fire_particle_system.system().is_some()
-            || seldom.spark_particle_system.system().is_some()
-            || seldom.railgun_particle_system.system().is_some()
-        {
-            flags |= SELDOM_FIRE_PARTICLES;
-        }
-        if seldom.ammo.as_ref().is_some_and(|a| a.current() != -1) {
-            flags |= SELDOM_FIRE_AMMO;
-        }
-        if seldom.turret_selection.current_weapon_number() != 0 {
-            flags |= SELDOM_FIRE_WEAPON_NUMBER;
-        }
-        if seldom.ares.ares_disable_weapons.start_frame() != crate::sim::timer::PAUSED_START_FRAME {
-            flags |= SELDOM_FIRE_ARES_DISABLE_WEAPONS;
-        }
-        if seldom.phobos_attach_effects.stats.disable_weapons {
-            flags |= SELDOM_FIRE_PHOBOS_DISABLE_WEAPONS;
-        }
-        if seldom.module_modifiers.is_some() {
-            flags |= SELDOM_FIRE_MODULE_MODIFIERS;
-        }
-        flags
-    }
-
-    #[inline]
-    pub(super) fn effective_seldom_fire_flags(&self) -> u8 {
-        self.seldom_fire_flags | test_seldom_fire_dirty_mask()
-    }
-
-    #[inline]
-    pub(super) fn set_seldom_fire_flag(&mut self, bit: u8, active: bool) {
-        if active {
-            self.seldom_fire_flags |= bit;
-        } else {
-            self.seldom_fire_flags &= !bit;
-        }
-    }
-
-    #[inline]
-    fn refresh_particle_fire_flag(&mut self) {
-        let any = self.seldom.fire_particle_system.system().is_some()
-            || self.seldom.spark_particle_system.system().is_some()
-            || self.seldom.railgun_particle_system.system().is_some();
-        self.set_seldom_fire_flag(SELDOM_FIRE_PARTICLES, any);
-    }
-
-    /// True when every cached fire-error field inside `Box<Seldom>` is
-    /// guaranteed to hold its default value, allowing callers to skip loading
-    /// `Box<Seldom>` altogether.
-    #[inline]
-    pub(crate) fn seldom_fire_fields_all_default(&self) -> bool {
-        let clear = self.effective_seldom_fire_flags() == 0;
-        if clear {
-            debug_assert_eq!(
-                Self::compute_seldom_fire_flags(&self.seldom),
-                0,
-                "seldom_fire_flags == 0 disagreed with Box<Seldom> on entity {}",
-                self.stable_id
-            );
-        }
-        clear
-    }
-
-    /// Whether this entity is tethered, checking the cached flag before
-    /// touching `Box<Seldom>`.
     #[inline]
     pub fn is_tethered(&self) -> bool {
-        if (self.effective_seldom_fire_flags() & SELDOM_FIRE_TETHER) == 0 {
-            debug_assert!(self.seldom.tether.partner().is_none());
-            return false;
-        }
         self.seldom.tether.partner().is_some()
     }
 
     pub(crate) fn attach_tether(&mut self, partner: u64) {
         self.seldom.tether.inner.attach(partner);
-        self.seldom_fire_flags |= SELDOM_FIRE_TETHER;
     }
 
     pub(crate) fn release_tether(&mut self) {
         self.seldom.tether.inner.release();
-        self.seldom_fire_flags &= !SELDOM_FIRE_TETHER;
     }
 
     pub(crate) fn forget_tether(&mut self, expired: u64) {
-        if (self.effective_seldom_fire_flags() & SELDOM_FIRE_TETHER) == 0 {
-            debug_assert!(self.seldom.tether.partner().is_none());
-            return;
-        }
         self.seldom.tether.inner.forget(expired);
-        self.set_seldom_fire_flag(SELDOM_FIRE_TETHER, self.seldom.tether.partner().is_some());
     }
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn set_tether_for_test(&mut self, partner: Option<u64>) {
         self.seldom.tether.inner.set_for_test(partner);
-        self.set_seldom_fire_flag(SELDOM_FIRE_TETHER, partner.is_some());
     }
 
-    /// Whether this entity is enslaved, checking the cached flag before
-    /// touching `Box<Seldom>`.
     #[inline]
     pub fn is_enslaved(&self) -> bool {
-        if (self.effective_seldom_fire_flags() & SELDOM_FIRE_SLAVE) == 0 {
-            debug_assert!(self.seldom.slave.owner().is_none());
-            return false;
-        }
         self.seldom.slave.owner().is_some()
     }
 
     pub(crate) fn set_slave_owner(&mut self, owner: Option<u64>) {
         self.seldom.slave.inner.set_owner(owner);
-        self.set_seldom_fire_flag(SELDOM_FIRE_SLAVE, owner.is_some());
     }
 
     pub(crate) fn add_slave_bales(&mut self, bale: crate::sim::miner::CargoBale, amount: u16) {
@@ -3758,23 +3629,11 @@ impl GameEntity {
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn set_slave_for_test(&mut self, link: crate::sim::slave_manager::SlaveLink) {
-        let enslaved = link.owner().is_some();
         *self.seldom.slave.inner = link;
-        self.set_seldom_fire_flag(SELDOM_FIRE_SLAVE, enslaved);
     }
 
-    /// Whether any attached fire/spark/railgun particle system is live,
-    /// checking the cached flag before touching `Box<Seldom>`.
     #[inline]
     pub(crate) fn has_live_fire_particles(&self) -> bool {
-        if (self.effective_seldom_fire_flags() & SELDOM_FIRE_PARTICLES) == 0 {
-            debug_assert!(
-                self.seldom.fire_particle_system.system().is_none()
-                    && self.seldom.spark_particle_system.system().is_none()
-                    && self.seldom.railgun_particle_system.system().is_none()
-            );
-            return false;
-        }
         self.seldom.fire_particle_system.system().is_some()
             || self.seldom.spark_particle_system.system().is_some()
             || self.seldom.railgun_particle_system.system().is_some()
@@ -3782,35 +3641,22 @@ impl GameEntity {
 
     pub(crate) fn bind_fire_particle_system(&mut self, system: Option<u64>, note: NameNote) {
         self.seldom.fire_particle_system.inner.bind(system, note);
-        self.refresh_particle_fire_flag();
     }
 
     pub(crate) fn bind_spark_particle_system(&mut self, system: Option<u64>, note: NameNote) {
         self.seldom.spark_particle_system.inner.bind(system, note);
-        self.refresh_particle_fire_flag();
     }
 
     pub(crate) fn bind_railgun_particle_system(&mut self, system: Option<u64>, note: NameNote) {
         self.seldom.railgun_particle_system.inner.bind(system, note);
-        self.refresh_particle_fire_flag();
     }
 
     pub(crate) fn forget_spark_particle_system(&mut self) {
-        if (self.effective_seldom_fire_flags() & SELDOM_FIRE_PARTICLES) == 0 {
-            debug_assert!(self.seldom.spark_particle_system.system().is_none());
-            return;
-        }
-        self.seldom.spark_particle_system.inner.forget();
-        self.refresh_particle_fire_flag();
+        self.seldom.spark_particle_system = ParticleSystemSlot::default();
     }
 
     pub(crate) fn forget_railgun_particle_system(&mut self) {
-        if (self.effective_seldom_fire_flags() & SELDOM_FIRE_PARTICLES) == 0 {
-            debug_assert!(self.seldom.railgun_particle_system.system().is_none());
-            return;
-        }
-        self.seldom.railgun_particle_system.inner.forget();
-        self.refresh_particle_fire_flag();
+        self.seldom.railgun_particle_system = ParticleSystemSlot::default();
     }
 
     /// Ares DisableWeaponTimer read, preserving exact timer value for hashing.
@@ -3818,17 +3664,8 @@ impl GameEntity {
         self.seldom.ares.ares_disable_weapons
     }
 
-    /// Whether Ares DisableWeaponTimer is running with remaining time at `frame`,
-    /// skipping `Box<Seldom>` when the timer has never been started.
     #[inline]
     pub(crate) fn ares_weapons_disabled(&self, frame: i32) -> bool {
-        if (self.effective_seldom_fire_flags() & SELDOM_FIRE_ARES_DISABLE_WEAPONS) == 0 {
-            debug_assert_eq!(
-                self.seldom.ares.ares_disable_weapons.start_frame(),
-                crate::sim::timer::PAUSED_START_FRAME
-            );
-            return false;
-        }
         let timer = self.seldom.ares.ares_disable_weapons;
         timer.start_frame() != crate::sim::timer::PAUSED_START_FRAME && timer.remaining(frame) > 0
     }
@@ -3838,49 +3675,26 @@ impl GameEntity {
             .ares
             .ares_disable_weapons
             .start(frame, duration);
-        self.set_seldom_fire_flag(
-            SELDOM_FIRE_ARES_DISABLE_WEAPONS,
-            self.seldom.ares.ares_disable_weapons.start_frame()
-                != crate::sim::timer::PAUSED_START_FRAME,
-        );
     }
 
-    /// Active Wasm module modifiers, skipping `Box<Seldom>` when none exist.
     #[inline]
-    pub(crate) fn module_modifiers(
+    pub(crate) fn module_terms(
         &self,
     ) -> Option<&crate::sim::ext_modules::modifiers::ModifierTerms> {
-        if (self.effective_seldom_fire_flags() & SELDOM_FIRE_MODULE_MODIFIERS) == 0 {
-            debug_assert!(self.seldom.module_modifiers.is_none());
-            return None;
-        }
         self.seldom.module_modifiers.as_deref()
     }
 
-    pub(crate) fn set_module_modifiers(
+    pub(crate) fn refresh_module_modifiers(
         &mut self,
-        terms: Option<Box<crate::sim::ext_modules::modifiers::ModifierTerms>>,
+        store: &crate::sim::ext_modules::modifiers::ModifierStore,
     ) {
-        self.set_seldom_fire_flag(SELDOM_FIRE_MODULE_MODIFIERS, terms.is_some());
-        self.seldom.module_modifiers = terms;
+        self.seldom.module_modifiers = store.terms_for(self.stable_id());
     }
 
     /// The particle systems GetROF and FireAt test (`+0x304`, `+0x308`,
     /// `+0x314`) as they are linked now.
     #[inline]
     pub(crate) fn live_particles(&self) -> crate::sim::combat::rof::LiveParticles {
-        if (self.effective_seldom_fire_flags() & SELDOM_FIRE_PARTICLES) == 0 {
-            debug_assert!(
-                self.seldom.spark_particle_system.system().is_none()
-                    && self.seldom.fire_particle_system.system().is_none()
-                    && self.seldom.railgun_particle_system.system().is_none()
-            );
-            return crate::sim::combat::rof::LiveParticles {
-                spark: false,
-                fire: false,
-                railgun: false,
-            };
-        }
         crate::sim::combat::rof::LiveParticles {
             spark: self.seldom.spark_particle_system.system().is_some(),
             fire: self.seldom.fire_particle_system.system().is_some(),
@@ -3896,12 +3710,7 @@ impl GameEntity {
     /// reads that byte, so the system applies the release there
     /// ([`crate::sim::particles::ParticleSystem::apply_fire_link_release`]).
     pub(crate) fn release_fire_particle_system(&mut self) {
-        if (self.effective_seldom_fire_flags() & SELDOM_FIRE_PARTICLES) == 0 {
-            debug_assert!(self.seldom.fire_particle_system.system().is_none());
-            return;
-        }
-        self.seldom.fire_particle_system.inner.forget();
-        self.refresh_particle_fire_flag();
+        self.seldom.fire_particle_system = ParticleSystemSlot::default();
     }
 
     /// Alive as per-object AI and unit firing evaluate it, joined with this
@@ -4217,7 +4026,7 @@ mod mission_shadow_tests {
                 ai_counter: 99,
                 dispatch_timer: MissionDispatchTimer::at_frame(0),
             });
-        let wire = GameEntityWireRef::from_parts(&e, hot, 0);
+        let wire = GameEntityWireRef::from_parts(&e, hot);
         let json = serde_json::to_string(&wire).expect("serialize entity");
         assert!(
             json.contains("mission"),
@@ -4306,7 +4115,6 @@ impl GameEntity {
     ) {
         if list.is_empty() {
             self.seldom.phobos_attach_effects = Sparse::default();
-            self.seldom_fire_flags &= !SELDOM_FIRE_PHOBOS_DISABLE_WEAPONS;
         } else {
             self.seldom.phobos_attach_effects.list = list;
         }
@@ -4329,14 +4137,12 @@ impl GameEntity {
     ) {
         if self.seldom.phobos_attach_effects.list.is_empty() {
             self.seldom.phobos_attach_effects = Sparse::default();
-            self.seldom_fire_flags &= !SELDOM_FIRE_PHOBOS_DISABLE_WEAPONS;
         } else {
             let stats = self
                 .seldom
                 .phobos_attach_effects
                 .list
                 .stat_multipliers(effects);
-            self.set_seldom_fire_flag(SELDOM_FIRE_PHOBOS_DISABLE_WEAPONS, stats.disable_weapons);
             self.seldom.phobos_attach_effects.stats = stats;
         }
     }
@@ -4395,10 +4201,6 @@ impl GameEntity {
     /// answers Rearm while this is set.
     #[inline]
     pub(crate) fn phobos_disable_weapons(&self) -> bool {
-        if (self.effective_seldom_fire_flags() & SELDOM_FIRE_PHOBOS_DISABLE_WEAPONS) == 0 {
-            debug_assert!(!self.seldom.phobos_attach_effects.stats.disable_weapons);
-            return false;
-        }
         self.seldom.phobos_attach_effects.stats.disable_weapons
     }
 }

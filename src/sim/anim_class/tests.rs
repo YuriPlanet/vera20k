@@ -24,7 +24,6 @@ use crate::sim::anim_class::store::present_effect_anims;
 use crate::sim::combat::Health;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::native_identity::next_native_runtime_id;
-use crate::sim::world::picture_draw_order;
 use crate::sim::world::rebuild_logic_membership;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::resubmit_entity_display_for_test;
@@ -892,19 +891,13 @@ fn a_ground_presentation_anim_sorts_among_the_ground_members() {
     );
     let (puff, layer) = presentation_anims(&sim.substrate.anims).next().unwrap();
     assert_eq!(layer, DisplayLayer::GROUND);
-    let ground: Vec<u64> = picture_draw_order(
-        &sim.substrate.display,
-        &sim.substrate.entities,
-        &sim.substrate.anims,
-        &sim.substrate.particle_systems,
-        &sim.interner,
-        &sim.terrain_objects,
-        Some(&rules),
-    )
-    .into_iter()
-    .filter(|&(layer, _)| layer == DisplayLayer::GROUND)
-    .map(|(_, id)| id)
-    .collect();
+    let mut order = Vec::new();
+    sim.fill_picture_draw_order(Some(&rules), &mut order);
+    let ground: Vec<_> = order
+        .iter()
+        .filter(|row| row.layer == DisplayLayer::GROUND)
+        .map(|row| row.id)
+        .collect();
     assert_eq!(ground, [near, puff, far]);
 }
 

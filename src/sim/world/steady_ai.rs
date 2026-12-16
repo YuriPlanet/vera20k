@@ -37,13 +37,13 @@
 //! a charge turret's index (`0x006FA4FB`) once its rearm countdown no longer
 //! runs.
 //!
-//! After the object pass every Unit and Infantryman is asked [`ai_rests`]
-//! ([`Simulation::mark_resting_after_pass`]), and whether a trigger
+//! After the object pass every Unit and Infantryman is asked [`Resting::ai_rests`]
+//! ([`mark_resting_after_pass`]), and whether a trigger
 //! has given the object a sound for `ObjectClass::AI`'s sound block
 //! (`0x005F3E78`); when it rests without one, the store marks it steady.
 //! Every mutable hand-out clears the mark, and so does a new sound
 //! (`ObjectClass::Set_Custom_Sound` wakes the object), so while it is set
-//! the object's state is what it was then and [`ai_rests`] still holds: it
+//! the object's state is what it was then and [`Resting::ai_rests`] still holds: it
 //! reads the object's own state and type, the frame only where a later frame
 //! cannot turn a step on again (a spent curtain stays spent), and the
 //! hidden-object count of its Cell, which only a building's arrival or
@@ -84,47 +84,42 @@ use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::object_type::ObjectType;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::sound_ini::SoundReference;
-use crate::sim::cell_rect::PlayfieldBounds;
-use crate::sim::entity_store::EntityStore;
+use crate::sim::entity_store::{EntitySlot, EntityStore};
 use crate::sim::game_entity::GameEntity;
-use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::mission::MissionId;
 use crate::sim::occupancy::HiddenOccupationGrid;
-use crate::sim::occupancy::OccupancyGrid;
-use crate::sim::overlay_grid::OverlayGrid;
-use crate::sim::power_system::PowerStates;
 use crate::sim::scenario_session::ScenarioSession;
-use crate::sim::teams::TeamRoster;
 use crate::sim::terrain_object::TerrainObjectStore;
-use crate::sim::vision::FogState;
-use crate::sim::voxel_anim::VoxelAnimStore;
-use crate::sim::wave::ActiveWaveLinks;
 use crate::sim::world::LogicVector;
-use crate::sim::world::TypeTechLevels;
 use crate::sim::world::idle_sleep::{IdleSleep, extension_ai_acts};
-use crate::sim::world::planning::PlanningState;
 use crate::sim::world::quiet_units::quiet_candidate;
-#[cfg(debug_assertions)]
-use crate::sim::world::quiet_units::quiet_impossible;
 
-/// One object's resting marks to publish: its slot, id, whether it goes quiet
-/// and then whether its ground Process rests too
-/// ([`Simulation::quiet_candidate`]), whether it goes steady, whether a Unit is
-/// disqualified from becoming quiet until its next mutation
-/// ([`quiet_impossible`]), whether a Unit or Infantryman is disqualified
-/// from becoming steady until its next mutation ([`steady_impossible`]), and
-/// the populated dense `SteadySummary` when `steady == true`.
-type RestMark = (
-    crate::sim::entity_store::EntitySlot,
-    u64,
-    Option<bool>,
-    bool,
-    bool,
-    bool,
-    Option<crate::sim::entity_store::SteadySummary>,
-);
+/// A persistent disqualifier is cleared by the same writes as a positive
+/// rest mark. A timer or an external dependency has to be retried.
+#[derive(Clone, Copy)]
+pub(super) enum Rest<T> {
+    Pending,
+    Blocked,
+    Ready(T),
+}
+
+impl<T> Rest<T> {
+    fn ready(self) -> Option<T> {
+        match self {
+            Self::Ready(value) => Some(value),
+            _ => None,
+        }
+    }
+}
+
+struct RestMark {
+    slot: EntitySlot,
+    id: u64,
+    quiet: Rest<bool>,
+    steady: Rest<()>,
+}
 
 impl Simulation {
     /// Whether `id` is steady now: its AI visit may be counted while nothing
@@ -142,7 +137,7 @@ impl Simulation {
         rules: &RuleSet,
         ctx: &mut ObjectAiCtx<'_>,
     ) -> ObjectAiOutcome {
-        if !self.substrate.entities.is_steady(id) {
+        if !self.substrate.entities.is_steady(id) || self.unit_voice_visit_interest.contains(&id) {
             return self.object_ai_visit_one_with_effects(id, rules, ctx);
         }
         let dummy = super::sim_state_access::effective_shared_cell_dummy(
@@ -155,39 +150,8 @@ impl Simulation {
             let Some((slot, entity)) = self.substrate.entities.get_in_hot_slot(id) else {
                 return true;
             };
-            steady_visit_acts(
-                true,
-                true,
-                counted_recover,
-                target_check,
-                self.playfield_bounds(),
-                self.playfield_size_height(),
-                &self.substrate.occupancy,
-                &self.substrate.entities,
-                &self.substrate.spawn_managers,
-                &self.substrate.miners,
-                &self.bombs,
-                &self.substrate.voxel_anims,
-                &self.interner,
-                &self.type_tech_levels,
-                &self.terrain_objects,
-                &self.session,
-                &self.fog,
-                &self.house_alliances,
-                &self.unit_voice_visit_interest,
-                &self.active_wave_links,
-                &*self.team_script_vm,
-                &self.houses,
-                self.map.zone_grid.as_ref(),
-                self.map.resolved_terrain.as_ref(),
-                self.map.overlay_grid.as_ref(),
-                &self.power_states,
-                &self.planning,
-                slot,
-                entity,
-                id,
-                rules,
-            )
+            let view = self.actor_view(rules, &dummy, ctx.overlay_registry, false);
+            steady_visit(&view, slot, entity, true, counted_recover, target_check).is_none()
         });
         if acts || stamped {
             return self.object_ai_visit_one_with_effects(id, rules, ctx);
@@ -221,7 +185,7 @@ impl Simulation {
         if self
             .substrate
             .entities
-            .recover_estimated_health(id, self.session.binary_frame())
+            .recover_estimated_health(id, None, self.session.binary_frame())
         {
             self.idle_sleep.steady_recovers += 1;
         }
@@ -272,9 +236,6 @@ pub(super) fn steady_gattling_sound_at(
     rules: &RuleSet,
     effects: &mut super::FrameEffects<'_>,
 ) {
-    if !effects.has_sound_boundary() {
-        return;
-    }
     if let Some((_, entity)) = world.entities().get_at_slot(slot, id) {
         gattling_sound_step(world, entity, id, rules, effects);
     }
@@ -296,209 +257,150 @@ fn gattling_sound_step(
     );
 }
 
-/// Whether steady `id`'s visit acts on more than its counter, stage clock
-/// and estimated health this frame: its queued mission commences, its
-/// mission handler (asked only with `handler`) or passive block (asked only
-/// with `passive`) is due, the client waits on its voice, a target step that
-/// reads more than the object asks drops the target or moves the object, or
-/// a house heal arm heals it. Without `counted_recover` (tests), the
-/// estimate's recover acts too, as before the counted visit made it; without
-/// `target_check` (tests), every sixteenth frame sends an object with a
-/// target to its full visit, as before the visit asked the illegal drop's
-/// GetFireError.
-pub(super) fn steady_visit_acts(
-    handler: bool,
-    passive: bool,
+/// Return the dependencies of a counted visit. A due action that
+/// needs the full mission turn returns None. Workers plan the timers
+/// separately and leave any pending voice work to the commit.
+pub(super) fn steady_visit(
+    view: &super::parallel_ai::ActorView<'_>,
+    slot: EntitySlot,
+    entity: &GameEntity,
+    check_timers: bool,
     counted_recover: bool,
     target_check: bool,
-    playfield_bounds: Option<PlayfieldBounds>,
-    playfield_size_height: Option<i32>,
-    occupancy: &OccupancyGrid,
-    entities: &EntityStore,
-    spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
-    miners: &crate::sim::miner::MinerStore,
-    bombs: &crate::sim::bomb::BombList,
-    voxel_anims: &VoxelAnimStore,
-    interner: &StringInterner,
-    type_tech_levels: &TypeTechLevels,
-    terrain_objects: &TerrainObjectStore,
-    session: &ScenarioSession,
-    fog: &FogState,
-    alliances: &HouseAlliances,
-    unit_voice_visit_interest: &std::collections::BTreeSet<u64>,
-    active_wave_links: &ActiveWaveLinks,
-    teams: &dyn TeamRoster,
-    houses: &Houses,
-    zone_grid: Option<&crate::sim::pathfinding::zone_map::ZoneGrid>,
-    terrain: Option<&ResolvedTerrainGrid>,
-    overlays: Option<&OverlayGrid>,
-    power_states: &PowerStates,
-    planning: &PlanningState,
-    slot: crate::sim::entity_store::EntitySlot,
-    entity: &GameEntity,
-    id: u64,
-    rules: &RuleSet,
-) -> bool {
+) -> Option<super::techno_ai::TargetWatch> {
     use super::techno_ai::{
-        allied_target_drops_entity, house_heal_frame, house_heals, illegal_target_drop_frame,
-        illegal_target_drops, target_reach_acts,
+        TargetWatch, house_heals, illegal_target_drop_frame, illegal_target_drops, retained_target,
+        target_reach_acts, target_reach_asks,
     };
-    let frame = session.binary_frame();
-    let core = entities.core_at(slot);
-    bombs.has_bomb(id)
-        || (handler && entities.mission_handler_due_at(slot, frame))
+    let world = &view.world;
+    let id = entity.stable_id();
+    let frame = world.session.binary_frame();
+    let core = world.entities.core_at(slot);
+    if world.bombs.has_bomb(id)
+        || (check_timers && world.entities.mission_handler_due_at(slot, frame))
         || (!counted_recover
-            && entities
+            && world
+                .entities
                 .estimated_health_at(slot)
                 .recovers(core.health().current(), frame))
-        || (passive
-            && passive_block_due(
-                occupancy,
-                entities,
-                spawn_managers,
-                bombs,
-                voxel_anims,
-                interner,
-                terrain_objects,
-                session,
-                fog,
-                alliances,
-                active_wave_links,
-                teams,
-                houses,
-                terrain,
-                overlays,
-                power_states,
-                planning,
-                slot,
-                id,
-                rules,
-            ))
-        || (!unit_voice_visit_interest.is_empty() && unit_voice_visit_interest.contains(&id))
-        || (entities.attack_target_at(slot).target().is_some()
-            && ((!target_check && illegal_target_drop_frame(frame))
+        || (check_timers && passive_block_due(view, slot, entity))
+    {
+        return None;
+    }
+    let mut watch = TargetWatch::default();
+    if let Some(target) = core.attack_target().target() {
+        if illegal_target_drop_frame(frame)
+            && (!target_check
                 || illegal_target_drops(
-                    occupancy,
-                    entities,
-                    spawn_managers,
-                    bombs,
-                    voxel_anims,
-                    interner,
-                    terrain_objects,
-                    session,
-                    fog,
-                    alliances,
-                    active_wave_links,
-                    houses,
-                    terrain,
-                    overlays,
-                    power_states,
+                    world.occupancy,
+                    world.entities,
+                    world.spawn_managers,
+                    world.bombs,
+                    world.voxel_anims,
+                    world.interner,
+                    world.terrain_objects,
+                    world.session,
+                    view.fog,
+                    world.alliances,
+                    world.active_wave_links,
+                    world.houses,
+                    world.terrain,
+                    world.overlays,
+                    world.power_states,
                     id,
-                    rules,
-                )
-                || allied_target_drops_entity(
-                    playfield_bounds,
-                    entities,
-                    interner,
-                    type_tech_levels,
-                    session,
-                    alliances,
-                    houses,
-                    terrain,
-                    id,
-                    entity,
-                    rules,
-                )
-                || target_reach_acts(
-                    playfield_bounds,
-                    playfield_size_height,
-                    entities,
-                    voxel_anims,
-                    interner,
-                    terrain_objects,
-                    session,
-                    teams,
-                    zone_grid,
-                    terrain,
-                    id,
-                    entity,
-                    rules,
-                )))
-        || (house_heal_frame(frame, rules)
-            && interner
-                .object_type(entity.type_ref(), rules)
-                .is_none_or(|object| {
-                    house_heals(
-                        interner,
-                        session,
-                        houses,
-                        alliances,
+                    view.rules,
+                ))
+        {
+            return None;
+        }
+        watch = retained_target(
+            world.playfield_bounds,
+            world.entities,
+            world.interner,
+            world.type_tech_levels,
+            world.session,
+            world.alliances,
+            world.houses,
+            world.terrain,
+            target,
+            entity,
+            view.rules,
+        )?;
+        if target_reach_asks(world.teams, id, entity) {
+            watch.owner_only = false;
+            if target_reach_acts(
+                world.playfield_bounds,
+                world.playfield_size_height,
+                world.entities,
+                world.voxel_anims,
+                world.interner,
+                world.terrain_objects,
+                world.session,
+                world.teams,
+                world.zone_grid,
+                world.terrain,
+                target,
+                entity,
+                view.rules,
+            ) {
+                return None;
+            }
+        }
+    }
+    if (view.healing.due()
+        && world
+            .interner
+            .object_type(entity.type_ref(), view.rules)
+            .is_none_or(|object| {
+                (view.healing.personal
+                    && crate::sim::combat::veterancy::needs_self_heal(
                         entity,
                         core.health(),
                         object,
-                        frame,
-                        rules,
-                    )
-                }))
-        // With a mission queued, the Ready/Commence (`0x00736465`,
-        // `0x0051BC51`) when the object is ready to commence it.
-        || (entities.mission_at(slot).queued() != MissionId::NONE
+                    ))
+                    || (view.healing.house
+                        && house_heals(
+                            world.interner,
+                            world.session,
+                            world.houses,
+                            world.alliances,
+                            entity,
+                            core.health(),
+                            object,
+                            frame,
+                            view.rules,
+                        ))
+            }))
+        || (world.entities.mission_at(slot).queued() != MissionId::NONE
             && crate::sim::mission::authority::queued_mission_commences(
-                occupancy, entities,
-            miners, interner, houses, terrain, frame, id, rules,
+                world.occupancy,
+                world.entities,
+                view.miners,
+                world.interner,
+                world.houses,
+                world.terrain,
+                frame,
+                id,
+                view.rules,
             ))
+    {
+        return None;
+    }
+    Some(watch)
 }
 
-/// Whether steady `id`'s passive block (`0x006FA65A`) acts this frame: its
-/// targeting timer has run out and the block would act
-/// ([`super::techno_ai::passive_block_acts`]).
+/// A sleeping or steady actor only acts when its scan timer is due.
 pub(super) fn passive_block_due(
-    occupancy: &OccupancyGrid,
-    entities: &EntityStore,
-    spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
-    bombs: &crate::sim::bomb::BombList,
-    voxel_anims: &VoxelAnimStore,
-    interner: &StringInterner,
-    terrain_objects: &TerrainObjectStore,
-    session: &ScenarioSession,
-    fog: &FogState,
-    alliances: &HouseAlliances,
-    active_wave_links: &ActiveWaveLinks,
-    teams: &dyn TeamRoster,
-    houses: &Houses,
-    terrain: Option<&ResolvedTerrainGrid>,
-    overlays: Option<&OverlayGrid>,
-    power_states: &PowerStates,
-    planning: &PlanningState,
-    slot: crate::sim::entity_store::EntitySlot,
-    id: u64,
-    rules: &RuleSet,
+    view: &super::parallel_ai::ActorView<'_>,
+    slot: EntitySlot,
+    entity: &GameEntity,
 ) -> bool {
-    entities
+    view.world
+        .entities
         .passive_scan_at(slot)
         .timer()
-        .due(session.binary_frame())
-        && super::techno_ai::passive_block_acts(
-            occupancy,
-            entities,
-            spawn_managers,
-            bombs,
-            voxel_anims,
-            interner,
-            terrain_objects,
-            session,
-            fog,
-            alliances,
-            active_wave_links,
-            teams,
-            houses,
-            terrain,
-            overlays,
-            power_states,
-            planning,
-            id,
-            rules,
-        )
+        .due(view.world.session.binary_frame())
+        && super::techno_ai::passive_block_acts(view, slot, entity)
 }
 
 #[cfg(test)]
@@ -584,9 +486,7 @@ fn steady_check(
     if recovers {
         expected_hot.recover_estimated_health(actual_health, binary_frame);
     }
-    expected_hot
-        .mission_mut()
-        .add_owed_ai_visits(entities.owed_visits(id).wrapping_add(1));
+    expected_hot.mission_mut().count_ai_visit();
     let now = binary_frame as i32;
     let stage = !quiet && expected_hot.stage().advances(now);
     if stage {
@@ -605,13 +505,14 @@ pub(super) const LOCAL_TICK_FIRING_COUNTER: u8 = 1 << 0;
 pub(super) const LOCAL_TICK_VOXEL_RECOIL: u8 = 1 << 1;
 pub(super) const LOCAL_TICK_FLASHING: u8 = 1 << 2;
 pub(super) const LOCAL_TICK_ROCKING: u8 = 1 << 3;
+pub(super) const LOCAL_TICK_CHARGE: u8 = 1 << 4;
 
 /// Classification of an un-marked Unit or Infantryman during Phase 1 planning.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum SteadyOrLocalTicks {
-    /// Satisfies full `steady_candidate` and may be marked `STEADY`.
+    /// The next visit can use the steady mark.
     Steady,
-    /// Satisfies every steady gate except 1..=4 safe local visual ticks
+    /// Satisfies every steady gate except safe local visual ticks
     /// (`local_ticks != 0`); must NOT be marked `STEADY`, but can still plan
     /// and commit through the Phase 1 parallel path.
     LocalTicks(u8),
@@ -619,14 +520,20 @@ pub(super) enum SteadyOrLocalTicks {
     Deferred,
 }
 
-/// Pass-invariant flags hoisted out of the per-slot `mark_resting_after_pass` loop.
-#[derive(Clone, Copy)]
-struct PassRestingFlags {
-    allow_steady: bool,
-    has_bombs: bool,
-    has_custom_sounds: bool,
+/// The turn planner and the end-of-pass cache ask the same question.
+/// Only the planner can also run the local visual updates.
+struct Resting<'a> {
+    hidden_occupation: &'a HiddenOccupationGrid,
+    entities: &'a EntityStore,
+    spawn_managers: &'a crate::sim::spawn_manager::SpawnManagerStore,
+    slave_managers: &'a crate::sim::slave_manager::SlaveManagerStore,
+    bombs: &'a crate::sim::bomb::BombList,
+    interner: &'a StringInterner,
+    terrain_objects: &'a TerrainObjectStore,
+    object_custom_sounds: &'a std::collections::BTreeMap<u64, SoundReference>,
+    terrain: Option<&'a ResolvedTerrainGrid>,
+    rules: &'a RuleSet,
     frame: u32,
-    ares: bool,
 }
 
 /// Whether `entity` can safely tick its rocking state in-place without
@@ -669,559 +576,248 @@ fn rocking_local_tick_safe(
     !crate::sim::rocking::rocking_system::advance_state(&mut copy, inputs)
 }
 
-/// Evaluate whether an un-marked Unit or Infantryman can either become `STEADY`
-/// or run through the Phase 1 parallel fast path with only local visual ticks.
-#[allow(clippy::too_many_arguments)]
+/// A newly resting actor can still need local animation updates.
 pub(super) fn steady_candidate_or_local_ticks(
-    hidden_occupation: &HiddenOccupationGrid,
-    entities: &EntityStore,
-    spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
-    slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
-    slot: crate::sim::entity_store::EntitySlot,
+    view: &super::ActorView<'_>,
+    slot: EntitySlot,
     entity: &GameEntity,
     object: &ObjectType,
     type_handle: crate::rules::ruleset::TypeHandle,
-    bombs: &crate::sim::bomb::BombList,
-    interner: &StringInterner,
-    terrain_objects: &TerrainObjectStore,
-    session: &ScenarioSession,
-    object_custom_sounds: &std::collections::BTreeMap<u64, SoundReference>,
-    idle_sleep: &IdleSleep,
-    terrain: Option<&ResolvedTerrainGrid>,
-    id: u64,
-    rules: &RuleSet,
 ) -> SteadyOrLocalTicks {
+    let entities = view.world.entities;
+    let session = view.world.session;
     let category = entities.category_at(slot);
-    if !idle_sleep.is_on()
+    if !view.idle_sleep_on
         || !matches!(category, EntityCategory::Unit | EntityCategory::Infantry)
         || entities.is_steady_at(slot)
-        || (!object_custom_sounds.is_empty() && object_custom_sounds.contains_key(&id))
-        || extension_ai_acts(entity, entities.health_at(slot), object, rules)
         || session.uses_local_player_shroud()
         || !session.rule_policy().allows_idle_object_sleep()
     {
         return SteadyOrLocalTicks::Deferred;
     }
     let frame = session.binary_frame();
-    let bombed = !bombs.records().is_empty() && bombs.has_bomb(id);
-    if !ai_rests_core(
-        entity,
+    let rest = Resting {
+        hidden_occupation: view.hidden_occupation,
         entities,
-        slave_managers,
-        spawn_managers,
-        slot,
-        object,
+        spawn_managers: view.world.spawn_managers,
+        slave_managers: view.slave_managers,
+        bombs: view.world.bombs,
+        interner: view.world.interner,
+        terrain_objects: view.world.terrain_objects,
+        object_custom_sounds: view.object_custom_sounds,
+        terrain: view.world.terrain,
+        rules: view.rules,
         frame,
-        rules,
-        bombed,
-    ) {
+    };
+    let Rest::Ready(local_ticks) = rest.ai_rests(slot, entity, object) else {
         return SteadyOrLocalTicks::Deferred;
-    }
-    if !(entities.attack_target_at(slot).target().is_none()
-        || !super::techno_ai::combat_damage_heals(entities, interner, entity, object, rules))
-    {
-        return SteadyOrLocalTicks::Deferred;
-    }
-    if !super::techno_ai::behind_indicator_coord(
-        hidden_occupation,
-        entities,
-        terrain_objects,
-        terrain,
-        id,
-        entity,
-        object,
-    )
-    .and_then(super::techno_ai::behind_indicator_cell)
-    .is_none_or(|(rx, ry)| hidden_occupation.count(rx, ry) == 0)
-    {
-        return SteadyOrLocalTicks::Deferred;
-    }
-    let mut local_ticks = 0u8;
-    if entities.unit_firing_counter_at(slot).counting() {
-        if category != EntityCategory::Unit {
-            return SteadyOrLocalTicks::Deferred;
-        }
-        local_ticks |= LOCAL_TICK_FIRING_COUNTER;
-    }
-    if entity.voxel_recoil_moves() {
-        local_ticks |= LOCAL_TICK_VOXEL_RECOIL;
-    }
-    if entities.flashing_at(slot).counting() {
-        local_ticks |= LOCAL_TICK_FLASHING;
-    }
-    if crate::sim::rocking::updates(entity) {
-        if !rocking_local_tick_safe(entity, entities, slot, object, type_handle, frame, rules) {
-            return SteadyOrLocalTicks::Deferred;
-        }
-        local_ticks |= LOCAL_TICK_ROCKING;
-    }
+    };
     if local_ticks == 0 {
-        SteadyOrLocalTicks::Steady
-    } else if idle_sleep.check {
-        SteadyOrLocalTicks::Deferred
-    } else {
-        SteadyOrLocalTicks::LocalTicks(local_ticks)
+        return SteadyOrLocalTicks::Steady;
     }
-}
-
-/// Whether `id` goes steady: the steady gates and [`ai_rests`] hold for
-/// the state the pass left it in, and no trigger has given it a sound.
-/// Read-only, so [`Self::mark_resting_after_pass`] may ask every object
-/// side by side before it publishes the marks.
-#[cfg(debug_assertions)]
-pub(super) fn steady_candidate(
-    hidden_occupation: &HiddenOccupationGrid,
-    entities: &EntityStore,
-    spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
-    slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
-    slot: crate::sim::entity_store::EntitySlot,
-    entity: &GameEntity,
-    object: &ObjectType,
-    bombs: &crate::sim::bomb::BombList,
-    interner: &StringInterner,
-    terrain_objects: &TerrainObjectStore,
-    session: &ScenarioSession,
-    object_custom_sounds: &std::collections::BTreeMap<u64, SoundReference>,
-    idle_sleep: &IdleSleep,
-    terrain: Option<&ResolvedTerrainGrid>,
-    id: u64,
-    rules: &RuleSet,
-) -> bool {
-    if !idle_sleep.is_on()
-        || !matches!(
-            entities.category_at(slot),
-            EntityCategory::Unit | EntityCategory::Infantry
-        )
-        || entities.is_steady_at(slot)
-        || (!object_custom_sounds.is_empty() && object_custom_sounds.contains_key(&id))
-        || extension_ai_acts(entity, entities.health_at(slot), object, rules)
-        || session.uses_local_player_shroud()
-        || !session.rule_policy().allows_idle_object_sleep()
+    if view.check_sleep
+        || (local_ticks & LOCAL_TICK_FIRING_COUNTER != 0 && category != EntityCategory::Unit)
     {
-        return false;
+        return SteadyOrLocalTicks::Deferred;
     }
-    let frame = session.binary_frame();
-    ai_rests(
-        entity,
-        entities,
-        slave_managers,
-        spawn_managers,
-        slot,
-        object,
-        frame,
-        rules,
-        bombs.has_bomb(id),
-    )
-        // The healer drops: only a healer's target goes.
-        && (entities.attack_target_at(slot).target().is_none()
-            || !super::techno_ai::combat_damage_heals(entities, interner, entity, object, rules))
-        // The Behind indicator: no Cell of its that could hide it, whatever stands there.
-        && super::techno_ai::behind_indicator_coord(
-            hidden_occupation,
-            entities,
-            terrain_objects,
-            terrain,
-            id,
+    if local_ticks & LOCAL_TICK_ROCKING != 0
+        && !rocking_local_tick_safe(
             entity,
+            entities,
+            slot,
             object,
+            type_handle,
+            frame,
+            view.rules,
         )
-        .and_then(super::techno_ai::behind_indicator_cell)
-        .is_none_or(|(rx, ry)| hidden_occupation.count(rx, ry) == 0)
+    {
+        return SteadyOrLocalTicks::Deferred;
+    }
+    SteadyOrLocalTicks::LocalTicks(local_ticks)
 }
 
-/// Whether `entity` (`object`) holds a type-level or entity-local condition
-/// that prevents it from going steady and CANNOT clear without a mutable write
-/// (`wake_slot`) to this entity's record, so `mark_resting_after_pass` and
-/// Phase 1 `parallel_ai` can skip re-evaluating `steady_candidate` until then.
-/// Never reads time-dependent clocks, hot columns, or external maps (`bombs`,
-/// `object_custom_sounds`, `hidden_occupation`, other entities); the slave
-/// manager record it reads wakes the entity whenever it appears or leaves.
-#[cfg(debug_assertions)]
-fn steady_impossible(
-    entity: &GameEntity,
-    core: crate::sim::entity_store::HotCore,
-    object: &ObjectType,
-    rules: &RuleSet,
-    slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
-    spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
-) -> bool {
-    let status = core.status();
-    let health_val = core.health();
-    if object.deploys_into.is_some()
-        || object.ambient_sound.is_some()
-        || extension_ai_acts(entity, health_val, object, rules)
-    {
-        return true;
-    }
-    let health = health_val.current();
-    if health <= 0
-        || health > object.strength
-        || (health < object.strength
-            && (crate::sim::combat::veterancy::holds_self_heal(entity, object)
-                || entity
-                    .seldom
-                    .crate_multipliers
-                    .level(crate::sim::crates::UpgradeKind::Healing)
-                    != 0))
-    {
-        return true;
-    }
-    !status.is_object_alive()
-        || status.in_limbo()
-        || status.is_dying()
-        || entity.active_tube().is_some()
-        || status.is_offline()
-        || !entity.drain.is_idle()
-        || entity.needs_warp_ai(status)
-        || entity.berserk().is_active()
-        || entity.veterancy.rank_changed()
-        || entity.behind_anim().is_some()
-        || entity.is_falling_down()
-        || slave_managers.get(entity.stable_id()).is_some()
-        || entity.capture_manager().is_some()
-        || spawn_managers.get(entity.stable_id()).is_some()
-        || entity.cloak().is_some()
-        || super::techno_ai_cloak::cloak_producer_ticks(entity, object, rules.ares())
-        || crate::sim::particles::spawn::damage_sparks_admit(health_val, object, rules)
-}
-
-/// Single-pass evaluation of `(steady, steady_impossible)` sharing pre-read
-/// common state (`ext_acts`, `has_slave`, `has_managers_or_cloak`, `bombed`)
-/// so `mark_resting_after_pass` does not walk cold `GameEntity` fields twice.
-#[allow(clippy::too_many_arguments)]
-fn eval_steady_single_pass(
-    hidden_occupation: &HiddenOccupationGrid,
-    entities: &EntityStore,
-    slot: crate::sim::entity_store::EntitySlot,
-    entity: &GameEntity,
-    core: crate::sim::entity_store::HotCore,
-    object: &ObjectType,
-    interner: &StringInterner,
-    terrain_objects: &TerrainObjectStore,
-    object_custom_sounds: &std::collections::BTreeMap<u64, SoundReference>,
-    terrain: Option<&ResolvedTerrainGrid>,
-    id: u64,
-    rules: &RuleSet,
-    flags: PassRestingFlags,
-    ext_acts: bool,
-    has_slave: bool,
-    has_managers_or_cloak: bool,
-    bombed: bool,
-) -> (bool, bool) {
-    let status = core.status();
-    let health_val = core.health();
-    let health = health_val.current();
-    // Persistent disqualifiers that cannot clear without a mutable write.
-    let impossible = object.deploys_into.is_some()
-        || object.ambient_sound.is_some()
-        || ext_acts
-        || health <= 0
-        || health > object.strength
-        || (health < object.strength
-            && (crate::sim::combat::veterancy::holds_self_heal(entity, object)
-                || entity
-                    .seldom
-                    .crate_multipliers
-                    .level(crate::sim::crates::UpgradeKind::Healing)
-                    != 0))
-        || !status.is_object_alive()
-        || status.in_limbo()
-        || status.is_dying()
-        || entity.active_tube().is_some()
-        || status.is_offline()
-        || !entity.drain.is_idle()
-        || entity.needs_warp_ai(status)
-        || entity.berserk().is_active()
-        || entity.veterancy.rank_changed()
-        || entity.behind_anim().is_some()
-        || entity.is_falling_down()
-        || has_slave
-        || has_managers_or_cloak
-        || crate::sim::particles::spawn::damage_sparks_admit(health_val, object, rules);
-    if impossible {
-        return (false, true);
-    }
-    // Dynamic/external checks (only reached when `impossible == false`).
-    let steady = !(flags.has_custom_sounds && object_custom_sounds.contains_key(&id))
-        && !bombed
-        && !entities.unit_death_counter_at(slot).running()
-        && !entities.unit_firing_counter_at(slot).counting()
-        && !entities.flashing_at(slot).counting()
-        && !super::techno_ai::off_mission_clear_drops(
-            entities.mission_at(slot),
-            core.attack_target(),
-            entities.passive_scan_at(slot),
-        )
-        && entity
-            .invulnerability()
-            .is_none_or(|curtain| !curtain.updates(flags.frame as i32))
-        && !crate::sim::rocking::updates(entity)
-        && !entity.voxel_recoil_moves()
-        && entity.charge_turret_rests(flags.frame as i32, object, entities.rearm_timer_at(slot))
-        && entity.door_rests()
-        && entity.passenger_role().cargo().is_none_or(|cargo| {
-            cargo.passengers().iter().all(|rider_id| {
-                entities.get(*rider_id).is_none_or(|rider| {
-                    rider
+impl Resting<'_> {
+    /// A unit may run its counters alone while the gates below hold.
+    /// Keep a negative result only for facts whose writers wake this unit.
+    #[inline]
+    fn ai_rests(&self, slot: EntitySlot, entity: &GameEntity, object: &ObjectType) -> Rest<u8> {
+        let entities = self.entities;
+        let core = entities.core_at(slot);
+        let status = core.status();
+        let hp = core.health();
+        let health = hp.current();
+        let id = entity.stable_id();
+        if object.deploys_into.is_some()
+            || object.ambient_sound.is_some()
+            || extension_ai_acts(entity, hp, object, self.rules)
+            || health <= 0
+            || health > object.strength
+            || (health < object.strength
+                && ((self.rules.ares()
+                    && crate::sim::combat::veterancy::holds_self_heal(entity, object))
+                    || entity
                         .seldom
                         .crate_multipliers
                         .level(crate::sim::crates::UpgradeKind::Healing)
-                        == 0
+                        != 0))
+            || !status.is_object_alive()
+            || status.in_limbo()
+            || status.is_dying()
+            || entity.active_tube().is_some()
+            || status.is_offline()
+            || !entity.drain.is_idle()
+            || entity.needs_warp_ai(status)
+            || entity.berserk().is_active()
+            || entity.veterancy.rank_changed()
+            || entity.behind_anim().is_some()
+            || entity.is_falling_down()
+            || self.slave_managers.get(id).is_some()
+            || entity.capture_manager().is_some()
+            || self.spawn_managers.get(id).is_some()
+            || entity.cloak().is_some()
+            || super::techno_ai_cloak::cloak_producer_ticks(entity, object, self.rules.ares())
+            || crate::sim::particles::spawn::damage_sparks_admit(hp, object, self.rules)
+        {
+            return Rest::Blocked;
+        }
+        let frame = self.frame as i32;
+        if (!self.object_custom_sounds.is_empty() && self.object_custom_sounds.contains_key(&id))
+            || self.bombs.has_bomb(id)
+            || entities.unit_death_counter_at(slot).running()
+            || super::techno_ai::off_mission_clear_drops(
+                entities.mission_at(slot),
+                core.attack_target(),
+                entities.passive_scan_at(slot),
+            )
+            || entity
+                .invulnerability()
+                .is_some_and(|curtain| curtain.updates(frame))
+            || !entity.door_rests()
+            || entity.passenger_role().cargo().is_some_and(|cargo| {
+                cargo.passengers().iter().any(|rider| {
+                    entities.get(*rider).is_some_and(|e| {
+                        e.seldom
+                            .crate_multipliers
+                            .level(crate::sim::crates::UpgradeKind::Healing)
+                            != 0
+                    })
                 })
             })
-        })
-        && (core.attack_target().target().is_none()
-            || !super::techno_ai::combat_damage_heals(entities, interner, entity, object, rules))
-        && super::techno_ai::behind_indicator_coord(
-            hidden_occupation,
-            entities,
-            terrain_objects,
-            terrain,
-            id,
-            entity,
-            object,
-        )
-        .and_then(super::techno_ai::behind_indicator_cell)
-        .is_none_or(|(rx, ry)| hidden_occupation.count(rx, ry) == 0);
-    (steady, false)
-}
-
-/// The resting marks of the entity in dense slot `index` of `entities`,
-/// or `None` when it has none to publish. Read-only, zero hash lookups.
-#[allow(clippy::too_many_arguments)]
-fn resting_candidate_at(
-    hidden_occupation: &HiddenOccupationGrid,
-    entities: &EntityStore,
-    spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
-    slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
-    miners: &crate::sim::miner::MinerStore,
-    bombs: &crate::sim::bomb::BombList,
-    interner: &StringInterner,
-    terrain_objects: &TerrainObjectStore,
-    session: &ScenarioSession,
-    object_custom_sounds: &std::collections::BTreeMap<u64, SoundReference>,
-    idle_sleep: &IdleSleep,
-    terrain: Option<&ResolvedTerrainGrid>,
-    index: usize,
-    rules: &RuleSet,
-    speed: crate::sim::movement::SpeedRules<'_>,
-    flags: PassRestingFlags,
-) -> Option<RestMark> {
-    if let Some((ahead_slot, _)) = entities.live_slot_at(index + 4) {
-        let ahead_cat = entities.category_at(ahead_slot);
-        if matches!(ahead_cat, EntityCategory::Unit | EntityCategory::Infantry) {
-            let ahead_steady_done = !flags.allow_steady
-                || entities.is_steady_at(ahead_slot)
-                || entities.is_steady_impossible_at(ahead_slot);
-            let ahead_quiet_done = ahead_cat != EntityCategory::Unit
-                || entities.is_quiet_at(ahead_slot)
-                || entities.is_quiet_impossible_at(ahead_slot);
-            if !ahead_steady_done || !ahead_quiet_done {
-                entities.warm_at_slot(ahead_slot);
-            }
-        }
-    }
-    let (slot, id) = entities.live_slot_at(index)?;
-    let category = entities.category_at(slot);
-    if !matches!(category, EntityCategory::Unit | EntityCategory::Infantry) {
-        return None;
-    }
-    let steady_done =
-        !flags.allow_steady || entities.is_steady_at(slot) || entities.is_steady_impossible_at(slot);
-    let quiet_done = category != EntityCategory::Unit
-        || entities.is_quiet_at(slot)
-        || entities.is_quiet_impossible_at(slot);
-    if steady_done && quiet_done {
-        return None;
-    }
-    // Hot-column fast rejection before loading the cold `GameEntity` record:
-    // dead/limbo/dying entities are unconditionally impossible for both marks,
-    // and any Unit with an active target is unconditionally `quiet_impossible`.
-    let core = entities.core_at(slot);
-    let status = core.status();
-    let health = core.health().current();
-    if health <= 0 || !status.is_object_alive() || status.in_limbo() || status.is_dying() {
-        return Some((slot, id, None, false, !quiet_done, !steady_done, None));
-    }
-    let hot_quiet_imp = !quiet_done && core.attack_target().target().is_some();
-    if steady_done && hot_quiet_imp {
-        return Some((slot, id, None, false, true, false, None));
-    }
-    let entity = entities.get_slot(slot)?;
-    let object = interner.object_type(entity.type_ref(), rules)?;
-    let ext_acts = extension_ai_acts(entity, core.health(), object, rules);
-    let has_slave = slave_managers.get(id).is_some();
-    let has_managers_or_cloak = entity.capture_manager().is_some()
-        || spawn_managers.get(id).is_some()
-        || entity.cloak().is_some()
-        || super::techno_ai_cloak::cloak_producer_ticks(entity, object, flags.ares);
-    let bombed = flags.has_bombs && bombs.has_bomb(id);
-    let (quiet, quiet_imp) = if quiet_done {
-        (None, false)
-    } else if hot_quiet_imp
-        || object.is_gattling
-        || object.turret_spins
-        || object.idle_rate != 0
-        || object.deploy_to_land
-        || entity.navigation.nav_com().is_some()
-        || health != object.strength
-        || entity.active_tube().is_some()
-        || has_slave
-        || entity.capture_manager().is_some()
-        || spawn_managers.get(id).is_some()
-        || entity.cloak().is_some()
-        || entity.pending_entry().is_some()
-        || entity.parasite().eater().is_some()
-        || miners.get(id).is_some_and(|miner| miner.harvesting())
-        || ext_acts
-    {
-        #[cfg(debug_assertions)]
-        debug_assert!(quiet_impossible(
-            entity,
-            core,
-            object,
-            rules,
-            slave_managers,
-            spawn_managers,
-            miners,
-        ));
-        #[cfg(debug_assertions)]
-        debug_assert!(
-            quiet_candidate(
+            || (core.attack_target().target().is_some()
+                && super::techno_ai::combat_damage_heals(
+                    entities,
+                    self.interner,
+                    entity,
+                    object,
+                    self.rules,
+                ))
+            || super::techno_ai::behind_indicator_coord(
+                self.hidden_occupation,
                 entities,
-                spawn_managers,
-                slave_managers,
+                self.terrain_objects,
+                self.terrain,
+                id,
+                entity,
+                object,
+            )
+            .and_then(super::techno_ai::behind_indicator_cell)
+            .is_some_and(|(x, y)| self.hidden_occupation.count(x, y) != 0)
+        {
+            return Rest::Pending;
+        }
+        let mut ticks = 0;
+        if !entity.charge_turret_rests(frame, object, entities.rearm_timer_at(slot)) {
+            ticks |= LOCAL_TICK_CHARGE;
+        }
+        if entities.unit_firing_counter_at(slot).counting() {
+            ticks |= LOCAL_TICK_FIRING_COUNTER;
+        }
+        if entities.flashing_at(slot).counting() {
+            ticks |= LOCAL_TICK_FLASHING;
+        }
+        if entity.voxel_recoil_moves() {
+            ticks |= LOCAL_TICK_VOXEL_RECOIL;
+        }
+        if crate::sim::rocking::updates(entity) {
+            ticks |= LOCAL_TICK_ROCKING;
+        }
+        Rest::Ready(ticks)
+    }
+
+    fn marks(
+        &self,
+        index: usize,
+        allow_steady: bool,
+        miners: &crate::sim::miner::MinerStore,
+        speed: crate::sim::movement::SpeedRules<'_>,
+    ) -> Option<RestMark> {
+        let entities = self.entities;
+        let (slot, id) = entities.live_slot_at(index)?;
+        let category = entities.category_at(slot);
+        if !matches!(category, EntityCategory::Unit | EntityCategory::Infantry) {
+            return None;
+        }
+        let check_steady =
+            allow_steady && !entities.is_steady_at(slot) && !entities.is_steady_impossible_at(slot);
+        let check_quiet = category == EntityCategory::Unit
+            && !entities.is_quiet_at(slot)
+            && !entities.is_quiet_impossible_at(slot);
+        if !check_steady && !check_quiet {
+            return None;
+        }
+        let core = entities.core_at(slot);
+        let status = core.status();
+        let dead = core.health().current() <= 0
+            || !status.is_object_alive()
+            || status.in_limbo()
+            || status.is_dying();
+        let targeted = core.attack_target().target().is_some();
+        let mut mark = RestMark {
+            slot,
+            id,
+            quiet: Rest::Pending,
+            steady: Rest::Pending,
+        };
+        if check_quiet && (dead || targeted) {
+            mark.quiet = Rest::Blocked;
+        }
+        if dead || (!check_steady && targeted) {
+            if check_steady {
+                mark.steady = Rest::Blocked;
+            }
+            return Some(mark);
+        }
+        let entity = entities.get_slot(slot)?;
+        let object = self.interner.object_type(entity.type_ref(), self.rules)?;
+        if check_quiet && !targeted {
+            mark.quiet = quiet_candidate(
+                entities,
+                self.spawn_managers,
+                self.slave_managers,
                 miners,
                 slot,
                 entity,
                 object,
-                bombs,
-                idle_sleep,
-                flags.frame,
-                id,
-                rules,
+                self.bombs.has_bomb(id),
+                self.frame,
+                self.rules,
                 speed,
-            )
-            .is_none()
-        );
-        (None, true)
-    } else {
-        #[cfg(debug_assertions)]
-        debug_assert!(!quiet_impossible(
-            entity,
-            core,
-            object,
-            rules,
-            slave_managers,
-            spawn_managers,
-            miners,
-        ));
-        let q = quiet_candidate(
-            entities,
-            spawn_managers,
-            slave_managers,
-            miners,
-            slot,
-            entity,
-            object,
-            bombs,
-            idle_sleep,
-            flags.frame,
-            id,
-            rules,
-            speed,
-        );
-        (q, false)
-    };
-    let (steady, steady_imp) = if steady_done {
-        (false, false)
-    } else {
-        let result = eval_steady_single_pass(
-            hidden_occupation,
-            entities,
-            slot,
-            entity,
-            core,
-            object,
-            interner,
-            terrain_objects,
-            object_custom_sounds,
-            terrain,
-            id,
-            rules,
-            flags,
-            ext_acts,
-            has_slave,
-            has_managers_or_cloak,
-            bombed,
-        );
-        #[cfg(debug_assertions)]
-        {
-            let expected_imp = steady_impossible(
-                entity,
-                core,
-                object,
-                rules,
-                slave_managers,
-                spawn_managers,
             );
-            debug_assert_eq!(result.1, expected_imp);
-            let expected_steady = !expected_imp
-                && steady_candidate(
-                    hidden_occupation,
-                    entities,
-                    spawn_managers,
-                    slave_managers,
-                    slot,
-                    entity,
-                    object,
-                    bombs,
-                    interner,
-                    terrain_objects,
-                    session,
-                    object_custom_sounds,
-                    idle_sleep,
-                    terrain,
-                    id,
-                    rules,
-                );
-            debug_assert_eq!(result.0, expected_steady);
         }
-        result
-    };
-    let _ = session;
-    let steady_summary = steady.then(|| {
-        crate::sim::entity_store::SteadySummary::of(entity, entities.hot_at(slot), object, terrain)
-    });
-    (quiet.is_some() || steady || quiet_imp || steady_imp).then_some((
-        slot,
-        id,
-        quiet,
-        steady,
-        quiet_imp,
-        steady_imp,
-        steady_summary,
-    ))
+        if check_steady {
+            mark.steady = match self.ai_rests(slot, entity, object) {
+                Rest::Blocked => Rest::Blocked,
+                Rest::Ready(0) => Rest::Ready(()),
+                Rest::Pending | Rest::Ready(_) => Rest::Pending,
+            };
+        }
+        (!matches!((mark.quiet, mark.steady), (Rest::Pending, Rest::Pending))).then_some(mark)
+    }
 }
 
-/// Ask every live object, after the object pass, whether it goes quiet
-/// or steady, and publish the marks in slot order (VERA-only,
-/// sim-scale; results unchanged). The questions only read, so they are
-/// asked side by side on every core over dense `EntityStore` slots (no
-/// `slot_of` hash lookups).
-///
-/// They were asked at the end of each object's own turn. [`rests`] and
-/// [`ai_rests`] hold for an object's state at whatever moment they are
-/// asked, and every mutable hand-out after that clears the mark, so
-/// asking once the pass is over marks an object by the state its next
-/// turn starts from: one a later object wrote after its turn is asked
-/// about what that write left. A mark only lets the object's own next
-/// turn skip steps that would find their state off.
-///
-/// The sleep mark is not asked here (`idle_sleep::sleep_after_turn`):
-/// its owner note has to be the power the object's own turn ran under.
-///
-/// [`rests`]: super::quiet_units::rests
+/// Publish the marks from the state the next turn will read. Only a
+/// mutable visit can invalidate a persistent mark. Each such visit wakes
+/// the actor. Sleep still belongs to the turn that saw the owner's power.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn mark_resting_after_pass(
     _logic: &LogicVector,
@@ -1243,155 +839,39 @@ pub(super) fn mark_resting_after_pass(
     if !idle_sleep.is_on() {
         return;
     }
-    let flags = PassRestingFlags {
-        allow_steady: !session.uses_local_player_shroud()
-            && session.rule_policy().allows_idle_object_sleep(),
-        has_bombs: !bombs.records().is_empty(),
-        has_custom_sounds: !object_custom_sounds.is_empty(),
+    let allow_steady =
+        !session.uses_local_player_shroud() && session.rule_policy().allows_idle_object_sleep();
+    let speed = crate::sim::movement::SpeedRules::new(rules, interner, houses);
+    let view = Resting {
+        hidden_occupation,
+        entities,
+        spawn_managers,
+        slave_managers,
+        bombs,
+        interner,
+        terrain_objects,
+        object_custom_sounds,
+        terrain,
+        rules,
         frame: session.binary_frame(),
-        ares: rules.ares(),
     };
-    let marks = {
-        let speed = crate::sim::movement::SpeedRules::new(rules, interner, houses);
-        crate::sim::parallel::filter_map_indices(entities.slot_count(), |index| {
-            resting_candidate_at(
-                hidden_occupation,
-                &*entities,
-                spawn_managers,
-                slave_managers,
-                miners,
-                bombs,
-                interner,
-                terrain_objects,
-                session,
-                object_custom_sounds,
-                idle_sleep,
-                terrain,
-                index,
-                rules,
-                speed,
-                flags,
-            )
-        })
-    };
-    for (slot, id, quiet, steady, quiet_imp, steady_imp, steady_summary) in marks {
+    let marks = crate::sim::parallel::filter_map_indices(entities.slot_count(), |index| {
+        view.marks(index, allow_steady, miners, speed)
+    });
+    for RestMark {
+        slot,
+        id,
+        quiet,
+        steady,
+    } in marks
+    {
         entities.publish_resting_marks_at_slot(
             slot,
             id,
-            quiet,
-            steady,
-            quiet_imp,
-            steady_imp,
-            steady_summary,
+            quiet.ready(),
+            steady.ready().is_some(),
+            matches!(quiet, Rest::Blocked),
+            matches!(steady, Rest::Blocked),
         );
     }
-}
-
-/// Core steady predicates shared by [`ai_rests`] and
-/// [`steady_candidate_or_local_ticks`]: everything in [`ai_rests`] except the
-/// four self-contained local visual ticks (`unit_firing_counter`,
-/// `voxel_recoil`, `flashing`, and `rocking`).
-#[allow(clippy::too_many_arguments)]
-fn ai_rests_core(
-    entity: &GameEntity,
-    entities: &EntityStore,
-    slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
-    spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
-    slot: crate::sim::entity_store::EntitySlot,
-    object: &ObjectType,
-    frame: u32,
-    rules: &RuleSet,
-    bombed: bool,
-) -> bool {
-    let core = entities.core_at(slot);
-    let health = core.health().current();
-    health > 0
-        && health <= object.strength
-        && (health == object.strength
-            || (!crate::sim::combat::veterancy::holds_self_heal(entity, object)
-                && entity
-                    .seldom
-                    .crate_multipliers
-                    .level(crate::sim::crates::UpgradeKind::Healing)
-                    == 0))
-        && !super::techno_ai::off_mission_clear_drops(
-            entities.mission_at(slot),
-            core.attack_target(),
-            entities.passive_scan_at(slot),
-        )
-        && {
-            let status = core.status();
-            status.is_object_alive()
-                && !status.in_limbo()
-                && !status.is_dying()
-                && !status.is_offline()
-                && entity.active_tube().is_none()
-                && entity.drain.is_idle()
-                && !entity.needs_warp_ai(status)
-        }
-        && !entities.unit_death_counter_at(slot).running()
-        && object.deploys_into.is_none()
-        && object.ambient_sound.is_none()
-        && entity
-            .invulnerability()
-            .is_none_or(|curtain| !curtain.updates(frame as i32))
-        && !entity.berserk().is_active()
-        && !entity.veterancy.rank_changed()
-        && entity.charge_turret_rests(frame as i32, object, entities.rearm_timer_at(slot))
-        && entity.door_rests()
-        && entity.behind_anim().is_none()
-        && !entity.is_falling_down()
-        && !bombed
-        && slave_managers.get(entity.stable_id()).is_none()
-        && entity.capture_manager().is_none()
-        && spawn_managers.get(entity.stable_id()).is_none()
-        && entity.cloak().is_none()
-        && !super::techno_ai_cloak::cloak_producer_ticks(entity, object, rules.ares())
-        && !crate::sim::particles::spawn::damage_sparks_admit(core.health(), object, rules)
-        && entity.passenger_role().cargo().is_none_or(|cargo| {
-            cargo.passengers().iter().all(|id| {
-                entities.get(*id).is_none_or(|rider| {
-                    rider
-                        .seldom
-                        .crate_multipliers
-                        .level(crate::sim::crates::UpgradeKind::Healing)
-                        == 0
-                })
-            })
-        })
-}
-
-/// Whether every step of the AI visit of `entity` (a Unit or Infantryman of
-/// type `object`) but those [`Simulation::steady_ai_visit`] asks about finds
-/// it off at `frame` and at every later frame while its state stays as it
-/// is. The healer drops and the Behind indicator's Cell are asked apart
-/// ([`Simulation::steady_candidate`]). A Gattling's sound step is not off,
-/// but it writes no simulation state, and the count makes it
-/// ([`steady_gattling_sound`]).
-#[cfg(debug_assertions)]
-fn ai_rests(
-    entity: &GameEntity,
-    entities: &EntityStore,
-    slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
-    spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
-    slot: crate::sim::entity_store::EntitySlot,
-    object: &ObjectType,
-    frame: u32,
-    rules: &RuleSet,
-    bombed: bool,
-) -> bool {
-    ai_rests_core(
-        entity,
-        entities,
-        slave_managers,
-        spawn_managers,
-        slot,
-        object,
-        frame,
-        rules,
-        bombed,
-    ) && !entities.unit_firing_counter_at(slot).counting()
-        && !crate::sim::rocking::updates(entity)
-        && !entity.voxel_recoil_moves()
-        && !entities.flashing_at(slot).counting()
 }

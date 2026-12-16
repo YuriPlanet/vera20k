@@ -35,7 +35,6 @@ use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::vision::FogState;
 use crate::sim::world::CallFollowUps;
 use crate::sim::world::gated::DebugTools;
-use crate::sim::world::infantry_can_enter;
 use crate::sim::world::unlimbo_class_entry;
 use crate::sim::world::{
     CallFollowUp, FrameEffects, PlacementEvidence, RevealOutcome, RevealRequest, Simulation,
@@ -126,12 +125,13 @@ fn choose_garrison_exit_cell(
         .into_iter()
         .find(|&(cx, cy)| {
             matches!(
-                infantry_can_enter(
+                crate::sim::world::entry_reads(
                     playfield_bounds,
                     object_placement_scope_depth,
                     occupancy,
                     raw_occupation,
-                    entities, slave_managers,
+                    entities,
+                    slave_managers,
                     interner,
                     terrain_objects,
                     session,
@@ -143,10 +143,12 @@ fn choose_garrison_exit_cell(
                     terrain,
                     overlays,
                     ares_firestorm,
+                    rules
+                )
+                .infantry_can_enter(
                     first_occupant_id,
                     cells.lookup((cx as i16, cy as i16)),
-                    InfantryEntryArgs::REPAIR,
-                    rules,
+                    InfantryEntryArgs::REPAIR
                 ),
                 Ok(InfantryEntryClass::Clear)
             )

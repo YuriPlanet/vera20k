@@ -8,7 +8,7 @@
 //! own, and the hash folds those in a fixed order
 //! ([`Simulation::state_hash_owners`] lists them). Each House, each viewer's
 //! fog grids and each live entity has a digest that its part folds in turn,
-//! so the worker pool takes the whole tree in one call. Where the tree splits
+//! while navigation folds its retained rows and graph. Where the tree splits
 //! depends on the state alone, never on the thread count, and so does the
 //! hash.
 //!
@@ -77,7 +77,7 @@ use crate::sim::world::ion_blast::hash_ion_blasts;
 use crate::sim::world::sim_state_access::effective_shared_cell_dummy;
 use crate::sim::world::terrain_deformation::hash_terrain_dent;
 use crate::sim::world::type_tech_levels::hash_type_tech_levels;
-use entity::hash_entity_owed;
+use entity::hash_entity;
 
 fn hash_projectile_target(
     target: crate::sim::projectile::ProjectileTarget,
@@ -196,15 +196,7 @@ impl Simulation {
             // terrain and the Houses' threat values are the same. A load
             // rebuilds the hierarchy, so its hash may differ from the live
             // one before the save.
-            (
-                "navigation_history",
-                job(|h| {
-                    if let Some(zones) = &self.map.zone_grid {
-                        b"retained-navigation-history-v1".hash(h);
-                        zones.fold_navigation_history(h);
-                    }
-                }),
-            ),
+            ("navigation_history", Source::Navigation),
             // The trigger runtime in its four parts, so a start that failed
             // on it says whether locals, globals or the map's definitions
             // (action operands among them) differed. Its latches are save
@@ -220,7 +212,7 @@ impl Simulation {
             ),
             (
                 "trigger_definitions",
-                job(|h| self.trigger_runtime.hash_definitions(h)),
+                Source::Job(Box::new(|| self.trigger_runtime.definition_digest())),
             ),
             ("trigger_live", job(|h| self.trigger_runtime.hash_live(h))),
             (
@@ -486,7 +478,7 @@ impl Simulation {
                 _ => hash_profile::JOBS,
             });
             match leaf {
-                Leaf::Part(_, fold) => digest(fold),
+                Leaf::Part(_, fold) => fold(),
                 Leaf::House(house) => digest(|h| hash_houses(&self.session, [*house], h)),
                 Leaf::FogPlane(plane) => plane.cells_digest(),
                 Leaf::FogSight => digest(|h| self.fog.hash_sight(h)),
@@ -523,20 +515,28 @@ impl Simulation {
                 network,
             ))
         };
-        let (leaf_digests, entity_digests) = {
+        let (navigation, (leaf_digests, entity_digests)) = {
             #[cfg(feature = "unit-ai-split")]
             let _tree = hash_profile::Guard::new(hash_profile::TREE);
-            // Repairs can make the navigation history the costliest read.
-            // Its regions take the pool first; its part then folds the kept
-            // digest.
-            if let Some(zones) = &self.map.zone_grid {
-                zones.warm_navigation_history();
-            }
-            parallel::map_in_order_then_filter_map_indices(
-                &leaves,
-                run,
-                entities.slot_count(),
-                pick,
+            // After a terrain repair the graph alone can take as long
+            // as all the actors. Both read the same frozen world.
+            parallel::alongside(
+                || {
+                    digest(|h| {
+                        if let Some(zones) = &self.map.zone_grid {
+                            b"retained-navigation-history-v1".hash(h);
+                            zones.fold_navigation_history(h);
+                        }
+                    })
+                },
+                || {
+                    parallel::map_in_order_then_filter_map_indices(
+                        &leaves,
+                        run,
+                        entities.slot_count(),
+                        pick,
+                    )
+                },
             )
         };
 
@@ -560,6 +560,7 @@ impl Simulation {
         for (index, (_, source)) in parts.iter().enumerate() {
             digests[index] = match source {
                 Source::Job(_) => continue,
+                Source::Navigation => navigation,
                 Source::Houses => digest(|h| house_digests.hash(h)),
                 Source::Entities => digest(|h| entity_digests.hash(h)),
                 Source::Fog => digest(|h| {
@@ -589,7 +590,9 @@ impl Simulation {
 /// Where a part of the state hash takes its digest from.
 enum Source<'a> {
     /// One job of the worker pool folds the part whole.
-    Job(Box<dyn Fn(&mut FrameHasher) + Sync + 'a>),
+    Job(Box<dyn Fn() -> u64 + Sync + 'a>),
+    /// Navigation can split its own map work while the other parts run.
+    Navigation,
     /// Each House's digest, in House order.
     Houses,
     /// Each live entity's digest ([`entity_digest`]), in slot order.
@@ -603,13 +606,13 @@ enum Source<'a> {
 
 /// A part folded whole by one job of the worker pool.
 fn job<'a>(fold: impl Fn(&mut FrameHasher) + Sync + 'a) -> Source<'a> {
-    Source::Job(Box::new(fold))
+    Source::Job(Box::new(move || digest(&fold)))
 }
 
 /// A leaf of the state hash's tree: one job of the worker pool.
 enum Leaf<'a> {
     /// The part at this place in the state hash, folded whole.
-    Part(usize, &'a (dyn Fn(&mut FrameHasher) + Sync)),
+    Part(usize, &'a (dyn Fn() -> u64 + Sync)),
     /// One House, after its owner id.
     House((&'a InternedId, &'a HouseState)),
     /// One viewer's fog grids.
@@ -1549,7 +1552,7 @@ fn entity_digest(
     network: bool,
 ) -> u64 {
     let mut hasher = FrameHasher::new();
-    hash_entity_owed(
+    hash_entity(
         entity,
         slot.hot(),
         slave_managers,
@@ -1557,7 +1560,6 @@ fn entity_digest(
         miners,
         bombs,
         frame,
-        slot.owed_visits(),
         &mut hasher,
     );
     if network {

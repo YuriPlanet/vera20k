@@ -782,34 +782,19 @@ impl FireFog<'_> {
     /// Whether `house` holds a sensor count on cell (`rx`, `ry`)
     /// ([`FogState::has_sensor_for_house`]).
     pub(crate) fn has_sensor_for_house(&self, house: InternedId, rx: u16, ry: u16) -> bool {
-        sensor_counted(
-            self.sensors_by_house,
-            self.width,
-            self.height,
-            house,
-            rx,
-            ry,
-        )
+        self.sensors_by_house
+            .get(&house)
+            .is_some_and(|counts| sensor_counted(counts, self.width, self.height, rx, ry))
     }
 }
 
-/// Whether `house`'s sensor count on cell (`rx`, `ry`) is positive.
-fn sensor_counted(
-    sensors_by_house: &BTreeMap<InternedId, Vec<i16>>,
-    width: u16,
-    height: u16,
-    house: InternedId,
-    rx: u16,
-    ry: u16,
-) -> bool {
+/// Only positive counts on this viewer's map reveal a cell.
+fn sensor_counted(counts: &[i16], width: u16, height: u16, rx: u16, ry: u16) -> bool {
     if rx >= width || ry >= height {
         return false;
     }
     let index = usize::from(ry) * usize::from(width) + usize::from(rx);
-    sensors_by_house
-        .get(&house)
-        .and_then(|counters| counters.get(index))
-        .is_some_and(|count| *count > 0)
+    counts.get(index).is_some_and(|count| *count > 0)
 }
 
 /// Global fog/shroud state keyed by owner name.
@@ -941,15 +926,6 @@ pub struct FogState {
     /// re-admission allocate no footprint. Never saved or hashed.
     #[serde(skip)]
     spare_footprint: Vec<(u16, u16)>,
-    /// VERA-only: whether `sight_source_viewers_seen` is a complete superset of
-    /// every viewer currently present in `sight_sources`. Never saved or hashed.
-    #[serde(skip)]
-    sight_source_viewers_seeded: bool,
-    /// VERA-only: distinct viewer ids inserted into `sight_sources` since seeding,
-    /// allowing `release_viewers` to skip `sight_sources.range(source_keys(id))`
-    /// when every seen viewer is already in `clients`. Never saved or hashed.
-    #[serde(skip)]
-    sight_source_viewers_seen: Vec<InternedId>,
     /// Derived runtime flag: whether every key currently in `sight_admissions`
     /// has its `has_admission` bit set in `sight_sources`, allowing non-admitted
     /// releases to skip searching `sight_admissions`. Never saved or hashed.
@@ -1333,10 +1309,6 @@ impl FogState {
         source_owner: InternedId,
         source: impl Into<SightSource>,
     ) -> bool {
-        if !self.sight_source_viewers_seeded && self.sight_sources.is_empty() {
-            self.sight_source_viewers_seeded = true;
-            self.sight_source_viewers_seen.clear();
-        }
         if self.journal.is_some() {
             if self.source_sight_is_latched(id, viewer) {
                 return false;
@@ -1345,50 +1317,24 @@ impl FogState {
         }
         let mut source = source.into();
         source.owner = source_owner;
-        let (published, inserted) = self.sight_sources.retain_if_unlatched(id, viewer, source);
-        if inserted
-            && self.sight_source_viewers_seeded
-            && !self.sight_source_viewers_seen.contains(&viewer)
-        {
-            self.sight_source_viewers_seen.push(viewer);
-        }
-        published
+        self.sight_sources.retain_if_unlatched(id, viewer, source)
     }
 
-    /// Whether a cell-arrival sight refresh for an unadmitted source `id`
-    /// owned by `owner` can safely fold release + re-admission into a direct
-    /// source-cache update without touching `sight_admissions` or walking cells.
-    #[inline]
-    pub(crate) fn can_fast_refresh_unadmitted(&self, id: u64, owner: InternedId) -> bool {
-        (self.sight_admissions.is_empty() || self.sight_admissions_tracked)
-            && self.sight_sources.can_fast_refresh_unadmitted(id, owner)
-    }
-
-    /// Direct source-cache update for a moving source admitted by no active
-    /// client map: equivalent to clearing each client's latch and re-retaining
-    /// `geometry` for `source_owner`.
-    #[inline]
-    pub(crate) fn fast_refresh_unadmitted_source_sight(
+    /// Update a moving source without a cell walk if none of its
+    /// viewers has a footprint to remove. A restored map may still
+    /// be rebuilding the link to those footprints.
+    pub(crate) fn refresh_unadmitted_sight(
         &mut self,
         id: u64,
         clients: &[InternedId],
-        source_owner: InternedId,
-        geometry: SightGeometry,
-    ) {
-        if !self.sight_source_viewers_seeded && self.sight_sources.is_empty() {
-            self.sight_source_viewers_seeded = true;
-            self.sight_source_viewers_seen.clear();
-        }
-        let mut source = SightSource::from(geometry);
-        source.owner = source_owner;
-        for &viewer in clients {
-            if self.sight_sources.upsert_source(id, viewer, source)
-                && self.sight_source_viewers_seeded
-                && !self.sight_source_viewers_seen.contains(&viewer)
-            {
-                self.sight_source_viewers_seen.push(viewer);
-            }
-        }
+        owner: InternedId,
+        geometry: impl FnOnce() -> SightGeometry,
+    ) -> bool {
+        !self.journaling()
+            && (self.sight_admissions.is_empty() || self.sight_admissions_tracked)
+            && self
+                .sight_sources
+                .refresh_unadmitted(id, clients, owner, geometry)
     }
 
     /// Native ReReveal clears this logical client's +0x250 before its final
@@ -1473,19 +1419,6 @@ impl FogState {
             &admission.cells,
             None,
         );
-    }
-
-    /// Whether every viewer currently holding any entry in `sight_sources` is
-    /// guaranteed to be in `clients`, letting `release_viewers` skip the
-    /// `BTreeMap::range` scan on `sight_sources`.
-    #[inline]
-    pub(crate) fn all_source_sight_viewers_in(&self, clients: &[InternedId]) -> bool {
-        self.sight_sources.is_empty()
-            || (self.sight_source_viewers_seeded
-                && self
-                    .sight_source_viewers_seen
-                    .iter()
-                    .all(|viewer| clients.contains(viewer)))
     }
 
     /// The logical clients holding a source cache for `id`, ascending.
@@ -2090,14 +2023,9 @@ impl FogState {
     }
 
     pub fn has_sensor_for_house(&self, house: InternedId, rx: u16, ry: u16) -> bool {
-        sensor_counted(
-            &self.sensors_by_house,
-            self.width,
-            self.height,
-            house,
-            rx,
-            ry,
-        )
+        self.sensors_by_house
+            .get(&house)
+            .is_some_and(|counts| sensor_counted(counts, self.width, self.height, rx, ry))
     }
 
     /// `TechnoClass::IsSensorVisibleToPlayer @ 0x0070D420` (vt+0x328) for
@@ -2109,10 +2037,13 @@ impl FogState {
         house: InternedId,
         entity: &crate::sim::game_entity::GameEntity,
     ) -> bool {
+        let Some(counts) = self.sensors_by_house.get(&house) else {
+            return false;
+        };
         let [x, y] = crate::sim::movement::ground_pose::object_center_xy(entity);
         let cell = |v| u16::try_from(crate::util::lepton::lepton_to_cell(v));
         match (cell(x), cell(y)) {
-            (Ok(rx), Ok(ry)) => self.has_sensor_for_house(house, rx, ry),
+            (Ok(rx), Ok(ry)) => sensor_counted(counts, self.width, self.height, rx, ry),
             _ => false,
         }
     }
@@ -2775,8 +2706,6 @@ impl FogState {
             self.gap_sources.clear();
             self.sight_admissions.clear();
             self.sight_sources.clear();
-            self.sight_source_viewers_seeded = true;
-            self.sight_source_viewers_seen.clear();
             self.sight_admissions_tracked = true;
             self.alternate_sight_admissions.clear();
             self.whole_map_revealed_owners.clear();
@@ -2788,15 +2717,6 @@ impl FogState {
             self.width = width;
             self.height = height;
         } else {
-            if !self.sight_source_viewers_seeded {
-                self.sight_source_viewers_seen.clear();
-                self.sight_sources.for_each_viewer(|viewer| {
-                    if !self.sight_source_viewers_seen.contains(&viewer) {
-                        self.sight_source_viewers_seen.push(viewer);
-                    }
-                });
-                self.sight_source_viewers_seeded = true;
-            }
             if !self.sight_admissions_tracked {
                 let mut all_present = true;
                 for &(id, viewer) in self.sight_admissions.keys() {

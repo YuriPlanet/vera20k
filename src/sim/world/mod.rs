@@ -66,6 +66,7 @@ mod keep_target_on_move_tests;
 mod network_commands;
 mod object_entry;
 mod parallel_ai;
+pub(crate) use parallel_ai::ActorView;
 mod queued_command;
 mod quiet_units;
 #[cfg(all(test, tests_sim_world_p_s))]
@@ -156,7 +157,7 @@ pub mod move_sound;
 mod object_sound;
 pub use object_sound::{ambient_sound_owner, object_sound_object};
 mod turret_rotate_sound;
-pub(crate) use move_sound::{MoveSoundPlan, MoveSoundState, plan_move_sound_with_facts};
+pub(crate) use move_sound::{MoveSoundPlan, MoveSoundState, PostMovePlan};
 pub(crate) use playfield_membership::PlayfieldMembership;
 pub(crate) use selection_voice::DeployVoiceSuppression;
 pub(crate) use turret_rotate_sound::TurretRotateLatch;
@@ -167,8 +168,6 @@ mod main_sound_identity_tests;
 mod native_cell_input_test_fixture;
 mod navigation;
 mod object_turn;
-#[cfg(all(test, tests_sim_combat_d_z))]
-pub(crate) use object_turn::phase3_entity_eligible_for_safe_target;
 mod playfield_membership;
 mod rally_cell_input;
 mod rocket_flight;
@@ -312,7 +311,8 @@ pub use lifecycle::{LifecycleTestEvent, RevealFailure};
 pub(crate) use load_object_lifecycle::LoadObjectLifecycle;
 pub use load_object_lifecycle::LoadOverlayLifecycleError;
 pub(crate) use logic_vector::{LogicMembership, LogicVector};
-pub(crate) use object_entry::{EntryFacts, EntryReadContext, FootEntryReceiver};
+pub(crate) use object_entry::EntryFacts;
+pub use object_entry::{EntryReadContext, FootEntryReceiver, entry_reads};
 pub use substrate::DeferredDeleteQueue;
 pub use substrate::{DeferredDeleteTicket, ObjectKind, ObjectSubstrate};
 pub use substrate::{EnterOrderCounter, StableIdCursor};
@@ -639,8 +639,6 @@ pub(crate) use crash::ares_kill_cargo;
 pub(crate) use crash::kill_passengers;
 pub(crate) use death_frames::defer_unit_death;
 pub use display_registry::entity_display_layer;
-#[cfg(test)]
-pub(crate) use display_registry::picture_draw_order;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use display_registry::resubmit_entity_display_for_test;
 pub(crate) use expiry_listeners::ExpiryListeners;
@@ -660,7 +658,6 @@ pub(crate) use gap_generator::building_operational_state;
 pub(crate) use gap_generator::building_operational_state_ignoring_construction;
 pub(crate) use gap_generator::building_operational_state_with_power;
 pub(crate) use gap_generator::building_power_outage;
-pub(crate) use gap_generator::hostile_gap_for_viewer;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use house_base::append_house_base_building_for_test;
 pub use house_base::cost_of;
@@ -707,11 +704,7 @@ pub use move_cell_input::cell_click_destination;
 #[cfg(any(test, feature = "test-support"))]
 pub use move_cell_input::cell_move_action;
 pub(crate) use move_cell_input::object_coords_cell;
-pub use object_entry::foot_can_enter;
-pub use object_entry::foot_entry_receiver;
-pub use object_entry::infantry_can_enter;
 pub(crate) use object_entry::infantry_mission_tests_targets;
-pub use object_entry::mover_can_enter;
 pub(crate) use object_sound::emit_trigger_sound;
 pub(crate) use object_sound::trigger_play_sound_at_random_waypoint;
 #[cfg(test)]
@@ -1277,11 +1270,6 @@ pub struct Simulation {
     /// Never serialized or hashed.
     #[serde(skip)]
     pub(crate) pass_scratch: object_turn::PassScratch,
-    /// The deaths the object pass leaves for its end, for the VERA
-    /// commanders that saw them (`commander_bridge::KillWitnesses`); never
-    /// serialized or hashed.
-    #[serde(skip)]
-    pub(crate) kill_witnesses: crate::sim::commander_bridge::KillWitnesses,
     /// The fire decision Phase 3 of the object pass made for the shooter
     /// whose serial visit is running (`combat::parallel_fire::FireAnswers`);
     /// never serialized or hashed.

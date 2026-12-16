@@ -5,7 +5,6 @@
 use super::*;
 use crate::sim::movement::foot_navigation_coordinate;
 use crate::sim::world::display_registry::entity_display_layer;
-use crate::sim::world::display_registry::ground_draw_order;
 use crate::sim::world::lifecycle::register_projectile;
 use crate::sim::world::lifecycle::register_terrain_object;
 use crate::sim::world::lifecycle::register_wave;
@@ -319,18 +318,7 @@ fn display_lifecycle_is_independent_of_logic_and_survives_production_save() {
         sim.substrate.display.members(DisplayLayer::GROUND),
         [1, 2, 3, 4]
     );
-    assert_eq!(
-        ground_draw_order(
-            &sim.substrate.display,
-            &sim.substrate.entities,
-            &sim.substrate.anims,
-            &sim.substrate.particle_systems,
-            &sim.interner,
-            &sim.terrain_objects,
-            None
-        ),
-        [4, 3, 2, 1]
-    );
+    assert_eq!(sim.ground_draw_order(None), [4, 3, 2, 1]);
     let bytes = GameSnapshot::save(&sim, 0, 0, "display-order", 0);
     let mut restored = GameSnapshot::load(&bytes).unwrap().sim;
     restored.restore_after_snapshot_load().unwrap();
@@ -737,16 +725,5 @@ fn display_registration_expires_with_a_resubmitted_uninit_owner() {
     sim.process_pending_delete();
     assert!(!sim.substrate.entities.contains(id));
     assert_eq!(sim.substrate.display.layer_of(id), None);
-    assert_eq!(
-        ground_draw_order(
-            &sim.substrate.display,
-            &sim.substrate.entities,
-            &sim.substrate.anims,
-            &sim.substrate.particle_systems,
-            &sim.interner,
-            &sim.terrain_objects,
-            None
-        ),
-        Vec::<u64>::new()
-    );
+    assert_eq!(sim.ground_draw_order(None), Vec::<u64>::new());
 }

@@ -4,9 +4,9 @@ VERA20K uses [Corridor A*](#corridor-a) by default. The original pathfinder
 uses cell-level A* with the three-level [zone search](zone_search.rs). Cell admission and cost depend
 on direction, layer, the mover, occupancy, bridges and re-path urgency. The first
 node generated for a cell and layer owns it, even if a cheaper route appears later.
-The [path batch](../movement/path_batch.rs) also uses expansion counts to
-choose which re-paths get an answer this frame. An equally short path is therefore
-not sufficient evidence that a different search preserves stock play.
+The [path batch](../movement/path_batch.rs) selects requests by stable id
+within each urgency before work begins. Each search has its own expansion
+limit. Compare the route, arrival time and waits as well as path length.
 
 | Approach | Where it helps | Fit here |
 | --- | --- | --- |
@@ -156,14 +156,18 @@ the [search batch](../movement/path_batch.rs) when the order is accepted.
 The next movement pass can use the route immediately. It still checks
 the driver's live state, the batch budget and the path at the next cell.
 
-The [cell search](core.rs) starts inside the existing zone route. At the
+For a windowed ground route, the [zone search](zone_search.rs) stops one
+level above the finest zones. The corridor can widen into another legal
+cell. Strict routes and retries keep all three levels.
+
+The [cell search](core.rs) starts inside the selected zone route. At the
 edge it keeps untried directions on the heap, with a delay worth two ordinary
 steps. When one of those entries wins, the search opens up and continues
 from its existing frontier. A tank can take a clear side lane when a queue
 makes the direct approach expensive. Every step still needs the mover's
-permission. Both parts of a split expansion count against the batch budget.
+permission. Both parts of a split expansion count against the search limit.
 
-The [priority](corridor.rs) weights eight-way distance by 9/8. For trips
+The [priority](corridor.rs) weights eight-way distance by 7/4. For trips
 longer than eight cells, changing direction costs an extra 1/16 of a step
 to favor straighter approaches to a gap. These are preferences. A unit can
 still turn or wait, and two units can choose the same lane.
@@ -390,12 +394,9 @@ The [command scheduler](../world/command_schedule.rs) can spread a group
 order across formation slots before individual units ask for a path.
 Sharing the middle of a route can still help when the final cells differ.
 
-The batch still plans a separate path per unit. Over the benchmark's 300 ticks
-the registrations are three quarters of all the search work: 236,000 of the
-323,000 expansions a tick are the registrations, the rest are the jam re-paths,
-and the batch answers about 106 of them a tick under its cap of 256. One shared
-reverse search per goal cell would replace a hundred of those searches with one,
-and each unit's path with a walk down its gradient.
+The batch plans a separate path per unit. The earlier 300-tick profile
+above used the previous scheduler. With a single shared goal cell, a
+reverse search could instead guide many units down the same gradient.
 
 The benchmark's march gives every unit a formation-offset destination, so
 few registrations share an exact goal. A field for a common passage could
@@ -426,13 +427,10 @@ bench=$(python -m tools.cargo_run --resolve sim-bench --profile release)
   --units 20000 --houses 30 --ticks 300 --frame-hashes target/scale/march.hashes
 ```
 
-Set `RA2_DIR` to the retail install. Preserve each build's `march.hashes` before
-running the other and compare every line as well as the batch's answer and deferral
-counts. Actual expansions can differ: they include cancelled speculative work, whose
-amount depends on worker progress. Compare those counts and frame times separately.
-Run the two builds in alternating pairs, not one after the other, and compare the
-fastest run of each: on a loaded machine the second build of a pair otherwise carries
-the machine's drift, and the load moves the frame time by up to 20%.
+Set `RA2_DIR` to the retail install. Preserve each run’s `march.hashes`
+and compare every line across thread counts on the same build. Check the
+batch’s answer counts, waits and expansions separately. Alternate builds
+and report all runs together so machine load is visible.
 
 For both planners, measure shared destinations and formation offsets separately.
 Exercise bridge layers and topology changes and measure arrival and queue delays.

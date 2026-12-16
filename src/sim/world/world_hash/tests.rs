@@ -4,13 +4,13 @@
 use super::*;
 
 #[test]
-fn live_column_digests_match_individual_reads_with_holes_and_unsettled_clocks() {
+fn live_column_digests_match_individual_reads_with_holes_and_live_mission_clocks() {
     let mut sim = Simulation::new();
     let store = &mut sim.substrate.entities;
     for id in 1..=4224 {
         store.insert(GameEntity::test_default(id, "MTNK", "Americans", 8, 8));
         if id % 3 == 0 {
-            store.owe_visit(id);
+            store.count_mission_ai_visit(id);
         }
     }
     for id in (1..=4224).step_by(59) {
@@ -22,7 +22,7 @@ fn live_column_digests_match_individual_reads_with_holes_and_unsettled_clocks() 
         .map(|entity| {
             let id = entity.stable_id();
             let mut hasher = FrameHasher::new();
-            hash_entity_owed(
+            hash_entity(
                 entity,
                 store.hot_of(id).unwrap(),
                 &sim.substrate.slave_managers,
@@ -30,7 +30,6 @@ fn live_column_digests_match_individual_reads_with_holes_and_unsettled_clocks() 
                 &sim.substrate.miners,
                 &sim.bombs,
                 sim.session.binary_frame(),
-                store.owed_visits(id),
                 &mut hasher,
             );
             if sim.session.execution_topology().is_lockstep() {

@@ -287,7 +287,6 @@ impl Simulation {
             approach_threat_memos: Default::default(),
             approach_batch: Default::default(),
             pass_scratch: Default::default(),
-            kill_witnesses: Default::default(),
             fire_answers: Default::default(),
             commander_profiles: Default::default(),
             commander_driver: Default::default(),
@@ -581,8 +580,8 @@ impl Simulation {
     ///   the presentation frame holds their draw records), and none of the
     ///   state only gameplay reads (the triggers and the pointer-expiry index,
     ///   both refusing reads in debug builds like the entity store, the zone
-    ///   and path grids, the team script VM, the movement pass's kept
-    ///   products, the reveal pass's answers, the Houses' spatial threat
+    ///   and path grids, the team script VM, the turn order and its indexes,
+    ///   movement and scan queues, the reveal pass's answers, the Houses' spatial threat
     ///   grids, the AI's base reservations and the structures' navigation
     ///   cells);
     /// - its fog is only what `viewer`, the local player, sees
@@ -614,6 +613,11 @@ impl Simulation {
         let path_grid = self.map.path_grid.take();
         let team_script_vm = std::mem::take(&mut self.team_script_vm);
         let movement_pass_cache = std::mem::take(&mut self.movement_pass_cache);
+        // Only the simulation schedules turns. Radar takes its ordered IDs
+        // with the picture, before this copy is needed.
+        let logic = std::mem::take(&mut self.substrate.logic);
+        let path_batch = self.path_batch.take();
+        let scan_batch = self.scan_batch.take();
         let reveal_viewers = std::mem::take(&mut self.reveal_viewers);
         // CellClass +0xDC, one word per reserved cell: a city map's thousands
         // of buildings reserve tens of thousands, which cloned took most of
@@ -633,7 +637,6 @@ impl Simulation {
         // placeholders are empty and cost no clone here.
         let houses = std::mem::take(&mut self.houses);
         let production = std::mem::take(&mut self.production);
-        let logic = std::mem::take(&mut self.substrate.logic);
         let display = std::mem::take(&mut self.substrate.display);
         let voxel_anims = std::mem::take(&mut self.substrate.voxel_anims);
         let spotlights = std::mem::take(&mut self.substrate.spotlights);
@@ -677,67 +680,44 @@ impl Simulation {
         // The Anim store, which took half the clone of the rest in the scale
         // benchmark's battle, is cloned beside it.
         let anims = std::mem::take(&mut self.substrate.anims);
+        let stores = || {
+            (
+                houses.presentation_copy(),
+                production.clone(),
+                display.clone(),
+                voxel_anims.clone(),
+                spotlights.clone(),
+                particle_systems.clone(),
+                pending_delete.clone(),
+            )
+        };
+        // A whole world is large. Give the calling thread one place
+        // to write it instead of returning it through nested scopes.
         let mut copy = None;
-        let mut fog_copy = None;
-        let mut anims_copy = None;
-        let mut houses_copy = None;
-        let mut production_copy = None;
-        let mut logic_copy = None;
-        let mut display_copy = None;
-        let mut voxel_copy = None;
-        let mut spotlights_copy = None;
-        let mut particle_copy = None;
-        let mut pending_copy = None;
-        let this = &*self;
-        let fog_ref = &mut fog;
-        let anims_ref = &anims;
-        let houses_ref = &houses;
-        let production_ref = &production;
-        let logic_ref = &logic;
-        let display_ref = &display;
-        let voxel_ref = &voxel_anims;
-        let spotlights_ref = &spotlights;
-        let particle_ref = &particle_systems;
-        let pending_ref = &pending_delete;
-        // The parts share only reads, so they run at once: the syncs, the
-        // viewer's fog, the anims, the House array and the substrate stores
-        // on the pool, the clone of the small rest here.
-        crate::sim::parallel::alongside(
+        let world = || {
+            crate::sim::parallel::alongside(
+                || (fog.presentation_copy(viewer, old_fog), anims.clone()),
+                || copy = Some(self.clone()),
+            )
+            .0
+        };
+        let ((), (draw_stores, (fog_copy, anims_copy))) = crate::sim::parallel::alongside(
             || synced.sync_into(&mut theirs),
-            || {
-                crate::sim::parallel::alongside(
-                    || {
-                        houses_copy = Some(houses_ref.presentation_copy());
-                        production_copy = Some(production_ref.clone());
-                        logic_copy = Some(logic_ref.clone());
-                        display_copy = Some(display_ref.clone());
-                        voxel_copy = Some(voxel_ref.clone());
-                        spotlights_copy = Some(spotlights_ref.clone());
-                        particle_copy = Some(particle_ref.clone());
-                        pending_copy = Some(pending_ref.clone());
-                    },
-                    || {
-                        crate::sim::parallel::alongside(
-                            || {
-                                fog_copy = Some(fog_ref.presentation_copy(viewer, old_fog));
-                                anims_copy = Some(anims_ref.clone());
-                            },
-                            || copy = Some(this.clone()),
-                        )
-                    },
-                )
-            },
+            || crate::sim::parallel::alongside(stores, world),
         );
+        let mut copy = copy.expect("the caller copied the world");
+        copy.fog = fog_copy;
+        copy.substrate.anims = anims_copy;
         // Put the live world's House bodies back before restoring their
         // threat grids and before its sync writes into them.
         self.houses = houses;
         for (house, grid) in self.houses.values_mut().zip(spatial_threats) {
             house.restore_spatial_threat(grid);
         }
-        let mut copy = copy.expect("cloned beside the syncs");
-        let fog_copy = fog_copy.expect("fog copied beside the clone");
         self.production = production;
         self.substrate.logic = logic;
+        self.path_batch = path_batch;
+        self.scan_batch = scan_batch;
         self.substrate.display = display;
         self.substrate.voxel_anims = voxel_anims;
         self.substrate.spotlights = spotlights;
@@ -754,16 +734,15 @@ impl Simulation {
             &mut self.map.overlay_grid,
             &mut self.map.smudge_grid,
         );
-        copy.houses = houses_copy.expect("houses cloned beside the rest");
-        copy.production = production_copy.expect("production cloned beside the rest");
-        copy.substrate.logic = logic_copy.expect("logic order cloned beside the rest");
-        copy.substrate.display = display_copy.expect("display layers cloned beside the rest");
-        copy.substrate.voxel_anims = voxel_copy.expect("voxel anims cloned beside the rest");
-        copy.substrate.spotlights = spotlights_copy.expect("spotlights cloned beside the rest");
-        copy.substrate.particle_systems =
-            particle_copy.expect("particle systems cloned beside the rest");
-        copy.substrate.pending_delete =
-            pending_copy.expect("pending deletes cloned beside the rest");
+        (
+            copy.houses,
+            copy.production,
+            copy.substrate.display,
+            copy.substrate.voxel_anims,
+            copy.substrate.spotlights,
+            copy.substrate.particle_systems,
+            copy.substrate.pending_delete,
+        ) = draw_stores;
         {
             let sim = &mut copy;
             theirs.put(
@@ -778,8 +757,6 @@ impl Simulation {
                 &mut sim.map.smudge_grid,
             );
         }
-        copy.fog = fog_copy;
-        copy.substrate.anims = anims_copy.expect("anims cloned beside the rest");
         copy.house_alliances = self
             .house_alliances
             .detached(&self.interner, &copy.interner);

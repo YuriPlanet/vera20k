@@ -48,7 +48,6 @@ use crate::sim::world::Simulation;
 use crate::sim::world::WorldMap;
 use crate::sim::world::gated::DebugTools;
 use crate::sim::world::gated::LifecycleTestEvents;
-use crate::sim::world::infantry_can_enter;
 use crate::sim::world::lifecycle::ObjectPlacementScope;
 
 /// Infantry 0x51DAF6..0x51DB44: the action the failed-path receiver requests
@@ -68,7 +67,6 @@ impl Simulation {
     /// both motion bytes then invoke the owner +54C before returning.
     /// Original Stop/callback controls: infantry_deploy_action.json. This
     /// dispatch also preserves Do_Action's zero-health synchronous re-entry.
-    #[cfg(test)]
     pub(crate) fn walk_stop_moving(&mut self, id: u64, rules: &RuleSet) -> Result<(), String> {
         walk_stop_moving(
             self.playfield_bounds(),
@@ -398,12 +396,13 @@ pub(crate) fn infantry_stop_driver(
     // A Can_Enter_Cell input VERA lacks (a terrain without the owner's
     // speed row) leaves the +6DC byte as it was; the Stop below still runs,
     // as the native call always reaches it.
-    let answer = infantry_can_enter(
+    let answer = crate::sim::world::entry_reads(
         playfield_bounds,
         object_placement_scope_depth,
         &substrate.occupancy,
         &substrate.raw_cell_occupation,
-        &substrate.entities, &substrate.slave_managers,
+        &substrate.entities,
+        &substrate.slave_managers,
         &*interner,
         terrain_objects,
         session,
@@ -415,6 +414,9 @@ pub(crate) fn infantry_stop_driver(
         resolved_terrain.as_ref(),
         overlays,
         ares_firestorm,
+        rules,
+    )
+    .infantry_can_enter(
         id,
         cell,
         InfantryEntryArgs {
@@ -422,7 +424,6 @@ pub(crate) fn infantry_stop_driver(
             height,
             previous_cell: None,
         },
-        rules,
     );
     let actor = substrate
         .entities

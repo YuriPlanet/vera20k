@@ -109,7 +109,7 @@ pub(crate) fn build(
             // false, true).
             let radius = entity.hud.ares_radial_radius();
             if radius > 0 && sim.house_is_human_player(entity.owner()) {
-                let position = entity.hud.get_coords;
+                let position = entity.hud.center();
                 let index = colors
                     .get(sim.interner().resolve(entity.owner()))
                     .copied()
@@ -166,7 +166,7 @@ pub(crate) fn build(
             if range <= 0 || !entity.is_power_plant_enhancer_active() {
                 continue;
             }
-            let coords = entity.hud.get_coords;
+            let coords = entity.hud.center();
             let enhancer_cell = (
                 coords.x / crate::util::lepton::LEPTONS_PER_CELL_I32,
                 coords.y / crate::util::lepton::LEPTONS_PER_CELL_I32,
@@ -367,11 +367,8 @@ fn push_building_indicator(
     let range = entity.hud.sensor_range();
     //456768 reads+660, the existing temporal online query;
     //it does NOT sample4555D0 operational/power or a fog predicate.
-    // Phobos `BuildingClass_DrawRadialIndicator_Visibility` (hook 0x00456776)
-    // keeps the owner's own ring and reads `RadialIndicatorVisibility` for
-    // every other house. Stock `0x00456776..0x00456783` calls
-    // `HouseClass::IsHumanPlayer @ 0x0050B6F0`, so every human house draws its
-    // own ring in multiplayer.
+    // Stock uses the local player's control in a skirmish. Phobos
+    // also admits the other houses selected by RadialIndicatorVisibility.
     if range <= 0 || !entity.building_online() {
         return;
     }
@@ -387,7 +384,7 @@ fn push_building_indicator(
     if !visible {
         return;
     }
-    let position = entity.hud.get_coords;
+    let position = entity.hud.center();
     let center = screen_center(viewport, position.x, position.y, position.z);
     let index = colors
         .get(sim.interner().resolve(entity.owner()))
@@ -507,7 +504,7 @@ fn push_placement_rings(
             if !std::ptr::eq(kind, object) {
                 return None;
             }
-            let coords = entity.hud.get_coords;
+            let coords = entity.hud.center();
             let dx = center.0.wrapping_sub((coords.x / 256) as i16);
             let dy = center.1.wrapping_sub((coords.y / 256) as i16);
             let distance =

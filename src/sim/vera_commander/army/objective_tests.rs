@@ -87,13 +87,7 @@ impl Field {
         view.seen = seen.to_vec();
         view.enemies = seen.iter().map(|e| e.owner).collect();
         let mut memory = Memory::default();
-        view.remember(
-            &self.sim,
-            &self.profiles,
-            &mut memory,
-            9000,
-            &mut Vec::new(),
-        );
+        view.remember(&mut memory);
         memory
     }
 

@@ -50,12 +50,11 @@ pub(super) fn ferry(
     walkers: &[&Own],
     transports: &[&Own],
     buildings: &[(u64, (u16, u16), InternedId)],
-    unexplored: &[(u16, u16)],
     home_reaches: &[Reach],
     log: &mut Vec<String>,
 ) -> Vec<u64> {
     let frame = view.frame;
-    let own = |id: u64| view.own.iter().find(|object| object.id == id);
+    let own = |id: u64| view.unit(id);
     // Trips of transports that are gone end; passengers that are gone leave.
     state.trips.retain(|trip| {
         transports
@@ -70,9 +69,7 @@ pub(super) fn ferry(
         trip.passengers
             .retain(|&id| own(id).is_some() || aboard(sim, id, transport));
     }
-    // The targets over the water: the enemy buildings no unit at home
-    // reaches, best first, and while no enemy building is known the start
-    // places not yet seen that no unit at home reaches, nearest first.
+    // Cross the water once all remaining targets are out of land reach.
     let over_land = |cell: (u16, u16)| {
         home_reaches.is_empty()
             || home_reaches
@@ -99,15 +96,6 @@ pub(super) fn ferry(
         })
         .collect();
     targets.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
-    if buildings.is_empty() {
-        let mut starts: Vec<(u16, u16)> = unexplored
-            .iter()
-            .copied()
-            .filter(|&cell| !over_land(cell))
-            .collect();
-        starts.sort_by_key(|&cell| (distance_sq(cell, view.base_center), cell));
-        targets.extend(starts.into_iter().map(|cell| (0, cell_key(cell), cell)));
-    }
     // The target it goes for stays while it is one.
     if let Some(current) = state.landing_target
         && let Some(index) = targets.iter().position(|&(_, id, _)| id == current)
@@ -359,7 +347,7 @@ pub(super) fn ferry(
 /// unload and drop home trips (`Boarding`/`Ready`), sail trips already out to
 /// completion or back home, and clear the landing once no trips remain.
 fn finish_trips(view: &View, state: &mut ArmyState, orders: &mut Orders<'_>, frame: u32) {
-    let own = |id: u64| view.own.iter().find(|object| object.id == id);
+    let own = |id: u64| view.unit(id);
     for trip in &state.trips {
         if matches!(trip.leg, Leg::Boarding | Leg::Ready)
             && own(trip.transport).is_some_and(|transport| transport.passengers > 0)
@@ -387,7 +375,7 @@ fn sail(
     landing: Option<(u16, u16)>,
     frame: u32,
 ) {
-    let own = |id: u64| view.own.iter().find(|object| object.id == id);
+    let own = |id: u64| view.unit(id);
     for index in 0..state.trips.len() {
         let trip = state.trips[index].clone();
         let Some(transport) = own(trip.transport) else {
@@ -1222,7 +1210,6 @@ pub(super) fn air_drops(
     free: &[&Own],
     lifts: &[&Own],
     buildings: &[(u64, (u16, u16), InternedId)],
-    search: bool,
     barracks: bool,
     raided: bool,
     army_value: i64,
@@ -1235,7 +1222,7 @@ pub(super) fn air_drops(
         state.lift_wanted = false;
         return Vec::new();
     }
-    let own = |id: u64| view.own.iter().find(|object| object.id == id);
+    let own = |id: u64| view.unit(id);
     // Raiders dropped behind enemy lines (from air drops or Chronosphere) go
     // for their building (C4 commandos plant C4 on CanC4= structures), then
     // the next one near; with none left they rejoin the army.
@@ -1660,13 +1647,10 @@ pub(super) fn air_drops(
         || in_flight
         || !scouted_base
         || (tuning.drop_lessons && state.drop_fails.len() >= DROP_FAIL_LIMIT);
-    if total_lifts >= LIFTS_MOST || (build_blocked && !(search && total_lifts == 0)) {
+    if total_lifts >= LIFTS_MOST || build_blocked {
         state.lift_wanted = false;
     } else if frame % LIFT_CHECK_FRAMES < tuning.think_frames.max(1) as u32 || total_lifts > 0 {
         state.lift_wanted = lift_type.is_some_and(|(_, profile)| {
-            if search && total_lifts == 0 {
-                return true;
-            }
             if total_lifts == 0 {
                 frame >= DROP_START_FRAMES
                     && army_value >= DROP_MIN_ARMY
@@ -1928,37 +1912,14 @@ pub(super) fn air_drops(
         }
     }
 
-    // Idle lifts that did not start boarding: search when enemy is hidden,
-    // otherwise hover neatly spaced on unique walkable pads at home rally.
+    // Idle lifts wait on separate landing pads.
     for lift in &idle {
         if state.drops.iter().any(|drop| drop.lift == lift.id) {
             continue;
         }
-        let look = search
-            .then(|| {
-                unexplored_blocks(sim, view, memory, lift.cell)
-                    .first()
-                    .copied()
-            })
-            .flatten();
-        match look {
-            Some(cell) => {
-                if frame % 900 < tuning.think_frames.max(1) as u32 {
-                    log.push(format!(
-                        "{} {} searches the map for the enemy towards {:?}",
-                        sim.interner().resolve(lift.type_id),
-                        lift.id,
-                        cell
-                    ));
-                }
-                orders.move_to(state, &[*lift], cell);
-            }
-            None => {
-                let spot = pad_for(lift.id);
-                if distance_sq(lift.cell, spot) > 4 {
-                    orders.move_to(state, &[*lift], spot);
-                }
-            }
+        let spot = pad_for(lift.id);
+        if distance_sq(lift.cell, spot) > 4 {
+            orders.move_to(state, &[*lift], spot);
         }
     }
 
@@ -2214,7 +2175,6 @@ mod departure_tests {
             &[],
             &[],
             &[],
-            &[],
             &mut log,
         );
         assert!(reserved.is_empty());
@@ -2262,7 +2222,7 @@ mod departure_tests {
             huts: Vec::new(),
             tech: Vec::new(),
             neutral_garrisons: Vec::new(),
-            sight: super::super::super::view::Sight::default(),
+            formation: Default::default(),
             starts: Vec::new(),
         };
 

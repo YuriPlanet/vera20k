@@ -10,6 +10,60 @@ use crate::rules::ini_parser::is_native_none_type_name;
 use crate::rules::ini_value::{crt_atoi, truncate_native_bytes};
 use std::collections::BTreeSet;
 
+/// Only the tables are saved. A load or a registration starts a new
+/// checksum. Events can also change the house retained by a condition.
+#[derive(Debug, Default, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(transparent)]
+pub(super) struct Registered {
+    tables: RuntimeDefinitions,
+    #[serde(skip)]
+    digest: crate::util::synced::DerivedCache<u64>,
+}
+
+impl From<RuntimeDefinitions> for Registered {
+    fn from(tables: RuntimeDefinitions) -> Self {
+        Self {
+            tables,
+            digest: Default::default(),
+        }
+    }
+}
+
+impl Registered {
+    pub(super) fn change<R>(&mut self, write: impl FnOnce(&mut RuntimeDefinitions) -> R) -> R {
+        self.digest.take();
+        write(&mut self.tables)
+    }
+
+    pub(super) fn event(&self, trigger: usize, event: usize) -> &RuntimeEvent {
+        &self.tables.trigger_types[trigger].events[event]
+    }
+
+    pub(super) fn retain_house(
+        &mut self,
+        trigger: usize,
+        event: usize,
+        house: Option<crate::sim::intern::InternedId>,
+    ) {
+        self.change(|tables| tables.trigger_types[trigger].events[event].retained_house = house);
+    }
+}
+
+impl super::TriggerRuntime {
+    pub(super) fn tables(&self) -> &RuntimeDefinitions {
+        &self.definitions.tables
+    }
+
+    pub(crate) fn definition_digest(&self) -> u64 {
+        use std::hash::Hasher;
+        *self.definitions.digest.get_or_init(|| {
+            let mut writer = crate::util::state_hasher::FrameHasher::new();
+            self.hash_definitions(&mut writer);
+            writer.finish()
+        })
+    }
+}
+
 impl RuntimeDefinitions {
     /// TeamTypeClass::FindByIDOrName @ 0x006F0FC0 (retail gamemd.exe).
     /// Scan the constructor vector, ID then Name for each entry; callers own

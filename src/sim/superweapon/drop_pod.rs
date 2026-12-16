@@ -70,9 +70,7 @@ use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
 use crate::sim::mission::MissionType;
-use crate::sim::movement::foot_mark::foot_mark_put;
 use crate::sim::movement::ground_pose::foot_set_location_marked;
-use crate::sim::movement::ground_pose::set_object_height;
 use crate::sim::movement::infantry_entry::{EntryQueryMode, InfantryEntryArgs};
 use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::occupancy::OccupancyGrid;
@@ -100,7 +98,6 @@ use crate::sim::world::cell_grid;
 use crate::sim::world::gated::DebugTools;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::lifecycle::ObjectPlacementScope;
-use crate::sim::world::mover_can_enter;
 use crate::sim::world::{
     FrameEffects, PlacementEvidence, SimSoundEvent, Simulation, UninitContext,
 };
@@ -350,7 +347,7 @@ fn can_enter(
     cell: (i16, i16),
     mode: EntryQueryMode,
 ) -> bool {
-    mover_can_enter(
+    crate::sim::world::entry_reads(
         playfield_bounds,
         object_placement_scope_depth,
         occupancy,
@@ -368,12 +365,9 @@ fn can_enter(
         terrain,
         overlays,
         ares_firestorm,
-        id,
-        cell,
-        InfantryEntryArgs::REPAIR,
-        mode,
         rules,
     )
+    .mover_can_enter(id, cell, InfantryEntryArgs::REPAIR, mode)
     .is_ok_and(|code| code == 0)
 }
 
@@ -735,27 +729,7 @@ impl Simulation {
         {
             pod.assign_landing(destination, out_of_map);
         }
-        foot_set_location_marked(
-            self.playfield_bounds(),
-            self.object_placement_scope_depth(),
-            &mut self.substrate,
-            &self.interner,
-            &self.session,
-            &self.fog,
-            &mut self.lifecycle_test_events,
-            &mut self.houses,
-            &mut self.map.zone_grid,
-            &mut self.map.path_grid,
-            &self.map.structure_navigation_cells,
-            &mut self.map.resolved_terrain,
-            &mut self.map.overlay_grid,
-            &mut self.power_states,
-            &self.trigger_runtime,
-            id,
-            start,
-            rules,
-            registry,
-        );
+        self.foot_set_location_marked(id, start, rules, registry);
         let placed = self
             .reveal_constructed_object_at_coord_with_overlay_context(
                 id,
@@ -780,27 +754,7 @@ impl Simulation {
             );
             return;
         }
-        foot_set_location_marked(
-            self.playfield_bounds(),
-            self.object_placement_scope_depth(),
-            &mut self.substrate,
-            &self.interner,
-            &self.session,
-            &self.fog,
-            &mut self.lifecycle_test_events,
-            &mut self.houses,
-            &mut self.map.zone_grid,
-            &mut self.map.path_grid,
-            &self.map.structure_navigation_cells,
-            &mut self.map.resolved_terrain,
-            &mut self.map.overlay_grid,
-            &mut self.power_states,
-            &self.trigger_runtime,
-            id,
-            start,
-            rules,
-            registry,
-        );
+        self.foot_set_location_marked(id, start, rules, registry);
         let frame = self.session.binary_frame();
         if let Some(body_facing) = self.substrate.entities.body_facing_mut(id) {
             body_facing.snap(0x8000, frame);
@@ -1330,31 +1284,7 @@ impl Simulation {
         registry: Option<&OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) -> Option<DropPodBlast<'r>> {
-        set_object_height(
-            self.playfield_bounds(),
-            self.object_placement_scope_depth(),
-            &mut self.substrate,
-            &self.interner,
-            &self.building_upgrade_art_names,
-            &self.session,
-            &self.fog,
-            &mut self.lifecycle_test_events,
-            &mut self.houses,
-            &mut self.map.zone_grid,
-            &mut self.map.path_grid,
-            &mut self.map.structure_navigation_cells,
-            &mut self.map.resolved_terrain,
-            self.map.bridge_state.as_ref(),
-            &mut self.map.overlay_grid,
-            &mut self.map.smudge_grid,
-            &mut self.dirty_cells,
-            &mut self.power_states,
-            &self.trigger_runtime,
-            id,
-            0,
-            rules,
-            effects,
-        );
+        self.set_object_height(id, 0, rules, effects);
         let Some((entity, status)) = self.substrate.entities.get_with_status(id) else {
             return None;
         };
@@ -1466,51 +1396,8 @@ impl Simulation {
             self.apply_drop_pod_blast(id, blast, rules, registry, effects);
         }
         // Mark(DOWN) refuses the Foot the Unlimbo marked.
-        let _ = foot_mark_put(
-            self.playfield_bounds(),
-            self.object_placement_scope_depth(),
-            &mut self.substrate,
-            &self.interner,
-            &self.session,
-            &self.fog,
-            &mut self.lifecycle_test_events,
-            &mut self.houses,
-            &mut self.map.zone_grid,
-            &mut self.map.path_grid,
-            &self.map.structure_navigation_cells,
-            &mut self.map.resolved_terrain,
-            &mut self.map.overlay_grid,
-            &mut self.power_states,
-            &self.trigger_runtime,
-            id,
-            rules,
-            registry,
-        );
-        set_object_height(
-            self.playfield_bounds(),
-            self.object_placement_scope_depth(),
-            &mut self.substrate,
-            &self.interner,
-            &self.building_upgrade_art_names,
-            &self.session,
-            &self.fog,
-            &mut self.lifecycle_test_events,
-            &mut self.houses,
-            &mut self.map.zone_grid,
-            &mut self.map.path_grid,
-            &mut self.map.structure_navigation_cells,
-            &mut self.map.resolved_terrain,
-            self.map.bridge_state.as_ref(),
-            &mut self.map.overlay_grid,
-            &mut self.map.smudge_grid,
-            &mut self.dirty_cells,
-            &mut self.power_states,
-            &self.trigger_runtime,
-            id,
-            0,
-            rules,
-            effects,
-        );
+        let _ = self.foot_mark_put(id, rules, registry);
+        self.set_object_height(id, 0, rules, effects);
         crate::sim::world::enter_idle_mode(self, id, rules, registry, effects);
         let now = self.session.binary_frame();
         let _ = self.substrate.mission_commence_exact(id, now);

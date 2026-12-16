@@ -606,6 +606,10 @@ fn assert_retail_wall_profile_reaches_native_raster(
     if initially_authored {
         assert_eq!(orders.len(), 1);
         assert_eq!(orders[0].execute_tick, 0);
+        // Starting immediately can skip the damaged and disconnected
+        // neighbor art. Delay the same order so ordinary fire exposes
+        // all four native rasters without seeding any overlay bytes.
+        orders[0].execute_tick = 37;
     }
     let tank = scene.sim().entities().get(attacker_id).unwrap();
     assert_eq!(scene.sim().resolve(tank.type_ref()), "MTNK");

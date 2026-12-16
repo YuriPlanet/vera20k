@@ -41,7 +41,7 @@ fn disguised(sim: &Simulation) -> bool {
     sim.substrate
         .entities
         .get(1)
-        .and_then(|entity| entity.seldom.disguise.as_ref())
+        .and_then(|entity| entity.disguise_state())
         .is_some_and(|disguise| disguise.is_disguised())
 }
 
@@ -75,9 +75,8 @@ fn an_idle_retail_mirage_retains_its_disguise_without_another_scenario_draw() {
         .entities
         .get(1)
         .unwrap()
-        .seldom
-        .disguise
-        .clone();
+        .disguise_state()
+        .copied();
     let scenario = sim.scenario_rng.logical_state();
     sim.session.set_binary_frame_for_test(101);
     update_unit_disguise(
@@ -98,7 +97,12 @@ fn an_idle_retail_mirage_retains_its_disguise_without_another_scenario_draw() {
         "an already-disguised idle visit must not choose another tree"
     );
     assert_eq!(
-        sim.substrate.entities.get(1).unwrap().seldom.disguise,
+        sim.substrate
+            .entities
+            .get(1)
+            .unwrap()
+            .disguise_state()
+            .copied(),
         initial
     );
 }
@@ -136,11 +140,7 @@ fn a_disguised_mirage_whose_drive_has_a_destination_drops_its_disguise() {
     let (mut sim, rules) = mirage(Some(DriveCoord::cell(9, 5, 0)));
     let tree = sim.interner.intern("TREE01");
     let entity = sim.substrate.entities.get_mut(1).expect("mirage");
-    entity
-        .seldom
-        .disguise
-        .get_or_insert_with(Default::default)
-        .acquire(0, Some(tree), None);
+    entity.disguise_mut_for_test().acquire(0, Some(tree), None);
     assert!(disguised(&sim));
     update_unit_disguise(
         &mut sim.substrate,
@@ -356,11 +356,11 @@ fn whole_unit_fixture(
                 signed(&foot["body_facing_words"][0]) as u16,
                 signed(&foot["body_facing_words"][2]) as u32,
             );
-            entity.seldom.disguise =
-                Some(crate::sim::cloak_disguise::mirage_tests::state_from_native(
+            *entity.disguise_mut_for_test() =
+                crate::sim::cloak_disguise::mirage_tests::state_from_native(
                     &mut fixture.sim,
                     &first["before"],
-                ));
+                );
             for key in ["archive", "target", "nav", "aux"] {
                 assert_eq!(
                     foot[key], "0x0",

@@ -194,8 +194,8 @@ pub(in super::super) fn run(
     let target = objective(view, memory, state, center);
     let site = target
         .map(|(_, cell)| cell)
-        .or_else(|| search_cell(sim, view, memory, profiles, &troops, center))
-        .or_else(|| view.starts.get(1).copied())
+        .or_else(|| search_cell(sim, memory, profiles, &troops, center))
+        .or_else(|| view.rival_start())
         .unwrap_or(center);
     let distance = isqrt(distance_sq(center, site));
     if mustering || state.target_cell != site || distance < state.progress_distance {
@@ -228,9 +228,7 @@ pub(in super::super) fn run(
         }
     }
     state.wave = troops.iter().map(|unit| unit.id).collect();
-    state
-        .orders
-        .retain(|id, _| view.own.iter().any(|unit| unit.id == *id));
+    state.orders.retain(|id, _| view.unit(*id).is_some());
     let mut moving = Vec::new();
     for &unit in &troops {
         if orders.held(unit.id) || unit.docked {
@@ -259,7 +257,7 @@ pub(in super::super) fn run(
             orders.attack(state, &[unit], contact);
         } else if unit_reaches(sim, profiles, unit, site, 5) {
             moving.push(unit);
-        } else if let Some(cell) = search_cell(sim, view, memory, profiles, &[unit], unit.cell) {
+        } else if let Some(cell) = search_cell(sim, memory, profiles, &[unit], unit.cell) {
             orders.attack_move(state, &[unit], cell);
         }
     }
