@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { createHmac } from 'node:crypto';
 import http from 'node:http';
 import dgram from 'node:dgram';
 import { once } from 'node:events';
@@ -182,6 +183,35 @@ test('each WS channel has a stable isolated UDP port, preserves binary boundarie
 const refused = ws => new Promise((resolve, reject) => {
   ws.on('open', () => reject(new Error('upgrade accepted')));
   ws.on('error', error => (/403/.test(error.message) ? resolve() : reject(error)));
+});
+
+test('a signed, originless lobby probe uses only its current listed primary route', { timeout: 10000 }, async t => {
+  const lobbyKey = 'g'.repeat(32), now = 100000;
+  const { base, udp, relay } = await fixture(t, { lobbyKey, now: () => now * 1000, otherRelays: ['127.0.0.1:1'] });
+  const primary = '/game/primary/' + relay;
+  const sign = (path, at) => at + '.' + createHmac('sha256', lobbyKey)
+    .update('VERA20k relay probe v1\0' + path + '\0' + at).digest('hex');
+  const connect = (path, signature, origin) => {
+    const ws = new WebSocket(base.replace('http:', 'ws:') + path, { origin, headers: { 'vera-relay-probe': signature } });
+    t.after(() => ws.terminate());
+    return ws;
+  };
+  const signed = sign(primary, now);
+  await refused(connect(primary, signed, 'https://other.example'));
+  await refused(connect(primary, 'bad'));
+  await refused(connect(primary, sign(primary, now - 31)));
+  await refused(connect(primary, sign(primary, now + 31)));
+  await refused(connect('/game/primary/127.0.0.1:1', signed));
+  for (const path of ['/game/alternate/' + relay, '/game/primary/127.0.0.1:2'])
+    await refused(connect(path, sign(path, now)));
+  const ws = connect(primary, signed);
+  await once(ws, 'open');
+  const arrived = once(udp, 'message');
+  ws.send(Buffer.from([1, 2]));
+  const [message, rinfo] = await arrived;
+  assert.deepEqual([...message], [1, 2]);
+  udp.send(Buffer.from([3]), rinfo.port, rinfo.address);
+  assert.deepEqual([...(await once(ws, 'message'))[0]], [3]);
 });
 
 test('each socket reaches the listed relay its grant names; others are refused', { timeout: 10000 }, async t => {
