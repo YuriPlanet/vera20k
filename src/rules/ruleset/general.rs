@@ -286,6 +286,13 @@ pub struct GeneralRules {
     /// parasite let go in water may exit. `None` keeps the original answer,
     /// the owner type's `Naval=` byte; a type's own key overrides this value.
     pub parasite_allow_water_exit: Option<bool>,
+    /// Phobos `[AudioVisual] Parasite.GrappleAnim=` (`NullableIdx<AnimTypeClass>`):
+    /// outer `None` falls back to the stock `SQDG`, `Some(None)` is an explicit
+    /// `none` and suppresses the grapple animation, and `Some(Some(name))`
+    /// names a registered animation. A warhead's `Parasite.GrappleAnim` wins
+    /// over this value. Retained by the ordered Process state and projected
+    /// onto the final RuleSet.
+    pub parasite_grapple_anim: Option<Option<String>>,
     /// Phobos `[General] CrushSlowdownMultiplier=` (nullable, default 0.2):
     /// the speed-fraction cap while a `MovementZone=CrusherAll` vehicle slows
     /// down for a crush. A vehicle type's own key overrides it.
@@ -2518,6 +2525,7 @@ impl Default for GeneralRules {
             explodes_kill_passengers: true,
             explodes_during_buildup: true,
             parasite_allow_water_exit: None,
+            parasite_grapple_anim: None,
             crush_slowdown_multiplier: None,
             skip_crush_slowdown: None,
             self_heal_pips_infantry: [13, 20],
@@ -3949,6 +3957,7 @@ impl GeneralRules {
             parasite_allow_water_exit: phobos_read(|| {
                 general.read_phobos_nullable_bool("Parasite.AllowWaterExit", None)
             }),
+            parasite_grapple_anim: None,
             crush_slowdown_multiplier: phobos_read(|| {
                 general.read_phobos_nullable_double("CrushSlowdownMultiplier", None)
             }),

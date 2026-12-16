@@ -901,6 +901,29 @@ impl IniSection {
         })
     }
 
+    /// Phobos `NullableIdx<Lookuper>::Read`: a registered name sets the index,
+    /// `none`/`<none>` sets an explicit `None` (suppressing a fallback), and
+    /// absent, empty, `<default>` or an unknown name retains `current`.
+    /// Source: Phobos b90ab4bc, `Utilities/TemplateDef.h:1922..1939`; the
+    /// native `FindIndex` returns `-1` for both an unknown name and blanks,
+    /// and `INIClass::IsBlank` accepts exactly `none`/`<none>`.
+    pub(crate) fn read_phobos_nullable_index(
+        &self,
+        key: &str,
+        current: Option<Option<String>>,
+        mut find: impl FnMut(&str) -> Option<String>,
+    ) -> Option<Option<String>> {
+        self.read_string_with(key, 2048, current, |current, raw| {
+            if let Some(found) = find(raw) {
+                Some(Some(found))
+            } else if is_native_none_type_name(raw) {
+                Some(None)
+            } else {
+                current
+            }
+        })
+    }
+
     /// Phobos `Valueable<Point2D>`: `INI_EX::Read2Integers` (ReadString(2048),
     /// then `Parser<int, 2>`, the [`scan_partial_int_fields`] scan) converts
     /// each token straight into the value, so a one-token read changes only X

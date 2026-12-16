@@ -85,6 +85,11 @@ pub struct CombatDamageDefaults {
     /// centre cell instead of the object itself; building targets keep the
     /// object so its multi-cell footprint still decides the hit.
     pub phobos_missile_spawn_attack_cell: bool,
+    /// Phobos `[CombatDamage] Parasite.DisableParticleSystem=`
+    /// (`Valueable<bool>`, default false): skips the non-culling parasite
+    /// bite's particle system. A warhead's own nullable
+    /// `Parasite.DisableParticleSystem` overrides this value.
+    pub parasite_disable_particle_system: bool,
     /// `RailgunDamageRadius=`: the most a Techno may sit from a railgun line
     /// and still be hit. `RulesClass::Constructor` writes 0x80
     /// (`0x00665CDE`); `ReadCombatDamage` (`0x0066BC18..0x0066BC31`) reads a
@@ -272,6 +277,7 @@ impl CombatDamageDefaults {
             phobos_missile_spawn_attack_cell: crate::rules::phobos_switch::phobos_read(|| {
                 section.read_bool("MissileSpawnAttackCell", true)
             }),
+            parasite_disable_particle_system: false,
             railgun_damage_radius: section.read_int("RailgunDamageRadius", 0x80),
             ballistic_scatter: section.read_range("BallisticScatter", 0x100),
             crush: section.read_range("Crush", 0x180),
@@ -337,6 +343,7 @@ impl Default for CombatDamageDefaults {
             auto_death_on_owner_change_ignore_revert_on_exit: false,
             phobos_warhead_prevent_scatter: false,
             phobos_missile_spawn_attack_cell: true,
+            parasite_disable_particle_system: false,
             railgun_damage_radius: 0x80,
             ballistic_scatter: 0x100,
             crush: 0x180,

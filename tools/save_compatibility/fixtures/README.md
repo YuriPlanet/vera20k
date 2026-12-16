@@ -106,7 +106,8 @@ and executes the saved command before it accepts the fixture.
 | `phobos-weapon-firing.sav` | converted from `phobos-drop-pod` | `skirmish` |
 | `phobos-firing-anim.sav` | `phobos-weapon-firing` (converted) | `skirmish` |
 | `phobos-warhead-anim.sav` | `phobos-firing-anim` (converted) | `skirmish` |
-| `kratos-anim-damage.sav` | current writer (converted from `phobos-warhead-anim`) | `skirmish` |
+| `kratos-anim-damage.sav` | `phobos-warhead-anim` (converted) | `skirmish` |
+| `phobos-parasite-grapple.sav` | current writer (converted from `kratos-anim-damage`) | `skirmish` |
 
 The Kratos writer revision is in PR #5080. In a fresh clone, fetch it with
 `git fetch origin pull/5080/head` before checking out `bc55c35e7`. The Wasm
@@ -416,7 +417,22 @@ through the warhead-animation writer's migration, layout `0xF09057D6`. It adds
 `Simulation::warhead_anim_runtime` for per-warhead-type
 `WarheadTypeExt::RemainingAnimCreationInterval` counters. Every earlier world
 converts with count 0 and an empty map, so no animation-creation gate is
-pending. It is the current writer's frozen player save.
+pending.
+
+The `kratos-anim-damage` fixture is the `phobos-warhead-anim` world converted
+through the Kratos anim-damage writer's migration, layout `0xF6CBDF0F`. It adds
+the Kratos `AnimStatus` fields on each saved anim. Every earlier world converts
+with an unstarted clock and false/None creator state.
+
+The `phobos-parasite-grapple` fixture is the `kratos-anim-damage` world
+converted through the Phobos parasite writer's migration, layout `0xEABF04B5`.
+It adds `ProcessedType::warhead_parasite`, retaining each warhead type's
+`Parasite.ParticleSystem`, `Parasite.DisableParticleSystem`,
+`Parasite.CullingTarget` and `Parasite.GrappleAnim` reads, plus
+`NativeRulesRegistryState`'s global `Parasite.DisableParticleSystem` and
+`Parasite.GrappleAnim` values. Every earlier world converts with no overrides,
+the stock `SQDG` grapple animation and the `infantry` culling target. It is the
+current writer's frozen player save.
 
 The `a17a144ca` fixture represents a unit after Chronosphere arrival with a live
 erase head and a clear warp-out flag. The shooter still holds its Attack order.

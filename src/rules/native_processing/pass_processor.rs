@@ -133,6 +133,12 @@ pub struct RulesPassProcessor {
     /// Phobos `[AudioVisual] MissingCameo=`, retained with the other Rules
     /// scalars for the pass.
     pub(super) rules_missing_cameo: String,
+    /// Phobos `[CombatDamage] Parasite.DisableParticleSystem=`, retained with
+    /// the other Rules scalars for the pass.
+    pub(super) rules_parasite_disable_particle_system: bool,
+    /// Phobos `[AudioVisual] Parasite.GrappleAnim=`, retained with the other
+    /// Rules scalars for the pass.
+    pub(super) rules_parasite_grapple_anim: Option<Option<String>>,
     /// Phobos `[General] ArtImageSwap=` (default false): whether a
     /// TechnoType's own ART `Image=` names its visual files.
     pub(super) rules_art_image_swap: bool,
@@ -254,6 +260,9 @@ impl RulesPassProcessor {
             rules_ion_cannon_warhead: registry_state.rules_ion_cannon_warhead,
             rules_timer_blink_color_scheme: registry_state.rules_timer_blink_color_scheme,
             rules_missing_cameo: registry_state.rules_missing_cameo,
+            rules_parasite_disable_particle_system: registry_state
+                .rules_parasite_disable_particle_system,
+            rules_parasite_grapple_anim: registry_state.rules_parasite_grapple_anim,
             rules_art_image_swap: false,
             phobos_art_image_swap,
             rules_mind_control_attack_line_frames: registry_state
@@ -1183,6 +1192,13 @@ impl RulesPassProcessor {
         }
         // Phobos RulesData_LoadBeforeTypeData (0x679A15), before this pass's
         // type bodies.
+        if let Some(section) = pass.section("CombatDamage") {
+            let current = self.rules_parasite_disable_particle_system;
+            self.rules_parasite_disable_particle_system =
+                crate::rules::phobos_switch::phobos_read(|| {
+                    section.read_phobos_bool("Parasite.DisableParticleSystem", current)
+                });
+        }
         if let Some(section) = pass.section("AudioVisual") {
             // `MissingCameo` is a Phobos key: reading it is what turns the
             // extension on for a mod that sets only this key.
@@ -1206,6 +1222,21 @@ impl RulesPassProcessor {
                     "TimerBlinkColorScheme",
                     self.rules_timer_blink_color_scheme,
                     |name| self.loading_color_index(name),
+                )
+            });
+            let current_grapple = self.rules_parasite_grapple_anim.clone();
+            self.rules_parasite_grapple_anim = crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_index(
+                    "Parasite.GrappleAnim",
+                    current_grapple,
+                    |name| {
+                        self.find_existing(RulesTypeFamily::Animation, name)
+                            .map(|index| {
+                                self.families[&RulesTypeFamily::Animation][index]
+                                    .native_stored_id
+                                    .clone()
+                            })
+                    },
                 )
             });
         }
@@ -1373,6 +1404,9 @@ impl RulesPassProcessor {
                     rules_ion_cannon_warhead: self.rules_ion_cannon_warhead,
                     rules_timer_blink_color_scheme: self.rules_timer_blink_color_scheme,
                     rules_missing_cameo: self.rules_missing_cameo,
+                    rules_parasite_disable_particle_system: self
+                        .rules_parasite_disable_particle_system,
+                    rules_parasite_grapple_anim: self.rules_parasite_grapple_anim,
                     rules_mind_control_attack_line_frames: self
                         .rules_mind_control_attack_line_frames,
                     rules_drain_money_frame_delay: self.rules_drain_money_frame_delay,

@@ -2073,7 +2073,7 @@ impl RuleSet {
         log::info!("SuperWeaponTypes: {} loaded", super_weapons.len());
 
         // Parse [CombatDamage] defaults (particle-system fallbacks).
-        let combat_damage: CombatDamageDefaults = ini
+        let mut combat_damage: CombatDamageDefaults = ini
             .section("CombatDamage")
             .map(CombatDamageDefaults::from_ini_section)
             .unwrap_or_default();
@@ -2234,6 +2234,31 @@ let kratos_debris = crate::rules::kratos_debris::KratosDebrisRules::read(ini);
                             .cloned()
                     })
                     .collect();
+            }
+        }
+
+        // Phobos `WarheadTypeExt::Parasite.*` and the globals
+        // `[AudioVisual] Parasite.GrappleAnim` / `[CombatDamage]
+        // Parasite.DisableParticleSystem` are retained by the ordered
+        // RulesPassProcessor passes; project those live values instead of
+        // re-reading the merged INI (which would lose earlier-layer values
+        // when a later layer writes an invalid or default token).
+        general.parasite_grapple_anim = processed.parasite_grapple_anim().clone();
+        combat_damage.parasite_disable_particle_system =
+            processed.parasite_disable_particle_system();
+        for (name, particle_system, disable_particle_system, culling_target, grapple_anim) in
+            processed.warhead_parasite_states()
+        {
+            if let Some(warhead) = warhead_types
+                .iter_mut()
+                .find(|warhead| warhead.id.eq_ignore_ascii_case(name))
+            {
+                warhead.project_parasite_state(
+                    particle_system.map(str::to_owned),
+                    disable_particle_system,
+                    culling_target,
+                    grapple_anim.map(|name| name.map(str::to_owned)),
+                );
             }
         }
 
