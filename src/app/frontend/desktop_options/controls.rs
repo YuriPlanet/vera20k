@@ -126,6 +126,8 @@ fn list(id: List, p: &mut Profile, change: Option<&Value>, devices: &Devices) ->
         };
     }
     match id {
+        // Switching profiles is an action on the game's Options page, outside ROWS.
+        List::Profile => bail!("Play Profiles must be switched in the game"),
         List::Zoom => field!(
             p.zoom(),
             devices.max_zoom.clone(),

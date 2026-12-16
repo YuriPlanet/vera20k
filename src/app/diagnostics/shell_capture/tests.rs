@@ -76,6 +76,23 @@ fn skirmish_in_game_menu_checkpoints_round_trip_with_the_game_budget() {
 }
 
 #[test]
+fn menu_capture_defaults_to_basic_and_accepts_one_advanced_profile_flag() {
+    for name in ["options-0xd5-steady", "skirmish-0x102-steady"] {
+        let mut values = valid_args(&new_output_path("play-profile"));
+        values[1] = name.into();
+        for advanced in [false, true] {
+            let AppLaunchMode::ShellCapture(request) = parse_launch_args(values.clone()).unwrap()
+            else {
+                panic!("expected capture");
+            };
+            assert_eq!(request.advanced_profile, advanced);
+            values.push("--advanced-profile".into());
+        }
+        assert!(parse_launch_args(values).is_err());
+    }
+}
+
+#[test]
 fn options_hover_checkpoints_round_trip_their_names() {
     for (name, ..) in OPTIONS_0XD5_HOVER_CHECKPOINTS {
         let checkpoint = ShellCaptureCheckpoint::parse(name).expect("hover checkpoint");

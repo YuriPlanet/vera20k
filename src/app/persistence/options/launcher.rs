@@ -47,7 +47,6 @@ pub fn launcher_values_from_profile(
             values[id] = profile.box_ticked(id);
         }
     }
-    values[C::ShowAllVeraOptions] = profile.menu_level().is_full();
     // Off at the left end, then 2 at the first notch.
     values[S::Detail] = u8::from(profile.detail_level() != 0);
     values[S::Difficulty] = admitted_initial_position(i64::from(profile.difficulty()), 2);

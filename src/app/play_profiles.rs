@@ -7,12 +7,12 @@ use std::path::Path;
 
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::persistence::play_profiles::{
-    displayed_setting_value, list_profiles_with_live,
+    available_profiles, displayed_setting_value, profile_menu_plan,
 };
 use crate::skirmish_launch::SessionOptions;
 use crate::util::play_profiles::{
-    ActiveModProfile, DEFAULT_PROFILE_ID, FeatureGroup, MenuPlan, OptionsControlKey, PlayProfile,
-    SETTING_SPECS, SettingCategory, SettingSpec, UiElement, is_modified_from_default,
+    ActiveModProfile, FeatureGroup, MenuPlan, PlayProfile, SETTING_SPECS, SettingCategory,
+    SettingSpec, UiElement, is_modified_from_default,
 };
 
 /// Where closing the Play Profiles page returns the player.
@@ -207,9 +207,9 @@ impl PlayProfiles {
         settings_dir: Option<&Path>,
         mod_ctx: Option<&ActiveModProfile>,
         options: &RetailOptionsProfile,
-        skirmish: &SessionOptions,
+        _skirmish: &SessionOptions,
     ) {
-        self.profiles = list_profiles_with_live(settings_dir, mod_ctx, options, skirmish);
+        self.profiles = available_profiles(settings_dir, mod_ctx, options);
     }
 
     pub fn editing(&self) -> Option<&PlayProfile> {
@@ -381,69 +381,12 @@ impl PlayProfiles {
         double
     }
 
-    /// Base [`MenuPlan`] underneath `profile_id`'s overlay (`MenuLevel` alone
-    /// for `Default`, or `MenuLevel` + `Default`'s overlay for any other profile).
-    pub fn base_menu_plan_for(
-        &self,
-        profile_id: &str,
-        options: &RetailOptionsProfile,
-    ) -> MenuPlan {
-        if profile_id.eq_ignore_ascii_case(DEFAULT_PROFILE_ID) {
-            return MenuPlan::from_level(options.menu_level());
-        }
-        match self
-            .profiles
-            .iter()
-            .find(|p| p.id.eq_ignore_ascii_case(DEFAULT_PROFILE_ID))
-        {
-            Some(default_profile) => {
-                MenuPlan::resolve(options.menu_level(), &[&default_profile.visible])
-            }
-            None => MenuPlan::from_level(options.menu_level()),
-        }
-    }
-
-    /// Preview [`MenuPlan`] if `profile` were active at the current [`MenuLevel`].
-    pub fn preview_menu_plan_for(
-        &self,
-        profile: &PlayProfile,
-        options: &RetailOptionsProfile,
-    ) -> MenuPlan {
-        let mut plan = if profile.id.eq_ignore_ascii_case(DEFAULT_PROFILE_ID) {
-            MenuPlan::resolve(options.menu_level(), &[&profile.visible])
-        } else {
-            match self
-                .profiles
-                .iter()
-                .find(|p| p.id.eq_ignore_ascii_case(DEFAULT_PROFILE_ID))
-            {
-                Some(default_profile) => MenuPlan::resolve(
-                    options.menu_level(),
-                    &[&default_profile.visible, &profile.visible],
-                ),
-                None => MenuPlan::resolve(options.menu_level(), &[&profile.visible]),
-            }
-        };
-        if cfg!(target_os = "android") {
-            plan.surface_element(UiElement::Options(OptionsControlKey::ExtensionsPage));
-        }
-        plan
-    }
-
-    /// Base [`MenuPlan`] underneath the currently edited profile.
-    pub fn editing_base_menu_plan(&self, options: &RetailOptionsProfile) -> MenuPlan {
-        match self.editing.as_ref() {
-            Some(editing) => self.base_menu_plan_for(&editing.id, options),
-            None => MenuPlan::from_level(options.menu_level()),
-        }
-    }
-
-    /// Live preview [`MenuPlan`] for the currently edited profile.
-    pub fn editing_preview_menu_plan(&self, options: &RetailOptionsProfile) -> MenuPlan {
-        match self.editing.as_ref() {
-            Some(editing) => self.preview_menu_plan_for(editing, options),
-            None => MenuPlan::from_level(options.menu_level()),
-        }
+    /// Preview the draft itself, even when a different profile is currently active.
+    pub fn editing_preview_menu_plan(&self) -> MenuPlan {
+        self.editing
+            .as_ref()
+            .map(profile_menu_plan)
+            .unwrap_or_default()
     }
 
     /// Return the filtered list of [`SettingSpec`] rows for Customize → Settings.
@@ -505,7 +448,10 @@ mod tests {
         );
         state.open(None, None, &options, &skirmish, PlayProfilesReturn::Options);
         assert!(state.is_open());
-        assert_eq!(state.profiles().len(), 3);
+        assert_eq!(state.profiles().len(), 2);
+        assert!(state.enter_customize(1, false));
+        assert_eq!(state.editing_preview_menu_plan(), MenuPlan::full());
+        state.leave_customize();
         assert!(state.enter_customize(0, true));
         assert_eq!(state.mode(), PlayProfilesMode::Customize);
         assert!(state.editing_is_active());
@@ -559,7 +505,6 @@ mod tests {
         state.open(None, None, &options, &skirmish, PlayProfilesReturn::Options);
         assert!(!state.begin_rename(0));
         assert!(!state.begin_rename(1));
-        assert!(!state.begin_rename(2));
         assert!(state.renaming_id().is_none());
 
         state.note_selected_row(Some(0));
@@ -586,7 +531,7 @@ mod tests {
             &skirmish,
             PlayProfilesReturn::Skirmish,
         );
-        assert_eq!(state.profiles().len(), 4);
+        assert_eq!(state.profiles().len(), 3);
         assert_eq!(
             state.profiles().first().map(|p| p.id.as_str()),
             Some(crate::util::play_profiles::MOD_PROFILE_ID)

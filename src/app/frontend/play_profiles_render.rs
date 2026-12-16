@@ -22,15 +22,15 @@ use crate::app::frontend::skirmish_shell_render::gui_paint::{
 use crate::app::input::state::MatchInputState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::persistence::play_profiles::{
-    displayed_setting_value, localized_profile_description, localized_profile_name,
+    active_id_in, displayed_setting_value, localized_profile_description, localized_profile_name,
+    profile_menu_plan,
 };
 use crate::app::play_profiles::{CustomizeTab, MenuRow, PlayProfiles, PlayProfilesMode, menu_rows};
 use crate::app::presentation::state::MatchPresentationState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::shell_play_profiles::{
-    ProfileButtonState, active_profile_id_in, button_states, filtered_specs_with_strings,
-    hovered_list_row, resolve_text,
+    ProfileButtonState, button_states, filtered_specs_with_strings, hovered_list_row, resolve_text,
 };
 use crate::app::state::PlatformState;
 use crate::app::strings::Strings;
@@ -107,9 +107,7 @@ fn prompt_key_for(play_profiles: &PlayProfiles) -> &'static str {
 }
 
 fn list_detail_lines(
-    play_profiles: &PlayProfiles,
     profile: &PlayProfile,
-    settings: &RetailOptionsProfile,
     active: bool,
     notice: Option<&str>,
 ) -> [String; 3] {
@@ -127,10 +125,7 @@ fn list_detail_lines(
     let footer = if let Some(notice) = notice {
         notice.to_owned()
     } else {
-        let shown = play_profiles
-            .preview_menu_plan_for(profile, settings)
-            .skirmish_rules()
-            .len();
+        let shown = profile_menu_plan(profile).skirmish_rules().len();
         let summary = tr_fill("VERA:ProfileSummary", &[("shown", &shown.to_string())]);
         format!("{status} · {summary}")
     };
@@ -195,7 +190,6 @@ fn menu_row_display_name(item: MenuRow, strings: &Strings) -> String {
 fn customize_menus_detail_lines(
     play_profiles: &PlayProfiles,
     row: Option<MenuRow>,
-    settings: &RetailOptionsProfile,
     strings: &Strings,
 ) -> [String; 3] {
     let profile_name = play_profiles
@@ -203,15 +197,10 @@ fn customize_menus_detail_lines(
         .map(localized_profile_name)
         .unwrap_or_else(|| tr("VERA:ProfileNameDefault"));
     let editing_line = tr_fill("VERA:ProfileEditing", &[("name", &profile_name)]);
-    let level_tag = if settings.menu_level().is_full() {
-        tr("VERA:MenuLevelFull")
-    } else {
-        tr("VERA:MenuLevelSimple")
-    };
     let footer = play_profiles
         .status_notice()
         .map(str::to_owned)
-        .unwrap_or_else(|| format!("{editing_line} · {level_tag}"));
+        .unwrap_or(editing_line);
     let Some(row) = row else {
         return [profile_name, String::new(), footer];
     };
@@ -328,7 +317,7 @@ pub fn render_play_profiles_page(
     let with_edit = play_profiles.shows_edit_box();
     let list_rect = layout.list_rect(with_edit);
     let selected = family_list_selected(dialogs, dialog);
-    let active_id = active_profile_id_in(play_profiles, settings);
+    let active_id = active_id_in(play_profiles.profiles(), settings);
     let buttons = button_states(play_profiles, settings, selected);
     let enabled: [(u16, bool); 7] = buttons.map(|b| (b.id, b.enabled));
     let show_button = |id| buttons.iter().any(|b| b.id == id && b.visible);
@@ -375,9 +364,7 @@ pub fn render_play_profiles_page(
             .and_then(|i| play_profiles.profiles().get(i))
             .map(|p| {
                 list_detail_lines(
-                    play_profiles,
                     p,
-                    settings,
                     p.id.eq_ignore_ascii_case(active_id),
                     play_profiles.status_notice(),
                 )
@@ -386,7 +373,7 @@ pub fn render_play_profiles_page(
         PlayProfilesMode::Customize => match play_profiles.customize_tab() {
             CustomizeTab::Menus => {
                 let picked = preview_row.and_then(|i| menus.get(i).copied());
-                customize_menus_detail_lines(play_profiles, picked, settings, strings)
+                customize_menus_detail_lines(play_profiles, picked, strings)
             }
             CustomizeTab::Settings => {
                 let picked = preview_row.and_then(|i| specs.get(i).copied());
@@ -491,7 +478,7 @@ pub fn render_play_profiles_page(
             PlayProfilesMode::Customize
                 if play_profiles.customize_tab() == CustomizeTab::Menus =>
             {
-                let preview = play_profiles.editing_preview_menu_plan(settings);
+                let preview = play_profiles.editing_preview_menu_plan();
                 menus
                     .iter()
                     .enumerate()
@@ -510,18 +497,26 @@ pub fn render_play_profiles_page(
                             format!("  {raw_name}")
                         };
                         let name_w = (text_w * 3) / 4;
-                        let visible = match item {
-                            MenuRow::Group(group) => preview.shows_group(group),
-                            MenuRow::Element(element) => preview.shows(element),
+                        let (shown_count, total) = match item {
+                            MenuRow::Group(group) => {
+                                let elements = group.elements();
+                                let count = elements.iter().filter(|&&e| preview.shows(e)).count();
+                                (count, elements.len())
+                            }
+                            MenuRow::Element(element) => (usize::from(preview.shows(element)), 1),
                         };
-                        let (tag, rgb) = if visible {
+                        // A group with individual exceptions is neither fully shown
+                        // nor fully hidden. Show the actual count in its status column.
+                        let partial;
+                        let (tag, rgb) = if shown_count == total {
                             (shown_tag.as_str(), ACCENT_RGB)
-                        } else {
+                        } else if shown_count == 0 {
                             (hidden_tag.as_str(), MUTED_RGB)
+                        } else {
+                            partial = format!("{shown_count}/{total}");
+                            (partial.as_str(), HINT_RGB)
                         };
-                        let name_rgb = if item.is_group() {
-                            SHELL_TEXT_RGB_ENABLED
-                        } else if visible {
+                        let name_rgb = if item.is_group() || shown_count > 0 {
                             SHELL_TEXT_RGB_ENABLED
                         } else {
                             MUTED_RGB

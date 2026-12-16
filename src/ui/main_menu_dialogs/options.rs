@@ -974,6 +974,8 @@ impl LeftSupportPowerScale {
 /// `OptionsDialogState::shell_list`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LauncherComboId {
+    /// Switch the active Play Profile on the launcher main page.
+    Profile,
     Font,
     Zoom,
     Sidebar,
@@ -1291,9 +1293,6 @@ pub enum LauncherCheckboxId {
     /// Cheat Panel in offline Skirmish and Campaign. Default off; never
     /// admitted in online matches or replays.
     AllowCheats,
-    /// `[VERA] MenuLevel=`: show every VERA20k page, hardware control, and
-    /// power-user tool (`Full`) or keep menus retail-clean (`Simple`).
-    ShowAllVeraOptions,
     /// `[VERA] AutomationAllowed=`: allow Wasm client modules (including a
     /// player co-pilot) to send automated orders in offline Skirmish. Online
     /// rooms decide this per room (`HostRules::automation_allowed`).
@@ -1341,8 +1340,8 @@ impl Setting {
         if self == Self::Slider(LauncherTrackbarId::SidebarColumns) {
             return ("VERA:SidebarColumns", "VERA:SidebarColumnsHelp");
         }
-        if self == Self::Checkbox(LauncherCheckboxId::ShowAllVeraOptions) {
-            return ("VERA:ShowAllVeraOptions", "VERA:ShowAllVeraOptionsHelp");
+        if self == Self::List(LauncherComboId::Profile) {
+            return ("VERA:Profiles", "VERA:ProfileMenuHelp");
         }
         ROWS.iter()
             .find(|row| row.setting == self)
@@ -1725,6 +1724,8 @@ pub enum LauncherOptionsEvent {
     AudioOutputSelected(String),
     /// A language tag.
     LanguageSelected(String),
+    /// The main Options page applies this after committing its pending edits.
+    ProfileSelected(String),
     /// A player co-pilot `.wasm` file name in `Copilots/`, or empty for Off.
     CopilotSelected(String),
     /// A VERA box's new state ([`LauncherCheckboxId::publishes`]).
@@ -1902,6 +1903,26 @@ pub struct LauncherOptionsPacked {
     pub voice_volume: f32,
 }
 
+impl LauncherOptionsValues {
+    /// Compare the pending sliders and checkboxes to their projection on entry.
+    pub fn pack(&self) -> LauncherOptionsPacked {
+        use LauncherCheckboxId as C;
+        use LauncherTrackbarId as S;
+        let v = self;
+        LauncherOptionsPacked {
+            detail_level: if v[S::Detail] == 0 { 0 } else { 2 },
+            difficulty: i32::from(v[S::Difficulty]),
+            unit_action_lines: v[C::TargetLines],
+            show_hidden: v[C::ShowHidden],
+            tooltips: v[C::Tooltips],
+            scroll_rate: 6 - i32::from(v[S::Scroll]),
+            score_volume: f32::from(v[S::Score]) * 0.1,
+            sound_volume: f32::from(v[S::Sound]) * 0.1,
+            voice_volume: f32::from(v[S::Voice]) * 0.1,
+        }
+    }
+}
+
 /// gamemd-derived: the fresh launcher trackbars created by primary-proc slice
 /// `0x0055FDB0..0x0056047A` reject an out-of-range set-position request and
 /// retain constructor position zero rather than clamping it.
@@ -1966,7 +1987,9 @@ pub struct OptionsDialogState {
     category: Category,
     /// Resolved menu visibility governing Options, Pause, and Esc menus.
     menu_plan: crate::util::play_profiles::MenuPlan,
-    /// Whether any mod is installed or active (shows the Mods button in Simple).
+    /// Choices supplied by the same source as the Skirmish quick selector.
+    profile_choices: Vec<crate::ui::skirmish_shell::SkirmishProfileChoice>,
+    /// Whether any mod is installed or active (shows the Mods button in Basic).
     has_installed_mods: bool,
     pending_update_check: bool,
     /// The controls on the GUI tree: hit tests, captures, hover, the open
@@ -2041,6 +2064,7 @@ impl OptionsDialogState {
             pending_result: None,
             category: Category::ALL[0],
             menu_plan: crate::util::play_profiles::MenuPlan::full(),
+            profile_choices: Vec::new(),
             has_installed_mods: true,
             pending_update_check: false,
             shell: shell::ShellGui::default(),
@@ -2063,7 +2087,14 @@ impl OptionsDialogState {
         self.menu_plan = plan;
     }
 
-    /// Whether any mod is installed or active (used to show `Mods` in Simple mode).
+    pub fn set_profile_choices(
+        &mut self,
+        choices: Vec<crate::ui::skirmish_shell::SkirmishProfileChoice>,
+    ) {
+        self.profile_choices = choices;
+    }
+
+    /// Whether any mod is installed or active (used to show `Mods` in Basic).
     pub fn has_installed_mods(&self) -> bool {
         self.has_installed_mods
     }
@@ -2232,20 +2263,7 @@ impl OptionsDialogState {
     /// `OptionsClass__ApplyFromLauncherDialog @ 0x0055FAA0` maps the six
     /// positions and three normalized checkboxes exactly as below.
     pub fn pack(&self) -> LauncherOptionsPacked {
-        use LauncherCheckboxId as C;
-        use LauncherTrackbarId as S;
-        let v = &self.values;
-        LauncherOptionsPacked {
-            detail_level: if v[S::Detail] == 0 { 0 } else { 2 },
-            difficulty: i32::from(v[S::Difficulty]),
-            unit_action_lines: v[C::TargetLines],
-            show_hidden: v[C::ShowHidden],
-            tooltips: v[C::Tooltips],
-            scroll_rate: 6 - i32::from(v[S::Scroll]),
-            score_volume: f32::from(v[S::Score]) * 0.1,
-            sound_volume: f32::from(v[S::Sound]) * 0.1,
-            voice_volume: f32::from(v[S::Voice]) * 0.1,
-        }
+        self.values.pack()
     }
 
     /// Make this the in-game menu's dialog: give its Game Speed slider its
@@ -2429,6 +2447,14 @@ impl OptionsDialogState {
             E::AudioOutputSelected(id) => self.audio_output = id.clone(),
             E::LanguageSelected(tag) if *tag == self.language => return,
             E::LanguageSelected(tag) => self.language = tag.clone(),
+            E::ProfileSelected(id)
+                if self
+                    .profile_choices
+                    .iter()
+                    .any(|choice| choice.active && choice.id == *id) =>
+            {
+                return;
+            }
             E::CopilotSelected(file) if *file == self.copilot => return,
             E::CopilotSelected(file) => self.copilot = file.clone(),
             _ => {}
@@ -2776,10 +2802,7 @@ mod tests {
             .flat_map(|page| page.settings())
             .collect();
         let count = |kind: fn(&Setting) -> bool| placed.iter().filter(|s| kind(s)).count();
-        // Every checkbox except `ShowAllVeraOptions`, which lives exclusively on
-        // the launcher's main Options screen (`shell::launcher_pages`).
         let boxes = LauncherCheckboxId::COUNT
-            - 1
             - 2 * usize::from(!HAS_VSYNC)
             - usize::from(!HAS_HD_MAP_PREVIEWS);
         assert_eq!(count(|s| matches!(s, Setting::Checkbox(_))), boxes);

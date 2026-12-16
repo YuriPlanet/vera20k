@@ -1403,6 +1403,8 @@ pub struct ShellCaptureRequest {
     /// `--wide-main-menu`: `[VERA] WideMainMenu=yes`, which a capture cannot
     /// read from VERA.INI. Off otherwise.
     wide_main_menu: bool,
+    /// Capture the full menus without reading or changing the player's active profile.
+    advanced_profile: bool,
     /// `--skirmish-panel-map`: `[VERA] SkirmishPanelMap=yes`, likewise.
     skirmish_panel_map: bool,
     /// `--player-country`: the player's in a Start Game route, by its index,
@@ -1608,6 +1610,7 @@ where
     let mut profile_check = false;
     let mut language = None;
     let mut wide_main_menu = false;
+    let mut advanced_profile = false;
     let mut skirmish_panel_map = false;
     let mut player_country = None;
     let (mut score_side, mut score_rows) = (None, None);
@@ -1781,6 +1784,10 @@ where
                 next_utf8(&mut args, "value after --language")?,
                 "--language",
             )?,
+            "--advanced-profile" => {
+                ensure!(!advanced_profile, "duplicate --advanced-profile");
+                advanced_profile = true;
+            }
             "--wide-main-menu" => {
                 ensure!(!wide_main_menu, "duplicate --wide-main-menu");
                 wide_main_menu = true;
@@ -2298,6 +2305,7 @@ where
         live_online,
         language,
         wide_main_menu,
+        advanced_profile,
         skirmish_panel_map,
         player_country,
         score_fixture: score::ScoreFixture {
@@ -2800,6 +2808,11 @@ impl ShellCaptureSession {
     pub fn prepare_state(&mut self, host: &mut dyn ShellCaptureHost) {
         {
             let owners = host.owners_mut();
+            if self.request.advanced_profile {
+                owners
+                    .settings
+                    .set_active_profile_id(crate::util::play_profiles::ADVANCED_PROFILE_ID);
+            }
             owners.settings.apply_capture_layout(
                 self.request.wide_main_menu,
                 self.request.skirmish_panel_map,

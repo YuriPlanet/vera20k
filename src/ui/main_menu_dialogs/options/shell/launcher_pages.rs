@@ -65,6 +65,7 @@ pub(super) fn controls(
                 column(CATEGORY_BUTTONS[slot], button);
                 slot += 1;
             };
+            next_slot(Exit(Profiles));
             if plan.shows_option(OptionsControlKey::EnhancementsPage) {
                 next_slot(Link(Category::Enhancements));
             }
@@ -77,7 +78,6 @@ pub(super) fn controls(
             if plan.shows_general_page() {
                 next_slot(Link(Category::General));
             }
-            next_slot(Exit(Profiles));
             if show_mods_button(plan, has_mods) {
                 let rail = panel.right_panel;
                 let rect =
@@ -115,19 +115,28 @@ pub(super) fn controls(
         Category::LauncherMain => {
             let x = 137;
             let right = 352;
-            section(&mut row, Category::Display, 46);
-            slider(&mut row, Slider::Detail, x, 67, 181);
-            combo(&mut row, Combo::Zoom, right, 67);
-            check(&mut row, Check::FullScreen, x, 128);
+            profile_selector(&mut row, 36, 600);
+            // Give the short Display section some of the room normally taken
+            // by the hardware controls. The full page keeps its original rows.
+            let plain_display = !plan.shows_system(SystemElement::VSync)
+                && !plan.shows_system(SystemElement::LockCursor)
+                && !plan.shows_system(SystemElement::GraphicsApi)
+                && !plan.shows_option(OptionsControlKey::OriginalShape)
+                && !plan.shows_option(OptionsControlKey::RenderInterpolation);
+            let inset = if plain_display { 24 } else { 0 };
+            section(&mut row, Category::Display, 46 + inset);
+            slider(&mut row, Slider::Detail, x, 67 + inset, 181);
+            combo(&mut row, Combo::Zoom, right, 67 + inset);
+            check(&mut row, Check::FullScreen, x, 128 + inset);
             let show_language_here = plan.shows_main_page_language();
             let show_display_device =
                 HAS_VSYNC && plan.shows_system(SystemElement::DisplayDevice);
             let show_graphics_api =
                 HAS_GRAPHICS_API && plan.shows_system(SystemElement::GraphicsApi);
             if show_language_here {
-                combo(&mut row, Combo::Language, right, 125);
+                combo(&mut row, Combo::Language, right, 125 + inset);
             } else if show_display_device {
-                combo(&mut row, Combo::Display, right, 125);
+                combo(&mut row, Combo::Display, right, 125 + inset);
             }
             if show_graphics_api {
                 combo(&mut row, Combo::GraphicsApi, right, 180);
@@ -159,7 +168,10 @@ pub(super) fn controls(
                 check_with_width(&mut row, Check::RenderInterpolation, x, interp_y, 390);
             }
 
-            section(&mut row, Category::Gameplay, 243);
+            let queues = plan.shows_option(OptionsControlKey::ShiftQueue)
+                || plan.shows_option(OptionsControlKey::BuildingProductionQueue);
+            let game_y = if plain_display && !queues { 225 } else { 243 };
+            section(&mut row, Category::Gameplay, game_y);
             let mut gameplay_extra_y = 271;
             if plan.shows_option(OptionsControlKey::ShiftQueue) {
                 check(&mut row, Check::ShiftQueue, x, gameplay_extra_y);
@@ -168,14 +180,19 @@ pub(super) fn controls(
             if plan.shows_option(OptionsControlKey::BuildingProductionQueue) {
                 check(&mut row, Check::BuildingProductionQueue, x, gameplay_extra_y);
             }
-            slider(&mut row, Slider::Difficulty, right, 266, 181);
+            slider(
+                &mut row,
+                Slider::Difficulty,
+                if queues { right } else { x },
+                game_y + 23,
+                181,
+            );
 
             section(&mut row, Category::Interface, 324);
             check(&mut row, Check::Tooltips, x, 356);
             check(&mut row, Check::TargetLines, x, 380);
             check(&mut row, Check::ShowHidden, x, 404);
             slider(&mut row, Slider::Scroll, right, 357, 181);
-            check_with_width(&mut row, Check::ShowAllVeraOptions, right, 404, 240);
 
             section(&mut row, Category::Audio, 440);
             // VERA's Output Device list stands above the volumes when shown,
@@ -410,6 +427,7 @@ impl WideColumns {
     /// The main page's controls, each once, as the 4:3 page has them.
     fn main(&self, plan: MenuPlan, row: &mut impl FnMut(Control, RectPx)) {
         let [display, game, audio] = self.0;
+        profile_selector(row, display, audio + WIDE_COLUMN_W);
         let y = wide_heading(row, Category::Display, display, WIDE_TOP);
         slider(row, Slider::Detail, display, y, 181);
         let lists = [
@@ -445,18 +463,10 @@ impl WideColumns {
             plan.shows_option(OptionsControlKey::BuildingProductionQueue)
                 .then_some(Check::BuildingProductionQueue),
         ];
-        wide_boxes(row, boxes.into_iter().flatten(), game, y + WIDE_ROW_H);
-        // Pin Interface to its Full-mode vertical slot so toggling `Show all VERA options`
-        // never shifts the checkbox under the player's cursor.
-        let interface_y = y + WIDE_ROW_H + WIDE_BOX_GAP + 2 * WIDE_BOX_H + WIDE_SECTION_GAP;
-        let y = wide_heading(row, Category::Interface, game, interface_y);
+        let end = wide_boxes(row, boxes.into_iter().flatten(), game, y + WIDE_ROW_H);
+        let y = wide_heading(row, Category::Interface, game, end + WIDE_SECTION_GAP);
         slider(row, Slider::Scroll, game, y, 181);
-        let boxes = [
-            Check::Tooltips,
-            Check::TargetLines,
-            Check::ShowHidden,
-            Check::ShowAllVeraOptions,
-        ];
+        let boxes = [Check::Tooltips, Check::TargetLines, Check::ShowHidden];
         wide_boxes(row, boxes, game, y + WIDE_ROW_H);
 
         let mut y = wide_heading(row, Category::Audio, audio, WIDE_TOP);
@@ -520,6 +530,20 @@ fn check_with_width(row: &mut impl FnMut(Control, RectPx), id: Check, x: i32, y:
     row(
         Control::Setting(Setting::Checkbox(id)),
         RectPx::new(x + 7, y, width, 17),
+    );
+}
+
+/// The active profile governs the whole page. Keep it above every section.
+fn profile_selector(row: &mut impl FnMut(Control, RectPx), x: i32, right: i32) {
+    const WIDTH: i32 = 207;
+    let description = x + WIDTH + 14;
+    row(
+        Control::Setting(Setting::List(Combo::Profile)),
+        RectPx::new(x, 13, WIDTH, COMBO_FACE_H),
+    );
+    row(
+        Control::Label(PageLabel::ProfileDescription),
+        RectPx::new(description, 13, right - description, COMBO_FACE_H),
     );
 }
 

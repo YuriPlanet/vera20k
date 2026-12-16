@@ -1054,14 +1054,9 @@ mod tests {
                 "rows={rows}: Short Game {} overlaps row {rows} bottom",
                 short_game.y
             );
-            assert!(profile.y >= team.y + team.h, "rows={rows}");
-            assert!(profile.y >= seat.y + seat.h, "rows={rows}");
-            assert!(
-                profile.y + profile.h <= LOWER_STRIP_TOP_800X600,
-                "rows={rows}: profile bottom {} exceeds lower strip top {}",
-                profile.y + profile.h,
-                LOWER_STRIP_TOP_800X600
-            );
+            assert!(team.y >= profile.y + profile.h, "rows={rows}");
+            assert_eq!(team.y, seat.y, "rows={rows}");
+            assert!(team.y + team.h <= LOWER_STRIP_TOP_800X600, "rows={rows}");
         }
         let small = crate::ui::skirmish_shell::layout::compute_layout(640, 480);
         let small_profile = small.statics.get(PROFILE_MENU).unwrap();
@@ -1071,8 +1066,8 @@ mod tests {
         let seat = wide.statics.get(SEAT_MENU).unwrap();
         let profile = wide.statics.get(PROFILE_MENU).unwrap();
         assert_eq!(profile.x, seat.x);
-        assert!(profile.y >= seat.y + seat.h);
-        assert!(profile.y + profile.h <= wide.status_help.y);
+        assert!(seat.y >= profile.y + profile.h);
+        assert!(seat.y + seat.h <= wide.status_help.y);
 
         let panel_map =
             crate::ui::skirmish_shell::layout::compute_wide_panel_map_layout(1920, 1080, 13)
@@ -1278,7 +1273,7 @@ mod tests {
         let layout = crate::ui::skirmish_shell::layout::compute_layout(800, 600);
         let wide = crate::ui::skirmish_shell::layout::compute_wide_layout(1920, 1080).unwrap();
 
-        // Simple hides Game Options, Setups, Switch Layout, the 3 bottom dropdowns,
+        // Basic hides Game Options, Setups, Switch Layout, team and seat menus,
         // and row numbers when the map does not scroll past 8 rows.
         for id in [
             0x7101,
@@ -1286,7 +1281,6 @@ mod tests {
             super::super::layout::LAYOUT_SWITCH,
             TEAM_MENU,
             SEAT_MENU,
-            PROFILE_MENU,
             COPILOT_MENU,
             ROW_NUMBER,
         ] {
@@ -1309,17 +1303,33 @@ mod tests {
         );
         assert_eq!(state.visible_top_button_count(false), 3);
 
-        // Pinning only ProfileMenu tucks it into TEAM_MENU's upper-left slot.
-        state.set_menu_plan(
-            MenuPlan::simple().with_element(UiElement::Lobby(LobbyElement::ProfileMenu)),
-        );
-        assert_eq!(rect(&state, &layout, &[], TEAM_MENU), None);
-        assert_eq!(
-            rect(&state, &layout, &[], PROFILE_MENU),
-            layout.statics.get(TEAM_MENU)
-        );
+        // Both profiles and custom layouts keep the switcher anchored, including on long maps.
+        let small = crate::ui::skirmish_shell::layout::compute_layout(640, 480);
+        let long = crate::ui::skirmish_shell::layout::compute_layout_for_rows(800, 600, 13);
+        let panel =
+            crate::ui::skirmish_shell::layout::compute_wide_panel_map_layout(1920, 1080, 13)
+                .unwrap();
+        for page in [&small, &layout, &long, &wide, &panel] {
+            for plan in [
+                MenuPlan::simple(),
+                MenuPlan::full(),
+                MenuPlan::simple().with_element(UiElement::Lobby(LobbyElement::SeatMenu)),
+            ] {
+                state.set_menu_plan(plan);
+                let profile = rect(&state, page, &[], PROFILE_MENU).expect("profile");
+                assert_eq!(Some(profile), page.statics.get(PROFILE_MENU));
+                assert!(profile.y + profile.h <= page.status_help.y);
+                for id in [TEAM_MENU, SEAT_MENU] {
+                    if let Some(tool) = rect(&state, page, &[], id) {
+                        assert!(tool.y >= profile.y + profile.h);
+                        assert!(tool.y + tool.h <= page.status_help.y);
+                    }
+                }
+            }
+        }
+        state.set_menu_plan(MenuPlan::simple());
 
-        // Scrolling map (>8 starts) reveals row numbers even on Simple.
+        // Scrolling maps show row numbers even in Basic.
         let big_map = MapMenuEntry {
             file_name: "big16.yrm".to_owned(),
             display_name: "Big 16".to_owned(),
@@ -1342,7 +1352,7 @@ mod tests {
 
     #[test]
     fn copilot_menu_fits_shows_in_simple_and_full_when_installed_and_emits_picks() {
-        use crate::util::play_profiles::{LobbyElement, MenuPlan, UiElement};
+        use crate::util::play_profiles::MenuPlan;
 
         const LOWER_STRIP_TOP_800X600: i32 = 600 - 32;
         for rows in [8usize, 13usize] {
@@ -1352,7 +1362,7 @@ mod tests {
             let copilot = layout.statics.get(COPILOT_MENU).unwrap();
             assert_eq!(copilot.x, seat.x, "rows={rows}");
             assert_eq!(copilot.y, profile.y, "rows={rows}");
-            assert!(copilot.y >= seat.y + seat.h, "rows={rows}");
+            assert!(seat.y >= copilot.y + copilot.h, "rows={rows}");
             assert!(copilot.y + copilot.h <= LOWER_STRIP_TOP_800X600, "rows={rows}");
         }
         let small = crate::ui::skirmish_shell::layout::compute_layout(640, 480);
@@ -1378,11 +1388,11 @@ mod tests {
 
         let mut state = SkirmishShellState::default();
         let layout = crate::ui::skirmish_shell::layout::compute_layout(800, 600);
-        // Empty Copilots folder hides the menu in both Full and Simple modes.
+        // Both profiles hide the menu if there are no co-pilots.
         assert_eq!(rect(&state, &layout, &[], COPILOT_MENU), None);
         assert_eq!(rect(&state, &wide, &[], COPILOT_MENU), None);
 
-        // Installing a co-pilot shows it in Full mode at COPILOT_MENU.
+        // Advanced keeps the co-pilot menu at its authored position.
         state.set_copilots(vec!["autoplay_copilot.wasm".into()], String::new());
         assert_eq!(
             rect(&state, &layout, &[], COPILOT_MENU),
@@ -1393,36 +1403,21 @@ mod tests {
             wide.statics.get(COPILOT_MENU)
         );
 
-        // In Simple mode with no other menus visible, it packs cleanly into TEAM_MENU.
+        // In Basic, Profile and Co-pilot occupy the first two slots.
         state.set_menu_plan(MenuPlan::simple());
+        for page in [&layout, &wide] {
+            assert_eq!(
+                rect(&state, page, &[], PROFILE_MENU),
+                page.statics.get(PROFILE_MENU)
+            );
+        }
         assert_eq!(
             rect(&state, &layout, &[], COPILOT_MENU),
-            layout.statics.get(TEAM_MENU)
+            layout.statics.get(COPILOT_MENU)
         );
         assert_eq!(
             rect(&state, &wide, &[], COPILOT_MENU),
             wide.statics.get(TEAM_MENU)
-        );
-
-        // With ProfileMenu pinned in Simple mode, Profile takes TEAM_MENU and Co-pilot takes SEAT_MENU.
-        state.set_menu_plan(
-            MenuPlan::simple().with_element(UiElement::Lobby(LobbyElement::ProfileMenu)),
-        );
-        assert_eq!(
-            rect(&state, &layout, &[], PROFILE_MENU),
-            layout.statics.get(TEAM_MENU)
-        );
-        assert_eq!(
-            rect(&state, &layout, &[], COPILOT_MENU),
-            layout.statics.get(SEAT_MENU)
-        );
-        assert_eq!(
-            rect(&state, &wide, &[], PROFILE_MENU),
-            wide.statics.get(TEAM_MENU)
-        );
-        assert_eq!(
-            rect(&state, &wide, &[], COPILOT_MENU),
-            wide.statics.get(SEAT_MENU)
         );
 
         // Picking an entry from the dropdown emits MenuPick::Copilot(0).

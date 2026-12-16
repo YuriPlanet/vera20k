@@ -39,31 +39,13 @@ use crate::ui::shell::in_game_options_state::OPTIONS_DETAIL_MAX;
 use crate::ui::skirmish_shell::SkirmishShellState;
 use crate::util::config::GameConfig;
 use crate::util::play_profiles::{
-    DEFAULT_PROFILE_ID, MAX_NAME_CHARS, PlayProfile, ProfileError, SettingSpec,
-    cycle_setting_value, cycle_setting_value_backward, is_reserved_id, sanitize_line, save_profile,
-    unique_copy_name, unique_custom_id,
+    ADVANCED_PROFILE_ID, DEFAULT_PROFILE_ID, MAX_NAME_CHARS, PlayProfile, ProfileError,
+    SettingSpec, cycle_setting_value, cycle_setting_value_backward, is_reserved_id, sanitize_line,
+    save_profile, unique_copy_name, unique_custom_id,
 };
 
 /// Whether clipboard import/export is available on this target.
 const CLIPBOARD_SUPPORTED: bool = cfg!(not(any(target_arch = "wasm32", target_os = "android")));
-
-/// Effective active profile id among the currently loaded profile list
-/// (falls back to `"default"` if `VERA.INI` names a deleted custom profile).
-pub fn active_profile_id_in<'a>(
-    play_profiles: &'a PlayProfiles,
-    settings: &'a RetailOptionsProfile,
-) -> &'a str {
-    let wanted = settings.active_profile_id();
-    if play_profiles
-        .profiles()
-        .iter()
-        .any(|p| p.id.eq_ignore_ascii_case(wanted))
-    {
-        wanted
-    } else {
-        DEFAULT_PROFILE_ID
-    }
-}
 
 /// Host transition requested when leaving the Play Profiles page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -121,7 +103,7 @@ pub fn open_play_profiles_page(
         ShellRoute::PlayProfiles,
         play_profiles_shell::DIALOG,
     );
-    let active_id = active_profile_id_in(play_profiles, settings);
+    let active_id = persist::active_id_in(play_profiles.profiles(), settings);
     let active = play_profiles
         .profiles()
         .iter()
@@ -194,9 +176,9 @@ pub fn finish_play_profiles_action(
     }
 }
 
-/// Switch the active Play Profile live from the Skirmish setup Profile dropdown.
+/// Shared by the profile list and both quick selectors. Return a localized notice.
 #[allow(clippy::too_many_arguments)]
-pub fn switch_profile_by_id_from_skirmish(
+pub fn switch_profile_by_id(
     platform: &mut PlatformState,
     config: &crate::app::config::Config,
     renderer: &mut RendererState,
@@ -210,68 +192,47 @@ pub fn switch_profile_by_id_from_skirmish(
     process_assets: &mut ProcessAssets,
     settings: &mut RetailOptionsProfile,
     target_id: &str,
-) {
+) -> Result<Option<String>, String> {
     let settings_dir = settings_dir_of(config.game_config());
     let mod_ctx = config.active_mod_profile();
-    let profiles =
-        persist::list_profiles_with_live(settings_dir, mod_ctx, settings, skirmish_shell.session());
-    let Some(target) = profiles
+    let Some(target) = persist::available_profiles(settings_dir, mod_ctx, settings)
         .into_iter()
         .find(|p| p.id.eq_ignore_ascii_case(target_id))
     else {
-        return;
+        return Ok(None);
     };
-    let active_id = persist::resolved_active_profile_id(settings_dir, mod_ctx, settings);
-    if target.id.eq_ignore_ascii_case(&active_id) {
-        return;
+    if target.id.eq_ignore_ascii_case(settings.active_profile_id()) {
+        return Ok(None);
     }
     let mut session = *skirmish_shell.session();
-    let result = match settings_dir {
-        Some(dir) => {
-            persist::switch_active_profile(dir, mod_ctx, &target, settings, &mut session)
-        }
-        None => {
-            persist::apply_portable_settings(&target, settings, &mut session);
-            settings.set_active_profile_id(&target.id);
-            Ok(())
-        }
-    };
-    match result {
-        Ok(()) => {
-            apply_live_side_effects(
-                platform,
-                renderer,
-                shell_art,
-                shell_layout,
-                skirmish_shell,
-                multiplayer_shell_runtime,
-                match_presentation,
-                play_profiles,
-                dialogs,
-                process_assets,
-                settings,
-                session,
-            );
-            persist::refresh_skirmish_profile_choices(
-                settings_dir,
-                mod_ctx,
-                skirmish_shell,
-                settings,
-            );
-            let display_name = persist::localized_profile_name(&target);
-            let notice = tr_fill("VERA:ProfileNoticeActivated", &[("name", &display_name)]);
-            skirmish_shell
-                .statics_mut()
-                .hover(&notice, crate::util::time::Instant::now());
-        }
-        Err(error) => {
-            let notice = tr_fill("VERA:ProfileSaveFailed", &[("error", &error.to_string())]);
-            skirmish_shell
-                .statics_mut()
-                .hover(&notice, crate::util::time::Instant::now());
-        }
+    if let Some(dir) = settings_dir {
+        persist::switch_active_profile(dir, mod_ctx, &target, settings, &mut session)
+            .map_err(|error| tr_fill("VERA:ProfileSaveFailed", &[("error", &error.to_string())]))?;
+    } else {
+        persist::apply_portable_settings(&target, settings, &mut session);
+        settings.set_active_profile_id(&target.id);
     }
+    apply_live_side_effects(
+        platform,
+        renderer,
+        shell_art,
+        shell_layout,
+        skirmish_shell,
+        multiplayer_shell_runtime,
+        match_presentation,
+        play_profiles,
+        dialogs,
+        process_assets,
+        settings,
+        session,
+    );
+    persist::refresh_skirmish_profile_choices(settings_dir, mod_ctx, skirmish_shell, settings);
+    let name = persist::localized_profile_name(&target);
     platform.window.request_redraw();
+    Ok(Some(tr_fill(
+        "VERA:ProfileNoticeActivated",
+        &[("name", &name)],
+    )))
 }
 
 /// Refresh profile files from disk when the window regains focus in List mode.
@@ -392,7 +353,7 @@ pub fn button_states(
     use play_profiles_shell::*;
     match play_profiles.mode() {
         PlayProfilesMode::List => {
-            let active_id = active_profile_id_in(play_profiles, settings);
+            let active_id = persist::active_id_in(play_profiles.profiles(), settings);
             let picked = selected.and_then(|i| play_profiles.profiles().get(i));
             let can_use = picked.is_some_and(|p| !p.id.eq_ignore_ascii_case(active_id));
             let has_picked = picked.is_some();
@@ -747,11 +708,13 @@ fn apply_live_side_effects(
     settings: &RetailOptionsProfile,
     session: crate::skirmish_launch::SessionOptions,
 ) {
-    skirmish_shell.set_session(session);
-    if !session.bases {
-        skirmish_shell.set_short_game(false);
+    if *skirmish_shell.session() != session {
+        skirmish_shell.set_session(session);
+        if !session.bases {
+            skirmish_shell.set_short_game(false);
+        }
+        multiplayer_shell_runtime.sync_skirmish_session_options(session);
     }
-    multiplayer_shell_runtime.sync_skirmish_session_options(session);
     persist::sync_process_assets_from_options(settings, process_assets);
 
     // Sync presentation projections that are seeded once at startup rather than re-read per match.
@@ -1413,7 +1376,8 @@ fn dispatch_button(
                 }
                 BTN_CUSTOMIZE => {
                     if let Some(row) = selected {
-                        let active_id = active_profile_id_in(play_profiles, settings).to_owned();
+                        let active_id =
+                            persist::active_id_in(play_profiles.profiles(), settings).to_owned();
                         let is_active = play_profiles
                             .profiles()
                             .get(row)
@@ -1585,62 +1549,44 @@ fn activate_selected(
     settings: &mut RetailOptionsProfile,
     row: usize,
 ) -> bool {
-    let Some(target) = play_profiles.profiles().get(row).cloned() else {
+    let Some(target) = play_profiles.profiles().get(row) else {
         return false;
     };
-    let active_id = active_profile_id_in(play_profiles, settings);
-    if target.id.eq_ignore_ascii_case(active_id) {
+    if target
+        .id
+        .eq_ignore_ascii_case(persist::active_id_in(play_profiles.profiles(), settings))
+    {
         return false;
     }
-    let mut session = *skirmish_shell.session();
-    let result = match settings_dir_of(config.game_config()) {
-        Some(dir) => persist::switch_active_profile(
-            dir,
-            config.active_mod_profile(),
-            &target,
-            settings,
-            &mut session,
-        ),
-        None => {
-            persist::apply_portable_settings(&target, settings, &mut session);
-            settings.set_active_profile_id(&target.id);
-            Ok(())
-        }
-    };
+    let result = switch_profile_by_id(
+        platform,
+        config,
+        renderer,
+        shell_art,
+        shell_layout,
+        skirmish_shell,
+        multiplayer_shell_runtime,
+        match_presentation,
+        play_profiles,
+        dialogs,
+        process_assets,
+        settings,
+        &target.id,
+    );
     match result {
-        Ok(()) => {
-            apply_live_side_effects(
-                platform,
-                renderer,
-                shell_art,
-                shell_layout,
-                skirmish_shell,
-                multiplayer_shell_runtime,
-                match_presentation,
-                play_profiles,
-                dialogs,
-                process_assets,
-                settings,
-                session,
-            );
+        Ok(Some(notice)) => {
             play_profiles.reload(
                 settings_dir_of(config.game_config()),
                 config.active_mod_profile(),
                 settings,
                 skirmish_shell.session(),
             );
-            let display_name = persist::localized_profile_name(&target);
-            play_profiles.set_status_notice(Some(tr_fill(
-                "VERA:ProfileNoticeActivated",
-                &[("name", &display_name)],
-            )));
+            play_profiles.set_status_notice(Some(notice));
             true
         }
-        Err(error) => {
-            play_profiles.set_status_notice(Some(tr_fill(
-                "VERA:ProfileSaveFailed",
-                &[("error", &error.to_string())],
-            )));
+        Ok(None) => false,
+        Err(notice) => {
+            play_profiles.set_status_notice(Some(notice));
             false
         }
     }
@@ -1660,9 +1606,9 @@ fn copy_selected(
     let Some(dir) = settings_dir_of(config.game_config()) else {
         return;
     };
-    let active_id = active_profile_id_in(play_profiles, settings);
-    let source_is_active_default = source.id.eq_ignore_ascii_case(DEFAULT_PROFILE_ID)
-        && active_id.eq_ignore_ascii_case(DEFAULT_PROFILE_ID);
+    let active_id = persist::active_id_in(play_profiles.profiles(), settings);
+    let snapshot_live = source.id.eq_ignore_ascii_case(active_id)
+        && matches!(active_id, DEFAULT_PROFILE_ID | ADVANCED_PROFILE_ID);
     let new_name = unique_copy_name(
         play_profiles.profiles().iter().map(|p| p.name.as_str()),
         &source.name,
@@ -1670,7 +1616,7 @@ fn copy_selected(
     );
     let new_id = unique_custom_id(dir, &new_name);
     let mut copy = source.duplicate_as(&new_name, new_id.clone());
-    if source_is_active_default {
+    if snapshot_live {
         persist::snapshot_live_overrides_into_copy(&mut copy, settings, skirmish_shell.session());
     }
     match save_profile(dir, &copy) {
@@ -2326,8 +2272,7 @@ fn toggle_selected_menu_row(
     let Some(&picked) = rows.get(row) else {
         return false;
     };
-    let base_plan = play_profiles.editing_base_menu_plan(settings);
-    let preview_plan = play_profiles.editing_preview_menu_plan(settings);
+    let preview_plan = play_profiles.editing_preview_menu_plan();
     let Some(editing) = play_profiles.editing_mut() else {
         return false;
     };
@@ -2335,15 +2280,11 @@ fn toggle_selected_menu_row(
     match picked {
         MenuRow::Group(group) => {
             let now_visible = !preview_plan.shows_group(group);
-            editing
-                .visible
-                .set_group_visible(group, base_plan, now_visible);
+            editing.visible.set_group_visible(group, now_visible);
         }
         MenuRow::Element(element) => {
             let now_visible = !preview_plan.shows(element);
-            editing
-                .visible
-                .set_element_visible(element, base_plan, now_visible);
+            editing.visible.set_element_visible(element, now_visible);
         }
     }
     let committed = commit_editing_change(
