@@ -1640,6 +1640,7 @@ pub(crate) fn spawn_anim_at_world_with_constructor(
         bounce: None,
         flaming_guy: None,
         owner_house: None,
+        kratos_visibility: 0,
         attached_bullet: None,
         owner_terrain: None,
         kratos_damage_timer: CdTimer::default(),

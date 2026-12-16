@@ -7,8 +7,7 @@ use crate::sim::projectile::ProjectileCoord;
 use crate::sim::world::{FrameEffects, Simulation};
 
 fn rules_with(wh_ini: &str, extra: &str) -> RuleSet {
-    let mut rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
-        &format!(
+    let mut rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(&format!(
         "[Countries]\n0=Americans\n1=Russians\n2=Civilian\n\
          [Sides]\n0=Americans\n1=Russians\n2=Civilian\n\
          [Americans]\nSide=Americans\n[Russians]\nSide=Russians\n[Civilian]\nSide=Civilian\n\
@@ -1478,6 +1477,89 @@ fn animation_idle_remove_in_cloak_hides_and_respawns() {
         1,
         "uncloaking recreates the idle animation"
     );
+}
+
+#[test]
+fn animation_translucent_in_cloak_fades_and_restores_idle_anim() {
+    let (mut sim, rules, _firer, target) = scene(
+        "",
+        "[CloakFade]\nDuration=-1\nAnim.Idle.Type=BOOM\nAnim.Idle.RemoveInCloak=no\nAnim.Idle.TranslucentInCloak=yes\n",
+    );
+    sim.kratos_ae_attach_one(
+        target,
+        "CloakFade",
+        crate::sim::kratos_attach_effect::KratosAeAttachContext::default(),
+        &rules,
+    );
+    sim.update_kratos_attach_effects(target, &rules, &mut FrameEffects::empty());
+    let anim_id = *sim
+        .anims()
+        .find_map(|(id, _)| Some(id))
+        .expect("idle animation spawned");
+    assert!(
+        !sim.substrate
+            .anims
+            .get(anim_id)
+            .unwrap()
+            .draw_runtime()
+            .kratos_translucent
+    );
+    sim.substrate.install_cloak_state(target, 10, true);
+    sim.update_kratos_attach_effects(target, &rules, &mut FrameEffects::empty());
+    assert!(
+        sim.substrate
+            .anims
+            .get(anim_id)
+            .unwrap()
+            .draw_runtime()
+            .kratos_translucent,
+        "cloaking with RemoveInCloak=no turns the idle anim translucent"
+    );
+    sim.substrate.remove_cloak(target);
+    sim.update_kratos_attach_effects(target, &rules, &mut FrameEffects::empty());
+    assert!(
+        !sim.substrate
+            .anims
+            .get(anim_id)
+            .unwrap()
+            .draw_runtime()
+            .kratos_translucent,
+        "uncloaking restores opacity"
+    );
+}
+
+#[test]
+fn animation_visibility_limits_idle_anim_to_relation() {
+    let (mut sim, rules, firer, target) = scene(
+        "",
+        "[OwnerOnly]\nDuration=-1\nAnim.Idle.Type=BOOM\nAnim.Idle.Visibility=OWNER\n",
+    );
+    sim.kratos_ae_attach_one(
+        target,
+        "OwnerOnly",
+        crate::sim::kratos_attach_effect::KratosAeAttachContext::default(),
+        &rules,
+    );
+    sim.update_kratos_attach_effects(target, &rules, &mut FrameEffects::empty());
+    let (owner_house, enemy_house) = (
+        sim.entities().get(target).unwrap().owner(),
+        sim.entities().get(firer).unwrap().owner(),
+    );
+    assert_ne!(owner_house, enemy_house);
+    let (_, anim) = sim.anims().next().expect("idle animation spawned");
+    assert_eq!(anim.kratos_visibility(), 1);
+    assert!(crate::sim::anim_class::anim_kratos_visible_to(
+        anim,
+        Some(owner_house),
+        sim.interner(),
+        sim.house_alliances(),
+    ));
+    assert!(!crate::sim::anim_class::anim_kratos_visible_to(
+        anim,
+        Some(enemy_house),
+        sim.interner(),
+        sim.house_alliances(),
+    ));
 }
 
 #[test]

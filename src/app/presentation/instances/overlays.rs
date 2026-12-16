@@ -756,6 +756,14 @@ pub(crate) fn build_display_effect_instances_with_stats(
             }
             _ => (tint, palette_light),
         };
+        if !crate::sim::anim_class::anim_kratos_visible_to(
+            anim,
+            local_owner,
+            sim.interner(),
+            sim.house_alliances(),
+        ) {
+            continue;
+        }
         let Some(flags) = anim_instance_flags(
             config,
             anim.draw_flags(),
@@ -926,7 +934,7 @@ pub(super) fn anim_instance_flags(
     let result = crate::sim::anim_class::anim_translucency_selection(
         crate::sim::anim_class::AnimTranslucencyInput {
             base_flags,
-            forced_translucent: draw_runtime.forced_translucent,
+            forced_translucent: draw_runtime.forced_translucent || draw_runtime.kratos_translucent,
             double_thick: config.is_some_and(|value| value.double_thick),
             translucency_detail_level: config.map_or(0, |value| value.translucency_detail_level),
             // Draw-time detail is presentation state and does not enter simulation.

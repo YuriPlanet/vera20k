@@ -138,6 +138,10 @@ pub struct AnimObject {
     /// form adds the same constant back on every read.
     #[serde(default)]
     pub(super) owner_terrain: Option<u64>,
+    /// Kratos `Anim.X.Visibility=`: relation bitmask (`OWNER=1`, `ALLIES=2`,
+    /// `ENEMIES=4`); `0`/`7` means every viewer can see the anim.
+    #[serde(default)]
+    pub(super) kratos_visibility: u8,
     /// Kratos `AnimStatus`: the anim damage cooldown timer
     /// (`_damageDelayTimer`) and whether its one-time initial start happened.
     #[serde(default)]
@@ -201,6 +205,20 @@ impl AnimObject {
         }
         self.draw_runtime.hidden
     }
+
+    pub fn kratos_visibility(&self) -> u8 {
+        self.kratos_visibility
+    }
+
+    pub(crate) fn set_kratos_style(&mut self, visibility: u8, translucent: bool) {
+        self.kratos_visibility = visibility;
+        self.draw_runtime.kratos_translucent = translucent;
+    }
+
+    pub(crate) fn set_kratos_translucent(&mut self, translucent: bool) {
+        self.draw_runtime.kratos_translucent = translucent;
+    }
+
     #[cfg(any(test, feature = "test-support"))]
     pub fn draw_runtime_mut_for_test(&mut self) -> &mut AnimDrawRuntime {
         &mut self.draw_runtime
@@ -569,6 +587,7 @@ impl AnimObject {
             bounce: None,
             flaming_guy: None,
             owner_house: None,
+            kratos_visibility: 0,
             attached_bullet: None,
             owner_terrain: None,
             kratos_damage_timer: CdTimer::default(),
@@ -723,6 +742,32 @@ impl AnimObject {
             tracking.hash(hasher);
         }
     }
+}
+
+/// Kratos `AnimationEffect` `Visibility`: relation bitmask against the local
+/// viewer (`OWNER=1`, `ALLIES=2`, `ENEMIES=4`). An empty mask or an anim
+/// without an owning house stays visible everywhere.
+pub fn anim_kratos_visible_to(
+    anim: &AnimObject,
+    viewer: Option<InternedId>,
+    interner: &crate::sim::intern::StringInterner,
+    alliances: &crate::sim::house_diplomacy::HouseAlliances,
+) -> bool {
+    let mask = anim.kratos_visibility;
+    if mask == 0 || mask == 7 {
+        return true;
+    }
+    let (Some(owner), Some(viewer)) = (anim.owner_house, viewer) else {
+        return true;
+    };
+    let relation = if owner == viewer {
+        1
+    } else if alliances.is_allied(interner, owner, viewer) {
+        2
+    } else {
+        4
+    };
+    mask & relation != 0
 }
 
 impl std::hash::Hash for AnimObject {

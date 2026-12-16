@@ -395,15 +395,30 @@ fn read_dir16(raw: &str) -> Option<i32> {
 }
 
 /// `AnimationEntity` (`AnimationData.h:13..65`): one animation slot.
-#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct KratosAeAnimationSlot {
     pub enabled: bool,
     pub type_name: String,
     pub offset: KratosAeOffset,
     pub remove_in_cloak: bool,
     pub translucent_in_cloak: bool,
-    /// `Relation` (`RelationData.h`): 0=All, 1=Master, 2=Stand.
+    /// `Relation` (`RelationData.h`): bitmask `OWNER=1`, `ALLIES=2`,
+    /// `ENEMIES=4`; `7`/`0` (NONE) means every viewer sees the anim.
     pub visibility: u8,
+}
+
+impl Default for KratosAeAnimationSlot {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            type_name: String::new(),
+            offset: KratosAeOffset::default(),
+            // Upstream `AnimEntity::RemoveInCloak` defaults true.
+            remove_in_cloak: true,
+            translucent_in_cloak: false,
+            visibility: 7,
+        }
+    }
 }
 
 impl KratosAeAnimationSlot {
@@ -438,13 +453,12 @@ impl KratosAeAnimationSlot {
 }
 
 fn read_relation(raw: &str) -> Option<u8> {
-    Some(match raw.trim().chars().next()?.to_ascii_uppercase() {
-        'A' => 0,
-        'M' => 1,
-        'S' => 2,
-        '0' => 0,
-        '1' => 1,
-        '2' => 2,
+    Some(match raw.trim().to_ascii_uppercase().as_str() {
+        "NONE" | "N" | "ALL" | "A" | "0" => 7,
+        "OWNER" | "O" | "1" => 1,
+        "ALLIES" | "ALLY" => 2,
+        "TEAM" | "T" | "3" => 3,
+        "ENEMIES" | "ENEMY" | "E" | "2" => 4,
         _ => return None,
     })
 }
@@ -4097,8 +4111,10 @@ impl KratosAeAutoWeapon {
             elite_enabled,
             elite_weapon_index,
             elite_weapon_types: elite_types,
-            elite_random_types_num: section
-                .read_int(&format!("{elite_title}RandomTypesNum"), self.elite_random_types_num),
+            elite_random_types_num: section.read_int(
+                &format!("{elite_title}RandomTypesNum"),
+                self.elite_random_types_num,
+            ),
             elite_random_weights: section
                 .read_int_list(&format!("{elite_title}RandomWeights"))
                 .unwrap_or_else(|| self.elite_random_weights.clone()),

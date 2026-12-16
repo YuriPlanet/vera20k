@@ -993,9 +993,15 @@ pub(crate) enum KratosAeAnimActionKind {
         coord: DriveCoord,
         slot: usize,
         type_index: usize,
+        visibility: u8,
+        translucent: bool,
     },
     Kill {
         anim_id: u64,
+    },
+    SetTranslucent {
+        anim_id: u64,
+        translucent: bool,
     },
 }
 
@@ -1628,7 +1634,10 @@ pub(crate) fn update_entity(
             if effect.animation.enabled() {
                 let idle_remove_in_cloak =
                     effect.animation.idle.enabled && effect.animation.idle.remove_in_cloak;
-                if idle_remove_in_cloak {
+                let idle_translucent_in_cloak = effect.animation.idle.enabled
+                    && effect.animation.idle.translucent_in_cloak
+                    && !idle_remove_in_cloak;
+                if idle_remove_in_cloak || idle_translucent_in_cloak {
                     state.instances[idx]
                         .counters
                         .insert("anim:owner_cloak".to_owned(), i32::from(host_cloaked));
@@ -1656,6 +1665,10 @@ pub(crate) fn update_entity(
                                     coord,
                                     slot,
                                     type_index: state.instances[idx].type_index,
+                                    visibility: if slot == 0 { anim_slot.visibility } else { 7 },
+                                    translucent: slot == 0
+                                        && idle_translucent_in_cloak
+                                        && host_cloaked,
                                 },
                             });
                         }
@@ -1741,11 +1754,12 @@ pub(crate) fn update_entity(
         // kills the idle animation with `RemoveInCloak`, or recreates it when
         // the host becomes visible again.
         let idle_anim = &effect.animation.idle;
+        let idle_translucent_in_cloak =
+            idle_anim.enabled && idle_anim.translucent_in_cloak && !idle_anim.remove_in_cloak;
         if !state.instances[idx].ended
             && (state.instances[idx].hold || state.instances[idx].remaining > 1)
             && effect.animation.enabled()
-            && idle_anim.enabled
-            && idle_anim.remove_in_cloak
+            && (idle_anim.remove_in_cloak || idle_translucent_in_cloak)
         {
             let was_cloaked = state.instances[idx]
                 .counters
@@ -1758,10 +1772,34 @@ pub(crate) fn update_entity(
                     .counters
                     .insert("anim:owner_cloak".to_owned(), i32::from(host_cloaked));
                 if host_cloaked {
-                    if let Some(anim_id) = state.instances[idx].anims[0].take() {
+                    if idle_anim.remove_in_cloak {
+                        if let Some(anim_id) = state.instances[idx].anims[0].take() {
+                            actions.animation.push(KratosAeAnimAction {
+                                host: id,
+                                kind: KratosAeAnimActionKind::Kill { anim_id },
+                            });
+                        }
+                    } else if idle_translucent_in_cloak
+                        && let Some(anim_id) = state.instances[idx].anims[0]
+                    {
                         actions.animation.push(KratosAeAnimAction {
                             host: id,
-                            kind: KratosAeAnimActionKind::Kill { anim_id },
+                            kind: KratosAeAnimActionKind::SetTranslucent {
+                                anim_id,
+                                translucent: true,
+                            },
+                        });
+                    }
+                } else if !idle_anim.remove_in_cloak {
+                    if idle_translucent_in_cloak
+                        && let Some(anim_id) = state.instances[idx].anims[0]
+                    {
+                        actions.animation.push(KratosAeAnimAction {
+                            host: id,
+                            kind: KratosAeAnimActionKind::SetTranslucent {
+                                anim_id,
+                                translucent: false,
+                            },
                         });
                     }
                 } else if let Some(coord) =
@@ -1780,6 +1818,8 @@ pub(crate) fn update_entity(
                             coord,
                             slot: 0,
                             type_index: state.instances[idx].type_index,
+                            visibility: idle_anim.visibility,
+                            translucent: false,
                         },
                     });
                 }
@@ -3221,6 +3261,8 @@ pub(crate) fn update_entity(
                             coord,
                             slot: 3,
                             type_index: state.instances[idx].type_index,
+                            visibility: 7,
+                            translucent: false,
                         },
                     });
                 }
@@ -5237,11 +5279,21 @@ impl Simulation {
                 // directly, so retire the anim synchronously.
                 self.scalar_delete_anim(anim_id);
             }
+            KratosAeAnimActionKind::SetTranslucent {
+                anim_id,
+                translucent,
+            } => {
+                if let Some(anim) = self.substrate.anims.get_mut(anim_id) {
+                    anim.set_kratos_translucent(translucent);
+                }
+            }
             KratosAeAnimActionKind::Spawn {
                 type_name,
                 coord,
                 slot,
                 type_index,
+                visibility,
+                translucent,
             } => {
                 let Some(owner) = self
                     .substrate
@@ -5264,6 +5316,9 @@ impl Simulation {
                 ) else {
                     return;
                 };
+                if let Some(anim) = self.substrate.anims.get_mut(anim_id) {
+                    anim.set_kratos_style(visibility, translucent);
+                }
                 if slot == 0 {
                     if let Some(entity) = self.substrate.entities.get_mut(action.host) {
                         let mut state = entity.take_kratos_attach_effects();

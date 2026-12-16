@@ -290,7 +290,7 @@ und Gesamt-`Count` begrenzen die Rekrutierung auf Host bzw. Host-Zelle, standard
 das eigene Haus und bei zivilen Hosts deaktiviert; nutzt 3D-Lepton-Entfernung mit 0,5-facher Skalierung
 für Luftfahrzeuge und filtert Kandidaten über `SelectWeapon` + Warhead-Rüstungs-Multiplikator + `GetFireError`-`CanAttack`) und `Animation` (spielt beim Start
 `ActiveAnim`, hält `IdleAnim` am Host und entfernt sie beim Ende synchron, danach
-`DoneAnim`; Slot-`Offset` dreht mit der Körperausrichtung des Hosts, `IsOnWorld` bindet ihn an die Weltachsen, und `IsOnTurret` addiert den Art-`TurretOffset` und dreht mit der Turmausrichtung; `Anim.Idle.RemoveInCloak` beendet die Leerlaufanimation, während der Host getarnt ist oder übergeht, und erzeugt sie bei Sichtbarkeit neu), `DamageSelf.WarheadAnim`
+`DoneAnim`; Slot-`Offset` dreht mit der Körperausrichtung des Hosts, `IsOnWorld` bindet ihn an die Weltachsen, und `IsOnTurret` addiert den Art-`TurretOffset` und dreht mit der Turmausrichtung; `Anim.Idle.RemoveInCloak` (standardmäßig aktiv) beendet die Leerlaufanimation, während der Host getarnt ist oder übergeht, und erzeugt sie bei Sichtbarkeit neu; `Anim.Idle.TranslucentInCloak` (mit `RemoveInCloak=no`) macht die Leerlaufanimation bei Tarnung halbtransparent und stellt sie beim Enttarnen wieder her; `Anim.Idle.Visibility` filtert sie für den lokalen Beobachter nach `OWNER`/`ALLIES`/`ENEMIES`/`NONE`), `DamageSelf.WarheadAnim`
 (spielt bei jedem Auslösen die Einschlaganimation des Warheads) und
 `DamageSelf.Decloak` (ohne es verliert ein getarnter Host direkt Gesundheit statt
 `ReceiveDamage` zu durchlaufen, außer der Treffer ist tödlich; mit ihm normaler
@@ -314,8 +314,7 @@ Quellhauses: positive Schwellen verlangen mindestens diesen Betrag, negative ver
 Geld oberhalb des Absolutwerts).
 
 Residuen: Die übrigen Effekt-/Statusmodule werden in `KratosAeType` gelesen, ihre
-Laufzeitkonsumenten sind aber noch nicht angeschlossen (`Animation`-`TranslucentInCloak`/`Visibility`,
-`Stand`, `ECM`, `ExtraFire`, `Info`, `Pump`,
+Laufzeitkonsumenten sind aber noch nicht angeschlossen (`Stand`, `ECM`, `ExtraFire`, `Info`, `Pump`,
 `AntiBullet`, `Vector`, die Immunitätspartikel für „gleiche Seite wie Schütze",
 Bullet-Zielanbringung und dynamische `EffectData`-Aktivierungsgates wie `AffectWho` sowie
 `Powered`/`DeactiveWhenCivilian` auf noch nicht angeschlossenen Modulen); `AutoWeapon`-Scheinziel (`FireToTarget=no`) und `IsAttackerMark`/`ReceiverAttack`/`ReceiverOwnBullet`-Zweige; `GiftBox` `InheritPassenger` (wird in Upstream v0.2.4 nur gelesen/serialisiert und als Host-Standardwert genutzt, ohne Laufzeitkonsumenten);
