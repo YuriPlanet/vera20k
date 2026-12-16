@@ -342,7 +342,6 @@ fn loose_map_copies_keep_scenario_identity_and_distinguish_other_content() {
 #[test]
 fn replay_recorded_with_phobos_on_verifies_under_default_phobos_auto() {
     use crate::assets::asset_manager::{AssetManager, MediaArchiveMode};
-    use crate::sim::world::{FrameEffects, TickLane};
     use crate::util::phobos_launch::PhobosSetting;
 
     let Some((root, _)) = crate::rules::retail_ini_fixture::retail_assets() else {
@@ -376,51 +375,17 @@ fn replay_recorded_with_phobos_on_verifies_under_default_phobos_auto() {
         scene.runtime.resources.rules.phobos(),
         "recording world must have Phobos enabled"
     );
-    let sim = &mut scene.runtime.simulation;
-    crate::sim::replay::prepare_authored_replay_world(sim);
-    sim.hash_state_every(std::num::NonZeroU64::MIN);
-    let startup = ReplayStartup::capture(
-        &scene.runtime,
+    assert_eq!(scene.phobos_setting, PhobosSetting::On);
+    let log = crate::sim::headless_scenario::record_authored_match(
+        &mut scene,
         ReplayLaunchInput::Slots(&launch),
-        &scene.source,
-        scene.map.ini.content_hash(),
-        22,
-        ReplayStartOptions {
-            every_frame_network: false,
-            phobos_setting: Some(PhobosSetting::On),
-            ..Default::default()
-        },
+        3,
     )
     .unwrap();
-    assert_eq!(startup.phobos_setting(), Some(PhobosSetting::On));
-
-    let mut log = ReplayLog::new(ReplayHeader {
-        version: REPLAY_VERSION,
-        tick_hz: 45,
-        seed: 0x5eed_025,
-        map_name: "XMP03T4.MAP".into(),
-        rules_hash: scene.runtime.resources.rules.simulation_config_hash(),
-        pixel_conversion_bounds: scene.sim().session().pixel_conversion_bounds(),
-    });
-    log.startup = Some(Box::new(startup));
-    let mut network = ReplayNetworkBoundary {
-        every_frame_network: false,
-        checksum: Default::default(),
-    };
-    for _ in 0..3 {
-        let mut output = scene
-            .runtime
-            .advance_frame(
-                &[],
-                22,
-                TickLane::Ordinary,
-                &mut FrameEffects::empty().with_network_commands(&mut network),
-            )
-            .unwrap();
-        let admitted = output.take_admitted_commands();
-        log.record_tick(output.tick.tick, admitted, output.tick.state_hash);
-    }
-    log.finish(scene.sim());
+    assert_eq!(
+        log.standalone_startup().unwrap().phobos_setting(),
+        Some(PhobosSetting::On)
+    );
 
     // Roundtrip through JSON and verify under a fresh AssetManager (default Phobos=Auto).
     let mut wire = serde_json::to_value(&log).unwrap();

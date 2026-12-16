@@ -59,6 +59,8 @@ pub struct HeadlessScenario {
     pub map: MapFile,
     /// Identity of the exact map payload consumed by this construction.
     pub source: crate::map::source::LoadedMapSource,
+    /// Phobos setting active when this scenario's rules were loaded.
+    pub phobos_setting: crate::util::phobos_launch::PhobosSetting,
 }
 
 impl HeadlessScenario {
@@ -211,7 +213,7 @@ pub fn load_with_launch_and_ini(
 }
 
 /// Rebuild an authored map from the values recorded at frame zero.
-pub(crate) fn load_replay_start(
+pub fn load_replay_start(
     plugins: &dyn ScenarioPlugins,
     retail_dir: &Path,
     map: &str,
@@ -486,6 +488,7 @@ pub fn record_authored_match(
         tick_ms,
         crate::sim::replay::ReplayStartOptions {
             every_frame_network: true,
+            phobos_setting: Some(scene.phobos_setting),
             ..Default::default()
         },
     )?));
@@ -1197,6 +1200,7 @@ fn load_with_inputs(
         },
         map,
         source,
+        phobos_setting: assets.phobos_setting(),
     })
 }
 

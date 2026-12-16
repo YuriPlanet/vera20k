@@ -3339,6 +3339,12 @@ fn fail_loading_with(
 ) {
     log::warn!("Could not load map: {err:#}");
     let campaign_room = state.match_state.session.campaign_room().is_some();
+    let is_replay_load = state.loading.attempt().is_some_and(|loading| {
+        matches!(
+            loading.stage.startup(),
+            LoadingStartup::Replay { .. } | LoadingStartup::AuthoredCampaignReplay { .. }
+        )
+    });
     let campaign_replay = state.loading.attempt().is_some_and(|loading| {
         matches!(
             loading.stage.startup(),
@@ -3374,6 +3380,9 @@ fn fail_loading_with(
             );
         }
         return;
+    }
+    if is_replay_load {
+        state.process_assets.use_own_personal_rules();
     }
     if state.external_launch.is_external() {
         state
