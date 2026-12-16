@@ -680,6 +680,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
       // wait for the host's next publication before counting as ready.
       if (reports === state.online.room.readyMap) {
         reports[name] = false;
+        state.online.room.pendingReadyPayload = null;
         if (me) me.ready = false;
         notices.observe();
         applyLiveTickDomPatches({ roomLiveDirty: true });
@@ -868,9 +869,13 @@ export function createOnlineController(deps: OnlineControllerDeps) {
       if (!current()) return;
       // The service broadcasts map and ready events to the other members only.
       reports[localName] = hasMap ? 1 : 0;
+      const roomAutoReady = rm.isQuickMatch || hostOptions.auto_ready !== false;
+      if (!rm.isHost || !rm.startSuppressedAutoReady) {
+        rm.autoReady = roomAutoReady;
+      }
+      const shouldAutoReady = rm.isHost || roomAutoReady;
       if (!issue) {
-        const rd = await sendLobbyCommand('ready', {
-          ready: true,
+        const readyPayload = {
           revision,
           version: verToSend,
           rules_digest: rulesToSend,
@@ -878,13 +883,32 @@ export function createOnlineController(deps: OnlineControllerDeps) {
           map_digest: mapDigest,
           effective_map_digest: effDigest,
           staging_digest: stagingDigest,
-        });
-        applyLobbyEvents(rd);
-        if (!current()) return;
-        rm.readyMap[localName] = true;
+        };
+        rm.pendingReadyPayload = readyPayload;
+        if (shouldAutoReady) {
+          const rd = await sendLobbyCommand('ready', {
+            ready: true,
+            ...readyPayload,
+          });
+          applyLobbyEvents(rd);
+          if (!current()) return;
+          rm.readyMap[localName] = true;
+          const mySeat = state.activeRoom.seats.find(
+            (s) => s.name === localName || s.name.toLowerCase() === localName.toLowerCase()
+          );
+          if (mySeat) mySeat.ready = true;
+        } else {
+          rm.readyMap[localName] = false;
+          const mySeat = state.activeRoom.seats.find(
+            (s) => s.name === localName || s.name.toLowerCase() === localName.toLowerCase()
+          );
+          if (mySeat) mySeat.ready = false;
+        }
+      } else {
+        rm.pendingReadyPayload = null;
       }
       progress(issue);
-      if (!issue) maybeAutoStartQuickMatch();
+      if (!issue && shouldAutoReady) maybeAutoStartQuickMatch();
     } catch {
       if (current()) progress(issue ?? 'syncFailed');
     }
@@ -895,13 +919,59 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     }
   }
 
+  async function toggleGuestReady(): Promise<void> {
+    if (!isTauriRuntime() || !state.online.connected || !state.online.room.inRoom) return;
+    const rm = state.online.room;
+    if (rm.isHost || rm.isQuickMatch || rm.autoReady || rm.readyTogglePending) return;
+    const localName = state.online.nickname || state.user.name;
+    const payload = rm.pendingReadyPayload;
+    if (
+      !payload ||
+      payload.revision !== rm.revision ||
+      rm.localSync !== null ||
+      rm.mapStatusMap[localName] !== 1 ||
+      rm.compatibility.has(localName)
+    ) {
+      return;
+    }
+    const reports = rm.mapStatusMap;
+    const nextReady = rm.readyMap[localName] !== true;
+    rm.readyTogglePending = true;
+    applyLiveTickDomPatches({ roomLiveDirty: true });
+    try {
+      const rd = await sendLobbyCommand('ready', {
+        ready: nextReady,
+        ...payload,
+      });
+      applyLobbyEvents(rd);
+      if (reports === rm.mapStatusMap && rm.inRoom && state.online.connected && rm.revision === payload.revision) {
+        rm.readyMap[localName] = nextReady;
+        const mySeat = state.activeRoom.seats.find(
+          (s) => s.name === localName || s.name.toLowerCase() === localName.toLowerCase()
+        );
+        if (mySeat) mySeat.ready = nextReady;
+        if (!nextReady) rm.allReadyNotifiedKey = null;
+      }
+    } catch {
+      if (reports === rm.mapStatusMap && rm.inRoom && state.online.connected) {
+        rm.localSync = 'syncFailed';
+      }
+    } finally {
+      if (reports === rm.mapStatusMap) {
+        rm.readyTogglePending = false;
+        notices.observe();
+        applyLiveTickDomPatches({ roomLiveDirty: true });
+      }
+    }
+  }
+
   function hydrateActiveRoomFromHostOptions(revision: number, hostOptions: Record<string, unknown>): void {
     const r = state.activeRoom;
     const rm = state.online.room;
     rm.revision = revision;
     rm.hostOptions = hostOptions;
     if (!rm.isHost || !rm.startSuppressedAutoReady) {
-      rm.autoReady = hostOptions.auto_ready !== false;
+      rm.autoReady = rm.isQuickMatch || hostOptions.auto_ready !== false;
     }
     if (
       typeof hostOptions.seed === 'number' &&
@@ -1220,6 +1290,31 @@ export function createOnlineController(deps: OnlineControllerDeps) {
       return;
     }
 
+    if (!rm.isQuickMatch && !rm.autoReady) {
+      const participants = participantReadiness(rm, r, true);
+      const accounted = new Set([...participants.keys()].map((name) => name.toLowerCase()));
+      const everyoneReady =
+        rm.compatibility.size === 0 &&
+        [...participants.values()].every((status) => status === 'ready') &&
+        rm.members.every(
+          (member) =>
+            member.name.toLowerCase() === 'matchbot' || accounted.has(member.name.toLowerCase())
+        );
+      if (!everyoneReady) {
+        showToast(
+          L(
+            'Wait for all players to ready up before starting.',
+            '请等待所有玩家准备就绪后再开始。',
+            'Warte, bis alle Spieler bereit sind, bevor du startest.',
+            'รอให้ผู้เล่นทุกคนพร้อมก่อนเริ่มเกม',
+            'Hãy chờ tất cả người chơi sẵn sàng trước khi bắt đầu.'
+          ),
+          'warning'
+        );
+        return;
+      }
+    }
+
     if (!rm.isQuickMatch && resolveRoomRandomPicksBeforeStart()) {
       r.revision++;
       renderAll();
@@ -1491,6 +1586,10 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     r.options.buildingQueue = false;
     r.options.superweaponLimit = 0;
     r.options.bans = { yuri: false, france: false, spy: false, stolenTech: false };
+    rm.autoReady = true;
+    rm.startSuppressedAutoReady = false;
+    rm.pendingReadyPayload = null;
+    rm.readyTogglePending = false;
     rm.officialMapFileName = null;
     rm.roomEdition = 'yr';
     rm.randomMapMeta = null;
@@ -3297,6 +3396,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     publishHostOptions,
     sendGuestChoice,
     syncGuestMapAndReady,
+    toggleGuestReady,
     hydrateActiveRoomFromHostOptions,
     resolveRoomRandomPicksBeforeStart,
     startOnlineRoomMatch,

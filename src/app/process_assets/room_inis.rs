@@ -244,6 +244,7 @@ impl ProcessAssets {
             }
             self.native_rules = Some(active.original);
             self.startup_rules = active.original_settings;
+            self.use_own_phobos_setting();
         }
     }
 }

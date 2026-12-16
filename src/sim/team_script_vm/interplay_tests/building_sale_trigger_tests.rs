@@ -217,6 +217,7 @@ fn campaign_scene(map_name: &str, remove_home: bool) -> HeadlessScenario {
             resources: std::sync::Arc::new(crate::sim::runtime::SimResources::new(rules)),
         },
         map,
+        phobos_setting: Default::default(),
     }
 }
 
