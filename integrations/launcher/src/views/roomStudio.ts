@@ -18,6 +18,7 @@ import {
   getAvailableOnlineModesForEdition,
   normalizeUpgradeCrateLimit,
   resolveOnlineGameModeForEdition,
+  stripPreservedHostOptionsForReset,
 } from '../features/onlineCompat';
 import { rankBadgeLabel, renderRankBadgeSvg } from '../features/rankBadges';
 import {
@@ -1050,6 +1051,7 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
           const v = Number(sel.value);
           s.aiDifficulty = wireNameToAiDifficulty(v);
           s.os = aiDifficultyToOs(s.aiDifficulty);
+          delete s.aiMetadata;
           state.activeRoom.revision++;
           ctx.renderAll();
           syncAfterRoomEdit(false);
@@ -1117,6 +1119,10 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
       }
       if (target.closest('#room-reset-rules') && isHost && !rm.isQuickMatch) {
         r.options = freshRoomOptions();
+        r.allowSpectators = getActiveRoomMode().observers_allowed;
+        rm.autoReady = true;
+        rm.startSuppressedAutoReady = false;
+        rm.hostOptions = stripPreservedHostOptionsForReset(rm.hostOptions);
         rememberRules(r.options);
         r.revision++;
         ctx.renderAll();

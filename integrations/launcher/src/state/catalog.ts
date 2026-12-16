@@ -486,6 +486,19 @@ export function getStockRoomModeByName(name: string): StockRoomMode {
   );
 }
 
+export interface RoomBotSeat {
+  file: string;
+  sha256: string;
+}
+
+export interface RoomAiSeatMetadata {
+  botSeat?: RoomBotSeat;
+  modAi?: boolean;
+  originalAi?: boolean;
+  legacyCommander?: boolean;
+  previousVera?: boolean;
+}
+
 export interface RoomSeat {
   id: string;
   name: string;
@@ -501,6 +514,7 @@ export interface RoomSeat {
   start: number;
   ready: boolean;
   aiDifficulty?: AiDifficultyCode;
+  aiMetadata?: RoomAiSeatMetadata;
 }
 
 export interface RoomSpectator {
