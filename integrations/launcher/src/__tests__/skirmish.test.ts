@@ -75,6 +75,56 @@ describe('Skirmish, RMG, Maps, Mods, Replays & Drag-and-Drop', () => {
     expect(sk.seats.map(s => s.sideIndex)).toEqual([-2, -3, -1, 6]);
   });
 
+  it.each(['folder', 'executable', 'mod'] as const)(
+    'drops the previous country list when a silent probe fails after changing the %s',
+    async (change) => {
+      mocks.isTauriRuntime.mockReturnValue(true);
+      const { engine, skirmish, user } = app.state;
+      engine.veraBin = '/bin/vera20k';
+      engine.ra2Dir = '/ra2';
+      skirmish.mapPath = '/maps/four.yrm';
+      skirmish.seats[0].sideIndex = -2;
+      mocks.runVeraProbe.mockResolvedValueOnce({
+        ...sampleProbe(),
+        countries: [{ index: 8, name: 'West', label: 'West', side: 0, selectable: true }],
+      });
+      // Changing the UI language also refreshes the current installation silently.
+      app.setUiLang('de');
+      await flushAsync();
+      expect(engine.liveProbeJson?.countries?.[0].index).toBe(8);
+      if (change === 'folder') engine.ra2Dir = '/other';
+      if (change === 'executable') engine.veraBin = '/other/vera20k';
+      if (change === 'mod') user.activeMod = 'other';
+      mocks.runVeraProbe.mockRejectedValueOnce('probe unavailable');
+      app.setUiLang('en');
+      await flushAsync();
+      expect(mocks.runVeraProbe).toHaveBeenCalledTimes(2);
+      app.setTopSection('skirmish', 'skirmish');
+      await app.triggerRealSkirmishLaunch();
+      expect(mocks.launchSkirmish).not.toHaveBeenCalled();
+      expect(engine.liveProbeJson).toBeNull();
+      const saved = document.querySelector<HTMLOptionElement>('[data-sk-country] option[value="-2"]');
+      expect(saved?.disabled).toBe(true);
+    }
+  );
+
+  it('ignores a country list returned after the selected game folder has changed', async () => {
+    mocks.isTauriRuntime.mockReturnValue(true);
+    const { engine } = app.state;
+    engine.veraBin = '/bin/vera20k';
+    engine.ra2Dir = '/ra2';
+    let finish!: (value: ProbeResult) => void;
+    mocks.runVeraProbe.mockReturnValueOnce(new Promise<ProbeResult>(resolve => { finish = resolve; }));
+    app.setUiLang('de');
+    await flushAsync();
+    expect(mocks.runVeraProbe).toHaveBeenCalledTimes(1);
+    engine.ra2Dir = '/other';
+    finish(sampleProbe());
+    await flushAsync();
+    expect(engine.liveProbeJson).toBeNull();
+    expect(engine.probing).toBe(false);
+  });
+
   it('prevents a saved random side from silently picking another faction after a mod change', async () => {
     mocks.isTauriRuntime.mockReturnValue(true);
     app.state.engine.veraBin = '/bin/vera20k';

@@ -77,7 +77,7 @@ import {
   type TeamToolId,
 } from '../features/teamTools';
 import { recordRecentMap, scheduleSkirmishPersist } from '../state/persistence';
-import { L, getActiveRoomMode, isLiveOnline, state, tr } from '../state/store';
+import { L, captureProbeTarget, getActiveRoomMode, isLiveOnline, state, tr } from '../state/store';
 import { showToast } from '../ui/dom';
 import {
   ensureHdPreview,
@@ -592,11 +592,10 @@ export function createEngineController(deps: EngineControllerDeps) {
       return;
     }
     const seq = activeEngineProbeSeq;
-    const probeBin = state.engine.veraBin;
-    const probeLang = state.lang;
+    const target = captureProbeTarget(state);
     try {
-      const probe = await runVeraProbe(probeBin, state.engine.ra2Dir, null, null, probeLang);
-      if (seq === activeEngineProbeSeq && !state.user.activeMod && state.engine.veraBin === probeBin) {
+      const probe = await runVeraProbe(state.engine.veraBin, target.ra2Dir, null, null, state.lang);
+      if (seq === activeEngineProbeSeq && target.isCurrent()) {
         state.engine.liveProbeJson = probe;
         if (typeof probe.version === 'string' && !state.engine.versionStr) {
           state.engine.versionStr = probe.version;
@@ -633,6 +632,7 @@ export function createEngineController(deps: EngineControllerDeps) {
       return;
     }
     const seq = ++activeEngineProbeSeq;
+    const target = captureProbeTarget(state);
     const probeBin = state.engine.veraBin;
     const probeLang = state.lang;
     const defaultsRead = loadMatchDefaults(!silent);
@@ -646,7 +646,7 @@ export function createEngineController(deps: EngineControllerDeps) {
       try {
         if (!silent || !state.engine.versionStr || binChanged) {
           const ver = await queryVeraVersion(probeBin).catch(() => null);
-          if (seq !== activeEngineProbeSeq) return;
+          if (seq !== activeEngineProbeSeq || !target.isCurrent()) return;
           if (ver && typeof ver.version === 'string') {
             state.engine.versionStr = ver.version;
             lastVersionProbedBin = probeBin;
@@ -656,12 +656,12 @@ export function createEngineController(deps: EngineControllerDeps) {
         }
         const probe = await runVeraProbe(
           probeBin,
-          state.engine.ra2Dir,
-          state.user.activeMod,
+          target.ra2Dir,
+          target.activeMod,
           null,
           probeLang
         );
-        if (seq !== activeEngineProbeSeq) return;
+        if (seq !== activeEngineProbeSeq || !target.isCurrent()) return;
         state.engine.liveProbeJson = probe;
         skirmishRulesNeedRefresh = false;
         if (typeof probe.version === 'string') {
