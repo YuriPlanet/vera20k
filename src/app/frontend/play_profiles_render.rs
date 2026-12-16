@@ -54,6 +54,7 @@ fn format_setting_value(spec: &SettingSpec, value: &SettingValue) -> (String, [f
     match (spec.kind, value) {
         (SettingKind::Bool, SettingValue::Bool(true)) => (tr("VERA:ProfileValueOn"), ACCENT_RGB),
         (SettingKind::Bool, SettingValue::Bool(false)) => (tr("VERA:ProfileValueOff"), MUTED_RGB),
+        (SettingKind::Steps(_), SettingValue::Int(0)) => (tr("VERA:ProfileValueOff"), MUTED_RGB),
         (SettingKind::OffOrRange { .. }, SettingValue::Int(0)) => {
             (tr("VERA:SuperweaponLimitOff"), MUTED_RGB)
         }

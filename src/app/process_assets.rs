@@ -531,6 +531,13 @@ impl ProcessAssets {
         }
     }
 
+    pub fn set_production_queue_limit(&mut self, total: i32) {
+        self.personal_rules.set_production_queue_limit(total);
+        if let Some(rules) = self.native_rules.as_mut() {
+            rules.set_production_queue_limit(total);
+        }
+    }
+
     pub fn set_retail_pathfinding(&mut self, on: bool) {
         self.personal_rules.set_retail_pathfinding(on);
         if let Some(rules) = self.native_rules.as_mut() {
@@ -1275,6 +1282,7 @@ impl ProcessAssets {
             unit_rebalance: rules.personal_rules().unit_rebalance(),
             retail_pathfinding: rules.personal_rules().retail_pathfinding(),
             per_factory_queues: rules.personal_rules().per_factory_queues(),
+            production_queue_limit: rules.personal_rules().production_queue_limit(),
             wasm_budget: rules.personal_rules().wasm_budget(),
             automation_allowed: rules.personal_rules().automation_allowed(),
             // As the digest counts it.

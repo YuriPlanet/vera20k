@@ -2173,6 +2173,22 @@ mod tests {
     }
 
     #[test]
+    fn a_room_leaves_out_its_hosts_production_queue_limit() {
+        let mut own = crate::rules::personal_rules::PersonalRules::default();
+        own.set_production_queue_limit(1000);
+        let shared = HostRules::from_own(&own);
+        assert!(shared.is_empty());
+        assert_eq!(
+            shared.personal_rules().unwrap().production_queue_limit(),
+            None
+        );
+        own.set_building_production_queue(true);
+        let played = HostRules::from_own(&own).personal_rules().unwrap();
+        assert!(played.building_production_queue());
+        assert_eq!(played.production_queue_limit(), None);
+    }
+
+    #[test]
     fn ordered_humans_observers_and_ai_match_executed_native_assignments() {
         let corpus: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
             "tools/storage_oracle/lan_lobby.json",

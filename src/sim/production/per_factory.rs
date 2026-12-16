@@ -1226,6 +1226,70 @@ mod tests {
         assert_eq!(active(&sim, off, ProductionCategory::Vehicle), Some(mtnk));
     }
 
+    #[test]
+    fn production_queue_limit_includes_the_active_order_in_both_factory_modes() {
+        use crate::sim::command::{Command, ProductionEvent};
+        for independent in [false, true] {
+            for (name, category) in [
+                ("MTNK", ProductionCategory::Vehicle),
+                ("GAPOWR", ProductionCategory::Building),
+            ] {
+                for total in [30, 50, 1000] {
+                    let per_factory = if independent { "yes" } else { "no" };
+                    let source = PER_FACTORY_RULES
+                        .replace(
+                            "PerFactoryQueues=yes",
+                            &format!("PerFactoryQueues={per_factory}"),
+                        )
+                        .replace(
+                            "MaximumQueuedObjects=10",
+                            &format!(
+                                "MaximumQueuedObjects={}\nBuildingProductionQueue=yes",
+                                total - 1
+                            ),
+                        );
+                    let (mut sim, rules, owner) = setup_with(&source, true);
+                    place_building(&mut sim, &rules, 1, "GACNST", (6, 6));
+                    place_building(&mut sim, &rules, 2, "GAWEAP", (10, 10));
+                    let item = sim.intern(name);
+                    let command = |event| Command::SynchronizedRecord {
+                        record: crate::sim::world::encode_production_record(
+                            &sim.interner,
+                            &sim.session,
+                            &sim.houses,
+                            owner,
+                            event,
+                            item,
+                            &rules,
+                        )
+                        .unwrap(),
+                    };
+                    let produce = command(ProductionEvent::Produce);
+                    let cancel = command(ProductionEvent::Abandon);
+                    let clear = command(ProductionEvent::AbandonAll);
+                    let count = |sim: &Simulation| {
+                        sim.production
+                            .factories()
+                            .count_total(owner, category, item)
+                            + sim.production.demands().len() as i32
+                    };
+                    for _ in 0..total {
+                        assert!(sim.apply_command("carrier", &produce, Some(&rules)));
+                    }
+                    assert_eq!(count(&sim), total, "{independent} {name} {total}");
+                    assert!(!sim.apply_command("carrier", &produce, Some(&rules)));
+                    assert_eq!(count(&sim), total, "{independent} {name} exceeded {total}");
+                    assert!(sim.apply_command("carrier", &cancel, Some(&rules)));
+                    assert_eq!(count(&sim), total - 1);
+                    assert!(sim.apply_command("carrier", &produce, Some(&rules)));
+                    assert_eq!(count(&sim), total);
+                    assert!(sim.apply_command("carrier", &clear, Some(&rules)));
+                    assert_eq!(count(&sim), 0);
+                }
+            }
+        }
+    }
+
     /// A native PRODUCE, SUSPEND or ABANDON event (a stock sidebar's, a
     /// replay's) orders for any factory, as a per-factory order with nothing
     /// selected does; the house keeps no stock factory beside the slots.
