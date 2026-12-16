@@ -18,6 +18,7 @@ use crate::sim::world::techno_ai::target_scan::fire_subject;
 pub(super) struct TargetGate<'a> {
     pub(super) occupancy: &'a OccupancyGrid,
     pub(super) entities: &'a EntityStore,
+    pub(super) spawn_managers: &'a crate::sim::spawn_manager::SpawnManagerStore,
     pub(super) bombs: &'a crate::sim::bomb::BombList,
     pub(super) voxel_anims: &'a VoxelAnimStore,
     pub(super) interner: &'a StringInterner,
@@ -34,12 +35,15 @@ pub(super) struct TargetGate<'a> {
 }
 
 impl TargetGate<'_> {
-    pub(super) fn independent(entity: &GameEntity) -> bool {
+    pub(super) fn independent(
+        spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
+        entity: &GameEntity,
+    ) -> bool {
         entity.passenger_role().transporter().is_none()
             && entity.passenger_role().inside_transport().is_none()
             && entity.passenger_role().passenger_count() == 0
             && entity.passenger_role().occupants().count() == 0
-            && entity.spawn_manager().is_none()
+            && spawn_managers.get(entity.stable_id()).is_none()
             && entity.seldom.tether.partner().is_none()
     }
 
@@ -55,6 +59,7 @@ impl TargetGate<'_> {
         let Self {
             occupancy,
             entities,
+            spawn_managers,
             bombs,
             voxel_anims,
             interner,
@@ -103,6 +108,7 @@ impl TargetGate<'_> {
         if worker
             && !(PairReads {
                 entities,
+                spawn_managers,
                 interner,
                 rules,
                 session,
@@ -114,6 +120,7 @@ impl TargetGate<'_> {
         let Some(subject) = fire_subject(
             occupancy,
             entities,
+            spawn_managers,
             bombs,
             voxel_anims,
             interner,

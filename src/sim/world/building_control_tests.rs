@@ -118,6 +118,7 @@ fn building_command_capability_matches_native_rally_and_redeploy_gates() {
         assert_eq!(
             techno_player_controllable(
                 &sim.substrate.entities,
+                &sim.substrate.spawn_managers,
                 &sim.interner,
                 &sim.session,
                 &sim.houses,
@@ -155,6 +156,7 @@ fn construction_yard_redeploy_follows_the_admitted_rule() {
     let (mut sim, rules) = fixture(&row["input"]);
     assert!(techno_player_controllable(
         &sim.substrate.entities,
+        &sim.substrate.spawn_managers,
         &sim.interner,
         &sim.session,
         &sim.houses,
@@ -169,6 +171,7 @@ fn construction_yard_redeploy_follows_the_admitted_rule() {
     install_session_admission(&mut sim.session, &mut sim.mapgen_rng, mode, None, policy);
     assert!(!techno_player_controllable(
         &sim.substrate.entities,
+        &sim.substrate.spawn_managers,
         &sim.interner,
         &sim.session,
         &sim.houses,
@@ -250,6 +253,7 @@ fn building_mission_only_selection_uses_native_virtual_control_admission() {
             assert_eq!(
                 can_select_object(
                     &sim.substrate.entities,
+                    &sim.substrate.spawn_managers,
                     &sim.interner,
                     &sim.session,
                     &sim.fog,

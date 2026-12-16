@@ -51,6 +51,7 @@ use crate::sim::world::shared_owned_by_current_house;
 pub struct FireSubject<'a> {
     pub occupancy: &'a OccupancyGrid,
     pub entities: &'a EntityStore,
+    pub spawn_managers: &'a crate::sim::spawn_manager::SpawnManagerStore,
     pub bombs: &'a BombList,
     pub voxel_anims: &'a VoxelAnimStore,
     pub interner: &'a StringInterner,
@@ -638,14 +639,16 @@ impl<'a> FireSubject<'a> {
                     }),
                 firer.cloak().map_or(0, |cloak| cloak.state()),
                 firer.parasite().is_paralyzed(frame),
-                firer.spawn_manager().map(|manager| SpawnCounts {
-                    not_regenerating: manager.count_alive_spawns() as i32,
-                    launched_missiles: manager.count_launched_missiles(
-                        self.entities,
-                        self.rules,
-                        self.interner,
-                    ) as i32,
-                }),
+                self.spawn_managers
+                    .get(firer.stable_id())
+                    .map(|manager| SpawnCounts {
+                        not_regenerating: manager.count_alive_spawns() as i32,
+                        launched_missiles: manager.count_launched_missiles(
+                            self.entities,
+                            self.rules,
+                            self.interner,
+                        ) as i32,
+                    }),
                 lift.swap_active(),
                 lift.target(),
                 temporal.has_link().then(|| temporal.warp_target()),
@@ -2077,6 +2080,7 @@ mod terrain_target_tests {
         let subject = FireSubject {
             occupancy: &world.substrate.occupancy,
             entities: &world.substrate.entities,
+            spawn_managers: &world.substrate.spawn_managers,
             bombs: &world.bombs,
             voxel_anims: &world.substrate.voxel_anims,
             interner: &world.interner,

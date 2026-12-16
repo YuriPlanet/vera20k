@@ -638,6 +638,7 @@ fn a_player_cell_order_relocates_a_refinery_with_its_existing_slave_manager() {
         let owner = s.scene.sim.entities().get(old).unwrap().owner();
         assert!(takes_rally_point(
             &s.scene.sim.substrate.entities,
+            &s.scene.sim.substrate.spawn_managers,
             &s.scene.sim.interner,
             &s.scene.sim.session,
             &s.scene.sim.houses,

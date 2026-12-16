@@ -493,6 +493,7 @@ impl Simulation {
         crate::sim::production::validate_restored_factory_state(
             &self.substrate.entities,
             &self.substrate.slave_managers,
+            &self.substrate.spawn_managers,
             &self.interner,
             &self.production,
             rules,
@@ -693,13 +694,12 @@ pub fn manager_state_fixture_for_test() -> (Simulation, u64) {
         false,
         &[],
     )));
-    entity.install_spawn_manager(Box::new(SpawnManagerState::for_test(
-        spawn_type,
-        Vec::new(),
-    )));
     entity.install_cloak(Some(Box::new(CloakRuntime::new(0))));
     sim.substrate.entities.insert(entity);
     sim.substrate.install_miner_record(id, miner);
+    sim.substrate
+        .spawn_managers
+        .install(id, SpawnManagerState::for_test(spawn_type, Vec::new()));
     sim.substrate
         .install_slave_manager_record(id, SlaveManager::new(slave_type, [None, None], 500, 25, 7));
     sim.bombs
@@ -736,15 +736,14 @@ pub fn seed_legacy_manager_entity_for_test(sim: &mut Simulation) -> u64 {
         false,
         &[],
     )));
-    entity.install_spawn_manager(Box::new(SpawnManagerState::for_test(
-        spawn_type,
-        Vec::new(),
-    )));
+    let spawn = SpawnManagerState::for_test(spawn_type, Vec::new());
+    entity.seed_legacy_spawn_for_test(spawn.clone());
     let manager = SlaveManager::new(slave_type, [None, None], 500, 25, 7);
     entity.seed_legacy_slave_for_test(manager.clone());
     entity.install_cloak(Some(Box::new(CloakRuntime::new(0))));
     sim.substrate.entities.insert(entity);
     sim.substrate.install_miner_record(id, miner);
+    sim.substrate.spawn_managers.install(id, spawn);
     sim.substrate.install_slave_manager_record(id, manager);
     id
 }

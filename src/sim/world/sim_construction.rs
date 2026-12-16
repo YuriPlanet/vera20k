@@ -515,6 +515,36 @@ impl Simulation {
         &self.bombs
     }
 
+    /// The authoritative spawn pools. Read access for systems above sim/.
+    pub fn spawn_managers(&self) -> &crate::sim::spawn_manager::SpawnManagerStore {
+        &self.substrate.spawn_managers
+    }
+
+    /// The spawn pool `owner` carries, if any.
+    pub fn spawn_manager(
+        &self,
+        owner: u64,
+    ) -> Option<&crate::sim::spawn_manager::SpawnManagerState> {
+        self.substrate.spawn_managers.get(owner)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn install_spawn_manager_for_test(
+        &mut self,
+        owner: u64,
+        manager: crate::sim::spawn_manager::SpawnManagerState,
+    ) {
+        self.substrate.spawn_managers.install(owner, manager);
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn spawn_manager_mut_for_test(
+        &mut self,
+        owner: u64,
+    ) -> Option<&mut crate::sim::spawn_manager::SpawnManagerState> {
+        self.substrate.spawn_managers.get_mut_for_test(owner)
+    }
+
     /// Whether `carrier` holds a planted bomb.
     pub fn has_bomb(&self, carrier: u64) -> bool {
         self.bombs.has_bomb(carrier)

@@ -827,6 +827,7 @@ impl Simulation {
                 for &stable_id in entity_ids {
                     selection::try_select_object(
                         &mut self.substrate.entities,
+                        &self.substrate.spawn_managers,
                         &mut self.substrate.call_follow_ups,
                         &self.interner,
                         &self.session,

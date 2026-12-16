@@ -473,6 +473,7 @@ fn guard_range_pick_beyond_weapon_range_reuses_batched_scan_while_unmoved() {
     let taken = take_batched_scan(
         &sim.substrate.occupancy,
         &sim.substrate.entities,
+        &sim.substrate.spawn_managers,
         &sim.bombs,
         &sim.substrate.voxel_anims,
         &sim.interner,
@@ -511,6 +512,7 @@ fn guard_range_pick_beyond_weapon_range_reuses_batched_scan_while_unmoved() {
     let rejected = take_batched_scan(
         &sim.substrate.occupancy,
         &sim.substrate.entities,
+        &sim.substrate.spawn_managers,
         &sim.bombs,
         &sim.substrate.voxel_anims,
         &sim.interner,
@@ -549,6 +551,7 @@ fn guard_range_pick_beyond_weapon_range_reuses_batched_scan_while_unmoved() {
     let rearm_unmoved = take_batched_scan(
         &sim.substrate.occupancy,
         &sim.substrate.entities,
+        &sim.substrate.spawn_managers,
         &sim.bombs,
         &sim.substrate.voxel_anims,
         &sim.interner,
@@ -584,6 +587,7 @@ fn guard_range_pick_beyond_weapon_range_reuses_batched_scan_while_unmoved() {
     let rearm_moved = take_batched_scan(
         &sim.substrate.occupancy,
         &sim.substrate.entities,
+        &sim.substrate.spawn_managers,
         &sim.bombs,
         &sim.substrate.voxel_anims,
         &sim.interner,
@@ -624,6 +628,7 @@ fn guard_range_pick_beyond_weapon_range_reuses_batched_scan_while_unmoved() {
     let hunt_taken = take_batched_scan(
         &sim.substrate.occupancy,
         &sim.substrate.entities,
+        &sim.substrate.spawn_managers,
         &sim.bombs,
         &sim.substrate.voxel_anims,
         &sim.interner,
@@ -711,6 +716,7 @@ fn rearming_scanner_rejects_moved_batched_pick_beyond_weapon_range() {
         take_batched_scan(
             &sim.substrate.occupancy,
             &sim.substrate.entities,
+            &sim.substrate.spawn_managers,
             &sim.bombs,
             &sim.substrate.voxel_anims,
             &sim.interner,

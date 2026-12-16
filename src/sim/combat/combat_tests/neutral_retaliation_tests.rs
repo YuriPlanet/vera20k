@@ -692,6 +692,7 @@ fn slave_miner_return_fire_skips_packing_refinery_and_unloading_miner() {
     assert!(!combat_targeting::slave_miner_should_return_fire(
         &sim.substrate.occupancy,
         &sim.substrate.entities,
+        &sim.substrate.spawn_managers,
         &sim.substrate.slave_managers,
         &sim.bombs,
         &sim.substrate.voxel_anims,
@@ -731,6 +732,7 @@ fn slave_miner_return_fire_skips_packing_refinery_and_unloading_miner() {
             !combat_targeting::slave_miner_should_return_fire(
                 &sim.substrate.occupancy,
                 &sim.substrate.entities,
+                &sim.substrate.spawn_managers,
                 &sim.substrate.slave_managers,
                 &sim.bombs,
                 &sim.substrate.voxel_anims,

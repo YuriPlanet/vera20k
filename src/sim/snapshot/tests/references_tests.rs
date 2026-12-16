@@ -570,8 +570,8 @@ fn gsi_17_03_reference_fixture() -> (Simulation, Gsi1703Ids) {
     manager.set_current_target_for_test(Some(TargetKind::Entity(target)));
     manager.set_queued_target_for_test(Some(TargetKind::Entity(target)));
     manager.set_mode_for_test(SpawnManagerMode::Launching);
-    parent_entity.install_spawn_manager(Box::new(manager));
     sim.substrate.entities.insert(parent_entity);
+    sim.substrate.spawn_managers.install(parent, manager);
 
     let mut child_entity = GameEntity::test_default(child, "HORNET", "AMERICANS", 2, 1);
     child_entity
@@ -628,10 +628,8 @@ fn gsi_17_03_each_spawn_and_projectile_pointer_role_must_resolve_atomically() {
         let (source_registry, source_id, field) = match role {
             MissingRole::SpawnSlot => {
                 sim.substrate
-                    .entities
-                    .get_mut(ids.parent)
-                    .unwrap()
-                    .spawn_manager_mut_for_test()
+                    .spawn_managers
+                    .get_mut_for_test(ids.parent)
                     .unwrap()
                     .slots_mut_for_test()[0]
                     .set_spawn_for_test(Some(9_999));
@@ -639,10 +637,8 @@ fn gsi_17_03_each_spawn_and_projectile_pointer_role_must_resolve_atomically() {
             }
             MissingRole::CurrentTarget => {
                 sim.substrate
-                    .entities
-                    .get_mut(ids.parent)
-                    .unwrap()
-                    .spawn_manager_mut_for_test()
+                    .spawn_managers
+                    .get_mut_for_test(ids.parent)
                     .unwrap()
                     .set_current_target_for_test(Some(crate::sim::combat::TargetKind::Entity(
                         9_999,
@@ -651,10 +647,8 @@ fn gsi_17_03_each_spawn_and_projectile_pointer_role_must_resolve_atomically() {
             }
             MissingRole::QueuedTarget => {
                 sim.substrate
-                    .entities
-                    .get_mut(ids.parent)
-                    .unwrap()
-                    .spawn_manager_mut_for_test()
+                    .spawn_managers
+                    .get_mut_for_test(ids.parent)
                     .unwrap()
                     .set_queued_target_for_test(Some(crate::sim::combat::TargetKind::Entity(
                         9_999,
@@ -728,10 +722,8 @@ fn gsi_17_03_null_and_cell_reference_forms_need_no_object_identity() {
     let (mut sim, ids) = gsi_17_03_reference_fixture();
     let manager = sim
         .substrate
-        .entities
-        .get_mut(ids.parent)
-        .unwrap()
-        .spawn_manager_mut_for_test()
+        .spawn_managers
+        .get_mut_for_test(ids.parent)
         .unwrap();
     for slot in manager.slots_mut_for_test() {
         slot.set_spawn_for_test(None);

@@ -281,9 +281,8 @@ pub struct SpawnManagerState {
     mode: SpawnManagerMode,
 }
 
-// `clone_from` keeps the target's slot buffer: an AI pass restarts the update
-// timer, so the entity cache copy (`SpawnManagerStore::update`,
-// `ObjectSubstrate::sync_spawn_manager_cache`) runs every 10 frames per pool.
+// `clone_from` keeps the target's slot buffer, so a snapshot copy of the
+// store reuses each pool's allocation.
 impl Clone for SpawnManagerState {
     fn clone(&self) -> Self {
         Self {
@@ -299,8 +298,8 @@ impl Clone for SpawnManagerState {
     }
 }
 
-/// World-owned parent spawn pools. The entity's manager box is a derived
-/// read/save cache; this table is the only gameplay writer.
+/// World-owned parent spawn pools, keyed by the parent's stable id. This
+/// table is the only owner; the entity carries no copy.
 #[derive(Debug, Clone, Default)]
 pub struct SpawnManagerStore {
     records: BTreeMap<u64, SpawnManagerState>,
@@ -315,7 +314,7 @@ impl SpawnManagerStore {
         self.records = records;
     }
 
-    pub(crate) fn get(&self, owner: u64) -> Option<&SpawnManagerState> {
+    pub fn get(&self, owner: u64) -> Option<&SpawnManagerState> {
         self.records.get(&owner)
     }
 
@@ -324,69 +323,44 @@ impl SpawnManagerStore {
         self.records.insert(owner, manager);
     }
 
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn get_mut_for_test(&mut self, owner: u64) -> Option<&mut SpawnManagerState> {
+        self.records.get_mut(&owner)
+    }
+
+    /// Install the constructor's manager ([`init_spawn_manager`]) for `owner`.
+    pub(crate) fn install(&mut self, owner: u64, manager: SpawnManagerState) {
+        self.records.insert(owner, manager);
+    }
+
     pub(crate) fn update<T>(
         &mut self,
-        entities: &mut crate::sim::entity_store::EntityStore,
         owner: u64,
-        mut update: impl FnMut(&mut SpawnManagerState) -> T,
+        update: impl FnOnce(&mut SpawnManagerState) -> T,
     ) -> Option<T> {
-        let record = self.records.get_mut(&owner)?;
-        let result = update(record);
-        if entities
-            .get(owner)
-            .and_then(|entity| entity.spawn_manager())
-            == Some(&*record)
-        {
-            return Some(result);
-        }
-        if let Some(cached) = entities
-            .get_mut(owner)
-            .and_then(|entity| entity.spawn_manager_mut())
-        {
-            cached.clone_from(record);
-        } else if let Some(entity) = entities.get_mut(owner) {
-            entity.install_spawn_manager(Box::new(record.clone()));
-        }
-        Some(result)
+        self.records.get_mut(&owner).map(update)
     }
 
-    pub(crate) fn import_cache(
-        &mut self,
-        entity: &crate::sim::game_entity::GameEntity,
-        owner: u64,
-    ) {
-        if let Some(manager) = entity.spawn_manager().cloned() {
-            self.records.insert(owner, manager);
-        }
-    }
-
-    fn remove(&mut self, entities: &mut crate::sim::entity_store::EntityStore, owner: u64) {
+    fn remove(&mut self, owner: u64) {
         self.records.remove(&owner);
-        if let Some(entity) = entities.get_mut(owner) {
-            entity.clear_spawn_manager();
-        }
     }
 }
 
 impl ObjectSubstrate {
     pub(crate) fn spawn_manager(&self, owner: u64) -> Option<&SpawnManagerState> {
-        self.spawn_managers.get(owner).or_else(|| {
-            self.entities
-                .get(owner)
-                .and_then(|entity| entity.spawn_manager())
-        })
+        self.spawn_managers.get(owner)
     }
 
     pub(crate) fn update_spawn_manager<T>(
         &mut self,
         owner: u64,
-        update: impl FnMut(&mut SpawnManagerState) -> T,
+        update: impl FnOnce(&mut SpawnManagerState) -> T,
     ) -> Option<T> {
-        if self.spawn_managers.get(owner).is_none() {
-            self.import_spawn_manager_cache(owner);
+        self.spawn_managers.get(owner)?;
+        if let Some(entity) = self.entities.get_mut(owner) {
+            let _ = entity.note_names();
         }
-        self.spawn_managers
-            .update(&mut self.entities, owner, update)
+        self.spawn_managers.update(owner, update)
     }
 
     pub(crate) fn clear_spawn_manager_target(&mut self, owner: u64) {
@@ -400,23 +374,10 @@ impl ObjectSubstrate {
         self.update_spawn_manager(owner, |manager| manager.queue_target(None, note));
     }
 
-    pub(crate) fn import_spawn_manager_cache(&mut self, owner: u64) {
-        if let Some(entity) = self.entities.get(owner) {
-            self.spawn_managers.import_cache(entity, owner);
-        }
-    }
-
     /// Whether `owner` carries a manager, whose table record a spawn host
-    /// then reads and writes ([`Self::opened_spawn_manager`]); a table that
-    /// lacks the record imports the entity's cache first.
-    fn open_spawn_manager(&mut self, owner: u64) -> bool {
-        if self.spawn_managers.get(owner).is_none() {
-            if self.spawn_manager(owner).is_none() {
-                return false;
-            }
-            self.import_spawn_manager_cache(owner);
-        }
-        true
+    /// then reads and writes ([`Self::opened_spawn_manager`]).
+    fn open_spawn_manager(&self, owner: u64) -> bool {
+        self.spawn_managers.get(owner).is_some()
     }
 
     /// The record a spawn host opened ([`Self::open_spawn_manager`]) for a
@@ -441,50 +402,18 @@ impl ObjectSubstrate {
             .expect("a spawn manager keeps its owner for the call")
     }
 
-    pub(crate) fn sync_spawn_manager_cache(&mut self, owner: u64) {
-        let Some(manager) = self.spawn_managers.get(owner) else {
-            return;
-        };
-        if self
-            .entities
-            .get(owner)
-            .and_then(|entity| entity.spawn_manager())
-            == Some(manager)
-        {
-            return;
-        }
-        if let Some(cached) = self
-            .entities
-            .get_mut(owner)
-            .and_then(|entity| entity.spawn_manager_mut())
-        {
-            cached.clone_from(manager);
-        } else if let Some(entity) = self.entities.get_mut(owner) {
-            entity.install_spawn_manager(Box::new(manager.clone()));
-        }
-    }
-
     pub(crate) fn remove_spawn_manager(&mut self, owner: u64) {
-        self.spawn_managers.remove(&mut self.entities, owner);
+        self.spawn_managers.remove(owner);
     }
 
     #[cfg(debug_assertions)]
     pub(crate) fn debug_assert_spawn_managers(&self) {
-        for (id, entity) in self.entities.iter_sorted() {
-            debug_assert_eq!(
-                entity.spawn_manager(),
-                self.spawn_managers.get(id),
-                "spawn manager cache differs from its authoritative record"
+        for &owner in self.spawn_managers.records.keys() {
+            debug_assert!(
+                self.entities.get(owner).is_some(),
+                "spawn manager table contains a missing owner"
             );
         }
-        debug_assert_eq!(
-            self.spawn_managers.records.len(),
-            self.entities
-                .iter_sorted()
-                .filter(|(_, entity)| entity.spawn_manager().is_some())
-                .count(),
-            "spawn manager table contains a missing owner"
-        );
     }
 }
 
@@ -1363,7 +1292,6 @@ pub(crate) fn phobos_powered_kill_spawns(
         UninitContext::new(rules).with_effects(frame_effects),
     ) {
         host.apply_powered_kill_spawns();
-        host.sync_cache();
     }
 }
 
@@ -1381,7 +1309,6 @@ pub(crate) fn spawn_manager_ai(
         UninitContext::new(rules).with_effects(frame_effects),
     ) {
         ai(&mut host);
-        host.sync_cache();
     }
 }
 
@@ -1424,7 +1351,6 @@ pub(crate) fn commit_spawn_manager_pool(
             fill_slot(&mut host, index);
         }
     }
-    host.sync_cache();
 }
 
 /// [`pointer_expired_arms`] for one listening manager, from
@@ -1443,9 +1369,7 @@ pub(crate) fn commit_spawn_manager_pool(
 /// It answers the arm's tail, which the broadcast runs right after: for
 /// [`SpawnExpiryTail::KillAllSpawns`] [`kill_all_spawns_with_context`], then
 /// for either [`clear_all_spawn_targets`], each with
-/// `UninitContext::new(rules)` and the caller's frame effects. The tail's
-/// hosts sync the entity cache, so this syncs it only when no tail follows,
-/// as the original's one sync came after the tail.
+/// `UninitContext::new(rules)` and the caller's frame effects.
 #[must_use = "run the tail: kill_all_spawns_with_context for KillAllSpawns, then \
               clear_all_spawn_targets"]
 pub(crate) fn notify_pointer_expired(
@@ -1456,11 +1380,7 @@ pub(crate) fn notify_pointer_expired(
     expired_id: u64,
 ) -> Option<SpawnExpiryTail> {
     let mut host = ExpirySpawn::new(substrate, kamikaze, binary_frame, listener_id)?;
-    let tail = pointer_expired_arms(&mut host, expired_id);
-    if tail.is_none() {
-        host.sync_cache();
-    }
-    tail
+    pointer_expired_arms(&mut host, expired_id)
 }
 
 /// [`clear_all_targets`] for one owner. Native callers besides the manager's
@@ -1480,7 +1400,6 @@ pub(crate) fn clear_all_spawn_targets(
         UninitContext::new(rules).with_effects(frame_effects),
     ) {
         clear_all_targets(&mut host);
-        host.sync_cache();
     }
 }
 
@@ -1504,7 +1423,6 @@ pub(crate) fn kill_all_spawns_with_context(
 ) {
     if let Some(mut host) = WorldSpawn::new(sim, owner_id, context) {
         kill_all_spawns(&mut host);
-        host.sync_cache();
     }
 }
 
@@ -1527,10 +1445,6 @@ impl<'a, 'c> WorldSpawn<'a, 'c> {
             owner_id,
             context,
         })
-    }
-
-    fn sync_cache(&mut self) {
-        self.sim.substrate.sync_spawn_manager_cache(self.owner_id);
     }
 
     /// The body of Phobos' `ApplyPoweredKillSpawns` after its offline test:
@@ -1851,6 +1765,7 @@ impl SpawnHost for WorldSpawn<'_, '_> {
         };
         let Some(launch) = launch_coordinate(
             &self.sim.substrate.entities,
+            &self.sim.substrate.spawn_managers,
             &self.sim.interner,
             &self.sim.terrain_objects,
             self.sim.map.resolved_terrain.as_ref(),
@@ -2136,10 +2051,6 @@ impl<'a, 'c> PoolSpawn<'a, 'c> {
             context,
         })
     }
-
-    fn sync_cache(&mut self) {
-        self.substrate.sync_spawn_manager_cache(self.owner_id);
-    }
 }
 
 impl SpawnPool for PoolSpawn<'_, '_> {
@@ -2238,10 +2149,6 @@ impl<'a> ExpirySpawn<'a> {
             binary_frame,
             owner_id,
         })
-    }
-
-    fn sync_cache(&mut self) {
-        self.substrate.sync_spawn_manager_cache(self.owner_id);
     }
 }
 
@@ -2391,6 +2298,7 @@ fn adjacent_cell(rx: u16, ry: u16, direction: u8) -> (u16, u16) {
 /// Risk: the launch coordinate seeds the missile's hashed Location.
 fn launch_coordinate(
     entities: &crate::sim::entity_store::EntityStore,
+    spawn_managers: &SpawnManagerStore,
     interner: &crate::sim::intern::StringInterner,
     terrain_objects: &TerrainObjectStore,
     terrain: Option<&ResolvedTerrainGrid>,
@@ -2401,10 +2309,7 @@ fn launch_coordinate(
 ) -> Option<crate::sim::components::DriveCoord> {
     use crate::sim::combat::fire_coord;
 
-    let spawn_type = entities
-        .get(owner_id)
-        .and_then(|owner| owner.spawn_manager())?
-        .spawn_type;
+    let spawn_type = spawn_managers.get(owner_id)?.spawn_type;
     let owner = entities.get(owner_id)?;
     let owner_body_facing = entities.body_facing(owner_id)?;
     let owner_attack_target = entities.attack_target_of(owner_id);

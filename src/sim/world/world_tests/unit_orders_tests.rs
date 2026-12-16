@@ -135,6 +135,7 @@ fn item83_fresh_selection_rejects_warp_out_but_keeps_preexisting_selection() {
         .expect("spawn second MTNK");
     assert!(try_select_object(
         &mut sim.substrate.entities,
+        &sim.substrate.spawn_managers,
         &mut sim.substrate.call_follow_ups,
         &sim.interner,
         &sim.session,
@@ -214,6 +215,7 @@ fn item83_fresh_selection_rejects_warp_out_but_keeps_preexisting_selection() {
     );
     assert!(!try_select_object(
         &mut sim.substrate.entities,
+        &sim.substrate.spawn_managers,
         &mut sim.substrate.call_follow_ups,
         &sim.interner,
         &sim.session,

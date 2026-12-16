@@ -3154,6 +3154,7 @@ impl Simulation {
             &self.substrate.logic,
             &self.substrate.hidden_occupation,
             &mut self.substrate.entities,
+            &self.substrate.spawn_managers,
             &self.substrate.slave_managers,
             &self.substrate.miners,
             &self.bombs,
@@ -3318,6 +3319,7 @@ fn visit_live_object(
         &sim.substrate.occupancy,
         &sim.substrate.hidden_occupation,
         &mut sim.substrate.entities,
+        &sim.substrate.spawn_managers,
         &sim.substrate.slave_managers,
         &sim.bombs,
         &sim.substrate.voxel_anims,
@@ -3426,6 +3428,7 @@ impl Simulation {
                 if entered_quiet {
                     check_quiet(
                         &sim.substrate.entities,
+                        &sim.substrate.spawn_managers,
                         &sim.substrate.slave_managers,
                         &sim.substrate.miners,
                         &sim.bombs,

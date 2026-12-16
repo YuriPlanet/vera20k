@@ -82,6 +82,7 @@ pub(crate) struct TeamPrepView<'a> {
     pub(super) occupancy: &'a OccupancyGrid,
     pub(super) raw_occupation: &'a RawCellOccupationGrid,
     pub(super) entities: &'a EntityStore,
+    pub(super) spawn_managers: &'a crate::sim::spawn_manager::SpawnManagerStore,
     pub(super) slave_managers: &'a crate::sim::slave_manager::SlaveManagerStore,
     pub(super) voxel_anims: &'a VoxelAnimStore,
     pub(super) interner: &'a StringInterner,
@@ -1381,7 +1382,7 @@ fn fused_team_plan(
                                                     ) > close_enough
                                             });
                                             if !still_moving && !fighting {
-                                                if stands_alone_for_order(actor) {
+                                                if stands_alone_for_order(actor, view.spawn_managers) {
                                                     page_ops.push(MemberOp::MoveIdle {
                                                         member: member.id,
                                                     });
@@ -1404,7 +1405,7 @@ fn fused_team_plan(
                                     let need_move_mission = !is_move;
                                     let need_set_dest = nav.is_none();
                                     if need_move_mission || need_set_dest {
-                                        if stands_alone_for_order(actor) {
+                                        if stands_alone_for_order(actor, view.spawn_managers) {
                                             page_ops.push(MemberOp::MoveSend {
                                                 member: member.id,
                                                 need_move_mission,
@@ -1447,7 +1448,7 @@ fn fused_team_plan(
                             } else {
                                 attack_busy = true;
                                 if !kept {
-                                    if stands_alone_for_order(actor) {
+                                    if stands_alone_for_order(actor, view.spawn_managers) {
                                         page_ops.push(MemberOp::AttackBreakAndAssign {
                                             member: member.id,
                                         });
@@ -1455,7 +1456,7 @@ fn fused_team_plan(
                                         attack_plan_ok = false;
                                     }
                                 } else if !aimed {
-                                    if stands_alone_for_order(actor) {
+                                    if stands_alone_for_order(actor, view.spawn_managers) {
                                         page_ops.push(MemberOp::AttackAssignTarget {
                                             member: member.id,
                                         });
@@ -1673,8 +1674,11 @@ fn fused_team_plan(
 /// radio links can safely apply an individual move/attack order without
 /// mutating another entity.
 #[inline]
-fn stands_alone_for_order(entity: &GameEntity) -> bool {
-    stands_alone(entity) && entity.seldom.radio_contacts.is_empty()
+fn stands_alone_for_order(
+    entity: &GameEntity,
+    spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
+) -> bool {
+    stands_alone(entity, spawn_managers) && entity.seldom.radio_contacts.is_empty()
 }
 
 /// The leader's answer to its legality check of `target`, found ahead when
@@ -1708,7 +1712,7 @@ fn leader_refusal(view: &TeamPrepView<'_>, leader: u64, target: u64) -> Option<b
             EntityCategory::Unit | EntityCategory::Infantry
         ) && stands_on_map(terrain, entity)
     };
-    if !grounded(shooter) || !grounded(pick) || !stands_alone(shooter) {
+    if !grounded(shooter) || !grounded(pick) || !stands_alone(shooter, view.spawn_managers) {
         return None;
     }
     let kind = TargetKind::Entity(target);
@@ -1733,6 +1737,7 @@ fn leader_refusal(view: &TeamPrepView<'_>, leader: u64, target: u64) -> Option<b
         .unwrap_or(0);
         let reads = PairReads {
             entities: view.entities,
+            spawn_managers: view.spawn_managers,
             interner: view.interner,
             session: view.session,
             rules,
@@ -1743,6 +1748,7 @@ fn leader_refusal(view: &TeamPrepView<'_>, leader: u64, target: u64) -> Option<b
                 crate::sim::world::selected_weapon_fire_error(
                     view.occupancy,
                     view.entities,
+                    view.spawn_managers,
                     view.bombs,
                     view.voxel_anims,
                     view.interner,
@@ -1768,13 +1774,16 @@ fn leader_refusal(view: &TeamPrepView<'_>, leader: u64, target: u64) -> Option<b
 /// No other object's change reaches `entity`'s legality answers: it
 /// neither carries nor rides in a transport and has no occupants, spawns
 /// or tether partner, as the batched target scans' worker check requires.
-fn stands_alone(entity: &GameEntity) -> bool {
+fn stands_alone(
+    entity: &GameEntity,
+    spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
+) -> bool {
     let role = entity.passenger_role();
     role.transporter().is_none()
         && role.inside_transport().is_none()
         && role.passenger_count() == 0
         && role.occupants().count() == 0
-        && entity.spawn_manager().is_none()
+        && spawn_managers.get(entity.stable_id()).is_none()
         && entity.seldom.tether.partner().is_none()
 }
 

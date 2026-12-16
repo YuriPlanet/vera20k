@@ -102,6 +102,7 @@ pub(super) fn hash_entity_owed(
     entity: &GameEntity,
     hot: crate::sim::entity_store::HotRow,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
+    spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     miners: &crate::sim::miner::MinerStore,
     bombs: &crate::sim::bomb::BombList,
     frame: u32,
@@ -1045,7 +1046,7 @@ pub(super) fn hash_entity_owed(
     if entity.seldom.type_facts.spawned_non_missile_aircraft() {
         b"spawned-non-missile-aircraft".hash(hasher);
     }
-    if let Some(manager) = entity.spawn_manager() {
+    if let Some(manager) = spawn_managers.get(entity.stable_id()) {
         1u8.hash(hasher);
         manager.hash(hasher);
     }

@@ -359,6 +359,7 @@ impl Reader<'_> {
                     let (in_range, can_fire) = target_check(
                         self.occupancy,
                         self.entities,
+                        self.spawn_managers,
                         self.bombs,
                         self.voxel_anims,
                         self.interner,
@@ -621,6 +622,7 @@ impl Reader<'_> {
         let (error, no_damage, in_range) = engage_check(
             self.occupancy,
             self.entities,
+            self.spawn_managers,
             self.bombs,
             self.voxel_anims,
             self.interner,

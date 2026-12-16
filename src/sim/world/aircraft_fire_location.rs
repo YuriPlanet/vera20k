@@ -173,6 +173,7 @@ pub(crate) fn aircraft_find_fire_location(
     playfield_bounds: Option<PlayfieldBounds>,
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
+    spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
@@ -241,6 +242,7 @@ pub(crate) fn aircraft_find_fire_location(
                 playfield_bounds,
                 occupancy,
                 entities,
+                spawn_managers,
                 interner,
                 terrain,
                 id,
@@ -289,6 +291,7 @@ pub(super) fn aircraft_cell_free_for_landing(
     playfield_bounds: Option<PlayfieldBounds>,
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
+    spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     interner: &StringInterner,
     terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
     id: u64,
@@ -317,7 +320,7 @@ pub(super) fn aircraft_cell_free_for_landing(
         )
         .and_then(|other| entities.get(other))
         .is_some_and(|other| {
-            other.spawn_manager().is_some()
+            spawn_managers.get(other.stable_id()).is_some()
                 || interner
                     .object_type(other.type_ref(), rules)
                     .is_some_and(|object| object.spawned)

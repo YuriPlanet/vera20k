@@ -446,6 +446,7 @@ impl SimTeamAi for Simulation {
             occupancy: self.occupancy(),
             raw_occupation: self.raw_cell_occupation(),
             entities: self.entities(),
+            spawn_managers: self.spawn_managers(),
             slave_managers: self.slave_managers(),
             voxel_anims: self.voxel_anims(),
             interner: self.interner(),

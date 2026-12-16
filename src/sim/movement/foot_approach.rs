@@ -952,10 +952,14 @@ fn approach_infantry_deploy_arm(
     // CanFireAt answers true for a null Target (`0x006F77BB..0x006F77C6`),
     // which only the Phobos re-entry after a Foot body that cleared it
     // can bring here.
-    let in_reach = substrate.entities.attack_target_of(id).is_none_or(|target| {
+    let in_reach = substrate
+    .entities
+    .attack_target_of(id)
+    .is_none_or(|target| {
         crate::sim::world::can_fire_at(
             &substrate.occupancy,
             &substrate.entities,
+            &substrate.spawn_managers,
             bombs,
             &substrate.voxel_anims,
             &*interner,

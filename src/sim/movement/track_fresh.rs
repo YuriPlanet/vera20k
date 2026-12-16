@@ -325,10 +325,18 @@ impl Simulation {
             return Ok(false);
         }
         //4B271F..4B273E: launched missiles out (+2D0, 0x6B7D80).
-        if actor.spawn_manager().is_some_and(|manager| {
-            manager.count_launched_missiles(&self.substrate.entities, call.rules, &self.interner)
-                > 0
-        }) {
+        if self
+            .substrate
+            .spawn_managers
+            .get(actor.stable_id())
+            .is_some_and(|manager| {
+                manager.count_launched_missiles(
+                    &self.substrate.entities,
+                    call.rules,
+                    &self.interner,
+                ) > 0
+            })
+        {
             return Ok(false);
         }
         //4B2741..4B2761: vt+37C (Unit 0x746C90: the EMP lock +504 or the

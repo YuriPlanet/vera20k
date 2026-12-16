@@ -732,6 +732,7 @@ impl GameSnapshot {
         crate::sim::game_entity::clear_legacy_bomb_decode();
         crate::sim::game_entity::clear_legacy_miner_decode();
         crate::sim::game_entity::clear_legacy_slave_manager_decode();
+        crate::sim::game_entity::clear_legacy_spawn_manager_decode();
         let mut snapshot = Self::decode_world(bytes)?;
         snapshot.install_manager_stores();
         Ok(snapshot)
@@ -877,6 +878,7 @@ impl GameSnapshot {
         crate::sim::game_entity::clear_legacy_bomb_decode();
         crate::sim::game_entity::clear_legacy_miner_decode();
         crate::sim::game_entity::clear_legacy_slave_manager_decode();
+        crate::sim::game_entity::clear_legacy_spawn_manager_decode();
         let mut snapshot = Self::decode_world(bytes)?;
         Self::validate_admitted(&mut snapshot)?;
         snapshot.install_manager_stores();

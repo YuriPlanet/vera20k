@@ -565,6 +565,7 @@ pub(super) fn sleep_after_turn(
     occupancy: &OccupancyGrid,
     hidden_occupation: &HiddenOccupationGrid,
     entities: &mut EntityStore,
+    spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     bombs: &crate::sim::bomb::BombList,
     voxel_anims: &VoxelAnimStore,
@@ -596,6 +597,7 @@ pub(super) fn sleep_after_turn(
             hidden_occupation,
             &*entities,
             slave_managers,
+            spawn_managers,
             bombs,
             interner,
             terrain_objects,
@@ -612,6 +614,7 @@ pub(super) fn sleep_after_turn(
             occupancy,
             hidden_occupation,
             &*entities,
+            &*spawn_managers,
             slave_managers,
             bombs,
             voxel_anims,
@@ -735,6 +738,7 @@ fn building_sleep(
     hidden_occupation: &HiddenOccupationGrid,
     entities: &EntityStore,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
+    spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     bombs: &crate::sim::bomb::BombList,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
@@ -826,7 +830,7 @@ fn building_sleep(
         && entity.building.pending_c4_detonation.pending().is_none()
         && entity.building.pending_building_fire.pending().is_none()
         && entity.capture_manager().is_none()
-        && entity.spawn_manager().is_none()
+        && spawn_managers.get(id).is_none()
         && slave_managers.get(id).is_none()
         && entity.cloak().is_none()
         && entity.rocking().is_none()
@@ -943,6 +947,7 @@ pub(crate) fn infantry_sleep(
     occupancy: &OccupancyGrid,
     hidden_occupation: &HiddenOccupationGrid,
     entities: &EntityStore,
+    spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     bombs: &crate::sim::bomb::BombList,
     voxel_anims: &VoxelAnimStore,
@@ -970,6 +975,7 @@ pub(crate) fn infantry_sleep(
         occupancy,
         hidden_occupation,
         entities,
+        spawn_managers,
         slave_managers,
         bombs,
         voxel_anims,
@@ -1002,6 +1008,7 @@ pub(crate) fn infantry_sleep_at_slot(
     occupancy: &OccupancyGrid,
     hidden_occupation: &HiddenOccupationGrid,
     entities: &EntityStore,
+    spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     bombs: &crate::sim::bomb::BombList,
     voxel_anims: &VoxelAnimStore,
@@ -1046,6 +1053,7 @@ pub(crate) fn infantry_sleep_at_slot(
         entity,
         entities,
         slave_managers,
+        spawn_managers,
         slot,
         object,
         move_sound_active,
@@ -1117,6 +1125,7 @@ pub(crate) fn infantry_sleep_at_slot(
     if super::techno_ai::passive_block_acts(
         occupancy,
         entities,
+        spawn_managers,
         bombs,
         voxel_anims,
         interner,
@@ -1157,6 +1166,7 @@ fn infantry_rests(
     entity: &crate::sim::game_entity::GameEntity,
     entities: &EntityStore,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
+    spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     slot: crate::sim::entity_store::EntitySlot,
     object: &ObjectType,
     move_sound_active: bool,
@@ -1185,7 +1195,7 @@ fn infantry_rests(
         && !bombed
         && slave_managers.get(entity.stable_id()).is_none()
         && entity.capture_manager().is_none()
-        && entity.spawn_manager().is_none()
+        && spawn_managers.get(entity.stable_id()).is_none()
         && entity.cloak().is_none()
         && entities.stage_at(slot).rests()
         && entity.mission_leaf.foot_idle_entry_latch() == 0

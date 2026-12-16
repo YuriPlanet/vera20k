@@ -1069,7 +1069,7 @@ mod tests {
 
     #[test]
     fn a_spawn_manager_reaches_its_owner_by_its_targets_and_children() {
-        let mut launcher = GameEntity::test_default(1, "V3", "Russians", 10, 10);
+        let launcher = GameEntity::test_default(1, "V3", "Russians", 10, 10);
         let mut manager = SpawnManagerState::for_test(
             InternedId::from_index(0),
             vec![SpawnSlot::for_test(
@@ -1081,42 +1081,6 @@ mod tests {
         );
         manager.set_current_target_for_test(Some(TargetKind::Entity(6)));
         manager.set_queued_target_for_test(Some(TargetKind::Cell(3, 3)));
-        launcher.install_spawn_manager(Box::new(manager));
-        let mut entities = EntityStore::new();
-        entities.insert(launcher);
-        let mut stores = Stores {
-            entities,
-            ..Stores::default()
-        };
-        let mut index = ExpiryListeners::default();
-
-        assert_eq!(reach(&mut index, &mut stores, 1), [1]);
-        assert_eq!(reach(&mut index, &mut stores, 5), [1]);
-        assert_eq!(reach(&mut index, &mut stores, 6), [1]);
-        assert!(reach(&mut index, &mut stores, 7).is_empty());
-        // A queued entity target is read back on the next expiry.
-        let launcher = stores.entities.get_mut(1).unwrap();
-        let note = launcher.note_names();
-        launcher
-            .spawn_manager_mut_for_test()
-            .unwrap()
-            .queue_target(Some(TargetKind::Entity(7)), note);
-        assert_eq!(reach(&mut index, &mut stores, 7), [1]);
-    }
-
-    #[test]
-    fn a_stored_spawn_manager_reaches_its_owner_without_an_entity_cache() {
-        let mut launcher = GameEntity::test_default(1, "V3", "Russians", 10, 10);
-        launcher.clear_spawn_manager();
-        let manager = SpawnManagerState::for_test(
-            InternedId::from_index(0),
-            vec![SpawnSlot::for_test(
-                Some(5),
-                SpawnSlotState::InFlight,
-                CdTimer::default(),
-                true,
-            )],
-        );
         let mut entities = EntityStore::new();
         entities.insert(launcher);
         let mut stores = Stores {
@@ -1126,7 +1090,18 @@ mod tests {
         stores.spawn_managers.insert_for_test(1, manager);
         let mut index = ExpiryListeners::default();
 
+        assert_eq!(reach(&mut index, &mut stores, 1), [1]);
         assert_eq!(reach(&mut index, &mut stores, 5), [1]);
+        assert_eq!(reach(&mut index, &mut stores, 6), [1]);
+        assert!(reach(&mut index, &mut stores, 7).is_empty());
+        // A queued entity target is read back on the next expiry.
+        let note = stores.entities.get_mut(1).unwrap().note_names();
+        stores
+            .spawn_managers
+            .get_mut_for_test(1)
+            .unwrap()
+            .queue_target(Some(TargetKind::Entity(7)), note);
+        assert_eq!(reach(&mut index, &mut stores, 7), [1]);
     }
 
     #[test]

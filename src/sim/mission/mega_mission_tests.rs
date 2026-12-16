@@ -511,6 +511,7 @@ fn extended_aircraft_holds_at_arrival_target_handler() {
         let step = foot_arrival_step(
             &sim.substrate.occupancy,
             &sim.substrate.entities,
+            &sim.substrate.spawn_managers,
             &sim.bombs,
             &sim.substrate.voxel_anims,
             &sim.interner,

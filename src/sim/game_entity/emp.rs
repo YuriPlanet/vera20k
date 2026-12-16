@@ -2702,6 +2702,7 @@ mod receiver {
             assert_state(&sim, 0);
             assert!(!crate::sim::world::techno_player_controllable(
                 &sim.substrate.entities,
+                &sim.substrate.spawn_managers,
                 &sim.interner,
                 &sim.session,
                 &sim.houses,
@@ -2766,6 +2767,7 @@ mod receiver {
             assert_state(&sim, 2);
             assert!(crate::sim::world::techno_player_controllable(
                 &sim.substrate.entities,
+                &sim.substrate.spawn_managers,
                 &sim.interner,
                 &sim.session,
                 &sim.houses,
@@ -2950,11 +2952,7 @@ mod receiver {
                 ],
             );
             manager.set_update_timer_for_test(CdTimer::started(90, 30));
-            sim.substrate
-                .entities
-                .get_mut(spawner)
-                .unwrap()
-                .install_spawn_manager(Box::new(manager));
+            sim.substrate.spawn_managers.install(spawner, manager);
             let wh = rules.warhead("EMPWH").unwrap();
             assert_eq!(
                 sim.deliver_ares_emp(
@@ -2969,13 +2967,7 @@ mod receiver {
             assert!(destroyed(&sim.substrate.entities, rocket));
             assert!(!destroyed(&sim.substrate.entities, child));
             let timer = |sim: &Simulation| {
-                let manager = sim
-                    .substrate
-                    .entities
-                    .get(spawner)
-                    .unwrap()
-                    .spawn_manager()
-                    .unwrap();
+                let manager = sim.substrate.spawn_manager(spawner).unwrap();
                 let update = manager.update_timer();
                 (update.start_frame(), update.duration())
             };

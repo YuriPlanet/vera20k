@@ -181,7 +181,7 @@ pub(crate) fn ares_update_spawn_manager(
     let Some(entity) = substrate.entities.get(id) else {
         return;
     };
-    let Some(manager) = entity.spawn_manager() else {
+    let Some(manager) = substrate.spawn_managers.get(id) else {
         return;
     };
     let under_emp = entity.emp_remaining() > 0;

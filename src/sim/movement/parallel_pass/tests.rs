@@ -12,6 +12,7 @@ fn move_view<'a>(
 ) -> ParallelMoveView<'a> {
     ParallelMoveView {
         entities: &sim.substrate.entities,
+        spawn_managers: &sim.substrate.spawn_managers,
         slave_managers: &sim.substrate.slave_managers,
         playfield_bounds: sim.playfield_bounds(),
         playfield_size_height: sim.playfield_size_height(),

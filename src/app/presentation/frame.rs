@@ -932,9 +932,12 @@ impl ObjectRecord {
                 depth: cloak.depth(),
             }),
             capture_manager: entity.capture_manager().map(|_| ()),
-            spawn_manager: entity.spawn_manager().map(|manager| SpawnManager {
-                docked: manager.count_docked_spawns(),
-            }),
+            spawn_manager: at
+                .sim
+                .spawn_manager(entity.stable_id())
+                .map(|manager| SpawnManager {
+                    docked: manager.count_docked_spawns(),
+                }),
             invulnerability: entity.invulnerability().copied(),
             airstrike_tint: hot.airstrike_tint(),
             temporal: Temporal {

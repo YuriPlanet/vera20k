@@ -104,6 +104,7 @@ pub(crate) struct PostTurnView<'a> {
     pub(crate) hidden_occupation: &'a HiddenOccupationGrid,
     pub(crate) raw_occupation: &'a RawCellOccupationGrid,
     pub(crate) entities: &'a EntityStore,
+    pub(crate) spawn_managers: &'a crate::sim::spawn_manager::SpawnManagerStore,
     pub(crate) slave_managers: &'a crate::sim::slave_manager::SlaveManagerStore,
     pub(crate) miners: &'a crate::sim::miner::MinerStore,
     pub(crate) bombs: &'a BombList,
@@ -992,6 +993,7 @@ fn answer_reads_only_stamped(
 ) -> bool {
     PairReads {
         entities: view.entities,
+        spawn_managers: view.spawn_managers,
         interner: view.interner,
         session: view.session,
         rules: view.rules,
@@ -1007,6 +1009,7 @@ fn answer_reads_only_stamped(
 /// Read dependencies shared by the target scan and the combat phase.
 pub struct PairReads<'a> {
     pub entities: &'a EntityStore,
+    pub spawn_managers: &'a crate::sim::spawn_manager::SpawnManagerStore,
     pub interner: &'a StringInterner,
     pub session: &'a ScenarioSession,
     pub rules: &'a RuleSet,
@@ -1029,7 +1032,9 @@ impl PairReads<'_> {
     ) -> bool {
         // A transport is a third actor. Its effects can change range
         // after planning, even when aircraft unload left only the link.
-        if shooter.spawn_manager().is_some() || shooter.passenger_role().transporter().is_some() {
+        if self.spawn_managers.get(shooter.stable_id()).is_some()
+            || shooter.passenger_role().transporter().is_some()
+        {
             return false;
         }
         if self.rules.ares()
@@ -1337,6 +1342,7 @@ fn compute_pure_unit(
             let subject = FireSubject {
                 occupancy: view.occupancy,
                 entities: view.entities,
+                spawn_managers: view.spawn_managers,
                 bombs: view.bombs,
                 voxel_anims: view.voxel_anims,
                 interner: view.interner,
@@ -1814,6 +1820,7 @@ fn compute_pure_infantry(
                         let code = FireSubject {
                             occupancy: view.occupancy,
                             entities: view.entities,
+                            spawn_managers: view.spawn_managers,
                             bombs: view.bombs,
                             voxel_anims: view.voxel_anims,
                             interner: view.interner,
@@ -1904,6 +1911,7 @@ fn compute_pure_infantry(
         let subject = FireSubject {
             occupancy: view.occupancy,
             entities: view.entities,
+            spawn_managers: view.spawn_managers,
             bombs: view.bombs,
             voxel_anims: view.voxel_anims,
             interner: view.interner,
@@ -2176,6 +2184,7 @@ fn compute_pure_infantry(
             view.occupancy,
             view.hidden_occupation,
             view.entities,
+            view.spawn_managers,
             view.slave_managers,
             view.bombs,
             view.voxel_anims,
@@ -2283,6 +2292,7 @@ pub(crate) fn view_for_test<'a>(
         raw_occupation: &sim.substrate.raw_cell_occupation,
         hidden_occupation: &sim.substrate.hidden_occupation,
         entities: &sim.substrate.entities,
+        spawn_managers: &sim.substrate.spawn_managers,
         slave_managers: &sim.substrate.slave_managers,
         miners: &sim.substrate.miners,
         bombs: &sim.bombs,
@@ -2888,6 +2898,7 @@ mod tests {
                     .set_passenger_role_for_test(role);
                 let reads = PairReads {
                     entities: &sim.substrate.entities,
+                    spawn_managers: &sim.substrate.spawn_managers,
                     interner: &sim.interner,
                     session: &sim.session,
                     rules: &rules,

@@ -2062,6 +2062,7 @@ pub struct FactoryRestoreError {
 pub fn validate_restored_factory_state(
     entities: &EntityStore,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
+    spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     interner: &StringInterner,
     production: &ProductionState,
     rules: &RuleSet,
@@ -2216,8 +2217,7 @@ pub fn validate_restored_factory_state(
         let Some(parent) = factory.object().and_then(|object| object.entity_id) else {
             continue;
         };
-        let entity = entities.get(parent).expect("validated factory root");
-        let spawn_alias = entity.spawn_manager().is_some_and(|manager| {
+        let spawn_alias = spawn_managers.get(parent).is_some_and(|manager| {
             manager
                 .slots()
                 .iter()

@@ -379,6 +379,7 @@ fn losing_and_regaining_the_last_powered_center_switches_robot_tanks() {
         assert!([tank_hot.mission().current(), tank_hot.mission().queued()].contains(&guard));
         assert!(!techno_player_controllable(
             &sim.substrate.entities,
+            &sim.substrate.spawn_managers,
             &sim.interner,
             &sim.session,
             &sim.houses,
@@ -397,6 +398,7 @@ fn losing_and_regaining_the_last_powered_center_switches_robot_tanks() {
     assert!(!offline(&sim, grizzly) && !offline(&sim, rival));
     assert!(techno_player_controllable(
         &sim.substrate.entities,
+        &sim.substrate.spawn_managers,
         &sim.interner,
         &sim.session,
         &sim.houses,
@@ -453,6 +455,7 @@ fn losing_and_regaining_the_last_powered_center_switches_robot_tanks() {
     assert_eq!(sounds(&rules, &events, "RobotTankOnline"), 2);
     assert!(techno_player_controllable(
         &sim.substrate.entities,
+        &sim.substrate.spawn_managers,
         &sim.interner,
         &sim.session,
         &sim.houses,

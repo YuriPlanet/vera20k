@@ -111,6 +111,7 @@ pub(super) fn primary_range_leptons(
 pub(super) fn candidate_admitted(
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
+    spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     bombs: &crate::sim::bomb::BombList,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
@@ -169,6 +170,7 @@ pub(super) fn candidate_admitted(
     let peek = FireSubject {
         occupancy,
         entities,
+        spawn_managers,
         bombs,
         voxel_anims,
         interner,

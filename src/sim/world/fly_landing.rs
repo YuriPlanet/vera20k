@@ -661,6 +661,7 @@ pub(super) fn foot_land_zone_clear(
     occupancy: &OccupancyGrid,
     raw_occupation: &RawCellOccupationGrid,
     entities: &EntityStore,
+    spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
@@ -728,7 +729,7 @@ pub(super) fn foot_land_zone_clear(
                 .object_type(e.type_ref(), rules)
                 .is_some_and(|o| o.spawned)
                 && entities.get(other).is_some_and(|o| {
-                    o.spawn_manager().is_some()
+                    spawn_managers.get(other).is_some()
                         || interner
                             .object_type(o.type_ref(), rules)
                             .is_some_and(|o| o.spawned)
@@ -1451,16 +1452,16 @@ mod tests {
                 other.position.set_sub_y_for_test(SimFixed::from_num(128));
                 other.position.set_exact_z_leptons_for_test(Some(0));
                 if input["spawn_manager"].as_bool().unwrap_or(false) {
-                    other.install_spawn_manager(
-                        crate::sim::spawn_manager::init_spawn_manager(
-                            rules.object("BLOCKER").unwrap(),
-                            &rules,
-                            &mut sim.interner,
-                            100,
-                        )
-                        .expect("BLOCKER spawn manager"),
-                    );
-                    assert!(other.spawn_manager().is_some());
+                    let manager = crate::sim::spawn_manager::init_spawn_manager(
+                        rules.object("BLOCKER").unwrap(),
+                        &rules,
+                        &mut sim.interner,
+                        100,
+                    )
+                    .expect("BLOCKER spawn manager");
+                    sim.substrate
+                        .spawn_managers
+                        .install(other.stable_id(), *manager);
                 }
                 {
                     let status = other_hot.status_mut_for_test();
@@ -1524,6 +1525,7 @@ mod tests {
                     &sim.substrate.occupancy,
                     &sim.substrate.raw_cell_occupation,
                     &sim.substrate.entities,
+                    &sim.substrate.spawn_managers,
                     &sim.substrate.voxel_anims,
                     &sim.interner,
                     &sim.terrain_objects,

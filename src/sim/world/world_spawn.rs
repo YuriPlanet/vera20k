@@ -757,6 +757,7 @@ impl Simulation {
                     &self.session,
                     &self.houses,
                     &mut self.scenario_rng,
+                    &mut self.substrate.spawn_managers,
                     &mut ge,
                     &mut hot,
                     authored_health::map_object_type(map_ent.category, &map_ent.type_id, rules),
@@ -2625,7 +2626,6 @@ impl Simulation {
         }
         substrate.entities.insert_with_hot(ge, hot);
         substrate.import_capture_manager_cache(stable_id);
-        substrate.import_spawn_manager_cache(stable_id);
         substrate.import_cloak_cache(stable_id);
         if let Some(object) = obj
             && let Some(kind) = miner_kind_for_object(object)
@@ -2665,9 +2665,7 @@ impl Simulation {
         debug_assert!(status.in_limbo() && !status.cell_marked());
         let spawn_children = self
             .substrate
-            .entities
-            .get(stable_id)
-            .and_then(|entity| entity.spawn_manager())
+            .spawn_manager(stable_id)
             .map(|manager| {
                 manager
                     .slots()

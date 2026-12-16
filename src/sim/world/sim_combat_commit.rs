@@ -706,6 +706,7 @@ pub(super) fn admit_fired_wave(
     let context = wave_update_context(
         &substrate.occupancy,
         &substrate.entities,
+        &substrate.spawn_managers,
         bombs,
         &substrate.voxel_anims,
         interner,
@@ -1836,6 +1837,7 @@ impl Simulation {
                         FireSubject {
                             occupancy: &sim.substrate.occupancy,
                             entities: &sim.substrate.entities,
+                            spawn_managers: &sim.substrate.spawn_managers,
                             bombs: &sim.bombs,
                             voxel_anims: &sim.substrate.voxel_anims,
                             interner: &sim.interner,
