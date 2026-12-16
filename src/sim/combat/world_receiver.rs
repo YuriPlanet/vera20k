@@ -1613,10 +1613,36 @@ fn commit_entity(
         // same caller-owned field. Techno reads its current pointed value.
         let mut receiver_event = *event;
         receiver_event.damage = caller_damage.read(&world.voxel_type_damage, rules);
-        let event = &receiver_event;
+        // Phobos `TechnoClass_ReceiveDamage_Shield` (`0x701900`,
+        // `Ext/Techno/Hooks.ReceiveDamage.cpp:16..34`): every direct
+        // ReceiveDamage checks the warhead triggers before its body. A refusal
+        // zeroes `args->Damage` and returns from the hook, so the shield block
+        // is skipped and native's `0x7019D8` floor still applies one point
+        // unless IgnoreDefenses skips that path.
+        let receive_trigger_refused = rules.phobos()
+            && receiver_warhead.is_some_and(|warhead| {
+                world
+                    .substrate
+                    .entities
+                    .get_with_core(target_id)
+                    .is_some_and(|(target, core)| {
+                        warhead_trigger_refuses(
+                            &world.interner,
+                            &world.houses,
+                            rules,
+                            warhead,
+                            target,
+                            core.health(),
+                            (attacker_id != 0).then_some(attacker_id),
+                        )
+                    })
+            });
+        if receive_trigger_refused {
+            receiver_event.damage = 0;
+        }
         // Firestorm 2.0 `TechnoClass::Take_Damage @ 0x006325A0` opens with a
         // heal taking every Tiberian Sun limpet off (`sim::limpet`).
-        if event.damage < 0 {
+        if receiver_event.damage < 0 {
             clear_limpets(
                 world.playfield_bounds(),
                 world.playfield_size_height(),
@@ -1640,11 +1666,13 @@ fn commit_entity(
                 run.effects(),
             );
         }
+        let event = &receiver_event;
         // Phobos `TechnoClass_ReceiveDamage @ 0x701900+0x6` runs the shield
         // before gamemd's receiver body and replaces `args->Damage` with the
         // surviving damage. The stage owns the mutation here, before the
         // otherwise-immutable resolver is entered.
-        let mut shield_receipt = if event.receiver_flags.ignore_defenses {
+        let mut shield_receipt = if receive_trigger_refused || event.receiver_flags.ignore_defenses
+        {
             None
         } else {
             match world.substrate.entities.get(target_id) {
@@ -1795,7 +1823,8 @@ fn commit_entity(
             caller_damage.write(&mut world.voxel_type_damage, rules, 0);
         }
         // Phobos attach-effect armor multipliers apply to positive defended hits.
-        let receiver_ae_armor = if !event.receiver_flags.ignore_defenses
+        let receiver_ae_armor = if !receive_trigger_refused
+            && !event.receiver_flags.ignore_defenses
             && post_shield_input >= 0
             && receiver_warhead.is_some()
         {
