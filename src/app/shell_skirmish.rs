@@ -1840,8 +1840,8 @@ pub fn answer_choose_map_prompt(
     }
 }
 
-/// Printable text, shortcuts (`Ctrl`/`Cmd`+`A`/`V`), or edit keys while Choose
-/// Map shows edit its search line.
+/// Up and Down browse the current Choose Map results. Typing, shortcuts
+/// and edit keys still go to the search line.
 pub fn choose_map_search_key(
     platform: &mut PlatformState,
     renderer: &RendererState,
@@ -1909,6 +1909,25 @@ pub fn choose_map_search_key(
             }
             _ => false,
         };
+    }
+    let step = match event.physical_key {
+        PhysicalKey::Code(KeyCode::ArrowUp) => -1,
+        PhysicalKey::Code(KeyCode::ArrowDown) => 1,
+        _ => 0,
+    };
+    if step != 0 && modifiers.is_empty() {
+        use crate::ui::skirmish_shell::choose_map_page;
+
+        let layout =
+            choose_map_layout(renderer, chrome.screen(), chrome.shell_route(), skirmish_shell);
+        let Some(modal) = skirmish_shell.choose_map_modal_mut() else {
+            return false;
+        };
+        if !choose_map_page::move_highlight(dialogs, modal, &layout, step) {
+            return false;
+        }
+        platform.window.request_redraw();
+        return true;
     }
     let search_engaged = crate::ui::skirmish_shell::choose_map_page::search_focused(dialogs)
         || skirmish_shell

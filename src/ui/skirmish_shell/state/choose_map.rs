@@ -928,7 +928,11 @@ impl ChooseMapModalState {
         self.highlighted_filtered_index = highlighted
             .and_then(|index| self.map_row_indices().iter().position(|row| *row == index))
             .or_else(|| (self.map_row_count() > 0).then_some(0));
-        // The highlighted map stays in view.
+        self.keep_highlight_in_view(layout);
+    }
+
+    /// Keep a full row visible after filtering or keyboard navigation.
+    pub(crate) fn keep_highlight_in_view(&mut self, layout: &ChooseMapModalLayout) {
         let geometry = self.map_geometry(layout);
         let mut top = self.map_top_index;
         if let Some(row) = self.highlighted_filtered_index {
@@ -1396,6 +1400,10 @@ mod tests {
             );
         }
         assert!(controller.gui().popup().is_some());
+        assert!(!choose_map_page::move_highlight(
+            &controller, &mut modal, &layout, 1
+        ));
+        assert!(controller.gui().popup().is_some());
         assert!(!choose_map_page::wheel(
             &mut controller,
             &mut modal,
@@ -1404,6 +1412,111 @@ mod tests {
             over
         ));
         assert_eq!(modal.map_top_index, 3);
+    }
+
+    #[test]
+    fn arrows_browse_filtered_maps_keep_the_row_visible_and_leave_search_focused() {
+        use crate::ui::skirmish_shell::choose_map_page as page;
+        use vera20k_gui::{InputEvent, Key, Prop, Value};
+
+        let modes = stock_skirmish_modes();
+        let layout = compute_choose_map_modal_layout(800, 600);
+        let mut records = vec![record_for("Island", &["standard"])];
+        records.extend((0..60).map(|i| record_for(&format!("River {i:02}"), &["standard"])));
+        let mut modal = ChooseMapModalState::open(
+            ChooseMapContext::Skirmish,
+            1,
+            Some(0),
+            &modes,
+            &records,
+            &layout,
+        );
+        let mut controller = crate::ui::shell::controller::DialogController::default();
+        for event in [InputEvent::Text("River".into()), InputEvent::Key(Key::Left)] {
+            page::search_input(
+                &mut controller,
+                &mut modal,
+                &layout,
+                (&modes, &records),
+                event,
+                &|text| text.len() as u32 * 8,
+            );
+        }
+        let visible = modal.map_geometry(&layout).visible_rows;
+        assert_eq!(modal.map_row_count(), 60);
+        assert!(visible > 1 && visible < 60);
+        for row in 1..60 {
+            assert!(page::move_highlight(&controller, &mut modal, &layout, 1));
+            assert_eq!(modal.highlighted_filtered_index, Some(row));
+            assert_eq!(modal.map_top_index, (row + 1).saturating_sub(visible));
+            assert_eq!(modal.selected_record_index(), Some(row + 1));
+        }
+        // Held keys stop at either end. Cancel keeps the pre-search map.
+        assert!(page::move_highlight(&controller, &mut modal, &layout, 1));
+        assert_eq!(modal.accept_selection().unwrap().record_index, Some(60));
+        assert_eq!(modal.cancel_selection().record_index, Some(0));
+        assert!(modal.use_selection.is_none());
+        for _ in 0..60 {
+            page::move_highlight(&controller, &mut modal, &layout, -1);
+        }
+        assert_eq!(modal.highlighted_filtered_index, Some(0));
+        assert_eq!(modal.map_top_index, 0);
+        page::sync_page(&mut controller, &modal, &layout).unwrap();
+        assert_eq!(modal.search, "River");
+        assert!(page::search_focused(&controller));
+        assert_eq!(
+            controller.prop(page::DIALOG, page::MAP_SEARCH, Prop::Caret),
+            Some(&Value::Int(4))
+        );
+        modal.set_search("absent".into(), &modes, &records, &layout);
+        assert!(!page::move_highlight(&controller, &mut modal, &layout, 1));
+        assert_eq!(modal.highlighted_filtered_index, None);
+    }
+
+    #[test]
+    fn arrows_start_on_the_first_visible_map_and_respect_modal_input() {
+        use crate::ui::skirmish_shell::choose_map_page as page;
+
+        let modes = stock_skirmish_modes();
+        let layout = compute_choose_map_modal_layout(640, 480);
+        let records: Vec<_> = (0..60)
+            .map(|i| record_for(&format!("Map {i:02}"), &["standard"]))
+            .collect();
+        let mut modal = ChooseMapModalState::open(
+            ChooseMapContext::Network {
+                observer: false,
+                tournament_room: false,
+                clan_room: false,
+            },
+            1,
+            None,
+            &modes,
+            &records,
+            &layout,
+        );
+        let mut controller = crate::ui::shell::controller::DialogController::default();
+        let down = |c: &_, m: &mut _| page::move_highlight(c, m, &layout, 1);
+        assert!(!down(&controller, &mut modal));
+        let over = (layout.map_list.x + 5, layout.map_list.y + 5);
+        assert!(page::wheel(&mut controller, &mut modal, &layout, -1.0, over));
+        assert_eq!(modal.highlighted_filtered_index, None);
+        assert!(down(&controller, &mut modal));
+        assert_eq!(modal.highlighted_filtered_index, Some(3));
+        assert_eq!(modal.map_top_index, 3);
+
+        modal.hide();
+        assert!(!down(&controller, &mut modal));
+        modal.show();
+        modal.show_random_map_failure();
+        assert!(!down(&controller, &mut modal));
+        assert!(modal.close_prompt());
+        page::sync_page(&mut controller, &modal, &layout).unwrap();
+        let thumb = modal.map_geometry(&layout).thumb.unwrap();
+        controller.on_pointer_down(thumb.x + 2, thumb.y + 2);
+        assert!(controller.gui().pressed().is_some());
+        assert!(!down(&controller, &mut modal));
+        controller.on_pointer_up(thumb.x + 2, thumb.y + 2);
+        assert_eq!(modal.highlighted_filtered_index, Some(3));
     }
 
     #[test]
@@ -1500,6 +1613,7 @@ mod tests {
     #[test]
     fn saved_random_maps_filter_by_name_and_reopen_in_a_playable_mode() {
         use crate::map::rmg::saved_seeds::SavedSeedFile;
+        use crate::ui::skirmish_shell::choose_map_page as page;
 
         let modes = stock_skirmish_modes();
         let layout = compute_choose_map_modal_layout(800, 600);
@@ -1525,6 +1639,10 @@ mod tests {
         assert!(modal.select_mode(RANDOM_MAPS_ROW, &modes, &records, &layout));
         modal.set_saved_seeds(vec![older.clone(), newer.clone()], &layout);
         assert_eq!(modal.selected_saved_seed(), Some(&newer));
+        let mut controller = crate::ui::shell::controller::DialogController::default();
+        page::sync_page(&mut controller, &modal, &layout).unwrap();
+        assert!(page::move_highlight(&controller, &mut modal, &layout, 1));
+        assert_eq!(modal.selected_saved_seed(), Some(&older));
         assert_eq!(modal.selected_record_index(), None);
         assert_eq!(modal.favorite_button(&records), None);
         let use_map = ChooseMapModalButton::UseMap0x6c5;
