@@ -53,6 +53,7 @@ def regenerate(entry) -> bytes:
             index += 1
         elif command[index] == "--airburst-splits":
             airburst_splits = True
+            index += 1
         elif command[index] == "--dropship":
             dropship = True
             index += 1

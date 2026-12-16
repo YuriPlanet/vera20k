@@ -57,7 +57,7 @@ impl HouseTeamCreation {
         self.timer.start(frame, delay);
     }
 
-    pub(crate) fn delay_timer(&mut self, frames: i32) {
+    pub fn delay_timer(&mut self, frames: i32) {
         self.timer.delay(frames);
     }
 

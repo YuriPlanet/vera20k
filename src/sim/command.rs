@@ -559,7 +559,8 @@ pub const VERA_MODULE_MESSAGE_OPCODE: u8 = 0x34;
 /// Its fixed body: source, length, then [`MODULE_MESSAGE_BYTES`] bytes.
 pub const VERA_MODULE_MESSAGE_PAYLOAD_LEN: u8 = 2 + MODULE_MESSAGE_BYTES as u8;
 /// VERA-only: one House's dropship candidate indices, issued once at start.
-pub const VERA_DROPSHIP_LOADOUT_OPCODE: u8 = 0x36;
+/// 0x36 is Move Together and 0x37 the planning batch, so this record sits after them.
+pub const VERA_DROPSHIP_LOADOUT_OPCODE: u8 = 0x38;
 /// Count followed by up to fifteen indices, with zero padding.
 pub const VERA_DROPSHIP_LOADOUT_PAYLOAD_LEN: u8 = 16;
 /// The largest message (RFC 0001 15.4).

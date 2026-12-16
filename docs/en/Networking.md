@@ -1581,7 +1581,8 @@ command stream above is an intentional adaptation.
   recordings play; no input sends it), 0x32 producer cycle, and 0x33 explicit
   target-House economic order. Record 0x34 carries a client module message with
   a source byte, a length byte and a 96-byte data field. Record 0x35 carries a
-  per-building superweapon launch. Record 0x36 carries one
+  per-building superweapon launch. Record 0x36 is Move Together and 0x37 the
+  planning batch. Record 0x38 carries one
   player's dropship loadout as a count and up to fifteen candidate indices in
   a 16-byte body. It is positional: entry `k` is slot `k` (dropship `k / 5`),
   255 an empty slot, 254 the map's fixed unit kept in that slot, 200 + n the
@@ -1597,7 +1598,7 @@ command stream above is an intentional adaptation.
 On a map with a dropship loadout, a lockstep match opens with a loadout
 phase. Frames, the sync checksum and the network exchange run as always, but
 the frame runs only its command steps and Queue_AI: no trigger poll, no Logic,
-no House update. Each player's 0x36 record arrives in these frames. The phase
+no House update. Each player's 0x38 record arrives in these frames. The phase
 reads `[General] DropshipWait`, `DropshipCountdown` and
 `DropshipStartCountdown` from the agreed rules: the players are ready when
 every human House still in the match has committed, or, with `Countdown`,
@@ -1613,9 +1614,9 @@ saved game and the sync hash; a replay plays it from its records.
 
 ### Dropship loadout compatibility
 
-A released game sends one 0x36 record per player when that player continues or
+A released game sends one 0x38 record per player when that player continues or
 the online countdown expires. The existing build check refuses a mixed room
-before play, so an older peer never receives 0x36 and never meets the phase.
+before play, so an older peer never receives 0x38 and never meets the phase.
 Rolling back the feature removes the online loadout screen and the phase
 again; dropship teams for human houses then bring nothing.
 - `649CA0` mirrors the local OutList before broadcasting it. Send failures do not
