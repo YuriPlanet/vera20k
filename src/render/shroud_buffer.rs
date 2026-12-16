@@ -345,14 +345,17 @@ impl PlaneLayout {
         }
     }
 
-    /// The first target pixel whose center samples at or past this edge.
-    /// Match the subpixel shift of world_block_corner in tactical_a.wgsl.
-    fn edge(self, value: i32) -> i32 {
+    /// The first target pixel whose center samples at or past each edge.
+    /// The final rounded-up world pixel may project just beyond the target.
+    fn project_rect(self, rect: [i32; 4]) -> [i32; 4] {
         if self.scale == 1.0 {
-            value
-        } else {
-            (value as f32 * self.scale + (1.0 / 64.0 - 0.5)).ceil() as i32
+            return rect;
         }
+        // Match the subpixel shift of world_block_corner in tactical_a.wgsl.
+        std::array::from_fn(|i| {
+            let edge = (rect[i] as f32 * self.scale + (1.0 / 64.0 - 0.5)).ceil() as i32;
+            edge.clamp(0, self.size[i % 2] as i32)
+        })
     }
 }
 
@@ -778,7 +781,7 @@ impl Compositor {
             let Some(rect) = glow_rect(&shape.image, shape.frame, origin, plane_size) else {
                 continue;
             };
-            let rect = rect.map(|v| layout.edge(v));
+            let rect = layout.project_rect(rect);
             let size = [rect[2] - rect[0], rect[3] - rect[1]];
             if size[0] <= 0 || size[1] <= 0 {
                 continue;
@@ -1073,6 +1076,8 @@ pub struct ShroudBuffer {
     /// FOG.SHP is a second source for the same A plane, not an RGB overlay.
     fog_frames: FrameAtlas,
     compositor: Option<Compositor>,
+    /// Region left visible by the opaque map border, in world pixels.
+    world_clip: Option<[i32; 4]>,
     /// Cached camera X for change detection.
     last_cam_x: f32,
     /// Cached camera Y for change detection.
@@ -1252,6 +1257,7 @@ impl ShroudBuffer {
             frames: FrameAtlas::new(device, queue, frame_pixels, canvas_size),
             fog_frames: FrameAtlas::new(device, queue, Vec::new(), [0, 0]),
             compositor: None,
+            world_clip: None,
             last_cam_x: f32::NAN,
             last_cam_y: f32::NAN,
             last_fog_gen: u64::MAX,
@@ -1296,6 +1302,15 @@ impl ShroudBuffer {
     ) {
         self.fog_frames = FrameAtlas::new(device, queue, pixels, canvas);
         self.mark_stale();
+    }
+
+    /// The map can expand or contract even while the camera stands still.
+    /// A frame without an opaque border must keep its full shroud.
+    pub fn set_world_clip(&mut self, area: Option<[i32; 4]>) {
+        if self.world_clip != area {
+            self.world_clip = area;
+            self.mark_stale();
+        }
     }
 
     /// Take this frame's AlphaShapeClass glows, in vector order. A list that
@@ -1440,19 +1455,31 @@ impl ShroudBuffer {
         blits: &mut Vec<CellBlits>,
     ) {
         blits.clear();
+        if !self.last_cam_x.is_finite() || !self.last_cam_y.is_finite() {
+            return;
+        }
         let [vp_w, vp_h] =
             virtual_dimensions([self.last_screen_w, self.last_screen_h], self.last_zoom)
                 .map(|v| v as i32);
-        let cam_x_r = self.last_cam_x;
-        let cam_y_r = self.last_cam_y;
-        let cam_xi = cam_x_r as i32;
-        let cam_yi = cam_y_r as i32;
-
+        let [cam_xi, cam_yi] = self.world_origin();
+        let view = [cam_xi, cam_yi, vp_w, vp_h];
+        // Tall overviews can contain millions of off-map cells behind the
+        // border. Query only the visible rectangle, still including every
+        // frame that overlaps its edges. Origins stay relative to the camera.
+        let [left, top, width, height] = match self.world_clip {
+            Some(clip) if self.layout.scale < 1.0 => crate::util::rect::clip_rect(view, clip),
+            _ => view,
+        };
+        if width <= 0 || height <= 0 {
+            return;
+        }
         let Some(((rx_start, rx_end), (ry_start, ry_end))) =
-            self.visible_cell_bounds(cam_x_r, cam_y_r, vp_w, vp_h)
+            self.visible_cell_bounds(left as f32, top as f32, width, height)
         else {
             return;
         };
+        let right = left.saturating_add(width);
+        let bottom = top.saturating_add(height);
         // A frame index past the set selects nothing, as a missing frame does.
         let frame = |index: usize| u16::try_from(index).unwrap_or(NO_FRAME);
         let canvas = [
@@ -1486,12 +1513,11 @@ impl ShroudBuffer {
                 // cell height instead left an undarkened tear at every height
                 // discontinuity.
                 let (sx, sy) = cell_screen_origin(x, y);
-                let vx = sx - cam_xi;
-                let vy = sy - cam_yi;
-
-                if vx + canvas[0] <= 0 || vx >= vp_w || vy + canvas[1] <= 0 || vy >= vp_h {
+                if sx + canvas[0] <= left || sx >= right || sy + canvas[1] <= top || sy >= bottom {
                     continue;
                 }
+                let vx = sx - cam_xi;
+                let vy = sy - cam_yi;
                 if !in_map(x, y) {
                     // As an unseen cell's: -2 on both channels under fog.
                     let fog_edge = fog_options.fog_of_war && !fog_options.current_house_defeated;
@@ -1838,13 +1864,18 @@ mod tests {
         let native = PlaneLayout::for_view([3840, 2160], 0.5, 8192);
         assert_eq!(native.size, [7680, 4320]);
         assert_eq!(native.scale, 1.0);
-        for (size, zoom, limit) in [([3840, 2160], 0.5, 4096), ([1920, 1080], 0.05, 8192)] {
+        for (size, zoom, limit) in [
+            ([3840, 2160], 0.5, 4096),
+            ([1920, 1080], 0.05, 8192),
+            ([100, 100], 0.49995, 8192),
+        ] {
             let frame = PlaneLayout::for_view(size, zoom, limit);
             assert_eq!(frame.size, size);
             assert_eq!(frame.scale, zoom);
+            let [w, h] = virtual_dimensions(size, zoom).map(|v| v as i32);
             assert_eq!(
-                virtual_dimensions(size, zoom).map(|v| frame.edge(v as i32)),
-                size.map(|v| v as i32)
+                frame.project_rect([0, 0, w, h]),
+                [0, 0, size[0] as i32, size[1] as i32]
             );
         }
         assert_eq!(virtual_dimensions([1280, 720], 0.5), [2560, 1440]);

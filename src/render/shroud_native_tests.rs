@@ -549,9 +549,32 @@ fn distant_shroud_samples_the_same_world_pixels_including_fog_and_glows() {
                 );
             }
         }
-        assert!(!source.rebuild_submitted(
-            device, queue, &fog, owner, -310.25, -42.75, screen[0], screen[1], zoom, None, options
-        ));
+        let rebuild = |source: &mut ShroudBuffer| {
+            source.rebuild_submitted(
+                device, queue, &fog, owner, -310.25, -42.75, screen[0], screen[1], zoom, None,
+                options,
+            )
+        };
+        assert!(!rebuild(&mut source));
+        // A shifted playable rectangle changes the work, never a sample
+        // inside it. Removing the border restores the full plane.
+        let original_count = source.drawn_blits.len();
+        source.set_world_clip(Some([-90, 60, 120, 120]));
+        assert!(rebuild(&mut source));
+        assert!(source.drawn_blits.len() < original_count);
+        let clipped = source.read_plane(device, queue, [0, 0], screen).unwrap();
+        let [l, t, r, b] = source.layout.project_rect([220, 103, 340, 223]);
+        for y in t..b {
+            let row = (y as u32 * screen[0]) as usize;
+            let range = row + l as usize..row + r as usize;
+            assert_eq!(clipped[range.clone()], actual[range]);
+        }
+        source.set_world_clip(None);
+        assert!(rebuild(&mut source));
+        assert_eq!(
+            source.read_plane(device, queue, [0, 0], screen).unwrap(),
+            actual
+        );
     }
 }
 

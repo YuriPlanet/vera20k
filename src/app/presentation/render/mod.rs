@@ -506,6 +506,13 @@ pub fn render_game<S>(
     );
     let after_debug = render_started.map(|_| Instant::now());
 
+    // A map picture can deliberately show scenery outside the playfield.
+    // In a match the border and the shroud use the same world rectangle.
+    let map_area = if state.platform.capture.map_picture() {
+        None
+    } else {
+        crate::app::input::camera::tactical_view_area(state.match_state.sim_runtime)
+    };
     // Phase 3: Recompose the shroud ABuffer on the GPU, recorded into this
     // frame's encoder ahead of every reader: world blitters, surface lines
     // and A-gated surface stores all sample the same plane.
@@ -544,6 +551,7 @@ pub fn render_game<S>(
                 .and_then(|house| view.houses().get(&house))
                 .is_some_and(|house| house.is_defeated()),
         };
+        shroud_buf.set_world_clip(map_area.map(|(x, y, w, h)| [x, y, w, h].map(|v| v as i32)));
         shroud_buf.set_alpha_shapes(
             shroud_frame
                 .as_deref()
@@ -679,7 +687,7 @@ pub fn render_game<S>(
     let after_sidebar = render_started.map(|_| Instant::now());
 
     // Phase 6: Upload all instances to GPU buffer pool.
-    let rendered_verdict = upload_to_gpu(state, encoder, &world, &debug, &ui, &sidebar);
+    let rendered_verdict = upload_to_gpu(state, encoder, &world, &debug, &ui, &sidebar, map_area);
     let after_upload = render_started.map(|_| Instant::now());
     state
         .match_state
@@ -1337,6 +1345,7 @@ fn upload_to_gpu(
     debug: &DebugInstances,
     ui: &UiInstances,
     sidebar: &SidebarInstances,
+    map_area: Option<(f32, f32, f32, f32)>,
 ) -> Option<crate::sim::house_state::HouseOutcomeKind> {
     // A zoomed match draws the battlefield's screen-fixed text below, with
     // the boxes and frames behind it, at the window's pixels
@@ -1756,11 +1765,7 @@ fn upload_to_gpu(
         ui_camera
     };
 
-    let mut border = Vec::new();
-    if !state.platform.capture.map_picture()
-        && let Some(area) =
-            crate::app::input::camera::tactical_view_area(state.match_state.sim_runtime)
-    {
+    let border = map_area.map_or_else(Vec::new, |area| {
         let view = tactical_world_view(
             state.platform,
             state.renderer,
@@ -1768,8 +1773,8 @@ fn upload_to_gpu(
             state.match_state.as_view(),
             state.settings,
         );
-        border = map_border(view, area);
-    }
+        map_border(view, area)
+    });
 
     // Recorded ahead of every pass that draws them (`InstanceBufferPool::
     // record_uploads`).
