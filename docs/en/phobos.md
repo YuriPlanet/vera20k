@@ -82,6 +82,7 @@ Online players agree on it through `settings.phobos` and the agreed INI
 - [Jumpjet climb and turning](phobos-jumpjet-climb.md)
 - [Keeping targets while moving](phobos-keep-target-on-move.md)
 - [Warhead animations](phobos-warhead-animation.md)
+- [Warhead trigger conditions](phobos-warhead-trigger-conditions.md) (health thresholds, veterancy, neutral targets and `EffectsRequireVerses`)
 - [Custom radiation types](phobos-custom-radiation.md)
 - [Shields](phobos-shields.md) (damage absorption, shield bar, shield tint, break, respawn and self-healing)
 - [Custom ore spawners](phobos-ore-spawners.md)

@@ -22,9 +22,6 @@
 //!   `TransactMoney`, `SpawnsCrate.Types`' `RandomDouble`, `LaunchSW`) and
 //!   `InterceptBullets` are not ported; a warhead with `SpawnsCrate.Types`
 //!   misses one draw before this prefix.
-//! - The separate scan for special impacts checks health, rank and
-//!   invoker restrictions on each candidate. Ordinary damage still
-//!   relies on the existing damage receiver filters.
 //! - `Crit.Warhead`'s full detonation creates a projectile with no
 //!   `Projectile=` type, so the default bullet type's `Cluster` is not read.
 //! - `Crit.ExtraDamage.ApplyFirepowerMult` reads the owner's live multiplier;
@@ -239,7 +236,6 @@ pub(crate) fn detonate(
             house,
             target_id,
             invoker,
-            receivers.is_none(),
         ) {
             continue;
         }
@@ -339,7 +335,6 @@ fn can_detonate_on(
     house: Option<InternedId>,
     target_id: u64,
     invoker: Option<u64>,
-    special_impact: bool,
 ) -> bool {
     let Some((target, core)) = entities.get_with_core(target_id) else {
         return false;
@@ -363,17 +358,14 @@ fn can_detonate_on(
     ) {
         return false;
     }
-    // A special action only checked its direct target before the scan.
-    if special_impact
-        && !super::warhead_triggers_allow(
-            warhead,
-            target,
-            core.health(),
-            interner.object_type(target.type_ref(), rules),
-            invoker,
-            rules.phobos_globals.ignore_invoker_state,
-        )
-    {
+    if !super::warhead_triggers_allow(
+        warhead,
+        target,
+        core.health(),
+        interner.object_type(target.type_ref(), rules),
+        invoker,
+        rules.phobos_globals.ignore_invoker_state,
+    ) {
         return false;
     }
     can_affect_target(interner, session, terrain, rules, warhead, target, status)

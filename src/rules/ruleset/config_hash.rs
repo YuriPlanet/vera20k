@@ -33,38 +33,44 @@ impl RuleSet {
             .section_or_empty("General")
             .read_bool("AStarCorridor", false);
         self.general.astar_corridor
-            && (self.config_hash_for_save(
-                Some(b"astar-corridor-v19"),
-                false,
-                false,
-                false,
-                false,
-                false,
-            ) == saved
-                || self.config_hash_for_save(
-                    enabled.then_some(b"astar-corridor-v18"),
-                    false,
-                    false,
-                    false,
-                    false,
-                    false,
-                ) == saved
-                || self.config_hash_for_save(
+            && [false, true].into_iter().any(|include_affects_neutral| {
+                self.config_hash_for_save_with_affects_neutral(
                     Some(b"astar-corridor-v19"),
                     false,
                     false,
                     false,
                     false,
-                    true,
+                    false,
+                    include_affects_neutral,
                 ) == saved
-                || self.config_hash_for_save(
-                    enabled.then_some(b"astar-corridor-v18"),
-                    false,
-                    false,
-                    false,
-                    false,
-                    true,
-                ) == saved)
+                    || self.config_hash_for_save_with_affects_neutral(
+                        enabled.then_some(b"astar-corridor-v18"),
+                        false,
+                        false,
+                        false,
+                        false,
+                        false,
+                        include_affects_neutral,
+                    ) == saved
+                    || self.config_hash_for_save_with_affects_neutral(
+                        Some(b"astar-corridor-v19"),
+                        false,
+                        false,
+                        false,
+                        false,
+                        true,
+                        include_affects_neutral,
+                    ) == saved
+                    || self.config_hash_for_save_with_affects_neutral(
+                        enabled.then_some(b"astar-corridor-v18"),
+                        false,
+                        false,
+                        false,
+                        false,
+                        true,
+                        include_affects_neutral,
+                    ) == saved
+            })
     }
 
     /// Only player saves may use the digests from before the Phobos warhead
@@ -74,33 +80,43 @@ impl RuleSet {
     pub fn matches_previous_simulation_save(&self, ini: &super::IniFile, saved: u64) -> bool {
         let pathfinder: Option<&[u8]> =
             self.general.astar_corridor.then_some(b"astar-corridor-v20");
-        (self.phobos()
-            && (self.config_hash_for_save(pathfinder, false, false, false, false, false) == saved
-                || self.config_hash_for_save(pathfinder, true, false, false, false, false)
-                    == saved
-                || self.config_hash_for_save(pathfinder, true, true, false, false, false) == saved
-                || self.config_hash_for_save(pathfinder, true, true, true, false, false) == saved
-                || self.config_hash_for_save(pathfinder, false, false, false, true, false)
-                    == saved
-                || self.config_hash_for_save(pathfinder, true, false, false, true, false) == saved
-                || self.config_hash_for_save(pathfinder, true, true, false, true, false) == saved
-                || self.config_hash_for_save(pathfinder, true, true, true, true, false) == saved))
-            || (self.kratos()
-                && (self.config_hash_for_save(pathfinder, true, true, false, false, false)
-                    == saved
-                    || self.config_hash_for_save(pathfinder, true, true, false, false, true)
-                        == saved
-                    || self.config_hash_for_save(pathfinder, true, true, true, false, false)
-                        == saved
-                    || self.config_hash_for_save(pathfinder, false, false, false, false, true)
-                        == saved
-                    || self.config_hash_for_save(pathfinder, true, false, false, false, true)
-                        == saved
-                    || self.config_hash_for_save(pathfinder, false, false, false, false, false)
-                        == saved
-                    || self.config_hash_for_save(pathfinder, true, false, false, false, false)
-                        == saved))
-            || self.matches_previous_pathfinder_save(ini, saved)
+        let matches = |include_affects_neutral: bool| {
+            const PHOBOS_DEBRIS: [(bool, bool, bool, bool, bool); 8] = [
+                (false, false, false, false, false),
+                (true, false, false, false, false),
+                (true, true, false, false, false),
+                (true, true, true, false, false),
+                (false, false, false, true, false),
+                (true, false, false, true, false),
+                (true, true, false, true, false),
+                (true, true, true, true, false),
+            ];
+            const KRATOS: [(bool, bool, bool, bool, bool); 7] = [
+                (true, true, false, false, false),
+                (true, true, false, false, true),
+                (true, true, true, false, false),
+                (false, false, false, false, true),
+                (true, false, false, false, true),
+                (false, false, false, false, false),
+                (true, false, false, false, false),
+            ];
+            let matches_flag_sets = |sets: &[(bool, bool, bool, bool, bool)]| {
+                sets.iter().any(|&(voxel, flak, warhead, rocker, kratos)| {
+                    self.config_hash_for_save_with_affects_neutral(
+                        pathfinder,
+                        voxel,
+                        flak,
+                        warhead,
+                        rocker,
+                        kratos,
+                        include_affects_neutral,
+                    ) == saved
+                })
+            };
+            (self.phobos() && matches_flag_sets(&PHOBOS_DEBRIS))
+                || (self.kratos() && matches_flag_sets(&KRATOS))
+        };
+        matches(true) || matches(false) || self.matches_previous_pathfinder_save(ini, saved)
     }
 
     fn config_hash_with_pathfinder(&self, pathfinder: Option<&[u8]>) -> u64 {
@@ -115,6 +131,27 @@ impl RuleSet {
         include_warhead_debris: bool,
         include_rocker_amplitude: bool,
         include_kratos_anim_damage: bool,
+    ) -> u64 {
+        self.config_hash_for_save_with_affects_neutral(
+            pathfinder,
+            include_voxel_debris,
+            include_phobos_flak_scatter,
+            include_warhead_debris,
+            include_rocker_amplitude,
+            include_kratos_anim_damage,
+            true,
+        )
+    }
+
+    fn config_hash_for_save_with_affects_neutral(
+        &self,
+        pathfinder: Option<&[u8]>,
+        include_voxel_debris: bool,
+        include_phobos_flak_scatter: bool,
+        include_warhead_debris: bool,
+        include_rocker_amplitude: bool,
+        include_kratos_anim_damage: bool,
+        include_affects_neutral: bool,
     ) -> u64 {
         let mut hasher = crate::util::state_hasher::StateHasher::new();
         // v34: Country starting-veterancy; optional extensions add domains below.
@@ -2521,6 +2558,17 @@ impl RuleSet {
                 b"phobos-warhead-triggers-v1".hash(&mut hasher);
                 trigger_warheads.hash(&mut hasher);
             }
+            if include_affects_neutral && self.phobos() {
+                let neutral_warheads = Self::by_upper_id(
+                    self.warhead_entries()
+                        .filter(|(_, warhead)| !warhead.affects_neutral)
+                        .map(|(id, warhead)| (id, warhead.affects_neutral)),
+                );
+                if !neutral_warheads.is_empty() {
+                    b"phobos-warhead-affects-neutral-v1".hash(&mut hasher);
+                    neutral_warheads.hash(&mut hasher);
+                }
+            }
             {
                 let can_target_houses = Self::by_upper_id(
                     self.weapon_entries()
@@ -4301,5 +4349,33 @@ mod tests {
                 corridor
             );
         }
+    }
+
+    /// `AffectsNeutral=no` enters its own digest block; a save written before
+    /// that block still matches, and the new digest separates the value.
+    #[test]
+    fn affects_neutral_digest_keeps_previous_saves_matching() {
+        let ini = IniFile::from_str(
+            "[General]\nPhobos=yes\nAStarCorridor=no\n[Warheads]\n0=W\n[W]\nAffectsNeutral=no\n\
+             Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+        );
+        let mut rules = RuleSet::from_ini(&ini).unwrap();
+        rules.source_ini_hash = 0;
+        let without = IniFile::from_str(
+            "[General]\nPhobos=yes\nAStarCorridor=no\n[Warheads]\n0=W\n[W]\nAffectsNeutral=yes\n\
+             Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+        );
+        let mut default_rules = RuleSet::from_ini(&without).unwrap();
+        default_rules.source_ini_hash = 0;
+        assert_ne!(
+            rules.simulation_config_hash(),
+            default_rules.simulation_config_hash()
+        );
+
+        let previous = rules
+            .config_hash_for_save_with_affects_neutral(None, true, true, true, true, true, false);
+        assert_ne!(previous, rules.simulation_config_hash());
+        assert!(rules.matches_previous_simulation_save(&ini, previous));
+        assert!(!rules.matches_previous_simulation_save(&ini, previous ^ 1));
     }
 }

@@ -1,8 +1,11 @@
 //! Phobos warhead critical hits through the production detonation path.
 
-use super::world_receiver::{ReceiverRun, apply_area_damage_in_run, commit_projectiles};
+use super::world_receiver::{
+    ReceiverRun, apply_area_damage_in_run, commit_entities, commit_projectiles,
+};
 use crate::rules::ini_parser::IniFile;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::combat::EntityDamageEvent;
 use crate::sim::movement::ground_pose::object_get_coords;
 use crate::sim::projectile::{
     ProjectileCoord, ProjectileDetonation, ProjectileDetonationReason, ProjectilePayload,
@@ -708,4 +711,343 @@ fn special_impacts_check_the_rank_of_each_neighbor() {
     };
     assert_eq!(power(target), 2.0);
     assert_eq!(power(veteran), 1.0);
+}
+
+fn direct_damage(sim: &mut Simulation, rules: &RuleSet, attacker: u64, target: u64, damage: i32) {
+    let warhead = sim.interner.intern("WH");
+    let source_house = sim.entities().get(attacker).map(|entity| entity.owner());
+    let event = EntityDamageEvent::area(target, damage, 0, attacker, source_house, warhead);
+    let mut run = ReceiverRun::default();
+    let mut pings = Vec::new();
+    commit_entities(sim, &mut run, &[event], None, rules, None, &mut pings);
+    run.finish();
+}
+
+fn set_health(sim: &mut Simulation, id: u64, health: i32) {
+    sim.substrate
+        .entities
+        .health_mut_for_test(id)
+        .unwrap()
+        .set_for_test(health);
+}
+
+fn register_passive_neutral(sim: &mut Simulation) {
+    let name = sim.interner.intern("Neutral");
+    let mut house = crate::sim::house_state::HouseState::new(name, 2, Some(name), false, 0, 10);
+    house.make_multiplay_passive();
+    sim.register_house(house);
+}
+
+/// `TechnoExt::IsHealthInThreshold`: `(above, below]`; `above` is strict for
+/// positive health and inclusive for non-positive health; zero health with
+/// zero strength passes unconditionally; positive health over zero strength is
+/// native `inf` and misses every finite upper bound.
+#[test]
+fn warhead_health_threshold_matches_native_interval_boundaries() {
+    use super::health_in_threshold;
+
+    assert!(!health_in_threshold(500, 1000, 0.5, 0.75));
+    assert!(health_in_threshold(501, 1000, 0.5, 0.75));
+    assert!(health_in_threshold(750, 1000, 0.5, 0.75));
+    assert!(!health_in_threshold(751, 1000, 0.5, 0.75));
+    assert!(health_in_threshold(0, 1000, 0.0, 1.0));
+    assert!(!health_in_threshold(0, 1000, 0.1, 1.0));
+    assert!(health_in_threshold(-50, 1000, -0.1, 1.0));
+    assert!(health_in_threshold(0, 0, 2.0, -1.0));
+    assert!(health_in_threshold(-1, 0, 2.0, -1.0));
+    assert!(!health_in_threshold(1, 0, 0.0, 1.0));
+}
+
+/// ReceiveDamage gate for both percent keys: full health passes `AffectsAbove`
+/// and fails `AffectsBelow`; equality with the lower bound fails `AffectsAbove`
+/// (strict `>`); refusal zeroes the hook input and native's low-damage floor
+/// leaves one point.
+#[test]
+fn receive_damage_gate_enforces_health_bounds_and_native_floor() {
+    let (mut sim, rules, firer, target) =
+        scene("", "AffectsBelowPercent=0.5\n", "", "", "Russians");
+    direct_damage(&mut sim, &rules, firer, target, 100);
+    assert_eq!(health(&sim, target), 499, "full health is above 50%");
+    set_health(&mut sim, target, 200);
+    direct_damage(&mut sim, &rules, firer, target, 100);
+    assert_eq!(health(&sim, target), 100, "40% passes below 50%");
+
+    let (mut sim, rules, firer, target) =
+        scene("", "AffectsAbovePercent=0.5\n", "", "", "Russians");
+    direct_damage(&mut sim, &rules, firer, target, 100);
+    assert_eq!(health(&sim, target), 400, "100% passes above 50%");
+    set_health(&mut sim, target, 250);
+    direct_damage(&mut sim, &rules, firer, target, 100);
+    assert_eq!(health(&sim, target), 249, "equality fails strict above");
+    set_health(&mut sim, target, 251);
+    direct_damage(&mut sim, &rules, firer, target, 100);
+    assert_eq!(health(&sim, target), 151, "50.2% passes above 50%");
+}
+
+/// ReceiveDamage gate runs before the native `IgnoreDefenses` branch: a
+/// refused direct call zeroes the hook input and skips the floor, so health
+/// stays unchanged.
+#[test]
+fn receive_damage_gate_applies_to_ignore_defenses_calls() {
+    let (mut sim, rules, firer, target) =
+        scene("", "AffectsBelowPercent=0.5\n", "", "", "Russians");
+    let warhead = sim.interner.intern("WH");
+    let source_house = sim.entities().get(firer).map(|entity| entity.owner());
+    let event = EntityDamageEvent::direct_receiver(
+        target,
+        100,
+        0,
+        firer,
+        source_house,
+        warhead,
+        crate::sim::combat::ReceiverCallFlags {
+            ignore_defenses: true,
+            arg6: false,
+        },
+    );
+    let mut run = ReceiverRun::default();
+    let mut pings = Vec::new();
+    commit_entities(&mut sim, &mut run, &[event], None, &rules, None, &mut pings);
+    run.finish();
+    assert_eq!(health(&sim, target), 500);
+}
+
+/// ReceiveDamage gate honours `AffectsVeterancy`: a veteran fails the rookie
+/// mask and takes the floor point, a rookie passes and takes the full hit.
+#[test]
+fn receive_damage_gate_enforces_affects_veterancy() {
+    let (mut sim, rules, firer, target) =
+        scene("", "AffectsVeterancy=rookie\n", "", "", "Russians");
+    sim.substrate
+        .entities
+        .get_mut(target)
+        .unwrap()
+        .veterancy
+        .set_veteran();
+    direct_damage(&mut sim, &rules, firer, target, 100);
+    assert_eq!(health(&sim, target), 499);
+    set_health(&mut sim, target, 500);
+    sim.substrate
+        .entities
+        .get_mut(target)
+        .unwrap()
+        .veterancy
+        .set_rookie();
+    direct_damage(&mut sim, &rules, firer, target, 100);
+    assert_eq!(health(&sim, target), 400);
+}
+
+/// ReceiveDamage gate honours `AffectsNeutral`: `no` filters a passive neutral
+/// target even when it is not an ally, but leaves an ordinary enemy untouched.
+#[test]
+fn receive_damage_gate_enforces_affects_neutral() {
+    for (warhead, neutral, expected) in [
+        ("AffectsNeutral=yes\n", true, 400),
+        ("AffectsNeutral=no\n", true, 499),
+        ("AffectsNeutral=no\n", false, 400),
+    ] {
+        let (mut sim, rules, firer, target) = scene("", warhead, "", "", "Russians");
+        if neutral {
+            let owner = sim.entities().get(target).unwrap().owner();
+            sim.houses.get_mut(&owner).unwrap().make_multiplay_passive();
+        }
+        direct_damage(&mut sim, &rules, firer, target, 100);
+        assert_eq!(
+            health(&sim, target),
+            expected,
+            "{warhead} neutral={neutral}"
+        );
+    }
+}
+
+/// A refused ReceiveDamage skips the Phobos shield stage too: the target still
+/// takes native's one-point floor and the shield stays full.
+#[test]
+fn receive_damage_refusal_skips_shield_and_keeps_one_point_floor() {
+    let (mut sim, rules, firer, target) = scene(
+        "",
+        "AffectsBelowPercent=0.5\nCellSpread=0\nPercentAtMax=1\n",
+        "ShieldType=TestShield\n",
+        "[ShieldTypes]\n0=TestShield\n[TestShield]\nStrength=100\nInitialStrength=100\nArmor=none\n",
+        "Russians",
+    );
+    sim.substrate
+        .entities
+        .get_mut(target)
+        .unwrap()
+        .seldom
+        .shield = Some(Box::new(crate::sim::shield::ShieldState::new(
+        "TestShield".to_owned(),
+        100,
+        100,
+    )));
+    direct_damage(&mut sim, &rules, firer, target, 100);
+    assert_eq!(health(&sim, target), 499);
+    assert_eq!(
+        sim.substrate
+            .entities
+            .get(target)
+            .unwrap()
+            .seldom
+            .shield
+            .as_ref()
+            .unwrap()
+            .hp(),
+        100
+    );
+}
+
+/// `WarheadTypeExt::CanTargetHouse` and `CanAffectTarget` run for every
+/// CellSpread target, not only special impacts: an ordinary detonation attaches
+/// the Phobos effect only to targets that pass both percent bounds, the
+/// veterancy mask and `AffectsNeutral`.
+#[test]
+fn ordinary_cell_spread_pass_honors_all_trigger_bounds() {
+    let (mut sim, rules, firer, target) = scene(
+        "",
+        "CellSpread=2\nAffectsBelowPercent=0.5\nAffectsAbovePercent=0.1\n\
+         AffectsVeterancy=rookie\nAffectsNeutral=no\nAttachEffect.AttachTypes=MARK\n",
+        "",
+        "[AttachEffectTypes]\n0=MARK\n[MARK]\nDuration=30\nFirepowerMultiplier=2\n",
+        "Russians",
+    );
+    set_health(&mut sim, target, 200);
+    let low_rookie = sim
+        .spawn_object("TARGET", "Russians", 23, 20, 0, &rules)
+        .unwrap();
+    set_health(&mut sim, low_rookie, 200);
+    let high_rookie = sim
+        .spawn_object("TARGET", "Russians", 21, 20, 0, &rules)
+        .unwrap();
+    let low_veteran = sim
+        .spawn_object("TARGET", "Russians", 22, 21, 0, &rules)
+        .unwrap();
+    set_health(&mut sim, low_veteran, 200);
+    sim.substrate
+        .entities
+        .get_mut(low_veteran)
+        .unwrap()
+        .veterancy
+        .set_veteran();
+    let too_low_rookie = sim
+        .spawn_object("TARGET", "Russians", 23, 21, 0, &rules)
+        .unwrap();
+    set_health(&mut sim, too_low_rookie, 40);
+    register_passive_neutral(&mut sim);
+    let neutral = sim
+        .spawn_object("TARGET", "Neutral", 21, 21, 0, &rules)
+        .unwrap();
+    set_health(&mut sim, neutral, 200);
+    shoot(&mut sim, &rules, "WH", firer, target, 10);
+    let power = |id| {
+        sim.entities()
+            .get(id)
+            .unwrap()
+            .phobos_stat_multipliers()
+            .firepower
+    };
+    assert_eq!(power(target), 2.0, "40% rookie passes both bounds");
+    assert_eq!(power(low_rookie), 2.0, "neighbor passes both bounds");
+    assert_eq!(power(high_rookie), 1.0, "full health fails below 50%");
+    assert_eq!(power(low_veteran), 1.0, "veteran fails rookie mask");
+    assert_eq!(power(too_low_rookie), 1.0, "8% fails above 10%");
+    assert_eq!(power(neutral), 1.0, "neutral fails AffectsNeutral=no");
+}
+
+/// `AffectsNeutral=yes` lets a neutral target through the ordinary
+/// CellSpread per-target pass, even when it is neither owner nor enemy.
+#[test]
+fn ordinary_cell_spread_allows_neutral_when_affects_neutral_is_yes() {
+    let (mut sim, rules, firer, target) = scene(
+        "",
+        "CellSpread=2\nAffectsNeutral=yes\nAttachEffect.AttachTypes=MARK\n",
+        "",
+        "[AttachEffectTypes]\n0=MARK\n[MARK]\nDuration=30\nFirepowerMultiplier=2\n",
+        "Russians",
+    );
+    register_passive_neutral(&mut sim);
+    let neutral = sim
+        .spawn_object("TARGET", "Neutral", 21, 21, 0, &rules)
+        .unwrap();
+    set_health(&mut sim, neutral, 200);
+    shoot(&mut sim, &rules, "WH", firer, target, 10);
+    let power = sim
+        .entities()
+        .get(neutral)
+        .unwrap()
+        .phobos_stat_multipliers()
+        .firepower;
+    assert_eq!(power, 2.0);
+}
+
+/// Even with `AffectsNeutral=yes`, an allied neutral target still obeys
+/// `AffectsAllies`: `no` rejects it while `yes` accepts it.
+#[test]
+fn ordinary_cell_spread_allied_neutral_obeys_affects_allies() {
+    for (allies, expected) in [("yes", 2.0), ("no", 1.0)] {
+        let warhead = format!(
+            "CellSpread=2\nAffectsNeutral=yes\nAffectsAllies={allies}\n\
+             AttachEffect.AttachTypes=MARK\n"
+        );
+        let (mut sim, rules, firer, target) = scene(
+            "",
+            &warhead,
+            "",
+            "[AttachEffectTypes]\n0=MARK\n[MARK]\nDuration=30\nFirepowerMultiplier=2\n",
+            "Russians",
+        );
+        register_passive_neutral(&mut sim);
+        sim.house_alliances.as_map_mut_for_test().insert(
+            "AMERICANS".to_owned(),
+            std::collections::BTreeSet::from(["NEUTRAL".to_owned()]),
+        );
+        let neutral = sim
+            .spawn_object("TARGET", "Neutral", 21, 21, 0, &rules)
+            .unwrap();
+        set_health(&mut sim, neutral, 200);
+        shoot(&mut sim, &rules, "WH", firer, target, 10);
+        let power = sim
+            .entities()
+            .get(neutral)
+            .unwrap()
+            .phobos_stat_multipliers()
+            .firepower;
+        assert_eq!(power, expected, "AffectsAllies={allies}");
+    }
+}
+
+/// `EffectsRequireVerses` (default true) gates Phobos per-target effects: a
+/// target whose armor has 0% Verses gets no AttachEffect under the default,
+/// while `EffectsRequireVerses=no` applies it without changing native damage.
+#[test]
+fn effects_require_verses_gates_phobos_per_target_effects() {
+    let sections = "[AttachEffectTypes]\n0=MARK\n[MARK]\nDuration=30\nFirepowerMultiplier=2\n";
+    for (warhead, expected_power) in [
+        (
+            "EffectsRequireVerses=yes\nVerses=0%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+             AttachEffect.AttachTypes=MARK\n",
+            1.0,
+        ),
+        (
+            "EffectsRequireVerses=no\nVerses=0%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+             AttachEffect.AttachTypes=MARK\n",
+            2.0,
+        ),
+    ] {
+        let (mut sim, rules, firer, target) = scene("", warhead, "", sections, "Russians");
+        let before = health(&sim, target);
+        shoot(&mut sim, &rules, "WH", firer, target, 40);
+        let power = sim
+            .entities()
+            .get(target)
+            .unwrap()
+            .phobos_stat_multipliers()
+            .firepower;
+        assert_eq!(power, expected_power, "{warhead}");
+        assert_eq!(
+            health(&sim, target),
+            before,
+            "{warhead} leaves the native damage unchanged"
+        );
+    }
 }
