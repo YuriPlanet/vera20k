@@ -893,6 +893,33 @@ pub(super) fn build_world_instances(
                     status.digital_text = digital.texts;
                     status.digital_shapes = digital.shapes;
                 }
+                // Kratos HealthText: anchored on the stock health bar and
+                // drawn with the status strip; built here because the GAME.FNT
+                // atlas lives on the renderer.
+                if let Some(rules) = crate::app::shell_rules::active_rules(
+                    rules_source,
+                    shell_rules,
+                    match_state.sim_runtime.rules(),
+                ) && let Some(health_text) =
+                    crate::app::presentation::kratos_health_text::health_text_instances(
+                        sim,
+                        entity,
+                        rules,
+                        overlay,
+                        &renderer.bit_font,
+                        hovered,
+                        local_owner.as_deref(),
+                        crate::app::presentation::ui_overlays::StatusViewport {
+                            camera: [match_state.input.camera_x(), match_state.input.camera_y()],
+                            size: [sw, sh],
+                            zoom: match_state.input.zoom_level(),
+                            ignore_visibility: match_state.sandbox_full_visibility(),
+                        },
+                    )
+                {
+                    status.health_text = health_text.text;
+                    status.health_text_shapes = health_text.shapes;
+                }
                 if !entity.sinking.is_active() && !entity.passenger_role.is_inside_transport() {
                     if let (Some(frame), Some(shape)) = (
                         match_state

@@ -1707,6 +1707,25 @@ impl RuleSet {
                 .collect::<Vec<_>>()
                 .hash(&mut hasher);
         }
+        // Kratos HealthText is display-only; custom text rules join the digest
+        // only while Kratos plays so a game that authors none keeps its old
+        // identity.
+        if self.kratos()
+            && self.object_list.iter().any(|object| {
+                let class = crate::rules::kratos_health_text::HealthTextClass::from_object_category(
+                    object.category,
+                );
+                *object.kratos_health_text()
+                    != crate::rules::kratos_health_text::HealthTextData::default_for(class)
+            })
+        {
+            b"kratos-health-text-v1".hash(&mut hasher);
+            self.object_list
+                .iter()
+                .map(|object| (&object.id, object.kratos_health_text()))
+                .collect::<Vec<_>>()
+                .hash(&mut hasher);
+        }
         self.object_list
             .iter()
             .filter(|object| object.category == ObjectCategory::Building)

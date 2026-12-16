@@ -440,6 +440,23 @@ pub(crate) fn build_selection_overlay(
             rules,
         );
     }
+    // Kratos `HealthText` custom digit SHPs (`UseSHP=yes`), retained once per
+    // match like Kratos's cached SHPStruct pointers.
+    if let Some(assets) = process_assets.manager()
+        && let Some(rules) = match_state
+            .sim_runtime
+            .runtime()
+            .map(|runtime| &runtime.resources.rules)
+        && rules.kratos()
+    {
+        selection_overlay.load_health_text_shapes(
+            renderer.gpu.device(),
+            renderer.gpu.queue(),
+            &renderer.batch_renderer,
+            assets,
+            rules,
+        );
+    }
     // Ares `IvanBomb.Image` SHPs, retained once per match like the
     // WeaponTypeExt's SHPStruct pointers, when the Rules were read the Ares
     // way: the bomb clock draws them then (`techno_extras_for_parent`).

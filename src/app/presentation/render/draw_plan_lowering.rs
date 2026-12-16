@@ -415,6 +415,11 @@ pub(crate) enum ObjectExtrasRun {
         self_heal: Option<u32>,
         group_rectangles: std::ops::Range<u32>,
         group_text: std::ops::Range<u32>,
+        health_text_rectangles: std::ops::Range<u32>,
+        health_text_text: std::ops::Range<u32>,
+        /// Kratos HealthText custom-SHP digits: normalised file name and the
+        /// uploaded instance range.
+        health_text_shapes: Option<(String, std::ops::Range<u32>)>,
         /// Phobos digital display text: per-entry backing/glyph ranges in
         /// list order (rectangles, then glyphs).
         digital_text: Vec<(u32, std::ops::Range<u32>, std::ops::Range<u32>)>,
@@ -702,6 +707,19 @@ pub(crate) fn lower_object_instances(plan: PlannedObjects) -> [ObjectLayerPass; 
                 let rectangles_end = lowered.extras_instances.len() as u32;
                 lowered.extras_instances.extend(strip.group.text);
                 let text_end = lowered.extras_instances.len() as u32;
+                let health_rectangles_start = lowered.extras_instances.len() as u32;
+                lowered
+                    .extras_instances
+                    .extend(strip.health_text.rectangles);
+                let health_rectangles_end = lowered.extras_instances.len() as u32;
+                lowered.extras_instances.extend(strip.health_text.text);
+                let health_text_end = lowered.extras_instances.len() as u32;
+                let health_text_shapes = strip.health_text_shapes.map(|(name, shapes)| {
+                    let start = lowered.extras_instances.len() as u32;
+                    lowered.extras_instances.extend(shapes);
+                    let end = lowered.extras_instances.len() as u32;
+                    (name, start..end)
+                });
                 // VERA's Convenience Help rows follow Phobos' DigitalDisplay
                 // text: the same GAME.FNT material, drawn in list order.
                 let mut digital_text =
@@ -760,6 +778,9 @@ pub(crate) fn lower_object_instances(plan: PlannedObjects) -> [ObjectLayerPass; 
                     self_heal,
                     group_rectangles: rectangles_start..rectangles_end,
                     group_text: rectangles_end..text_end,
+                    health_text_rectangles: health_rectangles_start..health_rectangles_end,
+                    health_text_text: health_rectangles_end..health_text_end,
+                    health_text_shapes,
                     digital_text,
                     digital_shapes,
                     talk_bubble,
@@ -802,6 +823,9 @@ pub(crate) fn lower_object_instances(plan: PlannedObjects) -> [ObjectLayerPass; 
                         self_heal: None,
                         group_rectangles: fills.start..fills.start,
                         group_text: fills.start..fills.start,
+                        health_text_rectangles: fills.start..fills.start,
+                        health_text_text: fills.start..fills.start,
+                        health_text_shapes: None,
                         digital_text: Vec::new(),
                         digital_shapes: Vec::new(),
                         talk_bubble: None,
@@ -862,6 +886,9 @@ pub(crate) fn lower_object_instances(plan: PlannedObjects) -> [ObjectLayerPass; 
                 self_heal,
                 group_rectangles,
                 group_text,
+                health_text_rectangles,
+                health_text_text,
+                health_text_shapes,
                 digital_text,
                 digital_shapes,
                 talk_bubble,
@@ -884,6 +911,9 @@ pub(crate) fn lower_object_instances(plan: PlannedObjects) -> [ObjectLayerPass; 
                     || self_heal.is_some()
                     || !group_rectangles.is_empty()
                     || !group_text.is_empty()
+                    || !health_text_rectangles.is_empty()
+                    || !health_text_text.is_empty()
+                    || health_text_shapes.is_some()
                     || !digital_text.is_empty()
                     || !digital_shapes.is_empty()
                     || talk_bubble.is_some()
@@ -910,6 +940,9 @@ pub(crate) fn lower_object_instances(plan: PlannedObjects) -> [ObjectLayerPass; 
                         self_heal,
                         group_rectangles,
                         group_text,
+                        health_text_rectangles,
+                        health_text_text,
+                        health_text_shapes,
                         digital_text,
                         digital_shapes,
                         talk_bubble,

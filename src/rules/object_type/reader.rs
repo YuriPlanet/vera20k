@@ -91,6 +91,24 @@ impl ObjectType {
         category: ObjectCategory,
         jumpjet_defaults: &JumpjetDefaults,
     ) -> Self {
+        Self::from_ini_section_with_health_text_defaults(
+            id,
+            section,
+            category,
+            jumpjet_defaults,
+            &crate::rules::kratos_health_text::KratosHealthTextGlobals::default(),
+        )
+    }
+
+    /// Includes the game's `[AudioVisual] HealthText.*` defaults beneath this
+    /// section's per-type Kratos `HealthText` overrides.
+    pub fn from_ini_section_with_health_text_defaults(
+        id: &str,
+        section: &IniSection,
+        category: ObjectCategory,
+        jumpjet_defaults: &JumpjetDefaults,
+        health_text_globals: &crate::rules::kratos_health_text::KratosHealthTextGlobals,
+    ) -> Self {
         let armor = section.read_string("Armor", "none", 0x80);
         let (locomotor, locomotor_alias) =
             crate::rules::locomotor_type::resolve_installed_kind_with_alias(
@@ -318,6 +336,7 @@ impl ObjectType {
             health_bar_hide: crate::rules::phobos_switch::phobos_read(|| {
                 section.read_bool("HealthBar.Hide", false)
             }),
+            kratos_health_text: health_text_globals.read_type(section, category),
             health_bar_hide_pips: crate::rules::phobos_switch::phobos_read(|| {
                 section.read_bool("HealthBar.HidePips", false)
             }),

@@ -27,6 +27,7 @@ pub(crate) mod frame_scene;
 pub mod house_ui;
 pub mod instances;
 pub(crate) mod ion_blasts;
+pub(crate) mod kratos_health_text;
 pub mod lasers;
 pub mod left_sw_bar;
 pub mod line_trails;

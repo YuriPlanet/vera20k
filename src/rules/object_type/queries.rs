@@ -1198,6 +1198,11 @@ impl ObjectType {
         self.health_bar_hide
     }
 
+    /// Resolved Kratos `HealthText.*` settings for this type.
+    pub fn kratos_health_text(&self) -> &crate::rules::kratos_health_text::HealthTextData {
+        &self.kratos_health_text
+    }
+
     /// Phobos `HealthBar.HidePips=`.
     pub fn health_bar_hide_pips(&self) -> bool {
         self.health_bar_hide_pips
