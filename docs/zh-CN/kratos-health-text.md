@@ -36,4 +36,4 @@ HealthText.Yellow.Style=PERCENT
 - `UseSHP=yes`（默认 no）时使用 `SHP=`（默认 `pipsnum.shp`）的数字帧代替位图字体，`ImageSize=`（默认 `5,8`）决定字间距与布局。帧顺序为 `0123456789+-*/|%`，从 `ZeroFrameIndex=` 开始，绿、黄、红默认分别为 `0`、`15`、`30`。读盘时以 `palette.pal` 装载，并以原版血量格的居中素材绘制。
 - 只有原版血条会绘制时才显示血量文字，沿用相同的选中、悬停、永久血条和可见性判定（`HealthBar.Hide=` 仍会关闭它）；绿黄红分段与原版血条一致。`HealthText.*` 键都是 Kratos 读取并可在 Auto 下打开 Kratos；自定义值进入联机规则摘要，保持默认值的游戏维持原摘要。
 
-RESIDUAL：VERA 用原版 `BitFont`（零售 GAME.FNT 字格高 17）测量文字，并复现原生 RGB565 的文字颜色往返；与 `BitFont__MeasureText` 可能存在的 1 px 偏差未追查。滚轮缩放时状态绘制通道会让血量文字与 SHP 数字随战场视角缩放，而原版血量格保持固定像素。VERA 按文档读取 `Offset=`；本地 KratosPP 源码中的 `PrintOffset=` 拼写不读取。`IsHouseColor`、`MaxFrameIndex`、`Wrap` 与 `NoNumbers` 未移植。
+RESIDUAL：VERA 用原版 `BitFont`（零售 GAME.FNT 字格高 17）测量文字，并复现原生 RGB565 的文字颜色往返；与 `BitFont__MeasureText` 可能存在的 1 px 偏差未追查。滚轮缩放时状态绘制通道会让血量文字与 SHP 数字随战场视角缩放，而原版血量格保持固定像素。`PrintOffset=`（本地 KratosPP 源码读取的键）与说明书中的 `Offset=` 都接受，同时出现时 `Offset=` 生效。`IsHouseColor`、`MaxFrameIndex`、`Wrap` 与 `NoNumbers` 未移植。

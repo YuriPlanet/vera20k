@@ -428,7 +428,7 @@ fn draw_status_prefix<'a>(
     // Kratos `TechnoClass::DrawHealthBar` hooks (0x6F65D1 building, 0x6F683C
     // mobile) call `HealthText::DrawHealthBar` before the stock pips draw.
     // Text mode uses the GAME.FNT surface material; custom SHP digits use the
-    // centered plain53 material.
+    // centered `DSurface::DrawSHP` (flags 0x600) passthrough material.
     draw_status_text_material(
         pass,
         batch,

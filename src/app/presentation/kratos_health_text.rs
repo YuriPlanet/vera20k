@@ -23,7 +23,7 @@ use crate::rules::kratos_health_text::{
 };
 use crate::rules::ruleset::RuleSet;
 use crate::sim::world::Simulation;
-use crate::util::native_x87::{MaskedX87Chop53 as X87, MaskedX87Ordering::Greater};
+use crate::util::native_x87::MaskedX87Chop53 as X87;
 
 /// Native mobile health-bar length (`DrawHealthBar`'s `barLength`): 8 for an
 /// Infantry, 17 for a Vehicle or Aircraft.
@@ -50,9 +50,6 @@ pub(crate) fn health_text_instances(
         return None;
     }
     let object = sim.interner().object_type(entity.type_ref(), rules)?;
-    if object.health_bar_hide() {
-        return None;
-    }
     if !health_bar_drawable_with_permanent(
         sim,
         entity,
@@ -69,7 +66,7 @@ pub(crate) fn health_text_instances(
     }
     let is_building = entity.category() == EntityCategory::Structure;
     let is_infantry = entity.category() == EntityCategory::Infantry;
-    let band = health_band(entity, object, rules, is_building);
+    let band = health_band(entity, object, rules);
     let state = data.state(band);
     if state.hidden {
         return None;
@@ -88,8 +85,10 @@ pub(crate) fn health_text_instances(
         return None;
     }
     let selected = entity.selection.is_selected();
-    let hovered = hovered_id == Some(entity.stable_id());
-    if !selected && !(hovered && state.show_hover) {
+    // `HealthText::PrintHealthText` gates unselected objects on `ShowHover`
+    // alone; stock bar admission already limits that to hovered objects, while
+    // Phobos' permanent bars also pass through here.
+    if !selected && !state.show_hover {
         return None;
     }
     let style = if selected {
@@ -178,33 +177,22 @@ fn health_band(
     entity: &ObjectRecord,
     object: &crate::rules::object_type::ObjectType,
     rules: &RuleSet,
-    is_building: bool,
 ) -> HealthTextBand {
-    if is_building {
-        match crate::sim::combat::health_category(
-            entity.health.current(),
-            object.strength,
-            rules.general.condition_red,
-            rules.general.condition_yellow,
-        ) {
-            0 => HealthTextBand::Red,
-            1 => HealthTextBand::Yellow,
-            _ => HealthTextBand::Green,
-        }
-    } else if entity
-        .health
-        .compare_ratio(object.strength, rules.general.condition_red)
-        != Greater
-    {
-        HealthTextBand::Red
-    } else if entity
-        .health
-        .compare_ratio(object.strength, rules.general.condition_yellow)
-        != Greater
-    {
-        HealthTextBand::Yellow
-    } else {
-        HealthTextBand::Green
+    health_band_for(
+        entity.health.current(),
+        object.strength,
+        rules.general.condition_red,
+        rules.general.condition_yellow,
+    )
+}
+
+fn health_band_for(current: i32, strength: i32, red: f64, yellow: f64) -> HealthTextBand {
+    // Kratos calls `TechnoClass::GetHealthStatus` for every category, the same
+    // native predicate that selects the stock health-bar colour.
+    match crate::sim::combat::health_category(current, strength, red, yellow) {
+        0 => HealthTextBand::Red,
+        1 => HealthTextBand::Yellow,
+        _ => HealthTextBand::Green,
     }
 }
 
@@ -304,7 +292,9 @@ fn build_text(
     let font_size = font_size(font);
     pos[1] -= (font_size[1] - 5) as f32;
     if align != HealthTextAlign::Left {
-        let text_width = font.text_width(text) as i32;
+        // `Drawing::GetTextDimensions(text, Empty, 0, 2, 0).Width` includes
+        // the 2 px horizontal margin on both sides.
+        let text_width = font.compute_text_rect(text, [0, 0], 0, [2, 0])[2];
         align_position(
             pos,
             text_width,
@@ -389,6 +379,9 @@ fn build_shp(
     overlay: &SelectionOverlay,
     viewport: StatusViewport,
 ) -> Option<HealthTextInstances> {
+    if state.shp.eq_ignore_ascii_case("none") {
+        return None;
+    }
     let image = state.image_size;
     let x = if image[0] % 2 == 0 {
         image[0]
@@ -426,9 +419,8 @@ fn build_shp(
         let frame_offset = shp_frame_offset(ch);
         let frame = state.zero_frame_index.wrapping_add(frame_offset);
         if let Ok(frame) = usize::try_from(frame)
-            && let Some(mut instance) = shape.instance(frame, (cursor[0], cursor[1]), 0.0006)
+            && let Some(instance) = shape.instance(frame, (cursor[0], cursor[1]), 0.0006)
         {
-            instance.palette_light = crate::render::palette_light::PaletteLight::plain(53, 1000);
             shapes.push(instance);
         }
         cursor[0] += x as f32;
@@ -516,5 +508,43 @@ mod tests {
         let expected = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 13, 14];
         let actual: Vec<i32> = "0123456789+-*/|%".chars().map(shp_frame_offset).collect();
         assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn mobile_bands_use_the_stock_health_status_predicate() {
+        assert_eq!(health_band_for(25, 100, 0.25, 0.5), HealthTextBand::Red);
+        assert_eq!(health_band_for(50, 100, 0.25, 0.5), HealthTextBand::Yellow);
+        assert_eq!(health_band_for(51, 100, 0.25, 0.5), HealthTextBand::Green);
+        // Native 5F5DD0 does not report red at zero HP.
+        assert_eq!(health_band_for(0, 100, 0.25, 0.5), HealthTextBand::Green);
+    }
+
+    #[test]
+    fn centered_text_width_includes_native_horizontal_margin() {
+        let font = crate::render::bit_font::tests::make_test_font(&[('1' as u16, 6)], 4);
+        let mut style = state(HealthTextStyle::Short);
+        style.shadow_offset = [0, 0];
+        // Single glyph width = 6 + 1 spacing = 7; GetTextDimensions(..., 2, 0)
+        // adds 4 px, so center alignment over 20 px shifts right by (20-11)/2.
+        let mut pos = [10.0, 100.0];
+        let viewport = StatusViewport {
+            camera: [0.0, 0.0],
+            size: [1000.0, 1000.0],
+            zoom: 1.0,
+            ignore_visibility: false,
+        };
+        let built = build_text(
+            &style,
+            "1",
+            &mut pos,
+            20,
+            HealthTextAlign::Center,
+            false,
+            &font,
+            viewport,
+        )
+        .expect("visible text");
+        assert_eq!(built.text.text.len(), 1);
+        assert_eq!(built.text.text[0].position[0], 14.0);
     }
 }

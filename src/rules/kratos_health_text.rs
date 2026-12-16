@@ -128,9 +128,10 @@ impl HealthTextState {
     }
 
     fn read(&mut self, section: &IniSection, title: &str) {
-        self.hidden = section.read_bool(&format!("{title}Hidden"), self.hidden);
-        self.show_enemy = section.read_bool(&format!("{title}ShowEnemy"), self.show_enemy);
-        self.show_hover = section.read_bool(&format!("{title}ShowHover"), self.show_hover);
+        self.hidden = section.read_ares_bool(&format!("{title}Hidden"), self.hidden);
+        self.show_enemy = section.read_ares_bool(&format!("{title}ShowEnemy"), self.show_enemy);
+        self.show_hover = section.read_ares_bool(&format!("{title}ShowHover"), self.show_hover);
+        self.offset = section.read_kratos_int_pair(&format!("{title}PrintOffset"), self.offset);
         self.offset = section.read_kratos_int_pair(&format!("{title}Offset"), self.offset);
         if let Some(align) = section.read_name(&format!("{title}Align"), 0x80) {
             let first = align.as_bytes().first().copied().unwrap_or_default();
@@ -163,14 +164,14 @@ impl HealthTextState {
             section.read_kratos_int_pair(&format!("{title}ShadowOffset"), self.shadow_offset);
         self.shadow_color =
             section.read_kratos_color(&format!("{title}ShadowColor"), self.shadow_color);
-        self.use_shp = section.read_bool(&format!("{title}UseSHP"), self.use_shp);
+        self.use_shp = section.read_ares_bool(&format!("{title}UseSHP"), self.use_shp);
         if let Some(shp) = section.read_name(&format!("{title}SHP"), 2048) {
             self.shp = shp.to_ascii_lowercase();
         }
         self.image_size =
             section.read_kratos_int_pair(&format!("{title}ImageSize"), self.image_size);
         self.zero_frame_index =
-            section.read_int(&format!("{title}ZeroFrameIndex"), self.zero_frame_index);
+            section.read_ares_int(&format!("{title}ZeroFrameIndex"), self.zero_frame_index);
     }
 }
 
@@ -204,7 +205,10 @@ impl HealthTextData {
     /// Kratos `HealthTextData::Read`: the generic key set first (applying to
     /// all three colours), then each colour's own overrides.
     fn read(&mut self, section: &IniSection, title: &str) {
-        self.hidden = section.read_bool(&format!("{title}Hidden"), self.hidden);
+        self.hidden = section.read_ares_bool(&format!("{title}Hidden"), self.hidden);
+        // `HealthTextData::Read` also honours Phobos' `HealthBar.Hide`; it is
+        // read without the title prefix even from `[AudioVisual]`.
+        self.hidden = section.read_ares_bool("HealthBar.Hide", self.hidden);
         for state in &mut self.states {
             state.read(section, title);
         }

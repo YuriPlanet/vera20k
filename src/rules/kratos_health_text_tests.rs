@@ -123,3 +123,62 @@ fn invalid_values_keep_previous_and_partial_pairs_zero_unread_slots() {
     assert_eq!(state.image_size, [6, 7]);
     assert_eq!(state.zero_frame_index, 44);
 }
+
+#[test]
+fn health_bar_hide_sets_the_category_kill_switch() {
+    let ini = parse(
+        "[AudioVisual]\n\
+         HealthText.Hidden=no\n\
+         HealthBar.Hide=yes\n",
+    );
+    let globals = KratosHealthTextGlobals::from_ini(&ini);
+    for class in HealthTextClass::ALL {
+        let data = globals.for_class(class);
+        assert!(data.hidden);
+        // Phobos' HealthBar.Hide only writes the category-level Hidden; the
+        // per-band entities stay visible (HealthTextData::Read).
+        assert!(!data.state(HealthTextBand::Green).hidden);
+    }
+    assert!(!HealthTextData::default_for(HealthTextClass::Unit).hidden);
+
+    let ini = parse(
+        "[AudioVisual]\n\
+         HealthText.Unit.Hidden=yes\n\
+         [HT_UNIT]\n\
+         HealthBar.Hide=no\n",
+    );
+    let globals = KratosHealthTextGlobals::from_ini(&ini);
+    let section = ini.section("HT_UNIT").expect("unit section");
+    let data = globals.read_type(section, ObjectCategory::Vehicle);
+    assert!(!data.hidden);
+    assert!(data.state(HealthTextBand::Green).hidden);
+}
+
+#[test]
+fn zero_frame_index_uses_ares_integer_semantics() {
+    let ini = parse(
+        "[HT_UNIT]\n\
+         HealthText.Yellow.ZeroFrameIndex=10h\n\
+         HealthText.Red.ZeroFrameIndex=abc\n",
+    );
+    let globals = KratosHealthTextGlobals::default();
+    let section = ini.section("HT_UNIT").expect("unit section");
+    let data = globals.read_type(section, ObjectCategory::Vehicle);
+    assert_eq!(data.state(HealthTextBand::Yellow).zero_frame_index, 16);
+    // A failed conversion keeps the inherited band default (30), not 0.
+    assert_eq!(data.state(HealthTextBand::Red).zero_frame_index, 30);
+}
+
+#[test]
+fn print_offset_matches_the_source_key_and_offset_remains_an_alias() {
+    let ini = parse(
+        "[HT_UNIT]\n\
+         HealthText.PrintOffset=4,6\n\
+         HealthText.Red.Offset=7,8\n",
+    );
+    let globals = KratosHealthTextGlobals::default();
+    let section = ini.section("HT_UNIT").expect("unit section");
+    let data = globals.read_type(section, ObjectCategory::Vehicle);
+    assert_eq!(data.state(HealthTextBand::Green).offset, [4, 6]);
+    assert_eq!(data.state(HealthTextBand::Red).offset, [7, 8]);
+}

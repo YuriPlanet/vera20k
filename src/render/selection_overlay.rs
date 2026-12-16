@@ -909,7 +909,7 @@ impl SelectionOverlay {
         let mut names = std::collections::BTreeSet::new();
         for object in rules.all_objects() {
             for state in object.kratos_health_text().states.iter() {
-                if state.use_shp {
+                if state.use_shp && !state.shp.eq_ignore_ascii_case("none") {
                     names.insert(state.shp.clone());
                 }
             }
