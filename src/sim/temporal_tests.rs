@@ -1885,6 +1885,145 @@ fn native_first_head_building_warning_and_release_corpus() {
     assert_eq!(phase_count, 34);
 }
 
+fn phobos_temporal_rules(general: &str, global: &str, warhead: &str) -> RuleSet {
+    let mut text = RULES.replace("[General]\n", &format!("[General]\n{general}\n"));
+    text = text.replace("[CombatDamage]\n", &format!("[CombatDamage]\n{global}\n"));
+    text = text.replace(
+        "[ChronoBeam]\nTemporal=yes\n",
+        &format!("[ChronoBeam]\nTemporal=yes\n{warhead}\n"),
+    );
+    text = text.replace("[HTNK]\nStrength=400", "[HTNK]\nArmor=heavy\nStrength=400");
+    text = text.replace(
+        "Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,0%\n[Super]",
+        "Verses=100%,100%,100%,100%,100%,50%,100%,100%,100%,100%,0%\n[Super]",
+    );
+    rules_from(&text, ART)
+}
+
+/// The per-step damage an attacker chain deals to a target: the head's own
+/// raw weapon damage plus the helper chain returned by `0x71AB10`.
+fn temporal_chain_step(
+    rules: &RuleSet,
+    target_kind: &str,
+    firepower: f64,
+    armor: f64,
+    prone: bool,
+    deployed: bool,
+) -> i32 {
+    let mut sim = sim(0x7E3);
+    let target = spawn(&mut sim, rules, target_kind, "Americans", 20, 20);
+    let head = spawn(&mut sim, rules, "CLEG", "Russians", 2, 2);
+    let helper_id = spawn(&mut sim, rules, "CLEGU", "Allies2", 3, 2);
+    let helper = sim.substrate.entities.get_mut(helper_id).unwrap();
+    helper
+        .seldom
+        .crate_multipliers
+        .set_firepower_multiplier_for_test(crate::util::native_x87::NativeF64Bits::from_bits(
+            firepower.to_bits(),
+        ));
+    let target_entity = sim.substrate.entities.get_mut(target).unwrap();
+    target_entity
+        .seldom
+        .crate_multipliers
+        .set_armor_multiplier_for_test(crate::util::native_x87::NativeF64Bits::from_bits(
+            armor.to_bits(),
+        ));
+    if prone {
+        target_entity
+            .infantry
+            .as_mut()
+            .unwrap()
+            .set_is_prone_for_test(true);
+    }
+    if deployed {
+        target_entity
+            .mission_leaf
+            .set_infantry_doing_verified(28)
+            .unwrap();
+    }
+    chain(&mut sim, rules, target, &[head, helper_id], 1000);
+    sim.temporal_update_head(
+        head,
+        rules,
+        None,
+        &mut crate::sim::world::FrameEffects::default(),
+    );
+    let remaining = link(&sim, head).warp_remaining;
+    1000 - remaining
+}
+
+#[test]
+fn phobos_temporal_chain_applies_versus_and_multiplier_to_helpers_only() {
+    let stock = phobos_temporal_rules("", "", "");
+    assert!(!stock.phobos());
+    assert_eq!(
+        temporal_chain_step(&stock, "HTNK", 3.0, 4.0, false, false),
+        13,
+        "stock Temporal uses raw head + helper damage"
+    );
+
+    let flags = [
+        ("Temporal.ApplyVersus=no\nTemporal.ApplyMultiplier=no", 13),
+        ("Temporal.ApplyVersus=yes\nTemporal.ApplyMultiplier=no", 10),
+        ("Temporal.ApplyVersus=no\nTemporal.ApplyMultiplier=yes", 11),
+        ("Temporal.ApplyVersus=yes\nTemporal.ApplyMultiplier=yes", 9),
+    ];
+    for (global, expected) in flags {
+        let rules = phobos_temporal_rules("Phobos=yes", global, "");
+        assert!(rules.phobos());
+        assert_eq!(
+            temporal_chain_step(&rules, "HTNK", 3.0, 4.0, false, false),
+            expected,
+            "{global}"
+        );
+    }
+
+    let per_warhead_off = phobos_temporal_rules(
+        "Phobos=yes",
+        "Temporal.ApplyVersus=yes\nTemporal.ApplyMultiplier=yes",
+        "Temporal.ApplyVersus=no\nTemporal.ApplyMultiplier=no",
+    );
+    assert_eq!(
+        temporal_chain_step(&per_warhead_off, "HTNK", 3.0, 4.0, false, false),
+        13,
+        "warhead overrides suppress both global flags"
+    );
+    let per_warhead_on = phobos_temporal_rules(
+        "Phobos=yes",
+        "Temporal.ApplyVersus=no\nTemporal.ApplyMultiplier=no",
+        "Temporal.ApplyVersus=yes\nTemporal.ApplyMultiplier=yes",
+    );
+    assert_eq!(
+        temporal_chain_step(&per_warhead_on, "HTNK", 3.0, 4.0, false, false),
+        9,
+        "warhead overrides enable both flags"
+    );
+}
+
+#[test]
+fn phobos_temporal_chain_applies_prone_and_deployed_warhead_damage() {
+    let prone = phobos_temporal_rules(
+        "Phobos=yes",
+        "Temporal.ApplyVersus=no",
+        "Temporal.ApplyVersus=yes\nProneDamage=50%",
+    );
+    assert_eq!(
+        temporal_chain_step(&prone, "E1", 1.0, 1.0, true, false),
+        10,
+        "ProneDamage scales a prone infantry helper hit: 8 + 5 * 50%"
+    );
+    let deployed = phobos_temporal_rules(
+        "Phobos=yes",
+        "Temporal.ApplyVersus=no",
+        "Temporal.ApplyVersus=yes\nDamage.Deployed=200%",
+    );
+    assert_eq!(
+        temporal_chain_step(&deployed, "E1", 1.0, 1.0, false, true),
+        18,
+        "Damage.Deployed scales a deployed infantry helper hit: 8 + 5 * 200%"
+    );
+}
+
 /// A flat 32x32 clear map with its playfield, zones and path grid.
 fn arena(seed: u64, rules: &RuleSet) -> (Simulation, crate::sim::pathfinding::PathGrid) {
     let mut sim = sim(seed);

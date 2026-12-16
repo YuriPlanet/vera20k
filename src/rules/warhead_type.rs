@@ -434,6 +434,21 @@ pub struct WarheadType {
     /// calculation; `None` keeps the damage. Read in every build and applied
     /// only while the Phobos switch is on.
     rocker_amplitude_override: Option<i32>,
+    /// Phobos `WarheadTypeExt::Temporal.ApplyVersus` (`Nullable<bool>`):
+    /// `Some` overrides `[CombatDamage] Temporal.ApplyVersus`; `None` inherits.
+    temporal_apply_versus: Option<bool>,
+    /// Phobos `WarheadTypeExt::Temporal.ApplyMultiplier` (`Nullable<bool>`):
+    /// `Some` overrides `[CombatDamage] Temporal.ApplyMultiplier`; `None`
+    /// inherits.
+    temporal_apply_multiplier: Option<bool>,
+    /// Phobos `WarheadTypeExt::Psychedelic.StackingMode`
+    /// (`Nullable<PsychedelicStackingMode>`): `Some` overrides
+    /// `[CombatDamage] Psychedelic.StackingMode`; `None` inherits.
+    psychedelic_stacking_mode: Option<crate::rules::phobos_psychedelic::PsychedelicStackingMode>,
+    /// Phobos `WarheadTypeExt::Damage.Deployed` (`Valueable<double>`, default
+    /// 1.0): the multiplier for a deployed Infantry target in the Temporal
+    /// chain hook. Phobos reads its own copy of this Ares-owned key.
+    phobos_damage_deployed: f64,
     /// Phobos `WarheadTypeExt::Parasite.ParticleSystem`
     /// (`Nullable<ParticleSystemTypeClass*>`): `Some` names the registered
     /// ParticleSystem constructed by the non-culling parasite bite, replacing
@@ -752,6 +767,28 @@ impl WarheadType {
         self.rocker_amplitude_override
     }
 
+    /// Phobos `Temporal.ApplyVersus=`: `None` inherits the global value.
+    pub fn temporal_apply_versus(&self) -> Option<bool> {
+        self.temporal_apply_versus
+    }
+
+    /// Phobos `Temporal.ApplyMultiplier=`: `None` inherits the global value.
+    pub fn temporal_apply_multiplier(&self) -> Option<bool> {
+        self.temporal_apply_multiplier
+    }
+
+    /// Phobos `Psychedelic.StackingMode=`: `None` inherits the global value.
+    pub fn psychedelic_stacking_mode(
+        &self,
+    ) -> Option<crate::rules::phobos_psychedelic::PsychedelicStackingMode> {
+        self.psychedelic_stacking_mode
+    }
+
+    /// Phobos's `Damage.Deployed=` copy used by the Temporal chain hook.
+    pub fn phobos_damage_deployed(&self) -> f64 {
+        self.phobos_damage_deployed
+    }
+
     /// Phobos `Parasite.ParticleSystem`: a registered particle-system name
     /// overriding `[CombatDamage] DefaultSparkSystem`, or `None` to inherit.
     pub fn parasite_particle_system(&self) -> Option<&str> {
@@ -998,6 +1035,22 @@ impl WarheadType {
             }),
             rocker_amplitude_override: crate::rules::phobos_switch::phobos_read(|| {
                 section.read_phobos_nullable_int("Rocker.AmplitudeOverride", None)
+            }),
+            temporal_apply_versus: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_bool("Temporal.ApplyVersus", None)
+            }),
+            temporal_apply_multiplier: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_bool("Temporal.ApplyMultiplier", None)
+            }),
+            psychedelic_stacking_mode: crate::rules::phobos_switch::phobos_read(|| {
+                crate::rules::phobos_psychedelic::read_nullable_stacking_mode(
+                    section,
+                    "Psychedelic.StackingMode",
+                    None,
+                )
+            }),
+            phobos_damage_deployed: crate::rules::phobos_switch::phobos_shared_key_read(|| {
+                section.read_phobos_double("Damage.Deployed", 1.0)
             }),
             parasite_particle_system: None,
             parasite_disable_particle_system: None,
@@ -1568,6 +1621,163 @@ mod tests {
             digest(&mut off_base),
             digest(&mut off_changed),
             "with Phobos=no the rocker keys stay out of the stock digest"
+        );
+    }
+
+    /// Phobos Temporal and Psychedelic keys: global defaults, nullable
+    /// warhead overrides, the shared Ares `Damage.Deployed` copy, and their
+    /// Phobos-only digest block.
+    #[test]
+    fn warhead_temporal_and_psychedelic_keys_read_through_phobos_switch() {
+        use crate::rules::phobos_psychedelic::PsychedelicStackingMode;
+        use crate::rules::ruleset::RuleSet;
+
+        fn rules(general: &str, global: &str, warhead: &str) -> RuleSet {
+            RuleSet::from_ini(&IniFile::from_str(&format!(
+                "[General]\n{general}\n[CombatDamage]\n{global}\n[Warheads]\n0=W\n[W]\n\
+                 {warhead}\n\
+                 Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n"
+            )))
+            .expect("warhead temporal/psychedelic fixture")
+        }
+
+        let plain = rules("FixtureOnly=1", "", "");
+        assert!(!plain.phobos());
+        assert!(!plain.combat_damage.temporal_apply_versus);
+        assert!(!plain.combat_damage.temporal_apply_multiplier);
+        assert_eq!(
+            plain.combat_damage.psychedelic_stacking_mode,
+            PsychedelicStackingMode::Override
+        );
+        let stock = plain.warhead("W").unwrap();
+        assert_eq!(stock.temporal_apply_versus(), None);
+        assert_eq!(stock.temporal_apply_multiplier(), None);
+        assert_eq!(stock.psychedelic_stacking_mode(), None);
+        assert_eq!(stock.phobos_damage_deployed(), 1.0);
+
+        let authored = rules(
+            "FixtureOnly=1",
+            "Temporal.ApplyVersus=yes\nTemporal.ApplyMultiplier=yes\n\
+             Psychedelic.StackingMode=add",
+            "Psychedelic=yes\nTemporal.ApplyVersus=no\nTemporal.ApplyMultiplier=yes\n\
+             Psychedelic.StackingMode=max\nDamage.Deployed=2.5",
+        );
+        assert!(authored.phobos(), "new keys open the Phobos switch");
+        assert!(authored.combat_damage.temporal_apply_versus);
+        assert!(authored.combat_damage.temporal_apply_multiplier);
+        assert_eq!(
+            authored.combat_damage.psychedelic_stacking_mode,
+            PsychedelicStackingMode::Add
+        );
+        let warhead = authored.warhead("W").unwrap();
+        assert_eq!(warhead.temporal_apply_versus(), Some(false));
+        assert_eq!(warhead.temporal_apply_multiplier(), Some(true));
+        assert_eq!(
+            warhead.psychedelic_stacking_mode(),
+            Some(PsychedelicStackingMode::Max)
+        );
+        assert_eq!(warhead.phobos_damage_deployed(), 2.5);
+
+        let percent = rules("FixtureOnly=1", "", "Damage.Deployed=200%");
+        assert_eq!(percent.warhead("W").unwrap().phobos_damage_deployed(), 2.0);
+        assert!(
+            !percent.phobos(),
+            "Ares-owned Damage.Deployed alone does not open Phobos"
+        );
+
+        for warhead_reset in [
+            "Temporal.ApplyVersus=<default>\nTemporal.ApplyMultiplier=none\n\
+             Psychedelic.StackingMode=<none>",
+            "Temporal.ApplyVersus=\nTemporal.ApplyMultiplier=\nPsychedelic.StackingMode=bogus",
+        ] {
+            let reset = rules("FixtureOnly=1", "", warhead_reset);
+            let warhead = reset.warhead("W").unwrap();
+            assert_eq!(warhead.temporal_apply_versus(), None);
+            assert_eq!(warhead.temporal_apply_multiplier(), None);
+            assert_eq!(warhead.psychedelic_stacking_mode(), None);
+        }
+        let invalid_global = rules("FixtureOnly=1", "Psychedelic.StackingMode=bogus", "");
+        assert_eq!(
+            invalid_global.combat_damage.psychedelic_stacking_mode,
+            PsychedelicStackingMode::Override
+        );
+        let master_off = rules(
+            "Phobos=no",
+            "Temporal.ApplyVersus=yes\nPsychedelic.StackingMode=add",
+            "Temporal.ApplyMultiplier=yes\nPsychedelic.StackingMode=max",
+        );
+        assert!(!master_off.phobos(), "[General] Phobos=no keeps it off");
+
+        fn digest(rules: &mut RuleSet) -> u64 {
+            rules.source_ini_hash = 0;
+            rules.simulation_config_hash()
+        }
+        let base_general = "Phobos=yes";
+        let base_global = "Temporal.ApplyVersus=yes\nTemporal.ApplyMultiplier=yes\n\
+                           Psychedelic.StackingMode=add";
+        let base_warhead = "Psychedelic=yes\nTemporal.ApplyVersus=no\nTemporal.ApplyMultiplier=no\n\
+                            Psychedelic.StackingMode=max\nDamage.Deployed=2.5";
+        let mut base = rules(base_general, base_global, base_warhead);
+        let base_hash = digest(&mut base);
+        for (name, global, warhead) in [
+            (
+                "global Temporal.ApplyVersus",
+                "Temporal.ApplyVersus=no\nTemporal.ApplyMultiplier=yes\nPsychedelic.StackingMode=add",
+                base_warhead,
+            ),
+            (
+                "global Temporal.ApplyMultiplier",
+                "Temporal.ApplyVersus=yes\nTemporal.ApplyMultiplier=no\nPsychedelic.StackingMode=add",
+                base_warhead,
+            ),
+            (
+                "global Psychedelic.StackingMode",
+                "Temporal.ApplyVersus=yes\nTemporal.ApplyMultiplier=yes\nPsychedelic.StackingMode=multiply",
+                base_warhead,
+            ),
+            (
+                "warhead Temporal.ApplyVersus",
+                base_global,
+                "Psychedelic=yes\nTemporal.ApplyVersus=yes\nTemporal.ApplyMultiplier=no\n\
+                 Psychedelic.StackingMode=max\nDamage.Deployed=2.5",
+            ),
+            (
+                "warhead Temporal.ApplyMultiplier",
+                base_global,
+                "Psychedelic=yes\nTemporal.ApplyVersus=no\nTemporal.ApplyMultiplier=yes\n\
+                 Psychedelic.StackingMode=max\nDamage.Deployed=2.5",
+            ),
+            (
+                "warhead Psychedelic.StackingMode",
+                base_global,
+                "Psychedelic=yes\nTemporal.ApplyVersus=no\nTemporal.ApplyMultiplier=no\n\
+                 Psychedelic.StackingMode=min\nDamage.Deployed=2.5",
+            ),
+            (
+                "warhead Damage.Deployed",
+                base_global,
+                "Psychedelic=yes\nTemporal.ApplyVersus=no\nTemporal.ApplyMultiplier=no\n\
+                 Psychedelic.StackingMode=max\nDamage.Deployed=3",
+            ),
+        ] {
+            let mut changed = rules(base_general, global, warhead);
+            assert_ne!(
+                base_hash,
+                digest(&mut changed),
+                "{name} is part of the Phobos digest"
+            );
+        }
+        let mut off_base = rules("Phobos=no", "", "");
+        let mut off_changed = rules(
+            "Phobos=no",
+            base_global,
+            "Psychedelic=yes\nTemporal.ApplyVersus=yes\nTemporal.ApplyMultiplier=yes\n\
+             Psychedelic.StackingMode=max\nDamage.Deployed=2.5",
+        );
+        assert_eq!(
+            digest(&mut off_base),
+            digest(&mut off_changed),
+            "with Phobos=no the keys stay out of the stock digest"
         );
     }
 

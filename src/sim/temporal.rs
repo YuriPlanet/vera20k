@@ -41,11 +41,15 @@
 //! Nothing heals: the victim resumes at full health and a later attacker
 //! starts again at `Strength * 10`.
 //!
-//! Scenario draws: none in the Temporal functions themselves (InitiateWarp,
-//! CanWarpTarget, Update, SumChainDamage, LetGo, ClearLinkedList and the
-//! pointer-expiry forward call no RNG). A warp's start can draw through the
-//! spawns it kills and the captives it frees, its erase through the target's
-//! UnInit and the attackers' idle selection.
+//! Scenario draws: none in the stock Temporal functions themselves
+//! (InitiateWarp, CanWarpTarget, Update, SumChainDamage, LetGo, ClearLinkedList
+//! and the pointer-expiry forward call no RNG). With the Phobos switch on, the
+//! Temporal chain helper's `Temporal.ApplyMultiplier` read calls
+//! `CalculateArmorMultipliers(..., realHit=false)` and draws one `RandomDouble`
+//! per active restricted AttachEffect armor-multiplier chance (no delay or
+//! HitAnim side effects). A warp's start can draw through the spawns it kills
+//! and the captives it frees, its erase through the target's UnInit and the
+//! attackers' idle selection.
 //!
 //! Evidence: control flow and ordering read from the disassembly at the
 //! addresses cited here. Native execution, compared in the `native_` tests:
@@ -175,6 +179,10 @@ use crate::sim::world::{FrameEffects, Simulation, UninitContext};
 /// `SumChainDamage @ 0x0071AB10` recurses while the depth is at most this
 /// (`0x0071AB22 CMP EAX,0x32; JG`).
 const CHAIN_DEPTH_LIMIT: i32 = 0x32;
+/// Phobos `TemporalClass_GetWarpPerStep` (`Ext/Techno/Hooks.cpp:2298-2379`)
+/// breaks before processing when its incremented helper count exceeds 50,
+/// so a Phobos chain sums at most 50 helper links after the head.
+const PHOBOS_TEMPORAL_HELPER_LIMIT: i32 = 50;
 /// `AnimClass(type, coord, 0, 1, 0x600, 0, 0)` for WarpAway, the sparkles
 /// and KillOccupants' assault anim.
 const TEMPORAL_ANIM_DRAW_FLAGS: u32 = 0x600;
@@ -933,7 +941,11 @@ impl Simulation {
         }
         // 0x0071A84E..0x0071A88A: the chain first, then the head's own weapon.
         let chain = link.next.map_or(0, |next| {
-            temporal_chain_damage(&self.substrate, &self.interner, next, 1, rules)
+            if rules.phobos() {
+                self.phobos_temporal_chain_damage(next, rules)
+            } else {
+                temporal_chain_damage(&self.substrate, &self.interner, next, 1, rules)
+            }
         });
         let damage = temporal_owner_damage(&self.substrate.entities, &self.interner, head, rules);
         let remaining = link.warp_remaining.wrapping_sub(damage.wrapping_add(chain));
@@ -1005,22 +1017,183 @@ fn temporal_chain_damage(
     temporal_owner_damage(&substrate.entities, interner, attacker, rules).wrapping_add(rest)
 }
 
-/// `Owner->GetWeapon(Owner->SelectWeapon(0))->Damage` (vtable `+0x2E4`
-/// then `+0x3F8`, `0x0071A860..0x0071A87B`): the current weapon's raw
-/// `Damage=`, the elite weapon when elite, with no firepower bonus, armor
-/// or Verses.
-fn temporal_owner_damage(
+impl Simulation {
+    /// The Phobos `TemporalClass_GetWarpPerStep` restricted-effect armor read
+    /// (`Ext/Techno/Hooks.cpp:2298-2379`, `CalculateArmorMultipliers` default
+    /// `realHit=false`): it consumes the per-effect chance draws but does not
+    /// restart armor-multiplier delays or spawn HitAnims.
+    fn temporal_armor_multiplier(
+        &mut self,
+        target_id: u64,
+        warhead: &WarheadType,
+        source_house: Option<crate::sim::intern::InternedId>,
+        rules: &RuleSet,
+    ) -> f64 {
+        let warhead_id = self.interner.intern(warhead.id.as_str());
+        crate::sim::attach_effect::attach_effect_armor_multiplier(
+            self.object_placement_scope_depth(),
+            &mut self.substrate,
+            &mut self.interner,
+            &mut self.terrain_objects,
+            &self.ore_growth_config,
+            &mut self.ore_growth_state,
+            &self.session,
+            &mut self.scenario_rng,
+            &mut self.native_unique_ids,
+            &self.house_alliances,
+            &mut self.lifecycle_test_events,
+            &mut self.sound_events,
+            &mut self.projectiles,
+            &mut self.waves,
+            &self.houses,
+            &mut self.map.resolved_terrain,
+            &mut self.map.shared_cell_dummy,
+            &mut self.map.overlay_grid,
+            &mut self.map.smudge_grid,
+            &mut self.dirty_cells,
+            &mut self.alpha_shapes,
+            target_id,
+            Some(warhead_id),
+            source_house,
+            rules,
+            false,
+        )
+    }
+
+    /// Phobos replaces `SumChainDamage @ 0x0071AB10` with
+    /// `TemporalClass_GetWarpPerStep` (`Ext/Techno/Hooks.cpp:2298-2379`).
+    /// Native `TemporalClass::Update @ 0x0071A84E` passes the head's `next`
+    /// (`+0x44`) and count 1; the hook checks `helperCount > 50` before
+    /// incrementing, so it processes at most 50 helper links and never the
+    /// head. The head's own raw weapon damage stays at `0x0071A876..0x0071A88A`.
+    fn phobos_temporal_chain_damage(&mut self, first_helper: u64, rules: &RuleSet) -> i32 {
+        let first_source_house = self
+            .substrate
+            .entities
+            .get(first_helper)
+            .map(GameEntity::owner);
+        let mut current = Some(first_helper);
+        let mut helper_count = 1_i32;
+        let mut sum = 0_i32;
+        while let Some(attacker) = current {
+            if helper_count > PHOBOS_TEMPORAL_HELPER_LIMIT {
+                break;
+            }
+            helper_count += 1;
+            let Some(link) = Self::temporal_link(&self.substrate, attacker).copied() else {
+                break;
+            };
+            current = link.next;
+            let Some(weapon) = temporal_owner_weapon(
+                &self.substrate.entities,
+                &self.interner,
+                attacker,
+                rules,
+                true,
+            ) else {
+                continue;
+            };
+            let mut warp_per_step = weapon.damage;
+            let Some(warhead) = weapon
+                .warhead
+                .as_deref()
+                .and_then(|name| rules.warhead(name))
+            else {
+                sum = sum.wrapping_add(warp_per_step);
+                continue;
+            };
+            let apply_multiplier = warhead
+                .temporal_apply_multiplier()
+                .unwrap_or(rules.combat_damage.temporal_apply_multiplier);
+            let apply_versus = warhead
+                .temporal_apply_versus()
+                .unwrap_or(rules.combat_damage.temporal_apply_versus);
+            if apply_multiplier && let Some(owner) = self.substrate.entities.get(attacker) {
+                let firepower = crate::sim::combat::crit::current_firepower_multiplier(
+                    &self.substrate.entities,
+                    &self.interner,
+                    &self.houses,
+                    rules,
+                    owner,
+                );
+                warp_per_step = crate::sim::attach_effect::scale_i32(warp_per_step, firepower);
+            }
+            if warp_per_step > 0
+                && let Some(target_id) = link.target
+            {
+                let target_facts = self.substrate.entities.get(target_id).and_then(|target| {
+                    self.interner
+                        .object_type(target.type_ref(), rules)
+                        .map(|object| {
+                            (
+                                target.category(),
+                                target.is_deployed(),
+                                crate::sim::infantry::is_prone_for_damage(target),
+                                object.armor_id(),
+                            )
+                        })
+                });
+                if let Some((category, deployed, prone, armor_id)) = target_facts {
+                    let mut multiplier = 1.0_f64;
+                    if apply_multiplier {
+                        let ae_armor = self.temporal_armor_multiplier(
+                            target_id,
+                            warhead,
+                            first_source_house,
+                            rules,
+                        );
+                        let armor = crate::sim::combat::current_armor_multiplier(
+                            &self.substrate.entities,
+                            &self.interner,
+                            &self.houses,
+                            rules,
+                            target_id,
+                            ae_armor,
+                        );
+                        multiplier /= armor;
+                    }
+                    if apply_versus {
+                        if category == EntityCategory::Infantry {
+                            if deployed {
+                                multiplier *= warhead.phobos_damage_deployed();
+                            } else if prone {
+                                multiplier *= warhead.prone_damage_f64;
+                            }
+                        }
+                        warp_per_step = crate::sim::combat::damage::kernel::apply_warhead_damage(
+                            warp_per_step,
+                            warhead.cell_spread_f64,
+                            warhead.percent_at_max_f64,
+                            warhead.interaction(armor_id).multiplier(),
+                            0,
+                            self.session.no_damage(),
+                            rules.combat_damage.max_damage,
+                        );
+                    }
+                    warp_per_step = crate::sim::attach_effect::scale_i32(warp_per_step, multiplier);
+                }
+            }
+            sum = sum.wrapping_add(warp_per_step);
+        }
+        sum
+    }
+}
+
+/// The owner's current weapon (`Owner->SelectWeapon(0)` -> `GetWeapon`), or
+/// Ares's warp weapon slot when `ares_warp_slot` is requested by the Phobos
+/// chain hook (`AresHelper::CanUseAres ? WeaponIndex_Warp : SelectWeapon(0)`).
+fn temporal_owner_weapon<'r>(
     entities: &EntityStore,
     interner: &StringInterner,
     attacker: u64,
-    rules: &RuleSet,
-) -> i32 {
-    let Some((entity, hot)) = entities.get_with_hot(attacker) else {
-        return 0;
-    };
-    let Some(object) = interner.object_type(entity.type_ref(), rules) else {
-        return 0;
-    };
+    rules: &'r RuleSet,
+    ares_warp_slot: bool,
+) -> Option<&'r crate::rules::weapon_type::WeaponType> {
+    if ares_warp_slot && rules.ares() {
+        return ares_warp_weapon(entities, interner, attacker, rules);
+    }
+    let (entity, hot) = entities.get_with_hot(attacker)?;
+    let object = interner.object_type(entity.type_ref(), rules)?;
     let facts = crate::sim::combat::combat_weapon::attacker_facts(entity, hot.mission(), object);
     let index = crate::sim::combat::combat_weapon::what_weapon_should_i_use(
         rules,
@@ -1034,6 +1207,19 @@ fn temporal_owner_damage(
         },
     );
     crate::sim::combat::combat_weapon::get_weapon(entity, object, index, entities, rules, interner)
+}
+
+/// `Owner->GetWeapon(Owner->SelectWeapon(0))->Damage` (vtable `+0x2E4`
+/// then `+0x3F8`, `0x0071A860..0x0071A87B`): the current weapon's raw
+/// `Damage=`, the elite weapon when elite, with no firepower bonus, armor
+/// or Verses.
+fn temporal_owner_damage(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    attacker: u64,
+    rules: &RuleSet,
+) -> i32 {
+    temporal_owner_weapon(entities, interner, attacker, rules, false)
         .map_or(0, |weapon| weapon.damage)
 }
 

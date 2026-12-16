@@ -1862,6 +1862,7 @@ fn commit_entity(
                     Some(event.warhead_ref),
                     source_house,
                     rules,
+                    true,
                 ))
             } else {
                 Some(1.0)
@@ -1925,9 +1926,18 @@ fn commit_entity(
         // (`vt+0x1E8(0xF, 0)`). The removal runs here, before the receiver's
         // timer and flag writes, which it does not read; the other two follow
         // them, as natively.
-        let starts_berserk = receiver_outcome
+        let psychedelic_transition = receiver_outcome
             .and_then(|resolved| resolved.outcome.psychedelic_value)
-            .is_some()
+            .map(|raw| {
+                let current_timer = world
+                    .substrate
+                    .entities
+                    .get(target_id)
+                    .map_or(0, |target| target.berserk().timer());
+                let warhead = rules.warhead(world.interner.resolve(event.warhead_ref));
+                receiver_health::psychedelic_transition(rules, warhead, current_timer, raw)
+            });
+        let starts_berserk = psychedelic_transition.is_some_and(|transition| transition.activates)
             && world
                 .substrate
                 .entities
@@ -1971,6 +1981,7 @@ fn commit_entity(
             world,
             rules,
             receiver_outcome,
+            psychedelic_transition,
             run.effects(),
             true,
         )

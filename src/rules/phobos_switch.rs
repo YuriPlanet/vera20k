@@ -209,7 +209,13 @@
 //! `LaserZAdjust`), and the warhead combat-light rules
 //! (`[AudioVisual] CombatLightDetailLevel`/`CombatLightDetailLevel.CheckColored`
 //! and a WarheadType's `CombatLightDetailLevel`,
-//! `CombatLightDetailLevel.CheckColored`, `CombatLightChance` and `CLIsBlack`).
+//! `CombatLightDetailLevel.CheckColored`, `CombatLightChance` and `CLIsBlack`),
+//! and the Temporal/Psychedelic options (`[CombatDamage] Temporal.ApplyVersus`,
+//! `Temporal.ApplyMultiplier` and `Psychedelic.StackingMode`, and a
+//! WarheadType's `Temporal.ApplyVersus`, `Temporal.ApplyMultiplier` and
+//! `Psychedelic.StackingMode`). Phobos also reads the Ares-owned
+//! `Damage.Deployed` through its own parser for Temporal helpers; that read is
+//! kept out of the switch recorder so the Ares key still belongs to Ares.
 //! `AllowParallelAIQueues`, which
 //! Ares reads too, turns neither switch on.
 //! A semantic `Locomotor=` alias is a Phobos input value rather than an INI
@@ -252,6 +258,14 @@ use crate::util::phobos_launch::PhobosSetting;
 pub fn phobos_read<T>(read: impl FnOnce() -> T) -> T {
     let _phobos = crate::rules::ares_switch::phobos_reads();
     read()
+}
+
+/// Read a Phobos-owned copy of a key another extension also owns without
+/// recording the key: a shared Ares/Phobos input must not decide either
+/// switch on its own. Used for `Damage.Deployed`, which Phobos's Temporal
+/// hook reads independently of Ares.
+pub(crate) fn phobos_shared_key_read<T>(read: impl FnOnce() -> T) -> T {
+    crate::rules::ares_switch::record(read).0
 }
 
 /// Note that a `Locomotor=` value selected a Phobos semantic alias rather than

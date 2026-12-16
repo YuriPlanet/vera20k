@@ -158,7 +158,6 @@ impl BerserkState {
     }
 
     /// The time left.
-    #[cfg(any(test, feature = "test-support"))]
     pub const fn timer(self) -> i32 {
         self.timer
     }
@@ -186,6 +185,17 @@ impl BerserkState {
     pub fn start(&mut self, time: i32) -> bool {
         self.timer = time;
         !std::mem::replace(&mut self.active, true)
+    }
+
+    /// Phobos Psychedelic transition write: install the combined `duration`;
+    /// `activates` is true when the hook resumes the stock active/team/target
+    /// block (`duration > 0`). A zero/negative Phobos result writes the timer
+    /// and jumps past `0x701D71..0x701DB9`, leaving `active` untouched.
+    pub fn apply_psychedelic(&mut self, duration: i32, activates: bool) {
+        self.timer = duration;
+        if activates {
+            self.active = true;
+        }
     }
 
     /// Advance the per-frame berserk countdown; returns true when it expires.

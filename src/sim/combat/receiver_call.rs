@@ -143,8 +143,6 @@ impl ReceiverDamage {
     }
 }
 
-
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BaseDefenseResponseCallSite {
     BuildingPrelude,
@@ -345,6 +343,32 @@ pub fn receiver_divisors(
             .with_module_modifiers(crate::sim::ext_modules::modifiers::Stat::Armor, ae_armor),
         rank_armor,
     }
+}
+
+/// `TechnoExt::GetCurrentArmorMultiplier`: unit armor multiplier * house
+/// country armor * the AttachEffect armor product * the STRONGER rank
+/// divisor. Shared by AttachEffect duration factors and the Phobos Temporal
+/// chain hook, which passes its restricted-effect read as `ae_armor`.
+pub(crate) fn current_armor_multiplier(
+    entities: &crate::sim::entity_store::EntityStore,
+    interner: &StringInterner,
+    houses: &crate::sim::houses::Houses,
+    rules: &RuleSet,
+    target_id: u64,
+    ae_armor: f64,
+) -> f64 {
+    let Some(target) = entities.get(target_id) else {
+        return 1.0;
+    };
+    let target_type = interner.object_type(target.type_ref(), rules);
+    let divisors = receiver_divisors(target, target_type, rules, interner, houses, ae_armor);
+    let mut armor = f64::from_bits(divisors.unit_armor.bits());
+    armor *= f64::from(f32::from_bits(divisors.house_type_armor.bits()));
+    armor *= divisors.ae_armor;
+    if let Some(rank) = divisors.rank_armor {
+        armor *= f64::from_bits(rank.bits());
+    }
+    armor
 }
 
 /// Build the native ReceiveDamage value ABI for one ordered area or direct

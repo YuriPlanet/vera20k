@@ -295,12 +295,48 @@ impl super::object_health::ObjectHealthHost for ReceiverHealthHost<'_, '_, '_> {
     }
 }
 
+/// How one accepted Psychedelic hit changes the target's berserk state.
+/// Phobos replaces `0x701D6B` (`Ext/WarheadType/Hooks.cpp:693-711`) and
+/// combines the old `BerzerkDurationLeft` with the raw kernel damage via
+/// `CalcValueWithStackingMode`; a result `<= 0` jumps to `0x701DBA` without
+/// touching the active flag, team, target or mission.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct PsychedelicTransition {
+    pub(super) duration: i32,
+    pub(super) activates: bool,
+}
+
+/// Compute a Psychedelic hit's timer transition. Stock (`Phobos` off) always
+/// installs the raw kernel value and runs the native activation block.
+pub(super) fn psychedelic_transition(
+    rules: &RuleSet,
+    warhead: Option<&crate::rules::warhead_type::WarheadType>,
+    current_timer: i32,
+    raw_value: i32,
+) -> PsychedelicTransition {
+    if !rules.phobos() {
+        return PsychedelicTransition {
+            duration: raw_value,
+            activates: true,
+        };
+    }
+    let mode = warhead
+        .and_then(crate::rules::warhead_type::WarheadType::psychedelic_stacking_mode)
+        .unwrap_or(rules.combat_damage.psychedelic_stacking_mode);
+    let duration = mode.apply(current_timer, raw_value);
+    PsychedelicTransition {
+        duration,
+        activates: duration > 0,
+    }
+}
+
 pub(super) fn commit_receiver_health(
     event: &EntityDamageEvent,
     caller_damage: &mut ReceiverDamage,
     world: &mut Simulation,
     rules: &RuleSet,
     receiver_outcome: Option<ResolvedReceiveDamage>,
+    psychedelic_transition: Option<PsychedelicTransition>,
     effects: &mut FrameEffects<'_>,
     execute_world_callbacks: bool,
 ) -> Option<ReceiverHealthCommit> {
@@ -332,8 +368,16 @@ pub(super) fn commit_receiver_health(
     if let Some(value) = receive_outcome.psychedelic_value {
         //701D71..701DBA returns before Object and Techno's own tail.
         //The caller owns team removal before, then target-clear/Hunt after.
+        //Phobos' 0x701D6B hook writes the combined timer; `activates` is
+        //false for a <=0 result, which skips 0x701D71..0x701DB9.
+        let transition = psychedelic_transition.unwrap_or(PsychedelicTransition {
+            duration: value,
+            activates: true,
+        });
         let target = world.substrate.entities.get_mut(target_id)?;
-        target.berserk_mut().start(value);
+        target
+            .berserk_mut()
+            .apply_psychedelic(transition.duration, transition.activates);
         return Some(ReceiverHealthCommit {
             building_entry_frame,
             state: damage::DamageState::Damaged,
