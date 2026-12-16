@@ -1699,6 +1699,72 @@ fn gift_box_opens_when_host_health_crosses_threshold() {
 }
 
 #[test]
+fn paintball_folds_color2_brightness_and_source_house() {
+    let (mut sim, rules, firer, target) = scene(
+        "",
+        "[Paint]\nDuration=-1\nPaintball.Color=255,64,8\nPaintball.IsHouseColor=yes\n\
+         Paintball.BrightMultiplier=1.5\n",
+    );
+    let source_house = sim.entities().get(firer).unwrap().owner();
+    let attached = sim.kratos_ae_attach_one(
+        target,
+        "Paint",
+        crate::sim::kratos_attach_effect::KratosAeAttachContext {
+            source_house: Some(source_house),
+            ..Default::default()
+        },
+        &rules,
+    );
+    assert!(matches!(
+        attached,
+        crate::sim::kratos_attach_effect::KratosAeAttachResult::Attached
+            | crate::sim::kratos_attach_effect::KratosAeAttachResult::Merged
+    ));
+    sim.update_kratos_attach_effects(target, &rules, &mut FrameEffects::empty());
+    let look = sim
+        .entities()
+        .get(target)
+        .unwrap()
+        .kratos_ae_stats()
+        .paintball
+        .expect("paintball folded");
+    assert_eq!(
+        look.color_rgb565,
+        crate::sim::kratos_attach_effect::KratosAePaintballLook::rgb565_from_rgb([255, 64, 8])
+    );
+    assert_eq!(look.color_rgb565, 0xF800 | (16 << 5) | 1);
+    assert!(look.is_house_color && look.change_color && look.change_bright);
+    assert_eq!(look.bright_multiplier, 1.5);
+    assert_eq!(look.source_house, Some(source_house));
+    // `IsHouseColor` resolves pAEHouse first, then the host owner.
+    let host_owner = sim.entities().get(target).unwrap().owner();
+    assert_eq!(
+        look.house_color_rgb565(Some(host_owner), |house| {
+            if house == source_house {
+                [255, 0, 0]
+            } else {
+                [0, 255, 0]
+            }
+        }),
+        0xF800
+    );
+    let no_source = crate::sim::kratos_attach_effect::KratosAePaintballLook {
+        source_house: None,
+        ..look
+    };
+    assert_eq!(
+        no_source.house_color_rgb565(Some(host_owner), |house| {
+            if house == source_house {
+                [255, 0, 0]
+            } else {
+                [0, 255, 0]
+            }
+        }),
+        0x07E0
+    );
+}
+
+#[test]
 fn health_percent_band_pauses_and_resumes_an_effect() {
     let (mut sim, rules, _firer, target) = scene(
         "",

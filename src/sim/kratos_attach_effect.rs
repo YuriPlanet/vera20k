@@ -207,8 +207,50 @@ pub struct KratosAeStats {
     pub deselect: bool,
     pub freeze: bool,
     pub no_money_no_talk: i32,
-    pub paintball: Option<[f32; 4]>,
+    pub paintball: Option<KratosAePaintballLook>,
     pub immune: Option<KratosAeImmune>,
+}
+
+/// The active `PaintballState` copied into the host's `MyPaintData`
+/// (`Paintball.cpp:211..237`). `Color2` is the RGB565 word the native SHP/VXL
+/// draw hooks write over `Color2`, and `BrightMultiplier` scales the draw's
+/// brightness through `GetBright`.
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct KratosAePaintballLook {
+    /// `Color2` computed from the configured `Paintball.Color` (RGB565).
+    pub color_rgb565: u16,
+    /// Configured color bytes, retained in case no house color map is present.
+    pub color_rgb: [u8; 3],
+    /// `Paintball.IsHouseColor`: when color changes, `pAEHouse` (or the host
+    /// owner when the source has no house) supplies `LaserColor`.
+    pub is_house_color: bool,
+    pub change_color: bool,
+    pub change_bright: bool,
+    pub bright_multiplier: f32,
+    /// The source house `PaintballState::pAEHouse`; `None` falls back to the
+    /// host's owning house.
+    pub source_house: Option<InternedId>,
+}
+
+impl KratosAePaintballLook {
+    /// Native `Add2RGB565(ToColorAdd(ColorStruct))`: RGB565 with the red and
+    /// blue channels shifted to five bits and green to six.
+    pub fn rgb565_from_rgb(color: [u8; 3]) -> u16 {
+        (u16::from(color[0] >> 3) << 11)
+            | (u16::from(color[1] >> 2) << 5)
+            | u16::from(color[2] >> 3)
+    }
+
+    /// RGB565 word of the house's `LaserColor`, chosen from `pAEHouse` first
+    /// and the host owner second.
+    pub fn house_color_rgb565(
+        &self,
+        host_owner: Option<InternedId>,
+        mut house_laser_rgb: impl FnMut(InternedId) -> [u8; 3],
+    ) -> u16 {
+        let house = self.source_house.or(host_owner);
+        house.map_or(0, |owner| Self::rgb565_from_rgb(house_laser_rgb(owner)))
+    }
 }
 
 impl Default for KratosAeStats {
@@ -4453,12 +4495,16 @@ fn fold_kratos_stats(state: &KratosAeState, types: &[KratosAeType]) -> KratosAeS
             stats.no_money_no_talk = stats.no_money_no_talk.max(effect.no_money_no_talk.money);
         }
         if effect.paintball.activation.enabled {
-            stats.paintball = Some([
-                f32::from(effect.paintball.color[0]) / 255.0,
-                f32::from(effect.paintball.color[1]) / 255.0,
-                f32::from(effect.paintball.color[2]) / 255.0,
-                effect.paintball.bright_multiplier,
-            ]);
+            let paintball = &effect.paintball;
+            stats.paintball = Some(KratosAePaintballLook {
+                color_rgb565: KratosAePaintballLook::rgb565_from_rgb(paintball.color),
+                color_rgb: paintball.color,
+                is_house_color: paintball.is_house_color,
+                change_color: paintball.change_color,
+                change_bright: paintball.change_bright,
+                bright_multiplier: paintball.bright_multiplier,
+                source_house: instance.source.house,
+            });
         }
         if effect.immune.enabled() {
             let immune = stats.immune.get_or_insert_with(KratosAeImmune::default);

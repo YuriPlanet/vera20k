@@ -1063,6 +1063,13 @@ pub(crate) fn unit_visitor<'a>(
                         sim,
                         sim.session().binary_frame(),
                     );
+                let body_light = crate::app::presentation::lighting::apply_paintball_light(
+                    entity,
+                    sim,
+                    &runtime.resources.rules,
+                    Some(match_state.match_presentation.effective_house_color_map()),
+                    body_light,
+                );
                 let [center_x, center_y] = match carried {
                     Some(carried) => carried_body_point(carried.point, entity),
                     None => [sx, sy],

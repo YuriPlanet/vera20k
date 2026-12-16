@@ -458,7 +458,12 @@ non-`RealLaunch` charge is forced charged before the stock `Launch` consumes it)
 `FireToTarget`, fires the primary/secondary weapon slot, with elite `EliteWeaponIndex`
 and `FireOnce` ending the effect after a shot), `Broadcast` (uses base/elite data by host
 veterancy with power-off/civilian gating), and `Deselect` (deselects the host and rejects
-selection admission while active);
+selection admission while active), and `Paintball` (folds the active
+state's `Color`/`IsHouseColor`/`ChangeColor`/`ChangeBright`/`BrightMultiplier`
+and source house; SHP and VXL body draws use it to override the RGB565 colour
+word and scale brightness via `GetBright` while not berserk or
+iron-curtained/invulnerable, resolving `IsHouseColor` from the source house's
+laser colour first and falling back to the host owner);
 attach preconditions implement `PenetratesIronCurtain` (rejects attachment to a host
 under an active curtain/invulnerability unless set) and `AttachNeedMoney`/`ReceiverNeedMoney`
 (both read the source house's available money: positive requires at least the threshold,
@@ -466,7 +471,7 @@ negative rejects money above its absolute value).
 
 Residual: the remaining effect/status modules are parsed into `KratosAeType` but their
 runtime consumers are not wired (`Animation` cloak remove/translucent/visibility,
-`Paintball` drawing/brightness consumers, `OverrideWeapon` execution,
+`OverrideWeapon` execution,
 `Stand`, `ECM`, `ExtraFire`, `Info`, `Pump`,
 `AntiBullet`, `Vector`, the "same side as firer" immunity particles, bullet-target
 attachment and `EffectData` dynamic activation gates such as `AffectWho` and

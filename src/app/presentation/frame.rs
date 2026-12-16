@@ -192,6 +192,9 @@ pub struct ObjectRecord {
     module: Option<Box<ModuleFacts>>,
     /// What the scene's other drawers read of it (`frame_scene`).
     pub(crate) scene: crate::app::presentation::frame_scene::SceneFacts,
+    /// Folded Kratos AttachEffect status (`kratos_attach_effect.rs`); the SHP
+    /// and VXL draw hooks read `Paintball` from it.
+    kratos_ae_stats: crate::sim::kratos_attach_effect::KratosAeStats,
 }
 
 /// What modules change of an object's look and what their status
@@ -980,7 +983,12 @@ impl ObjectRecord {
                 hot.body_facing().current(at.binary_frame)
             },
             tether_draw,
+            kratos_ae_stats: entity.kratos_ae_stats().clone(),
         }
+    }
+
+    pub(crate) fn kratos_ae_stats(&self) -> &crate::sim::kratos_attach_effect::KratosAeStats {
+        &self.kratos_ae_stats
     }
 
     pub(crate) fn stable_id(&self) -> u64 {

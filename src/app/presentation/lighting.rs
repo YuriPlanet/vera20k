@@ -1259,6 +1259,94 @@ fn phobos_techno_colour_word(
 /// extends that word to every marked Techno through `GetTintColor`; a
 /// non-building target has no `+0x294` link, so the frame reads its serialized
 /// `AirstrikeTargetingMe` owner directly.
+/// The active `PaintballState` look of an object, when its host is alive, not
+/// berserk and not under an active Iron Curtain/Force Shield.
+fn paintball_look<'a>(
+    entity: &'a crate::app::presentation::frame::ObjectRecord,
+    sim: &Simulation,
+) -> Option<&'a crate::sim::kratos_attach_effect::KratosAePaintballLook> {
+    let look = entity.kratos_ae_stats().paintball.as_ref()?;
+    if entity.berserk.is_active()
+        || crate::sim::superweapon::invulnerability::is_invulnerable(
+            entity.invulnerability.as_ref(),
+            sim.session().binary_frame(),
+        )
+    {
+        return None;
+    }
+    Some(look)
+}
+
+/// `TechnoStatus::DrawSHP_Paintball`/`DrawVXL_Paintball` colour override:
+/// while active and not berserk/iron-curtained, `Paintball` replaces the
+/// draw's RGB565 word with `Color2`. `IsHouseColor` resolves `pAEHouse` first
+/// and the host owner second through `HouseClass::LaserColor`, the same
+/// mapping as `house_laser_rgb` (`House+0x56FC`).
+pub(crate) fn paintball_colour_word(
+    entity: &crate::app::presentation::frame::ObjectRecord,
+    sim: &Simulation,
+    rules: &RuleSet,
+    house_colors: Option<&crate::map::houses::HouseColorMap>,
+) -> Option<u16> {
+    let look = paintball_look(entity, sim)?;
+    if !look.change_color {
+        return None;
+    }
+    if !look.is_house_color {
+        return Some(look.color_rgb565);
+    }
+    Some(look.house_color_rgb565(Some(entity.owner()), |house| {
+        let name = sim.interner().resolve(house);
+        if !sim.session().uses_campaign_world()
+            && (name.eq_ignore_ascii_case("Neutral") || name.eq_ignore_ascii_case("Special"))
+        {
+            return [0xFF; 3];
+        }
+        let index = house_colors
+            .and_then(|colors| {
+                colors.get(name).copied().or_else(|| {
+                    colors
+                        .iter()
+                        .find(|(candidate, _)| candidate.eq_ignore_ascii_case(name))
+                        .map(|(_, &color)| color)
+                })
+            })
+            .unwrap_or(crate::rules::house_colors::NO_REMAP);
+        crate::render::palette_light::house_laser_rgb(&rules.house_color_ramps, index)
+    }))
+}
+
+/// `GetBright(bright, Multiplier)` (`CastEx.h:131..147`): multiply the
+/// drawing's brightness scalar by `Paintball.BrightMultiplier`, clamped to
+/// 0..2000 and truncated.
+pub(crate) fn paintball_brightness_multiplier(
+    entity: &crate::app::presentation::frame::ObjectRecord,
+    sim: &Simulation,
+) -> Option<f32> {
+    let look = paintball_look(entity, sim)?;
+    (look.change_bright && look.bright_multiplier != 1.0).then_some(look.bright_multiplier)
+}
+
+/// Applies Paintball's colour word override and brightness multiplier to a
+/// finished SHP/VXL palette light.
+pub(crate) fn apply_paintball_light(
+    entity: &crate::app::presentation::frame::ObjectRecord,
+    sim: &Simulation,
+    rules: &RuleSet,
+    house_colors: Option<&crate::map::houses::HouseColorMap>,
+    mut light: crate::render::palette_light::PaletteLight,
+) -> crate::render::palette_light::PaletteLight {
+    if let Some(word) = paintball_colour_word(entity, sim, rules, house_colors) {
+        light = light.with_colour_word(word);
+    }
+    if let Some(multiplier) = paintball_brightness_multiplier(entity, sim) {
+        let scaled = (f64::from(light.brightness()) * f64::from(multiplier)).clamp(0.0, 2000.0)
+            as i32;
+        light = light.with_brightness(scaled);
+    }
+    light
+}
+
 pub(crate) fn shp_colour_word(
     entity: &crate::app::presentation::frame::ObjectRecord,
     sim: &Simulation,

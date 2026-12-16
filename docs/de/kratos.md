@@ -303,7 +303,12 @@ wird vor dem Stock-`Launch` zwangsweise aufgeladen), `AutoWeapon` (bei gesetztem
 und aktuellem Hostziel mit `FireToTarget` feuert die Primär-/Sekundärwaffenslot, mit Elite-`EliteWeaponIndex`
 und `FireOnce`, das den Effekt nach einem Schuss beendet), `Broadcast` (wählt Basis-/Elite-Daten nach
 Veteranenstufe des Hosts mit Strom-Aus-/Zivilisten-Gate) und `Deselect` (hebt die Host-Auswahl auf und
-verweigert Auswahlzulassung, solange aktiv). Die Anhänge-Vorbedingungen implementieren `PenetratesIronCurtain` (verweigert
+verweigert Auswahlzulassung, solange aktiv) und `Paintball` (faltet den aktiven
+Zustand mit `Color`/`IsHouseColor`/`ChangeColor`/`ChangeBright`/`BrightMultiplier`
+und Quellhaus; SHP- und VXL-Hauptzeichnung überschreiben damit das RGB565-Farbwort
+und skalieren die Helligkeit über `GetBright`, sofern nicht Berserk oder
+Eiserner Vorhang/unverwundbar; `IsHouseColor` bevorzugt die Laserfarbe des
+Quellhauses und fällt sonst auf das Besitzerhaus zurück). Die Anhänge-Vorbedingungen implementieren `PenetratesIronCurtain` (verweigert
 das Anhängen an ein Ziel mit aktivem Eisenem Vorhang/Unverwundbarkeit, sofern nicht gesetzt)
 sowie `AttachNeedMoney`/`ReceiverNeedMoney` (beide lesen das verfügbare Geld des
 Quellhauses: positive Schwellen verlangen mindestens diesen Betrag, negative verweigern
@@ -311,7 +316,7 @@ Geld oberhalb des Absolutwerts).
 
 Residuen: Die übrigen Effekt-/Statusmodule werden in `KratosAeType` gelesen, ihre
 Laufzeitkonsumenten sind aber noch nicht angeschlossen (`Animation`-Tarnung entfernen/transparent/Sichtbarkeit,
-`Paintball`-Render-/Helligkeitskonsumenten, `OverrideWeapon`-Ausführung,
+`OverrideWeapon`-Ausführung,
 `Stand`, `ECM`, `ExtraFire`, `Info`, `Pump`,
 `AntiBullet`, `Vector`, die Immunitätspartikel für „gleiche Seite wie Schütze",
 Bullet-Zielanbringung und dynamische `EffectData`-Aktivierungsgates wie `AffectWho` sowie
