@@ -2495,7 +2495,7 @@ impl Simulation {
             &mut self.houses,
             &mut self.power_states,
             target_id,
-            rules.ares_form(),
+            rules.refreshes_temporal_factories(),
         );
         true
     }
@@ -2905,7 +2905,7 @@ pub(crate) fn decide_unit_fate_tail(
         &mut *houses,
         &mut *power_states,
         unit_id,
-        rules.ares_form(),
+        rules.refreshes_temporal_factories(),
     );
     let Some(unit) = substrate.entities.get(unit_id) else {
         return;

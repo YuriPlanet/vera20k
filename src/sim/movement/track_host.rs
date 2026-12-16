@@ -1610,7 +1610,7 @@ impl Simulation {
             &mut self.houses,
             &mut self.power_states,
             id,
-            rules.ares_form(),
+            rules.refreshes_temporal_factories(),
         );
         let refreshed = foot_refresh_mega_mission(
             &mut self.substrate,

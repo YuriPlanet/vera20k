@@ -870,7 +870,7 @@ mod receiver {
                 &mut self.houses,
                 &mut self.power_states,
                 target,
-                rules.ares_form(),
+                rules.refreshes_temporal_factories(),
             );
             if self
                 .substrate

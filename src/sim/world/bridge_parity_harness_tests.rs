@@ -456,11 +456,14 @@ const MIN_DISTINCT_DECK_CELLS: usize = 6;
 // #6275 hashes navigation in fixed regions and batches hierarchy cell IDs.
 // Restoring only the previous two folds recovered the stock value
 // 0x0B89_5F77_D605_0FD2 with the same crossing, replay and RNG checks.
+// #6424 switched to the 41-part frame hash. #6449 then changed the
+// entity digest. The stock crossing, visibility and all three RNG streams
+// matched across both changes, including deferred mission visits.
 fn bridge_harness_final_hash(ares: bool) -> u64 {
     if ares {
         0xEE33_C786_8C32_77EA
     } else {
-        0xA3FF_1F58_56DA_7A16
+        0xF273_B143_6CC4_F8E6
     }
 }
 

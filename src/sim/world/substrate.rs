@@ -538,7 +538,7 @@ pub struct ObjectSubstrate {
     /// Buildings whose Temporal online latch changed since the last factory
     /// sweep, in order, for the Ares factory queue refresh
     /// (`building_power::ares_refresh_temporal_factories`). Empty in a game
-    /// without Ares.
+    /// with both Ares and Fix Original Gameplay Bugs off.
     #[serde(default)]
     ares_temporal_factory_refresh: Vec<u64>,
 }
