@@ -33,44 +33,56 @@ impl RuleSet {
             .section_or_empty("General")
             .read_bool("AStarCorridor", false);
         self.general.astar_corridor
-            && (self.config_hash_for_save(Some(b"astar-corridor-v19"), false, false, false)
+            && (self.config_hash_for_save(Some(b"astar-corridor-v19"), false, false, false, false)
                 == saved
                 || self.config_hash_for_save(
                     enabled.then_some(b"astar-corridor-v18"),
                     false,
                     false,
                     false,
+                    false,
                 ) == saved
-                || self.config_hash_for_save(Some(b"astar-corridor-v19"), false, false, true)
-                    == saved
+                || self.config_hash_for_save(
+                    Some(b"astar-corridor-v19"),
+                    false,
+                    false,
+                    false,
+                    true,
+                ) == saved
                 || self.config_hash_for_save(
                     enabled.then_some(b"astar-corridor-v18"),
+                    false,
                     false,
                     false,
                     true,
                 ) == saved)
     }
 
-    /// Only player saves may use the digests from before the Phobos debris
-    /// settings or the Phobos Inviso flak-scatter fix were included. All other
-    /// rules and bound assets must match.
+    /// Only player saves may use the digests from before the Phobos warhead
+    /// debris hook, the Phobos debris settings, or the Phobos Inviso
+    /// flak-scatter fix were included. All other rules and bound assets must
+    /// match.
     pub fn matches_previous_simulation_save(&self, ini: &super::IniFile, saved: u64) -> bool {
         let pathfinder: Option<&[u8]> =
             self.general.astar_corridor.then_some(b"astar-corridor-v20");
         (self.phobos()
-            && (self.config_hash_for_save(pathfinder, false, false, false) == saved
-                || self.config_hash_for_save(pathfinder, true, false, false) == saved))
+            && (self.config_hash_for_save(pathfinder, false, false, false, false) == saved
+                || self.config_hash_for_save(pathfinder, true, false, false, false) == saved
+                || self.config_hash_for_save(pathfinder, true, true, false, false) == saved
+                || self.config_hash_for_save(pathfinder, true, true, true, false) == saved))
             || (self.kratos()
-                && (self.config_hash_for_save(pathfinder, true, true, false) == saved
-                    || self.config_hash_for_save(pathfinder, false, false, true) == saved
-                    || self.config_hash_for_save(pathfinder, true, false, true) == saved
-                    || self.config_hash_for_save(pathfinder, false, false, false) == saved
-                    || self.config_hash_for_save(pathfinder, true, false, false) == saved))
+                && (self.config_hash_for_save(pathfinder, true, true, false, false) == saved
+                    || self.config_hash_for_save(pathfinder, true, true, false, true) == saved
+                    || self.config_hash_for_save(pathfinder, true, true, true, false) == saved
+                    || self.config_hash_for_save(pathfinder, false, false, false, true) == saved
+                    || self.config_hash_for_save(pathfinder, true, false, false, true) == saved
+                    || self.config_hash_for_save(pathfinder, false, false, false, false) == saved
+                    || self.config_hash_for_save(pathfinder, true, false, false, false) == saved))
             || self.matches_previous_pathfinder_save(ini, saved)
     }
 
     fn config_hash_with_pathfinder(&self, pathfinder: Option<&[u8]>) -> u64 {
-        self.config_hash_for_save(pathfinder, true, true, true)
+        self.config_hash_for_save(pathfinder, true, true, true, true)
     }
 
     fn config_hash_for_save(
@@ -78,6 +90,7 @@ impl RuleSet {
         pathfinder: Option<&[u8]>,
         include_voxel_debris: bool,
         include_phobos_flak_scatter: bool,
+        include_warhead_debris: bool,
         include_kratos_anim_damage: bool,
     ) -> u64 {
         let mut hasher = crate::util::state_hasher::StateHasher::new();
@@ -2452,6 +2465,14 @@ impl RuleSet {
                 b"phobos-rof-random-delay-v1".hash(&mut hasher);
                 self.general.rof_random_delay.hash(&mut hasher);
             }
+            if self.phobos() && self.phobos_globals.firing_anim_update {
+                // A set-key block of its own, like the guard retry delay:
+                // `FiringAnim.Update` changes what a match plays, so it enters
+                // the digest here. `LaserZAdjust` is visual only and stays out
+                // of every digest.
+                b"phobos-firing-anim-update-v1".hash(&mut hasher);
+                self.phobos_globals.firing_anim_update.hash(&mut hasher);
+            }
             let trigger_warheads = Self::by_upper_id(
                 self.warhead_entries()
                     .filter(|(_, warhead)| {
@@ -2521,6 +2542,15 @@ impl RuleSet {
                 if !laser_position.is_empty() {
                     b"phobos-weapon-laser-position-v1".hash(&mut hasher);
                     laser_position.hash(&mut hasher);
+                }
+                let firing_anim = Self::by_upper_id(
+                    self.weapon_entries()
+                        .filter(|(_, weapon)| weapon.phobos_anim_update.is_some())
+                        .map(|(id, weapon)| (id, weapon.phobos_anim_update)),
+                );
+                if !firing_anim.is_empty() {
+                    b"phobos-weapon-anim-update-v1".hash(&mut hasher);
+                    firing_anim.hash(&mut hasher);
                 }
                 let weapon_targeting = Self::by_upper_id(
                     self.weapon_entries()
@@ -2733,6 +2763,26 @@ impl RuleSet {
                 b"phobos-particle-settings-v1".hash(&mut hasher);
                 rotation.hash(&mut hasher);
                 gas.hash(&mut hasher);
+            }
+        }
+        // Phobos warhead debris keys only alter the Phobos debris hook;
+        // absent or default values leave the earlier digest unchanged.
+        if include_warhead_debris && self.phobos() {
+            let warheads = Self::by_upper_id(self.warhead_entries().filter_map(|(id, warhead)| {
+                let anims = warhead.debris_anims();
+                let conventional = warhead.debris_conventional();
+                let limit = warhead.debris_types_limit();
+                let minimums = warhead.debris_minimums();
+                (anims.is_some()
+                    || conventional.is_some()
+                    || limit.is_some()
+                    || !minimums.is_empty())
+                .then_some((id, (anims, conventional, limit, minimums)))
+            }));
+            if self.general.debris_conventional || !warheads.is_empty() {
+                b"phobos-warhead-debris-settings-v1".hash(&mut hasher);
+                self.general.debris_conventional.hash(&mut hasher);
+                warheads.hash(&mut hasher);
             }
         }
         for voxel_anim in &self.voxel_anim_types {
@@ -4091,13 +4141,23 @@ mod tests {
                 .then_some(b"astar-corridor-v20");
             // The digest written before the Kratos fields joined it:
             // voxel-debris and Phobos flak-scatter fields already present,
-            // the Kratos AnimType/global fields absent.
-            let old = rules.config_hash_for_save(path, true, true, false);
+            // the warhead-debris and Kratos AnimType/global fields absent.
+            let old = rules.config_hash_for_save(path, true, true, false, false);
             assert_ne!(old, rules.simulation_config_hash());
             assert!(
                 rules.matches_previous_simulation_save(
                     &IniFile::from_str(&format!("[General]\n{general}")),
                     old
+                ),
+                "{general}"
+            );
+            // The upstream digest with the warhead-debris fields present
+            // before the Kratos fields joined it.
+            let before_kratos = rules.config_hash_for_save(path, true, true, true, false);
+            assert!(
+                rules.matches_previous_simulation_save(
+                    &IniFile::from_str(&format!("[General]\n{general}")),
+                    before_kratos
                 ),
                 "{general}"
             );
@@ -4114,17 +4174,47 @@ mod tests {
             assert!(rules.phobos());
             assert_eq!(rules.general.astar_corridor, corridor);
             let path: Option<&[u8]> = corridor.then_some(b"astar-corridor-v20");
-            let old = rules.config_hash_for_save(path, false, false, false);
+            let old = rules.config_hash_for_save(path, false, false, false, false);
             assert_ne!(old, rules.simulation_config_hash());
             assert!(rules.matches_previous_simulation_save(&ini, old));
             assert!(!rules.matches_previous_simulation_save(&ini, old ^ 1));
-            let before_flak = rules.config_hash_for_save(path, true, false, false);
+            let before_flak = rules.config_hash_for_save(path, true, false, false, false);
             assert_ne!(before_flak, rules.simulation_config_hash());
             assert!(rules.matches_previous_simulation_save(&ini, before_flak));
             let previous =
-                rules.config_hash_for_save(Some(b"astar-corridor-v19"), false, false, false);
+                rules.config_hash_for_save(Some(b"astar-corridor-v19"), false, false, false, false);
             assert_eq!(
                 rules.matches_previous_simulation_save(&ini, previous),
+                corridor
+            );
+        }
+    }
+
+    #[test]
+    fn pre_warhead_debris_saves_match_before_the_warhead_debris_digest() {
+        for corridor in [true, false] {
+            let ini = IniFile::from_str(&format!(
+                "[General]\nPhobos=yes\nAStarCorridor={corridor}\nDebris.Conventional=yes\n\
+                 [Warheads]\n0=W\n[W]\nDebrisAnims=A\nDebris.Conventional=yes\n\
+                 DebrisTypes.Limit=no\nDebrisMinimums=1,2\n\
+                 Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+                 [Animations]\n0=A\n"
+            ));
+            let rules = RuleSet::from_ini(&ini).unwrap();
+            assert!(rules.phobos());
+            assert_eq!(
+                rules.warhead("W").unwrap().debris_anims(),
+                Some(["A".to_owned()].as_slice())
+            );
+            let path: Option<&[u8]> = corridor.then_some(b"astar-corridor-v20");
+            let before = rules.config_hash_for_save(path, true, true, false, false);
+            assert_ne!(before, rules.simulation_config_hash());
+            assert!(rules.matches_previous_simulation_save(&ini, before));
+            assert!(!rules.matches_previous_simulation_save(&ini, before ^ 1));
+            let before_old_path =
+                rules.config_hash_for_save(Some(b"astar-corridor-v19"), false, false, false, false);
+            assert_eq!(
+                rules.matches_previous_simulation_save(&ini, before_old_path),
                 corridor
             );
         }

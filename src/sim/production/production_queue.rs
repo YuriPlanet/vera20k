@@ -40,7 +40,7 @@ use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::world::CallFollowUps;
-use crate::sim::world::building_operational_state;
+use crate::sim::world::building_operational_state_with_power;
 use crate::sim::world::control_projection;
 use crate::sim::world::encode_place_mobile_record;
 use crate::sim::world::entity_object_type;
@@ -1111,15 +1111,15 @@ fn kick_out_ares_clones(
             && sim.substrate.entities.status(source).is_some_and(|status| {
                 !status.in_limbo() && status.is_object_alive() && !status.is_warped_out()
             })
-            && (!requires_power
-                || building_operational_state(
-                    &sim.substrate.entities,
-                    &sim.interner,
-                    &sim.power_states,
-                    sim.session.binary_frame(),
-                    source,
-                    rules,
-                ) == Some(true));
+            && building_operational_state_with_power(
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.power_states,
+                sim.session.binary_frame(),
+                source,
+                rules,
+                requires_power,
+            ) == Some(true);
         if !admitted {
             continue;
         }

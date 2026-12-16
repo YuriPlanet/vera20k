@@ -61,6 +61,7 @@ pub type AnimId = u64;
 mod ai;
 mod bounce;
 mod damage_fire;
+mod firing_anim;
 mod flaming_guy;
 mod follow_ups;
 pub(crate) mod kratos_damage;

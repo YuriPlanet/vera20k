@@ -990,3 +990,93 @@ fn grinding_weapon_respects_required_credits_and_rof() {
         "at LastFiredFrame + ROF the weapon fires again"
     );
 }
+
+#[test]
+fn stock_infantry_grinder_click_preserves_delegated_control_multi_human_and_passenger_precedence() {
+    // 1. Delegated / shared control under stock rules: local source 0
+    // (Americans, house 1) has FullControl over Russians (house 0), so Russians
+    // infantry clicking a Russians Grinder must get Grind (not NoEnter).
+    {
+        let (mut sim, mut rules) = fixture_with("", "");
+        rules.set_phobos_for_test(false);
+        crate::sim::world::install_session_mode(
+            &mut sim.session,
+            &mut sim.mapgen_rng,
+            crate::sim::scenario_session::ScenarioGameMode::Lan,
+        );
+        sim.session.install_network_timing(73);
+        sim.session.install_shared_house_sources(vec![1], Some(0));
+        sim.install_control_grants(vec![crate::sim::control_authority::ControlGrant {
+            source: 0,
+            house: 0,
+            level: crate::sim::control_authority::ControlGrantLevel::FullControl,
+        }])
+        .expect("install delegated full control");
+        let actor = spawn(&mut sim, &rules, "CIV", "Russians", 10, 10);
+        let grinder = spawn(&mut sim, &rules, "GRINDER", "Russians", 14, 10);
+        let control = sim.control_projection();
+        assert_eq!(
+            sim.entry_click_action_with(&control, actor, grinder, EntryBaseAction::Select, &rules),
+            Some(EntryClickAction::Grind),
+            "stock delegated seat must get Grind on its own delegated Grinder"
+        );
+    }
+
+    // 2. Multi-human HouseFlags under stock rules: when local player can control
+    // both Americans and Russians, Americans infantry must NOT grind in a
+    // Russians Grinder.
+    {
+        let (mut sim, mut rules) = fixture_with("", "");
+        rules.set_phobos_for_test(false);
+        crate::sim::world::install_session_mode(
+            &mut sim.session,
+            &mut sim.mapgen_rng,
+            crate::sim::scenario_session::ScenarioGameMode::Lan,
+        );
+        sim.session.install_network_timing(73);
+        sim.session.install_shared_house_sources(vec![1], Some(0));
+        sim.install_control_grants(vec![crate::sim::control_authority::ControlGrant {
+            source: 0,
+            house: 0,
+            level: crate::sim::control_authority::ControlGrantLevel::FullControl,
+        }])
+        .expect("install multi-human control");
+        let actor = spawn(&mut sim, &rules, "CIV", "Americans", 10, 10);
+        let grinder = spawn(&mut sim, &rules, "GRINDER", "Russians", 14, 10);
+        let control = sim.control_projection();
+        assert_eq!(
+            sim.entry_click_action_with(&control, actor, grinder, EntryBaseAction::Select, &rules),
+            Some(EntryClickAction::NoEnter),
+            "stock cross-house infantry click on another controlled house's Grinder must be NoEnter"
+        );
+    }
+
+    // 3. Passenger / absorber precedence under stock rules vs Phobos: a
+    // Grinding=yes building with InfantryAbsorb=yes and passenger slots enters
+    // as a passenger under stock rules, while Phobos puts grinder first.
+    let absorb = "InfantryAbsorb=yes\nPassengers=2\nSizeLimit=15\n";
+    {
+        let (mut sim, mut rules) = fixture_with(absorb, "");
+        rules.set_phobos_for_test(false);
+        let actor = spawn(&mut sim, &rules, "CIV", "Americans", 10, 10);
+        let grinder = spawn(&mut sim, &rules, "GRINDER", "Americans", 14, 10);
+        let control = sim.control_projection();
+        assert_eq!(
+            sim.entry_click_action_with(&control, actor, grinder, EntryBaseAction::Select, &rules),
+            Some(EntryClickAction::Enter),
+            "stock infantry click must keep passenger/absorber precedence over Grinding"
+        );
+    }
+    {
+        let (mut sim, mut rules) = fixture_with(absorb, "");
+        rules.set_phobos_for_test(true);
+        let actor = spawn(&mut sim, &rules, "CIV", "Americans", 10, 10);
+        let grinder = spawn(&mut sim, &rules, "GRINDER", "Americans", 14, 10);
+        let control = sim.control_projection();
+        assert_eq!(
+            sim.entry_click_action_with(&control, actor, grinder, EntryBaseAction::Select, &rules),
+            Some(EntryClickAction::Grind),
+            "Phobos puts the grinder cursor ahead of the passenger row"
+        );
+    }
+}

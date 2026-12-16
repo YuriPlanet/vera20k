@@ -239,6 +239,25 @@ while Kratos is on. The pre-update timer/creator latch runs once the animation's
 candidate, so an animation switched by `Next=` from a non-candidate type into a candidate type
 starts that state on the new type's first update rather than from construction.
 
+## Allow AI attack friendlies
+
+`[CombatDamage] AllowAIAttackFriendlies=` (boolean, default no) stops a computer house's
+`TechnoClass::AI_Update` from force-clearing a target that belongs to an ally. It does not make
+target scans pick allies; it only lets an already selected allied target stay assigned.
+
+```ini
+[CombatDamage]
+AllowAIAttackFriendlies=yes
+```
+
+Kratos defines it on `CombatDamageData` (`src/Ext/Common/CommonStatus.h`, default false) and
+hooks `TechnoClass_Update_NotHuman_ClearTarget_Stand` at `0x6FA45D`
+(`src/Hooks/StandExtHook.cpp`). With the switch on, control jumps to `0x6FA472`, skipping the
+`Assign_Target(NULL)` at the tail of the computer-house drop (`0x006FA30C..0x006FA46C`). VERA
+reads the key in `rules::kratos_ai_attack_friendlies` (inside `kratos_read`, so its presence
+turns Kratos on in Auto) and skips the drop in `world::techno_ai::allied_target_drop_step`.
+The separate Kratos Stand condition on the same hook is not ported.
+
 ## Original project and authors
 
 VERA20K implements the behavior in Rust. It does not load `Kratos.dll` and does not redistribute
@@ -271,6 +290,9 @@ The features ported here originate with:
   `Weapon.AllowDamage`) -
   **双杀步枪 (ChrisLv_CN)**, `src/Ext/AnimType/AnimStatus.cpp`, `src/Ext/Helper/Status.cpp`,
   `src/Hooks/AnimExtHook.cpp` and `src/Hooks/BulletExtHook.cpp`.
+- AI attacking friendlies (`AllowAIAttackFriendlies`) -
+  **双杀步枪 (ChrisLv_CN)**, `src/Ext/Common/CommonStatus.h` and
+  `src/Hooks/StandExtHook.cpp`.
 
 ## VERA20K porting credits
 
@@ -279,7 +301,8 @@ requests that carried each chain:
 
 - **1372704087** — the Kratos switch, the prone firing offset (`CrawlingFLH`), the warhead
   payout (`ShowMeTheMoney`), the anti-air-only projectile (`AAOnly`), the weapon money gate
-  (`NoMoneyNoTalk`), frozen types (`Wreck`) and animation damage takeover.
+(`NoMoneyNoTalk`), frozen types (`Wreck`), animation damage takeover and the AI friendly-target
+  switch (`AllowAIAttackFriendlies`).
 
 简体中文：[Kratos 扩展支持](../zh-CN/kratos.md) · [扩展支持与原作者](../zh-CN/credits.md).
 

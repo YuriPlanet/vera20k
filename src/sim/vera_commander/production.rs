@@ -162,6 +162,14 @@ pub(crate) struct Situation {
     /// what its army may be worth before its factories stop building land
     /// units that cannot cross. 0: the usual [`FERRY_ARMY`].
     pub stranded_army: i64,
+    /// No active income receipts are arriving (`!strategy::income_active`),
+    /// so `SaveForBest=` must not hoard unspent credits waiting for an
+    /// unaffordable unit.
+    pub income_inactive: bool,
+    /// Unit/naval production has waited long enough under trickle income or
+    /// credit drain that `SaveForBest=` should relax when no retained choice
+    /// is affordable.
+    pub save_relaxed: bool,
 }
 
 /// Whether a factory keeps a choice worth `worth` beside the best, worth
@@ -723,16 +731,23 @@ pub(crate) fn plan_with_roster(
         .filter_map(|name| sim.interner().get(name))
         .collect();
     let mut best_vehicle: i128 = 0;
-    // `SaveForBest=`: not while it defends its base or makes its last stand.
-    let save_for_best = if matches!(situation.approach, Approach::Defend | Approach::LastStand) {
+    let mut best_vehicle_saving_cost: i32 = 0;
+    // `SaveForBest=`: not while defending, making a last stand, or without
+    // active income (e.g. depleted/island maps where owning a harvester keeps
+    // LastStand off).
+    let save_for_best = if matches!(situation.approach, Approach::Defend | Approach::LastStand)
+        || situation.income_inactive
+    {
         0
     } else {
         tuning.save_for_best
     };
     // Reusable Force buffer so candidate evaluations avoid per-unit allocations.
     let mut scratch_with = Force::default();
-    // Each kind's best choice, in slot order.
+    // Each kind's best choice, in slot order, and whether any unit retained by
+    // SaveForBest (before relaxation) is currently affordable.
     let mut kind_best: [i128; 4] = [0; 4];
+    let mut kind_kept_affordable: [bool; 4] = [false; 4];
     for kind in [
         UnitChoiceKind::Unit,
         UnitChoiceKind::NavalUnit,
@@ -755,7 +770,8 @@ pub(crate) fn plan_with_roster(
         let infantry_waits = situation.approach != Approach::LastStand
             && kind == UnitChoiceKind::Infantry
             && factories.war_factories > 0
-            && money < tuning.infantry_credits
+            && (money < tuning.infantry_credits
+                || (save_for_best > 0 && money < best_vehicle_saving_cost))
             && !situation.wants_engineer
             && !situation.repair_engineer
             && !situation.wants_spy;
@@ -1066,7 +1082,22 @@ pub(crate) fn plan_with_roster(
         }
         let best = scored.first().map_or(0, |entry| entry.0);
         kind_best[kind_slot(kind)] = best;
-        scored.retain(|entry| kept_for_best(best, entry.0, save_for_best));
+        let kept_affordable = scored.iter().any(|entry| {
+            kept_for_best(best, entry.0, save_for_best)
+                && profiles.get(entry.2).is_some_and(|p| p.cost <= money)
+        });
+        kind_kept_affordable[kind_slot(kind)] = kept_affordable;
+        let relax_here = situation.save_relaxed && !kept_affordable;
+        if !relax_here {
+            scored.retain(|entry| kept_for_best(best, entry.0, save_for_best));
+        }
+        if kind == UnitChoiceKind::Unit && save_for_best > 0 && !relax_here && !kept_affordable {
+            best_vehicle_saving_cost = scored
+                .iter()
+                .filter_map(|entry| profiles.get(entry.2).map(|p| p.cost))
+                .min()
+                .unwrap_or(0);
+        }
         let mut list: Vec<i32> = mcv
             .into_iter()
             .chain(engineer)
@@ -1083,8 +1114,12 @@ pub(crate) fn plan_with_roster(
             .take(3)
             .take_while(|entry| best > 0 && entry.0 * 100 >= best * NEAR_UNIT_PERCENT)
             .count() as u8;
-        // Keep even the cheapest payable fallback in a final push.
-        let limit = if situation.approach == Approach::LastStand {
+        // Keep even the cheapest payable fallback in a final push, when income
+        // is inactive, or when SaveForBest relaxed after a bounded wait.
+        let limit = if situation.approach == Approach::LastStand
+            || situation.income_inactive
+            || relax_here
+        {
             scored.len()
         } else {
             3
@@ -1160,13 +1195,19 @@ pub(crate) fn plan_with_roster(
     }
     // One queue for war factory and naval yard (no NPatch): with
     // `SaveForBest=`, the list whose best is worth less than that share of
-    // the other's keeps only what the house needs.
+    // the other's keeps only what the house needs, unless bounded-wait
+    // relaxation kicked in because the dominant factory's unrelaxed best is
+    // unaffordable.
     if save_for_best > 0 && !rules.npatch() {
         let (unit_best, naval_best) = (kind_best[0], kind_best[1]);
-        if !kept_for_best(unit_best, naval_best, save_for_best) {
+        if !kept_for_best(unit_best, naval_best, save_for_best)
+            && !(situation.save_relaxed && !kind_kept_affordable[0])
+        {
             plan.naval.truncate(usize::from(plan.lead[1]));
             plan.near[1] = 0;
-        } else if !kept_for_best(naval_best, unit_best, save_for_best) {
+        } else if !kept_for_best(naval_best, unit_best, save_for_best)
+            && !(situation.save_relaxed && !kind_kept_affordable[1])
+        {
             plan.unit.truncate(usize::from(plan.lead[0]));
             plan.near[0] = 0;
         }

@@ -658,6 +658,7 @@ pub(crate) use follow_ups::{
 pub use follow_ups::CallFollowUps;
 pub(crate) use gap_generator::building_operational_state;
 pub(crate) use gap_generator::building_operational_state_ignoring_construction;
+pub(crate) use gap_generator::building_operational_state_with_power;
 pub(crate) use gap_generator::building_power_outage;
 pub(crate) use gap_generator::hostile_gap_for_viewer;
 #[cfg(any(test, feature = "test-support"))]
@@ -1044,6 +1045,11 @@ pub struct Simulation {
     frame_profiling: bool,
     #[serde(skip)]
     frame_profile: crate::sim::frame_profile::FrameProfile,
+    /// App-local battlefield rectangle in world pixels for presentation-only
+    /// Phobos detonation gates (`[Warhead] ShakeIsLocal=`). The app installs
+    /// the current camera view before a tick; never saved or hashed.
+    #[serde(skip)]
+    pub(crate) local_tactical_view: Option<crate::sim::combat::LocalTacticalView>,
     /// Native `0xA8E7AC`, the placement/destruction scope
     /// ([`ObjectPlacementScope`]): balanced at frame boundaries, not saved
     /// or hashed, changed only through its brackets.

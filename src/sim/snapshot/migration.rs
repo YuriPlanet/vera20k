@@ -527,6 +527,13 @@ pub(super) const SKIP_TARGET_CHANGE_RESET_SEQUENCE_FIELD: (&str, &[&str]) = (
     "InfantryMissionLeaf",
     &["skip_target_change_reset_sequence"],
 );
+
+// The firing-animation writer stores each anim's Phobos `AnimExt` tracking
+// (`firing_anim`: weapon, Fire_At weapon index, burst index, last facing and
+// owner coordinate) on `AnimObject`. Every earlier writer lacked the field,
+// and its zero tag reads as `None`, an anim with no firing-anim tracking.
+const PHOBOS_FIRING_ANIM: u32 = 0xF102_E7F2;
+pub(super) const ANIM_FIRING_ANIM_FIELD: (&str, &[&str]) = ("AnimObject", &["firing_anim"]);
 const BEFORE_CLASSIFIED_CAMEOS: &[(&str, &str)] = &[
     CAMEO_CLASS,
     SCOPED_CAMEO,
@@ -645,10 +652,11 @@ pub enum MigrationError {
 pub fn supports(header: &GameSnapshotHeader) -> bool {
     header.product_magic == SNAPSHOT_PRODUCT_MAGIC
         && header.envelope_version == MIGRATION_ENVELOPE_VERSION
+        && header.layout != snapshot_layout()
         && previous_layout(header.layout).is_some()
         && header.compatibility().matches_build()
         && SNAPSHOT_ENVELOPE_VERSION == MIGRATION_ENVELOPE_VERSION
-        && snapshot_layout() == PHOBOS_WEAPON_FIRING
+        && snapshot_layout() == PHOBOS_FIRING_ANIM
 }
 
 pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
@@ -2683,7 +2691,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
         | MODULE_ATTACH_ROUTINES
         | PHOBOS_TERRAIN_RADAR_COLOR
         | VERA_TEAM_COMMAND
-        | PHOBOS_DROP_POD => &[],
+        | PHOBOS_DROP_POD
+        | PHOBOS_WEAPON_FIRING => &[],
         _ => return None,
     };
     // The PipScale writer already has the spawner and weed-storage fields;
@@ -2884,6 +2893,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             | PHOBOS_TERRAIN_RADAR_COLOR
             | VERA_TEAM_COMMAND
             | PHOBOS_DROP_POD
+            | PHOBOS_WEAPON_FIRING
             | PLAN_ORDERS
     ) {
         &[]
@@ -2901,10 +2911,13 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
         ]
     };
     let always_absent_fields: &'static [(&'static str, &'static [&'static str])] =
-        if source == PHOBOS_DROP_POD {
+        if source == PHOBOS_WEAPON_FIRING {
+            &[ANIM_FIRING_ANIM_FIELD]
+        } else if source == PHOBOS_DROP_POD {
             &[
                 CHARGE_TURRET_TIMER_FIELD,
                 SKIP_TARGET_CHANGE_RESET_SEQUENCE_FIELD,
+                ANIM_FIRING_ANIM_FIELD,
             ]
         } else if source == VERA_TEAM_COMMAND {
             &[
@@ -2912,6 +2925,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 PROCESSED_TYPE_PHOBOS_DROP_POD_FIELD,
                 CHARGE_TURRET_TIMER_FIELD,
                 SKIP_TARGET_CHANGE_RESET_SEQUENCE_FIELD,
+                ANIM_FIRING_ANIM_FIELD,
             ]
         } else if source == PHOBOS_TERRAIN_RADAR_COLOR {
             &[
@@ -2920,6 +2934,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 PROCESSED_TYPE_PHOBOS_DROP_POD_FIELD,
                 CHARGE_TURRET_TIMER_FIELD,
                 SKIP_TARGET_CHANGE_RESET_SEQUENCE_FIELD,
+                ANIM_FIRING_ANIM_FIELD,
             ]
         } else if source == MODULE_ATTACH_ROUTINES {
             &[
@@ -2932,6 +2947,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 PROCESSED_TYPE_PHOBOS_DROP_POD_FIELD,
                 CHARGE_TURRET_TIMER_FIELD,
                 SKIP_TARGET_CHANGE_RESET_SEQUENCE_FIELD,
+                ANIM_FIRING_ANIM_FIELD,
             ]
         } else if source == OVERLAY_IDS_ABOVE_A_BYTE {
             &[
@@ -2945,6 +2961,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 PROCESSED_TYPE_PHOBOS_DROP_POD_FIELD,
                 CHARGE_TURRET_TIMER_FIELD,
                 SKIP_TARGET_CHANGE_RESET_SEQUENCE_FIELD,
+                ANIM_FIRING_ANIM_FIELD,
             ]
         } else if source == PHOBOS_FACTORY_RESTRICTIONS {
             &[
@@ -2959,6 +2976,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 PROCESSED_TYPE_PHOBOS_DROP_POD_FIELD,
                 CHARGE_TURRET_TIMER_FIELD,
                 SKIP_TARGET_CHANGE_RESET_SEQUENCE_FIELD,
+                ANIM_FIRING_ANIM_FIELD,
             ]
         } else if source == PHOBOS_TERRAIN_OBJECTS {
             &[
@@ -2977,6 +2995,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 PROCESSED_TYPE_PHOBOS_DROP_POD_FIELD,
                 CHARGE_TURRET_TIMER_FIELD,
                 SKIP_TARGET_CHANGE_RESET_SEQUENCE_FIELD,
+                ANIM_FIRING_ANIM_FIELD,
             ]
         } else if matches!(source, PLAN_ORDERS | PHOBOS_CHRONO_TELEPORT) {
             &[
@@ -2998,6 +3017,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 PROCESSED_TYPE_PHOBOS_DROP_POD_FIELD,
                 CHARGE_TURRET_TIMER_FIELD,
                 SKIP_TARGET_CHANGE_RESET_SEQUENCE_FIELD,
+                ANIM_FIRING_ANIM_FIELD,
             ]
         } else if source == PHOBOS_TERRAIN_ANIMATION {
             &[
@@ -3020,6 +3040,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 PROCESSED_TYPE_PHOBOS_DROP_POD_FIELD,
                 CHARGE_TURRET_TIMER_FIELD,
                 SKIP_TARGET_CHANGE_RESET_SEQUENCE_FIELD,
+                ANIM_FIRING_ANIM_FIELD,
             ]
         } else if source == PHOBOS_GRINDING_EXTRAS {
             &[
@@ -3044,6 +3065,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 PROCESSED_TYPE_PHOBOS_DROP_POD_FIELD,
                 CHARGE_TURRET_TIMER_FIELD,
                 SKIP_TARGET_CHANGE_RESET_SEQUENCE_FIELD,
+                ANIM_FIRING_ANIM_FIELD,
             ]
         } else if matches!(source, AI_BUILDING_QUEUE | CLASSIFIED_CAMEOS) {
             &[
@@ -3069,6 +3091,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 PROCESSED_TYPE_PHOBOS_DROP_POD_FIELD,
                 CHARGE_TURRET_TIMER_FIELD,
                 SKIP_TARGET_CHANGE_RESET_SEQUENCE_FIELD,
+                ANIM_FIRING_ANIM_FIELD,
             ]
         } else {
             &[
@@ -3095,6 +3118,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 PROCESSED_TYPE_PHOBOS_DROP_POD_FIELD,
                 CHARGE_TURRET_TIMER_FIELD,
                 SKIP_TARGET_CHANGE_RESET_SEQUENCE_FIELD,
+                ANIM_FIRING_ANIM_FIELD,
             ]
         };
     Some(save_codec::PreviousLayout {
@@ -3218,7 +3242,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             | MODULE_ATTACH_ROUTINES
             | PHOBOS_TERRAIN_RADAR_COLOR
             | VERA_TEAM_COMMAND
-            | PHOBOS_DROP_POD => &[],
+            | PHOBOS_DROP_POD
+            | PHOBOS_WEAPON_FIRING => &[],
             _ => &[(
                 "GameEntity",
                 &[
@@ -3299,7 +3324,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             | MODULE_ATTACH_ROUTINES
             | PHOBOS_TERRAIN_RADAR_COLOR
             | VERA_TEAM_COMMAND
-            | PHOBOS_DROP_POD => &[],
+            | PHOBOS_DROP_POD
+            | PHOBOS_WEAPON_FIRING => &[],
             _ => &[
                 ("WeaponSlot", "BunkerAir"),
                 ADAPTIVE_PROFILE,
@@ -3333,7 +3359,7 @@ pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
     crate::sim::game_entity::clear_legacy_miner_decode();
     crate::sim::game_entity::clear_legacy_slave_manager_decode();
     let target = snapshot_layout();
-    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || target != PHOBOS_WEAPON_FIRING {
+    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || target != PHOBOS_FIRING_ANIM {
         return Err(MigrationError::UnsupportedTarget(target));
     }
 
@@ -3470,7 +3496,7 @@ pub fn migrate_named(mut bytes: Vec<u8>, description: &str) -> Result<Vec<u8>, M
         let preamble = GameSnapshot::read_preamble(&bytes)?;
         GameSnapshot::validate_version(preamble.envelope_version)?;
         if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-            || snapshot_layout() != PHOBOS_WEAPON_FIRING
+            || snapshot_layout() != PHOBOS_FIRING_ANIM
         {
             return Err(MigrationError::UnsupportedTarget(snapshot_layout()));
         }
@@ -3549,6 +3575,7 @@ mod tests {
             .chain([
                 CHARGE_TURRET_TIMER_FIELD,
                 SKIP_TARGET_CHANGE_RESET_SEQUENCE_FIELD,
+                ANIM_FIRING_ANIM_FIELD,
             ])
             .collect()
     }
@@ -3654,7 +3681,14 @@ mod tests {
 
     #[test]
     fn the_current_writer_layout_is_the_audited_migration_target() {
-        assert_eq!(snapshot_layout(), PHOBOS_WEAPON_FIRING);
+        assert_eq!(snapshot_layout(), PHOBOS_FIRING_ANIM);
+        let weapon_firing =
+            previous_layout(PHOBOS_WEAPON_FIRING).expect("the weapon-firing writer");
+        assert!(weapon_firing.absent_fields.is_empty());
+        assert!(weapon_firing.common_absent_fields.is_empty());
+        assert_eq!(weapon_firing.always_absent_fields, [ANIM_FIRING_ANIM_FIELD]);
+        assert!(weapon_firing.removed_fields.is_empty());
+        assert!(weapon_firing.absent_variants.is_empty());
         let drop_pod = previous_layout(PHOBOS_DROP_POD).expect("the drop-pod writer");
         assert!(drop_pod.absent_fields.is_empty());
         assert!(drop_pod.common_absent_fields.is_empty());
@@ -3663,6 +3697,7 @@ mod tests {
             [
                 CHARGE_TURRET_TIMER_FIELD,
                 SKIP_TARGET_CHANGE_RESET_SEQUENCE_FIELD,
+                ANIM_FIRING_ANIM_FIELD,
             ]
         );
         assert!(drop_pod.removed_fields.is_empty());
@@ -3677,6 +3712,7 @@ mod tests {
                 PROCESSED_TYPE_PHOBOS_DROP_POD_FIELD,
                 CHARGE_TURRET_TIMER_FIELD,
                 SKIP_TARGET_CHANGE_RESET_SEQUENCE_FIELD,
+                ANIM_FIRING_ANIM_FIELD,
             ]
         );
         assert!(team_command.removed_fields.is_empty());
@@ -3693,6 +3729,7 @@ mod tests {
                 PROCESSED_TYPE_PHOBOS_DROP_POD_FIELD,
                 CHARGE_TURRET_TIMER_FIELD,
                 SKIP_TARGET_CHANGE_RESET_SEQUENCE_FIELD,
+                ANIM_FIRING_ANIM_FIELD,
             ]
         );
         assert!(radar_color.removed_fields.is_empty());
@@ -3713,6 +3750,7 @@ mod tests {
                 PROCESSED_TYPE_PHOBOS_DROP_POD_FIELD,
                 CHARGE_TURRET_TIMER_FIELD,
                 SKIP_TARGET_CHANGE_RESET_SEQUENCE_FIELD,
+                ANIM_FIRING_ANIM_FIELD,
             ]
         );
         assert!(attach_routines.removed_fields.is_empty());
@@ -3756,6 +3794,7 @@ mod tests {
                 PROCESSED_TYPE_PHOBOS_DROP_POD_FIELD,
                 CHARGE_TURRET_TIMER_FIELD,
                 SKIP_TARGET_CHANGE_RESET_SEQUENCE_FIELD,
+                ANIM_FIRING_ANIM_FIELD,
             ]
         );
         assert!(terrain_objects.removed_fields.is_empty());
@@ -3783,6 +3822,7 @@ mod tests {
                 PROCESSED_TYPE_PHOBOS_DROP_POD_FIELD,
                 CHARGE_TURRET_TIMER_FIELD,
                 SKIP_TARGET_CHANGE_RESET_SEQUENCE_FIELD,
+                ANIM_FIRING_ANIM_FIELD,
             ]
         );
         assert!(restrictions.removed_fields.is_empty());
@@ -3804,6 +3844,7 @@ mod tests {
                 PROCESSED_TYPE_PHOBOS_DROP_POD_FIELD,
                 CHARGE_TURRET_TIMER_FIELD,
                 SKIP_TARGET_CHANGE_RESET_SEQUENCE_FIELD,
+                ANIM_FIRING_ANIM_FIELD,
             ]
         );
         assert!(wide_overlays.removed_fields.is_empty());
@@ -3836,7 +3877,7 @@ mod tests {
             migrate(&mut bytes).unwrap();
             assert_eq!(
                 GameSnapshot::read_header(&bytes).unwrap().layout,
-                PHOBOS_WEAPON_FIRING
+                PHOBOS_FIRING_ANIM
             );
             GameSnapshot::load_with_resources(&bytes).unwrap();
         });
@@ -3867,7 +3908,7 @@ mod tests {
             migrate(&mut bytes).unwrap();
             assert_eq!(
                 GameSnapshot::read_header(&bytes).unwrap().layout,
-                PHOBOS_WEAPON_FIRING
+                PHOBOS_FIRING_ANIM
             );
             GameSnapshot::load_with_resources(&bytes).unwrap();
         });
@@ -3960,7 +4001,7 @@ mod tests {
             migrate(&mut bytes).unwrap();
             assert_eq!(
                 GameSnapshot::read_header(&bytes).unwrap().layout,
-                PHOBOS_WEAPON_FIRING
+                PHOBOS_FIRING_ANIM
             );
             // This writer's overlay high byte and terrain radar defaults sit
             // inside the converted world, so the body grows by their bytes;
@@ -4031,7 +4072,7 @@ mod tests {
             migrate(&mut bytes).unwrap();
             assert_eq!(
                 GameSnapshot::read_header(&bytes).unwrap().layout,
-                PHOBOS_WEAPON_FIRING
+                PHOBOS_FIRING_ANIM
             );
             // Eight bytes of empty attached-routine map, plus the radar color's four
             // Option fields over this fixture's saved terrain types and cells, plus
@@ -4065,7 +4106,7 @@ mod tests {
         let converted = migrate_named(source, "converted").unwrap();
         assert_eq!(
             GameSnapshot::read_header(&converted).unwrap().layout,
-            PHOBOS_WEAPON_FIRING
+            PHOBOS_FIRING_ANIM
         );
     }
 
@@ -4142,7 +4183,7 @@ mod tests {
             .to_vec();
             migrate(&mut bytes).unwrap();
             let header = GameSnapshot::read_header(&bytes).unwrap();
-            assert_eq!(header.layout, PHOBOS_WEAPON_FIRING);
+            assert_eq!(header.layout, PHOBOS_FIRING_ANIM);
             GameSnapshot::load_with_resources(&bytes).unwrap();
         });
     }
@@ -4245,7 +4286,7 @@ mod tests {
             migrate(&mut current).unwrap();
             assert_eq!(
                 GameSnapshot::read_preamble(&current).unwrap().layout,
-                PHOBOS_WEAPON_FIRING
+                PHOBOS_FIRING_ANIM
             );
             let _: GameSnapshot = save_codec::deserialize(&current).unwrap();
             GameSnapshot::load_with_resources(&current).unwrap();
@@ -5622,7 +5663,7 @@ mod tests {
             let mut updated = original.to_vec();
             migrate(&mut updated).unwrap();
             let migrated = GameSnapshot::read_preamble(&updated).unwrap();
-            assert_eq!(migrated.layout, PHOBOS_WEAPON_FIRING);
+            assert_eq!(migrated.layout, PHOBOS_FIRING_ANIM);
             GameSnapshot::load_with_resources(&updated).unwrap();
         });
     }
@@ -5714,7 +5755,7 @@ mod tests {
         let error = migrate(&mut bytes).unwrap_err();
         assert_eq!(bytes, original);
         if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-            || snapshot_layout() != PHOBOS_WEAPON_FIRING
+            || snapshot_layout() != PHOBOS_FIRING_ANIM
         {
             assert!(matches!(error, MigrationError::UnsupportedTarget(_)));
             return;
@@ -6004,7 +6045,7 @@ mod tests {
             migrate(&mut bytes).unwrap();
             assert_eq!(
                 GameSnapshot::read_header(&bytes).unwrap().layout,
-                PHOBOS_WEAPON_FIRING
+                PHOBOS_FIRING_ANIM
             );
             GameSnapshot::load_with_resources(&bytes).unwrap();
         });
@@ -6071,9 +6112,150 @@ mod tests {
             migrate(&mut bytes).unwrap();
             assert_eq!(
                 GameSnapshot::read_header(&bytes).unwrap().layout,
-                PHOBOS_WEAPON_FIRING
+                PHOBOS_FIRING_ANIM
             );
             GameSnapshot::load_with_resources(&bytes).unwrap();
         });
+    }
+
+    #[test]
+    fn weapon_firing_save_converts_to_firing_anim_layout() {
+        crate::test_fixture::on_game_stack(|| {
+            let mut bytes = crate::test_fixture::bytes(
+                "tools/save_compatibility/fixtures/phobos-weapon-firing.sav",
+            )
+            .to_vec();
+            migrate(&mut bytes).unwrap();
+            assert_eq!(
+                GameSnapshot::read_header(&bytes).unwrap().layout,
+                PHOBOS_FIRING_ANIM
+            );
+            GameSnapshot::load_with_resources(&bytes).unwrap();
+        });
+    }
+
+    #[test]
+    fn firing_anim_object_converts_without_tracking() {
+        use crate::sim::anim_class::{AnimObject, AnimRuntime, AnimWorldCoord};
+        use crate::sim::intern::InternedId;
+
+        let runtime = AnimRuntime {
+            current_frame: 0,
+            frame_step: 0,
+            delay_remaining: 0,
+            rate_reload: 0,
+            frame_timer: Default::default(),
+            loop_remaining: 0,
+            first_ai_guard: false,
+            constructor_reverse: false,
+            inactive: false,
+            paused: false,
+            is_veins: false,
+            temporal_paused: false,
+        };
+        let mut anim = AnimObject::new_unattached_for_test(
+            9001,
+            1,
+            InternedId::from_index(1),
+            AnimWorldCoord { x: 0, y: 0, z: 0 },
+            runtime,
+        );
+        anim.track_firing_anim_for_test(InternedId::from_index(2), 1, 2);
+        let previous = previous_layout(PHOBOS_WEAPON_FIRING).expect("the weapon-firing writer");
+        let old = save_codec::serialize_previous(&anim, &previous).unwrap();
+        let current = save_codec::serialize(&anim).unwrap();
+        let mut missing = Vec::new();
+        let (restored, rest) =
+            save_codec::deserialize_previous::<AnimObject>(&old, previous, &mut missing).unwrap();
+        assert!(rest.is_empty());
+        assert!(current.len() > old.len(), "firing_anim adds its wire bytes");
+        assert!(
+            restored.firing_anim_state_for_test().is_none(),
+            "the absent firing_anim field reads zero bytes as None, leaving the anim untracked"
+        );
+        assert!(
+            missing.iter().any(|&(_, bytes)| bytes == &[0][..]),
+            "the missing firing_anim field consumes a zero Option tag"
+        );
+    }
+
+    #[test]
+    fn firing_anim_tracking_survives_a_current_writer_save_round_trip() {
+        crate::test_fixture::on_game_stack(|| {
+            let bytes = crate::test_fixture::bytes(
+                "tools/save_compatibility/fixtures/phobos-firing-anim.sav",
+            )
+            .to_vec();
+            let mut snapshot = GameSnapshot::load_with_resources(&bytes).unwrap();
+            let type_id = snapshot.sim.interner_mut_for_test().intern("G1");
+            let weapon = snapshot.sim.interner_mut_for_test().intern("GUNP");
+            let runtime = crate::sim::anim_class::AnimRuntime {
+                current_frame: 0,
+                frame_step: 0,
+                delay_remaining: 0,
+                rate_reload: 0,
+                frame_timer: Default::default(),
+                loop_remaining: 0,
+                first_ai_guard: false,
+                constructor_reverse: false,
+                inactive: false,
+                paused: false,
+                is_veins: false,
+                temporal_paused: false,
+            };
+            let anim = crate::sim::anim_class::AnimObject::new_unattached_for_test(
+                9001,
+                1,
+                type_id,
+                crate::sim::anim_class::AnimWorldCoord { x: 0, y: 0, z: 0 },
+                runtime,
+            );
+            snapshot.sim.anims_mut_for_test().insert_for_test(anim);
+            snapshot
+                .sim
+                .anims_mut_for_test()
+                .get_mut(9001)
+                .unwrap()
+                .track_firing_anim_for_test(weapon, 1, 2);
+            let expected = snapshot
+                .sim
+                .anim(9001)
+                .unwrap()
+                .firing_anim_state_for_test();
+            assert_eq!(
+                expected.map(|state| (state.1, state.2)),
+                Some((1, 2)),
+                "the tracking state is armed before saving"
+            );
+            let saved = GameSnapshot::save_validated(
+                &snapshot.sim,
+                snapshot.map_hash,
+                snapshot.rules_hash,
+                "firing-anim round-trip",
+                12345,
+            );
+            let reloaded = GameSnapshot::deserialize_admitted(&saved).unwrap();
+            let restored = reloaded
+                .sim
+                .anim(9001)
+                .expect("the saved anim survives the round trip")
+                .firing_anim_state_for_test();
+            assert_eq!(restored, expected);
+        });
+    }
+
+    #[test]
+    fn current_snapshot_layout_is_never_marked_migratable() {
+        assert!(
+            previous_layout(snapshot_layout()).is_none(),
+            "current snapshot_layout() must never appear in previous_layout()"
+        );
+        let current = GameSnapshot::save_validated(&Simulation::new(), 0, 0, "current", 0);
+        let header = GameSnapshot::read_metadata(&current).expect("read current save header");
+        assert_eq!(header.layout, snapshot_layout());
+        assert!(
+            !supports(&header),
+            "migration::supports must return false for a current-layout save"
+        );
     }
 }

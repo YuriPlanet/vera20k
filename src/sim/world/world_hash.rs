@@ -969,7 +969,6 @@ fn hash_projectiles(
             b"ares-bullet-nuke-sw-v1".hash(hasher);
             interner.resolve(sw_type).hash(hasher);
         }
-        #[cfg(feature = "phobos")]
         if projectile.payload().firepower_multiplier()
             != crate::util::native_x87::NativeF64Bits::ONE
         {

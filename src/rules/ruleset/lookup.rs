@@ -957,12 +957,18 @@ impl RuleSet {
     /// and neither applies without the Phobos switch. The atlas layer list and
     /// both draw paths read this one answer.
     pub fn phobos_turret_shadow(&self, type_id: &str) -> bool {
-        self.phobos()
-            && self
-                .art()
-                .get(type_id)
-                .and_then(|entry| entry.phobos_turret_shadow)
-                .unwrap_or(self.phobos_visuals.draw_turret_shadow)
+        if !self.phobos() {
+            return false;
+        }
+        let art_id = self
+            .object(type_id)
+            .map(|object| object.image.as_str())
+            .filter(|image| !image.is_empty())
+            .unwrap_or(type_id);
+        self.art()
+            .get(art_id)
+            .and_then(|entry| entry.phobos_turret_shadow)
+            .unwrap_or(self.phobos_visuals.draw_turret_shadow)
     }
 
     /// Phobos' `[AITargetTypes]` lists, in key order. Empty unless the rules
@@ -985,6 +991,15 @@ impl RuleSet {
     #[inline]
     pub fn kratos(&self) -> bool {
         self.kratos
+    }
+
+    /// Kratos `[CombatDamage] AllowAIAttackFriendlies=`: whether a computer
+    /// house's `TechnoClass::AI_Update` allied-target drop is skipped. False
+    /// without the per-game Kratos switch, including under the Off setting.
+    #[inline]
+    pub fn allows_ai_attack_friendlies(&self) -> bool {
+        self.kratos_ai_attack_friendlies
+            .allows_ai_attack_friendlies(self.kratos())
     }
 
     /// Whether NPatch plays in this game: its Rules layers or map hold a key

@@ -1174,6 +1174,10 @@ impl SequencedSession {
         self.latest_frame_receipt
     }
 
+    pub(super) fn is_watching(&self) -> bool {
+        self.watch.is_some()
+    }
+
     pub(super) fn pause_status(&self) -> MultiplayerPauseStatus {
         MultiplayerPauseStatus {
             available: self.started

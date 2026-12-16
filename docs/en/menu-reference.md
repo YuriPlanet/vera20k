@@ -136,6 +136,12 @@ High refresh rate in battle is off by default. Turn it on in Display or set `Hig
 
 Set `GroupCreditsDigits=yes` under `[VERA]` in `VERA.INI` to group the sidebar money counter in threes (for example, `12 345 678`). The setting defaults to `no`.
 
+The following campaign options in `[VERA]` in `VERA.INI` all default to `no`:
+
+- `CampaignWideLayout=yes` places the objectives beside the mission artwork with a glass progress bar on 16:9 displays. Original Shape, incompatible artwork or text that does not fit keeps the classic layout.
+- `CampaignFactionColors=yes` uses fixed faction colors for the wide screen, campaign trigger messages and the player's credits. This overrides the mod's side message color (`MessageTextColor=`). Explicit script colors take precedence. Digit grouping remains independent.
+- `CampaignWaitForInput=yes` waits for a key press, mouse click or tap after loading a new offline single-player campaign mission with the wide layout active. Network and co-op games, spectators, replays and saved-game loads start as usual.
+
 On Windows, the Display page's Graphics API list, or `GraphicsAPI=` under `[VERA]` in `VERA.INI`, picks the renderer for the next start: `opengl` starts in OpenGL compatibility mode, and `vulkan` or `dx12` asks for that API alone. If the API you name cannot start, the game says so in a box and starts on another, skipping one that failed at an earlier start. The default, `auto`, lets the game choose. If a Vulkan or DirectX 12 startup hangs or loses the graphics device, the next automatic start tries the other API and records the failure in `GraphicsLostAtStart.txt` beside `VERA.INI`. If neither API finds a hardware GPU, the game tries OpenGL. On a Mac whose graphics driver cannot build some of the game's shaders, as on some older Intel graphics, the game draws the way OpenGL compatibility mode does, by itself. The `WGPU_BACKEND` environment variable takes precedence. The Language list above writes `[VERA] Language=`, which you can also edit by hand.
 
 The Audio page's Output Device list picks where the music and sound play. Its first row, `<device> (Default)`, follows the system's default output: change the default in the system's sound settings and the game moves within a second. The rows under it pin one device by its id, saved as `AudioOutput=` under `[VERA]` in `VERA.INI` (blank is the default row). A pinned device that is unplugged stays picked: the game plays on the default until it is back. Sounds playing at a move are cut; the song plays on from where it was.

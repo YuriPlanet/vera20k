@@ -68,6 +68,16 @@ pub struct PhobosGlobals {
     /// `AmbientDamage.IgnoreTarget=` itself (`Ext/Techno/Hooks.WeaponEffects.cpp`,
     /// hooks `0x70C862`/`0x70CA8B`/`0x75F415`).
     pub ambient_damage_ignore_target: bool,
+    /// `[AudioVisual] FiringAnim.Update=`, constructor default **no**
+    /// (`Ext/Rules/Body.h:430,989`): a firing anim (`Weapon.Anim=`) follows
+    /// its owner's facing and muzzle each frame (`Ext/Anim/Body.cpp:72`, hook
+    /// `0x423B95`). A WeaponType's `Anim.Update` overrides this.
+    pub firing_anim_update: bool,
+    /// `[AudioVisual] LaserZAdjust=`, constructor default `0`
+    /// (`Ext/Rules/Body.h:196,736`): leptons added to a weapon laser's
+    /// ZAdjust at `0x6FD3FD` (`Misc/Hooks.LaserDraw.cpp:60`). A WeaponType's
+    /// `LaserZAdjust` overrides this. Prism support beams do not read it.
+    pub laser_z_adjust: i32,
 }
 
 impl Default for PhobosGlobals {
@@ -86,6 +96,8 @@ impl Default for PhobosGlobals {
             destroy_anim_random: true,
             type_select_use_ifv_mode: false,
             ambient_damage_ignore_target: false,
+            firing_anim_update: false,
+            laser_z_adjust: 0,
         }
     }
 }
@@ -199,6 +211,12 @@ impl PhobosGlobals {
                     )
                 },
             ),
+            firing_anim_update: audio.map_or(defaults.firing_anim_update, |section| {
+                section.read_bool("FiringAnim.Update", defaults.firing_anim_update)
+            }),
+            laser_z_adjust: audio.map_or(defaults.laser_z_adjust, |section| {
+                section.read_phobos_int("LaserZAdjust", defaults.laser_z_adjust)
+            }),
         }
     }
 
@@ -222,13 +240,18 @@ impl PhobosGlobals {
 
     /// Whether the gameplay inputs in the legacy `phobos-globals-v3` block
     /// differ from their defaults. `TypeSelectUseIFVMode` is a client input
-    /// switch, and `BuildingGuardRetryDelay` has its own digest block; the
-    /// legacy hash leaves both out so a game without them keeps the old digest.
+    /// switch, `BuildingGuardRetryDelay` has its own digest block, and so do
+    /// `FiringAnim.Update` and `AircraftWeapon.KickOutPassengers` with their
+    /// per-weapon overrides; the legacy hash leaves those out so a game
+    /// without them keeps the old digest. `LaserZAdjust` is visual only and
+    /// never enters a digest.
     pub(crate) fn rules_digest_default(&self) -> bool {
         let mut gameplay = *self;
         gameplay.type_select_use_ifv_mode = false;
         gameplay.building_guard_retry_delay = None;
         gameplay.ambient_damage_ignore_target = false;
+        gameplay.firing_anim_update = false;
+        gameplay.laser_z_adjust = 0;
         let mut defaults = Self::default();
         defaults.type_select_use_ifv_mode = false;
         defaults.building_guard_retry_delay = None;

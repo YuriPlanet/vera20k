@@ -1201,6 +1201,9 @@ pub struct RuleSet {
     pub super_weapon_order: Vec<String>,
     /// Default particle systems from `[CombatDamage]` (smoke, sparks, debris, fire-stream).
     pub combat_damage: CombatDamageDefaults,
+    /// Kratos `[CombatDamage] AllowAIAttackFriendlies=`.
+    pub kratos_ai_attack_friendlies:
+        crate::rules::kratos_ai_attack_friendlies::KratosAiAttackFriendlies,
     /// Pre-resolved bridge-related warhead names (`[CombatDamage]
     /// IonCannonWarhead=`, `C4Warhead=`, `CrushWarhead=`). Resolution to interned IDs happens
     /// at world init.

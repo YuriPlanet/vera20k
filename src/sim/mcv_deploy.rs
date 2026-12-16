@@ -785,7 +785,11 @@ pub(crate) fn transfer_mind_control_on_deploy(
     from: u64,
     to: u64,
     saved: Option<(InternedId, crate::sim::timer::CdTimer)>,
+    saved_ring: Option<crate::sim::anim_class::AnimId>,
 ) -> bool {
+    if !rules.phobos() {
+        return false;
+    }
     let Some(source) = substrate.entities.get(from) else {
         return false;
     };
@@ -793,10 +797,11 @@ pub(crate) fn transfer_mind_control_on_deploy(
         return false;
     }
     let mut link = source.seldom.mind_control;
+    let ring = link.ring_anim().or(saved_ring);
     if link.controller().is_none()
         && !link.permanent()
         && link.house_controller().is_none()
-        && !link.has_ring_anim()
+        && ring.is_none()
     {
         return false;
     }
@@ -808,7 +813,43 @@ pub(crate) fn transfer_mind_control_on_deploy(
             log::warn!("deploy control transfer: controller {controller} has no node for {from}");
         }
     }
-    if let Some(anim) = link.ring_anim() {
+    if let Some(anim) = ring {
+        // Detach from the old owner first so we can re-center the ring on the
+        // replacement object with its own `MindControlRingOffset` / building
+        // height before re-attaching.
+        if substrate
+            .anims
+            .get(anim)
+            .is_some_and(|instance| instance.owner_entity().is_some())
+        {
+            crate::sim::anim_class::set_anim_owner_object(
+                substrate,
+                interner,
+                terrain_objects,
+                resolved_terrain,
+                anim,
+                None,
+                rules,
+            );
+        }
+        if let (Some(target), Some(centre)) = (
+            substrate.entities.get(to),
+            super::anim_class::anim_owner_coords(
+                &substrate.entities,
+                &*terrain_objects,
+                resolved_terrain,
+                to,
+            ),
+        ) && let Some(offset) =
+            crate::sim::capture_manager::mind_control_ring_z_offset(target, interner, rules)
+            && let Some(instance) = substrate.anims.get_mut(anim)
+        {
+            instance.recenter_at(crate::sim::anim_class::AnimWorldCoord {
+                x: centre.x,
+                y: centre.y,
+                z: centre.z.wrapping_add(offset),
+            });
+        }
         let attached = crate::sim::anim_class::set_anim_owner_object(
             substrate,
             interner,
@@ -831,6 +872,7 @@ pub(crate) fn transfer_mind_control_on_deploy(
                     0
                 },
             );
+            link.attach_ring_anim(anim);
         } else {
             log::warn!("deploy control transfer: ring {anim:?} could not follow {from} to {to}");
             link.clear_ring_anim();

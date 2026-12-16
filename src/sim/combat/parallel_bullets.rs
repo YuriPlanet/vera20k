@@ -1331,4 +1331,142 @@ mod tests {
             "second Phase 4a shell must invalidate its stale PreparedArea and splash newly ejected crew (hp_one={hp_one}, hp_two={hp_two})"
         );
     }
+
+    #[test]
+    fn dead_dying_or_limboed_iron_curtained_unit_never_arms_ic_isolation() {
+        let rules_ini = clear_ground_ini(
+            "[Clear]\nBuildable=yes\nFoot=100%\nTrack=100%\n\
+             [VehicleTypes]\n0=MTNK\n\
+             [MTNK]\nStrength=200\nArmor=heavy\nSpeed=6\nSpeedType=Track\nMovementZone=Normal\nLocomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\n\
+             [Warheads]\n0=SplashWH\n\
+             [SplashWH]\nCellSpread=2.0\nPercentAtMax=1.0\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+        );
+        let rules = RuleSet::from_ini(&rules_ini).expect("rules");
+        let make_world = |mutate: fn(&mut Simulation, u64)| -> i32 {
+            let mut sim = rival_arena(&rules, 0xD4_88);
+            sim.resolve_type_handles(&rules);
+            sim.interner.cover_types(&rules);
+            let ic_unit = sim
+                .spawn_object("MTNK", "Americans", 16, 16, 0, &rules)
+                .expect("spawn ic unit");
+            let neighbor = sim
+                .spawn_object("MTNK", "Russians", 16, 17, 0, &rules)
+                .expect("spawn neighbor");
+            let mut ic_timer = crate::sim::timer::CdTimer::default();
+            ic_timer.start(0, 100);
+            sim.substrate
+                .entities
+                .get_mut(ic_unit)
+                .expect("ic entity")
+                .set_invulnerability(Some(
+                    crate::sim::superweapon::invulnerability::InvulnerabilityState::new(
+                        ic_timer,
+                        crate::sim::superweapon::invulnerability::InvulnKind::IronCurtain,
+                    ),
+                ));
+            mutate(&mut sim, ic_unit);
+            let wh = sim.interner.intern("SplashWH");
+            let mut ic_ev = crate::sim::combat::EntityDamageEvent::area(
+                ic_unit,
+                50,
+                0,
+                crate::sim::combat::RAD_NO_ATTACKER,
+                None,
+                wh,
+            );
+            ic_ev.near_center_ic_isolation_eligible = true;
+            let mut neighbor_ev = crate::sim::combat::EntityDamageEvent::area(
+                neighbor,
+                50,
+                40,
+                crate::sim::combat::RAD_NO_ATTACKER,
+                None,
+                wh,
+            );
+            neighbor_ev.near_center_ic_isolation_eligible = true;
+            let receivers = [
+                crate::sim::combat::combat_aoe::AreaDamageReceiver::Entity(ic_ev),
+                crate::sim::combat::combat_aoe::AreaDamageReceiver::Entity(neighbor_ev),
+            ];
+            sim.commit_noncombat_aoe_receivers(
+                &rules,
+                None,
+                &receivers,
+                &mut crate::sim::world::FrameEffects::empty(),
+            );
+            sim.substrate
+                .entities
+                .health(neighbor)
+                .map_or(0, |h| h.current())
+        };
+
+        // Live IC unit arms isolation and shields its neighbor.
+        assert_eq!(make_world(|_, _| {}), 200);
+        // Dying IC unit must NOT arm isolation.
+        assert_eq!(
+            make_world(|sim, id| {
+                if let Some((_, status)) = sim.substrate.entities.get_mut_with_status(id) {
+                    status.death_mut().begin();
+                }
+            }),
+            150
+        );
+        // Limboed IC unit must NOT arm isolation.
+        assert_eq!(
+            make_world(|sim, id| {
+                if let Some((_, status)) = sim.substrate.entities.get_mut_with_status(id) {
+                    status.lifecycle_mut_for_test().set_in_limbo_for_test(true);
+                }
+            }),
+            150
+        );
+        // 0-HP IC unit must NOT arm isolation.
+        assert_eq!(
+            make_world(|sim, id| {
+                if let Some(health) = sim.substrate.entities.health_mut(id) {
+                    health.set(0);
+                }
+            }),
+            150
+        );
+    }
+
+    #[test]
+    fn phase4a_tracks_airborne_generation_and_clears_prepared_area_on_airborne_removal() {
+        let rules_ini = clear_ground_ini(
+            "[Clear]\nBuildable=yes\nFoot=100%\nTrack=100%\n\
+             [AircraftTypes]\n0=ORCA\n\
+             [ORCA]\nStrength=20\nArmor=light\nSpeed=12\nLocomotor={4A582746-9839-11D1-B709-00A024DDAFD1}\n\
+             [VehicleTypes]\n0=MTNK\n\
+             [MTNK]\nStrength=200\nArmor=heavy\nSpeed=6\nSpeedType=Track\nMovementZone=Normal\nLocomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\n\
+             [Warheads]\n0=SplashWH\n\
+             [Projectiles]\n0=ShellProj\n\
+             [ShellProj]\nInviso=yes\nAA=yes\nAG=yes\n\
+             [SplashWH]\nCellSpread=2.0\nPercentAtMax=1.0\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+        );
+        let rules = RuleSet::from_ini(&rules_ini).expect("rules");
+        let mut sim = rival_arena(&rules, 0xD4_89);
+        sim.separate_turn_streams(true);
+        sim.resolve_type_handles(&rules);
+        sim.interner.cover_types(&rules);
+
+        let air = sim
+            .spawn_object("ORCA", "Americans", 16, 16, 0, &rules)
+            .expect("spawn aircraft");
+        let gen0 = sim.substrate.entities.airborne_generation();
+        sim.substrate.entities.set_air_membership(air, Some(0), 1);
+        let gen1 = sim.substrate.entities.airborne_generation();
+        assert!(gen1 > gen0, "joining airborne set must advance airborne_generation");
+
+        sim.substrate.entities.set_air_membership(air, Some(0), 1);
+        assert_eq!(
+            sim.substrate.entities.airborne_generation(),
+            gen1,
+            "unchanged airborne membership must not spuriously bump airborne_generation"
+        );
+
+        sim.substrate.entities.set_air_membership(air, None, 0);
+        let gen2 = sim.substrate.entities.airborne_generation();
+        assert!(gen2 > gen1, "leaving airborne set must advance airborne_generation");
+    }
 }

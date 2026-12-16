@@ -710,17 +710,26 @@ fn event_arms_ic_isolation(
     event.near_center_ic_isolation_eligible
         && !event.adjacent_ground_cell_record
         && event.distance_leptons < 85
-        && entities.get(event.target_id).is_some_and(|target| {
-            // 0x0048994E: vt+0x160 IsIronCurtained (0x0041BF40). Every
-            // GameEntity is TechnoClass-derived, so the AbstractFlags +0x14
-            // bit-0 identity test before it is inherent in this store.
-            crate::sim::superweapon::invulnerability::is_invulnerable(
-                target.invulnerability(),
-                current_tick as u32,
-            ) && target.invulnerability().is_some_and(|state| {
-                state.kind() == crate::sim::superweapon::invulnerability::InvulnKind::IronCurtain
+        && entities
+            .get_with_core(event.target_id)
+            .is_some_and(|(target, core)| {
+                let status = core.status();
+                status.is_object_alive()
+                    && !status.is_dying()
+                    && !status.in_limbo()
+                    && core.health().current() > 0
+                    // 0x0048994E: vt+0x160 IsIronCurtained (0x0041BF40). Every
+                    // GameEntity is TechnoClass-derived, so the AbstractFlags +0x14
+                    // bit-0 identity test before it is inherent in this store.
+                    && crate::sim::superweapon::invulnerability::is_invulnerable(
+                        target.invulnerability(),
+                        current_tick as u32,
+                    )
+                    && target.invulnerability().is_some_and(|state| {
+                        state.kind()
+                            == crate::sim::superweapon::invulnerability::InvulnKind::IronCurtain
+                    })
             })
-        })
 }
 
 pub(super) fn near_center_ic_isolation_armed(

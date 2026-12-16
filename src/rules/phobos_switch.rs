@@ -36,7 +36,9 @@
 //! (`[AudioVisual] AirstrikeLineColor`, `AirstrikeLineZAdjust`, and a
 //! TechnoType's `LaserTargetColor` and `AirstrikeLineColor`), and airstrike
 //! target eligibility (a TechnoType's
-//! `AllowAirstrike` and a WarheadType's `AirstrikeTargets`), the weapon combat
+//! `AllowAirstrike` and a WarheadType's `AirstrikeTargets`), the airburst,
+//! splits and shrapnel projectile extensions (their `[CombatDamage]`/
+//! `[AudioVisual]` globals and `[Projectiles]` keys), the weapon combat
 //! keys (`[CombatDamage] ROF.RandomDelay` and a WeaponType's
 //! `ROF.RandomDelay`, `DiskLaser.Radius`, `Bolt.Disable1`..`3`, `Bolt.Arcs`,
 //! `AmbientDamage.Warhead` and `AmbientDamage.IgnoreTarget`, plus
@@ -60,7 +62,9 @@
 //! and optional self-damage (`[General] AllowDamageOnSelf` and a WarheadType's
 //! `AllowDamageOnSelf`, with the airborne `DamageSelf` fix), optional warhead
 //! decloaking (`[General] DecloakDamagedTargets` and a WarheadType's
-//! `DecloakDamagedTargets`), the armed building guard retry (`[General]
+//! `DecloakDamagedTargets`), local-only screen shake (`[General]
+//! ShakeIsLocal` and a WarheadType's `ShakeIsLocal`), the armed building
+//! guard retry (`[General]
 //! BuildingGuardRetryDelay` and a BuildingType's `GuardRetryDelay`), the
 //! building start direction (`[General]
 //! BuildingStartFacing`/`BuildingStartFacing.Random` and a BuildingType's
@@ -167,7 +171,9 @@
 //! BuildingType's `Powered.KillSpawns`) and the missile target cell
 //! (`[CombatDamage] MissileSpawnAttackCell`), voxel debris and the
 //! VoxelAnim water/trailer block (a TechnoType's `DebrisMinimums` and
-//! `DebrisTypes.Limit`, and a VoxelAnimType's `Trailer.SpawnDelay`,
+//! `DebrisTypes.Limit`, a WarheadType's `DebrisAnims`,
+//! `DebrisTypes.Limit` and `DebrisMinimums`, with `[General]`/WarheadType
+//! `Debris.Conventional`, and a VoxelAnimType's `Trailer.SpawnDelay`,
 //! `ExplodeOnWater`, `Warhead.Detonate`, `WakeAnim`, `SplashAnims`,
 //! `SplashAnims.PickRandom` and `ExtraShadow`), the beacon placement options
 //! (`[General] AllowBeaconHotKeyInSinglePlayer`/`AutoRemoveEarliestBeacon`),
@@ -189,7 +195,10 @@
 //! `Gas.MaxDriftSpeed`), the weapon firing-sequence, charge-turret and
 //! passenger keys (a WeaponType's `FireOnce.ResetSequence`,
 //! `ChargeTurret.Delays` and `KickOutPassengers`, plus `[General]`
-//! `AircraftWeapon.KickOutPassengers`), and the warhead combat-light rules
+//! `AircraftWeapon.KickOutPassengers`), the firing-anim update
+//! (`[AudioVisual] FiringAnim.Update` and a WeaponType's `Anim.Update`),
+//! the laser Z adjust (`[AudioVisual] LaserZAdjust` and a WeaponType's
+//! `LaserZAdjust`), and the warhead combat-light rules
 //! (`[AudioVisual] CombatLightDetailLevel`/`CombatLightDetailLevel.CheckColored`
 //! and a WarheadType's `CombatLightDetailLevel`,
 //! `CombatLightDetailLevel.CheckColored`, `CombatLightChance` and `CLIsBlack`).

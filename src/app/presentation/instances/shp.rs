@@ -880,13 +880,7 @@ pub(crate) fn shp_visitor<'a>(
             .and_then(|rules| rules.general.webbed_infantry.as_deref())
             .map(|name| name.to_ascii_uppercase_smolstr());
         let key: ShpSpriteKey = if let Some(image) = pod_image {
-            ShpSpriteKey {
-                palette_context: crate::render::sprite_atlas::ShpPaletteContext::Legacy,
-                type_id: image.into(),
-                facing: 0,
-                frame: 0,
-                house_color: hc,
-            }
+            drop_pod_air_image_key(image, hc)
         } else {
             match &door_body {
                 Some((name, half, _, palette)) => ShpSpriteKey {
@@ -2747,10 +2741,18 @@ fn emit_building_anims(
             translucency_ramp: fade_ramp,
             ..instance.draw_runtime()
         };
+        let anim_frame = if slot == 9 {
+            building
+                .building_art
+                .turret_anim_draw_frame()
+                .unwrap_or(instance.runtime().current_frame)
+        } else {
+            instance.runtime().current_frame
+        };
         let Some(flags) = super::overlays::anim_instance_flags(
             Some(runtime_config),
             instance.draw_flags(),
-            instance.runtime().current_frame,
+            anim_frame,
             i32::from(art.frame_count.unwrap_or(0)),
             detail_level,
             draw_runtime,
@@ -2760,12 +2762,7 @@ fn emit_building_anims(
         let alpha = crate::rules::art_data::anim_translucency_source_alpha(flags);
         // Anim+AC is relative to this instance's current type Start. Replacement
         // copies only AC; its timer/loop state remains the new constructor's.
-        let Ok(frame) = u16::try_from(
-            instance
-                .runtime()
-                .current_frame
-                .wrapping_add(runtime_config.start),
-        ) else {
+        let Ok(frame) = u16::try_from(anim_frame.wrapping_add(runtime_config.start)) else {
             continue;
         };
         let context =
@@ -3335,6 +3332,19 @@ fn resolve_object_shp_frame_with_facing(
     Some((animation::infantry_facing_slot((facing >> 8) as u8), facing))
 }
 
+fn drop_pod_air_image_key(
+    image: &str,
+    house_color: crate::rules::house_colors::HouseColorIndex,
+) -> ShpSpriteKey {
+    ShpSpriteKey {
+        palette_context: crate::render::sprite_atlas::ShpPaletteContext::Legacy,
+        type_id: image.to_ascii_uppercase_smolstr(),
+        facing: 0,
+        frame: 0,
+        house_color,
+    }
+}
+
 #[cfg(all(test, tests_app_presentation_instances))]
 mod tests {
     /// `0x0073CCF4` draws the frame four steps past the heading's bucket and
@@ -3576,6 +3586,17 @@ mod tests {
             "FAKE",
             &interner
         ));
+    }
+
+    #[test]
+    fn drop_pod_air_image_key_uppercases_mixed_case_image_names() {
+        let key = super::drop_pod_air_image_key(
+            "PodArt",
+            crate::rules::house_colors::HouseColorIndex(0),
+        );
+        assert_eq!(key.type_id.as_str(), "PODART");
+        assert_eq!(key.facing, 0);
+        assert_eq!(key.frame, 0);
     }
 }
 

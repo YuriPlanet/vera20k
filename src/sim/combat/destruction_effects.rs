@@ -140,6 +140,10 @@ pub struct DeathAnimSpawn {
     /// Whether the destroyed unit had a turret, and its secondary facing.
     pub death_has_turret: bool,
     pub death_turret_facing: Option<u16>,
+    /// Kratos `SetAnimOwner(pAnim, pBullet)`: the bullet's surviving source
+    /// house (`Ext/Helper/Status.cpp`), applied after `follow_up` so an
+    /// explicit Kratos source house wins over Phobos' owner-house kind.
+    pub kratos_owner_house: Option<InternedId>,
     /// Kratos `SetAnimCreater(pAnim, pBullet)`: the living firing Techno for
     /// a bullet warhead debris animation (`0x469EB4`).
     pub kratos_creator: Option<u64>,
@@ -158,6 +162,7 @@ impl DeathAnimSpawn {
             death_facing: None,
             death_has_turret: false,
             death_turret_facing: None,
+            kratos_owner_house: None,
             kratos_creator: None,
         }
     }
@@ -189,6 +194,14 @@ pub enum DeathAnimFollowUp {
         killer: Option<InternedId>,
         tail: AresMakeInfTail,
     },
+    /// Phobos `AnimExt::SetAnimOwnerHouseKind(pAnim, invoker, nullptr, false,
+    /// true)`: resolve the anim type's `CreateUnit.Owner` (when it has
+    /// `CreateUnit=`) or `MakeInfantryOwner` (when `MakeInfantry=`), otherwise
+    /// `Default`, over the invoker house as both the default and the invoker;
+    /// assign the owner and, for `CreateUnit=`/`MakeInfantry=`, the owner's
+    /// colour scheme as remap unless the owner is defeated. Used by the
+    /// warhead debris hook's SHP animation arm.
+    SetAnimOwnerHouseKind(Option<InternedId>),
     /// BuildingClass::DestructionEffects' frozen GetRemapColour result
     /// (`0x00441D37..0x00441D41`). Original441D2F requires a custom group;
     /// Ares441D25 ->441D37 assigns the result for ordinary types as well.
@@ -243,6 +256,7 @@ pub(crate) fn emit_debris_anim(
     rules: &RuleSet,
     name: Option<&str>,
     coord: AnimWorldCoord,
+    follow_up: Option<DeathAnimFollowUp>,
     anims: &mut Vec<ExplosionEffect>,
     kratos_owner_house: Option<InternedId>,
     kratos_creator: Option<u64>,
@@ -289,7 +303,8 @@ pub(crate) fn emit_debris_anim(
             name,
             DeathAnimSpawn {
                 draws: Some(draws),
-                follow_up: kratos_owner_house.map(DeathAnimFollowUp::Owner),
+                follow_up,
+                kratos_owner_house,
                 kratos_creator,
                 ..DeathAnimSpawn::at(coord, 0)
             },
@@ -464,6 +479,22 @@ pub(crate) fn admit_death_anim(
         Some(DeathAnimFollowUp::Remap(remap)) => {
             substrate.anims.set_anim_remap(anim, remap);
         }
+        Some(DeathAnimFollowUp::SetAnimOwnerHouseKind(invoker)) => {
+            assign_set_anim_owner_house_kind(
+                &mut *substrate,
+                &*interner,
+                &mut *rng,
+                &*houses,
+                anim,
+                type_id,
+                rules,
+                invoker,
+                invoker,
+                invoker,
+                None,
+                None,
+            );
+        }
         Some(DeathAnimFollowUp::AresMakeInfOwner {
             invoker,
             victim,
@@ -495,6 +526,9 @@ pub(crate) fn admit_death_anim(
             }
         }
     }
+    if let Some(house) = spawn.kratos_owner_house {
+        substrate.set_anim_owner_house(anim, house);
+    }
     // Phobos `AnimTypeExt::ProcessDestroyAnims` (`Ext/AnimType/Body.cpp:52-70`)
     // gives the Unit `DestroyAnim` its owner, invoker and death-unit facts.
     // `SetAnimOwnerHouseKind(pAnim, pInvoker, pThis->Owner, true)` defaults
@@ -503,48 +537,24 @@ pub(crate) fn admit_death_anim(
     if let Some((invoker, invoker_house)) = spawn.invoker {
         let victim = spawn.victim_house.or(Some(invoker_house));
         let config = interner.anim_type_config(type_id, rules);
-        let create_unit = config.and_then(|config| config.phobos_create_unit);
-        // `SetAnimOwnerHouseKind` (Ext/Anim/Body.cpp:112-126) picks
-        // `CreateUnit.Owner` when present, else `MakeInfantryOwner` for a
-        // `MakeInfantry=` type, and prefers the remap each implies.
-        let (selector, remap) = if let Some((selector, remap)) = create_unit {
-            (selector, remap)
-        } else if let Some(config) = config.filter(|config| config.make_infantry > -1) {
-            (config.phobos_make_infantry_owner, true)
-        } else {
-            (crate::rules::ares_warhead::HouseSelector::Default, false)
-        };
         let inherit_death_facings =
             config.is_some_and(|config| config.phobos_create_unit_inherit_facings);
         let inherit_turret_facings =
             config.is_some_and(|config| config.phobos_create_unit_inherit_turret_facings);
-        let order = houses.order();
-        let random_house = (selector == crate::rules::ares_warhead::HouseSelector::Random
-            && !order.is_empty())
-        .then(|| {
-            let last = order.len() as i32 - 1;
-            let index = rng.next_range_i32_inclusive(0, last);
-            order.get(index as usize).copied()
-        });
-        let owner = house_kind(
+        let _ = assign_set_anim_owner_house_kind(
+            &mut *substrate,
             &*interner,
+            &mut *rng,
             &*houses,
-            selector,
-            victim,
-            None,
-            None,
-            victim,
+            anim,
+            type_id,
             rules,
-            random_house.flatten(),
-        )
-        .or(victim);
-        if let Some(owner) = owner {
-            substrate.set_anim_owner_house(anim, owner);
-            let defeated = houses.get(&owner).is_some_and(|state| state.is_defeated());
-            if remap && !defeated {
-                substrate.anims.set_anim_house_remap(anim, owner);
-            }
-        }
+            victim,
+            None,
+            None,
+            victim,
+            victim,
+        );
         substrate.set_anim_invoker(anim, Some(invoker), Some(invoker_house));
         substrate.set_anim_death_facts(
             anim,
@@ -559,6 +569,74 @@ pub(crate) fn admit_death_anim(
         );
     }
     Some(anim)
+}
+
+/// Phobos `AnimExt::SetAnimOwnerHouseKind`'s owner selector and remap choice.
+fn phobos_anim_owner_kind(
+    interner: &StringInterner,
+    type_id: InternedId,
+    rules: &RuleSet,
+) -> (crate::rules::ares_warhead::HouseSelector, bool) {
+    let config = interner.anim_type_config(type_id, rules);
+    if let Some((selector, remap)) = config.and_then(|config| config.phobos_create_unit) {
+        return (selector, remap);
+    }
+    if let Some(config) = config.filter(|config| config.make_infantry > -1) {
+        return (config.phobos_make_infantry_owner, true);
+    }
+    (crate::rules::ares_warhead::HouseSelector::Default, false)
+}
+
+/// Apply one Phobos `SetAnimOwnerHouseKind` result to a just-admitted anim:
+/// resolve the type's selector with `HouseExt::GetHouseKind` (drawing a house
+/// for `Random` on the scenario RNG), assign it, and apply the owner's house
+/// remap when the type asks and the owner is not defeated. `fallback_owner`
+/// is the old `or(victim)` retention for the DestroyAnim path; the debris hook
+/// leaves it `None`.
+#[allow(clippy::too_many_arguments)]
+fn assign_set_anim_owner_house_kind(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    rng: &mut SimRng,
+    houses: &Houses,
+    anim: crate::sim::anim_class::AnimId,
+    type_id: InternedId,
+    rules: &RuleSet,
+    fallback: Option<InternedId>,
+    invoker: Option<InternedId>,
+    killer: Option<InternedId>,
+    victim: Option<InternedId>,
+    fallback_owner: Option<InternedId>,
+) -> Option<InternedId> {
+    let (selector, remap) = phobos_anim_owner_kind(interner, type_id, rules);
+    let order = houses.order();
+    let random_house = (selector == crate::rules::ares_warhead::HouseSelector::Random
+        && !order.is_empty())
+    .then(|| {
+        let last = order.len() as i32 - 1;
+        let index = rng.next_range_i32_inclusive(0, last);
+        order.get(index as usize).copied()
+    });
+    let owner = house_kind(
+        interner,
+        houses,
+        selector,
+        fallback,
+        invoker,
+        killer,
+        victim,
+        rules,
+        random_house.flatten(),
+    )
+    .or(fallback_owner);
+    if let Some(owner) = owner {
+        substrate.set_anim_owner_house(anim, owner);
+        let defeated = houses.get(&owner).is_some_and(|state| state.is_defeated());
+        if remap && !defeated {
+            substrate.anims.set_anim_house_remap(anim, owner);
+        }
+    }
+    owner
 }
 
 /// Ares AnimTypeExt::SetMakeInfOwner (installed 1000A5F0), after the

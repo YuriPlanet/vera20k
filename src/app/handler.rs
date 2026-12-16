@@ -248,7 +248,6 @@ impl App {
         crate::app::mobile_hud::cancel_aim_radar_touch();
         crate::app::input::chrome_input::cancel(&mut match_state.match_presentation);
         match_state.cheat_panel_mut().cancel_gesture();
-        match_state.observer_stats.release();
         match_state.match_presentation.dialog_ui_mut().gui_mut().cancel_pointer();
         match_state.menus.reset_diplomacy_page();
         if let Some(page) = match_state.menus.options_page_mut() {
@@ -3269,44 +3268,19 @@ impl ApplicationHandler for App {
             }
             return;
         }
-        if let Some(state) = self.state.as_mut() {
-            // The observer's statistics panel: runs after held-event queueing
-            // so clicks observe the in-order cursor position and never double
-            // fire on release.
-            if let WindowEvent::CursorMoved { position, .. } = &event {
-                state
-                    .match_state
-                    .observer_stats
-                    .cursor(position.x as f32, position.y as f32);
-            }
-            if let WindowEvent::MouseInput {
-                state: button_state,
-                button: winit::event::MouseButton::Left,
-                ..
-            } = &event
-                && *state.frontend.chrome.screen() == GameScreen::InGame
-                && !state.match_state.menus.is_open()
-                && !state.match_state.network_wait.dialog_open()
-                && !crate::app::match_runtime::network_failure::pending(
-                    state.frontend.chrome.screen(),
-                    state.match_state.control.frame_stopped(),
-                    &state.match_state.sim_runtime,
-                )
-                && !Self::house_outcome_wait_pending(&state.match_state.sim_runtime)
-                && state.match_state.observer_stats.active()
-            {
-                let consumed = match button_state {
-                    ElementState::Pressed => state.match_state.observer_stats.click(),
-                    ElementState::Released => state.match_state.observer_stats.release(),
-                };
-                if consumed {
-                    state.platform.window.request_redraw();
-                    return;
-                }
-            }
-        }
         let shell_capture_active = self.shell_capture.is_some();
         let hidden_run_active = self.hidden_run.is_some();
+        // Take the raw contact before either Android classic controls or the
+        // touch mapper can turn its release into a battlefield click.
+        if !shell_capture_active
+            && !hidden_run_active
+            && let WindowEvent::Touch(touch) = &event
+            && let Some(state) = self.state.as_mut()
+            && state.loading.campaign_touch(touch)
+        {
+            state.platform.window.request_redraw();
+            return;
+        }
         // Set while this call re-dispatches a touch's mouse events: those carry
         // the parked touch cursor, not the hardware pointer.
         let from_touch = self.dispatching_touch;
@@ -3656,6 +3630,34 @@ impl ApplicationHandler for App {
         }
 
         let Some(state) = &mut self.state else { return };
+        use crate::app::loading::pump::CampaignButton;
+        let consumed = match &event {
+            WindowEvent::KeyboardInput {
+                event,
+                is_synthetic,
+                ..
+            } => state.loading.campaign_input(
+                CampaignButton::Key(event.physical_key),
+                event.state.is_pressed(),
+                *is_synthetic || from_touch,
+                event.repeat,
+                Some(&event.logical_key),
+            ),
+            WindowEvent::MouseInput {
+                button, state: edge, ..
+            } => state.loading.campaign_input(
+                CampaignButton::Mouse(*button),
+                edge.is_pressed(),
+                from_touch,
+                false,
+                None,
+            ),
+            _ => false,
+        };
+        if consumed {
+            state.platform.window.request_redraw();
+            return;
+        }
         crate::app::state::sync_cursor_space(
             &state.renderer,
             state.frontend.chrome.screen(),
@@ -3758,17 +3760,6 @@ impl ApplicationHandler for App {
                                 release_held_key(&mut state.match_state.input, event);
                                 return;
                             }
-                        }
-                        // The observer's statistics tables (F1-F9, no
-                        // modifier) while this game watches its match.
-                        if in_game
-                            && pressed
-                            && !event.repeat
-                            && state.platform.modifiers.live().is_empty()
-                            && state.match_state.observer_stats.key(code)
-                        {
-                            state.platform.window.request_redraw();
-                            return;
                         }
                         if in_game && pressed && !event.repeat {
                             let unmodified = event.key_without_modifiers();
@@ -4354,6 +4345,9 @@ impl ApplicationHandler for App {
                 }
             }
             WindowEvent::Focused(active) => {
+                if !active {
+                    state.loading.clear_campaign_focus_buttons();
+                }
                 #[cfg(target_os = "horizon")]
                 if !active {
                     crate::app::input::ime::cancel_pointer(&mut state.platform.ime);

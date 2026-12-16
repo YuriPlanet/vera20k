@@ -138,6 +138,25 @@ Weapon.AllowDamage=yes
 
 残差：`0x423CD5` 的 Kratos 自定义落水尾流／水花选择尚未移植，VERA 在 Kratos 伤害后仍使用原版尾流和 `SplashList=` 表现（与 Phobos 同用时因 Phobos 的 `0x423CC7` 钩子跳过 `0x423CD5`，整段落水钩子都不执行）。Kratos 开启时会跳过 Phobos 的子弹弹头多动画路径只创建一个动画，VERA 也是如此。预更新计时器／创建者状态只在动画类型是伤害候选时运行，因此通过 `Next=` 从非候选动画切换成候选动画时，该状态从新类型第一次更新才初始化，而不是从创建时开始。
 
+## 允许 AI 攻击友军
+
+`[CombatDamage] AllowAIAttackFriendlies=`（布尔值，默认 no）会让电脑阵营在
+`TechnoClass::AI_Update` 中不再强制清掉友军目标。它不会让索敌扫描主动选择友军，只是让已经
+选中的友军目标保留下来。
+
+```ini
+[CombatDamage]
+AllowAIAttackFriendlies=yes
+```
+
+Kratos 在 `CombatDamageData` 中定义该值（`src/Ext/Common/CommonStatus.h`，默认 false），并在
+`0x6FA45D` 钩住 `TechnoClass_Update_NotHuman_ClearTarget_Stand`
+（`src/Hooks/StandExtHook.cpp`）。开关开启时跳到 `0x6FA472`，跳过电脑阵营友军目标丢弃末尾的
+`Assign_Target(NULL)`（`0x006FA30C..0x006FA46C`）。VERA 在 `rules::kratos_ai_attack_friendlies`
+中读取该键（位于 `kratos_read` 内，因此 Auto 下其存在会启用 Kratos），并在
+`world::techno_ai::allied_target_drop_step` 中跳过丢弃步骤。同一钩子里的 Kratos Stand
+条件尚未移植。
+
 ## 原作者与项目
 
 VERA20K 用 Rust 重新实现行为，不加载 `Kratos.dll`，也不重新分发 Kratos 二进制；每个已移植的
@@ -163,6 +182,8 @@ VERA20K 的 GPLv3 组合作品保留该许可证。
 - 动画伤害接管（`AllowAnimDamageTakeOverByKratos`、`Damage.*`、`Warhead.PlayAnim`、
   `Weapon.AllowDamage`）— **双杀步枪（ChrisLv_CN）**，`src/Ext/AnimType/AnimStatus.cpp`、
   `src/Ext/Helper/Status.cpp`、`src/Hooks/AnimExtHook.cpp` 与 `src/Hooks/BulletExtHook.cpp`。
+- 允许 AI 攻击友军（`AllowAIAttackFriendlies`）— **双杀步枪（ChrisLv_CN）**，
+  `src/Ext/Common/CommonStatus.h` 与 `src/Hooks/StandExtHook.cpp`。
 
 ## VERA20K 移植署名
 
@@ -170,7 +191,7 @@ VERA20K 的 GPLv3 组合作品保留该许可证。
 标注每个链条对应的合并 PR 作者：
 
 - **1372704087** — Kratos 的逐局开关、卧倒射击点（`CrawlingFLH`）、只打空中的抛射体
-  （`AAOnly`）、武器金钱门控（`NoMoneyNoTalk`）与动画伤害接管。
+（`AAOnly`）、武器金钱门控（`NoMoneyNoTalk`）、动画伤害接管与允许 AI 攻击友军（`AllowAIAttackFriendlies`）。
 
 ## 添加一个功能
 

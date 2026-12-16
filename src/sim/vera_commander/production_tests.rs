@@ -355,3 +355,127 @@ fn ferry_walkers_counts_only_what_waits_for_the_transports() {
         on.plan
     );
 }
+
+#[test]
+fn save_for_best_disables_without_active_income_and_relaxes_after_bounded_wait() {
+    let (rules, mut sim, owner) = arena(700);
+    sim.spawn_object("GAWEAP", "Russians", 6, 6, 0, &rules)
+        .unwrap();
+    sim.spawn_object("GAYARD", "Russians", 12, 6, 0, &rules)
+        .unwrap();
+    for i in 0..4 {
+        sim.spawn_object("GOOD", "Russians", 6 + i, 12, 0, &rules)
+            .unwrap();
+    }
+    let profiles = model::Profiles::new(sim.interner(), &rules);
+    let view = view::View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
+    let factories = Factories::of(&view, &profiles, &rules, &sim);
+    let enemy_units = enemy(&sim, &profiles, "GOOD", 8);
+    let hover = index(&rules, ObjectCategory::Vehicle, "HOVER");
+    let boat = index(&rules, ObjectCategory::Vehicle, "BOAT");
+    let on = BrainTuning {
+        save_for_best: 50,
+        ..BrainTuning::default()
+    };
+
+    // 1. Depleted/island map (!income_active): SaveForBest disables immediately
+    // so War Factory and Naval Yard spend remaining credits on affordable units.
+    let no_income = Situation {
+        land_reach: true,
+        naval_reach: true,
+        enemy: enemy_units.clone(),
+        enemy_units: enemy_units.clone(),
+        income_inactive: true,
+        ..Situation::default()
+    };
+    let (planned, notes) = plan(&sim, &rules, &view, &profiles, &factories, &no_income, &on);
+    assert!(
+        planned.unit.contains(&hover),
+        "without active income, War Factory must not starve waiting for GOOD: {notes:?}"
+    );
+    assert!(
+        planned.naval.contains(&boat),
+        "without active income, Naval Yard must not starve either: {notes:?}"
+    );
+
+    // 2. Bounded-wait relaxation under trickle income / credit drain: once
+    // save_relaxed is active and no kept-for-best unit is affordable with 700
+    // credits, fallback units are restored instead of stalling forever.
+    let relaxed = Situation {
+        land_reach: true,
+        naval_reach: true,
+        enemy: enemy_units.clone(),
+        enemy_units,
+        save_relaxed: true,
+        ..Situation::default()
+    };
+    let (planned, notes) = plan(&sim, &rules, &view, &profiles, &factories, &relaxed, &on);
+    assert!(
+        planned.unit.contains(&hover),
+        "after bounded wait with unaffordable best, War Factory must keep fallback: {notes:?}"
+    );
+    assert!(
+        planned.naval.contains(&boat),
+        "after bounded wait with unaffordable best, Naval Yard must not be truncated: {notes:?}"
+    );
+
+    // 3. With 4+ buildable War Factory units where the top 3 scored units all
+    // cost more than available credits (600), both income_inactive and
+    // save_relaxed must still retain the affordable 4th+ unit (CHEAP, $600)
+    // instead of truncating at limit = 3.
+    let (rules4, mut sim4, owner4) = arena_with(
+        600,
+        "[VehicleTypes]\n6=MID\n\
+         [MID]\nStrength=900\nArmor=heavy\nSight=8\nCost=1800\nSpeed=6\nSize=3\nTechLevel=1\n\
+         Owner=Americans,Russians\nPrerequisite=GAWEAP\nPrimary=BigGun\n",
+    );
+    sim4.spawn_object("GAWEAP", "Russians", 6, 6, 0, &rules4)
+        .unwrap();
+    let profiles4 = model::Profiles::new(sim4.interner(), &rules4);
+    let view4 = view::View::read(&sim4, &rules4, &profiles4, owner4, false, false).unwrap();
+    let factories4 = Factories::of(&view4, &profiles4, &rules4, &sim4);
+    let enemy4 = enemy(&sim4, &profiles4, "GOOD", 8);
+    let cheap4 = index(&rules4, ObjectCategory::Vehicle, "CHEAP");
+
+    let no_income4 = Situation {
+        land_reach: true,
+        enemy: enemy4.clone(),
+        enemy_units: enemy4.clone(),
+        income_inactive: true,
+        ..Situation::default()
+    };
+    let (planned4, notes4) = plan(
+        &sim4,
+        &rules4,
+        &view4,
+        &profiles4,
+        &factories4,
+        &no_income4,
+        &on,
+    );
+    assert!(
+        planned4.unit.contains(&cheap4),
+        "income_inactive must keep affordable 4th+ fallback unit CHEAP: {notes4:?}"
+    );
+
+    let relaxed4 = Situation {
+        land_reach: true,
+        enemy: enemy4.clone(),
+        enemy_units: enemy4,
+        save_relaxed: true,
+        ..Situation::default()
+    };
+    let (planned4_rel, notes4_rel) = plan(
+        &sim4,
+        &rules4,
+        &view4,
+        &profiles4,
+        &factories4,
+        &relaxed4,
+        &on,
+    );
+    assert!(
+        planned4_rel.unit.contains(&cheap4),
+        "save_relaxed must keep affordable 4th+ fallback unit CHEAP: {notes4_rel:?}"
+    );
+}

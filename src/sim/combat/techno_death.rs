@@ -521,6 +521,8 @@ impl<'r> DeathDebrisWorldHost<'_, 'r> {
         match source {
             ShpDebrisSource::TypeDebrisAnims => self.object_type.debris_anims.get(index),
             ShpDebrisSource::RulesMetallicDebris => self.rules.general.metallic_debris.get(index),
+            // Only the warhead debris host resolves this source.
+            ShpDebrisSource::WarheadDebrisAnims => None,
         }
         .map(String::as_str)
     }
@@ -563,6 +565,7 @@ impl crate::sim::voxel_anim::ShpDebrisHost for DeathDebrisWorldHost<'_, '_> {
             self.rules,
             name,
             self.anim_coord,
+            None,
             self.explosion_effects,
             None,
             None,

@@ -674,8 +674,13 @@ impl LocalState {
     /// ([`super::tree::UiTree::module_input`]), and one per distinct key
     /// among its `Hotkey` events, so hotkey names sharing a key give one.
     /// What a click on a module's button orders is the player's input, as
-    /// a click on the native sidebar is.
+    /// a click on the native sidebar is. Player co-pilots (`Source::Player`)
+    /// are private automation modules and never receive this exemption.
     pub(crate) fn begin_input(&mut self, source: Source, events: &[ClientEvent], clicks: usize) {
+        if source == Source::Player {
+            self.input_orders = 0;
+            return;
+        }
         let hotkeys = &self.hotkeys[source as usize];
         let mut keys: Vec<u16> = events
             .iter()
@@ -714,7 +719,7 @@ impl LocalState {
         if self.playback || view.viewer.spectator || view.viewer.house == 0 {
             return Ok(Status::Refused);
         }
-        let input = self.input_orders > 0;
+        let input = source != Source::Player && self.input_orders > 0;
         if !input && !automation_allowed {
             return Ok(Status::Refused);
         }
@@ -731,6 +736,9 @@ impl LocalState {
             Ok(checked) => checked,
             Err(status) => return Ok(status),
         };
+        if checked.target_object().is_some() && !reads::sees_object(view, order.target) {
+            return Ok(Status::Gone);
+        }
         let now = sim.session().binary_frame();
         if !input && !self.order_allowed(now, checked.house_wide(), checked.units()) {
             return Ok(Status::Refused);

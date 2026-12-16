@@ -4,6 +4,143 @@
 
 use std::collections::{HashMap, VecDeque};
 
+use serde::Deserialize;
+
+/// One overlay button command sent over the touch HUD bridge.
+#[derive(Debug, Deserialize)]
+#[serde(tag = "c", rename_all = "camelCase")]
+pub enum Command {
+    Tab {
+        tab: usize,
+    },
+    Cameo {
+        id: String,
+        #[serde(default)]
+        right: bool,
+        #[serde(default)]
+        batch: bool,
+        #[serde(default)]
+        endless: bool,
+    },
+    Super {
+        section: String,
+    },
+    Order {
+        order: String,
+        /// Attack move and force fire stay armed after each order until the
+        /// button is pressed again.
+        #[serde(default)]
+        lock: bool,
+    },
+    /// Place the aimed building, or fire the aimed superweapon.
+    Confirm,
+    /// Stop aiming a building or a superweapon.
+    CancelAim,
+    /// The category dock's window-fraction rect while it is shown.
+    Dock {
+        open: bool,
+        #[serde(default)]
+        x: f32,
+        #[serde(default)]
+        y: f32,
+        #[serde(default)]
+        w: f32,
+        #[serde(default)]
+        h: f32,
+    },
+    /// The safe area's window-fraction rect (cutout and rounded corners).
+    Safe {
+        #[serde(default)]
+        x: f32,
+        #[serde(default)]
+        y: f32,
+        #[serde(default)]
+        w: f32,
+        #[serde(default)]
+        h: f32,
+    },
+    /// The production drawer's window-fraction rect while it is open.
+    Drawer {
+        open: bool,
+        #[serde(default)]
+        x: f32,
+        #[serde(default)]
+        y: f32,
+        #[serde(default)]
+        w: f32,
+        #[serde(default)]
+        h: f32,
+    },
+    CloseInfo,
+    /// Every own unit of the info card's type, across the map.
+    SelectAllType {
+        id: String,
+    },
+    SelectObject {
+        id: u64,
+    },
+    /// The one selected own building: `repair`, `sell` or `primary`.
+    Building {
+        action: String,
+    },
+    /// Every combatant (the key's), or only its infantry, vehicles or
+    /// aircraft (`kind`: `infantry`, `vehicle`, `aircraft`).
+    Combat {
+        #[serde(default)]
+        kind: Option<String>,
+    },
+    Group {
+        n: usize,
+        #[serde(default)]
+        assign: bool,
+    },
+    SelectType {
+        id: String,
+    },
+    Deselect,
+    Base,
+    Event,
+    Menu,
+    /// Send `text` as a chat line, as the chat edit and Enter do.
+    Chat {
+        text: String,
+    },
+    Repair,
+    Sell,
+    /// Move the camera by (`dx`, `dy`) CSS pixels of the screen: the
+    /// overlay's stick, sent every frame it is held.
+    Pan {
+        dx: f32,
+        dy: f32,
+    },
+}
+
+/// Whether touch HUD tactical gestures (long-press selection box, info cards,
+/// double-tap type-select, and build/superweapon aim touches) are permitted.
+/// Disabled for both replay viewers and live watchers on Android and Wasm.
+pub fn tactical_gestures_allowed_for_viewer(replay: bool, watching: bool) -> bool {
+    !(replay || watching)
+}
+
+/// Whether a touch HUD command is permitted when viewing a replay or watching
+/// a live match. Live watchers may also send watcher chat (`Command::Chat`),
+/// while replays refuse chat; tactical selection/sidebar/action commands are
+/// blocked for both on every platform (Android and Wasm).
+pub fn command_allowed_for_viewer(command: &Command, replay: bool, watching: bool) -> bool {
+    if !(replay || watching) {
+        return true;
+    }
+    match command {
+        Command::Menu
+        | Command::CloseInfo
+        | Command::Pan { .. }
+        | Command::Base
+        | Command::Event => true,
+        Command::Chat { .. } => watching && !replay,
+        _ => false,
+    }
+}
+
 /// The JSON's `v`: raised when a field or a command changes meaning.
 pub const PROTOCOL: u32 = 1;
 
@@ -207,5 +344,55 @@ mod tests {
         assert!(active());
         assert!(queue("build".into()));
         assert_eq!(take_command().as_deref(), Some("build"));
+    }
+
+    #[test]
+    fn viewer_filter_blocks_tactical_commands_and_admits_chat_only_for_live_watchers() {
+        // Live player: everything allowed.
+        assert!(command_allowed_for_viewer(&Command::Repair, false, false));
+        assert!(command_allowed_for_viewer(&Command::Sell, false, false));
+        assert!(command_allowed_for_viewer(
+            &Command::Chat { text: "hi".into() },
+            false,
+            false
+        ));
+
+        // Live watcher: camera/menu/chat allowed; tactical commands blocked.
+        assert!(command_allowed_for_viewer(&Command::Menu, false, true));
+        assert!(command_allowed_for_viewer(
+            &Command::Pan { dx: 1.0, dy: 0.0 },
+            false,
+            true
+        ));
+        assert!(command_allowed_for_viewer(
+            &Command::Chat { text: "gg".into() },
+            false,
+            true
+        ));
+        assert!(!command_allowed_for_viewer(&Command::Repair, false, true));
+        assert!(!command_allowed_for_viewer(&Command::Sell, false, true));
+        assert!(!command_allowed_for_viewer(&Command::Deselect, false, true));
+        let select_cmd: Command =
+            serde_json::from_str(r#"{"c":"selectObject","id":42}"#).expect("parse command");
+        assert!(!command_allowed_for_viewer(&select_cmd, false, true));
+
+        // Replay viewer: camera/menu allowed; chat AND tactical commands blocked.
+        assert!(command_allowed_for_viewer(&Command::Menu, true, false));
+        assert!(command_allowed_for_viewer(&Command::Base, true, false));
+        assert!(!command_allowed_for_viewer(
+            &Command::Chat { text: "gg".into() },
+            true,
+            false
+        ));
+        assert!(!command_allowed_for_viewer(&Command::Repair, true, false));
+        assert!(!command_allowed_for_viewer(&Command::Sell, true, false));
+        assert!(!command_allowed_for_viewer(&select_cmd, true, false));
+
+        // Tactical gestures (long-press box / info card / double-tap / aim)
+        // are allowed only for live players, never for watchers or replays.
+        assert!(tactical_gestures_allowed_for_viewer(false, false));
+        assert!(!tactical_gestures_allowed_for_viewer(false, true));
+        assert!(!tactical_gestures_allowed_for_viewer(true, false));
+        assert!(!tactical_gestures_allowed_for_viewer(true, true));
     }
 }

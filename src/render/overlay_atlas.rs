@@ -963,7 +963,10 @@ pub fn build_overlay_atlas_on_device(
         let Some(shape_filename) = rules.terrain_shape_filename(name) else {
             continue;
         };
-        let custom_palette = terrain_custom_palette(terrain_type, art, asset_manager, theater_ext);
+        let custom_palette = rules
+            .phobos()
+            .then(|| terrain_custom_palette(terrain_type, art, asset_manager, theater_ext))
+            .flatten();
         let palette = if let Some((name, colors)) = &custom_palette {
             NamedPalette { colors, name }
         } else if terrain_type.spawns_tiberium {
@@ -1185,8 +1188,10 @@ pub fn build_overlay_atlas_on_device(
             ) else {
                 continue;
             };
-            let custom_palette =
-                terrain_custom_palette(terrain_type, art, asset_manager, theater_ext);
+            let custom_palette = rules
+                .phobos()
+                .then(|| terrain_custom_palette(terrain_type, art, asset_manager, theater_ext))
+                .flatten();
             let palette = if let Some((name, colors)) = &custom_palette {
                 NamedPalette { colors, name }
             } else if terrain_type.spawns_tiberium {
@@ -1476,7 +1481,7 @@ fn render_terrain_sprites(
     };
     let name = &terrain_type.name;
     let half = shp.frames.len() / 2;
-    let frames = if terrain_type.is_animated {
+    let frames = if terrain_type.is_animated || terrain_type.has_crumbling_frames {
         0..half.max(1)
     } else {
         0..2
@@ -1648,7 +1653,7 @@ fn render_terrain_picture(
     terrain_type: &TerrainObjectType,
 ) -> Vec<RenderedOverlay> {
     let half = frames.frame_count() / 2;
-    let stages = if terrain_type.is_animated {
+    let stages = if terrain_type.is_animated || terrain_type.has_crumbling_frames {
         0..half.max(1)
     } else {
         0..2
@@ -2601,5 +2606,85 @@ mod tests {
             .expect("blue wall picture variant");
         assert_ne!(&red_spr.rgba[..4], &blue_spr.rgba[..4]);
         assert_eq!(&red_spr.rgba[4..8], &blue_spr.rgba[4..8]);
+    }
+
+    #[test]
+    fn static_crumbling_terrain_preloads_all_crumble_frames() {
+        use super::*;
+        use crate::render::picture_atlas::GamePictureFrames;
+
+        let pic_frames = crate::assets::picture_file::PictureFrames {
+            width: 2,
+            height: 2,
+            // 8 frames -> half = 4 body frames + 4 shadow frames.
+            frames: vec![vec![200u8; 16]; 8],
+        };
+        let frames = GamePictureFrames::shrink(pic_frames, None, None).unwrap();
+
+        use crate::rules::ini_parser::IniFile;
+        use crate::rules::ruleset::RuleSet;
+        let rules = RuleSet::from_ini(&IniFile::from_str(
+            "[General]\nPhobos=yes\n\
+             [TerrainTypes]\n0=CRUMBLE01\n1=PLAIN01\n\
+             [CRUMBLE01]\nHasCrumblingFrames=yes\n\
+             [PLAIN01]\n",
+        ))
+        .expect("crumbling rules");
+        assert!(rules.phobos());
+        let crumbling = rules
+            .terrain_object_type_case_insensitive("CRUMBLE01")
+            .expect("CRUMBLE01");
+        assert!(!crumbling.is_animated && crumbling.has_crumbling_frames);
+        let sprites = render_terrain_picture(&frames, crumbling);
+        assert_eq!(
+            sprites.len(),
+            8,
+            "static HasCrumblingFrames=yes terrain must preload all 0..half body+shadow frames"
+        );
+        for stage in 0..4 {
+            assert!(sprites.iter().any(|s| s.key == terrain_body_key("CRUMBLE01", stage)));
+            assert!(sprites.iter().any(|s| s.key == terrain_shadow_key("CRUMBLE01", stage)));
+        }
+
+        let plain = rules
+            .terrain_object_type_case_insensitive("PLAIN01")
+            .expect("PLAIN01");
+        assert!(!plain.is_animated && !plain.has_crumbling_frames);
+        let plain_sprites = render_terrain_picture(&frames, plain);
+        assert_eq!(plain_sprites.len(), 4, "plain static terrain stays on 0..2");
+    }
+
+    #[test]
+    fn phobos_terrain_minimap_color_stays_none_when_phobos_is_off() {
+        use crate::rules::ini_parser::IniFile;
+        use crate::rules::ruleset::RuleSet;
+
+        let rules_off = RuleSet::from_ini(&IniFile::from_str(
+            "[General]\nPhobos=no\n[TerrainTypes]\n0=TREE01\n[TREE01]\nMinimapColor=12,34,56\n",
+        ))
+        .expect("stock rules");
+        assert!(!rules_off.phobos());
+        assert_eq!(
+            rules_off
+                .terrain_object_type_case_insensitive("TREE01")
+                .expect("TREE01")
+                .minimap_color,
+            None,
+            "MinimapColor must stay cleared when Phobos is OFF"
+        );
+
+        let rules_on = RuleSet::from_ini(&IniFile::from_str(
+            "[General]\nPhobos=yes\n[TerrainTypes]\n0=TREE01\n[TREE01]\nMinimapColor=12,34,56\n",
+        ))
+        .expect("phobos rules");
+        assert!(rules_on.phobos());
+        assert_eq!(
+            rules_on
+                .terrain_object_type_case_insensitive("TREE01")
+                .expect("TREE01")
+                .minimap_color,
+            Some([12, 34, 56]),
+            "MinimapColor must stay active when Phobos is ON"
+        );
     }
 }
