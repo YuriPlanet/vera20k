@@ -444,10 +444,14 @@ impl NetworkQualityStats {
         self.desync_parts.is_empty()
     }
 
-    pub fn record_tick(&mut self, tick_ms: f32) {
+    pub fn record_tick(&mut self, tick_ms: f32, sim: &crate::sim::world::Simulation) {
         if self.active {
             self.tick_ms.record(tick_ms);
-            self.experience.tick(Instant::now());
+            let now = Instant::now();
+            self.experience.tick(now);
+            // The complete world is available here, even when the next tick
+            // is immediately lent to the simulation thread.
+            self.experience.sample_units(now, || mobile_units(sim));
         }
     }
 
@@ -565,6 +569,7 @@ pub fn observe_pass(
     screen: &crate::ui::game_screen::GameScreen,
     sim_runtime: &super::sim_host::SimHost,
     live_network: Option<&crate::net::live_commands::LiveCommandSession>,
+    paused: bool,
     stats: &mut NetworkQualityStats,
 ) {
     let now = Instant::now();
@@ -579,13 +584,7 @@ pub fn observe_pass(
                 crate::app::match_runtime::frame_pacer::wall_clock_ms() as u32,
                 frame,
             ) == Some(NetworkRecoveryStatus::Reconnecting);
-            let paused = live.multiplayer_pause().is_some_and(|pause| {
-                super::scenario_pause::multiplayer_pause_reached(
-                    pause,
-                    frame,
-                    runtime.simulation.pending_network_wait(),
-                )
-            });
+            let paused = paused || runtime.simulation.session().scenario_paused();
             let delivery = live.delivery_counters().unwrap_or_default();
             // Use the match's active game speed ceiling (`match_speed`), not
             // transient relay lag-throttled `pace_fps`.
@@ -630,11 +629,6 @@ pub fn observe_pass(
     stats
         .experience
         .observe(focused && !paused && !reconnecting);
-    if let Some(runtime) = sim_runtime.home_runtime() {
-        stats
-            .experience
-            .sample_units(now, || mobile_units(&runtime.simulation));
-    }
     stats.active = true;
     stats.platform.get_or_insert_with(current_platform);
     if let Some(speed) = game_speed {

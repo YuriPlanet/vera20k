@@ -640,7 +640,8 @@ simulation state and carry no identifiers. An older client can omit the object.
 A malformed extension leaves the rest of the report usable on supporting lobbies.
 
 - `blocked_ms` measures non-overlapping intervals from first observing a missing,
-  due frame until receipt. Reconnects and clock resets discard unfinished waits.
+  due frame until that frame becomes contiguous. Later frames in a catch-up
+  burst cannot extend this interval. Reconnects and clock resets discard unfinished waits.
   This can be null when the pacing clock is unavailable. The older lateness sum
   can exceed play time because multiple deadlines can pass during one stall.
 - `tick_intervals`, `tick_gaps_250`, `tick_gaps_1000` and `tick_gap_max_ms` count
@@ -649,9 +650,9 @@ A malformed extension leaves the rest of the report usable on supporting lobbies
 - `frame_intervals`, `frame_gaps_100`, `frame_gaps_250` and `frame_gap_max_ms`
   track foreground presents at 100 and 250 ms. A picture that needed no redraw
   breaks the interval. Zero intervals means there was no timing sample.
-  A loss of focus, synchronized pause or reconnect breaks both gap series.
+  A loss of focus, game pause, campaign hold or reconnect breaks both gap series.
 - `peak_units` is the highest sampled sum of observer unit counts less buildings
-  across playing houses. Samples use the full simulation at most once per second
+  across playing houses. Samples use committed ticks at most once per second
   and can miss shorter peaks. The value is null before the first sample.
 
 A start cancelled before play and a locally timed solo game have no network

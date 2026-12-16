@@ -4,7 +4,7 @@
 //! whether one outer event-loop iteration may admit a gameplay frame, while the
 //! scenario elapsed clock supplies the score screen's match duration.
 
-use crate::net::live_commands::{SUSTAIN_PERCENT, SequencedTiming};
+use crate::net::live_commands::{NetworkRecoveryStatus, SUSTAIN_PERCENT, SequencedTiming};
 use crate::util::time::{Duration, Instant};
 
 const FRAME_BUCKET_SHIFT: u32 = 4;
@@ -259,6 +259,15 @@ pub struct OnlinePacingStatus {
     /// Non-overlapping observed stalls from the first blocked decision until receipt.
     pub blocked_micros: u64,
     pub catching_up: bool,
+}
+
+/// The pacer uses the most recent receipt. Diagnostics also need the
+/// earlier instant at which the particular frame it waited for arrived.
+#[derive(Clone, Copy, Debug)]
+pub struct OnlinePacingInputs {
+    pub timing: SequencedTiming,
+    pub recovery: Option<NetworkRecoveryStatus>,
+    pub frame_received_at: Option<Instant>,
 }
 
 /// Window over which the minimum non-negative arrival offset must stay
@@ -583,7 +592,6 @@ impl OnlinePacer {
         let deadline = self.deadline(next_frame);
         if recovering {
             self.catching_up = true;
-            self.blocked_since = None;
         }
         if available == 0 {
             if !recovering
@@ -599,22 +607,10 @@ impl OnlinePacer {
             }
             return OnlineFrameDecision::WaitingForCanonical;
         }
-        let blocked_since = self.blocked_since.take();
         if let Some((frame, deadline)) = self.underrun.take()
             && frame == next_frame
             && !recovering
         {
-            // Several overdue deadlines can refer to the same wall time. Charge
-            // only a wait we saw, ending at socket receipt, before any work to
-            // apply it. The next interval cannot start before this decision.
-            if let Some(since) = blocked_since {
-                self.blocked = self.blocked.saturating_add(
-                    receipt
-                        .received_at
-                        .min(now)
-                        .saturating_duration_since(since),
-                );
-            }
             let wait = receipt.received_at.saturating_duration_since(deadline);
             self.underrun_wait = self.underrun_wait.saturating_add(wait);
             self.max_underrun_wait = self.max_underrun_wait.max(wait);
@@ -969,15 +965,21 @@ impl LocalFramePacer {
         now: Instant,
         next_frame: u32,
         frontier: u32,
-        receipt: Option<(SequencedTiming, bool)>,
+        inputs: Option<OnlinePacingInputs>,
     ) -> bool {
         self.catch_up_continues(now)
-            && match receipt {
-                Some((receipt, recovering)) if next_frame != 0 => {
-                    receipt.frames_per_second != 0
+            && match inputs {
+                Some(inputs) if next_frame != 0 => {
+                    inputs.timing.frames_per_second != 0
                         && self
-                            .online_copy(now, receipt)
-                            .decide(now, next_frame, frontier, receipt, recovering)
+                            .online_copy(now, inputs.timing)
+                            .decide(
+                                now,
+                                next_frame,
+                                frontier,
+                                inputs.timing,
+                                inputs.recovery.is_some(),
+                            )
                             .admits()
                 }
                 _ => Self::admits_canonical_frame(next_frame, frontier),
@@ -1031,12 +1033,46 @@ impl LocalFramePacer {
         now: Instant,
         next_frame: u32,
         frontier: u32,
-        inputs: Option<(SequencedTiming, bool)>,
+        inputs: Option<OnlinePacingInputs>,
         resuming: bool,
     ) -> bool {
+        // Close only a real, previously observed wait. A backlog can arrive
+        // in one drain and trigger catch-up immediately. The first missing
+        // frame unblocked play even though the latest receipt is newer.
+        if let Some(online) = &mut self.online
+            && let Some(since) = online.blocked_since
+        {
+            match inputs {
+                Some(input)
+                    if !resuming
+                        && online.same_clock(input.timing)
+                        && input.recovery != Some(NetworkRecoveryStatus::Reconnecting)
+                        && online
+                            .underrun
+                            .is_some_and(|(frame, _)| frame == next_frame) =>
+                {
+                    if next_frame <= frontier {
+                        online.blocked_since = None;
+                        if let Some(at) = input.frame_received_at {
+                            online.blocked = online
+                                .blocked
+                                .saturating_add(at.min(now).saturating_duration_since(since));
+                        }
+                    }
+                }
+                _ => online.blocked_since = None,
+            }
+        }
         match inputs {
-            Some((receipt, recovering)) => self
-                .online_frame_decision(now, next_frame, frontier, receipt, resuming, recovering)
+            Some(input) => self
+                .online_frame_decision(
+                    now,
+                    next_frame,
+                    frontier,
+                    input.timing,
+                    resuming,
+                    input.recovery.is_some(),
+                )
                 .admits(),
             None => Self::admits_canonical_frame(next_frame, frontier),
         }
@@ -1981,19 +2017,69 @@ mod tests {
             );
         }
         let next = receipt(8, 280, 0);
-        pacer.online_frame_decision(at(310), 5, 8, next, false, false);
+        let input = |timing, recovery, frame_received_at| {
+            Some(OnlinePacingInputs {
+                timing,
+                recovery,
+                frame_received_at,
+            })
+        };
+        pacer.admits_online_frame(at(310), 5, 8, input(next, None, Some(at(280))), false);
         let status = pacer.online_pacing_status().unwrap();
         assert_eq!(status.blocked_micros, 30_000);
         assert!(status.underrun_wait_micros > status.blocked_micros);
         // Re-anchor, then interrupt a wait with a second epoch change.
         let resumed = receipt(8, 320, 1);
-        pacer.online_frame_decision(at(500), 9, 8, resumed, false, false);
+        pacer.admits_online_frame(at(500), 9, 8, input(resumed, None, None), false);
         let shifted = receipt(12, 900, 2);
-        pacer.online_frame_decision(at(900), 9, 12, shifted, false, false);
-        pacer.online_frame_decision(at(1100), 13, 12, shifted, false, false);
-        pacer.online_frame_decision(at(1110), 13, 12, shifted, false, true);
-        pacer.online_frame_decision(at(1250), 13, 16, receipt(16, 1240, 2), false, false);
+        pacer.admits_online_frame(at(900), 9, 12, input(shifted, None, Some(at(900))), false);
+        pacer.admits_online_frame(at(1100), 13, 12, input(shifted, None, None), false);
+        pacer.admits_online_frame(
+            at(1110),
+            13,
+            12,
+            input(shifted, Some(NetworkRecoveryStatus::Reconnecting), None),
+            false,
+        );
+        pacer.admits_online_frame(
+            at(1250),
+            13,
+            16,
+            input(receipt(16, 1240, 2), None, Some(at(1240))),
+            false,
+        );
         assert_eq!(pacer.online_pacing_status().unwrap().blocked_micros, 30_000);
+    }
+
+    #[test]
+    fn catch_up_after_a_multi_turn_drain_counts_only_the_first_delayed_frame() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let input = |frame, ms, recovery, first| {
+            Some(OnlinePacingInputs {
+                timing: SequencedTiming {
+                    frame,
+                    received_at: at(ms),
+                    frames_per_second: 60,
+                    clock_epoch: 0,
+                    turn_frames: 4,
+                },
+                recovery,
+                frame_received_at: first,
+            })
+        };
+        let mut pacer = LocalFramePacer::new();
+        pacer.admits_online_frame(start, 1, 4, input(4, 0, None, Some(start)), false);
+        assert!(!pacer.admits_online_frame(at(100), 5, 4, input(4, 0, None, None), false));
+        let backlog = Some(NetworkRecoveryStatus::CatchingUp { frames: 36 });
+        assert!(!pacer.admits_online_frame(at(600), 5, 4, input(4, 0, backlog, None), false));
+        let burst = input(40, 770, backlog, Some(at(700)));
+        assert!(pacer.admits_online_frame(at(780), 5, 40, burst, false));
+        pacer.admits_online_frame(at(782), 6, 40, burst, false);
+        assert_eq!(
+            pacer.online_pacing_status().unwrap().blocked_micros,
+            600_000
+        );
     }
 
     #[test]
