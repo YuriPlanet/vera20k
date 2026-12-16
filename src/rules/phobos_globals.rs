@@ -273,6 +273,14 @@ pub struct PhobosVisuals {
     /// (`Ext/Rules/Body.cpp:282`, `Ext/EBolt/Hooks.cpp:194-200`, hook
     /// `0x6FD4E4`).
     pub ebolt_z_adjust_clamp_initial_depth_for_building: bool,
+    /// `[AudioVisual] CombatLightDetailLevel=`, default 0: the lowest game
+    /// detail level at which a warhead's `Bright=yes` flash may be created
+    /// (`Ext/Rules/Body.cpp:408`, hook `0x48A62E`).
+    pub combat_light_detail_level: i32,
+    /// `[AudioVisual] CombatLightDetailLevel.CheckColored=`, default **no**:
+    /// whether colored flashes (`CLDisable*`) also obey that detail threshold
+    /// (`Ext/Rules/Body.cpp:409`, hook `0x48A62E`).
+    pub combat_light_detail_level_check_colored: bool,
 }
 
 impl Default for PhobosVisuals {
@@ -286,6 +294,8 @@ impl Default for PhobosVisuals {
             voxel_light_source: None,
             ebolt_z_adjust: 0,
             ebolt_z_adjust_clamp_initial_depth_for_building: true,
+            combat_light_detail_level: 0,
+            combat_light_detail_level_check_colored: false,
         }
     }
 }
@@ -328,15 +338,19 @@ impl PhobosVisuals {
                 "HeightShadowScaling.MinScale",
                 f64::from(defaults.height_shadow_scaling_min_scale),
             ) as f32,
-            use_fixed_voxel_lighting: audio.read_bool(
-                "UseFixedVoxelLighting",
-                defaults.use_fixed_voxel_lighting,
-            ),
+            use_fixed_voxel_lighting: audio
+                .read_bool("UseFixedVoxelLighting", defaults.use_fixed_voxel_lighting),
             voxel_light_source,
             ebolt_z_adjust: audio.read_phobos_int("EBoltZAdjust", defaults.ebolt_z_adjust),
             ebolt_z_adjust_clamp_initial_depth_for_building: audio.read_phobos_bool(
                 "EBoltZAdjust.ClampInitialDepthForBuilding",
                 defaults.ebolt_z_adjust_clamp_initial_depth_for_building,
+            ),
+            combat_light_detail_level: audio
+                .read_phobos_int("CombatLightDetailLevel", defaults.combat_light_detail_level),
+            combat_light_detail_level_check_colored: audio.read_phobos_bool(
+                "CombatLightDetailLevel.CheckColored",
+                defaults.combat_light_detail_level_check_colored,
             ),
         }
     }

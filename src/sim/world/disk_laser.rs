@@ -472,7 +472,8 @@ impl Simulation {
                     self.map.resolved_terrain.as_ref(),
                     &self.map.shared_cell_dummy,
                     rules,
-                    crate::sim::combat::target_projectile_target(target,
+                    crate::sim::combat::target_projectile_target(
+                        target,
                         &self.terrain_objects,
                         self.map.resolved_terrain.as_ref(),
                     ),
@@ -502,7 +503,8 @@ impl Simulation {
                         self.map.resolved_terrain.as_ref(),
                         rules,
                         source,
-                        crate::sim::combat::target_projectile_target(target,
+                        crate::sim::combat::target_projectile_target(
+                            target,
                             &self.terrain_objects,
                             self.map.resolved_terrain.as_ref(),
                         ),
@@ -607,16 +609,23 @@ impl Simulation {
                             log::debug!("disk laser anim did not construct: {error}");
                         }
                     }
-                    self.combat_light_requests.emit(
-                        crate::sim::combat::CombatLightRequest::Impact {
-                            target_id: None,
-                            damage: shot.damage,
-                            warhead_ref: warhead_id,
-                            coord: impact,
-                            force_create: false,
-                            flags: 0,
-                        },
-                    );
+                    let chance_warhead = rules.warhead(self.interner.resolve(warhead_id));
+                    if crate::sim::combat::CombatLightRequest::phobos_flash_chance_passes(
+                        rules.phobos(),
+                        chance_warhead,
+                        &mut self.main_rng,
+                    ) {
+                        self.combat_light_requests.emit(
+                            crate::sim::combat::CombatLightRequest::Impact {
+                                target_id: None,
+                                damage: shot.damage,
+                                warhead_ref: warhead_id,
+                                coord: impact,
+                                force_create: false,
+                                flags: 0,
+                            },
+                        );
+                    }
                 }
                 self.disk_lasers.shots.get_mut(&id).unwrap().countdown = -1;
             } else {

@@ -810,16 +810,14 @@ impl Simulation {
                 let mut matched = false;
                 let mut ordinal = 0;
                 while let Some(id) = self.substrate.entities.building_registry_at(ordinal) {
-                    let eligible = self
-                        .substrate
-                        .entities
-                        .get_with_status(id)
-                        .is_some_and(|(entity, status)| {
+                    let eligible = self.substrate.entities.get_with_status(id).is_some_and(
+                        |(entity, status)| {
                             entity.category() == crate::map::entities::EntityCategory::Structure
                                 && status.is_object_alive()
                                 && status.cell_marked()
                                 && !status.in_limbo()
-                        });
+                        },
+                    );
                     if eligible
                         && tag_contains_live_trigger(
                             &self.trigger_runtime,
@@ -852,16 +850,14 @@ impl Simulation {
                 let mut matched = false;
                 let mut ordinal = 0;
                 while let Some(id) = self.substrate.entities.building_registry_at(ordinal) {
-                    let eligible = self
-                        .substrate
-                        .entities
-                        .get_with_status(id)
-                        .is_some_and(|(entity, status)| {
+                    let eligible = self.substrate.entities.get_with_status(id).is_some_and(
+                        |(entity, status)| {
                             status.is_object_alive()
                                 && status.cell_marked()
                                 && !status.in_limbo()
                                 && entity.building_online() != online
-                        });
+                        },
+                    );
                     if eligible
                         && tag_contains_live_trigger(
                             &self.trigger_runtime,
@@ -965,48 +961,51 @@ impl Simulation {
                 } else {
                     self.substrate.entities.foot_registry_at(ordinal)
                 } {
-                    let eligible = self
-                        .substrate
-                        .entities
-                        .get_with_hot(id)
-                        .is_some_and(|(entity, hot)| {
-                            let status = hot.status();
-                            let mission = hot.mission().effective().known();
-                            status.is_object_alive()
-                                && status.cell_marked()
-                                && if action.kind == 81 {
-                                    entity.category() != EntityCategory::Structure
-                                        && matches!(
-                                            mission,
-                                            Some(MissionType::Sleep | MissionType::Harmless)
-                                        )
-                                        && context.live_index.is_some_and(|live| {
-                                            tag_contains_live_trigger(
-                                                &self.trigger_runtime,
-                                                TagAttachment::Object(id),
-                                                live,
+                    let eligible =
+                        self.substrate
+                            .entities
+                            .get_with_hot(id)
+                            .is_some_and(|(entity, hot)| {
+                                let status = hot.status();
+                                let mission = hot.mission().effective().known();
+                                status.is_object_alive()
+                                    && status.cell_marked()
+                                    && if action.kind == 81 {
+                                        entity.category() != EntityCategory::Structure
+                                            && matches!(
+                                                mission,
+                                                Some(MissionType::Sleep | MissionType::Harmless)
                                             )
-                                        })
-                                } else {
-                                    hot.is_alive()
-                                        && !status.in_limbo()
-                                        && if action.kind == 84 {
-                                            entity.object_group() == value.unwrap_or(0)
-                                                && matches!(
-                                                    mission,
-                                                    Some(
-                                                        MissionType::Sleep | MissionType::Harmless
-                                                    )
+                                            && context.live_index.is_some_and(|live| {
+                                                tag_contains_live_trigger(
+                                                    &self.trigger_runtime,
+                                                    TagAttachment::Object(id),
+                                                    live,
                                                 )
-                                        } else if action.kind == 82 {
-                                            mission == Some(MissionType::Sleep)
-                                                && Some(entity.owner()) != context.incoming_house
-                                        } else {
-                                            mission == Some(MissionType::Harmless)
-                                                && Some(entity.owner()) == context.incoming_house
-                                        }
-                                }
-                        });
+                                            })
+                                    } else {
+                                        hot.is_alive()
+                                            && !status.in_limbo()
+                                            && if action.kind == 84 {
+                                                entity.object_group() == value.unwrap_or(0)
+                                                    && matches!(
+                                                        mission,
+                                                        Some(
+                                                            MissionType::Sleep
+                                                                | MissionType::Harmless
+                                                        )
+                                                    )
+                                            } else if action.kind == 82 {
+                                                mission == Some(MissionType::Sleep)
+                                                    && Some(entity.owner())
+                                                        != context.incoming_house
+                                            } else {
+                                                mission == Some(MissionType::Harmless)
+                                                    && Some(entity.owner())
+                                                        == context.incoming_house
+                                            }
+                                    }
+                            });
                     if eligible
                         && let Some((entity, mission)) =
                             self.substrate.entities.get_mut_with_mission(id)
@@ -1095,14 +1094,9 @@ impl Simulation {
                         // NowDead) is passed over; it neither counts nor
                         // restarts the scan, so no refusal set is needed.
                         if ares {
-                            if self
-                                .substrate
-                                .entities
-                                .core_of(id)
-                                .is_some_and(|core| {
-                                    core.is_alive() && core.status().is_object_alive()
-                                })
-                            {
+                            if self.substrate.entities.core_of(id).is_some_and(|core| {
+                                core.is_alive() && core.status().is_object_alive()
+                            }) {
                                 ordinal += 1;
                                 continue;
                             }
@@ -1185,16 +1179,16 @@ impl Simulation {
                 };
                 let mut ordinal = 0;
                 while let Some(id) = self.substrate.entities.techno_registry_at(ordinal) {
-                    let eligible = self
-                        .substrate
-                        .entities
-                        .get_with_status(id)
-                        .is_some_and(|(e, status)| {
-                            e.category() == crate::map::entities::EntityCategory::Structure
-                                && status.is_object_alive()
-                                && status.cell_marked()
-                                && !status.in_limbo()
-                        });
+                    let eligible =
+                        self.substrate
+                            .entities
+                            .get_with_status(id)
+                            .is_some_and(|(e, status)| {
+                                e.category() == crate::map::entities::EntityCategory::Structure
+                                    && status.is_object_alive()
+                                    && status.cell_marked()
+                                    && !status.in_limbo()
+                            });
                     if eligible
                         && tag_contains_live_trigger(
                             &self.trigger_runtime,
@@ -2040,6 +2034,7 @@ impl Simulation {
                     &mut self.ore_growth_state,
                     &self.session,
                     &mut self.scenario_rng,
+                    &mut self.main_rng,
                     &mut self.native_unique_ids,
                     &mut self.lifecycle_test_events,
                     &mut self.sound_events,
@@ -2238,19 +2233,27 @@ impl Simulation {
                     return false;
                 };
                 let warhead_ref = self.interner.intern(&rules.bridge_warheads.c4_name);
-                self.combat_light_requests
-                    .emit(crate::sim::combat::CombatLightRequest::Impact {
-                        target_id: None,
-                        damage: match action.kind {
-                            64 => 50,
-                            65 => 100,
-                            _ => 300,
+                let chance_warhead = rules.warhead(&rules.bridge_warheads.c4_name);
+                if crate::sim::combat::CombatLightRequest::phobos_flash_chance_passes(
+                    rules.phobos(),
+                    chance_warhead,
+                    &mut self.main_rng,
+                ) {
+                    self.combat_light_requests.emit(
+                        crate::sim::combat::CombatLightRequest::Impact {
+                            target_id: None,
+                            damage: match action.kind {
+                                64 => 50,
+                                65 => 100,
+                                _ => 300,
+                            },
+                            warhead_ref,
+                            coord: crate::sim::projectile::ProjectileCoord::new(x, y, z),
+                            force_create: false,
+                            flags: 0,
                         },
-                        warhead_ref,
-                        coord: crate::sim::projectile::ProjectileCoord::new(x, y, z),
-                        force_create: false,
-                        flags: 0,
-                    });
+                    );
+                }
             }
             71 | 72 => {
                 let Some(bits) = value else {

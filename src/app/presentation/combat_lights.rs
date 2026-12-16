@@ -185,6 +185,7 @@ pub fn materialize_combat_lights(
     rules: Option<&RuleSet>,
     interner: &StringInterner,
     detail_level: u32,
+    game_speed: i32,
     detail: &mut DetailState,
 ) -> Vec<CombatLight> {
     impacts
@@ -220,14 +221,60 @@ pub fn materialize_combat_lights(
                 // including calls that produce no light. Force bypasses only
                 // Bright; creation's low-nibble bypass differs from Draw's E.
                 // Native controls: trigger_map_lighting flash_controls.
-                let fps_admitted = detail_level != 0 && {
-                    let minimum = detail.minimum_frame_rate();
-                    detail.frame_rate() >= minimum
-                };
-                if !fps_admitted && flags & 0xF == 0 {
-                    return None;
-                }
                 let warhead = rules.and_then(|rules| rules.warhead(interner.resolve(warhead_ref)));
+                let phobos = rules.is_some_and(|rules| rules.phobos());
+                let created_flags = if phobos {
+                    // Phobos `DoFlash_CombatLightOptions` (`Hooks.LightEffects.cpp`,
+                    // hook `0x48A62E`, continue `0x48A668`, skip `0x48A6FA`):
+                    // the hook replaces the stock FPS/detail test. It always
+                    // asks the FPS helper (Ares `DetailsCurrentlyEnabled`
+                    // checks `60 / GameSpeed` first, short-circuiting the
+                    // mutable Detail query), then admits on the configured
+                    // minimum detail level or a non-colored flash whose
+                    // original flags have any low nibble bit set.
+                    let rules = rules.expect("phobos requires rules");
+                    let visuals = &rules.phobos_visuals;
+                    let detail_threshold = warhead
+                        .map_or(visuals.combat_light_detail_level, |wh| {
+                            wh.combat_light_detail_level(visuals.combat_light_detail_level)
+                        });
+                    let check_colored =
+                        warhead.map_or(visuals.combat_light_detail_level_check_colored, |wh| {
+                            wh.combat_light_detail_level_check_colored(
+                                visuals.combat_light_detail_level_check_colored,
+                            )
+                        });
+                    let fps_ok = {
+                        let current = detail.frame_rate();
+                        if rules.ares() {
+                            let speed = game_speed.clamp(1, 6) as u32;
+                            current >= 60 / speed || current >= detail.minimum_frame_rate()
+                        } else {
+                            current >= detail.minimum_frame_rate()
+                        }
+                    };
+                    let admitted = (detail_threshold <= detail_level as i32 && fps_ok)
+                        || (!check_colored && flags & 0xF != 0);
+                    if !admitted {
+                        return None;
+                    }
+                    if warhead.is_some_and(|warhead| warhead.cl_is_black()) {
+                        // `SpotlightFlags::NoColor` = 1: CLIsBlack replaces the
+                        // flags EBX before continuing into the stock store.
+                        1
+                    } else {
+                        flags
+                    }
+                } else {
+                    let fps_admitted = detail_level != 0 && {
+                        let minimum = detail.minimum_frame_rate();
+                        detail.frame_rate() >= minimum
+                    };
+                    if !fps_admitted && flags & 0xF == 0 {
+                        return None;
+                    }
+                    flags
+                };
                 if !force_create && !warhead.is_some_and(|warhead| warhead.bright) {
                     return None;
                 }
@@ -236,7 +283,7 @@ pub fn materialize_combat_lights(
                     coord,
                     stage: 0,
                     base_size: materialize_base_size(damage, override_size),
-                    flags,
+                    flags: created_flags,
                 })
             }
         })
@@ -569,12 +616,207 @@ mod tests {
                     Some(&rules),
                     sim.interner(),
                     2,
+                    3,
                     &mut detail_with_frame_rate(60),
                 )
                 .len(),
                 row["light_constructor_calls"].as_u64().unwrap() as usize
             );
         }
+    }
+
+    #[test]
+    fn phobos_combat_light_detail_check_colored_and_black_follow_the_hook() {
+        fn rules(global: &str, warhead: &str) -> RuleSet {
+            RuleSet::from_ini(&IniFile::from_str(&format!(
+                "[AudioVisual]\n{global}\n[Warheads]\n0=WH\n[WH]\nBright=yes\n{warhead}\n"
+            )))
+            .unwrap()
+        }
+        fn request(sim: &mut Simulation, force_create: bool, flags: u32) -> CombatLightRequest {
+            CombatLightRequest::Impact {
+                target_id: None,
+                damage: 20,
+                warhead_ref: sim.intern("WH"),
+                coord: ProjectileCoord::new(0, 0, 0),
+                force_create,
+                flags,
+            }
+        }
+
+        // Global threshold 2: detail 1 suppresses, detail 2 admits.
+        let mut sim = Simulation::new();
+        let global = rules("CombatLightDetailLevel=2\n", "");
+        assert!(global.phobos());
+        let mut detail = detail_with_frame_rate(60);
+        assert!(
+            materialize_combat_lights(
+                vec![request(&mut sim, false, 0)],
+                Some(&global),
+                sim.interner(),
+                1,
+                3,
+                &mut detail,
+            )
+            .is_empty()
+        );
+        assert_eq!(
+            materialize_combat_lights(
+                vec![request(&mut sim, false, 0)],
+                Some(&global),
+                sim.interner(),
+                2,
+                3,
+                &mut detail,
+            )
+            .len(),
+            1
+        );
+
+        // A warhead override lowers the threshold; CheckColored=no inherits
+        // no, so a colored flash bypasses detail 1 through its original flag.
+        let lowered = rules(
+            "CombatLightDetailLevel=2\n",
+            "CombatLightDetailLevel=1\nCLDisableRed=yes\n",
+        );
+        let mut detail = detail_with_frame_rate(60);
+        assert_eq!(
+            materialize_combat_lights(
+                vec![request(&mut sim, false, 2)],
+                Some(&lowered),
+                sim.interner(),
+                1,
+                3,
+                &mut detail,
+            )
+            .len(),
+            1
+        );
+
+        // CheckColored=yes puts colored flashes under the threshold too.
+        let checked = rules(
+            "CombatLightDetailLevel=2\nCombatLightDetailLevel.CheckColored=yes\n",
+            "CLDisableRed=yes\n",
+        );
+        let mut detail = detail_with_frame_rate(60);
+        assert!(
+            materialize_combat_lights(
+                vec![request(&mut sim, false, 2)],
+                Some(&checked),
+                sim.interner(),
+                1,
+                3,
+                &mut detail,
+            )
+            .is_empty()
+        );
+        assert_eq!(
+            materialize_combat_lights(
+                vec![request(&mut sim, false, 2)],
+                Some(&checked),
+                sim.interner(),
+                2,
+                3,
+                &mut detail,
+            )
+            .len(),
+            1
+        );
+
+        // CLIsBlack replaces flags with SpotlightFlags::NoColor (1), while the
+        // colored bypass still reads the original flags (2): low detail avoids
+        // the FPS gate when CheckColored=no and is refused when CheckColored=yes.
+        let black = rules(
+            "CombatLightDetailLevel=0\n",
+            "CLDisableRed=yes\nCLIsBlack=yes\n",
+        );
+        let mut detail = detail_with_frame_rate(0);
+        let lights = materialize_combat_lights(
+            vec![request(&mut sim, false, 2)],
+            Some(&black),
+            sim.interner(),
+            0,
+            3,
+            &mut detail,
+        );
+        assert_eq!(lights.len(), 1);
+        assert_eq!(lights[0].flags, 1);
+        let black_checked = rules(
+            "CombatLightDetailLevel=0\nCombatLightDetailLevel.CheckColored=yes\n",
+            "CLDisableRed=yes\nCLIsBlack=yes\n",
+        );
+        let mut detail = detail_with_frame_rate(0);
+        assert!(
+            materialize_combat_lights(
+                vec![request(&mut sim, false, 2)],
+                Some(&black_checked),
+                sim.interner(),
+                0,
+                3,
+                &mut detail,
+            )
+            .is_empty()
+        );
+    }
+
+    #[test]
+    fn phobos_combat_light_fps_gate_uses_ares_game_speed_threshold() {
+        let _ares = crate::rules::ares_switch::read_ares_way(true);
+        let rules = RuleSet::from_ini(&IniFile::from_str(
+            "[General]\nPhobos=yes\n[AudioVisual]\nCombatLightDetailLevel=0\n\
+             [Warheads]\n0=WH\n[WH]\nBright=yes\n",
+        ))
+        .unwrap();
+        assert!(rules.ares());
+        let mut sim = Simulation::new();
+        let request = CombatLightRequest::Impact {
+            target_id: None,
+            damage: 20,
+            warhead_ref: sim.intern("WH"),
+            coord: ProjectileCoord::new(0, 0, 0),
+            force_create: false,
+            flags: 0,
+        };
+        let low_fps = || {
+            let mut detail = DetailState::new();
+            detail.configure_normal(&DetailRules {
+                min_frame_rate_normal: 60,
+                buffer_zone_width: 0,
+                ..DetailRules::default()
+            });
+            for _ in 0..20 {
+                detail.record_logic_visit();
+            }
+            detail.throttle_tail(0);
+            detail
+        };
+        let mut detail = low_fps();
+        assert!(
+            materialize_combat_lights(
+                vec![request],
+                Some(&rules),
+                sim.interner(),
+                0,
+                1,
+                &mut detail,
+            )
+            .is_empty(),
+            "game speed 1 needs 60 FPS"
+        );
+        let mut detail = low_fps();
+        assert_eq!(
+            materialize_combat_lights(
+                vec![request],
+                Some(&rules),
+                sim.interner(),
+                0,
+                5,
+                &mut detail,
+            )
+            .len(),
+            1,
+            "game speed 5 admits at 60 / 5 = 12 FPS"
+        );
     }
 
     #[test]
@@ -603,6 +845,7 @@ mod tests {
                 Some(&rules),
                 sim.interner(),
                 input["detail"].as_u64().unwrap() as u32,
+                3,
                 &mut detail,
             );
             assert_eq!(
@@ -643,6 +886,7 @@ mod tests {
                 Some(&rules),
                 sim.interner(),
                 input["detail"].as_u64().unwrap() as u32,
+                3,
                 &mut detail,
             )
             .is_empty()

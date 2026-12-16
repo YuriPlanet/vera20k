@@ -500,15 +500,24 @@ impl Simulation {
                 effect,
             );
         }
-        self.combat_light_requests
-            .emit(crate::sim::combat::CombatLightRequest::Impact {
-                target_id: None,
-                damage: strength,
-                warhead_ref,
-                coord: crate::sim::projectile::ProjectileCoord::new(center.x, center.y, center.z),
-                force_create: false,
-                flags: 0,
-            });
+        let chance_warhead = rules.warhead(self.interner.resolve(warhead_ref));
+        if crate::sim::combat::CombatLightRequest::phobos_flash_chance_passes(
+            rules.phobos(),
+            chance_warhead,
+            &mut self.main_rng,
+        ) {
+            self.combat_light_requests
+                .emit(crate::sim::combat::CombatLightRequest::Impact {
+                    target_id: None,
+                    damage: strength,
+                    warhead_ref,
+                    coord: crate::sim::projectile::ProjectileCoord::new(
+                        center.x, center.y, center.z,
+                    ),
+                    force_create: false,
+                    flags: 0,
+                });
+        }
         self.commit_direct_damage_receiver(
             rules,
             registry,
@@ -541,10 +550,14 @@ impl Simulation {
     ) {
         // 739ED3..739EE2: +1B8 (41BEA0) samples physical packed XY once,
         // before MCV/arrival callbacks. This is not the navigation/head cell.
-        let Some((entry_cell, mcv_pending, mut pre_snapshot)) =
-            self.substrate.entities.get_with_hot(id).map(|(entity, hot)| {
+        let Some((entry_cell, mcv_pending, mut pre_snapshot)) = self
+            .substrate
+            .entities
+            .get_with_hot(id)
+            .map(|(entity, hot)| {
                 let status = hot.status();
-                let entry_cell = super::foot_path::coord_cell(position_world_coord(&entity.position));
+                let entry_cell =
+                    super::foot_path::coord_cell(position_world_coord(&entity.position));
                 let mcv_pending =
                     !status.is_dying() && entity.seldom.mcv_deploy_pending.is_pending();
                 let survives =
@@ -666,9 +679,7 @@ impl Simulation {
             }
             // The object-destination docking arm73A31F..A547 completes
             // Foot's tail and returns before the later factory clearance.
-            if has_contact
-                && matches!(mission, Some(MissionType::Enter | MissionType::Patrol))
-            {
+            if has_contact && matches!(mission, Some(MissionType::Enter | MissionType::Patrol)) {
                 pre_sight_mutated = true;
                 if self.unit_dock_now(id, rules, registry, effects) {
                     return;
@@ -823,9 +834,7 @@ impl Simulation {
                 }
                 self.finish_explosion_ice(ice, rules, registry);
             }
-            if post_mutated
-                && let Some(unit) = self.substrate.entities.get(id)
-            {
+            if post_mutated && let Some(unit) = self.substrate.entities.get(id) {
                 has_contact = unit.seldom.radio_contacts.slot(0).is_some();
                 stopped = super::motion_query::is_moving(unit) == Some(false);
             }
@@ -868,13 +877,9 @@ impl Simulation {
                 .is_some()
             {
                 let native = terrain.native_cell_identity(entry_cell);
-                cell_overlay(
-                    Some(terrain),
-                    self.map.overlay_grid.as_ref(),
-                    native,
-                )
-                .overlay_id
-                .is_some()
+                cell_overlay(Some(terrain), self.map.overlay_grid.as_ref(), native)
+                    .overlay_id
+                    .is_some()
             } else {
                 true
             };
@@ -1708,8 +1713,11 @@ impl Simulation {
     ) -> Result<bool, FrameAdvanceError> {
         // 0x0051965F: the cell of Location at entry, which the full-cell
         // scatter below reads after every earlier arm.
-        let Some((entry_cell, effective_mission, current_mission, mut has_tether)) =
-            self.substrate.entities.get_with_hot(id).map(|(entity, hot)| {
+        let Some((entry_cell, effective_mission, current_mission, mut has_tether)) = self
+            .substrate
+            .entities
+            .get_with_hot(id)
+            .map(|(entity, hot)| {
                 let at = position_world_coord(&entity.position);
                 let cell = ((at.x / 256) as i16 as u16, (at.y / 256) as i16 as u16);
                 (
@@ -1729,42 +1737,43 @@ impl Simulation {
         {
             //519675 ->10049820: Capture only; exact NavCom equality with
             //the first Unit, then Aircraft, then vehicle-like Building.
-            let capture_target = self
-                .substrate
-                .entities
-                .get_with_hot(id)
-                .and_then(|(actor, actor_hot)| {
-                    let actor_status = actor_hot.status();
-                    if actor_hot.mission().current().known() != Some(MissionType::Capture) {
-                        return None;
-                    }
-                    let NavTargetRef::Object { id: target } = actor.navigation.nav_com()? else {
-                        return None;
-                    };
-                    let layer = if actor_status.on_bridge() {
-                        MovementLayer::Bridge
-                    } else {
-                        MovementLayer::Ground
-                    };
-                    let candidate = enter_candidate(
-                        &self.substrate.occupancy,
-                        &self.substrate.entities,
-                        entry_cell?,
-                        layer,
-                        true,
-                    )?;
-                    if candidate != target {
-                        return None;
-                    }
-                    let entity = self.substrate.entities.get(candidate)?;
-                    if entity.category() == EntityCategory::Structure
-                        && !entity_object_type(&self.interner, entity, rules)
-                            .is_some_and(|ty| ty.is_1x1_with_undeploy())
-                    {
-                        return None;
-                    }
-                    Some(target)
-                });
+            let capture_target =
+                self.substrate
+                    .entities
+                    .get_with_hot(id)
+                    .and_then(|(actor, actor_hot)| {
+                        let actor_status = actor_hot.status();
+                        if actor_hot.mission().current().known() != Some(MissionType::Capture) {
+                            return None;
+                        }
+                        let NavTargetRef::Object { id: target } = actor.navigation.nav_com()?
+                        else {
+                            return None;
+                        };
+                        let layer = if actor_status.on_bridge() {
+                            MovementLayer::Bridge
+                        } else {
+                            MovementLayer::Ground
+                        };
+                        let candidate = enter_candidate(
+                            &self.substrate.occupancy,
+                            &self.substrate.entities,
+                            entry_cell?,
+                            layer,
+                            true,
+                        )?;
+                        if candidate != target {
+                            return None;
+                        }
+                        let entity = self.substrate.entities.get(candidate)?;
+                        if entity.category() == EntityCategory::Structure
+                            && !entity_object_type(&self.interner, entity, rules)
+                                .is_some_and(|ty| ty.is_1x1_with_undeploy())
+                        {
+                            return None;
+                        }
+                        Some(target)
+                    });
             if let Some(target) = capture_target {
                 let outcome = self
                     .ares_capture_vehicle(id, target, rules, registry, effects)
@@ -1806,8 +1815,7 @@ impl Simulation {
                 || matches!(
                     effective_mission,
                     Some(MissionType::Capture | MissionType::AreaGuard | MissionType::Patrol)
-                ))
-        {
+                )) {
             special_arm_ran = true;
             self.infantry_per_cell_building_entry(id, rules, registry, effects)?
         } else {
@@ -2904,53 +2912,61 @@ impl Simulation {
                 let at = position_world_coord(&entity.position);
                 cells.flags(cells.lookup_world(at.x, at.y)) & 0x100 == 0
             });
-        let (alive, category, coord_cell_xy, cell, is_selected, has_temporal, fully_cloaked, in_playfield) =
-            if deck_gone {
-                drop_as_bomb(
-                    self.playfield_bounds(),
-                    self.object_placement_scope_depth(),
-                    &mut self.substrate,
-                    &self.interner,
-                    &self.session,
-                    &self.fog,
-                    &mut self.lifecycle_test_events,
-                    &mut self.houses,
-                    &mut self.map.zone_grid,
-                    &mut self.map.path_grid,
-                    &self.map.structure_navigation_cells,
-                    &mut self.map.resolved_terrain,
-                    &mut self.map.overlay_grid,
-                    &mut self.power_states,
-                    &self.trigger_runtime,
-                    id,
-                    crate::sim::world::UninitContext::new(rules).with_effects(effects),
-                );
-                let Some((slot, entity)) = self.substrate.entities.get_in_hot_slot(id) else {
-                    return;
-                };
-                let status = self.substrate.entities.status_at(slot);
-                (
-                    status.is_object_alive(),
-                    entity.category(),
-                    super::foot_path::coord_cell(position_world_coord(&entity.position)),
-                    (entity.position.rx(), entity.position.ry()),
-                    entity.seldom.selection.is_selected(),
-                    entity.temporal_is_stored(),
-                    entity.cloak().is_some_and(|c| c.state() == 2),
-                    status.in_playfield(),
-                )
-            } else {
-                (
-                    post_status.is_object_alive(),
-                    entity.category(),
-                    super::foot_path::coord_cell(position_world_coord(&entity.position)),
-                    (entity.position.rx(), entity.position.ry()),
-                    entity.seldom.selection.is_selected(),
-                    entity.temporal_is_stored(),
-                    entity.cloak().is_some_and(|c| c.state() == 2),
-                    post_status.in_playfield(),
-                )
+        let (
+            alive,
+            category,
+            coord_cell_xy,
+            cell,
+            is_selected,
+            has_temporal,
+            fully_cloaked,
+            in_playfield,
+        ) = if deck_gone {
+            drop_as_bomb(
+                self.playfield_bounds(),
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &self.interner,
+                &self.session,
+                &self.fog,
+                &mut self.lifecycle_test_events,
+                &mut self.houses,
+                &mut self.map.zone_grid,
+                &mut self.map.path_grid,
+                &self.map.structure_navigation_cells,
+                &mut self.map.resolved_terrain,
+                &mut self.map.overlay_grid,
+                &mut self.power_states,
+                &self.trigger_runtime,
+                id,
+                crate::sim::world::UninitContext::new(rules).with_effects(effects),
+            );
+            let Some((slot, entity)) = self.substrate.entities.get_in_hot_slot(id) else {
+                return;
             };
+            let status = self.substrate.entities.status_at(slot);
+            (
+                status.is_object_alive(),
+                entity.category(),
+                super::foot_path::coord_cell(position_world_coord(&entity.position)),
+                (entity.position.rx(), entity.position.ry()),
+                entity.seldom.selection.is_selected(),
+                entity.temporal_is_stored(),
+                entity.cloak().is_some_and(|c| c.state() == 2),
+                status.in_playfield(),
+            )
+        } else {
+            (
+                post_status.is_object_alive(),
+                entity.category(),
+                super::foot_path::coord_cell(position_world_coord(&entity.position)),
+                (entity.position.rx(), entity.position.ry()),
+                entity.seldom.selection.is_selected(),
+                entity.temporal_is_stored(),
+                entity.cloak().is_some_and(|c| c.state() == 2),
+                post_status.in_playfield(),
+            )
+        };
         // Foot4D8D59: an object that died in the Foot body skips the whole
         // Techno tail.
         if !alive {
