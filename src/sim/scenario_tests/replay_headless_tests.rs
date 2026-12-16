@@ -338,3 +338,115 @@ fn loose_map_copies_keep_scenario_identity_and_distinguish_other_content() {
     assert_ne!(other_state, state);
     assert!(GameSnapshot::load_validated(&save, other_map, rules, name).is_err());
 }
+
+#[test]
+fn replay_recorded_with_phobos_on_verifies_under_default_phobos_auto() {
+    use crate::assets::asset_manager::{AssetManager, MediaArchiveMode};
+    use crate::sim::world::{FrameEffects, TickLane};
+    use crate::util::phobos_launch::PhobosSetting;
+
+    let Some((root, _)) = crate::rules::retail_ini_fixture::retail_assets() else {
+        return;
+    };
+    let mut launch = crate::headless_scenario::battle_session(
+        "XMP03T4.MAP",
+        &[(
+            crate::skirmish_launch::LaunchCountry::Russia,
+            crate::skirmish_launch::AiDifficulty::Normal,
+        )],
+    );
+    launch.humans[0].name = "PhobosReplayPlayer".to_owned();
+    let descriptor =
+        crate::sim::scenario_bootstrap::MatchLaunchDescriptor::from_resolved(launch.clone())
+            .unwrap();
+    let mut assets = AssetManager::new(&root, MediaArchiveMode::STOCK_DIGITAL)
+        .unwrap()
+        .with_ini_roots(&Default::default())
+        .unwrap();
+    assets.set_phobos_setting(PhobosSetting::On);
+    let mut scene = crate::headless_scenario::load_with_registered_scenario_assets(
+        &root,
+        "XMP03T4.MAP",
+        0x5eed_025,
+        descriptor,
+        &mut assets,
+    )
+    .unwrap();
+    assert!(
+        scene.runtime.resources.rules.phobos(),
+        "recording world must have Phobos enabled"
+    );
+    let sim = &mut scene.runtime.simulation;
+    crate::sim::replay::prepare_authored_replay_world(sim);
+    sim.hash_state_every(std::num::NonZeroU64::MIN);
+    let startup = ReplayStartup::capture(
+        &scene.runtime,
+        ReplayLaunchInput::Slots(&launch),
+        &scene.source,
+        scene.map.ini.content_hash(),
+        22,
+        ReplayStartOptions {
+            every_frame_network: false,
+            phobos_setting: Some(PhobosSetting::On),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(startup.phobos_setting(), Some(PhobosSetting::On));
+
+    let mut log = ReplayLog::new(ReplayHeader {
+        version: REPLAY_VERSION,
+        tick_hz: 45,
+        seed: 0x5eed_025,
+        map_name: "XMP03T4.MAP".into(),
+        rules_hash: scene.runtime.resources.rules.simulation_config_hash(),
+        pixel_conversion_bounds: scene.sim().session().pixel_conversion_bounds(),
+    });
+    log.startup = Some(Box::new(startup));
+    let mut network = ReplayNetworkBoundary {
+        every_frame_network: false,
+        checksum: Default::default(),
+    };
+    for _ in 0..3 {
+        let mut output = scene
+            .runtime
+            .advance_frame(
+                &[],
+                22,
+                TickLane::Ordinary,
+                &mut FrameEffects::empty().with_network_commands(&mut network),
+            )
+            .unwrap();
+        let admitted = output.take_admitted_commands();
+        log.record_tick(output.tick.tick, admitted, output.tick.state_hash);
+    }
+    log.finish(scene.sim());
+
+    // Roundtrip through JSON and verify under a fresh AssetManager (default Phobos=Auto).
+    let mut wire = serde_json::to_value(&log).unwrap();
+    assert_eq!(wire["startup"]["phobos_setting"], serde_json::json!("On"));
+    let decoded: ReplayLog = serde_json::from_value(wire.clone()).unwrap();
+    assert_eq!(
+        decoded.standalone_startup().unwrap().phobos_setting(),
+        Some(PhobosSetting::On)
+    );
+    let verified = crate::headless_scenario::verify_replay(&root, &decoded, None).unwrap();
+    assert_eq!(verified.checked_hashes, 3);
+    assert_eq!(verified.final_state_hash, scene.sim().state_hash());
+
+    // Legacy replay JSON without `phobos_setting` still deserializes cleanly as `None`
+    // and fails verification with a rules hash mismatch under default stock Auto.
+    wire["startup"]
+        .as_object_mut()
+        .unwrap()
+        .remove("phobos_setting");
+    let legacy: ReplayLog = serde_json::from_value(wire).unwrap();
+    assert_eq!(legacy.standalone_startup().unwrap().phobos_setting(), None);
+    let err = crate::headless_scenario::verify_replay(&root, &legacy, None)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("replay rules/art differ") || err.contains("rules hash mismatch"),
+        "expected rules mismatch without phobos_setting, got: {err}"
+    );
+}

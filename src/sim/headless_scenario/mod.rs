@@ -238,6 +238,9 @@ pub(crate) fn load_replay_start(
     if matches!(launch, HeadlessLaunch::Slots(_)) {
         assets = assets.with_ini_roots(&Default::default())?;
     }
+    if let Some(setting) = startup.phobos_setting() {
+        assets.set_phobos_setting(setting);
+    }
     if let Some(recorded) = &startup.room_inis {
         assets.room_inis = Some(std::sync::Arc::new(recorded.bind(&assets)?));
     }

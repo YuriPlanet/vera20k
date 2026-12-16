@@ -572,10 +572,33 @@ impl ProcessAssets {
         }
     }
 
+    /// Effective Phobos setting played by the active rules owner, or the
+    /// process's launch setting before rules load.
+    pub fn active_phobos_setting(&self) -> crate::util::phobos_launch::PhobosSetting {
+        self.native_rules
+            .as_ref()
+            .map(crate::rules::process_owner::NativeRulesProcessOwner::phobos_setting)
+            .unwrap_or(self.phobos_setting)
+    }
+
+    /// Play `setting` from the next scenario on, as a replay plays the Phobos
+    /// setting it was recorded with.
+    pub fn use_phobos_setting(&mut self, setting: crate::util::phobos_launch::PhobosSetting) {
+        if let Some(owner) = self.native_rules.as_mut() {
+            owner.use_phobos_setting(setting);
+        }
+    }
+
+    /// Restore the process's launch Phobos setting onto the active rules owner.
+    pub fn use_own_phobos_setting(&mut self) {
+        self.use_phobos_setting(self.phobos_setting);
+    }
+
     /// Offline games play the player's own switches.
     pub fn use_own_personal_rules(&mut self) {
         self.clear_room_inis();
         self.use_personal_rules(self.personal_rules.clone());
+        self.use_own_phobos_setting();
     }
 
     /// Whether every INI root the rules agreement compares
@@ -2298,5 +2321,55 @@ mod tests {
         process.original_files.unpatched = false;
         process.original_files.edited.push("ra2md.mix".to_owned());
         assert!(!process.shipped_art_differs(Some("TEMPERATE")));
+    }
+
+    #[test]
+    fn replay_phobos_setting_overrides_loaded_rules_and_restores_own_setting() {
+        use crate::map::source::test_support::TestDirectory;
+        use crate::rules::ini_parser::IniFile;
+        use crate::rules::process_owner::NativeScenarioRulesPrefix;
+        use crate::util::phobos_launch::PhobosSetting;
+
+        let dir = TestDirectory::new("replay-phobos-override");
+        dir.write("rulesmd.ini", b"[General]\nBuildSpeed=.7\n");
+        dir.write("artmd.ini", b"[Test]\n");
+
+        let mut manager = AssetManager::from_loose_root_for_test(dir.path());
+        manager.set_phobos_setting(PhobosSetting::Off);
+        let mut process = ProcessAssets::new(MediaArchiveMode::STOCK_DIGITAL, false)
+            .with_phobos_setting(PhobosSetting::Off);
+        process.initialize_sources_if_needed(&manager).unwrap();
+        assert_eq!(process.active_phobos_setting(), PhobosSetting::Off);
+
+        let load_rules = |process: &mut ProcessAssets| {
+            let owner = process.native_rules.as_mut().unwrap();
+            owner.reset_for_network_match().unwrap();
+            owner
+                .load_scenario(NativeScenarioRulesPrefix::NonCampaign(None), &IniFile::empty())
+                .unwrap()
+                .into_parts()
+                .0
+        };
+
+        let rules_off = load_rules(&mut process);
+        assert!(!rules_off.phobos());
+
+        process.use_phobos_setting(PhobosSetting::On);
+        assert_eq!(process.active_phobos_setting(), PhobosSetting::On);
+        let rules_on = load_rules(&mut process);
+        assert!(rules_on.phobos());
+        assert_ne!(
+            rules_on.simulation_config_hash(),
+            rules_off.simulation_config_hash()
+        );
+
+        process.use_own_personal_rules();
+        assert_eq!(process.active_phobos_setting(), PhobosSetting::Off);
+        let rules_restored = load_rules(&mut process);
+        assert!(!rules_restored.phobos());
+        assert_eq!(
+            rules_restored.simulation_config_hash(),
+            rules_off.simulation_config_hash()
+        );
     }
 }
