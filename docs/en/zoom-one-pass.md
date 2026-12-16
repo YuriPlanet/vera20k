@@ -198,14 +198,16 @@ Left:
 ## Status: phase 1 camera
 
 - **One zoom model.** `ViewDistanceTier`, `cycle_view_distance` and replay's
-  `apply_zoom` are gone; `camera::wheel_zoom(input, lines)` serves the live
+  `apply_zoom` are gone; `camera::wheel_zoom` serves the live
   wheel (with `MouseWheelZoom=` on, cursor over the battlefield) and replay
   alike. Each notch multiplies `zoom_target` by 2^(1/4) (four notches double
   it); trackpad pixel deltas already arrive as fractional lines (`/ 30`,
   clamped to ±3), so they zoom by the same factor per line.
 - **Motion** A critically damped spring moves in log scale. From rest it
   covers 90% of the distance in about 140 ms. Further clicks carry the
-  current velocity. A reverse click that would still leave the camera moving
+  current velocity. Each event advances the previous target to its own
+  timestamp, even when several arrive between draws. A reverse click that
+  would still leave the camera moving
   the wrong way starts from the displayed scale. Live play, replay and
   spectator catch-up use elapsed time. Exact capture polls use 16 ms steps.
   Loading a view or pinching sets the distance directly and clears momentum.

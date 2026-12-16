@@ -30,6 +30,7 @@ use crate::app::types::ScrollDir;
 use crate::map::terrain;
 use crate::ui::game_screen::GameScreen;
 use crate::ui::sidebar::SidebarChromeLayoutSpec;
+use crate::util::time::Instant;
 
 /// Read-only view of match, layout, and options state needed by camera
 /// queries, scrolling, and clamping (`Layer::Input`).
@@ -2031,7 +2032,7 @@ pub(super) struct ZoomMotion {
     target: f32,
     /// Natural log of scale per second, so doubling and halving feel alike.
     velocity: f64,
-    last_update: Option<crate::util::time::Instant>,
+    last_update: Option<Instant>,
 }
 
 impl ZoomMotion {
@@ -2079,7 +2080,7 @@ impl ZoomMotion {
         // Opposite clicks in one input batch cancel. Once moving, a reversal
         // must not keep chasing an old burst ahead of the displayed view.
         let reversing = self.velocity * f64::from(lines) < 0.0;
-        if reversing && (target - self.level()) * lines <= 0.0 {
+        if reversing && (target - self.level()) * lines < 0.0 {
             self.level() * factor
         } else {
             target
@@ -2088,10 +2089,13 @@ impl ZoomMotion {
     }
 
     fn elapsed(&mut self, clock: ZoomClock) -> f64 {
-        let now = match clock {
-            ZoomClock::Live => Some(crate::util::time::Instant::now()),
+        self.elapsed_at(match clock {
+            ZoomClock::Live => Some(Instant::now()),
             ZoomClock::ExactStep => None,
-        };
+        })
+    }
+
+    fn elapsed_at(&mut self, now: Option<Instant>) -> f64 {
         let last = std::mem::replace(&mut self.last_update, now);
         match (last, now) {
             (Some(last), Some(now)) => now.saturating_duration_since(last).as_secs_f64(),
@@ -2137,23 +2141,48 @@ impl ZoomMotion {
 /// with `[VERA] MouseWheelZoom=` on and the cursor over the battlefield;
 /// otherwise it is the sidebar strip scroll, as in gamemd. A touchscreen's
 /// pinch zooms through [`apply_touch_pinch`] instead.
-pub fn wheel_zoom(input: &mut MatchInputState, lines: f32) {
+pub fn wheel_zoom(
+    platform: &PlatformState,
+    renderer: &RendererState,
+    screen: &GameScreen,
+    (input, world): (&mut MatchInputState, CameraWorld<'_>),
+    settings: &RetailOptionsProfile,
+    lines: f32,
+) {
+    let now = Instant::now();
+    let sw = renderer.render_width(screen) as f32;
+    let sh = renderer.render_height(screen) as f32;
+    let floor = minimum_zoom(platform, input, world, settings, sw, sh);
+    wheel_zoom_at(input, lines, now, floor, |input| {
+        clamp_camera_to_playable_area(platform, renderer, input, world, settings, sw, sh);
+    });
+}
+
+fn wheel_zoom_at(
+    input: &mut MatchInputState,
+    lines: f32,
+    now: Instant,
+    minimum: f32,
+    clamp: impl FnOnce(&mut MatchInputState),
+) {
     if !lines.is_finite() || lines == 0.0 {
         return;
     }
-    let target = input.zoom_mut().wheel_target(lines);
+    // A second notch can arrive between two draws. Finish the time up to
+    // this event with the previous target and anchor before accepting it.
+    if !zoom_settled(input) {
+        let seconds = input.zoom_mut().elapsed_at(Some(now));
+        advance_zoom(input, minimum, seconds);
+        clamp(input);
+    }
+    let target = input.zoom_mut().wheel_target(lines).max(minimum);
     if (target - input.zoom_target()).abs() < 1e-6 {
         return;
     }
     let anchor = [input.cursor_x(), input.cursor_y()];
     ease_zoom_around(input, anchor, target);
-    // Start at the wheel event, never at the last idle frame. More events
-    // in the same direction must not restart the clock or lose velocity.
     if !zoom_settled(input) {
-        input
-            .zoom_mut()
-            .last_update
-            .get_or_insert_with(crate::util::time::Instant::now);
+        input.zoom_mut().last_update = Some(now);
     }
 }
 
@@ -3934,6 +3963,12 @@ mod fast_scroll_tests;
 mod camera_bounds_tests;
 
 #[cfg(test)]
+fn wheel_event(input: &mut MatchInputState, lines: f32) {
+    let now = input.zoom_mut().last_update.unwrap_or_else(Instant::now);
+    wheel_zoom_at(input, lines, now, MIN_ZOOM, |_| {});
+}
+
+#[cfg(test)]
 #[test]
 fn wheel_zoom_is_continuous_anchored_on_the_cursor_and_clamped_at_the_ends() {
     use crate::app::input::state::MatchInputState;
@@ -3942,18 +3977,18 @@ fn wheel_zoom_is_continuous_anchored_on_the_cursor_and_clamped_at_the_ends() {
     input.set_cursor_position(640.0, 100.0);
     // Four notches double the zoom; half a line (a trackpad) moves it by
     // 2^(1/8), not to a step.
-    wheel_zoom(&mut input, 4.0);
+    wheel_event(&mut input, 4.0);
     assert!((input.zoom_target() - 2.0).abs() < 1e-6);
     assert_eq!(input.zoom_level(), 1.0, "the ease is animate_zoom's");
     assert_eq!(input.zoom_anchor_screen(), [640.0, 100.0]);
     assert_eq!(input.zoom_anchor_world(), [940.0, 300.0]);
     input.set_zoom_target(1.0);
-    wheel_zoom(&mut input, -0.5);
+    wheel_event(&mut input, -0.5);
     assert!((input.zoom_target() - 0.125_f32.exp2().recip()).abs() < 1e-6);
     // The ends hold; no notch is lost to a tier.
-    wheel_zoom(&mut input, -100.0);
+    wheel_event(&mut input, -100.0);
     assert_eq!(input.zoom_target(), MIN_ZOOM);
-    wheel_zoom(&mut input, 100.0);
+    wheel_event(&mut input, 100.0);
     assert_eq!(input.zoom_target(), MAX_ZOOM);
 }
 
@@ -4246,7 +4281,7 @@ fn watcher_catch_up_slice_preserves_arrow_scroll_and_wheel_zoom() {
 
     // Wheel zoom during catch-up updates zoom_target and easing over the slice moves zoom_level.
     let initial_zoom = input.zoom_level();
-    wheel_zoom(&mut input, 2.0);
+    wheel_event(&mut input, 2.0);
     assert!(input.zoom_target() > initial_zoom);
     advance_zoom(&mut input, MIN_ZOOM, 0.200);
     assert!(
