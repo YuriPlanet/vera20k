@@ -775,3 +775,85 @@ fn phobos_combat_light_chance_draws_one_main_random_double_per_warhead_flash() {
     assert_eq!(seen, [true, true], "chance 0.5 yields both outcomes");
     assert_eq!(rng.native_state_hex(), expected.native_state_hex());
 }
+
+#[test]
+fn hunter_seeker_light_chance_draws_after_damage_follow_ups() {
+    use crate::sim::combat::TargetKind;
+    use crate::sim::world::{DamageNote, Simulation};
+
+    let rules_for = |chance: &str| {
+        RuleSet::from_ini(&IniFile::from_str(&format!(
+            "[General]\nPhobos=yes\n\
+             [CombatDamage]\nC4Warhead=HSWH\n\
+             [AircraftTypes]\n0=TEST\n[VehicleTypes]\n0=PREY\n\
+             [TEST]\nHunterSeeker=yes\nStrength=100\nSpeed=10\nPrimary=HSW\n\
+             DieSound=TESTDIE\n\
+             Locomotor={{4A582746-9839-11D1-B709-00A024DDAFD1}}\n\
+             [PREY]\nStrength=100\nSpeed=4\nDieSound=TESTDIE\n\
+             [HSW]\nDamage=200\nROF=20\nRange=5\nWarhead=HSWH\n\
+             [HSWH]\nCombatLightChance={chance}\n\
+             Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n"
+        )))
+        .unwrap()
+    };
+    let seed = 0x1234_5678;
+    let fixture = |rules: &RuleSet| {
+        let mut sim = Simulation::new();
+        let hunter = sim.spawn_object("TEST", "A", 10, 10, 0, rules).unwrap();
+        let prey = sim.spawn_object("PREY", "B", 20, 10, 0, rules).unwrap();
+        let (_, target) = sim
+            .substrate
+            .entities
+            .get_mut_with_attack_target(hunter)
+            .unwrap();
+        target.set_for_test(Some(TargetKind::Entity(prey)));
+        sim.main_rng = SimRng::new(seed);
+        sim.interner.intern("HSWH");
+        (sim, hunter, prey)
+    };
+
+    for (chance, emits) in [("1.0", true), ("0", false)] {
+        let rules = rules_for(chance);
+        assert!(rules.phobos(), "Phobos=yes opens the switch");
+        let (mut sim, hunter, _) = fixture(&rules);
+        crate::sim::hunter_seeker::ares_hunter_seeker_detonate(
+            &sim.substrate.entities,
+            &mut sim.substrate.call_follow_ups,
+            &mut sim.interner,
+            sim.map.resolved_terrain.as_ref(),
+            hunter,
+            &rules,
+        );
+        sim.apply_call_follow_ups_for_test(&rules);
+        assert_eq!(
+            sim.combat_light_requests.len(),
+            usize::from(emits),
+            "chance {chance} emit result after the damage notes"
+        );
+        let combined = sim.main_rng.native_state_hex();
+
+        let (mut control, hunter, prey) = fixture(&rules);
+        let warhead = control.interner.intern("HSWH");
+        let flags = ReceiverCallFlags {
+            ignore_defenses: true,
+            arg6: true,
+        };
+        for (victim, attacker) in [(prey, hunter), (hunter, RAD_NO_ATTACKER)] {
+            control
+                .substrate
+                .call_follow_ups
+                .damage(DamageNote::Object(EntityDamageEvent::direct_receiver(
+                    victim, 200, 0, attacker, None, warhead, flags,
+                )));
+        }
+        control.apply_call_follow_ups_for_test(&rules);
+        assert!(control.combat_light_requests.is_empty());
+        let mut expected = control.main_rng.clone();
+        expected.random_double();
+        assert_eq!(
+            combined,
+            expected.native_state_hex(),
+            "the chance {chance} flash draw follows the queued damage commits"
+        );
+    }
+}

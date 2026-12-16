@@ -186,7 +186,11 @@
 //! `Gas.MaxDriftSpeed`), the weapon firing-sequence, charge-turret and
 //! passenger keys (a WeaponType's `FireOnce.ResetSequence`,
 //! `ChargeTurret.Delays` and `KickOutPassengers`, plus `[General]`
-//! `AircraftWeapon.KickOutPassengers`). `AllowParallelAIQueues`, which
+//! `AircraftWeapon.KickOutPassengers`), and the warhead combat-light rules
+//! (`[AudioVisual] CombatLightDetailLevel`/`CombatLightDetailLevel.CheckColored`
+//! and a WarheadType's `CombatLightDetailLevel`,
+//! `CombatLightDetailLevel.CheckColored`, `CombatLightChance` and `CLIsBlack`).
+//! `AllowParallelAIQueues`, which
 //! Ares reads too, turns neither switch on.
 //! A semantic `Locomotor=` alias is a Phobos input value rather than an INI
 //! key: the shared locomotor resolver notes `[Locomotor] Alias` when it selects

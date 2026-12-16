@@ -76,7 +76,13 @@ VERA20K owners:
   admission and materialization.
 
 The chance draw is presentation-affecting only in outcome, but it consumes the
-simulation Main RNG at the emitter call site to match Phobos' placement inside
-`Flash`; presentation only reads the resulting request. `CombatLightChance`,
-`CLIsBlack`, and the detail-level keys are visual-only settings and stay out of
-the multiplayer rules digest; the Phobos switch itself remains in it.
+simulation Main RNG at the flash's place in the simulation call order
+(including the hunter-seeker `CallFollowUp::Light` point, after the queued
+damage calls), matching Phobos' placement inside `Flash`; presentation only
+reads the resulting request. `CombatLightChance`, `CLIsBlack`, the detail-level
+keys, and the two `[AudioVisual]` defaults enter the multiplayer rules digest
+while Phobos plays when their effective values differ from the constructor
+defaults: global deviations use `phobos-warhead-combat-light-globals-v1`, and
+per-warhead deviations use `phobos-warhead-combat-light-v1` (with
+`CombatLightChance` hashed as its `f64` bits). Phobos games that leave these
+keys at their defaults keep their earlier digest, and stock games keep theirs.

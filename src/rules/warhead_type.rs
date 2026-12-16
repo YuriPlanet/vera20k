@@ -1198,6 +1198,51 @@ mod tests {
     }
 
     #[test]
+    fn combat_light_keys_enter_the_rules_digest() {
+        use crate::rules::ruleset::RuleSet;
+
+        fn digest(global: &str, warhead: &str, general: &str) -> u64 {
+            let mut rules = RuleSet::from_ini(&IniFile::from_str(&format!(
+                "[General]\n{general}\n{global}[Warheads]\n0=W\n[W]\n{warhead}\n\
+                 Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n"
+            )))
+            .expect("combat light digest fixture");
+            rules.source_ini_hash = 0;
+            rules.simulation_config_hash()
+        }
+
+        let plain = digest("[AudioVisual]\n", "", "FixtureOnly=1");
+        for (label, global, warhead) in [
+            ("global detail", "CombatLightDetailLevel=2\n", ""),
+            ("global colored", "CombatLightDetailLevel.CheckColored=yes\n", ""),
+            ("warhead detail", "", "CombatLightDetailLevel=1\n"),
+            (
+                "warhead colored",
+                "",
+                "CombatLightDetailLevel.CheckColored=yes\n",
+            ),
+            ("warhead chance", "", "CombatLightChance=50%\n"),
+            ("warhead black", "", "CLIsBlack=yes\n"),
+        ] {
+            let changed = digest(
+                &format!("[AudioVisual]\n{global}"),
+                warhead,
+                "FixtureOnly=1",
+            );
+            assert_ne!(changed, plain, "{label} changes the digest");
+        }
+        assert_eq!(
+            digest(
+                "[AudioVisual]\nCombatLightDetailLevel=2\n",
+                "CombatLightChance=50%\nCLIsBlack=yes\n",
+                "Phobos=no",
+            ),
+            plain,
+            "Phobos=no keeps the stock digest"
+        );
+    }
+
+    #[test]
     fn test_parse_warhead() {
         let ini: IniFile = IniFile::from_str(
             "[AP]\nCellSpread=0.5\nPercentAtMax=0.25\nWall=yes\n\

@@ -3154,6 +3154,34 @@ if self.phobos() {
                 b"phobos-allow-damage-on-self-global-v1".hash(&mut hasher);
                 true.hash(&mut hasher);
             }
+            let combat_light_globals = (
+                self.phobos_visuals.combat_light_detail_level,
+                self.phobos_visuals.combat_light_detail_level_check_colored,
+            );
+            if combat_light_globals != (0, false) {
+                b"phobos-warhead-combat-light-globals-v1".hash(&mut hasher);
+                combat_light_globals.hash(&mut hasher);
+            }
+            let combat_light_baseline = (
+                combat_light_globals.0,
+                combat_light_globals.1,
+                1.0_f64.to_bits(),
+                false,
+            );
+            let combat_light_warheads =
+                Self::by_upper_id(self.warhead_entries().filter_map(|(name, warhead)| {
+                    let effective = (
+                        warhead.combat_light_detail_level(combat_light_globals.0),
+                        warhead.combat_light_detail_level_check_colored(combat_light_globals.1),
+                        warhead.combat_light_chance().to_bits(),
+                        warhead.cl_is_black(),
+                    );
+                    (effective != combat_light_baseline).then_some((name, effective))
+                }));
+            if !combat_light_warheads.is_empty() {
+                b"phobos-warhead-combat-light-v1".hash(&mut hasher);
+                combat_light_warheads.hash(&mut hasher);
+            }
             b"phobos-crate-rules-v2".hash(&mut hasher);
             (
                 !self.crate_rules.free_mcv_present || self.crate_rules.free_mcv,

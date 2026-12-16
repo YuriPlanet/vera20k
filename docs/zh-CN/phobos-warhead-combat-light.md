@@ -50,4 +50,4 @@ VERA20K 归属：
 - `sim/combat/world_receiver.rs`、`sim/world/trigger_explosion.rs`、`sim/superweapon/`、`sim/world/disk_laser.rs`、`sim/world/ion_blast.rs`、`sim/world/voxel_anim_effects.rs`、`sim/anim_class/bounce.rs`、`sim/crates/effects.rs`、`sim/movement/per_cell.rs`、`sim/trigger_runtime/actions.rs`、`sim/hunter_seeker.rs`：每次发出冲击光照请求前的概率闸门。
 - `app/presentation/combat_lights.rs`：Phobos 细节／颜色／黑色准入与物化。
 
-概率抽取只影响表现结果，但在模拟发出请求的位置消耗模拟 Main RNG，以匹配 Phobos 在 `Flash` 中的调用位置；表现层只读取请求结果。`CombatLightChance`、`CLIsBlack` 与细节等级键属于纯视觉设置，不进入多人规则摘要；Phobos 开关本身仍在摘要中。
+概率抽取只影响表现结果，但按闪光在模拟调用顺序中的位置消耗模拟 Main RNG（包括猎杀者 `CallFollowUp::Light` 在已排队的伤害调用之后提交的位置），以匹配 Phobos 在 `Flash` 中的调用位置；表现层只读取请求结果。`CombatLightChance`、`CLIsBlack`、细节等级键以及两个 `[AudioVisual]` 全局默认值在 Phobos 开启且有效值偏离构造默认值时会进入多人规则摘要：全局偏离使用 `phobos-warhead-combat-light-globals-v1`，按弹头的偏离使用 `phobos-warhead-combat-light-v1`（`CombatLightChance` 按其 `f64` 位模式哈希）。未设置这些键的 Phobos 对局与原版对局保留原有摘要。
