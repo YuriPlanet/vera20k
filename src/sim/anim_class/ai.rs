@@ -15,6 +15,7 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::anim_class::AnimFollowUp;
 use crate::sim::anim_class::AnimStore;
 use crate::sim::anim_class::flaming_guy::anim_flaming_guy_ai;
+use crate::sim::anim_class::kratos_damage::kratos_anim_damage_pre_update;
 use crate::sim::anim_class::lifecycle::anim_absolute_coord;
 use crate::sim::anim_class::lifecycle::destroy_anim;
 use crate::sim::anim_class::spawn::anim_cell_overlay_fields;
@@ -168,7 +169,13 @@ impl Simulation {
             rules.kratos() && rules.combat_damage.allow_anim_damage_take_over_by_kratos;
         let kratos_damage_candidate = kratos_takeover && config.kratos_anim_damage_candidate();
         if kratos_damage_candidate {
-            self.kratos_anim_damage_pre_update(id, config);
+            kratos_anim_damage_pre_update(
+                &self.substrate.entities,
+                &mut self.substrate.anims,
+                &self.session,
+                id,
+                config,
+            );
         }
 
         // Fast path for plain presentation local animations (muzzle flashes,

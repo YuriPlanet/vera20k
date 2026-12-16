@@ -116,6 +116,20 @@ fn anim_config(scene: &Scene) -> crate::rules::art_data::AnimTypeRuntimeConfig {
         .clone()
 }
 
+fn pre_update(
+    scene: &mut Scene,
+    anim: AnimId,
+    config: &crate::rules::art_data::AnimTypeRuntimeConfig,
+) {
+    super::kratos_damage::kratos_anim_damage_pre_update(
+        &scene.sim.substrate.entities,
+        &mut scene.sim.substrate.anims,
+        &scene.sim.session,
+        anim,
+        config,
+    );
+}
+
 #[test]
 fn kratos_anim_rules_and_defaults_parse() {
     let defaults = RuleSet::from_ini(&IniFile::from_str("[General]\n")).unwrap();
@@ -204,7 +218,7 @@ fn kratos_warhead_damage_waits_for_init_delay_then_restarts_after_delay() {
     );
     let config = anim_config(&scene);
     let anim = spawn_anim_at_target(&mut scene);
-    scene.sim.kratos_anim_damage_pre_update(anim, &config);
+    pre_update(&mut scene, anim, &config);
     let stored = scene.sim.anim(anim).unwrap();
     assert_eq!(
         stored.kratos_creator, None,
@@ -279,7 +293,7 @@ fn kratos_kill_by_creater_controls_creator_attribution() {
     let mut yes = scene("Damage=10\nDamage.KillByCreater=yes\n");
     let yes_config = anim_config(&yes);
     let anim = spawn_anim_at_target(&mut yes);
-    yes.sim.kratos_anim_damage_pre_update(anim, &yes_config);
+    pre_update(&mut yes, anim, &yes_config);
     let stored = yes.sim.anim(anim).unwrap();
     assert_eq!(
         stored.kratos_creator, None,
@@ -291,7 +305,7 @@ fn kratos_kill_by_creater_controls_creator_attribution() {
         .health_mut_for_test(yes.firer)
         .unwrap()
         .set_for_test(0);
-    yes.sim.kratos_anim_damage_pre_update(anim, &yes_config);
+    pre_update(&mut yes, anim, &yes_config);
     let stored = yes.sim.anim(anim).unwrap();
     assert_eq!(stored.kratos_creator, None);
     assert!(stored.kratos_creator_dead, "the dead owner sets the latch");
@@ -305,9 +319,7 @@ fn kratos_kill_by_creater_controls_creator_attribution() {
         .sim
         .substrate
         .set_anim_kratos_creator(explicit_anim, Some(explicit.firer));
-    explicit
-        .sim
-        .kratos_anim_damage_pre_update(explicit_anim, &explicit_config);
+    pre_update(&mut explicit, explicit_anim, &explicit_config);
     let stored = explicit.sim.anim(explicit_anim).unwrap();
     assert_eq!(stored.kratos_creator, Some(explicit.firer));
     assert!(!stored.kratos_creator_dead);
@@ -317,9 +329,7 @@ fn kratos_kill_by_creater_controls_creator_attribution() {
         .health_mut_for_test(explicit.firer)
         .unwrap()
         .set_for_test(0);
-    explicit
-        .sim
-        .kratos_anim_damage_pre_update(explicit_anim, &explicit_config);
+    pre_update(&mut explicit, explicit_anim, &explicit_config);
     let stored = explicit.sim.anim(explicit_anim).unwrap();
     assert_eq!(stored.kratos_creator, None, "dead creator is cleared");
     assert!(stored.kratos_creator_dead);
@@ -327,7 +337,7 @@ fn kratos_kill_by_creater_controls_creator_attribution() {
     let mut no = scene("Damage=10\nDamage.KillByCreater=no\n");
     let no_config = anim_config(&no);
     let anim = spawn_anim_at_target(&mut no);
-    no.sim.kratos_anim_damage_pre_update(anim, &no_config);
+    pre_update(&mut no, anim, &no_config);
     let stored = no.sim.anim(anim).unwrap();
     assert_eq!(
         stored.kratos_creator, None,
@@ -348,7 +358,7 @@ fn kratos_weapon_arm_uses_weapon_damage_and_restarts_delay() {
     assert_eq!(weapon.damage, 25);
     assert!(weapon.projectile.is_some());
     let anim = spawn_anim_at_target(&mut scene);
-    scene.sim.kratos_anim_damage_pre_update(anim, &config);
+    pre_update(&mut scene, anim, &config);
     let mut effects = FrameEffects::empty();
     scene.sim.kratos_anim_damage(
         anim,
@@ -459,7 +469,7 @@ fn kratos_warhead_play_anim_uses_default_anim_constructor() {
     );
     let config = anim_config(&scene);
     let anim = spawn_anim_at_target(&mut scene);
-    scene.sim.kratos_anim_damage_pre_update(anim, &config);
+    pre_update(&mut scene, anim, &config);
     let before: Vec<AnimId> = scene.sim.anims().map(|(id, _)| *id).collect();
     let mut effects = FrameEffects::empty();
     scene
