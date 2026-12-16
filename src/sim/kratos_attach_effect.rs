@@ -3196,9 +3196,20 @@ pub(crate) fn feedback(
                 terrain,
             ) > 0
         });
+    let holder_civilian = gate.houses.is_some_and(|houses| {
+        entities
+            .get(holder)
+            .map(|entity| entity.owner())
+            .is_some_and(|owner| {
+                crate::sim::world::house_type_is_civilian(interner, houses, owner, rules)
+            })
+    });
     let types = rules.kratos_attach_effect_types().types();
     for group in feedback.values() {
         if !group.activation.enabled || group.attach_effects.is_empty() {
+            continue;
+        }
+        if group.activation.deactive_when_civilian && holder_civilian {
             continue;
         }
         if !group

@@ -198,6 +198,46 @@ fn feedback_attaches_to_the_firing_holder() {
 }
 
 #[test]
+fn feedback_skips_civilian_firing_holders_when_configured() {
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[Countries]\n0=Americans\n1=Russians\n2=Civilian\n\
+         [Sides]\n0=Americans\n1=Russians\n2=Civilian\n\
+         [Americans]\nSide=Americans\n[Russians]\nSide=Russians\n[Civilian]\nSide=Civilian\n\
+         [VehicleTypes]\n0=FIRER\n\
+         [WeaponTypes]\n0=GUN\n\
+         [GUN]\nDamage=1\nRange=5\nROF=20\nWarhead=WH\n\
+         Feedback.AttachEffects=Buff\nFeedback.DeactiveWhenCivilian=yes\n\
+         [Warheads]\n0=WH\n\
+         [FIRER]\nStrength=500\nArmor=none\nSpeed=6\nPrimary=GUN\n\
+         [Buff]\nDuration=10\nStatus.FirepowerMultiplier=2\n",
+    ))
+    .expect("rules");
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x5A_AA_20);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let name = sim.intern("Neutral");
+    let country = sim.intern("Civilian");
+    sim.houses
+        .register(crate::sim::house_state::HouseState::new(
+            name,
+            2,
+            Some(country),
+            false,
+            0,
+            10,
+        ));
+    let firer = sim
+        .spawn_object("FIRER", "Neutral", 20, 20, 0, &rules)
+        .expect("firer");
+    sim.kratos_ae_feedback(firer, "GUN", &rules);
+    assert_eq!(
+        ae_count(&sim, firer),
+        0,
+        "Feedback.DeactiveWhenCivilian skips a Civilian-side holder"
+    );
+}
+
+#[test]
 fn techno_type_attach_list_seeds_once_and_ticks_duration_and_next() {
     let rules = RuleSet::from_ini(&IniFile::from_str(
         "[Countries]\n0=Americans\n1=Russians\n\

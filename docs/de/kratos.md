@@ -296,7 +296,7 @@ für Luftfahrzeuge und filtert Kandidaten über `SelectWeapon` + Warhead-Rüstun
 Receiver), `DamageSelf`/`BlackHole`-`Powered`/`DeactiveWhenCivilian`-Gates (`BlackHole` erhöht
 den Cooldown vor der Zivilistenprüfung wie im Upstream), Basis-`Dynamic`/`DynamicFromSource`,
 das für `GiftBox`/`Host` sowohl die Basis- als auch die Eliteliste füllt (`EliteTypes` wird
-überschrieben), und `FireSuper` (löst nach einem erfolgreichen Schuss konfigurierte Superwaffen
+überschrieben), `Feedback`-`DeactiveWhenCivilian`-Filter für Schützen der Zivilistenseite, und `FireSuper` (löst nach einem erfolgreichen Schuss konfigurierte Superwaffen
 über Basis- oder Elite-`WeaponIndex`, `Reload`, `ToTarget`, Elite-`EliteTypes`/`EliteChances`/`EliteRealLaunch`,
 `Chances`, `RealLaunch`, `TriggeredTimes` und Zivilisten-Gate aus; bei nicht-`RealLaunch`
 wird vor dem Stock-`Launch` zwangsweise aufgeladen), `AutoWeapon` (bei gesetztem `WeaponIndex`

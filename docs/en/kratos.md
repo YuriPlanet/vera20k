@@ -450,7 +450,7 @@ facing, `IsOnWorld` fixes it to the world axes, and `IsOnTurret` adds the art
 `DamageSelf`/`BlackHole` `Powered`/`DeactiveWhenCivilian` gates (`BlackHole` advances its
 cooldown before the civilian check, as upstream does), base `Dynamic`/`DynamicFromSource`
 filling both base and elite gift lists for `GiftBox`/`Host` (overriding `EliteTypes`),
-and `FireSuper` (after a successful shot triggers configured SuperWeapons with base or elite
+`Feedback` `DeactiveWhenCivilian` filtering of Civilian-side shooters, and `FireSuper` (after a successful shot triggers configured SuperWeapons with base or elite
 `WeaponIndex`, `Reload`, `ToTarget`, elite `EliteTypes`/`EliteChances`/`EliteRealLaunch`,
 `Chances`, `RealLaunch`, `TriggeredTimes` and civilian gating; a
 non-`RealLaunch` charge is forced charged before the stock `Launch` consumes it),
