@@ -794,6 +794,17 @@ impl NativeRulesProcessOwner {
         &self.sources.personal_rules
     }
 
+    /// VERA: play the Phobos setting `setting` from the next scenario on, as
+    /// a replay plays the setting it was recorded with.
+    pub fn use_phobos_setting(&mut self, setting: crate::util::phobos_launch::PhobosSetting) {
+        self.sources.phobos_setting = setting;
+    }
+
+    /// Effective Phobos setting at the admitted scenario root.
+    pub fn phobos_setting(&self) -> crate::util::phobos_launch::PhobosSetting {
+        self.sources.phobos_setting
+    }
+
     /// The skirmish Game Options' Terrain Deformation box, read by the next scenario.
     pub fn set_terrain_deformation(&mut self, on: bool) {
         self.sources.personal_rules.set_terrain_deformation(on);

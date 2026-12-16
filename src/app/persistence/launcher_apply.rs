@@ -123,6 +123,9 @@ pub(crate) fn dispatch_launcher_preview_event(
                 .set_selected_copilot(settings.copilot().to_owned());
         }
         E::SetWindowSizeRequested => platform.restore_launch_window(),
+        // Profile changes need the complete dialog, including pending slider edits.
+        // The launcher driver commits them before changing the active profile.
+        E::ProfileSelected(_) => {}
         // The in-game menu opens these dialogs, and starts the layout edit
         // mode, itself (`app::input::pause_menu`).
         E::InGameKeyboardRequested | E::InGameSoundRequested | E::EditLayoutRequested => {}
@@ -253,22 +256,6 @@ fn apply_box(
         C::ExperimentalMaster | C::PerFactoryQueues => {
             process_assets.set_per_factory_queues(settings.effective_per_factory_queues());
         }
-        // Persist `[VERA] MenuLevel=` right away so quitting or returning to
-        // Skirmish keeps the player's Simple/Full toggle immediately.
-        C::ShowAllVeraOptions => {
-            crate::app::persistence::options::persist_options_profile(config, settings);
-            crate::app::persistence::play_profiles::refresh_skirmish_profile_choices(
-                config.game_config().map(|cfg| cfg.paths.settings_dir()),
-                config.active_mod_profile(),
-                &mut frontend.skirmish_shell_state,
-                settings,
-            );
-            crate::app::shell_skirmish::refresh_skirmish_copilots(
-                config,
-                &mut frontend.skirmish_shell_state,
-                settings,
-            );
-        }
         _ => {}
     }
 }
@@ -335,9 +322,6 @@ fn apply_launcher_parent(
         }
     }
     let presentation = &mut match_state.match_presentation;
-    if let Some(difficulty) = moved(opened.map(|o| o.difficulty), packed.difficulty) {
-        settings.choose_difficulty(difficulty);
-    }
     if let Some(lines) = moved(
         opened.map(|o| o.unit_action_lines),
         packed.unit_action_lines,
@@ -374,6 +358,92 @@ fn apply_launcher_parent(
     if let Some(volume) = moved(opened.map(|o| o.voice_volume), packed.voice_volume) {
         set_volume(audio, settings, AudioVolume::Voice, volume);
     }
+}
+
+/// Accept edits on the current profile, then rebuild the Options page in place.
+pub(crate) fn switch_play_profile(
+    platform: &mut PlatformState,
+    config: &crate::app::config::Config,
+    renderer: &mut RendererState,
+    shell_art: &mut ShellArt,
+    frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &mut ShellLayout,
+    match_state: &mut MatchState,
+    process_assets: &mut ProcessAssets,
+    strings: &Strings,
+    audio: &mut AppAudioRuntime,
+    settings: &mut RetailOptionsProfile,
+    packed: LauncherOptionsPacked,
+    id: &str,
+) {
+    // Comparing against the displayed positions keeps unedited preferences
+    // such as medium detail or an intermediate volume at their saved values.
+    let opened = crate::app::persistence::options::launcher::launcher_values_from_profile(settings);
+    apply_launcher_parent(
+        platform,
+        match_state,
+        audio,
+        settings,
+        packed,
+        Some(opened.pack()),
+    );
+    if let Some(cfg) = config.game_config() {
+        crate::app::persistence::play_profiles::sync_options_edits_into_active_profile_mut(
+            cfg.paths.settings_dir(),
+            config.active_mod_profile(),
+            settings,
+        );
+    }
+    // The player may have gone straight to Options without visiting Skirmish.
+    if let Some(saved) = frontend
+        .multiplayer_shell_runtime
+        .effective_skirmish_session()
+    {
+        frontend.skirmish_shell_state.set_session(saved);
+    }
+    let result = crate::app::shell_play_profiles::switch_profile_by_id(
+        platform,
+        config,
+        renderer,
+        shell_art,
+        shell_layout,
+        &mut frontend.skirmish_shell_state,
+        &mut frontend.multiplayer_shell_runtime,
+        &mut match_state.match_presentation,
+        &frontend.play_profiles,
+        dialogs,
+        process_assets,
+        settings,
+        id,
+    );
+    crate::app::shell_main_menu::open_launcher_options_dialog(
+        platform,
+        config,
+        renderer,
+        shell_art,
+        &mut frontend.chrome,
+        &mut frontend.main_menu,
+        dialogs,
+        process_assets,
+        strings,
+        audio,
+        settings,
+    );
+    if let Err(message) = result {
+        crate::app::shell_main_menu::open_shell_notice(
+            &platform.window,
+            renderer,
+            shell_art,
+            &mut frontend.main_menu,
+            dialogs,
+            process_assets,
+            strings,
+            settings,
+            message,
+        );
+    }
+    platform.window.request_redraw();
 }
 
 /// Consume one completed parent pass: Pack -> Apply -> physical dialog drop ->

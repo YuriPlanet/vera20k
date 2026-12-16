@@ -150,6 +150,7 @@ pub(super) fn plan_clock_resolved(
     config: &crate::rules::art_data::AnimTypeRuntimeConfig,
     is_drop_zone: bool,
     ares: bool,
+    kratos_takeover: bool,
     binary_frame: u32,
     has_overlay_registry: bool,
 ) -> AnimPlan {
@@ -158,6 +159,7 @@ pub(super) fn plan_clock_resolved(
         config,
         is_drop_zone,
         ares,
+        kratos_takeover,
         binary_frame,
         has_overlay_registry,
         || false,
@@ -213,11 +215,14 @@ fn classify_clock(
     };
     let config = rules.art().anim_config(config_handle);
     let is_drop_zone = interner.is_drop_zone_anim(config_handle, rules);
+    let kratos_takeover =
+        rules.kratos() && rules.combat_damage.allow_anim_damage_take_over_by_kratos;
     classify_clock_resolved(
         anim,
         config,
         is_drop_zone,
         rules.ares(),
+        kratos_takeover,
         binary_frame,
         has_overlay_registry,
         pending_delete,
@@ -229,11 +234,13 @@ fn classify_clock_resolved(
     config: &crate::rules::art_data::AnimTypeRuntimeConfig,
     is_drop_zone: bool,
     ares: bool,
+    kratos_takeover: bool,
     binary_frame: u32,
     has_overlay_registry: bool,
     pending_delete: impl FnOnce() -> bool,
 ) -> Clock {
-    if config.is_flaming_guy
+    if (kratos_takeover && config.kratos_anim_damage_candidate())
+        || config.is_flaming_guy
         || (ares && !config.alpha_image.is_empty())
         || (config.hide_if_no_ore && has_overlay_registry)
         || config.make_infantry != -1

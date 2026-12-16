@@ -307,7 +307,7 @@ impl AbortReturnInput {
                         use crate::ui::main_menu_dialogs::options::{Category, LauncherButton};
                         host.owners_mut()
                             .settings
-                            .set_menu_level(crate::util::play_profiles::MenuLevel::Full);
+                            .set_active_profile_id(crate::util::play_profiles::ADVANCED_PROFILE_ID);
                         let rect = layout
                             .button(PauseMenuButton::GameControls)
                             .context("missing Game Controls")?;

@@ -76,6 +76,32 @@ fn skirmish_in_game_menu_checkpoints_round_trip_with_the_game_budget() {
 }
 
 #[test]
+fn menu_capture_defaults_to_basic_and_accepts_one_advanced_profile_flag() {
+    for name in [
+        "options-0xd5-steady",
+        "skirmish-0x102-steady",
+        "play-profiles-steady",
+        "play-profiles-picker",
+    ] {
+        assert_eq!(ShellCaptureCheckpoint::parse(name).unwrap().as_str(), name);
+        let mut values = valid_args(&new_output_path("play-profile"));
+        values[1] = name.into();
+        for (i, n) in [(3, "1024"), (5, "768"), (7, "512"), (9, "384")] {
+            values[i] = n.into();
+        }
+        for advanced in [false, true] {
+            let AppLaunchMode::ShellCapture(request) = parse_launch_args(values.clone()).unwrap()
+            else {
+                panic!("expected capture");
+            };
+            assert_eq!(request.advanced_profile, advanced);
+            values.push("--advanced-profile".into());
+        }
+        assert!(parse_launch_args(values).is_err());
+    }
+}
+
+#[test]
 fn options_hover_checkpoints_round_trip_their_names() {
     for (name, ..) in OPTIONS_0XD5_HOVER_CHECKPOINTS {
         let checkpoint = ShellCaptureCheckpoint::parse(name).expect("hover checkpoint");
@@ -92,14 +118,14 @@ fn options_hover_checkpoints_round_trip_their_names() {
     // Each point rests on the control its name gives.
     use crate::ui::main_menu_dialogs::options::shell::LauncherOptionsLayout;
     use crate::ui::main_menu_dialogs::options::{LauncherCheckboxId, LauncherTrackbarId};
-    let [difficulty, tooltips, music] = OPTIONS_0XD5_HOVER_CHECKPOINTS
+    let [scroll, tooltips, music] = OPTIONS_0XD5_HOVER_CHECKPOINTS
         .map(|(_, category, (x, y))| (LauncherOptionsLayout::new(800, 600, category), x, y));
     let slider = |(layout, x, y): &(LauncherOptionsLayout, i32, i32), id| {
         layout
             .trackbar_rect(id)
             .is_some_and(|rect| rect.contains(*x, *y))
     };
-    assert!(slider(&difficulty, LauncherTrackbarId::Difficulty));
+    assert!(slider(&scroll, LauncherTrackbarId::Scroll));
     assert!(slider(&music, LauncherTrackbarId::Score));
     let (layout, x, y) = &tooltips;
     assert!(

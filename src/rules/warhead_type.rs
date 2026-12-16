@@ -508,7 +508,7 @@ pub struct WarheadType {
     pub affects_invoker_only: bool,
     pub affects_invoker_only_reverse: bool,
     pub affects_invoker_only_ignore_invoker_state: Option<bool>,
-    /// Phobos `EffectsRequireVerses` (`Body.cpp:501`, default true): the
+    /// Phobos `EffectsRequireVerses` (`Body.cpp:522`, default true): the
     /// per-target pass skips a target whose armor this warhead's Verses zero.
     pub effects_require_verses: bool,
     /// Phobos `ApplyPerTargetEffectsOnDetonate` (`Body.cpp:442`,
@@ -889,7 +889,9 @@ impl WarheadType {
                 .is_present("AffectsOwner")
                 .then(|| section.read_bool("AffectsOwner", false)),
             affects_enemies: section.read_bool("AffectsEnemies", true),
-            affects_neutral: section.read_bool("AffectsNeutral", true),
+            affects_neutral: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_bool("AffectsNeutral", true)
+            }),
             psychic_damage: section.read_bool("PsychicDamage", false),
             // Conventional, Sparky, AnimList and EMEffect keep constructor
             // defaults here: the ordered Rules processor owns those reads
@@ -2148,5 +2150,128 @@ mod tests {
             off_custom.simulation_config_hash(),
             off_plain.simulation_config_hash()
         );
+    }
+
+    /// Phobos `WarheadTypeExt::LoadFromINIFile` defaults (`Body.h:506..526`)
+    /// and `Valueable<AffectedVeterancy>` whole-token failure.
+    #[test]
+    fn phobos_trigger_keys_read_defaults_and_reject_unknown_veterancy() {
+        let ini = IniFile::from_str(
+            "[Default]\nFixtureOnly=1\n\
+             [Set]\nAffectsNeutral=no\nAffectsBelowPercent=0.5\n\
+             AffectsAbovePercent=0.25\nAffectsVeterancy=elite,rookie\n\
+             EffectsRequireVerses=no\n\
+             [BadRank]\nAffectsVeterancy=rookie,typo\n",
+        );
+        let default = WarheadType::from_ini_section("Default", ini.section("Default").unwrap());
+        assert!(default.affects_neutral);
+        assert!(default.effects_require_verses);
+        assert_eq!(default.affects_below_percent, 1.0);
+        assert_eq!(default.affects_above_percent, 0.0);
+        assert_eq!(
+            default.affects_veterancy,
+            crate::rules::phobos_airburst::AffectedVeterancy::ALL
+        );
+        assert!(!default.health_check());
+        assert!(!default.veterancy_check());
+
+        let set = WarheadType::from_ini_section("Set", ini.section("Set").unwrap());
+        assert!(!set.affects_neutral);
+        assert!(!set.effects_require_verses);
+        assert_eq!(set.affects_below_percent, 0.5);
+        assert_eq!(set.affects_above_percent, 0.25);
+        assert!(set.health_check());
+        assert!(set.veterancy_check());
+        assert_eq!(
+            set.affects_veterancy.bits(),
+            crate::rules::phobos_airburst::AffectedVeterancy::ELITE.bits()
+                | crate::rules::phobos_airburst::AffectedVeterancy::ROOKIE.bits()
+        );
+
+        let bad = WarheadType::from_ini_section("BadRank", ini.section("BadRank").unwrap());
+        assert_eq!(
+            bad.affects_veterancy,
+            crate::rules::phobos_airburst::AffectedVeterancy::ALL,
+            "one unknown token abandons the whole value"
+        );
+    }
+
+    #[test]
+    fn phobos_trigger_singular_affect_keys_are_ignored() {
+        let ini =
+            IniFile::from_str("[Singular]\nAffectBelowPercent=0.5\nAffectAbovePercent=0.25\n");
+        let wh = WarheadType::from_ini_section("Singular", ini.section("Singular").unwrap());
+        assert_eq!(wh.affects_below_percent, 1.0);
+        assert_eq!(wh.affects_above_percent, 0.0);
+        assert!(!wh.health_check());
+    }
+
+    #[test]
+    fn phobos_trigger_percent_values_parse_with_percent_scale() {
+        let ini =
+            IniFile::from_str("[Percent]\nAffectsBelowPercent=50%\nAffectsAbovePercent=25%\n");
+        let wh = WarheadType::from_ini_section("Percent", ini.section("Percent").unwrap());
+        assert_eq!(wh.affects_below_percent, 0.5);
+        assert_eq!(wh.affects_above_percent, 0.25);
+        assert!(wh.health_check());
+    }
+
+    #[test]
+    fn phobos_trigger_keys_retain_previous_layer_values() {
+        use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
+        use crate::rules::ruleset::RuleSet;
+
+        let mut layers = RulesLayerStack::new(IniFile::from_str(
+            "[Warheads]\n0=W\n[W]\n\
+             AffectsBelowPercent=0.5\nAffectsAbovePercent=0.25\n\
+             AffectsVeterancy=veteran\nAffectsNeutral=no\nEffectsRequireVerses=no\n",
+        ));
+        layers.push(
+            RulesLayerKind::Scenario,
+            IniFile::from_str(
+                "[W]\nAffectsBelowPercent=junk\nAffectsAbovePercent=junk\n\
+                 AffectsVeterancy=veteran,typo\nAffectsNeutral=junk\n\
+                 EffectsRequireVerses=junk\n",
+            ),
+        );
+        let rules = RuleSet::from_rules_layers(&layers).expect("layered trigger fixture");
+        let wh = rules.warhead("W").expect("warhead");
+        assert_eq!(wh.affects_below_percent, 0.5);
+        assert_eq!(wh.affects_above_percent, 0.25);
+        assert_eq!(
+            wh.affects_veterancy,
+            crate::rules::phobos_airburst::AffectedVeterancy::VETERAN
+        );
+        assert!(!wh.affects_neutral);
+        assert!(!wh.effects_require_verses);
+    }
+
+    /// Each trigger-condition key is a Phobos key: Auto mode selects the
+    /// extension from any one alone, and a master `Phobos=no` still keeps it off.
+    #[test]
+    fn trigger_conditions_are_phobos_switch_inputs() {
+        use crate::rules::ruleset::RuleSet;
+
+        fn rules(general: &str, warhead: &str) -> RuleSet {
+            RuleSet::from_ini(&IniFile::from_str(&format!(
+                "[General]\n{general}\n[Warheads]\n0=W\n[W]\n{warhead}\n"
+            )))
+            .expect("trigger warhead fixture")
+        }
+
+        for warhead in [
+            "AffectsBelowPercent=0.5\n",
+            "AffectsAbovePercent=0.1\n",
+            "AffectsVeterancy=rookie\n",
+            "AffectsNeutral=no\n",
+            "EffectsRequireVerses=no\n",
+        ] {
+            let neutral = rules("FixtureOnly=1", warhead);
+            assert!(neutral.phobos(), "{warhead} selects Phobos in Auto");
+            let off = rules("Phobos=no", warhead);
+            assert!(!off.phobos(), "{warhead} respects Phobos=no");
+        }
+        let neutral = rules("FixtureOnly=1", "AffectsNeutral=no\n");
+        assert!(!neutral.warhead("W").unwrap().affects_neutral);
     }
 }

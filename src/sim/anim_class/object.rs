@@ -138,6 +138,17 @@ pub struct AnimObject {
     /// form adds the same constant back on every read.
     #[serde(default)]
     pub(super) owner_terrain: Option<u64>,
+    /// Kratos `AnimStatus`: the anim damage cooldown timer
+    /// (`_damageDelayTimer`) and whether its one-time initial start happened.
+    #[serde(default)]
+    pub(super) kratos_damage_timer: CdTimer,
+    #[serde(default)]
+    pub(super) kratos_damage_timer_started: bool,
+    /// Kratos `AnimStatus::pCreater` and `_createrIsDeadth`.
+    #[serde(default)]
+    pub(super) kratos_creator: Option<u64>,
+    #[serde(default)]
+    pub(super) kratos_creator_dead: bool,
     /// VERA-only: `Some` for a presentation anim
     /// ([`AnimConstructorInput::Presentation`]), holding the layer it draws in
     /// while revealed, where an ordinary anim would hold a Display slot. A
@@ -560,6 +571,10 @@ impl AnimObject {
             owner_house: None,
             attached_bullet: None,
             owner_terrain: None,
+            kratos_damage_timer: CdTimer::default(),
+            kratos_damage_timer_started: false,
+            kratos_creator: None,
+            kratos_creator_dead: false,
             presentation: None,
             presentation_order: 0,
             owner_dead_on_attach: false,
@@ -667,6 +682,16 @@ impl AnimObject {
             b"anim-owner-house-bullet-v1".hash(hasher);
             self.owner_house.hash(hasher);
             self.attached_bullet.hash(hasher);
+        }
+        if self.kratos_damage_timer_started
+            || self.kratos_creator.is_some()
+            || self.kratos_creator_dead
+        {
+            b"kratos-anim-damage-state-v1".hash(hasher);
+            self.kratos_damage_timer.hash(hasher);
+            self.kratos_damage_timer_started.hash(hasher);
+            self.kratos_creator.hash(hasher);
+            self.kratos_creator_dead.hash(hasher);
         }
         if self.invoker.is_some() || self.invoker_house.is_some() {
             b"anim-invoker-v1".hash(hasher);

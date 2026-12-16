@@ -219,6 +219,7 @@ impl ReplayLaunch {
 
 pub(crate) struct LoadingRequest {
     recorded_room_rules: Option<crate::rules::room_inis::RecordedRoomRules>,
+    recorded_phobos_setting: Option<crate::util::phobos_launch::PhobosSetting>,
     startup: LoadingStartup,
     /// Accepted setup start staging is small, provenance-bearing gameplay
     /// input. It is never reconstructed from the presentation preview.
@@ -277,6 +278,7 @@ impl LoadingRequest {
             the_team_enabled: false,
             supplied_tiberium: Some(startup.tiberium_flags()),
             recorded_room_rules: startup.room_inis.clone(),
+            recorded_phobos_setting: startup.phobos_setting(),
         })
     }
 
@@ -289,6 +291,7 @@ impl LoadingRequest {
             the_team_enabled: false,
             supplied_tiberium: None,
             recorded_room_rules: None,
+            recorded_phobos_setting: None,
         }
     }
 
@@ -305,6 +308,7 @@ impl LoadingRequest {
             the_team_enabled: false,
             supplied_tiberium: None,
             recorded_room_rules: None,
+            recorded_phobos_setting: None,
         }
     }
 
@@ -317,6 +321,7 @@ impl LoadingRequest {
             the_team_enabled: false,
             supplied_tiberium: None,
             recorded_room_rules: None,
+            recorded_phobos_setting: None,
         }
     }
 
@@ -335,6 +340,7 @@ impl LoadingRequest {
             the_team_enabled: false,
             supplied_tiberium: None,
             recorded_room_rules: None,
+            recorded_phobos_setting: None,
         }
     }
 
@@ -350,6 +356,7 @@ impl LoadingRequest {
             the_team_enabled: false,
             supplied_tiberium: None,
             recorded_room_rules: None,
+            recorded_phobos_setting: None,
         }
     }
 
@@ -1271,6 +1278,10 @@ pub(crate) fn begin_loading(state: &mut AppState, request: LoadingRequest) {
         &state.match_state.session,
         request.startup(),
     );
+    match request.recorded_phobos_setting {
+        Some(setting) => state.process_assets.use_phobos_setting(setting),
+        None => state.process_assets.use_own_phobos_setting(),
+    }
     let mut request = request.with_skirmish_colors(
         crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(
@@ -2359,21 +2370,25 @@ fn ensure_session_job_asset_manager(
                 .expect("asset setup stores manager"),
         )
         .map_err(anyhow::Error::msg)?;
-    if let LoadingStage::Selected(request) = &mut session.stage
-        && let Some(recorded) = &request.recorded_room_rules
-    {
-        let manager = session
-            .job
-            .asset_manager
-            .as_mut()
-            .expect("loading owns the manager");
-        process_assets.restore_replay_inis(manager, recorded)?;
-        if let LoadingStartup::Replay { launch, .. } = request.startup() {
-            process_assets.use_personal_rules(launch.personal_rules().cloned().unwrap_or_default());
-        } else {
-            process_assets.use_personal_rules(Default::default());
+    if let LoadingStage::Selected(request) = &mut session.stage {
+        if let Some(recorded) = &request.recorded_room_rules {
+            let manager = session
+                .job
+                .asset_manager
+                .as_mut()
+                .expect("loading owns the manager");
+            process_assets.restore_replay_inis(manager, recorded)?;
+            if let LoadingStartup::Replay { launch, .. } = request.startup() {
+                process_assets
+                    .use_personal_rules(launch.personal_rules().cloned().unwrap_or_default());
+            } else {
+                process_assets.use_personal_rules(Default::default());
+            }
+            request.recorded_room_rules = None;
         }
-        request.recorded_room_rules = None;
+        if let Some(setting) = request.recorded_phobos_setting {
+            process_assets.use_phobos_setting(setting);
+        }
     }
     Ok(())
 }
@@ -3472,6 +3487,12 @@ fn fail_loading_with(
 ) {
     log::warn!("Could not load map: {err:#}");
     let campaign_room = state.match_state.session.campaign_room().is_some();
+    let is_replay_load = state.loading.attempt().is_some_and(|loading| {
+        matches!(
+            loading.stage.startup(),
+            LoadingStartup::Replay { .. } | LoadingStartup::AuthoredCampaignReplay { .. }
+        )
+    });
     let campaign_replay = state.loading.attempt().is_some_and(|loading| {
         matches!(
             loading.stage.startup(),
@@ -3507,6 +3528,9 @@ fn fail_loading_with(
             );
         }
         return;
+    }
+    if is_replay_load {
+        state.process_assets.use_own_personal_rules();
     }
     if state.external_launch.is_external() {
         state

@@ -460,8 +460,8 @@ pub(crate) fn admit_explosion_effect(
             );
             ExplosionAdmission::default()
         }
-        None => ExplosionAdmission {
-            anim: spawn_combat_explosion_anim_with_z_adjust(
+        None => {
+            let anim = spawn_combat_explosion_anim_with_z_adjust(
                 object_placement_scope_depth,
                 substrate,
                 interner,
@@ -495,8 +495,12 @@ pub(crate) fn admit_explosion_effect(
                 fx.owner_house,
                 // The impact packet keeps no hold on its anim.
                 false,
-            ),
-        },
+            );
+            if let (Some(id), Some(creator)) = (anim, fx.kratos_creator) {
+                substrate.set_anim_kratos_creator(id, Some(creator));
+            }
+            ExplosionAdmission { anim }
+        }
     }
 }
 
@@ -527,6 +531,11 @@ pub(crate) struct ExplosionAdmissionContext<'a> {
     pub dirty_cells: &'a mut DirtyCells,
     pub alpha_shapes: &'a mut AlphaShapes,
     pub rules: &'a RuleSet,
+    /// Kratos `SetAnimOwner(pAnim, pBullet)`: the bullet's retained source
+    /// house for the animation this detonation constructs.
+    pub kratos_owner_house: Option<InternedId>,
+    /// Kratos `SetAnimCreater(pAnim, pBullet)`: the living firing Techno.
+    pub kratos_creator: Option<u64>,
 }
 
 impl ExplosionAdmissionContext<'_> {

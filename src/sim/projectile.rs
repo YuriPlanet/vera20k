@@ -982,6 +982,12 @@ pub struct ProjectilePayload {
     /// [`crate::sim::projectile::Projectile::phobos_firer_house`].
     #[serde(default)]
     source_house: Option<InternedId>,
+    /// Kratos `SetSourceHouse(pBullet, pAnim->Owner)` writes even a null
+    /// owner house; this transient flag keeps that explicit null distinct
+    /// from an unset payload field. Not serialized: only the intra-tick
+    /// anim weapon detonation uses it.
+    #[serde(skip)]
+    kratos_source_house_explicit: bool,
     /// `BulletClass+0x150`, 1/256 units: `BulletClass::Construct` writes
     /// [`Self::UNSCALED`] (`0x00466546`) and only a Prism master's supported
     /// shot writes another value (`BuildingClass::ProcessDelayedFire`,
@@ -1024,6 +1030,7 @@ impl ProjectilePayload {
             damage_multiplier: Self::UNSCALED,
             firepower_multiplier: crate::util::native_x87::NativeF64Bits::ONE,
             source_house: None,
+            kratos_source_house_explicit: false,
             ares_range: None,
         }
     }
@@ -1103,6 +1110,18 @@ impl ProjectilePayload {
     pub fn with_source_house(mut self, house: Option<InternedId>) -> Self {
         self.source_house = house;
         self
+    }
+
+    /// Kratos `SetSourceHouse` overrides the bullet status's source house,
+    /// including a null house.
+    pub(crate) fn with_kratos_source_house(mut self, house: Option<InternedId>) -> Self {
+        self.source_house = house;
+        self.kratos_source_house_explicit = true;
+        self
+    }
+
+    pub(crate) fn kratos_source_house_explicit(&self) -> bool {
+        self.kratos_source_house_explicit
     }
 
     /// `BulletClass::DetonateAtCoord @ 0x004690B0` hands

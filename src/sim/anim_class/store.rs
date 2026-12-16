@@ -365,6 +365,8 @@ impl AnimStore {
         use super::parallel_anim::{AnimPlan, plan_clock_resolved};
 
         let ares = rules.ares();
+        let kratos_takeover =
+            rules.kratos() && rules.combat_damage.allow_anim_damage_take_over_by_kratos;
         // Small populations cost less than a worker wakeup.
         if self.local.len() < 128 {
             let mut callbacks = Vec::new();
@@ -401,6 +403,7 @@ impl AnimStore {
                     config,
                     is_drop_zone,
                     ares,
+                    kratos_takeover,
                     binary_frame,
                     has_overlay_registry,
                 );
@@ -451,6 +454,7 @@ impl AnimStore {
                     config,
                     is_drop_zone,
                     ares,
+                    kratos_takeover,
                     binary_frame,
                     has_overlay_registry,
                 );

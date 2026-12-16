@@ -312,3 +312,60 @@ fn phobos_typed_warhead_debris_uses_limit_and_minimums_and_count_dispatch() {
     assert!(anim_names(&sim).is_empty());
     assert!(!sim.voxel_anims().is_empty());
 }
+
+#[test]
+fn kratos_warhead_debris_handles_the_stock_bullet_path_when_phobos_is_off() {
+    let rules = make_rules(
+        false,
+        "Kratos=yes",
+        "MinDebris=3\nMaxDebris=4\nDebrisTypes=CHUNK,CHUNK2\n\
+         DebrisMaximums=1,1\nDebrisAnims=A\n",
+    );
+    assert!(rules.kratos());
+    assert!(!rules.phobos());
+    let mut sim = arena(&rules, 0x7E5);
+    detonate(&mut sim, &rules, "W", Some("Americans"));
+
+    let mut counts = [0usize; 2];
+    for (_, piece) in sim.voxel_anims().iter() {
+        counts[piece.type_id().0 as usize] += 1;
+    }
+    assert_eq!(counts, [1, 1]);
+    assert_eq!(
+        anim_names(&sim),
+        vec!["OLD".to_owned()],
+        "Kratos fills the remaining budget from MetallicDebris"
+    );
+    let americans = sim.interner.intern("Americans");
+    let anim = sim.anims().next().expect("metallic remainder anim").1;
+    assert_eq!(anim.owner_house(), Some(americans));
+    assert!(
+        sim.voxel_anims()
+            .iter()
+            .all(|(_, piece)| piece.owner_house() == Some(americans))
+    );
+}
+
+#[test]
+fn phobos_keeps_the_bullet_debris_path_when_kratos_is_also_enabled() {
+    let rules = make_rules(
+        true,
+        "Kratos=yes",
+        "MinDebris=4\nMaxDebris=4\nDebrisTypes=CHUNK,CHUNK2\n\
+         DebrisMaximums=1,1\nDebrisMinimums=1\nDebrisAnims=A\n",
+    );
+    assert!(rules.phobos());
+    assert!(rules.kratos());
+    let mut sim = arena(&rules, 0x7E6);
+    detonate(&mut sim, &rules, "W", Some("Americans"));
+
+    let mut counts = [0usize; 2];
+    for (_, piece) in sim.voxel_anims().iter() {
+        counts[piece.type_id().0 as usize] += 1;
+    }
+    assert_eq!(counts, [1, 1]);
+    assert!(
+        anim_names(&sim).is_empty(),
+        "Phobos' 0x469D1A hook skips Kratos' 0x469D5C bullet debris hook"
+    );
+}
