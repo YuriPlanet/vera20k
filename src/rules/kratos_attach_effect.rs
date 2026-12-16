@@ -3595,7 +3595,7 @@ impl KratosAeAttackBeacon {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct KratosAeFireSuper {
     pub activation: KratosAeActivation,
     pub enabled: bool,
@@ -3610,17 +3610,38 @@ pub struct KratosAeFireSuper {
     pub reload: i32,
 }
 
+impl Default for KratosAeFireSuper {
+    fn default() -> Self {
+        Self {
+            activation: KratosAeActivation::default(),
+            enabled: false,
+            types: Vec::new(),
+            chances: Vec::new(),
+            init_delay: 0,
+            delay: 0,
+            launch_count: 1,
+            real_launch: false,
+            weapon_index: -1,
+            to_target: true,
+            reload: -1,
+        }
+    }
+}
+
 impl KratosAeFireSuper {
     fn read(&self, section: &IniSection) -> Self {
         let title = "FireSuperWeapon.";
-        let activation = KratosAeActivation::read(section, title, &self.activation);
+        let mut activation = KratosAeActivation::read(section, title, &self.activation);
         let types = section
             .read_list(&format!("{title}Types"), LIST_CAP)
             .or_else(|| section.read_list("FireSuper.Types", LIST_CAP))
             .map(|tokens| tokens.into_iter().map(str::to_owned).collect())
             .unwrap_or_else(|| self.types.clone());
+        let enabled = !types.is_empty();
+        // `FireSuperData::Read` sets the module flag from `Supers` itself.
+        activation.enabled = enabled;
         Self {
-            enabled: !types.is_empty(),
+            enabled,
             activation,
             types,
             chances: read_chance_list(section, &format!("{title}Chances"), &self.chances),

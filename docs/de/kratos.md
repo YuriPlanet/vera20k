@@ -278,12 +278,15 @@ das eigene Haus und bei zivilen Hosts deaktiviert) und `Animation` (spielt beim 
 (spielt bei jedem Auslösen die Einschlaganimation des Warheads) und
 `DamageSelf.Decloak` (ohne es verliert ein getarnter Host direkt Gesundheit statt
 `ReceiveDamage` zu durchlaufen, außer der Treffer ist tödlich; mit ihm normaler
-Receiver).
+Receiver), und `FireSuper` (löst nach einem erfolgreichen Schuss konfigurierte Superwaffen
+über `WeaponIndex`, `Reload`, `ToTarget`, `Chances`, `RealLaunch`, `TriggeredTimes` und
+Zivilisten-Gate aus; bei nicht-`RealLaunch` wird vor dem Stock-`Launch` zwangsweise
+aufgeladen).
 
 Residuen: Die übrigen Effekt-/Statusmodule werden in `KratosAeType` gelesen, ihre
 Laufzeitkonsumenten sind aber noch nicht angeschlossen (`Animation`-Tarnung entfernen/transparent/Sichtbarkeit,
 `Deselect`- und `Paintball`-UI-/Render-Konsumenten, `OverrideWeapon`-Ausführung,
-`Stand`, `FireSuper`, `Transform`, `ECM`,
+`Stand`, `Transform`, `ECM`,
 `ExtraFire`, `AutoWeapon`, `Host`, `Info`, `Pump`,
 `AntiBullet`, `Vector`, `Offset`,
 `AttachNeedMoney`/`ReceiverNeedMoney`, `PenetratesIronCurtain`, Bullet-Zielanbringung
@@ -291,7 +294,7 @@ und dynamische `EffectData`-Aktivierungsgates); `GiftBox` implementiert derzeit 
 das einfache Spawnen beim Tod; `OpenWhenHealthPercent`, `EliteData`, Verzögerung,
 Vererbung von Gesundheit/Passagieren/Waffen/AE und das volle `Host`-Verhalten folgen
 noch; `AttackBeacon`-Elitedaten, Stromabschalt-Gate und exakte `CanAttack`-Prüfung
-bleiben Residuen; `DamageReaction`/`DamageControl`-Tödlichkeitsprüfungen vergleichen
+bleiben Residuen; `FireSuper`-`EliteData` bleibt Residuum; `DamageReaction`/`DamageControl`-Tödlichkeitsprüfungen vergleichen
 eingehenden Schaden mit aktueller Gesundheit statt mit rüstungsgeschätztem Realschaden;
 Reaktionsanimationen/DamageText-UI und Elite-`ResetTimes` sind nicht angeschlossen;
 `Revenge`-Waffenkonter (`Types`/`WeaponIndex`) werden gelesen, aber nicht abgefeuert;

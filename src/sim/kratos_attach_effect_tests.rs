@@ -1200,3 +1200,69 @@ fn damage_self_warhead_anim_plays_when_it_triggers() {
         "DamageSelf.WarheadAnim plays the warhead's animation"
     );
 }
+
+#[test]
+fn fire_super_launches_on_a_matching_shot_and_honours_reload_and_trigger_limit() {
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[Countries]\n0=Americans\n1=Russians\n\
+         [VehicleTypes]\n0=FIRER\n\
+         [WeaponTypes]\n0=GUN\n\
+         [GUN]\nDamage=1\nRange=5\nROF=20\nWarhead=WH\n\
+         [Warheads]\n0=WH\n\
+         [WH]\nCellSpread=0\n\
+         Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         [SuperWeaponTypes]\n0=STRIKE\n\
+         [STRIKE]\nType=GenericWarhead\nIsPowered=no\nRechargeTime=100\nSW.Warhead=WH\n\
+         [FIRER]\nStrength=500\nArmor=none\nSpeed=6\nPrimary=GUN\nAttachEffectTypes=Fire\n\
+         [Fire]\nDuration=-1\nFireSuperWeapon.Types=STRIKE\n\
+         FireSuperWeapon.Chances=1\nFireSuperWeapon.Reload=2\nFireSuperWeapon.TriggeredTimes=2\n",
+    ))
+    .expect("rules");
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x5A_AA_23);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let id = sim
+        .spawn_object("FIRER", "Americans", 20, 20, 0, &rules)
+        .expect("firer");
+    sim.update_kratos_attach_effects(id, &rules, &mut FrameEffects::empty());
+    let owner = sim.entities().get(id).unwrap().owner();
+    let frame = sim.session.binary_frame();
+    crate::sim::superweapon::construct_house_supers(
+        &mut sim.interner,
+        &mut sim.native_unique_ids,
+        &mut sim.super_weapons,
+        frame,
+        &rules,
+        owner,
+        false,
+    );
+    let sw_id = sim.intern("STRIKE");
+    assert!(!sim.super_weapons[&owner][&sw_id].is_ready());
+    let mut effects = FrameEffects::empty();
+    sim.kratos_ae_on_fire(id, 0, (20, 20), (21, 20), &rules, None, &mut effects);
+    assert!(
+        !sim.super_weapons[&owner][&sw_id].is_ready(),
+        "stock Launch consumes readiness"
+    );
+    let state = sim.entities().get(id).unwrap().kratos_attach_effects();
+    assert_eq!(state.instances[0].trigger_count, 1);
+    assert_eq!(state.instances[0].fire_super_reload, 2);
+    // Reload blocks another launch until two attached-effect frames pass.
+    sim.kratos_ae_on_fire(id, 0, (20, 20), (21, 20), &rules, None, &mut effects);
+    assert_eq!(
+        sim.entities()
+            .get(id)
+            .unwrap()
+            .kratos_attach_effects()
+            .instances[0]
+            .trigger_count,
+        1
+    );
+    sim.update_kratos_attach_effects(id, &rules, &mut effects);
+    sim.update_kratos_attach_effects(id, &rules, &mut effects);
+    // WeaponIndex defaults to -1, so a secondary-slot shot also matches.
+    sim.kratos_ae_on_fire(id, 1, (20, 20), (21, 20), &rules, None, &mut effects);
+    let state = sim.entities().get(id).unwrap().kratos_attach_effects();
+    assert_eq!(state.instances[0].trigger_count, 2);
+    assert!(state.instances[0].ended, "TriggeredTimes=2 ends the effect");
+}

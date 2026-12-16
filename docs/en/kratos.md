@@ -429,12 +429,15 @@ host's own house and deactivates on civilian hosts), and `Animation` (plays
 on end, then plays `DoneAnim`, using the slot `Offset` as host-relative FLH),
 `DamageSelf.WarheadAnim` (plays the warhead's impact animation on each trigger) and
 `DamageSelf.Decloak` (without it a cloaked host takes direct health loss instead of
-`ReceiveDamage` unless the hit is lethal; with it damage uses the normal receiver).
+`ReceiveDamage` unless the hit is lethal; with it damage uses the normal receiver), and
+`FireSuper` (after a successful shot triggers configured SuperWeapons with `WeaponIndex`,
+`Reload`, `ToTarget`, `Chances`, `RealLaunch`, `TriggeredTimes` and civilian gating; a
+non-`RealLaunch` charge is forced charged before the stock `Launch` consumes it).
 
 Residual: the remaining effect/status modules are parsed into `KratosAeType` but their
 runtime consumers are not wired (`Animation` cloak remove/translucent/visibility,
 `Deselect` and `Paintball` UI/render consumers, `OverrideWeapon` execution,
-`Stand`, `FireSuper`, `Transform`, `ECM`,
+`Stand`, `Transform`, `ECM`,
 `ExtraFire`, `AutoWeapon`, `Host`, `Info`, `Pump`,
 `AntiBullet`, `Vector`, `Offset`,
 `AttachNeedMoney`/`ReceiverNeedMoney`, `PenetratesIronCurtain`, bullet-target
@@ -442,7 +445,7 @@ attachment and `EffectData` dynamic activation gates); `GiftBox` currently imple
 only the basic death-open spawn, while `OpenWhenHealthPercent`, `EliteData`, delay,
 health/passenger/weapon/AE inheritance and the full `Host` behavior remain to be
 wired; `AttackBeacon` elite data, power-off gating and exact `CanAttack` checks remain
-residual; `DamageReaction`/`DamageControl` lethal checks compare incoming damage
+residual; `FireSuper` `EliteData` remains residual; `DamageReaction`/`DamageControl` lethal checks compare incoming damage
 against current health instead of the armor-estimated real damage, and their response
 animations/DamageText UI and elite `ResetTimes` handling are not wired. `Revenge` weapon
 counterattacks (`Types`/`WeaponIndex`) are parsed but not fired; reflected damage uses the

@@ -3704,6 +3704,17 @@ pub(super) fn emit_admitted_fire(
     // effects, the shooter's `AttachEffect::FeedbackAttach` runs the weapon's
     // `Feedback*` groups.
     world.kratos_ae_feedback(snap.stable_id, &weapon.id, rules);
+    // Kratos `FireSuperEffect::OnFire`: the shot's weapon slot and target
+    // drive holder AEs after a successful launch.
+    world.kratos_ae_on_fire(
+        snap.stable_id,
+        selected.index,
+        (snap.pos_rx, snap.pos_ry),
+        (target_rx, target_ry),
+        rules,
+        overlay_registry,
+        effects,
+    );
     // The bullet the rest of FireAt reads: a plan's first, if any.
     let shot_bullet = match &planned {
         None => Some(bullet_id),

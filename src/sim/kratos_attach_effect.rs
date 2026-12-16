@@ -91,6 +91,13 @@ pub struct KratosAeInstance {
     pub copy_timer: i32,
     #[serde(default)]
     pub trace_timer: i32,
+    /// `FireSuperWeapon.Reload` countdown; `-1` idle, `<= 0` expired.
+    #[serde(default = "default_minus_one")]
+    pub fire_super_reload: i32,
+}
+
+fn default_minus_one() -> i32 {
+    -1
 }
 
 impl KratosAeInstance {
@@ -118,6 +125,7 @@ impl KratosAeInstance {
             counter_max: -1.0,
             copy_timer: 0,
             trace_timer: 0,
+            fire_super_reload: -1,
         }
     }
 
@@ -1415,6 +1423,9 @@ pub(crate) fn update_entity(
             if state.instances[idx].remaining <= 0 {
                 state.instances[idx].ended = true;
             }
+        }
+        if state.instances[idx].fire_super_reload > 0 {
+            state.instances[idx].fire_super_reload -= 1;
         }
         if effect.destroy_self.activation.enabled && state.instances[idx].destroy_timer >= 0 {
             if state.instances[idx].destroy_timer > 0 {
@@ -5144,5 +5155,115 @@ impl Simulation {
             map.resolved_terrain.as_ref(),
             rules,
         );
+    }
+
+    /// Kratos `FireSuperEffect::OnFire`: a successful shot lets each active
+    /// holder AE launch its configured SuperWeapons when its weapon index and
+    /// `Reload` timer admit it.
+    pub(crate) fn kratos_ae_on_fire(
+        &mut self,
+        holder: u64,
+        weapon_index: i32,
+        host_cell: (u16, u16),
+        target_cell: (u16, u16),
+        rules: &RuleSet,
+        overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+        effects: &mut crate::sim::world::FrameEffects<'_>,
+    ) {
+        if !rules.kratos() {
+            return;
+        }
+        let Some(entity) = self.substrate.entities.get(holder) else {
+            return;
+        };
+        if !kratos_entity_alive(&self.substrate.entities, holder) {
+            return;
+        }
+        let owner = entity.owner();
+        if self.houses.get(&owner).is_none() {
+            return;
+        }
+        let state = entity.kratos_attach_effects().clone();
+        let types = rules.kratos_attach_effect_types().types();
+        let civilian =
+            crate::sim::world::house_type_is_civilian(&self.interner, &self.houses, owner, rules);
+        let mut launches: Vec<(String, bool, (u16, u16))> = Vec::new();
+        let mut updates: Vec<(usize, Option<i32>, bool)> = Vec::new();
+        for (idx, instance) in state.instances.iter().enumerate() {
+            if !instance.started || instance.ended || instance.fire_super_reload > 0 {
+                continue;
+            }
+            let Some(effect) = types.get(instance.type_index) else {
+                continue;
+            };
+            let data = &effect.residual.fire_super;
+            if !data.enabled || !data.activation.enabled {
+                continue;
+            }
+            if data.weapon_index >= 0 && data.weapon_index != weapon_index {
+                continue;
+            }
+            if data.activation.deactive_when_civilian && civilian {
+                continue;
+            }
+            let cell = if data.to_target {
+                target_cell
+            } else {
+                host_cell
+            };
+            for (index, name) in data.types.iter().enumerate() {
+                let chance = data.chances.get(index).copied().unwrap_or(1.0);
+                if !kratos_bingo(&mut self.scenario_rng, chance) {
+                    continue;
+                }
+                launches.push((name.clone(), data.real_launch, cell));
+            }
+            let count = instance.trigger_count + 1;
+            let triggered_times = data.activation.triggered_times;
+            let triggered = triggered_times > 0 && count >= triggered_times;
+            updates.push((idx, (data.reload > 0).then_some(data.reload), triggered));
+        }
+        if updates.is_empty() {
+            return;
+        }
+        let mut latest = self
+            .substrate
+            .entities
+            .get_mut(holder)
+            .map(|entity| entity.take_kratos_attach_effects())
+            .unwrap_or(state);
+        for (idx, reload, triggered) in updates {
+            let Some(instance) = latest.instances.get_mut(idx) else {
+                continue;
+            };
+            instance.trigger_count += 1;
+            if triggered {
+                instance.ended = true;
+            }
+            if let Some(reload) = reload {
+                instance.fire_super_reload = reload;
+            }
+        }
+        put_state(&mut self.substrate.entities, holder, latest);
+        for (name, real_launch, cell) in launches {
+            let Some(sw) = rules.super_weapon(&name) else {
+                continue;
+            };
+            let sw_id = self.interner.intern(&name);
+            let current_frame = self.session.binary_frame();
+            let frame = current_frame as i32;
+            self.super_weapons
+                .ensure_house_instance(owner, sw_id, frame);
+            let Some(instance) = self.super_weapons.instance_mut(&owner, &sw_id) else {
+                continue;
+            };
+            if !real_launch {
+                instance.force_charged_for_kratos(sw, current_frame);
+            } else if !instance.is_ready() {
+                continue;
+            }
+            let _ =
+                self.fire_super_weapon(rules, owner, sw_id, cell, overlay_registry, effects, true);
+        }
     }
 }
