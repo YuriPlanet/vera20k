@@ -234,6 +234,7 @@ fn queue_garrison_click(runtime: SimRuntime, house: u64) -> SimRuntime {
             shell_rules: &ShellRules::new(None),
             house_colors: &Default::default(),
             now_ms: 0,
+            replay_playback: false,
             lane: MessageLaneView {
                 x: 0,
                 y: 0,

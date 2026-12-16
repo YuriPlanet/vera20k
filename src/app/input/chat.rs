@@ -789,6 +789,7 @@ fn touch_chat_target(
 /// order), and listeners otherwise. The browser's touch HUD opens it the same
 /// way for the line it sends ([`send_line`]). Returns whether the edit opened.
 #[cfg(any(
+    test,
     target_os = "android",
     all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
 ))]
@@ -804,11 +805,7 @@ pub fn open_touch_edit(
     if ctx.messages.editing() {
         return false;
     }
-    let Some(target) = touch_chat_target(
-        watching,
-        ctx.match_diagnostics.is_replay_playback(),
-        skirmish_available,
-    ) else {
+    let Some(target) = touch_chat_target(watching, ctx.replay_playback, skirmish_available) else {
         return false;
     };
     let opened = if target == ChatTarget::Watcher {
@@ -827,6 +824,7 @@ pub fn open_touch_edit(
 /// (the phone's keyboard and input methods are the page's), sent as Enter
 /// sends the edit.
 #[cfg(any(
+    test,
     target_os = "android",
     all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
 ))]
@@ -844,7 +842,7 @@ pub fn send_line(
     text: &str,
     effects: &mut ChatEffects,
 ) {
-    if ctx.match_diagnostics.is_replay_playback() {
+    if ctx.replay_playback {
         return;
     }
     let editing = ctx.messages.editing();
