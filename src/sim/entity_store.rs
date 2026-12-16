@@ -46,6 +46,11 @@ mod layout;
 mod mut_views;
 mod rest;
 mod views;
+mod walks;
+
+pub(crate) use walks::DescendingIds;
+pub(super) use walks::EntryMut;
+pub use walks::LiveSlot;
 
 pub(crate) use ground_motion::{GroundPoseMut, GroundSteps};
 use components::HotComponents;
@@ -179,69 +184,6 @@ impl Clone for EntityStore {
             detached: self.detached,
             ..Self::default()
         }
-    }
-}
-
-/// A live object of [`EntityStore::live_slot`].
-#[derive(Clone, Copy)]
-pub struct LiveSlot<'a> {
-    store: &'a EntityStore,
-    slot: EntitySlot,
-}
-
-impl<'a> LiveSlot<'a> {
-    /// The object's stable ID, from the dense id column.
-    #[inline]
-    pub fn id(&self) -> u64 {
-        self.store.cols.slots.ids()[self.slot.index()]
-    }
-
-    /// The owning house, from the dense owner column.
-    #[inline]
-    pub fn owner(&self) -> InternedId {
-        self.store.owner_at(self.slot)
-    }
-
-    /// The object's category, from the dense category column.
-    #[inline]
-    pub fn category(&self) -> EntityCategory {
-        self.store.category_at(self.slot)
-    }
-
-    /// The object's packed hot status flags from the dense `statuses` column.
-    #[inline]
-    pub fn status(&self) -> HotStatus {
-        self.store.status_at(self.slot)
-    }
-
-    /// The object's record.
-    #[inline]
-    pub fn entity(&self) -> Option<&'a GameEntity> {
-        self.store.get_slot(self.slot)
-    }
-
-    /// The object's hot SoA row.
-    #[inline]
-    pub fn hot(&self) -> HotRow {
-        self.store.hot_at(self.slot)
-    }
-
-    /// The object's attack target from the dense `attack_targets` column.
-    #[inline]
-    pub fn attack_target(&self) -> TarCom {
-        self.store.attack_target_at(self.slot)
-    }
-
-    /// The object's body facing from the dense `body_facings` column.
-    #[inline]
-    pub fn body_facing(&self) -> FacingClass {
-        self.store.body_facing_at(self.slot)
-    }
-
-    /// The object's rearm countdown from the dense `rearm_timers` column.
-    #[inline]
-    pub fn rearm_timer(&self) -> RearmTimer {
-        self.store.rearm_timer_at(self.slot)
     }
 }
 
@@ -720,16 +662,6 @@ impl EntityStore {
     #[inline]
     fn slot(&self, stable_id: u64) -> Option<usize> {
         self.slot_of(stable_id).map(EntitySlot::index)
-    }
-
-    /// The stored entities in ascending stable_id order, with their ids.
-    fn stored(&self) -> Stored<'_> {
-        self.check_attached();
-        Stored {
-            ids: self.cols.slots.ids().iter(),
-            entities: self.cols.entities.iter(),
-            remaining: self.cols.slots.len(),
-        }
     }
 
     /// Clear all RadioClass-style live contacts involving `stable_id`.
@@ -1613,26 +1545,6 @@ impl EntityStore {
         self.insert_with_hot(entity, hot)
     }
 
-    /// One more than the highest slot: [`Self::live_slot`] reads any below it.
-    pub fn slot_count(&self) -> usize {
-        self.cols.entities.len()
-    }
-
-    /// The live object in slot `index`, if any. Its owner and category come
-    /// from dense columns, so a scan that skips most objects by owner or
-    /// category never loads their records.
-    #[inline]
-    pub fn live_slot(&self, index: usize) -> Option<LiveSlot<'_>> {
-        let (slot, _) = self.live_slot_at(index)?;
-        Some(LiveSlot { store: self, slot })
-    }
-
-    /// Every live object in slot order ([`Self::live_slot`]), which is
-    /// deterministic.
-    pub fn live_slots(&self) -> impl Iterator<Item = LiveSlot<'_>> + '_ {
-        (0..self.slot_count()).filter_map(|index| self.live_slot(index))
-    }
-
     /// Mutate ordinary entity payload. Indexed identity is read through accessors;
     /// live ownership changes use the world lifecycle and `change_owner` below.
     /// Replacing a stored entity wholesale is unsupported: remove/insert through
@@ -1756,25 +1668,6 @@ impl EntityStore {
             "with_non_expiry_mut_at_slot mutated pointer-expiry names on entity {stable_id}"
         );
         Some(out)
-    }
-
-    /// Visit the stored entities whose category `keep` selects, in ascending
-    /// stable_id order, without an id list or a lookup by id. `visit` reads
-    /// each through [`EntryMut::get`] and borrows it for writing through
-    /// [`EntryMut::into_mut`], which is a hand-out as [`Self::get_mut`] makes
-    /// one; an entity only read stays out of the touch logs. For walks that
-    /// write only the visited entity's own fields.
-    pub(super) fn for_each_entry_mut(
-        &mut self,
-        keep: impl Fn(EntityCategory) -> bool,
-        mut visit: impl FnMut(EntryMut<'_>),
-    ) {
-        self.check_attached();
-        for slot in 0..self.cols.entities.len() {
-            if self.cols.classes.tags()[slot].is_some_and(&keep) {
-                visit(EntryMut { store: self, slot });
-            }
-        }
     }
 
     /// Update client-local UI selection on `stable_id` without waking resting
@@ -1977,298 +1870,6 @@ impl EntityStore {
     pub fn is_empty(&self) -> bool {
         self.check_attached();
         self.cols.slots.is_empty()
-    }
-
-    /// A copy of the stored ids in ascending order. Right only where the
-    /// walk needs the ids as they stood when it began, in ascending order,
-    /// while its visits change the store through the whole world: a visit
-    /// that may insert or remove entities below the walk, or callers outside
-    /// the simulation. A walk that writes only the visited entity uses
-    /// [`Self::for_each_entry_mut`]; a sweep from the highest id down uses
-    /// [`Self::descending_ids`]; both copy no ids.
-    pub fn keys_sorted(&self) -> Vec<u64> {
-        self.check_attached();
-        let cols = &self.cols;
-        let mut ids = Vec::with_capacity(cols.slots.len());
-        ids.extend(cols.slots.live_indices().map(|i| cols.slots.ids()[i]));
-        ids
-    }
-
-    /// A walk of the stored ids whose category `keep` selects, from the
-    /// highest down, that holds no borrow of the store between steps
-    /// ([`DescendingIds::next`]): for sweeps whose visits mutate the world,
-    /// without a copy of every id.
-    pub(crate) fn descending_ids(keep: fn(EntityCategory) -> bool) -> DescendingIds {
-        DescendingIds { below: None, keep }
-    }
-
-    /// The ids of the stored entities `keep` selects, in ascending stable_id
-    /// order. `keep` runs on worker threads ([`crate::sim::parallel`]), so it
-    /// only reads.
-    pub(crate) fn par_select(&self, keep: impl Fn(u64, &GameEntity) -> bool + Sync) -> Vec<u64> {
-        let cols = &self.cols;
-        crate::sim::parallel::select_indices(cols.slots.ids().len(), |slot| {
-            cols.entities[slot]
-                .as_ref()
-                .is_some_and(|entity| keep(cols.slots.ids()[slot], entity))
-        })
-        .into_iter()
-        .map(|slot| cols.slots.ids()[slot])
-        .collect()
-    }
-
-    /// Refill the records and index in stable ID order. Gather the live
-    /// slots once so both columns stay aligned across holes.
-    pub fn par_map<'a, R: Send, I: Send>(
-        &'a self,
-        previous: (Vec<R>, Vec<I>),
-        work: impl Fn(u64, &'a GameEntity, &HotRow) -> (R, I) + Sync,
-    ) -> (Vec<R>, Vec<I>) {
-        self.check_attached();
-        let cols = &self.cols;
-        let mut live = Vec::with_capacity(cols.slots.len());
-        live.extend(cols.slots.live_indices());
-        crate::sim::parallel::map_pairs(&live, previous, |&slot| {
-            let entity = cols.entities[slot]
-                .as_ref()
-                .expect("a live slot has an entity");
-            work(entity.stable_id(), entity, &cols.hot.row(slot))
-        })
-    }
-
-    /// `pick`'s answers for the stored entities it answers, in ascending
-    /// stable_id order. `pick` runs on worker threads
-    /// ([`crate::sim::parallel`]), so it only reads.
-    pub fn par_filter_map<'a, R: Send>(
-        &'a self,
-        pick: impl Fn(u64, &'a GameEntity) -> Option<R> + Sync,
-    ) -> Vec<R> {
-        let cols = &self.cols;
-        crate::sim::parallel::filter_map_indices(cols.slots.ids().len(), |slot| {
-            let entity = cols.entities[slot].as_ref()?;
-            pick(cols.slots.ids()[slot], entity)
-        })
-    }
-
-    /// Stored records in ascending stable ID order.
-    pub fn iter_sorted(
-        &self,
-    ) -> impl DoubleEndedIterator<Item = (u64, &GameEntity)> + ExactSizeIterator {
-        self.stored()
-    }
-
-    /// [`Self::iter_sorted`] from the first id not below `after`, reached
-    /// without walking those before it.
-    pub fn iter_sorted_from(&self, after: u64) -> impl Iterator<Item = (u64, &GameEntity)> {
-        self.check_attached();
-        let start = self.cols.slots.ids().partition_point(|&id| id < after);
-        self.cols.slots.ids()[start..]
-            .iter()
-            .zip(&self.cols.entities[start..])
-            .filter_map(|(&id, entity)| Some((id, entity.as_ref()?)))
-    }
-
-    /// Iterate all entity values in deterministic stable_id order (immutable).
-    pub fn values_sorted(&self) -> impl ExactSizeIterator<Item = &GameEntity> {
-        self.stored().map(|(_, entity)| entity)
-    }
-
-    /// Iterate all entities in stable_id order (immutable).
-    pub fn values(&self) -> impl ExactSizeIterator<Item = &GameEntity> + DoubleEndedIterator {
-        self.stored().map(|(_, entity)| entity)
-    }
-
-    /// The entities of `category` in stable_id order, chosen by the category
-    /// column without loading the others.
-    pub fn values_of_category(
-        &self,
-        category: EntityCategory,
-    ) -> impl DoubleEndedIterator<Item = &GameEntity> {
-        self.values_filtered(move |stored| stored == category)
-    }
-
-    /// The entities whose category matches `keep`, in stable_id order, chosen
-    /// from the dense category column without loading other records.
-    pub(crate) fn values_filtered(
-        &self,
-        mut keep: impl FnMut(EntityCategory) -> bool,
-    ) -> impl DoubleEndedIterator<Item = &GameEntity> {
-        self.check_attached();
-        self.cols
-            .classes
-            .tags()
-            .iter()
-            .zip(&self.cols.entities)
-            .filter(move |&(stored, _)| stored.is_some_and(&mut keep))
-            .filter_map(|(_, entity)| entity.as_ref())
-    }
-
-    /// The entities `keep` selects by id and owner, in stable_id order,
-    /// chosen from the id and owner columns without loading the others.
-    /// Debug builds check each owner against its entity (the live-read
-    /// check).
-    pub(crate) fn values_of_owners(
-        &self,
-        mut keep: impl FnMut(u64, InternedId) -> bool,
-    ) -> impl Iterator<Item = &GameEntity> {
-        self.cols
-            .slots
-            .ids()
-            .iter()
-            .zip(&self.cols.owners)
-            .zip(&self.cols.entities)
-            .filter_map(move |((&id, &owner), entity)| {
-                let entity = entity.as_ref()?;
-                debug_assert!(
-                    !crate::sim::live_read_check_enabled() || entity.owner() == owner,
-                    "the owner column disagrees with entity {id}"
-                );
-                keep(id, owner).then_some(entity)
-            })
-    }
-
-    /// Iterate all entities mutably in stable_id order.
-    pub(super) fn values_mut(&mut self) -> impl Iterator<Item = &mut GameEntity> {
-        self.touched.note_all();
-        self.blocker_changes.invalidate_all();
-        self.looks.note_all();
-        self.wake_all();
-        self.cols
-            .entities
-            .iter_mut()
-            .filter_map(Option::as_mut)
-    }
-}
-
-/// [`EntityStore`]'s stored entities in ascending stable_id order, skipping
-/// empty slots. Its length is exact, so a collect allocates once.
-struct Stored<'a> {
-    ids: std::slice::Iter<'a, u64>,
-    entities: std::slice::Iter<'a, Option<GameEntity>>,
-    /// Stored entities not yet yielded from either end.
-    remaining: usize,
-}
-
-impl<'a> Stored<'a> {
-    fn yielded(&mut self, id: u64, entity: &'a GameEntity) -> (u64, &'a GameEntity) {
-        self.remaining -= 1;
-        (id, entity)
-    }
-}
-
-impl<'a> Iterator for Stored<'a> {
-    type Item = (u64, &'a GameEntity);
-
-    fn next(&mut self) -> Option<Self::Item> {
-        loop {
-            let id = *self.ids.next()?;
-            if let Some(entity) = self.entities.next()?.as_ref() {
-                return Some(self.yielded(id, entity));
-            }
-        }
-    }
-
-    fn size_hint(&self) -> (usize, Option<usize>) {
-        (self.remaining, Some(self.remaining))
-    }
-}
-
-impl DoubleEndedIterator for Stored<'_> {
-    fn next_back(&mut self) -> Option<Self::Item> {
-        loop {
-            let id = *self.ids.next_back()?;
-            if let Some(entity) = self.entities.next_back()?.as_ref() {
-                return Some(self.yielded(id, entity));
-            }
-        }
-    }
-}
-
-impl ExactSizeIterator for Stored<'_> {}
-
-/// One stored entity of an [`EntityStore::for_each_entry_mut`] walk. It holds
-/// the store, so the visit can neither add nor remove an entity: the slot
-/// stays filled for as long as the entry lives.
-pub(super) struct EntryMut<'a> {
-    store: &'a mut EntityStore,
-    slot: usize,
-}
-
-impl<'a> EntryMut<'a> {
-    #[inline]
-    pub(super) fn has_animation(&self) -> bool {
-        self.store.cols.hot.animation(self.slot).is_some()
-    }
-
-    /// The two fields a completed sprite sequence can change together.
-    pub(super) fn into_sprite_mut(self) -> (&'a mut Animation, &'a mut FacingClass) {
-        let id = self.id();
-        self.store.note_hand_out_without_expiry(id, self.slot);
-        self.store.cols.rest.wake(self.slot);
-        self.store.cols.hot.sprite_mut(self.slot)
-    }
-
-    pub(super) fn id(&self) -> u64 {
-        self.store.cols.slots.ids()[self.slot]
-    }
-
-    /// Read the entity without handing it out.
-    pub(super) fn get(&self) -> &GameEntity {
-        self.store.cols.entities[self.slot]
-            .as_ref()
-            .expect("the walk visits filled slots only")
-    }
-
-    /// Hand the entity out for writing, as [`EntityStore::get_mut`] does:
-    /// noted in the touch logs and woken first.
-    pub(super) fn into_mut(self) -> &'a mut GameEntity {
-        let id = self.id();
-        let store = self.store;
-        store.prepare_actor_edit(id, self.slot);
-        store.cols.entities[self.slot]
-            .as_mut()
-            .expect("the walk visits filled slots only")
-    }
-}
-
-/// A descending walk of an [`EntityStore`]'s stored ids
-/// ([`EntityStore::descending_ids`]). Each step looks up the highest stored id
-/// below the last one it gave, so between steps the store may change:
-///
-/// - An entity removed before the walk reaches it is not visited, as a
-///   snapshot walk's lookup of it finds nothing.
-/// - An entity stored during the walk has a fresh id, above every id the
-///   store held ([`crate::sim::world::StableIdCursor::allocate`] counts
-///   up and a load refuses a counter behind the highest id), so the walk,
-///   which only goes down, never visits it: again as a snapshot taken at
-///   the start would not. This holds for allocated ids only; a test that
-///   stores hand-picked ids with gaps can be handed an id in a gap.
-/// - Compaction moves slots, not ids, and the cursor is an id.
-///
-/// The walk therefore visits exactly the ids a copy of the stored ids taken
-/// at its start would, in the same order, less those removed before their
-/// turn.
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct DescendingIds {
-    /// The last id given; `None` before the first step.
-    below: Option<u64>,
-    keep: fn(EntityCategory) -> bool,
-}
-
-impl DescendingIds {
-    /// The next stored id down whose category the walk keeps.
-    pub(crate) fn next(&mut self, store: &EntityStore) -> Option<u64> {
-        store.check_attached();
-        let cols = &store.cols;
-        let end = self.below.map_or(cols.slots.ids().len(), |below| {
-            cols.slots.ids().partition_point(|&id| id < below)
-        });
-        let slot = (0..end)
-            .rev()
-            .find(|&slot| cols.classes.tags()[slot].is_some_and(self.keep))?;
-        let id = cols.slots.ids()[slot];
-        self.below = Some(id);
-        Some(id)
     }
 }
 

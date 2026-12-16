@@ -200,7 +200,7 @@ impl EntityStore {
         debug_assert!(
             !crate::sim::live_read_check_enabled()
                 || ids.iter().copied().eq(self
-                    .stored()
+                    .iter_sorted()
                     .filter(|(_, entity)| entity.owner() == owner && entity.category() == category)
                     .map(|(id, _)| id)),
             "the owned index disagrees with the entities of {owner:?}'s {category:?}"

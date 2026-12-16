@@ -108,15 +108,9 @@ impl EntityStore {
 impl serde::Serialize for EntityStore {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeMap;
-        self.check_attached();
-        let cols = &self.cols;
         let mut map = serializer.serialize_map(Some(self.len()))?;
-        for slot in cols.slots.live_indices() {
-            let entity = cols.entities[slot]
-                .as_ref()
-                .expect("a live slot has an entity");
-            let wire = GameEntityWireRef::from_parts(entity, cols.hot.row(slot));
-            map.serialize_entry(&cols.slots.ids()[slot], &wire)?;
+        for (id, entity, row) in self.iter_with_hot() {
+            map.serialize_entry(&id, &GameEntityWireRef::from_parts(entity, row))?;
         }
         map.end()
     }

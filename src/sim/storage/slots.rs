@@ -82,6 +82,37 @@ impl Default for Slots {
     }
 }
 
+/// Only the slot directory knows which positions are occupied. An exact
+/// length lets collectors reserve once even with holes at both ends.
+struct LiveIndices<'a> {
+    rows: std::iter::Enumerate<std::slice::Iter<'a, Option<NonZeroU32>>>,
+    remaining: usize,
+}
+
+impl Iterator for LiveIndices<'_> {
+    type Item = usize;
+
+    fn next(&mut self) -> Option<usize> {
+        let (index, _) = self.rows.find(|(_, generation)| generation.is_some())?;
+        self.remaining -= 1;
+        Some(index)
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        (self.remaining, Some(self.remaining))
+    }
+}
+
+impl DoubleEndedIterator for LiveIndices<'_> {
+    fn next_back(&mut self) -> Option<usize> {
+        let (index, _) = self.rows.rfind(|(_, generation)| generation.is_some())?;
+        self.remaining -= 1;
+        Some(index)
+    }
+}
+
+impl ExactSizeIterator for LiveIndices<'_> {}
+
 impl Slots {
     pub fn reserve(&mut self, additional: usize) {
         self.ids.reserve(additional);
@@ -123,11 +154,11 @@ impl Slots {
         })
     }
 
-    pub fn live_indices(&self) -> impl DoubleEndedIterator<Item = usize> + '_ {
-        self.generations
-            .iter()
-            .enumerate()
-            .filter_map(|(i, gen_id)| gen_id.map(|_| i))
+    pub fn live_indices(&self) -> impl ExactSizeIterator<Item = usize> + DoubleEndedIterator + '_ {
+        LiveIndices {
+            rows: self.generations.iter().enumerate(),
+            remaining: self.len(),
+        }
     }
 
     /// Keep a repeated lookup local for the duration of one object's turn.
@@ -247,6 +278,27 @@ impl Slots {
 mod tests {
     use super::*;
     use std::collections::BTreeMap;
+
+    #[test]
+    fn exact_length_follows_mixed_direction_reads_across_holes() {
+        let mut rows = Slots::default();
+        for id in 0..10 {
+            let _ = rows.place(id);
+        }
+        for id in [0, 2, 4, 5, 7, 9] {
+            rows.remove(id);
+        }
+        let mut indices = rows.live_indices();
+        assert_eq!(indices.len(), 4);
+        assert_eq!(indices.next_back(), Some(8));
+        assert_eq!(indices.next(), Some(1));
+        assert_eq!(indices.len(), 2);
+        assert_eq!(indices.next_back(), Some(6));
+        assert_eq!(indices.next_back(), Some(3));
+        assert_eq!(indices.len(), 0);
+        assert_eq!(indices.next(), None);
+        assert_eq!(indices.next_back(), None);
+    }
 
     #[test]
     fn holes_moves_and_replacements_keep_all_columns_in_id_order() {

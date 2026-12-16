@@ -119,7 +119,7 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
          forces the ordered visit.",
     ),
     (
-        "sim/entity_store.rs",
+        "sim/entity_store/walks.rs",
         6,
         "Defines the three parallel entity walks. The paired picture columns read the same components.",
     ),

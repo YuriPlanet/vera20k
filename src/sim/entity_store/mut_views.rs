@@ -16,9 +16,9 @@ use crate::sim::mission::{MissionCom, MissionType};
 use crate::sim::movement::FacingClass;
 use crate::sim::stage::StageClass;
 
+use super::EntityStore;
 use super::components::HotComponents;
 use super::hot_status::HotStatus;
-use super::{EntityStore, EntryMut};
 
 /// Disjoint mutable view of one entity's hot SoA columns.
 ///
@@ -312,31 +312,5 @@ impl EntityStore {
         let (entity, hot) = self.hot_slot_mut(stable_id)?;
         let _ = entity.note_names();
         Some((entity, hot))
-    }
-}
-
-impl<'a> EntryMut<'a> {
-    /// Read the entry's packed [`HotStatus`] without handing the entity out.
-    #[inline]
-    pub(in crate::sim) fn status(&self) -> HotStatus {
-        self.store.cols.hot.status(self.slot)
-    }
-
-    /// Read the entry's dense [`Health`] without handing the entity out.
-    #[inline]
-    pub(in crate::sim) fn health(&self) -> Health {
-        self.store.cols.hot.health(self.slot)
-    }
-
-    /// Hand out the entry's cold entity alongside its [`HotMut`] view.
-    #[inline]
-    pub(in crate::sim) fn into_hot_mut(self) -> (&'a mut GameEntity, HotMut<'a>) {
-        let id = self.id();
-        let store = self.store;
-        store.prepare_actor_edit(id, self.slot);
-        let entity = store.cols.entities[self.slot]
-            .as_mut()
-            .expect("the walk visits filled slots only");
-        (entity, store.cols.hot.hot_mut(self.slot))
     }
 }
