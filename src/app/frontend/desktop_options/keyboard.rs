@@ -58,7 +58,16 @@ pub(super) fn edit(
             key,
         )
         .map_err(|_| {
-            anyhow::anyhow!("That shortcut conflicts with a modifier or a hidden command")
+            let shortcut = hotkeys::key_name(key);
+            if let Some(owner) = bindings.command_at(key)
+                && let Some(meta) = catalog.iter().find(|meta| meta.command == owner)
+            {
+                return anyhow::anyhow!(
+                    "{shortcut} is assigned to {}. Choose another shortcut.",
+                    meta.ini_name
+                );
+            }
+            anyhow::anyhow!("{shortcut} conflicts with a game modifier")
         })?;
     }
     if request.edits_keys() {
