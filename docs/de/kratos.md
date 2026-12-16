@@ -274,15 +274,20 @@ Bereichsscan mit `Types`/`GetTypes`, Filtern, Entfernungssortierung und `MaxAtta
 `CaptureSpeed`, `FullAirspace`/`ClearTarget` zum Host), `GiftBox` (spawnt beim Host-Tod oder beim
 Absinken der Gesundheit auf `OpenWhenHealthPercent` nach `Delay`/`RandomDelay` Geschenke über
 `Types`/`RandomType`/Gewichte, `Chances`, `Nums`, `Dynamic`/`DynamicFromSource`, mit
-`OnlyOpenWhenMarks`, Ring-Suche nach einer freien Zelle, `Remove`/`Explodes`-Aufräumen sowie
-`HealthNumber`/`InheritHealthNumber`/`IsTransform`-Gesundheitsvererbung und Transformationszwang);
+`OnlyOpenWhenMarks`, Elite-`EliteTypes`-Wechsel mit Neuberechnung der Verzögerung, `RandomRange`-Zufallszellen und
+erzwungene Host-Zelle bei `RandomRange<=0`, `Remove`/`Explodes`-Aufräumen,
+`HealthNumber`/`InheritHealthNumber`/`IsTransform`-Gesundheitsvererbung und Transformationszwang,
+`InheritExp`/`InheritAmmo`/`InheritROF`/`InheritAE` (inklusive `RemoveEffects` und Übernahme überlebender AE),
+`ForceMission`, `InheritTarget` (übernimmt Ziel und Mission, wenn angreifbar), Streuen ohne Ziel sowie
+Auswahlübernahme vom Host);
 `Host` (nutzt denselben Spawn-Pfad und erzwingt `Remove=no`, `Destroy=no`, `EmptyCell=yes`,
 Standard-`RandomRange=1` und deaktiviert Passagier-/ROF-/Munitions-/AE-Vererbung gemäß `HostData`),
 `DestroyAnim` (spielt beim Host-Tod die konfigurierte `Types`/`Random`-Animation) und
 `AttackBeacon` (`Rate`/`TriggeredTimes`-getakteter Scan nach wartenden/Wach-Einheiten in Reichweite;
 Basis- oder `EliteData`-`Types`/`Nums`/`Rate`/`RangeMin`/`RangeMax`/`Force`/`Count`/`TargetToCell`
 und Gesamt-`Count` begrenzen die Rekrutierung auf Host bzw. Host-Zelle, standardmäßig nur
-das eigene Haus und bei zivilen Hosts deaktiviert) und `Animation` (spielt beim Start
+das eigene Haus und bei zivilen Hosts deaktiviert; nutzt 3D-Lepton-Entfernung mit 0,5-facher Skalierung
+für Luftfahrzeuge und filtert Kandidaten über `SelectWeapon` + Warhead-Rüstungs-Multiplikator + `GetFireError`-`CanAttack`) und `Animation` (spielt beim Start
 `ActiveAnim`, hält `IdleAnim` am Host und entfernt sie beim Ende synchron, danach
 `DoneAnim`, mit Slot-`Offset` als hostrelativem FLH), `DamageSelf.WarheadAnim`
 (spielt bei jedem Auslösen die Einschlaganimation des Warheads) und
@@ -293,7 +298,9 @@ Receiver), und `FireSuper` (löst nach einem erfolgreichen Schuss konfigurierte 
 `Chances`, `RealLaunch`, `TriggeredTimes` und Zivilisten-Gate aus; bei nicht-`RealLaunch`
 wird vor dem Stock-`Launch` zwangsweise aufgeladen), `AutoWeapon` (bei gesetztem `WeaponIndex`
 und aktuellem Hostziel mit `FireToTarget` feuert die Primär-/Sekundärwaffenslot, mit Elite-`EliteWeaponIndex`
-und `FireOnce`, das den Effekt nach einem Schuss beendet). Die Anhänge-Vorbedingungen implementieren `PenetratesIronCurtain` (verweigert
+und `FireOnce`, das den Effekt nach einem Schuss beendet), `Broadcast` (wählt Basis-/Elite-Daten nach
+Veteranenstufe des Hosts mit Strom-Aus-/Zivilisten-Gate) und `Deselect` (hebt die Host-Auswahl auf und
+verweigert Auswahlzulassung, solange aktiv). Die Anhänge-Vorbedingungen implementieren `PenetratesIronCurtain` (verweigert
 das Anhängen an ein Ziel mit aktivem Eisenem Vorhang/Unverwundbarkeit, sofern nicht gesetzt)
 sowie `AttachNeedMoney`/`ReceiverNeedMoney` (beide lesen das verfügbare Geld des
 Quellhauses: positive Schwellen verlangen mindestens diesen Betrag, negative verweigern
@@ -301,14 +308,14 @@ Geld oberhalb des Absolutwerts).
 
 Residuen: Die übrigen Effekt-/Statusmodule werden in `KratosAeType` gelesen, ihre
 Laufzeitkonsumenten sind aber noch nicht angeschlossen (`Animation`-Tarnung entfernen/transparent/Sichtbarkeit,
-`Deselect`- und `Paintball`-UI-/Render-Konsumenten, `OverrideWeapon`-Ausführung,
+`Paintball`-Render-/Helligkeitskonsumenten, `OverrideWeapon`-Ausführung,
 `Stand`, `ECM`, `ExtraFire`, `Info`, `Pump`,
 `AntiBullet`, `Vector`, `Offset`, die Immunitätspartikel für „gleiche Seite wie Schütze",
 Bullet-Zielanbringung und dynamische `EffectData`-Aktivierungsgates wie `Powered`, `AffectWho`
-und `DeactiveWhenCivilian`); `AutoWeapon`-benutzerdefinierte `Types`, Scheinziel- und
-`IsAttackerMark`-Zweige, `GiftBox`-`EliteData` und Passagier-/Waffen-/AE-Vererbung sowie die
-vollständige `Host`-Vererbung/-Transformation folgen noch; `AttackBeacon`-Stromabschalt-Gate und exakte
-`CanAttack`-Prüfung bleiben Residuen; `DamageReaction`/`DamageControl`-Tödlichkeitsprüfungen vergleichen
+und `DeactiveWhenCivilian`); `AutoWeapon`-benutzerdefinierte `Types`/`EliteTypes`/`WeaponTypes`, ROF pro Waffe,
+Scheinziel- und `IsAttackerMark`/`ReceiverAttack`/`ReceiverOwnBullet`-Zweige; `GiftBox`
+`InheritPassenger`, `RealCoords`, exakte `EmptyCell`-Platzierung und `Host.Dynamic`-Elitelisten folgen noch;
+`AttackBeacon`-AE-Entfernungsdetails nach erschöpftem `TriggeredTimes`; `DamageReaction`/`DamageControl`-Tödlichkeitsprüfungen vergleichen
 eingehenden Schaden mit aktueller Gesundheit statt mit rüstungsgeschätztem Realschaden;
 Reaktionsanimationen/DamageText-UI und Elite-`ResetTimes` sind nicht angeschlossen;
 `Revenge`-Waffenkonter (`Types`/`WeaponIndex`) werden gelesen, aber nicht abgefeuert;

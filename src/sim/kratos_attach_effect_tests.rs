@@ -1746,6 +1746,83 @@ fn gift_box_elite_data_overrides_gift_types() {
 }
 
 #[test]
+fn attack_beacon_skips_targets_the_host_cannot_attack() {
+    let (mut sim, rules, _firer, target) = scene(
+        "Verses=0%,0%,0%,0%,0%,0%,0%,0%,0%,0%,0%\n",
+        "Primary=GUN\n[Beacon]\nDuration=-1\nAttackBeacon.Enable=yes\n\
+         AttackBeacon.Force=yes\nAttackBeacon.RangeMax=5\n\
+         AttackBeacon.DeactiveWhenCivilian=no\n",
+    );
+    let recruit = sim
+        .spawn_object("FIRER", "Russians", 22, 20, 0, &rules)
+        .expect("recruit");
+    let attached = sim.kratos_ae_attach_one(
+        target,
+        "Beacon",
+        crate::sim::kratos_attach_effect::KratosAeAttachContext::default(),
+        &rules,
+    );
+    assert!(matches!(
+        attached,
+        crate::sim::kratos_attach_effect::KratosAeAttachResult::Attached
+            | crate::sim::kratos_attach_effect::KratosAeAttachResult::Merged
+    ));
+    sim.update_kratos_attach_effects(target, &rules, &mut FrameEffects::empty());
+    let target_of_recruit = sim
+        .entities()
+        .hot_of(recruit)
+        .and_then(|hot| hot.attack_target().target());
+    assert_eq!(target_of_recruit, None);
+}
+
+#[test]
+fn host_gift_force_mission_queues_guard_and_inherits_selection() {
+    let (mut sim, rules, _firer, target) = scene(
+        "",
+        "[HostBox]\nDuration=-1\nHost.Types=GIFT\nHost.Nums=1\n\
+         Host.Delay=0\nHost.ForceMission=Guard\n",
+    );
+    sim.entities_mut_for_test()
+        .get_mut(target)
+        .unwrap()
+        .seldom
+        .selection
+        .select();
+    let attached = sim.kratos_ae_attach_one(
+        target,
+        "HostBox",
+        crate::sim::kratos_attach_effect::KratosAeAttachContext::default(),
+        &rules,
+    );
+    assert!(matches!(
+        attached,
+        crate::sim::kratos_attach_effect::KratosAeAttachResult::Attached
+            | crate::sim::kratos_attach_effect::KratosAeAttachResult::Merged
+    ));
+    sim.update_kratos_attach_effects(target, &rules, &mut FrameEffects::empty());
+    sim.update_kratos_attach_effects(target, &rules, &mut FrameEffects::empty());
+    let gift = sim
+        .entities()
+        .iter_sorted()
+        .find(|(_, entity)| sim.interner.resolve(entity.type_ref()) == "GIFT")
+        .map(|(id, _)| id)
+        .expect("spawned gift");
+    let mission = sim.entities().mission(gift).unwrap();
+    assert!(
+        mission.queued().known() == Some(crate::rules::mission_data::MissionType::Guard)
+            || mission.current().known() == Some(crate::rules::mission_data::MissionType::Guard)
+    );
+    assert!(
+        sim.entities()
+            .get(gift)
+            .unwrap()
+            .seldom
+            .selection
+            .is_selected()
+    );
+}
+
+#[test]
 fn host_effect_spawns_gifts_periodically_until_triggered_times() {
     let (mut sim, rules, _firer, target) = scene(
         "",

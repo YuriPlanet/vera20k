@@ -425,16 +425,21 @@ destination cell, then pushes the scatter follow-up), `BlackHole` (per-frame
 `CaptureSpeed`, `FullAirspace`/`ClearTarget`), `GiftBox` (on host death or when health
 falls to `OpenWhenHealthPercent`, after `Delay`/`RandomDelay`, spawns gifts from
 `Types`/`RandomType`/weights, `Chances`, `Nums`, `Dynamic`/`DynamicFromSource`, with
-`OnlyOpenWhenMarks`, a ring search for a free cell when the host cell is occupied,
-`Remove`/`Explodes` cleanup, and `HealthNumber`/`InheritHealthNumber`/`IsTransform`
-health inheritance and transform-forced inheritance); `Host` (shares the spawn path and
+`OnlyOpenWhenMarks`, elite `EliteTypes` switching with delay recomputation, `RandomRange` random-cell placement
+and forced host cell when `RandomRange<=0`, `Remove`/`Explodes` cleanup,
+`HealthNumber`/`InheritHealthNumber`/`IsTransform` health inheritance and transform-forced
+inheritance, `InheritExp`/`InheritAmmo`/`InheritROF`/`InheritAE` (including `RemoveEffects` and surviving-AE transfer),
+`ForceMission`, `InheritTarget` (inherits target and mission when attackable), scatter when no destination exists,
+and selection synchronization from the host); `Host` (shares the spawn path and
 forces `Remove=no`, `Destroy=no`, `EmptyCell=yes`, default `RandomRange=1`, and disables
 passenger/ROF/ammo/AE inheritance per `HostData`), `DestroyAnim` (plays
 the configured `Types`/`Random` animation on host death) and `AttackBeacon`
 (`Rate`/`TriggeredTimes`-paced scan of idle/guard units in range, recruiting them by
 base or `EliteData` `Types`/`Nums`/`Rate`/`RangeMin`/`RangeMax`/`Force`/`Count`/`TargetToCell`
 and total `Count` to attack the host or its cell; defaults to the
-host's own house and deactivates on civilian hosts), and `Animation` (plays
+host's own house and deactivates on civilian hosts; uses 3D lepton distance with
+0.5x scaling for airborne aircraft, and filters candidates with `SelectWeapon` +
+warhead-armor versus + `GetFireError` `CanAttack`), and `Animation` (plays
 `ActiveAnim` at start, keeps `IdleAnim` alongside the host and retires it synchronously
 on end, then plays `DoneAnim`, using the slot `Offset` as host-relative FLH),
 `DamageSelf.WarheadAnim` (plays the warhead's impact animation on each trigger) and
@@ -446,7 +451,9 @@ on end, then plays `DoneAnim`, using the slot `Offset` as host-relative FLH),
 non-`RealLaunch` charge is forced charged before the stock `Launch` consumes it),
 `AutoWeapon` (when `WeaponIndex` is set and the host has a current target satisfying
 `FireToTarget`, fires the primary/secondary weapon slot, with elite `EliteWeaponIndex`
-and `FireOnce` ending the effect after a shot);
+and `FireOnce` ending the effect after a shot), `Broadcast` (uses base/elite data by host
+veterancy with power-off/civilian gating), and `Deselect` (deselects the host and rejects
+selection admission while active);
 attach preconditions implement `PenetratesIronCurtain` (rejects attachment to a host
 under an active curtain/invulnerability unless set) and `AttachNeedMoney`/`ReceiverNeedMoney`
 (both read the source house's available money: positive requires at least the threshold,
@@ -454,14 +461,14 @@ negative rejects money above its absolute value).
 
 Residual: the remaining effect/status modules are parsed into `KratosAeType` but their
 runtime consumers are not wired (`Animation` cloak remove/translucent/visibility,
-`Deselect` and `Paintball` UI/render consumers, `OverrideWeapon` execution,
+`Paintball` drawing/brightness consumers, `OverrideWeapon` execution,
 `Stand`, `ECM`, `ExtraFire`, `Info`, `Pump`,
 `AntiBullet`, `Vector`, `Offset`, the "same side as firer" immunity particles, bullet-target
 attachment and `EffectData` dynamic activation gates such as `Powered`, `AffectWho`, and
-`DeactiveWhenCivilian`); `AutoWeapon` custom `Types`, fake-target and `IsAttackerMark`
-branches, `GiftBox` `EliteData` and passenger/weapon/AE inheritance, and full `Host`
-inheritance/transform behavior remain to be wired; `AttackBeacon` power-off gating and
-exact `CanAttack` checks remain residual; `DamageReaction`/`DamageControl` lethal checks compare incoming damage
+`DeactiveWhenCivilian`); `AutoWeapon` custom `Types`/`EliteTypes`/`WeaponTypes`, per-weapon ROF,
+fake-target and `IsAttackerMark`/`ReceiverAttack`/`ReceiverOwnBullet` branches; `GiftBox`
+`InheritPassenger`, `RealCoords`, exact `EmptyCell` placement and `Host.Dynamic` elite lists remain
+to be wired; `AttackBeacon` AE-removal details after `TriggeredTimes` is exhausted; `DamageReaction`/`DamageControl` lethal checks compare incoming damage
 against current health instead of the armor-estimated real damage, and their response
 animations/DamageText UI and elite `ResetTimes` handling are not wired. `Revenge` weapon
 counterattacks (`Types`/`WeaponIndex`) are parsed but not fired; reflected damage uses the

@@ -3418,6 +3418,7 @@ pub struct KratosAeGiftBox {
     pub inherit_rof: bool,
     pub inherit_ammo: bool,
     pub inherit_ae: bool,
+    pub force_mission: String,
     pub remove_effects: Vec<String>,
     pub attach_effects: Vec<String>,
     pub attach_chances: Vec<f64>,
@@ -3459,6 +3460,7 @@ impl Default for KratosAeGiftBox {
             inherit_rof: false,
             inherit_ammo: false,
             inherit_ae: false,
+            force_mission: String::new(),
             remove_effects: Vec::new(),
             attach_effects: Vec::new(),
             attach_chances: Vec::new(),
@@ -3559,6 +3561,11 @@ impl KratosAeGiftBox {
             inherit_rof: section.read_bool(&format!("{title}InheritROF"), self.inherit_rof),
             inherit_ammo: section.read_bool(&format!("{title}InheritAmmo"), self.inherit_ammo),
             inherit_ae: section.read_bool(&format!("{title}InheritAE"), self.inherit_ae),
+            force_mission: section.read_string(
+                &format!("{title}ForceMission"),
+                &self.force_mission,
+                NAME_CAP,
+            ),
             remove_effects: section
                 .read_list(&format!("{title}RemoveEffects"), LIST_CAP)
                 .map(|tokens| tokens.into_iter().map(str::to_owned).collect())

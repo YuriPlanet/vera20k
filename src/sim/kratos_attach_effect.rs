@@ -29,7 +29,7 @@ use crate::sim::intern::{InternedId, StringInterner};
 use crate::sim::projectile::ProjectileCoord;
 use crate::sim::rng::SimRng;
 use crate::sim::sim_geo::DriveCoord;
-use crate::sim::world::Simulation;
+use crate::sim::world::{Simulation, terrain_cell_level};
 use crate::util::native_trig::facing_step_world_xy;
 
 /// Who attached an instance (`AttachEffectScript::pSource`/`pSourceHouse`).
@@ -4825,6 +4825,94 @@ impl Simulation {
         }
     }
 
+    /// Kratos `Status::CanAttack(attacker, target)` (`Status.cpp`):
+    /// SelectWeapon, the selected warhead's non-zero versus the target armor,
+    /// then `GetFireError(target, weaponIndex, true)` not ILLEGAL/CANT.
+    fn kratos_can_attack(&self, attacker_id: u64, target_id: u64, rules: &RuleSet) -> bool {
+        use crate::sim::combat::combat_weapon;
+        use crate::sim::combat::fire_error::FireError;
+        use crate::sim::combat::fire_error_world::FireSubject;
+        let Some((slot, attacker)) = self.substrate.entities.get_in_hot_slot(attacker_id) else {
+            return false;
+        };
+        let Some(attacker_obj) = self.interner.object_type(attacker.type_ref(), rules) else {
+            return false;
+        };
+        let Some(target) = self.substrate.entities.get(target_id) else {
+            return false;
+        };
+        let Some(target_obj) = self.interner.object_type(target.type_ref(), rules) else {
+            return false;
+        };
+        let cells = self
+            .map
+            .resolved_terrain
+            .as_ref()
+            .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
+        let facts = combat_weapon::attacker_facts(
+            attacker,
+            self.substrate.entities.mission_at(slot),
+            attacker_obj,
+        );
+        let target_kind = crate::sim::combat::TargetKind::Entity(target_id);
+        let Some(weapon_index) = combat_weapon::select_weapon_index_against_in_query(
+            rules,
+            attacker,
+            attacker_obj,
+            &facts,
+            Some(&target_kind),
+            &self.substrate.entities,
+            &self.terrain_objects,
+            self.map.overlay_grid.as_ref(),
+            self.session.binary_frame(),
+            &self.interner,
+            cells.as_ref(),
+            Some(&self.house_alliances),
+        ) else {
+            return false;
+        };
+        let Some(selected) = combat_weapon::resolve_weapon_index(
+            rules,
+            attacker,
+            attacker_obj,
+            weapon_index,
+            &self.substrate.entities,
+            &self.interner,
+        ) else {
+            return false;
+        };
+        let armor =
+            crate::sim::shield::warhead_versus_armor(target, rules, selected.warhead, target_obj);
+        if !selected.warhead.interaction(armor).can_fire() {
+            return false;
+        }
+        let subject = FireSubject {
+            occupancy: &self.substrate.occupancy,
+            entities: &self.substrate.entities,
+            bombs: &self.bombs,
+            voxel_anims: &self.substrate.voxel_anims,
+            interner: &self.interner,
+            terrain_objects: &self.terrain_objects,
+            session: &self.session,
+            alliances: &self.house_alliances,
+            active_wave_links: &self.active_wave_links,
+            houses: &self.houses,
+            terrain: self.map.resolved_terrain.as_ref(),
+            overlays: self.map.overlay_grid.as_ref(),
+            power_states: &self.power_states,
+            rules,
+            fog: None,
+            firer: attacker,
+            obj: attacker_obj,
+            target: Some(target_kind),
+            weapon_index,
+        };
+        !matches!(
+            subject.fire_error(true),
+            FireError::Illegal | FireError::Cant
+        )
+    }
+
     /// Kratos `AttackBeaconEffect::OnUpdate` (`AttackBeaconEffect.cpp:33`):
     /// nearby idle/guard technos are recruited by setting their attack target
     /// to the beacon host (or its cell), with per-type and total limits.
@@ -4937,11 +5025,29 @@ impl Simulation {
                     crate::sim::movement::ground_pose::position_world_coord(&entity.position);
                 let dx = f64::from(coord.x) - f64::from(host_coord.x);
                 let dy = f64::from(coord.y) - f64::from(host_coord.y);
-                let dist_cells = (dx * dx + dy * dy).sqrt() / 256.0;
-                if range_max >= 0.0 && dist_cells > range_max {
+                let dz = f64::from(coord.z) - f64::from(host_coord.z);
+                let mut dist_cells = (dx * dx + dy * dy + dz * dz).sqrt() / 256.0;
+                if entity.category() == crate::map::entities::EntityCategory::Aircraft {
+                    let on_bridge = self
+                        .substrate
+                        .entities
+                        .status(id)
+                        .is_some_and(|status| status.on_bridge());
+                    if crate::sim::movement::air_movement::current_fly_height(
+                        entity,
+                        on_bridge,
+                        self.map.resolved_terrain.as_ref(),
+                    ) > 0
+                    {
+                        dist_cells *= 0.5;
+                    }
+                }
+                // Kratos Finder.cpp: maxSpread > 0 is the radius, 0 or negative
+                // means no distance check; minSpread <= 0 is no lower bound.
+                if range_max > 0.0 && dist_cells > range_max {
                     return None;
                 }
-                if dist_cells < range_min {
+                if range_min > 0.0 && dist_cells < range_min {
                     return None;
                 }
                 let candidate_house = entity.owner();
@@ -4963,6 +5069,9 @@ impl Simulation {
                     allied,
                     civilian,
                 ) {
+                    return None;
+                }
+                if !self.kratos_can_attack(id, action.host, rules) {
                     return None;
                 }
                 Some((type_id, id, dist_cells))
@@ -5280,6 +5389,24 @@ impl Simulation {
         let rx = crate::util::lepton::lepton_to_cell(coord.x).clamp(0, i32::from(u16::MAX)) as u16;
         let ry = crate::util::lepton::lepton_to_cell(coord.y).clamp(0, i32::from(u16::MAX)) as u16;
         let owner_name = self.interner.resolve(owner).to_owned();
+        let host_target = source_id.and_then(|id| {
+            self.substrate
+                .entities
+                .hot_of(id)
+                .and_then(|hot| hot.attack_target().target())
+        });
+        let host_mission = source_id.and_then(|id| {
+            self.substrate
+                .entities
+                .hot_of(id)
+                .map(|hot| hot.current_mission())
+        });
+        let host_selected = source_id.is_some_and(|id| {
+            self.substrate
+                .entities
+                .get(id)
+                .is_some_and(|entity| entity.seldom.selection.is_selected())
+        });
         let facing_byte = ((i32::from(facing) + 0x800) >> 12) as u8 & 0x1F;
         // `ReleaseGifts`: `RandomRange > 0` enumerates CellSpread offsets and
         // picks one per attempt; `RandomRange <= 0` releases on the host cell.
@@ -5301,7 +5428,8 @@ impl Simulation {
                     .cloned();
                 let obj = obj;
                 obj.and_then(|obj| {
-                    let z = self.terrain_cell_level(rx, ry).unwrap_or(0);
+                    let z =
+                        terrain_cell_level(self.map.resolved_terrain.as_ref(), rx, ry).unwrap_or(0);
                     let mut local = crate::sim::world::FrameEffects::default();
                     let stable_id = self.construct_resolved_object_limbo_at_height(
                         &obj,
@@ -5367,6 +5495,46 @@ impl Simulation {
                 self.kratos_apply_gift_health(gift_id, data, source_health, rules);
                 self.kratos_apply_gift_inheritance(gift_id, data, source_id, rules);
                 self.kratos_attach_gift_effects(gift_id, data, Some(owner), source_id, rules);
+                if host_selected {
+                    if let Some(entity) = self.substrate.entities.get_mut(gift_id) {
+                        entity.seldom.selection.select();
+                    }
+                }
+                let forced = crate::rules::mission_data::MissionType::from_map_name(
+                    data.force_mission.trim(),
+                );
+                if let Some(mission) = forced
+                    && mission != crate::rules::mission_data::MissionType::None
+                    && mission != crate::rules::mission_data::MissionType::Move
+                {
+                    self.queue_order_mission(gift_id, mission, rules);
+                } else if data.inherit_target
+                    && let Some(crate::sim::combat::TargetKind::Entity(target_id)) = host_target
+                    && self.kratos_can_attack(gift_id, target_id, rules)
+                {
+                    if let Some((entity, attack_target)) =
+                        self.substrate.entities.get_mut_with_attack_target(gift_id)
+                    {
+                        let note = entity.note_names();
+                        attack_target.set(
+                            Some(crate::sim::combat::TargetKind::Entity(target_id)),
+                            note,
+                        );
+                    }
+                    if let Some(mission) = host_mission
+                        && mission != crate::rules::mission_data::MissionType::None
+                    {
+                        self.queue_order_mission(gift_id, mission, rules);
+                    }
+                } else if !data.remove
+                    || forced == Some(crate::rules::mission_data::MissionType::Move)
+                {
+                    self.substrate.call_follow_ups.scatter(
+                        gift_id,
+                        None,
+                        crate::sim::movement::ScatterFlags::new(true, false),
+                    );
+                }
             }
         }
     }
