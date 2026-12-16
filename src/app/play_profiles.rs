@@ -2,7 +2,6 @@
 //! have independent selections, so inspecting a profile never changes a rule.
 
 use std::path::Path;
-use std::sync::LazyLock;
 
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::persistence::play_profiles::{
@@ -94,7 +93,7 @@ fn control_setting(element: UiElement) -> Option<&'static SettingSpec> {
     })
 }
 
-static ALL_ROWS: LazyLock<Vec<ProfileRow>> = LazyLock::new(|| {
+fn profile_rows() -> Vec<ProfileRow> {
     let mut rows = Vec::new();
     use FeatureGroup::*;
     // The last two pages have a single switch each. Keep them under the same
@@ -128,7 +127,7 @@ static ALL_ROWS: LazyLock<Vec<ProfileRow>> = LazyLock::new(|| {
         }
     }
     rows
-});
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProfileEdit {
@@ -149,6 +148,7 @@ pub struct PlayProfiles {
     selected: usize,
     baseline: ProfileBaseline,
     rows: Vec<ProfileRow>,
+    search_results: Vec<ProfileRow>,
     search: String,
     rename: Option<String>,
     confirm_delete: Option<(String, u64)>,
@@ -166,7 +166,7 @@ impl PlayProfiles {
         *self = Self {
             open: true,
             return_to,
-            rows: ALL_ROWS.clone(),
+            rows: profile_rows(),
             ..Self::default()
         };
         self.reload(settings_dir, mod_ctx, options, None);
@@ -260,7 +260,11 @@ impl PlayProfiles {
     }
 
     pub fn rows(&self) -> &[ProfileRow] {
-        &self.rows
+        if self.search.trim().is_empty() {
+            &self.rows
+        } else {
+            &self.search_results
+        }
     }
     pub fn search(&self) -> &str {
         &self.search
@@ -271,14 +275,16 @@ impl PlayProfiles {
     pub fn set_search(&mut self, text: String, translate: impl Fn(&'static str) -> String) {
         self.search = text;
         let query = self.search.trim().to_lowercase();
-        self.rows.clear();
-        let mut whole_section = false;
-        for &row in ALL_ROWS.iter() {
-            if row.is_heading() {
-                whole_section = query.is_empty() || row.matches(&query, &translate);
-            }
-            if whole_section || row.matches(&query, &translate) {
-                self.rows.push(row);
+        self.search_results.clear();
+        if !query.is_empty() {
+            let mut whole_section = false;
+            for &row in &self.rows {
+                if row.is_heading() {
+                    whole_section = row.matches(&query, &translate);
+                }
+                if whole_section || (!row.is_heading() && row.matches(&query, &translate)) {
+                    self.search_results.push(row);
+                }
             }
         }
         self.clear_confirm_delete();
@@ -387,7 +393,7 @@ impl PlayProfiles {
         options: &RetailOptionsProfile,
         session: &SessionOptions,
     ) -> Option<(PlayProfile, EditChange)> {
-        let row = *self.rows.get(row)?;
+        let row = *self.rows().get(row)?;
         let mut profile = self.editing()?.clone();
         let change = if edit == ProfileEdit::Visibility {
             let plan = profile_menu_plan(&profile);
@@ -630,8 +636,12 @@ mod tests {
         );
         editor.set_search("nothing matching this".into(), str::to_owned);
         assert!(editor.rows().is_empty());
+        editor.set_search("  ".into(), str::to_owned);
+        assert_eq!(editor.rows(), profile_rows());
+        editor.set_search("fogofwar".into(), str::to_owned);
+        assert_eq!(editor.rows().len(), 1);
         editor.set_search(String::new(), str::to_owned);
-        assert_eq!(editor.rows(), ALL_ROWS.as_slice());
+        assert_eq!(editor.rows(), profile_rows());
     }
 
     #[test]
