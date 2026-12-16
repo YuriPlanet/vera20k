@@ -457,6 +457,8 @@ export const AR_LOCALE: ExtraLocaleBundle = {
       playersVsAi: 'اللاعبون ضد الذكاء الاصطناعي',
       aiTeamsN: (n) => `الذكاء الاصطناعي في ${n} فرق`,
       freeForAll: 'بلا فرق',
+      westEast: 'الغرب ضد الشرق',
+      northSouth: 'الشمال ضد الجنوب',
       fillEasyAi: 'املأ بالذكاء الاصطناعي · سهل',
       fillNormalAi: 'املأ بالذكاء الاصطناعي · عادي',
       fillHardAi: 'املأ بالذكاء الاصطناعي · شرس',
@@ -475,6 +477,8 @@ export const AR_LOCALE: ExtraLocaleBundle = {
         fewAi: (n) => `يلزم ${n} من الذكاء الاصطناعي`,
         noFreeTeam: 'لم يبق فريق شاغر',
         modeNeedsTeams: 'هذا الوضع يتطلب فرقًا',
+        mapStartsNeeded: 'يلزم موقع بداية مختلف لكل لاعب',
+        startsAligned: 'مواقع البداية على خط واحد',
       },
     },
     maps: {

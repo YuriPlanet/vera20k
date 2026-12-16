@@ -23,7 +23,7 @@ import {
   type SeatCounts,
   type SpawnPoint,
   type TeamSeatView,
-  type TeamToolId,
+  type SkirmishTeamToolId,
 } from "../features/teamTools";
 import { scheduleSkirmishPersist } from "../state/persistence";
 import { L, esc, state, tr } from "../state/store";
@@ -58,7 +58,7 @@ export interface SkirmishViewContext {
   getPreflightBannerHandlers: () => PreflightBannerHandlers;
   addSkirmishAiToTeam: (teamIdx: number, maxSeats: number, difficulty?: AiDifficultyCode) => void;
   applySkirmishSeatAction: (action: SeatActionId, maxSeats: number, mapWaypoints?: number) => void;
-  applySkirmishTeamTool: (tool: TeamToolId, maxSeats: number, maxTeams: number, spawns: readonly SpawnPoint[]) => void;
+  applySkirmishTeamTool: (tool: SkirmishTeamToolId, maxSeats: number, maxTeams: number, spawns: readonly SpawnPoint[]) => void;
   openLocalMapLightbox: (entry: LocalMapEntry | null, mapPath: string, preview: HdMapPreview | null) => void;
   openRandomMapModal: (initialShareCode?: string, target?: "skirmish" | "room") => void;
   openSkirmishMapPickerModal: () => void;
@@ -222,7 +222,10 @@ export function renderSkirmishPreview(stage: HTMLElement, ctx: SkirmishViewConte
             ${renderNameSizedSelectHtml(
               'sk-team-menu',
               tr().teamTools.quickTeamSetup,
-              renderTeamMenuOptionsHtml(skSeatViews, false, isFfaMode ? 0 : maxTeams, true)
+              renderTeamMenuOptionsHtml(skSeatViews, false, isFfaMode ? 0 : maxTeams, true, {
+                picks: sk.seats.map((seat) => seat.start),
+                spawns: hdForMap?.markers ?? [],
+              })
             )}
             ${renderNameSizedSelectHtml('sk-seat-menu', tr().teamTools.bulkSeatActions, renderSeatMenuOptionsHtml(skSeatCounts, skExtraSeatActions))}
           </div>
@@ -557,7 +560,7 @@ export function renderSkirmishPreview(stage: HTMLElement, ctx: SkirmishViewConte
   });
   document.getElementById('sk-team-menu')?.addEventListener('change', (e) => {
     const sel = e.target as HTMLSelectElement;
-    const val = sel.value as TeamToolId | '';
+    const val = sel.value as SkirmishTeamToolId | '';
     sel.value = '';
     if (val) {
       applySkirmishTeamTool(val, mapWaypoints, isFfaMode ? 0 : maxTeams, hdForMap?.markers ?? []);

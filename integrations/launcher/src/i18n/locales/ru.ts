@@ -457,6 +457,8 @@ export const RU_LOCALE: ExtraLocaleBundle = {
       playersVsAi: 'Игроки против ИИ',
       aiTeamsN: (n) => `ИИ в ${n} командах`,
       freeForAll: 'Без команд',
+      westEast: 'Запад против Востока',
+      northSouth: 'Север против Юга',
       fillEasyAi: 'Заполнить лёгким ИИ',
       fillNormalAi: 'Заполнить средним ИИ',
       fillHardAi: 'Заполнить жестоким ИИ',
@@ -475,6 +477,8 @@ export const RU_LOCALE: ExtraLocaleBundle = {
         fewAi: (n) => `нужно ИИ: ${n}`,
         noFreeTeam: 'нет свободной команды',
         modeNeedsTeams: 'этому режиму нужны команды',
+        mapStartsNeeded: 'каждому игроку нужна своя стартовая позиция',
+        startsAligned: 'стартовые позиции на одной линии',
       },
     },
     maps: {

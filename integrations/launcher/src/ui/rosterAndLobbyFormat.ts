@@ -28,6 +28,9 @@ import {
   pickFreeColorIndex,
   skirmishSeatStrength,
   TEAM_PRESET_IDS,
+  TEAM_SIDE_PRESETS,
+  planTeamSides,
+  type SkirmishTeamToolId,
   type ColorEntry,
   type SeatActionId,
   type SeatActionItem,
@@ -1464,10 +1467,14 @@ export function formatToolRefusal(refusal: ToolRefusal): string {
       return r.noFreeTeam;
     case 'mode-needs-teams':
       return r.modeNeedsTeams;
+    case 'map-starts-needed':
+      return r.mapStartsNeeded;
+    case 'starts-aligned':
+      return r.startsAligned;
   }
 }
 
-export function formatTeamToolLabel(tool: TeamToolId, refusal: ToolRefusal | null): string {
+export function formatTeamToolLabel(tool: SkirmishTeamToolId, refusal: ToolRefusal | null): string {
   const tt = tr().teamTools;
   let base: string;
   switch (tool) {
@@ -1491,6 +1498,12 @@ export function formatTeamToolLabel(tool: TeamToolId, refusal: ToolRefusal | nul
       break;
     case 'ai-teams-4':
       base = tt.aiTeamsN(4);
+      break;
+    case 'west-east':
+      base = tt.westEast;
+      break;
+    case 'north-south':
+      base = tt.northSouth;
       break;
     case 'free-for-all':
       base = tt.freeForAll;
@@ -1529,20 +1542,25 @@ export function renderTeamMenuOptionsHtml(
   seats: readonly TeamSeatView[],
   mustAlly: boolean,
   maxTeams: number,
-  includeCoreTools = true
+  includeCoreTools = true,
+  skirmish?: { picks: readonly number[]; spawns: readonly SpawnPoint[] }
 ): string {
   const tt = tr().teamTools;
   const refusals = getTeamToolRefusals(seats, mustAlly, maxTeams);
-  const opt = (tool: TeamToolId) => {
-    const ref = refusals[tool];
-    return `<option value="${tool}" ${ref ? 'disabled' : ''}>${esc(formatTeamToolLabel(tool, ref))}</option>`;
-  };
+  const option = (tool: SkirmishTeamToolId, ref: ToolRefusal | null) =>
+    `<option value="${tool}" ${ref ? 'disabled' : ''}>${esc(formatTeamToolLabel(tool, ref))}</option>`;
+  const opt = (tool: TeamToolId) => option(tool, refusals[tool]);
+  const sides = skirmish ? TEAM_SIDE_PRESETS.map((tool) => {
+    const plan = planTeamSides(tool, skirmish.spawns, skirmish.picks, maxTeams);
+    return option(tool, plan.ok ? null : plan.refusal);
+  }).join('') : '';
   // The list shows its full name, as VERA's own Skirmish page and rooms do.
   return `
     <option value="" selected disabled>${esc(tt.quickTeamSetup)}</option>
     ${includeCoreTools ? `${opt('starts')}${opt('colors')}${opt('balance')}` : ''}
     <optgroup label="${esc(tt.quickTeamsHeading)}">
-      ${TEAM_PRESET_IDS.map((p) => opt(p)).join('')}
+      ${TEAM_PRESET_IDS.map(opt).join('')}
+      ${sides}
     </optgroup>
   `;
 }
