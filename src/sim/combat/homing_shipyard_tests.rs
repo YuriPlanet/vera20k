@@ -103,6 +103,7 @@ impl Scene {
             &mut CombatEmit::default(),
             None,
             &mut FrameEffects::default(),
+            true,
         )
         .unwrap();
         let bullet = self.world.projectiles.get(id).unwrap();

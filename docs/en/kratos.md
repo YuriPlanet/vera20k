@@ -456,7 +456,7 @@ filling both base and elite gift lists for `GiftBox`/`Host` (overriding `EliteTy
 `WeaponIndex`, `Reload`, `ToTarget`, elite `EliteTypes`/`EliteChances`/`EliteRealLaunch`,
 `Chances`, `RealLaunch`, `TriggeredTimes` and civilian gating; a
 non-`RealLaunch` charge is forced charged before the stock `Launch` consumes it),
-`AutoWeapon` (when `WeaponIndex` is set uses the host's own weapon slot, otherwise selects from `Types` / elite `EliteTypes` with `RandomTypesNum`/`RandomWeights`, fires through `AttachFire::FireCustomWeapon` at the host's current target when `FireToTarget` is set, keeps a per-AE per-weapon-ID ROF timer and ends on `FireOnce` after launch), `Broadcast` (uses base/elite data by host
+`AutoWeapon` (when `WeaponIndex` is set uses the host's own weapon slot, otherwise selects from `Types` / elite `EliteTypes` with `RandomTypesNum`/`RandomWeights`, fires through `AttachFire::FireCustomWeapon` at the host's current target when `FireToTarget` is set, keeps a per-AE per-weapon-ID ROF timer and ends on `FireOnce` after launch), `OverrideWeapon` (replaces the fired weapon on the host's real Fire and `Fire_Death_Weapon` paths using the last active AE's `Types`, picking among multiple candidates with `Weights` and the inclusive `MakeTargetPad`/`Hit` semantics; honours `Index` slot filtering, `Chance`, elite `EliteTypes`/`EliteWeights`/`EliteIndex`/`EliteChance` overrides and the `UseToDeathWeapon` death-weapon-only gate; `AttachFire::FireCustomWeapon` custom weapons bypass `TechnoClass::Fire` and are not replaced), `Broadcast` (uses base/elite data by host
 veterancy with power-off/civilian gating), and `Deselect` (deselects the host and rejects
 selection admission while active), and `Paintball` (folds the active
 state's `Color`/`IsHouseColor`/`ChangeColor`/`ChangeBright`/`BrightMultiplier`
@@ -471,7 +471,6 @@ negative rejects money above its absolute value).
 
 Residual: the remaining effect/status modules are parsed into `KratosAeType` but their
 runtime consumers are not wired (`Animation` `TranslucentInCloak`/`Visibility`,
-`OverrideWeapon` execution,
 `Stand`, `ECM`, `ExtraFire`, `Info`, `Pump`,
 `AntiBullet`, `Vector`, the "same side as firer" immunity particles, bullet-target
 attachment and `EffectData` dynamic activation gates such as `AffectWho` and

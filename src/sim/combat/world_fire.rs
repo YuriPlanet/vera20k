@@ -147,6 +147,7 @@ pub(super) fn resolve_attacker_fire(
             out,
             overlay_registry,
             effects,
+            true,
         );
     }
     reach
@@ -2770,8 +2771,9 @@ pub(super) fn emit_admitted_fire(
     out: &mut CombatEmit,
     overlay_registry: Option<&OverlayTypeRegistry>,
     effects: &mut FrameEffects<'_>,
+    apply_override_weapon: bool,
 ) -> Option<u64> {
-    let prepared = world.fire_answers.take_parked_prepared(shot.snap.stable_id);
+    let mut prepared = world.fire_answers.take_parked_prepared(shot.snap.stable_id);
     // Infantry51DF70 clears68D for every direct FireAt caller, including
     // Guard521432 and a launch subsequently refused by Techno6FDD50.
     if shot.snap.category == EntityCategory::Infantry
@@ -2782,13 +2784,30 @@ pub(super) fn emit_admitted_fire(
     let AdmittedFire {
         mut snap,
         obj,
-        selected,
+        mut selected,
         target_coords: (target_rx, target_ry, target_sub_x, target_sub_y),
         target_type_ref,
         is_garrison,
     } = shot;
     if let Some(crew) = selected.air_garrison {
         snap.garrison = Some(crew);
+    }
+    // Kratos `TechnoClass_Fire_OverrideWeapon` (`0x6FDD61`): before the limbo
+    // gate and any launch work, the firer's active OverrideWeapon AE replaces
+    // the selected weapon pointer. AttachFire custom weapons never pass
+    // through TechnoClass::Fire, so the caller leaves this off for them.
+    if apply_override_weapon
+        && let Some(override_weapon) =
+            world.kratos_override_weapon(snap.stable_id, selected.index, false, rules)
+        && let Some(mut replacement) =
+            combat_weapon::selected_weapon_from_type(rules, selected.index, override_weapon)
+    {
+        let weapon_changed = replacement.weapon_id != selected.weapon_id;
+        replacement.air_garrison = selected.air_garrison;
+        selected = replacement;
+        if weapon_changed {
+            prepared = None;
+        }
     }
     let snap = &snap;
     let weapon = selected.weapon;
@@ -5217,6 +5236,7 @@ pub(crate) fn visit_fire(
                     emit,
                     overlay_registry,
                     run.effects(),
+                    true,
                 );
             }
         }
@@ -5236,18 +5256,15 @@ pub(crate) fn visit_fire(
                     let weapon = rules.weapon(weapon_name)?;
                     let selected =
                         combat_weapon::selected_weapon_from_type(rules, weapon_index, weapon)?;
-                    let distance =
-                        crate::sim::combat::attack_target::object_distance_to(
-                            id,
-                            &target,
-                            &world.substrate.entities,
-                            &world.terrain_objects,
-                            &world.projectiles,
-                            world.map.resolved_terrain.as_ref(),
-                        )?;
-                    if distance > weapon.range_leptons
-                        || distance < weapon.minimum_range_leptons
-                    {
+                    let distance = crate::sim::combat::attack_target::object_distance_to(
+                        id,
+                        &target,
+                        &world.substrate.entities,
+                        &world.terrain_objects,
+                        &world.projectiles,
+                        world.map.resolved_terrain.as_ref(),
+                    )?;
+                    if distance > weapon.range_leptons || distance < weapon.minimum_range_leptons {
                         return None;
                     }
                     let coords = resolve_target_coords(
@@ -5295,6 +5312,7 @@ pub(crate) fn visit_fire(
                     emit,
                     overlay_registry,
                     run.effects(),
+                    false,
                 );
             }
         }

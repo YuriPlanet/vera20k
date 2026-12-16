@@ -2106,8 +2106,7 @@ pub(crate) fn update_entity(
                         if frame_i32 < ready {
                             return;
                         }
-                        let rof_ticks =
-                            ((weapon.rof as f64) * rof_multiplier).max(0.0) as i32;
+                        let rof_ticks = ((weapon.rof as f64) * rof_multiplier).max(0.0) as i32;
                         actions.auto_weapon.push(KratosAeAutoWeaponAction {
                             host: id,
                             instance: idx,
@@ -2164,8 +2163,7 @@ pub(crate) fn update_entity(
                                             .unwrap_or(1)
                                     })
                                     .collect();
-                                let max_value =
-                                    weights.iter().sum::<i64>().max(1);
+                                let max_value = weights.iter().sum::<i64>().max(1);
                                 let mut selected = Vec::new();
                                 for _ in 0..random_num.min(256) {
                                     let roll = i64::from(rng.next_range_i32_inclusive(
@@ -4244,6 +4242,37 @@ pub(crate) fn apply_damage_reaction(
 
 fn kratos_bingo(rng: &mut SimRng, chance: f64) -> bool {
     chance > 0.0 && (chance >= 1.0 || chance >= f64::from(rng.next_u32() % 1_000_000) / 1_000_000.0)
+}
+
+/// `MathEx.h MakeTargetPad` + `Hit`: weights default to 1, the range is
+/// inclusive on `0..=sum`, and a roll at `sum` leaves index 0.
+fn kratos_weighted_pick(rng: &mut SimRng, weights: &[i32], count: usize) -> usize {
+    if count <= 1 {
+        return 0;
+    }
+    let mut total = 0i64;
+    let mut resolved = Vec::with_capacity(count);
+    for index in 0..count {
+        let weight = weights
+            .get(index)
+            .copied()
+            .filter(|weight| *weight > 0)
+            .map(i64::from)
+            .unwrap_or(1);
+        resolved.push(weight);
+        total += weight;
+    }
+    let max_value = total.min(i64::from(i32::MAX)) as i32;
+    let roll = i64::from(rng.next_range_i32_inclusive(0, max_value));
+    let mut cursor = 0i64;
+    for (index, weight) in resolved.into_iter().enumerate() {
+        let next = cursor + weight;
+        if roll >= cursor && roll < next {
+            return index;
+        }
+        cursor = next;
+    }
+    0
 }
 
 /// `TechnoStatus::OnReceiveDamageEnd_Vampire` (`Vampire.cpp:8..44`):
@@ -6385,8 +6414,10 @@ impl Simulation {
                 _effects,
             );
             if fired {
-                let rof_key =
-                    format!("auto_weapon:rof:{}", action.weapon_name.to_ascii_lowercase());
+                let rof_key = format!(
+                    "auto_weapon:rof:{}",
+                    action.weapon_name.to_ascii_lowercase()
+                );
                 let ready = self
                     .session
                     .binary_frame()
@@ -6736,6 +6767,78 @@ impl Simulation {
             rules,
             gate,
         )
+    }
+
+    /// Kratos `OverrideWeaponState::TryGetOverrideWeapon` (`TechnoExtHook.cpp`
+    /// hooks `0x6FDD61` inside `TechnoClass::Fire` and `0x70D6B4` inside
+    /// `TechnoClass::Fire_Death_Weapon`). `OnFire` writes the current weapon
+    /// index immediately before this check, so `_weaponIndex` is the slot being
+    /// fired now; the death weapon hook always passes `isDeadWeapon=true`,
+    /// which bypasses the index test. The last active AE with this state is
+    /// the one whose `Data` owns the state script.
+    pub(crate) fn kratos_override_weapon<'r>(
+        &mut self,
+        holder: u64,
+        weapon_index: i32,
+        is_death_weapon: bool,
+        rules: &'r RuleSet,
+    ) -> Option<&'r crate::rules::weapon_type::WeaponType> {
+        if !rules.kratos() {
+            return None;
+        }
+        let types = rules.kratos_attach_effect_types().types();
+        let Self {
+            substrate,
+            scenario_rng,
+            ..
+        } = self;
+        let entity = substrate.entities.get(holder)?;
+        let host_elite = crate::sim::combat::gattling::is_elite(entity);
+        let state = entity.kratos_attach_effects();
+        let mut active = None;
+        for instance in state.instances.iter().rev() {
+            if !instance.started || instance.ended || instance.paused {
+                continue;
+            }
+            let Some(effect) = types.get(instance.type_index) else {
+                continue;
+            };
+            if !effect.override_weapon.activation.enabled {
+                continue;
+            }
+            active = Some(&effect.override_weapon);
+            break;
+        }
+        let data = active?;
+        if data.use_to_death_weapon && !is_death_weapon {
+            return None;
+        }
+        let slot = if host_elite {
+            &data.elite_data
+        } else {
+            &data.data
+        };
+        if !slot.enabled || slot.types.is_empty() {
+            return None;
+        }
+        let index = if slot.types.len() > 1 {
+            kratos_weighted_pick(scenario_rng, &slot.weights, slot.types.len())
+        } else {
+            0
+        };
+        let name = slot.types.get(index)?;
+        if name.is_empty() || name.eq_ignore_ascii_case("none") {
+            return None;
+        }
+        if slot.index >= 0 && !is_death_weapon && slot.index != weapon_index {
+            return None;
+        }
+        if slot.chance < 1.0 && !kratos_bingo(scenario_rng, slot.chance) {
+            return None;
+        }
+        let weapon = rules.weapon(name)?;
+        rules.weapon_warhead(weapon)?;
+        Some(weapon)
     }
 
     pub(crate) fn kratos_ae_feedback(&mut self, holder: u64, weapon_id: &str, rules: &RuleSet) {

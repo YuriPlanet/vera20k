@@ -2155,7 +2155,8 @@ fn auto_weapon_custom_types_fire_and_respect_per_weapon_rof() {
     }
     sim.update_kratos_attach_effects(firer, &rules, &mut FrameEffects::empty());
     let after_first = sim.projectiles.len()
-        + sim.entities()
+        + sim
+            .entities()
             .health(target)
             .map(|health| 500 - health.current())
             .unwrap_or(0) as usize;
@@ -2165,7 +2166,8 @@ fn auto_weapon_custom_types_fire_and_respect_per_weapon_rof() {
     );
     sim.update_kratos_attach_effects(firer, &rules, &mut FrameEffects::empty());
     let after_second = sim.projectiles.len()
-        + sim.entities()
+        + sim
+            .entities()
             .health(target)
             .map(|health| 500 - health.current())
             .unwrap_or(0) as usize;
@@ -2535,4 +2537,212 @@ fn gift_box_remove_effects_and_inherit_ae_move_the_surviving_effects() {
     assert_eq!(ae_name_count(&sim, &rules, gift, "Keep"), 1);
     assert_eq!(ae_name_count(&sim, &rules, gift, "RemoveMe"), 0);
     assert_eq!(ae_name_count(&sim, &rules, gift, "Box"), 0);
+}
+
+const OVERRIDE_VERSES: &str = "Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n";
+
+fn override_rules(frier_extra: &str, target_extra: &str) -> RuleSet {
+    RuleSet::from_ini(&IniFile::from_str(&format!(
+        "[Countries]\n0=Americans\n1=Russians\n\
+         [VehicleTypes]\n0=FIRER\n1=TARGET\n\
+         2=ALTUNIT\n3=ELITEUNIT\n4=DEATHUNIT\n5=CUSTOMUNIT\n\
+         [ALTUNIT]\nStrength=100\nArmor=none\nSpeed=6\nPrimary=ALT\n\
+         [ELITEUNIT]\nStrength=100\nArmor=none\nSpeed=6\nPrimary=ELITE_WEAPON\n\
+         [DEATHUNIT]\nStrength=100\nArmor=none\nSpeed=6\nPrimary=DEATH\n\
+         [CUSTOMUNIT]\nStrength=100\nArmor=none\nSpeed=6\nPrimary=CUSTOM\n\
+         [WeaponTypes]\n0=GUN\n1=ALT\n2=ELITE_WEAPON\n3=DEATH\n4=CUSTOM\n\
+         [GUN]\nDamage=1\nRange=5\nROF=20\nWarhead=WH\n\
+         [ALT]\nDamage=1\nRange=5\nROF=20\nWarhead=ALT_WH\n\
+         [ELITE_WEAPON]\nDamage=1\nRange=5\nROF=20\nWarhead=ELITE_WH\n\
+         [DEATH]\nDamage=1\nRange=5\nROF=20\nWarhead=WH\n\
+         [CUSTOM]\nDamage=1\nRange=5\nROF=20\nWarhead=CUSTOM_WH\n\
+         [Warheads]\n0=WH\n1=ALT_WH\n2=ELITE_WH\n3=CUSTOM_WH\n\
+         [WH]\nCellSpread=0\n{OVERRIDE_VERSES}\
+         [ALT_WH]\nCellSpread=1\nAttachEffectTypes=Overridden\n{OVERRIDE_VERSES}\
+         [ELITE_WH]\nCellSpread=0\nAttachEffectTypes=EliteMark\n{OVERRIDE_VERSES}\
+         [CUSTOM_WH]\nCellSpread=0\nAttachEffectTypes=CustomMark\n{OVERRIDE_VERSES}\
+         [Overridden]\nDuration=-1\n[EliteMark]\nDuration=-1\n\
+         [CustomMark]\nDuration=-1\n\
+         [FIRER]\nStrength=500\nArmor=none\nSpeed=6\nPrimary=GUN\n{frier_extra}\
+         [TARGET]\nStrength=500\nArmor=none\nSpeed=6\n{target_extra}"
+    )))
+    .expect("override rules")
+}
+
+fn override_scene(rules: &RuleSet) -> (Simulation, u64, u64) {
+    assert!(rules.kratos(), "override rules switch Kratos on");
+    assert!(rules.weapon("ALT").is_some(), "ALT weapon is loaded");
+    let mut sim = crate::sim::arena_fixture::rival_arena(rules, 0x5A_AA_40);
+    sim.intern_rule_type_ids(rules);
+    sim.resolve_type_handles(rules);
+    let firer = sim
+        .spawn_object("FIRER", "Americans", 20, 20, 0, rules)
+        .expect("firer");
+    let target = sim
+        .spawn_object("TARGET", "Russians", 21, 20, 0, rules)
+        .expect("target");
+    let target_kind = crate::sim::combat::TargetKind::Entity(target);
+    let desired = crate::sim::movement::turret::facing_toward_target(
+        sim.entities().get(firer).unwrap(),
+        &target_kind,
+        sim.entities(),
+        &sim.terrain_objects,
+        sim.map.resolved_terrain.as_ref(),
+    )
+    .expect("aim direction");
+    let frame = sim.session.binary_frame();
+    if let Some((entity, body_facing)) = sim.substrate.entities.get_mut_with_body_facing(firer) {
+        body_facing.set(desired, frame);
+        if let Some(barrel) = entity.barrel_facing.as_mut() {
+            barrel.set(desired, frame);
+        }
+    }
+    sim.update_kratos_attach_effects(firer, rules, &mut FrameEffects::empty());
+    sim.update_kratos_attach_effects(target, rules, &mut FrameEffects::empty());
+    (sim, firer, target)
+}
+
+fn fired_weapon_name(sim: &Simulation, name: &str) -> bool {
+    sim.projectiles.iter().any(|(_, projectile)| {
+        projectile
+            .payload()
+            .installed_weapon()
+            .map(|id| sim.interner.resolve(id))
+            == Some(name)
+    })
+}
+
+#[test]
+fn override_weapon_replaces_the_fired_slot_weapon() {
+    let rules = override_rules(
+        "AttachEffectTypes=Swap\n",
+        "[Swap]\nDuration=-1\nOverrideWeapon.Types=ALT\n",
+    );
+    let (mut sim, firer, target) = override_scene(&rules);
+    assert_eq!(ae_name_count(&sim, &rules, firer, "Swap"), 1);
+    assert!(sim.fire_weapon_now(
+        firer,
+        crate::sim::combat::TargetKind::Entity(target),
+        0,
+        &rules,
+        None,
+        &mut FrameEffects::empty(),
+    ));
+    assert!(
+        ae_name_count(&sim, &rules, target, "Overridden") > 0 || fired_weapon_name(&sim, "ALT"),
+        "OverrideWeapon.Types replaced GUN on the fired slot"
+    );
+    assert!(!fired_weapon_name(&sim, "GUN"));
+}
+
+#[test]
+fn override_weapon_selector_honours_index_chance_elite_and_death_gate() {
+    let rules = override_rules(
+        "AttachEffectTypes=Swap\n",
+        "[Swap]\nDuration=-1\nOverrideWeapon.Types=ALT\n\
+         OverrideWeapon.Index=1\nOverrideWeapon.Chance=1\n",
+    );
+    let (mut sim, firer, _target) = override_scene(&rules);
+    assert!(
+        sim.kratos_override_weapon(firer, 0, false, &rules)
+            .is_none()
+    );
+    assert_eq!(
+        sim.kratos_override_weapon(firer, 1, false, &rules)
+            .map(|weapon| weapon.id.as_str()),
+        Some("ALT")
+    );
+
+    let rules = override_rules(
+        "AttachEffectTypes=Swap\n",
+        "[Swap]\nDuration=-1\nOverrideWeapon.Types=ALT\nOverrideWeapon.Chance=0\n",
+    );
+    let (mut sim, firer, _target) = override_scene(&rules);
+    assert!(
+        sim.kratos_override_weapon(firer, 0, false, &rules)
+            .is_none()
+    );
+
+    let rules = override_rules(
+        "AttachEffectTypes=Swap\n",
+        "[Swap]\nDuration=-1\nOverrideWeapon.Types=ALT\n\
+         OverrideWeapon.UseToDeathWeapon=yes\n",
+    );
+    let (mut sim, firer, _target) = override_scene(&rules);
+    assert!(
+        sim.kratos_override_weapon(firer, 0, false, &rules)
+            .is_none()
+    );
+    assert_eq!(
+        sim.kratos_override_weapon(firer, -1, true, &rules)
+            .map(|weapon| weapon.id.as_str()),
+        Some("ALT")
+    );
+
+    let rules = override_rules(
+        "AttachEffectTypes=Swap\n",
+        "[Swap]\nDuration=-1\nOverrideWeapon.Types=ALT\n\
+         OverrideWeapon.EliteTypes=ELITE_WEAPON\n",
+    );
+    let (mut sim, firer, _target) = override_scene(&rules);
+    sim.entities_mut_for_test()
+        .get_mut(firer)
+        .unwrap()
+        .veterancy
+        .set_elite();
+    sim.update_kratos_attach_effects(firer, &rules, &mut FrameEffects::empty());
+    assert_eq!(
+        sim.kratos_override_weapon(firer, 0, false, &rules)
+            .map(|weapon| weapon.id.as_str()),
+        Some("ELITE_WEAPON")
+    );
+}
+
+#[test]
+fn override_weapon_does_not_replace_custom_weapon_fire() {
+    let rules = override_rules(
+        "AttachEffectTypes=Swap\n",
+        "[Swap]\nDuration=-1\nOverrideWeapon.Types=ALT\n",
+    );
+    let (mut sim, firer, target) = override_scene(&rules);
+    assert!(sim.fire_custom_weapon_now(
+        firer,
+        crate::sim::combat::TargetKind::Entity(target),
+        "CUSTOM",
+        0,
+        &rules,
+        None,
+        &mut FrameEffects::empty(),
+    ));
+    assert!(
+        ae_name_count(&sim, &rules, target, "CustomMark") > 0 || fired_weapon_name(&sim, "CUSTOM"),
+        "custom weapon fires unchanged"
+    );
+    assert_eq!(
+        ae_name_count(&sim, &rules, target, "Overridden"),
+        0,
+        "OverrideWeapon does not apply to AttachFire custom weapons"
+    );
+    assert!(!fired_weapon_name(&sim, "ALT"));
+}
+
+#[test]
+fn override_weapon_replaces_the_death_weapon_when_enabled() {
+    let rules = override_rules(
+        "",
+        "DeathWeapon=DEATH\nExplodes=yes\nAttachEffectTypes=Swap\n\
+         [Swap]\nDuration=-1\nOverrideWeapon.Types=ALT\n\
+         OverrideWeapon.UseToDeathWeapon=yes\n",
+    );
+    let (mut sim, firer, target) = override_scene(&rules);
+    assert_eq!(
+        sim.kratos_override_weapon(target, -1, true, &rules)
+            .map(|weapon| weapon.id.as_str()),
+        Some("ALT")
+    );
+    detonate_with_damage(&mut sim, &rules, firer, target, 1000);
+    assert!(
+        ae_name_count(&sim, &rules, firer, "Overridden") > 0,
+        "death weapon fires the OverrideWeapon payload"
+    );
 }

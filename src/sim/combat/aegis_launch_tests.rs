@@ -160,6 +160,7 @@ impl AegisScene {
             &mut emitted,
             None,
             &mut FrameEffects::default(),
+            true,
         )
         .expect("admitted retail Medusa creates a Bullet");
         assert_eq!(emitted.fire_events.len(), 1);
@@ -575,6 +576,7 @@ fn alternate_single_burst_unit_sides_mirrors_lateral_flh_and_preserves_zero_late
                 &mut emitted,
                 None,
                 &mut FrameEffects::default(),
+                true,
             )
             .expect("non-inviso projectile created");
             positions.push(world.projectiles.get(id).unwrap().position());
