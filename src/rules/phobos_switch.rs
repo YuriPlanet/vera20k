@@ -171,7 +171,9 @@
 //! BuildingType's `Powered.KillSpawns`) and the missile target cell
 //! (`[CombatDamage] MissileSpawnAttackCell`), voxel debris and the
 //! VoxelAnim water/trailer block (a TechnoType's `DebrisMinimums` and
-//! `DebrisTypes.Limit`, and a VoxelAnimType's `Trailer.SpawnDelay`,
+//! `DebrisTypes.Limit`, a WarheadType's `DebrisAnims`,
+//! `DebrisTypes.Limit` and `DebrisMinimums`, with `[General]`/WarheadType
+//! `Debris.Conventional`, and a VoxelAnimType's `Trailer.SpawnDelay`,
 //! `ExplodeOnWater`, `Warhead.Detonate`, `WakeAnim`, `SplashAnims`,
 //! `SplashAnims.PickRandom` and `ExtraShadow`), the beacon placement options
 //! (`[General] AllowBeaconHotKeyInSinglePlayer`/`AutoRemoveEarliestBeacon`),
