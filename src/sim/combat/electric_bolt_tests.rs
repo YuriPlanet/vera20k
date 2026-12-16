@@ -823,7 +823,7 @@ fn natural_charge_expiry_preserves_native_bullet_and_spark_visit_order() {
                         "position": [coord.x, coord.y, coord.z], "size": base_size,
                     })),
                     super::CombatLightRequest::Impact { .. } => None,
-                super::CombatLightRequest::ShieldHitFlash { .. } => None,
+                    super::CombatLightRequest::ShieldHitFlash { .. } => None,
                 })
                 .collect();
             let native_lights: Vec<_> = expected["lights"].as_array().unwrap()
@@ -926,7 +926,8 @@ fn a_tesla_tank_bolt_names_its_firer_and_follows_its_flh() {
         owner,
         electric_bolt::ElectricBoltOwner {
             unit: tank,
-            weapon_index: 0
+            weapon_index: 0,
+            burst_index: 0,
         }
     );
     assert_eq!(
@@ -1109,4 +1110,329 @@ fn ares_bolt_keys_choose_colors_and_spark_system() {
         )
     );
     assert_eq!(fire("OFF"), ([None; 3], Vec::new()));
+}
+
+fn fire_bolt_and_take_birth(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    source: u64,
+    target: u64,
+    weapon: &str,
+) -> ElectricBoltBirth {
+    sim.lifecycle_outputs.clear_for_test();
+    electric_bolt::fired(
+        &mut sim.substrate,
+        &sim.interner,
+        &mut sim.terrain_objects,
+        &mut sim.main_rng,
+        &mut sim.native_unique_ids,
+        &sim.house_alliances,
+        &mut sim.lifecycle_outputs,
+        &mut sim.lifecycle_test_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &sim.effect_anims,
+        sim.map.resolved_terrain.as_ref(),
+        &sim.map.shared_cell_dummy,
+        sim.map.overlay_grid.as_ref(),
+        sim.map.smudge_grid.as_ref(),
+        &mut sim.alpha_shapes,
+        sim.session.binary_frame(),
+        rules,
+        source,
+        TargetKind::Entity(target),
+        rules.weapon(weapon).unwrap(),
+    );
+    sim.lifecycle_outputs
+        .iter()
+        .find_map(|output| match output {
+            LifecycleOutput::ElectricBoltCreated(birth) => Some(*birth),
+            _ => None,
+        })
+        .expect("the firing weapon creates an electric bolt")
+}
+
+fn phobos_patch_retail(patch: &str) -> Option<crate::rules::retail_ini_fixture::RetailBattleRules> {
+    crate::rules::retail_ini_fixture::retail_battle_rules_with_map_patch(&IniFile::from_str(patch))
+}
+
+/// Phobos `Ext/WeaponType/Body.cpp:90-102,131-132` and
+/// `Ext/Rules/Body.cpp:281-282` through production: the weapon's Disable,
+/// Arcs, Duration and FollowFLH plus `[AudioVisual]` EBoltZAdjust reach the
+/// created bolt; FollowFLH=no leaves a Unit's bolt unowned, while stock keeps
+/// the default lifetime, arcs and the single-bolt `+0x6DC` slot.
+#[test]
+fn phobos_bolt_visual_keys_reach_the_creation_birth() {
+    let Some(retail) = phobos_patch_retail(
+        "[General]\nPhobos=yes\n\
+         [AudioVisual]\nEBoltZAdjust=7\nEBoltZAdjust.ClampInitialDepthForBuilding=no\n\
+         [TankBolt]\nBolt.Disable1=yes\nBolt.Arcs=2\nBolt.Duration=5\nBolt.FollowFLH=no\n",
+    ) else {
+        return;
+    };
+    let rules = retail.rules;
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0xE1301);
+    let tank = sim
+        .spawn_object("TTNK", "Russians", 10, 10, 0, &rules)
+        .unwrap();
+    let target = sim
+        .spawn_object("MTNK", "Americans", 13, 10, 0, &rules)
+        .unwrap();
+    let birth = fire_bolt_and_take_birth(&mut sim, &rules, tank, target, "TankBolt");
+    assert_eq!(birth.disable, [true, false, false]);
+    assert_eq!(birth.arcs, 2);
+    assert_eq!(birth.lifetime, 16, "1 << (clamp(Duration=5, 1, 31) - 1)");
+    assert_eq!(
+        birth.z_adjust, 7,
+        "Unit initial depth 0 + global EBoltZAdjust"
+    );
+    assert!(
+        !birth.one_owner_per_techno,
+        "Phobos tracks a TechnoExt list"
+    );
+    assert_eq!(
+        birth.owner, None,
+        "Bolt.FollowFLH=no leaves the bolt static"
+    );
+
+    let Some(stock) = phobos_patch_retail("[General]\nPhobos=no\n") else {
+        return;
+    };
+    let stock_rules = stock.rules;
+    let mut sim = crate::sim::arena_fixture::rival_arena(&stock_rules, 0xE1302);
+    let tank = sim
+        .spawn_object("TTNK", "Russians", 10, 10, 0, &stock_rules)
+        .unwrap();
+    let target = sim
+        .spawn_object("MTNK", "Americans", 13, 10, 0, &stock_rules)
+        .unwrap();
+    let birth = fire_bolt_and_take_birth(&mut sim, &stock_rules, tank, target, "TankBolt");
+    assert_eq!(birth.disable, [false; 3]);
+    assert_eq!(birth.arcs, 8);
+    assert_eq!(birth.lifetime, 0x10000);
+    assert!(birth.one_owner_per_techno);
+    assert!(birth.owner.is_some(), "stock always links a live Unit");
+}
+
+/// Phobos `_SetOwner` (`Ext/EBolt/Hooks.cpp:106-145`): `Bolt.FollowFLH`
+/// defaults to true only for Unit (vehicles) and can enable a Building;
+/// stock only ever links a live Unit.
+#[test]
+fn phobos_follow_flh_defaults_to_units_and_can_enable_buildings() {
+    let birth_for = |patch: &str| -> Option<(ElectricBoltBirth, bool)> {
+        let retail = phobos_patch_retail(patch)?;
+        let rules = retail.rules;
+        let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0xE1303);
+        let coil = sim
+            .spawn_object("TESLA", "Russians", 10, 10, 0, &rules)
+            .unwrap();
+        let target = sim
+            .spawn_object("MTNK", "Americans", 13, 10, 0, &rules)
+            .unwrap();
+        let birth = fire_bolt_and_take_birth(&mut sim, &rules, coil, target, "CoilBolt");
+        let follows = birth.owner.is_some_and(|owner| {
+            assert_eq!(owner.unit, coil);
+            assert_eq!(owner.weapon_index, 0);
+            electric_bolt::owner_source(
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.terrain_objects,
+                sim.map.resolved_terrain.as_ref(),
+                sim.session.binary_frame(),
+                &rules,
+                owner,
+            ) == Some(birth.from)
+        });
+        Some((birth, follows))
+    };
+    let Some((default_building, _)) = birth_for("[General]\nPhobos=yes\n") else {
+        return;
+    };
+    assert_eq!(
+        default_building.owner, None,
+        "a Building defaults to FollowFLH=false"
+    );
+    let Some((enabled_building, follows)) =
+        birth_for("[General]\nPhobos=yes\n[CoilBolt]\nBolt.FollowFLH=yes\n")
+    else {
+        return;
+    };
+    assert!(
+        enabled_building.owner.is_some(),
+        "Bolt.FollowFLH=yes enables a Building"
+    );
+    assert!(follows, "the Building's bolt reads its owner's FLH");
+    let Some((stock_building, _)) =
+        birth_for("[General]\nPhobos=no\n[CoilBolt]\nBolt.FollowFLH=yes\n")
+    else {
+        return;
+    };
+    assert_eq!(
+        stock_building.owner, None,
+        "stock links only a Unit, never a Building"
+    );
+}
+
+fn take_effect_birth(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    weapon: &str,
+    owner_is_building: bool,
+) -> ElectricBoltBirth {
+    sim.lifecycle_outputs.clear_for_test();
+    electric_bolt::create_effect(
+        &mut sim.substrate,
+        &sim.interner,
+        &mut sim.terrain_objects,
+        &mut sim.main_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_outputs,
+        &mut sim.lifecycle_test_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &sim.effect_anims,
+        sim.map.resolved_terrain.as_ref(),
+        &sim.map.shared_cell_dummy,
+        sim.map.smudge_grid.as_ref(),
+        &mut sim.alpha_shapes,
+        sim.session.binary_frame(),
+        rules,
+        ProjectileCoord::new(1280, 1280, 0),
+        ProjectileCoord::new(1536, 1280, 0),
+        rules.weapon(weapon).unwrap(),
+        None,
+        owner_is_building,
+    );
+    sim.lifecycle_outputs
+        .iter()
+        .find_map(|output| match output {
+            LifecycleOutput::ElectricBoltCreated(birth) => Some(*birth),
+            _ => None,
+        })
+        .expect("create_effect emits a bolt")
+}
+
+/// Phobos `Ext/EBolt/Hooks.cpp:189-218` and `Ext/Bullet/Body.cpp:257-280`:
+/// a Building's positive initial depth is clamped only while the clamp switch
+/// holds, EBoltZAdjust is added afterwards (weapon overrides `[AudioVisual]`),
+/// and a simulated airburst bolt clamps its own positive EBoltZAdjust.
+#[test]
+fn phobos_ebolt_z_adjust_clamps_building_depth_and_airburst_bolts() {
+    let patch = "[General]\nPhobos=yes\n\
+        [AudioVisual]\nEBoltZAdjust=5\nEBoltZAdjust.ClampInitialDepthForBuilding=yes\n\
+        [CoilBolt]\nEBoltZAdjust=3\n\
+        [TankBolt]\nBolt.Disable2=yes\nBolt.Arcs=1\nBolt.Duration=3\n";
+    let Some(retail) = phobos_patch_retail(patch) else {
+        return;
+    };
+    let rules = retail.rules;
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0xE1304);
+    let coil = sim
+        .spawn_object("TESLA", "Russians", 10, 10, 0, &rules)
+        .unwrap();
+    let loc = crate::sim::movement::ground_pose::object_location(
+        sim.substrate.entities.get(coil).unwrap(),
+        false,
+        sim.map.resolved_terrain.as_ref(),
+    );
+    let base = crate::sim::movement::ground_pose::building_render_order_parts(loc, false, false).0;
+    let from = ProjectileCoord::new(loc.x, loc.y.wrapping_add(1024), loc.z);
+    let project_y = |x, y, z| crate::util::lepton::absolute_leptons_to_screen(x, y, z).1 as i32;
+    let delta = project_y(from.x, from.y, from.z).wrapping_sub(project_y(base.x, base.y, base.z));
+    assert!(
+        delta > 0,
+        "the chosen muzzle must project below the building"
+    );
+
+    let create_building_bolt =
+        |sim: &mut Simulation, rules: &RuleSet, coil: u64, from: ProjectileCoord| {
+            sim.lifecycle_outputs.clear_for_test();
+            electric_bolt::create(
+                &mut sim.substrate,
+                &sim.interner,
+                &mut sim.terrain_objects,
+                &mut sim.main_rng,
+                &mut sim.native_unique_ids,
+                &mut sim.lifecycle_outputs,
+                &mut sim.lifecycle_test_events,
+                &mut sim.projectiles,
+                &mut sim.waves,
+                &sim.effect_anims,
+                sim.map.resolved_terrain.as_ref(),
+                &sim.map.shared_cell_dummy,
+                sim.map.smudge_grid.as_ref(),
+                &mut sim.alpha_shapes,
+                sim.session.binary_frame(),
+                rules,
+                coil,
+                crate::sim::projectile::ProjectileTarget::Cell { rx: 15, ry: 15 },
+                rules.weapon("CoilBolt").unwrap(),
+                from,
+                None,
+            );
+            sim.lifecycle_outputs
+                .iter()
+                .find_map(|output| match output {
+                    LifecycleOutput::ElectricBoltCreated(birth) => Some(*birth),
+                    _ => None,
+                })
+                .expect("create emits a bolt")
+        };
+
+    // Clamp on: positive initial depth becomes 0, then weapon EBoltZAdjust=3.
+    let clamped = create_building_bolt(&mut sim, &rules, coil, from);
+    assert_eq!(clamped.z_adjust, 3);
+
+    // Simulated airburst bolt: Building owner clamps its positive EBoltZAdjust
+    // (weapon 3 or global 5) to 0, while a non-Building owner keeps it.
+    assert_eq!(
+        take_effect_birth(&mut sim, &rules, "CoilBolt", true).z_adjust,
+        0
+    );
+    assert_eq!(
+        take_effect_birth(&mut sim, &rules, "CoilBolt", false).z_adjust,
+        3
+    );
+    let child = take_effect_birth(&mut sim, &rules, "TankBolt", false);
+    assert_eq!(
+        child.z_adjust, 5,
+        "no weapon override uses global EBoltZAdjust"
+    );
+    assert_eq!(child.disable, [false, true, false]);
+    assert_eq!(child.arcs, 1);
+    assert_eq!(child.lifetime, 4, "1 << (clamp(Duration=3, 1, 31) - 1)");
+
+    // Clamp off: the positive initial depth survives and global 5 is added.
+    let Some(unclamped_retail) = phobos_patch_retail(
+        "[General]\nPhobos=yes\n\
+         [AudioVisual]\nEBoltZAdjust=5\nEBoltZAdjust.ClampInitialDepthForBuilding=no\n\
+         [TankBolt]\nEBoltZAdjust=-2\n",
+    ) else {
+        return;
+    };
+    let unclamped_rules = unclamped_retail.rules;
+    let mut sim = crate::sim::arena_fixture::rival_arena(&unclamped_rules, 0xE1305);
+    let coil = sim
+        .spawn_object("TESLA", "Russians", 10, 10, 0, &unclamped_rules)
+        .unwrap();
+    let loc = crate::sim::movement::ground_pose::object_location(
+        sim.substrate.entities.get(coil).unwrap(),
+        false,
+        sim.map.resolved_terrain.as_ref(),
+    );
+    let base = crate::sim::movement::ground_pose::building_render_order_parts(loc, false, false).0;
+    let from = ProjectileCoord::new(loc.x, loc.y.wrapping_add(1024), loc.z);
+    let delta = project_y(from.x, from.y, from.z).wrapping_sub(project_y(base.x, base.y, base.z));
+    assert!(delta > 0);
+    let unclamped = create_building_bolt(&mut sim, &unclamped_rules, coil, from);
+    assert_eq!(unclamped.z_adjust, delta + 5);
+    assert_eq!(
+        take_effect_birth(&mut sim, &unclamped_rules, "CoilBolt", true).z_adjust,
+        5
+    );
+    // A negative EBoltZAdjust is never clamped, even for a Building owner.
+    assert_eq!(
+        take_effect_birth(&mut sim, &unclamped_rules, "TankBolt", true).z_adjust,
+        -2
+    );
 }

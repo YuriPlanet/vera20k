@@ -38,8 +38,6 @@ use crate::util::fixed_math::SimFixed;
 use crate::util::native_x87::{NativeF32Bits, NativeF64Bits, X87Chop53 as X, X87Value};
 use crate::util::retail_trig::TrigTable;
 
-
-
 /// Shared AttachTo/ExitUnit/grapple cleanup. Delete broadcasts expiry before
 /// the held pointer and invalidation latch clear (62A7E0..62A84B).
 pub(crate) fn reset_parasite_grapple(
@@ -183,7 +181,9 @@ fn start_grapple_roll(
         .get_mut(owner)
         .and_then(|entity| entity.parasite_class_mut())
     {
-        state.grapple_mut().enter_phase(if choice == 0 { 3 } else { 2 });
+        state
+            .grapple_mut()
+            .enter_phase(if choice == 0 { 3 } else { 2 });
     }
     crate::sim::world::Simulation::advance_grapple_stage(session, &mut *substrate, owner, victim);
     grapple_wakes(
@@ -257,7 +257,9 @@ impl Simulation {
         }) {
             self.parasite_exit_unit(owner, rules, effects);
             if let Some(source) = self.substrate.entities.get_mut(owner) {
-                source.parasite_mut().end_paralysis(self.session.binary_frame());
+                source
+                    .parasite_mut()
+                    .end_paralysis(self.session.binary_frame());
             }
             return;
         }
@@ -280,9 +282,14 @@ impl Simulation {
         match phase {
             0 => {
                 self.substrate.write_grapple_roll(victim, SimFixed::ZERO);
-                let name = crate::rules::effect_asset_catalog::SQUID_GRAPPLE_ANIM;
-                // Lookup-only427CB0, not a factory creating an unknown type.
-                let anim = if rules.anim_type_names.contains(name) {
+                // Phobos `ParasiteClass_AI_GrippleAnim` hooks gamemd
+                // `ParasiteClass::UpdateSquidGrapple` (0x6297F0; hook at
+                // 0x6298CC): the warhead's nullable animation, then
+                // `[AudioVisual] Parasite.GrappleAnim`, then the stock SQDG.
+                // Lookup-only 427CB0 (`findIndex`), not a factory creating an
+                // unknown type.
+                let name = rules.parasite_grapple_anim_for(warhead);
+                let anim = if let Some(name) = name {
                     let type_id = self.interner.intern(name);
                     let (rx, ry, sx, sy, z) = origin.to_cell_sub_z();
                     let descriptor = AnimClassSpawnDescriptor {
@@ -933,7 +940,9 @@ impl Simulation {
             rules,
         );
         if let Some(source) = self.substrate.entities.get_mut(owner) {
-            source.parasite_mut().end_paralysis(self.session.binary_frame());
+            source
+                .parasite_mut()
+                .end_paralysis(self.session.binary_frame());
         }
     }
 }

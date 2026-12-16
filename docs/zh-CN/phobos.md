@@ -54,6 +54,8 @@ lang: zh-CN
 - [按类型的空降仓](phobos-drop-pod.md)
 - [子机断电与导弹落点](phobos-spawner-controls.md)（`Powered.KillSpawns` 与 `MissileSpawnAttackCell`）
 - [炮塔与炮管后坐抑制](phobos-turret-recoil.md)（武器上的 `TurretRecoil.Suppress`）
+- [武器战斗参数](phobos-weapon-keys.md)（`ROF.RandomDelay`、`DiskLaser.Radius`、`Bolt.Disable1..3`、`Bolt.Arcs` 与 `AmbientDamage.Warhead`/`AmbientDamage.IgnoreTarget`）
+- [弹头闪光规则与战斗光照](phobos-warhead-combat-light.md)（`[AudioVisual] CombatLightDetailLevel`/`CombatLightDetailLevel.CheckColored` 与按弹头的 `CombatLightDetailLevel`、`CombatLightDetailLevel.CheckColored`、`CombatLightChance` 和 `CLIsBlack`）
 
 <a id="supported-extensions"></a>
 ## 扩展页面索引
@@ -68,10 +70,13 @@ lang: zh-CN
 - [自定义水面尾迹](phobos-custom-wake.md)
 - [VXL 碎片数量限制与 Voxel 碎片的落水行为](phobos-voxel-debris.md)
 - [战机攻击时强制地面单位散开](phobos-firing-force-scatter.md)
+- [开火动画更新](phobos-firing-anim-update.md)（`[AudioVisual] FiringAnim.Update`、`[WeaponType] Anim.Update`）
+- [激光 Z 深调整](phobos-laser-z-adjust.md)（`[AudioVisual] LaserZAdjust`、`[WeaponType] LaserZAdjust`）
 - [降落动画和坠毁时的旋转](phobos-fly-landing-and-crash-spin.md)
 - [跳跃喷气单位的爬升和转向](phobos-jumpjet-climb.md)
 - [移动时保留目标](phobos-keep-target-on-move.md)
 - [弹头动画](phobos-warhead-animation.md)
+- [弹头生效条件](phobos-warhead-trigger-conditions.md)（生命值阈值、等级、中立目标与 `EffectsRequireVerses`）
 - [Custom radiation types](phobos-custom-radiation.md)
 - [Shields](phobos-shields.md)（伤害吸收、护盾条、护盾色调、破坏、重生和自我修复）
 - [Custom ore spawners](phobos-ore-spawners.md)
@@ -153,6 +158,10 @@ lang: zh-CN
 - [碾压倾斜与减速](phobos-crush-tilt.md)（`TiltsWhenCrushes.*`、`CrushForwardTiltPerFrame`、`CrushOverlayExtraForwardTilt`、`CrushSlowdownMultiplier` 与 `SkipCrushSlowdown`）
 - [空爆、分裂与碎片](phobos-airburst-splits.md)（`Splits.*`、`Airburst.*`、`ClusterScatter.*`、`BallisticScatter.*` 与 `Shrapnel.*`）
 - [Warhead decloaking](phobos-decloak-damaged-targets.md)（`DecloakDamagedTargets` 每个弹头和全局）
+- [仅在本地视野内屏幕抖动](phobos-local-screen-shake.md)（`ShakeIsLocal` 每个弹头和全局）
+- [弹头碎片动画与数量限制](phobos-warhead-debris-anims.md)（每个弹头的 `DebrisAnims`、`Debris.Conventional`、`DebrisTypes.Limit` 和 `DebrisMinimums`，以及全局 `Debris.Conventional`）
+- [自定义掀翻幅度](phobos-rocker-amplitude.md)（每个弹头的 `Rocker.AmplitudeMultiplier` 和 `Rocker.AmplitudeOverride`）
+- [自定义寄生与乌贼缠绕](phobos-parasite-grapple.md)（全局和按弹头的 `Parasite.GrappleAnim`、`Parasite.ParticleSystem`、`Parasite.DisableParticleSystem` 与 `Parasite.CullingTarget`）
 - [Airstrike flare](phobos-airstrike-flare.md)（每个 TechnoType `LaserTargetColor` 和 `AirstrikeLineColor`，以及线深度修复）
 - [AttachEffect](phobos-attach-effect.md)（`[AttachEffectTypes]`目录、弹头和TechnoType附加列表、统计乘数、色调、丢弃条件、过期/复仇/反射武器和武器侧门）
 - [Critical hits](phobos-critical-hit.md)（每个弹头`Crit.*`机会，额外伤害，第二弹头和动画，`ImmuneToCrit`，等级能力）
@@ -168,6 +177,10 @@ lang: zh-CN
 - [目标选择过度优化开关](phobos-disable-targeting-overoptimization.md)（`DisableOveroptimizationInTargeting` 让环形扫描走完每一环，而不是在 `radius/4` 或 `radius/2` 停下）
 - [接近目标时直接追击](phobos-approach-target-pursuit.md)（`ApproachTarget.PursuitTarget` 把目标本身设为目的地，`ApproachTarget.StopWhenInRange` 在射程内立即停下，含旧别名）
 - [围墙链式伤害](phobos-adjacent-wall-damage.md)（`[CombatDamage] AdjacentWallDamage=` 决定围墙在倒数第二个受损阶段传给四个相连邻格的伤害）
+- [武器战斗参数](phobos-weapon-keys.md)（`ROF.RandomDelay` 范围、`DiskLaser.Radius`、`Bolt.Disable1..3`/`Bolt.Arcs` 与 `AmbientDamage.Warhead`/`AmbientDamage.IgnoreTarget`）
+- [弹头闪光规则与战斗光照](phobos-warhead-combat-light.md)（`[AudioVisual]` 与按弹头的 `CombatLightDetailLevel`/`CombatLightDetailLevel.CheckColored`，以及 `CombatLightChance` 和 `CLIsBlack`）
+- [自定义电弧](phobos-electric-bolt.md)（`Bolt.Disable1/2/3`、`Bolt.Arcs`、`Bolt.Duration`、`Bolt.FollowFLH`，以及全局和按武器的 `EBoltZAdjust`/`EBoltZAdjust.ClampInitialDepthForBuilding`）
+- [FireOnce 重置序列、充能炮塔间隔与飞机踢出乘客](phobos-fireonce-charge-kick.md)（`FireOnce.ResetSequence`、`ChargeTurret.Delays`、`KickOutPassengers` 与 `[General] AircraftWeapon.KickOutPassengers`）
 
 <a id="reference-only"></a>
 ## 仅供参考

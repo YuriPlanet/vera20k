@@ -1449,6 +1449,51 @@ fn think_with_cache(
         hold_jets: tuning.air_lessons
             && army::air_marks(&state.army, frame).count() >= army::AIR_LESSON_HOLD,
         stranded_army: stranded_army(tuning, land_reach, factories.naval_yards, has_yard, has_mcv),
+        income_inactive: !army::strategy::income_active(
+            &view,
+            sim,
+            rules,
+            profiles,
+            &state.army.strategy,
+        ),
+        save_relaxed: {
+            let income_active = army::strategy::income_active(
+                &view,
+                sim,
+                rules,
+                profiles,
+                &state.army.strategy,
+            );
+            let mut vehicle_busy = false;
+            let mut ship_busy = false;
+            for factory in sim
+                .production()
+                .factories()
+                .iter_insertion_ordered()
+                .into_iter()
+            {
+                if factory.owner() != owner || factory.object().is_none() {
+                    continue;
+                }
+                match factory.category() {
+                    crate::sim::production::ProductionCategory::Vehicle => vehicle_busy = true,
+                    crate::sim::production::ProductionCategory::Ship => ship_busy = true,
+                    _ => {}
+                }
+            }
+            let unit_factory_idle = if rules.npatch() {
+                (factories.war_factories > 0 && !vehicle_busy)
+                    || (factories.naval_yards > 0 && !ship_busy)
+            } else {
+                (factories.war_factories > 0 || factories.naval_yards > 0)
+                    && !vehicle_busy
+                    && !ship_busy
+            };
+            income_active
+                && unit_factory_idle
+                && (frame.saturating_sub(state.army.mode_frame) >= 900
+                    || frame.saturating_sub(state.army.strategy.last_receipt) >= 600)
+        },
     };
     // More refineries as the match goes on, what an island base needs, and
     // a radar, battle lab and economy multipliers once the base has its

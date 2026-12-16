@@ -125,7 +125,21 @@ pub fn native_viewport_rect(
     let tactical_width = (tactical_width as f32 / world_zoom).round() as i32;
     let tactical_height = (tactical_height as f32 / world_zoom).round() as i32;
     let center = surface.cell_to_surface_pixel(center_cell);
-    native_viewport_rect_from_center(surface, center, tactical_width, tactical_height)
+    let mut rect = native_viewport_rect_from_center(surface, center, tactical_width, tactical_height);
+    if world_zoom < 1.0 {
+        // A whole-map overview includes black space. Draw the outline only
+        // around radar content so its sides cannot run into the controls.
+        let (width, height) = surface.generated_size();
+        if rect.w >= width {
+            rect.x = 0;
+            rect.w = width;
+        }
+        if rect.h >= height {
+            rect.y = 0;
+            rect.h = height;
+        }
+    }
+    rect
 }
 
 fn native_viewport_rect_from_center(

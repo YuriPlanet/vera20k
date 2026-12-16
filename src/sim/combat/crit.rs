@@ -22,9 +22,6 @@
 //!   `TransactMoney`, `SpawnsCrate.Types`' `RandomDouble`, `LaunchSW`) and
 //!   `InterceptBullets` are not ported; a warhead with `SpawnsCrate.Types`
 //!   misses one draw before this prefix.
-//! - The separate scan for special impacts checks health, rank and
-//!   invoker restrictions on each candidate. Ordinary damage still
-//!   relies on the existing damage receiver filters.
 //! - `Crit.Warhead`'s full detonation creates a projectile with no
 //!   `Projectile=` type, so the default bullet type's `Cluster` is not read.
 //! - `Crit.ExtraDamage.ApplyFirepowerMult` reads the owner's live multiplier;
@@ -33,9 +30,6 @@
 //!   invoker on this branch).
 //! - `Crit.SuppressWhenIntercepted` is read but VERA tracks no intercepted
 //!   bullet, so the bullet's `false` value never suppresses.
-//! - `Crit.AffectsTarget` treats every building as a plain building; the
-//!   `IsStrange` split is not applied there even though
-//!   [`crate::rules::object_type::ObjectType::is_1x1_with_undeploy`] answers it.
 //! - `ApplyPerTargetEffectsOnDetonate=no`: native skips this prefix and runs
 //!   `DetonateOnOneUnit` from `TechnoClass::ReceiveDamage` for every target
 //!   that receives non-zero damage, with the attacker's house. VERA keeps the
@@ -242,7 +236,6 @@ pub(crate) fn detonate(
             house,
             target_id,
             invoker,
-            receivers.is_none(),
         ) {
             continue;
         }
@@ -342,7 +335,6 @@ fn can_detonate_on(
     house: Option<InternedId>,
     target_id: u64,
     invoker: Option<u64>,
-    special_impact: bool,
 ) -> bool {
     let Some((target, core)) = entities.get_with_core(target_id) else {
         return false;
@@ -366,17 +358,14 @@ fn can_detonate_on(
     ) {
         return false;
     }
-    // A special action only checked its direct target before the scan.
-    if special_impact
-        && !super::warhead_triggers_allow(
-            warhead,
-            target,
-            core.health(),
-            interner.object_type(target.type_ref(), rules),
-            invoker,
-            rules.phobos_globals.ignore_invoker_state,
-        )
-    {
+    if !super::warhead_triggers_allow(
+        warhead,
+        target,
+        core.health(),
+        interner.object_type(target.type_ref(), rules),
+        invoker,
+        rules.phobos_globals.ignore_invoker_state,
+    ) {
         return false;
     }
     can_affect_target(interner, session, terrain, rules, warhead, target, status)
@@ -595,7 +584,13 @@ fn apply_one(
     if !cell_eligible(land, crit.affects_target(), None, false) {
         return false;
     }
-    if !techno_eligible(target.category(), crit.affects_target()) {
+    let is_strange_building = target.category() == EntityCategory::Structure
+        && target_object.is_some_and(|object| object.is_1x1_with_undeploy());
+    if !techno_eligible(
+        target.category(),
+        is_strange_building,
+        crit.affects_target(),
+    ) {
         return false;
     }
 
@@ -917,9 +912,14 @@ pub(crate) fn cell_eligible(
 }
 
 /// `EnumFunctions::IsTechnoEligible` with `considerAircraftSeparately =
-/// false`: the content flags split by class, aircraft under the Unit bit and
-/// buildings under the Building bit.
-pub(crate) fn techno_eligible(category: EntityCategory, allowed: AffectedTarget) -> bool {
+/// false`: the content flags split by class, aircraft under the Unit bit,
+/// buildings under the Building bit and `IsStrange` buildings under the Unit
+/// bit.
+pub(crate) fn techno_eligible(
+    category: EntityCategory,
+    is_strange_building: bool,
+    allowed: AffectedTarget,
+) -> bool {
     if allowed == AffectedTarget::ALL {
         return true;
     }
@@ -929,7 +929,11 @@ pub(crate) fn techno_eligible(category: EntityCategory, allowed: AffectedTarget)
             EntityCategory::Unit | EntityCategory::Aircraft => {
                 allowed.contains(AffectedTarget::UNIT)
             }
-            EntityCategory::Structure => allowed.contains(AffectedTarget::BUILDING),
+            EntityCategory::Structure => allowed.contains(if is_strange_building {
+                AffectedTarget::UNIT
+            } else {
+                AffectedTarget::BUILDING
+            }),
         };
     }
     allowed != AffectedTarget::NONE

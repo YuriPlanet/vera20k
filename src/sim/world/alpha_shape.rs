@@ -140,6 +140,13 @@ impl AlphaShapes {
         self.take(object);
     }
 
+    /// Whether `object` currently owns an enabled shape.
+    fn has_live(&self, object: u64) -> bool {
+        self.shapes
+            .iter()
+            .any(|shape| shape.object == object && !shape.disabled)
+    }
+
     /// Remove `object`'s shape: only Ares does, and its map holds at most
     /// one per object.
     ///
@@ -552,6 +559,13 @@ pub(crate) fn update_alpha_shape(
     kind: ObjectKind,
     rules: &RuleSet,
 ) {
+    let phobos_buildup_only = !rules.ares();
+    if phobos_buildup_only
+        && (kind != ObjectKind::Entity
+            || !building_no_alpha_image_on_buildup(entities, interner, object, rules))
+    {
+        return;
+    }
     let Some(source) = alpha_source(
         entities,
         anims,
@@ -581,6 +595,21 @@ pub(crate) fn update_alpha_shape(
         rules,
     ) {
         alpha_shapes.delete(object);
+        return;
+    }
+    if phobos_buildup_only {
+        if alpha_shapes.has_live(object) {
+            return;
+        }
+        let [x, y] = crate::sim::world::Simulation::alpha_screen(source.coord);
+        let [width, height] = image.canvas();
+        alpha_shapes.construct(
+            object,
+            [x - width / 2, y - height / 2],
+            source.image,
+            false,
+            false,
+        );
         return;
     }
     if binary_frame % 2 == 0 {
@@ -630,6 +659,14 @@ fn alpha_shape_withheld(
     let Some((entity, status)) = entities.get_with_status(object) else {
         return false;
     };
+    if !rules.ares() {
+        return status.in_limbo()
+            || (entity.category() == EntityCategory::Structure
+                && entities
+                    .mission(object)
+                    .is_some_and(|mission| mission.is_construction())
+                && building_no_alpha_image_on_buildup(entities, interner, object, rules));
+    }
     if status.in_limbo()
         || status.is_offline()
         || entity.cloak().is_some_and(|cloak| cloak.state() == 2)

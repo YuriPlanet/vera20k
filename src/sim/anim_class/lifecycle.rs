@@ -715,7 +715,9 @@ pub(crate) fn presentation_anim_orphaned(
     anims.get(id).is_some_and(|anim| {
         anim.is_presentation()
             && (anim.runtime.inactive
-                || anim.owner_entity.is_some_and(|owner| !entities.is_object_alive(owner)))
+                || anim
+                    .owner_entity
+                    .is_some_and(|owner| !entities.is_object_alive(owner)))
     })
 }
 
@@ -1154,5 +1156,14 @@ impl crate::sim::world::ObjectSubstrate {
     /// `0x00424C90`: store `+0x17C`, the bullet whose expiry ends the anim.
     pub(crate) fn set_anim_attached_bullet(&mut self, id: AnimId, bullet: Option<u64>) -> bool {
         self.anims.set_attached_bullet(id, bullet)
+    }
+
+    /// Kratos `SetAnimCreater`: store the anim's creator Techno id.
+    pub(crate) fn set_anim_kratos_creator(&mut self, id: AnimId, creator: Option<u64>) -> bool {
+        let Some(anim) = self.anims.get_mut(id) else {
+            return false;
+        };
+        anim.kratos_creator = creator;
+        true
     }
 }

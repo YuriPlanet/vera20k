@@ -616,6 +616,7 @@ export const KO_LOCALE: ExtraLocaleBundle = {
     'Check failed': '확인 실패',
     'Check for Updates': '업데이트 확인',
     'Check for Updates (Engine & Launcher)': '업데이트 확인 (엔진 및 런처)',
+    'Share launcher opens, update outcomes and online game exit types with VERA20k. Optional. No account or device ID is sent.': '런처 실행 횟수, 업데이트 결과 및 온라인 게임 종료 유형을 VERA20k와 공유합니다. 선택 사항이며 계정 및 기기 ID는 전송되지 않습니다.',
     'Check for updates automatically on startup': '시작 시 자동으로 업데이트 확인',
     'Check official signed VERA20k & launcher releases': '공식 서명된 VERA20k 및 런처 릴리스 확인',
     'Checking…': '확인 중…',

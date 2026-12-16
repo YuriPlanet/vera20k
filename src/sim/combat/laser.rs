@@ -429,9 +429,17 @@ pub(crate) fn create_with_options<'w>(
                     source_hot.is_some_and(|hot| hot.status().on_bridge()),
                     from,
                     super::fire_coord::EffectDepthProjection::ClampedBuilding,
+                    true,
                 ),
             )
         };
+    // Phobos `LaserZAdjust=` (`Ext/WeaponType/Body.cpp:130`, hook
+    // `0x6FD3FD`, `Misc/Hooks.LaserDraw.cpp:56-62`): adds to SpawnLaser's
+    // ZAdjust, whether it came from the building projection or the
+    // explicit-source arm. Prism support beams (`support_beam`) and
+    // simulated firing lasers (`create_effect`) never pass this constructor.
+    let z_adjust = z_adjust
+        .wrapping_add(weapon.laser_z_adjust(rules.phobos(), rules.phobos_globals.laser_z_adjust));
     let to = super::fire_coord::effect_target_coordinate(
         entities,
         interner,

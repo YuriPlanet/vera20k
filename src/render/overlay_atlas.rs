@@ -963,7 +963,10 @@ pub fn build_overlay_atlas_on_device(
         let Some(shape_filename) = rules.terrain_shape_filename(name) else {
             continue;
         };
-        let custom_palette = terrain_custom_palette(terrain_type, art, asset_manager, theater_ext);
+        let custom_palette = rules
+            .phobos()
+            .then(|| terrain_custom_palette(terrain_type, art, asset_manager, theater_ext))
+            .flatten();
         let palette = if let Some((name, colors)) = &custom_palette {
             NamedPalette { colors, name }
         } else if terrain_type.spawns_tiberium {
@@ -1185,8 +1188,10 @@ pub fn build_overlay_atlas_on_device(
             ) else {
                 continue;
             };
-            let custom_palette =
-                terrain_custom_palette(terrain_type, art, asset_manager, theater_ext);
+            let custom_palette = rules
+                .phobos()
+                .then(|| terrain_custom_palette(terrain_type, art, asset_manager, theater_ext))
+                .flatten();
             let palette = if let Some((name, colors)) = &custom_palette {
                 NamedPalette { colors, name }
             } else if terrain_type.spawns_tiberium {
@@ -1476,7 +1481,7 @@ fn render_terrain_sprites(
     };
     let name = &terrain_type.name;
     let half = shp.frames.len() / 2;
-    let frames = if terrain_type.is_animated {
+    let frames = if terrain_type.is_animated || terrain_type.has_crumbling_frames {
         0..half.max(1)
     } else {
         0..2
@@ -1648,7 +1653,7 @@ fn render_terrain_picture(
     terrain_type: &TerrainObjectType,
 ) -> Vec<RenderedOverlay> {
     let half = frames.frame_count() / 2;
-    let stages = if terrain_type.is_animated {
+    let stages = if terrain_type.is_animated || terrain_type.has_crumbling_frames {
         0..half.max(1)
     } else {
         0..2
@@ -2100,6 +2105,16 @@ struct PackedOverlaySprites {
 
 /// One placement/copy owner for both atlas planes, used by the real GPU upload.
 fn pack_overlay_pixels(sprites: &[RenderedOverlay], max_texture_dim: u32) -> PackedOverlaySprites {
+    // The shelf plan preserves input order for equal heights. Break those
+    // ties consistently so fractional zoom samples the same texel even when
+    // a sprite lands very close to a pixel boundary.
+    let mut sprites: Vec<_> = sprites.iter().collect();
+    sprites.sort_by(|a, b| {
+        a.key
+            .name
+            .cmp(&b.key.name)
+            .then(a.key.frame.cmp(&b.key.frame))
+    });
     let sizes: Vec<[u32; 2]> = sprites
         .iter()
         .map(|sprite| [sprite.width, sprite.height])
@@ -2138,7 +2153,7 @@ fn pack_overlay_pixels(sprites: &[RenderedOverlay], max_texture_dim: u32) -> Pac
 
     for placed in &plan.placements {
         let [px, py] = placed.origin;
-        let spr: &RenderedOverlay = &sprites[placed.index];
+        let spr = sprites[placed.index];
         let w: u32 = spr.width;
         let h: u32 = spr.height;
         if py.saturating_add(h) > atlas_height || px.saturating_add(w) > atlas_width {
@@ -2205,6 +2220,42 @@ impl OverlayAtlas {
 
 #[cfg(all(test, tests_render_a_r))]
 mod tests {
+    #[test]
+    fn equal_height_overlays_keep_their_texels_when_input_order_changes() {
+        use super::*;
+        let sprite = |name: &str, frame, pixel| RenderedOverlay {
+            key: OverlaySpriteKey {
+                name: name.into(),
+                frame,
+            },
+            rgba: vec![pixel, 0, 0, 255],
+            source_indices: vec![pixel],
+            width: 1,
+            height: 1,
+            offset_x: 0.0,
+            offset_y: 0.0,
+            draw_point_offset: [0; 2],
+            extended: false,
+            source: None,
+        };
+        let mut sprites = [
+            sprite("ORE", 2, 1),
+            sprite("GEM", 0, 2),
+            sprite("ORE", 0, 3),
+        ];
+        let a = pack_overlay_pixels(&sprites, 64);
+        sprites.reverse();
+        let b = pack_overlay_pixels(&sprites, 64);
+        assert_eq!(a.rgba, b.rgba);
+        assert_eq!(a.source_indices, b.source_indices);
+        for sprite in sprites {
+            assert_eq!(
+                a.entries[&sprite.key].uv_origin,
+                b.entries[&sprite.key].uv_origin
+            );
+        }
+    }
+
     #[test]
     fn static_extended_pair_preserves_source_indices_through_decode_and_atlas_copy() {
         use super::*;
@@ -2601,5 +2652,85 @@ mod tests {
             .expect("blue wall picture variant");
         assert_ne!(&red_spr.rgba[..4], &blue_spr.rgba[..4]);
         assert_eq!(&red_spr.rgba[4..8], &blue_spr.rgba[4..8]);
+    }
+
+    #[test]
+    fn static_crumbling_terrain_preloads_all_crumble_frames() {
+        use super::*;
+        use crate::render::picture_atlas::GamePictureFrames;
+
+        let pic_frames = crate::assets::picture_file::PictureFrames {
+            width: 2,
+            height: 2,
+            // 8 frames -> half = 4 body frames + 4 shadow frames.
+            frames: vec![vec![200u8; 16]; 8],
+        };
+        let frames = GamePictureFrames::shrink(pic_frames, None, None).unwrap();
+
+        use crate::rules::ini_parser::IniFile;
+        use crate::rules::ruleset::RuleSet;
+        let rules = RuleSet::from_ini(&IniFile::from_str(
+            "[General]\nPhobos=yes\n\
+             [TerrainTypes]\n0=CRUMBLE01\n1=PLAIN01\n\
+             [CRUMBLE01]\nHasCrumblingFrames=yes\n\
+             [PLAIN01]\n",
+        ))
+        .expect("crumbling rules");
+        assert!(rules.phobos());
+        let crumbling = rules
+            .terrain_object_type_case_insensitive("CRUMBLE01")
+            .expect("CRUMBLE01");
+        assert!(!crumbling.is_animated && crumbling.has_crumbling_frames);
+        let sprites = render_terrain_picture(&frames, crumbling);
+        assert_eq!(
+            sprites.len(),
+            8,
+            "static HasCrumblingFrames=yes terrain must preload all 0..half body+shadow frames"
+        );
+        for stage in 0..4 {
+            assert!(sprites.iter().any(|s| s.key == terrain_body_key("CRUMBLE01", stage)));
+            assert!(sprites.iter().any(|s| s.key == terrain_shadow_key("CRUMBLE01", stage)));
+        }
+
+        let plain = rules
+            .terrain_object_type_case_insensitive("PLAIN01")
+            .expect("PLAIN01");
+        assert!(!plain.is_animated && !plain.has_crumbling_frames);
+        let plain_sprites = render_terrain_picture(&frames, plain);
+        assert_eq!(plain_sprites.len(), 4, "plain static terrain stays on 0..2");
+    }
+
+    #[test]
+    fn phobos_terrain_minimap_color_stays_none_when_phobos_is_off() {
+        use crate::rules::ini_parser::IniFile;
+        use crate::rules::ruleset::RuleSet;
+
+        let rules_off = RuleSet::from_ini(&IniFile::from_str(
+            "[General]\nPhobos=no\n[TerrainTypes]\n0=TREE01\n[TREE01]\nMinimapColor=12,34,56\n",
+        ))
+        .expect("stock rules");
+        assert!(!rules_off.phobos());
+        assert_eq!(
+            rules_off
+                .terrain_object_type_case_insensitive("TREE01")
+                .expect("TREE01")
+                .minimap_color,
+            None,
+            "MinimapColor must stay cleared when Phobos is OFF"
+        );
+
+        let rules_on = RuleSet::from_ini(&IniFile::from_str(
+            "[General]\nPhobos=yes\n[TerrainTypes]\n0=TREE01\n[TREE01]\nMinimapColor=12,34,56\n",
+        ))
+        .expect("phobos rules");
+        assert!(rules_on.phobos());
+        assert_eq!(
+            rules_on
+                .terrain_object_type_case_insensitive("TREE01")
+                .expect("TREE01")
+                .minimap_color,
+            Some([12, 34, 56]),
+            "MinimapColor must stay active when Phobos is ON"
+        );
     }
 }

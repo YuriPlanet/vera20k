@@ -1107,6 +1107,9 @@ export function createMapModals(rawDeps: MapModalsDeps) {
           randomMapMeta: state.online.room.randomMapMeta,
           stagingDigest: state.online.room.stagingDigest,
           seed: state.online.room.seed,
+          seedFromHostOptions: state.online.room.seedFromHostOptions,
+          autoReady: state.online.room.autoReady,
+          startSuppressedAutoReady: state.online.room.startSuppressedAutoReady,
           isQuickMatch: state.online.room.isQuickMatch,
           tournament: state.online.room.tournament,
         };
@@ -1136,6 +1139,9 @@ export function createMapModals(rawDeps: MapModalsDeps) {
         state.online.room.localMapProbe = null;
         state.online.room.localMapProbeModeId = null;
         state.online.room.seed = Math.floor(Math.random() * 0x7fffffff);
+        state.online.room.seedFromHostOptions = false;
+        state.online.room.autoReady = true;
+        state.online.room.startSuppressedAutoReady = false;
         if (boundMap) {
           state.online.room.localMapPath = boundMap.path;
           state.online.room.officialMapFileName = null;
@@ -1160,6 +1166,9 @@ export function createMapModals(rawDeps: MapModalsDeps) {
             state.online.room.randomMapMeta = prevOnlineRoom.randomMapMeta;
             state.online.room.stagingDigest = prevOnlineRoom.stagingDigest;
             state.online.room.seed = prevOnlineRoom.seed;
+            state.online.room.seedFromHostOptions = prevOnlineRoom.seedFromHostOptions;
+            state.online.room.autoReady = prevOnlineRoom.autoReady;
+            state.online.room.startSuppressedAutoReady = prevOnlineRoom.startSuppressedAutoReady;
             state.activeRoom.gameModeId = prevActiveRoom.gameModeId;
             state.activeRoom.modeId = prevActiveRoom.modeId;
             state.activeRoom.mode = prevActiveRoom.mode;

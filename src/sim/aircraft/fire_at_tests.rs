@@ -150,7 +150,7 @@ fn fire_at_matches_the_original() {
             shroud_calls: 0,
             calls: Vec::new(),
         };
-        fire_at(&mut host);
+        fire_at(&mut host, None);
         assert_eq!(json!(host.calls), row["calls"], "{name}");
         assert_eq!(bits(host.velocity), row["velocity"], "{name}");
     }
@@ -235,7 +235,7 @@ fn a_seat_client_leaves_the_dummy_where_the_player_left_it() {
         probes: Vec::new(),
         target_calls: 0,
     };
-    fire_at(&mut host);
+    fire_at(&mut host, None);
     let per_client = SHROUD_PROBES.len() + 1;
     assert_eq!(host.probes.len(), 2 * per_client);
     assert!(
@@ -249,4 +249,120 @@ fn a_seat_client_leaves_the_dummy_where_the_player_left_it() {
     });
     assert_ne!(player_target, seat_target);
     assert_eq!(host.dummy.snapshot().coord, player_target);
+}
+
+/// Phobos `AircraftClass_Fire_KickOutPassengers @ 0x00415EEE`: a weapon that
+/// keeps its passengers does not take Fire_At's passenger branch and fires.
+#[test]
+fn passenger_kickout_switch_lets_the_shoot_run() {
+    struct Host {
+        passenger: bool,
+        kick: bool,
+        calls: Vec<&'static str>,
+        seen_weapon_index: Option<Option<i32>>,
+    }
+
+    impl FireAtHost for Host {
+        fn carries_passenger(&mut self) -> bool {
+            self.calls.push("carries");
+            self.passenger
+        }
+
+        fn kicks_out_passengers(&mut self, weapon_index: Option<i32>) -> bool {
+            self.seen_weapon_index = Some(weapon_index);
+            self.calls.push("kick");
+            self.kick
+        }
+
+        fn drop_payload(&mut self) {
+            self.calls.push("drop");
+        }
+
+        fn techno_fire_at(&mut self) -> Option<AircraftShot> {
+            self.calls.push("fire");
+            None
+        }
+
+        fn apparent_speed(&mut self) -> i32 {
+            unreachable!()
+        }
+
+        fn facing(&mut self) -> u16 {
+            unreachable!()
+        }
+
+        fn coords(&mut self) -> ProjectileCoord {
+            unreachable!()
+        }
+
+        fn target_coords(&mut self) -> ProjectileCoord {
+            unreachable!()
+        }
+
+        fn weapon0_speed(&mut self) -> i32 {
+            unreachable!()
+        }
+
+        fn set_velocity(&mut self, _velocity: ProjectileVelocity) {
+            unreachable!()
+        }
+
+        fn player_clients(&mut self) -> HumanPlayerClients {
+            HumanPlayerClients::None
+        }
+
+        fn location(&mut self) -> ProjectileCoord {
+            unreachable!()
+        }
+
+        fn is_shrouded(&mut self, _client: InternedId, _point: ProjectileCoord) -> bool {
+            unreachable!()
+        }
+
+        fn reveal_area(&mut self, _client: InternedId, _final_pass: bool) {
+            unreachable!()
+        }
+
+        fn destroy_after_firing(&mut self) -> bool {
+            false
+        }
+
+        fn uninit(&mut self) {
+            unreachable!()
+        }
+    }
+
+    let mut stock = Host {
+        passenger: true,
+        kick: true,
+        calls: Vec::new(),
+        seen_weapon_index: None,
+    };
+    fire_at(&mut stock, None);
+    assert_eq!(stock.calls, ["carries", "kick", "drop"]);
+    assert_eq!(stock.seen_weapon_index, Some(None));
+
+    let mut held = Host {
+        passenger: true,
+        kick: false,
+        calls: Vec::new(),
+        seen_weapon_index: None,
+    };
+    fire_at(&mut held, Some(1));
+    assert_eq!(held.calls, ["carries", "kick", "fire"]);
+    assert_eq!(
+        held.seen_weapon_index,
+        Some(Some(1)),
+        "the hook reads the shot's own SelectWeapon index"
+    );
+
+    let mut empty = Host {
+        passenger: false,
+        kick: false,
+        calls: Vec::new(),
+        seen_weapon_index: None,
+    };
+    fire_at(&mut empty, None);
+    assert_eq!(empty.calls, ["carries", "fire"]);
+    assert_eq!(empty.seen_weapon_index, None);
 }

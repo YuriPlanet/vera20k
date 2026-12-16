@@ -85,6 +85,11 @@ pub struct CombatDamageDefaults {
     /// centre cell instead of the object itself; building targets keep the
     /// object so its multi-cell footprint still decides the hit.
     pub phobos_missile_spawn_attack_cell: bool,
+    /// Phobos `[CombatDamage] Parasite.DisableParticleSystem=`
+    /// (`Valueable<bool>`, default false): skips the non-culling parasite
+    /// bite's particle system. A warhead's own nullable
+    /// `Parasite.DisableParticleSystem` overrides this value.
+    pub parasite_disable_particle_system: bool,
     /// `RailgunDamageRadius=`: the most a Techno may sit from a railgun line
     /// and still be hit. `RulesClass::Constructor` writes 0x80
     /// (`0x00665CDE`); `ReadCombatDamage` (`0x0066BC18..0x0066BC31`) reads a
@@ -111,6 +116,14 @@ pub struct CombatDamageDefaults {
     /// allied building cell in the rings within it
     /// (`TechnoClass::ThreatAvoidance_Modifier @ 0x006F79A0`).
     pub fire_supress: i32,
+    /// Kratos `[CombatDamage] AllowAnimDamageTakeOverByKratos=` (default
+    /// yes): when the Kratos extension is active, every animation frame's
+    /// damage goes through Kratos's anim damage rules instead of stock/Ares.
+    pub allow_anim_damage_take_over_by_kratos: bool,
+    /// Kratos `[CombatDamage] AllowDamageIfDebrisHitWater=` (CommonStatus
+    /// default yes): a Kratos-driven anim/bounce landing in water still runs
+    /// Kratos's `Explosion_Damage(true)` before the splash.
+    pub allow_damage_if_debris_hit_water: bool,
     /// `Incoming=` (`RulesClass+0x16C0`), read through `ReadSpeed @
     /// 0x00474810` at `0x0066CF24` with the current value as its default; the
     /// constructor writes 0 (`0x006674EA`). Stock `10` reads as 25. An
@@ -264,10 +277,17 @@ impl CombatDamageDefaults {
             phobos_missile_spawn_attack_cell: crate::rules::phobos_switch::phobos_read(|| {
                 section.read_bool("MissileSpawnAttackCell", true)
             }),
+            parasite_disable_particle_system: false,
             railgun_damage_radius: section.read_int("RailgunDamageRadius", 0x80),
             ballistic_scatter: section.read_range("BallisticScatter", 0x100),
             crush: section.read_range("Crush", 0x180),
             fire_supress: section.read_range("FireSupress", 0x100),
+            allow_anim_damage_take_over_by_kratos: crate::rules::kratos_switch::kratos_read(|| {
+                section.read_bool("AllowAnimDamageTakeOverByKratos", true)
+            }),
+            allow_damage_if_debris_hit_water: crate::rules::kratos_switch::kratos_read(|| {
+                section.read_bool("AllowDamageIfDebrisHitWater", true)
+            }),
             incoming: section.read_speed("Incoming", 0),
             open_topped_warp_distance: section.read_int("OpenToppedWarpDistance", 5),
             death_weapon: None,
@@ -323,10 +343,13 @@ impl Default for CombatDamageDefaults {
             auto_death_on_owner_change_ignore_revert_on_exit: false,
             phobos_warhead_prevent_scatter: false,
             phobos_missile_spawn_attack_cell: true,
+            parasite_disable_particle_system: false,
             railgun_damage_radius: 0x80,
             ballistic_scatter: 0x100,
             crush: 0x180,
             fire_supress: 0x100,
+            allow_anim_damage_take_over_by_kratos: true,
+            allow_damage_if_debris_hit_water: true,
             incoming: 0,
             open_topped_warp_distance: 5,
             death_weapon: None,

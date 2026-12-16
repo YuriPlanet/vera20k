@@ -253,6 +253,10 @@ export function resetLauncherState(app: LauncherTestApp): void {
   app.state.online.room.qmAutoStarted = false;
   app.state.online.room.stagingDigest = '';
   app.state.online.room.randomMapMeta = null;
+  app.state.online.room.seed = 4242;
+  app.state.online.room.seedFromHostOptions = false;
+  app.state.online.room.autoReady = true;
+  app.state.online.room.startSuppressedAutoReady = false;
   app.state.online.room.activeMatchId = null;
   app.state.online.lastPageSender = null;
   app.state.online.maintenanceMessage = null;

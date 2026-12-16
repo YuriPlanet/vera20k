@@ -60,7 +60,7 @@ const WATCH_PULL_PACKS: u8 = 4;
 const WATCH_CATCH_UP_PULL_BUDGET: usize = 24;
 const WATCH_PULL_BUDGET_WINDOW_MS: u32 = 1_050;
 const WATCH_PULL_SETTLE_MS: u32 = 32;
-const WATCH_PULL_MAX_RETRY_MS: u32 = 500;
+const WATCH_PULL_MAX_RETRY_MS: u32 = 2_000;
 const WATCH_REORDER_WINDOW: u64 = 2048;
 // The relay's agreed samples kept until this world reaches their frames.
 const WATCH_SAMPLES: usize = 16;
@@ -153,8 +153,11 @@ pub struct SequencedTiming {
 }
 
 /// Authenticated relay capability and the latest contiguous pause marker.
-/// A client still finishes `frame` before it is stopped; this state never
-/// pauses a local simulation ahead of another participant's canonical input.
+/// `available` reports whether this client may request pause/resume (always
+/// `false` for live watchers); `paused` reports whether the healthy stream is
+/// paused after `frame`. A client still finishes `frame` before it is stopped;
+/// this state never pauses a local simulation ahead of another participant's
+/// canonical input.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct MultiplayerPauseStatus {
     pub available: bool,
@@ -479,6 +482,9 @@ struct RelayDesync {
 #[derive(Debug, Default)]
 struct CommittedFrame {
     frame: u32,
+    // Socket time at which this frame became contiguous. Later turns drained
+    // in the same service pass must not move this diagnostic timestamp.
+    received_at: Option<Instant>,
     records: Vec<CommandRecord>,
     // The first of `records`, from the markers after the previous frame: the
     // GAMESPEED events of game speeds players set.
@@ -502,19 +508,38 @@ impl CommittedFrame {
     }
 }
 
-/// One in-flight catch-up `PULL` issued by a watcher while behind the relay's
-/// stream edge.
+/// One in-flight `PULL` issued by a watcher (during catch-up or steady state).
 #[derive(Debug, Clone, Copy)]
 struct WatchPull {
     cursor: u64,
+    /// Active hop `(session, uplink_seq)` of this `PULL`, used to correlate
+    /// `STATUS` replies via `feedback.up` and ignore late replies from earlier
+    /// `PULL`s or expired hops.
+    sent_hop: Option<(u32, u64)>,
     sent_at: u32,
     status_at: Option<u32>,
     last_pack_at: Option<u32>,
+    /// Distinct trailing record sequences seen from this pull's `PACK`s so
+    /// out-of-order `PACK`s all count while duplicates never over-count `packs`.
+    pack_ends: [u64; WATCH_PULL_PACKS as usize],
     packs: u8,
-    /// Consecutive unanswered silence retries of the same cursor (0 on the
-    /// initial pull), used to back off when the relay's archive budget or the
-    /// link drops pulls.
+    /// Consecutive unanswered or non-advancing retries of the same cursor (0 on
+    /// the initial pull), used to back off when the relay's archive budget or
+    /// the link drops pulls or `PACK`s.
     retries: u8,
+}
+
+fn feedback_acknowledges(up: vera20k_relay_protocol::RecvWindow, sent_seq: u64) -> bool {
+    if up.high == 0 || sent_seq == 0 {
+        return false;
+    }
+    if up.high == sent_seq {
+        return true;
+    }
+    let Some(behind) = up.high.checked_sub(sent_seq) else {
+        return false;
+    };
+    behind < 64 && (up.bits & (1u64 << behind)) != 0
 }
 
 /// VERA: a game that watches the match instead of playing in it (relay
@@ -529,14 +554,18 @@ struct Watch {
     samples: VecDeque<(u32, u32)>,
     /// Sources whose departure this game has read.
     departed: u32,
-    /// Current catch-up `PULL` waiting for its `STATUS` + `PACK` reply.
+    /// Current `PULL` waiting for its `STATUS` + `PACK` reply.
     pull: Option<WatchPull>,
     /// Send timestamps (`now` ms) of `PULL`s inside the sliding 1-second window
     /// that keeps catch-up pulls safely under the relay's 32/s archive budget.
     pull_window: VecDeque<u32>,
-    /// Smoothed round-trip time (ms) from `PULL` send to `STATUS` arrival,
-    /// avoiding duplicate pulls on high-RTT links while catching up.
+    /// Fallback smoothed round-trip time (ms) from `PULL` send to correlated
+    /// `STATUS` arrival when the transport link has not yet reported `srtt_ms`.
     srtt_ms: Option<u32>,
+    /// `(since_ms, cursor)` while behind the relay's stream edge without
+    /// advancing `next_sequence`, so a `PACK` blackhole surfaces `Reconnecting`
+    /// even when `STATUS` keeps arriving.
+    stalled_since: Option<(u32, u64)>,
 }
 
 impl Watch {
@@ -548,6 +577,16 @@ impl Watch {
             pull: None,
             pull_window: VecDeque::new(),
             srtt_ms: None,
+            stalled_since: None,
+        }
+    }
+
+    fn note_hop_session(&mut self, hop_session: Option<u32>) {
+        if let Some(pull) = self.pull
+            && let Some((sent_session, _)) = pull.sent_hop
+            && Some(sent_session) != hop_session
+        {
+            self.pull = None;
         }
     }
 
@@ -556,8 +595,12 @@ impl Watch {
             return;
         };
         match event {
-            OrderEvent::Status(_) => {
-                if pull.status_at.is_none() {
+            OrderEvent::Status(status) => {
+                let matches_pull = match pull.sent_hop {
+                    Some((_, sent_seq)) => feedback_acknowledges(status.feedback.up, sent_seq),
+                    None => true,
+                };
+                if matches_pull && pull.status_at.is_none() {
                     pull.status_at = Some(now);
                     if pull.retries == 0 {
                         let rtt = now.wrapping_sub(pull.sent_at);
@@ -572,8 +615,16 @@ impl Watch {
             }
             OrderEvent::Entry(entry) if pack_end => {
                 let seq = order_entry_sequence(entry);
-                if seq >= pull.cursor {
-                    pull.packs = pull.packs.saturating_add(1);
+                let count = usize::from(pull.packs);
+                if seq >= pull.cursor
+                    && pull
+                        .pack_ends
+                        .get(..count)
+                        .is_some_and(|seen| !seen.contains(&seq))
+                    && let Some(slot) = pull.pack_ends.get_mut(count)
+                {
+                    *slot = seq;
+                    pull.packs += 1;
                     pull.last_pack_at = Some(now);
                 }
             }
@@ -593,12 +644,22 @@ impl Watch {
     }
 
     /// Whether the watcher should emit a `PULL` now, and whether it is a
-    /// silence retry of the previous in-flight `PULL`.
-    fn pull_due(&mut self, behind: bool, now: u32, last_control: Option<u32>) -> Option<bool> {
+    /// retry of the previous in-flight `PULL` on the same cursor.
+    fn pull_due(
+        &mut self,
+        behind: bool,
+        next_sequence: u64,
+        now: u32,
+        last_control: Option<u32>,
+        link_srtt_ms: Option<u32>,
+    ) -> Option<bool> {
         self.prune_pull_window(now);
         if !behind {
-            self.pull = None;
+            self.stalled_since = None;
             return service_due(last_control, now, WATCH_PULL_INTERVAL_MS as i32).then_some(false);
+        }
+        if self.stalled_since.is_none_or(|(_, cursor)| cursor != next_sequence) {
+            self.stalled_since = Some((now, next_sequence));
         }
         if self.pull_window.len() >= WATCH_CATCH_UP_PULL_BUDGET {
             return None;
@@ -606,39 +667,74 @@ impl Watch {
         let Some(pull) = self.pull else {
             return Some(false);
         };
-        if pull.packs >= WATCH_PULL_PACKS {
-            return Some(false);
+        let advanced = next_sequence > pull.cursor;
+        if advanced {
+            if pull.packs >= WATCH_PULL_PACKS {
+                return Some(false);
+            }
+            if pull.packs > 0 {
+                let last_reply = pull.last_pack_at.unwrap_or(pull.sent_at);
+                return (now.wrapping_sub(last_reply) as i32 >= WATCH_PULL_SETTLE_MS as i32)
+                    .then_some(false);
+            }
+            if let Some(status_at) = pull.status_at {
+                return (now.wrapping_sub(status_at) as i32 >= WATCH_PULL_SETTLE_MS as i32)
+                    .then_some(false);
+            }
+        } else if let Some(status_at) = pull.status_at {
+            // STATUS arrived without any PACK advancing `next_sequence` (either
+            // no PACKs arrived, or only later PACKs arrived while the leading
+            // PACK holding `cursor` was lost): settle briefly on the first miss,
+            // then back off exponentially so a lost-PACK path never hammers
+            // 24 pulls/s indefinitely.
+            let last_reply = match pull.last_pack_at {
+                Some(pack_at) if (pack_at.wrapping_sub(status_at) as i32) > 0 => pack_at,
+                _ => status_at,
+            };
+            let wait_ms = if pull.retries == 0 {
+                WATCH_PULL_SETTLE_MS
+            } else {
+                WATCH_PULL_INTERVAL_MS
+                    .saturating_mul(1u32 << u32::from((pull.retries - 1).min(4)))
+                    .min(WATCH_PULL_MAX_RETRY_MS)
+            };
+            return (now.wrapping_sub(last_reply) as i32 >= wait_ms as i32).then_some(true);
         }
-        if pull.status_at.is_some() || pull.packs > 0 {
-            let last_reply = pull.last_pack_at.or(pull.status_at).unwrap_or(pull.sent_at);
-            return (now.wrapping_sub(last_reply) as i32 >= WATCH_PULL_SETTLE_MS as i32)
-                .then_some(false);
-        }
-        let base_retry_ms = self.srtt_ms.map_or(WATCH_PULL_INTERVAL_MS, |rtt| {
+        let effective_srtt = link_srtt_ms.or(self.srtt_ms);
+        let base_retry_ms = effective_srtt.map_or(WATCH_PULL_INTERVAL_MS, |rtt| {
             rtt.saturating_mul(2)
                 .saturating_add(48)
                 .clamp(WATCH_PULL_INTERVAL_MS, WATCH_PULL_MAX_RETRY_MS)
         });
-        let shift = u32::from(pull.retries.min(3));
+        let shift = u32::from(pull.retries.min(4));
         let retry_ms = base_retry_ms
             .saturating_mul(1u32 << shift)
             .min(WATCH_PULL_MAX_RETRY_MS);
         (now.wrapping_sub(pull.sent_at) as i32 >= retry_ms as i32).then_some(true)
     }
 
-    fn record_pull(&mut self, cursor: u64, now: u32, behind: bool, retried: bool) {
+    fn record_pull(
+        &mut self,
+        cursor: u64,
+        sent_hop: Option<(u32, u64)>,
+        now: u32,
+        retried: bool,
+    ) {
         let retries = if retried {
             self.pull
+                .filter(|prev| prev.cursor == cursor)
                 .map_or(1, |prev| prev.retries.saturating_add(1))
         } else {
             0
         };
         self.pull_window.push_back(now);
-        self.pull = behind.then_some(WatchPull {
+        self.pull = Some(WatchPull {
             cursor,
+            sent_hop,
             sent_at: now,
             status_at: None,
             last_pack_at: None,
+            pack_ends: [0; WATCH_PULL_PACKS as usize],
             packs: 0,
             retries,
         });
@@ -761,6 +857,13 @@ pub(super) struct SequencedSession {
     // among them, and the changes the app has yet to post.
     behind: u32,
     lag_changes: Vec<MatchLagChange>,
+}
+
+impl super::LiveCommandSession {
+    /// When a buffered frame became contiguous, for stall diagnostics.
+    pub fn frame_received_at(&self, frame: u32) -> Option<Instant> {
+        self.sequenced.as_ref()?.frame_received_at(frame)
+    }
 }
 
 impl SequencedSession {
@@ -1080,18 +1183,31 @@ impl SequencedSession {
         }
     }
 
+    fn frame_received_at(&self, frame: u32) -> Option<Instant> {
+        let offset = frame.checked_sub(self.frames.front()?.frame)?;
+        self.frames
+            .get(offset as usize)
+            .filter(|item| item.frame == frame)?
+            .received_at
+    }
+
     pub(super) fn timing(&self) -> Option<SequencedTiming> {
         self.latest_frame_receipt
     }
 
+    pub(super) fn is_watching(&self) -> bool {
+        self.watch.is_some()
+    }
+
     pub(super) fn pause_status(&self) -> MultiplayerPauseStatus {
         MultiplayerPauseStatus {
-            available: self.started
+            available: self.watch.is_none()
+                && self.started
                 && !self.failed()
                 && self.active_sources != 0
                 && self.pause_supported_sources & self.active_sources == self.active_sources,
             pending: self.pause_request.is_some(),
-            paused: self.pause.paused,
+            paused: !self.failed() && self.pause.paused,
             frame: self.pause.frame,
             epoch: self.pause.epoch,
         }
@@ -1216,6 +1332,9 @@ impl SequencedSession {
                 self.started,
                 self.statuses,
             );
+        }
+        if let Some(watch) = &mut self.watch {
+            watch.note_hop_session(transport.relay_hop_session());
         }
         while let Some(received) = transport.pop_ordering_received_with_time() {
             self.last_response = Some(now);
@@ -1428,16 +1547,23 @@ impl SequencedSession {
             // Ready until the start, then Pull from the cursor: the relay
             // pushes nothing to a watcher. While behind the stream edge, pull
             // reply-driven within the relay's archive-pull budget.
+            let link_srtt_ms = transport.relay_link_stats().and_then(|stats| stats.srtt_ms);
             let sent = if !self.started {
                 watch.pull = None;
+                watch.stalled_since = None;
                 service_due(self.last_control, now, READY_REQUEST_INTERVAL_MS as i32)
                     && transport.configure_watch(self.agreement).is_ok()
             } else {
                 let behind = self.next_sequence < self.remote_next_sequence;
-                if let Some(retried) = watch.pull_due(behind, now, self.last_control)
-                    && transport.pull_ordering(self.next_sequence).is_ok()
+                if let Some(retried) = watch.pull_due(
+                    behind,
+                    self.next_sequence,
+                    now,
+                    self.last_control,
+                    link_srtt_ms,
+                ) && let Ok(sent_hop) = transport.pull_ordering(self.next_sequence)
                 {
-                    watch.record_pull(self.next_sequence, now, behind, retried);
+                    watch.record_pull(self.next_sequence, sent_hop, now, retried);
                     true
                 } else {
                     false
@@ -1760,12 +1886,18 @@ impl SequencedSession {
         // Every running frame ends with a FrameEnd entry, so a started,
         // unpaused match whose stream has stood still while this client
         // waits for it is stalled even though the relay answers.
+        let watch_stalled = self.watch.as_ref().is_some_and(|watch| {
+            watch
+                .stalled_since
+                .is_some_and(|(at, _)| now.wrapping_sub(at) > STALL_MS)
+        });
         if self.started
             && !self.pause.paused
-            && current_frame >= self.head_frame
-            && self
-                .last_progress
-                .is_some_and(|(at, _)| now.wrapping_sub(at) > STALL_MS)
+            && (watch_stalled
+                || (current_frame >= self.head_frame
+                    && self
+                        .last_progress
+                        .is_some_and(|(at, _)| now.wrapping_sub(at) > STALL_MS)))
         {
             return Some(super::NetworkRecoveryStatus::Reconnecting);
         }
@@ -1924,6 +2056,7 @@ impl SequencedSession {
                     let next = frame
                         .checked_add(1)
                         .ok_or(SequencedError::InvalidTimeline)?;
+                    self.assembling.received_at = Some(received_at);
                     self.frames.push_back(std::mem::replace(
                         &mut self.assembling,
                         CommittedFrame {
@@ -3032,6 +3165,27 @@ mod delivery_counter_tests {
     use super::fixtures::session_for;
     use super::*;
 
+    #[test]
+    fn one_drain_retains_each_contiguous_frame_receipt() {
+        let mut session = session_for(&[0, 1]);
+        let start = Instant::now();
+        let at = |ms| start + std::time::Duration::from_millis(ms);
+        let end = |sequence, frame| OrderEvent::Entry(OrderEntry::FrameEnd { sequence, frame });
+        // The hole at frame 2 also blocks frame 3, which arrived earlier.
+        session.receive(end(1, 1), at(20)).unwrap();
+        session.receive(end(3, 3), at(40)).unwrap();
+        session.receive(end(2, 2), at(70)).unwrap();
+        session.receive(end(4, 4), at(90)).unwrap();
+        session.assemble().unwrap();
+        assert_eq!(session.frame_received_at(0), None);
+        assert_eq!(session.frame_received_at(1), Some(at(20)));
+        assert_eq!(session.frame_received_at(2), Some(at(70)));
+        assert_eq!(session.frame_received_at(3), Some(at(70)));
+        assert_eq!(session.frame_received_at(4), Some(at(90)));
+        assert_eq!(session.frame_received_at(5), None);
+        assert_eq!(session.timing().unwrap().received_at, at(90));
+    }
+
     /// A local batch's round trip runs from its first transmission to the
     /// receipt of the frame the relay sealed it into, counted once.
     #[test]
@@ -3735,21 +3889,29 @@ mod watch_tests {
     #[test]
     fn catch_up_watch_pulls_reply_driven_within_relay_budget() {
         let mut watch = Watch::new(0);
-        let status = OrderEvent::Status(started_status());
+        let status = |sent_seq: u64| {
+            let mut s = started_status();
+            s.feedback.up = vera20k_relay_protocol::RecvWindow {
+                high: sent_seq,
+                bits: 1,
+            };
+            OrderEvent::Status(s)
+        };
         let mut cursor = 1u64;
+        let mut hop_seq = 1u64;
         let mut sent_times = Vec::new();
         let mut last_control = None;
 
         // First pull goes out immediately when behind.
-        assert_eq!(watch.pull_due(true, 0, last_control), Some(false));
-        watch.record_pull(cursor, 0, true, false);
+        assert_eq!(watch.pull_due(true, cursor, 0, last_control, None), Some(false));
+        watch.record_pull(cursor, Some((1, hop_seq)), 0, false);
         last_control = Some(0);
         sent_times.push(0u32);
 
         // Simulate 40 rapid 4-PACK replies spaced 16 ms apart.
         let mut now = 16u32;
         for _ in 0..40 {
-            watch.note_event(&status, false, now);
+            watch.note_event(&status(hop_seq), false, now);
             for pack in 0..WATCH_PULL_PACKS {
                 let seq = cursor + u64::from(pack);
                 let entry = OrderEvent::Entry(OrderEntry::FrameEnd {
@@ -3759,9 +3921,10 @@ mod watch_tests {
                 watch.note_event(&entry, true, now);
             }
             cursor += u64::from(WATCH_PULL_PACKS);
-            if let Some(retried) = watch.pull_due(true, now, last_control) {
+            if let Some(retried) = watch.pull_due(true, cursor, now, last_control, None) {
                 assert!(!retried);
-                watch.record_pull(cursor, now, true, retried);
+                hop_seq += 1;
+                watch.record_pull(cursor, Some((1, hop_seq)), now, retried);
                 last_control = Some(now);
                 sent_times.push(now);
             }
@@ -3781,31 +3944,67 @@ mod watch_tests {
 
         // Once the first timestamp ages past the sliding window, pulling resumes.
         let reopen = WATCH_PULL_BUDGET_WINDOW_MS;
-        assert_eq!(watch.pull_due(true, reopen, last_control), Some(false));
-        watch.record_pull(cursor, reopen, true, false);
+        assert_eq!(
+            watch.pull_due(true, cursor, reopen, last_control, None),
+            Some(false)
+        );
+        hop_seq += 1;
+        watch.record_pull(cursor, Some((1, hop_seq)), reopen, false);
         last_control = Some(reopen);
 
-        // Caught up (`behind == false`): clears in-flight pull and returns to 100 ms.
-        assert_eq!(watch.pull_due(false, reopen + 32, last_control), None);
-        assert!(watch.pull.is_none());
+        // Caught up (`behind == false`): returns to 100 ms steady cadence while
+        // keeping the in-flight pull tracked so a steady->behind transition
+        // never emits a duplicate pull.
         assert_eq!(
-            watch.pull_due(false, reopen + WATCH_PULL_INTERVAL_MS, last_control),
+            watch.pull_due(false, cursor, reopen + 32, last_control, None),
+            None
+        );
+        assert!(watch.pull.is_some());
+        assert_eq!(
+            watch.pull_due(true, cursor, reopen + 48, last_control, Some(120)),
+            None
+        );
+        assert_eq!(
+            watch.pull_due(
+                false,
+                cursor,
+                reopen + WATCH_PULL_INTERVAL_MS,
+                last_control,
+                None
+            ),
             Some(false)
         );
     }
 
-    /// On a high-RTT link (160 ms), catch-up pulling waits for the in-flight
-    /// reply instead of spamming duplicate PULLs, settles briefly on partial
-    /// replies (< 4 PACKs), and retries after an RTT-scaled timeout on loss.
+    /// On high-RTT links (160–250 ms), catch-up pulling seeds from link SRTT
+    /// before the very first reply, ignores late/reordered STATUS and duplicate
+    /// PACKs from earlier pulls, settles briefly on partial replies, and backs
+    /// off exponentially both on silence and on STATUS-only lost-PACK streaks.
     #[test]
     fn catch_up_watch_avoids_high_rtt_duplicates_and_recovers_loss() {
         let mut watch = Watch::new(0);
-        let status = OrderEvent::Status(started_status());
+        let status = |up_high: u64, up_bits: u64| {
+            let mut s = started_status();
+            s.feedback.up = vera20k_relay_protocol::RecvWindow {
+                high: up_high,
+                bits: up_bits,
+            };
+            OrderEvent::Status(s)
+        };
 
-        // Seed SRTT at 160 ms from the first PULL -> STATUS exchange.
-        assert_eq!(watch.pull_due(true, 1000, None), Some(false));
-        watch.record_pull(1, 1000, true, false);
-        watch.note_event(&status, false, 1160);
+        // First pull on a 250 ms link whose handshake already measured link SRTT:
+        // polling every 16 ms across 1016..1249 ms must NOT duplicate at 100 ms.
+        assert_eq!(watch.pull_due(true, 1, 1000, None, Some(250)), Some(false));
+        watch.record_pull(1, Some((7, 10)), 1000, false);
+        for t in (1016..1250).step_by(16) {
+            assert_eq!(
+                watch.pull_due(true, 1, t, Some(1000), Some(250)),
+                None,
+                "first pull must not time out at t={t} on a 250 ms RTT link"
+            );
+        }
+        // Correlated STATUS + 4 PACKs arrive at 1250 ms.
+        watch.note_event(&status(10, 1), false, 1250);
         for pack in 0..WATCH_PULL_PACKS {
             let seq = 1 + u64::from(pack);
             watch.note_event(
@@ -3814,56 +4013,235 @@ mod watch_tests {
                     frame: seq as u32,
                 }),
                 true,
-                1160,
+                1250,
             );
         }
-        assert_eq!(watch.srtt_ms, Some(160));
-        assert_eq!(watch.pull_due(true, 1160, Some(1000)), Some(false));
-
-        // Second pull at 1160: must NOT duplicate at +100 ms or +250 ms while in flight.
-        watch.record_pull(5, 1160, true, false);
-        assert_eq!(watch.pull_due(true, 1260, Some(1160)), None);
-        assert_eq!(watch.pull_due(true, 1410, Some(1160)), None);
-
-        // Partial 2-PACK reply at 1320 (e.g. two PACKs lost): waits settle window, then pulls.
-        watch.note_event(&status, false, 1320);
-        watch.note_event(
-            &OrderEvent::Entry(OrderEntry::FrameEnd {
-                sequence: 5,
-                frame: 5,
-            }),
-            true,
-            1320,
-        );
-        watch.note_event(
-            &OrderEvent::Entry(OrderEntry::FrameEnd {
-                sequence: 6,
-                frame: 6,
-            }),
-            true,
-            1320,
-        );
-        assert_eq!(watch.pull_due(true, 1336, Some(1160)), None);
+        assert_eq!(watch.srtt_ms, Some(250));
         assert_eq!(
-            watch.pull_due(true, 1320 + WATCH_PULL_SETTLE_MS, Some(1160)),
+            watch.pull_due(true, 5, 1250, Some(1000), Some(250)),
             Some(false)
         );
 
-        // Third pull lost completely: retries once RTT-scaled timeout (2*160 + 48 = 368 ms) passes,
-        // and consecutive unanswered retries back off to `WATCH_PULL_MAX_RETRY_MS` (500 ms).
-        let lost_at = 1320 + WATCH_PULL_SETTLE_MS;
-        watch.record_pull(7, lost_at, true, false);
-        assert_eq!(watch.pull_due(true, lost_at + 350, Some(lost_at)), None);
+        // Second pull (hop seq 11) in flight at 1250: a late/reordered STATUS
+        // from hop seq 10 AND duplicate PACKs (seq 1..4) must be ignored and
+        // must neither poison SRTT nor trigger a premature pull.
+        watch.record_pull(5, Some((7, 11)), 1250, false);
+        watch.note_event(&status(10, 1), false, 1266);
+        for seq in 1..=4 {
+            watch.note_event(
+                &OrderEvent::Entry(OrderEntry::FrameEnd {
+                    sequence: seq,
+                    frame: seq as u32,
+                }),
+                true,
+                1266,
+            );
+        }
+        assert_eq!(watch.srtt_ms, Some(250));
+        assert_eq!(watch.pull_due(true, 5, 1300, Some(1250), Some(250)), None);
+        assert_eq!(watch.pull_due(true, 5, 1500, Some(1250), Some(250)), None);
+
+        // Partial 2-PACK reply for hop seq 11 at 1500 arriving out of order
+        // (seq 6 before seq 5), plus a duplicate seq 6: counts both distinct
+        // PACKs without double-counting the duplicate, waits settle, then pulls.
+        watch.note_event(&status(11, 0b11), false, 1500);
+        for seq in [6u64, 5, 6] {
+            watch.note_event(
+                &OrderEvent::Entry(OrderEntry::FrameEnd {
+                    sequence: seq,
+                    frame: seq as u32,
+                }),
+                true,
+                1500,
+            );
+        }
+        assert_eq!(watch.pull.unwrap().packs, 2);
+        assert_eq!(watch.pull_due(true, 7, 1516, Some(1250), Some(250)), None);
         assert_eq!(
-            watch.pull_due(true, lost_at + 368, Some(lost_at)),
+            watch.pull_due(true, 7, 1500 + WATCH_PULL_SETTLE_MS, Some(1250), Some(250)),
+            Some(false)
+        );
+
+        // Third pull lost completely on a 250 ms link: first retry at
+        // 2*250 + 48 = 548 ms, second retry backs off to 1,096 ms (no 500 ms cap!).
+        let lost_at = 1500 + WATCH_PULL_SETTLE_MS;
+        watch.record_pull(7, Some((7, 12)), lost_at, false);
+        assert_eq!(
+            watch.pull_due(true, 7, lost_at + 547, Some(lost_at), Some(250)),
+            None
+        );
+        assert_eq!(
+            watch.pull_due(true, 7, lost_at + 548, Some(lost_at), Some(250)),
             Some(true)
         );
-        let retry_at = lost_at + 368;
-        watch.record_pull(7, retry_at, true, true);
-        assert_eq!(watch.pull_due(true, retry_at + 499, Some(retry_at)), None);
+        let retry1 = lost_at + 548;
+        watch.record_pull(7, Some((7, 13)), retry1, true);
         assert_eq!(
-            watch.pull_due(true, retry_at + WATCH_PULL_MAX_RETRY_MS, Some(retry_at)),
+            watch.pull_due(true, 7, retry1 + 1095, Some(retry1), Some(250)),
+            None
+        );
+        assert_eq!(
+            watch.pull_due(true, 7, retry1 + 1096, Some(retry1), Some(250)),
             Some(true)
         );
+
+        // STATUS-only / lost-PACK blackhole on the same cursor backs off instead
+        // of hammering every 32 ms forever.
+        let mut blackhole = Watch::new(0);
+        blackhole.record_pull(20, Some((9, 1)), 5000, false);
+        blackhole.note_event(&status(1, 1), false, 5020);
+        // First miss settles for 32 ms, then marks retry = true.
+        assert_eq!(blackhole.pull_due(true, 20, 5051, Some(5000), Some(20)), None);
+        assert_eq!(
+            blackhole.pull_due(true, 20, 5052, Some(5000), Some(20)),
+            Some(true)
+        );
+        blackhole.record_pull(20, Some((9, 2)), 5052, true);
+        blackhole.note_event(&status(2, 0b11), false, 5072);
+        // Second consecutive STATUS-only miss backs off to 100 ms (not 32 ms).
+        assert_eq!(blackhole.pull_due(true, 20, 5171, Some(5052), Some(20)), None);
+        assert_eq!(
+            blackhole.pull_due(true, 20, 5172, Some(5052), Some(20)),
+            Some(true)
+        );
+        blackhole.record_pull(20, Some((9, 3)), 5172, true);
+        blackhole.note_event(&status(3, 0b111), false, 5192);
+        // Third consecutive STATUS-only miss backs off to 200 ms.
+        assert_eq!(blackhole.pull_due(true, 20, 5391, Some(5172), Some(20)), None);
+        assert_eq!(
+            blackhole.pull_due(true, 20, 5392, Some(5172), Some(20)),
+            Some(true)
+        );
+
+        // Delayed non-advancing PACK from an earlier pull on a 250 ms RTT link
+        // must not fire a premature duplicate before the current pull's STATUS,
+        // and once STATUS arrives must still settle full WATCH_PULL_SETTLE_MS.
+        let mut late_pack = Watch::new(0);
+        late_pack.record_pull(100, Some((12, 4)), 1282, false);
+        late_pack.note_event(
+            &OrderEvent::Entry(OrderEntry::FrameEnd {
+                sequence: 119,
+                frame: 119,
+            }),
+            true,
+            1290,
+        );
+        assert_eq!(late_pack.pull_due(true, 100, 1322, Some(1282), Some(250)), None);
+        assert_eq!(late_pack.pull_due(true, 100, 1500, Some(1282), Some(250)), None);
+        late_pack.note_event(&status(4, 1), false, 1532);
+        assert_eq!(late_pack.pull_due(true, 100, 1563, Some(1282), Some(250)), None);
+        assert_eq!(
+            late_pack.pull_due(true, 100, 1564, Some(1282), Some(250)),
+            Some(true)
+        );
+
+        // Persistent PACK-1 loss where PACK 2 arrives (next_sequence stays at
+        // cursor) must back off exponentially instead of hammering at 32 ms.
+        let mut pack1_loss = Watch::new(0);
+        pack1_loss.record_pull(100, Some((14, 1)), 2000, false);
+        pack1_loss.note_event(&status(1, 1), false, 2020);
+        pack1_loss.note_event(
+            &OrderEvent::Entry(OrderEntry::FrameEnd {
+                sequence: 110,
+                frame: 110,
+            }),
+            true,
+            2025,
+        );
+        assert_eq!(pack1_loss.pull_due(true, 100, 2056, Some(2000), Some(20)), None);
+        assert_eq!(
+            pack1_loss.pull_due(true, 100, 2057, Some(2000), Some(20)),
+            Some(true)
+        );
+        pack1_loss.record_pull(100, Some((14, 2)), 2057, true);
+        pack1_loss.note_event(&status(2, 0b11), false, 2077);
+        pack1_loss.note_event(
+            &OrderEvent::Entry(OrderEntry::FrameEnd {
+                sequence: 110,
+                frame: 110,
+            }),
+            true,
+            2080,
+        );
+        // Retry 1 backs off to 100 ms from the latest PACK (2080 -> 2180), not 32 ms.
+        assert_eq!(pack1_loss.pull_due(true, 100, 2179, Some(2057), Some(20)), None);
+        assert_eq!(
+            pack1_loss.pull_due(true, 100, 2180, Some(2057), Some(20)),
+            Some(true)
+        );
+
+        // Hop renewal clears the stale in-flight pull immediately.
+        pack1_loss.note_hop_session(Some(14));
+        assert!(pack1_loss.pull.is_some());
+        pack1_loss.note_hop_session(Some(15));
+        assert!(pack1_loss.pull.is_none());
+    }
+
+    #[test]
+    fn watch_cursor_stall_surfaces_reconnecting_while_status_answers() {
+        let mut session = watcher();
+        session.last_response = Some(10_000);
+        session.head_frame = 200;
+        session.next_sequence = 10;
+        session.remote_next_sequence = 50;
+
+        let watch = session.watch.as_mut().unwrap();
+        let _ = watch.pull_due(true, 10, 10_000, None, Some(20));
+        // Before STALL_MS (5,000 ms) passes, watcher is CatchingUp.
+        session.last_response = Some(14_900);
+        assert_eq!(
+            session.recovery_status(15_000, 0),
+            Some(super::super::NetworkRecoveryStatus::CatchingUp { frames: 200 })
+        );
+        // Past STALL_MS without cursor progress, surfaces Reconnecting even
+        // though STATUS kept `last_response` fresh.
+        session.last_response = Some(15_001);
+        assert_eq!(
+            session.recovery_status(15_001, 0),
+            Some(super::super::NetworkRecoveryStatus::Reconnecting)
+        );
+        // Advancing the cursor resets the stall timer back to CatchingUp.
+        let watch = session.watch.as_mut().unwrap();
+        let _ = watch.pull_due(true, 14, 15_050, None, Some(20));
+        session.last_response = Some(15_050);
+        assert_eq!(
+            session.recovery_status(15_050, 0),
+            Some(super::super::NetworkRecoveryStatus::CatchingUp { frames: 200 })
+        );
+    }
+
+    #[test]
+    fn watcher_cannot_pause_match_even_after_seeing_pause_markers() {
+        let mut session = watcher();
+        session.started = true;
+        session.active_sources = 0b11;
+        session.pause_supported_sources = 0b11;
+        session
+            .receive(
+                OrderEvent::Entry(OrderEntry::Pause {
+                    sequence: 1,
+                    frame: 0,
+                    epoch: 1,
+                    paused: true,
+                    source: 1,
+                }),
+                Instant::now(),
+            )
+            .unwrap();
+        session.assemble().unwrap();
+
+        let status = session.pause_status();
+        assert!(status.paused, "watcher still reflects stream pause state");
+        assert!(
+            !status.available,
+            "watcher must never expose Pause All Players"
+        );
+        assert!(!session.request_pause(false));
+        assert!(!session.pause_status().pending);
+
+        session.watch = None;
+        assert!(session.pause_status().available);
+        assert!(session.request_pause(false));
+        assert!(session.pause_status().pending);
     }
 }

@@ -138,6 +138,7 @@ export interface LauncherConfig {
   favoriteReplays?: string[];
   savedMapSeeds?: SavedMapSeed[];
   autoCheckUpdates?: boolean;
+  shareLauncherCounts?: boolean;
   skippedEngineVersion?: string | null;
   skippedLauncherVersion?: string | null;
   discordRpcEnabled?: boolean;

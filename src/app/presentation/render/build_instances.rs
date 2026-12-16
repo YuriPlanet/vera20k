@@ -2322,6 +2322,9 @@ pub(super) fn build_sidebar_instances(
         // The layout's `[Money] Value=` and `Align=`, read when it was loaded.
         let money = match_state.match_presentation.sidebar().stock_parts().money;
         let shown = crate::app::presentation::layout_parts::money_value_text(match_state.as_view());
+        let credits_color = match_state.sim_runtime.campaign_text_color(
+            settings.campaign_faction_colors() && shown.is_none() && v.observer.is_none(),
+        );
         crate::app::presentation::sidebar_text::draw_credits(
             &mut huds.status,
             &renderer.bit_font,
@@ -2348,8 +2351,9 @@ pub(super) fn build_sidebar_instances(
             shown.as_deref(),
             settings.group_credits_digits(),
             money.align,
-            // The layout's `[Money] Color=`.
-            crate::render::sidebar_text::native_outline_from(layout_spec.side_text),
+            credits_color.unwrap_or_else(|| {
+                crate::render::sidebar_text::native_outline_from(layout_spec.side_text)
+            }),
             [match_state.input.camera_x(), match_state.input.camera_y()],
         );
     }

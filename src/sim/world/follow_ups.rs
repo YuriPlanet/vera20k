@@ -1521,7 +1521,22 @@ impl Simulation {
                     );
                 }
                 CallFollowUp::Damage(note) => self.commit_damage_note(note, rules, frame_effects),
-                CallFollowUp::Light(request) => self.combat_light_requests.emit(request),
+                CallFollowUp::Light(request) => {
+                    let chance_passes = match request {
+                        crate::sim::combat::CombatLightRequest::Impact { warhead_ref, .. } => {
+                            let warhead = self.interner.warhead_type(warhead_ref, rules);
+                            crate::sim::combat::CombatLightRequest::phobos_flash_chance_passes(
+                                rules.phobos(),
+                                warhead,
+                                &mut self.main_rng,
+                            )
+                        }
+                        _ => true,
+                    };
+                    if chance_passes {
+                        self.combat_light_requests.emit(request);
+                    }
+                }
                 CallFollowUp::Tag(note) => self.raise_tag_note(note, rules, frame_effects),
                 CallFollowUp::SelectTail { id } => {
                     techno_select_voice(

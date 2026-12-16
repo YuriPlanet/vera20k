@@ -879,3 +879,30 @@ fn ares_disk_hit_flashes_and_plays_the_enabled_damage_anim() {
         assert_eq!(explosion, enabled);
     }
 }
+
+/// Phobos `DiskLaser_Circle` (`Ext/WeaponType/Hooks.DiskLaserRadius.cpp`,
+/// hook `0x4A757B`): `DiskLaser.Radius=` rebuilds the 16 ring points as
+/// `(int)(Cos16Sects[i] * radius)` / `(int)(Sin16Sects[i] * radius)`,
+/// truncating toward zero; the stock 240.0 keeps the native `RING` table.
+#[test]
+fn phobos_disk_laser_radius_scales_the_ring_with_native_truncation() {
+    let stock = super::disk_laser::disk_laser_ring(240.0);
+    assert_eq!(stock[3], [220, -93], "stock 240.0 keeps the native RING");
+    assert_eq!(stock[15], [-54, -233]);
+
+    let wide = super::disk_laser::disk_laser_ring(480.0);
+    assert_eq!(wide[0], [0, -480]);
+    assert_eq!(wide[4], [480, 0]);
+    assert_eq!(wide[2], [339, -339]);
+    assert_eq!(wide[3], [441, -187]);
+    assert_eq!(wide[15], [-107, -467]);
+
+    let negative = super::disk_laser::disk_laser_ring(-100.0);
+    assert_eq!(negative[2], [-70, 70], "truncation toward zero, not floor");
+    assert_eq!(negative[4], [-100, 0]);
+
+    assert_eq!(super::disk_laser::disk_laser_ring(f64::NAN), [[0, 0]; 16]);
+    let huge = super::disk_laser::disk_laser_ring(1e30);
+    assert_eq!(huge[0], [0, i32::MIN]);
+    assert_eq!(huge[4], [i32::MAX, 0]);
+}

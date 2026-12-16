@@ -559,6 +559,27 @@ pub fn anim_class_roots(rules: &RuleSet) -> Vec<String> {
             }
         }
     }
+    // Kratos `AnimType [WakeAnimOnWater=]`/`ExpireAnimOnWater=` replace the
+    // stock landing anims with a Kratos-only constructor when Kratos is on;
+    // keep their registered types bound even when no rules list names them.
+    if rules.kratos() {
+        for anim_type in &rules.anim_type_names {
+            let Some(config) = rules.art().anim_runtime_config(anim_type) else {
+                continue;
+            };
+            for name in [
+                config.kratos_wake_anim_on_water.as_deref(),
+                config.kratos_expire_anim_on_water.as_deref(),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                if rules.has_anim_type(name) {
+                    insert(name);
+                }
+            }
+        }
+    }
     for name in &rules.combat_damage.splash_list {
         insert(name);
     }
@@ -697,6 +718,24 @@ pub fn anim_class_roots(rules: &RuleSet) -> Vec<String> {
     insert(NUKE_BALL_ANIM);
     insert(PSI_WARNING_ANIM);
     insert(SQUID_GRAPPLE_ANIM);
+    // Phobos `Parasite.GrappleAnim` (global and per warhead) replaces the
+    // stock squid grapple animation; with Phobos off the keys are ignored, so
+    // their ART stays unbound then.
+    if rules.phobos() {
+        if let Some(Some(name)) = rules
+            .general
+            .parasite_grapple_anim
+            .as_ref()
+            .map(|name| name.as_deref())
+        {
+            insert(name);
+        }
+        for warhead in rules.warheads_iter() {
+            if let Some(Some(name)) = warhead.parasite_grapple_anim() {
+                insert(name);
+            }
+        }
+    }
     roots.into_iter().collect()
 }
 
@@ -951,6 +990,36 @@ mod anim_class_root_tests {
             roots
                 .iter()
                 .all(|root| root != "NONE" && root != "<NONE>" && root != "UNREGISTERED")
+        );
+    }
+
+    /// Phobos `Parasite.GrappleAnim` names add their animation types to the
+    /// loader roots only while the Phobos switch is on.
+    #[test]
+    fn roots_include_phobos_parasite_grapple_animations_only_while_on() {
+        // The Ares electrocuted-death projection may name AnimTypes[1] when
+        // no ELECTRO is registered, so keep a filler there instead of either
+        // grapple animation this test checks.
+        let fixture = |phobos: &str| {
+            format!(
+                "[General]\n{phobos}\n[AudioVisual]\nParasite.GrappleAnim=GLOBAL_G\n\
+                 [Warheads]\n0=W\n[W]\nParasite.GrappleAnim=WH_G\n\
+                 [Animations]\n100=GLOBAL_G\n101=FILLER\n102=WH_G\n"
+            )
+        };
+        let rules = RuleSet::from_ini(&IniFile::from_str(&fixture("Phobos=yes"))).unwrap();
+        let roots = anim_class_roots(&rules);
+        for name in ["GLOBAL_G", "WH_G"] {
+            assert!(roots.iter().any(|root| root == name), "{name}: {roots:?}");
+        }
+        let off = RuleSet::from_ini(&IniFile::from_str(&fixture("Phobos=no"))).unwrap();
+        assert!(!off.phobos(), "master switch stays off");
+        let roots = anim_class_roots(&off);
+        assert!(
+            roots
+                .iter()
+                .all(|root| root != "GLOBAL_G" && root != "WH_G"),
+            "{roots:?}"
         );
     }
 }

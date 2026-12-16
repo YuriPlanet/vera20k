@@ -183,22 +183,14 @@ fn fireat_rearm_copy_matches_original_normal_and_disk_writers() {
             fireat_rearm_frames(supplied_get_rof, entity.berserk().is_active())
         };
         let mut rearm_timer = crate::sim::combat::rof::RearmTimer::default();
-        entity.rearm_after_fire(&mut rearm_timer, int(row, "frame"), duration);
+        entity.rearm_after_fire(&mut rearm_timer, int(row, "frame"), duration, &[], 0);
         assert_eq!(
             entity.seldom.turret_selection.charge_turret_delay,
             int(row, "charge_delay"),
             "{row}"
         );
-        assert_eq!(
-            rearm_timer.start_frame(),
-            int(row, "timer_start"),
-            "{row}"
-        );
-        assert_eq!(
-            rearm_timer.duration(),
-            int(row, "timer_duration"),
-            "{row}"
-        );
+        assert_eq!(rearm_timer.start_frame(), int(row, "timer_start"), "{row}");
+        assert_eq!(rearm_timer.duration(), int(row, "timer_duration"), "{row}");
         assert_eq!(
             (
                 entity.current_weapon_number(),
@@ -287,4 +279,110 @@ fn a_resting_charge_turret_index_holds_at_every_later_frame() {
             );
         }
     }
+}
+
+#[test]
+fn charge_turret_delays_follow_the_burst_slot_and_timer() {
+    let native = corpus();
+    let object = object(&native, true, 4, false, false);
+    let mut entity = GameEntity::test_default(1, "FV", "Americans", 5, 5);
+    let mut rearm = crate::sim::combat::rof::RearmTimer::default();
+
+    entity.rearm_after_fire(&mut rearm, 100, 60, &[], 0);
+    assert_eq!(entity.seldom.turret_selection.charge_turret_delay, 60);
+    assert_eq!(
+        entity.seldom.turret_selection.charge_turret_timer,
+        CdTimer::default(),
+        "a weapon without ChargeTurret.Delays leaves the timer unstarted"
+    );
+
+    entity.rearm_after_fire(&mut rearm, 100, 60, &[10, 20], 0);
+    assert_eq!(entity.seldom.turret_selection.charge_turret_delay, 10);
+    assert_eq!(
+        entity.seldom.turret_selection.charge_turret_timer,
+        CdTimer::started(100, 10)
+    );
+    assert_eq!(rearm.duration(), 60);
+
+    entity.update_charge_turret(100, &object, rearm);
+    assert_eq!(entity.current_turret_index(), 3);
+    entity.update_charge_turret(105, &object, rearm);
+    assert_eq!(entity.current_turret_index(), 2);
+    assert!(!entity.charge_turret_rests(105, &object, rearm));
+    entity.update_charge_turret(110, &object, rearm);
+    assert_eq!(entity.current_turret_index(), 0);
+    assert_eq!(
+        entity.seldom.turret_selection.charge_turret_timer,
+        CdTimer::started(100, 10),
+        "a finished ChargeTurretTimer stays ticking, as Phobos' HasStarted reads it"
+    );
+    assert!(entity.charge_turret_rests(111, &object, rearm));
+
+    entity.rearm_after_fire(&mut rearm, 120, 60, &[10, 20], 1);
+    assert_eq!(entity.seldom.turret_selection.charge_turret_delay, 20);
+    assert_eq!(
+        entity.seldom.turret_selection.charge_turret_timer,
+        CdTimer::started(120, 20)
+    );
+    entity.rearm_after_fire(&mut rearm, 130, 60, &[10, 20], 7);
+    assert_eq!(entity.seldom.turret_selection.charge_turret_delay, 20);
+    assert_eq!(
+        entity.seldom.turret_selection.charge_turret_timer,
+        CdTimer::started(130, 20),
+        "slots past the list repeat its last entry"
+    );
+    entity.rearm_after_fire(&mut rearm, 140, 60, &[10, 20], -1);
+    assert_eq!(entity.seldom.turret_selection.charge_turret_delay, 20);
+    assert_eq!(
+        entity.seldom.turret_selection.charge_turret_timer,
+        CdTimer::started(140, 20),
+        "a negative/wrapped slot picks the last entry"
+    );
+
+    entity.rearm_after_fire(&mut rearm, 150, 60, &[0], 0);
+    assert_eq!(entity.seldom.turret_selection.charge_turret_delay, 60);
+    assert_eq!(
+        entity.seldom.turret_selection.charge_turret_timer,
+        CdTimer::started(140, 20),
+        "a zero entry leaves the prior ChargeTurretTimer untouched"
+    );
+    entity.rearm_after_fire(&mut rearm, 160, 60, &[-5], 0);
+    assert_eq!(entity.seldom.turret_selection.charge_turret_delay, 60);
+    assert_eq!(
+        entity.seldom.turret_selection.charge_turret_timer,
+        CdTimer::started(140, 20),
+        "a negative entry leaves the prior ChargeTurretTimer untouched"
+    );
+}
+
+#[test]
+fn charge_turret_timer_falls_back_to_rearm_and_survives_save() {
+    let native = corpus();
+    let object = object(&native, true, 4, false, false);
+    let mut entity = GameEntity::test_default(1, "FV", "Americans", 5, 5);
+    let mut rearm = crate::sim::combat::rof::RearmTimer::default();
+    rearm.set_for_test(CdTimer::started(90, 30));
+    entity.seldom.turret_selection.charge_turret_delay = 30;
+
+    entity.update_charge_turret(100, &object, rearm);
+    assert_eq!(entity.current_turret_index(), 2);
+    assert!(!entity.charge_turret_rests(100, &object, rearm));
+    entity.update_charge_turret(120, &object, rearm);
+    assert_eq!(entity.current_turret_index(), 0);
+    assert!(entity.charge_turret_rests(120, &object, rearm));
+
+    entity.rearm_after_fire(&mut rearm, 200, 60, &[15], 0);
+    let encoded = save_codec::serialize(&entity).unwrap();
+    let restored: GameEntity = save_codec::deserialize(&encoded).unwrap();
+    assert_eq!(
+        restored.seldom.turret_selection.charge_turret_timer,
+        CdTimer::started(200, 15)
+    );
+    assert_eq!(restored.seldom.turret_selection.charge_turret_delay, 15);
+
+    let legacy: TurretSelection = serde_json::from_str(
+        "{\"current_weapon_number\":0,\"current_turret_index\":-1,\"charge_turret_delay\":0}",
+    )
+    .unwrap();
+    assert_eq!(legacy.charge_turret_timer, CdTimer::default());
 }

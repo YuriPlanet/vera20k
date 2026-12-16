@@ -148,6 +148,7 @@ pub(super) fn detonate(
     session: &ScenarioSession,
     object_placement_scope: &ObjectPlacementScope,
     rng: &mut SimRng,
+    main_rng: &mut SimRng,
     native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
@@ -211,12 +212,15 @@ pub(super) fn detonate(
             effect,
         );
     }
-    combat_light_requests.emit(CombatLightRequest::Impact {
-        target_id: None,
-        damage: blast.damage,
-        warhead_ref: blast.warhead_ref,
-        coord: blast.impact,
-        force_create: false,
-        flags: 0,
-    });
+    if CombatLightRequest::phobos_flash_chance_passes(rules.phobos(), Some(blast.warhead), main_rng)
+    {
+        combat_light_requests.emit(CombatLightRequest::Impact {
+            target_id: None,
+            damage: blast.damage,
+            warhead_ref: blast.warhead_ref,
+            coord: blast.impact,
+            force_create: false,
+            flags: 0,
+        });
+    }
 }

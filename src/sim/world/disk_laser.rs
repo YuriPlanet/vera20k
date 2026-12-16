@@ -55,6 +55,70 @@ const RING: [[i32; 2]; 16] = [
     [-54, -233],
 ];
 
+/// Phobos `Cos16Sects`/`Sin16Sects` (`Ext/WeaponType/Hooks.DiskLaserRadius.cpp`).
+const RING_COS: [f64; 16] = [
+    0.0,
+    0.37460659341591196,
+    0.7071067811865474,
+    0.9205048534524403,
+    1.0,
+    0.9271838545667874,
+    0.7071067811865476,
+    0.3907311284892737,
+    0.0,
+    -0.37460659341591207,
+    -0.7071067811865475,
+    -0.9205048534524404,
+    -1.0,
+    -0.9271838545667874,
+    -0.5735764363510464,
+    -0.22495105434386525,
+];
+const RING_SIN: [f64; 16] = [
+    -1.0,
+    -0.9271838545667874,
+    -0.7071067811865477,
+    -0.3907311284892739,
+    0.0,
+    0.374606593415912,
+    0.7071067811865476,
+    0.9205048534524404,
+    1.0,
+    0.9271838545667874,
+    0.7071067811865476,
+    0.39073112848927377,
+    0.0,
+    -0.374606593415912,
+    -0.8191520442889916,
+    -0.9743700647852351,
+];
+
+/// Phobos `DiskLaser_Circle` (`Ext/WeaponType/Hooks.DiskLaserRadius.cpp`, hook
+/// `0x4A757B`): a weapon whose `DiskLaser.Radius=` differs from 240.0 rebuilds
+/// all 16 ring points with `(int)(constant * radius)` from Phobos' tables,
+/// truncating toward zero. RESIDUAL: Phobos keeps one ring for the whole game
+/// (`WeaponTypeExt::OldRadius`), so once a custom-radius weapon has drawn, a
+/// 240.0 shot rebuilds its ring from those tables and its index-15 point moves
+/// from -54 to -53 (1 px); here each shot uses its own radius.
+pub(super) fn disk_laser_ring(radius: f64) -> [[i32; 2]; 16] {
+    if radius == 240.0 {
+        return RING;
+    }
+    let trunc = |value: f64| -> i32 {
+        if value.is_nan() {
+            0
+        } else {
+            value.clamp(f64::from(i32::MIN), f64::from(i32::MAX)) as i32
+        }
+    };
+    std::array::from_fn(|index| {
+        [
+            trunc(RING_COS[index] * radius),
+            trunc(RING_SIN[index] * radius),
+        ]
+    })
+}
+
 #[derive(Debug, Clone, Copy, Default, Hash, Serialize, Deserialize)]
 struct DiskLaser {
     source: Option<u64>,
@@ -394,8 +458,9 @@ impl Simulation {
             };
             let a = (i32::from(shot.start) + shot.step) & 15;
             let b = (i32::from(shot.start) - shot.step + 16) & 15;
+            let ring = disk_laser_ring(weapon.disk_laser_radius(rules.phobos()));
             let point = |index: i32| {
-                let [x, y] = RING[(index & 15) as usize];
+                let [x, y] = ring[(index & 15) as usize];
                 ProjectileCoord::new(muzzle.x.wrapping_add(x), muzzle.y.wrapping_add(y), muzzle.z)
             };
             let first = point(a);
@@ -407,7 +472,8 @@ impl Simulation {
                     self.map.resolved_terrain.as_ref(),
                     &self.map.shared_cell_dummy,
                     rules,
-                    crate::sim::combat::target_projectile_target(target,
+                    crate::sim::combat::target_projectile_target(
+                        target,
                         &self.terrain_objects,
                         self.map.resolved_terrain.as_ref(),
                     ),
@@ -437,7 +503,8 @@ impl Simulation {
                         self.map.resolved_terrain.as_ref(),
                         rules,
                         source,
-                        crate::sim::combat::target_projectile_target(target,
+                        crate::sim::combat::target_projectile_target(
+                            target,
                             &self.terrain_objects,
                             self.map.resolved_terrain.as_ref(),
                         ),
@@ -542,16 +609,23 @@ impl Simulation {
                             log::debug!("disk laser anim did not construct: {error}");
                         }
                     }
-                    self.combat_light_requests.emit(
-                        crate::sim::combat::CombatLightRequest::Impact {
-                            target_id: None,
-                            damage: shot.damage,
-                            warhead_ref: warhead_id,
-                            coord: impact,
-                            force_create: false,
-                            flags: 0,
-                        },
-                    );
+                    let chance_warhead = rules.warhead(self.interner.resolve(warhead_id));
+                    if crate::sim::combat::CombatLightRequest::phobos_flash_chance_passes(
+                        rules.phobos(),
+                        chance_warhead,
+                        &mut self.main_rng,
+                    ) {
+                        self.combat_light_requests.emit(
+                            crate::sim::combat::CombatLightRequest::Impact {
+                                target_id: None,
+                                damage: shot.damage,
+                                warhead_ref: warhead_id,
+                                coord: impact,
+                                force_create: false,
+                                flags: 0,
+                            },
+                        );
+                    }
                 }
                 self.disk_lasers.shots.get_mut(&id).unwrap().countdown = -1;
             } else {

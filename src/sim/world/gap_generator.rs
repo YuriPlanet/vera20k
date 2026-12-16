@@ -347,6 +347,66 @@ fn operational_state_of(
     }))
 }
 
+/// Same operational gates as [`building_operational_state`], except when
+/// `check_power` is `false` (Phobos `Cloning.Powered=false`) power drain,
+/// low-power, and owner blackout checks are skipped while online, EMP, health,
+/// engineer, and Construction/Selling mission checks still hold.
+pub(crate) fn building_operational_state_with_power(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    power_states: &PowerStates,
+    binary_frame: u32,
+    id: u64,
+    rules: &RuleSet,
+    check_power: bool,
+) -> Option<bool> {
+    if check_power {
+        return building_operational_state(
+            entities,
+            interner,
+            power_states,
+            binary_frame,
+            id,
+            rules,
+        );
+    }
+    let (entity, core, entity_mission) = entities.get_with_core_and_mission(id)?;
+    let health = core.health();
+    if entity.category() != EntityCategory::Structure {
+        return None;
+    }
+    let object = interner.object_type(entity.type_ref(), rules)?;
+    let keeps_online = rules.ares()
+        && power_states
+            .get(&entity.owner())
+            .is_some_and(|state| state.keeps_online(&object.id));
+    let facts = power_system::OperationalFacts {
+        online: entity.building_online(),
+        tesla_chargers: entity
+            .building
+            .tesla_charge
+            .operational_charge_levels(entities, interner, rules),
+        charger_bypass: if keeps_online {
+            0
+        } else if rules.phobos() {
+            object.overpower_keep_online
+        } else {
+            2
+        },
+        charger_bypass_ignores_charge: keeps_online,
+        emp_remaining: entity.emp_remaining(),
+        health: health.current(),
+        powered: false,
+        power_drain: 0,
+        powered_special: false,
+        owner_outage: false,
+        needs_engineer: object.needs_engineer,
+        has_engineer: entity.building.building_has_engineer.is_set(),
+        effective_mission: entity_mission.effective().raw(),
+    };
+    Some(power_system::is_operational_for_output(&facts, || false))
+}
+
 pub(crate) fn building_power_outage(
     entities: &EntityStore,
     power_states: &PowerStates,

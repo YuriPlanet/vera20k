@@ -1039,15 +1039,22 @@ pub(super) fn apply_explosion_crate(
                 effect,
             );
         }
-        sim.combat_light_requests
-            .emit(crate::sim::combat::CombatLightRequest::Impact {
-                target_id: None,
-                damage: amount,
-                warhead_ref,
-                coord: scattered,
-                force_create: false,
-                flags: 0,
-            });
+        let chance_warhead = rules.warhead(sim.interner.resolve(warhead_ref));
+        if crate::sim::combat::CombatLightRequest::phobos_flash_chance_passes(
+            rules.phobos(),
+            chance_warhead,
+            &mut sim.main_rng,
+        ) {
+            sim.combat_light_requests
+                .emit(crate::sim::combat::CombatLightRequest::Impact {
+                    target_id: None,
+                    damage: amount,
+                    warhead_ref,
+                    coord: scattered,
+                    force_create: false,
+                    flags: 0,
+                });
+        }
     }
 }
 

@@ -578,23 +578,43 @@ impl Simulation {
             .parasite_class_mut()
             .unwrap()
             .arm_damage_timer(frame, rof);
+        let (victim_category, victim_is_strange_building) =
+            match self.substrate.entities.get(victim) {
+                Some(entity) => {
+                    let category = entity.category();
+                    let is_strange = category == EntityCategory::Structure
+                        && self
+                            .interner
+                            .type_handle(entity.type_ref(), rules)
+                            .is_some_and(|handle| {
+                                rules.object_by_handle(handle).is_1x1_with_undeploy()
+                            });
+                    (category, is_strange)
+                }
+                None => return,
+            };
         let Some((victim_entity, victim_hot)) = self.substrate.entities.hot_slot_mut(victim) else {
             return;
         };
         victim_entity.parasite_mut().arm_paralysis(frame, paralyzes);
-        let infantry = victim_entity.category() == EntityCategory::Infantry;
+        let culling = super::crit::techno_eligible(
+            victim_category,
+            victim_is_strange_building,
+            rules.parasite_culling_target_for(warhead),
+        );
         let location = ground_pose::position_world_coord(&victim_entity.position);
         let raw = victim_hot.body_facing().current(frame);
-        let (amount, ignore_defenses) = if infantry {
-            // 0x0062A0AF: an Infantry victim takes its own current Health,
-            // ignoring defenses: one bite kills unless ReceiveDamage refuses.
+        let (amount, ignore_defenses) = if culling {
+            // 0x0062A0AF: the stock infantry victim takes its own current
+            // Health, ignoring defenses: one bite kills unless ReceiveDamage
+            // refuses. Phobos `Parasite.CullingTarget` (0x62A0AA) widens or
+            // narrows the admitted classes; the default is Infantry.
             (victim_hot.health().current(), true)
         } else {
-            if let Some(system) = rules
-                .combat_damage
-                .default_spark_system
-                .as_deref()
-                .and_then(|name| rules.ps_type_id_by_name(name))
+            if !rules.parasite_disable_particle_system_for(warhead)
+                && let Some(system) = rules
+                    .parasite_particle_system_for(warhead)
+                    .and_then(|name| rules.ps_type_id_by_name(name))
             {
                 spawn_particle_system(
                     &mut self.substrate,
@@ -902,7 +922,9 @@ impl Simulation {
             self.apply_call_follow_ups(rules, effects);
             self.parasite_released_owner_orders(owner, true, rules, effects);
             if let Some(entity) = self.substrate.entities.get_mut(owner) {
-                entity.parasite_mut().arm_paralysis(frame, rof.wrapping_mul(3));
+                entity
+                    .parasite_mut()
+                    .arm_paralysis(frame, rof.wrapping_mul(3));
             }
             // ExitUnit62A7E0..62A84B, before clearing the victim fields.
             reset_parasite_grapple(
@@ -955,14 +977,16 @@ fn npatch_air_eject(
     rules: &RuleSet,
 ) -> bool {
     rules.keeps_air_parasite_eject_aloft()
-        && entities.get_with_status(victim).is_some_and(|(victim, status)| {
-            crate::sim::movement::air_movement::is_high_flying(
-                victim,
-                status,
-                map.resolved_terrain.as_ref(),
-                Some((rules, interner)),
-            )
-        })
+        && entities
+            .get_with_status(victim)
+            .is_some_and(|(victim, status)| {
+                crate::sim::movement::air_movement::is_high_flying(
+                    victim,
+                    status,
+                    map.resolved_terrain.as_ref(),
+                    Some((rules, interner)),
+                )
+            })
 }
 
 impl Simulation {
@@ -1035,43 +1059,42 @@ impl Simulation {
         // 0x62A2F8): a non-naval Unit or an Infantry owner whose victim is
         // at least two levels up (GetHeight 208) drops from the victim's
         // Location as a bomb (+0x8D, +0x8F).
-        let coords = if rules.ares() && !air_eject {
-            let terrain = self.map.resolved_terrain.as_ref();
-            let falls =
-                self.substrate
-                    .entities
-                    .get(owner)
-                    .is_some_and(|eater| match eater.category() {
+        let coords =
+            if rules.ares() && !air_eject {
+                let terrain = self.map.resolved_terrain.as_ref();
+                let falls = self.substrate.entities.get(owner).is_some_and(|eater| {
+                    match eater.category() {
                         EntityCategory::Unit => self
                             .object_type(eater.type_ref(), rules)
                             .is_some_and(|object| !object.naval),
                         EntityCategory::Infantry => true,
                         _ => false,
-                    });
-            let drop = self
-                .substrate
-                .entities
-                .get_with_status(victim)
-                .filter(|&(victim, status)| {
-                    falls
-                        && crate::sim::movement::air_movement::current_fly_height(
-                            victim,
-                            status.on_bridge(),
-                            terrain,
-                        ) >= 2 * crate::util::lepton::LEPTONS_PER_LEVEL as i32
-                })
-                .map(|(victim, status)| {
-                    ground_pose::object_location(victim, status.on_bridge(), terrain)
+                    }
                 });
-            if drop.is_some()
-                && let Some(eater) = self.substrate.entities.get_mut(owner)
-            {
-                eater.begin_bomb_fall();
-            }
-            drop.or(coords)
-        } else {
-            coords
-        };
+                let drop = self
+                    .substrate
+                    .entities
+                    .get_with_status(victim)
+                    .filter(|&(victim, status)| {
+                        falls
+                            && crate::sim::movement::air_movement::current_fly_height(
+                                victim,
+                                status.on_bridge(),
+                                terrain,
+                            ) >= 2 * crate::util::lepton::LEPTONS_PER_LEVEL as i32
+                    })
+                    .map(|(victim, status)| {
+                        ground_pose::object_location(victim, status.on_bridge(), terrain)
+                    });
+                if drop.is_some()
+                    && let Some(eater) = self.substrate.entities.get_mut(owner)
+                {
+                    eater.begin_bomb_fall();
+                }
+                drop.or(coords)
+            } else {
+                coords
+            };
         // 0x0062A2F8..0x0062A379: the 0xA8E7AC bracket around Unlimbo
         // (vt+0xD8): the class half, then the Reveal, which snaps the body
         // to the direction (`0x006F6DAA`).
@@ -1221,7 +1244,9 @@ fn parasite_release_coords(
         return Some(coords);
     }
     let frame = binary_frame;
-    let raw = substrate.entities.body_facing_current_at(victim_slot, frame);
+    let raw = substrate
+        .entities
+        .body_facing_current_at(victim_slot, frame);
     let victim_cell = (
         victim_entity.position.rx() as i16,
         victim_entity.position.ry() as i16,
@@ -1556,7 +1581,11 @@ pub(crate) fn prepare_limbo_launch(
         && house_is_human_player(session, houses, entity.owner())
         && target_infantry;
     if reselect {
-        entities.get_mut(firer).unwrap().parasite_mut().mark_limbo_reselect();
+        entities
+            .get_mut(firer)
+            .unwrap()
+            .parasite_mut()
+            .mark_limbo_reselect();
     }
     // 0x006FF7A3..0x006FF7E9: a RejoinTeamIfLimboed= Foot jumping an
     // Infantry target remembers its team (+0x434) before the firer's

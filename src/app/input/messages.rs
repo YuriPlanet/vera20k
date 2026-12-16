@@ -28,6 +28,7 @@ pub struct MessageEnv<'a> {
     pub now_ms: u64,
     pub lane: crate::app::presentation::sidebar_surface::MessageLaneView,
     pub detailed_eva_text: bool,
+    pub campaign_faction_colors: bool,
 }
 
 impl<'a> MessageEnv<'a> {
@@ -60,6 +61,7 @@ impl<'a> MessageEnv<'a> {
                 scroll_text,
             ),
             detailed_eva_text: settings.detailed_eva_text(),
+            campaign_faction_colors: settings.campaign_faction_colors(),
         }
     }
 
@@ -94,6 +96,7 @@ impl<'a> MessageEnv<'a> {
             now_ms: self.now_ms,
             lane: self.lane,
             detailed_eva_text: self.detailed_eva_text,
+            campaign_faction_colors: self.campaign_faction_colors,
         }
     }
 }
@@ -108,6 +111,7 @@ pub struct MessageCtx<'a> {
     pub now_ms: u64,
     pub lane: crate::app::presentation::sidebar_surface::MessageLaneView,
     pub detailed_eva_text: bool,
+    pub campaign_faction_colors: bool,
 }
 
 impl<'a> MessageCtx<'a> {
@@ -141,6 +145,7 @@ impl<'a> MessageCtx<'a> {
                 scroll_text,
             ),
             detailed_eva_text: settings.detailed_eva_text(),
+            campaign_faction_colors: settings.campaign_faction_colors(),
         }
     }
 
@@ -284,7 +289,7 @@ pub fn post_trigger_message(
     sounds: &mut UiSounds,
     csf_key: &str,
 ) {
-    let Some((rgb, timeout)) = trigger_message_style(ctx.sim_runtime) else {
+    let Some((rgb, timeout)) = trigger_message_style(ctx) else {
         return;
     };
     post_localized_message(
@@ -312,7 +317,7 @@ pub fn post_module_message(
     text: &str,
     rgb: Option<[f32; 3]>,
 ) {
-    let Some((side_rgb, timeout)) = trigger_message_style(ctx.sim_runtime) else {
+    let Some((side_rgb, timeout)) = trigger_message_style(ctx) else {
         return;
     };
     let resolved = strings
@@ -334,10 +339,8 @@ pub fn post_module_message(
 }
 
 /// TAction11's row style: the scenario side's colour and MessageDelay.
-fn trigger_message_style(
-    sim_runtime: &crate::app::match_runtime::sim_host::SimHost,
-) -> Option<([f32; 3], Option<u64>)> {
-    let runtime = sim_runtime.runtime()?;
+fn trigger_message_style(ctx: &MessageCtx<'_>) -> Option<([f32; 3], Option<u64>)> {
+    let runtime = ctx.sim_runtime.runtime()?;
     // The selected campaign opening keeps its startup player/country. The
     // existing House owner supplies that side; a later scenario-side change
     // independent of the current House remains a separate retained-field gap.
@@ -364,7 +367,12 @@ fn trigger_message_style(
         trigger_message_rgb(&rules.color_schemes, side, rules.skirmish_colors())
     };
     let timeout = message_delay_timeout_ms(rules.general.message_delay_minutes);
-    Some((rgb, timeout))
+    Some((
+        ctx.sim_runtime
+            .campaign_text_color(ctx.campaign_faction_colors)
+            .unwrap_or(rgb),
+        timeout,
+    ))
 }
 
 fn message_delay_buckets(delay: crate::util::native_x87::NativeF64Bits) -> i32 {
@@ -1447,8 +1455,7 @@ pub fn show_status_notices(
         ctx.sim_runtime,
         now_u32,
         pass_lapsed,
-    )
-    .map(crate::i18n::tr);
+    );
     let pause = pause_status.map(crate::i18n::tr);
     let replay_ms = if match_diagnostics.playback_playing() {
         delay_ms
@@ -1460,10 +1467,28 @@ pub fn show_status_notices(
     let now = ctx.now_ms;
     let font = ctx.bit_font;
     let list = &mut ctx.messages.list;
-    for (slot, text, timeout_ms) in [
-        (NoticeSlot::Network, network, None),
-        (NoticeSlot::Pause, pause, None),
-        (NoticeSlot::Replay, replay, replay_ms),
+    let network_cadence = network
+        .as_ref()
+        .map_or(crate::ui::messages::NoticeCadence::Settled, |n| n.cadence);
+    for (slot, text, cadence, timeout_ms) in [
+        (
+            NoticeSlot::Network,
+            network.map(|n| n.text),
+            network_cadence,
+            None,
+        ),
+        (
+            NoticeSlot::Pause,
+            pause,
+            crate::ui::messages::NoticeCadence::Settled,
+            None,
+        ),
+        (
+            NoticeSlot::Replay,
+            replay,
+            crate::ui::messages::NoticeCadence::Settled,
+            replay_ms,
+        ),
     ] {
         let post = text
             .as_deref()
@@ -1474,7 +1499,9 @@ pub fn show_status_notices(
                 timeout_ms,
                 silent: true,
             });
-        list.show_notice(slot, post.as_ref(), now, &|s| font.text_width(s) as i32);
+        list.show_notice_with_cadence(slot, post.as_ref(), cadence, now, &|s| {
+            font.text_width(s) as i32
+        });
     }
 }
 

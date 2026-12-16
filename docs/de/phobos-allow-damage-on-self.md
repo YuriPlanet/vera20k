@@ -42,3 +42,7 @@ Quelle: `src/Ext/WarheadType/Hooks.cpp`, `src/Ext/WarheadType/Body.cpp`, `src/Ex
 - `sim/combat/combat_aoe.rs`: die Boden-/Deck- und luftgestützten Quellenzulassungen; die Luftkorrektur läuft nur, solange Phobos spielt.
 - `sim/combat/receiver_call.rs`: die Selbstrückgabe des Gebäude-Empfangspräludiums.
 - `rules/ruleset/config_hash.rs`: der globale und der Pro-Sprengkopf-Wert gehen in den Mehrspieler-Regel-Digest ein.
+
+## Bekannte Einschränkung
+
+`Psychedelic=yes` wirkt weiterhin nicht auf den Schützen (oder Einheiten seiner Seite), auch wenn `AllowDamageOnSelf=yes` die Explosion auf ihn wirken lässt: Die Psychedelic-Stufe schließt Ziele aus, die mit dem Quellhaus verbündet sind – dazu gehört der Schütze selbst.

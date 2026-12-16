@@ -1072,6 +1072,10 @@ pub struct RuleSet {
     /// processed rules and projection made by `rules::kratos_switch`. Read
     /// through [`Self::kratos`].
     kratos: bool,
+    /// Whether the Kratos automatic decision is still open for AnimType ART
+    /// keys (`auto` setting and no `[General] Kratos=`), decided in
+    /// `from_processed_rules`; `install_art_data` may turn `kratos` on.
+    kratos_auto_from_art: bool,
     /// Whether NPatch plays in this game, decided once from the reads its
     /// processed rules and projection made by `rules::npatch_switch`. Read
     /// through [`Self::npatch`]. Individual NPatch keys may turn this on so
@@ -1197,6 +1201,14 @@ pub struct RuleSet {
     pub super_weapon_order: Vec<String>,
     /// Default particle systems from `[CombatDamage]` (smoke, sparks, debris, fire-stream).
     pub combat_damage: CombatDamageDefaults,
+    /// Kratos `[CombatDamage] AllowAIAttackFriendlies=`.
+    pub kratos_ai_attack_friendlies:
+        crate::rules::kratos_ai_attack_friendlies::KratosAiAttackFriendlies,
+/// Kratos debris and water-landing switches.
+    pub kratos_debris: crate::rules::kratos_debris::KratosDebrisRules,
+    /// Kratos `[CombatDamage] AllowUnitAsBaseNormal=`,
+    /// `AllowJumpjetAsBaseNormal=` and `AllowStandAsBaseNormal=`.
+    pub kratos_base_normal: crate::rules::kratos_base_normal::KratosBaseNormal,
     /// Pre-resolved bridge-related warhead names (`[CombatDamage]
     /// IonCannonWarhead=`, `C4Warhead=`, `CrushWarhead=`). Resolution to interned IDs happens
     /// at world init.

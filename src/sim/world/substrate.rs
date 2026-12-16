@@ -95,11 +95,9 @@ impl DeferredDeleteQueue {
         let position = self.storage_position(index)?;
         self.entries[position]
     }
-    #[cfg(any(test, feature = "test-support"))]
     pub fn len(&self) -> usize {
         self.live_count
     }
-    #[cfg(any(test, feature = "test-support"))]
     pub fn is_empty(&self) -> bool {
         self.live_count == 0
     }

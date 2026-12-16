@@ -715,6 +715,26 @@ pub struct AnimTypeRuntimeConfig {
     /// detonates instead of the area damage. The ordered Rules processor
     /// resolves it with the ART body (`AnimTypeReferences`).
     pub ares_weapon: Option<String>,
+    /// Kratos `[AnimType] Damage.Delay=` (AnimDamageData, default 0): frames
+    /// between Kratos anim damage packets.
+    pub kratos_damage_delay: i32,
+    /// Kratos `[AnimType] Damage.InitDelay=` (default `Damage.Delay`),
+    /// read once when the animation's Kratos damage status first updates.
+    pub kratos_damage_init_delay: i32,
+    /// Kratos `[AnimType] Damage.KillByCreater=` (default no): the anim's
+    /// creator gets kill credit and an animation owned by its creator cannot
+    /// hurt it.
+    pub kratos_damage_kill_by_creater: bool,
+    /// Kratos `[AnimType] Warhead.PlayAnim=` (default no): play the stock
+    /// damage animation selected for the warhead after a Kratos warhead hit.
+    pub kratos_warhead_play_anim: bool,
+    /// Kratos `[AnimType] Weapon=` raw value when it is not an empty or
+    /// `none` value; `<none>` stays present so the lookup fails without
+    /// falling back to `Warhead=`, as in Kratos's `IsNotNone`.
+    pub kratos_weapon: Option<String>,
+    /// Kratos `[AnimType] Weapon.AllowDamage=` (default no): use the weapon's
+    /// Damage instead of the animation's Damage.
+    pub kratos_weapon_allow_damage: bool,
     /// art.ini `ShouldFogRemove=`, `AnimTypeClass+0x374`.
     /// Constructor default **true**.
     pub should_fog_remove: bool,
@@ -784,6 +804,12 @@ pub struct AnimTypeRuntimeConfig {
     /// them as it does `StopSound=`. See docs/en/ts-anim-sounds.md.
     pub bounce_sound: Option<String>,
     pub expire_sound: Option<String>,
+    /// Kratos `[AnimType] WakeAnimOnWater=`: `None` keeps `[General] Wake=`;
+    /// an authored name (including one no AnimType resolves) replaces it.
+    pub kratos_wake_anim_on_water: Option<String>,
+    /// Kratos `[AnimType] ExpireAnimOnWater=`: `None` keeps the stock
+    /// `SplashList=` choice; an authored name replaces it.
+    pub kratos_expire_anim_on_water: Option<String>,
 }
 
 /// Every field folds in declaration order, as the derive did, and the Ares
@@ -850,6 +876,14 @@ impl std::hash::Hash for AnimTypeRuntimeConfig {
             ares_spawns_particle_range,
             ares_damage_delay,
             ares_weapon,
+            // Kratos anim damage state is hashed by `RuleSet` only when
+            // Kratos's anim damage takeover is active.
+            kratos_damage_delay: _,
+            kratos_damage_init_delay: _,
+            kratos_damage_kill_by_creater: _,
+            kratos_warhead_play_anim: _,
+            kratos_weapon: _,
+            kratos_weapon_allow_damage: _,
             should_fog_remove,
             should_use_cell_drawer,
             detail_level,
@@ -878,6 +912,8 @@ impl std::hash::Hash for AnimTypeRuntimeConfig {
             stop_sound,
             bounce_sound,
             expire_sound,
+            kratos_wake_anim_on_water,
+            kratos_expire_anim_on_water,
         } = self;
         art_body_read.hash(state);
         image.hash(state);
@@ -960,6 +996,11 @@ impl std::hash::Hash for AnimTypeRuntimeConfig {
         if bounce_sound.is_some() || expire_sound.is_some() {
             bounce_sound.hash(state);
             expire_sound.hash(state);
+        }
+        if kratos_wake_anim_on_water.is_some() || kratos_expire_anim_on_water.is_some() {
+            b"kratos-water-anims-v1".hash(state);
+            kratos_wake_anim_on_water.hash(state);
+            kratos_expire_anim_on_water.hash(state);
         }
         if *ares_make_infantry_owner != crate::rules::ares_warhead::HouseSelector::Invoker
             || ares_custom_palette.is_some()
@@ -1191,11 +1232,53 @@ pub const fn anim_translucency_source_alpha(draw_bits: u32) -> f32 {
     }
 }
 
+/// Keys on an AnimType ART section that only Kratos' AnimType reader reads.
+/// `Weapon=` and `Damage.Delay=` are shared with Ares' AnimType reader, so
+/// they never decide the Kratos switch; a mod that only sets those keeps the
+/// stock/Ares reading and needs `[General] Kratos=yes`.
+const KRATOS_ANIM_ONLY_KEYS: [&str; 6] = [
+    "Damage.InitDelay",
+    "Damage.KillByCreater",
+    "Warhead.PlayAnim",
+    "Weapon.AllowDamage",
+    "WakeAnimOnWater",
+    "ExpireAnimOnWater",
+];
+
+fn anim_section_kratos_only_key(section: &IniSection) -> Option<&'static str> {
+    // `peek_value` keeps this scan out of the reader recorder: only the
+    // owning `kratos_read` calls in `parse_anim_runtime_config` mark reads.
+    KRATOS_ANIM_ONLY_KEYS
+        .into_iter()
+        .find(|key| section.peek_value(key).is_some())
+}
+
 fn parse_anim_runtime_config(section: &IniSection) -> AnimTypeRuntimeConfig {
     // The Ares AnimTypeExt keys are read only for Rules read the Ares way.
     let ares_way = crate::rules::ares_switch::ares_way();
     // `End=`/`LoopEnd=` stay unresolved until the image loads; `None` marks an
     // absent key.
+    let kratos_damage_delay =
+        crate::rules::kratos_switch::kratos_read(|| section.read_ares_int("Damage.Delay", 0));
+    let kratos_damage_init_delay = crate::rules::kratos_switch::kratos_read(|| {
+        section.read_ares_int("Damage.InitDelay", kratos_damage_delay)
+    });
+    let kratos_damage_kill_by_creater = crate::rules::kratos_switch::kratos_read(|| {
+        section.read_bool("Damage.KillByCreater", false)
+    });
+    let kratos_warhead_play_anim =
+        crate::rules::kratos_switch::kratos_read(|| section.read_bool("Warhead.PlayAnim", false));
+    let kratos_weapon = crate::rules::kratos_switch::kratos_read(|| {
+        section
+            .read_name("Weapon", 2048)
+            .filter(|name| {
+                let value = name.trim();
+                !value.is_empty() && !value.eq_ignore_ascii_case("none")
+            })
+            .map(str::to_owned)
+    });
+    let kratos_weapon_allow_damage =
+        crate::rules::kratos_switch::kratos_read(|| section.read_bool("Weapon.AllowDamage", false));
     let explicit_end = section
         .is_present("End")
         .then(|| section.read_int("End", 0));
@@ -1317,6 +1400,12 @@ fn parse_anim_runtime_config(section: &IniSection) -> AnimTypeRuntimeConfig {
             0
         },
         ares_weapon: None,
+        kratos_damage_delay,
+        kratos_damage_init_delay,
+        kratos_damage_kill_by_creater,
+        kratos_warhead_play_anim,
+        kratos_weapon,
+        kratos_weapon_allow_damage,
         // Both constructor defaults are 1, not 0.
         should_fog_remove: section.read_bool("ShouldFogRemove", true),
         should_use_cell_drawer: section.read_bool("ShouldUseCellDrawer", true),
@@ -1355,7 +1444,24 @@ fn parse_anim_runtime_config(section: &IniSection) -> AnimTypeRuntimeConfig {
         stop_sound: None,
         bounce_sound: None,
         expire_sound: None,
+        kratos_wake_anim_on_water: crate::rules::kratos_switch::kratos_read(|| {
+            read_kratos_water_anim(section, "WakeAnimOnWater")
+        }),
+        kratos_expire_anim_on_water: crate::rules::kratos_switch::kratos_read(|| {
+            read_kratos_water_anim(section, "ExpireAnimOnWater")
+        }),
     }
+}
+
+/// Kratos `ExpireAnimData::LoadFromINI` replaces the stock water anim only
+/// when `IsNotNone` accepts the value; `none` (and an empty value) falls back.
+/// A non-`none` name that names no AnimType stays `Some` so the landing
+/// spawns nothing instead of falling back.
+fn read_kratos_water_anim(section: &IniSection, key: &str) -> Option<String> {
+    section
+        .read_name(key, 0x80)
+        .filter(|name| !name.eq_ignore_ascii_case("none"))
+        .map(str::to_owned)
 }
 
 /// VERA's bound on an AnimType's or VoxelAnimType's `SpawnCount=`. Each
@@ -1491,6 +1597,12 @@ pub struct ArtRegistry {
     /// anim reads its type's here each frame, through an
     /// [`AnimConfigHandle`] the simulation keeps per interned name.
     anim_runtime_configs: AnimConfigs,
+    /// `(ART section, deciding key)` for each section holding a key only
+    /// Kratos' AnimType reader reads. `RuleSet::install_art_data` keeps the
+    /// ones whose section is a registered AnimType for the automatic switch
+    /// and logs the deciding key, since ART is parsed after the ordered Rules
+    /// processing (`kratos_switch`).
+    kratos_anim_keys: Vec<(String, String)>,
     /// Each native Anim slot's immutable image projection. Unlike orphan
     /// ART metadata, these requests came from the retained ProcessedType.
     anim_type_images: HashMap<String, crate::rules::object_image::ObjectImageState>,
@@ -1690,6 +1802,12 @@ impl AnimTypeRuntimeConfig {
             .unwrap_or(header_end(shp_frame_count, self.shadow))
     }
 
+    /// Whether Kratos's anim damage takeover can make this type produce
+    /// damage (its `Weapon=` arm, or its stock `Damage=`/`Warhead=` pair).
+    pub fn kratos_anim_damage_candidate(&self) -> bool {
+        self.kratos_weapon.is_some() || (self.damage.bits() & !(1 << 63) != 0)
+    }
+
     /// The Ares `CustomPalette=` file an animation draws through, if it
     /// authored one. Ares resolves `~~~` against the active theater; the atlas
     /// loads the file itself, so this is the unresolved name.
@@ -1708,6 +1826,7 @@ impl AnimTypeRuntimeConfig {
             || damage
             || self.ares_damage_delay != 0
             || self.ares_weapon.is_some()
+            || self.kratos_anim_damage_candidate()
             || self.warhead.is_some()
             || self.spawns.is_some()
             || self.spawns_particle.is_some()
@@ -1729,6 +1848,8 @@ impl AnimTypeRuntimeConfig {
             || self.is_flaming_guy
             || self.random_rate_logic_frames.is_some()
             || self.random_loop_delay.is_some()
+            || self.kratos_wake_anim_on_water.is_some()
+            || self.kratos_expire_anim_on_water.is_some()
     }
 }
 
@@ -1762,6 +1883,7 @@ impl ArtRegistry {
         let mut can_hide_things: HashMap<String, bool> = HashMap::new();
         let mut occupy_heights: HashMap<String, i32> = HashMap::new();
         let mut anim_runtime_configs = AnimConfigs::default();
+        let mut kratos_anim_keys = Vec::new();
         let mut anim_theater_flags = HashMap::new();
 
         for section_name in ini.section_names() {
@@ -1858,6 +1980,9 @@ impl ArtRegistry {
             let standing_frames: Option<u16> = present_frames("StandingFrames");
             let shp_facings: u8 = section.read_int("Facings", 8).clamp(1, 32) as u8;
             let anim_runtime_config = parse_anim_runtime_config(section);
+            if let Some(key) = anim_section_kratos_only_key(section) {
+                kratos_anim_keys.push((section.name.clone(), key.to_owned()));
+            }
             // ObjectType::ReadINI5F92D0 selects the one-hop Image25 ART.
             // This is a fresh AnimType: its base reader skips LoadSHP for
             // RTTI5 (428E50), and427D00 can read its own theater flags before
@@ -2031,8 +2156,7 @@ impl ArtRegistry {
                     z_shape_point_move,
                     normal_z_adjust,
                     building_double_thick: section.read_bool("DoubleThick", false),
-                    phobos_turret_shadow: section
-                        .read_phobos_nullable_bool("TurretShadow", None),
+                    phobos_turret_shadow: section.read_phobos_nullable_bool("TurretShadow", None),
                     phobos_shadow_indices: section
                         .read_phobos_int_list("ShadowIndices")
                         .unwrap_or_default(),
@@ -2055,6 +2179,7 @@ impl ArtRegistry {
             can_hide_things,
             occupy_heights,
             anim_runtime_configs,
+            kratos_anim_keys,
             anim_type_images: HashMap::new(),
             anim_theater_flags,
             scheduler_anim_types: BTreeSet::new(),
@@ -2076,6 +2201,7 @@ impl ArtRegistry {
             can_hide_things: HashMap::new(),
             occupy_heights: HashMap::new(),
             anim_runtime_configs: AnimConfigs::default(),
+            kratos_anim_keys: Vec::new(),
             anim_type_images: HashMap::new(),
             anim_theater_flags: HashMap::new(),
             scheduler_anim_types: BTreeSet::new(),
@@ -2116,6 +2242,35 @@ impl ArtRegistry {
     /// binders and the processing receipt write it.
     pub fn anim_runtime_config(&self, image_id: &str) -> Option<&AnimTypeRuntimeConfig> {
         with_ascii_uppercase(image_id, |key| self.anim_runtime_configs.get(key))
+    }
+
+    /// The first `(section, key)` on a section whose name is a registered
+    /// AnimType, for the automatic Kratos switch and its deciding-input log
+    /// when ART is installed after the Rules passes.
+    pub fn kratos_anim_damage_key(
+        &self,
+        anim_type_names: &BTreeSet<String>,
+    ) -> Option<(&str, &str)> {
+        self.kratos_anim_keys.iter().find_map(|(section, key)| {
+            with_ascii_uppercase(section, |name| anim_type_names.contains(name))
+                .then_some((section.as_str(), key.as_str()))
+        })
+    }
+
+    /// [`Self::kratos_anim_damage_key`] straight from an ART INI, without
+    /// building the full registry. Startup rules use it so the multiplayer
+    /// digest and rules parts see the same ART-only automatic switch that
+    /// [`Self::from_ini`] later hands to `RuleSet::install_art_data`.
+    pub fn kratos_anim_damage_key_in_ini<'a>(
+        ini: &'a IniFile,
+        anim_type_names: &BTreeSet<String>,
+    ) -> Option<(&'a str, &'static str)> {
+        ini.section_names().into_iter().find_map(|section_name| {
+            let section = ini.section(section_name)?;
+            let key = anim_section_kratos_only_key(section)?;
+            with_ascii_uppercase(&section.name, |name| anim_type_names.contains(name))
+                .then_some((section.name.as_str(), key))
+        })
     }
 
     /// VERA: what an AnimType's SHP decides for the simulation once bound:
@@ -4465,5 +4620,4 @@ mod tests {
         assert_eq!(entry.phobos_shadow_indices_frames, vec![7, -1]);
         assert_eq!(entry.phobos_shadow_size_characteristic_height, Some(1200));
     }
-
 }

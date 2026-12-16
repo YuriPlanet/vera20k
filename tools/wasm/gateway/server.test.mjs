@@ -1,10 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { createHmac } from 'node:crypto';
 import http from 'node:http';
 import dgram from 'node:dgram';
 import { once } from 'node:events';
 import WebSocket, { WebSocketServer } from 'ws';
-import { createGateway, gatewayOptionsFromEnv, LIMITS, LOBBY_RELAYS_PATH, LOBBY_TRUSTS_MS, publicRelayEndpoint, RELAY_RETIRED_MS } from './server.mjs';
+import { createGateway, gatewayOptionsFromEnv, LIMITS, LOBBY_RELAYS_PATH, LOBBY_TRUSTS_MS, normalizeLobbyPath, publicRelayEndpoint, RELAY_RETIRED_MS } from './server.mjs';
 
 const origin = 'https://game.example';
 const listen = server => new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -182,6 +183,35 @@ test('each WS channel has a stable isolated UDP port, preserves binary boundarie
 const refused = ws => new Promise((resolve, reject) => {
   ws.on('open', () => reject(new Error('upgrade accepted')));
   ws.on('error', error => (/403/.test(error.message) ? resolve() : reject(error)));
+});
+
+test('a signed, originless lobby probe uses only its current listed primary route', { timeout: 10000 }, async t => {
+  const lobbyKey = 'g'.repeat(32), now = 100000;
+  const { base, udp, relay } = await fixture(t, { lobbyKey, now: () => now * 1000, otherRelays: ['127.0.0.1:1'] });
+  const primary = '/game/primary/' + relay;
+  const sign = (path, at) => at + '.' + createHmac('sha256', lobbyKey)
+    .update('VERA20k relay probe v1\0' + path + '\0' + at).digest('hex');
+  const connect = (path, signature, origin) => {
+    const ws = new WebSocket(base.replace('http:', 'ws:') + path, { origin, headers: { 'vera-relay-probe': signature } });
+    t.after(() => ws.terminate());
+    return ws;
+  };
+  const signed = sign(primary, now);
+  await refused(connect(primary, signed, 'https://other.example'));
+  await refused(connect(primary, 'bad'));
+  await refused(connect(primary, sign(primary, now - 31)));
+  await refused(connect(primary, sign(primary, now + 31)));
+  await refused(connect('/game/primary/127.0.0.1:1', signed));
+  for (const path of ['/game/alternate/' + relay, '/game/primary/127.0.0.1:2'])
+    await refused(connect(path, sign(path, now)));
+  const ws = connect(primary, signed);
+  await once(ws, 'open');
+  const arrived = once(udp, 'message');
+  ws.send(Buffer.from([1, 2]));
+  const [message, rinfo] = await arrived;
+  assert.deepEqual([...message], [1, 2]);
+  udp.send(Buffer.from([3]), rinfo.port, rinfo.address);
+  assert.deepEqual([...(await once(ws, 'message'))[0]], [3]);
 });
 
 test('each socket reaches the listed relay its grant names; others are refused', { timeout: 10000 }, async t => {
@@ -387,7 +417,25 @@ test('with the lobby key, the gateway reads the relays the lobby names and forwa
 
   // Browsers cannot send the gateway's read, however they spell its path. The path goes
   // out as written, as fetch would not send it.
-  for (const path of [LOBBY_RELAYS_PATH, '/v1/x/../gateway/relays', '/v1/./gateway/relays', '/v1/gateway/other']) {
+  for (const path of [
+    LOBBY_RELAYS_PATH,
+    '/v1/gateway',
+    '/v1/gateway/',
+    '/v1/gateway?x=1',
+    '/v1/GATEWAY/relays',
+    '/v1/%67ateway/relays',
+    '/v1//gateway/relays',
+    '/v1/gateway%2frelays',
+    '/v1/gateway%2Frelays',
+    '/v1/gateway%5crelays',
+    '/v1/gateway%00/relays',
+    '/v1/x/../gateway/relays',
+    '/v1/x/%2e%2e/gateway/relays',
+    '/v1/./gateway/relays',
+    '/v1/%2e/gateway/relays',
+    '/v1/%ZZ/relays',
+    '/v1/gateway/other',
+  ]) {
     const status = await new Promise((resolve, reject) => {
       const request = http.request(`${base}/`, { path, method: 'POST', headers: { origin, 'content-type': 'application/json' } },
         response => { response.resume(); resolve(response.statusCode); });
@@ -742,4 +790,30 @@ test('heartbeats obey the output cap but not the shared control allowance', { ti
   ticks.at(-1)();
   assert.equal(slowPings.mock.callCount(), 0);
   await slowClosed;
+});
+
+test('normalizeLobbyPath rejects encoded/double-slash gateway bypasses and forwards normalized paths', () => {
+  for (const blocked of [
+    '/v1/gateway',
+    '/v1/gateway/',
+    '/v1/gateway/relays',
+    '/v1/GATEWAY/relays',
+    '/v1/%67ateway/relays',
+    '/v1//gateway/relays',
+    '/v1/gateway%2frelays',
+    '/v1/gateway%5crelays',
+    '/v1/gateway%00/relays',
+    '/v1/x/../gateway/relays',
+    '/v1/x/%2e%2e/gateway/relays',
+    '/v1/%ZZ/rooms',
+    '/v1/rooms\\sub',
+    '/v2/rooms',
+    '/v1/',
+  ]) {
+    assert.equal(normalizeLobbyPath(blocked), null, blocked);
+  }
+  assert.equal(normalizeLobbyPath('/v1/rooms?limit=10'), '/v1/rooms?limit=10');
+  assert.equal(normalizeLobbyPath('/v1/x/../rooms?a=1'), '/v1/rooms?a=1');
+  // Double-encoded %2567 stays double-encoded so upstream never decodes it to `gateway`.
+  assert.equal(normalizeLobbyPath('/v1/%2567ateway/relays'), '/v1/%2567ateway/relays');
 });

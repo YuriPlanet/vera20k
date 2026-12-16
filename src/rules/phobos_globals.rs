@@ -62,6 +62,22 @@ pub struct PhobosGlobals {
     /// switch must also be on for the mode to become the default group;
     /// explicit `WeaponGroupAsN` labels still separate modes.
     pub type_select_use_ifv_mode: bool,
+    /// `[General] AmbientDamage.IgnoreTarget=`, constructor default **no**
+    /// (`Ext/Rules/Body.h:187`, read at `Body.cpp:271`): ambient damage skips
+    /// the weapon's main target unless a weapon sets
+    /// `AmbientDamage.IgnoreTarget=` itself (`Ext/Techno/Hooks.WeaponEffects.cpp`,
+    /// hooks `0x70C862`/`0x70CA8B`/`0x75F415`).
+    pub ambient_damage_ignore_target: bool,
+    /// `[AudioVisual] FiringAnim.Update=`, constructor default **no**
+    /// (`Ext/Rules/Body.h:430,989`): a firing anim (`Weapon.Anim=`) follows
+    /// its owner's facing and muzzle each frame (`Ext/Anim/Body.cpp:72`, hook
+    /// `0x423B95`). A WeaponType's `Anim.Update` overrides this.
+    pub firing_anim_update: bool,
+    /// `[AudioVisual] LaserZAdjust=`, constructor default `0`
+    /// (`Ext/Rules/Body.h:196,736`): leptons added to a weapon laser's
+    /// ZAdjust at `0x6FD3FD` (`Misc/Hooks.LaserDraw.cpp:60`). A WeaponType's
+    /// `LaserZAdjust` overrides this. Prism support beams do not read it.
+    pub laser_z_adjust: i32,
 }
 
 impl Default for PhobosGlobals {
@@ -79,6 +95,9 @@ impl Default for PhobosGlobals {
             building_guard_retry_delay: None,
             destroy_anim_random: true,
             type_select_use_ifv_mode: false,
+            ambient_damage_ignore_target: false,
+            firing_anim_update: false,
+            laser_z_adjust: 0,
         }
     }
 }
@@ -183,6 +202,21 @@ impl PhobosGlobals {
                     section.read_bool("TypeSelectUseIFVMode", defaults.type_select_use_ifv_mode)
                 },
             ),
+            ambient_damage_ignore_target: general.map_or(
+                defaults.ambient_damage_ignore_target,
+                |section| {
+                    section.read_bool(
+                        "AmbientDamage.IgnoreTarget",
+                        defaults.ambient_damage_ignore_target,
+                    )
+                },
+            ),
+            firing_anim_update: audio.map_or(defaults.firing_anim_update, |section| {
+                section.read_bool("FiringAnim.Update", defaults.firing_anim_update)
+            }),
+            laser_z_adjust: audio.map_or(defaults.laser_z_adjust, |section| {
+                section.read_phobos_int("LaserZAdjust", defaults.laser_z_adjust)
+            }),
         }
     }
 
@@ -206,15 +240,22 @@ impl PhobosGlobals {
 
     /// Whether the gameplay inputs in the legacy `phobos-globals-v3` block
     /// differ from their defaults. `TypeSelectUseIFVMode` is a client input
-    /// switch, and `BuildingGuardRetryDelay` has its own digest block; the
-    /// legacy hash leaves both out so a game without them keeps the old digest.
+    /// switch, `BuildingGuardRetryDelay` has its own digest block, and so do
+    /// `FiringAnim.Update` and `AircraftWeapon.KickOutPassengers` with their
+    /// per-weapon overrides; the legacy hash leaves those out so a game
+    /// without them keeps the old digest. `LaserZAdjust` is visual only and
+    /// never enters a digest.
     pub(crate) fn rules_digest_default(&self) -> bool {
         let mut gameplay = *self;
         gameplay.type_select_use_ifv_mode = false;
         gameplay.building_guard_retry_delay = None;
+        gameplay.ambient_damage_ignore_target = false;
+        gameplay.firing_anim_update = false;
+        gameplay.laser_z_adjust = 0;
         let mut defaults = Self::default();
         defaults.type_select_use_ifv_mode = false;
         defaults.building_guard_retry_delay = None;
+        defaults.ambient_damage_ignore_target = false;
         gameplay == defaults
     }
 }
@@ -246,6 +287,23 @@ pub struct PhobosVisuals {
     /// `VoxelLightSource=`, default unset (the native 0x00887470 light): the
     /// world-relative light position whose *direction* every voxel shades from.
     pub voxel_light_source: Option<[f32; 3]>,
+    /// `EBoltZAdjust=`, default 0: the depth adjustment added to every electric
+    /// bolt after the building initial-depth clamp (`Ext/Rules/Body.cpp:281`,
+    /// `Ext/EBolt/Hooks.cpp:203-210`, hook `0x6FD4ED`).
+    pub ebolt_z_adjust: i32,
+    /// `EBoltZAdjust.ClampInitialDepthForBuilding=`, default **yes**: whether
+    /// a building's positive initial EBolt depth is clamped to zero
+    /// (`Ext/Rules/Body.cpp:282`, `Ext/EBolt/Hooks.cpp:194-200`, hook
+    /// `0x6FD4E4`).
+    pub ebolt_z_adjust_clamp_initial_depth_for_building: bool,
+    /// `[AudioVisual] CombatLightDetailLevel=`, default 0: the lowest game
+    /// detail level at which a warhead's `Bright=yes` flash may be created
+    /// (`Ext/Rules/Body.cpp:408`, hook `0x48A62E`).
+    pub combat_light_detail_level: i32,
+    /// `[AudioVisual] CombatLightDetailLevel.CheckColored=`, default **no**:
+    /// whether colored flashes (`CLDisable*`) also obey that detail threshold
+    /// (`Ext/Rules/Body.cpp:409`, hook `0x48A62E`).
+    pub combat_light_detail_level_check_colored: bool,
 }
 
 impl Default for PhobosVisuals {
@@ -257,6 +315,10 @@ impl Default for PhobosVisuals {
             height_shadow_scaling_min_scale: 0.0,
             use_fixed_voxel_lighting: false,
             voxel_light_source: None,
+            ebolt_z_adjust: 0,
+            ebolt_z_adjust_clamp_initial_depth_for_building: true,
+            combat_light_detail_level: 0,
+            combat_light_detail_level_check_colored: false,
         }
     }
 }
@@ -299,11 +361,20 @@ impl PhobosVisuals {
                 "HeightShadowScaling.MinScale",
                 f64::from(defaults.height_shadow_scaling_min_scale),
             ) as f32,
-            use_fixed_voxel_lighting: audio.read_bool(
-                "UseFixedVoxelLighting",
-                defaults.use_fixed_voxel_lighting,
-            ),
+            use_fixed_voxel_lighting: audio
+                .read_bool("UseFixedVoxelLighting", defaults.use_fixed_voxel_lighting),
             voxel_light_source,
+            ebolt_z_adjust: audio.read_phobos_int("EBoltZAdjust", defaults.ebolt_z_adjust),
+            ebolt_z_adjust_clamp_initial_depth_for_building: audio.read_phobos_bool(
+                "EBoltZAdjust.ClampInitialDepthForBuilding",
+                defaults.ebolt_z_adjust_clamp_initial_depth_for_building,
+            ),
+            combat_light_detail_level: audio
+                .read_phobos_int("CombatLightDetailLevel", defaults.combat_light_detail_level),
+            combat_light_detail_level_check_colored: audio.read_phobos_bool(
+                "CombatLightDetailLevel.CheckColored",
+                defaults.combat_light_detail_level_check_colored,
+            ),
         }
     }
 

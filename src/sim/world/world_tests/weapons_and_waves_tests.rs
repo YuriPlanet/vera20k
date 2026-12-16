@@ -96,6 +96,7 @@ fn sonic_fire_event(
         attacker_id,
         weapon_slot: crate::sim::combat::combat_weapon::WeaponSlot::Primary,
         weapon_id: sim.interner.intern("SonicZap"),
+        weapon_index: 0,
         facing: 0,
         origin_snapshot: FireOriginSnapshot { facing: 0 },
         target: crate::sim::combat::TargetKind::Entity(target_id),

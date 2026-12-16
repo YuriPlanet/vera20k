@@ -342,7 +342,15 @@ impl RocketHost for RocketProcessHost<'_> {
         }
     }
     fn combat_light(&mut self, damage: i32, warhead: &str, coord: [i32; 3]) {
-        if self.rules.warhead(warhead).is_none() {
+        let rules = self.rules;
+        let Some(warhead_type) = rules.warhead(warhead) else {
+            return;
+        };
+        if !crate::sim::combat::CombatLightRequest::phobos_flash_chance_passes(
+            rules.phobos(),
+            Some(warhead_type),
+            &mut self.sim.main_rng,
+        ) {
             return;
         }
         let warhead_ref = self.sim.interner.intern(warhead);

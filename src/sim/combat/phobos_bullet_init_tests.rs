@@ -27,7 +27,7 @@ fn scene() -> (Simulation, RuleSet, u64, u64, InternedId) {
 
 #[test]
 fn a_dead_source_still_reaches_its_retained_house() {
-    let (mut world, _rules, source, bullet, _) = scene();
+    let (mut world, rules, source, bullet, _) = scene();
     let americans = world.interner.intern("Americans");
     let payload = world.projectiles.get(bullet).unwrap().payload().clone();
     world.substrate.entities.remove(source);
@@ -44,20 +44,34 @@ fn a_dead_source_still_reaches_its_retained_house() {
             &world.substrate.entities,
             &world.projectiles,
             &detonation,
-            true,
+            &rules,
         ),
-        Some(americans),
-        "the retained FirerHouse survives the source Techno"
+        None,
+        "a stock game keeps its old no-fallback behavior"
     );
+    let kratos_rules = RuleSet::from_ini(&IniFile::from_str("[General]\nKratos=yes\n")).unwrap();
+    assert!(kratos_rules.kratos() && !kratos_rules.phobos());
     assert_eq!(
         super::detonation_source_house(
             &world.substrate.entities,
             &world.projectiles,
             &detonation,
-            false,
+            &kratos_rules,
         ),
-        None,
-        "a stock game keeps its old no-fallback behavior"
+        Some(americans),
+        "Kratos alone keeps the retained source house after the firer dies"
+    );
+    let phobos_rules = RuleSet::from_ini(&IniFile::from_str("[General]\nPhobos=yes\n")).unwrap();
+    assert!(phobos_rules.phobos());
+    assert_eq!(
+        super::detonation_source_house(
+            &world.substrate.entities,
+            &world.projectiles,
+            &detonation,
+            &phobos_rules,
+        ),
+        Some(americans),
+        "Phobos also keeps its retained FirerHouse"
     );
 }
 

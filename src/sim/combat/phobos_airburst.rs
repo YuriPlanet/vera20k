@@ -1265,19 +1265,23 @@ fn allowed_splits_target(
         native_cell_content(occupancy, terrain_objects, resolved_terrain, cell).next(),
         Some(crate::sim::occupancy::CellObjectMember::Entity(_))
     );
+    let is_strange_building = entity.category() == crate::map::entities::EntityCategory::Structure
+        && object.is_1x1_with_undeploy();
     if !super::crit::cell_eligible(
         land,
         targeting.can_target,
         Some(techno_content),
         cell_has_bridge_head(resolved_terrain, cell),
-    ) || !super::crit::techno_eligible(entity.category(), targeting.can_target)
-        || !super::health_in_threshold(
-            core.health().current(),
-            object.strength,
-            targeting.min_health,
-            targeting.max_health,
-        )
-        || !veterancy_allowed(targeting.veterancy, entity.veterancy.rank_kind())
+    ) || !super::crit::techno_eligible(
+        entity.category(),
+        is_strange_building,
+        targeting.can_target,
+    ) || !super::health_in_threshold(
+        core.health().current(),
+        object.strength,
+        targeting.min_health,
+        targeting.max_health,
+    ) || !veterancy_allowed(targeting.veterancy, entity.veterancy.rank_kind())
     {
         return false;
     }
@@ -1397,6 +1401,15 @@ fn admit_firing_effects(
         );
     }
     if context.weapon.is_electric_bolt {
+        // Phobos `SimulatedFiringElectricBolt` (`Ext/Bullet/Body.cpp:257-280`)
+        // reads the child bullet's owner type; the child carries its source
+        // Techno, so a Building owner is the firing Building.
+        let owner_is_building = substrate
+            .entities
+            .get(context.source_id)
+            .is_some_and(|entity| {
+                entity.category() == crate::map::entities::EntityCategory::Structure
+            });
         super::electric_bolt::create_effect(
             substrate,
             &*interner,
@@ -1418,6 +1431,7 @@ fn admit_firing_effects(
             effect_to,
             context.weapon,
             None,
+            owner_is_building,
         );
     }
     if context.weapon.is_rad_beam {

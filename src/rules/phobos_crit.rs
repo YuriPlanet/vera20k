@@ -243,9 +243,9 @@ pub struct CritRules {
     /// `Crit.AnimList.PickRandom`; `None` falls back to the warhead's
     /// `AnimList.PickRandom`.
     pub anim_list_pick_random: Option<bool>,
-    /// The warhead's `AnimList.PickRandom`, read here only for the critical
-    /// animation because the general warhead-animation chain is not ported.
-    /// [`Self::anim_list_pick_random`] still wins when the crit key is set.
+    /// The warhead's `AnimList.PickRandom`, read here as the crit animation's
+    /// fallback. [`Self::anim_list_pick_random`] still wins when the crit key
+    /// is set.
     pub fallback_anim_list_pick_random: bool,
     pub anim_list_create_all: Option<bool>,
     pub active_chance_anims: Vec<String>,
@@ -472,8 +472,8 @@ mod tests {
     }
 
     /// `Crit.AnimList.PickRandom` (when set) wins over the warhead's standard
-    /// `AnimList.PickRandom`, and the fallback is live without the unported
-    /// warhead-animation feature.
+    /// `AnimList.PickRandom`, and the fallback applies when the crit key is
+    /// absent.
     #[test]
     fn crit_anim_pick_random_falls_back_to_the_warhead_key() {
         let ini = crate::rules::ini_parser::IniFile::from_str(

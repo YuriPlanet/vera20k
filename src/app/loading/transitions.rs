@@ -1226,6 +1226,7 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
                 crate::app::match_runtime::sim_tick_driver::apply_trigger_effects(
                     state,
                     &initial_replay_effects,
+                    false,
                 );
             }
             #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
@@ -1477,7 +1478,6 @@ mod game_speed_tests {
             scenario_elapsed_clock: Default::default(),
             ui_modules: None,
             cheat_panel: Default::default(),
-            observer_stats: Default::default(),
         };
         let shell_rules = ShellRules::new(None);
         let mut sfx_player = None;

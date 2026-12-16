@@ -69,6 +69,10 @@ pub(super) fn normalize_semver_header(raw: &str) -> Option<String> {
 
 pub(super) fn build_signin_headers(req: &SignInRequest) -> HeaderMap {
     let mut headers = HeaderMap::new();
+    headers.insert(
+        HeaderName::from_static("vera-platform"),
+        HeaderValue::from_static(std::env::consts::OS),
+    );
     // Without a known game version the lobby hears none, not an old one it would name in its
     // release notices and version mismatch lines.
     let pkg_ver = req

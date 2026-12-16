@@ -47,6 +47,9 @@ pub(super) struct RuntimeServiceResult {
     pub(super) screen_shake_offset: Option<[i32; 2]>,
     pub(super) completed_frames: u32,
     last_frame_completed: bool,
+    /// A watcher catch-up slice flushed its presentation/camera burst, so the
+    /// prepared picture should present instead of being deferred again.
+    watcher_burst_finished: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -370,9 +373,20 @@ impl App {
         let mut attempts = 0;
         loop {
             if attempts > 0 {
-                watcher_catching_up = state.match_state.watcher_catching_up(
+                let now_catching_up = state.match_state.watcher_catching_up(
                     crate::app::match_runtime::frame_pacer::wall_clock_ms() as u32,
                 );
+                if watcher_catching_up && !now_catching_up {
+                    // Catch-up just reached live speed mid-slice: exit cleanly
+                    // so `finish_watcher_catch_up_burst` refreshes fog,
+                    // lighting, atlases, and camera and `mute_for_restore`
+                    // unmutes audio before the first live tick runs.
+                    break;
+                }
+                if !watcher_catching_up && now_catching_up {
+                    state.audio.mute_for_restore(true, sound, voice);
+                }
+                watcher_catching_up = now_catching_up;
                 any_watcher_catch_up |= watcher_catching_up;
             }
             if catch_up_allowed {
@@ -485,22 +499,23 @@ impl App {
         }
         let deferred_visual_tail = state.platform.frame_pacer.take_watcher_tail_deferred();
         state.platform.frame_pacer.end_service();
-        if any_watcher_catch_up {
-            if deferred_visual_tail {
-                sim_tick_driver::finish_watcher_catch_up_burst(
-                    &state.platform,
-                    &state.renderer,
-                    &state.diag,
-                    &state.frontend,
-                    &mut state.match_state,
-                    &state.shell_rules,
-                    &state.process_assets,
-                    &state.strings,
-                    &mut state.audio,
-                    &state.settings,
-                    result.completed_frames > 0,
-                );
-            }
+        if any_watcher_catch_up && deferred_visual_tail {
+            sim_tick_driver::finish_watcher_catch_up_burst(
+                &state.platform,
+                &state.renderer,
+                &state.diag,
+                &state.frontend,
+                &mut state.match_state,
+                &state.shell_rules,
+                &state.process_assets,
+                &state.strings,
+                &mut state.audio,
+                &state.settings,
+                result.completed_frames > 0,
+            );
+            result.watcher_burst_finished = true;
+        }
+        if restoring || any_watcher_catch_up {
             let still_catching_up = state.match_state.watcher_catching_up(
                 crate::app::match_runtime::frame_pacer::wall_clock_ms() as u32,
             );
@@ -521,7 +536,7 @@ impl App {
                 && !state.match_state.sim_runtime.is_lent()
                 && state.match_state.sim_runtime.is_installed()
             {
-                // Catch-up just reached live speed and audio is unmuted:
+                // Restore/catch-up just reached live speed and audio is unmuted:
                 // redrive surviving loop handles (ambients, bomb ticks) on the
                 // final captured presentation frame and reap vanished owners.
                 crate::app::presentation::building_anim::drain_sound_events(
@@ -540,6 +555,7 @@ impl App {
             state.frontend.chrome.screen(),
             &state.match_state.sim_runtime,
             state.match_state.live_network.as_ref(),
+            state.match_state.paused(),
             &mut state.match_state.network_quality,
         );
         result
@@ -1522,7 +1538,7 @@ impl App {
         }
         let frame = sim.session().binary_frame();
         let frontier = live.committed_frontier();
-        if let Some((timing, recovering)) =
+        if let Some(inputs) =
             crate::app::match_runtime::sim_tick_driver::online_pacing_inputs(
                 platform,
                 frame_step,
@@ -1534,8 +1550,8 @@ impl App {
                 Instant::now(),
                 frame,
                 frontier,
-                timing,
-                recovering,
+                inputs.timing,
+                inputs.recovery.is_some(),
             )
         {
             return None;
@@ -1554,10 +1570,14 @@ impl App {
         frame_step: &DebugFrameStep,
         frontend: &FrontendState,
         match_state: &MatchState,
+        persistence: &crate::app::persistence::state::PersistenceState,
         now_ms: u32,
     ) -> bool {
         if !match_state.watcher_catching_up(now_ms)
             || *frontend.chrome.screen() != GameScreen::InGame
+            || persistence.pending_load.is_some()
+            || !match_state.startup.admits_ordinary_tick()
+            || match_state.control.frame_stopped()
             || crate::app::state::focus_freeze_active(platform, match_state)
             || match_state.paused()
             || frame_step.requested()
@@ -1566,6 +1586,7 @@ impl App {
             || frontend.quit_cascade.is_some()
             || match_state.scenario_exit.is_some()
             || match_state.scenario_outcome.is_some()
+            || Self::local_outcome_exit_ready(match_state)
             || Self::house_outcome_wait_pending(&match_state.sim_runtime)
             || crate::app::match_runtime::network_failure::pending(
                 frontend.chrome.screen(),
@@ -2264,11 +2285,10 @@ impl App {
             let now_u32 = crate::app::match_runtime::frame_pacer::wall_clock_ms() as u32;
             let pass_lapsed =
                 crate::app::shell_wol::relay_pass_lapsed(state.frontend.wol.as_ref(), now_u32);
-            let pause_status = crate::app::input::pause_menu::multiplayer_control(
+            let pause_status = crate::app::input::pause_menu::multiplayer_status_notice(
                 &state.match_state.sim_runtime,
                 state.match_state.live_network.as_ref(),
-            )
-            .and_then(|control| control.status);
+            );
             let main_tick_frozen = state.match_state.main_tick_frozen();
             let scroll_text = state
                 .frontend
@@ -2396,12 +2416,14 @@ impl App {
                 )
             })
             .flatten();
-        if state.platform.frame_pacer.defer_online_render(
-            Instant::now(),
-            runtime_pass.completed_frames,
-            runtime_pass.last_frame_completed,
-            next_canonical,
-        ) {
+        if !runtime_pass.watcher_burst_finished
+            && state.platform.frame_pacer.defer_online_render(
+                Instant::now(),
+                runtime_pass.completed_frames,
+                runtime_pass.last_frame_completed,
+                next_canonical,
+            )
+        {
             return Ok(FrameRenderOutcome::Deferred);
         }
         #[cfg(feature = "perf")]
@@ -2613,8 +2635,6 @@ impl App {
         };
         let mut game_render_output: Option<crate::app::presentation::render::GameRenderOutput> =
             None;
-        let mut in_game_overlay_blocked = false;
-        let mut in_game_hide_cursor = false;
 
         if state.match_state.menus.is_open()
             || state.match_state.network_wait.dialog_open()
@@ -3449,6 +3469,7 @@ impl App {
                     state.frontend.chrome.screen(),
                 );
                 match crate::app::loading::pump::render_loading_screen(
+                    &state.settings,
                     &state.config,
                     &state.renderer,
                     &mut state.loading,
@@ -3624,10 +3645,6 @@ impl App {
                 );
                 #[cfg(not(feature = "video"))]
                 let (hide_ui, hide_cursor) = (false, false);
-                in_game_hide_cursor = hide_cursor;
-                if hide_ui {
-                    in_game_overlay_blocked = true;
-                }
                 // The Surrender box paints from its nodes, kept on its layout.
                 crate::app::input::surrender::sync(
                     &state.renderer,
@@ -3732,7 +3749,6 @@ impl App {
                     #[cfg(not(feature = "telemetry-dashboard"))]
                     let spectator = false;
                     if spectator {
-                        in_game_overlay_blocked = true;
                         #[cfg(feature = "telemetry-dashboard")]
                         crate::app::telemetry_map_view::clear_window(&mut encoder, &output.texture);
                     } else {
@@ -4007,90 +4023,6 @@ impl App {
                 &output.texture,
                 offset_px,
             );
-        }
-        if *state.frontend.chrome.screen() == GameScreen::InGame {
-            // The observer's statistics panel over the finished picture
-            // (`observer_stats`), below the performance overlay's rows.
-            let watching = state.match_state.is_watching()
-                || state.match_state.match_diagnostics.is_replay_playback();
-            let modal_open = state.match_state.menus.is_open()
-                || state.match_state.network_wait.dialog_open()
-                || crate::app::match_runtime::network_failure::pending(
-                    state.frontend.chrome.screen(),
-                    state.match_state.control.frame_stopped(),
-                    &state.match_state.sim_runtime,
-                );
-            let panel_placement = battlefield_panel_placement(
-                &state.platform,
-                &state.renderer,
-                state.frontend.chrome.screen(),
-                &state.match_state,
-                &state.settings,
-            );
-            let match_state = &mut state.match_state;
-            let sim_home = !match_state.sim_runtime.is_lent();
-            let view = crate::app::observer_stats::MatchView {
-                runtime: match_state.sim_runtime.runtime(),
-                house_colors: match_state.match_presentation.house_color_map(),
-                cameos: match_state
-                    .match_presentation
-                    .atlases()
-                    .sidebar_cameo_atlas(),
-            };
-            let stats = &mut match_state.observer_stats;
-            stats.update(view, watching, sim_home);
-            let drew_observer_panel = if !in_game_overlay_blocked
-                && !modal_open
-                && let Some(placement) = panel_placement
-            {
-                stats.draw(
-                    view,
-                    &state.renderer.bit_font,
-                    placement,
-                    state.renderer.performance_overlay.window_bottom(),
-                    &state.renderer.gpu,
-                    &state.renderer.batch_renderer,
-                    &mut encoder,
-                    &output.texture,
-                )
-            } else {
-                stats.clear_hits();
-                false
-            };
-            let observer_message_top = if drew_observer_panel
-                && let Some(placement) = panel_placement
-            {
-                stats.message_top(placement)
-            } else {
-                0
-            };
-            if state
-                .renderer
-                .set_observer_stats_message_top(observer_message_top)
-            {
-                state.platform.window.request_redraw();
-            }
-            // Re-draw the software cursor on top so mouse.shp never hides
-            // underneath the observer panel or its dropdown list.
-            if drew_observer_panel
-                && !in_game_hide_cursor
-                && let Some(cursor) = game_render_output.as_ref().and_then(|o| o.software_cursor)
-            {
-                let surface_view = output
-                    .texture
-                    .create_view(&wgpu::TextureViewDescriptor::default());
-                render::draw_software_cursor(
-                    &state.renderer,
-                    state.frontend.chrome.screen(),
-                    &state.match_state.match_presentation,
-                    &mut encoder,
-                    &surface_view,
-                    Some(cursor),
-                );
-            }
-        } else {
-            state.match_state.observer_stats.update_outside_match();
-            state.renderer.set_observer_stats_message_top(0);
         }
         let rules = crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(

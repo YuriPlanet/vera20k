@@ -1248,9 +1248,9 @@ pub struct Seldom {
     #[serde(default)]
     pub(crate) phobos_placement: crate::sim::house_tracking::PhobosPlacement,
     /// Phobos `TechnoExt::WHAnimRemainingCreationInterval`: shared by every
-    /// interval-bearing warhead this Techno fires. Transient across a save,
-    /// like the per-warhead runtime counters: a load restarts the gate.
-    #[serde(skip)]
+    /// interval-bearing warhead this Techno fires. Saved with the object so a
+    /// load resumes the remaining gate count as Phobos does.
+    #[serde(default)]
     pub(crate) wh_anim_remaining_creation_interval:
         crate::sim::warhead_anim::TechnoWarheadAnimInterval,
     /// The raw signed type `Sight=`, a [`SightFacts`] that
@@ -2531,6 +2531,16 @@ impl GameEntity {
         self.seldom
             .wh_anim_remaining_creation_interval
             .interval_allows(interval)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn warhead_anim_interval_allows_for_test(&mut self, interval: i32) -> bool {
+        self.warhead_anim_interval_allows(interval)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn warhead_anim_interval_remaining_for_test(&self) -> i32 {
+        self.seldom.wh_anim_remaining_creation_interval.remaining()
     }
 
     /// Constructor House identity, preserved across ownership transfers and load.

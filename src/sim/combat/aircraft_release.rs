@@ -13,6 +13,7 @@ use super::*;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::sim::aircraft::attack_mission::{StrikeFacts, StrikeHost, strike_visit};
 use crate::sim::aircraft::fire_at::{AircraftShot, FireAtHost};
+use crate::sim::combat::combat_weapon::SelectedWeapon;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::intern::StringInterner;
@@ -29,6 +30,49 @@ use crate::sim::world::sight_reveal_config;
 #[path = "aircraft_release_tests.rs"]
 mod tests;
 
+/// `SelectWeapon(Target)` as the aircraft's strike loop and `Fire_At`'s
+/// `weaponIdx` argument read it: the chosen weapon array index and its
+/// resolved shot when a warhead/projectile pair exists.
+#[allow(clippy::too_many_arguments)]
+fn select_shot_against<'r>(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    alliances: &HouseAlliances,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    binary_frame: u32,
+    rules: &'r RuleSet,
+    id: u64,
+) -> Option<(i32, Option<SelectedWeapon<'r>>)> {
+    let (slot, entity) = entities.get_in_hot_slot(id)?;
+    let obj = interner.object_type(entity.type_ref(), rules)?;
+    let target = entities.attack_target_at(slot).target();
+    combat_weapon::select_weapon_against(
+        rules,
+        entity,
+        obj,
+        &combat_weapon::attacker_facts(entity, entities.mission_at(slot), obj),
+        target.as_ref(),
+        entities,
+        terrain_objects,
+        overlays,
+        binary_frame,
+        interner,
+        resolved_terrain,
+        Some(alliances),
+    )
+}
+
+/// One live `SelectWeapon(Target)` answer: the burst bound, the weapon-array
+/// index (`Fire_At`'s `wpIdx`), and the shot the target coordinates resolved
+/// to.
+struct LiveShot<'r> {
+    burst: i32,
+    weapon_index: i32,
+    shot: Option<AdmittedFire<'r>>,
+}
+
 /// Re-read Target, selection facts and weapon tier after each synchronous shot.
 /// A detached/null target still participates in SelectWeapon and the loop bound,
 /// but Techno FireAt6FDDAE returns without emitting or rearming.
@@ -42,24 +86,21 @@ fn live_shot<'r>(
     binary_frame: u32,
     rules: &'r RuleSet,
     id: u64,
-) -> Option<(i32, Option<AdmittedFire<'r>>)> {
+) -> Option<LiveShot<'r>> {
+    let (weapon_index, selected) = select_shot_against(
+        entities,
+        interner,
+        terrain_objects,
+        alliances,
+        resolved_terrain,
+        overlays,
+        binary_frame,
+        rules,
+        id,
+    )?;
     let (slot, entity) = entities.get_in_hot_slot(id)?;
     let obj = interner.object_type(entity.type_ref(), rules)?;
     let target = entities.attack_target_at(slot).target();
-    let (_, selected) = combat_weapon::select_weapon_against(
-        rules,
-        entity,
-        obj,
-        &combat_weapon::attacker_facts(entity, entities.mission_at(slot), obj),
-        target.as_ref(),
-        entities,
-        terrain_objects,
-        overlays,
-        binary_frame,
-        interner,
-        resolved_terrain,
-        Some(alliances),
-    )?;
     let selected = selected?;
     let burst = selected.weapon.burst;
     let coordinates = match target {
@@ -98,7 +139,11 @@ fn live_shot<'r>(
         target_type_ref,
         is_garrison: false,
     });
-    Some((burst, shot))
+    Some(LiveShot {
+        burst,
+        weapon_index,
+        shot,
+    })
 }
 
 /// One strike visit (states 4..9), inside the aircraft's own dispatch. Its
@@ -115,11 +160,9 @@ pub(super) fn visit(
     let Some((slot, entity)) = world.substrate.entities.get_in_hot_slot(id) else {
         return;
     };
-    let Some(state) = crate::sim::aircraft::attack_state(
-        entity,
-        world.substrate.entities.mission_at(slot),
-    )
-    .filter(|state| (4..=9).contains(state))
+    let Some(state) =
+        crate::sim::aircraft::attack_state(entity, world.substrate.entities.mission_at(slot))
+            .filter(|state| (4..=9).contains(state))
     else {
         return;
     };
@@ -256,13 +299,32 @@ impl CombatStrike<'_, '_, '_> {
     }
 
     /// `vt+0x3CC FireAt(Target, SelectWeapon(Target))` once:
-    /// `AircraftClass::Fire_At @ 0x00415EE0`.
+    /// `AircraftClass::Fire_At @ 0x00415EE0`. The selection is read once here
+    /// and its weapon index handed to both `Fire_At`'s `0x415EEE` passenger
+    /// check and its emission.
     fn shoot(&mut self) {
-        crate::sim::aircraft::fire_at::fire_at(&mut AircraftFireAt {
-            strike: self,
-            target: None,
-            bullet: None,
-        });
+        let live = live_shot(
+            &self.world.substrate.entities,
+            &self.world.interner,
+            &self.world.terrain_objects,
+            &self.world.house_alliances,
+            self.world.map.resolved_terrain.as_ref(),
+            self.world.map.overlay_grid.as_ref(),
+            self.world.session.binary_frame(),
+            self.rules,
+            self.id(),
+        );
+        let target = self.target();
+        let weapon_index = live.as_ref().map(|live| live.weapon_index);
+        crate::sim::aircraft::fire_at::fire_at(
+            &mut AircraftFireAt {
+                strike: self,
+                target,
+                live,
+                bullet: None,
+            },
+            weapon_index,
+        );
     }
 }
 
@@ -271,6 +333,8 @@ struct AircraftFireAt<'s, 'w, 'r, 'f> {
     strike: &'s mut CombatStrike<'w, 'r, 'f>,
     /// Fire_At's target, Mission_Attack's Target as the shot read it.
     target: Option<TargetKind>,
+    /// The shot's one `SelectWeapon(Target)` answer.
+    live: Option<LiveShot<'r>>,
     /// The bullet TechnoClass::FireAt answered.
     bullet: Option<u64>,
 }
@@ -290,6 +354,33 @@ impl FireAtHost for AircraftFireAt<'_, '_, '_, '_> {
             .is_some_and(|cargo| !cargo.is_empty())
     }
 
+    /// Phobos hook `0x415EEE` (`Ext/Aircraft/Hooks.cpp:455-473`): read
+    /// `GetWeapon(weaponIdx)->WeaponType` for `weapon_index`, the Fire_At
+    /// weapon index (`SelectWeapon(Target)`) this shot's emission also uses. A
+    /// missing selection or an unresolvable weapon keeps the stock drop; a
+    /// weapon's `KickOutPassengers=` falls back to `[General]
+    /// AircraftWeapon.KickOutPassengers`.
+    fn kicks_out_passengers(&mut self, weapon_index: Option<i32>) -> bool {
+        let strike = &*self.strike;
+        let rules = strike.rules;
+        let Some(index) = weapon_index else {
+            return true;
+        };
+        let Some(entity) = self.entity() else {
+            return true;
+        };
+        let Some(weapon) =
+            combat_weapon::weapon_for_index(strike.obj, entity.veterancy.rank(), index)
+                .and_then(|record| record.weapon(rules))
+        else {
+            return true;
+        };
+        weapon.kick_out_passengers(
+            rules.phobos(),
+            rules.general.aircraft_weapon_kick_out_passengers,
+        )
+    }
+
     fn drop_payload(&mut self) {
         let strike = &mut *self.strike;
         crate::sim::aircraft::drop_payload::drop_payload(
@@ -303,21 +394,12 @@ impl FireAtHost for AircraftFireAt<'_, '_, '_, '_> {
     /// The shared emission, its inline damage committed after the shot.
     fn techno_fire_at(&mut self) -> Option<AircraftShot> {
         let strike = &mut *self.strike;
-        let id = strike.id();
-        self.target = strike.target();
         let boundary = FireCommitBoundary::capture(strike.out);
         let mut fired = None;
-        if let Some((_, Some(shot))) = live_shot(
-            &strike.world.substrate.entities,
-            &strike.world.interner,
-            &strike.world.terrain_objects,
-            &strike.world.house_alliances,
-            strike.world.map.resolved_terrain.as_ref(),
-            strike.world.map.overlay_grid.as_ref(),
-            strike.world.session.binary_frame(),
-            strike.rules,
-            id,
-        ) {
+        if let Some(LiveShot {
+            shot: Some(shot), ..
+        }) = self.live.take()
+        {
             let rot = bullet_type(shot.selected.weapon, strike.rules).rot;
             fired = emit_admitted_fire(
                 strike.world,
@@ -633,7 +715,7 @@ impl StrikeHost for CombatStrike<'_, '_, '_> {
             ammo.begin_release();
         }
         let mut count = 0i32;
-        while let Some((burst, _)) = live_shot(
+        while let Some(live) = live_shot(
             &self.world.substrate.entities,
             &self.world.interner,
             &self.world.terrain_objects,
@@ -644,7 +726,7 @@ impl StrikeHost for CombatStrike<'_, '_, '_> {
             self.rules,
             id,
         ) {
-            if count >= burst {
+            if count >= live.burst {
                 break;
             }
             self.shoot();

@@ -33,8 +33,13 @@ fn tactical_a_at(position: vec2f) -> u32 {
     // Fragment @builtin(position) is the rasterization point in framebuffer
     // pixels, even when its user-defined field is named clip_position.
     // https://www.w3.org/TR/WGSL/#builtin-values-position
-    if tactical_a_source.enabled == 0u { return 127u; }
-    let pixel = vec2i(floor(block_world(position) + camera.camera_pos - tactical_a_source.origin));
+    if tactical_a_source.scale == 0.0 { return 127u; }
+    // A reduced plane uses the camera's exact target grid, including its
+    // rounding and fractional block shift. The other path is one-to-one.
+    var pixel = vec2i(floor(position));
+    if tactical_a_source.scale == 1.0 {
+        pixel = vec2i(floor(block_world(position) + camera.camera_pos - tactical_a_source.origin));
+    }
     if any(pixel < vec2i(0)) || any(pixel >= vec2i(textureDimensions(tactical_a))) { return 127u; }
     let a = u32(round(textureLoad(tactical_a, pixel, 0).r * 255.0));
     return fog_lifted_a(a, tactical_a_source.fog_strength);

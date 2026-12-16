@@ -202,6 +202,10 @@ fn phobos_allow_deploy_controlled_mcv_transfers_control_to_the_yard() {
         &RULES
             .replace("[General]\n", "[General]\nAllowDeployControlledMCV=yes\n")
             .replace(
+                "[AMCV]\nStrength=1000\n",
+                "[AMCV]\nStrength=1000\nMindControlRingOffset=77\n",
+            )
+            .replace(
                 "[GACNST]\nStrength=1000\n",
                 "[GACNST]\nStrength=1000\nDeployFacing=0\n",
             ),
@@ -220,6 +224,15 @@ fn phobos_allow_deploy_controlled_mcv_transfers_control_to_the_yard() {
         None,
         &mut crate::sim::world::FrameEffects::default()
     ));
+    let mcv_ring = sim
+        .substrate
+        .entities
+        .get(mcv)
+        .unwrap()
+        .seldom
+        .mind_control
+        .ring_anim()
+        .expect("captured MCV has a live mind-control ring");
     assert_eq!(owner(&sim, mcv), "YuriCountry");
     assert!(sim.can_deploy_slash_unload(mcv, &rules));
 
@@ -249,6 +262,29 @@ fn phobos_allow_deploy_controlled_mcv_transfers_control_to_the_yard() {
             .mind_control
             .controller(),
         Some(yuri)
+    );
+    assert_eq!(
+        sim.substrate
+            .entities
+            .get(yard)
+            .unwrap()
+            .seldom
+            .mind_control
+            .ring_anim(),
+        Some(mcv_ring),
+        "deployed yard keeps the ring anim"
+    );
+    let yard_ring_anim = sim.anim(mcv_ring).expect("yard ring anim stays alive");
+    assert!(!yard_ring_anim.runtime().inactive);
+    assert_eq!(yard_ring_anim.owner_entity(), Some(yard));
+    assert_eq!(
+        yard_ring_anim.z_adjust(),
+        crate::sim::capture_manager::BUILDING_RING_Z_ADJUST
+    );
+    assert_eq!(
+        yard_ring_anim.world_coord().z,
+        2 * crate::util::lepton::GROUND_LEVEL_HEIGHT_LEPTONS,
+        "deployed yard applies building ring height offset"
     );
     assert_eq!(victims(&sim, yuri), vec![yard]);
 
@@ -299,7 +335,127 @@ fn phobos_allow_deploy_controlled_mcv_transfers_control_to_the_yard() {
             .controller(),
         Some(yuri)
     );
+    assert_eq!(
+        sim.substrate
+            .entities
+            .get(unit)
+            .unwrap()
+            .seldom
+            .mind_control
+            .ring_anim(),
+        Some(mcv_ring),
+        "repacked MCV preserves the mind-control ring anim instead of destroying it on Limbo"
+    );
+    let unit_ring_anim = sim.anim(mcv_ring).expect("repacked MCV ring anim stays alive");
+    assert!(
+        !unit_ring_anim.runtime().inactive,
+        "repacked MCV ring anim must remain active"
+    );
+    assert_eq!(unit_ring_anim.owner_entity(), Some(unit));
+    assert_eq!(unit_ring_anim.z_adjust(), 0);
+    assert_eq!(
+        unit_ring_anim.world_coord().z,
+        77,
+        "repacked MCV applies its MindControlRingOffset"
+    );
     assert_eq!(victims(&sim, yuri), vec![unit]);
+}
+
+/// Stock YR (`Phobos=no`): mind-controlled non-ConstructionYard deployables
+/// (such as Slave Miners) and permanently controlled MCVs/yards release mind
+/// control on conversion rather than transferring it via the Phobos hook.
+#[test]
+fn stock_deploy_and_repack_do_not_transfer_mind_control_when_phobos_is_off() {
+    let text = format!(
+        "{}\n\
+         [SMIN]\nStrength=1000\nSpeed=4\nDeploysInto=SMCV\n\
+         [SMCV]\nStrength=1000\nUndeploysInto=SMIN\nDeployFacing=0\nImmuneToPsionics=no\n",
+        RULES
+            .replace("[VehicleTypes]\n0=MIND\n", "[VehicleTypes]\n0=MIND\n4=SMIN\n")
+            .replace("[BuildingTypes]\n0=YAPSYT\n", "[BuildingTypes]\n0=YAPSYT\n4=SMCV\n")
+    );
+    let rules = rules_from(&text);
+    assert!(!rules.phobos());
+
+    let mut sim = sim(73);
+    crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
+    let yuri = spawn(&mut sim, &rules, "YURI", "YuriCountry", 10, 10);
+    let miner = spawn(&mut sim, &rules, "SMIN", "Americans", 20, 22);
+    assert!(sim.capture_unit(
+        yuri,
+        miner,
+        &rules,
+        None,
+        &mut crate::sim::world::FrameEffects::default()
+    ));
+    assert!(sim.deploy_mcv(
+        miner,
+        &rules,
+        None,
+        &mut crate::sim::world::FrameEffects::default()
+    ));
+    let deployed = sim
+        .substrate
+        .entities
+        .values_with_status()
+        .find(|(entity, status)| {
+            !status.is_dying() && sim.interner.resolve(entity.type_ref()) == "SMCV"
+        })
+        .expect("deployed non-yard building")
+        .0
+        .stable_id();
+    let link = sim.substrate.entities.get(deployed).unwrap().seldom.mind_control;
+    assert_eq!(link.controller(), None, "stock deploy does not transfer controller");
+    assert!(!link.permanent());
+    assert_eq!(link.ring_anim(), None, "stock deploy does not transfer ring anim");
+    assert!(victims(&sim, yuri).is_empty(), "controller releases the old unit");
+
+    // Reverse conversion (repack) with stock rules also never transfers mind control.
+    let fresh_building = spawn(&mut sim, &rules, "SMCV", "Americans", 26, 22);
+    assert!(sim.capture_unit(
+        yuri,
+        fresh_building,
+        &rules,
+        None,
+        &mut crate::sim::world::FrameEffects::default()
+    ));
+    sim.substrate
+        .entities
+        .finish_building_construction_for_test(fresh_building);
+    sim.finish_undeploy(
+        fresh_building,
+        &rules,
+        None,
+        &mut crate::sim::world::FrameEffects::default(),
+    );
+    let repacked = sim
+        .substrate
+        .entities
+        .values_with_status()
+        .find(|(entity, status)| {
+            !status.is_dying() && sim.interner.resolve(entity.type_ref()) == "SMIN"
+        })
+        .expect("repacked non-yard unit")
+        .0
+        .stable_id();
+    let repacked_link = sim
+        .substrate
+        .entities
+        .get(repacked)
+        .unwrap()
+        .seldom
+        .mind_control;
+    assert_eq!(
+        repacked_link.controller(),
+        None,
+        "stock repack does not transfer controller"
+    );
+    assert_eq!(
+        repacked_link.ring_anim(),
+        None,
+        "stock repack does not transfer ring anim"
+    );
+    assert!(victims(&sim, yuri).is_empty());
 }
 
 /// The stock gate still refuses a captured MCV; only the Phobos key above

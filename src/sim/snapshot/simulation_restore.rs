@@ -609,6 +609,7 @@ impl Simulation {
                     terrain_type,
                     self.session.rule_policy(),
                     rules.ares_form(),
+                    rules.phobos(),
                 )
             {
                 return Err(SnapshotRestoreError::MissingRequiredLogicIdentity {

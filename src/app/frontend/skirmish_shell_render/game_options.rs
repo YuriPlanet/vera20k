@@ -16,7 +16,7 @@ use crate::render::shell_text::ShellTextDraw;
 use crate::ui::shell::controller::DialogController;
 use crate::ui::skirmish_shell::SkirmishShellState;
 use crate::ui::skirmish_shell::game_options::{
-    GameOptionsControl, GameOptionsLayout, superweapon_row_of_label, sync,
+    GameOptionsLayout, superweapon_row_of_label, sync,
 };
 
 /// The open box's art and controls, then its text, over the page: the
@@ -53,16 +53,6 @@ pub(super) fn push_game_options_box(
         scale,
         POPUP_DEPTHS,
     ));
-    let reset_id = GameOptionsControl::SuperweaponsReset.id();
-    let prev_id = GameOptionsControl::PrevPage.id();
-    let next_id = GameOptionsControl::NextPage.id();
-    let art_of = |id: i32| {
-        if id == reset_id || id == prev_id || id == next_id {
-            Some(ButtonArt::ModalSliced)
-        } else {
-            None
-        }
-    };
     let superweapon_captions: Vec<String> = open
         .superweapons()
         .map(|sw| {
@@ -95,7 +85,7 @@ pub(super) fn push_game_options_box(
         scale,
         &[],
         GuiStyle {
-            art_of: Some(&art_of),
+            buttons: ButtonArt::ModalSliced,
             text_of: Some(&text_of),
             grey_disabled_sliced_buttons: true,
             ..Default::default()

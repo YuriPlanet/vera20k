@@ -47,10 +47,8 @@ pub fn launcher_values_from_profile(
             values[id] = profile.box_ticked(id);
         }
     }
-    values[C::ShowAllVeraOptions] = profile.menu_level().is_full();
     // Off at the left end, then 2 at the first notch.
     values[S::Detail] = u8::from(profile.detail_level() != 0);
-    values[S::Difficulty] = admitted_initial_position(i64::from(profile.difficulty()), 2);
     values[S::Scroll] = admitted_initial_position(6_i64 - i64::from(profile.scroll_rate()), 6);
     // The slider's position is the stored level less the retail strength,
     // so gamemd's own bands sit at the left end.
@@ -244,19 +242,23 @@ mod tests {
     }
 
     #[test]
+    fn campaign_difficulty_never_enters_the_options_dialog_or_its_save_data() {
+        let mut profile = RetailOptionsProfile::default();
+        let initial = launcher_values_from_profile(&profile);
+        for difficulty in 0..=4 {
+            profile.choose_difficulty(difficulty);
+            let projected = launcher_values_from_profile(&profile);
+            assert_eq!(projected, initial);
+            assert_eq!(projected.pack(), initial.pack());
+            assert_eq!(profile.difficulty(), difficulty);
+        }
+    }
+
+    #[test]
     fn profile_projection_uses_reject_to_zero_edges() {
         let default = launcher_values_from_profile(&RetailOptionsProfile::default());
         assert_eq!(default, LauncherOptionsValues::default());
 
-        for (input, expected) in [(0, 0), (2, 2), (3, 0), (4, 0), (-1, 0)] {
-            let mut profile = RetailOptionsProfile::default();
-            profile.choose_difficulty(input);
-            assert_eq!(
-                launcher_values_from_profile(&profile)[S::Difficulty],
-                expected,
-                "Difficulty={input}"
-            );
-        }
         for (input, expected) in [(-1, 0), (0, 6), (6, 0), (7, 0)] {
             let mut profile = RetailOptionsProfile::default();
             profile.choose_scroll_rate(input);

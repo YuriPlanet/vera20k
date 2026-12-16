@@ -516,7 +516,8 @@ pub(super) fn engineers(
             )
         });
         if let Some(look) = looks.into_iter().find(|&cell| {
-            engineer_moves_toward(sim, profiles, state, orders, dangers, engineer, cell)
+            let step = mends.look_step(cell);
+            engineer_moves_toward(sim, profiles, state, orders, dangers, engineer, step)
         }) {
             claimed_looks.push(look);
             let trip_id = look_trip_id(look);

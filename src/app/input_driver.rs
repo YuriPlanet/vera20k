@@ -439,6 +439,9 @@ pub(crate) fn chat_open_touch_edit(state: &mut AppState) -> bool {
         .multiplayer_shell_runtime
         .scroll_text(session_mode);
     let skirmish_available = skirmish_input_available(&state.match_state);
+    let watching = state.match_state.is_watching();
+    let watcher_name = (!state.frontend.wol_account.nickname().is_empty())
+        .then(|| state.frontend.wol_account.nickname().to_owned());
     let mut effects = ChatEffects::default();
     let opened = {
         let match_state = &mut state.match_state;
@@ -465,6 +468,8 @@ pub(crate) fn chat_open_touch_edit(state: &mut AppState) -> bool {
             &mut ctx,
             &match_state.session,
             &state.strings,
+            watching,
+            watcher_name.as_deref(),
             skirmish_available,
             &mut effects,
         )
@@ -488,6 +493,9 @@ pub(crate) fn chat_send_line(state: &mut AppState, text: &str) {
         .multiplayer_shell_runtime
         .scroll_text(session_mode);
     let skirmish_available = skirmish_input_available(&state.match_state);
+    let watching = state.match_state.is_watching();
+    let watcher_name = (!state.frontend.wol_account.nickname().is_empty())
+        .then(|| state.frontend.wol_account.nickname().to_owned());
     let mut effects = ChatEffects::default();
     {
         let match_state = &mut state.match_state;
@@ -518,6 +526,8 @@ pub(crate) fn chat_send_line(state: &mut AppState, text: &str) {
             &state.platform.ime,
             &state.strings,
             session_mode,
+            watching,
+            watcher_name.as_deref(),
             skirmish_available,
             text,
             &mut effects,
@@ -1101,6 +1111,7 @@ fn skirmish_spawn_mouse(state: &mut AppState, button: MouseButton, pressed: bool
                 state.match_state.match_presentation.sidebar_layout_spec(),
                 &state.settings,
                 state.match_state.pointer_over_chrome(),
+                &state.match_state.sim_runtime,
             )
             .is_some()
             {
@@ -1208,6 +1219,7 @@ fn place_skirmish_spawn(state: &mut AppState) -> Result<String, &'static str> {
         state.match_state.match_presentation.sidebar_layout_spec(),
         &state.settings,
         state.match_state.pointer_over_chrome(),
+        &state.match_state.sim_runtime,
     )
     .ok_or("VERA:CheatPointAtMap")?;
     // Offline Campaign spawns and spawns targeted at another house route

@@ -812,6 +812,12 @@ impl MindControlLink {
         self.ring_anim = None;
     }
 
+    /// Attaches a preserved mind-control ring animation to a replacement object
+    /// during Phobos deploy or repack control transfer.
+    pub(crate) fn attach_ring_anim(&mut self, anim: AnimId) {
+        self.ring_anim = Some(anim);
+    }
+
     /// Tests: hold `anim` as the ring anim (`+0x2C8`) without spawning it.
     #[cfg(test)]
     pub(crate) fn set_ring_anim_for_test(&mut self, anim: Option<AnimId>) {
@@ -2219,6 +2225,27 @@ fn reset_captured_orders(
 /// `tools/spatial_oracle/capture_ring_height.py`), attached to the victim.
 /// MindControlArea builds its `PermaControlledAnimationType=` ring the
 /// same way (`0x0053B2A9..0x0053B31C`), never for a building.
+/// Vertical offset of a mind-control ring above its owner's center coordinate:
+/// buildings use `Height * GROUND_LEVEL_HEIGHT_LEPTONS` (defaulting to 2 levels
+/// when no art section exists); mobile units use `MindControlRingOffset=`.
+pub(crate) fn mind_control_ring_z_offset(
+    target: &crate::sim::game_entity::GameEntity,
+    interner: &StringInterner,
+    rules: &RuleSet,
+) -> Option<i32> {
+    let object = interner.object_type(target.type_ref(), rules)?;
+    Some(if target.category() == EntityCategory::Structure {
+        let height = rules
+            .art()
+            .get(&object.image)
+            .or_else(|| rules.art().get(&object.id))
+            .map_or(2, |art| art.height);
+        height.wrapping_mul(crate::util::lepton::GROUND_LEVEL_HEIGHT_LEPTONS)
+    } else {
+        object.mind_control_ring_offset
+    })
+}
+
 fn attach_control_ring(
     object_placement_scope_depth: u32,
     substrate: &mut ObjectSubstrate,
@@ -2246,21 +2273,9 @@ fn attach_control_ring(
     let Some(target) = substrate.entities.get(target_id) else {
         return;
     };
-    let Some(object) = interner.object_type(target.type_ref(), rules) else {
-        return;
-    };
     let building = target.category() == EntityCategory::Structure;
-    let offset = if building {
-        // Without an art section the BuildingTypeClass constructor's 2
-        // stands.
-        let height = rules
-            .art()
-            .get(&object.image)
-            .or_else(|| rules.art().get(&object.id))
-            .map_or(2, |art| art.height);
-        height.wrapping_mul(crate::util::lepton::GROUND_LEVEL_HEIGHT_LEPTONS)
-    } else {
-        object.mind_control_ring_offset
+    let Some(offset) = mind_control_ring_z_offset(target, interner, rules) else {
+        return;
     };
     let Some(centre) = anim_owner_coords(
         &substrate.entities,

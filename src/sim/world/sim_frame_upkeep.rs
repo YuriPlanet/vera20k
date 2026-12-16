@@ -755,6 +755,16 @@ impl Simulation {
     pub fn set_frame_profiling(&mut self, enabled: bool) {
         set_frame_profiling(&mut self.frame_profiling, &mut self.frame_profile, enabled)
     }
+
+    /// Install the client's current tactical battlefield rectangle for
+    /// presentation-only detonation gates. The app replaces it before each
+    /// tick; `None` (headless simulation) treats every point as visible.
+    pub fn publish_local_tactical_view(
+        &mut self,
+        view: Option<crate::sim::combat::LocalTacticalView>,
+    ) {
+        self.local_tactical_view = view;
+    }
 }
 
 /// Start or stop diagnostic wall-clock measurement. A transition starts a

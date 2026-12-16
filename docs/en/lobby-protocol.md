@@ -604,7 +604,7 @@ A game whose online match reached play adds `network_quality` to that match's
 `underrun_wait_ms,max_underrun_wait_ms,link},`
 `performance:{tick_ms_p50,tick_ms_p99,fps_p50,fps_p5,unfocused_seconds},`
 `pacing:{slowdowns,slowed_by,slowed_seconds},outcome:{desync_frame,reconnects,started,failure,start_hash,desync_hash},`
-`platform,game_speed}`.
+`platform,game_speed,experience?}`.
 Times are seconds, or milliseconds where the name says so; `command_round_trip_ms`
 is `{mean,max,samples}` or null, `tick_ms_p50`, `tick_ms_p99`, `fps_p50`, `fps_p5`,
 `desync_frame`, `platform` and `game_speed` may be null, and `slowed_by` lists the House each relay slowdown named.
@@ -635,11 +635,34 @@ catch-up. `link` is the relay hop as the game's relay client measured it,
 `gaps_repaired_by_push,max_arrival_jitter_ms}` (`rtt_ms_p50` may be null), or null
 without one (`services/relay/adaptive-transport/spec.md` §10.1). Older games send none
 of these three, so a service reads the report with or without them.
-A start cancelled before play and a match an external launcher formed send none. The
-service may keep reports for its operator without the player's name or address; one it
-cannot read is dropped and the match still finishes. A service that refuses the field
-gets the same finish again without it. `tests/fixtures/lobby/network_quality.json` is a
-report as the game sends it, every field filled, which the game's tests keep current.
+New clients can add an `experience` object. Its counters are independent of
+simulation state and carry no identifiers. An older client can omit the object.
+A malformed extension leaves the rest of the report usable on supporting lobbies.
+
+- `blocked_ms` measures non-overlapping intervals from first observing a missing,
+  due frame until that frame becomes contiguous. Later frames in a catch-up
+  burst cannot extend this interval. Reconnects and clock resets discard unfinished waits.
+  This can be null when the pacing clock is unavailable. The older lateness sum
+  can exceed play time because multiple deadlines can pass during one stall.
+- `tick_intervals`, `tick_gaps_250`, `tick_gaps_1000` and `tick_gap_max_ms` count
+  gaps between foreground tick completions, how many reached 250 ms and 1 s,
+  and the maximum in milliseconds. A 1 s gap counts at both thresholds.
+- `frame_intervals`, `frame_gaps_100`, `frame_gaps_250` and `frame_gap_max_ms`
+  track foreground presents at 100 and 250 ms. A picture that needed no redraw
+  breaks the interval. Zero intervals means there was no timing sample.
+  A loss of focus, game pause, campaign hold or reconnect breaks both gap series.
+- `peak_units` is the highest sampled sum of observer unit counts less buildings
+  across playing houses. Samples use committed ticks at most once per second
+  and can miss shorter peaks. The value is null before the first sample.
+
+A start cancelled before play and a locally timed solo game have no network
+sample. A launched game with a live lobby visit can attach the same report to
+its finish. The service may keep reports for its operator without the player's
+name or address. If the service cannot read one it drops that report and the
+match still finishes. A service that refuses the field gets the same finish
+again without it. `tests/fixtures/lobby/network_quality.json` is a
+base report kept current by the game's tests. The optional interval measurements
+have a separate serialization test.
 
 `POST /v1/translate` accepts exactly `{text,target}` with the bearer and returns
 `{text}`: `text` translated into `target`, a language tag such as `en` or `zh-Hans`.
@@ -780,6 +803,9 @@ not know.
 - `Vera-Version: <MAJOR.MINOR.PATCH>`: its version. Released games name it in
   `User-Agent: VERA20k/<version> multiplayer-client`, which the lobby reads when this
   header is absent; a browser cannot set its User-Agent.
+- `Vera-Platform` gives the native OS family (for example `linux` or `windows`)
+  for sign-in and launch diagnostics. Browser sessions are identified by their
+  gateway. Platform has no role in game agreement or admission.
 - `Vera-Build: <build>`: the agreement `version` its `ready` and `map_status` carry
   ([build check](Networking.md#build-check)), 1–128 characters of `0-9A-Za-z.:_+-`,
   which two builds of one version (two nightlies, or a nightly and the release) do not

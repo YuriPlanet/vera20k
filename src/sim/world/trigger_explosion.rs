@@ -54,6 +54,7 @@ pub(crate) fn trigger_explosion_at_waypoint(
     ore_growth_state: &mut OreGrowthState,
     session: &ScenarioSession,
     rng: &mut SimRng,
+    main_rng: &mut SimRng,
     native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
@@ -84,6 +85,7 @@ pub(crate) fn trigger_explosion_at_waypoint(
         ore_growth_state,
         session,
         rng,
+        main_rng,
         native_unique_ids_slot,
         lifecycle_test_events,
         sounds,
@@ -120,6 +122,7 @@ fn trigger_explosion_at_cell(
     ore_growth_state: &mut OreGrowthState,
     session: &ScenarioSession,
     rng: &mut SimRng,
+    main_rng: &mut SimRng,
     native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
@@ -198,14 +201,16 @@ fn trigger_explosion_at_cell(
     // 6E24BD..6E250B: Flash48A620, then AreaDamage489280. Rules remain
     // immutable during a VERA action; both consume the same selected WH.
     let warhead_ref = interner.intern(&warhead.id);
-    combat_light_requests.emit(CombatLightRequest::Impact {
-        target_id: None,
-        damage,
-        warhead_ref,
-        coord: coordinate,
-        force_create: false,
-        flags: 0,
-    });
+    if CombatLightRequest::phobos_flash_chance_passes(rules.phobos(), Some(warhead), main_rng) {
+        combat_light_requests.emit(CombatLightRequest::Impact {
+            target_id: None,
+            damage,
+            warhead_ref,
+            coord: coordinate,
+            force_create: false,
+            flags: 0,
+        });
+    }
     let (attacker, attacker_house) = source;
     substrate.call_follow_ups.damage(DamageNote::Area {
         impact: coordinate,
@@ -239,6 +244,7 @@ impl super::Simulation {
             &mut self.ore_growth_state,
             &self.session,
             &mut self.scenario_rng,
+            &mut self.main_rng,
             &mut self.native_unique_ids,
             &mut self.lifecycle_test_events,
             &mut self.sound_events,

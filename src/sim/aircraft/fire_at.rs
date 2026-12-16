@@ -4,7 +4,10 @@
 //!
 //! - With a first passenger (`+0x118`) it drops one (`Drop_Payload @
 //!   0x00415C60`) and returns NULL (`0x00415EEE..0x00415F05`), before
-//!   anything else.
+//!   anything else. Phobos `KickOutPassengers` (hook `0x415EEE`,
+//!   `Ext/Aircraft/Hooks.cpp:455-473`) skips that branch when the weapon at
+//!   Fire_At's weapon index sets `KickOutPassengers=no`: the shot then fires
+//!   normally with the passenger aboard.
 //! - Otherwise `TechnoClass::FireAt @ 0x006FDD50` fires. When it answers a
 //!   bullet, Fire_At sets that bullet's course by its type's `ROT=`
 //!   (`+0xAC`, `+0x2DC`; [`AircraftBulletCourse`]): ROT 0 flies level along
@@ -91,6 +94,16 @@ impl AircraftShot {
 pub(crate) trait FireAtHost {
     /// `+0x118`: the aircraft carries a first passenger.
     fn carries_passenger(&mut self) -> bool;
+    /// Phobos `KickOutPassengers` (`Ext/Aircraft/Hooks.cpp:455-473`, hook
+    /// `0x415EEE`): whether the weapon at `weapon_index` drops the passenger
+    /// before firing. `weapon_index` is the shot's own `SelectWeapon(Target)`
+    /// weapon index (`Fire_At`'s `wpIdx`), the one its emission uses. The
+    /// stock answer is yes; a weapon whose `KickOutPassengers=` (or the
+    /// global default) is `no` skips the drop and fires with the passenger
+    /// still aboard.
+    fn kicks_out_passengers(&mut self, _weapon_index: Option<i32>) -> bool {
+        true
+    }
     /// `AircraftClass::Drop_Payload @ 0x00415C60`.
     fn drop_payload(&mut self);
     /// `TechnoClass::FireAt @ 0x006FDD50` with Fire_At's target and weapon.
@@ -133,8 +146,11 @@ pub(crate) trait FireAtHost {
 }
 
 /// `AircraftClass::Fire_At @ 0x00415EE0`: see the module doc.
-pub(crate) fn fire_at(host: &mut impl FireAtHost) {
-    if host.carries_passenger() {
+/// `weapon_index` is the `SelectWeapon(Target)` weapon index the shot was
+/// given (`wpIdx`), which the `0x415EEE` hook reads (`None` when the
+/// selection resolved to no weapon).
+pub(crate) fn fire_at(host: &mut impl FireAtHost, weapon_index: Option<i32>) {
+    if host.carries_passenger() && host.kicks_out_passengers(weapon_index) {
         host.drop_payload();
         return;
     }

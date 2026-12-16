@@ -1037,6 +1037,7 @@ function renderAll(): void {
           publishHostOptions: (upload) => onlineCtrl.publishHostOptions(upload),
           sendGuestChoice: (obs) => onlineCtrl.sendGuestChoice(obs),
           syncGuestMapAndReady: (rev, opts, retry) => onlineCtrl.syncGuestMapAndReady(rev, opts, retry),
+          toggleGuestReady: () => onlineCtrl.toggleGuestReady(),
           startOnlineRoomMatch: () => onlineCtrl.startOnlineRoomMatch(),
           triggerResumeOnlineMatch: () => onlineCtrl.triggerResumeOnlineMatch(),
           openLaunchMatchModal: (custom) => authModals.openLaunchMatchModal(custom),
@@ -1592,6 +1593,7 @@ async function boot(): Promise<void> {
     state.engine.customMapsDir = cfg.customMapsDir ?? null;
     state.engine.hideOnLaunch = cfg.hideOnLaunch ?? false;
     state.engine.autoCheckUpdates = cfg.autoCheckUpdates ?? true;
+    state.engine.shareLauncherCounts = cfg.shareLauncherCounts === true;
     state.engine.skippedEngineVersion = cfg.skippedEngineVersion ?? null;
     state.engine.skippedLauncherVersion = cfg.skippedLauncherVersion ?? null;
     state.engine.discordRpcEnabled = cfg.discordRpcEnabled ?? false;
@@ -1857,6 +1859,7 @@ export const __test = {
   applyResolvedQuickMatchSetup: onlineCtrl.applyResolvedQuickMatchSetup,
   resolveRoomRandomPicksBeforeStart: onlineCtrl.resolveRoomRandomPicksBeforeStart,
   syncGuestMapAndReady: onlineCtrl.syncGuestMapAndReady,
+  toggleGuestReady: onlineCtrl.toggleGuestReady,
   startOnlineRoomMatch: onlineCtrl.startOnlineRoomMatch,
   publishHostOptions: onlineCtrl.publishHostOptions,
   syncAchievementsNow: engineCtrl.syncAchievementsNow,

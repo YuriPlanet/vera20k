@@ -1232,6 +1232,10 @@ fn watcher_catches_up_archive_fast_without_rate_limit_or_desync() {
         worlds.iter().all(|w| w.session().binary_frame() >= 18),
         "players should establish active frames before advancing archive"
     );
+    let players_frame = worlds[0].session().binary_frame();
+    let players_hash = worlds[0].state_hash();
+    assert_eq!(worlds[1].session().binary_frame(), players_frame);
+    assert_eq!(worlds[1].state_hash(), players_hash);
 
     // Advance the match by 1,200 seconds at 30 Hz (~36,000 canonical frames ->
     // ~36 full 4-PACK archive pages, exceeding both the 4,096-record hot ring
@@ -1417,5 +1421,26 @@ fn watcher_catches_up_archive_fast_without_rate_limit_or_desync() {
     assert!(
         elapsed_ms <= 2_000,
         "expected fast reply-driven archive pull <= 2,000 ms for {target_seq} records, took {elapsed_ms} ms"
+    );
+
+    // Actually simulate the watcher's world through the players' frames from
+    // the pulled archive and verify exact state-hash parity (no desync).
+    let watcher_boundary = Boundary::new(watcher_live);
+    watcher_boundary.advance_clock((sim_ms >> 4) as u32);
+    for _ in 0..=players_frame + 4 {
+        production_frame(&mut watcher_world, &rules, &watcher_boundary);
+        if watcher_world.session().binary_frame() >= players_frame {
+            break;
+        }
+    }
+    assert_eq!(
+        watcher_world.session().binary_frame(),
+        players_frame,
+        "watcher should simulate through the pulled archive frames"
+    );
+    assert_eq!(
+        watcher_world.state_hash(),
+        players_hash,
+        "watcher world state hash must match the players' world after archive catch-up"
     );
 }

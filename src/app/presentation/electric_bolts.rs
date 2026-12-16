@@ -1,6 +1,7 @@
 //! EBolt4C2830 reverse tactical traversal and4C29E0 scene cleanup. These
-//! copied effects have no Abstract ID or save record. Only a Unit's FireAt
-//! bolt links to its source ([`ElectricBolts::follow_owners`]). Unlike lasers
+//! copied effects have no Abstract ID or save record. Only FireAt's bolt
+//! links to its source ([`ElectricBolts::follow_owners`]): stock only a Unit,
+//! Phobos any Techno the weapon's `Bolt.FollowFLH` admits. Unlike lasers
 //! they age on each tactical composite, even without Logic; a draw between
 //! composites shows the last one's lines ([`ElectricBolts::shown`]).
 
@@ -41,8 +42,11 @@ impl ElectricBolts {
     pub fn create(&mut self, mut birth: ElectricBoltBirth) {
         // SpawnElectricBoltEffect (`0x006FD5F2..0x006FD606`) links a bolt
         // only into an empty Unit `+0x6DC`; the slot holds the Unit's live
-        // owned bolt until that bolt's last pass (`0x004C29A9`).
-        if let Some(owner) = birth.owner
+        // owned bolt until that bolt's last pass (`0x004C29A9`). Phobos's
+        // `_SetOwner` (`0x6FD5D6`) tracks a TechnoExt list instead, so
+        // `one_owner_per_techno` is false there.
+        if birth.one_owner_per_techno
+            && let Some(owner) = birth.owner
             && self
                 .live
                 .iter()
@@ -53,8 +57,8 @@ impl ElectricBolts {
         self.live.push(Bolt {
             phase: birth.phase,
             owner_source: birth.owner.map(|_| birth.from),
+            decay: birth.lifetime,
             birth,
-            decay: 0x10000,
         });
     }
 
@@ -132,6 +136,8 @@ impl ElectricBolts {
                     phase: bolt.phase,
                     alternate_color: bolt.birth.alternate_color,
                     colors: bolt.birth.colors,
+                    disable: bolt.birth.disable,
+                    arcs: bolt.birth.arcs,
                 };
                 // EBoltMgr::UpdateAndDrawAll @ 0x004C2830 calls Draw4C1F20
                 // before incrementing phase at4C293D, then shifts decay at

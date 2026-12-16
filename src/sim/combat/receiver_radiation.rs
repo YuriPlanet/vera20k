@@ -276,15 +276,18 @@ fn apply_radiation_site_damage(
             area_result,
         };
         if effective.site_warhead_detonate_full {
-            // `BulletExt::Detonate` reaches the same
-            // `BulletClass_Logics_DamageAnimSelected` (`0x469C46`)
-            // creation tail as a fired Bullet; its default bullet type is
-            // not Inviso and the RadInvoker is the owner. The fake Bullet's
-            // DamageArea is the call just made, so its receipt gates the land
-            // check and the Iron Curtain substitution exactly as the Bullet
-            // path. `Conventional.IgnoreUnits` belongs to the unported
-            // warhead-animation extension; stock animation selection uses
-            // the ordinary unit-aware path.
+            // Phobos `RadSiteExt::ApplyRadiationDamage` calls
+            // `WarheadTypeExt::DetonateAt`, which reaches `BulletExt::Detonate`
+            // and the complete `BulletClass_Logics_DamageAnimSelected`
+            // (`0x469C46`) tail as a fired Bullet. Its default bullet type is
+            // not Inviso, the RadInvoker is the owner and RadHouse the firing
+            // house; the fake Bullet's DamageArea is the call just made, so its
+            // receipt gates the land check and the Iron Curtain substitution
+            // exactly as the Bullet path.
+            let ignore_water_units = rules.phobos()
+                && warhead
+                    .phobos_anim
+                    .conventional_ignore_units(&rules.phobos_warhead_anim);
             let land = crate::sim::combat::detonation_anim::bullet_land(
                 &world.substrate.occupancy,
                 &world.substrate.entities,
@@ -296,7 +299,7 @@ fn apply_radiation_site_damage(
                 impact,
                 false,
                 receipt.area_result == AreaDamageResult::ReceiverDispatched,
-                false,
+                ignore_water_units,
             );
             let selection = crate::sim::combat::detonation_anim::select_with_context(
                 &mut world.interner,
@@ -343,35 +346,78 @@ fn apply_radiation_site_damage(
                     );
                 }
             } else if let Some(selection) = selection {
-                // The stock Bullet tail delivers the single selected anim.
-                // Phobos' `AnimList`/`SplashList` expansion belongs to the
-                // unported warhead-animation extension.
-                let effect =
-                    crate::sim::combat::detonation_anim::placed_effect(selection.name, impact);
-                crate::sim::world::damage_consequences::admit_explosion_effect(
-                    world.object_placement_scope_depth(),
-                    &mut world.substrate,
-                    &mut world.interner,
-                    &mut world.terrain_objects,
-                    &world.ore_growth_config,
-                    &mut world.ore_growth_state,
-                    &world.session,
-                    &mut world.scenario_rng,
-                    &mut world.native_unique_ids,
-                    &mut world.lifecycle_test_events,
-                    &mut world.sound_events,
-                    &mut world.projectiles,
-                    &mut world.waves,
-                    &mut world.houses,
-                    &world.effect_anims,
-                    &mut world.map.resolved_terrain,
-                    &world.map.shared_cell_dummy,
-                    &mut world.map.overlay_grid,
-                    &mut world.map.smudge_grid,
-                    &mut world.dirty_cells,
-                    &mut world.alpha_shapes,
+                let invoker_house = world
+                    .substrate
+                    .entities
+                    .get(attacker)
+                    .map(|source| source.owner())
+                    .or(source_house);
+                let victim_house = world
+                    .substrate
+                    .entities
+                    .get(stable_id)
+                    .map(|target| target.owner());
+                let playfield_bounds = world.playfield_bounds();
+                let playfield_size_height = world.playfield_size_height();
+                let (kratos_owner_house, kratos_creator) = if rules.kratos() {
+                    let owner_house = source_house.or_else(|| {
+                        world
+                            .substrate
+                            .entities
+                            .get(attacker)
+                            .map(|source| source.owner())
+                    });
+                    let creator = (!crate::sim::anim_class::kratos_damage::kratos_techno_dead(
+                        &world.substrate.entities,
+                        attacker,
+                    ))
+                    .then_some(attacker);
+                    (owner_house, creator)
+                } else {
+                    (None, None)
+                };
+                let mut admission =
+                    crate::sim::world::damage_consequences::ExplosionAdmissionContext {
+                        object_placement_scope_depth: world.object_placement_scope_depth(),
+                        substrate: &mut world.substrate,
+                        interner: &mut world.interner,
+                        terrain_objects: &mut world.terrain_objects,
+                        ore_growth_config: &world.ore_growth_config,
+                        ore_growth_state: &mut world.ore_growth_state,
+                        session: &world.session,
+                        rng: &mut world.scenario_rng,
+                        native_unique_ids_slot: &mut world.native_unique_ids,
+                        lifecycle_test_events: &mut world.lifecycle_test_events,
+                        sounds: &mut world.sound_events,
+                        projectiles: &mut world.projectiles,
+                        warhead_anim_runtime: &mut world.warhead_anim_runtime,
+                        waves: &mut world.waves,
+                        houses: &mut world.houses,
+                        effect_anims: &world.effect_anims,
+                        resolved_terrain: &mut world.map.resolved_terrain,
+                        shared_cell_dummy: &world.map.shared_cell_dummy,
+                        overlay_grid: &mut world.map.overlay_grid,
+                        smudge_grid_slot: &mut world.map.smudge_grid,
+                        dirty_cells: &mut world.dirty_cells,
+                        alpha_shapes: &mut world.alpha_shapes,
+                        rules,
+                        kratos_owner_house,
+                        kratos_creator,
+                    };
+                let _ = crate::sim::combat::detonation_anim::bullet_effects(
+                    playfield_bounds,
+                    playfield_size_height,
+                    &mut admission,
                     rules,
-                    effect,
+                    warhead,
+                    warhead_id,
+                    selection,
+                    false,
+                    impact,
+                    attacker,
+                    receipt.crit_active,
+                    invoker_house,
+                    victim_house,
                 );
             }
         }

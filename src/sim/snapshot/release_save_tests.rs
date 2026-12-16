@@ -128,6 +128,11 @@ module_attach_routines: "module-attach-routines", 0xA335_AD26, Skirmish;
     phobos_terrain_radar_color: "phobos-terrain-radar-color", 0x83E4_6828, Skirmish;
     vera_team_command: "vera-team-command", 0xE3FE_9F4A, Skirmish;
     phobos_drop_pod: "phobos-drop-pod", 0xA9AA_2420, Skirmish;
+    phobos_weapon_firing: "phobos-weapon-firing", 0xE1DC_533C, Skirmish;
+    phobos_firing_anim: "phobos-firing-anim", 0xF102_E7F2, Skirmish;
+    phobos_warhead_anim: "phobos-warhead-anim", 0xF090_57D6, Skirmish;
+    kratos_anim_damage: "kratos-anim-damage", 0xF6CB_DF0F, Skirmish;
+    phobos_parasite: "phobos-parasite-grapple", 0xEABF_04B5, Skirmish;
 }
 
 const TUNNEL_FIXTURE: &str = "v0.3.9-tunnel";
@@ -704,6 +709,8 @@ fn resume_player_file(
             // Two deployment keys default to yes: reverse-on-undeploy and the
             // unit drawer, each a one-byte bincode bool.
             let deploy_anim_yes: &[u8] = &[1];
+            // The Phobos parasite read state defaults to `CullingTarget=infantry`.
+            let parasite_default: &[u8] = &[0, 0, 8, 0];
             // Each new field reads as zeros, except the audited non-zero
             // constructor fills: an unstarted clock, a Phobos `[CrateRules]`
             // default (`UnitCrateVehicleCap=50`, `FreeMCV.CreditsThreshold=1500`),
@@ -718,6 +725,7 @@ fn resume_player_file(
                         || fill == timer_blink_color_five
                         || fill == missing_cameo_stock
                         || fill == deploy_anim_yes
+                        || fill == parasite_default
                         || fill.iter().all(|&byte| byte == 0),
                     "conversion inserted unaudited fill {fill:02X?}"
                 );

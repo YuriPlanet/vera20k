@@ -36,7 +36,13 @@
 //! (`[AudioVisual] AirstrikeLineColor`, `AirstrikeLineZAdjust`, and a
 //! TechnoType's `LaserTargetColor` and `AirstrikeLineColor`), and airstrike
 //! target eligibility (a TechnoType's
-//! `AllowAirstrike` and a WarheadType's `AirstrikeTargets`), and the
+//! `AllowAirstrike` and a WarheadType's `AirstrikeTargets`), the airburst,
+//! splits and shrapnel projectile extensions (their `[CombatDamage]`/
+//! `[AudioVisual]` globals and `[Projectiles]` keys), the weapon combat
+//! keys (`[CombatDamage] ROF.RandomDelay` and a WeaponType's
+//! `ROF.RandomDelay`, `DiskLaser.Radius`, `Bolt.Disable1`..`3`, `Bolt.Arcs`,
+//! `AmbientDamage.Warhead` and `AmbientDamage.IgnoreTarget`, plus
+//! `[General] AmbientDamage.IgnoreTarget`), and the
 //! alternate fire FLH space/carrier gates and ports (`[General]` and a
 //! TechnoType's `AlternateFLH.OnTurret`, `AlternateFLH.ApplyVehicle` and
 //! ports from `AlternateFLH5` on), and the live
@@ -56,7 +62,14 @@
 //! and optional self-damage (`[General] AllowDamageOnSelf` and a WarheadType's
 //! `AllowDamageOnSelf`, with the airborne `DamageSelf` fix), optional warhead
 //! decloaking (`[General] DecloakDamagedTargets` and a WarheadType's
-//! `DecloakDamagedTargets`), the armed building guard retry (`[General]
+//! `DecloakDamagedTargets`), local-only screen shake (`[General]
+//! ShakeIsLocal` and a WarheadType's `ShakeIsLocal`), warhead rocker amplitude
+//! (`Rocker.AmplitudeMultiplier` and `Rocker.AmplitudeOverride`), the parasite
+//! grapple, particle and culling overrides (`[AudioVisual]
+//! Parasite.GrappleAnim`, `[CombatDamage] Parasite.DisableParticleSystem`, and
+//! a WarheadType's `Parasite.ParticleSystem`, `Parasite.DisableParticleSystem`,
+//! `Parasite.CullingTarget` and `Parasite.GrappleAnim`), the armed
+//! building guard retry (`[General]
 //! BuildingGuardRetryDelay` and a BuildingType's `GuardRetryDelay`), the
 //! building start direction (`[General]
 //! BuildingStartFacing`/`BuildingStartFacing.Random` and a BuildingType's
@@ -107,7 +120,10 @@
 //! VehicleType's `Ammo.AddOnDeploy`), the weapon recoil suppression (a
 //! WeaponType's `TurretRecoil.Suppress`), the
 //! per-projectile gravity (a
-//! `[Projectiles]` entry's `Gravity=`), custom explosion behaviour (`[General]
+//! `[Projectiles]` entry's `Gravity=`), custom cluster scatter and Inviso
+//! flak scatter bounds (a `[Projectiles]` entry's `ClusterScatter.Min`/
+//! `ClusterScatter.Max` and `BallisticScatter.Min`/`BallisticScatter.Max`),
+//! custom explosion behaviour (`[General]
 //! Explodes.KillPassengers`/`Explodes.DuringBuildup` and a TechnoType's
 //! `Explodes.KillPassengers` or BuildingType's `Explodes.DuringBuildup`), the
 //! building considered-vehicle override (a BuildingType's `ConsideredVehicle`),
@@ -160,7 +176,9 @@
 //! BuildingType's `Powered.KillSpawns`) and the missile target cell
 //! (`[CombatDamage] MissileSpawnAttackCell`), voxel debris and the
 //! VoxelAnim water/trailer block (a TechnoType's `DebrisMinimums` and
-//! `DebrisTypes.Limit`, and a VoxelAnimType's `Trailer.SpawnDelay`,
+//! `DebrisTypes.Limit`, a WarheadType's `DebrisAnims`,
+//! `DebrisTypes.Limit` and `DebrisMinimums`, with `[General]`/WarheadType
+//! `Debris.Conventional`, and a VoxelAnimType's `Trailer.SpawnDelay`,
 //! `ExplodeOnWater`, `Warhead.Detonate`, `WakeAnim`, `SplashAnims`,
 //! `SplashAnims.PickRandom` and `ExtraShadow`), the beacon placement options
 //! (`[General] AllowBeaconHotKeyInSinglePlayer`/`AutoRemoveEarliestBeacon`),
@@ -173,9 +191,23 @@
 //! `Units.RepairRate`/`Units.RepairStep`/`Units.RepairPercent`/
 //! `Units.UseRepairCost`), and the per-side/per-type targeting delays with
 //! `DistributeTargetingFrame` (`[General]` and a TechnoType's six
-//! `...TargetingDelay` keys and its own switch), and the particle keys (a
+//! `...TargetingDelay` keys and its own switch), the custom electric-bolt
+//! visuals (`[AudioVisual] EBoltZAdjust`/`EBoltZAdjust.ClampInitialDepthForBuilding`
+//! and a WeaponType's `Bolt.Disable1`/`Bolt.Disable2`/`Bolt.Disable3`/
+//! `Bolt.Arcs`/`Bolt.Duration`/`Bolt.FollowFLH`/`EBoltZAdjust`/
+//! `EBoltZAdjust.ClampInitialDepthForBuilding`), and the particle keys (a
 //! ParticleSystemType's `AdjustTargetCoordsOnRotation` and a ParticleType's
-//! `Gas.MaxDriftSpeed`). `AllowParallelAIQueues`, which
+//! `Gas.MaxDriftSpeed`), the weapon firing-sequence, charge-turret and
+//! passenger keys (a WeaponType's `FireOnce.ResetSequence`,
+//! `ChargeTurret.Delays` and `KickOutPassengers`, plus `[General]`
+//! `AircraftWeapon.KickOutPassengers`), the firing-anim update
+//! (`[AudioVisual] FiringAnim.Update` and a WeaponType's `Anim.Update`),
+//! the laser Z adjust (`[AudioVisual] LaserZAdjust` and a WeaponType's
+//! `LaserZAdjust`), and the warhead combat-light rules
+//! (`[AudioVisual] CombatLightDetailLevel`/`CombatLightDetailLevel.CheckColored`
+//! and a WarheadType's `CombatLightDetailLevel`,
+//! `CombatLightDetailLevel.CheckColored`, `CombatLightChance` and `CLIsBlack`).
+//! `AllowParallelAIQueues`, which
 //! Ares reads too, turns neither switch on.
 //! A semantic `Locomotor=` alias is a Phobos input value rather than an INI
 //! key: the shared locomotor resolver notes `[Locomotor] Alias` when it selects
@@ -374,11 +406,7 @@ fn art_phobos_input(art: &crate::rules::ini_parser::IniFile) -> Option<(String, 
     ART_PHOBOS_KEYS.iter().find_map(|wanted| {
         art.section_names().into_iter().find_map(|name| {
             art.section(&name)
-                .and_then(|section| {
-                    section
-                        .keys()
-                        .find(|key| key.eq_ignore_ascii_case(wanted))
-                })
+                .and_then(|section| section.keys().find(|key| key.eq_ignore_ascii_case(wanted)))
                 .map(|key| (name.to_string(), key.to_owned()))
         })
     })
@@ -402,11 +430,8 @@ mod tests {
             art_phobos_input(&art),
             Some(("MTNK".to_owned(), "TurretShadow".to_owned()))
         );
-        let inputs = PhobosInputs::from_passes_with_art(
-            &KeyReads::default(),
-            PhobosSetting::Auto,
-            &art,
-        );
+        let inputs =
+            PhobosInputs::from_passes_with_art(&KeyReads::default(), PhobosSetting::Auto, &art);
         assert!(inputs.decide(None, &KeyReads::default()));
 
         let bare = IniFile::from_str("[MTNK]\nShadowIndex=3\n");

@@ -71,6 +71,26 @@ fn build_scene(
     source_cell: (u16, u16),
     parent_cell: (u16, u16),
     parent_z: i32,
+    target_cell: (u16, u16),
+    parent_firepower: f64,
+) -> Scene {
+    build_scene_with_source(
+        "SOURCE",
+        ini,
+        source_cell,
+        parent_cell,
+        parent_z,
+        target_cell,
+        parent_firepower,
+    )
+}
+
+fn build_scene_with_source(
+    source_type: &str,
+    ini: &IniFile,
+    source_cell: (u16, u16),
+    parent_cell: (u16, u16),
+    parent_z: i32,
     (rx, ry): (u16, u16),
     parent_firepower: f64,
 ) -> Scene {
@@ -83,7 +103,7 @@ fn build_scene(
     world.session.set_binary_frame_for_test(100);
     let source = world
         .spawn_object(
-            "SOURCE",
+            source_type,
             "Americans",
             source_cell.0,
             source_cell.1,
@@ -319,4 +339,41 @@ fn default_airburst_spread_is_the_native_three_by_three_area() {
     }
     expected.sort_unstable();
     assert_eq!(cells, expected, "Cluster is ignored without UseCluster");
+}
+
+/// Phobos `SimulatedFiringElectricBolt` (`Ext/Bullet/Body.cpp:257-280`): a
+/// split child's Building owner clamps the child weapon's positive
+/// `EBoltZAdjust` to zero through the real airburst emitter.
+#[test]
+fn building_split_child_electric_bolt_clamps_positive_z_adjust() {
+    let ini = rules_ini(
+        "Airburst=yes\nAirburstWeapon=CHILD_GUN\nCluster=1\nAirburst.UseCluster=yes\n",
+        "IsElectricBolt=yes\nEBoltZAdjust=3\nBolt.Duration=5\n",
+        "",
+        "",
+        "",
+        "[General]\nPhobos=yes\n\
+         [BuildingTypes]\n0=BASE\n\
+         [BASE]\nStrength=1000\nPrimary=PARENT_GUN\n",
+    );
+    let mut scene = build_scene_with_source("BASE", &ini, (6, 20), (10, 20), 600, (10, 20), 1.0);
+    scene.world.lifecycle_outputs.clear_for_test();
+    detonate(&mut scene);
+    let births: Vec<_> = scene
+        .world
+        .lifecycle_outputs
+        .iter()
+        .filter_map(|output| match output {
+            crate::sim::world::LifecycleOutput::ElectricBoltCreated(birth) => Some(*birth),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(births.len(), 1, "the split emits one child electric bolt");
+    let birth = births[0];
+    assert_eq!(
+        birth.z_adjust, 0,
+        "a Building owner clamps positive EBoltZAdjust"
+    );
+    assert_eq!(birth.lifetime, 16, "1 << (clamp(Duration=5, 1, 31) - 1)");
+    assert_eq!(birth.owner, None, "simulated child bolts set no owner");
 }

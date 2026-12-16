@@ -29,6 +29,16 @@ const LOADING_PREVIEW_LABEL: &str = "__selected_map_preview__";
 
 // Campaign roles can reference the same filename with different palettes;
 // keep their atlas labels distinct from asset names and one another.
+mod wide_campaign;
+pub use wide_campaign::GLASS_ROWS;
+
+#[derive(Clone, Copy)]
+pub struct WideCampaign {
+    pub page: LoadingScreenEntry,
+    pub meter: LoadingScreenEntry,
+    pub aperture: [u32; 2],
+}
+
 const CAMPAIGN_BACKGROUND_LABEL: &str = "__campaign_background__";
 const CAMPAIGN_TITLE_LABEL: &str = "__campaign_title__";
 const CAMPAIGN_BAR_BACKGROUND_LABEL: &str = "__campaign_bar_background__";
@@ -287,6 +297,7 @@ pub struct LoadingParticipantArt {
 }
 
 pub struct LoadingScreenAtlas {
+    pub wide_campaign: Option<WideCampaign>,
     pub texture: BatchTexture,
     /// VERA: the player's own picture, which a wide window shows instead of
     /// the country's background ([`LoadingScreenArtInput::background_name`]).
@@ -459,6 +470,7 @@ pub fn build_loading_screen_atlas_with_composition<'a>(
     let (preview, mmpb_markers) =
         lookup_optional_atlas_entries(&by_label, preview_label.as_deref(), &marker_labels);
     Some(LoadingScreenAtlas {
+        wide_campaign: None,
         texture,
         wide_picture: None,
         background: background_label.and_then(|label| by_label.get(&label).copied()),
@@ -497,10 +509,24 @@ pub fn build_campaign_loading_screen_atlas(
     width: LoadingScreenWidth,
     background_name: &str,
     background_palette_name: &str,
+    wide: bool,
+    theme: Option<crate::render::campaign_ui::Theme>,
 ) -> Option<LoadingScreenAtlas> {
-    let rendered =
+    let mut rendered =
         render_campaign_entries(assets, width, background_name, background_palette_name)?;
-    let (texture, packed) = pack_chrome_atlas(gpu, batch, "Loading", &rendered)?;
+    let original_len = rendered.len();
+    let mut aperture =
+        wide_campaign::prepare(&rendered, theme, wide && width == LoadingScreenWidth::W800).map(
+            |(pieces, aperture)| {
+                rendered.extend(pieces);
+                aperture
+            },
+        );
+    let (texture, packed) = pack_chrome_atlas(gpu, batch, "Loading", &rendered).or_else(|| {
+        aperture.take()?;
+        rendered.truncate(original_len);
+        pack_chrome_atlas(gpu, batch, "Loading", &rendered)
+    })?;
     let by_label: HashMap<String, LoadingScreenEntry> = rendered
         .iter()
         .map(|entry| entry.label.clone())
@@ -508,6 +534,13 @@ pub fn build_campaign_loading_screen_atlas(
         .collect();
     Some(LoadingScreenAtlas {
         texture,
+        wide_campaign: aperture.and_then(|aperture| {
+            Some(WideCampaign {
+                page: *by_label.get(wide_campaign::PAGE)?,
+                meter: *by_label.get(wide_campaign::METER)?,
+                aperture,
+            })
+        }),
         wide_picture: None,
         background: Some(*by_label.get(CAMPAIGN_BACKGROUND_LABEL)?),
         progress_frame0: *by_label.get(CAMPAIGN_PROGRESS_LABEL)?,

@@ -47,9 +47,11 @@ AnimZAdjust=                       ; 整数；缺省时回退到 [AudioVisual] W
 已设置，原生随机范围就包含这个哨兵，不会把缺省边界替换成 `0`。
 
 这些键在 WarheadType 主体末尾读取。`SplashList=` 遵循 Phobos 的可空向量语义：
-缺省或 `<default>` 继承全局 `[CombatDamage] SplashList`；显式赋值会整体替换，
-而解析不到任何已注册动画的值（`none` 或未知名称）会保持为一个“存在但为空”的
-列表，不会回退。
+缺省或 `<default>` 继承全局 `[CombatDamage] SplashList`；显式赋值会整体替换。
+规则加载时，名称会按最终分层后的 `[Animations]` 注册表做大小写不敏感匹配，
+改写为注册表中的拼写，并丢弃未知名称或空白名称；解析不到任何已注册动画的
+显式值会保持为一个“存在但为空”的列表，不会回退。这样未注册的拼写也不会进入
+多人规则摘要。全局 `[CombatDamage] SplashList` 使用同一套加载命名。
 
 `select_with_context` 负责选择：
 
@@ -66,21 +68,27 @@ AnimZAdjust=                       ; 整数；缺省时回退到 [AudioVisual] W
 
 `bullet_effects` 负责构造。它在 `PlayAnimAboveSurface=yes` 时把动画抬到格子
 地面，在 `PlayAnimUnderground=no` 时丢弃落到地面以下的动画，应用 `AnimZAdjust`
-（缺省回退到 `[AudioVisual] WarheadAnimZAdjust`），按 `ScatterMin..ScatterMax`
-个 cell 为每个构造出的动画独立散点，并设置动画的归属方。两个边界都缺省时，
-`Inviso` 抛射体散 32 lepton（0.125 cell），其他动画不散点。`CreationInterval`
-在列表展开之前对整个尾部做门控：正数间隔时，如果爆炸有存活的发射单位，就使用
-该单位的一个计数器，由它发射的所有带间隔弹头共享；否则使用按弹头类型共享的
-计数器。计数器非正时重置为间隔并创建；否则递减并跳过这次爆炸。间隔为 0 或
-负数时总是创建。
+（缺省回退到 `[AudioVisual] WarheadAnimZAdjust`），然后按 Phobos 的顺序逐项处理：
+先按 `ScatterMin..ScatterMax` 个 cell 散点，再构造动画（构造器会为
+`RandomRate=`、弹跳与流星等抽取消耗 Scenario RNG），最后才选择归属方
+（`SetAnimOwnerHouseKind`，包括随机归属方的抽取）。`CreateAll` 的每一项都重复
+这个“散点 → 构造 → 归属方”顺序，使 Scenario RNG 序列与 Phobos 一致。两个边界都
+缺省时，`Inviso` 抛射体散 32 lepton（0.125 cell），其他动画不散点。
+`CreationInterval` 在列表展开之前对整个尾部做门控：正数间隔时，如果爆炸有存活
+的发射单位，就使用该单位的一个计数器，由它发射的所有带间隔弹头共享；否则使用
+按弹头类型共享的计数器。计数器非正时重置为间隔并创建；否则递减并跳过这次
+爆炸。间隔为 0 或负数时总是创建。这些计数器——按发射单位共享的计数器，以及
+没有存活发射单位时按弹头类型共享的计数器——会随对象和世界进入存档，并在读档后
+继续生效；不含这些字段的旧存档从零开始，因此其首次间隔爆炸会创建动画。
 
-`CreateAll`、`Scatter*` 和 `CreationInterval` 只作用于 Bullet 爆炸尾部。其他
-爆炸路径（炸弹、木箱、超级武器和脚本爆炸）仍然只创建单个动画。
+`CreateAll`、`Scatter*` 和 `CreationInterval` 只作用于 Bullet 爆炸尾部，也包括
+`RadSiteWarhead.Detonate.Full`（Phobos 的 `WarheadTypeExt::DetonateAt` 会走到
+`BulletExt::Detonate`）。其他爆炸路径（炸弹、木箱、超级武器和脚本爆炸）仍然
+只创建单个动画。
 
 ## 残余差异
 
 开关只覆盖上述键；关闭时保留原版选择、原版全局 `[CombatDamage] SplashList`
 和原版 `Inviso` 散点。`SplashList` 为空且 `SplashList.PickRandom=yes` 时仍会
-消耗一次原生 `RandomRanged(0, -1)` 抽取，与 Phobos 一致。`CreationInterval`
-计数器不进入存档，和按弹头类型共享的运行时计数器一样，读档后门控重新开始。
-本功能不加载 Phobos DLL，也不代表完整的 mod 兼容性。
+消耗一次原生 `RandomRanged(0, -1)` 抽取，与 Phobos 一致。本功能不加载 Phobos
+DLL，也不代表完整的 mod 兼容性。

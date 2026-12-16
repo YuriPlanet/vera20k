@@ -308,6 +308,9 @@ impl AppAudioRuntime {
     /// `OptionsClass::Set_Sound_Volume @ 0x005FA510`'s output: the effects
     /// volume every SFX channel scales by. The profile write is the caller's.
     pub fn set_sound_volume(&mut self, volume: f64) {
+        if self.restore_muted {
+            return;
+        }
         if let Some(player) = self.sfx_player.as_mut() {
             player.set_sound_volume(volume);
         }
@@ -316,9 +319,18 @@ impl AppAudioRuntime {
     /// `OptionsClass::Set_Voice_Volume @ 0x005FA590`'s output: unit voices and
     /// EVA. The profile write is the caller's.
     pub fn set_voice_volume(&mut self, volume: f64) {
+        if self.restore_muted {
+            return;
+        }
         if let Some(player) = self.sfx_player.as_mut() {
             player.set_voice_volume(volume);
         }
+    }
+
+    /// Whether effects and voices are currently muted for fast-forward restore
+    /// or watcher catch-up.
+    pub fn is_restore_muted(&self) -> bool {
+        self.restore_muted
     }
 
     /// A rejoining process replays the past at speed: VERA adaptation, its
@@ -328,8 +340,11 @@ impl AppAudioRuntime {
         if std::mem::replace(&mut self.restore_muted, muted) == muted {
             return;
         }
-        self.set_sound_volume(if muted { 0.0 } else { sound_volume });
-        self.set_voice_volume(if muted { 0.0 } else { voice_volume });
+        if let Some(player) = self.sfx_player.as_mut() {
+            player.clear_transient_events_for_restore();
+            player.set_sound_volume(if muted { 0.0 } else { sound_volume });
+            player.set_voice_volume(if muted { 0.0 } else { voice_volume });
+        }
     }
 
     /// `OptionsClass::Set_Score_Volume` at `0x005FA4A0` publishes the stored
@@ -417,7 +432,9 @@ impl AppAudioRuntime {
         let Some(assets) = assets else {
             return;
         };
-        if let (Some(sfx), Some(catalog)) = (self.sfx_player.as_mut(), catalog) {
+        if !self.restore_muted
+            && let (Some(sfx), Some(catalog)) = (self.sfx_player.as_mut(), catalog)
+        {
             sfx.service_events(
                 wall_ms,
                 catalog.sounds(),
@@ -1220,5 +1237,31 @@ mod tests {
         // A deactivated window with nothing streaming: retail's primary output
         // is gone, so the score is too.
         assert!(!score_output_active(false, false));
+    }
+
+    #[test]
+    fn restore_mute_blocks_volume_sliders_until_unmuted() {
+        let Some(mut runtime) = AppAudioRuntime::with_sfx_output_for_test() else {
+            return;
+        };
+        runtime.set_sound_volume(0.8);
+        runtime.set_voice_volume(0.6);
+        assert!(!runtime.is_restore_muted());
+
+        runtime.mute_for_restore(true, 0.8, 0.6);
+        assert!(runtime.is_restore_muted());
+        assert_eq!(runtime.sfx_player.as_ref().unwrap().volume(), 0.0);
+        assert_eq!(runtime.sfx_player.as_ref().unwrap().voice_volume(), 0.0);
+
+        // Moving Options sliders during catch-up/restore must not unmute SFX.
+        runtime.set_sound_volume(0.5);
+        runtime.set_voice_volume(0.4);
+        assert_eq!(runtime.sfx_player.as_ref().unwrap().volume(), 0.0);
+        assert_eq!(runtime.sfx_player.as_ref().unwrap().voice_volume(), 0.0);
+
+        runtime.mute_for_restore(false, 0.5, 0.4);
+        assert!(!runtime.is_restore_muted());
+        assert_eq!(runtime.sfx_player.as_ref().unwrap().volume(), 0.5);
+        assert_eq!(runtime.sfx_player.as_ref().unwrap().voice_volume(), 0.4);
     }
 }

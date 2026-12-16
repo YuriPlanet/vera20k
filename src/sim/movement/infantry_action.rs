@@ -675,11 +675,7 @@ pub(crate) fn forced_do_action_refused(
     // The airborne test before the bridge and the Hover record, as the
     // serial Do_Action asks it of a Ready (gamemd's call at `0x0051D8C3`
     // precedes both): a lookup it stamps sends the man to the serial walk.
-    if requested == DO_READY
-        && high_flying()
-        && !on_bridge
-        && hover_starts_past_zero(sequences)
-    {
+    if requested == DO_READY && high_flying() && !on_bridge && hover_starts_past_zero(sequences) {
         requested = DO_HOVER;
     }
     if requested == DO_WALK && fear >= PANIC_FEAR_THRESHOLD {
@@ -732,11 +728,7 @@ pub(crate) fn plan_pure_infantry_do_action(
         return None;
     }
     let mut resolved = requested;
-    if resolved == DO_READY
-        && high_flying()
-        && !on_bridge
-        && hover_starts_past_zero(sequences)
-    {
+    if resolved == DO_READY && high_flying() && !on_bridge && hover_starts_past_zero(sequences) {
         resolved = DO_HOVER;
     }
     if resolved == DO_WALK && fear >= PANIC_FEAR_THRESHOLD {
@@ -745,9 +737,7 @@ pub(crate) fn plan_pure_infantry_do_action(
     if !do_action_admits(current, resolved, force) {
         return Some(None);
     }
-    if health.current() == 0
-        || matches!(resolved, DO_DOWN | DO_UP | DO_DEPLOY | DO_UNDEPLOY)
-    {
+    if health.current() == 0 || matches!(resolved, DO_DOWN | DO_UP | DO_DEPLOY | DO_UNDEPLOY) {
         return None;
     }
     let mut rate = i32::from(action_record(resolved)?.frame_delay);
@@ -1804,7 +1794,8 @@ fn infantry_drop_unreachable_nav_com(
         object_placement_scope_depth,
         occupancy,
         raw_occupation,
-        entities, slave_managers,
+        entities,
+        slave_managers,
         interner,
         terrain_objects,
         session,
@@ -1906,7 +1897,8 @@ pub(crate) fn blocked_entry_keeps_nav_com(
         object_placement_scope_depth,
         occupancy,
         raw_occupation,
-        entities, slave_managers,
+        entities,
+        slave_managers,
         interner,
         terrain_objects,
         session,
@@ -2007,7 +1999,8 @@ impl Simulation {
             self.object_placement_scope_depth(),
             &self.substrate.occupancy,
             &self.substrate.raw_cell_occupation,
-            &self.substrate.entities, &self.substrate.slave_managers,
+            &self.substrate.entities,
+            &self.substrate.slave_managers,
             &mut self.substrate.call_follow_ups,
             &self.substrate.voxel_anims,
             &self.interner,
@@ -2118,8 +2111,13 @@ impl Simulation {
 /// 0x0051B24F`). The class setter calls this before its DeployFire gate
 /// and before the Techno base target write. All Infantry families take
 /// the same action admission; a refused action retains Doing and stage.
+/// Phobos `InfantryClass_AssignTarget_FireOnce` (`Ext/Techno/Hooks.Misc.cpp:884`,
+/// hook `0x51B20E`, `SkipGameCode=0x51B255`): when a null-target assignment
+/// finds `SkipTargetChangeResetSequence` set, it clears the firing latch and
+/// the flag, skips `Do_Action`, and continues at the target-chain clear.
 /// Returns whether Do_Action ran: what it left is for the caller, which
 /// applies it when the call returns.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn infantry_target_change_action(
     playfield_bounds: Option<PlayfieldBounds>,
     playfield_size_height: Option<i32>,
@@ -2141,6 +2139,7 @@ pub(crate) fn infantry_target_change_action(
     triggers: &TriggerRuntime,
     id: u64,
     rules: &RuleSet,
+    target_is_none: bool,
 ) -> bool {
     let Some((actor, core)) = substrate.entities.get_with_core(id) else {
         return false;
@@ -2151,6 +2150,21 @@ pub(crate) fn infantry_target_change_action(
     let Some(doing) = actor.mission_leaf.as_infantry().map(|leaf| leaf.doing()) else {
         return false;
     };
+    if target_is_none
+        && actor
+            .mission_leaf
+            .infantry_skip_target_change_reset_sequence()
+    {
+        let receiver = substrate
+            .entities
+            .get_mut(id)
+            .expect("target-change receiver was borrowed above");
+        receiver.mission_leaf.set_foot_firing_sequence(0);
+        receiver
+            .mission_leaf
+            .consume_infantry_skip_target_change_reset_sequence();
+        return false;
+    }
     let requested = if deploy_action(doing) {
         DO_DEPLOYED
     } else if is_prone(actor) {
@@ -2420,13 +2434,16 @@ impl crate::sim::world::ObjectSubstrate {
     /// Health 0; a death whose `Do_Action` was refused (a sequence with no
     /// frames, `0x0051D70F`) left the previous action, and is raised here.
     pub(crate) fn infantry_health_reset(&mut self, id: u64) {
-        let needs_reset = self.entities.get_with_core(id).is_some_and(|(actor, core)| {
-            core.health().current() <= 0
-                && actor
-                    .mission_leaf
-                    .as_infantry()
-                    .is_some_and(|leaf| !in_death_sequence(leaf.doing()))
-        });
+        let needs_reset = self
+            .entities
+            .get_with_core(id)
+            .is_some_and(|(actor, core)| {
+                core.health().current() <= 0
+                    && actor
+                        .mission_leaf
+                        .as_infantry()
+                        .is_some_and(|leaf| !in_death_sequence(leaf.doing()))
+            });
         if needs_reset && let Some(health) = self.entities.health_mut(id) {
             health.set(1);
         }

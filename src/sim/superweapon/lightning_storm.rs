@@ -1445,15 +1445,21 @@ pub(super) fn ground_strike(
     let mut bridge_changed = false;
     if let Some(warhead) = warhead {
         let warhead_ref = sim.interner.intern(&general.lightning_warhead);
-        sim.combat_light_requests
-            .emit(crate::sim::combat::CombatLightRequest::Impact {
-                target_id: None,
-                damage: general.lightning_damage,
-                warhead_ref,
-                coord: coordinate,
-                force_create: false,
-                flags: 0,
-            });
+        if crate::sim::combat::CombatLightRequest::phobos_flash_chance_passes(
+            rules.phobos(),
+            Some(warhead),
+            &mut sim.main_rng,
+        ) {
+            sim.combat_light_requests
+                .emit(crate::sim::combat::CombatLightRequest::Impact {
+                    target_id: None,
+                    damage: general.lightning_damage,
+                    warhead_ref,
+                    coord: coordinate,
+                    force_create: false,
+                    flags: 0,
+                });
+        }
         // The striking instance's house.
         let house = sim.lightning_storm.instance(slot).owner;
         bridge_changed = crate::sim::combat::world_receiver::apply_area_damage(
@@ -1631,9 +1637,7 @@ impl LightningStorm {
         }
     }
 
-    pub fn globals_for_test(
-        &self,
-    ) -> (bool, bool, i32, i32, i32, (i16, i16), Option<InternedId>) {
+    pub fn globals_for_test(&self) -> (bool, bool, i32, i32, i32, (i16, i16), Option<InternedId>) {
         (
             self.active,
             self.time_to_end,

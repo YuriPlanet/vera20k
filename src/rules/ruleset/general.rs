@@ -128,6 +128,12 @@ pub struct GeneralRules {
     /// `BuildingClass::IsControllable @ 0x0044F614`; the deploy transaction
     /// moves the control link to the new object (`Hooks.DeploysInto.cpp:21`).
     pub allow_deploy_controlled_mcv: bool,
+    /// Phobos `[General] AircraftWeapon.KickOutPassengers=`: default `true`.
+    /// An aircraft firing a weapon whose `KickOutPassengers=` is unset drops a
+    /// passenger first only while this holds (`Ext/Rules/Body.h:191`,
+    /// `Body.cpp:275`; the aircraft hook is
+    /// `AircraftClass_Fire_KickOutPassengers @ 0x00415EEE`).
+    pub aircraft_weapon_kick_out_passengers: bool,
     /// Rules+48, constructor6656BD zero; AudioVisual669272..66929B reads
     /// DeployDir with ReadInteger5276D0 then wrapping SHL5, after PoseDir.
     /// Jumpjet54C765 takes the low byte; retain the raw signed stored dword.
@@ -280,6 +286,13 @@ pub struct GeneralRules {
     /// parasite let go in water may exit. `None` keeps the original answer,
     /// the owner type's `Naval=` byte; a type's own key overrides this value.
     pub parasite_allow_water_exit: Option<bool>,
+    /// Phobos `[AudioVisual] Parasite.GrappleAnim=` (`NullableIdx<AnimTypeClass>`):
+    /// outer `None` falls back to the stock `SQDG`, `Some(None)` is an explicit
+    /// `none` and suppresses the grapple animation, and `Some(Some(name))`
+    /// names a registered animation. A warhead's `Parasite.GrappleAnim` wins
+    /// over this value. Retained by the ordered Process state and projected
+    /// onto the final RuleSet.
+    pub parasite_grapple_anim: Option<Option<String>>,
     /// Phobos `[General] CrushSlowdownMultiplier=` (nullable, default 0.2):
     /// the speed-fraction cap while a `MovementZone=CrusherAll` vehicle slows
     /// down for a crush. A vehicle type's own key overrides it.
@@ -2121,6 +2134,18 @@ pub struct GeneralRules {
     /// leaves it unset. The key is read in every build and only applied while
     /// the Phobos switch is on.
     pub decloak_damaged_targets: bool,
+    /// Phobos `[General] ShakeIsLocal` (`RulesExt`, default false): the
+    /// fallback for a warhead's `Nullable<bool>` when the warhead section
+    /// leaves it unset. When true, a detonation outside the local tactical
+    /// view skips screen shake and its Main RNG draws. Read in every build
+    /// through the Phobos switch.
+    pub shake_is_local: bool,
+    /// Phobos `[General] Debris.Conventional` (`RulesExt`, default false):
+    /// the fallback for a warhead's `Nullable<bool>` `Debris.Conventional=`
+    /// when that section leaves it unset. While true, a detonation on a water
+    /// cell skips the warhead's debris block before its budget draw. Read in
+    /// every build through the Phobos switch and applied only while it is on.
+    pub debris_conventional: bool,
     /// Phobos `[General] BuildingStartFacing` (`RulesExt`, default 0): the
     /// direction a BuildingClass starts in, in 256ths of a circle (0 is north;
     /// the Phobos key is not Tiberian Sun's 8-point one). gamemd takes the
@@ -2143,7 +2168,6 @@ pub struct GeneralRules {
     /// Phobos `[CombatDamage] ROF.RandomDelay` (`RulesExt`,
     /// `PartialVector2D<int>`, default `{0, 2}`): the full rearm's jitter
     /// range for a weapon that leaves its own key unset.
-    #[cfg(feature = "phobos")]
     pub rof_random_delay: crate::rules::ini_value::PartialIntPair,
     /// `[AI] AIForcePredictionFudge=`, the signed DynamicVector at `Rules+0x9A8`
     /// (items `+0x9AC`) indexed Hard/Normal/Easy by the House difficulty:
@@ -2467,6 +2491,7 @@ impl Default for GeneralRules {
             aircraft_docking_dir_default_to_pose_dir: true,
             radial_indicator_visibility: AffectedHouse::ALLIES,
             allow_deploy_controlled_mcv: false,
+            aircraft_weapon_kick_out_passengers: true,
             deploy_dir: 0,
             scroll_multiplier: 0.07,
             // RulesClass__Constructor @ 0x00665650 writes the double
@@ -2500,6 +2525,7 @@ impl Default for GeneralRules {
             explodes_kill_passengers: true,
             explodes_during_buildup: true,
             parasite_allow_water_exit: None,
+            parasite_grapple_anim: None,
             crush_slowdown_multiplier: None,
             skip_crush_slowdown: None,
             self_heal_pips_infantry: [13, 20],
@@ -2952,10 +2978,11 @@ impl Default for GeneralRules {
             secondary_fire_sequence_land_only: true,
             allow_damage_on_self: false,
             decloak_damaged_targets: true,
+            shake_is_local: false,
+            debris_conventional: false,
             building_start_facing: 0,
             building_start_facing_random: false,
             disable_overoptimization_in_targeting: false,
-            #[cfg(feature = "phobos")]
             rof_random_delay: crate::rules::ini_value::PartialIntPair {
                 low: 0,
                 high: 2,
@@ -3761,6 +3788,12 @@ impl GeneralRules {
                     defaults.allow_deploy_controlled_mcv,
                 )
             }),
+            aircraft_weapon_kick_out_passengers: phobos_read(|| {
+                general.read_bool(
+                    "AircraftWeapon.KickOutPassengers",
+                    defaults.aircraft_weapon_kick_out_passengers,
+                )
+            }),
             deploy_dir,
             max_waypoint_path_length: general
                 .read_int("MaxWaypointPathLength", defaults.max_waypoint_path_length),
@@ -3924,6 +3957,7 @@ impl GeneralRules {
             parasite_allow_water_exit: phobos_read(|| {
                 general.read_phobos_nullable_bool("Parasite.AllowWaterExit", None)
             }),
+            parasite_grapple_anim: None,
             crush_slowdown_multiplier: phobos_read(|| {
                 general.read_phobos_nullable_double("CrushSlowdownMultiplier", None)
             }),
@@ -4652,6 +4686,12 @@ impl GeneralRules {
             decloak_damaged_targets: crate::rules::phobos_switch::phobos_read(|| {
                 general.read_bool("DecloakDamagedTargets", true)
             }),
+            shake_is_local: crate::rules::phobos_switch::phobos_read(|| {
+                general.read_bool("ShakeIsLocal", false)
+            }),
+            debris_conventional: crate::rules::phobos_switch::phobos_read(|| {
+                general.read_bool("Debris.Conventional", false)
+            }),
             building_start_facing: crate::rules::phobos_switch::phobos_read(|| {
                 general.read_int("BuildingStartFacing", 0)
             }),
@@ -4661,8 +4701,7 @@ impl GeneralRules {
             disable_overoptimization_in_targeting: crate::rules::phobos_switch::phobos_read(|| {
                 general.read_bool("DisableOveroptimizationInTargeting", false)
             }),
-            #[cfg(feature = "phobos")]
-            rof_random_delay: crate::rules::ares_switch::not_ares_read(|| {
+            rof_random_delay: crate::rules::phobos_switch::phobos_read(|| {
                 combat_damage.read_ares_partial_int_pair(
                     "ROF.RandomDelay",
                     crate::rules::ini_value::PartialIntPair {

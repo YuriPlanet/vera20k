@@ -102,7 +102,12 @@ and executes the saved command before it accepts the fixture.
 | `module-attach-routines.sav` | converted from `wide-overlay-ids` | `skirmish` |
 | `phobos-terrain-radar-color.sav` | converted from `module-attach-routines` | `skirmish` |
 | `vera-team-command.sav` | converted from `phobos-terrain-radar-color` | `skirmish` |
-| `phobos-drop-pod.sav` | current writer (converted from `vera-team-command`) | `skirmish` |
+| `phobos-drop-pod.sav` | converted from `vera-team-command` | `skirmish` |
+| `phobos-weapon-firing.sav` | converted from `phobos-drop-pod` | `skirmish` |
+| `phobos-firing-anim.sav` | `phobos-weapon-firing` (converted) | `skirmish` |
+| `phobos-warhead-anim.sav` | `phobos-firing-anim` (converted) | `skirmish` |
+| `kratos-anim-damage.sav` | `phobos-warhead-anim` (converted) | `skirmish` |
+| `phobos-parasite-grapple.sav` | current writer (converted from `kratos-anim-damage`) | `skirmish` |
 
 The Kratos writer revision is in PR #5080. In a fresh clone, fetch it with
 `git fetch origin pull/5080/head` before checking out `bc55c35e7`. The Wasm
@@ -392,8 +397,42 @@ through the drop-pod writer's migration, layout `0xA9AA2420`. It adds
 `DropPodFlight::start_frame`, storing the frame the pod locomotor began
 carrying its Foot, and `ProcessedType::phobos_drop_pod`, storing each non-Building
 TechnoType's Phobos `DropPod.*` overrides. Every earlier world converts with
-frame 0 and unset overrides, so its pods use the Ares/stock globals. It is the
-current writer's frozen player save until the next layout change adds another.
+frame 0 and unset overrides, so its pods use the Ares/stock globals. It was
+the current writer's frozen player save until the next layout change added
+another.
+
+The `phobos-weapon-firing` fixture is the `phobos-drop-pod` world converted
+through the weapon-firing writer's migration, layout `0xE1DC533C`. It adds
+`TurretSelection::charge_turret_timer` for Phobos `ChargeTurret.Delays=` and
+`InfantryMissionLeaf::skip_target_change_reset_sequence` for Phobos
+`FireOnce.ResetSequence=no`. Every earlier world converts with an unstarted
+charge-turret timer (keeping its saved rearm countdown) and a clear skip latch
+(keeping every mission-target reset). It was the current writer's frozen player
+save until the next layout change added another.
+
+The `phobos-warhead-anim` fixture is the `phobos-firing-anim` world converted
+through the warhead-animation writer's migration, layout `0xF09057D6`. It adds
+`Seldom::wh_anim_remaining_creation_interval` for Phobos
+`TechnoExt::WHAnimRemainingCreationInterval` and
+`Simulation::warhead_anim_runtime` for per-warhead-type
+`WarheadTypeExt::RemainingAnimCreationInterval` counters. Every earlier world
+converts with count 0 and an empty map, so no animation-creation gate is
+pending.
+
+The `kratos-anim-damage` fixture is the `phobos-warhead-anim` world converted
+through the Kratos anim-damage writer's migration, layout `0xF6CBDF0F`. It adds
+the Kratos `AnimStatus` fields on each saved anim. Every earlier world converts
+with an unstarted clock and false/None creator state.
+
+The `phobos-parasite-grapple` fixture is the `kratos-anim-damage` world
+converted through the Phobos parasite writer's migration, layout `0xEABF04B5`.
+It adds `ProcessedType::warhead_parasite`, retaining each warhead type's
+`Parasite.ParticleSystem`, `Parasite.DisableParticleSystem`,
+`Parasite.CullingTarget` and `Parasite.GrappleAnim` reads, plus
+`NativeRulesRegistryState`'s global `Parasite.DisableParticleSystem` and
+`Parasite.GrappleAnim` values. Every earlier world converts with no overrides,
+the stock `SQDG` grapple animation and the `infantry` culling target. It is the
+current writer's frozen player save.
 
 The `a17a144ca` fixture represents a unit after Chronosphere arrival with a live
 erase head and a clear warp-out flag. The shooter still holds its Attack order.

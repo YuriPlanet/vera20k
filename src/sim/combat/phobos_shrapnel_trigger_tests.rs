@@ -16,9 +16,9 @@ use crate::sim::projectile::{
 /// `DIRECT` is at full health and fails `AffectsBelowPercent=0.5`; `NEAR`
 /// sits two cells out at 25% and passes it. CellSpread 3 puts NEAR inside the
 /// area. `ShakeXlo/Hi` give the body a Main RNG draw the skip must not take.
-fn rules(bullet_keys: &str) -> RuleSet {
+fn rules_with_combat(combat_keys: &str, bullet_keys: &str) -> RuleSet {
     RuleSet::from_ini(&IniFile::from_str(&format!(
-        "[General]\n[CombatDamage]\n\
+        "[General]\n[CombatDamage]\n{combat_keys}\
          [VehicleTypes]\n0=DIRECT\n1=NEAR\n\
          [DIRECT]\nStrength=1000\nArmor=heavy\nSpeed=6\nPrimary=Gun\n\
          [NEAR]\nStrength=1000\nArmor=heavy\nSpeed=6\nPrimary=Gun\n\
@@ -34,18 +34,20 @@ fn rules(bullet_keys: &str) -> RuleSet {
     .expect("shrapnel trigger rules")
 }
 
-/// Default (global `yes`): the failing direct target sends the whole body —
-/// area damage and the shake draw included — to the extras.
-#[test]
-fn a_failing_trigger_target_skips_the_body_and_its_shake_draw() {
-    let rules = rules("");
-    let mut sim = rival_arena(&rules, 0x4690D4);
-    sim.resolve_type_handles(&rules);
+fn rules(bullet_keys: &str) -> RuleSet {
+    rules_with_combat("", bullet_keys)
+}
+
+/// Detonate the failing full-health direct target through the receiver; return
+/// the bystander's health and whether the Main shake draw advanced.
+fn detonation_outcome(rules: &RuleSet) -> (i32, bool) {
+    let mut sim = rival_arena(rules, 0x4690D4);
+    sim.resolve_type_handles(rules);
     let direct = sim
-        .spawn_object_at_height("DIRECT", "Russians", 8, 10, 0, 0, &rules)
+        .spawn_object_at_height("DIRECT", "Russians", 8, 10, 0, 0, rules)
         .unwrap();
     let near = sim
-        .spawn_object_at_height("NEAR", "Russians", 10, 10, 0, 0, &rules)
+        .spawn_object_at_height("NEAR", "Russians", 10, 10, 0, 0, rules)
         .unwrap();
     sim.substrate
         .entities
@@ -61,7 +63,7 @@ fn a_failing_trigger_target_skips_the_body_and_its_shake_draw() {
     .with_installed_weapon(Some(sim.interner.intern("Gun")));
     let main = sim.main_rng.native_state_hex();
     sim.commit_logic_projectile_detonations(
-        &rules,
+        rules,
         None,
         &[ProjectileDetonation {
             projectile_id: 1,
@@ -73,12 +75,23 @@ fn a_failing_trigger_target_skips_the_body_and_its_shake_draw() {
         }],
         &mut crate::sim::world::FrameEffects::default(),
     );
-    assert_eq!(
+    (
         sim.substrate.entities.health(near).unwrap().current(),
-        250,
+        sim.main_rng.native_state_hex() != main,
+    )
+}
+
+/// Default (global `yes`): the failing direct target sends the whole body —
+/// area damage and the shake draw included — to the extras.
+#[test]
+fn a_failing_trigger_target_skips_the_body_and_its_shake_draw() {
+    let rules = rules("");
+    let (near_health, shake_drew) = detonation_outcome(&rules);
+    assert_eq!(
+        near_health, 250,
         "the area damage is part of the skipped body"
     );
-    assert_eq!(sim.main_rng.native_state_hex(), main, "no shake draw");
+    assert!(!shake_drew, "no shake draw");
 }
 
 /// `Shrapnel.UseWeaponTargeting` reaches Terrain too: the target's
@@ -154,43 +167,34 @@ fn the_bullet_key_off_runs_the_body_and_its_shake_draw() {
         Some(false),
         "the bullet type reads the key"
     );
-    let mut sim = rival_arena(&rules, 0x4690D4);
-    sim.resolve_type_handles(&rules);
-    let direct = sim
-        .spawn_object_at_height("DIRECT", "Russians", 8, 10, 0, 0, &rules)
-        .unwrap();
-    let near = sim
-        .spawn_object_at_height("NEAR", "Russians", 10, 10, 0, 0, &rules)
-        .unwrap();
-    sim.substrate
-        .entities
-        .health_mut_for_test(near)
-        .unwrap()
-        .set_for_test(250);
-    let payload = ProjectilePayload::new(
-        100,
-        sim.interner.intern("WH"),
-        Some(sim.interner.intern("Shell")),
-        false,
-    )
-    .with_installed_weapon(Some(sim.interner.intern("Gun")));
-    let main = sim.main_rng.native_state_hex();
-    sim.commit_logic_projectile_detonations(
-        &rules,
-        None,
-        &[ProjectileDetonation {
-            projectile_id: 1,
-            source_id: 0,
-            target: ProjectileTarget::Entity(direct),
-            impact: ProjectileCoord::new(8 * 256 + 128, 10 * 256 + 128, 0),
-            payload,
-            reason: ProjectileDetonationReason::ReachedTarget,
-        }],
-        &mut crate::sim::world::FrameEffects::default(),
-    );
+    let (near_health, shake_drew) = detonation_outcome(&rules);
     assert!(
-        sim.substrate.entities.health(near).unwrap().current() < 250,
+        near_health < 250,
         "the area damage runs when the key is off"
     );
-    assert_ne!(sim.main_rng.native_state_hex(), main, "the shake draws run");
+    assert!(shake_drew, "the shake draws run");
+}
+
+/// The `[CombatDamage]` global is the fallback: `no` lets the body run,
+/// while a bullet-level `yes` overrides it and an empty bullet key inherits it.
+#[test]
+fn the_combat_global_and_bullet_yes_decide_the_trigger_skip() {
+    let global_off = rules_with_combat("Shrapnel.ObeyWarheadTriggerConditions=no\n", "");
+    let (near_health, shake_drew) = detonation_outcome(&global_off);
+    assert!(near_health < 250, "the global no runs the body");
+    assert!(shake_drew);
+
+    let inherited_off = rules_with_combat(
+        "Shrapnel.ObeyWarheadTriggerConditions=no\n",
+        "Shrapnel.ObeyWarheadTriggerConditions=\n",
+    );
+    let (near_health, shake_drew) = detonation_outcome(&inherited_off);
+    assert!(near_health < 250, "an empty bullet key inherits global no");
+    assert!(shake_drew);
+
+    let bullet_yes = rules_with_combat(
+        "Shrapnel.ObeyWarheadTriggerConditions=no\n",
+        "Shrapnel.ObeyWarheadTriggerConditions=yes\n",
+    );
+    assert_eq!(detonation_outcome(&bullet_yes), (250, false));
 }

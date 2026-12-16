@@ -911,6 +911,9 @@ pub fn route_game_options_mouse(
             process_assets,
             settings,
         );
+        // The close already requested a redraw. Keep its saved-profile notice
+        // until the next pointer event on the Skirmish page.
+        return true;
     }
     platform.window.request_redraw();
     if at != Pointer::Down {
@@ -1840,8 +1843,8 @@ pub fn answer_choose_map_prompt(
     }
 }
 
-/// Printable text, shortcuts (`Ctrl`/`Cmd`+`A`/`V`), or edit keys while Choose
-/// Map shows edit its search line.
+/// Up and Down browse the current Choose Map results. Typing, shortcuts
+/// and edit keys still go to the search line.
 pub fn choose_map_search_key(
     platform: &mut PlatformState,
     renderer: &RendererState,
@@ -1909,6 +1912,25 @@ pub fn choose_map_search_key(
             }
             _ => false,
         };
+    }
+    let step = match event.physical_key {
+        PhysicalKey::Code(KeyCode::ArrowUp) => -1,
+        PhysicalKey::Code(KeyCode::ArrowDown) => 1,
+        _ => 0,
+    };
+    if step != 0 && modifiers.is_empty() {
+        use crate::ui::skirmish_shell::choose_map_page;
+
+        let layout =
+            choose_map_layout(renderer, chrome.screen(), chrome.shell_route(), skirmish_shell);
+        let Some(modal) = skirmish_shell.choose_map_modal_mut() else {
+            return false;
+        };
+        if !choose_map_page::move_highlight(dialogs, modal, &layout, step) {
+            return false;
+        }
+        platform.window.request_redraw();
+        return true;
     }
     let search_engaged = crate::ui::skirmish_shell::choose_map_page::search_focused(dialogs)
         || skirmish_shell
@@ -2805,7 +2827,7 @@ mod tests {
     }
 
     #[test]
-    fn selecting_skirmish_copilot_enables_offline_automation_and_surfaces_game_options_in_simple() {
+    fn selecting_skirmish_copilot_enables_offline_automation_and_surfaces_game_options_in_basic() {
         let dir = crate::assets::asset_manager::test_support::TestDirectory::new(
             "skirmish-copilot-selection",
         );
@@ -2815,7 +2837,6 @@ mod tests {
             false,
         );
         let mut settings = RetailOptionsProfile::default();
-        settings.set_menu_level(crate::util::play_profiles::MenuLevel::Simple);
         let mut skirmish_shell = SkirmishShellState::default();
         crate::app::persistence::play_profiles::refresh_skirmish_profile_choices(
             Some(dir.path()),
@@ -2827,7 +2848,7 @@ mod tests {
         assert!(!settings.automation_allowed());
         assert!(
             !skirmish_shell.shows_game_options_button(),
-            "Simple mode hides Game Options before any match rule changes"
+            "Basic hides Game Options before any match rule changes"
         );
 
         let forked = apply_skirmish_copilot_selection(
@@ -2844,7 +2865,7 @@ mod tests {
         assert_eq!(skirmish_shell.selected_copilot(), "autoplay_copilot.wasm");
         assert!(
             skirmish_shell.shows_game_options_button(),
-            "enabling Allow Automation must surface Game Options in Simple mode"
+            "enabling Allow Automation must surface Game Options in Basic"
         );
         assert!(
             forked.is_none(),

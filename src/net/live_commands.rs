@@ -327,6 +327,13 @@ impl LiveCommandSession {
         self.sequenced.is_some()
     }
 
+    /// Whether this live network session is watching a match rather than playing.
+    pub fn is_watching(&self) -> bool {
+        self.sequenced
+            .as_ref()
+            .is_some_and(sequenced::SequencedSession::is_watching)
+    }
+
     /// Remote Houses whose connection the relay ended in frames dispatched so
     /// far; their shared EVENT_REMOVEPLAYER already ran in that frame.
     pub fn take_lost_houses(&mut self) -> Vec<i8> {

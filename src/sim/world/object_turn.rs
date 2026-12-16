@@ -2522,6 +2522,7 @@ impl Simulation {
                                 self.substrate.entities.status_at(slot),
                                 self.substrate.entities.health_at(slot),
                                 self.substrate.entities.body_facing_at(slot),
+                                self.substrate.entities.mission_at(slot).current(),
                                 (
                                     entity.position.rx(),
                                     entity.position.ry(),
@@ -2536,6 +2537,15 @@ impl Simulation {
                                 entity.infantry_deploy_doing(),
                                 entity.navigation.nav_com().is_some(),
                                 crate::sim::movement::motion_query::is_moving(entity),
+                                entity
+                                    .locomotor
+                                    .as_ref()
+                                    .map(|l| (l.active_kind(), l.is_overridden())),
+                                entity.chrono_warp_latch(),
+                                entity
+                                    .mission_leaf
+                                    .as_unit()
+                                    .map(|l| (l.deploy_begin_active(), l.deploy_reverse_active())),
                             ))
                         });
                         self.fire_answers.offer_phase3(
@@ -2586,6 +2596,7 @@ impl Simulation {
                             pre_status,
                             pre_health,
                             pre_body_facing,
+                            pre_mission,
                             pre_pos,
                             pre_speed,
                             pre_cloak,
@@ -2593,6 +2604,9 @@ impl Simulation {
                             pre_deploy_doing,
                             pre_has_nav,
                             pre_is_moving,
+                            pre_loco,
+                            pre_chrono_latch,
+                            pre_unit_deploy,
                         )) = pre_snapshot
                             && self
                                 .substrate
@@ -2602,6 +2616,7 @@ impl Simulation {
                             && self.substrate.entities.status_at(pre_slot) == pre_status
                             && self.substrate.entities.health_at(pre_slot) == pre_health
                             && self.substrate.entities.body_facing_at(pre_slot) == pre_body_facing
+                            && self.substrate.entities.mission_at(pre_slot).current() == pre_mission
                             && self
                                 .substrate
                                 .entities
@@ -2623,6 +2638,15 @@ impl Simulation {
                                         && entity.navigation.nav_com().is_some() == pre_has_nav
                                         && crate::sim::movement::motion_query::is_moving(entity)
                                             == pre_is_moving
+                                        && entity
+                                            .locomotor
+                                            .as_ref()
+                                            .map(|l| (l.active_kind(), l.is_overridden()))
+                                            == pre_loco
+                                        && entity.chrono_warp_latch() == pre_chrono_latch
+                                        && entity.mission_leaf.as_unit().map(|l| {
+                                            (l.deploy_begin_active(), l.deploy_reverse_active())
+                                        }) == pre_unit_deploy
                                         && phase3_entity_eligible_for_safe_target(entity)
                                 })
                         {
@@ -2729,8 +2753,12 @@ impl Simulation {
                     let mut phase4_structure_destroyed = false;
                     let mut phase4_owner_changed = false;
                     let phase4_occ_gen_before = self.substrate.occupancy.generation();
+                    let phase4_airborne_gen_before = self.substrate.entities.airborne_generation();
                     let phase4_entity_insertions_before = self.substrate.entities.insertions();
+                    let phase4_entity_removals_before = self.substrate.entities.removals();
                     let phase4_owner_changes_before = self.substrate.entities.owner_changes();
+                    let phase4_pending_delete_before = self.substrate.pending_delete.len();
+                    let phase4_death_begins_before = self.substrate.entities.death_begins();
                     let phase4_terrain_objs_before = self.terrain_objects.objects().len();
                     let phase4_wall_epoch_before = self
                         .map
@@ -2769,14 +2797,23 @@ impl Simulation {
                                     .get(id)
                                     .is_some_and(|stored| prepared.matches_stored(stored)) =>
                             {
-                                // Any occupancy mutation (spawn, unlimbo, move, or limbo removal of
-                                // an Iron-Curtained unit) invalidates cached PreparedArea snapshots.
+                                // Any ground/airborne occupancy, liveness, or ownership mutation
+                                // (spawn, unlimbo, move, death, or limbo removal of a ground or
+                                // airborne unit) invalidates cached PreparedArea snapshots.
                                 let phase4_area_stale = self.substrate.occupancy.generation()
                                     != phase4_occ_gen_before
+                                    || self.substrate.entities.airborne_generation()
+                                        != phase4_airborne_gen_before
                                     || self.substrate.entities.insertions()
                                         != phase4_entity_insertions_before
+                                    || self.substrate.entities.removals()
+                                        != phase4_entity_removals_before
                                     || self.substrate.entities.owner_changes()
                                         != phase4_owner_changes_before
+                                    || self.substrate.pending_delete.len()
+                                        != phase4_pending_delete_before
+                                    || self.substrate.entities.death_begins()
+                                        != phase4_death_begins_before
                                     || phase4_owner_changed
                                     || (self.session.harvester_immune()
                                         && self.interner.len() != phase4_interner_len_before);

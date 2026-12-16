@@ -83,6 +83,8 @@ const CHECKPOINT_MOVIE_LIST_0X129_BACK_FIRST_FRAME: &str = "movie-list-0x129-bac
 /// presses a button, so no binding is written.
 const CHECKPOINT_KEYBOARD_0XA3_STEADY: &str = "keyboard-0xa3-steady";
 const CHECKPOINT_KEYBOARD_0XA3_LIST: &str = "keyboard-0xa3-list";
+const CHECKPOINT_PROFILES: &str = "play-profiles-steady";
+const CHECKPOINT_PROFILE_PICKER: &str = "play-profiles-picker";
 /// VERA's Mods page (`ui::mods_shell`), settled, with what the run plays
 /// selected. `--mod <folder>` before `--shell-capture` gives the run a mod.
 const CHECKPOINT_MODS_STEADY: &str = "mods-steady";
@@ -162,11 +164,7 @@ const CHECKPOINT_OPTIONS_0XD5_ENTRY_PREFIX: &str = "options-0xd5-entry-tick-";
 /// retail helper's hover capture) so the status line shows its help. Each
 /// entry names the page its control is on; the points are at 800x600.
 const OPTIONS_0XD5_HOVER_CHECKPOINTS: [(&str, Category, (i32, i32)); 3] = [
-    (
-        "options-0xd5-hover-difficulty",
-        Category::Gameplay,
-        (224, 97),
-    ),
+    ("options-0xd5-hover-scroll", Category::Controls, (224, 97)),
     (
         "options-0xd5-hover-tooltips",
         Category::Interface,
@@ -326,6 +324,10 @@ pub enum ShellCaptureCheckpoint {
     Keyboard0xA3Steady,
     /// Then its category list open.
     Keyboard0xA3List,
+    /// The profile editor with the profile picker closed or open.
+    PlayProfiles {
+        picker: bool,
+    },
     /// Main Menu -> Options -> Mods: VERA's Mods page settled.
     ModsSteady,
     /// The Mods page's restart question, after a row and Use This Mod.
@@ -754,6 +756,8 @@ impl ShellCaptureCheckpoint {
             CHECKPOINT_MOVIE_LIST_0X129_BACK_FIRST_FRAME => Ok(Self::MovieList0x129BackFirstFrame),
             CHECKPOINT_KEYBOARD_0XA3_STEADY => Ok(Self::Keyboard0xA3Steady),
             CHECKPOINT_KEYBOARD_0XA3_LIST => Ok(Self::Keyboard0xA3List),
+            CHECKPOINT_PROFILES => Ok(Self::PlayProfiles { picker: false }),
+            CHECKPOINT_PROFILE_PICKER => Ok(Self::PlayProfiles { picker: true }),
             CHECKPOINT_MODS_STEADY => Ok(Self::ModsSteady),
             CHECKPOINT_MODS_RESTART_QUESTION => Ok(Self::ModsRestartQuestion),
             CHECKPOINT_MODS_CHECK_FILES => Ok(Self::ModsCheckFiles),
@@ -955,6 +959,8 @@ impl ShellCaptureCheckpoint {
             Self::MovieList0x129BackFirstFrame => CHECKPOINT_MOVIE_LIST_0X129_BACK_FIRST_FRAME,
             Self::Keyboard0xA3Steady => CHECKPOINT_KEYBOARD_0XA3_STEADY,
             Self::Keyboard0xA3List => CHECKPOINT_KEYBOARD_0XA3_LIST,
+            Self::PlayProfiles { picker: false } => CHECKPOINT_PROFILES,
+            Self::PlayProfiles { picker: true } => CHECKPOINT_PROFILE_PICKER,
             Self::ModsSteady => CHECKPOINT_MODS_STEADY,
             Self::ModsRestartQuestion => CHECKPOINT_MODS_RESTART_QUESTION,
             Self::ModsCheckFiles => CHECKPOINT_MODS_CHECK_FILES,
@@ -1215,6 +1221,7 @@ impl ShellCaptureCheckpoint {
             Self::MovieList0x129BackFirstFrame => movies::MoviesTarget::ListBackFirstFrame,
             Self::Keyboard0xA3Steady => movies::MoviesTarget::Keyboard0xA3 { list: false },
             Self::Keyboard0xA3List => movies::MoviesTarget::Keyboard0xA3 { list: true },
+            Self::PlayProfiles { picker } => movies::MoviesTarget::PlayProfiles { picker },
             Self::ModsSteady => movies::MoviesTarget::Mods {
                 press: movies::ModsPress::Nothing,
             },
@@ -1403,6 +1410,8 @@ pub struct ShellCaptureRequest {
     /// `--wide-main-menu`: `[VERA] WideMainMenu=yes`, which a capture cannot
     /// read from VERA.INI. Off otherwise.
     wide_main_menu: bool,
+    /// Capture the full menus without reading or changing the player's active profile.
+    advanced_profile: bool,
     /// `--skirmish-panel-map`: `[VERA] SkirmishPanelMap=yes`, likewise.
     skirmish_panel_map: bool,
     /// `--player-country`: the player's in a Start Game route, by its index,
@@ -1608,6 +1617,7 @@ where
     let mut profile_check = false;
     let mut language = None;
     let mut wide_main_menu = false;
+    let mut advanced_profile = false;
     let mut skirmish_panel_map = false;
     let mut player_country = None;
     let (mut score_side, mut score_rows) = (None, None);
@@ -1781,6 +1791,10 @@ where
                 next_utf8(&mut args, "value after --language")?,
                 "--language",
             )?,
+            "--advanced-profile" => {
+                ensure!(!advanced_profile, "duplicate --advanced-profile");
+                advanced_profile = true;
+            }
             "--wide-main-menu" => {
                 ensure!(!wide_main_menu, "duplicate --wide-main-menu");
                 wide_main_menu = true;
@@ -1881,6 +1895,7 @@ where
                         ..
                     }
                     | movies::MoviesTarget::Keyboard0xA3 { .. }
+                    | movies::MoviesTarget::PlayProfiles { .. }
                     | movies::MoviesTarget::Mods { .. }
                     | movies::MoviesTarget::Lan(
                         movies::LanTarget::Lobby
@@ -2298,6 +2313,7 @@ where
         live_online,
         language,
         wide_main_menu,
+        advanced_profile,
         skirmish_panel_map,
         player_country,
         score_fixture: score::ScoreFixture {
@@ -2800,6 +2816,11 @@ impl ShellCaptureSession {
     pub fn prepare_state(&mut self, host: &mut dyn ShellCaptureHost) {
         {
             let owners = host.owners_mut();
+            if self.request.advanced_profile {
+                owners
+                    .settings
+                    .set_active_profile_id(crate::util::play_profiles::ADVANCED_PROFILE_ID);
+            }
             owners.settings.apply_capture_layout(
                 self.request.wide_main_menu,
                 self.request.skirmish_panel_map,
