@@ -742,10 +742,8 @@ impl TacticalAdmission {
             match_state.match_presentation.sidebar_layout_spec(),
             settings,
         );
-        Self {
-            corner: [view.left, view.top],
-            size: [view.width, view.height],
-        }
+        let (corner, size) = view.corner_and_size();
+        Self { corner, size }
     }
 
     /// Object5F4B10 -> CoordsToClient2 6D2140 admits this inclusive padding

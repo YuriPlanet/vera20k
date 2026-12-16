@@ -4895,7 +4895,14 @@ pub(crate) fn commit_projectile_detonations_inline(
             // returns `SkipShaking` (`0x469130`). That skips only the axis
             // pair draws below and still runs the detonation body.
             let local_shake_visible = !rules.shake_is_local_for(warhead)
-                || world.local_view_shows_coord(clustered.impact);
+                || world.local_tactical_view.is_none_or(|view| {
+                    let point = crate::util::lepton::absolute_leptons_to_screen(
+                        clustered.impact.x,
+                        clustered.impact.y,
+                        clustered.impact.z,
+                    );
+                    view.contains_world_point(point)
+                });
             // BulletClass::DetonateAtCoord prologue @0x004690B0 reads each
             // axis pair before its special/damage chain (0x004690CE..0x0046912B).
             // The native tests either bound for nonzero, then calls the shared

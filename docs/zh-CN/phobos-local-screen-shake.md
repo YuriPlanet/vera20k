@@ -33,6 +33,6 @@ ShakeIsLocal=              ; 布尔，默认取 [General]
 - `rules/warhead_type.rs`：按弹头的可空 `ShakeIsLocal`。
 - `rules/ruleset/general.rs`：`[General] ShakeIsLocal`。
 - `rules/ruleset/country_side.rs`：`RuleSet::shake_is_local_for`，负责从弹头回落到全局并要求 Phobos 开关打开。
-- `app/input/camera.rs`：`local_tactical_view` 按当前缩放构建战场世界像素矩形；`TacticalAdmission::of_state` 与 tick 驱动共用它，后者在每帧 tick 前通过 `Simulation::set_local_tactical_view` 复制给模拟。
+- `app/input/camera.rs`：`local_tactical_view` 按当前缩放构建战场世界像素矩形；`TacticalAdmission::of_state` 与 tick 驱动共用它，后者在每帧 tick 前通过 `Simulation::publish_local_tactical_view` 复制给模拟。
 - `sim/combat/state.rs`：`LocalTacticalView::contains_world_point` 是原生扩展边界与闭区间可见判定的唯一实现，`projection_admitted` 委托给它。
 - `sim/combat/world_receiver.rs`：爆炸的屏幕抖动代码块在抽取任一轴之前检查 `local_view_shows_coord`。

@@ -2612,7 +2612,7 @@ fn advance_one_simulation_frame(
         return threaded_finished.unwrap_or(false);
     };
     let sim = &mut rt.simulation;
-    sim.set_local_tactical_view(Some(local_tactical_view));
+    sim.publish_local_tactical_view(Some(local_tactical_view));
     let native_frame = sim.session().binary_frame();
     if !resuming {
         sim.prepare_unit_voice_visits(unit_voice_owners);

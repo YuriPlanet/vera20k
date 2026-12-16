@@ -60,7 +60,7 @@ camera and treats every point as visible.
 - `app/input/camera.rs`: `local_tactical_view` builds the current battlefield
   rectangle in world pixels at the view's zoom; `TacticalAdmission::of_state`
   and the tick driver share it, and the tick driver copies it onto the
-  simulation before each tick through `Simulation::set_local_tactical_view`.
+  simulation before each tick through `Simulation::publish_local_tactical_view`.
 - `sim/combat/state.rs`: `LocalTacticalView::contains_world_point` owns the
   native padded, inclusive visibility test; `projection_admitted` delegates to
   it.

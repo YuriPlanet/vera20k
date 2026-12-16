@@ -66,10 +66,10 @@ pub struct ScreenShakeUpdate {
 /// hashed, or part of the simulation state.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LocalTacticalView {
-    pub left: f32,
-    pub top: f32,
-    pub width: f32,
-    pub height: f32,
+    left: f32,
+    top: f32,
+    width: f32,
+    height: f32,
 }
 
 impl LocalTacticalView {
@@ -82,6 +82,12 @@ impl LocalTacticalView {
             width: size[0],
             height: size[1],
         }
+    }
+
+    /// Top-left corner and extent in world pixels, for the presentation
+    /// layer's matching tactical admission rectangle.
+    pub fn corner_and_size(self) -> ([f32; 2], [f32; 2]) {
+        ([self.left, self.top], [self.width, self.height])
     }
 
     /// Whether `point` is visible to native `TacticalClass::CoordsToClient`

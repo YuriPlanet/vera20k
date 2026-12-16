@@ -62,7 +62,7 @@ und behandelt jeden Punkt als sichtbar.
 - `app/input/camera.rs`: `local_tactical_view` bildet das aktuelle
   Schlachtfeld-Rechteck in Weltpixeln bei aktuellem Zoom; `TacticalAdmission::of_state`
   und der Tick-Treiber teilen es sich, und letzterer kopiert es vor jedem Tick
-  über `Simulation::set_local_tactical_view` in die Simulation.
+  über `Simulation::publish_local_tactical_view` in die Simulation.
 - `sim/combat/state.rs`: `LocalTacticalView::contains_world_point` ist die
   einzige Umsetzung der nativen erweiterten, inklusiven Sichtbarkeitsprüfung;
   `projection_admitted` delegiert daran.

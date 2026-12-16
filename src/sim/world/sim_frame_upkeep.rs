@@ -759,25 +759,11 @@ impl Simulation {
     /// Install the client's current tactical battlefield rectangle for
     /// presentation-only detonation gates. The app replaces it before each
     /// tick; `None` (headless simulation) treats every point as visible.
-    pub fn set_local_tactical_view(
+    pub fn publish_local_tactical_view(
         &mut self,
         view: Option<crate::sim::combat::LocalTacticalView>,
     ) {
         self.local_tactical_view = view;
-    }
-
-    /// Whether a lepton-space detonation point is inside the local tactical
-    /// view. Mirrors Phobos `BulletClass_Logics_NewChecks` (`0x4690D4`) asking
-    /// `TacticalClass::CoordsToClient` whether the detonation is visible.
-    pub(crate) fn local_view_shows_coord(
-        &self,
-        coord: crate::sim::projectile::ProjectileCoord,
-    ) -> bool {
-        let Some(view) = self.local_tactical_view else {
-            return true;
-        };
-        let point = crate::util::lepton::absolute_leptons_to_screen(coord.x, coord.y, coord.z);
-        view.contains_world_point(point)
     }
 }
 

@@ -140,20 +140,16 @@ fn hidden_and_visible_views() -> (
 ) {
     let (px, py) = crate::util::lepton::absolute_leptons_to_screen(2688, 2688, 0);
     (
-        crate::sim::combat::LocalTacticalView {
-            left: px - 10.0,
-            top: py - 10.0,
-            width: 20.0,
-            height: 20.0,
-        },
+        crate::sim::combat::LocalTacticalView::from_corner_size(
+            [px - 10.0, py - 10.0],
+            [20.0, 20.0],
+        ),
         // 400 px left of the view exceeds native CoordsToClient's 360 px
         // inclusive horizontal padding, so this point is genuinely hidden.
-        crate::sim::combat::LocalTacticalView {
-            left: px + 400.0,
-            top: py - 10.0,
-            width: 40.0,
-            height: 40.0,
-        },
+        crate::sim::combat::LocalTacticalView::from_corner_size(
+            [px + 400.0, py - 10.0],
+            [40.0, 40.0],
+        ),
     )
 }
 
@@ -161,12 +157,7 @@ fn hidden_and_visible_views() -> (
 fn local_tactical_view_matches_native_padded_inclusive_bounds() {
     use crate::sim::combat::LocalTacticalView;
 
-    let view = LocalTacticalView {
-        left: 100.0,
-        top: 200.0,
-        width: 300.0,
-        height: 150.0,
-    };
+    let view = LocalTacticalView::from_corner_size([100.0, 200.0], [300.0, 150.0]);
     for point in [
         (100.0 - 360.0, 200.0 - 180.0),
         (100.0 + 300.0 + 360.0, 200.0 + 150.0 + 180.0),
@@ -196,7 +187,7 @@ fn phobos_shake_is_local_skips_hidden_detonation_and_main_rng_draws() {
     let (visible, hidden) = hidden_and_visible_views();
 
     let mut hidden_world = local_shake_world(&rules);
-    hidden_world.set_local_tactical_view(Some(hidden));
+    hidden_world.publish_local_tactical_view(Some(hidden));
     let before_hidden = hidden_world.main_rng.logical_state();
     assert!(
         fire_local_shake(&mut hidden_world, &rules, "LOCAL", 1).is_empty(),
@@ -209,7 +200,7 @@ fn phobos_shake_is_local_skips_hidden_detonation_and_main_rng_draws() {
     );
 
     let mut visible_world = local_shake_world(&rules);
-    visible_world.set_local_tactical_view(Some(visible));
+    visible_world.publish_local_tactical_view(Some(visible));
     let mut expected_rng = visible_world.main_rng.clone();
     let expected_x = expected_rng.next_range_i32_inclusive(1, 6);
     let expected_y = expected_rng.next_range_i32_inclusive(-3, 5);
@@ -233,14 +224,12 @@ fn phobos_shake_is_local_admits_native_padded_edge() {
     // The view starts 360 px right and 180 px below the impact: the point lies
     // exactly on native CoordsToClient's inclusive padded corner, outside the
     // strict battlefield rectangle.
-    let view = crate::sim::combat::LocalTacticalView {
-        left: px + 360.0,
-        top: py + 180.0,
-        width: 20.0,
-        height: 20.0,
-    };
+    let view = crate::sim::combat::LocalTacticalView::from_corner_size(
+        [px + 360.0, py + 180.0],
+        [20.0, 20.0],
+    );
     let mut world = local_shake_world(&rules);
-    world.set_local_tactical_view(Some(view));
+    world.publish_local_tactical_view(Some(view));
     let mut expected_rng = world.main_rng.clone();
     let expected_x = expected_rng.next_range_i32_inclusive(1, 6);
     let expected_y = expected_rng.next_range_i32_inclusive(-3, 5);
@@ -261,7 +250,7 @@ fn phobos_shake_is_local_warhead_override_and_master_switch() {
 
     let override_no = local_shake_rules("ShakeIsLocal=yes", "ShakeIsLocal=no", "");
     let mut world = local_shake_world(&override_no);
-    world.set_local_tactical_view(Some(hidden));
+    world.publish_local_tactical_view(Some(hidden));
     let mut expected_rng = world.main_rng.clone();
     let expected_x = expected_rng.next_range_i32_inclusive(1, 6);
     let expected_y = expected_rng.next_range_i32_inclusive(-3, 5);
@@ -277,7 +266,7 @@ fn phobos_shake_is_local_warhead_override_and_master_switch() {
 
     let own_yes = local_shake_rules("FixtureOnly=1", "ShakeIsLocal=yes", "");
     let mut world = local_shake_world(&own_yes);
-    world.set_local_tactical_view(Some(hidden));
+    world.publish_local_tactical_view(Some(hidden));
     let before = world.main_rng.logical_state();
     assert!(fire_local_shake(&mut world, &own_yes, "LOCAL", 1).is_empty());
     assert_eq!(world.main_rng.logical_state(), before);
@@ -288,7 +277,7 @@ fn phobos_shake_is_local_warhead_override_and_master_switch() {
         "ShakeIsLocal=yes",
     );
     let mut world = local_shake_world(&master_off);
-    world.set_local_tactical_view(Some(hidden));
+    world.publish_local_tactical_view(Some(hidden));
     let mut expected_rng = world.main_rng.clone();
     let expected_x = expected_rng.next_range_i32_inclusive(1, 6);
     let expected_y = expected_rng.next_range_i32_inclusive(-3, 5);
