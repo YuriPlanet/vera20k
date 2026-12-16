@@ -44,205 +44,17 @@ Kratos=yes
 玩家设置为 Off 时 VERA 会拒绝该模组，并提示如何重新开启。该设置和 Ares 的一样在启动时读取，
 并随对局加载的规则一起保存，所以存档、回放和联机各方得到同一答案。
 
-## 卧倒射击点
+## 支持的功能
 
-Kratos PP v0.2.4 会调整最终规则为 `Fearless=no` 的步兵的枪口坐标。下面三个键应写在步兵最终
-`Image=` 对应的 ART 段中。任意一个都能让 Auto 启用 Kratos。
-
-```ini
-[GI]
-PrimaryCrawlingFLH=20,0,20
-ElitePrimaryCrawlingFLH=30,0,20
-SecondaryCrawlingFLH=0,0,20
-```
-
-三个数依次表示前后、左右和高度偏移，单位是 lepton。站立时读取主武器或副武器对应的站姿坐标。
-卧倒坐标省略时，沿用站姿的前后和左右偏移，高度取 20。达到精英等级后，即便仍在使用普通武器，
-也会采用精英坐标。
-
-精英副武器是个特例。v0.2.4 在两种姿态下都读取 `EliteSecondaryFireFLH`，显式填写的高度在卧倒时
-仍然生效。省略该键时，卧倒采用 `SecondaryFireFLH` 的前后和左右偏移，高度取 20。
-`EliteSecondaryCrawlingFLH` 在此版本中无效。这些设置只作用于武器槽 0 和 1。
-[上游 ART 读取代码](https://github.com/ra2diy/KratosPP/blob/v0.2.4/src/Ext/TechnoType/CrawlingFLHData.h#L19-L39)
-
-VERA 按射手自身的姿态计算枪口位置，弹丸起点、枪口动画和开火音效都使用这一坐标。
-同类型步兵可以独立站立或卧倒。[上游姿态和等级判定](https://github.com/ra2diy/KratosPP/blob/v0.2.4/src/Ext/TechnoType/CrawlingFLH.cpp#L17-L90)
-
-## 只打空中的抛射体
-
-在 `[ProjectileType]`（抛射体类型）段写 `AAOnly=yes`，该抛射体就拒绝朝不在空中的目标开火：
-
-```ini
-[MissileAA]
-AA=yes
-AAOnly=yes
-```
-
-Kratos 把这个检查放在 `TechnoClass_CanFire` 钩子（`0x6FC339`，拒绝时返回 `0x6FCB7E` =
-ILLEGAL）：三者同时成立才拒绝——目标不在空中；开火者的 `LandTargeting` 不为 `1`（即 `Land_Not_OK`，
-原版对陆地目标本就拒绝）；抛射体带 `AA=yes`。没有 `AA=yes` 时该键不起作用，与 Kratos 一致
-（[源码](https://github.com/ra2diy/KratosPP/blob/v0.2.4/src/Ext/TechnoType/Status/CanFireCheck.cpp)）。
-
-VERA 把这个键读进 `ProjectileType::aa_only`，在 `sim::combat::fire_error` 里与同一个钩子的
-Phobos、Ares 分支并列判定。它只是原版已有类型上的一个开关，所以放在该类型的读取器里，
-而不是单独开一个模块。
-
-## 武器金钱门控
-
-在 `[WeaponType]` 写 `NoMoneyNoTalk`，开火阵营的资金不够就无法开火；写负数则是「钱太多就不
-打」，超过该数值的绝对值时拒绝：
-
-```ini
-[GoldShell]
-NoMoneyNoTalk=1000
-```
-
-同一段写 `DontNeedMoney=yes` 跳过该检查。数值在每次请求开火时读取，所以阵营攒够钱后下一次
-尝试就能开火。
-
-Kratos 在 `TechnoStatus::CanFire_CheckWeapon` 里做这件事，运行于 `TechnoClass::CanFire`
-钩子（`0x6FC339`，拒绝返回 `0x6FCB7E` = ILLEGAL），并且它的 AE 也能提供该数值
-（`src/Ext/TechnoType/Status/CanFireCheck.cpp`）。VERA 在 `kratos_read` 里读取这两个武器键，
-并在 `sim::combat::fire_error` 中与同一钩子的其它分支并列判定。提供数值的 AttachEffect 尚未
-移植：只认武器自己写的键。
-
-## 动画伤害接管
-
-`[CombatDamage] AllowAnimDamageTakeOverByKratos=`（默认 `yes`）让 Kratos 的动画伤害逻辑接管原版／Ares 的动画伤害路径；`AllowDamageIfDebrisHitWater=`（默认 `yes`）允许弹跳碎片动画落水时造成 Kratos 伤害。与 Phobos 同用时，Phobos 的 `0x423CC7` 落水钩子会跳过 `0x423CD5`，因此该落水伤害不会生效。
-
-```ini
-[CombatDamage]
-AllowAnimDamageTakeOverByKratos=yes
-AllowDamageIfDebrisHitWater=yes
-
-[KRATOS_ANIM]
-Damage=20
-Damage.Delay=4
-Damage.InitDelay=1
-Damage.KillByCreater=yes
-Warhead=HE
-Warhead.PlayAnim=yes
-Weapon=KRATOS_GUN
-Weapon.AllowDamage=yes
-```
-
-在 `[AnimType]` 段里：
-
-- `Damage=` 是动画伤害；`Damage.InitDelay=` 是首次伤害前的延迟（默认等于 `Damage.Delay`，设为 `0` 可在第一帧造成伤害）；`Damage.Delay=` 是每次伤害后的冷却（默认 `0`）。`Damage.Delay=` 和 `Weapon=` 与 Ares 的 AnimType 读取器共用，它们本身不会开启 Kratos；只写这两个键的 Kratos 游戏需要设置 `[General] Kratos=yes`（或在别处使用另一个 Kratos 键）。
-- `Damage.KillByCreater=yes` 会在预更新中检查动画的所属／附着 Techno 是否死亡，对应 Kratos 的 `OnUpdate_Damage`：该处局部变量 `pCreater` 遮蔽了保存的击杀者，因此仅由所属关系（而非子弹等 `SetAnimCreater` 路径）获得创作者的动画在造成伤害时没有攻击者；由子弹钩子等显式写入的击杀者仍会获得击杀并使所属阵营随伤害传递，击杀者死亡后会被清空，后续伤害没有攻击者。默认 `no` 时死亡锁存初始即为真，且不记录击杀者。
-- `Warhead=` 指定存在的弹头段并按范围伤害结算；`Warhead.PlayAnim=yes` 还会在命中格用默认 `AnimClass` 构造参数（`drawFlags 0x600`、`ZAdjust 0`、无 owner）播放该弹头的伤害动画。
-- 存在 `Weapon=` 时走武器分支，不再走弹头分支；`Weapon.AllowDamage=yes` 使用武器伤害而非 `Damage=`。武器必须已经存在于规则注册表中（Ares 规则读取方式下写在 `WeaponTypes` 中，或已被某个 TechnoType 武器槽引用）；找不到武器或武器没有弹头时会警告并且不造成伤害，没有 Projectile 时警告但仍会重新开始 `Damage.Delay` 计时。
-- 子弹弹头动画与死亡碎片会继承子弹的来源阵营与创建者，因此它们造成的 Kratos 伤害保留攻击者。
-
-帧伤害钩子为 `0x424513`（`AnimClass::AI`，返回 `0x42464C`），预更新钩子为 `0x423AC0`，弹跳落地钩子为 `0x423CD5`（水面）和 `0x423E7B`（干地）。实现位于 `src/sim/anim_class/kratos_damage.rs`；每个动画的计时器和创建者状态是持久存档字段，仅在非默认时写入哈希标记。
-
-残差：与 Phobos 同用时，Phobos 的 `0x423CC7` 钩子会跳过 Kratos 的 `0x423CD5` 落水钩子，因此 Kratos 的自定义落水尾流／水花选择不会生效，VERA 退回原版落水表现（见下方 Phobos 残差）。Kratos 开启时会跳过 Phobos 的子弹弹头多动画路径只创建一个动画，VERA 也是如此。预更新计时器／创建者状态只在动画类型是伤害候选时运行，因此通过 `Next=` 从非候选动画切换成候选动画时，该状态从新类型第一次更新才初始化，而不是从创建时开始。
-
-## 允许 AI 攻击友军
-
-`[CombatDamage] AllowAIAttackFriendlies=`（布尔值，默认 no）会让电脑阵营在
-`TechnoClass::AI_Update` 中不再强制清掉友军目标。它不会让索敌扫描主动选择友军，只是让已经
-选中的友军目标保留下来。
-
-```ini
-[CombatDamage]
-AllowAIAttackFriendlies=yes
-```
-
-Kratos 在 `CombatDamageData` 中定义该值（`src/Ext/Common/CommonStatus.h`，默认 false），并在
-`0x6FA45D` 钩住 `TechnoClass_Update_NotHuman_ClearTarget_Stand`
-（`src/Hooks/StandExtHook.cpp`）。开关开启时跳到 `0x6FA472`，跳过电脑阵营友军目标丢弃末尾的
-`Assign_Target(NULL)`（`0x006FA30C..0x006FA46C`）。VERA 在 `rules::kratos_ai_attack_friendlies`
-中读取该键（位于 `kratos_read` 内，因此 Auto 下其存在会启用 Kratos），并在
-`world::techno_ai::allied_target_drop_step` 中跳过丢弃步骤。同一钩子里的 Kratos Stand
-条件尚未移植。
-
-## 碎片落水、动画伤害与 VXL 碎片
-
-Kratos 改变了弹跳动画落到水面时的行为，并用 `Explosion_Damage` 接管落地动画的伤害；它也改变了 VXL 碎片的产生方式。`[CombatDamage]` 的 `AllowDamageIfDebrisHitWater=`、`AllowAnimDamageTakeOverByKratos=`，`[AudioVisual]` 的 `AllowMakeVoxelDebrisByKratos=`，以及 ART 中的 `WakeAnimOnWater=`、`ExpireAnimOnWater=`、`Weapon.AllowDamage=`、`Warhead.PlayAnim=` 都能在 Auto 下启用 Kratos；`Weapon=` 和 `Damage.Delay=` 与 Ares 共用键名，单独出现不会选中 Kratos。
-
-```ini
-[CombatDamage]
-AllowDamageIfDebrisHitWater=yes
-AllowAnimDamageTakeOverByKratos=yes
-
-[AudioVisual]
-AllowMakeVoxelDebrisByKratos=yes
-
-[MET]
-WakeAnimOnWater=WAKE
-ExpireAnimOnWater=SPLASH
-Weapon=MYWEAPON
-Weapon.AllowDamage=no
-Warhead.PlayAnim=no
-```
-
-`AllowDamageIfDebrisHitWater=`（默认 yes）允许落水的动画按 `Explosion_Damage` 的规则造成伤害（默认用动画自身的 `Damage=` 和 `Warhead=`，也可以走下面的 `Weapon=` 路径），伤害来源为落地动画所属阵营，且不带弹头闪光。设为 `no` 时，Kratos 的落水分支仍会选择下方的水面与溅落动画，但不会调用伤害接管。`AllowAnimDamageTakeOverByKratos=`（默认 yes）控制 `Explosion_Damage` 接管：水面分支（`0x423CD5`）只有在它和 `AllowDamageIfDebrisHitWater=` 同时开启时才接管伤害；干燥地面分支（`0x423E7B`）只检查它，开启时接管，关闭时回到原版落地伤害逻辑。关闭任一开关都不影响水面 wake/splash 的生成。开启 Phobos 时，Phobos 的落水钩子先执行（`0x423CC7` 会跳过 Kratos 的 `0x423CD5`），因此这两个 Kratos 落水设置不生效。上游此时由 Phobos 的 `AnimType` 落水键（`ExplodeOnWater=`、`WakeAnim=`、`SplashAnims=`、`SplashAnims.PickRandom=`）接管，但 VERA 目前只移植了 `VoxelAnimType` 上的同名键，尚未移植 Phobos 的 `AnimType`/`AnimClass` 落水路径，所以在 VERA 中同时开启 Phobos 会退回原版落水表现；这是已知残差。
-
-`WakeAnimOnWater=` 和 `ExpireAnimOnWater=` 写在 `[AnimType]` 的 ART 段中。`none` 或空值恢复原版回退（`[General] Wake=` 与 `[CombatDamage] SplashList=` 的对应项），未知动画名不播放动画，也不回退。Kratos 即使对 `IsMeteor=yes` 也会播放水面动画，两个生成的动画都继承落地动画的所属阵营，溅落动画抬高 3 lepton。这两个键仅凭 ART 也能在 Auto 下启用 Kratos。
-
-Kratos 在 `0x469C46`（Phobos 关闭时）为弹头 `AnimList=`/`SplashList=` 选中的动画设置归属：`Owner=` 取弹丸保留的发射阵营；发射单位在引爆时仍存活时，还把该单位记为动画的 `pCreater`。后续落地 `Explosion_Damage` 会把这个仍存活的 `pCreater` 作为攻击者对象传给范围伤害或 `Weapon=` 弹丸（`pCreater` 已死亡时按 Kratos 的 `IsDead` 规则丢弃）；开火者已死亡但弹丸保留了发射阵营时，动画仍保留所属阵营。
-
-`Explosion_Damage` 主要使用 ART 的 `Damage=`、`Warhead=`，并支持 Kratos 的 `Weapon=`、`Weapon.AllowDamage=` 与 `Warhead.PlayAnim=`：
-
-- `Weapon=` 通过 `WeaponTypeClass::Find` 按名称查找**已注册**的武器，不会新建武器类型；找不到武器、缺少 `Warhead=` 或缺少 `Projectile=` 时会记录警告并直接返回，不回退到动画自身的 `Warhead=` 分支。
-- 默认伤害来自动画的 `Damage=`；`Weapon.AllowDamage=yes` 时改用武器的 `Damage=`。初始伤害为 0 且没有启用 `Weapon.AllowDamage=` 时直接返回。武器路径以落地动画的所属阵营为来源，并以仍存活的 `pCreater` 作为攻击者对象，触发一次弹头引爆（`Bright` 取落地闪光与武器 `Bright` 的或），不执行动画自身的范围伤害分支。
-- 没有 `Weapon=` 时，按动画的 `Warhead=` 和伤害执行范围伤害，来源为落地动画所属阵营、仍存活的 `pCreater` 为攻击者对象；水面落地的弹头闪光关闭，干燥地面开启。`Warhead.PlayAnim=yes` 时再按 `SelectDamageAnimation` 选择并生成弹头动画，该动画不带所属阵营。
-
-`AllowMakeVoxelDebrisByKratos=`（默认 yes）让 Kratos 的 `PlayExpandDebirs` 接管单位死亡（`0x702299` 钩子）和弹头爆炸（`0x469D5C` 钩子，仅弹头有 `DebrisTypes=` 时）的 VXL 碎片。碎片总数为两端包含的 `RandomRanged(MinDebris, MaxDebris)`；负的最小值按 0 处理，最大值小于最小值时提升到最小值。`DebrisTypes[i]` 与 `DebrisMaximums[i]` 按较短列表配对：
-
-- 最大值之和不超过总数时，先按每个类型的原始最大值（负值按 0 个生成）生成所有有类型的碎片，余量为 `总数 - 原始最大值之和`，从 `[General] MetallicDebris=` 中均匀抽取，生成金属动画并归属死亡或开火阵营；因此负上限会增大金属余量；
-- 最大值之和大于总数时，每次按 `DebrisMaximums[i]` 作为权重（非正值按权重 1）抽取类型；某个索引第一次被抽中时无条件生成一个该类型碎片，即使其上限为 0 或负数；之后最多生成到该类型的原始上限，达到上限后的抽取重试同一轮。
-
-单位钩子会带着同一份总数回到原版的 SHP 碎片分支，因此带 `DebrisAnims=` 的类型仍会播放这些动画。弹头路径仅在 Phobos 关闭且 `DebrisTypes=` 非空时接管，否则走 Phobos 或原版分支。开启 Phobos 时，其 `0x469D1A` 弹头钩子会跳过包含 Kratos `0x469D5C` 钩子的原版代码块；单位死亡仍由 Kratos 在共享的 `0x702299` 钩子处接管（位于 Phobos 的运输载具跳过之后）。源码：
-[AnimExtHook.cpp](https://github.com/ra2diy/KratosPP/blob/v0.2.4/src/Hooks/AnimExtHook.cpp)、
-[AnimStatus.cpp](https://github.com/ra2diy/KratosPP/blob/v0.2.4/src/Ext/AnimType/AnimStatus.cpp)、
-[AnimDamageData.h](https://github.com/ra2diy/KratosPP/blob/v0.2.4/src/Ext/AnimType/AnimDamageData.h)、
-[ExpandAnimsManager.cpp](https://github.com/ra2diy/KratosPP/blob/v0.2.4/src/Ext/Common/ExpandAnimsManager.cpp)、
-[TechnoExtHook.cpp](https://github.com/ra2diy/KratosPP/blob/v0.2.4/src/Hooks/TechnoExtHook.cpp) 与
-[BulletExtHook.cpp](https://github.com/ra2diy/KratosPP/blob/v0.2.4/src/Hooks/BulletExtHook.cpp)。
-
-未移植项：Kratos 的 SHP 碎片归属钩子（`0x7024B0`、`0x70256C`、`0x469EB4`）尚未接入，因此原版 SHP 碎片不带所属阵营。已接入的动画归属钩子包括 `0x423991`（BounceAnim）、`0x423E75`（ExpireAnim）、`0x423F8C`（Spawns）、`0x4242E1`（TrailerAnim）与 `0x469C46`（弹头动画的 Owner 与 `pCreater`）。若某个畸形列表的正上限之和不足以凑满总数，重试会在有限次数后停止，而不会无限循环；负上限造成的金属余量溢出也有有限上限。
-
-## 移动建造节点
-
-Kratos 把原版 `[BuildingType]` 的 `BaseNormal=` 和 `EligibileForAllyBuilding=` 扩展到非建筑
-TechnoType，让存活单位用自身格子提供建造范围：
-
-```ini
-[CombatDamage]
-AllowUnitAsBaseNormal=no
-AllowJumpjetAsBaseNormal=no
-AllowStandAsBaseNormal=no
-
-[TANK]
-BaseNormal=yes
-EligibileForAllyBuilding=no
-```
-
-- `[CombatDamage] AllowUnitAsBaseNormal=`（默认 no）允许普通非建筑单位（`UnitType` 与
-  `InfantryType`）作节点；`AllowJumpjetAsBaseNormal=`（默认 no）允许 JJ（移动中也可）作节点；
-  `AllowStandAsBaseNormal=`（默认 no）为 Kratos 替身单位保留。三个键在 Auto 下都会启用 Kratos。
-- 非建筑 `[TechnoType]` 的 `EligibileForAllyBuilding=` 默认 no，`BaseNormal=` 默认取生效后的
-  `EligibileForAllyBuilding=`（`EligibileForAllyBuilding=yes` 时该类型默认也作为己方节点）；显式写
-  `BaseNormal=no` 仍会完全关闭该类型（Kratos `Enable = BaseNormal`）。这两个键都是 Kratos 读取，
-  在 Auto 下会启用 Kratos；原版 `[BuildingType]` 默认值保持 `BaseNormal=yes`、
-  `EligibileForAllyBuilding=no`。
-- 移动建造节点不包含 `AircraftType`。静止的 JJ 在 `AllowUnitAsBaseNormal=yes` 下按普通单位处理；
-  移动中的 JJ 需要 `AllowJumpjetAsBaseNormal=yes`。`EligibileForAllyBuilding=yes` 按 Kratos
-  `CanBeBase` 直接允许友军使用，不受原版 `BuildOffAlly=` 选项门控。
-- Kratos 把符合条件的对象登记进 `BaseUnitArray`，并在
-  `DisplayClass::Passes_Proximity_Check` 的 `0x4A904E` 钩子
-  （`src/Hooks/MapExtHook.cpp`）中，当原版近邻检查失败时用它们的 `GetCoords()` 所在格测试待放
-  建筑的范围。VERA 在
-  `sim::production::production_placement` 的共享提供者判定中统一定义它们，放置校验、建造范围
-  轮廓、AI 基地提供者和科技建筑选点都读取同一组移动格子。这些 Kratos 基地节点输入在启用时进入
-  规则摘要；没有这些键的游戏保持原有摘要，旧存档也能继续读取。
-
-残差：VERA 尚未实现 Kratos 替身单位，因此 `AllowStandAsBaseNormal=` 只被读取（Auto 下可启用
-Kratos），当前没有对象使用它。Kratos 上游钩子把整段移动扫描都门控在 `AllowUnitAsBaseNormal=`
-下，并读取了 `AllowJumpjetAsBaseNormal=` 但未使用；VERA 按说明让 `AllowJumpjetAsBaseNormal=`
-独立生效，并保留静止／移动 JJ 的区分。
+- [卧倒射击点](kratos-prone-firing-offset.md)（`PrimaryCrawlingFLH`、`ElitePrimaryCrawlingFLH`、`SecondaryCrawlingFLH`）
+- [弹头赏金](kratos-warhead-payout.md)（`ShowMeTheMoney`）
+- [只打空中的抛射体](kratos-aa-only-projectile.md)（`AAOnly`）
+- [武器金钱门控](kratos-weapon-money-gate.md)（`NoMoneyNoTalk`、`DontNeedMoney`）
+- [冻结类型](kratos-frozen-types.md)（`Wreck`）
+- [动画伤害接管](kratos-animation-damage.md)（`AllowAnimDamageTakeOverByKratos`、`Damage.*`、`Weapon.*`、`Warhead.PlayAnim`）
+- [允许 AI 攻击友军](kratos-ai-attack-friendlies.md)（`AllowAIAttackFriendlies`）
+- [碎片落水、动画伤害与 VXL 碎片](kratos-debris-water-and-vxl.md)（`AllowDamageIfDebrisHitWater`、`WakeAnimOnWater`、`ExpireAnimOnWater`、`AllowMakeVoxelDebrisByKratos`）
+- [移动建造节点](kratos-mobile-base-nodes.md)（`AllowUnitAsBaseNormal`、`AllowJumpjetAsBaseNormal`、`AllowStandAsBaseNormal`、`BaseNormal`、`EligibileForAllyBuilding`）
 
 ## 原作者与项目
 
@@ -262,10 +74,14 @@ VERA20K 的 GPLv3 组合作品保留该许可证。
 
 - 卧倒射击点（`CrawlingFLH`）— **双杀步枪（ChrisLv_CN）**，
   `src/Ext/TechnoType/CrawlingFLH.cpp` 与 `CrawlingFLHData.h`。
+- 弹头赏金（`ShowMeTheMoney`）— **双杀步枪（ChrisLv_CN）**，
+  `src/Hooks/MapExtHook.cpp`。
 - 只打空中的抛射体（`AAOnly`）— **双杀步枪（ChrisLv_CN）**，
   `src/Ext/TechnoType/Status/CanFireCheck.cpp`。
 - 武器金钱门控（`NoMoneyNoTalk`）— **双杀步枪（ChrisLv_CN）**，
   `src/Ext/TechnoType/Status/CanFireCheck.cpp`。
+- 冻结类型（`Wreck`）— **双杀步枪（ChrisLv_CN）**，
+  `src/Ext/TechnoType/Status/Freeze.cpp` 与 `src/Hooks/TechnoExtHook.cpp`。
 - 动画伤害接管（`AllowAnimDamageTakeOverByKratos`、`Damage.*`、`Warhead.PlayAnim`、
   `Weapon.AllowDamage`）— **双杀步枪（ChrisLv_CN）**，`src/Ext/AnimType/AnimStatus.cpp`、
   `src/Ext/Helper/Status.cpp`、`src/Hooks/AnimExtHook.cpp` 与 `src/Hooks/BulletExtHook.cpp`。
@@ -287,8 +103,9 @@ VERA20K 的 GPLv3 组合作品保留该许可证。
 各扩展功能的 Rust 移植由 VERA20K 贡献者以合并的 pull request 完成；下面用 GitHub 用户名
 标注每个链条对应的合并 PR 作者：
 
-- **1372704087** — Kratos 的逐局开关、卧倒射击点（`CrawlingFLH`）、只打空中的抛射体
-（`AAOnly`）、武器金钱门控（`NoMoneyNoTalk`）、动画伤害接管、允许 AI 攻击友军
+- **1372704087** — Kratos 的逐局开关、卧倒射击点（`CrawlingFLH`）、
+  弹头赏金（`ShowMeTheMoney`）、只打空中的抛射体（`AAOnly`）、武器金钱门控
+  （`NoMoneyNoTalk`）、冻结类型（`Wreck`）、动画伤害接管、允许 AI 攻击友军
   （`AllowAIAttackFriendlies`）、碎片落水与 VXL 碎片
   （`AllowDamageIfDebrisHitWater`、`WakeAnimOnWater`、`ExpireAnimOnWater`、
   `AllowMakeVoxelDebrisByKratos`）以及移动建造节点（`Allow*AsBaseNormal`、非建筑的
