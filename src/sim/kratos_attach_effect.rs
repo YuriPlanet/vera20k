@@ -796,6 +796,8 @@ struct KratosAeDamageTrigger {
     source_house: Option<InternedId>,
     damage: i32,
     warhead: String,
+    warhead_anim: bool,
+    decloak: bool,
     ignore_armor: bool,
     peaceful: bool,
 }
@@ -1437,6 +1439,8 @@ pub(crate) fn update_entity(
                     source_house: state.instances[idx].source.house,
                     damage: state.instances[idx].damage_self_amount,
                     warhead: effect.damage_self.warhead.clone(),
+                    warhead_anim: effect.damage_self.warhead_anim,
+                    decloak: effect.damage_self.decloak,
                     ignore_armor: effect.damage_self.ignore_armor,
                     peaceful: effect.damage_self.peaceful,
                 });
@@ -4247,6 +4251,61 @@ impl Simulation {
         }
     }
 
+    /// Kratos `AnimationEffect::OnReceiveDamage` (`AnimationEffect.cpp:237`):
+    /// every live effect with `HitAnim` plays its configured animation at the
+    /// host position plus the slot `Offset` (host-relative FLH).
+    pub(crate) fn apply_kratos_ae_hit(&mut self, id: u64, rules: &RuleSet) {
+        if !rules.kratos() {
+            return;
+        }
+        let mut spawns: Vec<(String, crate::rules::kratos_attach_effect::KratosAeOffset)> =
+            Vec::new();
+        let Some(entity) = self.substrate.entities.get(id) else {
+            return;
+        };
+        let types = rules.kratos_attach_effect_types().types();
+        for instance in &entity.kratos_attach_effects().instances {
+            if !instance.started || instance.ended {
+                continue;
+            }
+            let Some(effect) = types.get(instance.type_index) else {
+                continue;
+            };
+            let slot = &effect.animation.hit;
+            if slot.enabled && !slot.type_name.is_empty() {
+                spawns.push((slot.type_name.clone(), slot.offset.clone()));
+            }
+        }
+        for (type_name, offset) in spawns {
+            let facing = self
+                .substrate
+                .entities
+                .get_mut_with_body_facing(id)
+                .map(|(_, facing)| facing.current(self.session.binary_frame()))
+                .unwrap_or(0);
+            let Some(host_coord) = self.substrate.entities.get(id).map(|entity| {
+                crate::sim::movement::ground_pose::position_world_coord(&entity.position)
+            }) else {
+                continue;
+            };
+            let Some(owner) = self.substrate.entities.get(id).map(|entity| entity.owner()) else {
+                continue;
+            };
+            let type_id = self.interner.intern(type_name.as_str());
+            let coord = kratos_flh_world(host_coord, offset.offset, facing);
+            let _ = self.spawn_owned_anim(
+                rules,
+                type_id,
+                coord.into(),
+                0,
+                0,
+                owner,
+                Some(id),
+                Some(id),
+            );
+        }
+    }
+
     /// Kratos `AnimationEffect` (`AnimationEffect.cpp:94`): `ActiveAnim` plays
     /// at start, `IdleAnim` persists until the effect ends, and `DoneAnim`
     /// plays when the effect ends. Hit playback is not wired yet.
@@ -4810,6 +4869,11 @@ impl Simulation {
             let Some(warhead) = rules.warhead(warhead_name).cloned() else {
                 continue;
             };
+            let impact_location = self.substrate.entities.get(id).map(|entity| {
+                let coord =
+                    crate::sim::movement::ground_pose::position_world_coord(&entity.position);
+                crate::sim::projectile::ProjectileCoord::new(coord.x, coord.y, coord.z)
+            });
             if tick.peaceful {
                 let current = self
                     .substrate
@@ -4861,7 +4925,68 @@ impl Simulation {
                 {
                     health.heal(-real_damage);
                 }
+                if tick.warhead_anim
+                    && let Some(location) = impact_location
+                {
+                    self.play_kratos_warhead_anim_at(rules, &warhead, real_damage, location);
+                }
             } else {
+                let cloaked = self
+                    .substrate
+                    .entities
+                    .get(id)
+                    .and_then(|entity| entity.cloak())
+                    .is_some_and(|cloak| cloak.state() != 0);
+                let mut anim_damage = tick.damage;
+                if tick.damage > 0 && cloaked && !tick.decloak {
+                    let current = self
+                        .substrate
+                        .entities
+                        .health(id)
+                        .map(|health| health.current())
+                        .unwrap_or(0);
+                    let multiplier = if tick.ignore_armor {
+                        1.0_f64
+                    } else {
+                        let armor = self
+                            .substrate
+                            .entities
+                            .get(id)
+                            .and_then(|entity| self.interner.object_type(entity.type_ref(), rules))
+                            .map(|object| object.armor_id())
+                            .unwrap_or(crate::rules::armor::ArmorId::NONE);
+                        f64::from_bits(warhead.interaction(armor).multiplier().bits())
+                    };
+                    let real_damage = crate::sim::combat::damage::kernel::apply_warhead_damage(
+                        tick.damage,
+                        warhead.cell_spread_f64,
+                        warhead.percent_at_max_f64,
+                        crate::util::native_x87::NativeF64Bits::from_bits(multiplier.to_bits()),
+                        0,
+                        self.session.no_damage(),
+                        rules.combat_damage.max_damage,
+                    );
+                    anim_damage = real_damage;
+                    // `DamageSelfEffect.cpp:117`: a cloaked target hit without
+                    // `Decloak=yes` must not enter `ReceiveDamage` unless the
+                    // hit is lethal; subtract health directly instead.
+                    if real_damage < current {
+                        if let Some(health) = self.substrate.entities.health_mut(id) {
+                            health.set(current - real_damage);
+                        }
+                        if tick.warhead_anim
+                            && let Some(location) = impact_location
+                        {
+                            self.play_kratos_warhead_anim_at(
+                                rules,
+                                &warhead,
+                                anim_damage,
+                                location,
+                            );
+                        }
+                        continue;
+                    }
+                }
                 let attacker = tick
                     .source
                     .filter(|source| *source != id && *source != 0)
@@ -4890,6 +5015,11 @@ impl Simulation {
                     .push(crate::sim::world::CallFollowUp::Damage(
                         crate::sim::world::DamageNote::Object(event),
                     ));
+                if tick.warhead_anim
+                    && let Some(location) = impact_location
+                {
+                    self.play_kratos_warhead_anim_at(rules, &warhead, anim_damage, location);
+                }
             }
         }
     }

@@ -274,14 +274,18 @@ getakteter Scan nach wartenden/Wach-Einheiten in Reichweite; `Types`/`Nums` und
 Gesamt-`Count` begrenzen die Rekrutierung auf Host bzw. Host-Zelle, standardmäßig nur
 das eigene Haus und bei zivilen Hosts deaktiviert) und `Animation` (spielt beim Start
 `ActiveAnim`, hält `IdleAnim` am Host und entfernt sie beim Ende synchron, danach
-`DoneAnim`, mit Slot-`Offset` als hostrelativem FLH).
+`DoneAnim`, mit Slot-`Offset` als hostrelativem FLH), `DamageSelf.WarheadAnim`
+(spielt bei jedem Auslösen die Einschlaganimation des Warheads) und
+`DamageSelf.Decloak` (ohne es verliert ein getarnter Host direkt Gesundheit statt
+`ReceiveDamage` zu durchlaufen, außer der Treffer ist tödlich; mit ihm normaler
+Receiver).
 
 Residuen: Die übrigen Effekt-/Statusmodule werden in `KratosAeType` gelesen, ihre
-Laufzeitkonsumenten sind aber noch nicht angeschlossen (`Animation`-Trefferanimation,
+Laufzeitkonsumenten sind aber noch nicht angeschlossen (`Animation`-Tarnung entfernen/transparent/Sichtbarkeit,
 `Deselect`- und `Paintball`-UI-/Render-Konsumenten, `OverrideWeapon`-Ausführung,
 `Stand`, `FireSuper`, `Transform`, `ECM`,
 `ExtraFire`, `AutoWeapon`, `Host`, `Info`, `Pump`,
-`AntiBullet`, `Vector`, `Offset`, `DamageSelf.Decloak`/`WarheadAnim`,
+`AntiBullet`, `Vector`, `Offset`,
 `AttachNeedMoney`/`ReceiverNeedMoney`, `PenetratesIronCurtain`, Bullet-Zielanbringung
 und dynamische `EffectData`-Aktivierungsgates); `GiftBox` implementiert derzeit nur
 das einfache Spawnen beim Tod; `OpenWhenHealthPercent`, `EliteData`, Verzögerung,

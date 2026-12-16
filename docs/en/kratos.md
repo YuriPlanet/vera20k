@@ -426,14 +426,17 @@ the configured `Types`/`Random` animation on host death) and `AttackBeacon`
 `Types`/`Nums` and total `Count` to attack the host or its cell; defaults to the
 host's own house and deactivates on civilian hosts), and `Animation` (plays
 `ActiveAnim` at start, keeps `IdleAnim` alongside the host and retires it synchronously
-on end, then plays `DoneAnim`, using the slot `Offset` as host-relative FLH).
+on end, then plays `DoneAnim`, using the slot `Offset` as host-relative FLH),
+`DamageSelf.WarheadAnim` (plays the warhead's impact animation on each trigger) and
+`DamageSelf.Decloak` (without it a cloaked host takes direct health loss instead of
+`ReceiveDamage` unless the hit is lethal; with it damage uses the normal receiver).
 
 Residual: the remaining effect/status modules are parsed into `KratosAeType` but their
-runtime consumers are not wired (`Animation` hit playback,
+runtime consumers are not wired (`Animation` cloak remove/translucent/visibility,
 `Deselect` and `Paintball` UI/render consumers, `OverrideWeapon` execution,
 `Stand`, `FireSuper`, `Transform`, `ECM`,
 `ExtraFire`, `AutoWeapon`, `Host`, `Info`, `Pump`,
-`AntiBullet`, `Vector`, `Offset`, `DamageSelf.Decloak`/`WarheadAnim`,
+`AntiBullet`, `Vector`, `Offset`,
 `AttachNeedMoney`/`ReceiverNeedMoney`, `PenetratesIronCurtain`, bullet-target
 attachment and `EffectData` dynamic activation gates); `GiftBox` currently implements
 only the basic death-open spawn, while `OpenWhenHealthPercent`, `EliteData`, delay,

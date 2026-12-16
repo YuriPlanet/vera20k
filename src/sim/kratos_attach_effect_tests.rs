@@ -1151,3 +1151,52 @@ fn animation_idle_is_killed_and_done_plays_when_the_effect_ends() {
         "ending kills IdleAnim and leaves only DoneAnim"
     );
 }
+
+#[test]
+fn animation_hit_plays_when_the_host_receives_damage() {
+    let (mut sim, rules, firer, target) = scene("", "[Ward]\nDuration=-1\nHitAnim=FLASH\n");
+    let attached = sim.kratos_ae_attach_one(
+        target,
+        "Ward",
+        crate::sim::kratos_attach_effect::KratosAeAttachContext::default(),
+        &rules,
+    );
+    assert!(matches!(
+        attached,
+        crate::sim::kratos_attach_effect::KratosAeAttachResult::Attached
+            | crate::sim::kratos_attach_effect::KratosAeAttachResult::Merged
+    ));
+    sim.update_kratos_attach_effects(target, &rules, &mut FrameEffects::empty());
+    detonate_with_damage(&mut sim, &rules, firer, target, 10);
+    assert_eq!(
+        sim.anims().count(),
+        1,
+        "HitAnim spawns when the host takes damage"
+    );
+}
+
+#[test]
+fn damage_self_warhead_anim_plays_when_it_triggers() {
+    let (mut sim, rules, _firer, target) = scene(
+        "AnimList=FLASH\n",
+        "[SelfBurn]\nDuration=-1\nDamageSelf.Damage=10\n\
+         DamageSelf.ROF=100\nDamageSelf.Warhead=WH\nDamageSelf.WarheadAnim=yes\n",
+    );
+    let attached = sim.kratos_ae_attach_one(
+        target,
+        "SelfBurn",
+        crate::sim::kratos_attach_effect::KratosAeAttachContext::default(),
+        &rules,
+    );
+    assert!(matches!(
+        attached,
+        crate::sim::kratos_attach_effect::KratosAeAttachResult::Attached
+            | crate::sim::kratos_attach_effect::KratosAeAttachResult::Merged
+    ));
+    sim.update_kratos_attach_effects(target, &rules, &mut FrameEffects::empty());
+    assert_eq!(
+        sim.anims().count(),
+        1,
+        "DamageSelf.WarheadAnim plays the warhead's animation"
+    );
+}

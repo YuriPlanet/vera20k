@@ -243,14 +243,14 @@ Kratos 的 AttachEffectTypes 没有独立的类型注册表：规则中任意段
 `DamageEnemyPercent`、`DamageSourcePercent`、`Realtime`/致死触发、`FromSource`/`ToSource`、`ActiveOnce`、
 弹头过滤与对报复目标附加 AE）在真实伤害阶段生效；`TurretSpin`（`Speed`/`SweepPeriod`
 转动炮塔朝向）和 `Broadcast`（按 `Rate` 对范围内候选附加 `Types`/`GetTypes`，含过滤、
-距离排序与 `MaxAttachTechno` 上限）；`Teleport`（按 `MoveTo`/`Offset` 的朝向 FLH 偏移、`RangeMin`/`RangeMax`、`Distance`、`Delay`、`ClearTarget` 与 `TriggeredTimes` 直接传送宿主）、`Scatter`（首次把 `MoveToFLH` 换算为目标格，之后推送散射 follow-up）、`BlackHole`（按 `Range`/过滤/距离排序把非宿主单位逐帧拉向宿主，支持 `CaptureSpeed`、`FullAirspace`/`ClearTarget`）、`GiftBox`（宿主死亡时按 `OpenWhenDestroyed`、`Types`/`RandomType`/权重、`Chances` 与 `Nums` 生成礼物单位，支持同格失败后环形搜寻空格）和 `DestroyAnim`（宿主死亡时按 `Types`/`Random` 播放配置动画）和 `AttackBeacon`（按 `Rate`/`TriggeredTimes` 扫描范围内的待命/警戒单位，按 `Types`/`Nums` 和总 `Count` 限制令其将攻击目标设为宿主或宿主格，缺省只招募同房屋且平民宿主停用）和 `Animation`（开始时播放 `ActiveAnim`、持续播放 `IdleAnim` 并在效果结束时同步销毁、结束时播放 `DoneAnim`，支持 `Offset` 相对宿主 FLH）。
+距离排序与 `MaxAttachTechno` 上限）；`Teleport`（按 `MoveTo`/`Offset` 的朝向 FLH 偏移、`RangeMin`/`RangeMax`、`Distance`、`Delay`、`ClearTarget` 与 `TriggeredTimes` 直接传送宿主）、`Scatter`（首次把 `MoveToFLH` 换算为目标格，之后推送散射 follow-up）、`BlackHole`（按 `Range`/过滤/距离排序把非宿主单位逐帧拉向宿主，支持 `CaptureSpeed`、`FullAirspace`/`ClearTarget`）、`GiftBox`（宿主死亡时按 `OpenWhenDestroyed`、`Types`/`RandomType`/权重、`Chances` 与 `Nums` 生成礼物单位，支持同格失败后环形搜寻空格）和 `DestroyAnim`（宿主死亡时按 `Types`/`Random` 播放配置动画）和 `AttackBeacon`（按 `Rate`/`TriggeredTimes` 扫描范围内的待命/警戒单位，按 `Types`/`Nums` 和总 `Count` 限制令其将攻击目标设为宿主或宿主格，缺省只招募同房屋且平民宿主停用）和 `Animation`（开始时播放 `ActiveAnim`、受击时播放 `HitAnim`、持续播放 `IdleAnim` 并在效果结束时同步销毁、结束时播放 `DoneAnim`，支持 `Offset` 相对宿主 FLH），以及 `DamageSelf.WarheadAnim`（触发时按弹头播放命中动画）和 `DamageSelf.Decloak`（未开启时对隐形宿主直接扣血、不进入 `ReceiveDamage`，致死或显式开启时走正常受伤结算）。
 
 残差：其余 Kratos 效果/状态模块的键已解析进 `KratosAeType`，但运行时消费者尚未接线：
-`Animation` 的受击动画 `HitAnim`、`Deselect` 与
+`Animation` 的隐身移除/半透明与可见性、`Deselect` 与
 `Paintball` 的界面/绘制消费者、`OverrideWeapon` 的武器替换执行、`Stand`、
 `FireSuper`、`Transform`、`ECM`、
 `ExtraFire`、`AutoWeapon`、`Host`、`Info`、`Pump`、
-`AntiBullet`、`Vector`、`Offset`、`Immune` 的心灵控制/寄生/超时空/磁电消费者、`DamageSelf.Decloak`/`WarheadAnim`、
+`AntiBullet`、`Vector`、`Offset`、`Immune` 的心灵控制/寄生/超时空/磁电消费者、
 `AttachNeedMoney`/`ReceiverNeedMoney`、`PenetratesIronCurtain`、Bullet 目标附着及
 `EffectData` 的动态激活条件）尚未实现；`GiftBox` 目前仅实现死亡开箱基础生成，
 `OpenWhenHealthPercent`、`EliteData`、延迟、血量/乘员/武器/AE 继承及 `Host` 的完整逻辑仍需后续补齐；`AttackBeacon` 的精英数据、断电停用和 `CanAttack` 精确判定仍为残差；`DamageReaction`/`DamageControl` 的致死判定暂以入射伤害对比
