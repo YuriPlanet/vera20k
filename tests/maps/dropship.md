@@ -39,11 +39,12 @@ start would appear over the enemy base and be shot down in a skirmish.
 
 1. The loadout screen opens before the battlefield, with a visible cursor and
    the credits at 6000. Only the listed units the player's country owns show.
-2. A third GI is refused, the Guardian GI stops at two, and credits never go
-   below 0. Clicking a filled slot sells it back.
-3. Space, Enter or Continue starts the match. The house's own money is
-   unchanged (the budget is separate).
+2. Three GIs are accepted and a fourth GI is refused; the Guardian GI stops
+   at two, and credits never go below 0. Clicking a filled slot sells it back.
+3. Space, Enter or Continue starts the five-second start countdown, then the
+   match. The house's own money is unchanged (the budget is separate).
 4. After 3 seconds a dropship flies in with the first five picks, lands at
-   waypoint 2, unloads them all and leaves; after 40 seconds the second one
-   brings picks six to ten. Units bought up to their maximum ride too.
+   waypoint 8 for player A (waypoint 9 for player B), unloads them all and
+   leaves; after 40 seconds the second one brings picks six to ten. Units
+   bought up to their maximum ride too.
 5. With fewer than six picks, the second trigger brings nothing.

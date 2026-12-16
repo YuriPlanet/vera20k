@@ -190,6 +190,34 @@ class TestMapRegistryTests(unittest.TestCase):
         self.assertIn("[AB_KIROV_3STAR]\nCellSpread=3.0", text)
         self.assertIn("AnimList=KTSTLEXP", text)
 
+    def test_dropship_scene_doc_matches_its_limits_and_landing_waypoints(self):
+        entry = run_test_map.BY_NAME["dropship"]
+        self.assertEqual(entry.spawn_units, "")
+        self.assertEqual(entry.extra, ("--houses", "2", "--units", "0"))
+        text = (ROOT / entry.path).read_text(encoding="ascii")
+        units = text.split("AllowableUnits=", 1)[1].splitlines()[0].split(",")
+        maximums = [
+            int(value)
+            for value in text.split("AllowableUnitMaximums=", 1)[1].splitlines()[0].split(",")
+        ]
+        caps = dict(zip(units, maximums + [-1] * (len(units) - len(maximums))))
+        self.assertEqual(caps["E1"], 3)
+        self.assertEqual(caps["GGI"], 2)
+        waypoints = {}
+        section = text.split("[Waypoints]\n", 1)[1].split("\n\n", 1)[0]
+        for line in section.splitlines():
+            key, value = line.split("=", 1)
+            waypoints[int(key)] = int(value)
+        self.assertIn(8, waypoints)
+        self.assertIn(9, waypoints)
+        self.assertNotIn(2, waypoints)
+        doc = (ROOT / "tests/maps/dropship.md").read_text(encoding="utf-8")
+        expected = doc.split("## Expected result", 1)[1]
+        self.assertIn("Three GIs are accepted and a fourth GI is refused", expected)
+        self.assertNotIn("A third GI is refused", expected)
+        self.assertIn("lands at\n   waypoint 8 for player A (waypoint 9 for player B)", expected)
+        self.assertNotIn("waypoint 2", expected)
+
     def test_interactive_build_resolves_owned_binary_before_launch(self):
         executable = ROOT / "target" / "recorded-game"
         with (
