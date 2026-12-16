@@ -841,6 +841,10 @@ pub struct SimFireEvent {
     pub weapon_slot: WeaponSlot,
     /// Selected weapon section id.
     pub weapon_id: InternedId,
+    /// Native weapon-array index returned by the selection ladder (`Fire_At`'s
+    /// `wpIdx`). Phobos' `0x006FF42B` firing-anim hook stores it as
+    /// `FiringAnim_WeaponIndex` for the update's `GetFLH`.
+    pub weapon_index: i32,
     /// Firing object's facing at the fire tick.
     #[cfg(any(test, feature = "test-support"))]
     pub facing: u8,
@@ -879,6 +883,7 @@ impl SimFireEvent {
             attacker_id,
             weapon_slot: crate::sim::combat::combat_weapon::WeaponSlot::Primary,
             weapon_id: crate::sim::intern::test_intern("TESTWEAPON"),
+            weapon_index: 0,
             facing: 0,
             origin_snapshot: FireOriginSnapshot { facing: 0 },
             target: crate::sim::combat::TargetKind::Cell(0, 0),

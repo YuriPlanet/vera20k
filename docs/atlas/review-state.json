@@ -1,7 +1,7 @@
 {
   "version": 2,
   "description": "Reviewed pages for the docs Atlas (docs/atlas/index.html). Keys are paths relative to docs/; status is todo, ok, issue, or fixed; ai and human record who reviewed the page and may both be true. hash is the file hash at review time. Replace this file with the atlas Save review file output.",
-  "generated": "2026-12-13",
+  "generated": "2026-12-16",
   "files": {
     "en/phobos-sell-buildup-length.md": {
       "status": "ok",
@@ -1128,6 +1128,54 @@
       "note": "AI review: checked Phobos BuildingClass_Draw_ZShapePointMove 0x43D6E5, Apply 0x43D6EF, Skip 0x43D712, the ART read Body.cpp:375, ArtEntry::z_shape_point_move_on_buildup, the draw helper, focused tests and docs",
       "hash": "eab11dfb8d27073a79be0925c86c96cbe291755bf210afbd00c46fa2a0354ca2",
       "updated": "2026-12-13T00:00:00Z",
+      "ai": true,
+      "human": false
+    },
+    "en/phobos-firing-anim-update.md": {
+      "status": "ok",
+      "note": "AI review: Phobos 0x6FF42B firing-anim owner hook and 0x423B95 AnimClass_AI_Early, AnimExt::UpdateAsFiringAnim, [AudioVisual] FiringAnim.Update and [WeaponType] Anim.Update defaults and inheritance, stock-off behaviour, the rules digest and VERA owners checked; front matter and support metadata added",
+      "hash": "ea716399a8d4ef2e6330a9d4336d6bccc0721662ede45017ed4e760c5d4c6d96",
+      "updated": "2026-12-16T00:05:02Z",
+      "ai": true,
+      "human": false
+    },
+    "de/phobos-firing-anim-update.md": {
+      "status": "ok",
+      "note": "AI review: German translation of the reviewed English page; keys, defaults, hook addresses and VERA owners checked",
+      "hash": "298c44d83b8f38c50b8b7111280e0357ba4a70593457aeffccb86c2a66ff12b3",
+      "updated": "2026-12-16T00:05:02Z",
+      "ai": true,
+      "human": false
+    },
+    "zh-CN/phobos-firing-anim-update.md": {
+      "status": "ok",
+      "note": "AI review: Chinese translation of the reviewed English page; keys, defaults, hook addresses and VERA owners checked",
+      "hash": "a864a94d1261df2e7e8cec9992b0af2cafa32aad3504532a49ba2ec5993ccfe0",
+      "updated": "2026-12-16T00:05:02Z",
+      "ai": true,
+      "human": false
+    },
+    "en/phobos-laser-z-adjust.md": {
+      "status": "ok",
+      "note": "AI review: Phobos 0x6FD3FD laser draw hook, [AudioVisual] LaserZAdjust and [WeaponType] LaserZAdjust defaults and inheritance, prism support beam exclusion, the large-value coordinate bug note, stock-off behaviour and VERA owners checked; front matter and support metadata added",
+      "hash": "369158ca67c1c7918c64698f88a8b170051badd6042da078e3fa2cf4ec33a98d",
+      "updated": "2026-12-16T00:05:02Z",
+      "ai": true,
+      "human": false
+    },
+    "de/phobos-laser-z-adjust.md": {
+      "status": "ok",
+      "note": "AI review: German translation of the reviewed English page; keys, defaults, hook addresses and VERA owners checked",
+      "hash": "ee2052b49a77a9178cedddb4dc7670402df713d6b95f028d8789b634a294a879",
+      "updated": "2026-12-16T00:05:02Z",
+      "ai": true,
+      "human": false
+    },
+    "zh-CN/phobos-laser-z-adjust.md": {
+      "status": "ok",
+      "note": "AI review: Chinese translation of the reviewed English page; keys, defaults, hook addresses and VERA owners checked",
+      "hash": "c1d3be383eda39fa4423ca654998e34761aed2ebb742045dd63a36a6d392c058",
+      "updated": "2026-12-16T00:05:02Z",
       "ai": true,
       "human": false
     }

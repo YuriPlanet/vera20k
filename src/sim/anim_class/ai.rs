@@ -88,6 +88,9 @@ struct AnimGates {
     paused: bool,
     rate_reload: u16,
     frame_timer: CdTimer,
+    /// Phobos `FiringAnim_Weapon` non-null: the anim is tracked by the
+    /// `0x423B95` firing-anim update.
+    firing_anim_tracked: bool,
 }
 
 impl AnimGates {
@@ -101,6 +104,7 @@ impl AnimGates {
             paused: anim.runtime.paused || anim.runtime.temporal_paused,
             rate_reload: anim.runtime.rate_reload,
             frame_timer: anim.runtime.frame_timer,
+            firing_anim_tracked: anim.firing_anim.is_some(),
         }
     }
 }
@@ -119,13 +123,13 @@ impl Simulation {
         let Some(anim) = self.anim(id) else {
             return Ok(false);
         };
-        let type_id = anim.type_id;
+        let mut type_id = anim.type_id;
         let is_presentation = anim.is_presentation();
         let mut gates = AnimGates::of(anim);
         // Borrowed from the rules, not the world: the visit below mutates the
         // world while it reads the type. Found by the type id's handle, not
         // its name (VERA-only, same config).
-        let Some(config_handle) = self.interner.anim_type_config_handle(type_id, rules) else {
+        let Some(mut config_handle) = self.interner.anim_type_config_handle(type_id, rules) else {
             destroy_anim(
                 self.object_placement_scope_depth(),
                 &mut self.substrate,
@@ -155,7 +159,7 @@ impl Simulation {
             );
             return Ok(false);
         };
-        let config = rules.art().anim_config(config_handle);
+        let mut config = rules.art().anim_config(config_handle);
 
         // Fast path for plain presentation local animations (muzzle flashes,
         // impact puffs, trails) that have no world-affecting hooks.
@@ -163,6 +167,7 @@ impl Simulation {
             && super::store::is_local_anim_id(id)
             && !(rules.ares() && !config.alpha_image.is_empty())
             && !config.is_flaming_guy
+            && !gates.firing_anim_tracked
             && !config.hide_if_no_ore
             && config.make_infantry == -1
             && !gates.bouncing
@@ -372,6 +377,34 @@ impl Simulation {
                 rules,
                 overlay_registry,
             );
+            let Some(reread) = self.anim(id).map(AnimGates::of) else {
+                return Ok(false);
+            };
+            gates = reread;
+        }
+        // Phobos `AnimClass_AI_Early` (`0x423B95`, `Ext/Anim/Hooks.cpp:14-34`):
+        // before the HideIfNoOre rewrite, an anim whose firing weapon set
+        // `Anim.Update=` follows its owner's facing and muzzle. The type may
+        // change, so the config and the stored Location are re-read here for
+        // the rest of the visit, as native reads `pThis->Type` and
+        // `GetCell()` afresh after the hook.
+        if gates.firing_anim_tracked {
+            if let Some(new_type) = super::firing_anim::update_as_firing_anim(
+                &self.substrate.entities,
+                &mut self.substrate.anims,
+                &mut self.interner,
+                &self.session,
+                &self.terrain_objects,
+                self.map.resolved_terrain.as_ref(),
+                id,
+                rules,
+            ) {
+                type_id = new_type;
+                if let Some(handle) = self.interner.anim_type_config_handle(type_id, rules) {
+                    config_handle = handle;
+                    config = rules.art().anim_config(config_handle);
+                }
+            }
             let Some(reread) = self.anim(id).map(AnimGates::of) else {
                 return Ok(false);
             };

@@ -22,14 +22,30 @@ fn fixture(input: &Value) -> (Simulation, RuleSet) {
         .as_bool()
         .map(|value| format!("CurleyShuffle={}\n", if value { "yes" } else { "no" }))
         .unwrap_or_default();
-    let weapon_extra = input["weapon_extra"].as_str().unwrap_or("");
+    let weapon_extra = input["weapon_extra"]
+        .as_str()
+        .or_else(|| input["gun_extra"].as_str())
+        .unwrap_or("");
+    let secondary_weapon = if input["secondary"].as_bool().unwrap_or(false) {
+        "Secondary=Gun2\nLandTargeting=2\n"
+    } else {
+        ""
+    };
+    let gun2 = if secondary_weapon.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "[Gun2]\nDamage=10\nROF=20\nRange=20\nProjectile=Shell\nWarhead=WH\n{}",
+            input["secondary_gun_extra"].as_str().unwrap_or("")
+        )
+    };
     let rules = RuleSet::from_ini(&IniFile::from_str(&format!(
         "[AircraftTypes]\n0=ORCA\n[ORCA]\nStrength=150\nSpeed=8\nAmmo=2\nROT=5\n\
-         Primary=Gun\n{}Fighter={}\n{}{}Locomotor={{4A582746-9839-11d1-B709-00A024DDAFD1}}\n{}\
+         Primary=Gun\n{secondary_weapon}{}Fighter={}\n{}{}Locomotor={{4A582746-9839-11d1-B709-00A024DDAFD1}}\n{}\
          [Gun]\nDamage=10\nROF=20\nRange=20\nBurst={}\nOmniFire={}\nProjectile=Shell\nWarhead=WH\n{}{}{}\
          [EliteGun]\nDamage=10\nROF=37\nRange=20\nBurst={}\nProjectile=Shell\nWarhead=WH\n\
          [Shell]\nROT={}\nInviso={}\nAG=yes\nAA=yes\n\
-         [WH]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n{}{}",
+         [WH]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n{}{}{gun2}",
         if elite { "ElitePrimary=EliteGun\n" } else { "" },
         input["fighter"].as_bool().unwrap_or(false),
         curley_shuffle,
@@ -400,41 +416,100 @@ fn an_aircraft_carrying_a_passenger_drops_it_instead_of_firing() {
 /// Phobos `AircraftClass_Fire_KickOutPassengers @ 0x00415EEE`: a weapon or
 /// global `[General] AircraftWeapon.KickOutPassengers=no` keeps the aircraft's
 /// passenger aboard and lets Fire_At run the shot; an explicit weapon value
-/// overrides the global default in either direction.
+/// overrides the global default in either direction, and `[General] Phobos=no`
+/// keeps the stock drop whatever the keys say.
 #[test]
 fn kick_out_passengers_key_controls_the_passenger_branch() {
-    for (global, weapon, expect_kick) in [
-        ("no", None, false),
-        ("no", Some("yes"), true),
-        ("yes", Some("no"), false),
-        ("yes", None, true),
+    for (phobos, global, weapon, expect_kick) in [
+        ("yes", "no", None, false),
+        ("yes", "no", Some("yes"), true),
+        ("yes", "yes", Some("no"), false),
+        ("yes", "yes", None, true),
+        ("no", "no", Some("no"), true),
     ] {
         let (mut sim, rules) = fixture(&serde_json::json!({
             "burst": 1,
             "passenger": true,
-            "extra_ini": format!("[General]\nAircraftWeapon.KickOutPassengers={global}\n"),
+            "extra_ini": format!(
+                "[General]\nPhobos={phobos}\nAircraftWeapon.KickOutPassengers={global}\n"
+            ),
             "weapon_extra": weapon.map_or(String::new(), |value| {
                 format!("KickOutPassengers={value}\n")
             }),
         }));
         assert_eq!(
-            rules
-                .weapon("Gun")
-                .unwrap()
-                .kick_out_passengers(true, rules.general.aircraft_weapon_kick_out_passengers),
+            rules.weapon("Gun").unwrap().kick_out_passengers(
+                phobos == "yes",
+                rules.general.aircraft_weapon_kick_out_passengers
+            ),
             expect_kick,
-            "global={global} weapon={weapon:?}"
+            "phobos={phobos} global={global} weapon={weapon:?}"
         );
         let result = dispatch(&mut sim, &rules);
         let (aircraft, _) = sim.substrate.entities.get_with_hot(1).unwrap();
         let empty = aircraft.passenger_role().cargo().unwrap().is_empty();
-        assert_eq!(empty, expect_kick, "global={global} weapon={weapon:?}");
+        assert_eq!(
+            empty, expect_kick,
+            "phobos={phobos} global={global} weapon={weapon:?}"
+        );
         assert_eq!(
             result.is_empty(),
             expect_kick,
-            "global={global} weapon={weapon:?}"
+            "fires iff the passenger stays: phobos={phobos} global={global} weapon={weapon:?}"
+        );
+        let dropped = sim.substrate.entities.get(2).unwrap();
+        assert_eq!(
+            dropped.passenger_role().is_inside_transport(),
+            !expect_kick,
+            "the infantry leaves only with Drop_Payload"
         );
     }
+}
+
+/// Phobos hook `0x415EEE` reads `GetWeapon(weaponIdx)` for the weapon index
+/// the shot selected, not a second selection: `LandTargeting=2` makes
+/// `SelectWeapon(Target)` pick the secondary (`Gun2`, index 1) against the
+/// cell target, so only `Gun2`'s `KickOutPassengers=` decides while the
+/// primary's opposite value is ignored.
+#[test]
+fn kick_out_passengers_reads_the_weapon_the_shot_selected() {
+    let run = |secondary_gun_extra: &str, gun_extra: &str| -> (bool, i32, String) {
+        let (mut sim, rules) = fixture(&serde_json::json!({
+            "burst": 1,
+            "passenger": true,
+            "secondary": true,
+            "gun_extra": gun_extra,
+            "secondary_gun_extra": secondary_gun_extra,
+            "extra_ini": "[General]\nPhobos=yes\n",
+        }));
+        // Retail Clear tile 0 falls in the test grid's WaterSet window at
+        // base 0; move the base off it so the cell target counts as land.
+        sim.map
+            .resolved_terrain
+            .as_mut()
+            .unwrap()
+            .set_projectile_water_set_base(1000);
+        let result = dispatch(&mut sim, &rules);
+        let (aircraft, _) = sim.substrate.entities.get_with_hot(1).unwrap();
+        let kept = !aircraft.passenger_role().cargo().unwrap().is_empty();
+        let (index, weapon) = result.first().map_or((-1, String::new()), |event| {
+            (
+                event.weapon_index,
+                sim.interner.resolve(event.weapon_id).to_owned(),
+            )
+        });
+        (kept, index, weapon)
+    };
+    let (kept, index, weapon) = run("KickOutPassengers=no\n", "");
+    assert!(
+        kept && index == 1 && weapon.eq_ignore_ascii_case("Gun2"),
+        "secondary Gun2 fired and its no kept the passenger: ({kept}, {index}, {weapon})"
+    );
+    let (kept, index, weapon) = run("", "KickOutPassengers=no\n");
+    assert!(
+        !kept && index == -1 && weapon.is_empty(),
+        "primary Gun's no is not the shot weapon; the aircraft still drops: ({kept}, {index}, {weapon})"
+    );
 }
 
 /// `0x00418506`: state 4 reads Ammo again after the release, so a fighter

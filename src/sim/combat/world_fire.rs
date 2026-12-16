@@ -3772,6 +3772,7 @@ pub(super) fn emit_admitted_fire(
         #[cfg(any(test, feature = "test-support"))]
         weapon_slot: selected.slot,
         weapon_id,
+        weapon_index: selected.index,
         #[cfg(any(test, feature = "test-support"))]
         facing,
         #[cfg(any(test, feature = "test-support"))]
