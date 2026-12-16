@@ -786,7 +786,7 @@ impl MovementPassCache {
         }
         let plane = self.current_blocker_plane(overlay_grid);
         debug_assert!(
-            !crate::sim::touch_log::live_read_check_enabled()
+            !crate::sim::live_read_check_enabled()
                 || plane.snapshot()
                     == bump_crush::build_blocker_neighbor_counts_with_overlays(
                         entities,

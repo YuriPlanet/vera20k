@@ -1265,7 +1265,7 @@ pub(crate) fn notify_anim_pointer_expired(
         substrate.parasite_anim_pointer_expired(owner, expired_id);
     }
     let acting = expiry_listeners.projectiles_reached_by(&mut *projectiles, expired_id);
-    if crate::sim::touch_log::live_read_check_enabled() {
+    if crate::sim::live_read_check_enabled() {
         let expected: Vec<u64> = projectiles
             .iter()
             .filter(|(_, bullet)| bullet.expiry_names().contains(&Some(expired_id)))
@@ -1365,7 +1365,7 @@ impl Simulation {
         let techno = expired_category.is_some();
         let is_structure = expired_category == Some(EntityCategory::Structure);
         let team_object = techno || self.terrain_objects.objects().contains_key(&expired_id);
-        let checked = crate::sim::touch_log::live_read_check_enabled();
+        let checked = crate::sim::live_read_check_enabled();
         // `TeamClass::PointerExpired @ 0x006EAE60`, each team a listener.
         if team_object || checked {
             let named = self
@@ -1575,7 +1575,7 @@ impl Simulation {
             &mut self.expiry_listeners,
         );
         index.reached_by_into(stores, expired_id, &mut acting);
-        if crate::sim::touch_log::live_read_check_enabled() {
+        if crate::sim::live_read_check_enabled() {
             let (_, stores) = expiry_listener_index(
                 &mut self.substrate.entities,
                 &mut self.substrate.anims,

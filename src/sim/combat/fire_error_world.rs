@@ -39,7 +39,7 @@ use crate::sim::power_system::PowerStates;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::terrain_object::TerrainObjectState;
 use crate::sim::terrain_object::TerrainObjectStore;
-use crate::sim::touch_log::live_read_check_enabled;
+use crate::sim::live_read_check_enabled;
 use crate::sim::vision::FireFog;
 use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::wave::ActiveWaveLinks;

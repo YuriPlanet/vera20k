@@ -48,12 +48,14 @@ pub(crate) mod ares_veterancy; // Ares UpdateVeterancy 10046AF0 and academies
 pub use vera20k_sim_base::sim::health_ratio_fixture;
 pub use vera20k_sim_base::sim::warhead_anim;
 pub use vera20k_sim_base::sim::{
-    StageClass, Touched, ai_buildable, base_plan, dirty_cells, door, game_options, intern,
+    StageClass, ai_buildable, base_plan, dirty_cells, door, game_options, intern,
     ion_blast_ripple, live_read_check_enabled, parallel, rng, timer, type_handle_table,
 };
 pub(crate) use vera20k_sim_base::sim::{
-    cell_map, estimated_health, object_fall, sim_geo, stage, touch_log,
+    cell_map, estimated_health, object_fall, sim_geo, stage,
 };
+pub(crate) use vera20k_sim_storage::sim::touch_log;
+pub use vera20k_sim_storage::sim::{paged_index, touch_log::Touched};
 
 pub mod attach_effect;
 pub(crate) mod base_plan_generation;
@@ -84,7 +86,6 @@ pub(crate) mod crew_survival; // building SpawnSurvivors and vehicle crew escape
 pub mod debug_event_log;
 pub mod economy; // per-house wallet/storage/statistics value-type (production+economy substrate)
 pub mod entity_store;
-pub mod paged_index;
 pub(crate) mod factory_owners;
 pub(crate) mod flashing;
 pub mod frame_profile;

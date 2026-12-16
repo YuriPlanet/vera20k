@@ -1352,7 +1352,7 @@ impl EntityStore {
         let idx = self.resolve_slot(hint, stable_id)?.index();
         let owner = self.cols.owners[idx];
         debug_assert!(
-            !crate::sim::touch_log::live_read_check_enabled()
+            !crate::sim::live_read_check_enabled()
                 || self.cols.entities[idx].as_ref().map(GameEntity::owner) == Some(owner),
             "the owner column disagrees with entity {stable_id}"
         );
@@ -1462,7 +1462,7 @@ impl EntityStore {
             return self.cols.slot_of.get(&stable_id).copied();
         }
         debug_assert!(
-            !crate::sim::touch_log::live_read_check_enabled()
+            !crate::sim::live_read_check_enabled()
                 || self.focus.1 == self.cols.slot_of.get(&stable_id).copied(),
             "the focused slot disagrees with the id index for entity {stable_id}"
         );
@@ -1539,7 +1539,7 @@ impl EntityStore {
         let slot = self.slot(stable_id)?;
         let category = self.cols.categories[slot];
         debug_assert!(
-            !crate::sim::touch_log::live_read_check_enabled()
+            !crate::sim::live_read_check_enabled()
                 || self.cols.entities[slot]
                     .as_ref()
                     .map(GameEntity::category)
@@ -3405,7 +3405,7 @@ impl EntityStore {
             .filter_map(move |((&id, &owner), entity)| {
                 let entity = entity.as_ref()?;
                 debug_assert!(
-                    !crate::sim::touch_log::live_read_check_enabled() || entity.owner() == owner,
+                    !crate::sim::live_read_check_enabled() || entity.owner() == owner,
                     "the owner column disagrees with entity {id}"
                 );
                 keep(id, owner).then_some(entity)
@@ -3502,7 +3502,7 @@ impl EntityStore {
             .filter(|&holder| self.contains(holder))
             .collect();
         debug_assert!(
-            !crate::sim::touch_log::live_read_check_enabled()
+            !crate::sim::live_read_check_enabled()
                 || self
                     .par_select(|_, entity| entity.held_anims().any(|held| held == anim))
                     .iter()
@@ -3553,7 +3553,7 @@ impl EntityStore {
             .get(&(owner, category))
             .map_or(&[][..], Vec::as_slice);
         debug_assert!(
-            !crate::sim::touch_log::live_read_check_enabled()
+            !crate::sim::live_read_check_enabled()
                 || ids.iter().copied().eq(self
                     .stored()
                     .filter(|(_, entity)| entity.owner() == owner && entity.category() == category)
@@ -3654,7 +3654,7 @@ impl EntityStore {
         );
         let airborne = &self.cols.airborne;
         debug_assert!(
-            !crate::sim::touch_log::live_read_check_enabled() || *airborne == self.walk_airborne(),
+            !crate::sim::live_read_check_enabled() || *airborne == self.walk_airborne(),
             "the airborne set disagrees with the entities"
         );
         crate::sim::occupancy::air_spatial_query_bucket_order(

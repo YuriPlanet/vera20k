@@ -648,7 +648,7 @@ fn spatial_threat_contributions(
         .filter_map(|(found, _)| found)
         .collect();
     debug_assert!(
-        !crate::sim::touch_log::live_read_check_enabled() || contributions == one_by_one(),
+        !crate::sim::live_read_check_enabled() || contributions == one_by_one(),
         "the side-by-side threat census differs from the walk one by one"
     );
     contributions

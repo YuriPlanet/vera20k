@@ -640,7 +640,7 @@ fn tick_animations_impl(
     };
     debug_assert!(
         tick_dying
-            || !crate::sim::touch_log::live_read_check_enabled()
+            || !crate::sim::live_read_check_enabled()
             || entities
                 .values_of_category(crate::map::entities::EntityCategory::Structure)
                 .all(|entity| entity.animation.is_none()),

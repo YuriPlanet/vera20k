@@ -3072,7 +3072,7 @@ pub(crate) fn fog_viewers(
         return read_fog_viewers(session, houses).into();
     };
     debug_assert!(
-        !crate::sim::touch_log::live_read_check_enabled()
+        !crate::sim::live_read_check_enabled()
             || *clients == *read_fog_viewers(session, houses),
         "the client maps changed during the object pass"
     );

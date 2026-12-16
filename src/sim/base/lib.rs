@@ -84,8 +84,7 @@ pub mod sim {
     #[path = "base/superweapon_view.rs"]
     pub mod superweapon_view;
     pub mod timer;
-    pub mod touch_log;
-    pub use touch_log::{Touched, live_read_check_enabled};
+    pub use crate::util::debug_checks::live_read_check_enabled;
     pub mod type_handle_table;
     pub mod warhead_anim;
 }

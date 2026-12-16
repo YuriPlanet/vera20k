@@ -32,7 +32,7 @@ fn fog_viewers_slice<'a>(
 ) -> ViewersSlice<'a> {
     if let Some(clients) = reveal_viewers.pass_clients_slice() {
         debug_assert!(
-            !crate::sim::touch_log::live_read_check_enabled()
+            !crate::sim::live_read_check_enabled()
                 || clients == &*fog_viewers(session, houses, reveal_viewers),
             "cached pass clients diverged"
         );
@@ -80,7 +80,7 @@ pub(crate) fn update_object_sight_with_context(
     let owned_config;
     let config = if let Some(cached) = reveal_viewers.pass_config(houses.len()) {
         debug_assert!(
-            !crate::sim::touch_log::live_read_check_enabled()
+            !crate::sim::live_read_check_enabled()
                 || *cached
                     == read_sight_reveal_config(
                         playfield_bounds,
@@ -546,7 +546,7 @@ pub fn release_object_sight_with_context(
     let owned_config;
     let config = if let Some(cached) = reveal_viewers.pass_config(houses.len()) {
         debug_assert!(
-            !crate::sim::touch_log::live_read_check_enabled()
+            !crate::sim::live_read_check_enabled()
                 || *cached
                     == read_sight_reveal_config(
                         playfield_bounds,
@@ -1571,7 +1571,7 @@ pub(crate) fn refresh_object_sight(
     let owned_config;
     let config = if let Some(cached) = reveal_viewers.pass_config(houses.len()) {
         debug_assert!(
-            !crate::sim::touch_log::live_read_check_enabled()
+            !crate::sim::live_read_check_enabled()
                 || *cached
                     == read_sight_reveal_config(
                         playfield_bounds,
@@ -1643,7 +1643,7 @@ pub(crate) fn refresh_object_sight(
     // size and playfield and each House's construction make them, and
     // no release callback writes those (VERA-only; debug builds check).
     debug_assert!(
-        !crate::sim::touch_log::live_read_check_enabled()
+        !crate::sim::live_read_check_enabled()
             || *config
                 == read_sight_reveal_config(
                     playfield_bounds,

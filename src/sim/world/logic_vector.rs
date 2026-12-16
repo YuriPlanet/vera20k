@@ -187,7 +187,7 @@ impl LogicVector {
     pub(crate) fn remove_first(&mut self, id: u64) -> bool {
         let Some(first) = self.slots.first.remove(&id) else {
             debug_assert!(
-                !crate::sim::touch_log::live_read_check_enabled()
+                !crate::sim::live_read_check_enabled()
                     || !self.iter().any(|live| live == id),
                 "the Logic slot index misses {id}, which the order holds"
             );
@@ -199,7 +199,7 @@ impl LogicVector {
             .binary_search(&first.number)
             .expect("an id's first slot is stored");
         debug_assert!(
-            !crate::sim::touch_log::live_read_check_enabled()
+            !crate::sim::live_read_check_enabled()
                 || self
                     .order
                     .iter()

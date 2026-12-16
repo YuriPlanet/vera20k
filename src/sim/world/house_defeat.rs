@@ -1822,7 +1822,7 @@ pub(crate) fn civilian_side_house_in_pass(
     let memo = &*civilian_house_memo;
     if let Some((_, house)) = memo.answer.filter(|&(walked, _)| walked == key) {
         debug_assert!(
-            !crate::sim::touch_log::live_read_check_enabled()
+            !crate::sim::live_read_check_enabled()
                 || house == civilian_side_house(interner, houses, rules),
             "the remembered Civilian-side house is current"
         );

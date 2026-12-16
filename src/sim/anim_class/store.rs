@@ -298,7 +298,7 @@ impl AnimStore {
             .get(&owner)
             .is_some_and(|&count| count > own);
         debug_assert!(
-            !crate::sim::touch_log::live_read_check_enabled()
+            !crate::sim::live_read_check_enabled()
                 || another
                     == self
                         .anims
