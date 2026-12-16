@@ -16,6 +16,7 @@ use crate::sim::mission::{MissionCom, MissionType};
 use crate::sim::movement::FacingClass;
 use crate::sim::stage::StageClass;
 
+use super::components::HotComponents;
 use super::hot_status::HotStatus;
 use super::{EntityStore, EntryMut};
 
@@ -222,11 +223,7 @@ impl EntityStore {
         &mut self,
         stable_id: u64,
     ) -> Option<(&mut GameEntity, &mut MissionCom)> {
-        let slot = self.slot(stable_id)?;
-        self.note_hand_out(stable_id, slot);
-        self.wake_slot(slot);
-        let entity = self.cols.entities[slot].as_mut()?;
-        Some((entity, self.cols.hot.mission_mut(slot)))
+        self.actor_with(stable_id, HotComponents::mission_mut)
     }
 
     /// Borrow `stable_id`'s cold `GameEntity` alongside its dense [`Health`]
@@ -236,11 +233,7 @@ impl EntityStore {
         &mut self,
         stable_id: u64,
     ) -> Option<(&mut GameEntity, &mut Health)> {
-        let slot = self.slot(stable_id)?;
-        self.note_hand_out(stable_id, slot);
-        self.wake_slot(slot);
-        let entity = self.cols.entities[slot].as_mut()?;
-        Some((entity, self.cols.hot.health_mut(slot)))
+        self.actor_with(stable_id, HotComponents::health_mut)
     }
 
     /// Borrow both the cold `GameEntity` and its packed [`HotStatus`] column
@@ -250,11 +243,7 @@ impl EntityStore {
         &mut self,
         stable_id: u64,
     ) -> Option<(&mut GameEntity, &mut HotStatus)> {
-        let slot = self.slot(stable_id)?;
-        self.note_hand_out(stable_id, slot);
-        self.wake_slot(slot);
-        let entity = self.cols.entities[slot].as_mut()?;
-        Some((entity, self.cols.hot.status_mut(slot)))
+        self.actor_with(stable_id, HotComponents::status_mut)
     }
 
     /// Conditional dual entity + [`HotStatus`] hand-out: entities `admit`
@@ -271,8 +260,7 @@ impl EntityStore {
         if !admit(entity, status) {
             return None;
         }
-        self.note_hand_out(stable_id, slot);
-        self.wake_slot(slot);
+        self.prepare_actor_edit(stable_id, slot);
         let entity = self.cols.entities[slot].as_mut()?;
         Some((entity, self.cols.hot.status_mut(slot)))
     }
@@ -281,11 +269,7 @@ impl EntityStore {
     /// view over its hot SoA columns in a single lookup.
     #[inline]
     pub(crate) fn hot_slot_mut(&mut self, stable_id: u64) -> Option<(&mut GameEntity, HotMut<'_>)> {
-        let slot = self.slot(stable_id)?;
-        self.note_hand_out(stable_id, slot);
-        self.wake_slot(slot);
-        let entity = self.cols.entities[slot].as_mut()?;
-        Some((entity, self.cols.hot.hot_mut(slot)))
+        self.actor_with(stable_id, HotComponents::hot_mut)
     }
 
     /// Begin an Ares building chronoshift: sets both the shared warp-out flag
@@ -306,24 +290,6 @@ impl EntityStore {
             status.exit_warp_out();
             entity.end_ares_chronoshift_flag();
         }
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    #[inline]
-    pub fn status_mut_for_test(&mut self, stable_id: u64) -> Option<&mut HotStatus> {
-        self.status_mut(stable_id)
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    #[inline]
-    pub fn health_mut_for_test(&mut self, stable_id: u64) -> Option<&mut Health> {
-        self.health_mut(stable_id)
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    #[inline]
-    pub fn mission_mut_for_test(&mut self, stable_id: u64) -> Option<&mut MissionCom> {
-        self.mission_mut(stable_id)
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -367,8 +333,7 @@ impl<'a> EntryMut<'a> {
     pub(in crate::sim) fn into_hot_mut(self) -> (&'a mut GameEntity, HotMut<'a>) {
         let id = self.id();
         let store = self.store;
-        store.note_hand_out(id, self.slot);
-        store.wake_slot(self.slot);
+        store.prepare_actor_edit(id, self.slot);
         let entity = store.cols.entities[self.slot]
             .as_mut()
             .expect("the walk visits filled slots only");

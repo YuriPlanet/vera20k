@@ -24,6 +24,7 @@ use crate::sim::world::{MoveSoundState, MoverFacts, PassiveScan, TurretRotateLat
 
 use super::hot_status::HotStatus;
 use super::mut_views::{HotMut, MovementHotMut};
+use super::{EntitySlot, EntityStore};
 
 /// All the components at one slot, used to construct or restore an actor.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -159,77 +160,12 @@ impl HotRow {
         }
     }
 
-    #[inline]
-    pub const fn body_frame_counter(self) -> BodyFrameCounter {
-        self.aux.body_frame_counter
-    }
-
-    #[inline]
-    pub const fn unit_firing_counter(self) -> UnitFiringCounter {
-        self.aux.unit_firing_counter
-    }
-
-    #[inline]
-    pub const fn unit_death_counter(self) -> UnitDeathCounter {
-        self.events.unit_death_counter
-    }
-
-    #[inline]
-    pub const fn estimated_health(self) -> EstimatedHealth {
-        self.core.estimated_health
-    }
-
-    #[inline]
-    pub(crate) const fn turret_rotation_latch(self) -> TurretRotationLatch {
-        self.core.turret_rotation_latch
-    }
-
-    #[inline]
-    pub const fn last_fire_frame(self) -> LastFireFrame {
-        self.events.last_fire_frame
-    }
-
-    #[inline]
-    pub(crate) const fn turret_rotate_latch(self) -> TurretRotateLatch {
-        self.events.turret_rotate_latch
-    }
-
-    #[inline]
-    pub const fn airstrike_tint(self) -> AirstrikeTintState {
-        self.events.airstrike_tint
-    }
-
-    #[inline]
-    pub(crate) const fn mover_facts(self) -> MoverFacts {
-        self.core.mover_facts
-    }
-
-    #[inline]
-    pub const fn move_sound(self) -> MoveSoundState {
-        self.aux.move_sound
-    }
-
-    #[inline]
-    pub const fn passive_scan(self) -> PassiveScan {
-        self.aux.passive_scan
-    }
-
     /// Re-arm the passive-scan timer a constructor installed, for Phobos'
     /// `[General]`/TechnoType `DistributeTargetingFrame=` first-scan spread
     /// (`TechnoClass_Init` `0x006F42F7`).
     #[inline]
     pub(in crate::sim) fn arm_passive_scan_timer(&mut self, start: u32, duration: u32) {
         self.aux.passive_scan.arm_timer(start, duration);
-    }
-
-    #[inline]
-    pub(crate) const fn produce_cash(self) -> ProduceCash {
-        self.events.produce_cash
-    }
-
-    #[inline]
-    pub const fn turret_anim_frame(self) -> TurretAnimCounter {
-        self.aux.turret_anim_frame
     }
 
     #[inline]
@@ -253,26 +189,6 @@ impl HotRow {
     }
 
     #[inline]
-    pub const fn flashing(self) -> Flashing {
-        self.aux.flashing
-    }
-
-    #[inline]
-    pub const fn stage(self) -> StageClass {
-        self.aux.stage
-    }
-
-    #[inline]
-    pub const fn rearm_timer(self) -> RearmTimer {
-        self.core.rearm_timer
-    }
-
-    #[inline]
-    pub const fn body_facing(self) -> FacingClass {
-        self.core.body_facing
-    }
-
-    #[inline]
     pub fn body_facing_current(self, frame: u32) -> u16 {
         self.core.body_facing.current(frame)
     }
@@ -285,21 +201,6 @@ impl HotRow {
     #[inline]
     pub fn body_facing_byte(self, frame: u32) -> u8 {
         (self.core.body_facing.current(frame) >> 8) as u8
-    }
-
-    #[inline]
-    pub const fn attack_target(self) -> TarCom {
-        self.core.attack_target
-    }
-
-    #[inline]
-    pub const fn status(self) -> HotStatus {
-        self.core.status
-    }
-
-    #[inline]
-    pub const fn health(self) -> Health {
-        self.core.health
     }
 
     #[inline]
@@ -616,123 +517,6 @@ impl HotComponents {
     }
 
     #[inline]
-    pub(super) fn body_frame_counter(&self, slot: usize) -> BodyFrameCounter {
-        self.aux[slot].body_frame_counter
-    }
-    #[inline]
-    pub(super) fn body_frame_counter_mut(&mut self, slot: usize) -> &mut BodyFrameCounter {
-        &mut self.aux[slot].body_frame_counter
-    }
-
-    #[inline]
-    pub(super) fn unit_firing_counter(&self, slot: usize) -> UnitFiringCounter {
-        self.aux[slot].unit_firing_counter
-    }
-    #[inline]
-    pub(super) fn unit_firing_counter_mut(&mut self, slot: usize) -> &mut UnitFiringCounter {
-        &mut self.aux[slot].unit_firing_counter
-    }
-
-    #[inline]
-    pub(super) fn unit_death_counter(&self, slot: usize) -> UnitDeathCounter {
-        self.events[slot].unit_death_counter
-    }
-    #[inline]
-    pub(super) fn unit_death_counter_mut(&mut self, slot: usize) -> &mut UnitDeathCounter {
-        &mut self.events[slot].unit_death_counter
-    }
-
-    #[inline]
-    pub(super) fn estimated_health(&self, slot: usize) -> EstimatedHealth {
-        self.core[slot].estimated_health
-    }
-    #[inline]
-    pub(super) fn estimated_health_mut(&mut self, slot: usize) -> &mut EstimatedHealth {
-        &mut self.core[slot].estimated_health
-    }
-
-    #[inline]
-    pub(super) fn turret_rotation_latch(&self, slot: usize) -> TurretRotationLatch {
-        self.core[slot].turret_rotation_latch
-    }
-    #[inline]
-    pub(super) fn turret_rotation_latch_mut(&mut self, slot: usize) -> &mut TurretRotationLatch {
-        &mut self.core[slot].turret_rotation_latch
-    }
-
-    #[inline]
-    pub(super) fn last_fire_frame(&self, slot: usize) -> LastFireFrame {
-        self.events[slot].last_fire_frame
-    }
-    #[inline]
-    pub(super) fn last_fire_frame_mut(&mut self, slot: usize) -> &mut LastFireFrame {
-        &mut self.events[slot].last_fire_frame
-    }
-
-    #[inline]
-    pub(super) fn turret_rotate_latch(&self, slot: usize) -> TurretRotateLatch {
-        self.events[slot].turret_rotate_latch
-    }
-    #[inline]
-    pub(super) fn turret_rotate_latch_mut(&mut self, slot: usize) -> &mut TurretRotateLatch {
-        &mut self.events[slot].turret_rotate_latch
-    }
-
-    #[inline]
-    pub(super) fn airstrike_tint(&self, slot: usize) -> AirstrikeTintState {
-        self.events[slot].airstrike_tint
-    }
-    #[inline]
-    pub(super) fn airstrike_tint_mut(&mut self, slot: usize) -> &mut AirstrikeTintState {
-        &mut self.events[slot].airstrike_tint
-    }
-
-    #[inline]
-    pub(super) fn mover_facts(&self, slot: usize) -> MoverFacts {
-        self.core[slot].mover_facts
-    }
-    #[inline]
-    pub(super) fn mover_facts_mut(&mut self, slot: usize) -> &mut MoverFacts {
-        &mut self.core[slot].mover_facts
-    }
-
-    #[inline]
-    pub(super) fn move_sound(&self, slot: usize) -> MoveSoundState {
-        self.aux[slot].move_sound
-    }
-    #[inline]
-    pub(super) fn move_sound_mut(&mut self, slot: usize) -> &mut MoveSoundState {
-        &mut self.aux[slot].move_sound
-    }
-
-    #[inline]
-    pub(super) fn passive_scan(&self, slot: usize) -> PassiveScan {
-        self.aux[slot].passive_scan
-    }
-    #[inline]
-    pub(super) fn passive_scan_mut(&mut self, slot: usize) -> &mut PassiveScan {
-        &mut self.aux[slot].passive_scan
-    }
-
-    #[inline]
-    pub(super) fn produce_cash(&self, slot: usize) -> ProduceCash {
-        self.events[slot].produce_cash
-    }
-    #[inline]
-    pub(super) fn produce_cash_mut(&mut self, slot: usize) -> &mut ProduceCash {
-        &mut self.events[slot].produce_cash
-    }
-
-    #[inline]
-    pub(super) fn turret_anim_frame(&self, slot: usize) -> TurretAnimCounter {
-        self.aux[slot].turret_anim_frame
-    }
-    #[inline]
-    pub(super) fn turret_anim_frame_mut(&mut self, slot: usize) -> &mut TurretAnimCounter {
-        &mut self.aux[slot].turret_anim_frame
-    }
-
-    #[inline]
     pub(super) fn cached_spatial_threat(&self, slot: usize) -> SpatialThreat {
         self.events[slot].cached_spatial_threat
     }
@@ -764,52 +548,8 @@ impl HotComponents {
     }
 
     #[inline]
-    pub(super) fn flashing(&self, slot: usize) -> Flashing {
-        self.aux[slot].flashing
-    }
-    #[inline]
-    pub(super) fn flashing_mut(&mut self, slot: usize) -> &mut Flashing {
-        &mut self.aux[slot].flashing
-    }
-
-    #[inline]
-    pub(super) fn stage(&self, slot: usize) -> StageClass {
-        self.aux[slot].stage
-    }
-    #[inline]
-    pub(super) fn stage_mut(&mut self, slot: usize) -> &mut StageClass {
-        &mut self.aux[slot].stage
-    }
-
-    #[inline]
-    pub(super) fn rearm_timer(&self, slot: usize) -> RearmTimer {
-        self.core[slot].rearm_timer
-    }
-    #[inline]
-    pub(super) fn rearm_timer_mut(&mut self, slot: usize) -> &mut RearmTimer {
-        &mut self.core[slot].rearm_timer
-    }
-
-    #[inline]
-    pub(super) fn body_facing(&self, slot: usize) -> FacingClass {
-        self.core[slot].body_facing
-    }
-    #[inline]
     pub(super) fn body_facing_ref(&self, slot: usize) -> &FacingClass {
         &self.core[slot].body_facing
-    }
-    #[inline]
-    pub(super) fn body_facing_mut(&mut self, slot: usize) -> &mut FacingClass {
-        &mut self.core[slot].body_facing
-    }
-
-    #[inline]
-    pub(super) fn attack_target(&self, slot: usize) -> TarCom {
-        self.core[slot].attack_target
-    }
-    #[inline]
-    pub(super) fn attack_target_mut(&mut self, slot: usize) -> &mut TarCom {
-        &mut self.core[slot].attack_target
     }
     #[inline]
     pub(super) fn attack_target_and_passive_scan_mut(
@@ -820,24 +560,6 @@ impl HotComponents {
             &mut self.core[slot].attack_target,
             &mut self.aux[slot].passive_scan,
         )
-    }
-
-    #[inline]
-    pub(super) fn status(&self, slot: usize) -> HotStatus {
-        self.core[slot].status
-    }
-    #[inline]
-    pub(super) fn status_mut(&mut self, slot: usize) -> &mut HotStatus {
-        &mut self.core[slot].status
-    }
-
-    #[inline]
-    pub(super) fn health(&self, slot: usize) -> Health {
-        self.core[slot].health
-    }
-    #[inline]
-    pub(super) fn health_mut(&mut self, slot: usize) -> &mut Health {
-        &mut self.core[slot].health
     }
 
     #[inline]
@@ -871,3 +593,66 @@ impl HotComponents {
         MovementHotMut::from_parts(&mut core.status, &mut core.body_facing)
     }
 }
+
+// Keep each field's storage path in one place. A snapshot, an ID lookup
+// and a slot lookup expose the same value. Only this store can borrow
+// the field mutably. Its edit methods decide which readers to invalidate.
+macro_rules! component {
+    ($vis:vis $group:ident.$field:ident: $ty:ty, $write:ident $(, $at:ident)?) => {
+        impl HotRow {
+            #[inline]
+            $vis const fn $field(self) -> $ty {
+                self.$group.$field
+            }
+        }
+
+        impl HotComponents {
+            #[inline]
+            pub(super) fn $field(&self, slot: usize) -> $ty {
+                self.$group[slot].$field
+            }
+
+            #[inline]
+            pub(super) fn $write(&mut self, slot: usize) -> &mut $ty {
+                &mut self.$group[slot].$field
+            }
+        }
+
+        impl EntityStore {
+            #[inline]
+            $vis fn $field(&self, stable_id: u64) -> Option<$ty> {
+                self.read_col_of(stable_id, HotComponents::$field)
+            }
+
+            $(
+                #[inline]
+                pub(crate) fn $at(&self, slot: EntitySlot) -> $ty {
+                    self.read_col_at(slot, HotComponents::$field)
+                }
+            )?
+        }
+    };
+}
+
+component!(pub core.status: HotStatus, status_mut, status_at);
+component!(pub core.health: Health, health_mut, health_at);
+component!(pub core.body_facing: FacingClass, body_facing_mut, body_facing_at);
+component!(pub core.attack_target: TarCom, attack_target_mut, attack_target_at);
+component!(pub core.rearm_timer: RearmTimer, rearm_timer_mut, rearm_timer_at);
+component!(pub(crate) core.mover_facts: MoverFacts, mover_facts_mut, mover_facts_at);
+component!(pub core.estimated_health: EstimatedHealth, estimated_health_mut, estimated_health_at);
+component!(pub(crate) core.turret_rotation_latch: TurretRotationLatch, turret_rotation_latch_mut, turret_rotation_latch_at);
+
+component!(pub aux.stage: StageClass, stage_mut, stage_at);
+component!(pub aux.passive_scan: PassiveScan, passive_scan_mut, passive_scan_at);
+component!(pub aux.move_sound: MoveSoundState, move_sound_mut, move_sound_at);
+component!(pub aux.flashing: Flashing, flashing_mut, flashing_at);
+component!(pub aux.body_frame_counter: BodyFrameCounter, body_frame_counter_mut, body_frame_counter_at);
+component!(pub aux.unit_firing_counter: UnitFiringCounter, unit_firing_counter_mut, unit_firing_counter_at);
+component!(pub aux.turret_anim_frame: TurretAnimCounter, turret_anim_frame_mut);
+
+component!(pub(crate) events.produce_cash: ProduceCash, produce_cash_mut);
+component!(pub events.airstrike_tint: AirstrikeTintState, airstrike_tint_mut, airstrike_tint_at);
+component!(pub events.unit_death_counter: UnitDeathCounter, unit_death_counter_mut, unit_death_counter_at);
+component!(pub events.last_fire_frame: LastFireFrame, last_fire_frame_mut, last_fire_frame_at);
+component!(pub(crate) events.turret_rotate_latch: TurretRotateLatch, turret_rotate_latch_mut, turret_rotate_latch_at);

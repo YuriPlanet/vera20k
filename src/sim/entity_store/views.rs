@@ -89,30 +89,6 @@ impl EntityStore {
         )
     }
 
-    /// Packed [`HotStatus`] for `stable_id` without touching its cold record.
-    #[inline]
-    pub fn status(&self, stable_id: u64) -> Option<HotStatus> {
-        self.read_col_of(stable_id, HotComponents::status)
-    }
-
-    /// Packed [`HotStatus`] at a live [`EntitySlot`] without hashing `stable_id`.
-    #[inline]
-    pub(crate) fn status_at(&self, slot: EntitySlot) -> HotStatus {
-        self.read_col_at(slot, HotComponents::status)
-    }
-
-    /// Dense [`Health`] for `stable_id` without touching its cold record.
-    #[inline]
-    pub fn health(&self, stable_id: u64) -> Option<Health> {
-        self.read_col_of(stable_id, HotComponents::health)
-    }
-
-    /// Dense [`Health`] at a live [`EntitySlot`] without hashing `stable_id`.
-    #[inline]
-    pub(crate) fn health_at(&self, slot: EntitySlot) -> Health {
-        self.read_col_at(slot, HotComponents::health)
-    }
-
     /// Whether `stable_id` is stored with positive health (`health > 0`),
     /// without touching its cold record.
     #[inline]

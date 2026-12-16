@@ -1300,3 +1300,30 @@ fn animation_survives_replacement_holes_compaction_and_restore() {
         assert!(copy.hot_of(41).unwrap().animation().is_none());
     }
 }
+
+#[test]
+fn conditional_clock_edits_look_up_once_and_leave_refused_rows_asleep() {
+    let mut store = store_of([1, 2]);
+    for id in [1, 2] {
+        store.sleep_until(id, 50, 0);
+    }
+    store.begin_pass();
+    store.take_touched(TouchReader::BlockerPlane);
+    store.take_touched(TouchReader::ExpiryListeners);
+    let count = store.lookups_for_test().0;
+    assert!(store.airstrike_tint_mut_if(1, |_| false).is_none());
+    assert!(store.unit_firing_counter_mut_if(2, |_| true).is_some());
+    assert_eq!(store.lookups_for_test().0 - count, 2);
+    assert_eq!(store.sleeping_count(), 1);
+    assert!(!store.written_this_pass(1));
+    assert!(store.written_this_pass(2));
+    for reader in [TouchReader::BlockerPlane, TouchReader::ExpiryListeners] {
+        assert_eq!(store.take_touched(reader), Touched::Ids(vec![]));
+    }
+
+    assert!(store.get_mut_with_health(1).is_some());
+    assert_eq!(store.sleeping_count(), 0);
+    for reader in [TouchReader::BlockerPlane, TouchReader::ExpiryListeners] {
+        assert_eq!(store.take_touched(reader), Touched::Ids(vec![1]));
+    }
+}

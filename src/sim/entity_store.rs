@@ -365,6 +365,54 @@ impl<'a> LiveSlot<'a> {
 }
 
 impl EntityStore {
+    /// Handing out a whole actor can change positions and stored IDs.
+    /// Keep the wake and both invalidations together, including for paired
+    /// borrows and for a walk that already knows the row.
+    #[inline]
+    fn prepare_actor_edit(&mut self, id: u64, slot: usize) {
+        self.note_hand_out(id, slot);
+        self.wake_slot(slot);
+    }
+
+    #[inline]
+    fn actor_with<'a, T>(
+        &'a mut self,
+        id: u64,
+        column: impl FnOnce(&'a mut HotComponents, usize) -> T,
+    ) -> Option<(&'a mut GameEntity, T)> {
+        let slot = self.slot(id)?;
+        self.prepare_actor_edit(id, slot);
+        let actor = self.cols.entities[slot].as_mut()?;
+        Some((actor, column(&mut self.cols.hot, slot)))
+    }
+
+    /// Timers and other local state can wake an actor but cannot change
+    /// its footprint or its references to other objects.
+    #[inline]
+    fn local_component<T: Copy>(
+        &mut self,
+        id: u64,
+        column: fn(&mut HotComponents, usize) -> &mut T,
+    ) -> Option<&mut T> {
+        self.local_component_if(id, column, |_| true)
+    }
+
+    #[inline]
+    fn local_component_if<T: Copy>(
+        &mut self,
+        id: u64,
+        column: fn(&mut HotComponents, usize) -> &mut T,
+        admit: impl FnOnce(T) -> bool,
+    ) -> Option<&mut T> {
+        let slot = self.slot(id)?;
+        let item = column(&mut self.cols.hot, slot);
+        if !admit(*item) {
+            return None;
+        }
+        self.cols.sleep[slot].wake(self.pass);
+        Some(item)
+    }
+
     /// Take `reader`'s touch log, leaving it empty.
     pub(crate) fn take_touched(&mut self, reader: TouchReader) -> Touched {
         self.touched.take(reader as usize)
@@ -1022,8 +1070,7 @@ impl EntityStore {
         }
         let idx = slot.index();
         let stable_id = self.cols.slots.ids()[idx];
-        self.note_hand_out(stable_id, idx);
-        self.wake_slot(idx);
+        self.prepare_actor_edit(stable_id, idx);
         self.cols.entities[idx].as_mut()
     }
 
@@ -1184,78 +1231,11 @@ impl EntityStore {
         Some(from_cols(&self.cols.hot, slot))
     }
 
-    /// Single-column `BodyFrameCounter` read at `slot` without loading the
-    /// other hot SoA columns.
-    #[inline]
-    pub(crate) fn body_frame_counter_at(&self, slot: EntitySlot) -> BodyFrameCounter {
-        self.read_col_at(slot, HotComponents::body_frame_counter)
-    }
-
-    /// Single-column `UnitFiringCounter` read at `slot`.
-    #[inline]
-    pub(crate) fn unit_firing_counter_at(&self, slot: EntitySlot) -> UnitFiringCounter {
-        self.read_col_at(slot, HotComponents::unit_firing_counter)
-    }
-
-    /// Single-column `UnitDeathCounter` read at `slot`.
-    #[inline]
-    pub(crate) fn unit_death_counter_at(&self, slot: EntitySlot) -> UnitDeathCounter {
-        self.read_col_at(slot, HotComponents::unit_death_counter)
-    }
-
-    /// Single-column `EstimatedHealth` read at `slot`.
-    #[inline]
-    pub(crate) fn estimated_health_at(&self, slot: EntitySlot) -> EstimatedHealth {
-        self.read_col_at(slot, HotComponents::estimated_health)
-    }
-
-    /// Single-column `TurretRotationLatch` read at `slot`.
-    #[inline]
-    pub(crate) fn turret_rotation_latch_at(&self, slot: EntitySlot) -> TurretRotationLatch {
-        self.read_col_at(slot, HotComponents::turret_rotation_latch)
-    }
-
-    /// Single-column `LastFireFrame` read at `slot`.
-    #[inline]
-    pub(crate) fn last_fire_frame_at(&self, slot: EntitySlot) -> LastFireFrame {
-        self.read_col_at(slot, HotComponents::last_fire_frame)
-    }
-
     /// Single-column `TurretAnimCounter` read at `slot`.
     #[cfg(test)]
     #[inline]
     pub(crate) fn turret_anim_frame_at(&self, slot: EntitySlot) -> TurretAnimCounter {
         self.read_col_at(slot, HotComponents::turret_anim_frame)
-    }
-
-    /// Single-column `TurretRotateLatch` read at `slot`.
-    #[inline]
-    pub(crate) fn turret_rotate_latch_at(&self, slot: EntitySlot) -> TurretRotateLatch {
-        self.read_col_at(slot, HotComponents::turret_rotate_latch)
-    }
-
-    /// Single-column `AirstrikeTintState` read at `slot`.
-    #[inline]
-    pub(crate) fn airstrike_tint_at(&self, slot: EntitySlot) -> AirstrikeTintState {
-        self.read_col_at(slot, HotComponents::airstrike_tint)
-    }
-
-    /// Single-column `MoverFacts` read at `slot`.
-    #[inline]
-    pub(crate) fn mover_facts_at(&self, slot: EntitySlot) -> MoverFacts {
-        self.read_col_at(slot, HotComponents::mover_facts)
-    }
-
-    /// Single-column `MoveSoundState` read at `slot`.
-    #[inline]
-    pub(crate) fn move_sound_at(&self, slot: EntitySlot) -> MoveSoundState {
-        self.read_col_at(slot, HotComponents::move_sound)
-    }
-
-    /// Single-column `PassiveScan` read at `slot`.
-    #[inline]
-    pub(crate) fn passive_scan_at(&self, slot: EntitySlot) -> PassiveScan {
-        self.read_col_at(slot, HotComponents::passive_scan)
     }
 
     /// Single-column `Foot+0x6B6` occupation enable read at `slot`.
@@ -1271,124 +1251,16 @@ impl EntityStore {
         self.read_col_at(slot, HotComponents::ion_blast_lift)
     }
 
-    /// Single-column `Techno+0xF0` flash countdown read at `slot`.
-    #[inline]
-    pub(crate) fn flashing_at(&self, slot: EntitySlot) -> Flashing {
-        self.read_col_at(slot, HotComponents::flashing)
-    }
-
-    /// Single-column `StageClass` (`Techno+0xF8..+0x110`) read at `slot`.
-    #[inline]
-    pub(crate) fn stage_at(&self, slot: EntitySlot) -> StageClass {
-        self.read_col_at(slot, HotComponents::stage)
-    }
-
-    /// Single-column `RearmTimer` read at `slot`.
-    #[inline]
-    pub(crate) fn rearm_timer_at(&self, slot: EntitySlot) -> RearmTimer {
-        self.read_col_at(slot, HotComponents::rearm_timer)
-    }
-
-    /// Single-column `FacingClass` body facing read at `slot`.
-    #[inline]
-    pub(crate) fn body_facing_at(&self, slot: EntitySlot) -> FacingClass {
-        self.read_col_at(slot, HotComponents::body_facing)
-    }
-
     /// Single-column body facing current 16-bit direction read at `slot`.
     #[inline]
     pub(crate) fn body_facing_current_at(&self, slot: EntitySlot, frame: u32) -> u16 {
         self.body_facing_at(slot).current(frame)
     }
 
-    /// Single-column `TarCom` read at `slot`.
-    #[inline]
-    pub(crate) fn attack_target_at(&self, slot: EntitySlot) -> TarCom {
-        self.read_col_at(slot, HotComponents::attack_target)
-    }
-
     /// Snapshot of `stable_id`'s hot per-frame SoA components.
     #[inline]
     pub fn hot_of(&self, stable_id: u64) -> Option<HotRow> {
         self.read_col_of(stable_id, HotComponents::row)
-    }
-
-    /// `stable_id`'s `BodyFrameCounter` (`FootClass+0x538`).
-    #[inline]
-    pub fn body_frame_counter(&self, stable_id: u64) -> Option<BodyFrameCounter> {
-        self.read_col_of(stable_id, HotComponents::body_frame_counter)
-    }
-
-    /// `stable_id`'s `UnitFiringCounter` (`UnitClass+0x6C0`).
-    #[inline]
-    pub fn unit_firing_counter(&self, stable_id: u64) -> Option<UnitFiringCounter> {
-        self.read_col_of(stable_id, HotComponents::unit_firing_counter)
-    }
-
-    /// `stable_id`'s `UnitDeathCounter` (`UnitClass+0x6D8`).
-    #[inline]
-    pub fn unit_death_counter(&self, stable_id: u64) -> Option<UnitDeathCounter> {
-        self.read_col_of(stable_id, HotComponents::unit_death_counter)
-    }
-
-    /// `stable_id`'s `EstimatedHealth` (`Object+0x70`).
-    #[inline]
-    pub fn estimated_health(&self, stable_id: u64) -> Option<EstimatedHealth> {
-        self.read_col_of(stable_id, HotComponents::estimated_health)
-    }
-
-    /// `stable_id`'s `TurretRotationLatch` (`UnitClass+0x6AF`).
-    #[inline]
-    pub(crate) fn turret_rotation_latch(&self, stable_id: u64) -> Option<TurretRotationLatch> {
-        self.read_col_of(stable_id, HotComponents::turret_rotation_latch)
-    }
-
-    /// `stable_id`'s `LastFireFrame` (`TechnoClass+0x120`).
-    #[inline]
-    pub fn last_fire_frame(&self, stable_id: u64) -> Option<LastFireFrame> {
-        self.read_col_of(stable_id, HotComponents::last_fire_frame)
-    }
-
-    /// `stable_id`'s `TurretRotateLatch` (`TechnoClass+0x49C`).
-    #[inline]
-    pub(crate) fn turret_rotate_latch(&self, stable_id: u64) -> Option<TurretRotateLatch> {
-        self.read_col_of(stable_id, HotComponents::turret_rotate_latch)
-    }
-
-    /// `stable_id`'s `AirstrikeTintState` (`Techno+0x1A8/+0x1B4/+0x1C0`).
-    #[inline]
-    pub fn airstrike_tint(&self, stable_id: u64) -> Option<AirstrikeTintState> {
-        self.read_col_of(stable_id, HotComponents::airstrike_tint)
-    }
-
-    /// `stable_id`'s `MoverFacts`.
-    #[inline]
-    pub(crate) fn mover_facts(&self, stable_id: u64) -> Option<MoverFacts> {
-        self.read_col_of(stable_id, HotComponents::mover_facts)
-    }
-
-    /// `stable_id`'s `MoveSoundState` (`Foot+0x53C/+0x540`).
-    #[inline]
-    pub fn move_sound(&self, stable_id: u64) -> Option<MoveSoundState> {
-        self.read_col_of(stable_id, HotComponents::move_sound)
-    }
-
-    /// `stable_id`'s `PassiveScan` (`Techno+0x180/+0x188/+0x4FC/+0x50C`).
-    #[inline]
-    pub fn passive_scan(&self, stable_id: u64) -> Option<PassiveScan> {
-        self.read_col_of(stable_id, HotComponents::passive_scan)
-    }
-
-    /// `stable_id`'s `ProduceCash` timer (`BuildingClass+0x6D0/+0x6D8`).
-    #[inline]
-    pub(crate) fn produce_cash(&self, stable_id: u64) -> Option<ProduceCash> {
-        self.read_col_of(stable_id, HotComponents::produce_cash)
-    }
-
-    /// `stable_id`'s `TurretAnimCounter` (`TechnoClass+0x148`).
-    #[inline]
-    pub fn turret_anim_frame(&self, stable_id: u64) -> Option<TurretAnimCounter> {
-        self.read_col_of(stable_id, HotComponents::turret_anim_frame)
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -1417,30 +1289,6 @@ impl EntityStore {
             .unwrap_or(0)
     }
 
-    /// `stable_id`'s `Techno+0xF0` flash countdown.
-    #[inline]
-    pub fn flashing(&self, stable_id: u64) -> Option<Flashing> {
-        self.read_col_of(stable_id, HotComponents::flashing)
-    }
-
-    /// `stable_id`'s native `StageClass` clock (`Techno+0xF8..+0x110`).
-    #[inline]
-    pub fn stage(&self, stable_id: u64) -> Option<StageClass> {
-        self.read_col_of(stable_id, HotComponents::stage)
-    }
-
-    /// `stable_id`'s weapon rearm countdown.
-    #[inline]
-    pub fn rearm_timer(&self, stable_id: u64) -> Option<RearmTimer> {
-        self.read_col_of(stable_id, HotComponents::rearm_timer)
-    }
-
-    /// `stable_id`'s primary body facing controller.
-    #[inline]
-    pub fn body_facing(&self, stable_id: u64) -> Option<FacingClass> {
-        self.read_col_of(stable_id, HotComponents::body_facing)
-    }
-
     /// `stable_id`'s body heading at `frame` (16-bit DirStruct).
     #[inline]
     pub fn body_facing_current(&self, stable_id: u64, frame: u32) -> Option<u16> {
@@ -1465,12 +1313,6 @@ impl EntityStore {
         Some(crate::util::direction_tables::round_facing16_to_8(
             self.body_facing(stable_id)?.current(frame),
         ))
-    }
-
-    /// `stable_id`'s attack target (`TarCom`).
-    #[inline]
-    pub fn attack_target(&self, stable_id: u64) -> Option<TarCom> {
-        self.read_col_of(stable_id, HotComponents::attack_target)
     }
 
     /// `stable_id`'s held attack target kind, if present and non-null.
@@ -1511,9 +1353,7 @@ impl EntityStore {
 
     #[inline]
     pub fn body_frame_counter_mut(&mut self, stable_id: u64) -> Option<&mut BodyFrameCounter> {
-        let slot = self.slot(stable_id)?;
-        self.wake_slot(slot);
-        Some(self.cols.hot.body_frame_counter_mut(slot))
+        self.local_component(stable_id, HotComponents::body_frame_counter_mut)
     }
 
     /// Advance the body animation once, resolving a stale hint by identity.
@@ -1543,9 +1383,7 @@ impl EntityStore {
         &mut self,
         stable_id: u64,
     ) -> Option<&mut UnitFiringCounter> {
-        let slot = self.slot(stable_id)?;
-        self.wake_slot(slot);
-        Some(self.cols.hot.unit_firing_counter_mut(slot))
+        self.local_component(stable_id, HotComponents::unit_firing_counter_mut)
     }
 
     #[inline]
@@ -1554,10 +1392,7 @@ impl EntityStore {
         stable_id: u64,
         admit: impl FnOnce(UnitFiringCounter) -> bool,
     ) -> Option<&mut UnitFiringCounter> {
-        if !admit(self.unit_firing_counter(stable_id)?) {
-            return None;
-        }
-        self.unit_firing_counter_mut(stable_id)
+        self.local_component_if(stable_id, HotComponents::unit_firing_counter_mut, admit)
     }
 
     #[inline]
@@ -1565,16 +1400,12 @@ impl EntityStore {
         &mut self,
         stable_id: u64,
     ) -> Option<&mut UnitDeathCounter> {
-        let slot = self.slot(stable_id)?;
-        self.wake_slot(slot);
-        Some(self.cols.hot.unit_death_counter_mut(slot))
+        self.local_component(stable_id, HotComponents::unit_death_counter_mut)
     }
 
     #[inline]
     pub(super) fn estimated_health_mut(&mut self, stable_id: u64) -> Option<&mut EstimatedHealth> {
-        let slot = self.slot(stable_id)?;
-        self.wake_slot(slot);
-        Some(self.cols.hot.estimated_health_mut(slot))
+        self.local_component(stable_id, HotComponents::estimated_health_mut)
     }
 
     /// Recover against the live health after resolving any stale slot.
@@ -1619,9 +1450,7 @@ impl EntityStore {
 
     #[inline]
     pub(super) fn last_fire_frame_mut(&mut self, stable_id: u64) -> Option<&mut LastFireFrame> {
-        let slot = self.slot(stable_id)?;
-        self.wake_slot(slot);
-        Some(self.cols.hot.last_fire_frame_mut(slot))
+        self.local_component(stable_id, HotComponents::last_fire_frame_mut)
     }
 
     #[inline]
@@ -1629,16 +1458,12 @@ impl EntityStore {
         &mut self,
         stable_id: u64,
     ) -> Option<&mut TurretRotateLatch> {
-        let slot = self.slot(stable_id)?;
-        self.wake_slot(slot);
-        Some(self.cols.hot.turret_rotate_latch_mut(slot))
+        self.local_component(stable_id, HotComponents::turret_rotate_latch_mut)
     }
 
     #[inline]
     pub(super) fn airstrike_tint_mut(&mut self, stable_id: u64) -> Option<&mut AirstrikeTintState> {
-        let slot = self.slot(stable_id)?;
-        self.wake_slot(slot);
-        Some(self.cols.hot.airstrike_tint_mut(slot))
+        self.local_component(stable_id, HotComponents::airstrike_tint_mut)
     }
 
     #[inline]
@@ -1647,10 +1472,7 @@ impl EntityStore {
         stable_id: u64,
         admit: impl FnOnce(AirstrikeTintState) -> bool,
     ) -> Option<&mut AirstrikeTintState> {
-        if !admit(self.airstrike_tint(stable_id)?) {
-            return None;
-        }
-        self.airstrike_tint_mut(stable_id)
+        self.local_component_if(stable_id, HotComponents::airstrike_tint_mut, admit)
     }
 
     #[inline]
@@ -1663,9 +1485,7 @@ impl EntityStore {
 
     #[inline]
     pub fn move_sound_mut(&mut self, stable_id: u64) -> Option<&mut MoveSoundState> {
-        let slot = self.slot(stable_id)?;
-        self.wake_slot(slot);
-        Some(self.cols.hot.move_sound_mut(slot))
+        self.local_component(stable_id, HotComponents::move_sound_mut)
     }
 
     /// A planned scan changes only its own timer and the pending retarget
@@ -1698,16 +1518,12 @@ impl EntityStore {
 
     #[inline]
     pub(super) fn passive_scan_mut(&mut self, stable_id: u64) -> Option<&mut PassiveScan> {
-        let slot = self.slot(stable_id)?;
-        self.wake_slot(slot);
-        Some(self.cols.hot.passive_scan_mut(slot))
+        self.local_component(stable_id, HotComponents::passive_scan_mut)
     }
 
     #[inline]
     pub(super) fn produce_cash_mut(&mut self, stable_id: u64) -> Option<&mut ProduceCash> {
-        let slot = self.slot(stable_id)?;
-        self.wake_slot(slot);
-        Some(self.cols.hot.produce_cash_mut(slot))
+        self.local_component(stable_id, HotComponents::produce_cash_mut)
     }
 
     #[inline]
@@ -1715,9 +1531,7 @@ impl EntityStore {
         &mut self,
         stable_id: u64,
     ) -> Option<&mut TurretAnimCounter> {
-        let slot = self.slot(stable_id)?;
-        self.wake_slot(slot);
-        Some(self.cols.hot.turret_anim_frame_mut(slot))
+        self.local_component(stable_id, HotComponents::turret_anim_frame_mut)
     }
 
     #[inline]
@@ -1725,9 +1539,7 @@ impl EntityStore {
         &mut self,
         stable_id: u64,
     ) -> Option<&mut SpatialThreat> {
-        let slot = self.slot(stable_id)?;
-        self.wake_slot(slot);
-        Some(self.cols.hot.cached_spatial_threat_mut(slot))
+        self.local_component(stable_id, HotComponents::cached_spatial_threat_mut)
     }
 
     /// Suspend `Foot+0x6B6` raw occupation writing while a mover carries `stable_id`.
@@ -1908,9 +1720,7 @@ impl EntityStore {
 
     #[inline]
     pub(super) fn rearm_timer_mut(&mut self, stable_id: u64) -> Option<&mut RearmTimer> {
-        let slot = self.slot(stable_id)?;
-        self.wake_slot(slot);
-        Some(self.cols.hot.rearm_timer_mut(slot))
+        self.local_component(stable_id, HotComponents::rearm_timer_mut)
     }
 
     /// Borrow both the entity and its `RearmTimer` column disjointly.
@@ -1919,11 +1729,7 @@ impl EntityStore {
         &mut self,
         stable_id: u64,
     ) -> Option<(&mut GameEntity, &mut RearmTimer)> {
-        let slot = self.slot(stable_id)?;
-        self.note_hand_out(stable_id, slot);
-        self.wake_slot(slot);
-        let entity = self.cols.entities[slot].as_mut()?;
-        Some((entity, self.cols.hot.rearm_timer_mut(slot)))
+        self.actor_with(stable_id, HotComponents::rearm_timer_mut)
     }
 
     #[inline]
@@ -1940,11 +1746,7 @@ impl EntityStore {
         &mut self,
         stable_id: u64,
     ) -> Option<(&mut GameEntity, &mut FacingClass)> {
-        let slot = self.slot(stable_id)?;
-        self.note_hand_out(stable_id, slot);
-        self.wake_slot(slot);
-        let entity = self.cols.entities[slot].as_mut()?;
-        Some((entity, self.cols.hot.body_facing_mut(slot)))
+        self.actor_with(stable_id, HotComponents::body_facing_mut)
     }
 
     /// Borrow both the entity and its `TarCom` column disjointly, noting the
@@ -1954,11 +1756,7 @@ impl EntityStore {
         &mut self,
         stable_id: u64,
     ) -> Option<(&mut GameEntity, &mut TarCom)> {
-        let slot = self.slot(stable_id)?;
-        self.note_hand_out(stable_id, slot);
-        self.wake_slot(slot);
-        let entity = self.cols.entities[slot].as_mut()?;
-        Some((entity, self.cols.hot.attack_target_mut(slot)))
+        self.actor_with(stable_id, HotComponents::attack_target_mut)
     }
 
     /// Borrow the entity, `TarCom`, and `PassiveScan` disjointly for target
@@ -1968,19 +1766,14 @@ impl EntityStore {
         &mut self,
         stable_id: u64,
     ) -> Option<(&mut GameEntity, &mut TarCom, &mut PassiveScan)> {
-        let slot = self.slot(stable_id)?;
-        self.note_hand_out(stable_id, slot);
-        self.wake_slot(slot);
-        let entity = self.cols.entities[slot].as_mut()?;
-        let (target, scan) = self.cols.hot.attack_target_and_passive_scan_mut(slot);
-        Some((entity, target, scan))
+        let (actor, (target, scan)) =
+            self.actor_with(stable_id, HotComponents::attack_target_and_passive_scan_mut)?;
+        Some((actor, target, scan))
     }
 
     #[inline]
     pub(super) fn flashing_mut(&mut self, stable_id: u64) -> Option<&mut Flashing> {
-        let slot = self.slot(stable_id)?;
-        self.wake_slot(slot);
-        Some(self.cols.hot.flashing_mut(slot))
+        self.local_component(stable_id, HotComponents::flashing_mut)
     }
 
     /// `TechnoClass::Flash @ 0x006F9DD0` for a building or aircraft: starts the
@@ -2000,11 +1793,7 @@ impl EntityStore {
         &mut self,
         stable_id: u64,
     ) -> Option<(&mut GameEntity, &mut Flashing)> {
-        let slot = self.slot(stable_id)?;
-        self.note_hand_out(stable_id, slot);
-        self.wake_slot(slot);
-        let entity = self.cols.entities[slot].as_mut()?;
-        Some((entity, self.cols.hot.flashing_mut(slot)))
+        self.actor_with(stable_id, HotComponents::flashing_mut)
     }
 
     /// Borrow both the entity and its `ProduceCash` column disjointly.
@@ -2013,11 +1802,7 @@ impl EntityStore {
         &mut self,
         stable_id: u64,
     ) -> Option<(&mut GameEntity, &mut ProduceCash)> {
-        let slot = self.slot(stable_id)?;
-        self.note_hand_out(stable_id, slot);
-        self.wake_slot(slot);
-        let entity = self.cols.entities[slot].as_mut()?;
-        Some((entity, self.cols.hot.produce_cash_mut(slot)))
+        self.actor_with(stable_id, HotComponents::produce_cash_mut)
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -2035,18 +1820,12 @@ impl EntityStore {
         &mut self,
         stable_id: u64,
     ) -> Option<(&mut GameEntity, &mut PassiveScan)> {
-        let slot = self.slot(stable_id)?;
-        self.note_hand_out(stable_id, slot);
-        self.wake_slot(slot);
-        let entity = self.cols.entities[slot].as_mut()?;
-        Some((entity, self.cols.hot.passive_scan_mut(slot)))
+        self.actor_with(stable_id, HotComponents::passive_scan_mut)
     }
 
     #[inline]
     pub(super) fn stage_mut(&mut self, stable_id: u64) -> Option<&mut StageClass> {
-        let slot = self.slot(stable_id)?;
-        self.wake_slot(slot);
-        Some(self.cols.hot.stage_mut(slot))
+        self.local_component(stable_id, HotComponents::stage_mut)
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -2063,11 +1842,7 @@ impl EntityStore {
         &mut self,
         stable_id: u64,
     ) -> Option<(&mut GameEntity, &mut StageClass)> {
-        let slot = self.slot(stable_id)?;
-        self.note_hand_out(stable_id, slot);
-        self.wake_slot(slot);
-        let entity = self.cols.entities[slot].as_mut()?;
-        Some((entity, self.cols.hot.stage_mut(slot)))
+        self.actor_with(stable_id, HotComponents::stage_mut)
     }
 
     /// Conditional dual entity + `StageClass` hand-out: entities `admit`
@@ -2084,8 +1859,7 @@ impl EntityStore {
         if !admit(entity, stage) {
             return None;
         }
-        self.note_hand_out(stable_id, slot);
-        self.wake_slot(slot);
+        self.prepare_actor_edit(stable_id, slot);
         let entity = self.cols.entities[slot].as_mut()?;
         Some((entity, self.cols.hot.stage_mut(slot)))
     }
@@ -2157,11 +1931,6 @@ impl EntityStore {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub fn stage_mut_for_test(&mut self, stable_id: u64) -> Option<&mut StageClass> {
-        self.stage_mut(stable_id)
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
     pub fn set_native_stage_value_for_test(&mut self, stable_id: u64, value: i32) {
         self.set_native_stage_value(stable_id, value);
     }
@@ -2195,69 +1964,6 @@ impl EntityStore {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub fn body_frame_counter_mut_for_test(
-        &mut self,
-        stable_id: u64,
-    ) -> Option<&mut BodyFrameCounter> {
-        self.body_frame_counter_mut(stable_id)
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn unit_firing_counter_mut_for_test(
-        &mut self,
-        stable_id: u64,
-    ) -> Option<&mut UnitFiringCounter> {
-        self.unit_firing_counter_mut(stable_id)
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn unit_death_counter_mut_for_test(
-        &mut self,
-        stable_id: u64,
-    ) -> Option<&mut UnitDeathCounter> {
-        self.unit_death_counter_mut(stable_id)
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn estimated_health_mut_for_test(
-        &mut self,
-        stable_id: u64,
-    ) -> Option<&mut EstimatedHealth> {
-        self.estimated_health_mut(stable_id)
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn last_fire_frame_mut_for_test(&mut self, stable_id: u64) -> Option<&mut LastFireFrame> {
-        self.last_fire_frame_mut(stable_id)
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn turret_anim_frame_mut_for_test(
-        &mut self,
-        stable_id: u64,
-    ) -> Option<&mut TurretAnimCounter> {
-        self.turret_anim_frame_mut(stable_id)
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn passive_scan_mut_for_test(&mut self, stable_id: u64) -> Option<&mut PassiveScan> {
-        self.passive_scan_mut(stable_id)
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn move_sound_mut_for_test(&mut self, stable_id: u64) -> Option<&mut MoveSoundState> {
-        self.move_sound_mut(stable_id)
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn airstrike_tint_mut_for_test(
-        &mut self,
-        stable_id: u64,
-    ) -> Option<&mut AirstrikeTintState> {
-        self.airstrike_tint_mut(stable_id)
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
     pub fn set_foot_occupation_enabled_for_test(&mut self, stable_id: u64, enabled: bool) {
         if enabled {
             self.resume_foot_occupation(stable_id);
@@ -2269,16 +1975,6 @@ impl EntityStore {
     #[cfg(any(test, feature = "test-support"))]
     pub fn lift_by_ion_blast_for_test(&mut self, stable_id: u64, pixels: i8) {
         self.lift_by_ion_blast(stable_id, pixels);
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn flashing_mut_for_test(&mut self, stable_id: u64) -> Option<&mut Flashing> {
-        self.flashing_mut(stable_id)
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn mover_facts_mut_for_test(&mut self, stable_id: u64) -> Option<&mut MoverFacts> {
-        self.mover_facts_mut(stable_id)
     }
 
     /// Install object `stable_id`'s `OmniCrushResistant=` fact; false when
@@ -2295,46 +1991,14 @@ impl EntityStore {
         &mut self,
         stable_id: u64,
     ) -> Option<&mut TurretRotationLatch> {
-        let slot = self.slot(stable_id)?;
-        self.wake_slot(slot);
-        Some(self.cols.hot.turret_rotation_latch_mut(slot))
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn turret_rotate_latch_mut_for_test(
-        &mut self,
-        stable_id: u64,
-    ) -> Option<&mut TurretRotateLatch> {
-        self.turret_rotate_latch_mut(stable_id)
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn cached_spatial_threat_mut_for_test(
-        &mut self,
-        stable_id: u64,
-    ) -> Option<&mut SpatialThreat> {
-        self.cached_spatial_threat_mut(stable_id)
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn rearm_timer_mut_for_test(&mut self, stable_id: u64) -> Option<&mut RearmTimer> {
-        self.rearm_timer_mut(stable_id)
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn body_facing_mut_for_test(&mut self, stable_id: u64) -> Option<&mut FacingClass> {
-        self.body_facing_mut(stable_id)
+        self.local_component(stable_id, HotComponents::turret_rotation_latch_mut)
     }
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn attack_target_mut_for_test(&mut self, stable_id: u64) -> Option<&mut TarCom> {
-        let slot = self.slot(stable_id)?;
-        self.note_hand_out(stable_id, slot);
-        self.wake_slot(slot);
-        if let Some(entity) = self.cols.entities[slot].as_mut() {
-            let _ = entity.note_names();
-        }
-        Some(self.cols.hot.attack_target_mut(slot))
+        let (entity, target) = self.get_mut_with_attack_target(stable_id)?;
+        let _ = entity.note_names();
+        Some(target)
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -2368,8 +2032,7 @@ impl EntityStore {
     /// the owning lifecycle instead so its indexes and registrations are updated.
     pub fn get_mut(&mut self, stable_id: u64) -> Option<&mut GameEntity> {
         let slot = self.slot(stable_id)?;
-        self.note_hand_out(stable_id, slot);
-        self.wake_slot(slot);
+        self.prepare_actor_edit(stable_id, slot);
         self.cols.entities[slot].as_mut()
     }
 
@@ -2397,8 +2060,7 @@ impl EntityStore {
         if !admit(self.cols.entities[slot].as_ref()?) {
             return None;
         }
-        self.note_hand_out(stable_id, slot);
-        self.wake_slot(slot);
+        self.prepare_actor_edit(stable_id, slot);
         self.cols.entities[slot].as_mut()
     }
 
@@ -3046,8 +2708,7 @@ impl<'a> EntryMut<'a> {
     pub(super) fn into_mut(self) -> &'a mut GameEntity {
         let id = self.id();
         let store = self.store;
-        store.note_hand_out(id, self.slot);
-        store.wake_slot(self.slot);
+        store.prepare_actor_edit(id, self.slot);
         store.cols.entities[self.slot]
             .as_mut()
             .expect("the walk visits filled slots only")
@@ -3099,6 +2760,37 @@ impl Default for EntityStore {
     fn default() -> Self {
         Self::new()
     }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+macro_rules! fixture_access {
+    ($vis:vis $test:ident, $edit:ident, $ty:ty) => {
+        $vis fn $test(&mut self, stable_id: u64) -> Option<&mut $ty> {
+            self.$edit(stable_id)
+        }
+    };
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl EntityStore {
+    fixture_access!(pub stage_mut_for_test, stage_mut, StageClass);
+    fixture_access!(pub body_frame_counter_mut_for_test, body_frame_counter_mut, BodyFrameCounter);
+    fixture_access!(pub unit_firing_counter_mut_for_test, unit_firing_counter_mut, UnitFiringCounter);
+    fixture_access!(pub unit_death_counter_mut_for_test, unit_death_counter_mut, UnitDeathCounter);
+    fixture_access!(pub estimated_health_mut_for_test, estimated_health_mut, EstimatedHealth);
+    fixture_access!(pub last_fire_frame_mut_for_test, last_fire_frame_mut, LastFireFrame);
+    fixture_access!(pub turret_anim_frame_mut_for_test, turret_anim_frame_mut, TurretAnimCounter);
+    fixture_access!(pub passive_scan_mut_for_test, passive_scan_mut, PassiveScan);
+    fixture_access!(pub move_sound_mut_for_test, move_sound_mut, MoveSoundState);
+    fixture_access!(pub flashing_mut_for_test, flashing_mut, Flashing);
+    fixture_access!(pub(crate) mover_facts_mut_for_test, mover_facts_mut, MoverFacts);
+    fixture_access!(pub(crate) turret_rotate_latch_mut_for_test, turret_rotate_latch_mut, TurretRotateLatch);
+    fixture_access!(pub(crate) cached_spatial_threat_mut_for_test, cached_spatial_threat_mut, SpatialThreat);
+    fixture_access!(pub rearm_timer_mut_for_test, rearm_timer_mut, RearmTimer);
+    fixture_access!(pub body_facing_mut_for_test, body_facing_mut, FacingClass);
+    fixture_access!(pub status_mut_for_test, status_mut, HotStatus);
+    fixture_access!(pub health_mut_for_test, health_mut, crate::sim::combat::Health);
+    fixture_access!(pub mission_mut_for_test, mission_mut, crate::sim::mission::MissionCom);
 }
 
 #[cfg(all(test, tests_sim_c_g))]
