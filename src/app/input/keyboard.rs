@@ -253,11 +253,14 @@ pub fn command_rows(rules: Option<&RuleSet>, strings: &Strings) -> Vec<KeyboardC
         .enumerate()
         .filter(|(_, metadata)| ares || !hotkeys::catalog::is_ares_command(metadata.command))
         .filter(|(_, metadata)| {
-            sw_sidebar_globals.is_none_or(|globals| match metadata.command {
-                hotkeys::HotkeyCommand::FireTacticalSw(_) => globals.keys_enabled,
-                hotkeys::HotkeyCommand::ToggleSwSidebar => globals.toggle_key_enabled,
+            use hotkeys::HotkeyCommand::{FireTacticalSw, ToggleSwSidebar};
+            match metadata.command {
+                FireTacticalSw(_) => sw_sidebar_globals.is_some_and(|globals| globals.keys_enabled),
+                ToggleSwSidebar => {
+                    sw_sidebar_globals.is_some_and(|globals| globals.toggle_key_enabled)
+                }
                 _ => true,
-            })
+            }
         })
         .map(|(index, metadata)| KeyboardCommandRow {
             command_index: index,
@@ -849,6 +852,46 @@ mod tests {
         }
         assert!(KeyboardExit::PumpTerminated.recreate_parent(KeyboardParent::Launcher));
         assert!(!KeyboardExit::PumpTerminated.recreate_parent(KeyboardParent::GameControls));
+    }
+
+    #[test]
+    fn sidebar_shortcuts_require_phobos_and_their_own_switch() {
+        use hotkeys::HotkeyCommand::{CenterView, FireTacticalSw, ToggleSwSidebar};
+        let strings = Strings::new(None);
+        let catalog = registered_commands();
+        let check = |rules: Option<&RuleSet>, slots: bool, toggle: bool| {
+            let commands: Vec<_> = command_rows(rules, &strings)
+                .iter()
+                .map(|row| catalog[row.command_index].command)
+                .collect();
+            assert!(commands.contains(&CenterView));
+            assert_eq!(commands.contains(&ToggleSwSidebar), toggle);
+            for slot in 0..10 {
+                assert_eq!(commands.contains(&FireTacticalSw(slot)), slots);
+            }
+        };
+        check(None, false, false);
+        for (phobos, keys, toggle) in [
+            ("no", "yes", "yes"),
+            ("yes", "no", "no"),
+            ("yes", "yes", "no"),
+            ("yes", "no", "yes"),
+            ("yes", "yes", "yes"),
+        ] {
+            let ini = format!(
+                "[General]\nPhobos={phobos}\n[GlobalControls]\n\
+                 SuperWeaponSidebarKeysEnabled={keys}\nToggleSuperWeaponSidebarKeyEnabled={toggle}\n"
+            );
+            let rules =
+                RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str(&ini)).unwrap();
+            let active = phobos == "yes";
+            assert_eq!(rules.phobos(), active);
+            check(
+                Some(&rules),
+                active && keys == "yes",
+                active && toggle == "yes",
+            );
+        }
     }
 
     #[test]
