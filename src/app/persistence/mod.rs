@@ -7,6 +7,8 @@
 //! `AppState::settings` holds) load and save here beside the save repository.
 
 pub(crate) mod commands;
+#[cfg(target_os = "horizon")]
+pub(crate) mod controller;
 pub(crate) mod launcher_apply;
 mod resource_load;
 #[cfg(all(test, tests_app))]
