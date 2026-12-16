@@ -708,12 +708,12 @@ impl IniSection {
             }
             let mut color = [0; 3];
             let mut converted = 0usize;
-            for &field in fields.iter().take(count as usize) {
+            for (slot, &field) in color.iter_mut().zip(fields.iter().take(count as usize)) {
                 let narrowed = field as u16;
                 if narrowed > 255 {
                     break;
                 }
-                color[converted] = narrowed as u8;
+                *slot = narrowed as u8;
                 converted += 1;
             }
             if converted > 0 { color } else { previous }
