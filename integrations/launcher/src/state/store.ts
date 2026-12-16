@@ -82,6 +82,7 @@ export interface LauncherEngineState {
   showRawProbe: boolean;
   hideOnLaunch: boolean;
   autoCheckUpdates: boolean;
+  shareLauncherCounts: boolean;
   skippedEngineVersion: string | null;
   skippedLauncherVersion: string | null;
   discordRpcEnabled: boolean;
@@ -513,6 +514,7 @@ export function createInitialLauncherState(): LauncherState {
       showRawProbe: false,
       hideOnLaunch: false,
       autoCheckUpdates: true,
+      shareLauncherCounts: false,
       skippedEngineVersion: null,
       skippedLauncherVersion: null,
       discordRpcEnabled: false,

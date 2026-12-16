@@ -1593,6 +1593,7 @@ async function boot(): Promise<void> {
     state.engine.customMapsDir = cfg.customMapsDir ?? null;
     state.engine.hideOnLaunch = cfg.hideOnLaunch ?? false;
     state.engine.autoCheckUpdates = cfg.autoCheckUpdates ?? true;
+    state.engine.shareLauncherCounts = cfg.shareLauncherCounts === true;
     state.engine.skippedEngineVersion = cfg.skippedEngineVersion ?? null;
     state.engine.skippedLauncherVersion = cfg.skippedLauncherVersion ?? null;
     state.engine.discordRpcEnabled = cfg.discordRpcEnabled ?? false;

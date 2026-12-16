@@ -616,6 +616,7 @@ export const TR_LOCALE: ExtraLocaleBundle = {
     'Check failed': 'Denetim başarısız',
     'Check for Updates': 'Güncellemeleri Denetle',
     'Check for Updates (Engine & Launcher)': 'Güncellemeleri Denetle (Motor ve Başlatıcı)',
+    'Share launcher opens, update outcomes and online game exit types with VERA20k. Optional. No account or device ID is sent.': 'Başlatıcının açılışlarını, güncelleme sonuçlarını ve çevrimiçi oyunların nasıl sona erdiğini VERA20k ile paylaş. İsteğe bağlıdır. Hesap veya cihaz kimliği gönderilmez.',
     'Check for updates automatically on startup': 'Başlangıçta güncellemeleri otomatik denetle',
     'Check official signed VERA20k & launcher releases': 'Resmî imzalı VERA20k ve başlatıcı sürümlerini denetle',
     'Checking…': 'Denetleniyor…',

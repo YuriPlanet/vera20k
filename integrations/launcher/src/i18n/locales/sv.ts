@@ -616,6 +616,7 @@ export const SV_LOCALE: ExtraLocaleBundle = {
     'Check failed': 'Kontrollen misslyckades',
     'Check for Updates': 'Sök uppdateringar',
     'Check for Updates (Engine & Launcher)': 'Sök uppdateringar (motor & startprogram)',
+    'Share launcher opens, update outcomes and online game exit types with VERA20k. Optional. No account or device ID is sent.': 'Dela uppgifter om starter av startprogrammet, uppdateringsresultat och hur onlinespel avslutas med VERA20k. Det är frivilligt. Inga konto- eller enhets-ID:n skickas.',
     'Check for updates automatically on startup': 'Sök efter uppdateringar automatiskt vid start',
     'Check official signed VERA20k & launcher releases': 'Kontrollera officiella signerade utgåvor av VERA20k och startprogrammet',
     'Checking…': 'Söker…',

@@ -258,6 +258,10 @@ export function createCommandAndSettingsModals(deps: CommandAndSettingsModalsDep
           state.engine.autoCheckUpdates = enabled;
           void persistConfig();
         },
+        onToggleLauncherCounts: (enabled: boolean) => {
+          state.engine.shareLauncherCounts = enabled;
+          void persistConfig();
+        },
         onConfigureDiscordRpc: async (enabled: boolean, appId: string | null) => {
           state.engine.discordRpcEnabled = enabled;
           state.engine.discordAppId = appId;

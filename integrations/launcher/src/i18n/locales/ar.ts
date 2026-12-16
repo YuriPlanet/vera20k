@@ -616,6 +616,7 @@ export const AR_LOCALE: ExtraLocaleBundle = {
     'Check failed': 'فشل التحقق',
     'Check for Updates': 'البحث عن تحديثات',
     'Check for Updates (Engine & Launcher)': 'البحث عن تحديثات (المحرك والمشغّل)',
+    'Share launcher opens, update outcomes and online game exit types with VERA20k. Optional. No account or device ID is sent.': 'مشاركة مرات فتح المشغّل ونتائج التحديثات وطريقة انتهاء المباريات عبر الإنترنت مع VERA20k. المشاركة اختيارية ولا يُرسل أي معرّف للحساب أو الجهاز.',
     'Check for updates automatically on startup': 'البحث عن تحديثات تلقائيًا عند بدء التشغيل',
     'Check official signed VERA20k & launcher releases': 'التحقق من إصدارات VERA20k والمشغّل الرسمية الموقّعة',
     'Checking…': 'جارٍ التحقق…',
