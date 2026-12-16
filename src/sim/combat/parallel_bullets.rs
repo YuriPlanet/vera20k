@@ -350,7 +350,7 @@ fn prepare_detonation_area(
         view.entities,
         view.projectiles,
         detonation,
-        view.rules.phobos(),
+        view.rules.phobos() || view.rules.kratos(),
     );
     let origin = AoEDamageOrigin::from((
         detonation.source_id,

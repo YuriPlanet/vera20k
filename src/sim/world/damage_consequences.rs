@@ -451,7 +451,7 @@ pub(crate) fn admit_explosion_effect(
             );
         }
         None => {
-            spawn_combat_explosion_anim_with_z_adjust(
+            let anim = spawn_combat_explosion_anim_with_z_adjust(
                 object_placement_scope_depth,
                 substrate,
                 interner,
@@ -486,6 +486,9 @@ pub(crate) fn admit_explosion_effect(
                 // The impact packet keeps no hold on its anim.
                 false,
             );
+            if let (Some(id), Some(creator)) = (anim, fx.kratos_creator) {
+                substrate.set_anim_kratos_creator(id, Some(creator));
+            }
         }
     }
 }

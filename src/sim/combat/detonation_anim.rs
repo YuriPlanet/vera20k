@@ -447,6 +447,14 @@ pub(crate) fn bullet_effects(
     invoker_house: Option<InternedId>,
     victim_house: Option<InternedId>,
 ) -> BulletEffects {
+    // Kratos AnimExtHook `0x469C46` replaces the same tail as Phobos:
+    // one animation at the already-chosen placement. The caller installs the
+    // Kratos bullet owner house and creator (`SetAnimOwner`/`SetAnimCreater`).
+    if rules.kratos() {
+        let mut effects = BulletEffects::new();
+        effects.push(placed_effect(selection.name, placement));
+        return effects;
+    }
     if !rules.phobos() {
         let mut effects = BulletEffects::new();
         effects.push(placed_effect(selection.name, placement));
@@ -608,6 +616,7 @@ pub(crate) fn placed_effect_with_z_adjust(
         world_z,
         z_adjust,
         owner_house: None,
+        kratos_creator: None,
         death: None,
     }
 }

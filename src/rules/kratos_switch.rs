@@ -68,6 +68,13 @@ impl KratosInputs {
         }
     }
 
+    /// Whether AnimType ART keys parsed after the Rules passes
+    /// (`RuleSet::install_art_data`) may still turn Kratos on. Only the
+    /// automatic path with no `[General] Kratos=` leaves that open.
+    pub fn art_keys_can_enable(&self, global: Option<bool>) -> bool {
+        self.setting == KratosSetting::Auto && global.is_none()
+    }
+
     /// Whether Kratos plays in the game whose passes and projection made these
     /// reads: the launch's setting when it says, else `[General] Kratos=`,
     /// else a key only Kratos readers found in either. The deciding input goes

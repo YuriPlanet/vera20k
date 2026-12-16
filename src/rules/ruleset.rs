@@ -1072,6 +1072,10 @@ pub struct RuleSet {
     /// processed rules and projection made by `rules::kratos_switch`. Read
     /// through [`Self::kratos`].
     kratos: bool,
+    /// Whether the Kratos automatic decision is still open for AnimType ART
+    /// keys (`auto` setting and no `[General] Kratos=`), decided in
+    /// `from_processed_rules`; `install_art_data` may turn `kratos` on.
+    kratos_auto_from_art: bool,
     /// Whether NPatch plays in this game, decided once from the reads its
     /// processed rules and projection made by `rules::npatch_switch`. Read
     /// through [`Self::npatch`]. Individual NPatch keys may turn this on so

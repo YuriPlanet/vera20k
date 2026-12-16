@@ -299,7 +299,7 @@ impl Simulation {
             anim.world_coord = location;
         }
         bridge_state_changed |=
-            self.anim_bounce_landing(config, rules, overlay_registry, position, frame_effects)?;
+            self.anim_bounce_landing(id, config, rules, overlay_registry, position, frame_effects)?;
         destroy_anim(
             self.object_placement_scope_depth(),
             &mut self.substrate,
@@ -424,6 +424,7 @@ impl Simulation {
     /// [`Self::anim_bounce_step`].
     pub(super) fn anim_bounce_landing(
         &mut self,
+        id: AnimId,
         config: &AnimTypeRuntimeConfig,
         rules: &RuleSet,
         overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
@@ -441,6 +442,8 @@ impl Simulation {
                 &self.map.shared_cell_dummy,
                 position,
             );
+        let kratos_takeover =
+            rules.kratos() && rules.combat_damage.allow_anim_damage_take_over_by_kratos;
         if bounce_cell_is_water(
             &self.substrate.occupancy,
             &self.substrate.entities,
@@ -451,6 +454,20 @@ impl Simulation {
             rules,
         ) && !above_deck
         {
+            let mut bridge_state_changed = false;
+            // Kratos hook 0x423CD5: water landing deals `Explosion_Damage(true)`
+            // with bright=false before the water presentation.
+            if kratos_takeover && rules.combat_damage.allow_damage_if_debris_hit_water {
+                bridge_state_changed = self.kratos_anim_damage(
+                    id,
+                    config,
+                    rules,
+                    true,
+                    false,
+                    overlay_registry,
+                    frame_effects,
+                );
+            }
             //423CDB..423DE2: a meteor uses the LAST splash, without a Wake.
             if !config.is_meteor {
                 let wake = &rules.general.wake.name;
@@ -520,7 +537,7 @@ impl Simulation {
                     0,
                 );
             }
-            return Ok(false);
+            return Ok(bridge_state_changed);
         }
         //423C4A..423EFD: only the explosion prefix requires ExpireAnim.
         //The Spawns/IsTiberium continuation still runs without it or a Warhead.
@@ -553,7 +570,20 @@ impl Simulation {
                 BOUNCE_EXPIRE_DRAW_FLAGS,
                 BOUNCE_EXPIRE_Z_ADJUST,
             );
-            if let (Some(warhead_name), Ok(damage)) = (
+            if kratos_takeover {
+                // Kratos hook 0x423E7B: dry landing uses
+                // `Explosion_Damage(true, true)` and skips stock/Ares damage
+                // and flash, then continues after the ExpireAnim prefix.
+                bridge_state_changed = self.kratos_anim_damage(
+                    id,
+                    config,
+                    rules,
+                    true,
+                    true,
+                    overlay_registry,
+                    frame_effects,
+                );
+            } else if let (Some(warhead_name), Ok(damage)) = (
                 config.warhead.as_deref(),
                 X87Chop53::load_f64(config.damage).and_then(X87Chop53::ftol_i64),
             ) && let Some(warhead) = rules.warhead(warhead_name)

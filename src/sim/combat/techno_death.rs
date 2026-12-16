@@ -564,6 +564,8 @@ impl crate::sim::voxel_anim::ShpDebrisHost for DeathDebrisWorldHost<'_, '_> {
             name,
             self.anim_coord,
             self.explosion_effects,
+            None,
+            None,
         )
     }
 }

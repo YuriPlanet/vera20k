@@ -157,6 +157,16 @@ impl Simulation {
         };
         let config = rules.art().anim_config(config_handle);
 
+        // Kratos `AnimClass_Update` hook (0x423AC0) runs `AnimStatus::OnUpdate`
+        // at the very entry of Anim AI, before every gate below. Only types
+        // whose frame/landing hook can act need its timers and creator latch.
+        let kratos_takeover =
+            rules.kratos() && rules.combat_damage.allow_anim_damage_take_over_by_kratos;
+        let kratos_damage_candidate = kratos_takeover && config.kratos_anim_damage_candidate();
+        if kratos_damage_candidate {
+            self.kratos_anim_damage_pre_update(id, config);
+        }
+
         // Fast path for plain presentation local animations (muzzle flashes,
         // impact puffs, trails) that have no world-affecting hooks.
         if is_presentation
@@ -170,6 +180,7 @@ impl Simulation {
             && !config.is_veins
             && !config.is_animated_tiberium
             && !self.interner.is_drop_zone_anim(config_handle, rules)
+            && !kratos_damage_candidate
         {
             if gates.inactive {
                 if !super::lifecycle::try_destroy_presentation_anim(
@@ -687,12 +698,7 @@ impl Simulation {
                             arg6: false,
                         },
                     );
-                    self.commit_direct_damage_receiver(
-                        rules,
-                        Some(registry),
-                        event,
-                        frame_effects,
-                    );
+                    self.commit_direct_damage_receiver(rules, Some(registry), event, frame_effects);
                 }
             }
             if !plan.keep_alive {
@@ -763,11 +769,28 @@ impl Simulation {
         // with either reads the anim again after each, as a callback may
         // have retired it.
         let mut bridge_state_changed = false;
-        let boundary = if !deals_frame_damage(config, anim) && !reaches_middle(config, anim) {
+        let boundary = if !kratos_damage_candidate
+            && !deals_frame_damage(config, anim)
+            && !reaches_middle(config, anim)
+        {
             advance_anim_boundary(anim, config)
         } else {
-            bridge_state_changed =
-                self.anim_frame_damage(id, config, rules, overlay_registry, frame_effects);
+            bridge_state_changed = if kratos_damage_candidate {
+                // Kratos 0x424513 hook: `Explosion_Damage()` replaces stock
+                // damage and the Ares Damage.Delay hook, then resumes at
+                // 0x42464C (ObjectAlive check + Middle + boundary).
+                self.kratos_anim_damage(
+                    id,
+                    config,
+                    rules,
+                    false,
+                    false,
+                    overlay_registry,
+                    frame_effects,
+                )
+            } else {
+                self.anim_frame_damage(id, config, rules, overlay_registry, frame_effects)
+            };
             // AnimAI42464C checks only ObjectAlive after receiver callbacks.
             // Ordinary Anim retirement queues retained storage; scalar deletion
             // removes it. Owner expiry's inactive byte is a later-visit gate.
@@ -1038,7 +1061,7 @@ impl Simulation {
                 .as_deref()
                 .and_then(|name| rules.weapon(name))
             {
-                ares_anim_weapon_detonation(
+                anim_weapon_detonation(
                     &self.substrate.entities,
                     &self.substrate.anims,
                     &mut self.substrate.call_follow_ups,
@@ -1047,6 +1070,10 @@ impl Simulation {
                     id,
                     weapon,
                     whole,
+                    None,
+                    crate::sim::combat::RAD_NO_ATTACKER,
+                    None,
+                    false,
                     overlay_registry.is_some(),
                 );
                 self.apply_call_follow_ups(rules, effects);
@@ -1122,7 +1149,7 @@ impl Simulation {
 /// as its last act ([`crate::sim::world::CallFollowUp::LogicDetonation`]),
 /// which the caller applies right after the call. `registry`: whether the
 /// caller passed the overlay types.
-fn ares_anim_weapon_detonation(
+pub(super) fn anim_weapon_detonation(
     entities: &EntityStore,
     anims: &AnimStore,
     call_follow_ups: &mut CallFollowUps,
@@ -1131,15 +1158,27 @@ fn ares_anim_weapon_detonation(
     id: AnimId,
     weapon: &crate::rules::weapon_type::WeaponType,
     damage: i32,
+    location: Option<crate::sim::projectile::ProjectileCoord>,
+    source_id: u64,
+    source_house: Option<InternedId>,
+    force_bright: bool,
     registry: bool,
 ) {
-    let (Some(warhead), Some(coord)) = (
-        weapon.warhead.as_deref(),
-        anim_absolute_coord(entities, anims, map.resolved_terrain.as_ref(), id),
-    ) else {
+    let Some(warhead) = weapon.warhead.as_deref() else {
         return;
     };
-    let impact = crate::sim::projectile::ProjectileCoord::new(coord.x, coord.y, coord.z);
+    let coord = match location {
+        Some(coord) => coord,
+        None => {
+            let Some(coord) =
+                anim_absolute_coord(entities, anims, map.resolved_terrain.as_ref(), id)
+            else {
+                return;
+            };
+            crate::sim::projectile::ProjectileCoord::new(coord.x, coord.y, coord.z)
+        }
+    };
+    let impact = coord;
     let (rx, ry) = (coord.x.div_euclid(256), coord.y.div_euclid(256));
     let target = match (u16::try_from(rx), u16::try_from(ry)) {
         (Ok(rx), Ok(ry)) => crate::sim::projectile::ProjectileTarget::looked_up_cell(
@@ -1153,12 +1192,13 @@ fn ares_anim_weapon_detonation(
         damage,
         interner.intern(warhead),
         weapon.projectile.as_deref().map(|id| interner.intern(id)),
-        weapon.bright,
+        weapon.bright || force_bright,
     )
+    .with_kratos_source_house(source_house)
     .with_installed_weapon(Some(interner.intern(&weapon.id)));
     let detonation = crate::sim::projectile::ProjectileDetonation {
         projectile_id: id,
-        source_id: crate::sim::combat::RAD_NO_ATTACKER,
+        source_id,
         target,
         impact,
         payload,
@@ -2270,7 +2310,7 @@ pub(super) fn native_loop_remaining(loop_count: i32, constructor_loop: i32) -> u
 
 /// Ares.dll's float-to-int conversion (100772B0): toward zero, and the
 /// integer indefinite (`i32::MIN`) for NaN or a value out of range.
-fn ares_truncate(value: f64) -> i32 {
+pub(super) fn ares_truncate(value: f64) -> i32 {
     X87Chop53::load_f64(NativeF64Bits::from_bits(value.to_bits()))
         .map_or(i32::MIN, ares_truncate_x87)
 }

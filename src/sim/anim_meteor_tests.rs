@@ -169,6 +169,7 @@ fn original_anim_ore_loop_keeps_direction_aliasing_density_and_constructor_refus
         assert_rng(&sim, expected, "before");
         assert!(
             !sim.anim_bounce_landing(
+                0,
                 &config,
                 &rules,
                 Some(&registry),
@@ -219,6 +220,7 @@ fn meteor_landing_runs_children_without_expire_and_uses_last_water_splash() {
     assert_eq!(config.spawn_count, 3);
     assert!(
         !sim.anim_bounce_landing(
+            0,
             config,
             &rules,
             None,
@@ -244,6 +246,7 @@ fn meteor_landing_runs_children_without_expire_and_uses_last_water_splash() {
     assert!(
         !water
             .anim_bounce_landing(
+                0,
                 config,
                 &rules,
                 None,
