@@ -3,8 +3,9 @@
 //! Issue the dirty notifications in candidate order. The actual writes
 //! then touch disjoint chunks of the store, before post-movement reads.
 
-use super::{EntitySlot, EntityStore, FacingClass, GameEntity};
+use super::{EntitySlot, EntityStore, GameEntity};
 use crate::sim::components::{FootPathRuntime, FootSpeedState, Position};
+use crate::sim::movement::FacingClass;
 use crate::sim::movement::locomotor::LocomotorState;
 
 pub(crate) struct GroundPoseMut<'a> {

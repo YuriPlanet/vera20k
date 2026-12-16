@@ -5,15 +5,17 @@
 //! - Part of `sim/`; depends only on `sim/` component types.
 //! - `sim/` NEVER depends on `render/`, `ui/`, `audio/`, `net/`.
 
+use super::{EntitySlot, EntityStore, HotComponents, HotCore, HotRow, HotStatus};
 use crate::map::entities::EntityCategory;
-use crate::sim::combat::Health;
+use crate::sim::animation::Animation;
+#[cfg(test)]
+use crate::sim::combat::gattling::TurretAnimCounter;
+use crate::sim::combat::{Health, TargetKind};
 use crate::sim::game_entity::GameEntity;
+use crate::sim::intern::InternedId;
 use crate::sim::mission::{MissionCom, MissionType};
 use crate::sim::movement::FacingClass;
-
-use super::components::{HotComponents, HotCore, HotRow};
-use super::hot_status::HotStatus;
-use super::{EntitySlot, EntityStore};
+use crate::sim::movement::foot_mark::OccupationEnable;
 
 /// The checksum visits live entities in ascending stable ID order.
 #[derive(Clone, Copy)]
@@ -240,5 +242,216 @@ impl EntityStore {
     pub(crate) fn mission_handler_due(&self, stable_id: u64, now: u32) -> bool {
         self.slot_of(stable_id)
             .is_some_and(|slot| self.mission_handler_due_at(slot, now))
+    }
+    /// Direct-slot owner read without hashing `stable_id`.
+    #[inline]
+    pub(crate) fn owner_at(&self, slot: EntitySlot) -> InternedId {
+        debug_assert!(self.slot_matches(slot), "stale EntitySlot {slot:?}");
+        self.cols.owners[slot.index()]
+    }
+
+    /// Direct-slot category read without hashing `stable_id`.
+    #[inline]
+    pub(crate) fn category_at(&self, slot: EntitySlot) -> EntityCategory {
+        debug_assert!(self.slot_matches(slot), "stale EntitySlot {slot:?}");
+        self.cols.classes.live(slot.index())
+    }
+
+    /// Look up `stable_id`'s owner using a generational slot hint when valid,
+    /// avoiding id-index hashing and cold entity loads on hot grid scans.
+    #[inline]
+    pub(crate) fn owner_with_slot_hint(
+        &self,
+        hint: Option<EntitySlot>,
+        stable_id: u64,
+    ) -> Option<InternedId> {
+        let idx = self.resolve_slot(hint, stable_id)?.index();
+        let owner = self.cols.owners[idx];
+        debug_assert!(
+            !crate::sim::live_read_check_enabled()
+                || self.cols.entities[idx].as_ref().map(GameEntity::owner) == Some(owner),
+            "the owner column disagrees with entity {stable_id}"
+        );
+        Some(owner)
+    }
+
+    /// Look up `stable_id`'s slot and cold entity using a generational slot
+    /// hint when valid.
+    #[inline]
+    pub(crate) fn get_with_slot_hint(
+        &self,
+        hint: Option<EntitySlot>,
+        stable_id: u64,
+    ) -> Option<(EntitySlot, &GameEntity)> {
+        let slot = self.resolve_slot(hint, stable_id)?;
+        Some((slot, self.cols.entities[slot.index()].as_ref()?))
+    }
+
+    /// `stable_id`'s owner, read from the owner column without touching the
+    /// entity. Debug builds check it against the entity (the live-read check).
+    #[inline]
+    pub(crate) fn owner_of(&self, stable_id: u64) -> Option<InternedId> {
+        self.owner_with_slot_hint(None, stable_id)
+    }
+
+    /// `stable_id`'s category, read from the category column without touching
+    /// the entity. Debug builds check it against the entity (the live-read
+    /// check).
+    #[inline]
+    pub(crate) fn category_of(&self, stable_id: u64) -> Option<EntityCategory> {
+        let slot = self.slot(stable_id)?;
+        let category = self.cols.classes.live(slot);
+        debug_assert!(
+            !crate::sim::live_read_check_enabled()
+                || self.cols.entities[slot].as_ref().map(GameEntity::category) == Some(category),
+            "the category column disagrees with entity {stable_id}"
+        );
+        Some(category)
+    }
+
+    /// `stable_id`'s entity and the slot it is stored in. Slots stay put
+    /// while the store is borrowed, so tables built under one borrow may
+    /// index by them; every slot is below [`Self::slot_count`].
+    #[cfg(test)]
+    pub(crate) fn get_in_slot(&self, stable_id: u64) -> Option<(usize, &GameEntity)> {
+        let slot = self.slot(stable_id)?;
+        Some((slot, self.cols.entities[slot].as_ref()?))
+    }
+
+    /// `stable_id`'s generational storage slot and cold entity record in one lookup.
+    #[inline]
+    pub(crate) fn get_in_hot_slot(&self, stable_id: u64) -> Option<(EntitySlot, &GameEntity)> {
+        self.get_with_slot_hint(None, stable_id)
+    }
+
+    /// The hot SoA components stored at `slot`.
+    #[inline]
+    pub(crate) fn hot_at(&self, slot: EntitySlot) -> HotRow {
+        self.read_col_at(slot, HotComponents::row)
+    }
+
+    /// Single-column `TurretAnimCounter` read at `slot`.
+    #[cfg(test)]
+    #[inline]
+    pub(crate) fn turret_anim_frame_at(&self, slot: EntitySlot) -> TurretAnimCounter {
+        self.read_col_at(slot, HotComponents::turret_anim_frame)
+    }
+
+    /// Single-column `Foot+0x6B6` occupation enable read at `slot`.
+    #[inline]
+    pub(crate) fn foot_occupation_enabled_at(&self, slot: EntitySlot) -> bool {
+        self.read_col_at(slot, HotComponents::foot_occupation_enabled)
+            .get()
+    }
+
+    /// Single-column `Foot+0x6B4` transient ion-blast draw lift read at `slot`.
+    #[inline]
+    pub(crate) fn ion_blast_lift_pixels_at(&self, slot: EntitySlot) -> i8 {
+        self.read_col_at(slot, HotComponents::ion_blast_lift)
+    }
+
+    /// Single-column body facing current 16-bit direction read at `slot`.
+    #[inline]
+    pub(crate) fn body_facing_current_at(&self, slot: EntitySlot, frame: u32) -> u16 {
+        self.body_facing_at(slot).current(frame)
+    }
+
+    /// Snapshot of `stable_id`'s hot per-frame SoA components.
+    #[inline]
+    pub fn hot_of(&self, stable_id: u64) -> Option<HotRow> {
+        self.read_col_of(stable_id, HotComponents::row)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn cached_spatial_threat_for_test(&self, stable_id: u64) -> Option<i32> {
+        self.cached_spatial_threat(stable_id)
+    }
+
+    /// `stable_id`'s `SpatialThreat` (`Techno+0x508`).
+    #[inline]
+    pub fn cached_spatial_threat(&self, stable_id: u64) -> Option<i32> {
+        self.read_col_of(stable_id, HotComponents::cached_spatial_threat)?
+            .get()
+    }
+
+    /// `stable_id`'s `Foot+0x6B6` occupation enable (`false` if absent).
+    #[inline]
+    pub fn foot_occupation_enabled(&self, stable_id: u64) -> bool {
+        self.read_col_of(stable_id, HotComponents::foot_occupation_enabled)
+            .is_some_and(OccupationEnable::get)
+    }
+
+    /// `stable_id`'s `Foot+0x6B4` transient ion-blast draw lift (`0` if absent).
+    #[inline]
+    pub fn ion_blast_lift_pixels(&self, stable_id: u64) -> i8 {
+        self.read_col_of(stable_id, HotComponents::ion_blast_lift)
+            .unwrap_or(0)
+    }
+
+    /// `stable_id`'s body heading at `frame` (16-bit DirStruct).
+    #[inline]
+    pub fn body_facing_current(&self, stable_id: u64, frame: u32) -> Option<u16> {
+        Some(self.body_facing(stable_id)?.current(frame))
+    }
+
+    /// `stable_id`'s body heading at `frame` using Ares's current formula.
+    #[inline]
+    pub fn body_facing_current_ares(&self, stable_id: u64, frame: u32) -> Option<u16> {
+        Some(self.body_facing(stable_id)?.current_ares(frame))
+    }
+
+    /// `stable_id`'s body heading high byte at `frame`.
+    #[inline]
+    pub fn body_facing_byte(&self, stable_id: u64, frame: u32) -> Option<u8> {
+        Some((self.body_facing(stable_id)?.current(frame) >> 8) as u8)
+    }
+
+    /// `stable_id`'s rounded 8-bit direction byte at `frame`.
+    #[inline]
+    pub(crate) fn body_facing_dir(&self, stable_id: u64, frame: u32) -> Option<u8> {
+        Some(crate::util::direction_tables::round_facing16_to_8(
+            self.body_facing(stable_id)?.current(frame),
+        ))
+    }
+
+    /// `stable_id`'s held attack target kind, if present and non-null.
+    #[inline]
+    pub fn attack_target_of(&self, stable_id: u64) -> Option<TargetKind> {
+        self.attack_target(stable_id)?.target()
+    }
+
+    /// `stable_id`'s native `StageClass` value (`+0xF8`).
+    #[inline]
+    pub fn construction_stage_value(&self, stable_id: u64) -> Option<i32> {
+        self.stage(stable_id).map(|stage| stage.value())
+    }
+
+    /// `stable_id`'s infantry sprite `(doing, stage_value)` pose for SHP draw.
+    #[inline]
+    pub fn infantry_sprite_pose(&self, stable_id: u64) -> Option<(i32, i32)> {
+        let (slot, entity) = self.get_in_hot_slot(stable_id)?;
+        entity.infantry_sprite_pose(self.stage_at(slot))
+    }
+
+    /// `vt+0x37C IsUnderEMP` for `stable_id`, reading `emp` from `GameEntity`
+    /// and `unit_death_counter` from the dense hot column.
+    #[inline]
+    pub fn is_under_emp(&self, stable_id: u64) -> bool {
+        self.get_in_hot_slot(stable_id)
+            .is_some_and(|(slot, entity)| entity.is_under_emp(self.unit_death_counter_at(slot)))
+    }
+
+    /// Firestorm 2.0 `Is_Immobilized` (`vt+0x2A4`) for `stable_id`.
+    #[inline]
+    pub fn is_immobilized(&self, stable_id: u64, frame: i32) -> bool {
+        self.get_in_hot_slot(stable_id)
+            .is_some_and(|(slot, entity)| {
+                entity.is_immobilized(frame, self.unit_death_counter_at(slot))
+            })
+    }
+
+    #[inline]
+    pub(crate) fn animation_at(&self, slot: EntitySlot) -> Option<Animation> {
+        self.read_col_at(slot, HotComponents::animation)
     }
 }

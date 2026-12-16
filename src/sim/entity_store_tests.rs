@@ -1,8 +1,11 @@
 //! Tests for the entity store: its walks, columns, sleep and pass stamps.
 
-use super::*;
-use crate::sim::game_entity::GameEntity;
-use crate::sim::game_entity::GameEntityWireRef;
+use super::{EntitySlot, EntityStore, HotRow, TouchReader};
+use crate::map::entities::EntityCategory;
+use crate::sim::estimated_health::EstimatedHealth;
+use crate::sim::game_entity::{GameEntity, GameEntityWireRef};
+use crate::sim::touch_log::Touched;
+use crate::sim::world::MoveSoundState;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[test]
@@ -367,7 +370,6 @@ fn building_registry_tracks_class_replacement_removal_clone_and_restore() {
 
 #[test]
 fn infantry_registry_retains_uninit_compacts_and_rebuilds_after_restore() {
-    use crate::map::entities::EntityCategory;
     let mut store = EntityStore::new();
     for id in [1, 2, 3] {
         let mut e = make_entity(id);

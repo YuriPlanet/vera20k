@@ -6,10 +6,10 @@ use vera20k_sim_storage::sim::slots::Placement;
 
 use crate::map::entities::EntityCategory;
 use crate::sim::animation::{Animation, BodyFrameCounter, UnitDeathCounter, UnitFiringCounter};
-use crate::sim::combat::{Health, TarCom};
 use crate::sim::combat::gattling::TurretAnimCounter;
 use crate::sim::combat::rof::RearmTimer;
 use crate::sim::combat::world_fire::LastFireFrame;
+use crate::sim::combat::{Health, TarCom};
 use crate::sim::credit_income::ProduceCash;
 use crate::sim::estimated_health::EstimatedHealth;
 use crate::sim::flashing::Flashing;
@@ -23,7 +23,6 @@ use crate::sim::world::unit_post::TurretRotationLatch;
 use crate::sim::world::{MoveSoundState, MoverFacts, PassiveScan, TurretRotateLatch};
 
 use super::hot_status::HotStatus;
-use super::mut_views::{HotMut, MovementHotMut};
 use super::{EntitySlot, EntityStore};
 
 /// All the components at one slot, used to construct or restore an actor.
@@ -573,26 +572,150 @@ impl HotComponents {
 
     #[inline]
     pub(super) fn hot_mut(&mut self, slot: usize) -> HotMut<'_> {
-        let core = &mut self.core[slot];
-        let aux = &mut self.aux[slot];
-        let mission = &mut self.missions[slot];
-        HotMut::from_parts(
-            &mut core.status,
-            &mut core.health,
-            mission,
-            &mut core.body_facing,
-            &mut core.attack_target,
-            &mut core.rearm_timer,
-            &mut aux.stage,
-        )
+        HotMut {
+            core: &mut self.core[slot],
+            mission: &mut self.missions[slot],
+            stage: &mut self.aux[slot].stage,
+        }
     }
 
     #[inline]
     pub(super) fn movement_hot_mut(&mut self, slot: usize) -> MovementHotMut<'_> {
-        let core = &mut self.core[slot];
-        MovementHotMut::from_parts(&mut core.status, &mut core.body_facing)
+        MovementHotMut {
+            core: &mut self.core[slot],
+        }
     }
 }
+
+/// Disjoint mutable view of one entity's hot SoA columns.
+///
+/// Returned alongside `&mut GameEntity` from [`EntityStore::hot_slot_mut`].
+/// All fields remain private so column ownership stays closed.
+pub struct HotMut<'a> {
+    core: &'a mut HotCore,
+    mission: &'a mut MissionCom,
+    stage: &'a mut StageClass,
+}
+
+impl HotMut<'_> {
+    #[inline]
+    pub fn status(&self) -> HotStatus {
+        self.core.status
+    }
+
+    #[inline]
+    pub fn status_mut(&mut self) -> &mut HotStatus {
+        &mut self.core.status
+    }
+
+    #[inline]
+    pub fn health(&self) -> Health {
+        self.core.health
+    }
+
+    #[inline]
+    pub fn health_mut(&mut self) -> &mut Health {
+        &mut self.core.health
+    }
+
+    #[inline]
+    pub fn is_alive(&self) -> bool {
+        self.core.health.is_alive()
+    }
+
+    #[inline]
+    pub fn mission(&self) -> MissionCom {
+        *self.mission
+    }
+
+    #[inline]
+    pub fn mission_mut(&mut self) -> &mut MissionCom {
+        self.mission
+    }
+
+    #[inline]
+    pub fn current_mission(&self) -> MissionType {
+        self.mission.known_current()
+    }
+
+    #[inline]
+    pub(crate) fn stage_and_mission_mut(&mut self) -> (&mut StageClass, &mut MissionCom) {
+        (self.stage, self.mission)
+    }
+
+    #[inline]
+    pub(crate) fn status_and_health_mut(&mut self) -> (&mut HotStatus, &mut Health) {
+        (&mut self.core.status, &mut self.core.health)
+    }
+
+    #[inline]
+    pub fn body_facing(&self) -> FacingClass {
+        self.core.body_facing
+    }
+
+    #[inline]
+    pub fn body_facing_mut(&mut self) -> &mut FacingClass {
+        &mut self.core.body_facing
+    }
+
+    #[inline]
+    pub fn attack_target(&self) -> TarCom {
+        self.core.attack_target
+    }
+
+    #[inline]
+    pub fn attack_target_mut(&mut self) -> &mut TarCom {
+        &mut self.core.attack_target
+    }
+
+    #[inline]
+    pub fn rearm_timer(&self) -> RearmTimer {
+        self.core.rearm_timer
+    }
+
+    #[inline]
+    pub fn rearm_timer_mut(&mut self) -> &mut RearmTimer {
+        &mut self.core.rearm_timer
+    }
+
+    #[inline]
+    pub fn stage(&self) -> StageClass {
+        *self.stage
+    }
+
+    #[inline]
+    pub fn stage_mut(&mut self) -> &mut StageClass {
+        self.stage
+    }
+}
+
+/// Ground movement can change only status and facing. The core stays
+/// private so a movement edit cannot set a target or other expiry name.
+pub(crate) struct MovementHotMut<'a> {
+    core: &'a mut HotCore,
+}
+
+impl MovementHotMut<'_> {
+    #[inline]
+    pub(crate) fn status(&self) -> HotStatus {
+        self.core.status
+    }
+
+    #[inline]
+    pub(crate) fn status_mut(&mut self) -> &mut HotStatus {
+        &mut self.core.status
+    }
+
+    #[inline]
+    pub(crate) fn body_facing_mut(&mut self) -> &mut FacingClass {
+        &mut self.core.body_facing
+    }
+}
+
+const _: () = {
+    assert!(size_of::<HotMut<'_>>() == 3 * size_of::<usize>());
+    assert!(size_of::<MovementHotMut<'_>>() == size_of::<usize>());
+};
 
 // Keep each field's storage path in one place. A snapshot, an ID lookup
 // and a slot lookup expose the same value. Only this store can borrow

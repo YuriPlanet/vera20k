@@ -7,10 +7,14 @@
 //! so callbacks can remove actors or compact storage between visits.
 
 use super::{
-    Animation, EntityCategory, EntitySlot, EntityStore, FacingClass, GameEntity, HotCore, HotMut,
-    HotRow, HotStatus, InternedId, RearmTimer, TarCom,
+    EntityCategory, EntitySlot, EntityStore, GameEntity, HotCore, HotMut, HotRow, HotStatus,
+    InternedId,
 };
+use crate::sim::animation::Animation;
 use crate::sim::combat::Health;
+use crate::sim::combat::TarCom;
+use crate::sim::combat::rof::RearmTimer;
+use crate::sim::movement::FacingClass;
 
 /// A live object of [`EntityStore::live_slot`].
 #[derive(Clone, Copy)]
