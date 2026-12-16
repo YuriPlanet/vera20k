@@ -33,8 +33,9 @@ pub(super) fn propose_front(
     commit_force: &Force,
     enemy_units: &Force,
     hidden: &Force,
-    frame: u32,
+    view: &View,
 ) -> FrontProposal {
+    let frame = view.frame;
     let pick = |sites: &[(u64, (u16, u16), InternedId)]| {
         choose_target(
             sim,
@@ -64,6 +65,7 @@ pub(super) fn propose_front(
     if tuning.strike_away {
         let (there, away) =
             groups::split_army(memory, profiles, &state.groups, frame, primary.cell, state.rally);
+        def.merge(&view.formation.force);
         def.merge(&there);
         def.merge(&away.scaled(groups::AWAY_PERCENT));
     } else {
@@ -553,6 +555,9 @@ pub(super) fn gather_with_team(
             let away = if tuning.strike_away {
                 let (there, away) =
                     groups::split_army(memory, profiles, &state.groups, frame, target.cell, center);
+                // Only tracked contacts can be confirmed away. Count the
+                // remaining troops at full strength on both fronts.
+                defense.merge(&view.formation.force);
                 defense.merge(&there);
                 defense.merge(&away.scaled(groups::AWAY_PERCENT));
                 away.value

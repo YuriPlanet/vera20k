@@ -204,11 +204,13 @@ In a LAN game, turns between command frames run at the next one.
   positions, buildings, bridge huts and ore fields. Each still needs its own
   detectors to identify concealed units. Full map knowledge never reveals
   cells to a human ally, and it does not extend a unit's firing range.
-  Nearby ground troops of the same type and house share a strategic target
-  in each 24 by 24 cell area. Every member contributes its own health and
-  value to army and production estimates. Base raids and the Chronosphere
-  use individual positions. Aircraft, ships, structures and concealed
-  objects keep individual targets.
+  In large stock Corridor A* battles with at least 12 houses and 32,768
+  objects, nearby ground troops of the same type and house share one
+  strategic target per 24 by 24 cell area. Group tracking follows those
+  targets. When estimating defenders, the commander counts the remaining
+  troops at full strength because it cannot confirm they are away.
+  Local fights, miner safety, base defense and the Chronosphere use each
+  unit's position. Smaller matches retain individual targets.
   On the first turn after loading an older save, the commander refreshes
   stale reports and retires its exploration assignments. A unit that goes
   into hiding does not count as a kill. The commander still follows enemy
@@ -329,8 +331,9 @@ In a LAN game, turns between command frames run at the next one.
   the ore field for each trip of its War and Chrono Miners: each time one
   sets out empty, has stood idle 450 frames, or works/searches on a field left
   with less than it has room for while under half full, it chooses the
-  field that brings the most per frame for that trip. The commanders
-  share a survey of all harvestable ore, refreshed after 90 frames.
+  field that brings the most per frame for that trip. Commanders deciding
+  together share a fresh ore survey. Each commander keeps expansion and
+  bridge sites for 90 frames, including across saved games.
   A trip is the bales it would
   load there times their worth (gems twice ore, by `Value=`) over the drive
   there, the loading and the drive back to its nearest refinery (a Chrono

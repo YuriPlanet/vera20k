@@ -527,12 +527,10 @@ pub(crate) fn hunt(
         }
         // The enemy around them.
         let mut local = Force::default();
-        for enemy in &view.seen {
-            if distance_sq(enemy.cell, center) <= HUNT_GUARD * HUNT_GUARD
-                && (enemy.kind.fights() || enemy.kind == Kind::Defense || !enemy.cargo.is_empty())
-            {
-                local.add_loaded(profiles, enemy.type_id, enemy.hp, &enemy.cargo);
-            }
+        for enemy in view.nearby(std::iter::once((center, HUNT_GUARD)), |enemy| {
+            enemy.kind.fights() || enemy.kind == Kind::Defense || !enemy.cargo.is_empty()
+        }) {
+            local.add_loaded(profiles, enemy.type_id, enemy.hp, &enemy.cargo);
         }
         let odds = ratio(&force, &local, profiles);
         if (!local.is_empty() && odds * i64::from(tuning.retreat_percent) < 10000)

@@ -3117,7 +3117,7 @@ pub(crate) fn think_keeping(
             &commit_force,
             &enemy_units,
             &hidden_force,
-            frame,
+            view,
         );
         let rested = state.retreat_frame == 0
             || frame.saturating_sub(state.retreat_frame) >= RETREAT_COOLDOWN;
@@ -3396,12 +3396,10 @@ fn local_fight(
 ) -> LocalFight {
     // Trailing reinforcements can catch up but cannot win a fight that
     // has already started on the far side of the map.
+    let enemies = view.nearby(std::iter::once((center, 15)), |_| true);
     let present = (tuning.next_gen
         && group.iter().any(|u| distance_sq(u.cell, center) > 40 * 40)
-        && view
-            .seen
-            .iter()
-            .any(|u| distance_sq(u.cell, center) <= 15 * 15))
+        && !enemies.is_empty())
     .then(|| {
         let close: Vec<_> = group
             .iter()
@@ -3419,9 +3417,8 @@ fn local_fight(
     let mut beyond = Force::default();
     // The enemy units there, for the place an attack is beaten back.
     let mut met: Vec<(InternedId, i32)> = Vec::new();
-    for enemy in &view.seen {
+    for enemy in enemies {
         if (enemy.kind.fights() || enemy.kind == Kind::Defense || !enemy.cargo.is_empty())
-            && distance_sq(enemy.cell, center) <= 15 * 15
             && let Some(profile) = profiles.get(enemy.type_id)
             && !profile.airport_bound
         {

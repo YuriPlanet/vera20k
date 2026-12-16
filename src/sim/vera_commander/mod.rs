@@ -106,7 +106,6 @@ impl Dice {
 pub struct ProfilesCache {
     kept: Option<KeptProfiles>,
     houses: BTreeMap<InternedId, HouseScratch>,
-    raw_ore: harvester_route::OreScan,
     /// Reusable per-frame entity/spatial index shared across due houses;
     /// rebuilt in-place each think tick to avoid repeated Vec allocations.
     world_index: view::FrameWorldIndex,
@@ -302,8 +301,14 @@ pub fn run_vera_commanders(
     }
 
     // Shared read-only per-frame snapshots rebuilt in-place once for all due houses.
-    cache.world_index.rebuild(sim, rules, &profiles.table);
-    cache.raw_ore.expire(frame);
+    let group = sim.houses().order().len() >= 12
+        && sim
+            .session()
+            .can_stagger_orders(rules, sim.ext_modules(), sim.entities().len());
+    cache
+        .world_index
+        .rebuild(sim, rules, &profiles.table, group);
+    let raw_ore = harvester_route::OreScan::default();
 
     struct HouseJob {
         due_order: usize,
@@ -386,7 +391,7 @@ pub fn run_vera_commanders(
             dice,
             job.forces,
             &mut job.scratch,
-            &cache.raw_ore,
+            &raw_ore,
             Some(&cache.world_index),
             job.team_brief,
         );
@@ -402,8 +407,6 @@ pub fn run_vera_commanders(
 
     // Phase 3 (serial deterministic commit in exact house order).
     let mut spawned = false;
-    let group = sim.houses().order().len() >= 12
-        && sim.session().can_stagger_orders(rules, sim.ext_modules(), sim.entities().len());
     for mut job in jobs {
         cache.houses.insert(job.owner, job.scratch);
         job.state.next_think = next_think(frame, job.tuning.think_frames, group);
@@ -793,9 +796,7 @@ fn think_and_route(
     dice: Dice,
     controls_forces: bool,
     routes: &mut harvester_route::Routes,
-    ore: &mut harvester_route::OreScan,
 ) -> Vec<Vec<CommandEnvelope>> {
-    ore.expire(sim.session().binary_frame());
     let mut scratch = HouseScratch {
         routes: std::mem::take(routes),
         ..Default::default()
@@ -810,7 +811,7 @@ fn think_and_route(
         dice,
         controls_forces,
         &mut scratch,
-        ore,
+        &Default::default(),
         None,
         None,
     );

@@ -70,7 +70,7 @@ pub(crate) const CELLS_EACH: i64 = 4;
 /// A harvester setting out changes field only for one this many percent
 /// better than the one it goes to.
 pub(crate) const KEEP_PERCENT: i64 = 20;
-/// The fields read for a think stand for the thinks this many frames after.
+/// How long a commander keeps its saved survey of expansion and bridge sites.
 const FIELD_FRAMES: u32 = 90;
 /// A harvester standing idle this many frames gets a field.
 pub(crate) const IDLE_FRAMES: u32 = 450;
@@ -211,7 +211,6 @@ impl CellFieldGrid {
 /// Map-wide fields and their cell index, shared by every commander.
 #[derive(Clone, Debug)]
 struct CachedFields {
-    frame: u32,
     fields: Vec<Field>,
     cell_index: CellFieldGrid,
 }
@@ -336,7 +335,7 @@ impl Field {
 }
 
 /// Harvestable raw ore cells inside the playfield and not on structural high
-/// bridge spans. Shared across VERA AI houses on `ProfilesCache`.
+/// bridge spans. Shared by the commanders thinking this frame.
 fn read_raw_ore(sim: &Simulation, rules: &RuleSet) -> Vec<RawOre> {
     let (Some(terrain), Some(overlays)) = (sim.resolved_terrain(), sim.overlay_grid()) else {
         return Vec::new();
@@ -583,6 +582,15 @@ impl Threats {
         let mut defenses = Vec::new();
         let mut bases = Vec::new();
         let mut army = Vec::new();
+        let mut fighter = |cell, profile: &super::model::Profile| {
+            if profile.kind.fights()
+                && profile.hits_ground()
+                && profile.hits_land
+                && !profile.only_submerged
+            {
+                army.push((cell, i64::from(profile.cost)));
+            }
+        };
         for object in memory.objects.values() {
             let Some(profile) = profiles.get(object.type_id) else {
                 continue;
@@ -615,14 +623,13 @@ impl Threats {
                 if profile.kind.building() && profile.cost > 0 && !profile.capturable_tech {
                     bases.push(object.cell);
                 }
-            } else if !object.lost
-                && profile.kind.fights()
-                && profile.hits_ground()
-                && profile.hits_land
-                && !profile.only_submerged
-                && frame.saturating_sub(object.seen) <= ARMY_FRAMES
-            {
-                army.push((object.cell, i64::from(profile.cost)));
+            } else if !object.lost && frame.saturating_sub(object.seen) <= ARMY_FRAMES {
+                fighter(object.cell, profile);
+            }
+        }
+        for unit in view.formation_members() {
+            if let Some(profile) = profiles.get(unit.type_id) {
+                fighter(unit.cell, profile);
             }
         }
         let home = view
@@ -951,21 +958,12 @@ fn actively_working(harvester: &Harvester<'_>) -> bool {
         )
 }
 
-/// The first house to need ore routes groups the fields for everybody.
+/// One lazy field index for all commanders thinking on this frame. Never
+/// retain a map read across frames: a load would have to reconstruct it.
 #[derive(Default)]
 pub(super) struct OreScan(vera20k_util::util::sync::OnceLock<CachedFields>);
 
 impl OreScan {
-    pub(super) fn expire(&mut self, frame: u32) {
-        if self
-            .0
-            .get()
-            .is_some_and(|fields| frame.saturating_sub(fields.frame) >= FIELD_FRAMES)
-        {
-            self.0.take();
-        }
-    }
-
     /// Bridge and expansion orders use the same ore as harvester routes.
     pub(super) fn survey(
         &self,
@@ -974,30 +972,28 @@ impl OreScan {
         view: &View,
         army: &mut crate::sim::commander_state::ArmyState,
     ) {
-        let map = self.read(sim, rules, view.frame);
-        if army.ore_frame != map.frame.max(1) {
-            army.ore = map
-                .fields
-                .iter()
-                .filter(|field| field.cells.len() >= 6)
-                .map(|field| {
-                    let (x0, y0, x1, y1) = field.bounds;
-                    (x0 + (x1 - x0) / 2, y0 + (y1 - y0) / 2)
-                })
-                .collect();
-            army.ore_frame = map.frame.max(1);
+        // The saved timestamp owns the decision. Zero denotes no prior survey.
+        if army.ore_frame != 0 && view.frame.saturating_sub(army.ore_frame) < FIELD_FRAMES {
+            return;
         }
+        army.ore = self
+            .read(sim, rules)
+            .fields
+            .iter()
+            .filter(|field| field.cells.len() >= 6)
+            .map(|field| {
+                let (x0, y0, x1, y1) = field.bounds;
+                (x0 + (x1 - x0) / 2, y0 + (y1 - y0) / 2)
+            })
+            .collect();
+        army.ore_frame = view.frame.max(1);
     }
 
-    fn read(&self, sim: &Simulation, rules: &RuleSet, frame: u32) -> &CachedFields {
+    fn read(&self, sim: &Simulation, rules: &RuleSet) -> &CachedFields {
         self.0.get_or_init(|| {
             let fields = cluster_fields(read_raw_ore(sim, rules).into_iter());
             let cell_index = CellFieldGrid::from_fields(&fields);
-            CachedFields {
-                frame,
-                fields,
-                cell_index,
-            }
+            CachedFields { fields, cell_index }
         })
     }
 }
@@ -1100,7 +1096,7 @@ pub(super) fn route(
     if due.is_empty() {
         return;
     }
-    let read = raw_ore.read(sim, rules, frame);
+    let read = raw_ore.read(sim, rules);
     send(
         sim,
         rules,

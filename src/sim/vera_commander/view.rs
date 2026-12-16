@@ -139,7 +139,7 @@ impl FrameWorldIndex {
         profiles: &Profiles,
     ) -> Self {
         let mut index = Self::default();
-        index.rebuild(sim, rules, profiles);
+        index.rebuild(sim, rules, profiles, false);
         index
     }
 
@@ -148,6 +148,7 @@ impl FrameWorldIndex {
         sim: &Simulation,
         rules: &crate::rules::ruleset::RuleSet,
         profiles: &Profiles,
+        group: bool,
     ) {
         self.sides.clear();
         self.contacts.clear();
@@ -256,7 +257,8 @@ impl FrameWorldIndex {
                 };
                 side.slots.push(slot);
                 let sector = (seen.cell.0 / SECTOR, seen.cell.1 / SECTOR);
-                if !check
+                if group
+                    && !check
                     && !seen.invulnerable
                     && !profile.flies
                     && !profile.naval
@@ -348,14 +350,17 @@ impl View {
     /// Area effects and base defense need actual bodies inside the area.
     /// Strategic orders use the individual objectives in `seen`.
     pub(super) fn contacts(&self) -> impl Iterator<Item = &Seen> {
-        self.seen.iter().chain(
-            self.formation
-                .members
-                .rows
-                .iter()
-                .filter_map(|(_, seen)| seen.as_ref())
-                .filter(|unit| self.enemies.contains(&unit.owner)),
-        )
+        self.seen.iter().chain(self.formation_members())
+    }
+
+    /// The other members of strategic groups, each at its actual position.
+    pub(super) fn formation_members(&self) -> impl Iterator<Item = &Seen> {
+        self.formation
+            .members
+            .rows
+            .iter()
+            .filter_map(|(_, seen)| seen.as_ref())
+            .filter(|unit| self.enemies.contains(&unit.owner))
     }
 
     /// Same encounter order as `contacts`. Each enemy appears once,
@@ -365,6 +370,16 @@ impl View {
         profiles: &Profiles,
         watched: impl Iterator<Item = (Cell, i32)>,
     ) -> Vec<&Seen> {
+        self.nearby(watched, |enemy| {
+            enemy.kind.fights() && !profiles.get(enemy.type_id).is_some_and(|p| p.airport_bound)
+        })
+    }
+
+    pub(super) fn nearby(
+        &self,
+        watched: impl Iterator<Item = (Cell, i32)>,
+        include: impl Fn(&Seen) -> bool,
+    ) -> Vec<&Seen> {
         let sites: Vec<_> = watched
             .map(|(cell, r)| (cell, r.saturating_mul(r)))
             .collect();
@@ -372,8 +387,7 @@ impl View {
             return Vec::new();
         }
         let attacks = |enemy: &Seen| {
-            enemy.kind.fights()
-                && !profiles.get(enemy.type_id).is_some_and(|p| p.airport_bound)
+            include(enemy)
                 && sites
                     .iter()
                     .any(|&(cell, sq)| distance_sq(cell, enemy.cell) <= sq)

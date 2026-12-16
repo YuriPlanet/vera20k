@@ -152,26 +152,6 @@ fn sent(
     state: &mut CommanderState,
     routes: &mut Routes,
 ) -> Vec<(u64, (u16, u16))> {
-    sent_with_ore(
-        sim,
-        rules,
-        owner,
-        tuning,
-        state,
-        routes,
-        &mut Default::default(),
-    )
-}
-
-fn sent_with_ore(
-    sim: &Simulation,
-    rules: &RuleSet,
-    owner: InternedId,
-    tuning: &BrainTuning,
-    state: &mut CommanderState,
-    routes: &mut Routes,
-    ore: &mut super::OreScan,
-) -> Vec<(u64, (u16, u16))> {
     let profiles = model::Profiles::new(sim.interner(), rules);
     think_and_route(
         sim,
@@ -183,7 +163,6 @@ fn sent_with_ore(
         Dice::new(1),
         true,
         routes,
-        ore,
     )
     .into_iter()
     .flatten()
@@ -354,10 +333,9 @@ fn harvesters_setting_out_together_split_a_small_gem_field() {
     );
 }
 
-/// The fields read for a think stand for `FIELD_FRAMES`: ore that appears
-/// meanwhile counts from the first think after.
+/// A fresh trip weighs the fields from the turn on which the miner sets out.
 #[test]
-fn the_fields_are_read_again_after_field_frames() {
+fn a_new_trip_sees_new_gems_before_the_next_expansion_survey() {
     let rules = rules();
     let (mut sim, owner) = arena(&rules, &[ORE], &[], &[]);
     harvester(
@@ -370,16 +348,14 @@ fn the_fields_are_read_again_after_field_frames() {
     );
     set_frame(&mut sim, 3_000);
     let mut routes = Routes::default();
-    let mut ore = super::OreScan::default();
     let tuning = tuning(true);
-    let first = sent_with_ore(
+    let first = sent(
         &sim,
         &rules,
         owner,
         &tuning,
         &mut explored_state(),
         &mut routes,
-        &mut ore,
     );
     assert!(near(first[0].1, ORE), "{first:?}");
     // Gems now lie 12 cells off.
@@ -397,17 +373,17 @@ fn the_fields_are_read_again_after_field_frames() {
         0,
     );
     set_frame(&mut sim, 3_000 + FIELD_FRAMES - 30);
-    let cached = sent_with_ore(
+    let cached = sent(
         &sim,
         &rules,
         owner,
         &tuning,
         &mut explored_state(),
         &mut routes,
-        &mut ore,
     );
     assert_eq!(cached.len(), 1, "{cached:?}");
-    assert!(near(cached[0].1, ORE), "the fields it read: {cached:?}");
+    assert_eq!(cached[0].0, next);
+    assert!(near(cached[0].1, GEMS), "the new field: {cached:?}");
     let last = harvester(
         &mut sim,
         &rules,
@@ -417,14 +393,13 @@ fn the_fields_are_read_again_after_field_frames() {
         0,
     );
     set_frame(&mut sim, 3_000 + FIELD_FRAMES);
-    let fresh = sent_with_ore(
+    let fresh = sent(
         &sim,
         &rules,
         owner,
         &tuning,
         &mut explored_state(),
         &mut routes,
-        &mut ore,
     );
     assert_eq!(fresh.len(), 1, "{fresh:?}");
     assert_eq!(fresh[0].0, last);
@@ -694,7 +669,6 @@ fn a_harvester_idle_for_a_while_is_sent_to_a_field() {
         Dice::new(1),
         true,
         &mut routes,
-        &mut Default::default(),
     );
     let resumed: Vec<(u64, (u16, u16))> = groups
         .iter()
@@ -1184,7 +1158,6 @@ fn a_loaded_game_rebuilds_the_trips_from_the_match() {
             Dice::new(1),
             true,
             &mut routes,
-            &mut Default::default(),
         );
         let to = *routes.trips_for_test().get(&first).unwrap();
         assert!(to.0 >= GEMS.0 && to.1 == GEMS.1, "{to:?}");
@@ -1878,7 +1851,7 @@ fn the_shared_survey_drops_an_exhausted_expansion_field() {
     let rules = rules();
     let (mut sim, owner) = arena(&rules, &[], &[GEMS], &[]);
     let profiles = model::Profiles::new(sim.interner(), &rules);
-    let mut scan = super::OreScan::default();
+    let scan = super::OreScan::default();
     let mut army = CommanderState::default().army;
     let mut view = view::View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
     view.frame = 1_000;
@@ -1891,15 +1864,20 @@ fn the_shared_survey_drops_an_exhausted_expansion_field() {
             grid.set_overlay_data(x, y, 0);
         }
     }
-    view.frame += FIELD_FRAMES;
-    scan.expire(view.frame);
-    scan.survey(&sim, &rules, &view, &mut army);
+    view.frame += FIELD_FRAMES - 1;
+    let next = super::OreScan::default();
+    next.survey(&sim, &rules, &view, &mut army);
+    assert_eq!(army.ore, [GEMS]);
+    assert_eq!(army.ore_frame, 1_000);
+    assert!(next.0.get().is_none());
+    view.frame += 1;
+    next.survey(&sim, &rules, &view, &mut army);
     assert!(army.ore.is_empty());
     assert_eq!(army.ore_frame, view.frame);
 }
 
 #[test]
-fn houses_share_clustered_ore_and_preserve_the_scan_frame() {
+fn houses_share_clustered_ore_for_one_think() {
     let rules = rules();
     let (mut sim, owner) = arena(&rules, &[ORE], &[], &[]);
     harvester(
@@ -1911,15 +1889,12 @@ fn houses_share_clustered_ore_and_preserve_the_scan_frame() {
         0,
     );
     let profiles = model::Profiles::new(sim.interner(), &rules);
-    let mut raw_ore = super::OreScan::default();
-    let scanned = raw_ore.read(&sim, &rules, 1_000);
-    assert_eq!(scanned.frame, 1_000);
-    let fields = scanned.fields.as_ptr();
-    raw_ore.expire(1_001);
+    let raw_ore = super::OreScan::default();
+    let fields = raw_ore.read(&sim, &rules).fields.as_ptr();
     let mut routes = Routes::default();
     let mut groups = Vec::new();
     let mut log = Vec::new();
-    set_frame(&mut sim, 1_000 + FIELD_FRAMES - 1);
+    set_frame(&mut sim, 1_000);
     let state = explored_state();
     let view = view::View::read(
         &sim,
@@ -1941,13 +1916,7 @@ fn houses_share_clustered_ore_and_preserve_the_scan_frame() {
         &mut groups,
         &mut log,
     );
-    let reused = raw_ore.read(&sim, &rules, 1_000 + FIELD_FRAMES - 1);
-    assert_eq!(reused.frame, 1_000);
-    assert_eq!(reused.fields.as_ptr(), fields);
-    raw_ore.expire(1_000 + FIELD_FRAMES);
-    assert!(raw_ore.0.get().is_none());
-    let refreshed = 1_000 + FIELD_FRAMES + 3;
-    assert_eq!(raw_ore.read(&sim, &rules, refreshed).frame, refreshed);
+    assert_eq!(raw_ore.read(&sim, &rules).fields.as_ptr(), fields);
 }
 
 #[test]
@@ -2057,4 +2026,70 @@ fn why_lost_matches_target_field_within_loss_cells() {
         "Why::Lost must fire when losses hit the far end of the same target field: {rerouted:?}"
     );
     assert!(near(rerouted[0].1, ORE), "{rerouted:?}");
+}
+
+#[test]
+fn a_pair_of_tanks_still_makes_a_field_unsafe_when_grouped() {
+    let rules = rules();
+    let (mut sim, owner) = arena(&rules, &[], &[GEMS], &[]);
+    for x in [46, 31, 32] {
+        sim.spawn_object("HTNK", "Americans", x, 32, 0, &rules)
+            .unwrap();
+    }
+    let profiles = model::Profiles::new(sim.interner(), &rules);
+    let mut world = view::FrameWorldIndex::default();
+    for grouped in [false, true] {
+        world.rebuild(&sim, &rules, &profiles, grouped);
+        let view =
+            view::View::read_with_index(&sim, &rules, &profiles, owner, false, false, &world)
+                .unwrap();
+        let mut memory = view::Memory::default();
+        view.remember(&mut memory);
+        let threats = Threats::read(&view, &memory, &profiles, &[]);
+        assert_eq!(threats.army.len(), 3);
+        assert_eq!(threats.danger(&square(GEMS, 11, 50)), Some(Danger::Army));
+    }
+}
+
+#[test]
+fn a_mid_survey_load_keeps_the_same_commander_as_uninterrupted_play() {
+    use crate::sim::snapshot::GameSnapshot;
+    use crate::sim::vera_commander::run_vera_commanders;
+    use crate::sim::world::FrameEffects;
+
+    crate::test_fixture::on_game_stack(|| {
+        let rules = rules();
+        let (mut sim, owner) = arena(&rules, &[], &[GEMS], &[]);
+        let think = |sim: &mut Simulation, frame| {
+            set_frame(sim, frame);
+            run_vera_commanders(sim, &rules, &mut FrameEffects::default());
+            sim.houses()[&owner].vera_commander().unwrap().clone()
+        };
+        let first = think(&mut sim, 1);
+        assert_eq!(first.army.ore_frame, 1);
+        assert_eq!(first.army.ore, [GEMS]);
+        set_frame(&mut sim, 10);
+        let terrain = sim.resolved_terrain().unwrap().clone();
+        let speed = sim.terrain_speed_config().clone();
+        let bytes = GameSnapshot::save_validated(&sim, 1, 2, "survey", 0);
+        let mut loaded = GameSnapshot::load(&bytes)
+            .unwrap()
+            .restore_checkpoint_map_for_test(&rules, rules.overlay_registry(), terrain, speed)
+            .unwrap();
+        for world in [&mut sim, &mut loaded] {
+            let grid = world.overlay_grid_mut_for_test().as_mut().unwrap();
+            for y in GEMS.1 - 2..=GEMS.1 + 2 {
+                for x in GEMS.0 - 2..=GEMS.0 + 2 {
+                    grid.set_overlay_data(x, y, 0);
+                }
+            }
+        }
+        for tick in [31, 61, 91] {
+            let continuous = think(&mut sim, tick);
+            let restored = think(&mut loaded, tick);
+            assert_eq!(continuous.army.ore_frame, if tick == 91 { 91 } else { 1 });
+            assert_eq!(continuous.army.ore.is_empty(), tick == 91);
+            assert_eq!(restored, continuous, "at frame {tick}");
+        }
+    });
 }

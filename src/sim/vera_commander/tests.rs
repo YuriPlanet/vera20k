@@ -96,7 +96,10 @@ fn every_member_of_a_remote_formation_has_a_position_and_counts_at_full_strength
         ));
     }
     let profiles = model::Profiles::new(sim.interner(), &rules);
-    let mut world = view::FrameWorldIndex::build(&sim, &rules, &profiles);
+    let ordinary = view::View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
+    assert_eq!(ordinary.seen.len(), ids.len());
+    let mut world = view::FrameWorldIndex::default();
+    world.rebuild(&sim, &rules, &profiles, true);
     let view =
         view::View::read_with_index(&sim, &rules, &profiles, owner, false, false, &world).unwrap();
     for &(id, x) in &ids {
@@ -136,7 +139,7 @@ fn every_member_of_a_remote_formation_has_a_position_and_counts_at_full_strength
     drop(other);
     sim.despawn_entity_for_test(ids[0].0);
     sim.despawn_entity_for_test(ids[1].0);
-    world.rebuild(&sim, &rules, &profiles);
+    world.rebuild(&sim, &rules, &profiles, true);
     let updated =
         view::View::read_with_index(&sim, &rules, &profiles, owner, false, false, &world).unwrap();
     updated.remember(&mut memory);

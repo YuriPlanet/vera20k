@@ -5066,3 +5066,49 @@ fn a_gathered_fleet_leaves_be_only_the_building_it_goes_for() {
     assert_eq!(state.avoid, vec![(51, 9061 + 5401)]);
     assert_eq!(state.naval_target, Some(52));
 }
+
+#[test]
+fn the_army_withdraws_from_troops_outside_their_representatives_radius() {
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
+    use crate::sim::vera_commander::view::FrameWorldIndex;
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[Countries]\n0=Americans\n1=Russians\n[VehicleTypes]\n0=TANK\n\
+         [TANK]\nStrength=300\nCost=700\nSpeed=6\nPrimary=Gun\n\
+         [Gun]\nDamage=50\nROF=40\nRange=5\nWarhead=AP\nProjectile=SHELL\n[SHELL]\nAG=yes\n\
+         [Warheads]\n0=AP\n[AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+    ))
+    .unwrap();
+    let mut sim = rival_arena_with_size(&rules, 50, 64);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let owner = sim.interner().get("Russians").unwrap();
+    sim.spawn_object("TANK", "Russians", 45, 32, 0, &rules)
+        .unwrap();
+    for x in [24, 44, 45, 46] {
+        sim.spawn_object("TANK", "Americans", x, 31, 0, &rules)
+            .unwrap();
+    }
+    let profiles = Profiles::new(sim.interner(), &rules);
+    let mut world = FrameWorldIndex::default();
+    for grouped in [false, true] {
+        world.rebuild(&sim, &rules, &profiles, grouped);
+        let view =
+            View::read_with_index(&sim, &rules, &profiles, owner, false, false, &world).unwrap();
+        assert_eq!(view.seen.len(), if grouped { 1 } else { 4 });
+        assert_eq!(view.seen[0].cell, (24, 31));
+        let group: Vec<_> = view.army().collect();
+        let force = force_of(&group, &profiles);
+        let fight = local_fight(
+            &view,
+            &profiles,
+            &BrainTuning::default(),
+            &group,
+            &force,
+            (45, 32),
+            (46, 31),
+            false,
+        );
+        assert_eq!(fight.local.value, 3 * 700);
+        assert!(fight.withdraw);
+    }
+}
