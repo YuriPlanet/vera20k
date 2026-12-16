@@ -199,6 +199,9 @@ export function createRoomActions(deps: RoomActionsDeps) {
     state.online.room.hostOptions = null;
     state.online.room.roomProbe = null;
     state.online.room.seed = Math.floor(Math.random() * 0x7fffffff);
+    state.online.room.seedFromHostOptions = false;
+    state.online.room.autoReady = true;
+    state.online.room.startSuppressedAutoReady = false;
     if (boundMap) {
       state.online.room.localMapPath = boundMap.path;
       state.online.room.officialMapFileName = null;

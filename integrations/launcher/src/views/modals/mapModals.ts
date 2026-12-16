@@ -1136,6 +1136,9 @@ export function createMapModals(rawDeps: MapModalsDeps) {
         state.online.room.localMapProbe = null;
         state.online.room.localMapProbeModeId = null;
         state.online.room.seed = Math.floor(Math.random() * 0x7fffffff);
+        state.online.room.seedFromHostOptions = false;
+        state.online.room.autoReady = true;
+        state.online.room.startSuppressedAutoReady = false;
         if (boundMap) {
           state.online.room.localMapPath = boundMap.path;
           state.online.room.officialMapFileName = null;

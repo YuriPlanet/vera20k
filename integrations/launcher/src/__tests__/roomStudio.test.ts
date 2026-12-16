@@ -2881,9 +2881,10 @@ describe('Online Room Studio & protocol parity', () => {
     );
   });
 
-  it('preserves unmodeled host_rules, auto_ready, and re-indexed AI/bot seats across host handover and subsequent edits', async () => {
+  it('preserves unmodeled host_rules, auto_ready, observer_row, and re-indexed AI/bot seats across handover, start, rematch, and reset', async () => {
     mocks.isTauriRuntime.mockReturnValue(true);
     app.state.online.connected = true;
+    app.state.online.features = ['auto_ready_option'];
     app.state.online.nickname = 'LauncherGuest';
     app.state.user.name = 'LauncherGuest';
     const mapSha = 'c'.repeat(64);
@@ -2908,7 +2909,7 @@ describe('Online Room Studio & protocol parity', () => {
     };
     mocks.probeRoomMap.mockResolvedValue(cachedProbe);
 
-    // 1. Join an in-game host's room and receive its full host_options.
+    // 1. Join an in-game host's room and receive its full host_options (including observer_row: null).
     app.applyLobbyEvents({
       cursor: 7001,
       events: [
@@ -2929,13 +2930,12 @@ describe('Online Room Studio & protocol parity', () => {
       auto_ready: false,
       cooperative_difficulty: 2,
       seed: 778899,
-      observer_row: 29,
+      observer_row: null,
       watching: 'live',
       vacancies: [
         'closed', 'closed', 'closed', 'closed', 'closed',
         'open', 'open', 'open',
-        ...Array(21).fill('closed'),
-        'observer',
+        ...Array(22).fill('closed'),
       ],
       map_metadata: {
         official: true,
@@ -3019,8 +3019,9 @@ describe('Online Room Studio & protocol parity', () => {
     await flushAsync();
     mocks.sendLobbyCommand.mockClear();
 
-    // 2. Host handover batch (`host_changed` followed by `member_left` for OldHost) publishes ONCE
-    // with OldHost removed, unmodeled host_rules/auto_ready preserved, and AI slots compacted to 1..3.
+    // 2. Split-batch handover: `host_changed` arrives alone first, then `member_left` arrives in
+    // the next poll. OldHost must be removed immediately so the first publish never hits 409,
+    // and the trailing `member_left` must not trigger a redundant second publish.
     app.applyLobbyEvents({
       cursor: 7003,
       events: [
@@ -3028,11 +3029,6 @@ describe('Online Room Studio & protocol parity', () => {
           sequence: 7003,
           kind: 'host_changed',
           payload: { member: { name: 'LauncherGuest' }, channel: { name: "LauncherGuest's_game" } },
-        },
-        {
-          sequence: 7004,
-          kind: 'member_left',
-          payload: { name: 'OldHost' },
         },
       ],
     });
@@ -3049,6 +3045,8 @@ describe('Online Room Studio & protocol parity', () => {
     expect(published1.auto_ready).toBe(false);
     expect(published1.cooperative_difficulty).toBe(2);
     expect(published1.seed).toBe(778899);
+    expect(published1.observer_row).toBeNull();
+    expect((published1.vacancies as string[])[29]).toBe('closed');
     const launch1 = published1.launch as Record<string, unknown>;
     expect((launch1.humans as { name: string }[]).map((h) => h.name)).toEqual(['LauncherGuest']);
     expect((launch1.opponents as { raw_slot_index: number }[]).map((o) => o.raw_slot_index)).toEqual([1, 2, 3]);
@@ -3070,6 +3068,15 @@ describe('Online Room Studio & protocol parity', () => {
       automation_allowed: true,
       wasm_budget: 250000,
     });
+
+    // Trailing `member_left` for OldHost in a separate poll must be a no-op publish-wise.
+    mocks.sendLobbyCommand.mockClear();
+    app.applyLobbyEvents({
+      cursor: 7004,
+      events: [{ sequence: 7004, kind: 'member_left', payload: { name: 'OldHost' } }],
+    });
+    await flushAsync();
+    expect(optionPayloads()).toHaveLength(0);
 
     // 3. Another human joins -> AI seats shift to 2..4 and bot/controller metadata shifts in lockstep.
     mocks.sendLobbyCommand.mockClear();
@@ -3093,6 +3100,35 @@ describe('Online Room Studio & protocol parity', () => {
     expect(launch2.mod_ai_slots).toEqual([4]);
     expect(published2.auto_ready).toBe(false);
 
+    // 3b. Start with Random picks omits `auto_ready` so in-game guests auto-accept the resolved
+    // revision (#6372); server echo keeps `rm.autoReady === false`; `start_rejected` restores it.
+    const guestSeat = app.state.activeRoom.seats.find((s) => s.name === 'NewGuest')!;
+    guestSeat.country = 'Random';
+    app.renderAll();
+    mocks.sendLobbyCommand.mockClear();
+    await app.startOnlineRoomMatch();
+    await flushAsync();
+    const publishedStartResolve = optionPayloads()[0];
+    expect(publishedStartResolve.auto_ready).toBeUndefined();
+    expect(app.state.online.room.autoReady).toBe(false);
+    expect(app.state.online.room.startSuppressedAutoReady).toBe(true);
+    // Server echoes the resolved revision without `auto_ready`: must not clear `rm.autoReady`.
+    app.applyLobbyEvents({
+      cursor: 70051,
+      events: [{ sequence: 70051, kind: 'options', payload: { revision: 8, options: publishedStartResolve } }],
+    });
+    await flushAsync();
+    expect(app.state.online.room.autoReady).toBe(false);
+    // If start is rejected, the host re-publishes `auto_ready: false`.
+    mocks.sendLobbyCommand.mockClear();
+    app.applyLobbyEvents({
+      cursor: 70052,
+      events: [{ sequence: 70052, kind: 'start_rejected', payload: { message: 'Not ready' } }],
+    });
+    await flushAsync();
+    expect(optionPayloads()[0].auto_ready).toBe(false);
+    expect(app.state.online.room.startSuppressedAutoReady).toBe(false);
+
     // 4. Explicitly changing AI #0's difficulty clears its preserved bot assignment while keeping others.
     app.renderAll();
     const firstAiSeat = app.state.activeRoom.seats.find((s) => s.isAi)!;
@@ -3108,12 +3144,16 @@ describe('Online Room Studio & protocol parity', () => {
     expect(launch3.original_ai_slots).toEqual([3]);
     expect(launch3.mod_ai_slots).toEqual([4]);
 
-    // 5. Turning off a launcher-managed rule keeps unmodeled host_rules intact.
+    // 5. Turning off a launcher-managed rule keeps unmodeled host_rules intact; without
+    // `auto_ready_option` lobby feature, `auto_ready` is omitted.
     app.state.activeRoom.options.terrainDeformation = false;
-    const builtAfterToggle = app.buildHostOptionsPayload() as {
+    app.state.online.features = [];
+    const builtWithoutFeature = app.buildHostOptionsPayload() as {
+      auto_ready?: boolean;
       launch: { options: { host_rules: Record<string, unknown> } };
     };
-    expect(builtAfterToggle.launch.options.host_rules).toEqual({
+    expect(builtWithoutFeature.auto_ready).toBeUndefined();
+    expect(builtWithoutFeature.launch.options.host_rules).toEqual({
       superweapon_limit: 5,
       building_production_queue: true,
       unit_rebalance: true,
@@ -3122,8 +3162,10 @@ describe('Online Room Studio & protocol parity', () => {
       automation_allowed: true,
       wasm_budget: 250000,
     });
+    app.state.online.features = ['auto_ready_option'];
 
-    // 6. Rematch (`room_reopened`) keeps preserved host_rules, auto_ready, and remaining AI metadata.
+    // 6. Combined `[room_reopened, options]` batch where NewGuest did NOT return must NOT
+    // resurrect NewGuest from the trailing pre-match `options` event, and must re-index AI slots.
     mocks.sendLobbyCommand.mockClear();
     app.applyLobbyEvents({
       cursor: 7006,
@@ -3133,32 +3175,59 @@ describe('Online Room Studio & protocol parity', () => {
           kind: 'room_reopened',
           payload: {
             channel: { id: 'c-handover', name: "LauncherGuest's_game", kind: 41, max_users: 8, tournament: 0, game_flags: 0 },
-            members: [
-              { player_id: 'p-me', name: 'LauncherGuest', flags: 1 },
-              { player_id: 'p-new', name: 'NewGuest', flags: 0 },
-            ],
+            members: [{ player_id: 'p-me', name: 'LauncherGuest', flags: 1 }],
           },
+        },
+        {
+          sequence: 70061,
+          kind: 'options',
+          payload: { revision: 9, options: published3 },
         },
       ],
     });
     await flushAsync();
+    expect(optionPayloads()).toHaveLength(1);
     const publishedReopen = optionPayloads()[0];
     expect(publishedReopen.auto_ready).toBe(false);
-    expect((publishedReopen.launch as Record<string, unknown>).original_ai_slots).toEqual([3]);
-    expect((publishedReopen.launch as Record<string, unknown>).mod_ai_slots).toEqual([4]);
-    expect(((publishedReopen.launch as Record<string, unknown>).options as Record<string, unknown>).host_rules).toMatchObject({
+    const reopenLaunch = publishedReopen.launch as Record<string, unknown>;
+    expect((reopenLaunch.humans as { name: string }[]).map((h) => h.name)).toEqual(['LauncherGuest']);
+    expect(reopenLaunch.original_ai_slots).toEqual([2]);
+    expect(reopenLaunch.mod_ai_slots).toEqual([3]);
+    expect((reopenLaunch.options as Record<string, unknown>).host_rules).toMatchObject({
       unit_rebalance: true,
       automation_allowed: true,
       wasm_budget: 250000,
     });
 
-    // 7. Quick Match and brand-new rooms never inherit prior room's host_rules, auto_ready, or AI metadata.
+    // 6b. Clicking Reset Rules clears preserved unmodeled rules and auto_ready so a host can escape.
+    app.renderAll();
+    mocks.sendLobbyCommand.mockClear();
+    document.getElementById('room-more-options-btn')!.click();
+    document.getElementById('room-reset-rules')!.click();
+    await flushAsync();
+    const publishedReset = optionPayloads()[0];
+    expect(publishedReset.auto_ready).toBeUndefined();
+    expect(publishedReset.observer_row).toBe(29);
+    expect(((publishedReset.launch as Record<string, unknown>).options as Record<string, unknown>).host_rules).toEqual({
+      terrain_deformation: true,
+    });
+    expect(((publishedReset.launch as Record<string, unknown>).options as Record<string, unknown>).shroud).toBe(true);
+
+    // 7. Quick Match and brand-new rooms never inherit prior room's host_rules, auto_ready, seed, or AI metadata.
     app.state.online.room.isQuickMatch = true;
     const qmBuilt = app.buildHostOptionsPayload() as {
       auto_ready?: boolean;
-      launch: { options: { host_rules?: Record<string, unknown> } };
+      launch: {
+        opponents: unknown[];
+        original_ai_slots?: number[];
+        mod_ai_slots?: number[];
+        options: { host_rules?: Record<string, unknown> };
+      };
     };
     expect(qmBuilt.auto_ready).toBeUndefined();
+    expect(qmBuilt.launch.opponents).toEqual([]);
+    expect(qmBuilt.launch.original_ai_slots).toBeUndefined();
+    expect(qmBuilt.launch.mod_ai_slots).toBeUndefined();
     expect(qmBuilt.launch.options.host_rules).toBeUndefined();
 
     app.state.online.room.isQuickMatch = false;
@@ -3179,6 +3248,7 @@ describe('Online Room Studio & protocol parity', () => {
     await flushAsync();
     const publishedFresh = optionPayloads()[0];
     expect(publishedFresh.auto_ready).toBeUndefined();
+    expect(publishedFresh.seed).toBe(4242);
     const freshLaunch = publishedFresh.launch as Record<string, unknown>;
     expect(freshLaunch.bot_seats).toBeUndefined();
     expect(freshLaunch.original_ai_slots).toBeUndefined();
@@ -3191,6 +3261,13 @@ describe('Online Room Studio & protocol parity', () => {
     expect(freshHostRules.retail_pathfinding).toBeUndefined();
     expect(freshHostRules.automation_allowed).toBeUndefined();
     expect(freshHostRules.wasm_budget).toBeUndefined();
+
+    // 8. `seed: 0` is valid on the wire and preserved verbatim.
+    app.hydrateActiveRoomFromHostOptions(1, {
+      ...inGameHostOptions,
+      seed: 0,
+    });
+    expect((app.buildHostOptionsPayload() as { seed: number }).seed).toBe(0);
   });
 
   it('validates preserved host_rules and AI/bot seat metadata helpers strictly', () => {
@@ -3205,6 +3282,7 @@ describe('Online Room Studio & protocol parity', () => {
         automation_allowed: true,
         wasm_budget: 123456,
         personal_rules: 'c2hvdWxkLW5vdC1jb3B5',
+        unknown_field: true,
       })
     ).toEqual({
       unit_rebalance: true,

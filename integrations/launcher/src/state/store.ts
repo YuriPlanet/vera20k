@@ -161,6 +161,9 @@ export interface LauncherOnlineRoomState {
   randomMapMeta: Record<string, unknown> | null;
   roomChatLines: ChatMessage[];
   seed: number;
+  seedFromHostOptions: boolean;
+  autoReady: boolean;
+  startSuppressedAutoReady: boolean;
 }
 
 export interface LauncherOnlineQmState {
@@ -655,6 +658,9 @@ export function createInitialLauncherState(): LauncherState {
         randomMapMeta: null,
         roomChatLines: [],
         seed: Math.floor(Math.random() * 0x7fffffff),
+        seedFromHostOptions: false,
+        autoReady: true,
+        startSuppressedAutoReady: false,
       },
       qm: {
         inQueue: false,

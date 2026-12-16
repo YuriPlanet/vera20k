@@ -762,19 +762,6 @@ export async function computeStagingDigestHex(startStaging: unknown): Promise<st
   return '';
 }
 
-const LAUNCHER_MANAGED_HOST_RULES = new Set([
-  'terrain_deformation',
-  'superweapon_limit',
-  'building_production_queue',
-]);
-
-const SKIPPED_HOST_RULES = new Set([
-  'personal_rules',
-  '__proto__',
-  'constructor',
-  'prototype',
-]);
-
 const KNOWN_BOOLEAN_HOST_RULES = new Set([
   'unit_rebalance',
   'fix_original_bugs',
@@ -785,7 +772,8 @@ const KNOWN_BOOLEAN_HOST_RULES = new Set([
 /**
  * Extracts active `launch.options.host_rules` entries that the Desktop Launcher does not
  * directly edit so host handover and subsequent host publishes keep them intact.
- * Retired `personal_rules` and default/inactive values (`false`, `0`, `null`) are omitted.
+ * Whitelists known `HostRules` schema fields (because the engine uses `deny_unknown_fields`)
+ * and omits retired `personal_rules` and default/inactive values (`false`, `0`, `null`).
  */
 export function extractPreservedHostRules(prevHostRules: unknown): Record<string, unknown> {
   if (!prevHostRules || typeof prevHostRules !== 'object' || Array.isArray(prevHostRules)) {
@@ -793,7 +781,6 @@ export function extractPreservedHostRules(prevHostRules: unknown): Record<string
   }
   const out: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(prevHostRules as Record<string, unknown>)) {
-    if (LAUNCHER_MANAGED_HOST_RULES.has(key) || SKIPPED_HOST_RULES.has(key)) continue;
     if (KNOWN_BOOLEAN_HOST_RULES.has(key)) {
       if (value === true) out[key] = true;
       continue;
@@ -802,17 +789,35 @@ export function extractPreservedHostRules(prevHostRules: unknown): Record<string
       if (typeof value === 'number' && Number.isInteger(value) && value > 0 && value <= 0xffff_ffff) {
         out[key] = value;
       }
-      continue;
-    }
-    if (value === true) {
-      out[key] = true;
-    } else if (typeof value === 'number' && Number.isFinite(value) && value !== 0) {
-      out[key] = value;
-    } else if (typeof value === 'string' && value.length > 0) {
-      out[key] = value;
     }
   }
   return out;
+}
+
+/**
+ * Clears preserved unmodeled room rules and options from a cached `hostOptions` snapshot
+ * when the host explicitly clicks Reset Rules, while keeping map metadata intact.
+ */
+export function stripPreservedHostOptionsForReset(
+  prevHostOptions: Record<string, unknown> | null
+): Record<string, unknown> | null {
+  if (!prevHostOptions) return null;
+  const next: Record<string, unknown> = { ...prevHostOptions };
+  delete next.auto_ready;
+  delete next.cooperative_difficulty;
+  if (next.launch && typeof next.launch === 'object' && !Array.isArray(next.launch)) {
+    const nextLaunch: Record<string, unknown> = { ...(next.launch as Record<string, unknown>) };
+    if (nextLaunch.options && typeof nextLaunch.options === 'object' && !Array.isArray(nextLaunch.options)) {
+      const nextOpts: Record<string, unknown> = { ...(nextLaunch.options as Record<string, unknown>) };
+      delete nextOpts.host_rules;
+      delete nextOpts.shroud;
+      delete nextOpts.tiberium_grows;
+      delete nextOpts.default_ai_difficulty;
+      nextLaunch.options = nextOpts;
+    }
+    next.launch = nextLaunch;
+  }
+  return next;
 }
 
 const BOT_FILE_NAME_MAX_BYTES = 64;
