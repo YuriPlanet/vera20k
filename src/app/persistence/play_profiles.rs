@@ -720,10 +720,19 @@ pub fn reconcile_startup_profile(
     if !context_changed
         && on_mod_profile
         && let Some(mod_preset) = shipped
-        && baseline.applied_mod_fingerprint.as_deref()
-            == Some(mod_preset.overlay_fingerprint().as_str())
+        && let Some(previous) = baseline.applied_mod_fingerprint.as_deref()
     {
-        return Ok(None);
+        let current = mod_preset.overlay_fingerprint();
+        if previous == current {
+            return Ok(None);
+        }
+        // Only the list of portable settings changed. Retire the old hash
+        // without applying unrelated mod defaults over the player's edits.
+        if mod_preset.legacy_mod_fingerprint.as_deref() == Some(previous) {
+            baseline.applied_mod_fingerprint = Some(current);
+            save_baseline(settings_dir, &baseline)?;
+            return Ok(None);
+        }
     }
 
     let original_baseline = baseline.clone();
@@ -2438,6 +2447,86 @@ mod tests {
         assert!(!options.auto_repair());
         assert_eq!(options.health_bars(), HealthBarMode::Always);
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn upgrading_an_unchanged_mod_preserves_manual_edits_but_accepts_later_updates() {
+        let dir = temp_dir("mod-global-controls-upgrade");
+        let mut options = RetailOptionsProfile::default();
+        options.set_active_profile_id(MOD_PROFILE_ID);
+        options.choose_health_bars(HealthBarMode::Always);
+        options.tick_box(C::RightClickOrders, true);
+        options.commit_settings(&dir).unwrap();
+        let original = std::fs::read(profile_file::path(&dir)).unwrap();
+
+        // Construct the fingerprint written when these were portable booleans.
+        let mut old = PlayProfile::from_mod_json_bytes(
+            br#"{"version":1,"settings":{"HealthBars":"Original"}}"#,
+            "Mod",
+        )
+        .unwrap();
+        for (key, enabled) in [
+            ("RightClickOrders", false),
+            ("MouseWheelZoom", true),
+            ("ScrollWheelQueue", false),
+            ("ShiftQueue", true),
+            ("WideMainMenu", false),
+        ] {
+            old.settings.insert(key.into(), SettingValue::Bool(enabled));
+        }
+        let old_hash = old.overlay_fingerprint();
+        let baseline = ProfileBaseline {
+            last_mod: Some("example".into()),
+            mod_profiles: [("example".into(), MOD_PROFILE_ID.into())]
+                .into_iter()
+                .collect(),
+            applied_keys: old.settings.keys().cloned().collect(),
+            applied_mod_fingerprint: Some(old_hash.clone()),
+            ..Default::default()
+        };
+        save_baseline(&dir, &baseline).unwrap();
+        let shipped = PlayProfile::from_mod_json_bytes(
+            br#"{"version":1,"settings":{"HealthBars":"Original",
+                "rightclickorders":"OFF","MouseWheelZoom":true,"ScrollWheelQueue":false,
+                "ShiftQueue":"yes","WideMainMenu":"0"}}"#,
+            "Mod",
+        )
+        .unwrap();
+        assert_eq!(shipped.legacy_mod_fingerprint.as_ref(), Some(&old_hash));
+        assert_eq!(shipped.settings.len(), 1);
+        assert!(
+            shipped
+                .duplicate_as("Mine", "mine".into())
+                .legacy_mod_fingerprint
+                .is_none()
+        );
+        let current_hash = shipped.overlay_fingerprint();
+        assert_ne!(current_hash, old_hash);
+        let ctx = ActiveModProfile::new("Example", Some(shipped));
+        for _ in 0..2 {
+            assert_eq!(
+                reconcile_startup_profile(&dir, Some(&ctx), &mut options).unwrap(),
+                None
+            );
+            assert_eq!(options.health_bars(), HealthBarMode::Always);
+            assert!(options.right_click_orders());
+            assert_eq!(std::fs::read(profile_file::path(&dir)).unwrap(), original);
+            assert_eq!(
+                load_baseline(&dir).applied_mod_fingerprint.as_ref(),
+                Some(&current_hash)
+            );
+        }
+
+        let changed = PlayProfile::from_mod_json_bytes(
+            br#"{"version":1,"settings":{"HealthBars":"AllUnitsNotFull","RightClickOrders":false}}"#,
+            "Mod",
+        )
+        .unwrap();
+        let updated = ActiveModProfile::new("Example", Some(changed));
+        reconcile_startup_profile(&dir, Some(&updated), &mut options).unwrap();
+        assert_eq!(options.health_bars(), HealthBarMode::AlwaysExceptFull);
+        assert!(options.right_click_orders());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
