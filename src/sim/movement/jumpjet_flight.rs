@@ -207,19 +207,19 @@ impl JumpjetFlightParams {
     }
 
     /// See the field.
-    #[cfg(all(feature = "phobos", any(test, feature = "test-support")))]
+    #[cfg(any(test, feature = "test-support"))]
     pub const fn wobbles_bits(&self) -> u32 {
         self.wobbles_bits
     }
 
     /// See the field.
-    #[cfg(all(feature = "phobos", any(test, feature = "test-support")))]
+    #[cfg(any(test, feature = "test-support"))]
     pub const fn deviation(&self) -> i32 {
         self.deviation
     }
 
     /// See the field.
-    #[cfg(all(feature = "phobos", any(test, feature = "test-support")))]
+    #[cfg(any(test, feature = "test-support"))]
     pub const fn no_wobbles(&self) -> bool {
         self.no_wobbles
     }

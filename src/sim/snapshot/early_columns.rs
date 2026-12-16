@@ -50,6 +50,7 @@ pub(super) fn decode(bytes: &[u8], source: u32) -> Result<GameSnapshot, Snapshot
                 super::migration::ANIM_KRATOS_DAMAGE_FIELDS,
                 super::migration::PROCESSED_TYPE_WARHEAD_PARASITE,
                 super::migration::NATIVE_RULES_PARASITE_FIELDS,
+                super::migration::PROCESSED_TYPE_WARHEAD_JUMPJET,
             ],
             absent_fills: &[
                 (
@@ -73,6 +74,11 @@ pub(super) fn decode(bytes: &[u8], source: u32) -> Result<GameSnapshot, Snapshot
                     "ProcessedType",
                     "warhead_parasite",
                     super::migration::PARASITE_DEFAULT_READ,
+                ),
+                (
+                    "ProcessedType",
+                    "warhead_jumpjet",
+                    super::migration::JUMPJET_DEFAULT_READ,
                 ),
             ],
             removed_fields: &[],
@@ -106,6 +112,7 @@ pub(super) fn decode(bytes: &[u8], source: u32) -> Result<GameSnapshot, Snapshot
                 super::migration::ANIM_KRATOS_DAMAGE_FIELDS,
                 super::migration::PROCESSED_TYPE_WARHEAD_PARASITE,
                 super::migration::NATIVE_RULES_PARASITE_FIELDS,
+                super::migration::PROCESSED_TYPE_WARHEAD_JUMPJET,
             ],
             absent_fills: &[
                 ("PathBatch", "paced", &[0; 8]),
@@ -130,6 +137,11 @@ pub(super) fn decode(bytes: &[u8], source: u32) -> Result<GameSnapshot, Snapshot
                     "ProcessedType",
                     "warhead_parasite",
                     super::migration::PARASITE_DEFAULT_READ,
+                ),
+                (
+                    "ProcessedType",
+                    "warhead_jumpjet",
+                    super::migration::JUMPJET_DEFAULT_READ,
                 ),
             ],
             removed_fields: &[],
@@ -222,6 +234,7 @@ fn initial_layout() -> save_codec::PreviousLayout {
             super::migration::ANIM_KRATOS_DAMAGE_FIELDS,
             super::migration::PROCESSED_TYPE_WARHEAD_PARASITE,
             super::migration::NATIVE_RULES_PARASITE_FIELDS,
+            super::migration::PROCESSED_TYPE_WARHEAD_JUMPJET,
         ],
         absent_fills: &[
             (
@@ -253,6 +266,11 @@ fn initial_layout() -> save_codec::PreviousLayout {
                 "ProcessedType",
                 "warhead_parasite",
                 super::migration::PARASITE_DEFAULT_READ,
+            ),
+            (
+                "ProcessedType",
+                "warhead_jumpjet",
+                super::migration::JUMPJET_DEFAULT_READ,
             ),
             (
                 "TechnoTypeReferences",

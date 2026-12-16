@@ -1003,7 +1003,6 @@ fn simulation_config_hash_covers_phobos_curtain_settings() {
     );
 }
 
-#[cfg(feature = "phobos")]
 #[test]
 fn simulation_config_hash_covers_warhead_jumpjet_overrides() {
     let make = |keys: &str| {

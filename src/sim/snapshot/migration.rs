@@ -583,6 +583,16 @@ pub(super) const NATIVE_RULES_PARASITE_FIELDS: (&str, &[&str]) = (
 /// system override, no disable override, `AffectedTarget::INFANTRY` (0x08) and
 /// no grapple-animation override.
 pub(super) const PARASITE_DEFAULT_READ: &[u8] = &[0, 0, 8, 0];
+/// The Phobos warhead Jumpjet overrides writer stores each warhead type's
+/// retained `Jumpjet*` pass reads (`ProcessedType::warhead_jumpjet`,
+/// docs/en/phobos-jumpjet-overrides.md). Every earlier writer lacks the field;
+/// it converts with every override unset, inheriting the target type's
+/// Jumpjet block.
+const PHOBOS_JUMPJET_OVERRIDES: u32 = 0xEE1D_A9BB;
+pub(super) const PROCESSED_TYPE_WARHEAD_JUMPJET: (&str, &[&str]) =
+    ("ProcessedType", &["warhead_jumpjet"]);
+/// `JumpjetOverride::default()` as the codec writes it: nine `None` fields.
+pub(super) const JUMPJET_DEFAULT_READ: &[u8] = &[0; 9];
 const BEFORE_CLASSIFIED_CAMEOS: &[(&str, &str)] = &[
     CAMEO_CLASS,
     SCOPED_CAMEO,
@@ -705,7 +715,7 @@ pub fn supports(header: &GameSnapshotHeader) -> bool {
         && previous_layout(header.layout).is_some()
         && header.compatibility().matches_build()
         && SNAPSHOT_ENVELOPE_VERSION == MIGRATION_ENVELOPE_VERSION
-        && snapshot_layout() == PHOBOS_PARASITE
+        && snapshot_layout() == PHOBOS_JUMPJET_OVERRIDES
 }
 
 pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
@@ -2744,7 +2754,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
         | PHOBOS_WEAPON_FIRING
         | PHOBOS_FIRING_ANIM
         | PHOBOS_WARHEAD_ANIM
-        | KRATOS_ANIM_DAMAGE => &[],
+        | KRATOS_ANIM_DAMAGE
+        | PHOBOS_PARASITE => &[],
         _ => return None,
     };
     // The PipScale writer already has the spawner and weed-storage fields;
@@ -2949,6 +2960,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             | PHOBOS_FIRING_ANIM
             | PHOBOS_WARHEAD_ANIM
             | KRATOS_ANIM_DAMAGE
+            | PHOBOS_PARASITE
             | PLAN_ORDERS
     ) {
         &[]
@@ -2966,16 +2978,20 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
         ]
     };
     let always_absent_fields: &'static [(&'static str, &'static [&'static str])] =
-        if source == KRATOS_ANIM_DAMAGE {
+        if source == PHOBOS_PARASITE {
+            &[PROCESSED_TYPE_WARHEAD_JUMPJET]
+        } else if source == KRATOS_ANIM_DAMAGE {
             &[
                 PROCESSED_TYPE_WARHEAD_PARASITE,
                 NATIVE_RULES_PARASITE_FIELDS,
+                PROCESSED_TYPE_WARHEAD_JUMPJET,
             ]
         } else if source == PHOBOS_WARHEAD_ANIM {
             &[
                 ANIM_KRATOS_DAMAGE_FIELDS,
                 PROCESSED_TYPE_WARHEAD_PARASITE,
                 NATIVE_RULES_PARASITE_FIELDS,
+                PROCESSED_TYPE_WARHEAD_JUMPJET,
             ]
         } else if source == PHOBOS_FIRING_ANIM {
             &[
@@ -2984,6 +3000,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 ANIM_KRATOS_DAMAGE_FIELDS,
                 PROCESSED_TYPE_WARHEAD_PARASITE,
                 NATIVE_RULES_PARASITE_FIELDS,
+                PROCESSED_TYPE_WARHEAD_JUMPJET,
             ]
         } else if source == PHOBOS_WEAPON_FIRING {
             &[
@@ -2993,6 +3010,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 ANIM_KRATOS_DAMAGE_FIELDS,
                 PROCESSED_TYPE_WARHEAD_PARASITE,
                 NATIVE_RULES_PARASITE_FIELDS,
+                PROCESSED_TYPE_WARHEAD_JUMPJET,
             ]
         } else if source == PHOBOS_DROP_POD {
             &[
@@ -3004,6 +3022,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 ANIM_KRATOS_DAMAGE_FIELDS,
                 PROCESSED_TYPE_WARHEAD_PARASITE,
                 NATIVE_RULES_PARASITE_FIELDS,
+                PROCESSED_TYPE_WARHEAD_JUMPJET,
             ]
         } else if source == VERA_TEAM_COMMAND {
             &[
@@ -3017,6 +3036,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 ANIM_KRATOS_DAMAGE_FIELDS,
                 PROCESSED_TYPE_WARHEAD_PARASITE,
                 NATIVE_RULES_PARASITE_FIELDS,
+                PROCESSED_TYPE_WARHEAD_JUMPJET,
             ]
         } else if source == PHOBOS_TERRAIN_RADAR_COLOR {
             &[
@@ -3031,6 +3051,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 ANIM_KRATOS_DAMAGE_FIELDS,
                 PROCESSED_TYPE_WARHEAD_PARASITE,
                 NATIVE_RULES_PARASITE_FIELDS,
+                PROCESSED_TYPE_WARHEAD_JUMPJET,
             ]
         } else if source == MODULE_ATTACH_ROUTINES {
             &[
@@ -3049,6 +3070,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 ANIM_KRATOS_DAMAGE_FIELDS,
                 PROCESSED_TYPE_WARHEAD_PARASITE,
                 NATIVE_RULES_PARASITE_FIELDS,
+                PROCESSED_TYPE_WARHEAD_JUMPJET,
             ]
         } else if source == OVERLAY_IDS_ABOVE_A_BYTE {
             &[
@@ -3068,6 +3090,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 ANIM_KRATOS_DAMAGE_FIELDS,
                 PROCESSED_TYPE_WARHEAD_PARASITE,
                 NATIVE_RULES_PARASITE_FIELDS,
+                PROCESSED_TYPE_WARHEAD_JUMPJET,
             ]
         } else if source == PHOBOS_FACTORY_RESTRICTIONS {
             &[
@@ -3088,6 +3111,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 ANIM_KRATOS_DAMAGE_FIELDS,
                 PROCESSED_TYPE_WARHEAD_PARASITE,
                 NATIVE_RULES_PARASITE_FIELDS,
+                PROCESSED_TYPE_WARHEAD_JUMPJET,
             ]
         } else if source == PHOBOS_TERRAIN_OBJECTS {
             &[
@@ -3112,6 +3136,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 ANIM_KRATOS_DAMAGE_FIELDS,
                 PROCESSED_TYPE_WARHEAD_PARASITE,
                 NATIVE_RULES_PARASITE_FIELDS,
+                PROCESSED_TYPE_WARHEAD_JUMPJET,
             ]
         } else if matches!(source, PLAN_ORDERS | PHOBOS_CHRONO_TELEPORT) {
             &[
@@ -3139,6 +3164,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 ANIM_KRATOS_DAMAGE_FIELDS,
                 PROCESSED_TYPE_WARHEAD_PARASITE,
                 NATIVE_RULES_PARASITE_FIELDS,
+                PROCESSED_TYPE_WARHEAD_JUMPJET,
             ]
         } else if source == PHOBOS_TERRAIN_ANIMATION {
             &[
@@ -3167,6 +3193,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 ANIM_KRATOS_DAMAGE_FIELDS,
                 PROCESSED_TYPE_WARHEAD_PARASITE,
                 NATIVE_RULES_PARASITE_FIELDS,
+                PROCESSED_TYPE_WARHEAD_JUMPJET,
             ]
         } else if source == PHOBOS_GRINDING_EXTRAS {
             &[
@@ -3197,6 +3224,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 ANIM_KRATOS_DAMAGE_FIELDS,
                 PROCESSED_TYPE_WARHEAD_PARASITE,
                 NATIVE_RULES_PARASITE_FIELDS,
+                PROCESSED_TYPE_WARHEAD_JUMPJET,
             ]
         } else if matches!(source, AI_BUILDING_QUEUE | CLASSIFIED_CAMEOS) {
             &[
@@ -3228,6 +3256,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 ANIM_KRATOS_DAMAGE_FIELDS,
                 PROCESSED_TYPE_WARHEAD_PARASITE,
                 NATIVE_RULES_PARASITE_FIELDS,
+                PROCESSED_TYPE_WARHEAD_JUMPJET,
             ]
         } else {
             &[
@@ -3260,6 +3289,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 ANIM_KRATOS_DAMAGE_FIELDS,
                 PROCESSED_TYPE_WARHEAD_PARASITE,
                 NATIVE_RULES_PARASITE_FIELDS,
+                PROCESSED_TYPE_WARHEAD_JUMPJET,
             ]
         };
     Some(save_codec::PreviousLayout {
@@ -3278,6 +3308,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             ),
             ("AnimObject", "kratos_damage_timer", UNSTARTED_TIMER),
             ("ProcessedType", "warhead_parasite", PARASITE_DEFAULT_READ),
+            ("ProcessedType", "warhead_jumpjet", JUMPJET_DEFAULT_READ),
             ("Seldom", "auto_death_timer", UNSTARTED_TIMER),
             ("Seldom", "passenger_deletion_timer", UNSTARTED_TIMER),
             (
@@ -3395,7 +3426,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             | PHOBOS_WEAPON_FIRING
             | PHOBOS_FIRING_ANIM
             | PHOBOS_WARHEAD_ANIM
-            | KRATOS_ANIM_DAMAGE => &[],
+            | KRATOS_ANIM_DAMAGE
+            | PHOBOS_PARASITE => &[],
             _ => &[(
                 "GameEntity",
                 &[
@@ -3480,7 +3512,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             | PHOBOS_WEAPON_FIRING
             | PHOBOS_FIRING_ANIM
             | PHOBOS_WARHEAD_ANIM
-            | KRATOS_ANIM_DAMAGE => &[],
+            | KRATOS_ANIM_DAMAGE
+            | PHOBOS_PARASITE => &[],
             _ => &[
                 ("WeaponSlot", "BunkerAir"),
                 ADAPTIVE_PROFILE,
@@ -3514,7 +3547,8 @@ pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
     crate::sim::game_entity::clear_legacy_miner_decode();
     crate::sim::game_entity::clear_legacy_slave_manager_decode();
     let target = snapshot_layout();
-    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || target != PHOBOS_PARASITE {
+    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || target != PHOBOS_JUMPJET_OVERRIDES
+    {
         return Err(MigrationError::UnsupportedTarget(target));
     }
 
@@ -3651,7 +3685,7 @@ pub fn migrate_named(mut bytes: Vec<u8>, description: &str) -> Result<Vec<u8>, M
         let preamble = GameSnapshot::read_preamble(&bytes)?;
         GameSnapshot::validate_version(preamble.envelope_version)?;
         if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-            || snapshot_layout() != PHOBOS_PARASITE
+            || snapshot_layout() != PHOBOS_JUMPJET_OVERRIDES
         {
             return Err(MigrationError::UnsupportedTarget(snapshot_layout()));
         }
@@ -3736,6 +3770,7 @@ mod tests {
                 ANIM_KRATOS_DAMAGE_FIELDS,
                 PROCESSED_TYPE_WARHEAD_PARASITE,
                 NATIVE_RULES_PARASITE_FIELDS,
+                PROCESSED_TYPE_WARHEAD_JUMPJET,
             ])
             .collect()
     }
@@ -3841,7 +3876,19 @@ mod tests {
 
     #[test]
     fn the_current_writer_layout_is_the_audited_migration_target() {
-        assert_eq!(snapshot_layout(), PHOBOS_PARASITE);
+        assert_eq!(snapshot_layout(), PHOBOS_JUMPJET_OVERRIDES);
+        let parasite = previous_layout(PHOBOS_PARASITE).expect("the parasite writer");
+        assert!(parasite.absent_fields.is_empty());
+        assert!(parasite.common_absent_fields.is_empty());
+        assert_eq!(
+            parasite.always_absent_fields,
+            [PROCESSED_TYPE_WARHEAD_JUMPJET]
+        );
+        assert!(parasite.removed_fields.is_empty());
+        assert!(parasite.absent_variants.is_empty());
+        assert!(parasite.absent_fills.iter().any(|&(owner, field, fill)| {
+            (owner, field, fill) == ("ProcessedType", "warhead_jumpjet", JUMPJET_DEFAULT_READ)
+        }));
         let kratos = previous_layout(KRATOS_ANIM_DAMAGE).expect("the kratos writer");
         assert!(kratos.absent_fields.is_empty());
         assert!(kratos.common_absent_fields.is_empty());
@@ -3849,7 +3896,8 @@ mod tests {
             kratos.always_absent_fields,
             [
                 PROCESSED_TYPE_WARHEAD_PARASITE,
-                NATIVE_RULES_PARASITE_FIELDS
+                NATIVE_RULES_PARASITE_FIELDS,
+                PROCESSED_TYPE_WARHEAD_JUMPJET
             ]
         );
         assert!(kratos.removed_fields.is_empty());
@@ -3863,6 +3911,7 @@ mod tests {
                 ANIM_KRATOS_DAMAGE_FIELDS,
                 PROCESSED_TYPE_WARHEAD_PARASITE,
                 NATIVE_RULES_PARASITE_FIELDS,
+                PROCESSED_TYPE_WARHEAD_JUMPJET,
             ]
         );
         assert!(warhead_anim.removed_fields.is_empty());
@@ -3878,6 +3927,7 @@ mod tests {
                 ANIM_KRATOS_DAMAGE_FIELDS,
                 PROCESSED_TYPE_WARHEAD_PARASITE,
                 NATIVE_RULES_PARASITE_FIELDS,
+                PROCESSED_TYPE_WARHEAD_JUMPJET,
             ]
         );
         assert!(firing_anim.removed_fields.is_empty());
@@ -3895,6 +3945,7 @@ mod tests {
                 ANIM_KRATOS_DAMAGE_FIELDS,
                 PROCESSED_TYPE_WARHEAD_PARASITE,
                 NATIVE_RULES_PARASITE_FIELDS,
+                PROCESSED_TYPE_WARHEAD_JUMPJET,
             ]
         );
         assert!(weapon_firing.removed_fields.is_empty());
@@ -3913,6 +3964,7 @@ mod tests {
                 ANIM_KRATOS_DAMAGE_FIELDS,
                 PROCESSED_TYPE_WARHEAD_PARASITE,
                 NATIVE_RULES_PARASITE_FIELDS,
+                PROCESSED_TYPE_WARHEAD_JUMPJET,
             ]
         );
         assert!(drop_pod.removed_fields.is_empty());
@@ -3933,6 +3985,7 @@ mod tests {
                 ANIM_KRATOS_DAMAGE_FIELDS,
                 PROCESSED_TYPE_WARHEAD_PARASITE,
                 NATIVE_RULES_PARASITE_FIELDS,
+                PROCESSED_TYPE_WARHEAD_JUMPJET,
             ]
         );
         assert!(team_command.removed_fields.is_empty());
@@ -3955,6 +4008,7 @@ mod tests {
                 ANIM_KRATOS_DAMAGE_FIELDS,
                 PROCESSED_TYPE_WARHEAD_PARASITE,
                 NATIVE_RULES_PARASITE_FIELDS,
+                PROCESSED_TYPE_WARHEAD_JUMPJET,
             ]
         );
         assert!(radar_color.removed_fields.is_empty());
@@ -3981,6 +4035,7 @@ mod tests {
                 ANIM_KRATOS_DAMAGE_FIELDS,
                 PROCESSED_TYPE_WARHEAD_PARASITE,
                 NATIVE_RULES_PARASITE_FIELDS,
+                PROCESSED_TYPE_WARHEAD_JUMPJET,
             ]
         );
         assert!(attach_routines.removed_fields.is_empty());
@@ -4030,6 +4085,7 @@ mod tests {
                 ANIM_KRATOS_DAMAGE_FIELDS,
                 PROCESSED_TYPE_WARHEAD_PARASITE,
                 NATIVE_RULES_PARASITE_FIELDS,
+                PROCESSED_TYPE_WARHEAD_JUMPJET,
             ]
         );
         assert!(terrain_objects.removed_fields.is_empty());
@@ -4063,6 +4119,7 @@ mod tests {
                 ANIM_KRATOS_DAMAGE_FIELDS,
                 PROCESSED_TYPE_WARHEAD_PARASITE,
                 NATIVE_RULES_PARASITE_FIELDS,
+                PROCESSED_TYPE_WARHEAD_JUMPJET,
             ]
         );
         assert!(restrictions.removed_fields.is_empty());
@@ -4090,6 +4147,7 @@ mod tests {
                 ANIM_KRATOS_DAMAGE_FIELDS,
                 PROCESSED_TYPE_WARHEAD_PARASITE,
                 NATIVE_RULES_PARASITE_FIELDS,
+                PROCESSED_TYPE_WARHEAD_JUMPJET,
             ]
         );
         assert!(wide_overlays.removed_fields.is_empty());
@@ -4110,7 +4168,8 @@ mod tests {
             previous.always_absent_fields,
             [
                 PROCESSED_TYPE_WARHEAD_PARASITE,
-                NATIVE_RULES_PARASITE_FIELDS
+                NATIVE_RULES_PARASITE_FIELDS,
+                PROCESSED_TYPE_WARHEAD_JUMPJET
             ]
         );
         assert!(previous.absent_fills.iter().any(|&(owner, field, fill)| {
@@ -4158,6 +4217,55 @@ mod tests {
     }
 
     #[test]
+    fn jumpjet_overrides_round_trip_through_current_processed_rules() {
+        use crate::rules::ini_parser::IniFile;
+        use crate::rules::native_processing::{ProcessedRulesLayers, RulesLayerStack};
+        use crate::rules::ruleset::RuleSet;
+
+        let configured = RulesLayerStack::new(IniFile::from_str(
+            "[General]\nPhobos=yes\n\
+             [Warheads]\n0=WH\n[WH]\nIsLocomotor=yes\nLocomotor=Jumpjet\n\
+             JumpjetTurnRate=9\nJumpjetSpeed=33\nJumpjetClimb=7.5\n\
+             JumpjetCrash=11\nJumpjetHeight=900\nJumpjetAccel=3.5\n\
+             JumpjetWobbles=.5\nJumpjetNoWobbles=yes\nJumpjetDeviation=77\n",
+        ))
+        .process_with_fixed_art(&IniFile::from_str(""))
+        .unwrap();
+        let current = save_codec::serialize(&configured).unwrap();
+        let (restored, rest): (ProcessedRulesLayers, _) =
+            save_codec::deserialize_with_remainder(&current).unwrap();
+        assert!(rest.is_empty());
+        let rules = RuleSet::from_processed_rules(&restored).unwrap();
+        let override_ = rules.warhead("WH").unwrap().jumpjet_override;
+        let values = (
+            override_.turn_rate,
+            override_.speed,
+            override_.climb,
+            override_.crash,
+            override_.height,
+            override_.accel,
+            override_.wobbles,
+            override_.no_wobbles,
+            override_.deviation,
+        );
+        assert_eq!(
+            values,
+            (
+                Some(9),
+                Some(33),
+                Some(7.5),
+                Some(11.0),
+                Some(900),
+                Some(3.5),
+                Some(0.5),
+                Some(true),
+                Some(77),
+            ),
+            "the current writer round-trips all nine retained Jumpjet override fields"
+        );
+    }
+
+    #[test]
     fn terrain_radar_color_converts_with_empty_commander_team_state() {
         use crate::sim::commander_state::{CommanderState, TeamCoordState};
 
@@ -4183,7 +4291,7 @@ mod tests {
             migrate(&mut bytes).unwrap();
             assert_eq!(
                 GameSnapshot::read_header(&bytes).unwrap().layout,
-                PHOBOS_PARASITE
+                PHOBOS_JUMPJET_OVERRIDES
             );
             GameSnapshot::load_with_resources(&bytes).unwrap();
         });
@@ -4214,7 +4322,7 @@ mod tests {
             migrate(&mut bytes).unwrap();
             assert_eq!(
                 GameSnapshot::read_header(&bytes).unwrap().layout,
-                PHOBOS_PARASITE
+                PHOBOS_JUMPJET_OVERRIDES
             );
             GameSnapshot::load_with_resources(&bytes).unwrap();
         });
@@ -4307,7 +4415,7 @@ mod tests {
             migrate(&mut bytes).unwrap();
             assert_eq!(
                 GameSnapshot::read_header(&bytes).unwrap().layout,
-                PHOBOS_PARASITE
+                PHOBOS_JUMPJET_OVERRIDES
             );
             // This writer's overlay high byte and terrain radar defaults sit
             // inside the converted world, so the body grows by their bytes;
@@ -4378,17 +4486,24 @@ mod tests {
             migrate(&mut bytes).unwrap();
             assert_eq!(
                 GameSnapshot::read_header(&bytes).unwrap().layout,
-                PHOBOS_PARASITE
+                PHOBOS_JUMPJET_OVERRIDES
             );
             // Eight bytes of empty attached-routine map, eight bytes of empty
             // warhead-animation runtime map, plus the radar color's four
             // Option fields over this fixture's saved terrain types and cells, plus
             // the twelve absent Option fields of a saved processed type's DropPod
-            // overrides, the four-byte parasite default read state on that type,
-            // and the two zeroed parasite rules scalars.
+            // overrides, the four-byte parasite default read state and the
+            // nine-byte jumpjet override default read state on that type, and
+            // the two zeroed parasite rules scalars.
             assert_eq!(
                 bytes.len(),
-                original_len + 2 * EMPTY_MAP.len() + 9 + 12 + PARASITE_DEFAULT_READ.len() + 2
+                original_len
+                    + 2 * EMPTY_MAP.len()
+                    + 9
+                    + 12
+                    + PARASITE_DEFAULT_READ.len()
+                    + JUMPJET_DEFAULT_READ.len()
+                    + 2
             );
             GameSnapshot::load_with_resources(&bytes).unwrap();
         });
@@ -4417,7 +4532,7 @@ mod tests {
         let converted = migrate_named(source, "converted").unwrap();
         assert_eq!(
             GameSnapshot::read_header(&converted).unwrap().layout,
-            PHOBOS_PARASITE
+            PHOBOS_JUMPJET_OVERRIDES
         );
     }
 
@@ -4494,7 +4609,7 @@ mod tests {
             .to_vec();
             migrate(&mut bytes).unwrap();
             let header = GameSnapshot::read_header(&bytes).unwrap();
-            assert_eq!(header.layout, PHOBOS_PARASITE);
+            assert_eq!(header.layout, PHOBOS_JUMPJET_OVERRIDES);
             GameSnapshot::load_with_resources(&bytes).unwrap();
         });
     }
@@ -4597,7 +4712,7 @@ mod tests {
             migrate(&mut current).unwrap();
             assert_eq!(
                 GameSnapshot::read_preamble(&current).unwrap().layout,
-                PHOBOS_PARASITE
+                PHOBOS_JUMPJET_OVERRIDES
             );
             let _: GameSnapshot = save_codec::deserialize(&current).unwrap();
             GameSnapshot::load_with_resources(&current).unwrap();
@@ -4747,12 +4862,14 @@ mod tests {
                     || bytes == [1]
                     || bytes == [0; 12]
                     || bytes == PARASITE_DEFAULT_READ
+                    || bytes == JUMPJET_DEFAULT_READ
             }),
             "the image answer and the keep-target latch convert as all-zero bytes; \
              the deployment list converts empty, the two deployment answers that \
              default to yes convert as one, the absent DropPod overrides convert \
-             as twelve unset Option tags, and the parasite state converts with \
-             its infantry culling default"
+             as twelve unset Option tags, the parasite state converts with \
+             its infantry culling default, and the jumpjet override state \
+             converts with all nine overrides unset"
         );
         let rules = RuleSet::from_processed_rules(&decoded).unwrap();
         let ty = rules.object("E1").unwrap();
@@ -5979,7 +6096,7 @@ mod tests {
             let mut updated = original.to_vec();
             migrate(&mut updated).unwrap();
             let migrated = GameSnapshot::read_preamble(&updated).unwrap();
-            assert_eq!(migrated.layout, PHOBOS_PARASITE);
+            assert_eq!(migrated.layout, PHOBOS_JUMPJET_OVERRIDES);
             GameSnapshot::load_with_resources(&updated).unwrap();
         });
     }
@@ -6071,7 +6188,7 @@ mod tests {
         let error = migrate(&mut bytes).unwrap_err();
         assert_eq!(bytes, original);
         if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-            || snapshot_layout() != PHOBOS_PARASITE
+            || snapshot_layout() != PHOBOS_JUMPJET_OVERRIDES
         {
             assert!(matches!(error, MigrationError::UnsupportedTarget(_)));
             return;
@@ -6361,7 +6478,7 @@ mod tests {
             migrate(&mut bytes).unwrap();
             assert_eq!(
                 GameSnapshot::read_header(&bytes).unwrap().layout,
-                PHOBOS_PARASITE
+                PHOBOS_JUMPJET_OVERRIDES
             );
             GameSnapshot::load_with_resources(&bytes).unwrap();
         });
@@ -6428,7 +6545,7 @@ mod tests {
             migrate(&mut bytes).unwrap();
             assert_eq!(
                 GameSnapshot::read_header(&bytes).unwrap().layout,
-                PHOBOS_PARASITE
+                PHOBOS_JUMPJET_OVERRIDES
             );
             GameSnapshot::load_with_resources(&bytes).unwrap();
         });
@@ -6444,7 +6561,7 @@ mod tests {
             migrate(&mut bytes).unwrap();
             assert_eq!(
                 GameSnapshot::read_header(&bytes).unwrap().layout,
-                PHOBOS_PARASITE
+                PHOBOS_JUMPJET_OVERRIDES
             );
             GameSnapshot::load_with_resources(&bytes).unwrap();
         });
@@ -6499,7 +6616,7 @@ mod tests {
     fn firing_anim_tracking_survives_a_current_writer_save_round_trip() {
         crate::test_fixture::on_game_stack(|| {
             let bytes = crate::test_fixture::bytes(
-                "tools/save_compatibility/fixtures/phobos-parasite-grapple.sav",
+                "tools/save_compatibility/fixtures/phobos-jumpjet-overrides.sav",
             )
             .to_vec();
             let mut snapshot = GameSnapshot::load_with_resources(&bytes).unwrap();
@@ -6570,7 +6687,7 @@ mod tests {
             migrate(&mut converted).unwrap();
             assert_eq!(
                 GameSnapshot::read_preamble(&converted).unwrap().layout,
-                PHOBOS_PARASITE
+                PHOBOS_JUMPJET_OVERRIDES
             );
             let snapshot: GameSnapshot = save_codec::deserialize(&converted).unwrap();
             let mut objects = 0;
@@ -6597,7 +6714,7 @@ mod tests {
     fn warhead_anim_counters_survive_a_current_writer_save_round_trip() {
         crate::test_fixture::on_game_stack(|| {
             let bytes = crate::test_fixture::bytes(
-                "tools/save_compatibility/fixtures/phobos-parasite-grapple.sav",
+                "tools/save_compatibility/fixtures/phobos-jumpjet-overrides.sav",
             )
             .to_vec();
             let mut snapshot = GameSnapshot::load_with_resources(&bytes).unwrap();

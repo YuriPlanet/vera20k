@@ -107,7 +107,8 @@ and executes the saved command before it accepts the fixture.
 | `phobos-firing-anim.sav` | `phobos-weapon-firing` (converted) | `skirmish` |
 | `phobos-warhead-anim.sav` | `phobos-firing-anim` (converted) | `skirmish` |
 | `kratos-anim-damage.sav` | `phobos-warhead-anim` (converted) | `skirmish` |
-| `phobos-parasite-grapple.sav` | current writer (converted from `kratos-anim-damage`) | `skirmish` |
+| `phobos-parasite-grapple.sav` | `kratos-anim-damage` (converted) | `skirmish` |
+| `phobos-jumpjet-overrides.sav` | current writer (converted from `phobos-parasite-grapple`) | `skirmish` |
 
 The Kratos writer revision is in PR #5080. In a fresh clone, fetch it with
 `git fetch origin pull/5080/head` before checking out `bc55c35e7`. The Wasm
@@ -431,8 +432,14 @@ It adds `ProcessedType::warhead_parasite`, retaining each warhead type's
 `Parasite.CullingTarget` and `Parasite.GrappleAnim` reads, plus
 `NativeRulesRegistryState`'s global `Parasite.DisableParticleSystem` and
 `Parasite.GrappleAnim` values. Every earlier world converts with no overrides,
-the stock `SQDG` grapple animation and the `infantry` culling target. It is the
-current writer's frozen player save.
+the stock `SQDG` grapple animation and the `infantry` culling target.
+
+The `phobos-jumpjet-overrides` fixture is the `phobos-parasite-grapple` world
+converted through the Phobos warhead Jumpjet override writer's migration,
+layout `0xEE1DA9BB`. It adds `ProcessedType::warhead_jumpjet`, retaining each
+warhead type's nine nullable `Jumpjet*` overrides. Every earlier world converts
+with all nine overrides unset, so each lifted target keeps its own TechnoType
+Jumpjet block. It is the current writer's frozen player save.
 
 The `a17a144ca` fixture represents a unit after Chronosphere arrival with a live
 erase head and a clear warp-out flag. The shooter still holds its Attack order.
