@@ -76,7 +76,14 @@ pub(crate) fn tactical_mouse(
     }
     match button {
         MouseButton::Left => {
+            let outside = crate::app::input::camera::cursor_outside_map(
+                &match_state.input,
+                &match_state.sim_runtime,
+            );
             if btn_state.is_pressed() {
+                if outside {
+                    return;
+                }
                 let refused = {
                     let (input, mut bus, match_audio, sidebar_layout_spec) = match_state
                         .planning_ctx(
@@ -185,6 +192,12 @@ pub(crate) fn tactical_mouse(
                 // whether or not the capture below is still held.
                 let formation = match_state.input.formation_line_mut().finish();
                 if !match_state.input.tactical_mouse_mut().end_left_press() {
+                    return;
+                }
+                // Release capture even in the black border. A selection drag
+                // can end there, but never turn it into a map command.
+                if outside && !match_state.input.selection_state().is_band_box_active() {
+                    match_state.input.selection_state_mut().cancel_drag();
                     return;
                 }
                 // A drawn line or block orders the group; a line too short
@@ -794,6 +807,14 @@ fn tactical_left_up(
             action = SelectAction::Click(release_point.0, release_point.1);
         }
     }
+    if matches!(action, SelectAction::Click(..))
+        && crate::app::input::camera::cursor_outside_map(
+            &match_state.input,
+            &match_state.sim_runtime,
+        )
+    {
+        return;
+    }
     // A click over a beacon with nothing selected answers 0x3D
     // (0x006927C5); the release selects the beacon (0x004ABE88).
     if let SelectAction::Click(sx, sy) = action
@@ -1351,6 +1372,12 @@ fn handle_tactical_right_click(
     // admission, modifiers, audio, feedback and network scheduling. Never
     // fall through to selection on a refused right-click command.
     if settings.right_click_orders() {
+        if crate::app::input::camera::cursor_outside_map(
+            &match_state.input,
+            &match_state.sim_runtime,
+        ) {
+            return;
+        }
         let cursor = (match_state.input.cursor_x(), match_state.input.cursor_y());
         {
             let (input, painted_anchors, sandbox_full_visibility, mut bus, match_audio, target_lines) =

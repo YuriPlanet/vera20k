@@ -513,6 +513,7 @@ fn tactical_tip_text(
     if input.tactical_mouse().is_captured()
         || view.session().input_locked()
         || input.pending_camera_scroll().blocks_tactical_tooltip()
+        || crate::app::input::camera::cursor_outside_map(input, match_state.sim_runtime)
     {
         return String::new();
     }

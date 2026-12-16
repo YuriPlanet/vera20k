@@ -311,13 +311,13 @@ class MapObservationTests(unittest.TestCase):
                     {'zoom': 100, 'sidebar': 120}, {'zoom': 100},
                     {'zoom': 100, 'sidebar': 100, 'hd_radar': 1},
                     {'zoom': 100, 'sidebar': 100, 'smooth_sidebar': 'yes'},
-                    {'zoom': 100, 'sidebar': 100, 'wheel_zoom': 3},
+                    {'zoom': 100, 'sidebar': 100, 'wheel_zoom': 129},
                     {'zoom': 100, 'sidebar': 100, 'wheel_zoom': 0.2},
                     {'zoom': 100, 'sidebar': 100, 'wheel_zoom': True},
                     {'zoom': 100, 'sidebar': 100, 'wheel_zoom': '1.5'}):
             with self.subTest(bad=bad), self.assertRaises(ValidationError):
                 observation._profile_extensions(dict(self.profile, presentation=bad))
-        for wheel_zoom in (0.25, 0.8, 1, 1.1, 1.5, 2):
+        for wheel_zoom in (0.25, 0.8, 1, 1.1, 1.5, 2, 3, 5.25, 128):
             observation._profile_extensions(dict(self.profile, presentation={
                 'zoom': 100, 'sidebar': 100, 'wheel_zoom': wheel_zoom}))
         with self.assertRaises(ValidationError):
@@ -326,6 +326,20 @@ class MapObservationTests(unittest.TestCase):
         self.profile_path.write_text(json.dumps(self.profile))
         shutil.rmtree(self.output)
         self.assertEqual(self.run_capture()['status'], 'INVALID')
+
+    def test_integer_wheel_distance_checks_the_exact_float_echo(self):
+        self.profile.update(schema_version=observation.PROFILE_V2,
+                            presentation={'zoom': 100, 'sidebar': 100, 'wheel_zoom': 3})
+        self.profile_path.write_text(json.dumps(self.profile))
+        for echoed, status in ((3.0, 'VALID'), (3.01, 'INVALID'), ('3', 'INVALID')):
+            with self.subTest(echoed=echoed):
+                self.change = lambda manifest: manifest['profile']['request']['presentation'].update(
+                    wheel_zoom=echoed)
+                report = self.run_capture()
+                self.assertEqual(report['status'], status, report['errors'])
+                if status == 'VALID':
+                    self.assertEqual(observation.validate_run(self.output)['status'], status)
+                shutil.rmtree(self.output)
 
     def test_crate_slots_reject_empty_duplicate_and_malformed_rows(self):
         slot = {'slot': 3, 'cell': [10, 12], 'start_frame': 50,

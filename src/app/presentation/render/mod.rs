@@ -509,8 +509,6 @@ pub fn render_game<S>(
     // Phase 3: Recompose the shroud ABuffer on the GPU, recorded into this
     // frame's encoder ahead of every reader: world blitters, surface lines
     // and A-gated surface stores all sample the same plane.
-    let rw = state.renderer.render_width(state.frontend.screen);
-    let rh = state.renderer.render_height(state.frontend.screen);
     // F10 cone: the render feed reads through SimView getters. This site
     // holds `&mut state.shroud_buffer`, so it keeps the field chain and views
     // the runtime directly for split borrows.
@@ -560,9 +558,9 @@ pub fn render_game<S>(
             owner_id,
             state.match_state.input.camera_x(),
             state.match_state.input.camera_y(),
-            rw,
-            rh,
-            state.match_state.input.zoom_level(),
+            target_width,
+            target_height,
+            state.renderer.batch_renderer.camera_uniform().zoom,
             cells.as_ref(),
             fog_options,
         );
@@ -1257,6 +1255,77 @@ pub(crate) fn surface_line_camera(camera: [f32; 2], tactical: [u32; 4], zoom: f3
     .map(|v| v.floor() as i32)
 }
 
+/// Cover the space outside the playable rectangle even for observers and
+/// fully revealed maps. These four bands use the terrain's world projection,
+/// so they meet its edges at fractional wheel and UI scales too.
+fn map_border(
+    view: crate::app::presentation::target_lines::TacticalViewport,
+    (x, y, w, h): (f32, f32, f32, f32),
+) -> Vec<crate::render::batch::SpriteInstance> {
+    let [left, top] = view.camera.map(|v| v as f32);
+    let right = left + view.clip[2] as f32;
+    let bottom = top + view.clip[3] as f32;
+    let x0 = x.clamp(left, right);
+    let y0 = y.clamp(top, bottom);
+    let x1 = (x + w).clamp(x0, right);
+    let y1 = (y + h).clamp(y0, bottom);
+    let mut bands = Vec::new();
+    for [l, t, r, b] in [
+        [left, top, right, y0],
+        [left, y1, right, bottom],
+        [left, y0, x0, y1],
+        [x1, y0, right, y1],
+    ] {
+        if l < r && t < b {
+            bands.push(crate::render::batch::SpriteInstance {
+                position: [l, t],
+                size: [r - l, b - t],
+                uv_size: [1.0; 2],
+                tint: [0.0; 3],
+                alpha: 1.0,
+                ..Default::default()
+            });
+        }
+    }
+    bands
+}
+
+#[cfg(all(test, tests_app_presentation_render))]
+#[test]
+fn map_border_covers_only_the_space_outside_the_playfield() {
+    let view = tactical_world_viewport([-125., -60.], [25, 10, 300, 180]);
+    for (x, y, w, h) in [
+        (-100., -50., 300., 180.),
+        (-150., -100., 500., 380.),
+        (-90., -40., 260., 130.),
+        (-120., 0., 200., 300.),
+        (250., 0., 100., 100.),
+    ] {
+        let bands = map_border(view, (x, y, w, h));
+        assert!(bands.len() <= 4);
+        for band in &bands {
+            assert_eq!(band.tint, [0.0; 3]);
+            assert_eq!(band.alpha, 1.);
+        }
+        for row in -50..130 {
+            for col in -100..200 {
+                let (px, py) = (col as f32, row as f32);
+                let covered = bands
+                    .iter()
+                    .filter(|band| {
+                        let [l, t] = band.position;
+                        px >= l && px < l + band.size[0] && py >= t && py < t + band.size[1]
+                    })
+                    .count();
+                assert_eq!(
+                    covered,
+                    usize::from(px < x || px >= x + w || py < y || py >= y + h)
+                );
+            }
+        }
+    }
+}
+
 /// Upload all per-frame instance vectors to the GPU buffer pool.
 ///
 /// The pool reuses GPU buffers across frames to avoid per-frame allocation.
@@ -1687,6 +1756,21 @@ fn upload_to_gpu(
         ui_camera
     };
 
+    let mut border = Vec::new();
+    if !state.platform.capture.map_picture()
+        && let Some(area) =
+            crate::app::input::camera::tactical_view_area(state.match_state.sim_runtime)
+    {
+        let view = tactical_world_view(
+            state.platform,
+            state.renderer,
+            state.frontend.screen,
+            state.match_state.as_view(),
+            state.settings,
+        );
+        border = map_border(view, area);
+    }
+
     // Recorded ahead of every pass that draws them (`InstanceBufferPool::
     // record_uploads`).
     let renderer = &mut state.renderer;
@@ -1722,6 +1806,7 @@ fn upload_to_gpu(
 
     // Residual effects keep their existing uploads and pass ownership.
     pool.upload("cell_sparkles", &world.cell_sparkles);
+    pool.upload("map_border", &border);
     pool.upload("module_field_fill", &world.module_field.fills);
     pool.upload("module_field_art", &world.module_field.pictures);
     pool.upload("module_field_sheets", &world.module_field.sheet_pictures);

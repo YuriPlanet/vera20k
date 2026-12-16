@@ -52,14 +52,16 @@ the middle of the tactical view; when a unit stands there its cursor animates an
 capture refuses, so move the view with `camera_cell`.
 
 An optional `"wheel_zoom"` in the same block sets the mouse-wheel view distance
-(`[VERA] MouseWheelZoom=`), as the multiple of the stock view the battlefield shows:
-any number from 0.25 to 2 (1 is the stock view; 2 shows the most map, 0.25 is the
-closest zoom). The wheel zooms continuously, so earlier profiles' 0.8, 1, 1.25 and
-1.5 keep working. Once the battle has loaded, the capture eases the camera zoom to
-1 / `wheel_zoom` around the battlefield's centre (`ease_zoom_to_centre`, the owner turning
-wheel zoom off uses), lets the ease settle, and only then centres `camera_cell`
-and records the first frame; `render.camera.zoom` is the settled camera zoom. A GPU
-whose texture limit cannot hold the view refuses the capture.
+(`[VERA] MouseWheelZoom=`), as a multiple of the stock view.
+0.25 is the closest zoom and 1 is the stock view. The profile admits values up
+to 128. The actual maximum depends on the map and viewport. It is one wheel
+notch past the distance that fits the whole playable area, or 1 if the map
+already fits with that much space at stock zoom.
+
+The capture eases to 1 / `wheel_zoom` around the centre of the tactical viewport,
+then centres `camera_cell` and records the first frame. If the requested distance
+exceeds the map's limit, the capture reports the settled zoom and refuses the
+request. The receipt records the accepted zoom in `render.camera.zoom`.
 
 ## Named commands and outcome inspection
 

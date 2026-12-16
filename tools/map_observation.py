@@ -67,9 +67,9 @@ KEYBOARD_GESTURE_POLICY = 'map-local-gesture-v3'
 COMMAND_BAR_GESTURE_POLICY = 'map-local-gesture-v4'
 RIGHT_BUTTON_GESTURE_POLICY = 'map-local-right-gesture-v5'
 SIDEBAR_POLICY = 'map-retained-sidebar-observation-v1'
-# The mouse wheel's continuous view-distance range: 1 / the camera zoom, which the
-# wheel holds in Rust `camera::MIN_ZOOM`..=`camera::MAX_ZOOM` (0.5 to 4).
-WHEEL_ZOOM_RANGE = (0.25, 2)
+# Absolute range of 1 / camera zoom. After loading, the camera enforces
+# the tighter whole-map limit for the actual map and tactical viewport.
+WHEEL_ZOOM_RANGE = (0.25, 128)
 
 
 def wheel_zoom_in_range(value):
@@ -557,7 +557,8 @@ def _profile_extensions(profile: Mapping[str, Any], *, production_commands: bool
                          if key in presentation)
         require_exact_keys(presentation, ('zoom', 'sidebar') + optional, 'profile.presentation')
         if 'wheel_zoom' in presentation and not wheel_zoom_in_range(presentation['wheel_zoom']):
-            raise ValidationError('profile.presentation.wheel_zoom must be a number from 0.25 to 2')
+            raise ValidationError('profile.presentation.wheel_zoom must be a number '
+                                  f'from {WHEEL_ZOOM_RANGE[0]} to {WHEEL_ZOOM_RANGE[1]}')
         for key in set(optional) - {'wheel_zoom'}:
             if type(presentation[key]) is not bool:
                 raise ValidationError(f'profile.presentation.{key} must be a boolean')
@@ -3166,7 +3167,12 @@ def validate_capture(directory: Path, profile: Mapping[str, Any],
         require_value(manifest.get(key), 'NONE', key)
     child_profile = require_object(manifest.get('profile'), 'profile')
     require_value(child_profile.get('sha256'), identities['profile']['sha256'], 'profile.sha256')
-    _require_equal(child_profile.get('request'), dict(profile), 'profile.request')
+    # The camera profile echoes wheel distance as an f64 even for an integer
+    # input. Keep every other field type-strict, including the UI percentages.
+    request = dict(profile)
+    if 'wheel_zoom' in (presentation := profile.get('presentation', {})):
+        request['presentation'] = dict(presentation, wheel_zoom=float(presentation['wheel_zoom']))
+    _require_equal(child_profile.get('request'), request, 'profile.request')
     inputs = require_object(manifest.get('inputs'), 'inputs')
     contract = require_object(manifest.get('contract'), 'contract')
     require_value(contract.get('sha256'), identities['contract']['sha256'], 'contract.sha256')

@@ -16,8 +16,15 @@ fn strip_corner(vertex: u32) -> vec2f {
     return vec2f(f32(vertex & 1u), f32(vertex >> 1u));
 }
 
-struct CellParams { target_size: vec2f, canvas: vec2f };
-@group(0) @binding(0) var<uniform> cell: CellParams;
+// Match the camera's world_block_corner shift for every sampled pixel.
+// Native planes keep integral positions at all ordinary zooms.
+fn world_sample(center: vec2f, scale: f32) -> vec2i {
+    if scale == 1.0 { return vec2i(floor(center)); }
+    return vec2i(floor((center - vec2f(1.0 / 64.0)) / scale));
+}
+
+struct ComposeParams { target_size: vec2f, canvas: vec2f, scale: f32 };
+@group(0) @binding(0) var<uniform> cell: ComposeParams;
 @group(0) @binding(1) var frames: texture_2d<u32>;
 
 struct CellOutput {
@@ -30,14 +37,23 @@ struct CellOutput {
 fn vs_cell(@builtin(vertex_index) vertex: u32, @location(0) origin: vec2i,
            @location(1) atlas: vec2u) -> CellOutput {
     var out: CellOutput;
-    out.position = target_clip(vec2f(origin) + strip_corner(vertex) * cell.canvas, cell.target_size);
+    let corner = strip_corner(vertex);
+    var edge = vec2f(origin) + corner * cell.canvas;
+    if cell.scale != 1.0 {
+        // Cover the outer pixels and check their exact sample below. This
+        // avoids a hardware subpixel tie dropping an entire cell edge.
+        let projected = edge * cell.scale + vec2f(1.0 / 64.0);
+        edge = mix(floor(projected), ceil(projected), corner);
+    }
+    out.position = target_clip(edge, cell.target_size);
     out.origin = origin;
     out.atlas = vec2i(atlas);
     return out;
 }
 
 fn frame_byte(input: CellOutput) -> u32 {
-    let local = vec2i(floor(input.position.xy)) - input.origin;
+    let local = world_sample(input.position.xy, cell.scale) - input.origin;
+    if any(local < vec2i(0)) || any(local >= vec2i(cell.canvas)) { return 254u; }
     return textureLoad(frames, input.atlas + local, 0).r;
 }
 
@@ -60,14 +76,13 @@ fn fs_blend(input: CellOutput) -> @location(0) vec4f {
 }
 
 // Distinct binding numbers keep one module free of shared resource slots.
-struct GlowParams { target_size: vec2f, pad: vec2f };
-@group(0) @binding(2) var<uniform> glow: GlowParams;
+@group(0) @binding(2) var<uniform> glow: ComposeParams;
 @group(0) @binding(3) var plane: texture_2d<f32>;
 @group(1) @binding(0) var glow_image: texture_2d<u32>;
 
 struct GlowOutput {
     @builtin(position) position: vec4f,
-    // Plane pixel minus scratch pixel, and the plane pixel of image texel 0.
+    // Plane minus scratch pixel, and the world offset of image texel 0.
     @location(0) @interpolate(flat) plane_offset: vec2i,
     @location(1) @interpolate(flat) image_origin: vec2i,
 };
@@ -89,6 +104,7 @@ fn vs_glow(@builtin(vertex_index) vertex: u32, @location(0) scratch: vec2i,
 fn fs_glow(input: GlowOutput) -> @location(0) vec4f {
     let pixel = vec2i(floor(input.position.xy)) + input.plane_offset;
     let a = u32(round(textureLoad(plane, pixel, 0).r * 255.0));
-    let byte = textureLoad(glow_image, pixel - input.image_origin, 0).r;
+    let local = world_sample(vec2f(pixel) + vec2f(0.5), glow.scale) - input.image_origin;
+    let byte = textureLoad(glow_image, local, 0).r;
     return vec4f(f32(min(byte * a / 127u, 255u)) / 255.0, 0.0, 0.0, 1.0);
 }
