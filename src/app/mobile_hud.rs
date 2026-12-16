@@ -11,7 +11,9 @@
 
 use serde_json::{Value, json};
 
-use crate::touch_hud::{Command, command_allowed_for_viewer};
+use crate::touch_hud::{
+    Command, command_allowed_for_viewer, tactical_gestures_allowed_for_viewer,
+};
 
 use crate::app::PlatformState;
 use crate::app::config::Config;
@@ -282,6 +284,12 @@ pub fn step_next_command(ctx: &mut MobileHudCtx<'_>) -> Option<HudStep> {
     None
 }
 
+fn tactical_gestures_allowed(ctx: &MobileHudCtx<'_>) -> bool {
+    let replay = ctx.match_state.match_diagnostics.is_replay_playback();
+    let watching = !replay && ctx.match_state.as_view().is_watching();
+    tactical_gestures_allowed_for_viewer(replay, watching)
+}
+
 /// Complete the touch HUD frame update after all queued commands have been
 /// drained and applied via [`step_next_command`]. Returns `true` when a held
 /// long press started a selection box and the caller should dispatch a left
@@ -300,12 +308,20 @@ pub fn finish_tick(ctx: &mut MobileHudCtx<'_>) -> bool {
     let mut begin_held_box_press = false;
     if in_game {
         draw_pictures(ctx.process_assets, ctx.match_state.sim_runtime);
-        if !cfg!(target_os = "android")
-            || gestures(ctx.frontend.screen, ctx.match_state.flags.menu_open)
-        {
-            begin_held_box_press = poll_long_press(ctx);
+        if tactical_gestures_allowed(ctx) {
+            if !cfg!(target_os = "android")
+                || gestures(ctx.frontend.screen, ctx.match_state.flags.menu_open)
+            {
+                begin_held_box_press = poll_long_press(ctx);
+            }
+            keep_modes(ctx);
+        } else {
+            hud(|hud| {
+                hud.info = None;
+                hud.lock = None;
+                hud.aim_radar_touch = None;
+            });
         }
-        keep_modes(ctx);
     } else {
         hud(|hud| *hud = Hud::default());
         ctx.match_state
@@ -850,7 +866,8 @@ pub fn aim_touch(
     touch: &winit::event::Touch,
     mut output: crate::app::input::touch::TouchOutput,
 ) -> crate::app::input::touch::TouchOutput {
-    if !gestures(ctx.frontend.screen, ctx.match_state.flags.menu_open)
+    if !tactical_gestures_allowed(ctx)
+        || !gestures(ctx.frontend.screen, ctx.match_state.flags.menu_open)
         || ctx.match_state.input.targeting_mode().is_none()
         || ctx.match_state.paused()
         || ctx.match_state.is_input_locked()
@@ -1136,7 +1153,8 @@ fn draw_pictures(
 /// `true` when the select box's left press should be given straight to the
 /// mouse input.
 fn poll_long_press(ctx: &mut MobileHudCtx<'_>) -> bool {
-    if ctx.match_state.input.targeting_mode().is_some()
+    if !tactical_gestures_allowed(ctx)
+        || ctx.match_state.input.targeting_mode().is_some()
         || hud(|hud| hud.aim_radar_touch.is_some())
     {
         return false;
@@ -1168,6 +1186,9 @@ fn poll_long_press(ctx: &mut MobileHudCtx<'_>) -> bool {
 /// A long press: the object under it gets an info card (true); on empty
 /// ground the caller draws the select box (false). Aiming, it does nothing.
 pub fn long_press(ctx: &MobileHudCtx<'_>) -> bool {
+    if !tactical_gestures_allowed(ctx) {
+        return true;
+    }
     if crate::app::presentation::sidebar_render::is_cursor_over_radar_gadget(
         ctx.platform,
         ctx.renderer,
@@ -1206,6 +1227,9 @@ pub fn long_press(ctx: &MobileHudCtx<'_>) -> bool {
 /// Returns `true` when the tap completed a double tap on a friendly unit and
 /// the caller should run TypeSelect.
 pub fn tapped(ctx: &MobileHudCtx<'_>) -> bool {
+    if !tactical_gestures_allowed(ctx) {
+        return false;
+    }
     if crate::app::presentation::sidebar_render::is_cursor_over_radar_gadget(
         ctx.platform,
         ctx.renderer,
@@ -1478,6 +1502,8 @@ fn snapshot(ctx: &mut MobileHudCtx<'_>) -> Value {
         "forceFire": input.touch_force_fire(),
         "repair": presentation.sidebar().gadgets().repair_mode_on,
         "sell": presentation.sidebar().gadgets().sell_mode_on,
+        "replay": match_view.match_diagnostics.is_replay_playback(),
+        "watching": match_view.is_watching(),
     });
     #[cfg(target_os = "android")]
     {
@@ -1497,8 +1523,6 @@ fn snapshot(ctx: &mut MobileHudCtx<'_>) -> Value {
         ) {
             out["aimAt"] = aim_at;
         }
-        out["replay"] = json!(match_view.match_diagnostics.is_replay_playback());
-        out["watching"] = json!(match_view.is_watching());
     }
 
     if let Some(view) = presentation.sidebar().projection().view() {

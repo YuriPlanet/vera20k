@@ -1114,8 +1114,12 @@ pub(crate) fn plan_with_roster(
             .take(3)
             .take_while(|entry| best > 0 && entry.0 * 100 >= best * NEAR_UNIT_PERCENT)
             .count() as u8;
-        // Keep even the cheapest payable fallback in a final push.
-        let limit = if situation.approach == Approach::LastStand {
+        // Keep even the cheapest payable fallback in a final push, when income
+        // is inactive, or when SaveForBest relaxed after a bounded wait.
+        let limit = if situation.approach == Approach::LastStand
+            || situation.income_inactive
+            || relax_here
+        {
             scored.len()
         } else {
             3

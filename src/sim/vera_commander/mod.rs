@@ -1464,20 +1464,34 @@ fn think_with_cache(
                 profiles,
                 &state.army.strategy,
             );
-            let unit_factory_busy = sim
+            let mut vehicle_busy = false;
+            let mut ship_busy = false;
+            for factory in sim
                 .production()
                 .factories()
                 .iter_insertion_ordered()
                 .into_iter()
-                .any(|factory| {
-                    factory.owner() == owner
-                        && factory.category() == crate::sim::production::ProductionCategory::Vehicle
-                        && factory.object().is_some()
-                });
+            {
+                if factory.owner() != owner || factory.object().is_none() {
+                    continue;
+                }
+                match factory.category() {
+                    crate::sim::production::ProductionCategory::Vehicle => vehicle_busy = true,
+                    crate::sim::production::ProductionCategory::Ship => ship_busy = true,
+                    _ => {}
+                }
+            }
+            let unit_factory_idle = if rules.npatch() {
+                (factories.war_factories > 0 && !vehicle_busy)
+                    || (factories.naval_yards > 0 && !ship_busy)
+            } else {
+                (factories.war_factories > 0 || factories.naval_yards > 0)
+                    && !vehicle_busy
+                    && !ship_busy
+            };
             income_active
-                && !unit_factory_busy
-                && ((state.army.mode == crate::sim::commander_state::Mode::Gather
-                    && frame.saturating_sub(state.army.mode_frame) >= 900)
+                && unit_factory_idle
+                && (frame.saturating_sub(state.army.mode_frame) >= 900
                     || frame.saturating_sub(state.army.strategy.last_receipt) >= 600)
         },
     };

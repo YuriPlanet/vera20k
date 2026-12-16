@@ -115,6 +115,13 @@ pub enum Command {
     },
 }
 
+/// Whether touch HUD tactical gestures (long-press selection box, info cards,
+/// double-tap type-select, and build/superweapon aim touches) are permitted.
+/// Disabled for both replay viewers and live watchers on Android and Wasm.
+pub fn tactical_gestures_allowed_for_viewer(replay: bool, watching: bool) -> bool {
+    !(replay || watching)
+}
+
 /// Whether a touch HUD command is permitted when viewing a replay or watching
 /// a live match. Live watchers may also send watcher chat (`Command::Chat`),
 /// while replays refuse chat; tactical selection/sidebar/action commands are
@@ -380,5 +387,12 @@ mod tests {
         assert!(!command_allowed_for_viewer(&Command::Repair, true, false));
         assert!(!command_allowed_for_viewer(&Command::Sell, true, false));
         assert!(!command_allowed_for_viewer(&select_cmd, true, false));
+
+        // Tactical gestures (long-press box / info card / double-tap / aim)
+        // are allowed only for live players, never for watchers or replays.
+        assert!(tactical_gestures_allowed_for_viewer(false, false));
+        assert!(!tactical_gestures_allowed_for_viewer(false, true));
+        assert!(!tactical_gestures_allowed_for_viewer(true, false));
+        assert!(!tactical_gestures_allowed_for_viewer(true, true));
     }
 }

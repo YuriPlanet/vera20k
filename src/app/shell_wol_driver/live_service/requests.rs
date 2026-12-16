@@ -752,8 +752,7 @@ pub(super) fn request_setup(
         NetworkSetupRequest::CancelStart => {
             service.set_start_preparation(None);
             if let Some(protocol) = state.frontend.network_setup_protocol.as_mut() {
-                protocol.hold_start(false);
-                protocol.set_start_phase(crate::app::shell_network_setup::StartPhase::Idle);
+                protocol.on_cancel_start_processed();
             }
         }
         NetworkSetupRequest::Leave => {

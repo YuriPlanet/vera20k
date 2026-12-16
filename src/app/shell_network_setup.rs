@@ -377,6 +377,16 @@ impl NetworkSetupProtocol {
         self.requests.push(NetworkSetupRequest::CancelStart);
     }
 
+    /// Called by the live service after it drops `StartPreparation` for a
+    /// `CancelStart` request. Resets any stale `Preparing` phase back to `Idle`
+    /// without clobbering a newer countdown (`start_held == true` or
+    /// `StartPhase::Submitted`) armed between `abort_start` and poll drain.
+    pub fn on_cancel_start_processed(&mut self) {
+        if !self.start_held && !matches!(self.start_phase, StartPhase::Submitted) {
+            self.set_start_phase(StartPhase::Idle);
+        }
+    }
+
     /// Holds the lobby's `start` while the host's countdown runs, or lets it go.
     pub fn hold_start(&mut self, held: bool) {
         self.start_held = held;
@@ -1929,5 +1939,33 @@ mod tests {
             protocol.submit_start(vec!["Host".into(), "Guest".into()]),
             "subsequent Start must succeed after cancel returns phase to Idle"
         );
+
+        // Rapid Cancel -> Start before poll drains requests produces
+        // `[CancelStart, StartGame]` with `start_held == true` and
+        // `StartPhase::Submitted`. Processing `CancelStart` must NOT clear
+        // `start_held` or reset the newly armed StartGame's phase.
+        protocol.abort_start();
+        protocol.hold_start(true);
+        assert!(protocol.submit_start(vec!["Host".into(), "Guest".into()]));
+        let rapid = protocol.take_service_requests();
+        assert_eq!(rapid.len(), 2);
+        assert!(matches!(rapid[0], NetworkSetupRequest::CancelStart));
+        assert!(matches!(rapid[1], NetworkSetupRequest::StartGame { .. }));
+        protocol.on_cancel_start_processed();
+        assert!(
+            protocol.start_held(),
+            "CancelStart must preserve start_held for a newer StartGame queued behind it"
+        );
+        assert_eq!(
+            protocol.start_phase,
+            StartPhase::Submitted,
+            "CancelStart must preserve Submitted phase for a newer StartGame queued behind it"
+        );
+
+        // Stale Preparing phase with no newer start armed is still reset to Idle.
+        protocol.hold_start(false);
+        protocol.set_start_phase(StartPhase::Preparing);
+        protocol.on_cancel_start_processed();
+        assert_eq!(protocol.start_phase, StartPhase::Idle);
     }
 }
