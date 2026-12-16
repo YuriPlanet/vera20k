@@ -55,56 +55,34 @@ fn menu_combo_rect(
     let plan = state.menu_plan();
     let show_team = plan.shows_lobby(LobbyElement::TeamMenu);
     let show_seat = plan.shows_lobby(LobbyElement::SeatMenu);
-    let show_profile = plan.shows_lobby(LobbyElement::ProfileMenu);
     let show_copilot = state.shows_copilot_menu();
 
-    if layout.keeps_monitor() {
-        // Wide layout stacks the bottom menus in one vertical column; pack
-        // visible menus contiguously so hiding upper menus leaves no blank gap.
-        const WIDE_SLOTS: [u16; 4] = [TEAM_MENU, SEAT_MENU, PROFILE_MENU, COPILOT_MENU];
-        let visible = [
-            (SkirmishComboId::TeamMenu, show_team),
-            (SkirmishComboId::SeatMenu, show_seat),
-            (SkirmishComboId::ProfileMenu, show_profile),
-            (SkirmishComboId::CopilotMenu, show_copilot),
-        ];
-        let mut slot = 0usize;
-        for (menu_id, shown) in visible {
-            if !shown {
-                continue;
-            }
-            if menu_id == id {
-                return WIDE_SLOTS
-                    .get(slot)
-                    .and_then(|&slot_id| layout.statics.get(slot_id));
-            }
-            slot += 1;
-        }
-        return None;
+    // Anchor Profile above the optional tools in every layout. The wide
+    // column packs just the visible tools below it.
+    if id == SkirmishComboId::ProfileMenu {
+        return layout.statics.get(PROFILE_MENU);
     }
-
-    // 4:3 and wide-panel-map layouts arrange the menus as a 2x2 grid:
-    //   [TEAM_MENU]    [SEAT_MENU]
-    //   [PROFILE_MENU] [COPILOT_MENU]
-    // Tuck lower menus up into empty upper slots to avoid floating below gaps.
-    let slot = match id {
-        SkirmishComboId::TeamMenu => show_team.then_some(TEAM_MENU),
-        SkirmishComboId::SeatMenu => show_seat.then_some(SEAT_MENU),
-        SkirmishComboId::ProfileMenu => show_profile.then_some(if show_team {
-            PROFILE_MENU
-        } else {
-            TEAM_MENU
-        }),
-        SkirmishComboId::CopilotMenu => show_copilot.then_some(if show_seat {
-            COPILOT_MENU
-        } else if !show_team && !show_profile {
-            TEAM_MENU
-        } else {
-            SEAT_MENU
-        }),
-        _ => None,
-    }?;
-    layout.statics.get(slot)
+    let tools = [
+        (SkirmishComboId::TeamMenu, TEAM_MENU, show_team),
+        (SkirmishComboId::SeatMenu, SEAT_MENU, show_seat),
+        (SkirmishComboId::CopilotMenu, COPILOT_MENU, show_copilot),
+    ];
+    let mut slot = 0;
+    for (combo, key, shown) in tools {
+        if !shown {
+            continue;
+        }
+        if combo == id {
+            let at = if layout.keeps_monitor() {
+                tools[slot].1
+            } else {
+                key
+            };
+            return layout.statics.get(at);
+        }
+        slot += 1;
+    }
+    None
 }
 
 pub const fn combo_dropdown_max_visible_rows(id: SkirmishComboId) -> i32 {

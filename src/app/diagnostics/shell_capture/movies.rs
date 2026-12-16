@@ -97,6 +97,10 @@ pub(super) enum MoviesTarget {
     Keyboard0xA3 {
         list: bool,
     },
+    /// Options -> Profiles, optionally with its editor picker open.
+    PlayProfiles {
+        picker: bool,
+    },
     /// Main Menu -> Options -> Mods: VERA's page settled, then `press`.
     Mods {
         press: ModsPress,
@@ -234,9 +238,9 @@ enum Phase {
     MainMenu,
     Page,
     List,
-    /// Options is opening on the way to the Mods or Keyboard page, whose button is
-    /// pressed once it has settled.
-    ModsOptions,
+    /// Press the requested subpage button once Options has settled.
+    OptionsSubpage,
+    PlayProfiles,
     Mods,
     Keyboard,
     Credits,
@@ -922,7 +926,9 @@ impl MoviesCapture {
                     }
                     if matches!(
                         self.target,
-                        MoviesTarget::Mods { .. } | MoviesTarget::Keyboard0xA3 { .. }
+                        MoviesTarget::Mods { .. }
+                            | MoviesTarget::PlayProfiles { .. }
+                            | MoviesTarget::Keyboard0xA3 { .. }
                     ) {
                         self.route
                             .push(json!({"dialog": 0xe2, "frame": frame, "action": "Options"}));
@@ -930,7 +936,7 @@ impl MoviesCapture {
                             host,
                             crate::ui::main_menu_shell::MainMenuShellAction::Options,
                         );
-                        self.phase = Phase::ModsOptions;
+                        self.phase = Phase::OptionsSubpage;
                         return Ok(());
                     }
                     if let MoviesTarget::Options0xD5 { category, .. } = self.target {
@@ -1029,6 +1035,7 @@ impl MoviesCapture {
                         }
                         MoviesTarget::ExitConfirm
                         | MoviesTarget::Mods { .. }
+                        | MoviesTarget::PlayProfiles { .. }
                         | MoviesTarget::Keyboard0xA3 { .. }
                         | MoviesTarget::SlideOut { .. }
                         | MoviesTarget::Campaign0x94 { .. }
@@ -1551,7 +1558,7 @@ impl MoviesCapture {
                     self.phase = Phase::Settling(SETTLE_FRAMES);
                 }
             }
-            (Phase::ModsOptions, PresentedShell::Options) => {
+            (Phase::OptionsSubpage, PresentedShell::Options) => {
                 use crate::ui::main_menu_dialogs::options::{LauncherButton, LauncherParentResult};
                 let showing = {
                     let owners = host.owners();
@@ -1566,20 +1573,26 @@ impl MoviesCapture {
                         })
                 };
                 if let Some(showing) = showing {
-                    let keyboard = matches!(self.target, MoviesTarget::Keyboard0xA3 { .. });
-                    let (result, action, next) = if keyboard {
-                        (
-                            LauncherParentResult::Keyboard,
-                            "Keyboard through ordinary pointer handler",
-                            Phase::Keyboard,
-                        )
-                    } else {
-                        (
-                            LauncherParentResult::Mods,
-                            "Mods through ordinary pointer handler",
-                            Phase::Mods,
-                        )
-                    };
+                    let (result, action, next) =
+                        if matches!(self.target, MoviesTarget::PlayProfiles { .. }) {
+                            (
+                                LauncherParentResult::Profiles,
+                                "Profiles through ordinary pointer handler",
+                                Phase::PlayProfiles,
+                            )
+                        } else if matches!(self.target, MoviesTarget::Keyboard0xA3 { .. }) {
+                            (
+                                LauncherParentResult::Keyboard,
+                                "Keyboard through ordinary pointer handler",
+                                Phase::Keyboard,
+                            )
+                        } else {
+                            (
+                                LauncherParentResult::Mods,
+                                "Mods through ordinary pointer handler",
+                                Phase::Mods,
+                            )
+                        };
                     {
                         let owners = host.owners_mut();
                         let (plan, has_mods) = if let Some(dialog) =
@@ -1683,6 +1696,42 @@ impl MoviesCapture {
                     entry::keyboard_cursor_moved(host);
                     self.phase = Phase::Settling(SETTLE_FRAMES);
                 }
+            }
+            (Phase::PlayProfiles, PresentedShell::Other)
+                if host.owners().frontend.chrome.shell_route() == ShellRoute::PlayProfiles
+                    && Self::slide_settled(
+                        &host.owners().frontend,
+                        ShellSlideKind::PlayProfiles,
+                    ) =>
+            {
+                use crate::ui::play_profiles_shell::{DIALOG, PICKER};
+                let layout = {
+                    let owners = host.owners();
+                    crate::app::frontend::shell_layout::play_profiles_layout(
+                        &owners.renderer.gpu,
+                        owners.shell_layout.wide(),
+                    )
+                };
+                let x = layout.picker.x + layout.picker.w / 2;
+                let y = layout.picker.y + layout.picker.h / 2;
+                host.owners_mut()
+                    .match_state
+                    .input
+                    .set_cursor_position(x as f32, y as f32);
+                if let MoviesTarget::PlayProfiles { picker: true } = self.target {
+                    let dialogs = host.owners_mut().dialogs;
+                    dialogs.on_pointer_down(x, y);
+                    dialogs.on_pointer_up(x, y);
+                    dialogs.drain_events();
+                    ensure!(
+                        dialogs.gui().popup().and_then(|id| dialogs.gui().id_of(id))
+                            == Some(PICKER.into()),
+                        "profile selector did not open"
+                    );
+                }
+                self.route
+                    .push(json!({"dialog": DIALOG.0, "frame": frame, "action": "profile editor"}));
+                self.phase = Phase::Settling(SETTLE_FRAMES);
             }
             (Phase::Mods, PresentedShell::Mods) => {
                 if Self::slide_settled(&host.owners().frontend, ShellSlideKind::Mods) {
@@ -2326,6 +2375,7 @@ impl MoviesCapture {
                 press: ModsPress::Nothing,
             }
             | MoviesTarget::Keyboard0xA3 { .. }
+            | MoviesTarget::PlayProfiles { .. }
             | MoviesTarget::List0x129
             | MoviesTarget::List0x129Selected
             | MoviesTarget::FullList { .. }
@@ -2384,6 +2434,9 @@ impl MoviesCapture {
             MoviesTarget::Page0x101 => frontend.chrome.shell_route() == ShellRoute::MoviesAndCredits,
             MoviesTarget::Keyboard0xA3 { list } => (frontend.main_menu.keyboard_dialog())
                 .is_some_and(|dialog| dialog.category_open() == list),
+            MoviesTarget::PlayProfiles { .. } => {
+                frontend.chrome.shell_route() == ShellRoute::PlayProfiles
+            }
             MoviesTarget::Mods { press } => {
                 frontend.chrome.shell_route() == ShellRoute::Mods
                     && frontend.mods.page().is_some()

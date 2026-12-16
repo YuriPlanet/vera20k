@@ -2827,7 +2827,7 @@ mod tests {
     }
 
     #[test]
-    fn selecting_skirmish_copilot_enables_offline_automation_and_surfaces_game_options_in_simple() {
+    fn selecting_skirmish_copilot_enables_offline_automation_and_surfaces_game_options_in_basic() {
         let dir = crate::assets::asset_manager::test_support::TestDirectory::new(
             "skirmish-copilot-selection",
         );
@@ -2837,7 +2837,6 @@ mod tests {
             false,
         );
         let mut settings = RetailOptionsProfile::default();
-        settings.set_menu_level(crate::util::play_profiles::MenuLevel::Simple);
         let mut skirmish_shell = SkirmishShellState::default();
         crate::app::persistence::play_profiles::refresh_skirmish_profile_choices(
             Some(dir.path()),
@@ -2849,7 +2848,7 @@ mod tests {
         assert!(!settings.automation_allowed());
         assert!(
             !skirmish_shell.shows_game_options_button(),
-            "Simple mode hides Game Options before any match rule changes"
+            "Basic hides Game Options before any match rule changes"
         );
 
         let forked = apply_skirmish_copilot_selection(
@@ -2866,7 +2865,7 @@ mod tests {
         assert_eq!(skirmish_shell.selected_copilot(), "autoplay_copilot.wasm");
         assert!(
             skirmish_shell.shows_game_options_button(),
-            "enabling Allow Automation must surface Game Options in Simple mode"
+            "enabling Allow Automation must surface Game Options in Basic"
         );
         assert!(
             forked.is_none(),
