@@ -33,25 +33,36 @@ impl RuleSet {
             .section_or_empty("General")
             .read_bool("AStarCorridor", false);
         self.general.astar_corridor
-            && (self.config_hash_for_save(Some(b"astar-corridor-v19"), false) == saved
-                || self.config_hash_for_save(enabled.then_some(b"astar-corridor-v18"), false)
-                    == saved)
+            && (self.config_hash_for_save(Some(b"astar-corridor-v19"), false, false) == saved
+                || self.config_hash_for_save(
+                    enabled.then_some(b"astar-corridor-v18"),
+                    false,
+                    false,
+                ) == saved)
     }
 
-    /// Only player saves may use the digest from before the Phobos debris
-    /// settings were included. All other rules and bound assets must match.
+    /// Only player saves may use the digests from before the Phobos debris
+    /// settings or the Phobos Inviso flak-scatter fix were included. All other
+    /// rules and bound assets must match.
     pub fn matches_previous_simulation_save(&self, ini: &super::IniFile, saved: u64) -> bool {
         let pathfinder: Option<&[u8]> =
             self.general.astar_corridor.then_some(b"astar-corridor-v20");
-        (self.phobos() && self.config_hash_for_save(pathfinder, false) == saved)
+        (self.phobos()
+            && (self.config_hash_for_save(pathfinder, false, false) == saved
+                || self.config_hash_for_save(pathfinder, true, false) == saved))
             || self.matches_previous_pathfinder_save(ini, saved)
     }
 
     fn config_hash_with_pathfinder(&self, pathfinder: Option<&[u8]>) -> u64 {
-        self.config_hash_for_save(pathfinder, true)
+        self.config_hash_for_save(pathfinder, true, true)
     }
 
-    fn config_hash_for_save(&self, pathfinder: Option<&[u8]>, include_voxel_debris: bool) -> u64 {
+    fn config_hash_for_save(
+        &self,
+        pathfinder: Option<&[u8]>,
+        include_voxel_debris: bool,
+        include_phobos_flak_scatter: bool,
+    ) -> u64 {
         let mut hasher = crate::util::state_hasher::StateHasher::new();
         // v34: Country starting-veterancy; optional extensions add domains below.
         b"rules-simulation-config-v34".hash(&mut hasher);
@@ -2286,15 +2297,35 @@ impl RuleSet {
         // Phobos airburst/splits inputs. Defaults leave the stock hash
         // unchanged; any authored value must invalidate a save.
         {
+            if include_phobos_flak_scatter && self.phobos() {
+                // The 0x4687F8 hook changes the Inviso flak placement's draws
+                // even with default scatter bounds, so every Phobos game
+                // needs a distinct digest from builds before this fix.
+                b"phobos-inviso-flak-scatter-v1".hash(&mut hasher);
+            }
             let phobos_projectiles =
                 Self::by_upper_id(self.projectile_entries().filter_map(|(id, projectile)| {
                     let value = &projectile.phobos_airburst;
+                    // With Phobos off, keep the pre-separation BulletTypeExt
+                    // source so an Ares-only save or room digest does not
+                    // change when the two parsers disagree on a token.
+                    let (ballistic_min, ballistic_max) = if self.phobos() {
+                        (
+                            projectile.phobos_ballistic_scatter_min,
+                            projectile.phobos_ballistic_scatter_max,
+                        )
+                    } else {
+                        (
+                            projectile.bullet_type_ext.ballistic_scatter_min,
+                            projectile.bullet_type_ext.ballistic_scatter_max,
+                        )
+                    };
                     let authored = value
                         != &crate::rules::phobos_airburst::PhobosAirburstType::default()
                         || projectile.cluster_scatter_min != 0x100
                         || projectile.cluster_scatter_max != 0x200
-                        || projectile.bullet_type_ext.ballistic_scatter_min.is_some()
-                        || projectile.bullet_type_ext.ballistic_scatter_max.is_some()
+                        || ballistic_min.is_some()
+                        || ballistic_max.is_some()
                         || projectile.authored_gravity().is_some()
                         || projectile.shrapnel_affects_ground.is_some()
                         || projectile.shrapnel_affects_buildings.is_some()
@@ -2336,8 +2367,8 @@ impl RuleSet {
                             (
                                 projectile.cluster_scatter_min,
                                 projectile.cluster_scatter_max,
-                                projectile.bullet_type_ext.ballistic_scatter_min,
-                                projectile.bullet_type_ext.ballistic_scatter_max,
+                                ballistic_min,
+                                ballistic_max,
                                 projectile.authored_gravity(),
                             ),
                             (
@@ -2481,7 +2512,7 @@ impl RuleSet {
                         targeting.hash_state(&mut hasher);
                     }
                 }
-if self.phobos() {
+                if self.phobos() {
                     let ambient_damage = Self::by_upper_id(
                         self.weapon_entries()
                             .filter(|(_, weapon)| {
@@ -3883,6 +3914,92 @@ mod tests {
     }
 
     #[test]
+    fn phobos_off_ares_scatter_digest_keeps_old_bullet_type_ext_source() {
+        use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
+
+        let rules_for = |phobos: bool, map: Option<&str>| {
+            let general = if phobos {
+                "[General]\nPhobos=yes\n"
+            } else {
+                ""
+            };
+            let base = IniFile::from_str(&format!(
+                "{general}[VehicleTypes]\n0=UNIT\n[UNIT]\nPrimary=GUN\n\
+                 [GUN]\nProjectile=SHOT\nRange=4\n\
+                 [SHOT]\nBallisticScatter.Min=1\nBallisticScatter.Max=2\n"
+            ));
+            let mut layers = RulesLayerStack::new(base).with_ares_mix(true);
+            if let Some(map) = map {
+                layers.push(RulesLayerKind::Scenario, IniFile::from_str(map));
+            }
+            RuleSet::from_processed_rules(&layers.process().unwrap()).unwrap()
+        };
+        let cell = crate::util::lepton::LEPTONS_PER_CELL_I32;
+        let authored = rules_for(false, None);
+        let mut cleared = rules_for(
+            false,
+            Some("[SHOT]\nBallisticScatter.Min=<default>\nBallisticScatter.Max=none\n"),
+        );
+        assert_ne!(
+            authored.source_ini_hash(),
+            cleared.source_ini_hash(),
+            "the map layer changes the source stack"
+        );
+        cleared.source_ini_hash = authored.source_ini_hash;
+        assert!(authored.ares());
+        assert!(!authored.phobos());
+        assert!(!cleared.phobos());
+        let authored_shot = authored.projectile("SHOT").unwrap();
+        let cleared_shot = cleared.projectile("SHOT").unwrap();
+        assert_eq!(authored_shot.phobos_ballistic_scatter_min, Some(cell));
+        assert_eq!(authored_shot.phobos_ballistic_scatter_max, Some(2 * cell));
+        assert_eq!(cleared_shot.phobos_ballistic_scatter_min, None);
+        assert_eq!(cleared_shot.phobos_ballistic_scatter_max, None);
+        assert_eq!(
+            cleared_shot.bullet_type_ext.ballistic_scatter_min,
+            Some(cell)
+        );
+        assert_eq!(
+            cleared_shot.bullet_type_ext.ballistic_scatter_max,
+            Some(2 * cell)
+        );
+        assert_eq!(
+            authored.simulation_config_hash(),
+            cleared.simulation_config_hash(),
+            "Phobos-off Ares rules keep the old BulletTypeExt hash source"
+        );
+
+        let on_authored = rules_for(true, None);
+        let mut on_cleared = rules_for(
+            true,
+            Some("[SHOT]\nBallisticScatter.Min=<default>\nBallisticScatter.Max=none\n"),
+        );
+        on_cleared.source_ini_hash = on_authored.source_ini_hash;
+        assert!(on_authored.phobos());
+        assert!(on_cleared.phobos());
+        assert_eq!(
+            on_cleared
+                .projectile("SHOT")
+                .unwrap()
+                .bullet_type_ext
+                .ballistic_scatter_min,
+            Some(cell)
+        );
+        assert_eq!(
+            on_cleared
+                .projectile("SHOT")
+                .unwrap()
+                .phobos_ballistic_scatter_min,
+            None
+        );
+        assert_ne!(
+            on_authored.simulation_config_hash(),
+            on_cleared.simulation_config_hash(),
+            "Phobos-on rules hash the Phobos hook's own scatter fields"
+        );
+    }
+
+    #[test]
     fn pre_debris_phobos_saves_match_only_the_full_previous_digest() {
         for corridor in [true, false] {
             let ini = IniFile::from_str(&format!(
@@ -3892,11 +4009,14 @@ mod tests {
             assert!(rules.phobos());
             assert_eq!(rules.general.astar_corridor, corridor);
             let path: Option<&[u8]> = corridor.then_some(b"astar-corridor-v20");
-            let old = rules.config_hash_for_save(path, false);
+            let old = rules.config_hash_for_save(path, false, false);
             assert_ne!(old, rules.simulation_config_hash());
             assert!(rules.matches_previous_simulation_save(&ini, old));
             assert!(!rules.matches_previous_simulation_save(&ini, old ^ 1));
-            let previous = rules.config_hash_for_save(Some(b"astar-corridor-v19"), false);
+            let before_flak = rules.config_hash_for_save(path, true, false);
+            assert_ne!(before_flak, rules.simulation_config_hash());
+            assert!(rules.matches_previous_simulation_save(&ini, before_flak));
+            let previous = rules.config_hash_for_save(Some(b"astar-corridor-v19"), false, false);
             assert_eq!(
                 rules.matches_previous_simulation_save(&ini, previous),
                 corridor
