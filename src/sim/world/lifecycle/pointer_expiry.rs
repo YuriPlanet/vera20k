@@ -1978,20 +1978,15 @@ impl Simulation {
                         LifecycleTestEvent::ProjectilePointerExpiredVisited {
                             expired_id,
                             projectile_id: listener_id,
-                            expired_resolvable:
-                                crate::sim::world::lifecycle::logic_objects::classify_object(
-                                    &self.substrate.logic,
-                                    &self.substrate.entities,
-                                    &self.substrate.anims,
-                                    &self.substrate.voxel_anims,
-                                    &self.substrate.spotlights,
-                                    &self.substrate.particle_systems,
+                            expired_resolvable: self
+                                .substrate
+                                .object_stores(
                                     &self.terrain_objects,
                                     &self.projectiles,
                                     &self.waves,
                                     self.map.smudge_grid.as_ref(),
-                                    expired_id,
                                 )
+                                .get(expired_id)
                                 .is_some(),
                             projectile_resolvable: true,
                             source_id,

@@ -52,8 +52,6 @@ use crate::sim::world::sim_navigation_rebuild::finish_terrain_navigation_changes
 use crate::sim::world::sim_object_admission::debug_assert_factory_invariants;
 #[cfg(debug_assertions)]
 use crate::sim::world::sim_object_admission::debug_assert_lifecycle_consistent;
-#[cfg(debug_assertions)]
-use crate::sim::world::sim_object_admission::debug_assert_logic_membership_consistent;
 use crate::sim::world::sim_state_access::note_revision;
 use crate::sim::world::terrain_deformation::finish_terrain_dent;
 
@@ -2206,18 +2204,14 @@ impl Simulation {
         );
         profile_phase!(OVERLAYS);
         #[cfg(debug_assertions)]
-        debug_assert_logic_membership_consistent(
-            &self.substrate.logic,
-            &self.substrate.entities,
-            &self.substrate.anims,
-            &self.substrate.voxel_anims,
-            &self.substrate.spotlights,
-            &self.substrate.particle_systems,
-            &self.terrain_objects,
-            &self.projectiles,
-            &self.waves,
-            self.map.smudge_grid.as_ref(),
-        );
+        self.substrate
+            .object_stores(
+                &self.terrain_objects,
+                &self.projectiles,
+                &self.waves,
+                self.map.smudge_grid.as_ref(),
+            )
+            .debug_assert_membership();
         #[cfg(debug_assertions)]
         debug_assert_lifecycle_consistent(
             &self.substrate.occupancy,
@@ -2249,18 +2243,14 @@ impl Simulation {
         building_anim::finalize(&mut self.bale_events, &mut self.bunker_wall_events);
         profile_phase!(ANIMS);
         #[cfg(debug_assertions)]
-        debug_assert_logic_membership_consistent(
-            &self.substrate.logic,
-            &self.substrate.entities,
-            &self.substrate.anims,
-            &self.substrate.voxel_anims,
-            &self.substrate.spotlights,
-            &self.substrate.particle_systems,
-            &self.terrain_objects,
-            &self.projectiles,
-            &self.waves,
-            self.map.smudge_grid.as_ref(),
-        );
+        self.substrate
+            .object_stores(
+                &self.terrain_objects,
+                &self.projectiles,
+                &self.waves,
+                self.map.smudge_grid.as_ref(),
+            )
+            .debug_assert_membership();
         #[cfg(debug_assertions)]
         debug_assert_lifecycle_consistent(
             &self.substrate.occupancy,

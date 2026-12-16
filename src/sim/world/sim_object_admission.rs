@@ -18,8 +18,6 @@ use super::ObjectSubstrate;
 use super::Simulation;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
-#[cfg(any(debug_assertions, test, feature = "test-support"))]
-use crate::sim::anim_class::AnimStore;
 use crate::sim::ares_firestorm::ares_inviso_firestorm;
 use crate::sim::combat::ares_inviso_obstacle;
 use crate::sim::combat::ares_shrapnel_flak_placement;
@@ -30,39 +28,25 @@ use crate::sim::movement::foot_mark::foot_mark_cell;
 use crate::sim::native_identity::next_native_runtime_id;
 #[cfg(debug_assertions)]
 use crate::sim::occupancy::OccupancyGrid;
-#[cfg(any(debug_assertions, test, feature = "test-support"))]
-use crate::sim::particles::ParticleSystemStore;
 use crate::sim::particles::spawn::spawn_particle_system;
 #[cfg(debug_assertions)]
 use crate::sim::production::ProductionState;
 use crate::sim::rng::SimRng;
 use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::terrain_object::TerrainObjectStore;
-#[cfg(any(debug_assertions, test, feature = "test-support"))]
-use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
 #[cfg(debug_assertions)]
 use crate::sim::world::DeferredDeleteQueue;
 use crate::sim::world::FrameChannel;
-#[cfg(any(debug_assertions, test, feature = "test-support"))]
-use crate::sim::world::LogicVector;
 use crate::sim::world::alpha_shape::unlimbo_alpha_shape;
 use crate::sim::world::gated::LifecycleTestEvents;
-#[cfg(debug_assertions)]
-use crate::sim::world::lifecycle::classify_object;
-#[cfg(debug_assertions)]
-use crate::sim::world::lifecycle::logic_membership_flag;
-#[cfg(debug_assertions)]
-use crate::sim::world::lifecycle::object_store_holds;
 use crate::sim::world::lifecycle::register_projectile;
 use crate::sim::world::lifecycle::register_wave;
 use crate::sim::world::lifecycle::reveal_voxel_anim;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::lifecycle::trace_lifecycle_for_test;
 use crate::sim::world::sim_state_access::effective_shared_cell_dummy;
-#[cfg(any(debug_assertions, test, feature = "test-support"))]
-use crate::sim::world::spotlight::SpotlightStore;
 
 /// How many Logic slots ahead of the turn it runs the live object walk asks
 /// the processor for an object's record (`util::prefetch`; sim-scale, results
@@ -432,144 +416,6 @@ pub fn admit_wave(
     );
     debug_assert!(registered);
     stable_id
-}
-
-impl Simulation {
-    // Native Reveal's append: +0x98 guard → tail-append → set flag. Idempotent.
-    // Reveal/Conceal and raw LogicVector transactions live in lifecycle.rs.
-}
-
-/// Debug-only invariant: the active order and each stored object's
-/// membership flag are two views of one set and must never disagree. The
-/// order must be duplicate-free, and its length must equal the number of
-/// objects whose `in_logic_vector` is set. O(n); compiled out of release.
-#[cfg(debug_assertions)]
-pub(crate) fn debug_assert_logic_membership_consistent(
-    logic: &LogicVector,
-    entities: &EntityStore,
-    anims: &AnimStore,
-    voxel_anims: &VoxelAnimStore,
-    spotlights: &SpotlightStore,
-    particle_systems: &ParticleSystemStore,
-    terrain_objects: &TerrainObjectStore,
-    projectiles: &ProjectileStore,
-    waves: &WaveStore,
-    smudge_grid: Option<&SmudgeGrid>,
-) {
-    let order = logic.as_slice();
-    let mut seen = std::collections::BTreeSet::new();
-    for &id in order {
-        let first_occurrence = seen.insert(id);
-        debug_assert!(first_occurrence, "logic order has duplicate id {id}");
-        debug_assert!(
-            classify_object(
-                logic,
-                entities,
-                anims,
-                voxel_anims,
-                spotlights,
-                particle_systems,
-                terrain_objects,
-                projectiles,
-                waves,
-                smudge_grid,
-                id
-            )
-            .is_some_and(|kind| logic_membership_flag(
-                entities,
-                anims,
-                voxel_anims,
-                spotlights,
-                particle_systems,
-                terrain_objects,
-                projectiles,
-                waves,
-                id,
-                kind
-            )),
-            "logic order id {id} is missing or not membership-flagged",
-        );
-        debug_assert!(
-            logic.kind_of(id).is_none_or(|kind| object_store_holds(
-                entities,
-                anims,
-                voxel_anims,
-                spotlights,
-                particle_systems,
-                terrain_objects,
-                projectiles,
-                waves,
-                smudge_grid,
-                kind,
-                id
-            )),
-            "logic order id {id} notes a kind whose store does not hold it",
-        );
-    }
-    let mut flagged = 0;
-    for kind in ObjectKind::ALL {
-        flagged += match kind {
-            ObjectKind::Entity => entities
-                .values()
-                .filter(|entity| entity.seldom.in_logic_vector.is_member())
-                .count(),
-            ObjectKind::Anim => anims
-                .iter()
-                .filter(|(_, anim)| anim.in_logic_vector())
-                .count(),
-            ObjectKind::VoxelAnim => voxel_anims
-                .iter()
-                .filter(|(_, debris)| debris.in_logic_vector())
-                .count(),
-            ObjectKind::Spotlight => spotlights
-                .iter()
-                .filter(|(_, light)| light.in_logic_vector())
-                .count(),
-            ObjectKind::ParticleSystem => particle_systems
-                .iter()
-                .filter(|(_, system)| system.in_logic_vector())
-                .count(),
-            ObjectKind::Terrain => terrain_objects
-                .objects()
-                .values()
-                .filter(|terrain| terrain.in_logic_vector())
-                .count(),
-            ObjectKind::Projectile => projectiles
-                .iter()
-                .filter(|(_, projectile)| projectile.in_logic_vector())
-                .count(),
-            ObjectKind::Wave => waves
-                .iter()
-                .filter(|(_, wave)| wave.in_logic_vector())
-                .count(),
-            ObjectKind::Smudge | ObjectKind::Particle => 0,
-        };
-    }
-    debug_assert_eq!(
-        order.len(),
-        flagged,
-        "logic order length ({}) != objects flagged in_logic_vector ({})",
-        order.len(),
-        flagged
-    );
-}
-
-/// Release test and test-support builds have no debug assertions, so the
-/// check is a no-op there, like the `debug_assert!`s it holds. The lifecycle
-/// fixtures are also compiled into the core dependency with test-support.
-#[cfg(all(any(test, feature = "test-support"), not(debug_assertions)))]
-pub(crate) fn debug_assert_logic_membership_consistent(
-    _logic: &LogicVector,
-    _entities: &EntityStore,
-    _anims: &AnimStore,
-    _voxel_anims: &VoxelAnimStore,
-    _spotlights: &SpotlightStore,
-    _particle_systems: &ParticleSystemStore,
-    _terrain_objects: &TerrainObjectStore,
-    _projectiles: &ProjectileStore,
-    _waves: &WaveStore,
-    _smudge_grid: Option<&SmudgeGrid>,
-) {
 }
 
 /// Debug-only checks for relationships that remain true while the native

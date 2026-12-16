@@ -5,7 +5,6 @@
 use super::*;
 use crate::sim::native_identity::native_identity_cursor;
 use crate::sim::native_identity::next_native_runtime_id;
-use crate::sim::world::sim_object_admission::debug_assert_logic_membership_consistent;
 
 #[test]
 fn gsi_04_07_damage_fatal_transport_lifecycle_brackets_nested_death_weapon() {
@@ -759,18 +758,7 @@ fn gsi_05_14_death_debris_joins_the_live_order_the_hash_and_the_snapshot() {
         restored.substrate.voxel_anims, expected_store,
         "every piece and its physics body survive the snapshot"
     );
-    debug_assert_logic_membership_consistent(
-        &restored.substrate.logic,
-        &restored.substrate.entities,
-        &restored.substrate.anims,
-        &restored.substrate.voxel_anims,
-        &restored.substrate.spotlights,
-        &restored.substrate.particle_systems,
-        &restored.terrain_objects,
-        &restored.projectiles,
-        &restored.waves,
-        restored.map.smudge_grid.as_ref(),
-    );
+    restored.object_stores_for_test().debug_assert_membership();
     assert_eq!(
         native_identity_cursor(restored.native_unique_ids.as_ref()),
         native_identity_cursor(sim.native_unique_ids.as_ref())
@@ -828,16 +816,5 @@ fn gsi_05_14_death_debris_joins_the_live_order_the_hash_and_the_snapshot() {
         None,
         "Delete leaves Display too"
     );
-    debug_assert_logic_membership_consistent(
-        &sim.substrate.logic,
-        &sim.substrate.entities,
-        &sim.substrate.anims,
-        &sim.substrate.voxel_anims,
-        &sim.substrate.spotlights,
-        &sim.substrate.particle_systems,
-        &sim.terrain_objects,
-        &sim.projectiles,
-        &sim.waves,
-        sim.map.smudge_grid.as_ref(),
-    );
+    sim.object_stores_for_test().debug_assert_membership();
 }

@@ -52,7 +52,6 @@ mod views;
 mod walks;
 
 pub(crate) use walks::DescendingIds;
-pub(super) use walks::EntryMut;
 pub use walks::LiveSlot;
 
 use components::HotComponents;
@@ -231,7 +230,7 @@ impl EntityStore {
     /// Whether `reader`'s touch log keeps only buildings' hand-outs from now
     /// on ([`TouchLogs::set_narrow`]): the blocker plane's, while only
     /// buildings are its sources. A store hands out most objects through
-    /// [`Self::get_mut`], [`Self::get_mut_if`] and [`EntryMut::into_mut`],
+    /// [`Self::get_mut`], [`Self::get_mut_if`] and [`walks::EntryMut::into_mut`],
     /// which say which are buildings; any other hand-out is noted in every log.
     pub(crate) fn narrow_touched(&mut self, reader: TouchReader, narrow: bool) {
         self.touched.set_narrow(reader as usize, narrow);

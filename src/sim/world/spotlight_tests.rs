@@ -1,10 +1,8 @@
 use super::*;
 use crate::rules::ini_parser::IniFile;
 use crate::sim::snapshot::GameSnapshot;
-use crate::sim::world::lifecycle::classify_object;
 use crate::sim::world::sim_construction::intern_rule_type_ids;
 use crate::sim::world::sim_construction::resolve_type_handles;
-use crate::sim::world::sim_object_admission::debug_assert_logic_membership_consistent;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::sim_state_access::set_next_stable_object_id_for_test;
 use crate::sim::{combat::Health, game_entity::GameEntity};
@@ -256,34 +254,11 @@ fn shared_ids_logic_snapshot_and_parent_limbo_retire_the_independent_child() {
         .unwrap();
     assert!(id > p);
     assert_eq!(
-        classify_object(
-            &sim.substrate.logic,
-            &sim.substrate.entities,
-            &sim.substrate.anims,
-            &sim.substrate.voxel_anims,
-            &sim.substrate.spotlights,
-            &sim.substrate.particle_systems,
-            &sim.terrain_objects,
-            &sim.projectiles,
-            &sim.waves,
-            sim.map.smudge_grid.as_ref(),
-            id
-        ),
+        sim.object_stores_for_test().kind_of(id),
         Some(super::super::substrate::ObjectKind::Spotlight)
     );
     assert!(sim.substrate.logic.as_slice().contains(&id));
-    debug_assert_logic_membership_consistent(
-        &sim.substrate.logic,
-        &sim.substrate.entities,
-        &sim.substrate.anims,
-        &sim.substrate.voxel_anims,
-        &sim.substrate.spotlights,
-        &sim.substrate.particle_systems,
-        &sim.terrain_objects,
-        &sim.projectiles,
-        &sim.waves,
-        sim.map.smudge_grid.as_ref(),
-    );
+    sim.object_stores_for_test().debug_assert_membership();
     set_spotlight_behavior(
         &sim.substrate.occupancy,
         &sim.substrate.entities,
@@ -300,18 +275,7 @@ fn shared_ids_logic_snapshot_and_parent_limbo_retire_the_independent_child() {
     let mut loaded = GameSnapshot::load(&bytes).unwrap().sim;
     loaded.restore_after_snapshot_load().unwrap();
     assert_eq!(loaded.substrate.spotlights.get(id), Some(&state));
-    debug_assert_logic_membership_consistent(
-        &loaded.substrate.logic,
-        &loaded.substrate.entities,
-        &loaded.substrate.anims,
-        &loaded.substrate.voxel_anims,
-        &loaded.substrate.spotlights,
-        &loaded.substrate.particle_systems,
-        &loaded.terrain_objects,
-        &loaded.projectiles,
-        &loaded.waves,
-        loaded.map.smudge_grid.as_ref(),
-    );
+    loaded.object_stores_for_test().debug_assert_membership();
     loaded.destroy_spotlight_for_parent(p, UninitContext::new(&rules));
     assert!(!loaded.substrate.spotlights.contains_key(id));
     assert!(!loaded.substrate.logic.as_slice().contains(&id));

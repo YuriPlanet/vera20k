@@ -34,7 +34,6 @@ use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::wave::WaveStore;
 use crate::sim::world::ObjectSubstrate;
-use crate::sim::world::lifecycle::classify_object;
 use crate::sim::world::lifecycle::object_placement_scope_active;
 use crate::sim::world::sim_construction::resolve_rule_animation_lists;
 
@@ -242,20 +241,10 @@ pub fn rebuild_logic_membership(
         }
     }
     for id in substrate.logic.snapshot() {
-        if let Some(kind) = classify_object(
-            &substrate.logic,
-            &substrate.entities,
-            &substrate.anims,
-            &substrate.voxel_anims,
-            &substrate.spotlights,
-            &substrate.particle_systems,
-            &*terrain_objects,
-            &*projectiles,
-            &*waves,
-            smudge_grid,
-            id,
-        )
-        .filter(|kind| kind.joins_logic())
+        if let Some(kind) = substrate
+            .object_stores(terrain_objects, projectiles, waves, smudge_grid)
+            .kind_of(id)
+            .filter(|kind| kind.joins_logic())
         {
             substrate.logic.note_kind(id, kind);
             crate::sim::world::Simulation::set_logic_membership_flag(

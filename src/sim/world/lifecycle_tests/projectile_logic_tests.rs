@@ -10,7 +10,6 @@ use crate::sim::world::lifecycle::register_terrain_object;
 use crate::sim::world::lifecycle::unregister_live_object;
 use crate::sim::world::sim_object_admission::admit_projectile;
 use crate::sim::world::sim_object_admission::admit_wave;
-use crate::sim::world::sim_object_admission::debug_assert_logic_membership_consistent;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::sim_object_admission::set_logic_order_for_test;
 
@@ -481,25 +480,11 @@ fn gsi_05_02_mixed_six_family_order_roundtrips_and_dispatches_every_slot() {
         }
     });
     assert_eq!(visited, mixed);
-    debug_assert_logic_membership_consistent(
-        &restored.substrate.logic,
-        &restored.substrate.entities,
-        &restored.substrate.anims,
-        &restored.substrate.voxel_anims,
-        &restored.substrate.spotlights,
-        &restored.substrate.particle_systems,
-        &restored.terrain_objects,
-        &restored.projectiles,
-        &restored.waves,
-        restored.map.smudge_grid.as_ref(),
-    );
+    restored.object_stores_for_test().debug_assert_membership();
 }
 
-/// F13: the centralized object-kind dispatch (`classify_object` +
-/// membership-flag get/set) preserves the exact pre-consolidation
-/// registration/removal contract across all six object families — member
-/// gate, tail append, first-match compacting erase, flag repair, and the
-/// unrepresented-id rejection.
+/// All six families share the same registration order, membership gate,
+/// removal and rejection of missing objects.
 #[test]
 fn substrate_registration_and_removal_dispatch_is_order_identical() {
     let (mut sim, mixed) = gsi_05_02_mixed_fixture();
@@ -638,18 +623,7 @@ fn substrate_registration_and_removal_dispatch_is_order_identical() {
     assert!(sim.substrate.pending_delete.contains_object(&terrain_id));
     assert!(!sim.live_object_order_snapshot().contains(&terrain_id));
 
-    debug_assert_logic_membership_consistent(
-        &sim.substrate.logic,
-        &sim.substrate.entities,
-        &sim.substrate.anims,
-        &sim.substrate.voxel_anims,
-        &sim.substrate.spotlights,
-        &sim.substrate.particle_systems,
-        &sim.terrain_objects,
-        &sim.projectiles,
-        &sim.waves,
-        sim.map.smudge_grid.as_ref(),
-    );
+    sim.object_stores_for_test().debug_assert_membership();
 }
 
 #[test]

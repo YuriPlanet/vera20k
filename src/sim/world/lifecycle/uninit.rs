@@ -43,15 +43,12 @@ use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::trigger_runtime::delete_live_tag;
 use crate::sim::vision::FogState;
-use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::wave::ActiveWaveLinks;
 use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
 use crate::sim::world::DeferredDeleteQueue;
 use crate::sim::world::ExpiryListeners;
 use crate::sim::world::FrameChannel;
-use crate::sim::world::LoadObjectLifecycle;
-use crate::sim::world::LogicVector;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::TypeTechLevels;
 use crate::sim::world::WorldMap;
@@ -65,7 +62,6 @@ use crate::sim::world::gated::PhobosLimboControl;
 use crate::sim::world::lifecycle::ObjectPlacementScope;
 use crate::sim::world::lifecycle::detach::run_represented_uninit_pre_hook;
 use crate::sim::world::lifecycle::logic_objects::begin_terrain_limbo;
-use crate::sim::world::lifecycle::logic_objects::classify_object;
 use crate::sim::world::lifecycle::logic_objects::conceal_anim;
 use crate::sim::world::lifecycle::logic_objects::conceal_particle_system;
 use crate::sim::world::lifecycle::logic_objects::finish_terrain_limbo;
@@ -76,10 +72,8 @@ use crate::sim::world::lifecycle::pointer_expiry::notify_anim_pointer_expired;
 use crate::sim::world::lifecycle::reveal::trace_lifecycle_for_test;
 use crate::sim::world::object_sound::drop_object_custom_sound;
 use crate::sim::world::planning::destroy_planning_token;
-use crate::sim::world::spotlight::SpotlightStore;
 use crate::sim::world::spotlight::finish_spotlight_destruction;
 use crate::sim::world::spotlight::finish_spotlight_retirement;
-use crate::sim::world::spotlight::spotlight_alive;
 use crate::sim::world::spotlight::spotlight_parent;
 use crate::sim::world::world_spawn::entity_object_type;
 
@@ -97,19 +91,15 @@ impl Simulation {
     }
 
     pub fn uninit_with_context(&mut self, stable_id: u64, mut context: UninitContext<'_>) {
-        let class = classify_object(
-            &self.substrate.logic,
-            &self.substrate.entities,
-            &self.substrate.anims,
-            &self.substrate.voxel_anims,
-            &self.substrate.spotlights,
-            &self.substrate.particle_systems,
-            &self.terrain_objects,
-            &self.projectiles,
-            &self.waves,
-            self.map.smudge_grid.as_ref(),
-            stable_id,
-        );
+        let class = self
+            .substrate
+            .object_stores(
+                &self.terrain_objects,
+                &self.projectiles,
+                &self.waves,
+                self.map.smudge_grid.as_ref(),
+            )
+            .kind_of(stable_id);
         if class == Some(ObjectKind::Terrain) {
             self.retire_non_entity_object(stable_id, context);
             return;
@@ -139,8 +129,7 @@ impl Simulation {
     }
 }
 
-/// The kind UnInit retires `stable_id` as, of its kind `class`
-/// ([`classify_object`]).
+/// Choose the teardown for the resolved owner and its current lifecycle.
 fn uninit_kind(
     particle_systems: &ParticleSystemStore,
     class: Option<ObjectKind>,
@@ -471,77 +460,6 @@ impl Simulation {
     }
 }
 
-/// A queued object's IsReadyToDelete (vt+0x44), by kind. An ID no store
-/// holds is ready.
-fn pending_object_is_ready(
-    logic: &LogicVector,
-    entities: &EntityStore,
-    anims: &AnimStore,
-    voxel_anims: &VoxelAnimStore,
-    spotlights: &SpotlightStore,
-    particle_systems: &ParticleSystemStore,
-    terrain_objects: &TerrainObjectStore,
-    projectiles: &ProjectileStore,
-    waves: &WaveStore,
-    smudge_grid: Option<&SmudgeGrid>,
-    stable_id: u64,
-) -> bool {
-    let Some(kind) = classify_object(
-        logic,
-        entities,
-        anims,
-        voxel_anims,
-        spotlights,
-        particle_systems,
-        terrain_objects,
-        projectiles,
-        waves,
-        smudge_grid,
-        stable_id,
-    ) else {
-        return true;
-    };
-    match kind {
-        ObjectKind::Spotlight => spotlight_alive(spotlights, stable_id) == Some(false),
-        ObjectKind::Smudge => smudge_grid
-            .and_then(|grid| grid.object(stable_id))
-            .is_some_and(|smudge| !smudge.object_alive()),
-        ObjectKind::Entity => entities
-            .status(stable_id)
-            .is_some_and(|status| !status.is_object_alive()),
-        // Every ordinary Anim retirement Conceals before queueing. Owner
-        // expiry425196 only sets19B and leaves Logic live until its own AI;
-        // that byte is not ObjectUnInit5F6625's readiness state.
-        ObjectKind::Anim => anims
-            .get(stable_id)
-            .is_some_and(|anim| !anim.in_logic_vector()),
-        // SystemVT7EFB9C+44 -> IsReadyToDelete62FE60: done+F8 and
-        // count+CC==0, independently of the ObjectAlive byte.
-        ObjectKind::ParticleSystem => particle_systems
-            .get(stable_id)
-            .is_some_and(|system| system.done_spawning() && system.particles().is_empty()),
-        // Particle+44 inherits Object5F6690: !ObjectAlive (+0x90). Only a
-        // detached particle is queued; one still in its system is alive.
-        ObjectKind::Particle => particle_systems
-            .detached_particle(stable_id)
-            .is_some_and(|(_, alive)| !alive),
-        ObjectKind::Terrain => terrain_objects
-            .objects()
-            .get(&stable_id)
-            .is_some_and(|terrain| !terrain.object_alive() && !terrain.in_logic_vector()),
-        ObjectKind::Projectile => projectiles
-            .get(stable_id)
-            .is_some_and(|projectile| !projectile.in_logic_vector()),
-        ObjectKind::Wave => waves
-            .get(stable_id)
-            .is_some_and(|wave| !wave.in_logic_vector()),
-        // Voxel inherits Object IsReadyToDelete5F6690: !ObjectAlive.
-        ObjectKind::VoxelAnim => voxel_anims
-            .get(stable_id)
-            .is_some_and(|piece| !piece.lifecycle().object_alive()),
-    }
-}
-
 impl Simulation {
     /// TemporalClass::Update (0x0071A9AC..0x0071A9DC): true Building Cargo gets
     /// scalar destruction, not RecordKill/UnInit, while ScenarioInit is zero.
@@ -582,19 +500,15 @@ impl Simulation {
         mut context: UninitContext<'_>,
         game_state: i32,
     ) {
-        let kind = classify_object(
-            &self.substrate.logic,
-            &self.substrate.entities,
-            &self.substrate.anims,
-            &self.substrate.voxel_anims,
-            &self.substrate.spotlights,
-            &self.substrate.particle_systems,
-            &self.terrain_objects,
-            &self.projectiles,
-            &self.waves,
-            self.map.smudge_grid.as_ref(),
-            stable_id,
-        );
+        let kind = self
+            .substrate
+            .object_stores(
+                &self.terrain_objects,
+                &self.projectiles,
+                &self.waves,
+                self.map.smudge_grid.as_ref(),
+            )
+            .kind_of(stable_id);
         if kind == Some(ObjectKind::Spotlight) {
             // The drain deletes a dead queued light (0x00725D7A):
             // BuildingLightClass::ScalarDeletingDestructor @ 0x004370C0.
@@ -1625,20 +1539,22 @@ impl Simulation {
         self.substrate.entities.set_defer_compaction(true);
         let mut index = resume.unwrap_or(0);
         while let Some(ticket) = self.substrate.pending_delete.ticket(index) {
-            if !pending_ticket_is_ready(
-                &self.substrate.logic,
-                &self.substrate.entities,
-                &self.substrate.anims,
-                &self.substrate.voxel_anims,
-                &self.substrate.spotlights,
-                &self.substrate.particle_systems,
-                &self.terrain_objects,
-                &self.load_objects,
-                &self.projectiles,
-                &self.waves,
-                self.map.smudge_grid.as_ref(),
-                ticket,
-            ) {
+            let ready = match ticket {
+                DeferredDeleteTicket::Object(id) => self
+                    .substrate
+                    .object_stores(
+                        &self.terrain_objects,
+                        &self.projectiles,
+                        &self.waves,
+                        self.map.smudge_grid.as_ref(),
+                    )
+                    .ready_to_delete(id),
+                DeferredDeleteTicket::Overlay(id) => self.load_objects.queued_overlay_is_ready(id),
+                DeferredDeleteTicket::Tag(_)
+                | DeferredDeleteTicket::Trigger(_)
+                | DeferredDeleteTicket::DiskLaser(_) => true,
+            };
+            if !ready {
                 index += 1;
                 continue;
             }
@@ -1664,42 +1580,6 @@ impl Simulation {
             &mut self.alpha_shapes,
         );
         None
-    }
-}
-
-fn pending_ticket_is_ready(
-    logic: &LogicVector,
-    entities: &EntityStore,
-    anims: &AnimStore,
-    voxel_anims: &VoxelAnimStore,
-    spotlights: &crate::sim::world::SpotlightStore,
-    particle_systems: &ParticleSystemStore,
-    terrain_objects: &TerrainObjectStore,
-    load_objects: &LoadObjectLifecycle,
-    projectiles: &ProjectileStore,
-    waves: &WaveStore,
-    smudge_grid: Option<&SmudgeGrid>,
-    ticket: DeferredDeleteTicket,
-) -> bool {
-    match ticket {
-        DeferredDeleteTicket::Object(id) => pending_object_is_ready(
-            logic,
-            entities,
-            anims,
-            voxel_anims,
-            spotlights,
-            particle_systems,
-            terrain_objects,
-            projectiles,
-            waves,
-            smudge_grid,
-            id,
-        ),
-        DeferredDeleteTicket::Overlay(id) => load_objects.queued_overlay_is_ready(id),
-        // Abstract410440's +44 returns true for both live families.
-        DeferredDeleteTicket::Tag(_)
-        | DeferredDeleteTicket::Trigger(_)
-        | DeferredDeleteTicket::DiskLaser(_) => true,
     }
 }
 

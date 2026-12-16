@@ -68,6 +68,12 @@ pub(crate) struct Spotlight {
     in_logic_vector: bool,
 }
 impl Spotlight {
+    pub(super) fn alive(&self) -> bool {
+        self.alive
+    }
+    pub(crate) fn coord(&self) -> [i32; 3] {
+        self.coord
+    }
     pub(crate) fn stable_id(&self) -> u64 {
         self.stable_id
     }
@@ -434,7 +440,7 @@ pub(super) fn spotlight_alive(
     spotlights: &crate::sim::world::spotlight::SpotlightStore,
     id: u64,
 ) -> Option<bool> {
-    spotlights.get(id).map(|l| l.alive)
+    spotlights.get(id).map(Spotlight::alive)
 }
 
 pub(super) fn finish_spotlight_retirement(
@@ -773,7 +779,7 @@ pub(crate) fn spotlight_object_coord(
     spotlights: &crate::sim::world::spotlight::SpotlightStore,
     id: u64,
 ) -> Option<[i32; 3]> {
-    spotlights.get(id).map(|l| l.coord)
+    spotlights.get(id).map(Spotlight::coord)
 }
 
 /// BuildingLightClass::SetBehaviour @ 0x00436BE0.

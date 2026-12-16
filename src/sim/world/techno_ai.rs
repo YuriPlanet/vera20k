@@ -980,19 +980,14 @@ impl Simulation {
             let _classify_guard = crate::sim::world::unit_ai_profile::Guard::new(
                 crate::sim::world::unit_ai_profile::CLASSIFY,
             );
-            classify_object(
-                &self.substrate.logic,
-                &self.substrate.entities,
-                &self.substrate.anims,
-                &self.substrate.voxel_anims,
-                &self.substrate.spotlights,
-                &self.substrate.particle_systems,
-                &self.terrain_objects,
-                &self.projectiles,
-                &self.waves,
-                self.map.smudge_grid.as_ref(),
-                id,
-            )
+            self.substrate
+                .object_stores(
+                    &self.terrain_objects,
+                    &self.projectiles,
+                    &self.waves,
+                    self.map.smudge_grid.as_ref(),
+                )
+                .kind_of(id)
         };
         // These kinds' whole turn is this dispatch.
         let _area = {
@@ -2262,7 +2257,6 @@ use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::wave::ActiveWaveLinks;
 use crate::sim::world::alpha_shape::update_alpha_shape;
 use crate::sim::world::gap_generator::visit_building_operational;
-use crate::sim::world::lifecycle::classify_object;
 use crate::sim::world::object_sound::object_ai_sounds;
 use crate::sim::world::sim_combat_commit::wave_cell_target_position;
 use crate::sim::world::sim_map_services::map_size_diamond;

@@ -1,6 +1,4 @@
-//! Logic-vector membership and non-entity objects: object classification,
-//! Logic register/unregister, anim, particle, terrain, projectile and wave
-//! registration and retirement.
+//! Lifecycle registration, display and retirement of non-entity objects.
 
 use crate::rules::ruleset::RuleSet;
 use crate::sim::projectile::ProjectileStore;
@@ -15,11 +13,9 @@ use super::LifecycleTestEvent;
 use super::UninitContext;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::sound_ini::SoundReference;
-use crate::sim::anim_class::AnimStore;
 use crate::sim::anim_class::submit_anim_display;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::dirty_cells::DirtyCells;
-use crate::sim::entity_store::EntityStore;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
@@ -29,11 +25,9 @@ use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::superweapon::SuperWeapons;
 use crate::sim::vision::FogState;
-use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::world::CallFollowUps;
 use crate::sim::world::DeferredDeleteQueue;
 use crate::sim::world::FrameChannel;
-use crate::sim::world::LogicVector;
 use crate::sim::world::SimSoundEvent;
 use crate::sim::world::WorldMap;
 use crate::sim::world::alpha_shape::AlphaShapes;
@@ -48,134 +42,6 @@ use crate::sim::world::object_sound::detach_custom_sound;
 use crate::sim::world::object_sound::object_sound_conceal;
 use crate::sim::world::sim_navigation_rebuild::finish_terrain_navigation_changes;
 use crate::sim::world::sim_navigation_rebuild::publish_recalculated_cells;
-use crate::sim::world::spotlight::SpotlightStore;
-
-/// The kind of the object `stable_id` names, or `None` when no store
-/// holds it. Object IDs are unique across stores, so the probe order is
-/// only a cost: entities and anims first, as most Logic slots are; then
-/// the store the Logic list noted at the id's registration (a bullet's
-/// every visit, and its retirement until it leaves Logic, ask here);
-/// then the other stores in [`ObjectKind::ALL`]'s order, with particles
-/// last, as finding one walks the systems. VERA-only: gamemd's objects
-/// carry their class in their vtable.
-pub(crate) fn classify_object(
-    logic: &LogicVector,
-    entities: &EntityStore,
-    anims: &AnimStore,
-    voxel_anims: &VoxelAnimStore,
-    spotlights: &SpotlightStore,
-    particle_systems: &ParticleSystemStore,
-    terrain_objects: &TerrainObjectStore,
-    projectiles: &ProjectileStore,
-    waves: &WaveStore,
-    smudge_grid: Option<&SmudgeGrid>,
-    stable_id: u64,
-) -> Option<ObjectKind> {
-    const COMMON: [ObjectKind; 2] = [ObjectKind::Entity, ObjectKind::Anim];
-    let holds = |kind| {
-        object_store_holds(
-            entities,
-            anims,
-            voxel_anims,
-            spotlights,
-            particle_systems,
-            terrain_objects,
-            projectiles,
-            waves,
-            smudge_grid,
-            kind,
-            stable_id,
-        )
-    };
-    if let Some(kind) = COMMON.into_iter().find(|&kind| holds(kind)) {
-        return Some(kind);
-    }
-    if let Some(kind) = logic.kind_of(stable_id)
-        && holds(kind)
-    {
-        return Some(kind);
-    }
-    ObjectKind::ALL
-        .into_iter()
-        .filter(|kind| !COMMON.contains(kind))
-        .find(|&kind| holds(kind))
-}
-
-/// Whether `kind`'s store holds `stable_id`.
-pub(in crate::sim::world) fn object_store_holds(
-    entities: &EntityStore,
-    anims: &AnimStore,
-    voxel_anims: &VoxelAnimStore,
-    spotlights: &SpotlightStore,
-    particle_systems: &ParticleSystemStore,
-    terrain_objects: &TerrainObjectStore,
-    projectiles: &ProjectileStore,
-    waves: &WaveStore,
-    smudge_grid: Option<&SmudgeGrid>,
-    kind: ObjectKind,
-    stable_id: u64,
-) -> bool {
-    match kind {
-        ObjectKind::Entity => entities.contains(stable_id),
-        ObjectKind::Anim => anims.contains_key(stable_id),
-        ObjectKind::VoxelAnim => voxel_anims.contains_key(stable_id),
-        ObjectKind::Spotlight => spotlights.contains_key(stable_id),
-        ObjectKind::ParticleSystem => particle_systems.contains_key(stable_id),
-        ObjectKind::Terrain => terrain_objects.objects().contains_key(&stable_id),
-        ObjectKind::Projectile => projectiles.get(stable_id).is_some(),
-        ObjectKind::Wave => waves.get(stable_id).is_some(),
-        ObjectKind::Smudge => smudge_grid
-            .and_then(|grid| grid.object(stable_id))
-            .is_some(),
-        ObjectKind::Particle => particle_systems.particle(stable_id).is_some(),
-    }
-}
-
-/// Read the per-object `in_logic_vector` membership flag for a classified
-/// object. The flag lives on the object in its own store; this is the
-/// single dispatch the registration/removal contract reads through.
-/// For a Techno, `Object+0x98`: RegisterObject sets it (`0x0055BAC6`).
-pub(in crate::sim::world) fn logic_membership_flag(
-    entities: &EntityStore,
-    anims: &AnimStore,
-    voxel_anims: &VoxelAnimStore,
-    spotlights: &SpotlightStore,
-    particle_systems: &ParticleSystemStore,
-    terrain_objects: &TerrainObjectStore,
-    projectiles: &ProjectileStore,
-    waves: &WaveStore,
-    stable_id: u64,
-    kind: ObjectKind,
-) -> bool {
-    match kind {
-        ObjectKind::Spotlight => spotlights
-            .get(stable_id)
-            .is_some_and(|l| l.in_logic_vector()),
-        ObjectKind::Smudge | ObjectKind::Particle => false,
-        ObjectKind::Anim => anims
-            .get(stable_id)
-            .is_some_and(|anim| anim.in_logic_vector()),
-        ObjectKind::VoxelAnim => voxel_anims
-            .get(stable_id)
-            .is_some_and(|debris| debris.in_logic_vector()),
-        ObjectKind::ParticleSystem => particle_systems
-            .get(stable_id)
-            .is_some_and(|system| system.in_logic_vector()),
-        ObjectKind::Terrain => terrain_objects
-            .objects()
-            .get(&stable_id)
-            .is_some_and(|terrain| terrain.in_logic_vector()),
-        ObjectKind::Projectile => projectiles
-            .get(stable_id)
-            .is_some_and(|projectile| projectile.in_logic_vector()),
-        ObjectKind::Wave => waves
-            .get(stable_id)
-            .is_some_and(|wave| wave.in_logic_vector()),
-        ObjectKind::Entity => entities
-            .get(stable_id)
-            .is_some_and(|entity| entity.seldom.in_logic_vector.is_member()),
-    }
-}
 
 impl Simulation {
     /// Write the per-object `in_logic_vector` membership flag for a classified
@@ -237,9 +103,7 @@ impl Simulation {
     }
 }
 
-/// gamemd-derived: active YR `LogicClass__RegisterObject @ 0x0055BAA0`
-/// gates on the object's membership flag, appends at the live tail, then
-/// sets the flag only after insertion succeeds.
+/// Registration commits the local flag only after the ordered append.
 pub(super) fn register_logic_object(
     substrate: &mut ObjectSubstrate,
     terrain_objects: &mut TerrainObjectStore,
@@ -251,38 +115,16 @@ pub(super) fn register_logic_object(
 ) -> bool {
     #[cfg(not(any(test, feature = "test-support")))]
     let _ = lifecycle_test_events;
-    let kind = classify_object(
-        &substrate.logic,
-        &substrate.entities,
-        &substrate.anims,
-        &substrate.voxel_anims,
-        &substrate.spotlights,
-        &substrate.particle_systems,
-        &*terrain_objects,
-        &*projectiles,
-        &*waves,
-        smudge_grid,
-        stable_id,
-    );
-    if let Some(kind) = kind
-        && logic_membership_flag(
-            &substrate.entities,
-            &substrate.anims,
-            &substrate.voxel_anims,
-            &substrate.spotlights,
-            &substrate.particle_systems,
-            &*terrain_objects,
-            &*projectiles,
-            &*waves,
-            stable_id,
-            kind,
-        )
-    {
-        return true;
-    }
-    let Some(kind) = kind else {
+    let Some(object) = substrate
+        .object_stores(terrain_objects, projectiles, waves, smudge_grid)
+        .get(stable_id)
+    else {
         return false;
     };
+    if object.in_logic() {
+        return true;
+    }
+    let kind = object.kind();
     if !kind.joins_logic() {
         return false;
     }
@@ -317,9 +159,7 @@ pub(super) fn register_logic_object(
     true
 }
 
-/// gamemd-derived: active YR `LogicClass__UnregisterObject @ 0x0055BAE0`
-/// gates removal on the object's membership flag, performs the first-match
-/// stable erase, then repairs that flag.
+/// The local flag gates removal. Clear it even if the order was missing the ID.
 pub(super) fn unregister_logic_object(
     substrate: &mut ObjectSubstrate,
     terrain_objects: &mut TerrainObjectStore,
@@ -328,35 +168,16 @@ pub(super) fn unregister_logic_object(
     smudge_grid: Option<&SmudgeGrid>,
     stable_id: u64,
 ) -> bool {
-    let Some(kind) = classify_object(
-        &substrate.logic,
-        &substrate.entities,
-        &substrate.anims,
-        &substrate.voxel_anims,
-        &substrate.spotlights,
-        &substrate.particle_systems,
-        &*terrain_objects,
-        &*projectiles,
-        &*waves,
-        smudge_grid,
-        stable_id,
-    ) else {
+    let Some(object) = substrate
+        .object_stores(terrain_objects, projectiles, waves, smudge_grid)
+        .get(stable_id)
+    else {
         return false;
     };
-    if !logic_membership_flag(
-        &substrate.entities,
-        &substrate.anims,
-        &substrate.voxel_anims,
-        &substrate.spotlights,
-        &substrate.particle_systems,
-        &*terrain_objects,
-        &*projectiles,
-        &*waves,
-        stable_id,
-        kind,
-    ) {
+    if !object.in_logic() {
         return false;
     }
+    let kind = object.kind();
     let _ = substrate.logic.remove_first(stable_id);
     Simulation::set_logic_membership_flag(
         &mut *terrain_objects,
@@ -1134,19 +955,15 @@ impl Simulation {
         stable_id: u64,
         mut context: UninitContext<'_>,
     ) -> bool {
-        let kind = classify_object(
-            &self.substrate.logic,
-            &self.substrate.entities,
-            &self.substrate.anims,
-            &self.substrate.voxel_anims,
-            &self.substrate.spotlights,
-            &self.substrate.particle_systems,
-            &self.terrain_objects,
-            &self.projectiles,
-            &self.waves,
-            self.map.smudge_grid.as_ref(),
-            stable_id,
-        );
+        let kind = self
+            .substrate
+            .object_stores(
+                &self.terrain_objects,
+                &self.projectiles,
+                &self.waves,
+                self.map.smudge_grid.as_ref(),
+            )
+            .kind_of(stable_id);
         if !matches!(
             kind,
             Some(ObjectKind::Terrain | ObjectKind::Projectile | ObjectKind::Wave)

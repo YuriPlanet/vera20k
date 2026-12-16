@@ -859,20 +859,16 @@ impl Simulation {
         // allocation is restored. Keep their final owner validation in this
         // shared admission seam, before an app can publish the candidate.
         validate_restored_trigger_runtime(
-            &self.substrate.logic,
-            &self.substrate.entities,
-            &self.substrate.anims,
-            &self.substrate.voxel_anims,
-            &self.substrate.spotlights,
-            &self.substrate.particle_systems,
+            &self.substrate.object_stores(
+                &self.terrain_objects,
+                &self.projectiles,
+                &self.waves,
+                self.map.smudge_grid.as_ref(),
+            ),
             &self.substrate.pending_delete,
-            &self.terrain_objects,
-            &self.projectiles,
-            &self.waves,
             &*self.team_script_vm,
             &self.houses,
             self.map.resolved_terrain.as_ref(),
-            self.map.smudge_grid.as_ref(),
             &self.trigger_runtime,
             rules.ares_form(),
         )

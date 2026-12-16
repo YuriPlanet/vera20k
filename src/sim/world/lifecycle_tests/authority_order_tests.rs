@@ -8,7 +8,6 @@ use crate::sim::world::lifecycle::conceal_particle_system;
 use crate::sim::world::lifecycle::register_live_object;
 use crate::sim::world::lifecycle::reveal_particle_system;
 use crate::sim::world::sim_navigation_rebuild::rebuild_logic_membership;
-use crate::sim::world::sim_object_admission::debug_assert_logic_membership_consistent;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::sim_object_admission::set_logic_order_for_test;
 
@@ -170,18 +169,7 @@ fn particle_logic_membership_uses_the_object_local_guard_and_rebuilds_it() {
             .unwrap()
             .in_logic_vector()
     );
-    debug_assert_logic_membership_consistent(
-        &sim.substrate.logic,
-        &sim.substrate.entities,
-        &sim.substrate.anims,
-        &sim.substrate.voxel_anims,
-        &sim.substrate.spotlights,
-        &sim.substrate.particle_systems,
-        &sim.terrain_objects,
-        &sim.projectiles,
-        &sim.waves,
-        sim.map.smudge_grid.as_ref(),
-    );
+    sim.object_stores_for_test().debug_assert_membership();
 
     assert!(conceal_particle_system(
         &mut sim.substrate,
@@ -275,18 +263,7 @@ fn lifecycle_authority_set_logic_order_for_test_synchronizes_all_membership_flag
             .in_logic_vector
             .is_member()
     );
-    debug_assert_logic_membership_consistent(
-        &sim.substrate.logic,
-        &sim.substrate.entities,
-        &sim.substrate.anims,
-        &sim.substrate.voxel_anims,
-        &sim.substrate.spotlights,
-        &sim.substrate.particle_systems,
-        &sim.terrain_objects,
-        &sim.projectiles,
-        &sim.waves,
-        sim.map.smudge_grid.as_ref(),
-    );
+    sim.object_stores_for_test().debug_assert_membership();
 
     set_logic_order_for_test(
         &mut sim.substrate,
@@ -323,16 +300,5 @@ fn lifecycle_authority_set_logic_order_for_test_synchronizes_all_membership_flag
             .in_logic_vector
             .is_member()
     );
-    debug_assert_logic_membership_consistent(
-        &sim.substrate.logic,
-        &sim.substrate.entities,
-        &sim.substrate.anims,
-        &sim.substrate.voxel_anims,
-        &sim.substrate.spotlights,
-        &sim.substrate.particle_systems,
-        &sim.terrain_objects,
-        &sim.projectiles,
-        &sim.waves,
-        sim.map.smudge_grid.as_ref(),
-    );
+    sim.object_stores_for_test().debug_assert_membership();
 }

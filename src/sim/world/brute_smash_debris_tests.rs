@@ -21,7 +21,6 @@ use crate::sim::world::sim_house_ownership::owner_is_human;
 use crate::sim::world::sim_navigation_rebuild::rebuild_caches_after_load;
 use crate::sim::world::sim_navigation_rebuild::rebuild_dynamic_navigation;
 use crate::sim::world::sim_object_admission::admit_projectile;
-use crate::sim::world::sim_object_admission::debug_assert_logic_membership_consistent;
 
 fn bound_retail_rules(
     patch: Option<&crate::rules::ini_parser::IniFile>,
@@ -426,18 +425,7 @@ fn brute_smash_emits_debris(elite: bool, expected: SmashDebrisExpectation) {
                         ids.iter()
                             .all(|&id| sim.display_layers().layer_of(id).is_none())
                     );
-                    debug_assert_logic_membership_consistent(
-                        &sim.substrate.logic,
-                        &sim.substrate.entities,
-                        &sim.substrate.anims,
-                        &sim.substrate.voxel_anims,
-                        &sim.substrate.spotlights,
-                        &sim.substrate.particle_systems,
-                        &sim.terrain_objects,
-                        &sim.projectiles,
-                        &sim.waves,
-                        sim.map.smudge_grid.as_ref(),
-                    );
+                    sim.object_stores_for_test().debug_assert_membership();
                     return;
                 }
             }
@@ -1325,17 +1313,6 @@ fn original_fatal_mtnk_tires_precede_the_concrete_death_anim_identity() {
             actual_order, native_order,
             "{context}: constructor/admission order"
         );
-        debug_assert_logic_membership_consistent(
-            &world.substrate.logic,
-            &world.substrate.entities,
-            &world.substrate.anims,
-            &world.substrate.voxel_anims,
-            &world.substrate.spotlights,
-            &world.substrate.particle_systems,
-            &world.terrain_objects,
-            &world.projectiles,
-            &world.waves,
-            world.map.smudge_grid.as_ref(),
-        );
+        world.object_stores_for_test().debug_assert_membership();
     }
 }
