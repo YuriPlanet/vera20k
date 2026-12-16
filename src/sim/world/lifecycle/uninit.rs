@@ -305,9 +305,14 @@ impl Simulation {
             }
             ObjectKind::Entity => {
                 let _ = self.techno_limbo_with_context(stable_id, context);
+                let mut began = false;
                 if let Some(status) = self.substrate.entities.status_mut(stable_id) {
                     status.lifecycle_mut().object_alive = false;
                     status.death_mut().begin();
+                    began = true;
+                }
+                if began {
+                    self.substrate.entities.note_death_begin();
                 }
             }
             ObjectKind::Anim

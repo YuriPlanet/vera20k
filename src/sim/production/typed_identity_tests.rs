@@ -943,3 +943,67 @@ fn cloning_powered_controls_the_ares_vat_copy_under_low_power() {
         "Cloning.Powered=true blocks the low-power copy; false keeps it"
     );
 }
+
+#[test]
+fn cloning_powered_false_still_enforces_non_power_operational_gates() {
+    let cases: [(&str, fn(&mut crate::sim::world::Simulation, u64)); 4] = [
+        ("Construction", |sim, vat| {
+            if let Some((_, mut hot)) = sim.substrate.entities.hot_slot_mut_for_test(vat) {
+                hot.mission_mut().set_current_for_test(
+                    crate::sim::mission::MissionId::from_known(
+                        crate::sim::mission::MissionType::Construction,
+                    ),
+                    0,
+                );
+            }
+        }),
+        ("Selling", |sim, vat| {
+            if let Some((_, mut hot)) = sim.substrate.entities.hot_slot_mut_for_test(vat) {
+                hot.mission_mut().set_current_for_test(
+                    crate::sim::mission::MissionId::from_known(
+                        crate::sim::mission::MissionType::Selling,
+                    ),
+                    0,
+                );
+            }
+        }),
+        ("EMP", |sim, vat| {
+            if let Some(entity) = sim.substrate.entities.get_mut(vat) {
+                entity.set_emp_remaining_for_test(500);
+            }
+        }),
+        ("Offline", |sim, vat| {
+            if let Some(entity) = sim.substrate.entities.get_mut(vat) {
+                entity.set_building_online_for_test(false);
+            }
+        }),
+    ];
+
+    for (label, disable_vat) in cases {
+        let (mut runtime, owner) = world_with_rules(rules_with(false, true, false), true);
+        // Put the house in low power too — Cloning.Powered=false ignores low
+        // power, yet Construction/Selling/EMP/Offline must still block cloning.
+        let mut power = PowerState::default();
+        power.set_total_drain_for_test(100);
+        power.set_is_low_power_for_test(true);
+        runtime
+            .simulation
+            .power_states
+            .map_mut_for_test()
+            .insert(owner, power);
+        disable_vat(&mut runtime.simulation, 4);
+        assert_eq!(
+            crate::sim::world::building_operational_state_with_power(
+                &runtime.simulation.substrate.entities,
+                &runtime.simulation.interner,
+                &runtime.simulation.power_states,
+                runtime.simulation.session.binary_frame(),
+                4,
+                &runtime.resources.rules,
+                false,
+            ),
+            Some(false),
+            "{label} VAT must not be operational even with Cloning.Powered=false"
+        );
+    }
+}

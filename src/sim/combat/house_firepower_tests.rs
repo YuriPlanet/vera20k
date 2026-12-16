@@ -420,7 +420,6 @@ fn per_type_occupancy_overrides_require_the_phobos_switch() {
 }
 
 #[test]
-#[cfg(feature = "phobos")]
 fn phobos_firepower_multiplier_folds_the_constructor_stages() {
     use crate::util::native_x87::{NativeF32Bits, NativeF64Bits};
 
@@ -435,4 +434,138 @@ fn phobos_firepower_multiplier_folds_the_constructor_stages() {
     };
     let value = super::phobos_firepower_multiplier(&stages);
     assert!((f64::from_bits(value.bits()) - 1.98).abs() < 1e-12);
+}
+
+/// Regression for C5: `world_fire` stamps `firepower_multiplier` on launched
+/// projectiles when Phobos is enabled (on both the serial and worker
+/// `PreparedShot` paths so `ApplyFirepowerMult=yes` works in normal builds),
+/// and leaves stock projectiles at `1.0` when Phobos is off.
+#[test]
+fn world_fire_stamps_phobos_firepower_multiplier_only_when_phobos_is_enabled() {
+    use crate::sim::combat::TargetKind;
+    use crate::util::native_x87::NativeF64Bits;
+
+    let run = |phobos: bool, use_prepared: bool| {
+        let ini = crate::sim::arena_fixture::clear_ground_ini(
+            "[Warheads]\n0=AP\n\
+             [AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+             [Projectiles]\n0=Cannon\n\
+             [Cannon]\nSpeed=40\n\
+             [Weapons]\n0=105mm\n\
+             [105mm]\nDamage=50\nROF=60\nRange=6\nProjectile=Cannon\nWarhead=AP\nSpeed=40\n\
+             [VehicleTypes]\n0=MTNK\n\
+             [MTNK]\nStrength=300\nArmor=heavy\nSpeed=6\nROT=5\nTurret=yes\nPrimary=105mm\n\
+             SpeedType=Track\nMovementZone=Normal\nLocomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\n",
+        );
+        let mut rules = RuleSet::from_ini(&ini).expect("rules");
+        rules.set_phobos_for_test(phobos);
+        let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0xC5);
+        crate::sim::world::intern_rule_type_ids(&mut sim.interner, &rules);
+        sim.resolve_type_handles(&rules);
+        let shooter = sim
+            .spawn_object("MTNK", "Americans", 8, 9, 0, &rules)
+            .unwrap();
+        let target = sim
+            .spawn_object("MTNK", "Russians", 8, 13, 0, &rules)
+            .unwrap();
+        sim.substrate
+            .entities
+            .get_mut(shooter)
+            .unwrap()
+            .seldom
+            .crate_multipliers
+            .set_firepower_multiplier_for_test(NativeF64Bits::from_bits(2.0_f64.to_bits()));
+
+        let snap = super::super::build_attacker_snapshot(
+            sim.substrate.entities.get(shooter).unwrap(),
+            sim.substrate.entities.body_facing(shooter).unwrap(),
+            sim.substrate.entities.mission(shooter).unwrap(),
+            TargetKind::Entity(target),
+            None,
+        );
+        let obj = rules.object("MTNK").unwrap();
+        let selected = super::super::combat_weapon::SelectedWeapon {
+            weapon_id: "105mm",
+            weapon: rules.weapon("105mm").unwrap(),
+            warhead: rules.warhead("AP").unwrap(),
+            slot: super::super::combat_weapon::WeaponSlot::Primary,
+            index: 0,
+            air_garrison: None,
+        };
+        let target_entity = sim.substrate.entities.get(target).unwrap();
+        let target_coords = (
+            target_entity.position.rx(),
+            target_entity.position.ry(),
+            target_entity.position.sub_x(),
+            target_entity.position.sub_y(),
+        );
+        let target_type_ref = target_entity.type_ref();
+        if use_prepared {
+            let slot = sim.substrate.entities.slot_of(shooter).unwrap();
+            let firer = sim.substrate.entities.get(shooter).unwrap();
+            let mission = sim.substrate.entities.mission(shooter).unwrap();
+            let target_status = sim.substrate.entities.status(target).expect("target status");
+            let prep = super::try_prepare_shot(
+                &sim.substrate.entities,
+                &sim.substrate.voxel_anims,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.houses,
+                sim.map.resolved_terrain.as_ref(),
+                &sim.map.shared_cell_dummy,
+                &rules,
+                slot,
+                firer,
+                obj,
+                mission,
+                TargetKind::Entity(target),
+                target_coords,
+                target_status,
+                &selected,
+            )
+            .expect("try_prepare_shot must produce a PreparedShot");
+            sim.fire_answers.park_prepared(shooter, Box::new(prep));
+        }
+        let mut out = super::super::CombatEmit::default();
+        let mut effects = crate::sim::world::FrameEffects::empty();
+        let frame = sim.session.binary_frame();
+        let bullet_id = super::emit_admitted_fire(
+            &mut sim,
+            &rules,
+            super::AdmittedFire {
+                snap,
+                obj,
+                selected,
+                target_coords,
+                target_type_ref,
+                is_garrison: false,
+            },
+            frame,
+            &mut out,
+            None,
+            &mut effects,
+        )
+        .expect("emit_admitted_fire must launch a bullet");
+        sim.projectiles()
+            .get(bullet_id)
+            .expect("launched bullet in store")
+            .payload()
+            .firepower_multiplier()
+    };
+
+    for use_prepared in [false, true] {
+        let phobos_mult = run(true, use_prepared);
+        assert!(
+            (f64::from_bits(phobos_mult.bits()) - 2.0).abs() < 1e-12,
+            "Phobos projectile (prepared={use_prepared}) must carry the firer's firepower multiplier, got {}",
+            f64::from_bits(phobos_mult.bits())
+        );
+        let stock_mult = run(false, use_prepared);
+        assert_eq!(
+            stock_mult,
+            NativeF64Bits::ONE,
+            "stock YR projectile (prepared={use_prepared}) must keep firepower_multiplier == 1.0"
+        );
+    }
 }

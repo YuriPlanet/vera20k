@@ -658,6 +658,7 @@ pub(crate) use follow_ups::{
 pub use follow_ups::CallFollowUps;
 pub(crate) use gap_generator::building_operational_state;
 pub(crate) use gap_generator::building_operational_state_ignoring_construction;
+pub(crate) use gap_generator::building_operational_state_with_power;
 pub(crate) use gap_generator::building_power_outage;
 pub(crate) use gap_generator::hostile_gap_for_viewer;
 #[cfg(any(test, feature = "test-support"))]

@@ -454,20 +454,22 @@ impl TerrainObjectState {
     /// ObjectClass::Unlimbo5F4FEF..5F5040 (original instructions): Terrain
     /// joins Logic only for IsLogic/SpawnsTiberium types. Modes0/5 bypass
     /// the native non-player identity (-2) exclusion; Display is independent.
-    /// `ares` is the caller's `RuleSet::ares_form`.
+    /// `ares` is the caller's `RuleSet::ares_form`, and `phobos` is
+    /// `RuleSet::phobos`.
     pub(crate) fn joins_logic_on_unlimbo(
         &self,
         terrain_type: &TerrainObjectType,
         policy: crate::rules::rule_policy::RulePolicy,
         ares: bool,
+        phobos: bool,
     ) -> bool {
         // Ares 3.0 ObjectClass_Put_IsFlammable (1004F470, hook 0x5F4FF9):
         // an `IsFlammable=` type joins too, so a burning tree can spread.
-        let needs_update = if ares {
-            terrain_type.spawns_tiberium || terrain_type.is_flammable
-        } else {
-            terrain_type.spawns_tiberium
-        };
+        // Phobos `IsAnimated=yes` terrain also joins Logic so non-spawner
+        // animated trees tick in real matches.
+        let needs_update = terrain_type.spawns_tiberium
+            || (ares && terrain_type.is_flammable)
+            || (phobos && terrain_type.is_animated);
         terrain_type.is_logic()
             && needs_update
             && (policy.allows_ownerless_terrain_logic() || self.native_unique_id != Some(-2))
@@ -2119,11 +2121,12 @@ mod tests {
         let campaign = ScenarioGameMode::Campaign.stock_rule_policy(None);
         let skirmish = ScenarioGameMode::Skirmish.stock_rule_policy(None);
 
-        assert!(terrain.joins_logic_on_unlimbo(terrain_type, campaign, false));
-        assert!(terrain.joins_logic_on_unlimbo(terrain_type, skirmish, false));
+        assert!(terrain.joins_logic_on_unlimbo(terrain_type, campaign, false, false));
+        assert!(terrain.joins_logic_on_unlimbo(terrain_type, skirmish, false, false));
         assert!(!terrain.joins_logic_on_unlimbo(
             terrain_type,
             skirmish.with_allows_ownerless_terrain_logic(false),
+            false,
             false,
         ));
     }
@@ -2443,5 +2446,134 @@ mod tests {
         restored.configure_cell_grid(crate::map::cell_index::CellGrid::for_extent(16, 16));
         assert_eq!(restored.id_at((3, 4)), Some(42));
         assert_eq!(restored.id_at_canonical(3, 4), Some(42));
+    }
+
+    #[test]
+    fn phobos_non_spawner_animated_terrain_joins_logic_and_ticks_only_when_phobos_is_on() {
+        let ini_for = |phobos: bool| {
+            let switch = if phobos { "Phobos=yes" } else { "Phobos=no" };
+            RuleSet::from_ini(&IniFile::from_str(&format!(
+                "[General]\n{switch}\nTreeStrength=100\n\
+                 [TerrainTypes]\n0=ANIMTREE\n\
+                 [ANIMTREE]\nStrength=100\nSpawnsTiberium=no\nIsAnimated=yes\nAnimationRate=1\nAnimationProbability=1.0\nAnimationLength=8\n"
+            )))
+            .expect("animated terrain rules")
+        };
+
+        // Phobos ON: non-spawner animated terrain joins LogicVector on unlimbo
+        // and animates during real Simulation::advance_tick.
+        let rules_on = ini_for(true);
+        assert!(rules_on.phobos());
+        let mut sim_on = Simulation::new();
+        sim_on.session.set_map_width_for_test(10);
+        sim_on.session.set_map_height_for_test(10);
+        let terrain_type = rules_on
+            .terrain_object_type_case_insensitive("ANIMTREE")
+            .expect("ANIMTREE");
+        seed_one_at(&mut sim_on, &rules_on, "ANIMTREE", (2, 2));
+        let id = sim_on.terrain_objects.cell_index()[&(2, 2)];
+        assert!(
+            sim_on.terrain_objects.objects()[&id].in_logic_vector(),
+            "Phobos IsAnimated=yes non-spawner terrain must join LogicVector on unlimbo"
+        );
+        assert!(sim_on.substrate.logic.contains(id));
+        assert!(sim_on.terrain_objects.objects()[&id].joins_logic_on_unlimbo(
+            terrain_type,
+            sim_on.session.rule_policy(),
+            false,
+            true,
+        ));
+        let before_frame = sim_on
+            .terrain_objects
+            .animations()
+            .get(&id)
+            .map(|a| a.current_frame());
+        for _ in 0..4 {
+            let _ = sim_on.advance_tick(&[], Some(&rules_on), None, None, 67);
+        }
+        let after_frame = sim_on
+            .terrain_objects
+            .animations()
+            .get(&id)
+            .map(|a| a.current_frame());
+        assert_ne!(
+            before_frame, after_frame,
+            "animated non-spawner terrain must advance frames during real advance_tick"
+        );
+
+        // Phobos OFF: stock YR does NOT admit IsAnimated=yes non-spawner terrain to LogicVector.
+        let rules_off = ini_for(false);
+        assert!(!rules_off.phobos());
+        let mut sim_off = Simulation::new();
+        seed_one_at(&mut sim_off, &rules_off, "ANIMTREE", (2, 2));
+        let id_off = sim_off.terrain_objects.cell_index()[&(2, 2)];
+        assert!(
+            !sim_off.terrain_objects.objects()[&id_off].in_logic_vector(),
+            "stock YR must keep non-spawner terrain out of LogicVector"
+        );
+        assert!(!sim_off.substrate.logic.contains(id_off));
+    }
+
+    #[test]
+    fn object_entry_allows_vehicles_onto_phobos_passable_terrain_and_blocks_stock() {
+        let make_rules = |extra: &str| {
+            RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(&format!(
+                "[General]\nTreeStrength=100\n\
+                 [Sides]\nGDI=Americans\nNod=Russians\n\
+                 [Countries]\n0=Americans\n1=Russians\n\
+                 [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
+                 [TerrainTypes]\n0=TREE01\n\
+                 [TREE01]\nStrength=100\n{extra}\
+                 [VehicleTypes]\n0=MTNK\n\
+                 [MTNK]\nStrength=200\nSpeed=6\nSpeedType=Track\nMovementZone=Normal\n\
+                 Locomotor={{4A582741-9839-11D1-B709-00A024DDAFD1}}\n"
+            )))
+            .expect("entry rules")
+        };
+
+        for (extra, expect_passable) in [
+            ("IsPassable=yes\n", true),
+            ("IsPassable=no\n", false),
+            ("", false),
+        ] {
+            let rules = make_rules(extra);
+            let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x18);
+            crate::sim::world::intern_rule_type_ids(&mut sim.interner, &rules);
+            sim.resolve_type_handles(&rules);
+            seed_one_at(&mut sim, &rules, "TREE01", (14, 14));
+            let tank = sim
+                .spawn_object("MTNK", "Americans", 13, 14, 0, &rules)
+                .expect("spawn tank");
+            let cell = sim
+                .map
+                .resolved_terrain
+                .as_ref()
+                .unwrap()
+                .native_cell_identity((14, 14));
+            let res = sim
+                .classify_entry_for_test(
+                    crate::sim::occupancy::CellObjectMember::Entity(tank),
+                    cell,
+                    crate::sim::movement::infantry_entry::InfantryEntryArgs {
+                        direction: 0,
+                        height: 0,
+                        previous_cell: None,
+                    },
+                    &rules,
+                    false,
+                )
+                .expect("classify_entry");
+            if expect_passable {
+                assert_eq!(
+                    res, 0,
+                    "vehicle must be allowed to enter Phobos IsPassable=yes terrain cell (extra={extra:?})"
+                );
+            } else {
+                assert_eq!(
+                    res, 7,
+                    "vehicle must still be blocked by non-passable terrain cell (extra={extra:?})"
+                );
+            }
+        }
     }
 }

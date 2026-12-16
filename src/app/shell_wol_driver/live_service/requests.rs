@@ -749,7 +749,12 @@ pub(super) fn request_setup(
                 );
             }
         }
-        NetworkSetupRequest::CancelStart => service.set_start_preparation(None),
+        NetworkSetupRequest::CancelStart => {
+            service.set_start_preparation(None);
+            if let Some(protocol) = state.frontend.network_setup_protocol.as_mut() {
+                protocol.on_cancel_start_processed();
+            }
+        }
         NetworkSetupRequest::Leave => {
             end_room(
                 &mut state.frontend,

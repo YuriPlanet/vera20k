@@ -437,22 +437,7 @@ pub fn watcher_key_edge(
         {
             return false;
         }
-        let fallback = strings.label("GUI:Observer", "Observer");
-        let name = watcher_name
-            .map(str::trim)
-            .filter(|name| !name.is_empty())
-            .unwrap_or(&fallback);
-        let template = strings.text("TXT_FROM");
-        let prefix = crate::assets::csf_file::format_csf(
-            &template,
-            &[crate::assets::csf_file::CsfArg::Str(name)],
-        );
-        let rgb = crate::app::input::messages::observer_chat_rgb(ctx.rules);
-        let (list, chat) = ctx.messages.list_and_chat_mut();
-        if list.add_edit(&prefix, rgb, true) {
-            chat.target = ChatTarget::Watcher;
-            chat.overflow = None;
-        }
+        let _ = open_watcher_edit(ctx, strings, watcher_name);
         return true;
     }
     if !edge.state.is_pressed() {
@@ -746,11 +731,63 @@ pub fn right_button(
     }
 }
 
-/// Android: the message lane's long press opens the chat as Enter does: the
+/// Open the in-game chat edit in watcher mode (observer prefix and color,
+/// routing submission into `ChatEffects::watcher_chats`).
+fn open_watcher_edit(
+    ctx: &mut MessageCtx<'_>,
+    strings: &Strings,
+    watcher_name: Option<&str>,
+) -> bool {
+    let fallback = strings.label("GUI:Observer", "Observer");
+    let name = watcher_name
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .unwrap_or(&fallback);
+    let template = strings.text("TXT_FROM");
+    let prefix = crate::assets::csf_file::format_csf(
+        &template,
+        &[crate::assets::csf_file::CsfArg::Str(name)],
+    );
+    let rgb = crate::app::input::messages::observer_chat_rgb(ctx.rules);
+    let (list, chat) = ctx.messages.list_and_chat_mut();
+    if list.add_edit(&prefix, rgb, true) {
+        chat.target = ChatTarget::Watcher;
+        chat.overflow = None;
+        true
+    } else {
+        false
+    }
+}
+
+/// Target for touch-initiated chat (`open_touch_edit` / `send_line`):
+/// refused during replay playback, routed to `ChatTarget::Watcher` for live
+/// watchers, and matching keyboard Enter (`Skirmish` or `Listeners`) otherwise.
+#[cfg(any(
+    test,
+    target_os = "android",
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+))]
+fn touch_chat_target(
+    watching: bool,
+    replay: bool,
+    skirmish_available: bool,
+) -> Option<ChatTarget> {
+    if replay {
+        None
+    } else if watching {
+        Some(ChatTarget::Watcher)
+    } else if skirmish_available {
+        Some(ChatTarget::Skirmish)
+    } else {
+        Some(ChatTarget::Listeners)
+    }
+}
+
+/// Android: the message lane's long press opens the chat as Enter does:
+/// refused in replays, `ChatTarget::Watcher` when watching a live match, the
 /// Skirmish target in an offline skirmish (which also cancels a pending spawn
-/// order), the listeners otherwise. The browser's touch HUD opens it the
-/// same way for the line it sends ([`send_line`]). Returns whether the edit
-/// opened.
+/// order), and listeners otherwise. The browser's touch HUD opens it the same
+/// way for the line it sends ([`send_line`]). Returns whether the edit opened.
 #[cfg(any(
     target_os = "android",
     all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
@@ -759,21 +796,26 @@ pub fn open_touch_edit(
     ctx: &mut MessageCtx<'_>,
     session: &MatchSession,
     strings: &Strings,
+    watching: bool,
+    watcher_name: Option<&str>,
     skirmish_available: bool,
     effects: &mut ChatEffects,
 ) -> bool {
     if ctx.messages.editing() {
         return false;
     }
-    // Enter's own choice: plain Enter in a skirmish session is the Skirmish
-    // chat (`opens_skirmish_chat`), so a long press must not pick a target the
-    // keyboard would not, or a pending spawn order survives it.
-    let target = if skirmish_available {
-        ChatTarget::Skirmish
-    } else {
-        ChatTarget::Listeners
+    let Some(target) = touch_chat_target(
+        watching,
+        ctx.match_diagnostics.is_replay_playback(),
+        skirmish_available,
+    ) else {
+        return false;
     };
-    let opened = open_edit(ctx, session, strings, target, effects);
+    let opened = if target == ChatTarget::Watcher {
+        open_watcher_edit(ctx, strings, watcher_name)
+    } else {
+        open_edit(ctx, session, strings, target, effects)
+    };
     #[cfg(target_os = "android")]
     if opened {
         ctx.messages.mark_touch_opened();
@@ -788,6 +830,7 @@ pub fn open_touch_edit(
     target_os = "android",
     all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
 ))]
+#[allow(clippy::too_many_arguments)]
 pub fn send_line(
     ctx: &mut MessageCtx<'_>,
     session: &mut MatchSession,
@@ -795,13 +838,27 @@ pub fn send_line(
     ime: &ImeState,
     strings: &Strings,
     session_mode: SessionMode,
+    watching: bool,
+    watcher_name: Option<&str>,
     skirmish_available: bool,
     text: &str,
     effects: &mut ChatEffects,
 ) {
+    if ctx.match_diagnostics.is_replay_playback() {
+        return;
+    }
     let editing = ctx.messages.editing();
     if text.trim().is_empty()
-        || (!editing && !open_touch_edit(ctx, session, strings, skirmish_available, effects))
+        || (!editing
+            && !open_touch_edit(
+                ctx,
+                session,
+                strings,
+                watching,
+                watcher_name,
+                skirmish_available,
+                effects,
+            ))
     {
         return;
     }
@@ -1786,5 +1843,16 @@ mod tests {
             None
         );
         assert_eq!(chat.target, ChatTarget::None);
+    }
+
+    #[test]
+    fn touch_chat_target_routes_watchers_and_refuses_replays() {
+        assert_eq!(touch_chat_target(false, true, false), None);
+        assert_eq!(touch_chat_target(true, true, false), None);
+        assert_eq!(touch_chat_target(false, true, true), None);
+        assert_eq!(touch_chat_target(true, false, false), Some(ChatTarget::Watcher));
+        assert_eq!(touch_chat_target(true, false, true), Some(ChatTarget::Watcher));
+        assert_eq!(touch_chat_target(false, false, true), Some(ChatTarget::Skirmish));
+        assert_eq!(touch_chat_target(false, false, false), Some(ChatTarget::Listeners));
     }
 }

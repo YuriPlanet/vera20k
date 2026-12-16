@@ -1407,7 +1407,9 @@ pub fn try_schedule_command(
     owner: &str,
     payload: Command,
 ) -> Option<u64> {
-    if match_diagnostics.is_replay_playback() {
+    if match_diagnostics.is_replay_playback()
+        || live_network.is_some_and(LiveCommandSession::is_watching)
+    {
         return None;
     }
     // The relay owns a fixed match clock. Native connection/speed controls

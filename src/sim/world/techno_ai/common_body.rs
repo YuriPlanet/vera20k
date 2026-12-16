@@ -755,8 +755,10 @@ pub(super) fn mission_counter_step(
     outcome: &mut ObjectAiOutcome,
 ) -> bool {
     sim.substrate.entities.count_mission_ai_visit(id);
-    // Ares' `ObjectClass_Update_AlphaLight` hooks ObjectClass::AI's entry.
-    if rules.ares() {
+    // Ares' `ObjectClass_Update_AlphaLight` hooks ObjectClass::AI's entry;
+    // Phobos `NoAlphaImageOnBuildup=yes` also relies on `update_alpha_shape`
+    // to create a building's glow after Construction ends even when Ares is off.
+    if rules.ares() || rules.phobos() {
         sim.update_alpha_shape(id, crate::sim::world::substrate::ObjectKind::Entity, rules);
     }
     // The sound block (`0x005F3E78..0x005F3F0C`) runs before the fall block

@@ -146,3 +146,154 @@ fn turret_anim_zero_low_power_idle_uses_the_idle_block() {
     let mut art = BuildingArt::default();
     assert_eq!(art.turret_anim.frame(7, true, object), 14);
 }
+
+/// Regression for C6: Phobos `TurretAnim.*` presentation frames advance on
+/// `BuildingArt::turret_anim_draw_frame` without mutating the serialized/hashed
+/// `AnimRuntime.current_frame`, so save/load never diverges `state_hash()`.
+#[test]
+fn turret_anim_save_load_preserves_state_hash_determinism() {
+    use crate::sim::components::AnimClassSpawnDescriptor;
+
+    let rules_ini = crate::sim::arena_fixture::clear_ground_ini(
+        "[Sides]\nGDI=Americans\nNod=Russians\n\
+         [Countries]\n0=Americans\n1=Russians\n\
+         [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
+         [BuildingTypes]\n0=B\n\
+         [Animations]\n0=GUN\n\
+         [GUN]\n\
+         [B]\nStrength=300\nFoundation=1x1\nTurret=yes\nTurretAnim=GUN\n\
+         TurretAnim.IdleFrames=3\nTurretAnim.IdleRate=1\n",
+    );
+    let art_ini = IniFile::from_str("[GUN]\nRate=1\nLoopCount=-1\n");
+    let mut rules = RuleSet::from_ini_with_fixed_art_for_test(&rules_ini, &art_ini).unwrap();
+    let mut art = crate::rules::art_data::ArtRegistry::from_ini(&art_ini);
+    art.bind_anim_frame_count_for_test("GUN", 36);
+    rules.install_art_data(art);
+    assert!(rules.phobos());
+    let object = rules.object("B").unwrap();
+
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0xC6);
+    crate::sim::world::intern_rule_type_ids(&mut sim.interner, &rules);
+    sim.resolve_type_handles(&rules);
+    let bld = sim
+        .spawn_object("B", "Americans", 12, 12, 0, &rules)
+        .unwrap();
+    let gun_type = sim.interner.intern("GUN");
+    let anim_id = sim
+        .spawn_anim_object(
+            &rules,
+            AnimClassSpawnDescriptor::new(
+                gun_type,
+                12,
+                12,
+                crate::util::fixed_math::SimFixed::ZERO,
+                crate::util::fixed_math::SimFixed::ZERO,
+                0,
+            ),
+        )
+        .unwrap();
+    sim.substrate
+        .entities
+        .get_mut(bld)
+        .unwrap()
+        .building_art
+        .anim_slots_mut_for_test()[9] = Some(anim_id);
+    // Sync the derived AnimClass.building_slot reverse index just as
+    // open_turret_anim and restore_after_snapshot_load do.
+    sim.restore_after_snapshot_load()
+        .expect("sync building anim slot reverse index");
+
+    let frame = sim.session.binary_frame();
+    // Advance twice so TurretAnimState moves past its default frame.
+    aim_building_turret_anim(
+        &mut sim.substrate.entities,
+        &mut sim.substrate.anims,
+        frame,
+        bld,
+        true,
+        object,
+        false,
+        true,
+    );
+    let draw0 = sim
+        .substrate
+        .entities
+        .get(bld)
+        .unwrap()
+        .building_art
+        .turret_anim_draw_frame()
+        .expect("Phobos draw frame populated");
+    aim_building_turret_anim(
+        &mut sim.substrate.entities,
+        &mut sim.substrate.anims,
+        frame,
+        bld,
+        true,
+        object,
+        false,
+        true,
+    );
+    let draw1 = sim
+        .substrate
+        .entities
+        .get(bld)
+        .unwrap()
+        .building_art
+        .turret_anim_draw_frame()
+        .expect("Phobos draw frame advances");
+    assert_eq!(draw1, draw0 + 1, "presentation turret frame advances");
+    let facing_frame = sim.anim(anim_id).unwrap().runtime().current_frame;
+    assert!(
+        facing_frame < 32,
+        "AnimRuntime.current_frame stays on stock 32-step facing frame"
+    );
+
+    let terrain = sim.map.resolved_terrain.as_ref().unwrap().clone();
+    let bytes = crate::sim::snapshot::GameSnapshot::save(&sim, 0, 0, "turret_anim", 0);
+    let mut restored = crate::sim::snapshot::GameSnapshot::load(&bytes)
+        .expect("load snapshot")
+        .sim;
+    restored
+        .restore_after_snapshot_load()
+        .expect("restore snapshot");
+    sim.map.zone_grid = None;
+    restored.map.zone_grid = None;
+    restored.rebuild_caches_after_load(terrain.clone(), Default::default(), &rules);
+    sim.rebuild_caches_after_load(terrain, Default::default(), &rules);
+    // Stock snapshot load reseeds Scenario/Main RNGs from Seed0; normalize the
+    // original sim's RNGs identically so this isolates turret-anim determinism.
+    sim.reseed_rngs_for_stock_load();
+    assert_eq!(
+        sim.state_hash_owners(),
+        restored.state_hash_owners(),
+        "snapshot restore owners must match before next turret anim tick"
+    );
+    assert_eq!(sim.state_hash(), restored.state_hash());
+
+    // Next tick on both original and restored sims keeps identical state_hash.
+    aim_building_turret_anim(
+        &mut sim.substrate.entities,
+        &mut sim.substrate.anims,
+        frame,
+        bld,
+        true,
+        object,
+        false,
+        true,
+    );
+    aim_building_turret_anim(
+        &mut restored.substrate.entities,
+        &mut restored.substrate.anims,
+        frame,
+        bld,
+        true,
+        object,
+        false,
+        true,
+    );
+    assert_eq!(
+        sim.state_hash(),
+        restored.state_hash(),
+        "save/load must never diverge state_hash on the next turret anim tick"
+    );
+}

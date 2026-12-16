@@ -141,7 +141,8 @@ pub(crate) fn reload_visit(reload_rate: f64, host: &mut impl ReloadHost) -> i32 
     while slot < host.capacity() {
         if let Some(contact) = host.contact(slot) {
             let release = if host.roger(contact, RadioMessage::QueryReloaded)
-                && host.full_strength(contact)
+                && (host.full_strength(contact)
+                    || host.custom_repair_rate().is_some_and(|rate| rate < 0.0))
             {
                 true
             } else if host.mission(contact) == enter
@@ -227,8 +228,9 @@ pub(crate) fn ares_reload_visit(host: &mut impl AresReloadHost) -> i32 {
     let mut slot = 0;
     while slot < host.capacity() {
         if let Some(contact) = host.contact(slot) {
-            let mut release =
-                host.roger(contact, RadioMessage::QueryReloaded) && host.full_strength(contact);
+            let mut release = host.roger(contact, RadioMessage::QueryReloaded)
+                && (host.full_strength(contact)
+                    || host.custom_repair_rate().is_some_and(|rate| rate < 0.0));
             if !release {
                 let mission = host.mission(contact);
                 if mission == enter || !host.roger(contact, RadioMessage::NeedToMove) {

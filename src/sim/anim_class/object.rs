@@ -403,6 +403,11 @@ impl AnimObject {
         self.world_coord
     }
 
+    /// Recenter an attached animation onto a replacement object's world coordinate.
+    pub(crate) fn recenter_at(&mut self, coord: AnimWorldCoord) {
+        self.world_coord = coord;
+    }
+
     pub const fn draw_flags(&self) -> u32 {
         self.draw_flags
     }

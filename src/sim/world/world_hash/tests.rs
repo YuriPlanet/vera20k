@@ -2086,6 +2086,126 @@ mod building_anim_slot_hash_tests {
             .swap(3, 4);
         assert_ne!(retained, sim.state_hash());
     }
+
+    #[test]
+    fn phobos_shield_placement_and_bullet_firepower_affect_state_hash() {
+        use crate::map::entities::EntityCategory;
+        use crate::rules::ini_parser::IniFile;
+        use crate::rules::ruleset::RuleSet;
+        use crate::sim::projectile::{
+            ProjectileCoord, ProjectilePayload, ProjectileTarget, ProjectileVelocity,
+        };
+        use crate::sim::shield::ShieldState;
+        use crate::sim::world::Simulation;
+        use crate::util::native_x87::NativeF64Bits;
+
+        let mut sim = Simulation::new();
+        let (entity, hot) = crate::sim::game_entity::GameEntity::new_at_frame_zero_for_test(
+            1,
+            0,
+            0,
+            0,
+            0,
+            sim.interner.intern("Americans"),
+            crate::sim::combat::Health::new(200),
+            sim.interner.intern("MTNK"),
+            EntityCategory::Unit,
+            0,
+            5,
+            false,
+        );
+        sim.substrate.entities.insert_pair((entity, hot));
+
+        // 1. Default shield (None) vs active shield vs damaged shield all hash differently.
+        let base_hash = sim.state_hash();
+        sim.substrate
+            .entities
+            .get_mut(1)
+            .unwrap()
+            .seldom
+            .shield = Some(Box::new(ShieldState::new("S1".to_owned(), 100, 100)));
+        let shielded_hash = sim.state_hash();
+        assert_ne!(base_hash, shielded_hash, "Phobos shield must fold into state_hash");
+        sim.substrate
+            .entities
+            .get_mut(1)
+            .unwrap()
+            .seldom
+            .shield = Some(Box::new(ShieldState::new("S1".to_owned(), 100, 40)));
+        assert_ne!(
+            shielded_hash,
+            sim.state_hash(),
+            "Phobos shield HP mutation must fold into state_hash"
+        );
+
+        // 2. phobos_placement mutation folds into state_hash.
+        let before_placed = sim.state_hash();
+        let rules = RuleSet::from_ini(&IniFile::from_str(
+            "[Countries]\n0=Americans\n[VehicleTypes]\n0=MTNK\n[MTNK]\nStrength=200\n",
+        ))
+        .unwrap();
+        let mut auto_death = crate::sim::auto_death::AutoDeathObjects::default();
+        crate::sim::house_tracking::phobos_tracking_before_unlimbo(
+            &mut sim.substrate.entities,
+            &sim.substrate.phobos_limbo_control,
+            &mut sim.houses,
+            false,
+            &mut auto_death,
+            1,
+        );
+        assert_ne!(
+            before_placed,
+            sim.state_hash(),
+            "phobos_placement must fold into state_hash"
+        );
+        let _ = rules;
+
+        // 3. Bullet firepower_multiplier != 1.0 folds into state_hash.
+        use crate::sim::projectile::{
+            ProjectileCollisionPolicy, ProjectileSpawn, ProjectileTrajectory,
+            ProjectileVisualState, TargetExpiryPolicy,
+        };
+        let make_spawn = |payload: ProjectilePayload| ProjectileSpawn {
+            native_unique_id: 0,
+            line_trail: None,
+            flat: false,
+            source_id: 1,
+            origin: ProjectileCoord::new(100, 100, 0),
+            target: ProjectileTarget::Cell { rx: 5, ry: 5 },
+            initial_target_position: ProjectileCoord::new(5 * 256, 5 * 256, 0),
+            payload,
+            speed_leptons_per_frame: 100,
+            velocity: ProjectileVelocity::new(0, 0, 0),
+            trajectory: ProjectileTrajectory::Straight,
+            guidance: None,
+            visual: ProjectileVisualState::new(0, 0, 0),
+            arm_frames: 0,
+            fuse_frames: None,
+            ranged_fuse: false,
+            tracks_target: false,
+            target_expiry: TargetExpiryPolicy::DetonateAtLastKnown,
+            collision: ProjectileCollisionPolicy::NONE,
+        };
+        let mut sim_one = Simulation::new();
+        let wh_one = sim_one.interner.intern("AP");
+        let _ = sim_one
+            .projectiles
+            .spawn(1, make_spawn(ProjectilePayload::new(50, wh_one, None, false)));
+        let mut sim_boosted = Simulation::new();
+        let wh_boosted = sim_boosted.interner.intern("AP");
+        let _ = sim_boosted.projectiles.spawn(
+            1,
+            make_spawn(
+                ProjectilePayload::new(50, wh_boosted, None, false)
+                    .with_firepower_multiplier(NativeF64Bits::from_bits(1.5_f64.to_bits())),
+            ),
+        );
+        assert_ne!(
+            sim_one.state_hash(),
+            sim_boosted.state_hash(),
+            "non-default bullet firepower_multiplier must fold into state_hash"
+        );
+    }
 }
 
 #[cfg(all(test, tests_sim_world_t_z))]
