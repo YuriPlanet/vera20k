@@ -338,14 +338,7 @@ fn phobos_custom_radiation_type_damage_uses_the_bound_types_parameters() {
     irradiate(&mut stock, &rules, (5, 5), 500, 2);
     rad_frame(&mut stock, &rules, 16);
     assert_eq!(
-        i64::from(
-            stock
-                .substrate
-                .entities
-                .health(default)
-                .unwrap()
-                .current()
-        ),
+        i64::from(stock.substrate.entities.health(default).unwrap().current()),
         200,
         "the default Radiation entry keeps the global 500 level and 0.2 factor"
     );
@@ -388,12 +381,7 @@ fn phobos_building_radiation_uses_its_own_delay_and_immunity() {
 
     rad_frame(&mut sim, &rules, 16);
     assert!(
-        sim.substrate
-            .entities
-            .health(building)
-            .unwrap()
-            .current()
-            < 750,
+        sim.substrate.entities.health(building).unwrap().current() < 750,
         "RadApplicationDelay.Building=16 applies on the frame boundary"
     );
     assert_eq!(
@@ -434,11 +422,7 @@ fn phobos_zero_building_delay_keeps_buildings_immune() {
 
     rad_frame(&mut sim, &rules, 16);
     assert_eq!(
-        sim.substrate
-            .entities
-            .health(building)
-            .unwrap()
-            .current(),
+        sim.substrate.entities.health(building).unwrap().current(),
         750,
         "RadApplicationDelay.Building=0 leaves the building untouched"
     );
@@ -490,11 +474,7 @@ fn phobos_building_radiation_skips_temporally_targeted_structures() {
 
     rad_frame(&mut sim, &rules, 16);
     assert_eq!(
-        sim.substrate
-            .entities
-            .health(building)
-            .unwrap()
-            .current(),
+        sim.substrate.entities.health(building).unwrap().current(),
         750,
         "TemporalTargetingMe skips the Phobos building radiation branch"
     );
@@ -719,4 +699,179 @@ fn a_phobos_load_keeps_a_stock_field_hurting_and_fading() {
             "custom session {custom_session}: the field expires on time"
         );
     }
+}
+
+// ---------------------------------------------------------------------------
+// Phobos WarheadTypeExt::DetonateAt -> BulletExt::Detonate tail through a
+// RadSiteWarhead.Detonate.Full radiation site.
+// ---------------------------------------------------------------------------
+
+fn phobos_radiation_tail_rules(extra_warhead_keys: &str) -> RuleSet {
+    phobos_radiation_tail_rules_with_art(
+        extra_warhead_keys,
+        "[A]\nRate=100000\n[B]\nRate=100000\n[C]\nRate=100000\n[D]\nRate=100000\n",
+    )
+}
+
+fn phobos_radiation_tail_rules_with_art(extra_warhead_keys: &str, art_text: &str) -> RuleSet {
+    let ini = crate::sim::arena_fixture::clear_ground_ini(&format!(
+        "\
+[General]\nPhobos=yes\n\n\
+[InfantryTypes]\n0=E2\n\n\
+[VehicleTypes]\n0=DEST\n\n\
+[E2]\nStrength=2000\nArmor=none\nSpeed=4\n\n\
+[DEST]\nStrength=300\nArmor=heavy\nSpeed=6\nSpeedType=Float\nNaval=yes\n\n\
+[Warheads]\n0=RadSite\n1=BlastWH\n\n\
+[RadSite]\nVerses=100%,100%,100%,50%,10%,10%,0%,0%,0%,100%,100%\nRadiation=yes\n\n\
+[BlastWH]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+CellSpread=2\nPercentAtMax=1\nConventional=yes\nAnimList=A,B\nAnimList.CreateAll=yes\n\
+SplashList=C,D\nSplashList.CreateAll=yes\n{extra_warhead_keys}\n\n\
+[Radiation]\nRadDurationMultiple=1\nRadApplicationDelay=16\nRadLevelMax=500\n\
+RadLevelDelay=90\nRadLevelFactor=.2\nRadSiteWarhead=RadSite\n\n\
+[RadiationTypes]\n0=BlastFull\n\n\
+[BlastFull]\nRadLevelFactor=1.0\nRadLevelMax=250\nRadSiteWarhead=BlastWH\n\
+RadSiteWarhead.Detonate=yes\nRadSiteWarhead.Detonate.Full=yes\nRadHasOwner=yes\n\n\
+[Animations]\n0=A\n1=B\n2=C\n3=D\n"
+    ));
+    let art = IniFile::from_str(art_text);
+    let mut rules = RuleSet::from_ini_with_fixed_art_for_test(&ini, &art)
+        .expect("radiation tail rules should parse");
+    let mut art_registry = crate::rules::art_data::ArtRegistry::from_ini(&art);
+    for name in ["A", "B", "C", "D"] {
+        art_registry.bind_anim_frame_count_for_test(name, 1);
+    }
+    rules.install_art_data(art_registry);
+    rules
+}
+
+fn anim_names(sim: &crate::sim::world::Simulation) -> Vec<String> {
+    let mut names: Vec<String> = sim
+        .anims()
+        .map(|(_, anim)| sim.interner.resolve(anim.type_id()).to_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn phobos_radiation_full_detonation_runs_the_phobos_animation_tail() {
+    let rules = phobos_radiation_tail_rules(
+        "AnimList.CreationInterval=2\nAnimList.ScatterMin=1\nAnimList.ScatterMax=1\n",
+    );
+    let mut sim = radiation_scene(&rules);
+    sim.spawn_object("E2", "Americans", 5, 5, 0, &rules)
+        .expect("victim spawns");
+    irradiate_bound(&mut sim, &rules, (5, 5), 500, 2, Some("BlastFull"));
+    let rng_before = sim.scenario_rng.native_state_hex();
+    rad_frame(&mut sim, &rules, 16);
+    assert_eq!(
+        anim_names(&sim),
+        ["A", "B"],
+        "CreateAll runs in the radiation detonation's Phobos bullet tail"
+    );
+    let positions: Vec<_> = sim
+        .anims()
+        .map(|(_, anim)| (anim.world_coord().x, anim.world_coord().y))
+        .collect();
+    assert_eq!(positions.len(), 2);
+    assert_ne!(
+        sim.scenario_rng.native_state_hex(),
+        rng_before,
+        "AnimList.ScatterMin/Max draws scatter RNG through the radiation tail"
+    );
+    rad_frame(&mut sim, &rules, 32);
+    assert_eq!(
+        anim_names(&sim),
+        ["A", "B"],
+        "AnimList.CreationInterval gates the next radiation detonation"
+    );
+    rad_frame(&mut sim, &rules, 48);
+    assert_eq!(
+        anim_names(&sim),
+        ["A", "B"],
+        "the second skipped detonation decrements the interval without creating"
+    );
+}
+
+#[test]
+fn phobos_radiation_full_detonation_selects_splash_list_and_ignores_units() {
+    for (ignore, expected) in [(false, ["A", "B"]), (true, ["C", "D"])] {
+        let key = if ignore {
+            "Conventional.IgnoreUnits=yes\n"
+        } else {
+            "Conventional.IgnoreUnits=no\n"
+        };
+        let rules = phobos_radiation_tail_rules(key);
+        let mut sim = radiation_scene(&rules);
+        let cell = sim
+            .map
+            .resolved_terrain
+            .as_mut()
+            .expect("terrain")
+            .cell_mut_for_test(5, 5)
+            .expect("cell");
+        cell.land_type = 2;
+        cell.speed_costs.float = Some(crate::util::native_x87::NativeF32Bits::ONE);
+        cell.base_speed_costs.float = Some(crate::util::native_x87::NativeF32Bits::ONE);
+        sim.spawn_object("DEST", "Americans", 5, 5, 0, &rules)
+            .expect("victim ship spawns");
+        irradiate_bound(&mut sim, &rules, (5, 5), 500, 2, Some("BlastFull"));
+        rad_frame(&mut sim, &rules, 16);
+        assert_eq!(
+            anim_names(&sim),
+            expected,
+            "Conventional.IgnoreUnits={ignore} on a water cell picks the matching list"
+        );
+    }
+}
+
+#[test]
+fn phobos_radiation_full_detonation_passes_invoker_and_victim_houses() {
+    let art = "\
+[A]\nRate=100000\nMakeInfantry=0\nMakeInfantryOwner=Victim\n\
+[B]\nRate=100000\nMakeInfantry=0\nMakeInfantryOwner=Invoker\n\
+[C]\nRate=100000\n[D]\nRate=100000\n";
+    let rules = phobos_radiation_tail_rules_with_art("", art);
+    let mut sim = radiation_scene(&rules);
+    sim.spawn_object("E2", "Americans", 5, 5, 0, &rules)
+        .expect("victim spawns");
+    let firing_house = sim.interner.intern("Russians");
+    let victim_house = sim.interner.intern("Americans");
+    let mut light_deltas = Vec::new();
+    sim.radiation.apply_detonation(
+        crate::sim::radiation::RadDetonation {
+            rx: 5,
+            ry: 5,
+            rad_level: 500,
+            spread: 2,
+            rad_type: Some("BlastFull".to_owned()),
+            firing_house: Some(firing_house),
+            invoker: None,
+        },
+        0,
+        sim.session.theater(),
+        &rules,
+        sim.map.resolved_terrain.as_ref(),
+        &mut light_deltas,
+    );
+    sim.lighting_sources.apply_radiation_deltas(light_deltas);
+    rad_frame(&mut sim, &rules, 16);
+    let mut owners: Vec<_> = sim
+        .anims()
+        .map(|(_, anim)| {
+            (
+                sim.interner.resolve(anim.type_id()).to_owned(),
+                anim.owner_house(),
+            )
+        })
+        .collect();
+    owners.sort_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(
+        owners,
+        vec![
+            ("A".to_owned(), Some(victim_house)),
+            ("B".to_owned(), Some(firing_house)),
+        ],
+        "the full radiation detonation passes the victim and the firing House"
+    );
 }
