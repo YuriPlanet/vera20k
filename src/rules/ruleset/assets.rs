@@ -16,12 +16,16 @@ impl RuleSet {
     /// Building Foundation already came from the ordered native rules processor;
     /// binding assets cannot execute a ReadINI for a constructor-only type.
     pub fn install_art_data(&mut self, art: crate::rules::art_data::ArtRegistry) {
-        let kratos_art_key = art.has_kratos_anim_damage_keys();
-        self.art_registry = art;
-        if self.kratos_auto_from_art && kratos_art_key && !self.kratos {
+        let kratos_art_key = if self.kratos_auto_from_art && !self.kratos {
+            art.kratos_anim_damage_key(&self.anim_type_names)
+        } else {
+            None
+        };
+        if let Some((section, key)) = kratos_art_key {
             self.kratos = true;
-            log::info!("Kratos plays in this game: an AnimType ART key is a Kratos key");
+            log::info!("Kratos plays in this game: [{section}] {key} is a Kratos key");
         }
+        self.art_registry = art;
         self.art_registry
             .apply_anim_type_read_states(&self.anim_type_art_read_states);
         self.art_registry

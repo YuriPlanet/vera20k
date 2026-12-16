@@ -61,7 +61,8 @@ impl RuleSet {
             && (self.config_hash_for_save(pathfinder, false, false, false) == saved
                 || self.config_hash_for_save(pathfinder, true, false, false) == saved))
             || (self.kratos()
-                && (self.config_hash_for_save(pathfinder, false, false, true) == saved
+                && (self.config_hash_for_save(pathfinder, true, true, false) == saved
+                    || self.config_hash_for_save(pathfinder, false, false, true) == saved
                     || self.config_hash_for_save(pathfinder, true, false, true) == saved
                     || self.config_hash_for_save(pathfinder, false, false, false) == saved
                     || self.config_hash_for_save(pathfinder, true, false, false) == saved))
@@ -4059,8 +4060,9 @@ mod tests {
     fn kratos_anim_damage_fields_join_the_current_digest_with_a_save_fallback() {
         use crate::rules::art_data::ArtRegistry;
 
-        let build = |props: &str| {
-            let rules_ini = IniFile::from_str("[General]\nKratos=yes\n[Animations]\n0=KRAT\n");
+        let build = |general: &str, props: &str| {
+            let rules_ini =
+                IniFile::from_str(&format!("[General]\n{general}[Animations]\n0=KRAT\n"));
             let art_ini = IniFile::from_str(&format!("[KRAT]\nRate=450\nLoopCount=-1\n{props}"));
             let mut rules =
                 RuleSet::from_ini_with_fixed_art_for_test(&rules_ini, &art_ini).unwrap();
@@ -4069,23 +4071,37 @@ mod tests {
             rules.install_art_fixture(art);
             rules
         };
-        let two = build("Damage=10\nDamage.Delay=2\n");
-        let three = build("Damage=10\nDamage.Delay=3\n");
+        let two = build("Kratos=yes\n", "Damage=10\nDamage.Delay=2\n");
+        let three = build("Kratos=yes\n", "Damage=10\nDamage.Delay=3\n");
         assert!(two.kratos());
         assert_ne!(
             two.config_hash_with_pathfinder(None),
             three.config_hash_with_pathfinder(None),
             "Damage.Delay changes the current simulation digest"
         );
-        let path: Option<&[u8]> = two.general.astar_corridor.then_some(b"astar-corridor-v20");
-        let old = two.config_hash_for_save(path, false, false, false);
-        assert_ne!(old, two.simulation_config_hash());
-        assert!(
-            two.matches_previous_simulation_save(
-                &IniFile::from_str("[General]\nKratos=yes\n"),
-                old
-            )
-        );
+        let phobos = build("Kratos=yes\nPhobos=yes\n", "Damage=10\nDamage.Delay=2\n");
+        assert!(phobos.phobos());
+        for (general, rules) in [
+            ("Kratos=yes\n", &two),
+            ("Kratos=yes\nPhobos=yes\n", &phobos),
+        ] {
+            let path: Option<&[u8]> = rules
+                .general
+                .astar_corridor
+                .then_some(b"astar-corridor-v20");
+            // The digest written before the Kratos fields joined it:
+            // voxel-debris and Phobos flak-scatter fields already present,
+            // the Kratos AnimType/global fields absent.
+            let old = rules.config_hash_for_save(path, true, true, false);
+            assert_ne!(old, rules.simulation_config_hash());
+            assert!(
+                rules.matches_previous_simulation_save(
+                    &IniFile::from_str(&format!("[General]\n{general}")),
+                    old
+                ),
+                "{general}"
+            );
+        }
     }
 
     #[test]

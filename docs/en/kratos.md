@@ -179,7 +179,9 @@ every place the original refuses to advance a frozen techno, which is what the k
 
 `[CombatDamage] AllowAnimDamageTakeOverByKratos=` (default `yes`) makes Kratos' animation damage
 replace the stock/Ares animation damage path. `AllowDamageIfDebrisHitWater=` (default `yes`)
-lets a bouncing debris animation deal its Kratos damage when it lands in water.
+lets a bouncing debris animation deal its Kratos damage when it lands in water. With Phobos
+active, Phobos' `0x423CC7` water hook skips the `0x423CD5` hook, so this water damage does not
+act in a Kratos+Phobos game.
 
 ```ini
 [CombatDamage]
@@ -224,7 +226,8 @@ implementation lives in `src/sim/anim_class/kratos_damage.rs`; the per-animation
 creator latch are persistent save fields with a hash marker only when set.
 
 RESIDUAL: the `0x423CD5` Kratos custom water wake/splash selection is not ported; water landings
-keep VERA's stock wake and `SplashList=` presentation after the Kratos damage. Kratos also skips
+keep VERA's stock wake and `SplashList=` presentation after the Kratos damage (skipped entirely
+when Phobos is active, whose `0x423CC7` hook skips `0x423CD5`). Kratos also skips
 Phobos' multi-effect bullet warhead animation path and creates one animation; VERA does the same
 while Kratos is on. The pre-update timer/creator latch runs once the animation's type is a damage
 candidate, so an animation switched by `Next=` from a non-candidate type into a candidate type

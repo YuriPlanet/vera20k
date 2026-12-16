@@ -6,7 +6,8 @@
 //! (AGENTS.md, "Stability, extensions and online play"), as a modder expects
 //! from Kratos.dll: adding Kratos keys to an INI is all it takes. Kratos plays
 //! in a game when a key only a Kratos reader found is present: in the Rules
-//! layers or map the projection reads, or in the final eligible infantry ART. Retail data holds none of
+//! layers or map the projection reads, or in the final eligible infantry ART or
+//! a registered AnimType's ART section. Retail data holds none of
 //! these keys, so a retail game plays as gamemd. The game's own
 //! `[General] Kratos=` is the data master switch: `yes` plays Kratos with its
 //! default values whatever the keys say, `no` keeps them off, and an absent key

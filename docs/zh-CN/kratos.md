@@ -108,7 +108,7 @@ Kratos 在 `TechnoStatus::CanFire_CheckWeapon` 里做这件事，运行于 `Tech
 
 ## 动画伤害接管
 
-`[CombatDamage] AllowAnimDamageTakeOverByKratos=`（默认 `yes`）让 Kratos 的动画伤害逻辑接管原版／Ares 的动画伤害路径；`AllowDamageIfDebrisHitWater=`（默认 `yes`）允许弹跳碎片动画落水时造成 Kratos 伤害。
+`[CombatDamage] AllowAnimDamageTakeOverByKratos=`（默认 `yes`）让 Kratos 的动画伤害逻辑接管原版／Ares 的动画伤害路径；`AllowDamageIfDebrisHitWater=`（默认 `yes`）允许弹跳碎片动画落水时造成 Kratos 伤害。与 Phobos 同用时，Phobos 的 `0x423CC7` 落水钩子会跳过 `0x423CD5`，因此该落水伤害不会生效。
 
 ```ini
 [CombatDamage]
@@ -136,7 +136,7 @@ Weapon.AllowDamage=yes
 
 帧伤害钩子为 `0x424513`（`AnimClass::AI`，返回 `0x42464C`），预更新钩子为 `0x423AC0`，弹跳落地钩子为 `0x423CD5`（水面）和 `0x423E7B`（干地）。实现位于 `src/sim/anim_class/kratos_damage.rs`；每个动画的计时器和创建者状态是持久存档字段，仅在非默认时写入哈希标记。
 
-残差：`0x423CD5` 的 Kratos 自定义落水尾流／水花选择尚未移植，VERA 在 Kratos 伤害后仍使用原版尾流和 `SplashList=` 表现。Kratos 开启时会跳过 Phobos 的子弹弹头多动画路径只创建一个动画，VERA 也是如此。预更新计时器／创建者状态只在动画类型是伤害候选时运行，因此通过 `Next=` 从非候选动画切换成候选动画时，该状态从新类型第一次更新才初始化，而不是从创建时开始。
+残差：`0x423CD5` 的 Kratos 自定义落水尾流／水花选择尚未移植，VERA 在 Kratos 伤害后仍使用原版尾流和 `SplashList=` 表现（与 Phobos 同用时因 Phobos 的 `0x423CC7` 钩子跳过 `0x423CD5`，整段落水钩子都不执行）。Kratos 开启时会跳过 Phobos 的子弹弹头多动画路径只创建一个动画，VERA 也是如此。预更新计时器／创建者状态只在动画类型是伤害候选时运行，因此通过 `Next=` 从非候选动画切换成候选动画时，该状态从新类型第一次更新才初始化，而不是从创建时开始。
 
 ## 原作者与项目
 

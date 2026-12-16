@@ -1219,19 +1219,23 @@ pub const fn anim_translucency_source_alpha(draw_bits: u32) -> f32 {
     }
 }
 
-/// Whether `section` holds an AnimType key only the Kratos AnimType reader
-/// uses. `Weapon=` and `Damage.Delay=` are shared with Ares' AnimType reader,
-/// so they never decide the Kratos switch; a mod that only sets those keeps
-/// the stock/Ares reading and needs `[General] Kratos=yes`.
-fn anim_section_has_kratos_only_key(section: &IniSection) -> bool {
-    [
-        "Damage.InitDelay",
-        "Damage.KillByCreater",
-        "Warhead.PlayAnim",
-        "Weapon.AllowDamage",
-    ]
-    .into_iter()
-    .any(|key| section.is_present(key))
+/// Keys on an AnimType ART section that only Kratos' AnimType reader reads.
+/// `Weapon=` and `Damage.Delay=` are shared with Ares' AnimType reader, so
+/// they never decide the Kratos switch; a mod that only sets those keeps the
+/// stock/Ares reading and needs `[General] Kratos=yes`.
+const KRATOS_ANIM_ONLY_KEYS: [&str; 4] = [
+    "Damage.InitDelay",
+    "Damage.KillByCreater",
+    "Warhead.PlayAnim",
+    "Weapon.AllowDamage",
+];
+
+fn anim_section_kratos_only_key(section: &IniSection) -> Option<&'static str> {
+    // `peek_value` keeps this scan out of the reader recorder: only the
+    // owning `kratos_read` calls in `parse_anim_runtime_config` mark reads.
+    KRATOS_ANIM_ONLY_KEYS
+        .into_iter()
+        .find(|key| section.peek_value(key).is_some())
 }
 
 fn parse_anim_runtime_config(section: &IniSection) -> AnimTypeRuntimeConfig {
@@ -1561,10 +1565,12 @@ pub struct ArtRegistry {
     /// anim reads its type's here each frame, through an
     /// [`AnimConfigHandle`] the simulation keeps per interned name.
     anim_runtime_configs: AnimConfigs,
-    /// Whether any ART section holds a key only Kratos AnimType readers read.
-    /// `RuleSet::install_art_data` uses it for the automatic switch, since ART
-    /// is parsed after the ordered Rules processing (`kratos_switch`).
-    kratos_anim_keys_present: bool,
+    /// `(ART section, deciding key)` for each section holding a key only
+    /// Kratos' AnimType reader reads. `RuleSet::install_art_data` keeps the
+    /// ones whose section is a registered AnimType for the automatic switch
+    /// and logs the deciding key, since ART is parsed after the ordered Rules
+    /// processing (`kratos_switch`).
+    kratos_anim_keys: Vec<(String, String)>,
     /// Each native Anim slot's immutable image projection. Unlike orphan
     /// ART metadata, these requests came from the retained ProcessedType.
     anim_type_images: HashMap<String, crate::rules::object_image::ObjectImageState>,
@@ -1843,7 +1849,7 @@ impl ArtRegistry {
         let mut can_hide_things: HashMap<String, bool> = HashMap::new();
         let mut occupy_heights: HashMap<String, i32> = HashMap::new();
         let mut anim_runtime_configs = AnimConfigs::default();
-        let mut kratos_anim_keys_present = false;
+        let mut kratos_anim_keys = Vec::new();
         let mut anim_theater_flags = HashMap::new();
 
         for section_name in ini.section_names() {
@@ -1940,7 +1946,9 @@ impl ArtRegistry {
             let standing_frames: Option<u16> = present_frames("StandingFrames");
             let shp_facings: u8 = section.read_int("Facings", 8).clamp(1, 32) as u8;
             let anim_runtime_config = parse_anim_runtime_config(section);
-            kratos_anim_keys_present |= anim_section_has_kratos_only_key(section);
+            if let Some(key) = anim_section_kratos_only_key(section) {
+                kratos_anim_keys.push((section.name.clone(), key.to_owned()));
+            }
             // ObjectType::ReadINI5F92D0 selects the one-hop Image25 ART.
             // This is a fresh AnimType: its base reader skips LoadSHP for
             // RTTI5 (428E50), and427D00 can read its own theater flags before
@@ -2114,8 +2122,7 @@ impl ArtRegistry {
                     z_shape_point_move,
                     normal_z_adjust,
                     building_double_thick: section.read_bool("DoubleThick", false),
-                    phobos_turret_shadow: section
-                        .read_phobos_nullable_bool("TurretShadow", None),
+                    phobos_turret_shadow: section.read_phobos_nullable_bool("TurretShadow", None),
                     phobos_shadow_indices: section
                         .read_phobos_int_list("ShadowIndices")
                         .unwrap_or_default(),
@@ -2138,7 +2145,7 @@ impl ArtRegistry {
             can_hide_things,
             occupy_heights,
             anim_runtime_configs,
-            kratos_anim_keys_present,
+            kratos_anim_keys,
             anim_type_images: HashMap::new(),
             anim_theater_flags,
             scheduler_anim_types: BTreeSet::new(),
@@ -2160,7 +2167,7 @@ impl ArtRegistry {
             can_hide_things: HashMap::new(),
             occupy_heights: HashMap::new(),
             anim_runtime_configs: AnimConfigs::default(),
-            kratos_anim_keys_present: false,
+            kratos_anim_keys: Vec::new(),
             anim_type_images: HashMap::new(),
             anim_theater_flags: HashMap::new(),
             scheduler_anim_types: BTreeSet::new(),
@@ -2203,10 +2210,17 @@ impl ArtRegistry {
         with_ascii_uppercase(image_id, |key| self.anim_runtime_configs.get(key))
     }
 
-    /// Whether any anim ART section holds a Kratos-only AnimType key, for the
-    /// automatic Kratos switch when ART is installed after the Rules passes.
-    pub fn has_kratos_anim_damage_keys(&self) -> bool {
-        self.kratos_anim_keys_present
+    /// The first `(section, key)` on a section whose name is a registered
+    /// AnimType, for the automatic Kratos switch and its deciding-input log
+    /// when ART is installed after the Rules passes.
+    pub fn kratos_anim_damage_key(
+        &self,
+        anim_type_names: &BTreeSet<String>,
+    ) -> Option<(&str, &str)> {
+        self.kratos_anim_keys.iter().find_map(|(section, key)| {
+            with_ascii_uppercase(section, |name| anim_type_names.contains(name))
+                .then_some((section.as_str(), key.as_str()))
+        })
     }
 
     /// VERA: what an AnimType's SHP decides for the simulation once bound:

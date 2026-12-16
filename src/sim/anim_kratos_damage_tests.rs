@@ -17,9 +17,10 @@ struct Scene {
     owner: crate::sim::intern::InternedId,
 }
 
-fn scene(anim_props: &str) -> Scene {
+fn scene_with(anim_props: &str, general_extra: &str, combat_damage: &str) -> Scene {
     let rules_ini = IniFile::from_str(&format!(
-        "[General]\nKratos=yes\n\
+        "[General]\nKratos=yes\n{general_extra}\
+         [CombatDamage]\n{combat_damage}\
          [Countries]\n0=Americans\n1=Russians\n\
          [VehicleTypes]\n0=FIRER\n1=TARGET\n\
          [WeaponTypes]\n0=KRATWEAPON\n\
@@ -53,6 +54,10 @@ fn scene(anim_props: &str) -> Scene {
         target,
         owner,
     }
+}
+
+fn scene(anim_props: &str) -> Scene {
+    scene_with(anim_props, "", "")
 }
 
 fn spawn_anim_at_target(scene: &mut Scene) -> AnimId {
@@ -138,7 +143,13 @@ fn kratos_anim_art_keys_turn_the_switch_on_unless_disabled() {
     )
     .unwrap();
     assert!(!rules.kratos(), "the key is not a Rules-layer key");
-    rules.install_art_data(ArtRegistry::from_ini(&art_ini));
+    let art = ArtRegistry::from_ini(&art_ini);
+    assert_eq!(
+        art.kratos_anim_damage_key(&rules.anim_type_names),
+        Some(("KRAT", "Damage.KillByCreater")),
+        "the log names the deciding AnimType section and key"
+    );
+    rules.install_art_data(art);
     assert!(rules.kratos(), "the ART-only key turns Kratos on");
 
     let mut off = RuleSet::from_ini_with_fixed_art_for_test(
@@ -148,6 +159,23 @@ fn kratos_anim_art_keys_turn_the_switch_on_unless_disabled() {
     .unwrap();
     off.install_art_data(ArtRegistry::from_ini(&art_ini));
     assert!(!off.kratos(), "[General] Kratos=no keeps it off");
+
+    let unrelated = IniFile::from_str("[KRAT]\nRate=450\n[NOT_AN_ANIM]\nWeapon.AllowDamage=yes\n");
+    let mut unrelated_rules = RuleSet::from_ini_with_fixed_art_for_test(
+        &IniFile::from_str("[Animations]\n0=KRAT\n"),
+        &unrelated,
+    )
+    .unwrap();
+    let unrelated_art = ArtRegistry::from_ini(&unrelated);
+    assert_eq!(
+        unrelated_art.kratos_anim_damage_key(&unrelated_rules.anim_type_names),
+        None
+    );
+    unrelated_rules.install_art_data(unrelated_art);
+    assert!(
+        !unrelated_rules.kratos(),
+        "a non-AnimType ART section does not turn Kratos on"
+    );
 }
 
 #[test]
@@ -312,4 +340,116 @@ fn kratos_weapon_arm_uses_weapon_damage_and_restarts_delay() {
         &mut effects,
     );
     assert_eq!(health(&scene), 450, "timer restarts with Damage.Delay=3");
+}
+
+#[test]
+fn kratos_frame_damage_runs_through_visit_anim_and_respects_takeover_switch() {
+    let mut on = scene_with(
+        "Damage=10\nWarhead=KRATWH\nDamage.InitDelay=0\nDamage.KillByCreater=yes\n",
+        "",
+        "",
+    );
+    let anim = spawn_anim_at_target(&mut on);
+    let mut effects = FrameEffects::empty();
+    on.sim
+        .visit_anim(anim, &on.rules, None, &mut effects)
+        .unwrap();
+    assert!(on.sim.anim(anim).unwrap().kratos_damage_timer_started);
+    on.sim.session_mut_for_test().set_binary_frame_for_test(2);
+    on.sim
+        .visit_anim(anim, &on.rules, None, &mut effects)
+        .unwrap();
+    assert_eq!(health(&on), 490, "the 0x424513 hook deals Kratos Damage");
+    let stored = on.sim.anim(anim).unwrap();
+    assert_eq!(
+        stored.kratos_damage_timer.start_frame(),
+        2,
+        "the pulse restarts the Damage.Delay timer"
+    );
+    assert_eq!(stored.kratos_creator, Some(on.firer));
+
+    let mut off = scene_with(
+        "Damage=10\nWarhead=KRATWH\nDamage.InitDelay=0\n",
+        "",
+        "AllowAnimDamageTakeOverByKratos=no\nFlameDamage2=KRATWH\n",
+    );
+    assert!(off.rules.kratos());
+    let anim = spawn_anim_at_target(&mut off);
+    let before = health(&off);
+    off.sim
+        .visit_anim(anim, &off.rules, None, &mut effects)
+        .unwrap();
+    let after_first = health(&off);
+    off.sim.session_mut_for_test().set_binary_frame_for_test(2);
+    off.sim
+        .visit_anim(anim, &off.rules, None, &mut effects)
+        .unwrap();
+    assert!(
+        !off.sim.anim(anim).unwrap().kratos_damage_timer_started,
+        "takeover off leaves the Kratos status unused"
+    );
+    assert_eq!(
+        (before, after_first, health(&off)),
+        (500, 500, 489),
+        "stock animation damage starts from accumulator 1 and deals 11 with takeover off"
+    );
+}
+
+#[test]
+fn kratos_water_landing_damage_is_disabled_when_phobos_is_active() {
+    for (phobos, lands) in [(false, true), (true, false)] {
+        let general = if phobos {
+            "Wake=KRAT\nPhobos=yes\n"
+        } else {
+            "Wake=KRAT\n"
+        };
+        let mut scene = scene_with(
+            "Damage=10\nWarhead=KRATWH\nDamage.InitDelay=0\nDamage.KillByCreater=yes\n",
+            general,
+            "",
+        );
+        assert_eq!(scene.rules.phobos(), phobos);
+        assert!(scene.rules.kratos());
+        let anim = spawn_anim_at_target(&mut scene);
+        let mut effects = FrameEffects::empty();
+        scene
+            .sim
+            .visit_anim(anim, &scene.rules, None, &mut effects)
+            .unwrap();
+        scene
+            .sim
+            .session_mut_for_test()
+            .set_binary_frame_for_test(2);
+        let position = crate::sim::movement::ground_pose::position_world_coord(
+            &scene.sim.entities().get(scene.target).unwrap().position,
+        );
+        let (rx, ry) = (
+            position.x.div_euclid(256) as u16,
+            position.y.div_euclid(256) as u16,
+        );
+        scene
+            .sim
+            .map
+            .resolved_terrain
+            .as_mut()
+            .unwrap()
+            .cell_mut_for_test(rx, ry)
+            .unwrap()
+            .land_type = 2;
+        let config = anim_config(&scene);
+        let before = health(&scene);
+        scene
+            .sim
+            .anim_bounce_landing(
+                anim,
+                &config,
+                &scene.rules,
+                None,
+                glam::IVec3::new(position.x, position.y, position.z.wrapping_sub(1000)),
+                &mut effects,
+            )
+            .unwrap();
+        let expected = if lands { before - 10 } else { before };
+        assert_eq!(health(&scene), expected, "phobos={phobos}");
+    }
 }

@@ -456,8 +456,14 @@ impl Simulation {
         {
             let mut bridge_state_changed = false;
             // Kratos hook 0x423CD5: water landing deals `Explosion_Damage(true)`
-            // with bright=false before the water presentation.
-            if kratos_takeover && rules.combat_damage.allow_damage_if_debris_hit_water {
+            // with bright=false before the water presentation. Phobos' hook
+            // at 0x423CC7 skips all game code before 0x423CD5, so
+            // `AllowDamageIfDebrisHitWater=` does not act in a Kratos+Phobos
+            // game (Kratos `AnimExtHook.cpp` and its manual).
+            if kratos_takeover
+                && !rules.phobos()
+                && rules.combat_damage.allow_damage_if_debris_hit_water
+            {
                 bridge_state_changed = self.kratos_anim_damage(
                     id,
                     config,

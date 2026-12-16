@@ -124,20 +124,23 @@ impl Simulation {
             .bounce
             .as_ref()
             .and_then(|bounce| Some(bounce.position_leptons()));
+        // Kratos `Explosion_Damage`: `pAnim->GetCoords()` first, then
+        // `pAnim->Bounce.GetCoords()` when `isBounce` is set.
+        let absolute = anim_absolute_coord(
+            &self.substrate.entities,
+            &self.substrate.anims,
+            self.map.resolved_terrain.as_ref(),
+            id,
+        )
+        .unwrap_or(stored_coord);
         let location = if is_bounce {
-            bounce_coord.map_or(stored_coord, |position| super::AnimWorldCoord {
+            bounce_coord.map_or(absolute, |position| super::AnimWorldCoord {
                 x: position.x,
                 y: position.y,
                 z: position.z,
             })
         } else {
-            anim_absolute_coord(
-                &self.substrate.entities,
-                &self.substrate.anims,
-                self.map.resolved_terrain.as_ref(),
-                id,
-            )
-            .unwrap_or(stored_coord)
+            absolute
         };
         if !timer_started {
             return false;
