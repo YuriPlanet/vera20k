@@ -255,8 +255,7 @@ Kratos 的 AttachEffectTypes 没有独立的类型注册表：规则中任意段
 （`Powered`、`AffectWho`、`DeactiveWhenCivilian` 等）；`AutoWeapon` 的自定义
 `Types`/`EliteTypes`/`WeaponTypes`、每武器独立 ROF、假目标与 `IsAttackerMark`/`ReceiverAttack`/`ReceiverOwnBullet` 分支；
 `GiftBox` 的 `InheritPassenger`、`RealCoords`、`EmptyCell` 精确占格语义与 `Host.Dynamic` 精英列表；
-`AttackBeacon` 的触发次数用尽后 AE 移除细节；`DamageReaction`/`DamageControl` 的致死判定暂以入射伤害对比
-当前血量，未按护甲估算真实伤害，响应动画/伤害文字界面和精英 `ResetTimes` 也尚未接线；`Revenge` 的
+`AttackBeacon` 的触发次数用尽后 AE 移除细节；`DamageReaction`/`DamageControl` 的响应动画/伤害文字界面尚未接线；`Revenge` 的
 武器反击（`Types`/`WeaponIndex`）已解析但尚未开火，反伤走直接伤害 follow-up 且使用 C4 弹头与忽略防御，
 而非原版无弹头的 `TakeDamage(amount, crewed)`；规则键大多已读入结构但未消费，这些是后续链条。
 

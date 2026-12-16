@@ -1633,6 +1633,7 @@ pub(crate) fn update_entity(
                 }
             }
         }
+        sync_kratos_veterancy_counters(effect, &mut state.instances[idx], host_elite);
         if !state.instances[idx].hold {
             if state.instances[idx].remaining > 0 {
                 state.instances[idx].remaining -= 1;
@@ -3352,6 +3353,90 @@ fn damage_control_compare(compare: KratosAeFortitudeCompare, damage: i32, value:
     }
 }
 
+fn sync_kratos_veterancy_counters(
+    effect: &crate::rules::kratos_attach_effect::KratosAeType,
+    instance: &mut KratosAeInstance,
+    elite: bool,
+) {
+    if effect.damage_reaction.enabled() {
+        let selected = if elite {
+            effect
+                .damage_reaction
+                .elite_data
+                .as_deref()
+                .unwrap_or(&effect.damage_reaction)
+        } else {
+            &effect.damage_reaction
+        };
+        if let Some(previous) = instance.counters.get("damage_reaction_elite").copied() {
+            if (previous != 0) != elite && selected.reset_times {
+                instance
+                    .counters
+                    .insert("damage_reaction_count".to_owned(), 0);
+            }
+        }
+        instance
+            .counters
+            .insert("damage_reaction_elite".to_owned(), i32::from(elite));
+    }
+    if effect.damage_control.enabled() {
+        let selected = selected_damage_control(&effect.damage_control, elite);
+        if let Some(previous) = instance.counters.get("damage_control_elite").copied() {
+            if (previous != 0) != elite && selected.reset_times {
+                instance
+                    .counters
+                    .insert("damage_control_count".to_owned(), 0);
+            }
+        }
+        instance
+            .counters
+            .insert("damage_control_elite".to_owned(), i32::from(elite));
+    }
+}
+
+fn selected_damage_control<'a>(
+    control: &'a crate::rules::kratos_attach_effect::KratosAeDamageControl,
+    elite: bool,
+) -> &'a crate::rules::kratos_attach_effect::KratosAeDamageControlEntity {
+    if elite && control.elite_data.enabled {
+        &control.elite_data
+    } else {
+        &control.data
+    }
+}
+
+fn kratos_real_damage(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    rules: &RuleSet,
+    target_id: u64,
+    damage: i32,
+    warhead: Option<&crate::rules::warhead_type::WarheadType>,
+    distance_leptons: i32,
+    scenario_no_damage: bool,
+) -> i32 {
+    let Some(warhead) = warhead else {
+        return damage;
+    };
+    let armor = entities
+        .get(target_id)
+        .and_then(|entity| interner.object_type(entity.type_ref(), rules))
+        .map(|object| object.armor_id())
+        .unwrap_or(crate::rules::armor::ArmorId::NONE);
+    let multiplier = warhead.interaction(armor).multiplier();
+    let magnitude = damage.saturating_abs();
+    let total = crate::sim::combat::damage::kernel::apply_warhead_damage(
+        magnitude,
+        warhead.cell_spread_f64,
+        warhead.percent_at_max_f64,
+        multiplier,
+        distance_leptons,
+        scenario_no_damage,
+        rules.combat_damage.max_damage,
+    );
+    if damage < 0 { -total } else { total }
+}
+
 /// Kratos `DamageReactionState::OnReceiveDamage` and
 /// `DamageControlState::OnReceiveDamage`: rewrite the incoming damage packet
 /// before armor/verses resolution. Returns the surviving incoming damage.
@@ -3364,6 +3449,9 @@ pub(crate) fn apply_incoming_damage_reaction(
     target_id: u64,
     mut damage: i32,
     warhead_id: &str,
+    warhead: Option<&crate::rules::warhead_type::WarheadType>,
+    distance_leptons: i32,
+    scenario_no_damage: bool,
     attacker_id: u64,
     source_house: Option<InternedId>,
     ignore_defenses: bool,
@@ -3373,6 +3461,9 @@ pub(crate) fn apply_incoming_damage_reaction(
     if !rules.kratos() || damage == 0 || ignore_defenses || entities.get(target_id).is_none() {
         return damage;
     }
+    let host_elite = entities
+        .get(target_id)
+        .is_some_and(crate::sim::combat::gattling::is_elite);
     let tick = tick.min(i32::MAX as u64) as i32;
     let types = rules.kratos_attach_effect_types().types();
     let mut state = entities
@@ -3389,13 +3480,21 @@ pub(crate) fn apply_incoming_damage_reaction(
 
     // Legacy `DamageReaction` segments in attachment order.
     for index in 0..state.instances.len() {
-        let Some(effect) = types
-            .get(state.instances[index].type_index)
-            .map(|effect| effect.damage_reaction.clone())
-        else {
+        let Some(effect) = types.get(state.instances[index].type_index).map(|effect| {
+            if host_elite {
+                effect
+                    .damage_reaction
+                    .elite_data
+                    .as_deref()
+                    .unwrap_or(&effect.damage_reaction)
+                    .clone()
+            } else {
+                effect.damage_reaction.clone()
+            }
+        }) else {
             continue;
         };
-        if !effect.enabled() {
+        if !effect.entity_enabled() {
             continue;
         }
         let instance = &mut state.instances[index];
@@ -3441,9 +3540,21 @@ pub(crate) fn apply_incoming_damage_reaction(
                 }
             }
             KratosAeDamageReactionMode::Prevent => {
-                if damage > 0 && damage >= health_now(entities) {
-                    damage = 0;
-                    action = true;
+                if damage > 0 {
+                    let real = kratos_real_damage(
+                        entities,
+                        interner,
+                        rules,
+                        target_id,
+                        damage,
+                        warhead,
+                        distance_leptons,
+                        scenario_no_damage,
+                    );
+                    if real >= health_now(entities) {
+                        damage = 0;
+                        action = true;
+                    }
                 }
             }
             KratosAeDamageReactionMode::Evasion => {
@@ -3497,13 +3608,10 @@ pub(crate) fn apply_incoming_damage_reaction(
                 continue;
             };
             let control = &effect.damage_control;
-            let data = if control.data.enabled {
-                &control.data
-            } else if control.elite_data.enabled {
-                &control.elite_data
-            } else {
+            let data = selected_damage_control(control, host_elite);
+            if !data.enabled {
                 continue;
-            };
+            }
             match data.mode {
                 KratosAeDamageReactionMode::Evasion => {
                     evasion_candidates.push((data.priority, index));
@@ -3530,14 +3638,8 @@ pub(crate) fn apply_incoming_damage_reaction(
                         .get(state.instances[index].type_index)
                         .and_then(|effect| {
                             let control = &effect.damage_control;
-                            let data = if control.data.enabled {
-                                Some(&control.data)
-                            } else if control.elite_data.enabled {
-                                Some(&control.elite_data)
-                            } else {
-                                None
-                            }?;
-                            Some(
+                            let data = selected_damage_control(control, host_elite);
+                            data.enabled.then_some(
                                 keep_comparer
                                     && data.mode == KratosAeDamageReactionMode::Fortitude
                                     && data.fortitude_action == KratosAeFortitudeAction::None,
@@ -3574,11 +3676,7 @@ pub(crate) fn apply_incoming_damage_reaction(
                     continue;
                 };
                 let control = &effect.damage_control;
-                let data = if control.data.enabled {
-                    &control.data
-                } else {
-                    &control.elite_data
-                };
+                let data = selected_damage_control(control, host_elite);
                 if !damage_control_usable(data, &state.instances[index], tick, warhead_id, rng) {
                     continue;
                 }
@@ -3595,11 +3693,7 @@ pub(crate) fn apply_incoming_damage_reaction(
                         continue;
                     };
                     let control = &effect.damage_control;
-                    let data = if control.data.enabled {
-                        &control.data
-                    } else {
-                        &control.elite_data
-                    };
+                    let data = selected_damage_control(control, host_elite);
                     damage_control_trigger(
                         data,
                         &mut state.instances[index],
@@ -3635,11 +3729,7 @@ pub(crate) fn apply_incoming_damage_reaction(
                 continue;
             };
             let control = &effect.damage_control;
-            let data = if control.data.enabled {
-                &control.data
-            } else {
-                &control.elite_data
-            };
+            let data = selected_damage_control(control, host_elite);
             if !damage_control_usable(data, &state.instances[index], tick, warhead_id, rng) {
                 continue;
             }
@@ -3694,15 +3784,24 @@ pub(crate) fn apply_incoming_damage_reaction(
                     continue;
                 };
                 let control = &effect.damage_control;
-                let data = if control.data.enabled {
-                    &control.data
-                } else {
-                    &control.elite_data
-                };
+                let data = selected_damage_control(control, host_elite);
                 if !damage_control_usable(data, &state.instances[index], tick, warhead_id, rng) {
                     continue;
                 }
-                if damage <= 0 || damage < health_now(entities) {
+                if damage <= 0 {
+                    continue;
+                }
+                let real = kratos_real_damage(
+                    entities,
+                    interner,
+                    rules,
+                    target_id,
+                    damage,
+                    warhead,
+                    distance_leptons,
+                    scenario_no_damage,
+                );
+                if real < health_now(entities) {
                     continue;
                 }
                 damage_control_trigger(

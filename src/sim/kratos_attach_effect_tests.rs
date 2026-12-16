@@ -721,6 +721,53 @@ fn damage_reaction_evasion_zeroes_the_hit_without_the_minimum_one() {
 }
 
 #[test]
+fn damage_reaction_uses_elite_override_and_resets_times_on_rank_change() {
+    let (mut sim, rules, firer, target) = scene(
+        "",
+        "AttachEffectTypes=Guard\n[Guard]\nDuration=-1\nDamageReaction.Mode=REDUCE\nDamageReaction.Chance=1\nDamageReaction.ReducePercent=0.5\nDamageReaction.TriggeredTimes=3\nDamageReaction.EliteMode=EVASION\nDamageReaction.EliteChance=1\nDamageReaction.EliteTriggeredTimes=2\nDamageReaction.EliteResetTimes=yes\n",
+    );
+    sim.update_kratos_attach_effects(target, &rules, &mut FrameEffects::empty());
+    detonate_with_damage(&mut sim, &rules, firer, target, 100);
+    detonate_with_damage(&mut sim, &rules, firer, target, 100);
+    assert_eq!(
+        sim.entities().health(target).map(|health| health.current()),
+        Some(400)
+    );
+    sim.entities_mut_for_test()
+        .get_mut(target)
+        .unwrap()
+        .veterancy
+        .set_elite();
+    sim.update_kratos_attach_effects(target, &rules, &mut FrameEffects::empty());
+    detonate_with_damage(&mut sim, &rules, firer, target, 100);
+    assert_eq!(
+        sim.entities().health(target).map(|health| health.current()),
+        Some(400),
+        "elite ResetTimes cleared the rookie count so EVASION blocks this hit"
+    );
+}
+
+#[test]
+fn damage_reaction_prevent_compares_the_armor_estimated_real_damage() {
+    let (mut sim, rules, firer, target) = scene(
+        "Verses=50%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+        "AttachEffectTypes=CheatDeath\n[CheatDeath]\nDuration=-1\nDamageReaction.Mode=PREVENT\nDamageReaction.Chance=1\nDamageReaction.TriggeredAttachEffects=Tag\n[Tag]\nDuration=-1\nMark.Names=Tagged\n",
+    );
+    sim.update_kratos_attach_effects(target, &rules, &mut FrameEffects::empty());
+    sim.entities_mut_for_test()
+        .health_mut(target)
+        .unwrap()
+        .set(70);
+    detonate_with_damage(&mut sim, &rules, firer, target, 100);
+    assert_eq!(
+        sim.entities().health(target).map(|health| health.current()),
+        Some(20),
+        "raw 100 is lethal but half-resisted 50 is not"
+    );
+    assert_eq!(ae_count(&sim, target), 1, "CheatDeath stays untriggered");
+}
+
+#[test]
 fn damage_reaction_fortitude_clamps_and_prevent_ends_at_triggered_times() {
     let (mut sim, rules, firer, target) = scene(
         "",
@@ -774,6 +821,33 @@ fn damage_control_reduce_and_fortitude_set_rewrite_damage() {
     assert_eq!(
         sim.entities().health(target).map(|health| health.current()),
         Some(495)
+    );
+}
+
+#[test]
+fn damage_control_uses_elite_override_and_resets_times_on_rank_change() {
+    let (mut sim, rules, firer, target) = scene(
+        "",
+        "AttachEffectTypes=Guard\n[Guard]\nDuration=-1\nDamageControl.Mode=REDUCE\nDamageControl.Value=30\nDamageControl.Chance=1\nDamageControl.TriggeredTimes=3\nDamageControl.EliteMode=EVASION\nDamageControl.EliteValue=1.0\nDamageControl.EliteChance=1\nDamageControl.EliteTriggeredTimes=2\nDamageControl.EliteResetTimes=yes\n",
+    );
+    sim.update_kratos_attach_effects(target, &rules, &mut FrameEffects::empty());
+    detonate_with_damage(&mut sim, &rules, firer, target, 100);
+    detonate_with_damage(&mut sim, &rules, firer, target, 100);
+    assert_eq!(
+        sim.entities().health(target).map(|health| health.current()),
+        Some(360)
+    );
+    sim.entities_mut_for_test()
+        .get_mut(target)
+        .unwrap()
+        .veterancy
+        .set_elite();
+    sim.update_kratos_attach_effects(target, &rules, &mut FrameEffects::empty());
+    detonate_with_damage(&mut sim, &rules, firer, target, 100);
+    assert_eq!(
+        sim.entities().health(target).map(|health| health.current()),
+        Some(360),
+        "elite data is selected and ResetTimes cleared the rookie count"
     );
 }
 

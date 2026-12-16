@@ -468,9 +468,8 @@ attachment and `EffectData` dynamic activation gates such as `Powered`, `AffectW
 `DeactiveWhenCivilian`); `AutoWeapon` custom `Types`/`EliteTypes`/`WeaponTypes`, per-weapon ROF,
 fake-target and `IsAttackerMark`/`ReceiverAttack`/`ReceiverOwnBullet` branches; `GiftBox`
 `InheritPassenger`, `RealCoords`, exact `EmptyCell` placement and `Host.Dynamic` elite lists remain
-to be wired; `AttackBeacon` AE-removal details after `TriggeredTimes` is exhausted; `DamageReaction`/`DamageControl` lethal checks compare incoming damage
-against current health instead of the armor-estimated real damage, and their response
-animations/DamageText UI and elite `ResetTimes` handling are not wired. `Revenge` weapon
+to be wired; `AttackBeacon` AE-removal details after `TriggeredTimes` is exhausted; `DamageReaction`/`DamageControl` response
+animations/DamageText UI are not wired. `Revenge` weapon
 counterattacks (`Types`/`WeaponIndex`) are parsed but not fired; reflected damage uses the
 direct-damage follow-up path with the C4 warhead and `ignore_defenses` rather than gamemd's
 no-warhead `TakeDamage(amount, crewed)` call. Most of their keys are already parsed into the

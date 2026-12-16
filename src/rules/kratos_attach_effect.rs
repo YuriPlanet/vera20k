@@ -2614,6 +2614,8 @@ pub struct KratosAeDamageReaction {
     pub delay: i32,
     pub active_once: bool,
     pub triggered_times: i32,
+    pub reset_times: bool,
+    pub elite_data: Option<Box<KratosAeDamageReaction>>,
     pub triggered_attach_effects: Vec<String>,
     pub triggered_attach_chances: Vec<f64>,
     pub triggered_attach_from_attacker: bool,
@@ -2640,6 +2642,8 @@ impl Default for KratosAeDamageReaction {
             delay: 0,
             active_once: false,
             triggered_times: -1,
+            reset_times: false,
+            elite_data: None,
             triggered_attach_effects: Vec::new(),
             triggered_attach_chances: Vec::new(),
             triggered_attach_from_attacker: false,
@@ -2660,12 +2664,36 @@ impl Default for KratosAeDamageReaction {
 }
 
 impl KratosAeDamageReaction {
+    /// Whether the normal or elite entity actually has a mode and chance.
     pub fn enabled(&self) -> bool {
+        self.entity_enabled()
+            || self
+                .elite_data
+                .as_deref()
+                .is_some_and(KratosAeDamageReaction::entity_enabled)
+    }
+
+    pub fn entity_enabled(&self) -> bool {
         self.chance > 0.0 && self.mode != KratosAeDamageReactionMode::None
     }
 
     fn read(&self, section: &IniSection) -> Self {
-        let title = "DamageReaction.";
+        let base = self.read_title(section, "DamageReaction.");
+        let mut elite = base.clone();
+        let elite_override = Self::default().read_title(section, "DamageReaction.Elite");
+        if elite_override.entity_enabled() {
+            elite = elite_override;
+        }
+        let mut result = base;
+        result.elite_data = if elite.entity_enabled() {
+            Some(Box::new(elite))
+        } else {
+            None
+        };
+        result
+    }
+
+    fn read_title(&self, section: &IniSection, title: &str) -> Self {
         let activation = KratosAeActivation::read(section, title, &self.activation);
         let mode = section.read_string_with(
             &format!("{title}Mode"),
@@ -2701,6 +2729,8 @@ impl KratosAeDamageReaction {
             active_once: section.read_bool(&format!("{title}ActiveOnce"), self.active_once),
             triggered_times: section
                 .read_int(&format!("{title}TriggeredTimes"), self.triggered_times),
+            reset_times: section.read_bool(&format!("{title}ResetTimes"), self.reset_times),
+            elite_data: None,
             triggered_attach_effects,
             triggered_attach_chances,
             triggered_attach_from_attacker: section.read_bool(
@@ -2928,7 +2958,14 @@ impl KratosAeDamageControl {
         let title = "DamageControl.";
         let activation = KratosAeActivation::read(section, title, &self.activation);
         let data = self.data.read(section, title);
-        let elite_data = self.elite_data.read(section, &format!("{title}Elite"));
+        let mut elite_data = self.elite_data.read(section, &format!("{title}Elite"));
+        if data.enabled {
+            if !elite_data.enabled {
+                elite_data = data.clone();
+            }
+        } else if !elite_data.enabled {
+            elite_data = data.clone();
+        }
         Self {
             activation,
             data,

@@ -315,10 +315,8 @@ Bullet-Zielanbringung und dynamische `EffectData`-Aktivierungsgates wie `Powered
 und `DeactiveWhenCivilian`); `AutoWeapon`-benutzerdefinierte `Types`/`EliteTypes`/`WeaponTypes`, ROF pro Waffe,
 Scheinziel- und `IsAttackerMark`/`ReceiverAttack`/`ReceiverOwnBullet`-Zweige; `GiftBox`
 `InheritPassenger`, `RealCoords`, exakte `EmptyCell`-Platzierung und `Host.Dynamic`-Elitelisten folgen noch;
-`AttackBeacon`-AE-Entfernungsdetails nach erschöpftem `TriggeredTimes`; `DamageReaction`/`DamageControl`-Tödlichkeitsprüfungen vergleichen
-eingehenden Schaden mit aktueller Gesundheit statt mit rüstungsgeschätztem Realschaden;
-Reaktionsanimationen/DamageText-UI und Elite-`ResetTimes` sind nicht angeschlossen;
-`Revenge`-Waffenkonter (`Types`/`WeaponIndex`) werden gelesen, aber nicht abgefeuert;
+`AttackBeacon`-AE-Entfernungsdetails nach erschöpftem `TriggeredTimes`; `DamageReaction`/`DamageControl`-Reaktionsanimationen
+und DamageText-UI sind nicht angeschlossen; `Revenge`-Waffenkonter (`Types`/`WeaponIndex`) werden gelesen, aber nicht abgefeuert;
 reflektierter Schaden nutzt den direkten Schadens-Follow-up mit C4-Warhead und
 `ignore_defenses` statt gamemds warheadlosem `TakeDamage(amount, crewed)`. Die meisten
 Schlüssel werden bereits gelesen, aber noch nicht verwendet.
