@@ -68,7 +68,11 @@ fn detonation(
 ) -> ProjectileDetonation {
     let coords = {
         let (target, status) = sim.entities().get_with_status(target).expect("target");
-        object_get_coords(target, status.on_bridge(), sim.map.resolved_terrain.as_ref())
+        object_get_coords(
+            target,
+            status.on_bridge(),
+            sim.map.resolved_terrain.as_ref(),
+        )
     };
     ProjectileDetonation {
         projectile_id: target,
@@ -285,6 +289,66 @@ fn crit_immune_ability_and_target_filter_stop_the_crit() {
         ),
         50,
         "a rookie with the same list is not immune"
+    );
+}
+
+/// `Crit.AffectsTarget` follows Phobos `IsStrange`: a 1x1 `UndeploysInto`
+/// building passes the `units` bit, while an ordinary building passes only
+/// the `buildings` bit.
+#[test]
+fn crit_affects_target_classifies_strange_buildings_as_units() {
+    let probe = |filter: &str, building: &str| {
+        let ini = format!(
+            "[Countries]\n0=Americans\n1=Russians\n\
+             [VehicleTypes]\n0=FIRER\n\
+             [BuildingTypes]\n0=PLAIN\n1=STRANGE\n\
+             [WeaponTypes]\n0=GUN\n\
+             [GUN]\nDamage=0\nRange=5\nROF=20\nWarhead=WH\n\
+             [Warheads]\n0=WH\n\
+             [WH]\nCrit.Chance=1.0\nCrit.ExtraDamage=50\n\
+             Crit.AffectsTarget={filter}\n\
+             [FIRER]\nStrength=500\nArmor=none\nSpeed=6\nPrimary=GUN\n\
+             [PLAIN]\nStrength=1000\nArmor=none\n\
+             [STRANGE]\nStrength=1000\nArmor=none\nUndeploysInto=FIRER\n"
+        );
+        let rules = RuleSet::from_ini_with_fixed_art_for_test(
+            &crate::sim::arena_fixture::clear_ground_ini(&ini),
+            &IniFile::from_str("[PLAIN]\nFoundation=1x1\n[STRANGE]\nFoundation=1x1\n"),
+        )
+        .expect("rules");
+        let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x5A_AA_1E);
+        intern_rule_type_ids(&mut sim.interner, &rules);
+        sim.resolve_type_handles(&rules);
+        let firer = sim
+            .spawn_object("FIRER", "Americans", 20, 20, 0, &rules)
+            .expect("firer");
+        let target = sim
+            .spawn_object(building, "Russians", 22, 20, 0, &rules)
+            .expect("building");
+        let before = health(&sim, target);
+        shoot(&mut sim, &rules, "WH", firer, target, 0);
+        before - health(&sim, target)
+    };
+
+    assert_eq!(
+        probe("units", "STRANGE"),
+        50,
+        "a strange building satisfies the units bit"
+    );
+    assert_eq!(
+        probe("units", "PLAIN"),
+        0,
+        "an ordinary building does not satisfy the units bit"
+    );
+    assert_eq!(
+        probe("buildings", "PLAIN"),
+        50,
+        "an ordinary building satisfies the buildings bit"
+    );
+    assert_eq!(
+        probe("buildings", "STRANGE"),
+        0,
+        "a strange building does not satisfy the buildings bit"
     );
 }
 

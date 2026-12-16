@@ -487,5 +487,8 @@ pub(super) fn emit_projectile_shrapnel(
 }
 
 #[cfg(all(test, tests_sim_combat_d_z))]
+#[path = "phobos_shrapnel_keys_tests.rs"]
+mod keys_tests;
+#[cfg(all(test, tests_sim_combat_d_z))]
 #[path = "phobos_shrapnel_trigger_tests.rs"]
 mod trigger_tests;

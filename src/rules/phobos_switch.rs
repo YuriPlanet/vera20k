@@ -36,7 +36,9 @@
 //! (`[AudioVisual] AirstrikeLineColor`, `AirstrikeLineZAdjust`, and a
 //! TechnoType's `LaserTargetColor` and `AirstrikeLineColor`), and airstrike
 //! target eligibility (a TechnoType's
-//! `AllowAirstrike` and a WarheadType's `AirstrikeTargets`), the weapon combat
+//! `AllowAirstrike` and a WarheadType's `AirstrikeTargets`), the airburst,
+//! splits and shrapnel projectile extensions (their `[CombatDamage]`/
+//! `[AudioVisual]` globals and `[Projectiles]` keys), the weapon combat
 //! keys (`[CombatDamage] ROF.RandomDelay` and a WeaponType's
 //! `ROF.RandomDelay`, `DiskLaser.Radius`, `Bolt.Disable1`..`3`, `Bolt.Arcs`,
 //! `AmbientDamage.Warhead` and `AmbientDamage.IgnoreTarget`, plus
