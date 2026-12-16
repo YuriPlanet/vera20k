@@ -203,9 +203,14 @@ Left:
   alike. Each notch multiplies `zoom_target` by 2^(1/4) (four notches double
   it); trackpad pixel deltas already arrive as fractional lines (`/ 30`,
   clamped to ±3), so they zoom by the same factor per line.
-- **Anchor: the cursor.** The world point under the cursor stays under it while
-  `animate_zoom` eases (`ZOOM_EASE` 0.35 a frame, snap within 0.002 or 0.2% below 1), as a 3D
-  camera dollies toward its aim. The cursor and the stored camera share the
+- **Motion** A critically damped spring moves in log scale. From rest it
+  covers 90% of the distance in about 140 ms. Further clicks carry the
+  current velocity. A reverse click that would still leave the camera moving
+  the wrong way starts from the displayed scale. Live play, replay and
+  spectator catch-up use elapsed time. Exact capture polls use 16 ms steps.
+  Loading a view or pinching sets the distance directly and clears momentum.
+- **Anchor** The world point under the cursor stays there as the camera moves
+  unless it reaches a map limit. The cursor and the stored camera share the
   frame's corner, so `cursor / zoom + camera` is that point in any layout.
   The resets (middle button, wheel zoom turned off, a capture's `wheel_zoom`,
   HD art's start) ease around the battlefield's centre

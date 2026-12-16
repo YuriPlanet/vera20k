@@ -470,7 +470,7 @@ pub fn queue_touch_pan(
 
 /// An absolute view change replaces the committed and requested view together
 /// (SetViewToCoordInstant 0x6D6070, stores 0x6D613F..0x6D6153). Follow,
-/// bookmarks, minimap, loading and VERA zoom all enter through this owner.
+/// bookmarks, minimap and loading all enter through this owner.
 pub fn set_camera_position(
     input: &mut crate::app::input::state::MatchInputState,
     point: (f32, f32),
@@ -1999,12 +1999,11 @@ pub fn apply_trigger_camera(
         }
     } else {
         let target = crate::util::lepton::absolute_leptons_to_screen(coord[0], coord[1], coord[2]);
-        let point = tactical_camera_top_left(target, viewport.0, viewport.1, input.zoom_level());
+        center_view(input, target, viewport);
         let render_size = (
             renderer.render_width(screen) as f32,
             renderer.render_height(screen) as f32,
         );
-        set_camera_position(input, point);
         clamp_camera_to_playable_area(
             platform,
             renderer,
@@ -2017,11 +2016,111 @@ pub fn apply_trigger_camera(
     }
 }
 
-/// Smoothing factor for zoom animation. Each frame, zoom_level moves this
-/// fraction of the remaining distance toward zoom_target. 0.35 ≈ snappy ease-out.
-const ZOOM_EASE: f32 = 0.35;
-/// Snap threshold — when zoom_level is this close to zoom_target, jump to it.
-const ZOOM_SNAP: f32 = 0.002;
+/// Exact camera polls use the same fixed interval as exact scrolling. Live
+/// passes can run many times in one picture, or once after a long catch-up.
+#[derive(Clone, Copy)]
+pub enum ZoomClock {
+    Live,
+    ExactStep,
+}
+
+/// Only the displayed scale leaves the camera. Keep subpixel movement between
+/// very short service passes, even if they round to the same displayed f32.
+pub(super) struct ZoomMotion {
+    level: f64,
+    target: f32,
+    /// Natural log of scale per second, so doubling and halving feel alike.
+    velocity: f64,
+    last_update: Option<crate::util::time::Instant>,
+}
+
+impl ZoomMotion {
+    pub(super) fn new(level: f32) -> Self {
+        Self {
+            level: f64::from(level),
+            target: level,
+            velocity: 0.0,
+            last_update: None,
+        }
+    }
+
+    pub(super) fn level(&self) -> f32 {
+        self.level as f32
+    }
+
+    pub(super) fn target(&self) -> f32 {
+        self.target
+    }
+
+    pub(super) fn set_level(&mut self, level: f32) {
+        // The map clamp checks the displayed value on every pass.
+        if self.level() != level {
+            self.level = f64::from(level);
+            self.velocity = 0.0;
+            self.last_update = None;
+        }
+    }
+
+    pub(super) fn set_target(&mut self, target: f32) {
+        if self.level() == target {
+            *self = Self::new(target);
+        } else {
+            if (f64::from(target) - self.level) * self.velocity < 0.0 {
+                self.velocity = 0.0;
+                self.last_update = None;
+            }
+            self.target = target;
+        }
+    }
+
+    fn wheel_target(&self, lines: f32) -> f32 {
+        let factor = (lines / NOTCHES_PER_DOUBLING).exp2();
+        let target = self.target * factor;
+        // Opposite clicks in one input batch cancel. Once moving, a reversal
+        // must not keep chasing an old burst ahead of the displayed view.
+        let reversing = self.velocity * f64::from(lines) < 0.0;
+        if reversing && (target - self.level()) * lines <= 0.0 {
+            self.level() * factor
+        } else {
+            target
+        }
+        .clamp(MIN_ZOOM, MAX_ZOOM)
+    }
+
+    fn elapsed(&mut self, clock: ZoomClock) -> f64 {
+        let now = match clock {
+            ZoomClock::Live => Some(crate::util::time::Instant::now()),
+            ZoomClock::ExactStep => None,
+        };
+        let last = std::mem::replace(&mut self.last_update, now);
+        match (last, now) {
+            (Some(last), Some(now)) => now.saturating_duration_since(last).as_secs_f64(),
+            _ => SCROLL_STEP_US as f64 / 1_000_000.0,
+        }
+    }
+
+    fn advance(&mut self, seconds: f64) {
+        if seconds <= 0.0 {
+            return;
+        }
+        // Exact solution of a critically damped spring in log scale. From
+        // rest (1 + w*t) * exp(-w*t) leaves 10% of the gap after ~140 ms.
+        const OMEGA: f64 = 28.0;
+        let target = f64::from(self.target);
+        let error = (self.level / target).ln();
+        let slope = self.velocity + OMEGA * error;
+        let decay = (-OMEGA * seconds).exp();
+        let remaining = (error + slope * seconds) * decay;
+        // A closer target (for example after resizing) can put the old
+        // velocity on a path through it. Stop exactly there, without bounce.
+        if remaining.abs() < 1e-5 || remaining * error <= 0.0 {
+            *self = Self::new(self.target);
+        } else {
+            self.level = target * remaining.exp();
+            self.velocity = (self.velocity - OMEGA * slope * seconds) * decay;
+        }
+    }
+}
 
 /// VERA wheel zoom, live match and replay alike: each notch multiplies the
 /// zoom target by 2^(1/4) (four notches double it), a wheel-up notch
@@ -2042,13 +2141,20 @@ pub fn wheel_zoom(input: &mut MatchInputState, lines: f32) {
     if !lines.is_finite() || lines == 0.0 {
         return;
     }
-    let target =
-        (input.zoom_target() * (lines / NOTCHES_PER_DOUBLING).exp2()).clamp(MIN_ZOOM, MAX_ZOOM);
+    let target = input.zoom_mut().wheel_target(lines);
     if (target - input.zoom_target()).abs() < 1e-6 {
         return;
     }
     let anchor = [input.cursor_x(), input.cursor_y()];
     ease_zoom_around(input, anchor, target);
+    // Start at the wheel event, never at the last idle frame. More events
+    // in the same direction must not restart the clock or lose velocity.
+    if !zoom_settled(input) {
+        input
+            .zoom_mut()
+            .last_update
+            .get_or_insert_with(crate::util::time::Instant::now);
+    }
 }
 
 /// VERA: one step of the two-finger touch gesture (`input::touch::Pinch`).
@@ -2350,7 +2456,7 @@ pub fn viewport_contains(
 
 /// Whether [`animate_zoom`] would leave the zoom and camera as they are.
 pub fn zoom_settled(input: &MatchInputState) -> bool {
-    (input.zoom_level() - input.zoom_target()).abs() <= 1e-7
+    input.zoom_level() == input.zoom_target()
 }
 
 /// Animate zoom_level toward zoom_target each frame, adjusting the camera so
@@ -2362,6 +2468,7 @@ pub fn animate_zoom(
     input: &mut MatchInputState,
     world: CameraWorld<'_>,
     settings: &RetailOptionsProfile,
+    clock: ZoomClock,
 ) {
     if zoom_settled(input) {
         return;
@@ -2369,11 +2476,12 @@ pub fn animate_zoom(
     let sw = renderer.render_width(screen) as f32;
     let sh = renderer.render_height(screen) as f32;
     let floor = minimum_zoom(platform, input, world, settings, sw, sh);
-    advance_zoom(input, floor);
+    let seconds = input.zoom_mut().elapsed(clock);
+    advance_zoom(input, floor, seconds);
     clamp_camera_to_playable_area(platform, renderer, input, world, settings, sw, sh);
 }
 
-fn advance_zoom(input: &mut MatchInputState, minimum: f32) {
+fn advance_zoom(input: &mut MatchInputState, minimum: f32, seconds: f64) {
     // Limit the destination before moving the anchor. Extra wheel events at
     // the limit must leave the camera still and reverse on the first notch.
     let target = input.zoom_target().clamp(minimum, MAX_ZOOM);
@@ -2381,18 +2489,30 @@ fn advance_zoom(input: &mut MatchInputState, minimum: f32) {
     if zoom_settled(input) {
         return;
     }
-    let diff = target - input.zoom_level();
-    let zoom = if diff.abs() < ZOOM_SNAP * target.min(1.0) {
-        target
-    } else {
-        input.zoom_level() + diff * ZOOM_EASE
-    };
-    input.set_zoom_level(zoom);
+    let previous = input.zoom_level();
+    input.zoom_mut().advance(seconds);
+    let zoom = input.zoom_level();
+    if previous == zoom {
+        return;
+    }
     let point = (
         input.zoom_anchor_world()[0] - input.zoom_anchor_screen()[0] / zoom,
         input.zoom_anchor_world()[1] - input.zoom_anchor_screen()[1] / zoom,
     );
+    // A zoom step is relative. Keep any keyboard pan already queued for
+    // the next camera commit, which moves the anchor along with the view.
+    input.set_camera_position(point.0, point.1);
+}
+
+/// A jump during a glide (minimap, bookmark or follow) supplies a new
+/// focus. Otherwise the next zoom step jumps back to the old cursor.
+fn center_view(input: &mut MatchInputState, world: (f32, f32), viewport: (f32, f32)) {
+    let point = tactical_camera_top_left(world, viewport.0, viewport.1, input.zoom_level());
     set_camera_position(input, point);
+    if !zoom_settled(input) {
+        let half = tactical_camera_half_extents(viewport.0, viewport.1, 1.0);
+        input.set_zoom_anchor([world.0, world.1], [half.0, half.1]);
+    }
 }
 
 /// Camera top-left, in world pixels, that puts `world` at the centre of the
@@ -2704,13 +2824,7 @@ pub fn center_camera_on_lepton_point(
         world.sidebar_layout_spec,
         settings,
     );
-    let (cx, cy) = tactical_camera_top_left(
-        world_pt,
-        tactical_w as f32,
-        tactical_h as f32,
-        input.zoom_level(),
-    );
-    set_camera_position(input, (cx, cy));
+    center_view(input, world_pt, (tactical_w as f32, tactical_h as f32));
     clamp_camera_to_playable_area(platform, renderer, input, world, settings, sw, sh);
 }
 
@@ -2913,13 +3027,7 @@ pub fn center_camera_on_cell(
         world.sidebar_layout_spec,
         settings,
     );
-    let (cx, cy) = tactical_camera_top_left(
-        world_pt,
-        tactical_w as f32,
-        tactical_h as f32,
-        input.zoom_level(),
-    );
-    set_camera_position(input, (cx, cy));
+    center_view(input, world_pt, (tactical_w as f32, tactical_h as f32));
     clamp_camera_to_playable_area(platform, renderer, input, world, settings, sw, sh);
 }
 
@@ -4140,11 +4248,7 @@ fn watcher_catch_up_slice_preserves_arrow_scroll_and_wheel_zoom() {
     let initial_zoom = input.zoom_level();
     wheel_zoom(&mut input, 2.0);
     assert!(input.zoom_target() > initial_zoom);
-    let zoom_steps = steps.owed().ceil().clamp(1.0, 16.0) as usize;
-    for _ in 0..zoom_steps {
-        let diff = input.zoom_target() - input.zoom_level();
-        input.set_zoom_level(input.zoom_level() + diff * ZOOM_EASE);
-    }
+    advance_zoom(&mut input, MIN_ZOOM, 0.200);
     assert!(
         input.zoom_level() > initial_zoom + 0.1,
         "wheel zoom must advance promptly during catch-up slice (start={initial_zoom}, now={})",

@@ -26,7 +26,7 @@ use crate::app::audio_runtime::AppAudioRuntime;
 use crate::app::diagnostics::state::DiagnosticsState;
 use crate::app::frontend::fullscreen_movie::MoviePlayer;
 use crate::app::frontend::state::FrontendState;
-use crate::app::input::camera::update_building_placement_preview;
+use crate::app::input::camera::{ZoomClock, update_building_placement_preview};
 use crate::app::input::commands::preferred_local_owner_name;
 use crate::app::match_runtime::session::SessionMode;
 use crate::app::match_runtime::state::MatchState;
@@ -1549,6 +1549,10 @@ fn advance_in_game_runtime_mode(
         main_tick_pumps_audio,
         tick_start_ms,
         scroll_steps,
+        match mode {
+            RuntimeAdvanceMode::WallClock { .. } => ZoomClock::Live,
+            RuntimeAdvanceMode::ExactOneStep => ZoomClock::ExactStep,
+        },
         replaying,
     )
 }
@@ -1837,6 +1841,7 @@ pub(crate) fn service_beside_tick<R>(
         false,
         None,
         keyboard_steps,
+        ZoomClock::Live,
         replaying,
     );
 }
@@ -1876,6 +1881,7 @@ fn after_simulation_pass<R>(
     main_tick_pumps_audio: bool,
     tick_start_ms: Option<u64>,
     scroll_steps: crate::app::input::camera::ScrollSteps,
+    zoom_clock: ZoomClock,
     replaying: bool,
 ) -> bool {
     // MainThrottle55E33B publishes Logic visits per60 wall-clock buckets,
@@ -2036,6 +2042,7 @@ fn after_simulation_pass<R>(
             input,
             world,
             settings,
+            zoom_clock,
         );
     }
     if decision.tactical_mutation {
@@ -2382,16 +2389,17 @@ fn apply_watcher_catch_up_camera(
         );
     }
     if zoom_allowed {
-        let zoom_steps = scroll_steps
-            .owed()
-            .ceil()
-            .clamp(0.0, WATCHER_SLICE_MAX_SCROLL_STEPS as f32) as usize;
+        // The spring covers the entire elapsed slice in one update.
         let (input, world) = match_state.camera_mut();
-        for _ in 0..zoom_steps {
-            crate::app::input::camera::animate_zoom(
-                platform, renderer, screen, input, world, settings,
-            );
-        }
+        crate::app::input::camera::animate_zoom(
+            platform,
+            renderer,
+            screen,
+            input,
+            world,
+            settings,
+            ZoomClock::Live,
+        );
     }
 }
 

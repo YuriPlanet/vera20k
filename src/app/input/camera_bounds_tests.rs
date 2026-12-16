@@ -222,13 +222,133 @@ fn clicks_follow_the_rendered_pixel_at_half_pixel_map_edges() {
 }
 
 #[test]
+fn wheel_progress_depends_on_elapsed_time_and_keeps_the_cursor_fixed() {
+    for lines in [-1.0, 0.5, 1.0] {
+        let mut reference = None;
+        for hz in [30, 60, 120, 144, 240, 2_000] {
+            let mut input = MatchInputState::new(Default::default());
+            input.set_camera_position(300., 200.);
+            input.set_cursor_position(640., 100.);
+            wheel_zoom(&mut input, lines);
+            let target = input.zoom_target();
+            let mut elapsed = 0.0_f64;
+            while elapsed < 0.140 {
+                let dt = (1.0 / f64::from(hz)).min(0.140 - elapsed);
+                let before = input.zoom_level();
+                advance_zoom(&mut input, MIN_ZOOM, dt);
+                let zoom = input.zoom_level();
+                assert!((before.min(target)..=before.max(target)).contains(&zoom));
+                for (world, camera, screen) in [
+                    (940., input.camera_x(), 640.),
+                    (300., input.camera_y(), 100.),
+                ] {
+                    assert!(((world - camera) * zoom - screen).abs() < 0.001);
+                }
+                // The normal post-pass bounds check writes the clamped values.
+                input.set_zoom_level(zoom);
+                input.set_zoom_target(target);
+                elapsed += dt;
+            }
+            let progress = input.zoom_level().ln() / target.ln();
+            assert!(
+                (0.89..0.91).contains(&progress),
+                "{lines} lines at {hz} Hz: {progress}"
+            );
+            let expected = *reference.get_or_insert(input.zoom_level());
+            assert!((input.zoom_level() - expected).abs() < 1e-6);
+            advance_zoom(&mut input, MIN_ZOOM, 1.0);
+            assert!(zoom_settled(&input));
+            assert_eq!(input.zoom_level(), target);
+        }
+    }
+}
+
+#[test]
+fn wheel_bursts_keep_momentum_but_the_first_reverse_click_changes_direction() {
+    for direction in [-1.0, 1.0] {
+        let mut input = MatchInputState::new(Default::default());
+        wheel_zoom(&mut input, direction);
+        advance_zoom(&mut input, MIN_ZOOM, 0.040);
+        let moving = input.zoom_level();
+        let stamp = input.zoom_mut().last_update;
+        wheel_zoom(&mut input, 3.0 * direction);
+        assert_eq!(stamp, input.zoom_mut().last_update);
+        let target = input.zoom_target();
+        assert!((target - 2.0_f32.powf(direction)).abs() < 1e-6);
+        advance_zoom(&mut input, MIN_ZOOM, 0.001);
+        let next = input.zoom_level();
+        // One millisecond from rest barely moves. Retaining speed across
+        // the additional clicks moves at least a pixel at 1000 px radius.
+        assert!((next - moving) * direction > 0.001);
+        wheel_zoom(&mut input, -0.5 * direction);
+        assert!((input.zoom_target() - next) * direction < 0.0);
+        advance_zoom(&mut input, MIN_ZOOM, 0.008);
+        assert!((input.zoom_level() - next) * direction < 0.0);
+    }
+}
+
+#[test]
+fn zoom_keeps_queued_pans_and_follows_a_new_view_center() {
+    let mut input = MatchInputState::new(Default::default());
+    input.set_cursor_position(581., 188.);
+    wheel_zoom(&mut input, 2.);
+    input.pending_camera_scroll_mut().request((21., 0.));
+    advance_zoom(&mut input, MIN_ZOOM, 0.04);
+    assert_eq!(input.pending_camera_scroll().world_pixels, (21., 0.));
+
+    let focus = (5200., 4100.);
+    let view = (901., 643.);
+    center_view(&mut input, focus, view);
+    assert!(input.pending_camera_scroll().is_idle());
+    for seconds in [0.016, 0.06, 1.] {
+        advance_zoom(&mut input, MIN_ZOOM, seconds);
+        let center = tactical_camera_center(
+            (input.camera_x(), input.camera_y()),
+            view.0,
+            view.1,
+            input.zoom_level(),
+        );
+        assert!((center.0 - focus.0).abs() < 0.001 && (center.1 - focus.1).abs() < 0.001);
+    }
+    assert!(zoom_settled(&input));
+}
+
+#[test]
+fn direct_zoom_and_tighter_limits_stop_the_spring_without_a_bounce() {
+    let mut input = MatchInputState::new(Default::default());
+    wheel_zoom(&mut input, -8.);
+    advance_zoom(&mut input, MIN_ZOOM, 0.04);
+    let floor = input.zoom_level() - 0.001;
+    advance_zoom(&mut input, floor, 0.016);
+    assert_eq!(input.zoom_level(), floor);
+    assert!(zoom_settled(&input));
+    wheel_zoom(&mut input, 2.);
+    advance_zoom(&mut input, floor, 0.05);
+    input.set_zoom_immediate(1.0);
+    assert!(zoom_settled(&input));
+    assert!(input.zoom_mut().last_update.is_none());
+
+    let mut fresh = MatchInputState::new(Default::default());
+    for view in [&mut input, &mut fresh] {
+        wheel_zoom(view, 1.);
+        advance_zoom(view, MIN_ZOOM, 0.0);
+        assert_eq!(view.zoom_level(), 1.0);
+        let seconds = view.zoom_mut().elapsed(ZoomClock::ExactStep);
+        assert_eq!(seconds, 0.016);
+        advance_zoom(view, MIN_ZOOM, seconds);
+    }
+    assert_eq!(input.zoom_level(), fresh.zoom_level());
+    assert!((1.01..1.02).contains(&input.zoom_level()));
+}
+
+#[test]
 fn repeated_scroll_at_the_roof_stays_still_and_reverses_immediately() {
     let mut input = MatchInputState::new(Default::default());
     input.set_cursor_position(440., 290.);
     let floor = whole_map_zoom((1200., 800.), (18000., 9700.));
     wheel_zoom(&mut input, -100.);
     for _ in 0..64 {
-        advance_zoom(&mut input, floor);
+        advance_zoom(&mut input, floor, 0.016);
     }
     assert_eq!(input.zoom_level(), floor);
     let point = (input.camera_x(), input.camera_y());
@@ -236,12 +356,12 @@ fn repeated_scroll_at_the_roof_stays_still_and_reverses_immediately() {
     input.set_cursor_position(0., 0.);
     for _ in 0..30 {
         wheel_zoom(&mut input, -1.);
-        advance_zoom(&mut input, floor);
+        advance_zoom(&mut input, floor, 0.016);
         assert_eq!((input.camera_x(), input.camera_y()), point);
         assert_eq!(input.zoom_target(), floor);
     }
     wheel_zoom(&mut input, 1.);
-    advance_zoom(&mut input, floor);
+    advance_zoom(&mut input, floor, 0.016);
     assert!(input.zoom_level() > floor);
     let saved = PendingCameraScroll::default().saved_view((4000., 3000.), floor);
     restore_camera_input(&mut input, &saved, (1200, 800), true, 0.3);
