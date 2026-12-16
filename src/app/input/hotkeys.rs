@@ -187,8 +187,8 @@ pub enum HotkeyCommand {
     /// left of the battlefield (`app::presentation::ares_tactical_text`).
     /// Listed while Ares plays.
     FpsCounter,
-    /// Ares 3.0 `TogglePower`: arms power mode (`app::input::power_mode`)
-    /// when `[General] TogglePowerAllowed=` is set. Listed while Ares plays.
+    /// Toggle power in unmodified offline games or where Ares rules allow it.
+    /// No default binding. Both routes use the same keyboard command.
     TogglePower,
     /// Phobos: `FireTacticalSW1..10`, positional on the first left-sidebar column.
     FireTacticalSw(usize),

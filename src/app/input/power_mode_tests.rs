@@ -2,19 +2,22 @@
 //! Ares 3.0's replacement (`1005C790`, hook `0x0069281E`).
 
 use super::admits;
+use crate::app::match_runtime::session::SessionMode;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::command::Command;
 use crate::sim::world::Simulation;
 
 fn scene(ares: bool) -> (Simulation, RuleSet) {
     let _way = crate::rules::ares_switch::read_ares_way(ares);
-    let rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
-        "[General]\nTogglePowerAllowed=yes\n\
+    let permission = if ares { "TogglePowerAllowed=yes" } else { "" };
+    let rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(&format!(
+        "[General]\n{permission}\n\
          [BuildingTypes]\n0=DRAIN\n1=POWERED\n2=PLANT\n3=FIXED\n\
          [DRAIN]\nStrength=750\nPower=-50\n\
          [POWERED]\nStrength=750\nPowered=yes\n\
          [PLANT]\nStrength=750\nPower=100\n\
-         [FIXED]\nStrength=750\nPower=-50\nTogglePower=no\n",
-    ))
+         [FIXED]\nStrength=750\nPower=-50\nTogglePower=no\n"
+    )))
     .unwrap();
     assert_eq!(rules.ares(), ares);
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 7);
@@ -52,5 +55,64 @@ fn only_ares_refuses_a_building_under_emp() {
             .unwrap()
             .set_emp_remaining_for_test(30);
         assert_eq!(admits(&sim, &rules, id), !ares, "ares {ares}");
+    }
+}
+
+#[test]
+fn offline_power_shortcut_keeps_ares_and_network_rules() {
+    let rules_for = |ares, allow| {
+        let _way = crate::rules::ares_switch::read_ares_way(ares);
+        let text = format!("[General]\n{allow}\n[BuildingTypes]\n0=GRID\n[GRID]\nPower=-50\n");
+        RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(&text)).unwrap()
+    };
+    let stock = rules_for(false, "");
+    let allowed = rules_for(true, "TogglePowerAllowed=yes");
+    let disabled = rules_for(true, "TogglePowerAllowed=no");
+    assert!(!stock.ares());
+    assert!(allowed.ares() && disabled.ares());
+    for mode in [
+        SessionMode::Campaign,
+        SessionMode::Skirmish,
+        SessionMode::Lan,
+        SessionMode::Wol,
+        SessionMode::Other,
+    ] {
+        let offline = matches!(mode, SessionMode::Campaign | SessionMode::Skirmish);
+        assert_eq!(super::command_allowed(&stock, mode, false, false), offline);
+        assert!(!super::command_allowed(&stock, mode, true, false));
+        assert!(!super::command_allowed(&stock, mode, false, true));
+        assert!(super::command_allowed(&allowed, mode, !offline, false));
+        assert!(!super::command_allowed(&disabled, mode, !offline, false));
+        assert!(!super::command_allowed(&allowed, mode, false, true));
+    }
+}
+
+#[test]
+fn offline_power_shortcut_switches_a_consumer_without_enabling_ares() {
+    let (mut sim, rules) = scene(false);
+    let consumer = sim
+        .spawn_object("DRAIN", "Americans", 4, 8, 0, &rules)
+        .unwrap();
+    let plant = sim
+        .spawn_object("PLANT", "Americans", 8, 8, 0, &rules)
+        .unwrap();
+    let enemy = sim
+        .spawn_object("DRAIN", "Russians", 12, 8, 0, &rules)
+        .unwrap();
+    let fixed = sim
+        .spawn_object("FIXED", "Americans", 16, 8, 0, &rules)
+        .unwrap();
+    for id in [plant, enemy, fixed] {
+        assert!(!admits(&sim, &rules, id));
+    }
+    for on in [false, true] {
+        assert!(admits(&sim, &rules, consumer));
+        assert_ne!(sim.entities().get(consumer).unwrap().building_online(), on);
+        let command = Command::SetBuildingOnLine {
+            entity_id: consumer,
+            on,
+        };
+        assert!(sim.apply_command("Americans", &command, Some(&rules)));
+        assert_eq!(sim.entities().get(consumer).unwrap().building_online(), on);
     }
 }
