@@ -3469,6 +3469,7 @@ impl App {
                     state.frontend.chrome.screen(),
                 );
                 match crate::app::loading::pump::render_loading_screen(
+                    &state.settings,
                     &state.config,
                     &state.renderer,
                     &mut state.loading,

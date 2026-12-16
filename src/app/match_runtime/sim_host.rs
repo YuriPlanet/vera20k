@@ -234,6 +234,21 @@ impl SimHost {
         self.runtime().map(|rt| &rt.resources.rules)
     }
 
+    /// Use the installed Country's effective Side, never its house color.
+    pub fn campaign_text_color(&self, enabled: bool) -> Option<[f32; 3]> {
+        if !enabled {
+            return None;
+        }
+        let rt = self.runtime()?;
+        let sim = &rt.simulation;
+        let house = sim.houses().get(&sim.session().current_house()?)?;
+        crate::render::campaign_ui::Theme::battlefield(
+            sim.session().game_mode(),
+            &rt.resources.rules,
+            sim.interner().resolve(house.house_type_id()),
+        )
+    }
+
     /// The live scenario's pinned player, including a successfully restored save.
     pub fn local_player_owner(&self) -> Option<&str> {
         let sim = &self.runtime()?.simulation;

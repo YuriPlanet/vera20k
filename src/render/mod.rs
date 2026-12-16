@@ -61,6 +61,7 @@ pub mod hud_paint;
 pub mod interface_picture;
 pub mod laser;
 pub mod line_trail;
+pub mod campaign_ui;
 pub mod loading_screen_chrome;
 pub mod locomotor_visual;
 pub mod main_menu_shell_chrome;
