@@ -44,7 +44,8 @@ async function fixture(t, { otherRelays = [], lobbyRelays = () => ({ status: 404
         return;
       }
       requests.push({ path: req.url, method: req.method, auth: req.headers.authorization,
-        build: req.headers['vera-build'], cookie: req.headers.cookie, address: req.headers['vera-client-address'],
+        build: req.headers['vera-build'], federation: req.headers['vera-relay-federation'],
+        cookie: req.headers.cookie, address: req.headers['vera-client-address'],
         key: req.headers['vera-gateway-key'], body: Buffer.concat(chunks) });
       if (req.url === '/v1/oversize') { res.end(Buffer.alloc(LIMITS.responseBytes + 1)); return; }
       res.writeHead(409, { 'content-type': 'application/json' });
@@ -97,13 +98,15 @@ test('lobby HTTP remains byte-for-byte, bounded and restricted to its configured
   assert.equal(await response.text(), '{"error":{"code":"map_pending"}}');
   // Without the lobby key the gateway names no client address.
   assert.deepEqual(requests[0], { path: '/v1/commands?after=2', method: 'POST', auth: 'Bearer test-token',
-    build: '0.3.6:ab:0000', cookie: undefined, address: undefined, key: undefined, body: Buffer.from(body) });
+    build: '0.3.6:ab:0000', federation: undefined, cookie: undefined, address: undefined, key: undefined, body: Buffer.from(body) });
   // What a browser game's sign-in sends (sign_in_headers in the game).
-  const signIn = 'Content-Type, Vera-Version, Vera-Build, Vera-Quick-Match, Vera-Host-Handover, Vera-Watch-AI, Vera-All-Games, Vera-Password-Watch, Vera-Language';
+  const signIn = 'Content-Type, Vera-Version, Vera-Build, Vera-Relay-Federation, Vera-Quick-Match, Vera-Host-Handover, ' +
+    'Vera-Watch-AI, Vera-All-Games, Vera-Password-Watch, Vera-Language, Vera-Changes';
   const preflight = await fetch(`${base}/v1/sessions`, { method: 'OPTIONS', headers: {
     origin, 'access-control-request-method': 'POST', 'access-control-request-headers': signIn,
   } });
   assert.equal(preflight.status, 204);
+  assert.ok(preflight.headers.get('access-control-allow-headers').split(', ').includes('vera-relay-federation'));
   assert.match(preflight.headers.get('access-control-allow-headers'), /^authorization, content-type, vera-version/);
   assert.equal((await fetch(`${base}/v1/events`, { headers: { origin: 'https://foreign.example' } })).status, 403);
   // The lobby trusts this header only from the gateway itself.
@@ -113,6 +116,17 @@ test('lobby HTTP remains byte-for-byte, bounded and restricted to its configured
   assert.equal((await fetch(`${base}/v1/commands`, { method: 'POST', body: Buffer.alloc(LIMITS.requestBytes + 1) })).status, 413);
   assert.equal(requests.length, 1);
   await assert.rejects(async () => { const oversized = await fetch(`${base}/v1/oversize`); await oversized.arrayBuffer(); });
+});
+
+test('the gateway forwards federation only when the signing-in game advertises it', { timeout: 10000 }, async t => {
+  const { base, requests } = await fixture(t);
+  for (const extra of [{ 'Vera-Relay-Federation': '1' }, {}]) {
+    const response = await fetch(base + '/v1/sessions', {
+      method: 'POST', headers: { origin, 'content-type': 'application/json', ...extra }, body: '{}',
+    });
+    assert.equal(response.status, 409); // The upstream fixture's response.
+  }
+  assert.deepEqual(requests.map(request => request.federation), ['1', undefined]);
 });
 
 test('with the lobby key, the lobby learns each player\'s own address, which requests cannot name', { timeout: 10000 }, async t => {
