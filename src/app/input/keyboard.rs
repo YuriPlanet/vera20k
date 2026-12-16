@@ -233,7 +233,22 @@ pub fn sync(
 }
 
 fn localized(strings: &Strings, key: &str, parameter: Option<u8>) -> String {
-    let text = strings.label(key, key);
+    // Ares supplies these labels with its own string table. An original
+    // installation can expose the commands without that table.
+    let fallback = match key {
+        "TXT_TOGGLE_POWER" => Some("VERA:TogglePower"),
+        "TXT_TOGGLE_POWER_DESC" => Some("VERA:TogglePowerDesc"),
+        "TXT_FPS_COUNTER" => Some("VERA:AresFpsCounter"),
+        "TXT_FPS_COUNTER_DESC" => Some("VERA:AresFpsCounterDesc"),
+        "TXT_DEVELOPMENT" => Some(hotkeys::catalog::VERA_CATEGORY_KEY),
+        _ => None,
+    };
+    let text = match fallback {
+        Some(vera) if strings.table().and_then(|csf| csf.get(key)).is_none() => {
+            crate::i18n::tr(vera)
+        }
+        _ => strings.label(key, key),
+    };
     match parameter {
         Some(value) => text
             .replace("%2d", &format!("{value:2}"))
@@ -248,10 +263,14 @@ pub fn command_rows(rules: Option<&RuleSet>, strings: &Strings) -> Vec<KeyboardC
         .filter(|rules| rules.phobos())
         .map(|rules| rules.sw_sidebar);
     let ares = rules.is_some_and(RuleSet::ares);
+    let offline_power = rules.is_some_and(crate::app::input::power_mode::offers_offline_shortcut);
     registered_commands()
         .iter()
         .enumerate()
-        .filter(|(_, metadata)| ares || !hotkeys::catalog::is_ares_command(metadata.command))
+        .filter(|(_, metadata)| {
+            ares || !hotkeys::catalog::is_ares_command(metadata.command)
+                || (offline_power && metadata.command == hotkeys::HotkeyCommand::TogglePower)
+        })
         .filter(|(_, metadata)| {
             sw_sidebar_globals.is_none_or(|globals| match metadata.command {
                 hotkeys::HotkeyCommand::FireTacticalSw(_) => globals.keys_enabled,
@@ -797,6 +816,71 @@ fn capture_key(before: u16, vk: u16, modifiers: u16, pressed: bool, extended: bo
 #[cfg(all(test, tests_app_menus))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn offline_power_has_one_keyboard_entry_and_uses_supplied_labels() {
+        let stock = {
+            let _way = crate::rules::ares_switch::read_ares_way(false);
+            RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str(
+                "[General]\nBuildSpeed=0.5\n",
+            ))
+            .unwrap()
+        };
+        let ares = {
+            let _way = crate::rules::ares_switch::read_ares_way(true);
+            RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str(
+                "[General]\nTogglePowerAllowed=yes\n",
+            ))
+            .unwrap()
+        };
+        let strings = Strings::new(Some(vera20k_rules::assets::csf_file::test_csf(&[(
+            "TXT_INTERFACE",
+            "Interface",
+        )])));
+        let commands = registered_commands();
+        for rules in [&stock, &ares] {
+            let rows = command_rows(Some(rules), &strings);
+            let power: Vec<_> = rows
+                .iter()
+                .filter(|row| commands[row.command_index].ini_name == "TogglePower")
+                .collect();
+            assert_eq!(power.len(), 1);
+            assert!(!power[0].name.starts_with("MISSING:"));
+            assert!(!power[0].description.starts_with("MISSING:"));
+            assert_eq!(power[0].name, crate::i18n::tr("VERA:TogglePower"));
+            assert_eq!(power[0].category, "Interface");
+            assert_eq!(
+                power[0].description,
+                crate::i18n::tr("VERA:TogglePowerDesc")
+            );
+            let fps = rows
+                .iter()
+                .find(|row| commands[row.command_index].ini_name == "FPSCounter");
+            assert_eq!(fps.is_some(), rules.ares());
+            if let Some(row) = fps {
+                assert!(!row.name.starts_with("MISSING:"));
+                assert!(!row.description.starts_with("MISSING:"));
+                assert_eq!(row.name, crate::i18n::tr("VERA:AresFpsCounter"));
+                assert_eq!(row.description, crate::i18n::tr("VERA:AresFpsCounterDesc"));
+                assert_eq!(
+                    row.category,
+                    crate::i18n::tr(hotkeys::catalog::VERA_CATEGORY_KEY)
+                );
+            }
+        }
+        let labels = [
+            ("TXT_TOGGLE_POWER", "Mod power"),
+            ("TXT_TOGGLE_POWER_DESC", "Mod details"),
+            ("TXT_DEVELOPMENT", "Mod tools"),
+            ("TXT_FPS_COUNTER", "Mod FPS"),
+            ("TXT_FPS_COUNTER_DESC", "Mod FPS details"),
+        ];
+        let custom = Strings::new(Some(vera20k_rules::assets::csf_file::test_csf(&labels)));
+        for (key, label) in labels {
+            assert_eq!(localized(&custom, key, None), label);
+        }
+    }
+
     #[cfg(not(windows))]
     #[test]
     fn a3_punctuation_capture_assignment_and_reload_use_the_same_virtual_key() {

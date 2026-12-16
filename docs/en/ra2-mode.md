@@ -37,6 +37,18 @@ A new profile starts in Yuri's Revenge.
   in the match rules, or select Original AI for an offline match, to use Red
   Alert 2's original AI.
 
+## Turning buildings on and off
+
+With no mod selected and Ares set to **Auto**, go to **Options → Keyboard →
+Interface** and assign a key to **Toggle Power**. It starts unbound. In a
+campaign or offline Skirmish, press that key and click one of your buildings
+that uses power. Click again to turn it back on. Press the key again or
+right-click to leave power mode.
+
+This works in both Red Alert 2 and Yuri’s Revenge. The shortcut leaves
+multiplayer rules unchanged. Games running Ares still require
+[`TogglePowerAllowed=yes`](ares-commands.md#togglepower).
+
 ## Computers against the humans
 
 Each time a computer deploys its MCV into a Construction Yard, whatever
