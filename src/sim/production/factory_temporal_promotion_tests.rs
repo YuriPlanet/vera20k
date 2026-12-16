@@ -319,6 +319,95 @@ fn check_frozen_yard(category: ProductionCategory, independent: bool, ai: bool) 
 }
 
 #[test]
+fn a_frozen_yard_can_gain_and_lose_a_backup_for_shared_defenses() {
+    check_frozen_yard_transition(ProductionCategory::Defense, true);
+}
+
+#[test]
+fn restoring_power_does_not_resume_a_frozen_yard() {
+    check_frozen_yard_transition(ProductionCategory::Building, false);
+}
+
+fn check_frozen_yard_transition(category: ProductionCategory, backup: bool) {
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map("XMP03T4.MAP")
+    else {
+        return;
+    };
+    let mut rules = retail.rules;
+    rules.general.fix_original_bugs = true;
+    let (mut runtime, owner, yard, attacker) = fixture(&rules, "GACNST", false);
+    let name = if backup { "GAPILL" } else { "GAPOWR" };
+    let type_id = runtime.simulation.interner.get(name).unwrap();
+    let progress = |runtime: &SimRuntime| {
+        runtime
+            .simulation
+            .production
+            .factories()
+            .factory(FactoryHolder::House(owner, category))
+            .unwrap()
+            .progress()
+    };
+    frame(&mut runtime, owner, &[Command::QueueProduction { type_id }]);
+    for _ in 0..20 {
+        frame(&mut runtime, owner, &[]);
+    }
+    let paid = progress(&runtime);
+    assert!(paid > 0);
+    runtime.simulation.temporal_initiate_warp(
+        attacker,
+        Some(yard),
+        &rules,
+        None,
+        &mut FrameEffects::default(),
+    );
+    frame(&mut runtime, owner, &[]);
+    assert_eq!(progress(&runtime), paid);
+    if backup {
+        let other = runtime
+            .simulation
+            .spawn_object("GACNST", "Americans", 20, 22, 0, &rules)
+            .unwrap();
+        for _ in 0..20 {
+            frame(&mut runtime, owner, &[]);
+        }
+        assert!(progress(&runtime) > paid, "a new yard can take over");
+        runtime.simulation.techno_limbo_with_rules(other, &rules);
+    } else {
+        assert!(
+            runtime
+                .simulation
+                .go_building_online(yard, &rules, &mut FrameEffects::default())
+        );
+    }
+    let held = progress(&runtime);
+    for _ in 0..20 {
+        frame(&mut runtime, owner, &[]);
+    }
+    assert!(
+        runtime
+            .simulation
+            .entities()
+            .get(yard)
+            .unwrap()
+            .temporal()
+            .is_warped()
+    );
+    assert_eq!(progress(&runtime), held);
+    let sim = &mut runtime.simulation;
+    Simulation::temporal_let_go(
+        &mut sim.substrate,
+        &mut sim.houses,
+        &mut sim.power_states,
+        attacker,
+        rules.refreshes_temporal_factories(),
+    );
+    for _ in 0..20 {
+        frame(&mut runtime, owner, &[]);
+    }
+    assert!(progress(&runtime) > held);
+}
+
+#[test]
 fn a_frozen_yard_refuses_a_fresh_order_but_keeps_an_already_completed_building() {
     let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map("XMP03T4.MAP")
     else {

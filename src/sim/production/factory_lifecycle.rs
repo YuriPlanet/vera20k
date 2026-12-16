@@ -1456,7 +1456,10 @@ pub(in crate::sim) fn queue_factory_update(
     owner: InternedId,
     category: ProductionCategory,
 ) {
-    let plan = super::QueueUpdateCategories::for_update(rules.ares_form(), category);
+    // A yard can take over or leave while a different yard is frozen.
+    // Recheck both queues for every change in producer availability.
+    let update_defenses = rules.ares_form() || rules.fixes_original_bugs();
+    let plan = super::QueueUpdateCategories::for_update(update_defenses, category);
     let before = call_follow_ups.len();
     update_single_factory_queue(
         entities,

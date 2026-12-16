@@ -165,7 +165,7 @@ pub fn player_factory_slots_for_owner(
                 bound_types,
                 own_waiting,
                 world_cell,
-                online: entity.building_online(),
+                online: entity.building_online() && !frozen,
                 eta_frames,
             });
         }

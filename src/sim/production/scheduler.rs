@@ -389,8 +389,8 @@ impl super::factory::CreditWalletTest for CreditWallet {
 }
 
 /// Category ordering when a factory building change triggers queue revalidation.
-/// Under Ares rules, updating `Building` checks `Defense` first and schedules
-/// `Building` behind any follow-up work `Defense` produces.
+/// Ares and the optional gameplay fix recheck defenses first, scheduling
+/// the building queue behind any follow-up work from the defense queue.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct QueueUpdateCategories {
     pub first: ProductionCategory,
@@ -398,8 +398,8 @@ pub struct QueueUpdateCategories {
 }
 
 impl QueueUpdateCategories {
-    pub const fn for_update(ares_form: bool, category: ProductionCategory) -> Self {
-        if ares_form && matches!(category, ProductionCategory::Building) {
+    pub const fn for_update(update_defenses: bool, category: ProductionCategory) -> Self {
+        if update_defenses && matches!(category, ProductionCategory::Building) {
             Self {
                 first: ProductionCategory::Defense,
                 deferred_second: Some(ProductionCategory::Building),
