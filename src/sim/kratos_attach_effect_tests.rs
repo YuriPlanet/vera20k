@@ -575,6 +575,87 @@ fn trace_attaches_effect_and_removes_target_effect() {
 }
 
 #[test]
+fn vampire_heals_the_attacker_for_real_damage_and_ends_at_triggered_times() {
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[Countries]\n0=Americans\n1=Russians\n\
+         [VehicleTypes]\n0=FIRER\n1=TARGET\n\
+         [WeaponTypes]\n0=GUN\n\
+         [GUN]\nDamage=1\nRange=5\nROF=20\nWarhead=WH\n\
+         [Warheads]\n0=WH\n\
+         [WH]\nCellSpread=0.4\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         [FIRER]\nStrength=500\nArmor=none\nSpeed=6\nPrimary=GUN\nAttachEffectTypes=Bat\n\
+         [TARGET]\nStrength=500\nArmor=none\nSpeed=6\n\
+         [Bat]\nDuration=-1\nVampire.Percent=0.5\nVampire.TriggeredTimes=1\n",
+    ))
+    .expect("rules");
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x5A_AA_33);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let firer = sim
+        .spawn_object("FIRER", "Americans", 20, 20, 0, &rules)
+        .expect("firer");
+    let target = sim
+        .spawn_object("TARGET", "Russians", 25, 25, 0, &rules)
+        .expect("target");
+    sim.update_kratos_attach_effects(firer, &rules, &mut FrameEffects::empty());
+    sim.entities_mut_for_test()
+        .health_mut(firer)
+        .unwrap()
+        .set(400);
+    let position = crate::sim::movement::ground_pose::position_world_coord(
+        &sim.entities().get(target).unwrap().position,
+    );
+    let warhead_type = rules.warhead("WH").expect("warhead");
+    let warhead_id = sim.intern("WH");
+    let owner = sim.entities().get(firer).unwrap().owner();
+    crate::sim::combat::world_receiver::apply_area_damage(
+        &mut sim,
+        &rules,
+        None,
+        ProjectileCoord::new(position.x, position.y, position.z),
+        100,
+        warhead_type,
+        false,
+        (firer, Some(owner), warhead_id),
+        &mut FrameEffects::empty(),
+    );
+    assert_eq!(
+        sim.entities().health(firer).map(|health| health.current()),
+        Some(450),
+        "healed 50% of the 100 real damage"
+    );
+    sim.update_kratos_attach_effects(firer, &rules, &mut FrameEffects::empty());
+    assert_eq!(ae_count(&sim, firer), 0, "TriggeredTimes=1 ends Bat");
+}
+
+#[test]
+fn body_spin_turns_the_body_heading_each_frame() {
+    let rules = rules_with("", "[Spinner]\nDuration=-1\nBodySpin.Speed=1024\n");
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x5A_AA_34);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let id = sim
+        .spawn_object("TARGET", "Russians", 21, 20, 0, &rules)
+        .expect("target");
+    sim.entities_mut_for_test()
+        .body_facing_mut_for_test(id)
+        .unwrap()
+        .snap(0, 0);
+    let _ = sim.kratos_ae_attach_one(
+        id,
+        "Spinner",
+        crate::sim::kratos_attach_effect::KratosAeAttachContext::default(),
+        &rules,
+    );
+    sim.update_kratos_attach_effects(id, &rules, &mut FrameEffects::empty());
+    let facing = sim.entities().body_facing(id).unwrap();
+    assert_eq!(facing.destination(), 1024);
+    sim.update_kratos_attach_effects(id, &rules, &mut FrameEffects::empty());
+    let facing = sim.entities().body_facing(id).unwrap();
+    assert_eq!(facing.destination(), 2048);
+}
+
+#[test]
 fn immune_emp_clears_the_lock_counter() {
     let (mut sim, rules, _firer, target) = scene(
         "",

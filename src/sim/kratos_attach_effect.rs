@@ -22,6 +22,8 @@ use crate::rules::kratos_attach_effect::{
 };
 use crate::rules::ruleset::RuleSet;
 use crate::sim::entity_store::EntityStore;
+use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::houses::Houses;
 use crate::sim::intern::{InternedId, StringInterner};
 use crate::sim::projectile::ProjectileCoord;
 use crate::sim::rng::SimRng;
@@ -196,6 +198,11 @@ pub struct KratosAeState {
     /// `AttachEffect::PassengerIds`, refreshed from the transport's passengers.
     #[serde(default)]
     pub passenger_ids: Vec<i32>,
+    /// `BodySpin` sweep phase (`TechnoStatus::_spinTime` / `_spinFlip`).
+    #[serde(default)]
+    pub body_spin_time: i32,
+    #[serde(default)]
+    pub body_spin_flip: bool,
     pub stats: KratosAeStats,
 }
 
@@ -206,6 +213,8 @@ impl Default for KratosAeState {
             delay_timers: Vec::new(),
             initial_attach_done: false,
             passenger_ids: Vec::new(),
+            body_spin_time: 0,
+            body_spin_flip: false,
             stats: KratosAeStats::IDENTITY,
         }
     }
@@ -1142,6 +1151,7 @@ pub(crate) fn update_entity(
     rng: &mut SimRng,
     id: u64,
     rules: &RuleSet,
+    frame: u32,
 ) -> KratosAeFrameActions {
     let mut actions = KratosAeFrameActions::default();
     if entities.get(id).is_none() {
@@ -2157,6 +2167,41 @@ pub(crate) fn update_entity(
         state.start_delay(&name, delay);
     }
     state.stats = fold_kratos_stats(&state, types);
+    // `TechnoStatus::OnUpdate_BodySpin` (`BodySpin.cpp`): the last live,
+    // enabled BodySpin module turns the body heading each frame.
+    let body_spin = state.instances.iter().rev().find_map(|instance| {
+        if !instance.started || instance.ended {
+            return None;
+        }
+        let effect = types.get(instance.type_index)?;
+        effect
+            .body_spin
+            .enabled()
+            .then_some((effect.body_spin.speed, effect.body_spin.sweep_period))
+    });
+    if let Some((speed, period)) = body_spin
+        && kratos_entity_alive(entities, id)
+        && let Some((_, facing)) = entities.get_mut_with_body_facing(id)
+    {
+        let mut rad = i32::from(facing.current(frame));
+        if period <= 0 {
+            rad = (rad + speed).rem_euclid(65536);
+        } else {
+            rad = (rad + state.body_spin_time * speed).rem_euclid(65536);
+            if state.body_spin_flip {
+                state.body_spin_time += 1;
+                if state.body_spin_time >= period {
+                    state.body_spin_flip = false;
+                }
+            } else {
+                state.body_spin_time -= 1;
+                if state.body_spin_time <= -period {
+                    state.body_spin_flip = true;
+                }
+            }
+        }
+        facing.snap(rad as u16, frame);
+    }
     put_state(entities, id, state);
     for command in pending_attach {
         if command.times <= 0 {
@@ -2396,6 +2441,133 @@ pub(crate) fn apply_damage_reaction(
     }
     put_state(entities, target_id, state);
     damage
+}
+
+fn kratos_bingo(rng: &mut SimRng, chance: f64) -> bool {
+    chance > 0.0 && (chance >= 1.0 || chance >= f64::from(rng.next_u32() % 1_000_000) / 1_000_000.0)
+}
+
+/// `TechnoStatus::OnReceiveDamageEnd_Vampire` (`Vampire.cpp:8..44`):
+/// every live `Vampire` AE on the attacker rolls its chance and heals the
+/// attacker for `-(realDamage * Percent)`. The count ends the instance.
+pub(crate) fn apply_vampire_on_damage(
+    entities: &mut EntityStore,
+    interner: &StringInterner,
+    rules: &RuleSet,
+    attacker_id: u64,
+    target_id: u64,
+    real_damage: i32,
+    rng: &mut SimRng,
+    houses: &Houses,
+    alliances: &HouseAlliances,
+    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+) {
+    if !rules.kratos()
+        || real_damage <= 0
+        || attacker_id == target_id
+        || !kratos_entity_alive(entities, attacker_id)
+        || !kratos_entity_alive(entities, target_id)
+    {
+        return;
+    }
+    let Some(target_house) = entities.get(target_id).map(|entity| entity.owner()) else {
+        return;
+    };
+    let Some(attacker_house) = entities.get(attacker_id).map(|entity| entity.owner()) else {
+        return;
+    };
+    let Some((target_type_id, target_category)) = entities
+        .get(target_id)
+        .and_then(|entity| interner.object_type(entity.type_ref(), rules))
+        .map(|object| {
+            (
+                object.id.clone(),
+                category_of(entities.get(target_id).expect("target checked").category()),
+            )
+        })
+    else {
+        return;
+    };
+    let target_civilian =
+        crate::sim::world::house_type_is_civilian(interner, houses, target_house, rules);
+    let attacker_civilian =
+        crate::sim::world::house_type_is_civilian(interner, houses, attacker_house, rules);
+    let same_house = attacker_house == target_house;
+    let allied = alliances.is_allied(interner, attacker_house, target_house);
+    let target_in_air = entities.get(target_id).is_some_and(|entity| {
+        let coord = crate::sim::movement::ground_pose::position_world_coord(&entity.position);
+        let cells = terrain.map(crate::map::resolved_terrain::NativeCellQuery::canonical);
+        let height = crate::sim::movement::air_movement::object_height_in_query(
+            coord,
+            false,
+            cells.as_ref(),
+        );
+        crate::sim::movement::air_movement::object_flight_predicate(true, || height, true)
+    });
+    let types = rules.kratos_attach_effect_types().types();
+    let target_marks = {
+        let state = entities
+            .get_mut(target_id)
+            .expect("target checked")
+            .take_kratos_attach_effects();
+        let marks = state.mark_names(types);
+        put_state(entities, target_id, state);
+        marks
+    };
+    let mut state = entities
+        .get_mut(attacker_id)
+        .expect("attacker checked")
+        .take_kratos_attach_effects();
+    let mut heal = 0i64;
+    for instance in &mut state.instances {
+        if !instance.started || instance.ended {
+            continue;
+        }
+        let Some(effect) = types.get(instance.type_index) else {
+            continue;
+        };
+        if !effect.vampire.enabled() || !kratos_bingo(rng, effect.vampire.chance) {
+            continue;
+        }
+        let activation = &effect.vampire.activation;
+        if (activation.deactive_when_civilian && attacker_civilian)
+            || (!activation.filter.affect_in_air && target_in_air)
+            || !activation.filter.allows_house(
+                Some(attacker_house.index()),
+                Some(target_house.index()),
+                same_house,
+                allied,
+                target_civilian,
+            )
+            || !activation
+                .filter
+                .allows_techno_type(&target_type_id, target_category)
+            || !activation.filter.allows_marks(&target_marks)
+        {
+            continue;
+        }
+        let count = instance.bump_counter("vampire:trigger");
+        let limit = effect.vampire.activation.triggered_times;
+        if limit > 0 && count >= limit {
+            instance.ended = true;
+        }
+        let amount = (f64::from(real_damage) * effect.vampire.percent) as i32;
+        if amount != 0 {
+            heal += i64::from(amount);
+        }
+    }
+    put_state(entities, attacker_id, state);
+    if heal != 0 {
+        let strength = entities
+            .get(attacker_id)
+            .and_then(|entity| interner.object_type(entity.type_ref(), rules))
+            .map(|object| object.strength)
+            .unwrap_or(i32::MAX);
+        if let Some(health) = entities.health_mut(attacker_id) {
+            let next = i64::from(health.current()) + heal;
+            health.set(next.clamp(0, i64::from(strength)) as i32);
+        }
+    }
 }
 
 /// Fold active modules into the cache read by combat/movement owners.
@@ -2646,6 +2818,7 @@ impl Simulation {
         if !rules.kratos() {
             return;
         }
+        let frame = self.session.binary_frame();
         let actions = {
             let Self {
                 substrate,
@@ -2661,6 +2834,7 @@ impl Simulation {
                 scenario_rng,
                 id,
                 rules,
+                frame,
             )
         };
         let immune_emp = self

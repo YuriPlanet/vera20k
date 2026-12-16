@@ -403,12 +403,15 @@ damage receiver, `RemoveWhenNums`); `Stack` (`Watch`, `WatchMission`, `Level`/`C
 attach/source-get and remove actions); `Ammo` / `AmmoTrigger` (`Num`/`NumType`/`NumFromSource`,
 `Action`, `ResetNum`, `RemoveWhenNums`, hit reaction); `Copy` (`From`, `Watch`, `AttachTo`,
 `AttachFrom`, `Cut`, `Delay`, `TriggeredTimes`) and `Trace` (watch filtering, attach lists,
-target/source/initial-source removal, `AttachTo`/`AttachFrom`, `Delay`, `TriggeredTimes`).
+target/source/initial-source removal, `AttachTo`/`AttachFrom`, `Delay`, `TriggeredTimes`);
+`Vampire` (attacker heal from real damage with chance/filter/`TriggeredTimes`) and
+`BodySpin` (`Speed`, `SweepPeriod` body-heading sweep).
 
 Residual: the remaining effect/status modules (`Animation` Idle/Active/Hit/Done playback,
 `Deselect` and `Paintball` UI/render consumers, `OverrideWeapon` execution,
-`Stand`, `Revenge`, `Vampire`, `FireSuper`,
-`GiftBox`, `Transform`, `Teleport`, `ECM`, `BlackHole`, `TurretSpin`, `BodySpin`,
+`Stand`, `Revenge`,
+`FireSuper`,
+`GiftBox`, `Transform`, `Teleport`, `ECM`, `BlackHole`, `TurretSpin`,
 `AttackBeacon`, `ExtraFire`, `AutoWeapon`, `Broadcast`, `Host`, `Info`,
 `DamageSelf.Decloak`/`WarheadAnim`, `AttachNeedMoney`/`ReceiverNeedMoney`,
 `PenetratesIronCurtain`, bullet-target attachment and `EffectData` dynamic activation gates)

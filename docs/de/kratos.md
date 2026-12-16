@@ -252,12 +252,14 @@ Trefferpunkt-Verbrauch im Schadensempfänger); `Stack` (`Watch`, `WatchMission`,
 `NumFromSource`, `Action`, `ResetNum`, `RemoveWhenNums`, Trefferreaktion); `Copy` (`From`,
 `Watch`, `AttachTo`, `AttachFrom`, `Cut`, `Delay`, `TriggeredTimes`) und `Trace`
 (Watch-Filter, Anhanglisten, Ziel-/Quell-/Initialquell-Entfernung, `AttachTo`/`AttachFrom`,
-`Delay`, `TriggeredTimes`).
+`Delay`, `TriggeredTimes`); `Vampire` (Heilung des Angreifers nach echtem Schaden mit
+Chance/Filter/`TriggeredTimes`) und `BodySpin` (`Speed`, `SweepPeriod` Rumpf-Drehung).
 
 Residuen: Die übrigen Effekt-/Statusmodule (`Animation` Idle/Active/Hit/Done,
 `Deselect`- und `Paintball`-UI-/Render-Konsumenten, `OverrideWeapon`-Ausführung,
-`Stand`, `Revenge`, `Vampire`, `FireSuper`,
-`GiftBox`, `Transform`, `Teleport`, `ECM`, `BlackHole`, `TurretSpin`, `BodySpin`,
+`Stand`, `Revenge`,
+`FireSuper`,
+`GiftBox`, `Transform`, `Teleport`, `ECM`, `BlackHole`, `TurretSpin`,
 `AttackBeacon`, `ExtraFire`, `AutoWeapon`, `Broadcast`, `Host`, `Info`,
 `DamageSelf.Decloak`/`WarheadAnim`, `AttachNeedMoney`/`ReceiverNeedMoney`,
 `PenetratesIronCurtain`, Bullet-Zielanbringung und dynamische `EffectData`-Aktivierungsgates)

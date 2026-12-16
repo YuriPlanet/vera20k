@@ -1949,6 +1949,27 @@ fn commit_entity(
                 resolved.outcome.hp_delta = after;
                 resolved.outcome.post_object_damage = Some(after);
             }
+        }
+        // Kratos `Vampire` (`OnReceiveDamageEnd`): heals the attacker from the
+        // real damage packet after the receiver's damage reaction rewrites it.
+        if rules.kratos()
+            && let Some(real_damage) = receiver_outcome.as_ref().and_then(|resolved| {
+                (resolved.outcome.apply_object_damage && resolved.outcome.hp_delta > 0)
+                    .then_some(resolved.outcome.hp_delta)
+            })
+        {
+            crate::sim::kratos_attach_effect::apply_vampire_on_damage(
+                &mut world.substrate.entities,
+                &world.interner,
+                rules,
+                event.attacker_id,
+                target_id,
+                real_damage,
+                &mut world.main_rng,
+                &world.houses,
+                &world.house_alliances,
+                world.map.resolved_terrain.as_ref(),
+            );
         } // Techno701ADB..701B62 precedes bunker/warhead/Object gates, even
         // when those gates suppress the HP write. It also runs for healing
         // and IgnoreDefenses; only the earlier receiver exits skip it.

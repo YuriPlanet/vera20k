@@ -2456,6 +2456,70 @@ impl KratosAeTrace {
     }
 }
 
+/// `VampireData` (`VampireData.h`): heals the attacker for a share of the
+/// real damage dealt to this object.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct KratosAeVampire {
+    pub activation: KratosAeActivation,
+    pub chance: f64,
+    pub percent: f64,
+}
+
+impl Default for KratosAeVampire {
+    fn default() -> Self {
+        Self {
+            activation: KratosAeActivation::default(),
+            chance: 1.0,
+            percent: 0.0,
+        }
+    }
+}
+
+impl KratosAeVampire {
+    pub fn enabled(&self) -> bool {
+        self.chance > 0.0 && self.percent != 0.0
+    }
+
+    fn read(&self, section: &IniSection) -> Self {
+        let title = "Vampire.";
+        Self {
+            activation: KratosAeActivation::read(section, title, &self.activation),
+            chance: section.read_double(&format!("{title}Chance"), self.chance),
+            percent: section.read_double(&format!("{title}Percent"), self.percent),
+        }
+    }
+}
+
+/// `BodySpinData` (`BodySpinData.h`): spins the body heading every frame.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct KratosAeBodySpin {
+    pub speed: i32,
+    pub sweep_period: i32,
+}
+
+impl Default for KratosAeBodySpin {
+    fn default() -> Self {
+        Self {
+            speed: 0,
+            sweep_period: 0,
+        }
+    }
+}
+
+impl KratosAeBodySpin {
+    pub fn enabled(&self) -> bool {
+        self.speed != 0 || self.sweep_period > 0
+    }
+
+    fn read(&self, section: &IniSection) -> Self {
+        let title = "BodySpin.";
+        Self {
+            speed: section.read_int(&format!("{title}Speed"), self.speed),
+            sweep_period: section.read_int(&format!("{title}SweepPeriod"), self.sweep_period),
+        }
+    }
+}
+
 /// One Kratos AE type, the merged read of every Rules pass's section of this
 /// name.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -2507,6 +2571,8 @@ pub struct KratosAeType {
     pub ammo_trigger: KratosAeAmmoTrigger,
     pub copy: KratosAeCopy,
     pub trace: KratosAeTrace,
+    pub vampire: KratosAeVampire,
+    pub body_spin: KratosAeBodySpin,
 }
 
 impl KratosAeType {
@@ -2559,6 +2625,8 @@ impl KratosAeType {
             ammo_trigger: KratosAeAmmoTrigger::default(),
             copy: KratosAeCopy::default(),
             trace: KratosAeTrace::default(),
+            vampire: KratosAeVampire::default(),
+            body_spin: KratosAeBodySpin::default(),
         }
     }
 
@@ -2644,6 +2712,8 @@ impl KratosAeType {
         value.ammo_trigger = value.ammo_trigger.read(section);
         value.copy = value.copy.read(section);
         value.trace = value.trace.read(section);
+        value.vampire = value.vampire.read(section);
+        value.body_spin = value.body_spin.read(section);
         // `Inheritable=` is applied after `DiscardOnTransform=`, as in
         // `AttachEffectData::Read`: the key wins with its negated value.
         if let Some(inheritable) = section.read_bool_value("Inheritable") {
@@ -2674,6 +2744,8 @@ impl KratosAeType {
             || self.ammo_trigger.activation.enabled
             || self.copy.activation.enabled
             || self.trace.activation.enabled
+            || self.vampire.enabled()
+            || self.body_spin.enabled()
     }
 
     pub fn effective_duration(&self) -> i32 {
@@ -3120,6 +3192,16 @@ fn looks_like_kratos_ae(section: &IniSection) -> bool {
         "NoMoneyNoTalk",
         "Paintball.",
         "OverrideWeapon.",
+        "Counter.",
+        "CountTrigger.",
+        "Stack.",
+        "Ammo.",
+        "AmmoTrigger.",
+        "Copy.",
+        "Trace.",
+        "Vampire.",
+        "BodySpin.",
+        "TurretSpin.",
     ];
     section.physical_keys().any(|key| {
         EXACT.iter().any(|name| name.eq_ignore_ascii_case(key))
