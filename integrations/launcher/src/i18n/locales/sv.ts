@@ -266,6 +266,9 @@ export const SV_LOCALE: ExtraLocaleBundle = {
     },
     countries: {
       Random: 'Slumpmässig',
+      RandomAllies: 'Slumpad allierad',
+      RandomSoviets: 'Slumpad sovjet',
+      RandomSideUnavailable: 'Det finns inga länder för den valda sidan. Välj ett annat land.',
       America: 'USA',
       Korea: 'Korea',
       France: 'Frankrike',

@@ -496,6 +496,9 @@ export const I18N: Record<UiLang, Translations> = {
     },
     countries: {
       Random: 'Random',
+      RandomAllies: 'Random Allies',
+      RandomSoviets: 'Random Soviets',
+      RandomSideUnavailable: 'No countries are available for the selected side. Choose another country.',
       America: 'America',
       Korea: 'Korea',
       France: 'France',
@@ -1020,6 +1023,9 @@ export const I18N: Record<UiLang, Translations> = {
     },
     countries: {
       Random: 'Zufällig',
+      RandomAllies: 'Zufall (Alliierte)',
+      RandomSoviets: 'Zufall (Sowjets)',
+      RandomSideUnavailable: 'Für diese Seite sind keine Länder verfügbar. Wähle ein anderes Land.',
       America: 'Amerika',
       Korea: 'Korea',
       France: 'Frankreich',
@@ -1544,6 +1550,9 @@ export const I18N: Record<UiLang, Translations> = {
     },
     countries: {
       Random: '随机',
+      RandomAllies: '随机盟军',
+      RandomSoviets: '随机苏军',
+      RandomSideUnavailable: '所选阵营没有可用国家。请选择其他国家。',
       America: '美国',
       Korea: '韩国',
       France: '法国',
@@ -2068,6 +2077,9 @@ export const I18N: Record<UiLang, Translations> = {
     },
     countries: {
       Random: 'สุ่ม',
+      RandomAllies: 'สุ่มฝ่ายสัมพันธมิตร',
+      RandomSoviets: 'สุ่มฝ่ายโซเวียต',
+      RandomSideUnavailable: 'ไม่มีประเทศให้เลือกในฝ่ายนี้ โปรดเลือกประเทศอื่น',
       America: 'อเมริกา',
       Korea: 'เกาหลี',
       France: 'ฝรั่งเศส',
@@ -2592,6 +2604,9 @@ export const I18N: Record<UiLang, Translations> = {
     },
     countries: {
       Random: 'Ngẫu nhiên',
+      RandomAllies: 'Đồng Minh bất kỳ',
+      RandomSoviets: 'Liên Xô bất kỳ',
+      RandomSideUnavailable: 'Phe đã chọn không có quốc gia khả dụng. Hãy chọn quốc gia khác.',
       America: 'Mỹ',
       Korea: 'Hàn Quốc',
       France: 'Pháp',

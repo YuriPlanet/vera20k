@@ -266,6 +266,9 @@ export const AR_LOCALE: ExtraLocaleBundle = {
     },
     countries: {
       Random: 'عشوائي',
+      RandomAllies: 'حليف عشوائي',
+      RandomSoviets: 'سوفيتي عشوائي',
+      RandomSideUnavailable: 'لا توجد دول متاحة لهذا الفصيل. اختر دولة أخرى.',
       America: 'أمريكا',
       Korea: 'كوريا',
       France: 'فرنسا',

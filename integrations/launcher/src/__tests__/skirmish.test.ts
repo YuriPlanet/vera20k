@@ -30,6 +30,127 @@ afterEach(() => {
 });
 
 describe('Skirmish, RMG, Maps, Mods, Replays & Drag-and-Drop', () => {
+  it('draws each side from selectable countries on launch and keeps the saved choices', async () => {
+    const { buildSavedSkirmishSetup, hydrateSkirmishSetup } = await import('../state/persistence');
+    const sk = app.state.skirmish;
+    mocks.isTauriRuntime.mockReturnValue(true);
+    mocks.launchSkirmish.mockResolvedValueOnce({ pid: 44 });
+    app.state.engine.veraBin = '/bin/vera20k';
+    app.state.engine.ra2Dir = '/ra2';
+    sk.mapPath = '/maps/four.yrm';
+    app.state.engine.liveProbeJson = {
+      ...sampleProbe(),
+      countries: [
+        { index: 8, name: 'West', label: 'West', side: 0, selectable: true },
+        { index: 2, name: 'East', label: 'East', side: 1, selectable: true },
+        { index: 3, name: 'Hidden', label: 'Hidden', side: 0, selectable: false },
+        { index: 6, name: 'Other', label: 'Other', side: 2, selectable: true },
+        { index: 7, name: 'Unknown', label: 'Unknown', side: null, selectable: true },
+      ],
+    };
+    sk.seats.push({ ...sk.seats[1], id: 'random', sideIndex: -1 }, { ...sk.seats[1], id: 'fixed', sideIndex: 6 });
+    app.setTopSection('skirmish', 'skirmish');
+    const menus = () => Array.from(document.querySelectorAll<HTMLSelectElement>('[data-sk-country]'));
+    const [human, ai] = menus();
+    expect(Array.from(human.options, o => o.textContent).slice(0, 3)).toEqual([
+      'Random', 'Random Allies', 'Random Soviets',
+    ]);
+    human.value = '-2';
+    human.dispatchEvent(new Event('change'));
+    ai.value = '-3';
+    ai.dispatchEvent(new Event('change'));
+    expect([human.value, ai.value]).toEqual(['-2', '-3']);
+    const saved = buildSavedSkirmishSetup();
+    sk.seats[0].sideIndex = 0;
+    hydrateSkirmishSetup(saved);
+    app.renderAll();
+    // Inspect the selected attributes written on reload, as in the speed menu tests.
+    expect(menus().map(m => m.querySelector<HTMLOptionElement>('option[selected]')?.value))
+      .toEqual(['-2', '-3', '-1', '6']);
+    await app.triggerRealSkirmishLaunch();
+    expect(mocks.launchSkirmish).toHaveBeenCalledWith(expect.objectContaining({
+      selectableCountryIndices: [8, 2, 6, 7],
+      seats: [8, 2, -1, 6].map(sideIndex => expect.objectContaining({ sideIndex })),
+    }));
+    expect(sk.seats.map(s => s.sideIndex)).toEqual([-2, -3, -1, 6]);
+  });
+
+  it.each(['folder', 'executable', 'mod'] as const)(
+    'drops the previous country list when a silent probe fails after changing the %s',
+    async (change) => {
+      mocks.isTauriRuntime.mockReturnValue(true);
+      const { engine, skirmish, user } = app.state;
+      engine.veraBin = '/bin/vera20k';
+      engine.ra2Dir = '/ra2';
+      skirmish.mapPath = '/maps/four.yrm';
+      skirmish.seats[0].sideIndex = -2;
+      mocks.runVeraProbe.mockResolvedValueOnce({
+        ...sampleProbe(),
+        countries: [{ index: 8, name: 'West', label: 'West', side: 0, selectable: true }],
+      });
+      // Changing the UI language also refreshes the current installation silently.
+      app.setUiLang('de');
+      await flushAsync();
+      expect(engine.liveProbeJson?.countries?.[0].index).toBe(8);
+      if (change === 'folder') engine.ra2Dir = '/other';
+      if (change === 'executable') engine.veraBin = '/other/vera20k';
+      if (change === 'mod') user.activeMod = 'other';
+      mocks.runVeraProbe.mockRejectedValueOnce('probe unavailable');
+      app.setUiLang('en');
+      await flushAsync();
+      expect(mocks.runVeraProbe).toHaveBeenCalledTimes(2);
+      app.setTopSection('skirmish', 'skirmish');
+      await app.triggerRealSkirmishLaunch();
+      expect(mocks.launchSkirmish).not.toHaveBeenCalled();
+      expect(engine.liveProbeJson).toBeNull();
+      const saved = document.querySelector<HTMLOptionElement>('[data-sk-country] option[value="-2"]');
+      expect(saved?.disabled).toBe(true);
+    }
+  );
+
+  it('ignores a country list returned after the selected game folder has changed', async () => {
+    mocks.isTauriRuntime.mockReturnValue(true);
+    const { engine } = app.state;
+    engine.veraBin = '/bin/vera20k';
+    engine.ra2Dir = '/ra2';
+    let finish!: (value: ProbeResult) => void;
+    mocks.runVeraProbe.mockReturnValueOnce(new Promise<ProbeResult>(resolve => { finish = resolve; }));
+    app.setUiLang('de');
+    await flushAsync();
+    expect(mocks.runVeraProbe).toHaveBeenCalledTimes(1);
+    engine.ra2Dir = '/other';
+    finish(sampleProbe());
+    await flushAsync();
+    expect(engine.liveProbeJson).toBeNull();
+    expect(engine.probing).toBe(false);
+  });
+
+  it('prevents a saved random side from silently picking another faction after a mod change', async () => {
+    mocks.isTauriRuntime.mockReturnValue(true);
+    app.state.engine.veraBin = '/bin/vera20k';
+    app.state.engine.ra2Dir = '/ra2';
+    app.state.skirmish.mapPath = '/maps/four.yrm';
+    app.state.skirmish.seats[0].sideIndex = -3;
+    app.state.engine.liveProbeJson = {
+      ...sampleProbe(),
+      countries: [
+        { index: 8, name: 'West', label: 'West', side: 0, selectable: true },
+        { index: 2, name: 'East', label: 'East', side: 1, selectable: false },
+      ],
+    };
+    app.setTopSection('skirmish', 'skirmish');
+    const [human, ai] = document.querySelectorAll<HTMLSelectElement>('[data-sk-country]');
+    const selected = human.querySelector<HTMLOptionElement>('option[selected]')!;
+    expect(selected.value).toBe('-3');
+    expect(selected.disabled).toBe(true);
+    expect(ai.querySelector('option[value="-3"]')).toBeNull();
+    await app.triggerRealSkirmishLaunch();
+    expect(mocks.launchSkirmish).not.toHaveBeenCalled();
+    expect(document.getElementById('toast-root')?.textContent).toContain(
+      `${app.state.user.name} · ${I18N.en.countries.RandomSideUnavailable}`
+    );
+  });
+
   it.each([
     ['current engine', '5'.repeat(64)],
     ['network-only probe', undefined],

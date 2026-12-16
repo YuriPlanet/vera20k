@@ -266,6 +266,9 @@ export const TR_LOCALE: ExtraLocaleBundle = {
     },
     countries: {
       Random: 'Rastgele',
+      RandomAllies: 'Rastgele Müttefik',
+      RandomSoviets: 'Rastgele Sovyet',
+      RandomSideUnavailable: 'Bu taraf için seçilebilir ülke yok. Başka bir ülke seçin.',
       America: 'Amerika',
       Korea: 'Kore',
       France: 'Fransa',

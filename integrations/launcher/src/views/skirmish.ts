@@ -4,6 +4,7 @@ import {
   type LocalMapEntry,
 } from "../backend/tauriBridge";
 import { openColorPickerMenu } from "../features/colorPicker";
+import { skirmishSidePools } from "../features/skirmishCountries";
 import { currentDefaults, offlineCheats } from "../state/matchDefaults";
 import { renderRuleSummary } from '../features/ruleSummary';
 import { playText } from "../features/playText";
@@ -83,6 +84,12 @@ export function renderSkirmishPreview(stage: HTMLElement, ctx: SkirmishViewConte
   const rTr = tr().room;
   const sk = state.skirmish;
   const countries = getSelectableCountries();
+  const sidePools = skirmishSidePools(state.engine.liveProbeJson?.countries);
+  const countryWidth = sidePools.some((pool) =>
+    pool.indices.length || sk.seats.some((seat) => seat.sideIndex === pool.value)
+  )
+    ? 'sk-country-sides'
+    : 'w-24 xl:w-28';
   const colors = getSelectableColors();
   const modes = state.engine.liveProbeJson?.game_modes?.length
     ? state.engine.liveProbeJson.game_modes
@@ -279,6 +286,7 @@ export function renderSkirmishPreview(stage: HTMLElement, ctx: SkirmishViewConte
                               seat.sideIndex < 0
                                 ? null
                                 : countries.find((c) => c.index === seat.sideIndex) || null;
+                            const pickedSide = sidePools.find((pool) => pool.value === seat.sideIndex);
                             const seatFlagCode = resolveSkirmishCountryFlag(matchedCountry);
                             const seatFlagHtml = renderFlagSvg(seatFlagCode, {
                               width: 18,
@@ -286,8 +294,13 @@ export function renderSkirmishPreview(stage: HTMLElement, ctx: SkirmishViewConte
                             });
                             return `<span class="inline-flex items-center gap-1.5 shrink-0">
                               <span data-sk-country-flag="${safeSkSeatId}" class="inline-flex items-center justify-center w-[18px] shrink-0">${seatFlagHtml}</span>
-                              <select data-sk-country="${safeSkSeatId}" class="inline-select h-6 pl-2 text-[13px] w-24 xl:w-28 cursor-pointer">
-                                <option value="-1" data-flag="random" ${!matchedCountry ? 'selected' : ''}>${esc(tr().countries.Random || 'Random')}</option>
+                              <select data-sk-country="${safeSkSeatId}" class="inline-select h-6 pl-2 text-[13px] ${countryWidth} cursor-pointer">
+                                <option value="-1" data-flag="random" ${!matchedCountry && !pickedSide ? 'selected' : ''}>${esc(tr().countries.Random || 'Random')}</option>
+                                ${sidePools.map((pool) => {
+                                  const selected = pickedSide === pool;
+                                  if (!selected && !pool.indices.length) return '';
+                                  return `<option value="${pool.value}" data-flag="random" ${selected ? 'selected' : ''} ${pool.indices.length ? '' : 'disabled'}>${esc(tr().countries[pool.label])}</option>`;
+                                }).join('')}
                                 ${countries
                                   .map((c) => {
                                     const fl = resolveSkirmishCountryFlag(c);
@@ -598,7 +611,9 @@ export function renderSkirmishPreview(stage: HTMLElement, ctx: SkirmishViewConte
     };
   });
   stage.querySelectorAll<HTMLSelectElement>('[data-sk-country]').forEach((el) => {
+    el.title = el.selectedOptions[0]?.textContent ?? '';
     el.onchange = () => {
+      el.title = el.selectedOptions[0]?.textContent ?? '';
       const s = sk.seats.find((x) => x.id === el.dataset.skCountry);
       if (s) {
         s.sideIndex = Number(el.value);

@@ -266,6 +266,9 @@ export const RU_LOCALE: ExtraLocaleBundle = {
     },
     countries: {
       Random: 'Случайная',
+      RandomAllies: 'Случ. союзники',
+      RandomSoviets: 'Случ. Советы',
+      RandomSideUnavailable: 'Для этой стороны нет доступных стран. Выберите другую страну.',
       America: 'Америка',
       Korea: 'Корея',
       France: 'Франция',

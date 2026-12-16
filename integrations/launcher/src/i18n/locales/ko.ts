@@ -266,6 +266,9 @@ export const KO_LOCALE: ExtraLocaleBundle = {
     },
     countries: {
       Random: '무작위',
+      RandomAllies: '무작위 연합군',
+      RandomSoviets: '무작위 소련군',
+      RandomSideUnavailable: '선택한 진영에 플레이 가능한 국가가 없습니다. 다른 국가를 선택하세요.',
       America: '미국',
       Korea: '대한민국',
       France: '프랑스',
