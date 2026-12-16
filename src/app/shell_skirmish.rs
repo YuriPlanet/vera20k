@@ -911,6 +911,9 @@ pub fn route_game_options_mouse(
             process_assets,
             settings,
         );
+        // The close already requested a redraw. Keep its saved-profile notice
+        // until the next pointer event on the Skirmish page.
+        return true;
     }
     platform.window.request_redraw();
     if at != Pointer::Down {
