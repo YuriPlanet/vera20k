@@ -38,7 +38,9 @@ mod receiver_fixture_gates;
 
 #[path = "receiver_helpers.rs"]
 mod receiver_helpers;
-use receiver_helpers::{detonation_source_house, start_uncloaking_for_damage};
+use receiver_helpers::{
+    detonation_source_house, kratos_bullet_anim_identity, start_uncloaking_for_damage,
+};
 
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
@@ -3436,6 +3438,8 @@ fn continue_area_damage(
             coord,
             None,
             &mut death.explosion_effects,
+            None,
+            None,
         ) {
             log::warn!("barrel explosion animation did not construct: {error}");
         }
@@ -3819,7 +3823,7 @@ fn ares_damage_occupants(
                 &world.substrate.entities,
                 &world.projectiles,
                 &current,
-                rules.phobos(),
+                rules.phobos() || rules.kratos(),
             ),
             current.payload.warhead,
             ReceiverCallFlags {
@@ -3991,7 +3995,7 @@ fn emit_detonation_receivers<'r>(
                     &world.substrate.entities,
                     &world.projectiles,
                     detonation,
-                    rules.phobos(),
+                    rules.phobos() || rules.kratos(),
                 ),
                 invoker: world
                     .substrate
@@ -4215,7 +4219,7 @@ fn emit_detonation_receivers<'r>(
                 &world.substrate.entities,
                 &world.projectiles,
                 detonation,
-                rules.phobos(),
+                rules.phobos() || rules.kratos(),
             );
             let area = collect_area_at(
                 world,
@@ -4613,6 +4617,15 @@ impl crate::sim::voxel_anim::ShpDebrisHost for WarheadDebrisHost<'_, '_> {
             y: location.y,
             z: location.z.wrapping_add(self.shp_z_lift),
         };
+        let (kratos_owner_house, kratos_creator) = if self.rules.kratos() {
+            kratos_bullet_anim_identity(
+                &self.substrate.entities,
+                &*self.projectiles,
+                &self.detonation,
+            )
+        } else {
+            (None, None)
+        };
         emit_debris_anim(
             self.object_placement_scope_depth,
             &mut *self.substrate,
@@ -4641,6 +4654,8 @@ impl crate::sim::voxel_anim::ShpDebrisHost for WarheadDebrisHost<'_, '_> {
             coord,
             self.follow_up,
             self.anims,
+            kratos_owner_house,
+            kratos_creator,
         )
     }
 }
@@ -4839,8 +4854,13 @@ fn emit_detonation_anim(
                 &substrate.entities,
                 &*projectiles,
                 detonation,
-                rules.phobos(),
+                rules.phobos() || rules.kratos(),
             );
+            let (kratos_owner_house, kratos_creator) = if rules.kratos() {
+                kratos_bullet_anim_identity(&substrate.entities, &*projectiles, detonation)
+            } else {
+                (None, None)
+            };
             let victim_house = match detonation.target {
                 ProjectileTarget::Entity(id) => {
                     substrate.entities.get(id).map(|target| target.owner())
@@ -4874,6 +4894,8 @@ fn emit_detonation_anim(
                 dirty_cells: &mut *dirty_cells,
                 alpha_shapes: &mut *alpha_shapes,
                 rules,
+                kratos_owner_house,
+                kratos_creator,
             };
             let _ = detonation_anim::bullet_effects(
                 playfield_bounds,

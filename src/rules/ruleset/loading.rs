@@ -91,6 +91,7 @@ impl RuleSet {
             );
         }
         rules.kratos = processed.kratos_inputs().decide(kratos_global, &reads);
+        rules.kratos_auto_from_art = processed.kratos_inputs().art_keys_can_enable(kratos_global);
         let npatch_inputs = processed.npatch_inputs();
         let npatch_global = rules.general.npatch_enabled;
         rules.npatch = npatch_inputs.decide(npatch_global, &reads);
@@ -2327,6 +2328,7 @@ impl RuleSet {
             ares_kept_off: false,
             phobos: false,
             kratos: false,
+            kratos_auto_from_art: false,
             npatch: false,
             npatch_fixes: false,
             ra2: false,

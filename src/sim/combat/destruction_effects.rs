@@ -140,6 +140,13 @@ pub struct DeathAnimSpawn {
     /// Whether the destroyed unit had a turret, and its secondary facing.
     pub death_has_turret: bool,
     pub death_turret_facing: Option<u16>,
+    /// Kratos `SetAnimOwner(pAnim, pBullet)`: the bullet's surviving source
+    /// house (`Ext/Helper/Status.cpp`), applied after `follow_up` so an
+    /// explicit Kratos source house wins over Phobos' owner-house kind.
+    pub kratos_owner_house: Option<InternedId>,
+    /// Kratos `SetAnimCreater(pAnim, pBullet)`: the living firing Techno for
+    /// a bullet warhead debris animation (`0x469EB4`).
+    pub kratos_creator: Option<u64>,
 }
 
 impl DeathAnimSpawn {
@@ -155,6 +162,8 @@ impl DeathAnimSpawn {
             death_facing: None,
             death_has_turret: false,
             death_turret_facing: None,
+            kratos_owner_house: None,
+            kratos_creator: None,
         }
     }
 }
@@ -249,6 +258,8 @@ pub(crate) fn emit_debris_anim(
     coord: AnimWorldCoord,
     follow_up: Option<DeathAnimFollowUp>,
     anims: &mut Vec<ExplosionEffect>,
+    kratos_owner_house: Option<InternedId>,
+    kratos_creator: Option<u64>,
 ) -> Result<(), crate::util::native_x87::NativeX87Error> {
     let native_unique_id = next_native_runtime_id(&mut *native_unique_ids_slot);
     // The lookup matches the name in ASCII uppercase, on the stack.
@@ -293,6 +304,8 @@ pub(crate) fn emit_debris_anim(
             DeathAnimSpawn {
                 draws: Some(draws),
                 follow_up,
+                kratos_owner_house,
+                kratos_creator,
                 ..DeathAnimSpawn::at(coord, 0)
             },
         );
@@ -342,6 +355,7 @@ pub(crate) fn emit_death_anim(
         world_z: spawn.coord.z,
         z_adjust: crate::sim::anim_class::COMBAT_EXPLOSION_Z_ADJUST,
         owner_house: None,
+        kratos_creator: spawn.kratos_creator,
         death: Some(spawn),
     };
     if super::world_receiver::callbacks_enabled(receiver_fixture) {
@@ -447,6 +461,9 @@ pub(crate) fn admit_death_anim(
             return None;
         }
     };
+    if let Some(creator) = spawn.kratos_creator {
+        substrate.set_anim_kratos_creator(anim, Some(creator));
+    }
     match spawn.follow_up {
         None => {}
         Some(DeathAnimFollowUp::Owner(house)) => {
@@ -508,6 +525,9 @@ pub(crate) fn admit_death_anim(
                 }
             }
         }
+    }
+    if let Some(house) = spawn.kratos_owner_house {
+        substrate.set_anim_owner_house(anim, house);
     }
     // Phobos `AnimTypeExt::ProcessDestroyAnims` (`Ext/AnimType/Body.cpp:52-70`)
     // gives the Unit `DestroyAnim` its owner, invoker and death-unit facts.

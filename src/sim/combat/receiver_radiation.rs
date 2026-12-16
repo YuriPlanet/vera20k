@@ -359,6 +359,23 @@ fn apply_radiation_site_damage(
                     .map(|target| target.owner());
                 let playfield_bounds = world.playfield_bounds();
                 let playfield_size_height = world.playfield_size_height();
+                let (kratos_owner_house, kratos_creator) = if rules.kratos() {
+                    let owner_house = source_house.or_else(|| {
+                        world
+                            .substrate
+                            .entities
+                            .get(attacker)
+                            .map(|source| source.owner())
+                    });
+                    let creator = (!crate::sim::anim_class::kratos_damage::kratos_techno_dead(
+                        &world.substrate.entities,
+                        attacker,
+                    ))
+                    .then_some(attacker);
+                    (owner_house, creator)
+                } else {
+                    (None, None)
+                };
                 let mut admission =
                     crate::sim::world::damage_consequences::ExplosionAdmissionContext {
                         object_placement_scope_depth: world.object_placement_scope_depth(),
@@ -384,6 +401,8 @@ fn apply_radiation_site_damage(
                         dirty_cells: &mut world.dirty_cells,
                         alpha_shapes: &mut world.alpha_shapes,
                         rules,
+                        kratos_owner_house,
+                        kratos_creator,
                     };
                 let _ = crate::sim::combat::detonation_anim::bullet_effects(
                     playfield_bounds,

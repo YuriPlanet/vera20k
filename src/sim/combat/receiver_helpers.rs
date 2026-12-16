@@ -35,6 +35,40 @@ pub(super) fn start_uncloaking_for_damage(
     }
 }
 
+/// Kratos `SetAnimOwner(pAnim, pBullet)` / `SetAnimCreater(pAnim, pBullet)`
+/// (`Ext/Helper/Status.cpp`): a bullet-created warhead animation takes the
+/// bullet's retained source house (`pSourceHouse`, initialised from
+/// `Owner->Owner` and overridden by `SetSourceHouse`) and the living firing
+/// Techno as creator.
+pub(super) fn kratos_bullet_anim_identity(
+    entities: &EntityStore,
+    projectiles: &ProjectileStore,
+    detonation: &ProjectileDetonation,
+) -> (Option<InternedId>, Option<u64>) {
+    let owner_house = if detonation.payload.kratos_source_house_explicit() {
+        // `SetSourceHouse(pBullet, pAnim->Owner)` overwrote the bullet
+        // status's source house, preserving an explicit null.
+        detonation.payload.source_house()
+    } else {
+        projectiles
+            .get(detonation.projectile_id)
+            .filter(|projectile| projectile.source_id() == detonation.source_id)
+            .and_then(|projectile| projectile.phobos_firer_house())
+            .or_else(|| detonation.payload.source_house())
+            .or_else(|| {
+                entities
+                    .get(detonation.source_id)
+                    .map(|source| source.owner())
+            })
+    };
+    let creator = (!crate::sim::anim_class::kratos_damage::kratos_techno_dead(
+        entities,
+        detonation.source_id,
+    ))
+    .then_some(detonation.source_id);
+    (owner_house, creator)
+}
+
 /// Resolve the firing house for a detonation, falling back to the projectile's
 /// retained firer house under Phobos when the firing unit has already expired.
 pub(super) fn detonation_source_house(
