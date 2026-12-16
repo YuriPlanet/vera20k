@@ -92,7 +92,7 @@ pub(super) fn launch(
                 .sonar_timer
                 .start(frame, left.max(launch.sonar_delay()));
         }
-        substrate.update_cloak(id, |cloak| {
+        substrate.entities.update_cloak(id, |cloak| {
             if cloak.state() != 0 {
                 cloak.start_uncloaking(frame, speed, stages, true);
             }

@@ -2624,8 +2624,6 @@ impl Simulation {
             hot.stamp_mover_facts(MoverFacts::stamp(object));
         }
         substrate.entities.insert_with_hot(ge, hot);
-        substrate.import_capture_manager_cache(stable_id);
-        substrate.import_cloak_cache(stable_id);
         if let Some(object) = obj
             && let Some(kind) = miner_kind_for_object(object)
         {
@@ -3359,7 +3357,9 @@ impl Simulation {
         // Only UnitClass owns the direct Unlimbo state write, and it tests the
         // copied runtime Cloakable byte rather than rank-granted CLOAK.
         let fully_cloaked = category == EntityCategory::Unit && intrinsic_cloak && !in_playfield;
-        substrate.install_cloak_state(stable_id, frame, fully_cloaked);
+        substrate
+            .entities
+            .install_cloak_state(stable_id, frame, fully_cloaked);
     }
 }
 
@@ -4504,6 +4504,7 @@ impl Simulation {
                 .and_then(|yard| yard.seldom.mind_control.controller())
                 .and_then(|controller| {
                     self.substrate
+                        .entities
                         .capture_manager(controller)
                         .and_then(|manager| manager.victim_node(sid))
                 });

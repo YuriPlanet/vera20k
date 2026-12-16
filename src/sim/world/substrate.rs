@@ -175,12 +175,7 @@ pub struct ObjectSubstrate {
     /// Plain-struct entity storage (dense, in stable_id order, + infantry registry).
     /// The authoritative object store — serialized verbatim (NOT skipped).
     pub(crate) entities: EntityStore,
-    /// Authoritative controller→CaptureManagerClass records. Entity manager
-    /// boxes are derived read/save caches; a load rebuilds this table.
-    #[serde(skip)]
-    pub(crate) capture_managers: crate::sim::capture_manager::CaptureManagerStore,
-    /// Authoritative parent→SpawnManagerClass records. Entity manager boxes
-    /// are derived read/save caches; a load rebuilds this table.
+    /// Spawn managers live separately from the parent entity.
     #[serde(skip)]
     pub(crate) spawn_managers: crate::sim::spawn_manager::SpawnManagerStore,
     /// Authoritative master→SlaveManagerClass records. No entity slot
@@ -188,10 +183,6 @@ pub struct ObjectSubstrate {
     /// entity cache is moved here by the layout converter.
     #[serde(skip)]
     pub(crate) slave_managers: crate::sim::slave_manager::SlaveManagerStore,
-    /// Authoritative entity→CloakRuntime records. Entity cloak boxes are
-    /// derived read/save caches; a load rebuilds this table.
-    #[serde(skip)]
-    pub(crate) cloaks: crate::sim::cloak_disguise::CloakStore,
     /// Authoritative entity→Miner records (harvester hold and latches). The
     /// entity carries no copy; a load rebuilds this table.
     #[serde(skip)]
@@ -274,10 +265,8 @@ impl ObjectSubstrate {
             air_slots: AirSlotGrid::default(),
             base_reservations: CellReservationGrid::new(),
             entities: EntityStore::new(),
-            capture_managers: Default::default(),
             spawn_managers: Default::default(),
             slave_managers: Default::default(),
-            cloaks: Default::default(),
             miners: Default::default(),
             phobos_limbo_control: Default::default(),
             anims: AnimStore::default(),
@@ -288,33 +277,6 @@ impl ObjectSubstrate {
             particle_systems: ParticleSystemStore::default(),
             pending_delete: DeferredDeleteQueue::default(),
             ares_temporal_factory_refresh: Vec::new(),
-        }
-    }
-}
-
-impl ObjectSubstrate {
-    /// Install the authoritative tables that still have an entity read cache
-    /// (capture, cloak) into every entity. A load calls this once after the
-    /// tables are in place; runtime writers keep the two in step themselves.
-    /// The slave manager, the miner and the spawn manager have no entity cache.
-    pub(crate) fn mirror_manager_caches(&mut self) {
-        for id in self.entities.keys_sorted() {
-            let capture_manager = self.capture_managers.records().get(&id).cloned();
-            let cloak = self.cloaks.records().get(&id).copied();
-            let Some(entity) = self.entities.get_mut(id) else {
-                continue;
-            };
-            match capture_manager {
-                Some(record) => entity.install_capture_manager(Box::new(record)),
-                None => entity.clear_capture_manager(),
-            }
-            entity.install_cloak(cloak.map(Box::new));
-        }
-        #[cfg(debug_assertions)]
-        {
-            self.debug_assert_capture_managers();
-            self.debug_assert_spawn_managers();
-            self.debug_assert_cloaks();
         }
     }
 }

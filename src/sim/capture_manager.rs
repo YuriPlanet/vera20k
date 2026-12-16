@@ -70,8 +70,6 @@
 //!   0x00670509`); VERA parses to the nearest `f32`. Equal for stock `.25`;
 //!   an authored mark can differ by one ulp.
 
-use std::collections::BTreeMap;
-
 use crate::sim::world::CallFollowUp;
 use crate::sim::world::FrameEffects;
 use serde::{Deserialize, Serialize};
@@ -159,7 +157,7 @@ pub struct ControlNode {
 
 /// Retained `CaptureManagerClass` fields; the owner (`+0x48`) is the entity
 /// storing this value.
-#[derive(Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct CaptureManagerState {
     /// `+0x3C` weapon 0's signed `Damage=`: the link limit.
     max_control: i32,
@@ -178,134 +176,18 @@ pub struct CaptureManagerState {
     overload_pip_countdown: i32,
 }
 
-// `clone_from` keeps the target's node buffer: an infinite manager counts its
-// overload check down every frame, and the entity cache copy
-// (`CaptureManagerStore::update`) follows each count.
-impl Clone for CaptureManagerState {
-    fn clone(&self) -> Self {
-        Self {
-            nodes: self.nodes.clone(),
-            ..*self
-        }
-    }
-
-    fn clone_from(&mut self, source: &Self) {
-        let mut nodes = std::mem::take(&mut self.nodes);
-        nodes.clone_from(&source.nodes);
-        *self = Self { nodes, ..*source };
-    }
-}
-
-/// World-owned controller managers. The entity's manager box is a derived
-/// read/save cache; this table is the only gameplay writer.
-#[derive(Debug, Clone, Default)]
-pub struct CaptureManagerStore {
-    records: BTreeMap<u64, CaptureManagerState>,
-}
-
-impl CaptureManagerStore {
-    pub(crate) fn records(&self) -> &BTreeMap<u64, CaptureManagerState> {
-        &self.records
-    }
-
-    pub(crate) fn replace_records(&mut self, records: BTreeMap<u64, CaptureManagerState>) {
-        self.records = records;
-    }
-
-    /// The authoritative manager record for `controller`.
-    pub(crate) fn get(&self, controller: u64) -> Option<&CaptureManagerState> {
-        self.records.get(&controller)
-    }
-
-    /// Mutate the authoritative record, then mirror it into the entity cache.
-    pub(crate) fn update<T>(
-        &mut self,
-        entities: &mut EntityStore,
-        controller: u64,
-        mut update: impl FnMut(&mut CaptureManagerState) -> T,
-    ) -> Option<T> {
-        let record = self.records.get_mut(&controller)?;
-        let result = update(record);
-        if entities
-            .get(controller)
-            .and_then(|entity| entity.capture_manager())
-            == Some(&*record)
-        {
-            return Some(result);
-        }
-        if let Some(cached) = entities
-            .get_mut(controller)
-            .and_then(|entity| entity.capture_manager_mut())
-        {
-            cached.clone_from(record);
-        } else if let Some(entity) = entities.get_mut(controller) {
-            entity.install_capture_manager(Box::new(record.clone()));
-        }
-        Some(result)
-    }
-
-    pub(crate) fn import_cache(&mut self, entity: &GameEntity, controller: u64) {
-        if let Some(manager) = entity.capture_manager().cloned() {
-            self.records.insert(controller, manager);
-        }
-    }
-
-    fn remove(&mut self, entities: &mut EntityStore, controller: u64) {
-        self.records.remove(&controller);
-        if let Some(entity) = entities.get_mut(controller) {
-            entity.clear_capture_manager();
-        }
-    }
-}
-
-impl ObjectSubstrate {
+impl EntityStore {
     pub(crate) fn capture_manager(&self, controller: u64) -> Option<&CaptureManagerState> {
-        self.capture_managers.get(controller).or_else(|| {
-            self.entities
-                .get(controller)
-                .and_then(|entity| entity.capture_manager())
-        })
+        self.get(controller)?.capture_manager()
     }
 
     pub(crate) fn update_capture_manager<T>(
         &mut self,
         controller: u64,
-        update: impl FnMut(&mut CaptureManagerState) -> T,
+        update: impl FnOnce(&mut CaptureManagerState) -> T,
     ) -> Option<T> {
-        if self.capture_managers.get(controller).is_none() {
-            self.import_capture_manager_cache(controller);
-        }
-        self.capture_managers
-            .update(&mut self.entities, controller, update)
-    }
-
-    pub(crate) fn import_capture_manager_cache(&mut self, controller: u64) {
-        if let Some(entity) = self.entities.get(controller) {
-            self.capture_managers.import_cache(entity, controller);
-        }
-    }
-
-    pub(crate) fn remove_capture_manager(&mut self, controller: u64) {
-        self.capture_managers.remove(&mut self.entities, controller);
-    }
-
-    #[cfg(debug_assertions)]
-    pub(crate) fn debug_assert_capture_managers(&self) {
-        for (id, entity) in self.entities.iter_sorted() {
-            debug_assert_eq!(
-                entity.capture_manager(),
-                self.capture_managers.get(id),
-                "capture manager cache differs from its authoritative record"
-            );
-        }
-        debug_assert_eq!(
-            self.capture_managers.records.len(),
-            self.entities
-                .iter_sorted()
-                .filter(|(_, entity)| entity.capture_manager().is_some())
-                .count(),
-            "capture manager table contains a missing controller"
-        );
+        let actor = self.get_mut_if(controller, |actor| actor.capture_manager().is_some())?;
+        actor.capture_manager_mut().map(update)
     }
 }
 
@@ -1603,6 +1485,7 @@ impl Simulation {
             ),
         };
         self.substrate
+            .entities
             .update_capture_manager(controller_id, |manager| manager.nodes.push(node));
         if let Some(target) = self.substrate.entities.get_mut(target_id) {
             target.seldom.mind_control.controller = Some(controller_id);
@@ -2384,7 +2267,7 @@ impl Simulation {
         registry: Option<&OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
     ) -> bool {
-        let Some(manager) = self.substrate.capture_manager(controller_id) else {
+        let Some(manager) = self.substrate.entities.capture_manager(controller_id) else {
             return false;
         };
         let released: Vec<_> = manager.victims().rev().collect();
@@ -2446,6 +2329,7 @@ impl Simulation {
         };
         if self
             .substrate
+            .entities
             .update_capture_manager(controller_id, |manager| manager.nodes.push(node))
             .is_some()
             && let Some(target) = self.substrate.entities.get_mut(target_id)
@@ -2557,6 +2441,7 @@ impl Simulation {
                     frame_effects,
                 );
                 self.substrate
+                    .entities
                     .update_capture_manager(controller_id, |manager| {
                         if manager
                             .nodes
@@ -2682,6 +2567,7 @@ impl Simulation {
                 victim.seldom.mind_control.controller = None;
             }
             self.substrate
+                .entities
                 .update_capture_manager(controller_id, |manager| {
                     if index < manager.nodes.len() {
                         manager.nodes.remove(index);
@@ -3185,6 +3071,7 @@ pub(crate) fn capture_overload_hit(
         .get(controller_id)
         .map(|entity| entity.position)?;
     let (damage, sound_played, index) = substrate
+        .entities
         .update_capture_manager(controller_id, |manager| {
             // `0x00471A64..0x00471A6C`: this precedes the overload-check
             // countdown's early return, so the pip also expires on quiet visits.
@@ -3278,9 +3165,11 @@ pub(crate) fn capture_overload_aftermath(
         if let Some(sound) = rules.mind_control.overload_sound.as_deref() {
             sounds.emit(SimSoundEvent::voc_at(rules.sound_name(sound), &position));
         }
-        substrate.update_capture_manager(controller_id, |manager| {
-            manager.overload_sound_played = true;
-        });
+        substrate
+            .entities
+            .update_capture_manager(controller_id, |manager| {
+                manager.overload_sound_played = true;
+            });
     }
     // 0x00471B48..0x00471C23: five `DefaultSparkSystem=` systems, each at
     // the controller's Location offset by (second draw, first draw, +100).

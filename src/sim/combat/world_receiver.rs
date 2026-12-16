@@ -2154,6 +2154,7 @@ fn commit_entity(
         if uncloak_after_damage
             && world
                 .substrate
+                .entities
                 .cloak(target_id)
                 .is_some_and(|cloak| matches!(cloak.state(), 1 | 2))
         {

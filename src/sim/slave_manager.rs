@@ -376,6 +376,13 @@ pub struct SlaveManagerStore {
 }
 
 impl SlaveManagerStore {
+    /// Restart only the managers this store owns. Their links are unchanged.
+    pub(crate) fn restart_after_player_load(&mut self, frame: i32) {
+        for manager in self.records.values_mut() {
+            manager.restart_timer_after_load(frame);
+        }
+    }
+
     /// Test-only writer: a fixture that holds the table without a world.
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn install_record_for_test(&mut self, master: u64, manager: SlaveManager) {

@@ -306,6 +306,13 @@ pub struct SpawnManagerStore {
 }
 
 impl SpawnManagerStore {
+    /// Restart only the managers this store owns. Their links are unchanged.
+    pub(crate) fn restart_after_player_load(&mut self, frame: i32) {
+        for manager in self.records.values_mut() {
+            manager.restart_timers_after_load(frame);
+        }
+    }
+
     pub(crate) fn records(&self) -> &BTreeMap<u64, SpawnManagerState> {
         &self.records
     }

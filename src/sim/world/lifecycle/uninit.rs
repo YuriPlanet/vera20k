@@ -1380,10 +1380,8 @@ fn remove_finalized_object(
 ) -> bool {
     match kind {
         Some(ObjectKind::Entity) => {
-            substrate.remove_capture_manager(stable_id);
             substrate.remove_spawn_manager(stable_id);
             substrate.remove_slave_manager(stable_id);
-            substrate.remove_cloak(stable_id);
             substrate.remove_miner(stable_id);
             let entity = substrate.entities.remove(stable_id);
             if entity

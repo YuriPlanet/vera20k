@@ -1457,6 +1457,7 @@ mod tests {
         sim.fog.mark_visible_for_owner(soviet, 40, 30);
         for id in [older, newer] {
             sim.substrate
+                .entities
                 .update_cloak(id, |cloak| cloak.set_state_for_test(0));
         }
 
@@ -1498,6 +1499,7 @@ mod tests {
 
         for id in [older, newer] {
             sim.substrate
+                .entities
                 .update_cloak(id, |cloak| cloak.set_state_for_test(0));
         }
         let removed = resident_callbacks(|| {

@@ -1830,10 +1830,12 @@ impl Simulation {
                 if control == PointerExpiryControl::Uninit
                     && self
                         .substrate
+                        .entities
                         .capture_manager(listener_id)
                         .is_some_and(|manager| manager.victims().any(|victim| victim == expired_id))
                 {
                     self.substrate
+                        .entities
                         .update_capture_manager(listener_id, |manager| {
                             manager.pointer_expired(expired_id);
                         });

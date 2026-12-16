@@ -38,17 +38,23 @@ pub(super) fn restore_object_timers_after_player_load(
     binary_frame: u32,
 ) {
     let frame = binary_frame as i32;
-    for id in substrate.entities.keys_sorted() {
-        // BuildingLoad453ECF calls NoInit43B680 for the independent repair Stage.
-        if let Some(entity) = substrate.entities.get_mut(id) {
-            entity
+    substrate.entities.for_each_entry_mut(
+        |_| true,
+        |entry| {
+            let actor = entry.into_mut();
+            if let Some(cloak) = actor.cloak_mut() {
+                cloak.restart_progress_after_player_load(frame);
+            }
+            actor
                 .mission_leaf
                 .reconstruct_building_repair_progress_after_player_load(frame);
-        }
-        substrate.update_capture_manager(id, |manager| manager.restart_timers_after_load(frame));
-        substrate.update_spawn_manager(id, |manager| manager.restart_timers_after_load(frame));
-        substrate.update_slave_manager(id, |manager| manager.restart_timer_after_load(frame));
-    }
+            if let Some(manager) = actor.capture_manager_mut() {
+                manager.restart_timers_after_load(frame);
+            }
+        },
+    );
+    substrate.spawn_managers.restart_after_player_load(frame);
+    substrate.slave_managers.restart_after_player_load(frame);
 }
 
 /// Saved Ares state (a delivery base override, an attached superweapon,
@@ -500,7 +506,8 @@ impl Simulation {
             self.map.smudge_grid.as_ref(),
         );
         self.substrate.rebuild_building_anim_slot_indices();
-        self.substrate.mirror_manager_caches();
+        #[cfg(debug_assertions)]
+        self.substrate.debug_assert_spawn_managers();
         if !retain_continuation {
             // The kamikaze tracker's Load (`0x0054E7B0`) follows its Clear.
             self.kamikaze.restart_after_load(frame);

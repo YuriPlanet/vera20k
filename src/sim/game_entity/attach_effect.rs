@@ -1300,7 +1300,7 @@ mod receiver {
                     )
                 });
             if let Some((speed, stages)) = speed {
-                substrate.update_cloak(target, |cloak| {
+                substrate.entities.update_cloak(target, |cloak| {
                     cloak.start_uncloaking(session.binary_frame() as i32, speed, stages, true);
                 });
             }

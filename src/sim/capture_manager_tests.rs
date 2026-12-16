@@ -989,7 +989,6 @@ fn native_overload_update_corpus() {
         }
         let location = crate::sim::movement::ground_pose::position_world_coord(&entity.position);
         let location = glam::IVec3::new(location.x, location.y, location.z);
-        sim.substrate.import_capture_manager_cache(mind);
         sim.scenario_rng = SimRng::new(input["seed"].as_u64().unwrap());
         let native_location = ints(
             &input
@@ -1009,9 +1008,11 @@ fn native_overload_update_corpus() {
                 .get("captives_at")
                 .and_then(|changes| changes.get(frame.to_string()))
             {
-                sim.substrate.update_capture_manager(mind, |manager| {
-                    manager.nodes = nodes(count.as_i64().unwrap());
-                });
+                sim.substrate
+                    .entities
+                    .update_capture_manager(mind, |manager| {
+                        manager.nodes = nodes(count.as_i64().unwrap());
+                    });
             }
             let health = sim.substrate.entities.health(mind).unwrap().current();
             let systems: Vec<u64> = sim.particle_systems().iter().map(|(&id, _)| id).collect();
@@ -1316,7 +1317,6 @@ fn native_joined_overload_preserves_constructor_rng_ids_and_rate_words() {
             );
         }
         // Spawn imported the record before the fixture wrote the cache.
-        world.substrate.import_capture_manager_cache(mind);
         world.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(
             row["native_cursor_before"].as_u64().unwrap() as u32,
         ));
@@ -1454,13 +1454,15 @@ fn mind_control_state_round_trips_and_is_hashed() {
         None,
         &mut crate::sim::world::FrameEffects::default()
     ));
-    sim.substrate.update_capture_manager(yuri, |manager| {
-        manager.overload_countdown = 7;
-        manager.overload_sound_played = true;
-        // Declared nonzero persistence input; the real pulse above owns
-        // natural initialization and expiry of this field.
-        manager.overload_pip_countdown = 5;
-    });
+    sim.substrate
+        .entities
+        .update_capture_manager(yuri, |manager| {
+            manager.overload_countdown = 7;
+            manager.overload_sound_played = true;
+            // Declared nonzero persistence input; the real pulse above owns
+            // natural initialization and expiry of this field.
+            manager.overload_pip_countdown = 5;
+        });
 
     let bytes = crate::sim::snapshot::GameSnapshot::save(&sim, 0, 0, "mind_control", 0);
     let mut restored = crate::sim::snapshot::GameSnapshot::load(&bytes)
@@ -2138,7 +2140,11 @@ fn ra2_capture_requires_a_live_capture_manager() {
     let mut sim = sim(53);
     let controller = spawn(&mut sim, &rules, "YURI", "YuriCountry", 10, 10);
     let victim = spawn(&mut sim, &rules, "HTNK", "Russians", 12, 10);
-    sim.substrate.remove_capture_manager(controller);
+    sim.substrate
+        .entities
+        .get_mut(controller)
+        .unwrap()
+        .clear_capture_manager();
 
     assert!(!sim.capture_unit(
         controller,

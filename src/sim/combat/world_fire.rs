@@ -1437,7 +1437,7 @@ fn uncloak_to_fire(
     let binary_frame = session.binary_frame();
     // `UnitClass::Fire_At_Target @ 0x00736DF0` case 9 invokes virtual
     // `StartUncloaking +0x45C @ 0x007036C0` after rechecking CanFireAt.
-    let start = substrate.update_cloak(id, |cloak| {
+    let start = substrate.entities.update_cloak(id, |cloak| {
         cloak.start_uncloaking(
             binary_frame as i32,
             obj.cloaking_speed,

@@ -54,12 +54,8 @@ mod legacy_miner_wire;
 mod legacy_slave_wire;
 mod legacy_spawn_wire;
 
-/// The manager records that still have an entity read/save cache (capture
-/// and cloak) belong to world-owned stores now. A current save omits them and
-/// restores them from `manager_stores`; an old save still carries them, so
-/// the historical codec reads and writes them. The slave manager (#5486), the
-/// miner and the spawn manager (#5485) dropped their caches and use
-/// [`legacy_slave_wire`], [`legacy_miner_wire`] and [`legacy_spawn_wire`].
+/// Current saves group cloaking and mind-control state with the other
+/// manager tables. Historical saves stored them in the entity stream.
 mod legacy_manager_cache {
     use std::marker::PhantomData;
 
@@ -443,12 +439,10 @@ struct Attachments {
     ///
     /// [`PendingEntry`]: crate::sim::docking::building_dock::PendingEntry
     pending_entry: crate::sim::docking::building_dock::PendingEntry,
-    /// Derived read cache for the cloak runtime owned by `sim::cloak_disguise`.
-    /// Persisted in the snapshot envelope's manager tables, never on the entity wire.
+    /// Per-entity cloak, serialized in the snapshot manager block.
     #[serde(skip)]
     cloak: Option<Box<CloakRuntime>>,
-    /// Derived read cache for the reversible mind-control manager.
-    /// `ObjectSubstrate::capture_managers` owns the authoritative record.
+    /// Per-controller mind control, serialized in the same block.
     #[serde(skip)]
     capture_manager: Option<Box<crate::sim::capture_manager::CaptureManagerState>>,
     /// The parasite fields: the class a dog, drone or squid owns, the eater
@@ -2695,8 +2689,7 @@ impl GameEntity {
         self.attachments.as_ref()?.cloak.as_deref()
     }
 
-    /// The cache the owning `CloakStore` mirrors into; cloak state names no
-    /// object, so this does not touch the pointer-expiry note.
+    /// Cloak state contains no object references.
     pub(crate) fn cloak_mut(&mut self) -> Option<&mut CloakRuntime> {
         self.attachments.as_mut()?.cloak.as_deref_mut()
     }
