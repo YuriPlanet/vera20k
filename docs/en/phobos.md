@@ -76,6 +76,8 @@ Online players agree on it through `settings.phobos` and the agreed INI
 - [Custom water wakes](phobos-custom-wake.md)
 - [Voxel debris limits and VoxelAnim water behaviour](phobos-voxel-debris.md)
 - [Ground units scattering under air attack](phobos-firing-force-scatter.md)
+- [Firing animation updates](phobos-firing-anim-update.md) (`[AudioVisual] FiringAnim.Update`, `[WeaponType] Anim.Update`)
+- [Laser Z adjust](phobos-laser-z-adjust.md) (`[AudioVisual] LaserZAdjust`, `[WeaponType] LaserZAdjust`)
 - [Landing animations and crash spin](phobos-fly-landing-and-crash-spin.md)
 - [Jumpjet climb and turning](phobos-jumpjet-climb.md)
 - [Keeping targets while moving](phobos-keep-target-on-move.md)

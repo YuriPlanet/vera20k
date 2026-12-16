@@ -159,6 +159,12 @@ pub struct EntityStore {
     /// VERA-only monotonic counter bumped whenever [`Self::insert_with_hot`]
     /// inserts or replaces an entity. Never saved or hashed.
     insertions: u64,
+    /// VERA-only monotonic counter bumped whenever `cols.airborne` membership
+    /// changes (insertion, removal, or bucket update). Never saved or hashed.
+    airborne_generation: u64,
+    /// VERA-only monotonic counter bumped whenever an entity enters a death
+    /// sequence (`TerminalLifetime::begin`). Never saved or hashed.
+    death_begins: u64,
     /// When true, [`Self::remove`] skips eager compaction so live-pass cached
     /// `EntitySlot` handles are never invalidated mid-pass. Flushed at tick end.
     defer_compaction: bool,
@@ -943,6 +949,8 @@ impl Clone for EntityStore {
             owner_changes: 0,
             removals: 0,
             insertions: 0,
+            airborne_generation: 0,
+            death_begins: 0,
             defer_compaction: false,
             visit_guard_slot: usize::MAX,
             visit_other_written: false,
@@ -1717,6 +1725,8 @@ impl EntityStore {
             owner_changes: 0,
             removals: 0,
             insertions: 0,
+            airborne_generation: 0,
+            death_begins: 0,
             defer_compaction: false,
             visit_guard_slot: usize::MAX,
             visit_other_written: false,
@@ -1742,6 +1752,25 @@ impl EntityStore {
     #[inline]
     pub(crate) const fn insertions(&self) -> u64 {
         self.insertions
+    }
+
+    /// Monotonic counter bumped whenever `cols.airborne` membership changes.
+    #[inline]
+    pub(crate) const fn airborne_generation(&self) -> u64 {
+        self.airborne_generation
+    }
+
+    /// Monotonic counter bumped whenever an entity enters its death sequence.
+    #[inline]
+    pub(crate) const fn death_begins(&self) -> u64 {
+        self.death_begins
+    }
+
+    /// Note that an entity entered its death sequence so Phase 4a invalidates
+    /// cached area-damage snapshots even while a corpse stays in the store.
+    #[inline]
+    pub(crate) fn note_death_begin(&mut self) {
+        self.death_begins = self.death_begins.wrapping_add(1);
     }
 
     /// The empty store a presentation copy of the world holds in place of
@@ -1818,11 +1847,13 @@ impl EntityStore {
             }
             if let Some(entry) = entry {
                 self.cols.airborne.remove(&entry);
+                self.airborne_generation = self.airborne_generation.wrapping_add(1);
             }
         }
         self.list_owned(id, (owner, category));
         if let Some(entry) = airborne_entry(&entity) {
             self.cols.airborne.insert(entry);
+            self.airborne_generation = self.airborne_generation.wrapping_add(1);
         }
         self.cols
             .anim_holders
@@ -1964,6 +1995,7 @@ impl EntityStore {
             self.unlist_owned(stable_id, (entity.owner(), entity.category()));
             if let Some(entry) = airborne_entry(entity) {
                 self.cols.airborne.remove(&entry);
+                self.airborne_generation = self.airborne_generation.wrapping_add(1);
             }
             for anim in entity.held_anims() {
                 self.cols.anim_holders.remove(&(anim, stable_id));
@@ -4760,12 +4792,17 @@ impl EntityStore {
         let Some(entity) = self.cols.entities[idx].as_mut() else {
             return;
         };
-        if let Some(entry) = airborne_entry(entity) {
+        let previous = airborne_entry(entity);
+        let next = bucket.map(|bucket| (bucket, enter_order, stable_id));
+        if let Some(entry) = previous {
             self.cols.airborne.remove(&entry);
         }
         entity.set_air_membership_from_store(bucket, enter_order, AirMembershipAuthority::issue());
-        if let Some(bucket) = bucket {
-            self.cols.airborne.insert((bucket, enter_order, stable_id));
+        if let Some(entry) = next {
+            self.cols.airborne.insert(entry);
+        }
+        if previous != next {
+            self.airborne_generation = self.airborne_generation.wrapping_add(1);
         }
     }
 

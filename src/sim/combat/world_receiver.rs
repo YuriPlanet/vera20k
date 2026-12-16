@@ -4020,7 +4020,12 @@ fn emit_detonation_receivers<'r>(
             .substrate
             .entities
             .get(detonation.source_id)
-            .map(|source| source.owner());
+            .map(|source| source.owner())
+            .or_else(|| {
+                (detonation.projectile_id == 0 && rules.phobos())
+                    .then(|| detonation.payload.source_house())
+                    .flatten()
+            });
         let weapon = detonation
             .payload
             .installed_weapon()

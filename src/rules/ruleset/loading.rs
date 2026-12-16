@@ -72,6 +72,9 @@ impl RuleSet {
         rules.phobos = processed.phobos_inputs().decide(phobos_global, &reads);
         if !rules.phobos {
             rules.phobos_visuals = Default::default();
+            for terrain in rules.terrain_object_types.values_mut() {
+                terrain.minimap_color = None;
+            }
         }
         if rules.phobos
             && !rules

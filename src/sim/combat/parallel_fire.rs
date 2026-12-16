@@ -4706,4 +4706,136 @@ ArmorMultiplier=0.5
             "active Phobos attach effects must exclude the unit even when has_attachments() is false"
         );
     }
+
+    #[test]
+    fn phase3_safe_target_invalidates_when_simple_deployer_promotes_unload_for_magnetron() {
+        let rules_ini = crate::sim::arena_fixture::clear_ground_ini(
+            r#"
+[General]
+[Sides]
+GDI=Americans
+Nod=Russians
+[Countries]
+0=Americans
+1=Russians
+[Americans]
+Side=GDI
+[Russians]
+Side=Nod
+[VehicleTypes]
+0=SCHP
+1=TELE
+[Animations]
+0=SCHPDEP
+[WeaponTypes]
+0=MagBeam
+[Projectiles]
+0=InvisoP
+[Warheads]
+0=MagWH
+[SCHP]
+Strength=300
+Armor=heavy
+Speed=7
+SpeedType=Track
+MovementZone=Normal
+IsSimpleDeployer=yes
+DeployTime=0.5
+DeployToLand=no
+DeployingAnim=SCHPDEP
+Locomotor={4A582741-9839-11D1-B709-00A024DDAFD1}
+[TELE]
+Strength=300
+Armor=heavy
+Speed=5
+SpeedType=Track
+MovementZone=Normal
+Primary=MagBeam
+Locomotor={4A582741-9839-11D1-B709-00A024DDAFD1}
+[MagBeam]
+Damage=1
+ROF=20
+Range=8
+Projectile=InvisoP
+Speed=100
+Warhead=MagWH
+[InvisoP]
+Inviso=yes
+[MagWH]
+IsLocomotor=yes
+Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
+"#,
+        );
+        let art_ini = crate::rules::ini_parser::IniFile::from_str(
+            "[SCHPDEP]\nRate=1\nLoopCount=1\n",
+        );
+        let mut rules = RuleSet::from_ini_with_fixed_art_for_test(&rules_ini, &art_ini)
+            .expect("rules");
+        let mut art = crate::rules::art_data::ArtRegistry::from_ini(&art_ini);
+        art.bind_anim_frame_count_for_test("SCHPDEP", 16);
+        rules.install_art_data(art);
+        let mut sim = rival_arena(&rules, 0xD7_9B);
+        sim.separate_turn_streams(true);
+        sim.resolve_type_handles(&rules);
+        sim.interner.cover_types(&rules);
+
+        // Lower-ID deployer queues Unload (which promotes to MissionType::Unload
+        // = 0x10 and begins simple-deployer animation during its own Phase 3
+        // visit), while higher-ID Magnetron targets it on Attack. Without
+        // snapshotting mission/deploying/locomotor in Phase 3, the deployer was
+        // falsely marked safe-target and triggered the world_fire.rs:556 stale
+        // FireAnswer debug_assert_eq!.
+        let deployer = sim
+            .spawn_object("SCHP", "Russians", 12, 10, 0, &rules)
+            .expect("spawn deployer");
+        let magnetron = sim
+            .spawn_object("TELE", "Americans", 10, 10, 0, &rules)
+            .expect("spawn magnetron");
+        assert!(deployer < magnetron);
+        if let Some((entity, mission)) = sim.substrate.entities.get_mut_with_mission(deployer) {
+            mission.assign_transition(
+                crate::sim::mission::MissionId::from_known(
+                    crate::sim::mission::MissionType::Guard,
+                ),
+                0,
+            );
+            crate::sim::mission::authority::queue_entity_mission_deferred(
+                entity,
+                mission,
+                crate::sim::mission::MissionId::from_known(
+                    crate::sim::mission::MissionType::Unload,
+                ),
+            );
+        }
+        sim.substrate
+            .entities
+            .attack_target_mut_for_test(magnetron)
+            .expect("magnetron target")
+            .set_for_test(Some(crate::sim::combat::TargetKind::Entity(deployer)));
+        if let Some((_, mission)) = sim.substrate.entities.get_mut_with_mission(magnetron) {
+            mission.set_current_for_test(
+                crate::sim::mission::MissionId::from_known(
+                    crate::sim::mission::MissionType::Attack,
+                ),
+                0,
+            );
+        }
+
+        let _ = sim.advance_tick(&[], Some(&rules), None, None, 67);
+        let deployer_entity = sim.substrate.entities.get(deployer).expect("deployer");
+        let promoted = sim
+            .substrate
+            .entities
+            .mission(deployer)
+            .map(|m| m.current())
+            == Some(crate::sim::mission::MissionId::from_known(
+                crate::sim::mission::MissionType::Unload,
+            ))
+            || deployer_entity.unit_deploying()
+            || deployer_entity.is_fully_deployed();
+        assert!(
+            promoted,
+            "deployer must have promoted Unload / started or completed deploy during Phase 3"
+        );
+    }
 }

@@ -239,14 +239,13 @@ pub(super) fn hash_entity_owed(
         entity.seldom.building_entry.hash(hasher);
     }
     let latches = entity.house_tracking_latches();
-    #[cfg(feature = "phobos")]
-    {
+    if entity.seldom.phobos_placement != Default::default() {
         b"phobos-techno-placement-v1".hash(hasher);
         entity.seldom.phobos_placement.hash(hasher);
-        if let Some(shield) = &entity.seldom.shield {
-            b"phobos-shield-v1".hash(hasher);
-            shield.hash(hasher);
-        }
+    }
+    if let Some(shield) = &entity.seldom.shield {
+        b"phobos-shield-v1".hash(hasher);
+        shield.hash(hasher);
     }
     // The Techno's shared animation interval decides a later detonation, so
     // it is live state in every build even when no Phobos feature is compiled.

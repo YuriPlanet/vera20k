@@ -4,7 +4,7 @@ import http from 'node:http';
 import dgram from 'node:dgram';
 import { once } from 'node:events';
 import WebSocket, { WebSocketServer } from 'ws';
-import { createGateway, gatewayOptionsFromEnv, LIMITS, LOBBY_RELAYS_PATH, LOBBY_TRUSTS_MS, publicRelayEndpoint, RELAY_RETIRED_MS } from './server.mjs';
+import { createGateway, gatewayOptionsFromEnv, LIMITS, LOBBY_RELAYS_PATH, LOBBY_TRUSTS_MS, normalizeLobbyPath, publicRelayEndpoint, RELAY_RETIRED_MS } from './server.mjs';
 
 const origin = 'https://game.example';
 const listen = server => new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -387,7 +387,25 @@ test('with the lobby key, the gateway reads the relays the lobby names and forwa
 
   // Browsers cannot send the gateway's read, however they spell its path. The path goes
   // out as written, as fetch would not send it.
-  for (const path of [LOBBY_RELAYS_PATH, '/v1/x/../gateway/relays', '/v1/./gateway/relays', '/v1/gateway/other']) {
+  for (const path of [
+    LOBBY_RELAYS_PATH,
+    '/v1/gateway',
+    '/v1/gateway/',
+    '/v1/gateway?x=1',
+    '/v1/GATEWAY/relays',
+    '/v1/%67ateway/relays',
+    '/v1//gateway/relays',
+    '/v1/gateway%2frelays',
+    '/v1/gateway%2Frelays',
+    '/v1/gateway%5crelays',
+    '/v1/gateway%00/relays',
+    '/v1/x/../gateway/relays',
+    '/v1/x/%2e%2e/gateway/relays',
+    '/v1/./gateway/relays',
+    '/v1/%2e/gateway/relays',
+    '/v1/%ZZ/relays',
+    '/v1/gateway/other',
+  ]) {
     const status = await new Promise((resolve, reject) => {
       const request = http.request(`${base}/`, { path, method: 'POST', headers: { origin, 'content-type': 'application/json' } },
         response => { response.resume(); resolve(response.statusCode); });
@@ -742,4 +760,30 @@ test('heartbeats obey the output cap but not the shared control allowance', { ti
   ticks.at(-1)();
   assert.equal(slowPings.mock.callCount(), 0);
   await slowClosed;
+});
+
+test('normalizeLobbyPath rejects encoded/double-slash gateway bypasses and forwards normalized paths', () => {
+  for (const blocked of [
+    '/v1/gateway',
+    '/v1/gateway/',
+    '/v1/gateway/relays',
+    '/v1/GATEWAY/relays',
+    '/v1/%67ateway/relays',
+    '/v1//gateway/relays',
+    '/v1/gateway%2frelays',
+    '/v1/gateway%5crelays',
+    '/v1/gateway%00/relays',
+    '/v1/x/../gateway/relays',
+    '/v1/x/%2e%2e/gateway/relays',
+    '/v1/%ZZ/rooms',
+    '/v1/rooms\\sub',
+    '/v2/rooms',
+    '/v1/',
+  ]) {
+    assert.equal(normalizeLobbyPath(blocked), null, blocked);
+  }
+  assert.equal(normalizeLobbyPath('/v1/rooms?limit=10'), '/v1/rooms?limit=10');
+  assert.equal(normalizeLobbyPath('/v1/x/../rooms?a=1'), '/v1/rooms?a=1');
+  // Double-encoded %2567 stays double-encoded so upstream never decodes it to `gateway`.
+  assert.equal(normalizeLobbyPath('/v1/%2567ateway/relays'), '/v1/%2567ateway/relays');
 });

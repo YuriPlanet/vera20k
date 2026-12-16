@@ -2,6 +2,7 @@
 //! state, and the owner-relative coordinates and display sort keys derived
 //! from it.
 
+use super::firing_anim::FiringAnimTracking;
 use super::{AnimId, AnimWorldCoord, flaming_guy};
 use crate::sim::bounce::BounceState;
 use crate::sim::intern::InternedId;
@@ -99,6 +100,11 @@ pub struct AnimObject {
     /// load. It survives owner expiry until the Anim's own UnInit broadcast.
     #[serde(skip)]
     pub(super) damage_fire_slot: Option<(u64, u8)>,
+    /// Phobos `AnimExt` firing-anim tracking (`Ext/Anim/Body.h:36-40`): set
+    /// by the `0x006FF42B` muzzle-anim hook when the firing weapon's
+    /// `Anim.Update=` resolves on. Absent unless tracked.
+    #[serde(default)]
+    pub(super) firing_anim: Option<FiringAnimTracking>,
     /// Anim+179: constructor421FB0 clears it; normal AI completion424B31
     /// sets it before UnInit. Building451B40 distinguishes a completed
     /// retraction from an animation removed for another reason.
@@ -217,6 +223,29 @@ impl AnimObject {
     #[cfg(any(test, feature = "test-support"))]
     pub fn world_coord_mut_for_test(&mut self) -> &mut AnimWorldCoord {
         &mut self.world_coord
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn track_firing_anim_for_test(
+        &mut self,
+        weapon: InternedId,
+        weapon_index: i32,
+        burst_index: i32,
+    ) {
+        self.track_firing_anim(weapon, weapon_index, burst_index);
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn firing_anim_state_for_test(&self) -> Option<(InternedId, i32, i32, u16, [i32; 3])> {
+        self.firing_anim.map(|tracking| {
+            (
+                tracking.weapon,
+                tracking.weapon_index,
+                tracking.burst_index,
+                tracking.last_facing,
+                tracking.last_coords,
+            )
+        })
     }
 
     /// LogicClass membership: RegisterObject sets it (`0x0055BAC6`),
@@ -374,6 +403,11 @@ impl AnimObject {
         self.world_coord
     }
 
+    /// Recenter an attached animation onto a replacement object's world coordinate.
+    pub(crate) fn recenter_at(&mut self, coord: AnimWorldCoord) {
+        self.world_coord = coord;
+    }
+
     pub const fn draw_flags(&self) -> u32 {
         self.draw_flags
     }
@@ -517,6 +551,7 @@ impl AnimObject {
             death_unit_turret_facing: None,
             damage_fire_slot: None,
             completed: false,
+            firing_anim: None,
             start_sound_active: false,
             stop_sound_id: None,
             display: AnimDisplayState::default(),
@@ -657,6 +692,11 @@ impl AnimObject {
             b"anim-owner-terrain-v1".hash(hasher);
             terrain.hash(hasher);
         }
+        // Untracked anims add no bytes, preserving earlier streams.
+        if let Some(tracking) = &self.firing_anim {
+            b"anim-firing-anim-v1".hash(hasher);
+            tracking.hash(hasher);
+        }
     }
 }
 
@@ -716,7 +756,9 @@ pub(crate) fn anim_world_coords(
     entities: &crate::sim::entity_store::EntityStore,
     terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
 ) -> AnimWorldCoord {
-    let Some((owner, owner_status)) = anim.owner_entity.and_then(|id| entities.get_with_status(id))
+    let Some((owner, owner_status)) = anim
+        .owner_entity
+        .and_then(|id| entities.get_with_status(id))
     else {
         return anim.world_coord;
     };

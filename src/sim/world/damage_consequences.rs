@@ -533,6 +533,18 @@ pub(crate) fn admit_muzzle_anim(
     let Some(type_name) = event.muzzle_anim else {
         return;
     };
+    // Phobos `0x6FF42B` (`Ext/Anim/Hooks.cpp:724-744`): a weapon with
+    // `Anim=` whose `Anim.Update=` resolves on (`[WeaponType] Anim.Update`,
+    // else `[AudioVisual] FiringAnim.Update`; only under the Phobos switch)
+    // arms firing-anim tracking on the fresh anim. The hook replaces the
+    // `WhatAmI == 6` check at `0x6FF432..0x6FF437`, so the tail's
+    // `SetOwnerObject` (`0x6FF43A`) then runs for a building firer too.
+    let track_firing_anim = interner
+        .weapon_type(event.weapon_id, rules)
+        .is_some_and(|weapon| {
+            !weapon.anim.is_empty()
+                && weapon.anim_update(rules.phobos(), rules.phobos_globals.firing_anim_update)
+        });
     let coord = crate::sim::anim_class::AnimWorldCoord {
         x: event.fire_coord.x,
         y: event.fire_coord.y,
@@ -553,13 +565,13 @@ pub(crate) fn admit_muzzle_anim(
             0
         },
         reverse: false,
-        owner: (!is_building).then_some(event.attacker_id),
+        owner: (!is_building || track_firing_anim).then_some(event.attacker_id),
         ..crate::sim::components::AnimClassSpawnDescriptor::new(
             type_name, rx, ry, sub_x, sub_y, level,
         )
     };
     let constructor = effect_anim_constructor(&*interner, effect_anims, rules, type_name);
-    if let Err(error) = spawn_anim_at_world_with_constructor(
+    match spawn_anim_at_world_with_constructor(
         object_placement_scope_depth,
         substrate,
         interner,
@@ -584,10 +596,23 @@ pub(crate) fn admit_muzzle_anim(
         coord,
         constructor,
     ) {
-        log::debug!(
+        Ok(anim_id) => {
+            if track_firing_anim {
+                // `CurrentBurstIndex` at the hook: Fire_At already stored
+                // this shot's burst remainder (`0x006FF2C5`).
+                let burst_index = substrate
+                    .entities
+                    .get(event.attacker_id)
+                    .map_or(0, |attacker| attacker.seldom.weapon_burst.index());
+                if let Some(anim) = substrate.anims.get_mut(anim_id) {
+                    anim.track_firing_anim(event.weapon_id, event.weapon_index, burst_index);
+                }
+            }
+        }
+        Err(error) => log::debug!(
             "muzzle anim [{}] did not construct: {error}",
             interner.resolve(type_name)
-        );
+        ),
     }
 }
 
@@ -597,9 +622,14 @@ mod muzzle_anim_tests {
     use crate::rules::art_data::ArtRegistry;
     use crate::rules::ini_parser::IniFile;
 
+    use crate::sim::anim_class::{AnimId, AnimWorldCoord};
     use crate::sim::combat::Health;
+    use crate::sim::combat::fire_coord::{FireSource, fire_coordinate};
     use crate::sim::game_entity::GameEntity;
+    use crate::sim::movement::FacingClass;
     use crate::sim::projectile::ProjectileCoord;
+    use crate::sim::touch_log::Touched;
+    use crate::sim::world::FrameEffects;
     use crate::sim::world::display_layers::DisplayLayer;
 
     fn fixture(category: EntityCategory) -> (Simulation, RuleSet, u64) {
@@ -803,5 +833,345 @@ mod muzzle_anim_tests {
             &sim.substrate.anims,
             id
         ));
+    }
+
+    fn admit(sim: &mut Simulation, rules: &RuleSet, event: &SimFireEvent) {
+        admit_muzzle_anim(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &sim.effect_anims,
+            &mut sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
+            &mut sim.map.overlay_grid,
+            &mut sim.map.smudge_grid,
+            &mut sim.dirty_cells,
+            &mut sim.alpha_shapes,
+            rules,
+            event,
+        );
+    }
+
+    /// FiringAnim.Update fixture: a `TANK` (Unit) or `TOWER` (Structure) whose
+    /// `Primary=` and `Secondary=` are `GUNP`; `GUNP`'s `Anim=` names the
+    /// eight direction anims `G0..G7`. `globals` opens the rules (`[General]`,
+    /// `[AudioVisual]`) and `gunp` appends keys to the single `[GUNP]` section.
+    fn firing_anim_fixture(
+        category: EntityCategory,
+        globals: &str,
+        gunp: &str,
+    ) -> (Simulation, RuleSet, u64) {
+        let rules_ini = IniFile::from_str(&format!(
+            "{globals}\
+             [VehicleTypes]\n0=TANK\n[BuildingTypes]\n0=TOWER\n[WeaponTypes]\n0=GUNP\n\
+             [TANK]\nImage=TANKART\nStrength=100\nTurret=no\nPrimary=GUNP\nSecondary=GUNP\n\
+             [TOWER]\nImage=TOWERART\nStrength=100\nPrimary=GUNP\n\
+             [GUNP]\nDamage=10\nROF=20\nRange=20\nProjectile=Shell\nWarhead=WH\n{gunp}\
+             [Shell]\nROT=0\nInviso=no\n\
+             [WH]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n"
+        ));
+        let mut art_text = String::from(
+            "[TANKART]\nPrimaryFireFLH=64,16,100\nSecondaryFireFLH=128,32,200\n\
+             [TOWERART]\nPrimaryFireFLH=48,0,96\n",
+        );
+        for bucket in 0..8 {
+            art_text.push_str(&format!("[G{bucket}]\nRate=900\nScorch=yes\n"));
+        }
+        let art_ini = IniFile::from_str(&art_text);
+        let mut rules =
+            RuleSet::from_ini_with_fixed_art_for_test(&rules_ini, &art_ini).expect("rules");
+        let mut art = ArtRegistry::from_ini(&art_ini);
+        for bucket in 0..8 {
+            art.bind_anim_frame_count_for_test(&format!("G{bucket}"), 6);
+        }
+        rules.install_art_fixture(art);
+
+        let mut sim = Simulation::new();
+        let owner = sim.interner.intern("A");
+        let type_ref = sim
+            .interner
+            .intern(if category == EntityCategory::Structure {
+                "TOWER"
+            } else {
+                "TANK"
+            });
+        let id = sim.substrate.allocate_stable_id();
+        sim.substrate
+            .entities
+            .insert_pair(GameEntity::new_at_frame_zero_for_test(
+                id,
+                10,
+                10,
+                0,
+                0,
+                owner,
+                Health::new(100),
+                type_ref,
+                category,
+                0,
+                5,
+                false,
+            ));
+        (sim, rules, id)
+    }
+
+    fn firing_event(sim: &mut Simulation, firer: u64, category: EntityCategory) -> SimFireEvent {
+        let mut event = shot(&mut sim.interner, firer, category);
+        event.muzzle_anim = Some(sim.interner.intern("G1"));
+        event.weapon_id = sim.interner.intern("GUNP");
+        event
+    }
+
+    fn anim_type_name(sim: &Simulation, id: AnimId) -> &str {
+        sim.interner.resolve(sim.anim(id).unwrap().type_id())
+    }
+
+    /// Phobos `Anim.Update` (`Ext/Anim/Body.cpp:72-105`, hook `0x423B95`,
+    /// attach hook `0x6FF42B`): a tracked muzzle flash switches to the weapon
+    /// `Anim=` entry for the owner's new facing (`GetItemForDirection`'s
+    /// eight-way bucket: 0x4000 is east, index 3) without resetting its
+    /// progress, and returns to the owner's FLH using the `Fire_At` weapon
+    /// index and burst remainder saved at the shot.
+    #[test]
+    fn firing_anim_update_follows_owner_facing_and_muzzle() {
+        let (mut sim, rules, tank) = firing_anim_fixture(
+            EntityCategory::Unit,
+            "[General]\nPhobos=yes\n",
+            "Anim=G0,G1,G2,G3,G4,G5,G6,G7\nAnim.Update=yes\n",
+        );
+        let mut event = firing_event(&mut sim, tank, EntityCategory::Unit);
+        event.weapon_index = 1;
+        sim.substrate
+            .entities
+            .get_mut(tank)
+            .unwrap()
+            .seldom
+            .weapon_burst_mut_for_test()
+            .advance();
+        admit(&mut sim, &rules, &event);
+        let id = *sim.substrate.anims.iter().next().expect("muzzle anim").0;
+        assert_eq!(anim_type_name(&sim, id), "G1");
+        assert_eq!(sim.anim(id).unwrap().owner_entity(), Some(tank));
+
+        let expected = |sim: &Simulation, weapon_index: i32, burst_index: i32| -> AnimWorldCoord {
+            let (owner, row) = sim.substrate.entities.get_with_hot(tank).unwrap();
+            let obj = sim.interner.object_type(owner.type_ref(), &rules).unwrap();
+            let source =
+                FireSource::of_entity(owner, row.body_facing(), row.attack_target().target());
+            let flh = fire_coordinate(
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.terrain_objects,
+                sim.map.resolved_terrain.as_ref(),
+                sim.session.binary_frame(),
+                &rules,
+                &source,
+                obj,
+                weapon_index,
+                burst_index,
+                Default::default(),
+            )
+            .coord;
+            let owner_coords = crate::sim::movement::ground_pose::object_get_coords(
+                owner,
+                false,
+                sim.map.resolved_terrain.as_ref(),
+            );
+            AnimWorldCoord {
+                x: flh.x.wrapping_sub(owner_coords.x),
+                y: flh.y.wrapping_sub(owner_coords.y),
+                z: flh.z.wrapping_sub(owner_coords.z),
+            }
+        };
+        assert_ne!(
+            expected(&sim, 0, 1),
+            expected(&sim, 1, 1),
+            "the secondary FLH differs from the primary FLH"
+        );
+        assert_ne!(
+            expected(&sim, 1, 0),
+            expected(&sim, 1, 1),
+            "the burst remainder mirrors the FLH"
+        );
+
+        // LastCoords starts zeroed, so even the first visit moves the flame
+        // to GetFLH(weapon index, burst remainder) - owner.
+        sim.visit_anim(id, &rules, None, &mut FrameEffects::default())
+            .unwrap();
+        assert_eq!(sim.anim(id).unwrap().world_coord(), expected(&sim, 1, 1));
+        assert_eq!(anim_type_name(&sim, id), "G1", "facing 0 did not change");
+
+        let frame_before = sim.anim(id).unwrap().runtime().current_frame;
+        *sim.substrate
+            .entities
+            .body_facing_mut_for_test(tank)
+            .unwrap() = FacingClass::new(0x4000, 0);
+        sim.visit_anim(id, &rules, None, &mut FrameEffects::default())
+            .unwrap();
+        assert_eq!(anim_type_name(&sim, id), "G3");
+        assert_eq!(sim.anim(id).unwrap().runtime().current_frame, frame_before);
+        assert_eq!(sim.anim(id).unwrap().world_coord(), expected(&sim, 1, 1));
+
+        *sim.substrate
+            .entities
+            .body_facing_mut_for_test(tank)
+            .unwrap() = FacingClass::new(0x8000, 0);
+        sim.visit_anim(id, &rules, None, &mut FrameEffects::default())
+            .unwrap();
+        assert_eq!(anim_type_name(&sim, id), "G5");
+        assert_eq!(sim.anim(id).unwrap().runtime().current_frame, frame_before);
+    }
+
+    /// Phobos `UpdateAsFiringAnim` stores `LastFacing` and swaps the type
+    /// before asking the owner for `GetFLH`. An owner type missing from the
+    /// rules skips only the position: the facing change still switches the
+    /// animation type and records `LastFacing`, so the same facing does not
+    /// run the type update again.
+    #[test]
+    fn firing_anim_update_follows_facing_when_the_owner_type_is_missing() {
+        let (mut sim, rules, tank) = firing_anim_fixture(
+            EntityCategory::Unit,
+            "[General]\nPhobos=yes\n",
+            "Anim=G0,G1,G2,G3,G4,G5,G6,G7\nAnim.Update=yes\n",
+        );
+        let event = firing_event(&mut sim, tank, EntityCategory::Unit);
+        admit(&mut sim, &rules, &event);
+        let id = *sim.substrate.anims.iter().next().expect("muzzle anim").0;
+        let admitted = sim.anim(id).unwrap().world_coord();
+        assert_eq!(anim_type_name(&sim, id), "G1");
+        sim.take_looks();
+
+        sim.substrate
+            .entities
+            .get_mut(tank)
+            .unwrap()
+            .set_type_ref_for_test(sim.interner.intern("GHOST"));
+        *sim.substrate
+            .entities
+            .body_facing_mut_for_test(tank)
+            .unwrap() = FacingClass::new(0x4000, 0);
+        sim.visit_anim(id, &rules, None, &mut FrameEffects::default())
+            .unwrap();
+        assert_eq!(
+            anim_type_name(&sim, id),
+            "G3",
+            "the facing type update does not need the owner's type"
+        );
+        assert_eq!(
+            sim.anim(id).unwrap().world_coord(),
+            admitted,
+            "no GetFLH without an owner type: the position stays as admitted"
+        );
+        assert_ne!(
+            sim.take_looks().anims,
+            Touched::Ids(Vec::new()),
+            "the type change is a new look"
+        );
+
+        // LastFacing is 0x4000 now: the same facing asks for no new type.
+        sim.visit_anim(id, &rules, None, &mut FrameEffects::default())
+            .unwrap();
+        assert_eq!(anim_type_name(&sim, id), "G3");
+        assert_eq!(sim.anim(id).unwrap().world_coord(), admitted);
+        assert!(
+            matches!(sim.take_looks().anims, Touched::Ids(ids) if ids.is_empty()),
+            "LastFacing was stored: no repeated type update at the same facing"
+        );
+    }
+
+    /// `[AudioVisual] FiringAnim.Update=yes` alone arms tracking (the weapon
+    /// inherits it), and a tracked building firer's flash is attached to the
+    /// building: the `0x6FF42B` hook replaces the `WhatAmI == 6` branch that
+    /// kept a building flash unattached. The tracked building flash follows
+    /// the building's facing with `BuildingClass::GetFLH`.
+    #[test]
+    fn firing_anim_update_inherits_global_and_attaches_building_flashes() {
+        let (mut sim, rules, tower) = firing_anim_fixture(
+            EntityCategory::Structure,
+            "[General]\nPhobos=yes\n[AudioVisual]\nFiringAnim.Update=yes\n",
+            "Anim=G0,G1,G2,G3,G4,G5,G6,G7\n",
+        );
+        let event = firing_event(&mut sim, tower, EntityCategory::Structure);
+        admit(&mut sim, &rules, &event);
+        let id = *sim.substrate.anims.iter().next().expect("muzzle anim").0;
+        assert_eq!(
+            sim.anim(id).unwrap().owner_entity(),
+            Some(tower),
+            "a tracked building firer keeps SetOwnerObject"
+        );
+
+        *sim.substrate
+            .entities
+            .body_facing_mut_for_test(tower)
+            .unwrap() = FacingClass::new(0x8000, 0);
+        sim.visit_anim(id, &rules, None, &mut FrameEffects::default())
+            .unwrap();
+        assert_eq!(anim_type_name(&sim, id), "G5");
+        assert_eq!(sim.anim(id).unwrap().owner_entity(), Some(tower));
+    }
+
+    /// Without the switch — Phobos off (`[General] Phobos=no` even with the
+    /// keys written), `[AudioVisual] FiringAnim.Update` unset, or the weapon's
+    /// own `Anim.Update=no` — the flash stays stock: a building's is not
+    /// attached, and an attached unit flash keeps its type and coordinate
+    /// through a facing change.
+    #[test]
+    fn firing_anim_update_stays_off_below_the_switch() {
+        let cases = [
+            (
+                "[General]\nPhobos=no\n[AudioVisual]\nFiringAnim.Update=yes\n",
+                "Anim=G0,G1,G2,G3,G4,G5,G6,G7\nAnim.Update=yes\n",
+            ),
+            ("[General]\nPhobos=yes\n", "Anim=G0,G1,G2,G3,G4,G5,G6,G7\n"),
+            (
+                "[General]\nPhobos=yes\n[AudioVisual]\nFiringAnim.Update=yes\n",
+                "Anim=G0,G1,G2,G3,G4,G5,G6,G7\nAnim.Update=no\n",
+            ),
+        ];
+        for (globals, gunp) in cases {
+            let (mut sim, rules, tank) = firing_anim_fixture(EntityCategory::Unit, globals, gunp);
+            let event = firing_event(&mut sim, tank, EntityCategory::Unit);
+            admit(&mut sim, &rules, &event);
+            let id = *sim.substrate.anims.iter().next().expect("muzzle anim").0;
+            let admitted = sim.anim(id).unwrap().world_coord();
+            let admitted_type = sim.anim(id).unwrap().type_id();
+            *sim.substrate
+                .entities
+                .body_facing_mut_for_test(tank)
+                .unwrap() = FacingClass::new(0x4000, 0);
+            sim.visit_anim(id, &rules, None, &mut FrameEffects::default())
+                .unwrap();
+            assert_eq!(
+                sim.anim(id).unwrap().type_id(),
+                admitted_type,
+                "{globals} {gunp}"
+            );
+            assert_eq!(
+                sim.anim(id).unwrap().world_coord(),
+                admitted,
+                "{globals} {gunp}"
+            );
+
+            let (mut sim, rules, tower) =
+                firing_anim_fixture(EntityCategory::Structure, globals, gunp);
+            let event = firing_event(&mut sim, tower, EntityCategory::Structure);
+            admit(&mut sim, &rules, &event);
+            let id = *sim.substrate.anims.iter().next().expect("muzzle anim").0;
+            assert_eq!(
+                sim.anim(id).unwrap().owner_entity(),
+                None,
+                "stock building flash stays unattached: {globals} {gunp}"
+            );
+        }
     }
 }

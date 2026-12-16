@@ -671,24 +671,32 @@ pub(super) fn extension_ai_acts(
     rules: &RuleSet,
 ) -> bool {
     // Phobos `TechnoExt::OnEarlyUpdate` per-visit hooks (`techno_ai.rs`):
-    // shield tick, passenger deletion, auto-death, and (when enabled)
-    // Phobos attach effects and mind-control range limit.
+    // shield tick, passenger deletion, auto-death, Phobos attach effects, and
+    // (when enabled) mind-control range limit.
     if entity.shield().is_some()
         || object.phobos_passenger_deletion().is_some()
         || object.phobos_auto_death().behavior.is_some()
+        || !entity.phobos_attach_effects().is_empty()
     {
         return true;
     }
     #[cfg(feature = "phobos")]
-    if !entity.phobos_attach_effects().is_empty()
-        || entity.seldom.mind_control.controller.is_some()
-    {
+    if entity.seldom.mind_control.controller.is_some() {
         return true;
     }
     if entity.seldom.ares.bounty_display.has_pending() {
         return true;
     }
     if rules.kratos() && object.kratos_freeze().frozen() {
+        return true;
+    }
+    if rules.phobos()
+        && entity.category() == EntityCategory::Structure
+        && !object.alpha_image.is_empty()
+        && object
+            .no_alpha_image_on_buildup()
+            .unwrap_or(rules.general.no_alpha_image_on_buildup)
+    {
         return true;
     }
     if !rules.ares() {

@@ -842,6 +842,7 @@ fn finish_concrete_death(
             ) {
                 anim.switch_to(sequence.animation());
             }
+            world.substrate.entities.note_death_begin();
         }
         // VERA-only death sequence: native's UnInit would Limbo the object
         // here, whose ReReveal (`0x006F6B16`) takes its sight off the maps.

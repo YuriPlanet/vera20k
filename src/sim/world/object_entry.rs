@@ -2578,6 +2578,14 @@ fn full_foot_entry_inner<'a>(
             slot: blocker_slot,
         } = member
         else {
+            if let CellObjectMemberSlot::Terrain(tid) = member
+                && live
+                    .terrain_objects
+                    .get(tid)
+                    .is_some_and(|terrain| terrain.is_passable())
+            {
+                continue;
+            }
             // A terrain object's map cell is the cell that lists it.
             if victim_cell == Some(p) {
                 return Ok(0);

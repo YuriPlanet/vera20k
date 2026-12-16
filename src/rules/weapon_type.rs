@@ -345,7 +345,7 @@ pub struct WeaponType {
     /// arm (`Ext/Techno/Hooks.Firing.cpp:820-833`, hook `0x6FF0DD`), so the
     /// firer's turret and barrel stay at rest. Only a Phobos game honors it.
     pub phobos_turret_recoil_suppress: bool,
-/// Phobos `WeaponTypeExt::DiskLaser_Radius` (`DiskLaser.Radius=`,
+    /// Phobos `DiskLaser.Radius=` (`Ext/WeaponType/Body.cpp:82`);
     /// `Valueable<double>`, constructor default 240.0): the radius of the
     /// rotating disk-laser ring (`Ext/WeaponType/Hooks.DiskLaserRadius.cpp`,
     /// hook `0x4A757B`).
@@ -378,7 +378,7 @@ pub struct WeaponType {
     /// clamp of a building's positive initial EBolt depth (`Ext/EBolt/Hooks.cpp:189-205`,
     /// hook `0x6FD4E4`).
     pub phobos_ebolt_z_adjust_clamp_initial_depth_for_building: Option<bool>,
-/// Phobos `WeaponTypeExt::AmbientDamage_Warhead` (`AmbientDamage.Warhead=`,
+    /// Phobos `WeaponTypeExt::AmbientDamage_Warhead` (`AmbientDamage.Warhead=`,
     /// `Nullable<WarheadTypeClass*>`, default unset): the warhead ambient
     /// damage uses instead of `Warhead=` (`Ext/Techno/Hooks.WeaponEffects.cpp`,
     /// hooks `0x70CBDA` and `0x75F39D`).
@@ -404,6 +404,14 @@ pub struct WeaponType {
     /// passenger first; `None` inherits
     /// `[General] AircraftWeapon.KickOutPassengers`.
     pub phobos_kick_out_passengers: Option<bool>,
+    /// Phobos `LaserZAdjust=` (`Ext/WeaponType/Body.cpp:130`,
+    /// `Nullable<int>`): leptons added to this weapon's laser ZAdjust;
+    /// `None` inherits `[AudioVisual] LaserZAdjust`.
+    pub phobos_laser_z_adjust: Option<i32>,
+    /// Phobos `Anim.Update=` (`Ext/WeaponType/Body.cpp:218`,
+    /// `Nullable<bool>`): whether this weapon's firing anim follows the
+    /// firer every frame; `None` inherits `[AudioVisual] FiringAnim.Update`.
+    pub phobos_anim_update: Option<bool>,
     /// Kratos `NoMoneyNoTalk` (`WeaponTypeExt::TypeData`): the shot needs this
     /// much available money (`can_fire` in `sim::combat::fire_error`); a
     /// negative value refuses while the house holds more than its magnitude.
@@ -456,6 +464,26 @@ impl WeaponType {
         self.phobos_weapon_targeting
     }
 
+    /// Phobos `LaserZAdjust=`, `[AudioVisual] LaserZAdjust` as its default;
+    /// zero unless Phobos plays.
+    pub fn laser_z_adjust(&self, phobos: bool, global: i32) -> i32 {
+        if phobos {
+            self.phobos_laser_z_adjust.unwrap_or(global)
+        } else {
+            0
+        }
+    }
+
+    /// Phobos `Anim.Update=`, `[AudioVisual] FiringAnim.Update` as its
+    /// default; off unless Phobos plays.
+    pub fn anim_update(&self, phobos: bool, global: bool) -> bool {
+        if phobos {
+            self.phobos_anim_update.unwrap_or(global)
+        } else {
+            false
+        }
+    }
+
     /// Phobos `WeaponTypeExt::SkipWeaponPicking`
     /// (`Ext/WeaponType/Body.cpp:224-237`): `CanTarget`, `CanTargetHouses`,
     /// the health range, `CanTargetVeterancy`, the AttachEffect lists and
@@ -501,7 +529,7 @@ impl WeaponType {
         phobos && self.phobos_turret_recoil_suppress
     }
 
-/// Phobos `DiskLaser.Radius=` (`Ext/WeaponType/Body.cpp:82`); the stock
+    /// Phobos `DiskLaser.Radius=` (`Ext/WeaponType/Body.cpp:82`); the stock
     /// ring radius 240.0 when the switch is off.
     pub fn disk_laser_radius(&self, phobos: bool) -> f64 {
         if phobos {
@@ -788,7 +816,7 @@ impl WeaponType {
                         None,
                     )
                 }),
-phobos_ambient_damage_warhead: crate::rules::phobos_switch::phobos_read(|| {
+            phobos_ambient_damage_warhead: crate::rules::phobos_switch::phobos_read(|| {
                 section.read_phobos_nullable_with("AmbientDamage.Warhead", None, |raw| {
                     Some(raw.to_owned())
                 })
@@ -806,6 +834,12 @@ phobos_ambient_damage_warhead: crate::rules::phobos_switch::phobos_read(|| {
             }),
             phobos_kick_out_passengers: crate::rules::phobos_switch::phobos_read(|| {
                 section.read_phobos_nullable_bool("KickOutPassengers", None)
+            }),
+            phobos_laser_z_adjust: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_int("LaserZAdjust", None)
+            }),
+            phobos_anim_update: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_bool("Anim.Update", None)
             }),
 
             // The constructor's nulls and empty list (`0x00771C70`); the

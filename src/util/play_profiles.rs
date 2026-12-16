@@ -3184,19 +3184,34 @@ pub fn save_profile(settings_dir: &Path, profile: &PlayProfile) -> io::Result<Pa
             if slugify_id(stem) != canonical {
                 continue;
             }
-            // On case-insensitive filesystems (macOS/Windows), filenames differing
-            // only in ASCII case refer to the canonical file we just wrote.
-            let same_file = if cfg!(any(target_os = "macos", target_os = "windows")) {
-                file_name.eq_ignore_ascii_case(&canonical_name)
-            } else {
-                file_name == canonical_name
-            };
+            // On case-insensitive filesystems (macOS/Windows/Horizon), filenames
+            // differing only in ASCII case refer to the canonical file we just wrote.
+            let same_file = is_same_profile_file_name(
+                file_name,
+                &canonical_name,
+                cfg!(any(
+                    target_os = "macos",
+                    target_os = "windows",
+                    target_os = "horizon"
+                )),
+            );
             if !same_file {
                 let _ = crate::util::file_system::remove_file(&entry_path);
             }
         }
     }
     Ok(path)
+}
+
+/// Whether `file_name` refers to `canonical_name` on the active filesystem.
+/// On case-insensitive volumes (macOS, Windows, Horizon FAT32/exFAT `sdmc:/`),
+/// names differing only in ASCII case alias the canonical file we just wrote.
+fn is_same_profile_file_name(file_name: &str, canonical_name: &str, case_insensitive: bool) -> bool {
+    if case_insensitive {
+        file_name.eq_ignore_ascii_case(canonical_name)
+    } else {
+        file_name == canonical_name
+    }
 }
 
 /// Delete a saved custom profile file (including any non-canonical filename
@@ -4047,5 +4062,21 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&settings_dir);
         let _ = std::fs::remove_dir_all(&mod_dir);
+    }
+
+    #[test]
+    fn case_insensitive_profile_cleanup_preserves_ascii_case_aliases() {
+        let canonical = format!("myprofile{FILE_EXTENSION}");
+        let mixed_case = format!("MyProfile{FILE_EXTENSION}");
+        let spaced = format!("My Profile{FILE_EXTENSION}");
+
+        // On case-insensitive volumes (macOS, Windows, Horizon SD storage), an
+        // ASCII case alias points to the file we just wrote and must not be deleted.
+        assert!(is_same_profile_file_name(&mixed_case, &canonical, true));
+        assert!(!is_same_profile_file_name(&spaced, &canonical, true));
+
+        // On case-sensitive volumes (Linux), mixed-case duplicates are distinct files.
+        assert!(!is_same_profile_file_name(&mixed_case, &canonical, false));
+        assert!(is_same_profile_file_name(&canonical, &canonical, false));
     }
 }

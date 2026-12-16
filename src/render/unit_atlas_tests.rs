@@ -900,3 +900,30 @@ fn ground_vehicles_get_shadow_models_without_jumpjet_locomotor_warheads() {
         assert!(shadow.ground, "{id} should mark ground shadow support");
     }
 }
+
+#[test]
+fn phobos_vxl_shadow_art_keys_resolve_via_object_image() {
+    let rules_ini = IniFile::from_str(
+        "[General]\nPhobos=yes\n\
+         [AudioVisual]\nDrawTurretShadow=no\n\
+         [VehicleTypes]\n0=MTNK\n\
+         [MTNK]\nImage=GTNK\nStrength=300\nTurret=yes\n\
+         Locomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\n",
+    );
+    let art_ini = IniFile::from_str(
+        "[GTNK]\nVoxel=yes\nTurretShadow=yes\nShadowIndices=1,2\nShadowIndices.Frame=3,4\n",
+    );
+    let mut rules = RuleSet::from_ini_with_fixed_art_for_test(&rules_ini, &art_ini).unwrap();
+    rules.install_art_data(crate::rules::art_data::ArtRegistry::from_ini(&art_ini));
+    assert!(rules.phobos());
+    assert!(
+        rules.phobos_turret_shadow("MTNK"),
+        "phobos_turret_shadow must look up [GTNK] via MTNK's Image=GTNK"
+    );
+    let shadow = ShadowModel::for_type(&rules, "MTNK").expect("MTNK shadow model");
+    assert_eq!(shadow.section_count, 2);
+    assert_eq!(shadow.sections[0].index, 1);
+    assert_eq!(shadow.sections[0].frame, Some(3));
+    assert_eq!(shadow.sections[1].index, 2);
+    assert_eq!(shadow.sections[1].frame, Some(4));
+}

@@ -193,7 +193,10 @@
 //! `Gas.MaxDriftSpeed`), the weapon firing-sequence, charge-turret and
 //! passenger keys (a WeaponType's `FireOnce.ResetSequence`,
 //! `ChargeTurret.Delays` and `KickOutPassengers`, plus `[General]`
-//! `AircraftWeapon.KickOutPassengers`), and the warhead combat-light rules
+//! `AircraftWeapon.KickOutPassengers`), the firing-anim update
+//! (`[AudioVisual] FiringAnim.Update` and a WeaponType's `Anim.Update`),
+//! the laser Z adjust (`[AudioVisual] LaserZAdjust` and a WeaponType's
+//! `LaserZAdjust`), and the warhead combat-light rules
 //! (`[AudioVisual] CombatLightDetailLevel`/`CombatLightDetailLevel.CheckColored`
 //! and a WarheadType's `CombatLightDetailLevel`,
 //! `CombatLightDetailLevel.CheckColored`, `CombatLightChance` and `CLIsBlack`).

@@ -48,7 +48,7 @@ KickOutPassengers=                     ; boolean, default inherited from [Genera
 
 By default an aircraft with a passenger drops it (`Drop_Payload @ 0x00415C60`) instead of firing. With `KickOutPassengers=no` (or the global key set to `no` when the weapon does not override it), `AircraftClass::Fire_At` (`0x00415EE0`) skips the `0x00415EEE` passenger branch and runs `TechnoClass::FireAt` normally.
 
-Phobos' `AircraftClass_Fire_KickOutPassengers` (`Ext/Aircraft/Hooks.cpp:455`, hook `0x00415EEE`, resuming at `0x00415F08`) fetches the weapon at Fire_At's `SelectWeapon(Target)` index. VERA20K resolves the same index through the live strike selection and reads the weapon's value; a missing weapon, a non-Phobos game, or an unset global/default keeps the stock drop. `<none>` clears a weapon override so it inherits `[General] AircraftWeapon.KickOutPassengers` again.
+Phobos' `AircraftClass_Fire_KickOutPassengers` (`Ext/Aircraft/Hooks.cpp:455`, hook `0x00415EEE`, resuming at `0x00415F08`) fetches the weapon at Fire_At's `SelectWeapon(Target)` index. VERA20K selects the shot's weapon once and hands that same weapon index to Fire_At's passenger check, which reads that weapon's value; a missing weapon or selection, a non-Phobos game, or an unset global/default keeps the stock drop. `<none>` clears a weapon override so it inherits `[General] AircraftWeapon.KickOutPassengers` again.
 
 ## Multiplayer
 

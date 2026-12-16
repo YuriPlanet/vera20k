@@ -1407,7 +1407,11 @@ impl UiTree {
     /// (RFC 0001 0.3.0, `client_send_order`'s input orders): a `Click` on
     /// one of its nodes (for the mod also the engine's and its
     /// `veraui.ini` parts), or a `MapClick` while it captures map clicks.
+    /// Player co-pilots (`Source::Player`) never receive input-order exemptions.
     pub(crate) fn module_input(&self, source: Source, event: &ClientEvent) -> bool {
+        if source == Source::Player {
+            return false;
+        }
         match event.kind {
             client_event::CLICK => {
                 let serial = (event.reference & PAYLOAD) as u64;
@@ -1417,7 +1421,7 @@ impl UiTree {
                     .is_some_and(|record| match source {
                         Source::Mod => matches!(record.owner, Owner::Mod | Owner::Engine),
                         Source::Map => record.owner == Owner::Map,
-                        Source::Player => record.owner == Owner::Player,
+                        Source::Player => false,
                     })
             }
             client_event::MAP_CLICK => self.capture[source as usize],

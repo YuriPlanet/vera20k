@@ -28,6 +28,42 @@ export const LIMITS = Object.freeze({
 const FORWARDED_HEADERS = Object.freeze(['authorization', 'content-type', 'vera-version',
   'vera-build', 'vera-quick-match', 'vera-host-handover', 'vera-watch-ai', 'vera-all-games', 'vera-password-watch', 'vera-language', 'vera-changes']);
 
+// Normalize a browser request path before matching and forwarding it upstream:
+// reject malformed %-escapes, encoded separators/NUL, backslashes, and empty
+// segments (`//`), resolve dot segments after percent-decoding, block every
+// `/v1/gateway` route, and re-encode each segment so upstream routers see the
+// exact normalized path we checked.
+export function normalizeLobbyPath(requestPath) {
+  if (typeof requestPath !== 'string' || !requestPath.startsWith('/v1/')) return null;
+  const rawPath = requestPath.split(/[?#]/, 1)[0];
+  if (rawPath.includes('//') || rawPath.includes('\\') || /%(?:2f|5c|00)/i.test(rawPath)) {
+    return null;
+  }
+  let parsed;
+  try { parsed = new URL(requestPath, 'http://gateway'); } catch { return null; }
+  if (parsed.origin !== 'http://gateway') return null;
+  let decoded;
+  try { decoded = decodeURIComponent(parsed.pathname); } catch { return null; }
+  if (decoded.includes('//') || decoded.includes('\\') || decoded.includes('\0')) {
+    return null;
+  }
+  const trailingSlash = decoded.endsWith('/');
+  const segments = [];
+  for (const part of decoded.split('/').slice(1)) {
+    if (part === '' || part === '.') continue;
+    if (part === '..') {
+      if (segments.length === 0) return null;
+      segments.pop();
+    } else {
+      segments.push(part);
+    }
+  }
+  if (segments[0] !== 'v1' || segments.length < 2) return null;
+  if (segments[1].toLowerCase() === 'gateway') return null;
+  const normalized = '/' + segments.map(encodeURIComponent).join('/') + (trailingSlash ? '/' : '');
+  return normalized + parsed.search;
+}
+
 function originUrl(value, allowLocalHttp = false) {
   const url = new URL(value);
   const local = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
@@ -303,11 +339,9 @@ export function createGateway({
       res.setHeader('Vary', 'Origin');
     }
     const requestPath = req.url ?? '';
-    if (!requestPath.startsWith('/v1/')) { res.writeHead(404).end(); return; }
     // The gateway's own read of the relays is no player's, as the lobby reads its path.
-    let lobbyPath = null;
-    try { lobbyPath = new URL(requestPath, 'http://gateway').pathname; } catch { /* refused below */ }
-    if (!lobbyPath?.startsWith('/v1/') || lobbyPath.startsWith('/v1/gateway/')) { res.writeHead(404).end(); return; }
+    const forwardPath = normalizeLobbyPath(requestPath);
+    if (forwardPath === null) { res.writeHead(404).end(); return; }
     if (req.method === 'OPTIONS') {
       const headers = (req.headers['access-control-request-headers'] ?? '')
         .split(',').map(header => header.trim().toLowerCase()).filter(Boolean);
@@ -377,11 +411,11 @@ export function createGateway({
         headers['vera-client-address'] = address;
       }
       const client = upstream.protocol === 'https:' ? https : http;
-      // Fixed authority; the request contributes only the existing /v1/ path.
+      // Fixed authority; the request contributes only the validated, normalized /v1/ path.
       // Node's request API does not follow redirects or rewrite JSON bodies.
       outgoing = client.request({
         protocol: upstream.protocol, hostname: upstream.hostname.replace(/^\[|\]$/g, ''),
-        port: upstream.port, path: requestPath, method: req.method, headers,
+        port: upstream.port, path: forwardPath, method: req.method, headers,
       }, response => {
         if (ended) { response.destroy(); return; }
         incoming = response;
