@@ -4,7 +4,16 @@ import { installCustomSelects } from '../features/customSelect';
 import { STOCK_ROOM_MODES } from '../state/catalog';
 import { roomStartOwners } from '../features/teamTools';
 import { setActiveRoomGameMode } from '../ui/rosterAndLobbyFormat';
-import { detectRoomEdition, getAvailableOnlineModesForEdition, isSafeBareLogicalMapName, normalizeUpgradeCrateLimit, resolveOnlineGameModeForEdition } from '../features/onlineCompat';
+import {
+  buildLaunchAiControllerFields,
+  detectRoomEdition,
+  extractAiSeatMetadataBySlot,
+  extractPreservedHostRules,
+  getAvailableOnlineModesForEdition,
+  isSafeBareLogicalMapName,
+  normalizeUpgradeCrateLimit,
+  resolveOnlineGameModeForEdition,
+} from '../features/onlineCompat';
 import {
   assertNoDuplicateIds, flushAsync, mocks, mountFreshDom, resetLauncherState, sampleProbe,
   type LauncherTestApp,
@@ -2870,5 +2879,371 @@ describe('Online Room Studio & protocol parity', () => {
       null,
       'topsecret'
     );
+  });
+
+  it('preserves unmodeled host_rules, auto_ready, and re-indexed AI/bot seats across host handover and subsequent edits', async () => {
+    mocks.isTauriRuntime.mockReturnValue(true);
+    app.state.online.connected = true;
+    app.state.online.nickname = 'LauncherGuest';
+    app.state.user.name = 'LauncherGuest';
+    const mapSha = 'c'.repeat(64);
+    const botSha = 'a'.repeat(64);
+    Object.assign(app.state.engine, {
+      veraBin: '/bin/vera20k',
+      ra2Dir: '/games/ra2',
+      liveProbeJson: sampleProbe(),
+    });
+    const cachedProbe = {
+      mapFileName: 'HECK.MAP',
+      displayName: 'Heck Freezes Over',
+      maxStartWaypoints: 8,
+      byteLength: 4096,
+      mapDigest: 'digest-heck',
+      sourceSha256: mapSha,
+      effectiveDigest: mapSha,
+      version: '0.5.0:abc',
+      rulesDigest: 'r'.repeat(64),
+      officialRulesVersion: '0.5.0',
+      officialRulesDigest: 'o'.repeat(64),
+    };
+    mocks.probeRoomMap.mockResolvedValue(cachedProbe);
+
+    // 1. Join an in-game host's room and receive its full host_options.
+    app.applyLobbyEvents({
+      cursor: 7001,
+      events: [
+        {
+          sequence: 7001,
+          kind: 'joined',
+          payload: {
+            channel: { id: 'c-handover', name: "OldHost's_game", kind: 41, max_users: 8, tournament: 0, game_flags: 0 },
+            members: [
+              { player_id: 'p-old', name: 'OldHost', flags: 1 },
+              { player_id: 'p-me', name: 'LauncherGuest', flags: 0 },
+            ],
+          },
+        },
+      ],
+    });
+    const inGameHostOptions: Record<string, unknown> = {
+      auto_ready: false,
+      cooperative_difficulty: 2,
+      seed: 778899,
+      observer_row: 29,
+      watching: 'live',
+      vacancies: [
+        'closed', 'closed', 'closed', 'closed', 'closed',
+        'open', 'open', 'open',
+        ...Array(21).fill('closed'),
+        'observer',
+      ],
+      map_metadata: {
+        official: true,
+        display_name: 'Heck Freezes Over',
+        digest: 'digest-heck',
+        source_sha256: mapSha,
+        effective_digest: mapSha,
+        byte_length: 4096,
+        player_capacity: 8,
+      },
+      launch: {
+        mode: { id: 1, class: 'Battle', override_file: 'MPBattleMD.ini' },
+        selected_map_file: 'HECK.MAP',
+        local_player_index: 0,
+        ai_player_count: 3,
+        humans: [
+          {
+            name: 'OldHost',
+            raw_slot_index: 0,
+            role: { Player: { group: 0 } },
+            slot: { color_index: 0, color_random: false, country: 0, country_random: false, start_position: 'Auto', team: { Team: 0 } },
+          },
+          {
+            name: 'LauncherGuest',
+            raw_slot_index: 1,
+            role: { Player: { group: 0 } },
+            slot: { color_index: 1, color_random: false, country: 1, country_random: false, start_position: 'Auto', team: { Team: 0 } },
+          },
+        ],
+        opponents: [
+          { raw_slot_index: 2, difficulty: 'Vera', country: 2, country_random: false, color_index: 2, color_random: false, start_position: 'Auto', team: { Team: 1 } },
+          { raw_slot_index: 3, difficulty: 'Hard', country: 3, country_random: false, color_index: 3, color_random: false, start_position: 'Auto', team: { Team: 1 } },
+          { raw_slot_index: 5, difficulty: 'Normal', country: 4, country_random: false, color_index: 4, color_random: false, start_position: 'Auto', team: { Team: 1 } },
+        ],
+        bot_seats: [
+          { raw_slot_index: 2, file: 'alpha.wasm', sha256: botSha },
+          // Conflicting bot on a mod_ai seat must be ignored to keep SkirmishLaunchSession valid.
+          { raw_slot_index: 5, file: 'conflict.wasm', sha256: 'b'.repeat(64) },
+        ],
+        original_ai_slots: [3],
+        previous_vera_slots: [3],
+        mod_ai_slots: [5],
+        options: {
+          starting_credits: 10000,
+          unit_count: 10,
+          tech_level: 10,
+          game_speed: 6,
+          default_ai_difficulty: 0,
+          short_game: true,
+          bases: true,
+          bridges_destroyable: true,
+          super_weapons: false,
+          build_off_ally: true,
+          crates: false,
+          mcv_redeploy: true,
+          fog_of_war: false,
+          shroud: false,
+          tiberium_grows: false,
+          multi_engineer: false,
+          harvester_truce: false,
+          ally_change_allowed: true,
+          teams: 2,
+          host_rules: {
+            terrain_deformation: true,
+            superweapon_limit: 5,
+            building_production_queue: true,
+            unit_rebalance: true,
+            fix_original_bugs: true,
+            retail_pathfinding: true,
+            automation_allowed: true,
+            wasm_budget: 250000,
+            personal_rules: 'cmV0aXJlZA==',
+          },
+        },
+      },
+    };
+    app.applyLobbyEvents({
+      cursor: 7002,
+      events: [{ sequence: 7002, kind: 'options', payload: { revision: 4, options: inGameHostOptions } }],
+    });
+    await flushAsync();
+    mocks.sendLobbyCommand.mockClear();
+
+    // 2. Host handover batch (`host_changed` followed by `member_left` for OldHost) publishes ONCE
+    // with OldHost removed, unmodeled host_rules/auto_ready preserved, and AI slots compacted to 1..3.
+    app.applyLobbyEvents({
+      cursor: 7003,
+      events: [
+        {
+          sequence: 7003,
+          kind: 'host_changed',
+          payload: { member: { name: 'LauncherGuest' }, channel: { name: "LauncherGuest's_game" } },
+        },
+        {
+          sequence: 7004,
+          kind: 'member_left',
+          payload: { name: 'OldHost' },
+        },
+      ],
+    });
+    await flushAsync();
+
+    const optionPayloads = (): Record<string, unknown>[] =>
+      (mocks.sendLobbyCommand.mock.calls as unknown[][])
+        .filter((call) => call[0] === 'options')
+        .map((call) => (call[1] as { options: Record<string, unknown> }).options);
+
+    const optionCallsAfterHandover = optionPayloads();
+    expect(optionCallsAfterHandover).toHaveLength(1);
+    const published1 = optionCallsAfterHandover[0];
+    expect(published1.auto_ready).toBe(false);
+    expect(published1.cooperative_difficulty).toBe(2);
+    expect(published1.seed).toBe(778899);
+    const launch1 = published1.launch as Record<string, unknown>;
+    expect((launch1.humans as { name: string }[]).map((h) => h.name)).toEqual(['LauncherGuest']);
+    expect((launch1.opponents as { raw_slot_index: number }[]).map((o) => o.raw_slot_index)).toEqual([1, 2, 3]);
+    expect(launch1.bot_seats).toEqual([{ raw_slot_index: 1, file: 'alpha.wasm', sha256: botSha }]);
+    expect(launch1.original_ai_slots).toEqual([2]);
+    expect(launch1.previous_vera_slots).toEqual([2]);
+    expect(launch1.mod_ai_slots).toEqual([3]);
+    const opts1 = launch1.options as Record<string, unknown>;
+    expect(opts1.shroud).toBe(false);
+    expect(opts1.tiberium_grows).toBe(false);
+    expect(opts1.default_ai_difficulty).toBe(0);
+    expect(opts1.host_rules).toEqual({
+      terrain_deformation: true,
+      superweapon_limit: 5,
+      building_production_queue: true,
+      unit_rebalance: true,
+      fix_original_bugs: true,
+      retail_pathfinding: true,
+      automation_allowed: true,
+      wasm_budget: 250000,
+    });
+
+    // 3. Another human joins -> AI seats shift to 2..4 and bot/controller metadata shifts in lockstep.
+    mocks.sendLobbyCommand.mockClear();
+    app.applyLobbyEvents({
+      cursor: 7005,
+      events: [
+        {
+          sequence: 7005,
+          kind: 'member_joined',
+          payload: { member: { player_id: 'p-new', name: 'NewGuest', flags: 0 } },
+        },
+      ],
+    });
+    await flushAsync();
+    const published2 = optionPayloads()[0];
+    const launch2 = published2.launch as Record<string, unknown>;
+    expect((launch2.opponents as { raw_slot_index: number }[]).map((o) => o.raw_slot_index)).toEqual([2, 3, 4]);
+    expect(launch2.bot_seats).toEqual([{ raw_slot_index: 2, file: 'alpha.wasm', sha256: botSha }]);
+    expect(launch2.original_ai_slots).toEqual([3]);
+    expect(launch2.previous_vera_slots).toEqual([3]);
+    expect(launch2.mod_ai_slots).toEqual([4]);
+    expect(published2.auto_ready).toBe(false);
+
+    // 4. Explicitly changing AI #0's difficulty clears its preserved bot assignment while keeping others.
+    app.renderAll();
+    const firstAiSeat = app.state.activeRoom.seats.find((s) => s.isAi)!;
+    const diffSel = document.querySelector<HTMLSelectElement>(`select[data-room-ai-diff="${firstAiSeat.id}"]`)!;
+    expect(diffSel).not.toBeNull();
+    mocks.sendLobbyCommand.mockClear();
+    diffSel.value = '0';
+    diffSel.dispatchEvent(new Event('change', { bubbles: true }));
+    await flushAsync();
+    const published3 = optionPayloads()[0];
+    const launch3 = published3.launch as Record<string, unknown>;
+    expect(launch3.bot_seats).toBeUndefined();
+    expect(launch3.original_ai_slots).toEqual([3]);
+    expect(launch3.mod_ai_slots).toEqual([4]);
+
+    // 5. Turning off a launcher-managed rule keeps unmodeled host_rules intact.
+    app.state.activeRoom.options.terrainDeformation = false;
+    const builtAfterToggle = app.buildHostOptionsPayload() as {
+      launch: { options: { host_rules: Record<string, unknown> } };
+    };
+    expect(builtAfterToggle.launch.options.host_rules).toEqual({
+      superweapon_limit: 5,
+      building_production_queue: true,
+      unit_rebalance: true,
+      fix_original_bugs: true,
+      retail_pathfinding: true,
+      automation_allowed: true,
+      wasm_budget: 250000,
+    });
+
+    // 6. Rematch (`room_reopened`) keeps preserved host_rules, auto_ready, and remaining AI metadata.
+    mocks.sendLobbyCommand.mockClear();
+    app.applyLobbyEvents({
+      cursor: 7006,
+      events: [
+        {
+          sequence: 7006,
+          kind: 'room_reopened',
+          payload: {
+            channel: { id: 'c-handover', name: "LauncherGuest's_game", kind: 41, max_users: 8, tournament: 0, game_flags: 0 },
+            members: [
+              { player_id: 'p-me', name: 'LauncherGuest', flags: 1 },
+              { player_id: 'p-new', name: 'NewGuest', flags: 0 },
+            ],
+          },
+        },
+      ],
+    });
+    await flushAsync();
+    const publishedReopen = optionPayloads()[0];
+    expect(publishedReopen.auto_ready).toBe(false);
+    expect((publishedReopen.launch as Record<string, unknown>).original_ai_slots).toEqual([3]);
+    expect((publishedReopen.launch as Record<string, unknown>).mod_ai_slots).toEqual([4]);
+    expect(((publishedReopen.launch as Record<string, unknown>).options as Record<string, unknown>).host_rules).toMatchObject({
+      unit_rebalance: true,
+      automation_allowed: true,
+      wasm_budget: 250000,
+    });
+
+    // 7. Quick Match and brand-new rooms never inherit prior room's host_rules, auto_ready, or AI metadata.
+    app.state.online.room.isQuickMatch = true;
+    const qmBuilt = app.buildHostOptionsPayload() as {
+      auto_ready?: boolean;
+      launch: { options: { host_rules?: Record<string, unknown> } };
+    };
+    expect(qmBuilt.auto_ready).toBeUndefined();
+    expect(qmBuilt.launch.options.host_rules).toBeUndefined();
+
+    app.state.online.room.isQuickMatch = false;
+    mocks.sendLobbyCommand.mockClear();
+    app.applyLobbyEvents({
+      cursor: 7007,
+      events: [
+        {
+          sequence: 7007,
+          kind: 'created',
+          payload: {
+            channel: { id: 'c-fresh', name: 'Fresh Room', kind: 41, max_users: 4, tournament: 0, game_flags: 0 },
+            members: [{ player_id: 'p-me', name: 'LauncherGuest', flags: 1 }],
+          },
+        },
+      ],
+    });
+    await flushAsync();
+    const publishedFresh = optionPayloads()[0];
+    expect(publishedFresh.auto_ready).toBeUndefined();
+    const freshLaunch = publishedFresh.launch as Record<string, unknown>;
+    expect(freshLaunch.bot_seats).toBeUndefined();
+    expect(freshLaunch.original_ai_slots).toBeUndefined();
+    expect(freshLaunch.mod_ai_slots).toBeUndefined();
+    const freshHostRules = (
+      (freshLaunch.options as Record<string, unknown>).host_rules || {}
+    ) as Record<string, unknown>;
+    expect(freshHostRules.unit_rebalance).toBeUndefined();
+    expect(freshHostRules.fix_original_bugs).toBeUndefined();
+    expect(freshHostRules.retail_pathfinding).toBeUndefined();
+    expect(freshHostRules.automation_allowed).toBeUndefined();
+    expect(freshHostRules.wasm_budget).toBeUndefined();
+  });
+
+  it('validates preserved host_rules and AI/bot seat metadata helpers strictly', () => {
+    expect(
+      extractPreservedHostRules({
+        terrain_deformation: true,
+        superweapon_limit: 4,
+        building_production_queue: true,
+        unit_rebalance: true,
+        fix_original_bugs: false,
+        retail_pathfinding: true,
+        automation_allowed: true,
+        wasm_budget: 123456,
+        personal_rules: 'c2hvdWxkLW5vdC1jb3B5',
+      })
+    ).toEqual({
+      unit_rebalance: true,
+      retail_pathfinding: true,
+      automation_allowed: true,
+      wasm_budget: 123456,
+    });
+    expect(extractPreservedHostRules({ wasm_budget: 0, unit_rebalance: false })).toEqual({});
+    expect(extractPreservedHostRules({ wasm_budget: -1 })).toEqual({});
+
+    const validSha = 'f'.repeat(64);
+    const extracted = extractAiSeatMetadataBySlot({
+      mod_ai_slots: [2],
+      legacy_commander_slots: [4],
+      bot_seats: [
+        { raw_slot_index: 2, file: 'blocked-by-mod-ai.wasm', sha256: validSha },
+        { raw_slot_index: 3, file: '../escape.wasm', sha256: validSha },
+        { raw_slot_index: 3, file: 'bad-digest.wasm', sha256: 'F'.repeat(64) },
+        { raw_slot_index: 3, file: 'good_bot-1.wasm', sha256: validSha },
+      ],
+    });
+    expect(extracted.get(2)).toEqual({ modAi: true });
+    expect(extracted.get(3)).toEqual({ botSeat: { file: 'good_bot-1.wasm', sha256: validSha } });
+    expect(extracted.get(4)).toEqual({ legacyCommander: true });
+
+    expect(
+      buildLaunchAiControllerFields(
+        [
+          { aiMetadata: extracted.get(3) },
+          { aiMetadata: undefined },
+          { aiMetadata: extracted.get(2) },
+          { aiMetadata: extracted.get(4) },
+        ],
+        1
+      )
+    ).toEqual({
+      mod_ai_slots: [3],
+      legacy_commander_slots: [4],
+      bot_seats: [{ raw_slot_index: 1, file: 'good_bot-1.wasm', sha256: validSha }],
+    });
   });
 });

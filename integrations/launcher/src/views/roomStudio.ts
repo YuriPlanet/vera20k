@@ -1050,6 +1050,7 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
           const v = Number(sel.value);
           s.aiDifficulty = wireNameToAiDifficulty(v);
           s.os = aiDifficultyToOs(s.aiDifficulty);
+          delete s.aiMetadata;
           state.activeRoom.revision++;
           ctx.renderAll();
           syncAfterRoomEdit(false);
