@@ -448,6 +448,37 @@ describe('Skirmish, RMG, Maps, Mods, Replays & Drag-and-Drop', () => {
     expect(document.getElementById('main-stage')!.textContent).not.toContain('Legacy Arena');
   });
 
+  it('passes sparse preview waypoint IDs through a side split to the Skirmish launch', async () => {
+    const sk = app.state.skirmish;
+    const map: LocalMapEntry = {
+      name: 'Two Banks', filename: 'banks.yrm', path: '/maps/banks.yrm',
+      theater: 'Snow', maxPlayers: 2, sizeBytes: 120000, modifiedEpochMs: 1, source: 'vera-maps',
+    };
+    app.state.localMaps = [map];
+    sk.mapPath = map.path;
+    sk.seats[0].start = 4;
+    sk.seats[1].start = 0;
+    app.state.hdPreviews[map.path] = {
+      sha256: 'a'.repeat(64), dataUrl: 'data:image/png;base64,iVBORw0KGgo=', cached: true,
+      markers: [{ n: 1, x: 10, y: 50 }, { n: 4, x: 90, y: 50 }],
+    };
+    app.setTopSection('skirmish', 'skirmish');
+    const menu = document.querySelector<HTMLSelectElement>('#sk-team-menu')!;
+    menu.value = 'west-east';
+    menu.dispatchEvent(new Event('change'));
+    expect(sk.seats.map(s => s.start)).toEqual([4, 1]);
+
+    mocks.isTauriRuntime.mockReturnValue(true);
+    mocks.launchSkirmish.mockResolvedValueOnce({ pid: 42 });
+    app.state.engine.veraBin = '/bin/vera20k';
+    app.state.engine.ra2Dir = '/ra2';
+    app.state.engine.liveProbeJson = sampleProbe();
+    await app.triggerRealSkirmishLaunch();
+    expect(mocks.launchSkirmish).toHaveBeenCalledWith(expect.objectContaining({
+      seats: [expect.objectContaining({ start: 4, team: 1 }), expect.objectContaining({ start: 1, team: 0 })],
+    }));
+  });
+
   it('sorts Solo teams by map side and passes explicit teams and starts to the game', async () => {
     const sk = app.state.skirmish;
     const map: LocalMapEntry = {

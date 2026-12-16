@@ -279,10 +279,16 @@ export function planTeamSides(
   const fill = [...free.slice(0, fromA), ...free.slice(free.length - fromB)];
   let next = 0;
   const assigned = kept.map((pin) => pin ?? fill[next++]);
-  const sorted = [...assigned].sort(compare);
-  if (sorted[0][axis] === sorted[sorted.length - 1][axis]) {
-    return { ok: false, refusal: 'starts-aligned' };
+  // A tie across the midpoint can put every seat on one edge. Move only
+  // an automatically filled seat when an opposite edge is still free.
+  const coordinate = assigned[0][axis];
+  if (assigned.every((pin) => pin[axis] === coordinate)) {
+    const auto = kept.indexOf(null);
+    const opposite = ordered[0][axis] === coordinate ? ordered[ordered.length - 1] : ordered[0];
+    if (auto < 0 || opposite[axis] === coordinate) return { ok: false, refusal: 'starts-aligned' };
+    assigned[auto] = opposite;
   }
+  const sorted = [...assigned].sort(compare);
   const teamA = new Set(sorted.slice(0, teamASize).map((p) => p.n));
   const starts = assigned.map((p) => p.n);
   return { ok: true, starts, teams: starts.map((n) => teamA.has(n) ? 0 : 1) };

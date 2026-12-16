@@ -1399,6 +1399,9 @@ export function deduplicateSkirmishColors(): void {
 
 export function clampSkirmishSeatsToMap(mapWaypoints: number): void {
   const sk = state.skirmish;
+  // A map can expose starts 1 and 4 even though it has just two pins.
+  const markers = state.hdPreviews[sk.mapPath]?.markers;
+  const validStarts = markers?.length ? new Set(markers.map((pin) => pin.n)) : null;
   const maxSeats = getSkirmishMaxSeats();
   const maxTeams = getSkirmishMaxTeams();
   // Never delete seats when switching to a smaller map — only enforce the 120-house engine ceiling.
@@ -1416,7 +1419,7 @@ export function clampSkirmishSeatsToMap(mapWaypoints: number): void {
     });
   }
   for (const s of sk.seats) {
-    if (s.start > mapWaypoints) s.start = 0;
+    if (validStarts ? !validStarts.has(s.start) : s.start > mapWaypoints) s.start = 0;
     if (needsTeamRemap && s.team >= 0) {
       s.team = teamMap.get(s.team) ?? 0;
     }

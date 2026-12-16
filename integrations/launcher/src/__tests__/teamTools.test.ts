@@ -195,6 +195,19 @@ describe('VERA20k team & bulk seat tools parity', () => {
     });
   });
 
+  it('uses the opposite edge for Auto when the fixed middle pin is tied with an edge', () => {
+    const markers = [
+      { n: 1, x: 10, y: 50 }, { n: 2, x: 90, y: 10 }, { n: 3, x: 90, y: 90 },
+    ];
+    const rotated = markers.map(({ n, x, y }) => ({ n, x: y, y: x }));
+    const expected = { ok: true, starts: [2, 1], teams: [1, 0] };
+    expect(planTeamSides('west-east', markers, [2, 0], 2)).toEqual(expected);
+    expect(planTeamSides('north-south', rotated, [2, 0], 2)).toEqual(expected);
+    expect(planTeamSides('west-east', markers, [2, 3], 2)).toEqual({
+      ok: false, refusal: 'starts-aligned',
+    });
+  });
+
   it('handles a 120-player map deterministically, including ties on the split axis', () => {
     const markers = Array.from({ length: 120 }, (_, i) => ({
       n: 120 - i, x: (i % 12) * 8, y: Math.floor(i / 12) * 10,
