@@ -19,7 +19,8 @@ use std::collections::BTreeMap;
 use crate::rules::kratos_attach_effect::{
     KratosAeCategory, KratosAeDamageControlEntity, KratosAeDamageReactionMode,
     KratosAeFortitudeAction, KratosAeFortitudeCompare, KratosAeImmune, KratosAeModifyAction,
-    KratosAeNumberType, KratosAeReactionMode, KratosAeType, KratosAeWarhead, KratosCumulativeMode,
+    KratosAeNumberType, KratosAeOffset, KratosAeReactionMode, KratosAeType, KratosAeWarhead,
+    KratosCumulativeMode,
 };
 use crate::rules::ruleset::RuleSet;
 use crate::sim::entity_store::EntityStore;
@@ -1383,6 +1384,56 @@ fn kratos_flh_world(origin: DriveCoord, flh: [i32; 3], facing: u16) -> DriveCoor
     }
 }
 
+/// Kratos `GetRelativeLocation(owner, OffsetData)` (`Helper/FLH.cpp:211`):
+/// `IsOnWorld` fixes the offset to the world north/east axes; otherwise the
+/// body facing rotates it, and `IsOnTurret` first moves the origin by
+/// `TurretOffset` along the body and rotates the offset by the turret facing.
+fn kratos_offset_world(
+    entities: &mut EntityStore,
+    interner: &StringInterner,
+    rules: &RuleSet,
+    id: u64,
+    offset: &KratosAeOffset,
+    frame: u32,
+) -> Option<DriveCoord> {
+    let host_coord = entities
+        .get(id)
+        .map(|entity| crate::sim::movement::ground_pose::position_world_coord(&entity.position))?;
+    if offset.is_on_world {
+        return Some(kratos_flh_world(host_coord, offset.offset, 0));
+    }
+    let (body_facing, turret_facing, turret_offset) = {
+        let (entity, body) = entities.get_mut_with_body_facing(id)?;
+        let body_facing = body.current(frame);
+        let turret_facing = entity
+            .barrel_facing
+            .as_ref()
+            .map(|facing| facing.current(frame));
+        let turret_offset = interner
+            .object_type(entity.type_ref(), rules)
+            .and_then(|object| crate::sim::combat::fire_coord::firer_art(rules, object))
+            .map_or([0, 0, 0], |art| art.turret_offset);
+        (body_facing, turret_facing, turret_offset)
+    };
+    let (origin, facing) = if offset.is_on_turret {
+        let origin = if turret_offset == [0, 0, 0] {
+            host_coord
+        } else {
+            let delta =
+                kratos_flh_world(DriveCoord { x: 0, y: 0, z: 0 }, turret_offset, body_facing);
+            DriveCoord {
+                x: host_coord.x.wrapping_add(delta.x),
+                y: host_coord.y.wrapping_add(delta.y),
+                z: host_coord.z.wrapping_add(delta.z),
+            }
+        };
+        (origin, turret_facing.unwrap_or(body_facing))
+    } else {
+        (host_coord, body_facing)
+    };
+    Some(kratos_flh_world(origin, offset.offset, facing))
+}
+
 /// Per-frame `AttachEffect::CheckDurationAndDisable`: advance initial delays
 /// and lifetime, run `Next` hand-off and fold the status cache.
 pub(crate) fn update_entity(
@@ -1530,28 +1581,24 @@ pub(crate) fn update_entity(
                     .insert("gift:elite".to_owned(), 0);
             }
             if effect.animation.enabled() {
-                let facing = entities
-                    .get_mut_with_body_facing(id)
-                    .map(|(_, facing)| facing.current(frame))
-                    .unwrap_or(0);
-                let host_coord = entities.get(id).map(|entity| {
-                    crate::sim::movement::ground_pose::position_world_coord(&entity.position)
-                });
-                if let Some(host_coord) = host_coord {
-                    for (slot, anim_slot) in [
-                        (1usize, &effect.animation.active),
-                        (0usize, &effect.animation.idle),
-                    ] {
-                        if anim_slot.enabled && !anim_slot.type_name.is_empty() {
+                for (slot, anim_slot) in [
+                    (1usize, &effect.animation.active),
+                    (0usize, &effect.animation.idle),
+                ] {
+                    if anim_slot.enabled && !anim_slot.type_name.is_empty() {
+                        if let Some(coord) = kratos_offset_world(
+                            entities,
+                            interner,
+                            rules,
+                            id,
+                            &anim_slot.offset,
+                            frame,
+                        ) {
                             actions.animation.push(KratosAeAnimAction {
                                 host: id,
                                 kind: KratosAeAnimActionKind::Spawn {
                                     type_name: anim_slot.type_name.clone(),
-                                    coord: kratos_flh_world(
-                                        host_coord,
-                                        anim_slot.offset.offset,
-                                        facing,
-                                    ),
+                                    coord,
                                     slot,
                                     type_index: state.instances[idx].type_index,
                                 },
@@ -2931,23 +2978,19 @@ pub(crate) fn update_entity(
                 });
             }
             if effect.animation.done.enabled && !effect.animation.done.type_name.is_empty() {
-                let facing = entities
-                    .get_mut_with_body_facing(id)
-                    .map(|(_, facing)| facing.current(frame))
-                    .unwrap_or(0);
-                let host_coord = entities.get(id).map(|entity| {
-                    crate::sim::movement::ground_pose::position_world_coord(&entity.position)
-                });
-                if let Some(host_coord) = host_coord {
+                if let Some(coord) = kratos_offset_world(
+                    entities,
+                    interner,
+                    rules,
+                    id,
+                    &effect.animation.done.offset,
+                    frame,
+                ) {
                     actions.animation.push(KratosAeAnimAction {
                         host: id,
                         kind: KratosAeAnimActionKind::Spawn {
                             type_name: effect.animation.done.type_name.clone(),
-                            coord: kratos_flh_world(
-                                host_coord,
-                                effect.animation.done.offset.offset,
-                                facing,
-                            ),
+                            coord,
                             slot: 3,
                             type_index: state.instances[idx].type_index,
                         },
@@ -4843,22 +4886,21 @@ impl Simulation {
             }
         }
         for (type_name, offset) in spawns {
-            let facing = self
-                .substrate
-                .entities
-                .get_mut_with_body_facing(id)
-                .map(|(_, facing)| facing.current(self.session.binary_frame()))
-                .unwrap_or(0);
-            let Some(host_coord) = self.substrate.entities.get(id).map(|entity| {
-                crate::sim::movement::ground_pose::position_world_coord(&entity.position)
-            }) else {
+            let frame = self.session.binary_frame();
+            let Some(coord) = kratos_offset_world(
+                &mut self.substrate.entities,
+                &self.interner,
+                rules,
+                id,
+                &offset,
+                frame,
+            ) else {
                 continue;
             };
             let Some(owner) = self.substrate.entities.get(id).map(|entity| entity.owner()) else {
                 continue;
             };
             let type_id = self.interner.intern(type_name.as_str());
-            let coord = kratos_flh_world(host_coord, offset.offset, facing);
             let _ = self.spawn_owned_anim(
                 rules,
                 type_id,

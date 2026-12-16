@@ -441,7 +441,9 @@ host's own house and deactivates on civilian hosts; uses 3D lepton distance with
 0.5x scaling for airborne aircraft, and filters candidates with `SelectWeapon` +
 warhead-armor versus + `GetFireError` `CanAttack`), and `Animation` (plays
 `ActiveAnim` at start, keeps `IdleAnim` alongside the host and retires it synchronously
-on end, then plays `DoneAnim`, using the slot `Offset` as host-relative FLH),
+on end, then plays `DoneAnim`; the slot `Offset` rotates with the host's body
+facing, `IsOnWorld` fixes it to the world axes, and `IsOnTurret` adds the art
+`TurretOffset` and rotates with the turret facing),
 `DamageSelf.WarheadAnim` (plays the warhead's impact animation on each trigger) and
 `DamageSelf.Decloak` (without it a cloaked host takes direct health loss instead of
 `ReceiveDamage` unless the hit is lethal; with it damage uses the normal receiver), and
@@ -463,7 +465,7 @@ Residual: the remaining effect/status modules are parsed into `KratosAeType` but
 runtime consumers are not wired (`Animation` cloak remove/translucent/visibility,
 `Paintball` drawing/brightness consumers, `OverrideWeapon` execution,
 `Stand`, `ECM`, `ExtraFire`, `Info`, `Pump`,
-`AntiBullet`, `Vector`, `Offset`, the "same side as firer" immunity particles, bullet-target
+`AntiBullet`, `Vector`, the "same side as firer" immunity particles, bullet-target
 attachment and `EffectData` dynamic activation gates such as `Powered`, `AffectWho`, and
 `DeactiveWhenCivilian`); `AutoWeapon` custom `Types`/`EliteTypes`/`WeaponTypes`, per-weapon ROF,
 fake-target and `IsAttackerMark`/`ReceiverAttack`/`ReceiverOwnBullet` branches; `GiftBox`

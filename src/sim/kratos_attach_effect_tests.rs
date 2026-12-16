@@ -1227,6 +1227,81 @@ fn animation_idle_is_killed_and_done_plays_when_the_effect_ends() {
 }
 
 #[test]
+fn animation_offset_uses_body_facing_or_world_axes() {
+    for (is_on_world, body_facing) in [(false, 0x8000), (true, 0x8000)] {
+        let (mut sim, rules, _firer, target) = scene(
+            "",
+            &format!(
+                "[Glow]\nDuration=-1\nAnim.Active.Type=FLASH\nAnim.Active.Offset=100,0,0\nAnim.Active.IsOnWorld={}\n",
+                if is_on_world { "yes" } else { "no" }
+            ),
+        );
+        *sim.entities_mut_for_test()
+            .body_facing_mut_for_test(target)
+            .unwrap() = crate::sim::movement::FacingClass::new(body_facing, 4);
+        sim.kratos_ae_attach_one(
+            target,
+            "Glow",
+            crate::sim::kratos_attach_effect::KratosAeAttachContext::default(),
+            &rules,
+        );
+        sim.update_kratos_attach_effects(target, &rules, &mut FrameEffects::empty());
+        let spawned = sim
+            .anims()
+            .find_map(|(_, anim)| {
+                (sim.interner().resolve(anim.type_id()) == "FLASH").then_some(anim.world_coord())
+            })
+            .expect("ActiveAnim spawned");
+        let expected = if is_on_world {
+            [0, -100]
+        } else {
+            let rotated = crate::util::native_trig::facing_step_world_xy([0, 0], body_facing, 100);
+            assert_ne!(
+                rotated,
+                [0, -100],
+                "body facing must rotate the offset away from the world axes"
+            );
+            rotated
+        };
+        assert_eq!(
+            [spawned.x, spawned.y],
+            expected,
+            "IsOnWorld={is_on_world} relative offset"
+        );
+        assert_eq!(spawned.z, 0);
+    }
+}
+
+#[test]
+fn animation_offset_on_turret_rotates_with_the_turret_facing() {
+    let (mut sim, rules, _firer, target) = scene(
+        "",
+        "[Glow]\nDuration=-1\nAnim.Active.Type=FLASH\nAnim.Active.Offset=100,0,0\nAnim.Active.IsOnTurret=yes\n",
+    );
+    *sim.entities_mut_for_test()
+        .body_facing_mut_for_test(target)
+        .unwrap() = crate::sim::movement::FacingClass::new(0x8000, 4);
+    sim.entities_mut_for_test()
+        .get_mut(target)
+        .unwrap()
+        .barrel_facing = Some(crate::sim::movement::FacingClass::new(0x4000, 4));
+    sim.kratos_ae_attach_one(
+        target,
+        "Glow",
+        crate::sim::kratos_attach_effect::KratosAeAttachContext::default(),
+        &rules,
+    );
+    sim.update_kratos_attach_effects(target, &rules, &mut FrameEffects::empty());
+    let spawned = sim
+        .anims()
+        .find_map(|(_, anim)| {
+            (sim.interner().resolve(anim.type_id()) == "FLASH").then_some(anim.world_coord())
+        })
+        .expect("ActiveAnim spawned");
+    assert_eq!([spawned.x, spawned.y], [100, 0]);
+}
+
+#[test]
 fn animation_hit_plays_when_the_host_receives_damage() {
     let (mut sim, rules, firer, target) = scene("", "[Ward]\nDuration=-1\nHitAnim=FLASH\n");
     let attached = sim.kratos_ae_attach_one(

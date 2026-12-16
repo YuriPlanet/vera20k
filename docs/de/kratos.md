@@ -289,7 +289,7 @@ und Gesamt-`Count` begrenzen die Rekrutierung auf Host bzw. Host-Zelle, standard
 das eigene Haus und bei zivilen Hosts deaktiviert; nutzt 3D-Lepton-Entfernung mit 0,5-facher Skalierung
 für Luftfahrzeuge und filtert Kandidaten über `SelectWeapon` + Warhead-Rüstungs-Multiplikator + `GetFireError`-`CanAttack`) und `Animation` (spielt beim Start
 `ActiveAnim`, hält `IdleAnim` am Host und entfernt sie beim Ende synchron, danach
-`DoneAnim`, mit Slot-`Offset` als hostrelativem FLH), `DamageSelf.WarheadAnim`
+`DoneAnim`; Slot-`Offset` dreht mit der Körperausrichtung des Hosts, `IsOnWorld` bindet ihn an die Weltachsen, und `IsOnTurret` addiert den Art-`TurretOffset` und dreht mit der Turmausrichtung), `DamageSelf.WarheadAnim`
 (spielt bei jedem Auslösen die Einschlaganimation des Warheads) und
 `DamageSelf.Decloak` (ohne es verliert ein getarnter Host direkt Gesundheit statt
 `ReceiveDamage` zu durchlaufen, außer der Treffer ist tödlich; mit ihm normaler
@@ -310,7 +310,7 @@ Residuen: Die übrigen Effekt-/Statusmodule werden in `KratosAeType` gelesen, ih
 Laufzeitkonsumenten sind aber noch nicht angeschlossen (`Animation`-Tarnung entfernen/transparent/Sichtbarkeit,
 `Paintball`-Render-/Helligkeitskonsumenten, `OverrideWeapon`-Ausführung,
 `Stand`, `ECM`, `ExtraFire`, `Info`, `Pump`,
-`AntiBullet`, `Vector`, `Offset`, die Immunitätspartikel für „gleiche Seite wie Schütze",
+`AntiBullet`, `Vector`, die Immunitätspartikel für „gleiche Seite wie Schütze",
 Bullet-Zielanbringung und dynamische `EffectData`-Aktivierungsgates wie `Powered`, `AffectWho`
 und `DeactiveWhenCivilian`); `AutoWeapon`-benutzerdefinierte `Types`/`EliteTypes`/`WeaponTypes`, ROF pro Waffe,
 Scheinziel- und `IsAttackerMark`/`ReceiverAttack`/`ReceiverOwnBullet`-Zweige; `GiftBox`
