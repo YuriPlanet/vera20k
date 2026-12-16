@@ -48,6 +48,8 @@ pub(super) fn decode(bytes: &[u8], source: u32) -> Result<GameSnapshot, Snapshot
                 super::migration::SELDOM_WARHEAD_ANIM_INTERVAL_FIELD,
                 super::migration::WARHEAD_ANIM_RUNTIME_FIELD,
                 super::migration::ANIM_KRATOS_DAMAGE_FIELDS,
+                super::migration::PROCESSED_TYPE_WARHEAD_PARASITE,
+                super::migration::NATIVE_RULES_PARASITE_FIELDS,
             ],
             absent_fills: &[
                 (
@@ -66,6 +68,11 @@ pub(super) fn decode(bytes: &[u8], source: u32) -> Result<GameSnapshot, Snapshot
                     "AnimObject",
                     "kratos_damage_timer",
                     &[0xFF, 0xFF, 0xFF, 0xFF, 0, 0, 0, 0],
+                ),
+                (
+                    "ProcessedType",
+                    "warhead_parasite",
+                    super::migration::PARASITE_DEFAULT_READ,
                 ),
             ],
             removed_fields: &[],
@@ -97,6 +104,8 @@ pub(super) fn decode(bytes: &[u8], source: u32) -> Result<GameSnapshot, Snapshot
                 super::migration::SELDOM_WARHEAD_ANIM_INTERVAL_FIELD,
                 super::migration::WARHEAD_ANIM_RUNTIME_FIELD,
                 super::migration::ANIM_KRATOS_DAMAGE_FIELDS,
+                super::migration::PROCESSED_TYPE_WARHEAD_PARASITE,
+                super::migration::NATIVE_RULES_PARASITE_FIELDS,
             ],
             absent_fills: &[
                 ("PathBatch", "paced", &[0; 8]),
@@ -116,6 +125,11 @@ pub(super) fn decode(bytes: &[u8], source: u32) -> Result<GameSnapshot, Snapshot
                     "AnimObject",
                     "kratos_damage_timer",
                     &[0xFF, 0xFF, 0xFF, 0xFF, 0, 0, 0, 0],
+                ),
+                (
+                    "ProcessedType",
+                    "warhead_parasite",
+                    super::migration::PARASITE_DEFAULT_READ,
                 ),
             ],
             removed_fields: &[],
@@ -206,6 +220,8 @@ fn initial_layout() -> save_codec::PreviousLayout {
             super::migration::SELDOM_WARHEAD_ANIM_INTERVAL_FIELD,
             super::migration::WARHEAD_ANIM_RUNTIME_FIELD,
             super::migration::ANIM_KRATOS_DAMAGE_FIELDS,
+            super::migration::PROCESSED_TYPE_WARHEAD_PARASITE,
+            super::migration::NATIVE_RULES_PARASITE_FIELDS,
         ],
         absent_fills: &[
             (
@@ -232,6 +248,11 @@ fn initial_layout() -> save_codec::PreviousLayout {
                 "AnimObject",
                 "kratos_damage_timer",
                 &[0xFF, 0xFF, 0xFF, 0xFF, 0, 0, 0, 0],
+            ),
+            (
+                "ProcessedType",
+                "warhead_parasite",
+                super::migration::PARASITE_DEFAULT_READ,
             ),
             (
                 "TechnoTypeReferences",

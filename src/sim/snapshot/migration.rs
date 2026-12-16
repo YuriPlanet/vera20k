@@ -560,6 +560,29 @@ pub(super) const ANIM_KRATOS_DAMAGE_FIELDS: (&str, &[&str]) = (
         "kratos_creator_dead",
     ],
 );
+/// The Phobos parasite writer stores each warhead type's retained
+/// `Parasite.*` pass reads (`ProcessedType::warhead_parasite`,
+/// docs/en/phobos-parasite-grapple.md). Every earlier writer lacks the field;
+/// it converts with no type-level overrides and `CullingTarget=infantry`, the
+/// constructor value those matches used.
+const PHOBOS_PARASITE: u32 = 0xEABF_04B5;
+pub(super) const PROCESSED_TYPE_WARHEAD_PARASITE: (&str, &[&str]) =
+    ("ProcessedType", &["warhead_parasite"]);
+/// Rules-registry scalars added with the same writer:
+/// `[CombatDamage] Parasite.DisableParticleSystem` (default false) and
+/// `[AudioVisual] Parasite.GrappleAnim` (outer `None`, stock SQDG). Older
+/// saves convert their all-zero reads back to those constructor values.
+pub(super) const NATIVE_RULES_PARASITE_FIELDS: (&str, &[&str]) = (
+    "NativeRulesRegistryState",
+    &[
+        "rules_parasite_disable_particle_system",
+        "rules_parasite_grapple_anim",
+    ],
+);
+/// `WarheadParasiteReadState::default()` as the codec writes it: no particle
+/// system override, no disable override, `AffectedTarget::INFANTRY` (0x08) and
+/// no grapple-animation override.
+pub(super) const PARASITE_DEFAULT_READ: &[u8] = &[0, 0, 8, 0];
 const BEFORE_CLASSIFIED_CAMEOS: &[(&str, &str)] = &[
     CAMEO_CLASS,
     SCOPED_CAMEO,
@@ -682,7 +705,7 @@ pub fn supports(header: &GameSnapshotHeader) -> bool {
         && previous_layout(header.layout).is_some()
         && header.compatibility().matches_build()
         && SNAPSHOT_ENVELOPE_VERSION == MIGRATION_ENVELOPE_VERSION
-        && snapshot_layout() == KRATOS_ANIM_DAMAGE
+        && snapshot_layout() == PHOBOS_PARASITE
 }
 
 pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
@@ -2720,7 +2743,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
         | PHOBOS_DROP_POD
         | PHOBOS_WEAPON_FIRING
         | PHOBOS_FIRING_ANIM
-        | PHOBOS_WARHEAD_ANIM => &[],
+        | PHOBOS_WARHEAD_ANIM
+        | KRATOS_ANIM_DAMAGE => &[],
         _ => return None,
     };
     // The PipScale writer already has the spawner and weed-storage fields;
@@ -2924,6 +2948,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             | PHOBOS_WEAPON_FIRING
             | PHOBOS_FIRING_ANIM
             | PHOBOS_WARHEAD_ANIM
+            | KRATOS_ANIM_DAMAGE
             | PLAN_ORDERS
     ) {
         &[]
@@ -2941,13 +2966,24 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
         ]
     };
     let always_absent_fields: &'static [(&'static str, &'static [&'static str])] =
-        if source == PHOBOS_WARHEAD_ANIM {
-            &[ANIM_KRATOS_DAMAGE_FIELDS]
+        if source == KRATOS_ANIM_DAMAGE {
+            &[
+                PROCESSED_TYPE_WARHEAD_PARASITE,
+                NATIVE_RULES_PARASITE_FIELDS,
+            ]
+        } else if source == PHOBOS_WARHEAD_ANIM {
+            &[
+                ANIM_KRATOS_DAMAGE_FIELDS,
+                PROCESSED_TYPE_WARHEAD_PARASITE,
+                NATIVE_RULES_PARASITE_FIELDS,
+            ]
         } else if source == PHOBOS_FIRING_ANIM {
             &[
                 SELDOM_WARHEAD_ANIM_INTERVAL_FIELD,
                 WARHEAD_ANIM_RUNTIME_FIELD,
                 ANIM_KRATOS_DAMAGE_FIELDS,
+                PROCESSED_TYPE_WARHEAD_PARASITE,
+                NATIVE_RULES_PARASITE_FIELDS,
             ]
         } else if source == PHOBOS_WEAPON_FIRING {
             &[
@@ -2955,6 +2991,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 SELDOM_WARHEAD_ANIM_INTERVAL_FIELD,
                 WARHEAD_ANIM_RUNTIME_FIELD,
                 ANIM_KRATOS_DAMAGE_FIELDS,
+                PROCESSED_TYPE_WARHEAD_PARASITE,
+                NATIVE_RULES_PARASITE_FIELDS,
             ]
         } else if source == PHOBOS_DROP_POD {
             &[
@@ -2964,6 +3002,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 SELDOM_WARHEAD_ANIM_INTERVAL_FIELD,
                 WARHEAD_ANIM_RUNTIME_FIELD,
                 ANIM_KRATOS_DAMAGE_FIELDS,
+                PROCESSED_TYPE_WARHEAD_PARASITE,
+                NATIVE_RULES_PARASITE_FIELDS,
             ]
         } else if source == VERA_TEAM_COMMAND {
             &[
@@ -2975,6 +3015,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 SELDOM_WARHEAD_ANIM_INTERVAL_FIELD,
                 WARHEAD_ANIM_RUNTIME_FIELD,
                 ANIM_KRATOS_DAMAGE_FIELDS,
+                PROCESSED_TYPE_WARHEAD_PARASITE,
+                NATIVE_RULES_PARASITE_FIELDS,
             ]
         } else if source == PHOBOS_TERRAIN_RADAR_COLOR {
             &[
@@ -2987,6 +3029,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 SELDOM_WARHEAD_ANIM_INTERVAL_FIELD,
                 WARHEAD_ANIM_RUNTIME_FIELD,
                 ANIM_KRATOS_DAMAGE_FIELDS,
+                PROCESSED_TYPE_WARHEAD_PARASITE,
+                NATIVE_RULES_PARASITE_FIELDS,
             ]
         } else if source == MODULE_ATTACH_ROUTINES {
             &[
@@ -3003,6 +3047,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 SELDOM_WARHEAD_ANIM_INTERVAL_FIELD,
                 WARHEAD_ANIM_RUNTIME_FIELD,
                 ANIM_KRATOS_DAMAGE_FIELDS,
+                PROCESSED_TYPE_WARHEAD_PARASITE,
+                NATIVE_RULES_PARASITE_FIELDS,
             ]
         } else if source == OVERLAY_IDS_ABOVE_A_BYTE {
             &[
@@ -3020,6 +3066,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 SELDOM_WARHEAD_ANIM_INTERVAL_FIELD,
                 WARHEAD_ANIM_RUNTIME_FIELD,
                 ANIM_KRATOS_DAMAGE_FIELDS,
+                PROCESSED_TYPE_WARHEAD_PARASITE,
+                NATIVE_RULES_PARASITE_FIELDS,
             ]
         } else if source == PHOBOS_FACTORY_RESTRICTIONS {
             &[
@@ -3038,6 +3086,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 SELDOM_WARHEAD_ANIM_INTERVAL_FIELD,
                 WARHEAD_ANIM_RUNTIME_FIELD,
                 ANIM_KRATOS_DAMAGE_FIELDS,
+                PROCESSED_TYPE_WARHEAD_PARASITE,
+                NATIVE_RULES_PARASITE_FIELDS,
             ]
         } else if source == PHOBOS_TERRAIN_OBJECTS {
             &[
@@ -3060,6 +3110,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 SELDOM_WARHEAD_ANIM_INTERVAL_FIELD,
                 WARHEAD_ANIM_RUNTIME_FIELD,
                 ANIM_KRATOS_DAMAGE_FIELDS,
+                PROCESSED_TYPE_WARHEAD_PARASITE,
+                NATIVE_RULES_PARASITE_FIELDS,
             ]
         } else if matches!(source, PLAN_ORDERS | PHOBOS_CHRONO_TELEPORT) {
             &[
@@ -3085,6 +3137,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 SELDOM_WARHEAD_ANIM_INTERVAL_FIELD,
                 WARHEAD_ANIM_RUNTIME_FIELD,
                 ANIM_KRATOS_DAMAGE_FIELDS,
+                PROCESSED_TYPE_WARHEAD_PARASITE,
+                NATIVE_RULES_PARASITE_FIELDS,
             ]
         } else if source == PHOBOS_TERRAIN_ANIMATION {
             &[
@@ -3111,6 +3165,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 SELDOM_WARHEAD_ANIM_INTERVAL_FIELD,
                 WARHEAD_ANIM_RUNTIME_FIELD,
                 ANIM_KRATOS_DAMAGE_FIELDS,
+                PROCESSED_TYPE_WARHEAD_PARASITE,
+                NATIVE_RULES_PARASITE_FIELDS,
             ]
         } else if source == PHOBOS_GRINDING_EXTRAS {
             &[
@@ -3139,6 +3195,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 SELDOM_WARHEAD_ANIM_INTERVAL_FIELD,
                 WARHEAD_ANIM_RUNTIME_FIELD,
                 ANIM_KRATOS_DAMAGE_FIELDS,
+                PROCESSED_TYPE_WARHEAD_PARASITE,
+                NATIVE_RULES_PARASITE_FIELDS,
             ]
         } else if matches!(source, AI_BUILDING_QUEUE | CLASSIFIED_CAMEOS) {
             &[
@@ -3168,6 +3226,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 SELDOM_WARHEAD_ANIM_INTERVAL_FIELD,
                 WARHEAD_ANIM_RUNTIME_FIELD,
                 ANIM_KRATOS_DAMAGE_FIELDS,
+                PROCESSED_TYPE_WARHEAD_PARASITE,
+                NATIVE_RULES_PARASITE_FIELDS,
             ]
         } else {
             &[
@@ -3198,6 +3258,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 SELDOM_WARHEAD_ANIM_INTERVAL_FIELD,
                 WARHEAD_ANIM_RUNTIME_FIELD,
                 ANIM_KRATOS_DAMAGE_FIELDS,
+                PROCESSED_TYPE_WARHEAD_PARASITE,
+                NATIVE_RULES_PARASITE_FIELDS,
             ]
         };
     Some(save_codec::PreviousLayout {
@@ -3215,6 +3277,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 NONE_OPTION,
             ),
             ("AnimObject", "kratos_damage_timer", UNSTARTED_TIMER),
+            ("ProcessedType", "warhead_parasite", PARASITE_DEFAULT_READ),
             ("Seldom", "auto_death_timer", UNSTARTED_TIMER),
             ("Seldom", "passenger_deletion_timer", UNSTARTED_TIMER),
             (
@@ -3331,7 +3394,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             | PHOBOS_DROP_POD
             | PHOBOS_WEAPON_FIRING
             | PHOBOS_FIRING_ANIM
-            | PHOBOS_WARHEAD_ANIM => &[],
+            | PHOBOS_WARHEAD_ANIM
+            | KRATOS_ANIM_DAMAGE => &[],
             _ => &[(
                 "GameEntity",
                 &[
@@ -3415,7 +3479,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             | PHOBOS_DROP_POD
             | PHOBOS_WEAPON_FIRING
             | PHOBOS_FIRING_ANIM
-            | PHOBOS_WARHEAD_ANIM => &[],
+            | PHOBOS_WARHEAD_ANIM
+            | KRATOS_ANIM_DAMAGE => &[],
             _ => &[
                 ("WeaponSlot", "BunkerAir"),
                 ADAPTIVE_PROFILE,
@@ -3449,7 +3514,7 @@ pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
     crate::sim::game_entity::clear_legacy_miner_decode();
     crate::sim::game_entity::clear_legacy_slave_manager_decode();
     let target = snapshot_layout();
-    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || target != KRATOS_ANIM_DAMAGE {
+    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || target != PHOBOS_PARASITE {
         return Err(MigrationError::UnsupportedTarget(target));
     }
 
@@ -3586,7 +3651,7 @@ pub fn migrate_named(mut bytes: Vec<u8>, description: &str) -> Result<Vec<u8>, M
         let preamble = GameSnapshot::read_preamble(&bytes)?;
         GameSnapshot::validate_version(preamble.envelope_version)?;
         if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-            || snapshot_layout() != KRATOS_ANIM_DAMAGE
+            || snapshot_layout() != PHOBOS_PARASITE
         {
             return Err(MigrationError::UnsupportedTarget(snapshot_layout()));
         }
@@ -3669,6 +3734,8 @@ mod tests {
                 SELDOM_WARHEAD_ANIM_INTERVAL_FIELD,
                 WARHEAD_ANIM_RUNTIME_FIELD,
                 ANIM_KRATOS_DAMAGE_FIELDS,
+                PROCESSED_TYPE_WARHEAD_PARASITE,
+                NATIVE_RULES_PARASITE_FIELDS,
             ])
             .collect()
     }
@@ -3774,13 +3841,29 @@ mod tests {
 
     #[test]
     fn the_current_writer_layout_is_the_audited_migration_target() {
-        assert_eq!(snapshot_layout(), KRATOS_ANIM_DAMAGE);
+        assert_eq!(snapshot_layout(), PHOBOS_PARASITE);
+        let kratos = previous_layout(KRATOS_ANIM_DAMAGE).expect("the kratos writer");
+        assert!(kratos.absent_fields.is_empty());
+        assert!(kratos.common_absent_fields.is_empty());
+        assert_eq!(
+            kratos.always_absent_fields,
+            [
+                PROCESSED_TYPE_WARHEAD_PARASITE,
+                NATIVE_RULES_PARASITE_FIELDS
+            ]
+        );
+        assert!(kratos.removed_fields.is_empty());
+        assert!(kratos.absent_variants.is_empty());
         let warhead_anim = previous_layout(PHOBOS_WARHEAD_ANIM).expect("the warhead-anim writer");
         assert!(warhead_anim.absent_fields.is_empty());
         assert!(warhead_anim.common_absent_fields.is_empty());
         assert_eq!(
             warhead_anim.always_absent_fields,
-            [ANIM_KRATOS_DAMAGE_FIELDS]
+            [
+                ANIM_KRATOS_DAMAGE_FIELDS,
+                PROCESSED_TYPE_WARHEAD_PARASITE,
+                NATIVE_RULES_PARASITE_FIELDS,
+            ]
         );
         assert!(warhead_anim.removed_fields.is_empty());
         assert!(warhead_anim.absent_variants.is_empty());
@@ -3793,6 +3876,8 @@ mod tests {
                 SELDOM_WARHEAD_ANIM_INTERVAL_FIELD,
                 WARHEAD_ANIM_RUNTIME_FIELD,
                 ANIM_KRATOS_DAMAGE_FIELDS,
+                PROCESSED_TYPE_WARHEAD_PARASITE,
+                NATIVE_RULES_PARASITE_FIELDS,
             ]
         );
         assert!(firing_anim.removed_fields.is_empty());
@@ -3808,6 +3893,8 @@ mod tests {
                 SELDOM_WARHEAD_ANIM_INTERVAL_FIELD,
                 WARHEAD_ANIM_RUNTIME_FIELD,
                 ANIM_KRATOS_DAMAGE_FIELDS,
+                PROCESSED_TYPE_WARHEAD_PARASITE,
+                NATIVE_RULES_PARASITE_FIELDS,
             ]
         );
         assert!(weapon_firing.removed_fields.is_empty());
@@ -3824,6 +3911,8 @@ mod tests {
                 SELDOM_WARHEAD_ANIM_INTERVAL_FIELD,
                 WARHEAD_ANIM_RUNTIME_FIELD,
                 ANIM_KRATOS_DAMAGE_FIELDS,
+                PROCESSED_TYPE_WARHEAD_PARASITE,
+                NATIVE_RULES_PARASITE_FIELDS,
             ]
         );
         assert!(drop_pod.removed_fields.is_empty());
@@ -3842,6 +3931,8 @@ mod tests {
                 SELDOM_WARHEAD_ANIM_INTERVAL_FIELD,
                 WARHEAD_ANIM_RUNTIME_FIELD,
                 ANIM_KRATOS_DAMAGE_FIELDS,
+                PROCESSED_TYPE_WARHEAD_PARASITE,
+                NATIVE_RULES_PARASITE_FIELDS,
             ]
         );
         assert!(team_command.removed_fields.is_empty());
@@ -3862,6 +3953,8 @@ mod tests {
                 SELDOM_WARHEAD_ANIM_INTERVAL_FIELD,
                 WARHEAD_ANIM_RUNTIME_FIELD,
                 ANIM_KRATOS_DAMAGE_FIELDS,
+                PROCESSED_TYPE_WARHEAD_PARASITE,
+                NATIVE_RULES_PARASITE_FIELDS,
             ]
         );
         assert!(radar_color.removed_fields.is_empty());
@@ -3886,6 +3979,8 @@ mod tests {
                 SELDOM_WARHEAD_ANIM_INTERVAL_FIELD,
                 WARHEAD_ANIM_RUNTIME_FIELD,
                 ANIM_KRATOS_DAMAGE_FIELDS,
+                PROCESSED_TYPE_WARHEAD_PARASITE,
+                NATIVE_RULES_PARASITE_FIELDS,
             ]
         );
         assert!(attach_routines.removed_fields.is_empty());
@@ -3933,6 +4028,8 @@ mod tests {
                 SELDOM_WARHEAD_ANIM_INTERVAL_FIELD,
                 WARHEAD_ANIM_RUNTIME_FIELD,
                 ANIM_KRATOS_DAMAGE_FIELDS,
+                PROCESSED_TYPE_WARHEAD_PARASITE,
+                NATIVE_RULES_PARASITE_FIELDS,
             ]
         );
         assert!(terrain_objects.removed_fields.is_empty());
@@ -3964,6 +4061,8 @@ mod tests {
                 SELDOM_WARHEAD_ANIM_INTERVAL_FIELD,
                 WARHEAD_ANIM_RUNTIME_FIELD,
                 ANIM_KRATOS_DAMAGE_FIELDS,
+                PROCESSED_TYPE_WARHEAD_PARASITE,
+                NATIVE_RULES_PARASITE_FIELDS,
             ]
         );
         assert!(restrictions.removed_fields.is_empty());
@@ -3989,10 +4088,73 @@ mod tests {
                 SELDOM_WARHEAD_ANIM_INTERVAL_FIELD,
                 WARHEAD_ANIM_RUNTIME_FIELD,
                 ANIM_KRATOS_DAMAGE_FIELDS,
+                PROCESSED_TYPE_WARHEAD_PARASITE,
+                NATIVE_RULES_PARASITE_FIELDS,
             ]
         );
         assert!(wide_overlays.removed_fields.is_empty());
         assert!(wide_overlays.absent_variants.is_empty());
+    }
+
+    #[test]
+    fn kratos_writer_converts_with_default_parasite_state_and_current_round_trip_keeps_it() {
+        use crate::rules::ini_parser::IniFile;
+        use crate::rules::native_processing::{ProcessedRulesLayers, RulesLayerStack};
+        use crate::rules::phobos_crit::AffectedTarget;
+        use crate::rules::ruleset::RuleSet;
+
+        let previous = previous_layout(KRATOS_ANIM_DAMAGE).expect("the kratos writer");
+        assert!(previous.absent_fields.is_empty());
+        assert!(previous.common_absent_fields.is_empty());
+        assert_eq!(
+            previous.always_absent_fields,
+            [
+                PROCESSED_TYPE_WARHEAD_PARASITE,
+                NATIVE_RULES_PARASITE_FIELDS
+            ]
+        );
+        assert!(previous.absent_fills.iter().any(|&(owner, field, fill)| {
+            (owner, field, fill) == ("ProcessedType", "warhead_parasite", PARASITE_DEFAULT_READ)
+        }));
+        let processed = RulesLayerStack::new(IniFile::from_str("[Warheads]\n0=WH\n[WH]\n"))
+            .process_with_fixed_art(&IniFile::from_str(""))
+            .unwrap();
+        let old = save_codec::serialize_previous(&processed, &previous).unwrap();
+        let mut missing = Vec::new();
+        let (decoded, rest): (ProcessedRulesLayers, _) =
+            save_codec::deserialize_previous(&old, previous, &mut missing).unwrap();
+        assert!(rest.is_empty());
+        assert!(
+            missing
+                .iter()
+                .any(|&(_, bytes)| bytes == PARASITE_DEFAULT_READ),
+            "the absent parasite read state inserts its constructor fill"
+        );
+        let rules = RuleSet::from_processed_rules(&decoded).unwrap();
+        assert!(!rules.combat_damage.parasite_disable_particle_system);
+        assert_eq!(rules.general.parasite_grapple_anim, None);
+        let warhead = rules.warhead("WH").unwrap();
+        assert_eq!(warhead.parasite_culling_target(), AffectedTarget::INFANTRY);
+        assert_eq!(
+            rules.parasite_culling_target_for(warhead),
+            AffectedTarget::INFANTRY
+        );
+
+        let configured = RulesLayerStack::new(IniFile::from_str(
+            "[Warheads]\n0=WH\n[WH]\nParasite.CullingTarget=units\n",
+        ))
+        .process_with_fixed_art(&IniFile::from_str(""))
+        .unwrap();
+        let current = save_codec::serialize(&configured).unwrap();
+        let (restored, rest): (ProcessedRulesLayers, _) =
+            save_codec::deserialize_with_remainder(&current).unwrap();
+        assert!(rest.is_empty());
+        let restored = RuleSet::from_processed_rules(&restored).unwrap();
+        assert_eq!(
+            restored.warhead("WH").unwrap().parasite_culling_target(),
+            AffectedTarget::UNIT,
+            "the current writer round-trips the retained parasite state"
+        );
     }
 
     #[test]
@@ -4021,7 +4183,7 @@ mod tests {
             migrate(&mut bytes).unwrap();
             assert_eq!(
                 GameSnapshot::read_header(&bytes).unwrap().layout,
-                KRATOS_ANIM_DAMAGE
+                PHOBOS_PARASITE
             );
             GameSnapshot::load_with_resources(&bytes).unwrap();
         });
@@ -4052,7 +4214,7 @@ mod tests {
             migrate(&mut bytes).unwrap();
             assert_eq!(
                 GameSnapshot::read_header(&bytes).unwrap().layout,
-                KRATOS_ANIM_DAMAGE
+                PHOBOS_PARASITE
             );
             GameSnapshot::load_with_resources(&bytes).unwrap();
         });
@@ -4145,7 +4307,7 @@ mod tests {
             migrate(&mut bytes).unwrap();
             assert_eq!(
                 GameSnapshot::read_header(&bytes).unwrap().layout,
-                KRATOS_ANIM_DAMAGE
+                PHOBOS_PARASITE
             );
             // This writer's overlay high byte and terrain radar defaults sit
             // inside the converted world, so the body grows by their bytes;
@@ -4216,14 +4378,18 @@ mod tests {
             migrate(&mut bytes).unwrap();
             assert_eq!(
                 GameSnapshot::read_header(&bytes).unwrap().layout,
-                KRATOS_ANIM_DAMAGE
+                PHOBOS_PARASITE
             );
             // Eight bytes of empty attached-routine map, eight bytes of empty
             // warhead-animation runtime map, plus the radar color's four
             // Option fields over this fixture's saved terrain types and cells, plus
             // the twelve absent Option fields of a saved processed type's DropPod
-            // overrides.
-            assert_eq!(bytes.len(), original_len + 2 * EMPTY_MAP.len() + 9 + 12);
+            // overrides, the four-byte parasite default read state on that type,
+            // and the two zeroed parasite rules scalars.
+            assert_eq!(
+                bytes.len(),
+                original_len + 2 * EMPTY_MAP.len() + 9 + 12 + PARASITE_DEFAULT_READ.len() + 2
+            );
             GameSnapshot::load_with_resources(&bytes).unwrap();
         });
     }
@@ -4251,7 +4417,7 @@ mod tests {
         let converted = migrate_named(source, "converted").unwrap();
         assert_eq!(
             GameSnapshot::read_header(&converted).unwrap().layout,
-            KRATOS_ANIM_DAMAGE
+            PHOBOS_PARASITE
         );
     }
 
@@ -4328,7 +4494,7 @@ mod tests {
             .to_vec();
             migrate(&mut bytes).unwrap();
             let header = GameSnapshot::read_header(&bytes).unwrap();
-            assert_eq!(header.layout, KRATOS_ANIM_DAMAGE);
+            assert_eq!(header.layout, PHOBOS_PARASITE);
             GameSnapshot::load_with_resources(&bytes).unwrap();
         });
     }
@@ -4431,7 +4597,7 @@ mod tests {
             migrate(&mut current).unwrap();
             assert_eq!(
                 GameSnapshot::read_preamble(&current).unwrap().layout,
-                KRATOS_ANIM_DAMAGE
+                PHOBOS_PARASITE
             );
             let _: GameSnapshot = save_codec::deserialize(&current).unwrap();
             GameSnapshot::load_with_resources(&current).unwrap();
@@ -4576,12 +4742,17 @@ mod tests {
         );
         assert!(
             missing.iter().all(|&(_, bytes)| {
-                bytes == NONE_OPTION || bytes == EMPTY_MAP || bytes == [1] || bytes == [0; 12]
+                bytes == NONE_OPTION
+                    || bytes == EMPTY_MAP
+                    || bytes == [1]
+                    || bytes == [0; 12]
+                    || bytes == PARASITE_DEFAULT_READ
             }),
             "the image answer and the keep-target latch convert as all-zero bytes; \
              the deployment list converts empty, the two deployment answers that \
-             default to yes convert as one, and the absent DropPod overrides convert \
-             as twelve unset Option tags"
+             default to yes convert as one, the absent DropPod overrides convert \
+             as twelve unset Option tags, and the parasite state converts with \
+             its infantry culling default"
         );
         let rules = RuleSet::from_processed_rules(&decoded).unwrap();
         let ty = rules.object("E1").unwrap();
@@ -5808,7 +5979,7 @@ mod tests {
             let mut updated = original.to_vec();
             migrate(&mut updated).unwrap();
             let migrated = GameSnapshot::read_preamble(&updated).unwrap();
-            assert_eq!(migrated.layout, KRATOS_ANIM_DAMAGE);
+            assert_eq!(migrated.layout, PHOBOS_PARASITE);
             GameSnapshot::load_with_resources(&updated).unwrap();
         });
     }
@@ -5900,7 +6071,7 @@ mod tests {
         let error = migrate(&mut bytes).unwrap_err();
         assert_eq!(bytes, original);
         if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-            || snapshot_layout() != KRATOS_ANIM_DAMAGE
+            || snapshot_layout() != PHOBOS_PARASITE
         {
             assert!(matches!(error, MigrationError::UnsupportedTarget(_)));
             return;
@@ -6190,7 +6361,7 @@ mod tests {
             migrate(&mut bytes).unwrap();
             assert_eq!(
                 GameSnapshot::read_header(&bytes).unwrap().layout,
-                KRATOS_ANIM_DAMAGE
+                PHOBOS_PARASITE
             );
             GameSnapshot::load_with_resources(&bytes).unwrap();
         });
@@ -6257,7 +6428,7 @@ mod tests {
             migrate(&mut bytes).unwrap();
             assert_eq!(
                 GameSnapshot::read_header(&bytes).unwrap().layout,
-                KRATOS_ANIM_DAMAGE
+                PHOBOS_PARASITE
             );
             GameSnapshot::load_with_resources(&bytes).unwrap();
         });
@@ -6273,7 +6444,7 @@ mod tests {
             migrate(&mut bytes).unwrap();
             assert_eq!(
                 GameSnapshot::read_header(&bytes).unwrap().layout,
-                KRATOS_ANIM_DAMAGE
+                PHOBOS_PARASITE
             );
             GameSnapshot::load_with_resources(&bytes).unwrap();
         });
@@ -6328,7 +6499,7 @@ mod tests {
     fn firing_anim_tracking_survives_a_current_writer_save_round_trip() {
         crate::test_fixture::on_game_stack(|| {
             let bytes = crate::test_fixture::bytes(
-                "tools/save_compatibility/fixtures/kratos-anim-damage.sav",
+                "tools/save_compatibility/fixtures/phobos-parasite-grapple.sav",
             )
             .to_vec();
             let mut snapshot = GameSnapshot::load_with_resources(&bytes).unwrap();
@@ -6399,7 +6570,7 @@ mod tests {
             migrate(&mut converted).unwrap();
             assert_eq!(
                 GameSnapshot::read_preamble(&converted).unwrap().layout,
-                KRATOS_ANIM_DAMAGE
+                PHOBOS_PARASITE
             );
             let snapshot: GameSnapshot = save_codec::deserialize(&converted).unwrap();
             let mut objects = 0;
@@ -6426,7 +6597,7 @@ mod tests {
     fn warhead_anim_counters_survive_a_current_writer_save_round_trip() {
         crate::test_fixture::on_game_stack(|| {
             let bytes = crate::test_fixture::bytes(
-                "tools/save_compatibility/fixtures/kratos-anim-damage.sav",
+                "tools/save_compatibility/fixtures/phobos-parasite-grapple.sav",
             )
             .to_vec();
             let mut snapshot = GameSnapshot::load_with_resources(&bytes).unwrap();
