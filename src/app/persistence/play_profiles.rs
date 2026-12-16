@@ -877,34 +877,42 @@ pub fn switch_active_profile(
     }
 
     remember_context_profile(&mut baseline, mod_ctx, &target.id, true);
-    if baseline != original_baseline {
-        save_baseline(settings_dir, &baseline)?;
-    }
-    // A menu change alone must not replace a saved Skirmish setup with a
-    // freshly initialized session when the player opens Options first.
-    let result = if next_session == *skirmish {
-        next.commit_settings(settings_dir)
-    } else {
-        commit_options_and_skirmish(settings_dir, &next, &next_session)
-    };
-    if let Err(error) = result {
-        if baseline != original_baseline {
-            save_baseline(settings_dir, &original_baseline)?;
-        }
-        return Err(error);
-    }
+    commit_profile_state(
+        settings_dir,
+        &original_baseline,
+        &baseline,
+        &next,
+        (next_session != *skirmish).then_some(&next_session),
+    )?;
     *options = next;
     *skirmish = next_session;
     Ok(())
 }
 
-/// Apply and save a single edit made in the Customize view for `profile`.
-///
-/// - If `profile` is a read-only built-in or mod preset, it is cloned into a
-///   uniquely named custom copy (`"<Name> (Custom)"`, `"<Name> (Custom 2)"`, …).
-/// - Live settings and `ActiveProfile` are ONLY updated when the profile being
-///   edited was ALREADY active (`was_active == true`), and ONLY the specific
-///   edited key is applied or reverted (never re-applying unrelated preset keys).
+/// Publish the saved selection and any changed session rules together. The
+/// shell can still hold an uninitialized session when coming from Options.
+fn commit_profile_state(
+    settings_dir: &Path,
+    original_baseline: &ProfileBaseline,
+    baseline: &ProfileBaseline,
+    next: &RetailOptionsProfile,
+    changed_session: Option<&SessionOptions>,
+) -> io::Result<()> {
+    if baseline != original_baseline {
+        save_baseline(settings_dir, baseline)?;
+    }
+    let result = match changed_session {
+        Some(session) => commit_options_and_skirmish(settings_dir, next, session),
+        None => next.commit_settings(settings_dir),
+    };
+    if result.is_err() && baseline != original_baseline {
+        save_baseline(settings_dir, original_baseline)?;
+    }
+    result
+}
+
+/// Save one edit without reapplying unrelated settings. The caller only sees
+/// the new copy, active selection and live value after every write succeeds.
 pub fn save_edited_profile(
     settings_dir: &Path,
     mod_ctx: Option<&ActiveModProfile>,
@@ -914,111 +922,97 @@ pub fn save_edited_profile(
     options: &mut RetailOptionsProfile,
     skirmish: &mut SessionOptions,
 ) -> io::Result<EditSaveOutcome> {
-    let previous_id = options.active_profile_id().to_owned();
-    match change {
-        EditChange::VisibilityOnly => {
-            let mut candidate = profile.clone();
-            let cloned = clone_preset_if_needed(settings_dir, mod_ctx, &mut candidate);
-            save_profile(settings_dir, &candidate)?;
-            *profile = candidate;
-            if was_active && cloned {
-                let mut baseline = load_baseline(settings_dir);
-                capture_vanilla_before_entering_mod(&mut baseline, mod_ctx, &previous_id);
-                remember_context_profile(&mut baseline, mod_ctx, &profile.id, true);
-                save_baseline(settings_dir, &baseline)?;
-                options.set_active_profile_id(&profile.id);
-                options.commit_settings(settings_dir)?;
-            }
-            Ok(EditSaveOutcome {
-                cloned,
-                applied_live: false,
-            })
-        }
+    let mut candidate = profile.clone();
+    let edited_key = match change {
+        EditChange::VisibilityOnly => None,
         EditChange::SetSetting { key, value } => {
-            let had_key = profile.settings.contains_key(key);
-            let mut candidate = profile.clone();
-            candidate.set_setting(key, value.clone());
-            let cloned = clone_preset_if_needed(settings_dir, mod_ctx, &mut candidate);
-            save_profile(settings_dir, &candidate)?;
-            *profile = candidate;
-            if was_active {
-                let mut baseline = load_baseline(settings_dir);
-                capture_vanilla_before_entering_mod(&mut baseline, mod_ctx, &previous_id);
-                if !had_key
+            if !candidate.set_setting(key, value) {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "Invalid profile setting",
+                ));
+            }
+            Some(key)
+        }
+        EditChange::UnsetSetting { key } if candidate.settings.remove(key).is_some() => Some(key),
+        EditChange::UnsetSetting { key } => {
+            // Resetting an inherited value changes a personal preference.
+            // There is no override to remove and no reason to create a copy.
+            let mut applied_live = false;
+            if was_active
+                && let Some(spec) = setting_spec(key)
+                && let Some(live) = read_live_setting(spec.key, options, skirmish)
+                && is_modified_from_default(spec, &live)
+            {
+                let mut next = options.clone();
+                let mut session = *skirmish;
+                write_live_setting(spec.key, &spec.default.to_value(), &mut next, &mut session);
+                if session == *skirmish {
+                    next.commit_settings(settings_dir)?;
+                } else {
+                    commit_options_and_skirmish(settings_dir, &next, &session)?;
+                }
+                *options = next;
+                *skirmish = session;
+                applied_live = true;
+            }
+            return Ok(EditSaveOutcome {
+                cloned: false,
+                applied_live,
+            });
+        }
+    };
+
+    let cloned = clone_preset_if_needed(settings_dir, mod_ctx, &mut candidate);
+    let path = save_profile(settings_dir, &candidate)?;
+    if was_active && (cloned || edited_key.is_some()) {
+        let original = load_baseline(settings_dir);
+        let mut baseline = original.clone();
+        let mut next = options.clone();
+        let mut session = *skirmish;
+        capture_vanilla_before_entering_mod(&mut baseline, mod_ctx, options.active_profile_id());
+        if let Some(key) = edited_key {
+            if let Some(value) = candidate.settings.get(key) {
+                if !profile.settings.contains_key(key)
                     && let Some(live) = read_live_setting(key, options, skirmish)
                 {
                     baseline.settings.insert(key.to_owned(), live);
                 }
-                baseline.applied_keys = profile.settings.keys().cloned().collect();
-                baseline.applied_superweapon_limits = profile.superweapon_limits.is_some();
-                remember_context_profile(&mut baseline, mod_ctx, &profile.id, true);
-                save_baseline(settings_dir, &baseline)?;
-                write_live_setting(key, &value, options, skirmish);
-                options.set_active_profile_id(&profile.id);
-                commit_options_and_skirmish(settings_dir, options, skirmish)?;
-                Ok(EditSaveOutcome {
-                    cloned,
-                    applied_live: true,
-                })
-            } else {
-                Ok(EditSaveOutcome {
-                    cloned,
-                    applied_live: false,
-                })
+                write_live_setting(key, value, &mut next, &mut session);
+            } else if let Some(value) = baseline
+                .settings
+                .remove(key)
+                .or_else(|| setting_spec(key).map(|spec| spec.default.to_value()))
+            {
+                write_live_setting(key, &value, &mut next, &mut session);
             }
+            baseline.applied_keys = candidate.settings.keys().cloned().collect();
+            baseline.applied_superweapon_limits = candidate.superweapon_limits.is_some();
         }
-        EditChange::UnsetSetting { key } => {
-            let mut candidate = profile.clone();
-            let removed = candidate.settings.remove(key).is_some();
-            if !removed {
-                if was_active
-                    && let Some(spec) = setting_spec(key)
-                    && let Some(live) = read_live_setting(spec.key, options, skirmish)
-                    && is_modified_from_default(spec, &live)
-                {
-                    write_live_setting(spec.key, &spec.default.to_value(), options, skirmish);
-                    commit_options_and_skirmish(settings_dir, options, skirmish)?;
-                    return Ok(EditSaveOutcome {
-                        cloned: false,
-                        applied_live: true,
-                    });
-                }
-                return Ok(EditSaveOutcome {
-                    cloned: false,
-                    applied_live: false,
-                });
-            }
-            let cloned = clone_preset_if_needed(settings_dir, mod_ctx, &mut candidate);
-            save_profile(settings_dir, &candidate)?;
-            *profile = candidate;
-            if was_active {
-                let mut baseline = load_baseline(settings_dir);
-                capture_vanilla_before_entering_mod(&mut baseline, mod_ctx, &previous_id);
-                let restored = match baseline.settings.remove(key) {
-                    Some(saved) => Some(saved),
-                    None => setting_spec(key).map(|spec| spec.default.to_value()),
-                };
-                baseline.applied_keys = profile.settings.keys().cloned().collect();
-                baseline.applied_superweapon_limits = profile.superweapon_limits.is_some();
-                remember_context_profile(&mut baseline, mod_ctx, &profile.id, true);
-                save_baseline(settings_dir, &baseline)?;
-                if let Some(val) = restored {
-                    write_live_setting(key, &val, options, skirmish);
-                }
-                options.set_active_profile_id(&profile.id);
-                commit_options_and_skirmish(settings_dir, options, skirmish)?;
-                Ok(EditSaveOutcome {
-                    cloned,
-                    applied_live: true,
-                })
+        remember_context_profile(&mut baseline, mod_ctx, &candidate.id, true);
+        next.set_active_profile_id(&candidate.id);
+        if let Err(error) = commit_profile_state(
+            settings_dir,
+            &original,
+            &baseline,
+            &next,
+            (session != *skirmish).then_some(&session),
+        ) {
+            if cloned {
+                crate::util::file_system::remove_file(path)?;
             } else {
-                Ok(EditSaveOutcome {
-                    cloned,
-                    applied_live: false,
-                })
+                save_profile(settings_dir, profile)?;
             }
+            return Err(error);
         }
+        *options = next;
+        *skirmish = session;
     }
+    *profile = candidate;
+    Ok(EditSaveOutcome {
+        cloned,
+        applied_live: was_active && edited_key.is_some(),
+    })
 }
 
 fn clone_preset_if_needed(
@@ -2918,6 +2912,148 @@ mod tests {
         );
         assert_eq!(options, before);
         assert_eq!(session, original);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn failed_active_preset_edit_keeps_the_selection_rules_and_original_baseline() {
+        let dir = temp_dir("failed-active-edit");
+        // The profile folder is writable, but the final settings file is not.
+        std::fs::create_dir_all(profile_file::path(&dir)).unwrap();
+        let mut session = SessionOptions::default();
+        for preset in [
+            PlayProfile::default_profile(),
+            PlayProfile::advanced_profile(),
+        ] {
+            let mut options = RetailOptionsProfile::default();
+            options.set_active_profile_id(&preset.id);
+            let original = ProfileBaseline {
+                vanilla_profile: Some(preset.id.clone()),
+                ..Default::default()
+            };
+            save_baseline(&dir, &original).unwrap();
+            let before = options.clone();
+            let before_session = session;
+            for change in [
+                EditChange::VisibilityOnly,
+                EditChange::SetSetting {
+                    key: "AutoRepair",
+                    value: SettingValue::Bool(true),
+                },
+                EditChange::SetSetting {
+                    key: "FogOfWar",
+                    value: SettingValue::Bool(true),
+                },
+            ] {
+                let mut draft = preset.clone();
+                if change == EditChange::VisibilityOnly {
+                    let element = UiElement::Options(OptionsControlKey::ShiftQueue);
+                    draft
+                        .visible
+                        .set_element_visible(element, !profile_menu_plan(&preset).shows(element));
+                }
+                let requested = draft.clone();
+                assert!(
+                    save_edited_profile(
+                        &dir,
+                        None,
+                        &mut draft,
+                        true,
+                        change,
+                        &mut options,
+                        &mut session
+                    )
+                    .is_err()
+                );
+                assert_eq!(draft, requested);
+                assert_eq!(options, before);
+                assert_eq!(session, before_session);
+                assert_eq!(load_baseline(&dir), original);
+                assert_eq!(available_profiles(Some(&dir), None, &options).len(), 2);
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn failed_value_edit_restores_existing_copy_and_inherited_values() {
+        let dir = temp_dir("failed-custom-edit");
+        let mut copy = PlayProfile::advanced_profile().duplicate_as("Mine", "mine".into());
+        copy.set_setting("FogOfWar", SettingValue::Bool(true));
+        let path = save_profile(&dir, &copy).unwrap();
+        let saved = std::fs::read(&path).unwrap();
+        let mut options = RetailOptionsProfile::default();
+        let mut session = SessionOptions::default();
+        switch_active_profile(&dir, None, &copy, &mut options, &mut session).unwrap();
+        options.tick_box(C::RightClickOrders, true);
+        let before = options.clone();
+        let original = load_baseline(&dir);
+        let initial_session = session;
+        let settings_path = profile_file::path(&dir);
+        std::fs::remove_file(&settings_path).unwrap();
+        std::fs::create_dir(&settings_path).unwrap();
+        for change in [
+            EditChange::SetSetting {
+                key: "AutoRepair",
+                value: SettingValue::Bool(true),
+            },
+            EditChange::UnsetSetting { key: "FogOfWar" },
+            EditChange::UnsetSetting {
+                key: "RightClickOrders",
+            },
+        ] {
+            let mut draft = copy.clone();
+            assert!(
+                save_edited_profile(
+                    &dir,
+                    None,
+                    &mut draft,
+                    true,
+                    change,
+                    &mut options,
+                    &mut session
+                )
+                .is_err()
+            );
+            assert_eq!(draft, copy);
+            assert_eq!(options, before);
+            assert_eq!(session, initial_session);
+            assert_eq!(std::fs::read(&path).unwrap(), saved);
+            assert_eq!(load_baseline(&dir), original);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn personal_profile_value_edits_leave_unopened_skirmish_rules_intact() {
+        let dir = temp_dir("personal-before-skirmish");
+        let mut options = RetailOptionsProfile::default();
+        let mut session = SessionOptions::default();
+        let mut draft = PlayProfile::default_profile();
+        std::fs::write(
+            profile_file::path(&dir),
+            b"[Skirmish]\nTechLevel=4\nFogOfWar=yes\n",
+        )
+        .unwrap();
+        let outcome = save_edited_profile(
+            &dir,
+            None,
+            &mut draft,
+            true,
+            EditChange::SetSetting {
+                key: "RightClickOrders",
+                value: SettingValue::Bool(true),
+            },
+            &mut options,
+            &mut session,
+        )
+        .unwrap();
+        assert!(outcome.cloned && outcome.applied_live);
+        assert!(options.right_click_orders());
+        assert_eq!(options.active_profile_id(), draft.id);
+        let saved = read_saved_skirmish_session(&dir);
+        assert_eq!(saved.tech_level, 4);
+        assert!(saved.fog_of_war);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
