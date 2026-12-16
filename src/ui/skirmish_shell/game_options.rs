@@ -1,6 +1,6 @@
-//! VERA's Game Options box on the skirmish page (`0x102`). Clicking outside
-//! the popup, Enter, or Esc saves and closes the box; Left/Right, PageUp/PageDown,
-//! or the mouse wheel turns pages when pinned controls span multiple pages.
+//! VERA's Game Options box on the skirmish page (`0x102`). OK, Enter,
+//! Escape and clicks outside the popup save and close it. Left/Right,
+//! PageUp/PageDown or the mouse wheel turn pages when controls span multiple pages.
 //! VERA's own settings go under `[VERA]`, and the session options gamemd keeps
 //! but YR's page never shows (Tech Level, Bases, Fog of War, Multi-Engineer and
 //! Harvester Truce), with VERA's No Harvester Auto-Attack and Upgrade Crate
@@ -227,6 +227,7 @@ impl MatchRules {
             GameOptionsControl::SuperweaponsReset
             | GameOptionsControl::PrevPage
             | GameOptionsControl::NextPage
+            | GameOptionsControl::Ok
             | GameOptionsControl::Pathfinding
             | GameOptionsControl::Slider(_) => None,
         }
@@ -289,10 +290,12 @@ pub enum GameOptionsControl {
     /// Pager buttons shown when more than one page of controls is pinned.
     PrevPage,
     NextPage,
+    /// Save and close from any page, including a profile with no pinned controls.
+    Ok,
 }
 
-/// Every control in paint order: the sliders, the checkboxes, pager, then superweapons reset.
-const CONTROLS: [GameOptionsControl; 21] = [
+/// Every control in paint order.
+const CONTROLS: [GameOptionsControl; 22] = [
     GameOptionsControl::Slider(GameOptionsSlider::SuperweaponLimit),
     GameOptionsControl::Slider(GameOptionsSlider::TechLevel),
     GameOptionsControl::Slider(GameOptionsSlider::UpgradeCrateLimit),
@@ -314,6 +317,7 @@ const CONTROLS: [GameOptionsControl; 21] = [
     GameOptionsControl::PrevPage,
     GameOptionsControl::NextPage,
     GameOptionsControl::SuperweaponsReset,
+    GameOptionsControl::Ok,
 ];
 
 /// The sliders' caption statics, which show their help too.
@@ -360,6 +364,7 @@ impl GameOptionsControl {
             Self::Slider(GameOptionsSlider::SuperweaponLimit) => 1,
             Self::TerrainDeformation => 2,
             Self::SkirmishCheats => 3,
+            Self::Ok => 4,
             Self::Slider(GameOptionsSlider::TechLevel) => 6,
             Self::Bases => 7,
             Self::FogOfWar => 8,
@@ -429,7 +434,7 @@ impl GameOptionsControl {
         Self::AutomationAllowed,
     ];
 
-    /// The text beside it; OK draws its own.
+    /// The control's caption.
     pub fn label_key(self) -> Option<&'static str> {
         Some(match self {
             Self::Slider(GameOptionsSlider::SuperweaponLimit) => SUPERWEAPON_LIMIT_LABEL,
@@ -453,6 +458,7 @@ impl GameOptionsControl {
             Self::AutomationAllowed => ALLOW_AUTOMATION_LABEL,
             Self::PrevPage => "VERA:Previous",
             Self::NextPage => "VERA:Next",
+            Self::Ok => "TXT_OK",
         })
     }
 
@@ -479,6 +485,7 @@ impl GameOptionsControl {
             Self::AutoRepair => AUTO_REPAIR_HELP,
             Self::AutomationAllowed => ALLOW_AUTOMATION_HELP,
             Self::PrevPage | Self::NextPage => PAGE_NAV_HELP,
+            Self::Ok => return None,
         })
     }
 }
@@ -751,7 +758,8 @@ pub fn sync(
                 }
                 GameOptionsControl::SuperweaponsReset
                 | GameOptionsControl::PrevPage
-                | GameOptionsControl::NextPage => NodeSpec::new(NodeKind::Button).with(
+                | GameOptionsControl::NextPage
+                | GameOptionsControl::Ok => NodeSpec::new(NodeKind::Button).with(
                     Prop::Text,
                     Value::Text(control.label_key().map(crate::i18n::tr).unwrap_or_default()),
                 ),
@@ -875,6 +883,7 @@ pub fn sync(
             }
             GameOptionsControl::PrevPage => show_prev.then_some(layout.prev_page),
             GameOptionsControl::NextPage => show_next.then_some(layout.next_page),
+            GameOptionsControl::Ok => Some(layout.ok),
             control => placement.checkbox_rect(control),
         }
     });
@@ -932,8 +941,8 @@ pub fn sync(
 }
 
 /// The pointer at `x`, `y` over the open box, which takes every press, move
-/// and release over the page: the cues to play, and true when a press outside
-/// the popup closes the box.
+/// and release over the page. Return the cues to play and whether OK or
+/// a press outside the popup requested a save and close.
 pub fn pointer(
     controller: &mut DialogController,
     state: &mut super::SkirmishShellState,
@@ -954,6 +963,7 @@ pub fn pointer(
     if at == super::page::Pointer::Down && !layout.dialog.contains(x, y) {
         return (cues, true);
     }
+    let mut close = false;
     for event in super::page::route(controller, at, x, y) {
         match event {
             PageEvent::Cue(cue) => cues.push(cue),
@@ -993,10 +1003,13 @@ pub fn pointer(
             PageEvent::Activated(id) if i32::from(id) == GameOptionsControl::NextPage.id() => {
                 open.next_page();
             }
+            PageEvent::Activated(id) if i32::from(id) == GameOptionsControl::Ok.id() => {
+                close = true;
+            }
             _ => {}
         }
     }
-    (cues, false)
+    (cues, close)
 }
 
 /// A key over the open box: Left/Right/PageUp/PageDown turn pages when
@@ -1071,6 +1084,7 @@ pub struct GameOptionsLayout {
     pub prev_page: RectPx,
     pub page_text: RectPx,
     pub next_page: RectPx,
+    pub ok: RectPx,
     pub scale: ShellScale,
 }
 
@@ -1115,7 +1129,7 @@ impl GameOptionsLayout {
     /// and sliders in the room's two columns, gamemd's session checkboxes
     /// on the left with Pathfinding below, the rest on the right, the Upgrade
     /// Crate Limit slider below both columns when all 3 sliders are shown, and
-    /// a clean bottom pager bar when multiple pages are active.
+    /// OK between the two pager buttons.
     pub fn over(page: &SkirmishShellLayout) -> Self {
         let scale = page.content_scale();
         // The retail page sits in its own window; a fitted one is the
@@ -1251,9 +1265,11 @@ impl GameOptionsLayout {
             // Top-right beside the Superweapons heading so it never shares the
             // Next button's bottom-right rect (prevents accidental double-click resets).
             superweapons_reset: popup(299, 16, 128, 24),
+            // Keep OK in the same spot even when a page hides a navigation button.
             prev_page: popup(24, 288, 128, 24),
-            page_text: popup(156, 292, 139, 17),
+            page_text: popup(156, 268, 139, 17),
             next_page: popup(299, 288, 128, 24),
+            ok: popup(161, 288, 129, 24),
             scale,
         }
     }
@@ -1556,6 +1572,58 @@ mod tests {
         assert_eq!(open.rules().session.upgrade_crate_limit, 0);
     }
 
+    #[test]
+    fn ok_closes_on_release_and_keeps_edits_on_every_page() {
+        let layout = layout();
+        let (x, y) = (layout.ok.x + layout.ok.w / 2, layout.ok.y + layout.ok.h / 2);
+        let mut open = Open::all_visible(MatchRules::default());
+        let dialog = open.1.game_options_mut().unwrap();
+        let entries = [("Test".to_owned(), "Test".to_owned())];
+        dialog.superweapons = Some(SuperweaponPage::new(&entries, &Default::default(), 0));
+        let fog = layout
+            .placement_for(dialog)
+            .checkbox_rect(GameOptionsControl::FogOfWar)
+            .unwrap();
+        open.mouse_down(fog.x + 5, fog.y + 5);
+        assert!(!open.mouse_up(fog.x + 5, fog.y + 5));
+        assert!(open.rules().session.fog_of_war);
+
+        // A drag off the button cancels the click.
+        assert!(!open.at(Pointer::Down, x, y).1);
+        assert!(!open.mouse_up(x, layout.page_text.y));
+        assert_eq!(open.1.game_options().unwrap().page_count(), 3);
+        for page in 0..3 {
+            open.at(Pointer::Move, x, y);
+            assert_eq!(hovered(open.0.gui()), Some(GameOptionsControl::Ok));
+            assert!(!open.at(Pointer::Down, x, y).1);
+            assert!(open.mouse_up(x, y));
+            assert!(open.rules().session.fog_of_war);
+            assert_eq!(open.1.game_options().unwrap().page(), page);
+            open.1.game_options_mut().unwrap().next_page();
+        }
+    }
+
+    #[test]
+    fn ok_and_pager_fit_below_a_full_superweapons_page() {
+        use crate::ui::shell::geom::fit_window;
+        use crate::ui::skirmish_shell::{compute_layout, compute_wide_layout};
+
+        for page in [
+            compute_layout(640, 480),
+            compute_layout(800, 600),
+            fit_window(1366, 768, compute_layout),
+            compute_wide_layout(1920, 1080).unwrap(),
+        ] {
+            let layout = GameOptionsLayout::over(&page);
+            let last = layout.superweapon_sliders.last().unwrap();
+            assert!(last.y + last.h <= layout.page_text.y);
+            assert!(layout.page_text.y + layout.page_text.h <= layout.ok.y);
+            assert!(layout.prev_page.x + layout.prev_page.w <= layout.ok.x);
+            assert!(layout.ok.x + layout.ok.w <= layout.next_page.x);
+            assert_eq!(layout.dialog.intersect(layout.ok), layout.ok);
+        }
+    }
+
     /// Clicking outside the popup frame or pressing Escape/Enter closes the box.
     #[test]
     fn clicking_outside_or_pressing_escape_or_enter_closes_the_box() {
@@ -1839,6 +1907,8 @@ mod tests {
         let layout = layout();
         let root = sync(&mut controller, state.game_options().unwrap(), &layout).unwrap();
         let node = controller.gui().find_id(root, EMPTY_HINT_ID).unwrap();
+        let ok = controller.gui().find_id(root, GameOptionsControl::Ok.id()).unwrap();
+        assert_eq!(controller.gui().get(ok, Prop::Visible).unwrap(), Some(&Value::Bool(true)));
         assert_eq!(
             controller.gui().get(node, Prop::Visible).unwrap(),
             Some(&Value::Bool(true))
@@ -1865,6 +1935,12 @@ mod tests {
         );
         let root = sync(&mut controller, open, &layout).unwrap();
         let gui = controller.gui();
+        let ok = gui.find_id(root, GameOptionsControl::Ok.id()).unwrap();
+        assert_eq!(gui.get(ok, Prop::Visible).unwrap(), Some(&Value::Bool(true)));
+        assert_eq!(
+            gui.get(ok, Prop::Text).unwrap(),
+            Some(&Value::Text(crate::i18n::tr("TXT_OK")))
+        );
         for hidden_id in [
             GameOptionsControl::PrevPage.id(),
             GameOptionsControl::NextPage.id(),
