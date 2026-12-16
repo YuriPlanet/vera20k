@@ -135,6 +135,7 @@ pub(crate) use aircraft_move::tests::fixture as aircraft_search_fixture;
 mod building_working_sound;
 pub use building_working_sound::working_sound_building;
 pub(crate) mod damage_consequences;
+mod deferred_delete;
 pub mod display_layers;
 mod display_registry;
 mod expiry_listeners;

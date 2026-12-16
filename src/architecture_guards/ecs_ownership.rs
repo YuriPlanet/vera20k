@@ -146,6 +146,7 @@ fn ecs_hot_component_columns_have_closed_ownership() {
         ("sim/combat/parallel_fire.rs", "FireAnswers"),
         ("sim/vera_commander/mod.rs", "ProfilesCache"),
         ("sim/vera_commander/view.rs", "FrameWorldIndex"),
+        ("sim/world/deferred_delete.rs", "DeferredDeleteQueue"),
         ("sim/world/logic_vector.rs", "LogicVector"),
         ("sim/world/display_layers.rs", "Registration"),
         ("sim/world/display_layers.rs", "Members"),
