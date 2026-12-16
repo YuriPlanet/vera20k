@@ -160,15 +160,18 @@ pub fn restore_tactical_view(
         world.sidebar_layout_spec,
         settings,
     );
-    restore_camera_input(input, &saved, viewport, player_zooms(settings));
+    let sw = renderer.render_width(screen) as f32;
+    let sh = renderer.render_height(screen) as f32;
+    let floor = minimum_zoom(platform, input, world, settings, sw, sh);
+    restore_camera_input(input, &saved, viewport, player_zooms(settings), floor);
     let point = clamp_camera_point_for_state(
         platform,
         input,
         world,
         settings,
         (input.camera_x(), input.camera_y()),
-        renderer.render_width(screen) as f32,
-        renderer.render_height(screen) as f32,
+        sw,
+        sh,
     );
     input.set_camera_position(point.0, point.1);
 }
@@ -186,9 +189,10 @@ fn restore_camera_input(
     saved: &crate::sim::snapshot::SavedTacticalView,
     viewport: (u32, u32),
     mouse_wheel_zoom: bool,
+    minimum: f32,
 ) {
     let zoom = if mouse_wheel_zoom {
-        saved.zoom.clamp(MIN_ZOOM, MAX_ZOOM)
+        saved.zoom.clamp(minimum, MAX_ZOOM)
     } else {
         1.0
     };
@@ -475,14 +479,30 @@ pub fn set_camera_position(
     input.pending_camera_scroll_mut().clear();
 }
 
-/// The wheel zoom's playable range, continuous between the ends. At 0.5 the
-/// battlefield shows twice the stock view on each axis; `constrain_zoom_to_texture`
-/// can raise the minimum so the view fits one A texture.
-pub const MIN_ZOOM: f32 = 0.5;
+/// Absolute guard for unbounded wheel input, before the loaded map and the
+/// tactical viewport set the actual limit in `whole_map_zoom`.
+pub const MIN_ZOOM: f32 = 1.0 / 128.0;
 /// The closest wheel zoom: a world pixel four frame pixels wide.
 pub const MAX_ZOOM: f32 = 4.0;
 /// Wheel notches that double (or halve) the zoom: 2^(1/4) per notch.
 const NOTCHES_PER_DOUBLING: f32 = 4.0;
+
+fn zoom_out_notch() -> f32 {
+    (-1.0 / NOTCHES_PER_DOUBLING).exp2()
+}
+
+/// One more notch after the whole battlefield fits. A small map that already
+/// fits at the stock distance never forces the player's camera to zoom in.
+fn whole_map_zoom(view: (f32, f32), map: (f32, f32)) -> f32 {
+    if ![view.0, view.1, map.0, map.1]
+        .iter()
+        .all(|v| v.is_finite() && *v > 0.)
+    {
+        return 0.5;
+    }
+    let fit = (view.0 / map.0).min(view.1 / map.1);
+    (fit * zoom_out_notch()).clamp(MIN_ZOOM, 1.0)
+}
 
 // ---------------------------------------------------------------------------
 // Scroll clock — a deliberate difference from gamemd.
@@ -2078,13 +2098,9 @@ pub fn apply_touch_pinch(
     };
     let sw = renderer.render_width(screen) as f32;
     let sh = renderer.render_height(screen) as f32;
-    // The zoom the camera clamp will keep (`constrain_zoom_to_texture`), so
-    // the fingers' map points are solved at the zoom the view really takes.
-    let floor = extent_zoom_floor(
-        [sw, sh],
-        renderer.gpu.device().limits().max_texture_dimension_2d,
-    );
-    pinch_view(input, zoom, pinch, MIN_ZOOM.max(floor));
+    // Solve at the distance the camera will actually keep.
+    let floor = minimum_zoom(platform, input, world, settings, sw, sh);
+    pinch_view(input, zoom, pinch, floor);
     clamp_camera_to_playable_area(platform, renderer, input, world, settings, sw, sh);
 }
 
@@ -2277,6 +2293,7 @@ pub fn spawn_pointer_world_point(
     sidebar_layout_spec: &SidebarChromeLayoutSpec,
     settings: &RetailOptionsProfile,
     over_chrome: bool,
+    sim_runtime: &SimHost,
 ) -> Option<(f32, f32)> {
     let pointer = input.pointer_in_window()?;
     // A tap supplies window coordinates even when the hardware mouse is outside.
@@ -2316,7 +2333,7 @@ pub fn spawn_pointer_world_point(
         return None;
     }
     // A live control there, Phobos' superweapon column included.
-    if over_chrome {
+    if over_chrome || cursor_outside_map(input, sim_runtime) {
         return None;
     }
     Some(screen_point_to_world(input, x, y))
@@ -2346,31 +2363,36 @@ pub fn animate_zoom(
     world: CameraWorld<'_>,
     settings: &RetailOptionsProfile,
 ) {
-    let diff = input.zoom_target() - input.zoom_level();
-    if diff.abs() < ZOOM_SNAP {
-        if (input.zoom_level() - input.zoom_target()).abs() > 1e-7 {
-            input.set_zoom_level(input.zoom_target());
-            let sw = renderer.render_width(screen) as f32;
-            let sh = renderer.render_height(screen) as f32;
-            clamp_camera_to_playable_area(platform, renderer, input, world, settings, sw, sh);
-        }
+    if zoom_settled(input) {
         return;
     }
-
-    input.set_zoom_level(input.zoom_level() + diff * ZOOM_EASE);
-
-    // Adjust camera so the anchor world point stays at the anchor screen position:
-    //   anchor_world_x = anchor_screen_x / zoom + camera_x
-    //   camera_x = anchor_world_x - anchor_screen_x / zoom
-    let point = (
-        input.zoom_anchor_world()[0] - input.zoom_anchor_screen()[0] / input.zoom_level(),
-        input.zoom_anchor_world()[1] - input.zoom_anchor_screen()[1] / input.zoom_level(),
-    );
-    set_camera_position(input, point);
-
     let sw = renderer.render_width(screen) as f32;
     let sh = renderer.render_height(screen) as f32;
+    let floor = minimum_zoom(platform, input, world, settings, sw, sh);
+    advance_zoom(input, floor);
     clamp_camera_to_playable_area(platform, renderer, input, world, settings, sw, sh);
+}
+
+fn advance_zoom(input: &mut MatchInputState, minimum: f32) {
+    // Limit the destination before moving the anchor. Extra wheel events at
+    // the limit must leave the camera still and reverse on the first notch.
+    let target = input.zoom_target().clamp(minimum, MAX_ZOOM);
+    input.set_zoom_target(target);
+    if zoom_settled(input) {
+        return;
+    }
+    let diff = target - input.zoom_level();
+    let zoom = if diff.abs() < ZOOM_SNAP * target.min(1.0) {
+        target
+    } else {
+        input.zoom_level() + diff * ZOOM_EASE
+    };
+    input.set_zoom_level(zoom);
+    let point = (
+        input.zoom_anchor_world()[0] - input.zoom_anchor_screen()[0] / zoom,
+        input.zoom_anchor_world()[1] - input.zoom_anchor_screen()[1] / zoom,
+    );
+    set_camera_position(input, point);
 }
 
 /// Camera top-left, in world pixels, that puts `world` at the centre of the
@@ -2903,7 +2925,7 @@ pub fn center_camera_on_cell(
 
 pub fn clamp_camera_to_playable_area(
     platform: &PlatformState,
-    renderer: &RendererState,
+    _renderer: &RendererState,
     input: &mut MatchInputState,
     world: CameraWorld<'_>,
     settings: &RetailOptionsProfile,
@@ -2915,10 +2937,16 @@ pub fn clamp_camera_to_playable_area(
     // oversized view on the playable area, moving the picture off the rectangle
     // the stream crops to.
     #[cfg(feature = "telemetry-dashboard")]
-    if renderer.spectator_view_size().is_some() {
+    if _renderer.spectator_view_size().is_some() {
         return;
     }
-    constrain_zoom_to_texture(renderer, input, sw, sh);
+    let minimum = if input.zoom_level() < 1.0 || input.zoom_target() < 1.0 {
+        minimum_zoom(platform, input, world, settings, sw, sh)
+    } else {
+        1.0
+    };
+    input.set_zoom_level(input.zoom_level().clamp(minimum, MAX_ZOOM));
+    input.set_zoom_target(input.zoom_target().clamp(minimum, MAX_ZOOM));
     let (camera_x, camera_y) = clamp_camera_point_for_state(
         platform,
         input,
@@ -2931,42 +2959,53 @@ pub fn clamp_camera_to_playable_area(
     input.set_camera_position(camera_x, camera_y);
 }
 
-fn constrain_zoom_to_texture(
-    renderer: &RendererState,
-    input: &mut MatchInputState,
+/// The playable rectangle can change during a mission or a window resize.
+/// Count just the battlefield, including layouts with a left or top inset.
+fn minimum_zoom(
+    platform: &PlatformState,
+    _input: &MatchInputState,
+    world: CameraWorld<'_>,
+    settings: &RetailOptionsProfile,
     sw: f32,
     sh: f32,
-) {
-    // VERA-only zoom: the complete logical view must fit the one A source.
-    // A truncated texture would make its missing edge appear fully revealed.
-    // Native1x is unaffected: the render target itself already fits this limit.
-    let texture_limit = renderer.gpu.device().limits().max_texture_dimension_2d;
-    let texture_floor = extent_zoom_floor([sw, sh], texture_limit);
+) -> f32 {
     #[cfg(feature = "video")]
-    let player_floor = input
-        .zoom_floor_override()
-        .unwrap_or(MIN_ZOOM)
-        .max(texture_floor);
-    #[cfg(not(feature = "video"))]
-    let player_floor = MIN_ZOOM.max(texture_floor);
-    // The whole-map spectator draws into its own dedicated frame, never into a
-    // larger source texture, so framing a big map in one render may go below
-    // the player-facing floor. A too-small zoom only reduces coverage; it never
-    // leaves a target or a camera uniform at an invalid size.
-    #[cfg(feature = "telemetry-dashboard")]
-    let minimum_zoom = if renderer.spectator_view_size().is_some() {
-        (sw.max(sh) / texture_limit as f32).max(0.02)
-    } else {
-        player_floor
+    if let Some(zoom) = _input.zoom_floor_override() {
+        return zoom;
+    }
+    if platform.capture.map_picture() {
+        return MIN_ZOOM;
+    }
+    let area = match world.sim_runtime.runtime() {
+        Some(runtime) => runtime
+            .view()
+            .playfield_authority()
+            .0
+            .map(tactical_scroll_rect),
+        None => world.terrain_rect,
     };
-    #[cfg(not(feature = "telemetry-dashboard"))]
-    let minimum_zoom = player_floor;
-    input.set_zoom_level(input.zoom_level().clamp(minimum_zoom, MAX_ZOOM));
-    input.set_zoom_target(input.zoom_target().clamp(minimum_zoom, MAX_ZOOM));
+    let Some((_, _, width, height)) = area else {
+        return 0.5;
+    };
+    let (_, _, w, h) = camera_viewport(platform, world, settings, sw, sh);
+    whole_map_zoom((w as f32, h as f32), (width, height))
 }
 
-fn extent_zoom_floor(extent: [f32; 2], texture_limit: u32) -> f32 {
-    extent[0].max(extent[1]) / texture_limit as f32
+fn camera_viewport(
+    platform: &PlatformState,
+    world: CameraWorld<'_>,
+    settings: &RetailOptionsProfile,
+    sw: f32,
+    sh: f32,
+) -> (u32, u32, u32, u32) {
+    crate::app::presentation::sidebar_surface::sidebar_frame_for(
+        platform,
+        settings,
+        world.sidebar_layout_spec,
+        sw as u32,
+        sh as u32,
+    )
+    .tactical_rect()
 }
 
 /// The current normalized MapClass LocalSize and its revision, read from the
@@ -2995,16 +3034,8 @@ fn clamp_camera_point_for_state(
     if platform.capture.map_picture() {
         return point;
     }
-    let (frame_w, frame_h) = (sw.max(0.0) as u32, sh.max(0.0) as u32);
     let (origin_x, origin_y, viewport_w, viewport_h) =
-        crate::app::presentation::sidebar_surface::sidebar_frame_for(
-            platform,
-            settings,
-            world.sidebar_layout_spec,
-            frame_w,
-            frame_h,
-        )
-        .tactical_rect();
+        camera_viewport(platform, world, settings, sw, sh);
     let viewport = (viewport_w as f32, viewport_h as f32);
     // What has to stay inside the map is the battlefield, which a layout may
     // start further in than the frame's corner, where the stored camera is.
@@ -3098,9 +3129,33 @@ pub fn tactical_view_area(sim_runtime: &SimHost) -> Option<(f32, f32, f32, f32)>
     Some(shown_world_rect(tactical_scroll_rect(bounds)))
 }
 
+/// The border is still part of the viewport for zoom and pan gestures, but
+/// it has no map target. Use the same rounded camera as the battlefield.
+pub fn cursor_outside_map(input: &MatchInputState, sim_runtime: &SimHost) -> bool {
+    tactical_view_area(sim_runtime).is_some_and(|area| outside_map(input, area))
+}
+
+fn outside_map(input: &MatchInputState, (x, y, w, h): (f32, f32, f32, f32)) -> bool {
+    // Match world_block_corner in tactical_a.wgsl. The 1/64 pixel shift
+    // decides which side owns a pixel exactly on a projected map edge.
+    let scale = input.cursor_frame_scale();
+    let zoom = input.zoom_level() * scale;
+    let shift = if zoom == 1.0 { 0.0 } else { 1.0 / 64.0 };
+    let outside = |cursor: f32, camera: f32, start: f32, extent: f32| {
+        // Convert the first covered pixel back to the cursor's space.
+        // Multiplying a stored coordinate by 3.5 can lose a pixel to rounding.
+        let edge = |world: f32| {
+            let projected = (world - camera.round()) * zoom + shift;
+            (projected - 0.5).ceil() / scale
+        };
+        cursor < edge(start) || cursor >= edge(start + extent)
+    };
+    outside(input.cursor_x(), input.camera_x(), x, w)
+        || outside(input.cursor_y(), input.camera_y(), y, h)
+}
+
 /// Video-only: fit the entire playable map into one frame and pin the camera
-/// to its centre. The zoom may fall below the game's 0.5 wheel floor; the
-/// GPU texture floor still applies in `clamp_camera_to_playable_area`.
+/// to its centre. This framing has its own distance and no extra border.
 #[cfg(feature = "video")]
 pub fn frame_whole_tactical_view(
     platform: &PlatformState,
@@ -3157,29 +3212,20 @@ fn clamp_camera_point_to_rect(
     let (x_min, y_min, area_w, area_h) = shown_world_rect(area);
     let visible_w = viewport.0 / zoom;
     let visible_h = viewport.1 / zoom;
-    let x_max = x_min + area_w - visible_w;
-    let y_max = y_min + area_h - visible_h;
-
-    // Native comparison order is Y low/high, then X low/high. Each side is a
-    // strict comparison, so an exact boundary remains untouched. When a map
-    // is smaller than the tactical viewport, the native low/high pair is
-    // inverted and alternates on every presentation frame (native control:
-    // fast_scroll.json/focus_view_larger_than_local_rect). For large viewports
-    // and VERA's presentation-only zoom, center that axis instead; repeated
-    // clamps must leave the committed view unchanged.
-    let clamp_axis = |value: f32, low: f32, high: f32, extent: f32, visible: f32| {
+    // Below 1x, let each edge come into view. The allowance grows smoothly
+    // to half a notch's extra space on either side, then disappears as that
+    // axis fits. An oversized view stays centered even while edge scrolling.
+    let border = 0.5 * (1.0 - zoom.clamp(zoom_out_notch(), 1.0));
+    let clamp_axis = |value: f32, low: f32, extent: f32, visible: f32| {
         if extent <= visible {
             low + (extent - visible) / 2.0
-        } else if value < low {
-            low
-        } else if value > high {
-            high
         } else {
-            value
+            let margin = (visible * border).min((extent - visible) / 2.0);
+            value.clamp(low - margin, low + extent - visible + margin)
         }
     };
-    let x = clamp_axis(point.0, x_min, x_max, area_w, visible_w);
-    let y = clamp_axis(point.1, y_min, y_max, area_h, visible_h);
+    let x = clamp_axis(point.0, x_min, area_w, visible_w);
+    let y = clamp_axis(point.1, y_min, area_h, visible_h);
     (x, y)
 }
 
@@ -3370,6 +3416,18 @@ pub fn update_building_placement_preview(
     settings: &RetailOptionsProfile,
     centre: crate::app::match_runtime::sim_tick::FoundationCentre,
 ) {
+    let over_viewport = cursor_over_battlefield(
+        platform,
+        renderer,
+        screen,
+        input,
+        world.sidebar_layout_spec,
+        settings,
+    );
+    if over_viewport && cursor_outside_map(input, world.sim_runtime) {
+        input.clear_building_placement_preview();
+        return;
+    }
     let cursor_cell = |input: &MatchInputState| {
         screen_point_to_world_cell(input, world.sim_runtime, input.cursor_x(), input.cursor_y())
     };
@@ -3379,14 +3437,7 @@ pub fn update_building_placement_preview(
         if !world.sim_runtime.is_lent()
             && let Some(cell) = centre.cell(
                 input.foundation_latch().origin().is_some(),
-                cursor_over_battlefield(
-                    platform,
-                    renderer,
-                    screen,
-                    input,
-                    world.sidebar_layout_spec,
-                    settings,
-                ),
+                over_viewport,
                 || cursor_cell(input),
             )
         {
@@ -3454,14 +3505,7 @@ pub fn update_building_placement_preview(
     let origin = centre
         .cell(
             latch.origin().is_some(),
-            cursor_over_battlefield(
-                platform,
-                renderer,
-                screen,
-                input,
-                world.sidebar_layout_spec,
-                settings,
-            ),
+            over_viewport,
             || cursor_cell(input),
         )
         .map(|cell| foundation_str.placement_origin_at_cursor(cell));
@@ -4021,8 +4065,7 @@ fn a_touch_pinch_keeps_both_fingers_on_their_map_points() {
             assert!((now.0 - start.0).abs() < 0.01 && (now.1 - start.1).abs() < 0.01);
         }
     }
-    // The last spread is 0.7 of the first (above MIN_ZOOM's 0.5): zoomed
-    // out, without an ease.
+    // The last spread is 0.7 of the first. Pinching zooms out without an ease.
     assert!(input.zoom_level() < 1.0);
     assert_eq!(input.zoom_level(), input.zoom_target());
 }

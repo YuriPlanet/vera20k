@@ -68,9 +68,23 @@ accessible. Android also keeps touch controls available.
 
 ## Portable vs. global settings
 
-Only explicitly allowlisted gameplay, HUD, visual, and control preferences live inside
-a Play Profile. Machine-local and account settings always stay global in `VERA.INI` and
-`Account.json` and are never exported into or overwritten by an imported profile:
+**Right-Click Orders**, **Mouse Wheel Zoom**, **Mouse Wheel Unit Queue**,
+**Shift-Click Batch Queue** and **Widescreen Menus** each have one setting
+across profiles. Change them in **Options**. In the profile editor, use
+**In menus** to show or hide each control. Its **Value** cell stays empty.
+Hiding a control leaves its behavior unchanged.
+
+The **Zoom** level is also global and stays available on the main Options
+screen. Mouse Wheel Zoom determines whether you can zoom with the wheel.
+If a profile shows individual mouse controls and hides the Enhancements
+page, those controls appear under **UI Options** on the main screen.
+
+Older profiles and share codes keep their menu choices. The game ignores
+any saved values for these five preferences and keeps your current settings.
+Color Vision, Team Color Strength, Original 4:3 Shape and Smooth Online Menus
+can still have different values in each profile.
+
+Other global settings stay in `VERA.INI` and `Account.json`. They include
 
 - Game, settings, and install folders (`GameDir`, `SettingsDir`, `InstallDir`,
   `InstallId`).

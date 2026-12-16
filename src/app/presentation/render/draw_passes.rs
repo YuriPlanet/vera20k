@@ -1193,6 +1193,19 @@ pub(super) fn dispatch_draw_passes<S>(
             );
         }
     }
+    // Mask off-map scenery and effects after every world layer, including
+    // health strips. Timers, controls and other screen UI remain visible.
+    if let (Some(overlay), Some((buffer, count))) = (
+        match_state.match_presentation.atlases().selection_overlay(),
+        pool.get("map_border"),
+    ) {
+        renderer.batch_renderer.draw_with_buffer_passthrough(
+            &mut pass,
+            overlay.white_texture(),
+            buffer,
+            count,
+        );
+    }
     // A zoomed match draws the battlefield's screen-fixed text, with its
     // boxes, at the window's pixels after the zoom (`window_ui`); their
     // layers are left out of the frame.
@@ -2200,6 +2213,8 @@ mod tests {
         let status = source_offset("super::object_extras::draw_object_extras(");
         let placement = source_offset("pool.get(\"placement\")");
         let sparkle = source_offset("pool.get(\"cell_sparkles\")");
+        let health = source_offset("super::object_extras::draw_frame_health(");
+        let border = source_offset("pool.get(\"map_border\")");
         let timer_fill = source_offset("\"super_timer_fill\"");
         let timer_text = source_offset("\"super_timer_text\"");
         let outcome_start = source_offset("// TacticalDraw6D4B25->6D4E20");
@@ -2234,7 +2249,8 @@ mod tests {
         assert!(placement < sparkle);
         // 6D492B, then timer lines6D4941..6D4B25 and tactical text6D4E20.
         // The result owner supplies either GRFXTXT or its CSF fallback.
-        assert!(sparkle < timer_fill);
+        assert!(sparkle < health && health < border);
+        assert!(border < timer_fill);
         assert!(timer_fill < timer_text);
         assert!(timer_text < outcome_start);
         assert!(outcome_start < outcome_shape);
@@ -2253,8 +2269,8 @@ mod tests {
         let timer_tail = &PRODUCTION[sparkle..outcome_start];
         assert_eq!(
             timer_tail.matches(".draw").count() + timer_tail.matches("draw_pooled").count(),
-            5,
-            "PixelFX, the two timer submissions and VERA's module battlefield layer \
+            6,
+            "PixelFX, the map border, the two timer submissions and VERA's module battlefield layer \
              (its fills and named pictures, then its text after its picture files) \
              precede the native result draw"
         );

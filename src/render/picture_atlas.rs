@@ -61,7 +61,7 @@ pub const PICTURE_HOUSE: u32 = 1 << 31;
 /// `((h % 16) * 16 + n, h / 16)`, for every house colour index.
 pub const RAMP_STRIP: [u32; 2] = [256, 16];
 /// The mip levels a picture page has below one texel per game pixel, for a
-/// camera zoomed out (`camera::MIN_ZOOM` 0.5 is one level).
+/// camera zoomed out. Distant views reuse the last level.
 pub const ZOOM_OUT_LEVELS: u32 = 1;
 /// Empty game pixels around every frame on a page: enough that no level's
 /// filtering, down to the last zoom-out level, reaches a neighbour.

@@ -13,7 +13,7 @@ fn saved_zoom_respects_the_wheel_preference_without_moving_the_center_or_focus()
     for (enabled, expected_zoom) in [(false, 1.0), (true, saved.zoom)] {
         let mut input = crate::app::input::state::MatchInputState::new(Default::default());
         input.pending_camera_scroll_mut().request((99., -80.));
-        restore_camera_input(&mut input, &saved, viewport, enabled);
+        restore_camera_input(&mut input, &saved, viewport, enabled, MIN_ZOOM);
         assert_eq!(input.zoom_level(), expected_zoom);
         assert_eq!(input.zoom_target(), expected_zoom);
         let center = tactical_camera_center(
@@ -124,5 +124,130 @@ fn oversized_local_bounds_keep_scroll_and_cinematic_focus_stable() {
     assert!(
         pending.is_idle(),
         "focus still completes while the camera is fixed"
+    );
+}
+
+#[test]
+fn one_notch_past_fit_frames_shifted_maps_in_wide_and_tall_views() {
+    for (view, map) in [
+        ((1198., 736.), (7200., 3735.)),
+        ((560., 992.), (19200., 9735.)),
+        ((3392., 904.), (6000., 13035.)),
+        ((472., 448.), (30720., 15495.)),
+        ((1200., 700.), (1200., 700.)),
+    ] {
+        let floor = whole_map_zoom(view, map);
+        let fraction = (map.0 * floor / view.0).max(map.1 * floor / view.1);
+        assert!((fraction - 0.840_896_4).abs() < 1e-6);
+        for point in [(-1e6, -1e6), (1e6, 1e6)] {
+            let (x, y) = clamp_camera_point_to_rect(point, (-120., 75., map.0, map.1), view, floor);
+            assert!((x + view.0 / floor / 2. - (-150. + map.0 / 2.)).abs() < 0.01);
+            assert!((y + view.1 / floor / 2. - (75. + map.1 / 2.)).abs() < 0.01);
+        }
+    }
+    assert_eq!(whole_map_zoom((1500., 900.), (360., 315.)), 1.0);
+    assert_eq!(whole_map_zoom((0., 0.), (360., 315.)), 0.5);
+}
+
+#[test]
+fn zoomed_out_panning_allows_a_bounded_border_and_ignores_clicks_there() {
+    let area = (30., 0., 7200., 3600.);
+    let view = (1000., 600.);
+    let limit = |p, zoom| clamp_camera_point_to_rect(p, area, view, zoom);
+    assert_eq!(limit((-500., -500.), 1.), (0., 0.));
+    let low = limit((-1e6, -1e6), 0.25);
+    let high = limit((1e6, 1e6), 0.25);
+    assert!((-320.0..-316.0).contains(&low.0));
+    assert!((-192.0..-190.0).contains(&low.1));
+    assert!((high.0 - 3200. + low.0).abs() < 0.001);
+    assert!((high.1 - 1200. + low.1).abs() < 0.001);
+    let mut input = MatchInputState::new(Default::default());
+    input.set_zoom_immediate(0.25);
+    input.set_camera_position(-200., -120.);
+    for (x, y, outside) in [
+        (49., 30., true),
+        (50., 29., true),
+        (50., 30., false),
+        (1849., 929., false),
+        (1850., 929., true),
+        (1849., 930., true),
+    ] {
+        input.set_cursor_position(x, y);
+        assert_eq!(outside_map(&input, shown_world_rect(area)), outside);
+    }
+}
+
+#[test]
+fn clicks_follow_the_rendered_pixel_at_half_pixel_map_edges() {
+    use crate::ui::main_menu_dialogs::options::ZoomGeometry;
+
+    let mut input = MatchInputState::new(Default::default());
+    input.set_zoom_immediate(0.25);
+    let scaled = ZoomGeometry {
+        percent: 150,
+        src_width: 800,
+        src_height: 600,
+        origin: (25, 30),
+    };
+    let high_dpi = ZoomGeometry {
+        percent: 350,
+        ..scaled
+    };
+    for (frame, camera, left, top, width, height) in [
+        (None, (-202., -122.), 50, 30, 300, 150),
+        (Some(scaled), (-204., -124.), 76, 46, 450, 225),
+        // The first visible x (31) rounds down after a divide and multiply by 3.5.
+        (Some(high_dpi), (-35., -71.), 30, 61, 1050, 525),
+    ] {
+        input.set_camera_position(camera.0, camera.1);
+        let (ox, oy) = frame.map_or((0, 0), |f| f.origin);
+        // Left and top are the last black pixels before the map starts.
+        for (x, y, outside) in [
+            (left, top + 1, true),
+            (left + 1, top, true),
+            (left + 1, top + 1, false),
+            (left + width, top + height, false),
+            (left + width + 1, top + height, true),
+            (left + width, top + height + 1, true),
+        ] {
+            let pixel = ((ox + x) as f32, (oy + y) as f32);
+            input.set_cursor_from_window(pixel, frame, false);
+            assert_eq!(
+                outside_map(&input, (0., 0., 1200., 600.)),
+                outside,
+                "frame {frame:?} at {pixel:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn repeated_scroll_at_the_roof_stays_still_and_reverses_immediately() {
+    let mut input = MatchInputState::new(Default::default());
+    input.set_cursor_position(440., 290.);
+    let floor = whole_map_zoom((1200., 800.), (18000., 9700.));
+    wheel_zoom(&mut input, -100.);
+    for _ in 0..64 {
+        advance_zoom(&mut input, floor);
+    }
+    assert_eq!(input.zoom_level(), floor);
+    let point = (input.camera_x(), input.camera_y());
+    assert!(((point.0 + 440. / floor) - 440.).abs() < 0.001);
+    input.set_cursor_position(0., 0.);
+    for _ in 0..30 {
+        wheel_zoom(&mut input, -1.);
+        advance_zoom(&mut input, floor);
+        assert_eq!((input.camera_x(), input.camera_y()), point);
+        assert_eq!(input.zoom_target(), floor);
+    }
+    wheel_zoom(&mut input, 1.);
+    advance_zoom(&mut input, floor);
+    assert!(input.zoom_level() > floor);
+    let saved = PendingCameraScroll::default().saved_view((4000., 3000.), floor);
+    restore_camera_input(&mut input, &saved, (1200, 800), true, 0.3);
+    assert_eq!(input.zoom_target(), 0.3);
+    assert_eq!(
+        tactical_camera_center((input.camera_x(), input.camera_y()), 1200., 800., 0.3),
+        (4000., 3000.)
     );
 }

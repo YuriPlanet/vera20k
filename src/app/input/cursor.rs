@@ -254,7 +254,7 @@ fn find_cursor_feedback_kind(
     if facts.over_left_sw_bar {
         return Some(CursorFeedbackKind::Default);
     }
-    if facts.over_super_timer_toggle {
+    if facts.over_super_timer_toggle || super::camera::cursor_outside_map(input, sim_runtime) {
         return Some(CursorFeedbackKind::Default);
     }
     if input.skirmish_spawn().is_some()
@@ -266,6 +266,7 @@ fn find_cursor_feedback_kind(
             facts.camera_world.sidebar_layout_spec,
             settings,
             facts.pointer_over_chrome,
+            sim_runtime,
         )
         .is_some()
     {

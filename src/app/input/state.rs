@@ -846,6 +846,11 @@ impl MatchInputState {
         (self.cursor_x, self.cursor_y)
     }
 
+    /// Composition pixels per source pixel in the cursor's current frame.
+    pub(super) fn cursor_frame_scale(&self) -> f32 {
+        self.cursor_zoom.map_or(1.0, ZoomGeometry::scale)
+    }
+
     /// The pointer in window pixels, where the status cards paint even over
     /// a zoomed match; `zoom` is the match zoom in use.
     pub fn window_cursor_position(&self, zoom: Option<ZoomGeometry>) -> (f32, f32) {
