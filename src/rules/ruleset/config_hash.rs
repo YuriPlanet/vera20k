@@ -34,46 +34,52 @@ impl RuleSet {
             .read_bool("AStarCorridor", false);
         self.general.astar_corridor
             && [false, true].into_iter().any(|include_affects_neutral| {
-                self.config_hash_for_save_with_affects_neutral(
-                    Some(b"astar-corridor-v19"),
-                    false,
-                    false,
-                    false,
-                    false,
-                    false,
-                    false,
-                    include_affects_neutral,
-                ) == saved
-                    || self.config_hash_for_save_with_affects_neutral(
-                        enabled.then_some(b"astar-corridor-v18"),
-                        false,
-                        false,
-                        false,
-                        false,
-                        false,
-                        false,
-                        include_affects_neutral,
-                    ) == saved
-                    || self.config_hash_for_save_with_affects_neutral(
+                [false, true].into_iter().any(|include_kratos_base_normal| {
+                    self.config_hash_for_save_with_compat(
                         Some(b"astar-corridor-v19"),
                         false,
                         false,
                         false,
                         false,
-                        true,
+                        false,
                         false,
                         include_affects_neutral,
+                        include_kratos_base_normal,
                     ) == saved
-                    || self.config_hash_for_save_with_affects_neutral(
-                        enabled.then_some(b"astar-corridor-v18"),
-                        false,
-                        false,
-                        false,
-                        false,
-                        true,
-                        false,
-                        include_affects_neutral,
-                    ) == saved
+                        || self.config_hash_for_save_with_compat(
+                            enabled.then_some(b"astar-corridor-v18"),
+                            false,
+                            false,
+                            false,
+                            false,
+                            false,
+                            false,
+                            include_affects_neutral,
+                            include_kratos_base_normal,
+                        ) == saved
+                        || self.config_hash_for_save_with_compat(
+                            Some(b"astar-corridor-v19"),
+                            false,
+                            false,
+                            false,
+                            false,
+                            true,
+                            false,
+                            include_affects_neutral,
+                            include_kratos_base_normal,
+                        ) == saved
+                        || self.config_hash_for_save_with_compat(
+                            enabled.then_some(b"astar-corridor-v18"),
+                            false,
+                            false,
+                            false,
+                            false,
+                            true,
+                            false,
+                            include_affects_neutral,
+                            include_kratos_base_normal,
+                        ) == saved
+                })
             })
     }
 
@@ -85,46 +91,59 @@ impl RuleSet {
     pub fn matches_previous_simulation_save(&self, ini: &super::IniFile, saved: u64) -> bool {
         let pathfinder: Option<&[u8]> =
             self.general.astar_corridor.then_some(b"astar-corridor-v20");
-        let matches = |include_affects_neutral: bool| {
-            const PHOBOS_DEBRIS: [(bool, bool, bool, bool, bool, bool); 8] = [
-                (false, false, false, false, false, false),
-                (true, false, false, false, false, false),
-                (true, true, false, false, false, false),
-                (true, true, true, false, false, false),
-                (false, false, false, true, false, false),
-                (true, false, false, true, false, false),
-                (true, true, false, true, false, false),
-                (true, true, true, true, false, false),
-            ];
-            const KRATOS: [(bool, bool, bool, bool, bool, bool); 8] = [
-                (true, true, false, false, false, false),
-                (true, true, false, false, true, false),
-                (true, true, true, false, false, false),
-                (false, false, false, false, true, false),
-                (true, false, false, false, true, false),
-                (false, false, false, false, false, false),
-                (true, false, false, false, false, false),
-                (true, true, true, true, true, false),
-            ];
-            let matches_flag_sets = |sets: &[(bool, bool, bool, bool, bool, bool)]| {
-                sets.iter()
-                    .any(|&(voxel, flak, warhead, rocker, kratos, parasite)| {
-                        self.config_hash_for_save_with_affects_neutral(
-                            pathfinder,
-                            voxel,
-                            flak,
-                            warhead,
-                            rocker,
-                            kratos,
-                            parasite,
-                            include_affects_neutral,
-                        ) == saved
-                    })
-            };
-            (self.phobos() && matches_flag_sets(&PHOBOS_DEBRIS))
-                || (self.kratos() && matches_flag_sets(&KRATOS))
+        const PHOBOS_DEBRIS: [(bool, bool, bool, bool, bool); 8] = [
+            (false, false, false, false, false),
+            (true, false, false, false, false),
+            (true, true, false, false, false),
+            (true, true, true, false, false),
+            (false, false, false, true, false),
+            (true, false, false, true, false),
+            (true, true, false, true, false),
+            (true, true, true, true, false),
+        ];
+        const KRATOS: [(bool, bool, bool, bool, bool); 8] = [
+            (true, true, true, true, true),
+            (true, true, false, false, false),
+            (true, true, false, false, true),
+            (true, true, true, false, false),
+            (false, false, false, false, true),
+            (true, false, false, false, true),
+            (false, false, false, false, false),
+            (true, false, false, false, false),
+        ];
+        let matches_flag_sets = |sets: &[(bool, bool, bool, bool, bool)],
+                                 include_affects_neutral: bool,
+                                 include_kratos_base_normal: bool| {
+            sets.iter().any(|&(voxel, flak, warhead, rocker, kratos)| {
+                self.config_hash_for_save_with_compat(
+                    pathfinder,
+                    voxel,
+                    flak,
+                    warhead,
+                    rocker,
+                    kratos,
+                    false,
+                    include_affects_neutral,
+                    include_kratos_base_normal,
+                ) == saved
+            })
         };
-        matches(true) || matches(false) || self.matches_previous_pathfinder_save(ini, saved)
+        [false, true].into_iter().any(|include_affects_neutral| {
+            [false, true].into_iter().any(|include_kratos_base_normal| {
+                (self.phobos()
+                    && matches_flag_sets(
+                        &PHOBOS_DEBRIS,
+                        include_affects_neutral,
+                        include_kratos_base_normal,
+                    ))
+                    || (self.kratos()
+                        && matches_flag_sets(
+                            &KRATOS,
+                            include_affects_neutral,
+                            include_kratos_base_normal,
+                        ))
+            })
+        }) || self.matches_previous_pathfinder_save(ini, saved)
     }
 
     fn config_hash_with_pathfinder(&self, pathfinder: Option<&[u8]>) -> u64 {
@@ -163,6 +182,55 @@ impl RuleSet {
         include_kratos_anim_damage: bool,
         include_phobos_parasite: bool,
         include_affects_neutral: bool,
+    ) -> u64 {
+        self.config_hash_for_save_with_compat(
+            pathfinder,
+            include_voxel_debris,
+            include_phobos_flak_scatter,
+            include_warhead_debris,
+            include_rocker_amplitude,
+            include_kratos_anim_damage,
+            include_phobos_parasite,
+            include_affects_neutral,
+            true,
+        )
+    }
+
+    fn config_hash_for_save_with_kratos_base_normal(
+        &self,
+        pathfinder: Option<&[u8]>,
+        include_voxel_debris: bool,
+        include_phobos_flak_scatter: bool,
+        include_warhead_debris: bool,
+        include_rocker_amplitude: bool,
+        include_kratos_anim_damage: bool,
+        include_kratos_base_normal: bool,
+    ) -> u64 {
+        self.config_hash_for_save_with_compat(
+            pathfinder,
+            include_voxel_debris,
+            include_phobos_flak_scatter,
+            include_warhead_debris,
+            include_rocker_amplitude,
+            include_kratos_anim_damage,
+            true,
+            true,
+            include_kratos_base_normal,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn config_hash_for_save_with_compat(
+        &self,
+        pathfinder: Option<&[u8]>,
+        include_voxel_debris: bool,
+        include_phobos_flak_scatter: bool,
+        include_warhead_debris: bool,
+        include_rocker_amplitude: bool,
+        include_kratos_anim_damage: bool,
+        include_phobos_parasite: bool,
+        include_affects_neutral: bool,
+        include_kratos_base_normal: bool,
     ) -> u64 {
         let mut hasher = crate::util::state_hasher::StateHasher::new();
         // v34: Country starting-veterancy; optional extensions add domains below.
@@ -526,6 +594,34 @@ impl RuleSet {
                     .map(|object| (&object.id, object.kratos_crawling().arrays())),
             )
             .hash(&mut hasher);
+            // Mobile BaseNormal providers change build-area admission. Tag the
+            // domain only when Kratos data actually enables one so Kratos games
+            // without these keys keep their previous digest.
+            if include_kratos_base_normal {
+                let mobile_base_normal = self.object_list.iter().any(|object| {
+                    object.category != ObjectCategory::Building
+                        && (object.base_normal || object.eligibile_for_ally_building)
+                });
+                if self.kratos_base_normal.any_enabled() || mobile_base_normal {
+                    b"kratos-base-normal-v1".hash(&mut hasher);
+                    self.kratos_base_normal.hash(&mut hasher);
+                    Self::by_upper_id(
+                        self.object_list
+                            .iter()
+                            .filter(|object| {
+                                object.category != ObjectCategory::Building
+                                    && (object.base_normal || object.eligibile_for_ally_building)
+                            })
+                            .map(|object| {
+                                (
+                                    &object.id,
+                                    (object.base_normal, object.eligibile_for_ally_building),
+                                )
+                            }),
+                    )
+                    .hash(&mut hasher);
+                }
+            }
         }
         if self.phobos {
             self.parallel_ai_queues.hash_into(&mut hasher);
@@ -4476,5 +4572,90 @@ mod tests {
         assert_ne!(previous, rules.simulation_config_hash());
         assert!(rules.matches_previous_simulation_save(&ini, previous));
         assert!(!rules.matches_previous_simulation_save(&ini, previous ^ 1));
+    }
+
+    #[test]
+    fn kratos_mobile_base_normal_joins_digest_and_keeps_old_save_valid() {
+        let build = |extra: &str| {
+            let ini = IniFile::from_str(&format!(
+                "[General]\nKratos=yes\n[VehicleTypes]\n0=TANK\n[TANK]\nStrength=300\n{extra}"
+            ));
+            (RuleSet::from_ini(&ini).unwrap(), ini)
+        };
+        let (plain, _) = build("");
+        assert!(plain.kratos());
+        let path: Option<&[u8]> = plain
+            .general
+            .astar_corridor
+            .then_some(b"astar-corridor-v20");
+        assert_eq!(
+            plain.simulation_config_hash(),
+            plain.config_hash_for_save_with_kratos_base_normal(
+                path, true, true, true, true, true, false,
+            ),
+            "a Kratos game without mobile base nodes keeps its previous digest"
+        );
+
+        let (unit, unit_ini) = build("BaseNormal=yes\n");
+        let old = unit.config_hash_for_save_with_kratos_base_normal(
+            path, true, true, true, true, true, false,
+        );
+        assert_ne!(unit.simulation_config_hash(), old);
+        assert!(unit.matches_previous_simulation_save(&unit_ini, old));
+
+        let with_global = RuleSet::from_ini(&IniFile::from_str(
+            "[General]\nKratos=yes\n[CombatDamage]\nAllowUnitAsBaseNormal=yes\n\
+             [VehicleTypes]\n0=TANK\n[TANK]\nStrength=300\nBaseNormal=yes\n",
+        ))
+        .unwrap();
+        let mut with_global = with_global;
+        with_global.source_ini_hash = unit.source_ini_hash;
+        assert_ne!(
+            with_global.simulation_config_hash(),
+            unit.simulation_config_hash(),
+            "AllowUnitAsBaseNormal changes the digest of the same game"
+        );
+
+        let (mut disabled, _) = build("BaseNormal=no\n");
+        disabled.source_ini_hash = unit.source_ini_hash;
+        assert_ne!(
+            disabled.simulation_config_hash(),
+            unit.simulation_config_hash(),
+            "a type's BaseNormal reaches the digest"
+        );
+
+        let phobos_ini = IniFile::from_str(
+            "[General]\nKratos=yes\nPhobos=yes\n[VehicleTypes]\n0=TANK\n\
+             [TANK]\nStrength=300\nBaseNormal=yes\n",
+        );
+        let phobos_kratos = RuleSet::from_ini(&phobos_ini).unwrap();
+        let old_all_on = phobos_kratos.config_hash_for_save_with_kratos_base_normal(
+            path, true, true, true, true, true, false,
+        );
+        assert_ne!(phobos_kratos.simulation_config_hash(), old_all_on);
+        assert!(
+            phobos_kratos.matches_previous_simulation_save(&phobos_ini, old_all_on),
+            "a Phobos+Kratos save from before mobile base nodes stays loadable"
+        );
+
+        let corridor_ini = IniFile::from_str(
+            "[General]\nKratos=yes\nAStarCorridor=yes\n[VehicleTypes]\n0=TANK\n\
+             [TANK]\nStrength=300\nBaseNormal=yes\n",
+        );
+        let corridor = RuleSet::from_ini(&corridor_ini).unwrap();
+        assert!(corridor.general.astar_corridor);
+        let old_pathfinder = corridor.config_hash_for_save_with_kratos_base_normal(
+            Some(b"astar-corridor-v19"),
+            false,
+            false,
+            false,
+            false,
+            false,
+            false,
+        );
+        assert!(
+            corridor.matches_previous_simulation_save(&corridor_ini, old_pathfinder),
+            "the pre-base-normal pathfinder fallback still matches"
+        );
     }
 }

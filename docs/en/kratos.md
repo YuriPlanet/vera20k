@@ -368,6 +368,54 @@ A malformed list whose sum of positive maximums cannot cover the budget stops
 after a bounded number of retries instead of looping forever, and the metallic
 spillover caused by negative caps also has a bounded limit.
 
+## Mobile base nodes
+
+Kratos extends stock's `[BuildingType]` `BaseNormal=` and `EligibileForAllyBuilding=`
+keys to non-building TechnoTypes and lets live units lend their cell as build-area
+proximity for placement:
+
+```ini
+[CombatDamage]
+AllowUnitAsBaseNormal=no
+AllowJumpjetAsBaseNormal=no
+AllowStandAsBaseNormal=no
+
+[TANK]
+BaseNormal=yes
+EligibileForAllyBuilding=no
+```
+
+- `[CombatDamage] AllowUnitAsBaseNormal=` (default no) admits ordinary non-building
+  units (`UnitType` and `InfantryType`). `AllowJumpjetAsBaseNormal=` (default no)
+  admits jumpjet units even while moving; `AllowStandAsBaseNormal=` (default no) is
+  read for Kratos Stand objects. All three keys turn Kratos on in Auto.
+- On a non-building `[TechnoType]`, `EligibileForAllyBuilding=` defaults no and
+  `BaseNormal=` defaults to the effective `EligibileForAllyBuilding=` value
+  ("覆盖上一条" in Kratos `BaseNormalData::Read`); an explicit `BaseNormal=no` still
+  disables the type completely (`Enable = BaseNormal`). Both keys are Kratos reads
+  and turn Kratos on in Auto; stock `[BuildingType]` defaults stay `BaseNormal=yes`,
+  `EligibileForAllyBuilding=no`.
+- Mobile base nodes exclude `AircraftType` entirely. A stationary jumpjet counts as
+  an ordinary unit under `AllowUnitAsBaseNormal=yes`; a moving jumpjet needs
+  `AllowJumpjetAsBaseNormal=yes`. `EligibileForAllyBuilding=yes` admits allied
+  providers directly as Kratos' `CanBeBase` does, without the stock `BuildOffAlly`
+  option gate.
+- Kratos registers matching objects in `BaseUnitArray` and its
+  `DisplayClass::Passes_Proximity_Check` hook at `0x4A904E`
+  (`src/Hooks/MapExtHook.cpp`) tests their `GetCoords()` cell against the pending
+  building's build ring when stock proximity failed. VERA uses the shared provider
+  query in
+  `sim::production::production_placement` for placement admission, the placement
+  outline, AI base providers and tech-site boxes, so all of them see the same mobile
+  cells. The provider carries the Kratos base-normal inputs in the rules digest; games
+  without these keys keep the previous digest and old saves remain compatible.
+
+RESIDUAL: VERA has no Kratos Stand owner yet, so `AllowStandAsBaseNormal=` is read
+(and can turn Kratos on in Auto) but no object uses it. Kratos' upstream hook gates its
+whole mobile scan on `AllowUnitAsBaseNormal=` and reads `AllowJumpjetAsBaseNormal=`
+without using it; VERA lets `AllowJumpjetAsBaseNormal=` work independently as documented
+and keeps the stationary/moving jumpjet split.
+
 ## Original project and authors
 
 VERA20K implements the behavior in Rust. It does not load `Kratos.dll` and does not redistribute
@@ -410,6 +458,10 @@ The features ported here originate with:
   `src/Ext/AnimType/AnimStatus.cpp`, `src/Ext/AnimType/AnimDamageData.h`,
   `src/Hooks/TechnoExtHook.cpp`, `src/Hooks/BulletExtHook.cpp` and
   `src/Ext/Common/ExpandAnimsManager.cpp`.
+- Mobile base nodes (`AllowUnitAsBaseNormal`, `AllowJumpjetAsBaseNormal`,
+  `AllowStandAsBaseNormal`, `BaseNormal`, `EligibileForAllyBuilding`) -
+  **双杀步枪 (ChrisLv_CN)**, `src/Ext/TechnoType/BaseNormalData.h`,
+  `src/Ext/TechnoType/BaseNormal.cpp` and `src/Hooks/MapExtHook.cpp`.
 
 ## VERA20K porting credits
 
@@ -418,10 +470,11 @@ requests that carried each chain:
 
 - **1372704087** — the Kratos switch, the prone firing offset (`CrawlingFLH`), the warhead
   payout (`ShowMeTheMoney`), the anti-air-only projectile (`AAOnly`), the weapon money gate
-  (`NoMoneyNoTalk`), frozen types (`Wreck`), animation damage takeover, the AI friendly-target
-  switch (`AllowAIAttackFriendlies`), and debris water behavior/VXL debris
+(`NoMoneyNoTalk`), frozen types (`Wreck`), animation damage takeover, the AI friendly-target
+  switch (`AllowAIAttackFriendlies`), debris water behavior/VXL debris
   (`AllowDamageIfDebrisHitWater`, `WakeAnimOnWater`, `ExpireAnimOnWater`,
-  `AllowMakeVoxelDebrisByKratos`).
+  `AllowMakeVoxelDebrisByKratos`) and mobile base nodes (`Allow*AsBaseNormal`, non-building
+  `BaseNormal`/`EligibileForAllyBuilding`).
 
 简体中文：[Kratos 扩展支持](../zh-CN/kratos.md) · [扩展支持与原作者](../zh-CN/credits.md).
 

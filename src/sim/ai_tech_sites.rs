@@ -634,74 +634,68 @@ fn build_area_provider_boxes(test: &OpenSiteTest, size: (i32, i32)) -> Vec<(i32,
     let pad_min_x = size.0.saturating_sub(1).saturating_add(expansion);
     let pad_min_y = size.1.saturating_sub(1).saturating_add(expansion);
     let owner_name = test.interner.resolve(test.owner);
-    let ares = test.rules.ares_form();
-    let build_off_ally = test.session.game_options().build_off_ally;
+    let has_mobile = test.rules.has_mobile_base_normal();
     let mut boxes = Vec::new();
-    for (entity, status) in test
-        .substrate
-        .entities
-        .values_of_category_with_status(EntityCategory::Structure)
-    {
-        if status.is_dying() || status.in_limbo() {
+    for category in [
+        EntityCategory::Structure,
+        EntityCategory::Unit,
+        EntityCategory::Infantry,
+    ] {
+        if category != EntityCategory::Structure && !has_mobile {
             continue;
         }
-        if !ares && !entity.unit_delivery_provides_base_space() {
-            continue;
-        }
-        let Some(existing) = test.interner.object_type_in_category(
-            entity.type_ref(),
-            ObjectCategory::Building,
-            test.rules,
-        ) else {
-            continue;
-        };
-        let provider_owner = test.interner.resolve(entity.owner());
-        let own = provider_owner.eq_ignore_ascii_case(owner_name);
-        let provides = if ares {
-            if own && entity.unit_delivery_provides_base_space() {
-                existing.base_normal
-            } else {
-                build_off_ally
-                    && existing.eligibile_for_ally_building
-                    && (own
-                        || crate::map::houses::is_allied_with(
-                            test.alliances.as_map(),
-                            provider_owner,
-                            owner_name,
-                        ))
+        for (entity, status) in test
+            .substrate
+            .entities
+            .values_of_category_with_status(category)
+        {
+            let Some(existing) =
+                crate::sim::world::entity_object_type(test.interner, entity, test.rules)
+            else {
+                continue;
+            };
+            if !crate::sim::production::entity_provides_build_area_for_owner(
+                entity,
+                status,
+                existing,
+                test.interner,
+                test.session,
+                &test.alliances,
+                test.rules,
+                owner_name,
+            ) {
+                continue;
             }
-        } else if own {
-            existing.base_normal
-        } else {
-            build_off_ally
-                && existing.eligibile_for_ally_building
-                && crate::map::houses::is_allied_with(
-                    test.alliances.as_map(),
-                    provider_owner,
-                    owner_name,
-                )
-        };
-        if !provides {
-            continue;
-        }
-        let mut pmin_x = i32::MAX;
-        let mut pmax_x = i32::MIN;
-        let mut pmin_y = i32::MAX;
-        let mut pmax_y = i32::MIN;
-        for (cx, cy) in crate::sim::occupancy::entity_occupancy_cells(entity) {
-            let (cx, cy) = (i32::from(cx), i32::from(cy));
-            pmin_x = pmin_x.min(cx);
-            pmax_x = pmax_x.max(cx);
-            pmin_y = pmin_y.min(cy);
-            pmax_y = pmax_y.max(cy);
-        }
-        if pmin_x <= pmax_x && pmin_y <= pmax_y {
-            boxes.push((
-                pmin_x.saturating_sub(pad_min_x),
-                pmax_x.saturating_add(expansion),
-                pmin_y.saturating_sub(pad_min_y),
-                pmax_y.saturating_add(expansion),
-            ));
+            let mut pmin_x = i32::MAX;
+            let mut pmax_x = i32::MIN;
+            let mut pmin_y = i32::MAX;
+            let mut pmax_y = i32::MIN;
+            if category != EntityCategory::Structure {
+                let (cx, cy) = (
+                    i32::from(entity.position.rx()),
+                    i32::from(entity.position.ry()),
+                );
+                pmin_x = cx;
+                pmax_x = cx;
+                pmin_y = cy;
+                pmax_y = cy;
+            } else {
+                for (cx, cy) in crate::sim::occupancy::entity_occupancy_cells(entity) {
+                    let (cx, cy) = (i32::from(cx), i32::from(cy));
+                    pmin_x = pmin_x.min(cx);
+                    pmax_x = pmax_x.max(cx);
+                    pmin_y = pmin_y.min(cy);
+                    pmax_y = pmax_y.max(cy);
+                }
+            }
+            if pmin_x <= pmax_x && pmin_y <= pmax_y {
+                boxes.push((
+                    pmin_x.saturating_sub(pad_min_x),
+                    pmax_x.saturating_add(expansion),
+                    pmin_y.saturating_sub(pad_min_y),
+                    pmax_y.saturating_add(expansion),
+                ));
+            }
         }
     }
     boxes
