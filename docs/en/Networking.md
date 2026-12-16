@@ -1093,24 +1093,24 @@ lobby's typed room data, not as these words, so the online wire is unchanged.
 
 ### Build check
 
-Two games play together only on one build: their `shell_network_setup::agreement::version()`,
-the package version and `VERA20K_NETWORK_BUILD` joined by `:`, must be equal. build.rs hashes
-into `VERA20K_NETWORK_BUILD` the files under `src/` and `services/relay-protocol/src`, the
-manifests, `Cargo.lock` and `build.rs`, by path and content with CRLF line endings counted as
-LF, and every enabled Cargo feature but the test groups, the browser's thread pool
-(`wasm-threads`) and the Android app library's `ui-fonts`, which do not change how the game
-plays (`network_build::add_features`): every other build has the fallback fonts whatever its
-features, and only the Android map-picture helper, which never plays, goes without
-([Android](android.md#hd-map-previews)). One
-commit built with the same features therefore matches on every platform, and any other
-difference keeps games apart: a default build (`dev-overlays`) never meets a
-`--no-default-features` release, APK or browser package, and a `--lan` browser package does
-not meet a `--network` one. A browser package built with `--threads` matches the same package
-built without it, and the desktop build with the package's other features
-(`--no-default-features --features wasm-net`), which is how a launcher seats desktop and
-browser players in one room. After a rollback to a build that counts `wasm-threads` and
-compares the build at a start, such a room is refused at its start. Earlier builds add `:0` and their Phobos, NPatch and NPBUG flags (`:0000`
-in a release), which the hash already covers; they are refused as any other build is.
+VERA Online compares the package version and `VERA20K_NETWORK_BUILD` joined by
+`:`. Matching version labels alone do not guarantee a match. The build script
+hashes the relative paths and contents under `src/` and
+`services/relay-protocol/src`, the manifests, `Cargo.lock`, `build.rs` and the
+release terrain identities. It treats CRLF and LF line endings alike.
+
+A standard desktop release (`--no-default-features`) and an online browser
+package built from the same source can play together. `network_build::add_features`
+counts every enabled feature except the test groups, the browser thread pool
+(`wasm-threads`), [Android fallback fonts](android.md#hd-map-previews) and,
+for an online browser build, `wasm`, `wasm-net` and `wasm-lan`. These last three
+select the web host and transports. WebRTC handles browser LAN traffic only.
+Both online browser packages use the same gateway and relay protocol.
+
+The offline browser package stays distinct. Development builds with
+`dev-overlays`, builds with different gameplay features and older builds
+with a different hash remain incompatible. Map, rules and startup agreement
+checks still apply.
 
 - LAN: the host denies a join from another build (reason 8), and the guest sees Request
   denied and "VERA20k build or enabled gameplay features differ." (`VERA:LanBuildDiffers`).
