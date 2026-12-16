@@ -2520,6 +2520,423 @@ impl KratosAeBodySpin {
     }
 }
 
+/// `DamageReactionData` (`DamageReactionData.h`): legacy damage response
+/// segments (evasion, reduce, fortitude, prevent).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum KratosAeDamageReactionMode {
+    #[default]
+    None,
+    Evasion,
+    Reduce,
+    Fortitude,
+    Prevent,
+}
+
+impl KratosAeDamageReactionMode {
+    fn parse(raw: &str) -> Self {
+        match raw.trim().chars().next().map(|c| c.to_ascii_uppercase()) {
+            Some('E') => Self::Evasion,
+            Some('R') => Self::Reduce,
+            Some('F') => Self::Fortitude,
+            Some('P') => Self::Prevent,
+            _ => Self::None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum KratosAeDodgeStack {
+    #[default]
+    Add,
+    Mul,
+}
+
+impl KratosAeDodgeStack {
+    fn parse(raw: &str) -> Self {
+        match raw.trim().chars().next().map(|c| c.to_ascii_uppercase()) {
+            Some('M') => Self::Mul,
+            _ => Self::Add,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum KratosAeFortitudeCompare {
+    Eq,
+    Ne,
+    #[default]
+    Gt,
+    Lt,
+    Ge,
+    Le,
+}
+
+impl KratosAeFortitudeCompare {
+    fn parse(raw: &str) -> Option<Self> {
+        let mut chars = raw.trim().chars();
+        let first = chars.next()?.to_ascii_uppercase();
+        let second = chars.next().map(|c| c.to_ascii_uppercase());
+        match (first, second) {
+            ('E', Some('Q')) => Some(Self::Eq),
+            ('N', Some('E')) => Some(Self::Ne),
+            ('G', Some('T')) => Some(Self::Gt),
+            ('L', Some('T')) => Some(Self::Lt),
+            ('G', Some('E')) => Some(Self::Ge),
+            ('L', Some('E')) => Some(Self::Le),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum KratosAeFortitudeAction {
+    None,
+    #[default]
+    Set,
+    Discard,
+}
+
+impl KratosAeFortitudeAction {
+    fn parse(raw: &str) -> Self {
+        match raw.trim().chars().next().map(|c| c.to_ascii_uppercase()) {
+            Some('N') => Self::None,
+            Some('D') => Self::Discard,
+            _ => Self::Set,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct KratosAeDamageReaction {
+    pub activation: KratosAeActivation,
+    pub mode: KratosAeDamageReactionMode,
+    pub chance: f64,
+    pub delay: i32,
+    pub active_once: bool,
+    pub triggered_times: i32,
+    pub triggered_attach_effects: Vec<String>,
+    pub triggered_attach_chances: Vec<f64>,
+    pub triggered_attach_from_attacker: bool,
+    pub only_reaction_warheads: Vec<String>,
+    pub not_reaction_warheads: Vec<String>,
+    pub anim: String,
+    pub anim_flh: [i32; 3],
+    pub anim_delay: i32,
+    pub reduce_percent: f64,
+    pub max_damage: i32,
+    pub action_text: bool,
+    pub text_style: i32,
+    pub custom_text: String,
+    pub custom_shp: String,
+    pub custom_shp_index: i32,
+}
+
+impl Default for KratosAeDamageReaction {
+    fn default() -> Self {
+        Self {
+            activation: KratosAeActivation::default(),
+            mode: KratosAeDamageReactionMode::None,
+            chance: 0.0,
+            delay: 0,
+            active_once: false,
+            triggered_times: -1,
+            triggered_attach_effects: Vec::new(),
+            triggered_attach_chances: Vec::new(),
+            triggered_attach_from_attacker: false,
+            only_reaction_warheads: Vec::new(),
+            not_reaction_warheads: Vec::new(),
+            anim: String::new(),
+            anim_flh: [0; 3],
+            anim_delay: 0,
+            reduce_percent: 1.0,
+            max_damage: 10,
+            action_text: true,
+            text_style: 0,
+            custom_text: String::new(),
+            custom_shp: String::new(),
+            custom_shp_index: 0,
+        }
+    }
+}
+
+impl KratosAeDamageReaction {
+    pub fn enabled(&self) -> bool {
+        self.chance > 0.0 && self.mode != KratosAeDamageReactionMode::None
+    }
+
+    fn read(&self, section: &IniSection) -> Self {
+        let title = "DamageReaction.";
+        let activation = KratosAeActivation::read(section, title, &self.activation);
+        let mode = section.read_string_with(
+            &format!("{title}Mode"),
+            NAME_CAP,
+            self.mode,
+            |_prior, raw| KratosAeDamageReactionMode::parse(raw),
+        );
+        let triggered_attach_effects = read_effect_list(
+            section,
+            &format!("{title}TriggeredAttachEffects"),
+            &self.triggered_attach_effects,
+        );
+        let triggered_attach_chances = read_chance_list(
+            section,
+            &format!("{title}TriggeredAttachEffectChances"),
+            &self.triggered_attach_chances,
+        );
+        let only_reaction_warheads = read_effect_list(
+            section,
+            &format!("{title}OnlyReactionWarheads"),
+            &self.only_reaction_warheads,
+        );
+        let not_reaction_warheads = read_effect_list(
+            section,
+            &format!("{title}NotReactionWarheads"),
+            &self.not_reaction_warheads,
+        );
+        Self {
+            activation,
+            mode,
+            chance: section.read_double(&format!("{title}Chance"), self.chance),
+            delay: section.read_int(&format!("{title}Delay"), self.delay),
+            active_once: section.read_bool(&format!("{title}ActiveOnce"), self.active_once),
+            triggered_times: section
+                .read_int(&format!("{title}TriggeredTimes"), self.triggered_times),
+            triggered_attach_effects,
+            triggered_attach_chances,
+            triggered_attach_from_attacker: section.read_bool(
+                &format!("{title}TriggeredAttachEffectsFromAttacker"),
+                self.triggered_attach_from_attacker,
+            ),
+            only_reaction_warheads,
+            not_reaction_warheads,
+            anim: section.read_string(&format!("{title}Anim"), &self.anim, NAME_CAP),
+            anim_flh: section.read_coord3(&format!("{title}AnimFLH"), self.anim_flh),
+            anim_delay: section.read_int(&format!("{title}AnimDelay"), self.anim_delay),
+            reduce_percent: section
+                .read_double(&format!("{title}ReducePercent"), self.reduce_percent),
+            max_damage: section.read_int(&format!("{title}FortitudeMax"), self.max_damage),
+            action_text: section.read_bool(&format!("{title}ActionText"), self.action_text),
+            text_style: section.read_int(&format!("{title}ActionTextStyle"), self.text_style),
+            custom_text: section.read_string(
+                &format!("{title}ActionTextCustom"),
+                &self.custom_text,
+                LIST_CAP,
+            ),
+            custom_shp: section.read_string(
+                &format!("{title}ActionTextSHP"),
+                &self.custom_shp,
+                NAME_CAP,
+            ),
+            custom_shp_index: section
+                .read_int(&format!("{title}ActionTextSHPIndex"), self.custom_shp_index),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct KratosAeDamageControlEntity {
+    pub enabled: bool,
+    pub mode: KratosAeDamageReactionMode,
+    pub priority: i32,
+    pub dodge_rate: f64,
+    pub dodge_stack: KratosAeDodgeStack,
+    pub damage_value: i32,
+    pub fortitude_compare: KratosAeFortitudeCompare,
+    pub fortitude_action: KratosAeFortitudeAction,
+    pub fortitude_target: i32,
+    pub i_must_regroup_my_forces: bool,
+    pub chance: f64,
+    pub delay: i32,
+    pub active_once: bool,
+    pub triggered_times: i32,
+    pub reset_times: bool,
+    pub infinite_times_per_frame: bool,
+    pub infinite_attach_per_frame: bool,
+    pub triggered_attach_effects: Vec<String>,
+    pub triggered_attach_chances: Vec<f64>,
+    pub triggered_attach_from_attacker: bool,
+    pub only_reaction_warheads: Vec<String>,
+    pub not_reaction_warheads: Vec<String>,
+    pub anim: String,
+    pub anim_flh: [i32; 3],
+    pub anim_delay: i32,
+}
+
+impl Default for KratosAeDamageControlEntity {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            mode: KratosAeDamageReactionMode::None,
+            priority: 0,
+            dodge_rate: 0.0,
+            dodge_stack: KratosAeDodgeStack::Add,
+            damage_value: 0,
+            fortitude_compare: KratosAeFortitudeCompare::Gt,
+            fortitude_action: KratosAeFortitudeAction::Set,
+            fortitude_target: 0,
+            i_must_regroup_my_forces: false,
+            chance: 1.0,
+            delay: 0,
+            active_once: false,
+            triggered_times: -1,
+            reset_times: false,
+            infinite_times_per_frame: true,
+            infinite_attach_per_frame: true,
+            triggered_attach_effects: Vec::new(),
+            triggered_attach_chances: Vec::new(),
+            triggered_attach_from_attacker: false,
+            only_reaction_warheads: Vec::new(),
+            not_reaction_warheads: Vec::new(),
+            anim: String::new(),
+            anim_flh: [0; 3],
+            anim_delay: 0,
+        }
+    }
+}
+
+impl KratosAeDamageControlEntity {
+    fn read(&self, section: &IniSection, title: &str) -> Self {
+        let mode = section.read_string_with(
+            &format!("{title}Mode"),
+            NAME_CAP,
+            self.mode,
+            |_prior, raw| KratosAeDamageReactionMode::parse(raw),
+        );
+        if mode == KratosAeDamageReactionMode::None {
+            return Self {
+                enabled: false,
+                mode,
+                ..self.clone()
+            };
+        }
+        let priority = section
+            .read_int(&format!("{title}Priority"), self.priority)
+            .max(0);
+        let mut dodge_rate = self.dodge_rate;
+        let mut damage_value = self.damage_value;
+        if mode == KratosAeDamageReactionMode::Evasion {
+            dodge_rate = section.read_double(&format!("{title}Value"), dodge_rate);
+        } else {
+            damage_value = section.read_int(&format!("{title}Value"), damage_value);
+        }
+        let fortitude_target = section.read_int(&format!("{title}FortitudeTarget"), damage_value);
+        let enabled = section.read_bool(&format!("{title}Enable"), true);
+        let triggered_attach_effects = read_effect_list(
+            section,
+            &format!("{title}TriggeredAttachEffects"),
+            &self.triggered_attach_effects,
+        );
+        let triggered_attach_chances = read_chance_list(
+            section,
+            &format!("{title}TriggeredAttachEffectChances"),
+            &self.triggered_attach_chances,
+        );
+        let only_reaction_warheads = read_effect_list(
+            section,
+            &format!("{title}OnlyReactionWarheads"),
+            &self.only_reaction_warheads,
+        );
+        let not_reaction_warheads = read_effect_list(
+            section,
+            &format!("{title}NotReactionWarheads"),
+            &self.not_reaction_warheads,
+        );
+        let dodge_stack = section.read_string_with(
+            &format!("{title}DodgeStack"),
+            NAME_CAP,
+            self.dodge_stack,
+            |_prior, raw| KratosAeDodgeStack::parse(raw),
+        );
+        let fortitude_compare = section.read_string_with(
+            &format!("{title}FortitudeCompare"),
+            NAME_CAP,
+            self.fortitude_compare,
+            |prior, raw| KratosAeFortitudeCompare::parse(raw).unwrap_or(prior),
+        );
+        let fortitude_action = section.read_string_with(
+            &format!("{title}FortitudeAction"),
+            NAME_CAP,
+            self.fortitude_action,
+            |_prior, raw| KratosAeFortitudeAction::parse(raw),
+        );
+        Self {
+            enabled,
+            mode,
+            priority,
+            dodge_rate,
+            dodge_stack,
+            damage_value,
+            fortitude_compare,
+            fortitude_action,
+            fortitude_target,
+            i_must_regroup_my_forces: section.read_bool(
+                &format!("{title}IMustRegroupMyForces"),
+                self.i_must_regroup_my_forces,
+            ),
+            chance: section.read_double(&format!("{title}Chance"), self.chance),
+            delay: section.read_int(&format!("{title}Delay"), self.delay),
+            active_once: section.read_bool(&format!("{title}ActiveOnce"), self.active_once),
+            triggered_times: section
+                .read_int(&format!("{title}TriggeredTimes"), self.triggered_times),
+            reset_times: section.read_bool(&format!("{title}ResetTimes"), self.reset_times),
+            infinite_times_per_frame: section.read_bool(
+                &format!("{title}InfiniteTimesPerFrame"),
+                self.infinite_times_per_frame,
+            ),
+            infinite_attach_per_frame: section.read_bool(
+                &format!("{title}InfiniteAttachPerFrame"),
+                self.infinite_attach_per_frame,
+            ),
+            triggered_attach_effects,
+            triggered_attach_chances,
+            triggered_attach_from_attacker: section.read_bool(
+                &format!("{title}TriggeredAttachEffectsFromAttacker"),
+                self.triggered_attach_from_attacker,
+            ),
+            only_reaction_warheads,
+            not_reaction_warheads,
+            anim: section.read_string(&format!("{title}Anim"), &self.anim, NAME_CAP),
+            anim_flh: section.read_coord3(&format!("{title}AnimFLH"), self.anim_flh),
+            anim_delay: section.read_int(&format!("{title}AnimDelay"), self.anim_delay),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct KratosAeDamageControl {
+    pub activation: KratosAeActivation,
+    pub data: KratosAeDamageControlEntity,
+    pub elite_data: KratosAeDamageControlEntity,
+}
+
+impl Default for KratosAeDamageControl {
+    fn default() -> Self {
+        Self {
+            activation: KratosAeActivation::default(),
+            data: KratosAeDamageControlEntity::default(),
+            elite_data: KratosAeDamageControlEntity::default(),
+        }
+    }
+}
+
+impl KratosAeDamageControl {
+    pub fn enabled(&self) -> bool {
+        self.data.enabled || self.elite_data.enabled
+    }
+
+    fn read(&self, section: &IniSection) -> Self {
+        let title = "DamageControl.";
+        let activation = KratosAeActivation::read(section, title, &self.activation);
+        let data = self.data.read(section, title);
+        let elite_data = self.elite_data.read(section, &format!("{title}Elite"));
+        Self {
+            activation,
+            data,
+            elite_data,
+        }
+    }
+}
+
 /// One Kratos AE type, the merged read of every Rules pass's section of this
 /// name.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -2573,6 +2990,8 @@ pub struct KratosAeType {
     pub trace: KratosAeTrace,
     pub vampire: KratosAeVampire,
     pub body_spin: KratosAeBodySpin,
+    pub damage_reaction: KratosAeDamageReaction,
+    pub damage_control: KratosAeDamageControl,
 }
 
 impl KratosAeType {
@@ -2627,6 +3046,8 @@ impl KratosAeType {
             trace: KratosAeTrace::default(),
             vampire: KratosAeVampire::default(),
             body_spin: KratosAeBodySpin::default(),
+            damage_reaction: KratosAeDamageReaction::default(),
+            damage_control: KratosAeDamageControl::default(),
         }
     }
 
@@ -2714,6 +3135,8 @@ impl KratosAeType {
         value.trace = value.trace.read(section);
         value.vampire = value.vampire.read(section);
         value.body_spin = value.body_spin.read(section);
+        value.damage_reaction = value.damage_reaction.read(section);
+        value.damage_control = value.damage_control.read(section);
         // `Inheritable=` is applied after `DiscardOnTransform=`, as in
         // `AttachEffectData::Read`: the key wins with its negated value.
         if let Some(inheritable) = section.read_bool_value("Inheritable") {
@@ -2746,6 +3169,8 @@ impl KratosAeType {
             || self.trace.activation.enabled
             || self.vampire.enabled()
             || self.body_spin.enabled()
+            || self.damage_reaction.enabled()
+            || self.damage_control.enabled()
     }
 
     pub fn effective_duration(&self) -> i32 {
@@ -3202,6 +3627,8 @@ fn looks_like_kratos_ae(section: &IniSection) -> bool {
         "Vampire.",
         "BodySpin.",
         "TurretSpin.",
+        "DamageReaction.",
+        "DamageControl.",
     ];
     section.physical_keys().any(|key| {
         EXACT.iter().any(|name| name.eq_ignore_ascii_case(key))

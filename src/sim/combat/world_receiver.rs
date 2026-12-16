@@ -1380,6 +1380,7 @@ fn commit_entity(
     let mut caller_damage =
         super::receiver_call::ReceiverDamage::new(event.damage, event.damage_writeback);
     let mut kratos_immune_zero = false;
+    let mut kratos_reaction_zero = false;
     'receiver: {
         let mut debug_event = if debug_damage_active {
             let Some(adjusted) = debug_damage_event(
@@ -1672,6 +1673,34 @@ fn commit_entity(
         if receive_trigger_refused {
             receiver_event.damage = 0;
         }
+        // Kratos `DamageReaction` / `DamageControl` (`OnReceiveDamage`):
+        // rewrite `args->Damage` before armor/verses and the shield stage.
+        if rules.kratos() && receiver_event.damage != 0 {
+            let before = receiver_event.damage;
+            let warhead_id = receiver_warhead
+                .map(|warhead| warhead.id.as_str())
+                .unwrap_or("");
+            let after = crate::sim::kratos_attach_effect::apply_incoming_damage_reaction(
+                &mut world.substrate.entities,
+                &world.interner,
+                &mut world.main_rng,
+                rules,
+                target_id,
+                before,
+                warhead_id,
+                attacker_id,
+                receiver_event.source_house,
+                receiver_event.receiver_flags.ignore_defenses,
+                current_tick,
+            );
+            if after != before {
+                receiver_event.damage = after;
+                caller_damage.write(&mut world.voxel_type_damage, rules, after);
+                if after == 0 && before != 0 {
+                    kratos_reaction_zero = true;
+                }
+            }
+        }
         // Firestorm 2.0 `TechnoClass::Take_Damage @ 0x006325A0` opens with a
         // heal taking every Tiberian Sun limpet off (`sim::limpet`).
         if receiver_event.damage < 0 {
@@ -1909,6 +1938,7 @@ fn commit_entity(
         // A module's 0 suppresses the minimum as the shield's does.
         let skip_low_damage_check = unkillable_clamp
             || kratos_immune_zero
+            || kratos_reaction_zero
             || decided_incoming == Some(0)
             || shield_receipt
                 .as_ref()

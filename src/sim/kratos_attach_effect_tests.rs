@@ -54,6 +54,32 @@ fn detonate(sim: &mut Simulation, rules: &RuleSet, firer: u64, target: u64) {
     );
 }
 
+fn detonate_with_damage(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    firer: u64,
+    target: u64,
+    damage: i32,
+) {
+    let position = crate::sim::movement::ground_pose::position_world_coord(
+        &sim.entities().get(target).unwrap().position,
+    );
+    let warhead_type = rules.warhead("WH").expect("warhead");
+    let warhead_id = sim.intern("WH");
+    let owner = sim.entities().get(firer).unwrap().owner();
+    crate::sim::combat::world_receiver::apply_area_damage(
+        sim,
+        rules,
+        None,
+        ProjectileCoord::new(position.x, position.y, position.z),
+        damage,
+        warhead_type,
+        false,
+        (firer, Some(owner), warhead_id),
+        &mut FrameEffects::empty(),
+    );
+}
+
 fn ae_count(sim: &Simulation, id: u64) -> usize {
     sim.entities()
         .get(id)
@@ -653,6 +679,120 @@ fn body_spin_turns_the_body_heading_each_frame() {
     sim.update_kratos_attach_effects(id, &rules, &mut FrameEffects::empty());
     let facing = sim.entities().body_facing(id).unwrap();
     assert_eq!(facing.destination(), 2048);
+}
+
+#[test]
+fn damage_reaction_reduce_scales_incoming_damage() {
+    let (mut sim, rules, firer, target) = scene(
+        "",
+        "AttachEffectTypes=Guard\n[Guard]\nDuration=-1\nDamageReaction.Mode=REDUCE\nDamageReaction.Chance=1\nDamageReaction.ReducePercent=0.5\n",
+    );
+    sim.update_kratos_attach_effects(target, &rules, &mut FrameEffects::empty());
+    detonate_with_damage(&mut sim, &rules, firer, target, 100);
+    assert_eq!(
+        sim.entities().health(target).map(|health| health.current()),
+        Some(450)
+    );
+}
+
+#[test]
+fn damage_reaction_evasion_zeroes_the_hit_without_the_minimum_one() {
+    let (mut sim, rules, firer, target) = scene(
+        "",
+        "AttachEffectTypes=Dodge\n[Dodge]\nDuration=-1\nDamageReaction.Mode=EVASION\nDamageReaction.Chance=1\n",
+    );
+    sim.update_kratos_attach_effects(target, &rules, &mut FrameEffects::empty());
+    detonate_with_damage(&mut sim, &rules, firer, target, 100);
+    assert_eq!(
+        sim.entities().health(target).map(|health| health.current()),
+        Some(500)
+    );
+}
+
+#[test]
+fn damage_reaction_fortitude_clamps_and_prevent_ends_at_triggered_times() {
+    let (mut sim, rules, firer, target) = scene(
+        "",
+        "AttachEffectTypes=Clamp\n[Clamp]\nDuration=-1\nDamageReaction.Mode=FORTITUDE\nDamageReaction.Chance=1\nDamageReaction.FortitudeMax=30\n",
+    );
+    sim.update_kratos_attach_effects(target, &rules, &mut FrameEffects::empty());
+    detonate_with_damage(&mut sim, &rules, firer, target, 100);
+    assert_eq!(
+        sim.entities().health(target).map(|health| health.current()),
+        Some(470)
+    );
+
+    let (mut sim, rules, firer, target) = scene(
+        "",
+        "AttachEffectTypes=CheatDeath\n[CheatDeath]\nDuration=-1\nDamageReaction.Mode=PREVENT\nDamageReaction.Chance=1\nDamageReaction.TriggeredTimes=1\nDamageReaction.TriggeredAttachEffects=Tag\n[Tag]\nDuration=-1\nMark.Names=Tagged\n",
+    );
+    sim.update_kratos_attach_effects(target, &rules, &mut FrameEffects::empty());
+    sim.entities_mut_for_test()
+        .health_mut(target)
+        .unwrap()
+        .set(50);
+    detonate_with_damage(&mut sim, &rules, firer, target, 100);
+    assert_eq!(
+        sim.entities().health(target).map(|health| health.current()),
+        Some(50)
+    );
+    assert_eq!(ae_count(&sim, target), 2, "triggered effect attached");
+    sim.update_kratos_attach_effects(target, &rules, &mut FrameEffects::empty());
+    assert_eq!(ae_count(&sim, target), 1, "TriggeredTimes ends CheatDeath");
+}
+
+#[test]
+fn damage_control_reduce_and_fortitude_set_rewrite_damage() {
+    let (mut sim, rules, firer, target) = scene(
+        "",
+        "AttachEffectTypes=Soft\n[Soft]\nDuration=-1\nDamageControl.Mode=REDUCE\nDamageControl.Value=30\nDamageControl.Chance=1\n",
+    );
+    sim.update_kratos_attach_effects(target, &rules, &mut FrameEffects::empty());
+    detonate_with_damage(&mut sim, &rules, firer, target, 100);
+    assert_eq!(
+        sim.entities().health(target).map(|health| health.current()),
+        Some(430)
+    );
+
+    let (mut sim, rules, firer, target) = scene(
+        "",
+        "AttachEffectTypes=SetFive\n[SetFive]\nDuration=-1\nDamageControl.Mode=FORTITUDE\nDamageControl.Value=50\nDamageControl.FortitudeCompare=GT\nDamageControl.FortitudeAction=SET\nDamageControl.FortitudeTarget=5\nDamageControl.Chance=1\n",
+    );
+    sim.update_kratos_attach_effects(target, &rules, &mut FrameEffects::empty());
+    detonate_with_damage(&mut sim, &rules, firer, target, 100);
+    assert_eq!(
+        sim.entities().health(target).map(|health| health.current()),
+        Some(495)
+    );
+}
+
+#[test]
+fn damage_control_evasion_and_prevent_regroup() {
+    let (mut sim, rules, firer, target) = scene(
+        "",
+        "AttachEffectTypes=Dodge\n[Dodge]\nDuration=-1\nDamageControl.Mode=EVASION\nDamageControl.Value=1.0\nDamageControl.Chance=1\n",
+    );
+    sim.update_kratos_attach_effects(target, &rules, &mut FrameEffects::empty());
+    detonate_with_damage(&mut sim, &rules, firer, target, 100);
+    assert_eq!(
+        sim.entities().health(target).map(|health| health.current()),
+        Some(500)
+    );
+
+    let (mut sim, rules, firer, target) = scene(
+        "",
+        "AttachEffectTypes=Regroup\n[Regroup]\nDuration=-1\nDamageControl.Mode=PREVENT\nDamageControl.Chance=1\nDamageControl.IMustRegroupMyForces=yes\n",
+    );
+    sim.update_kratos_attach_effects(target, &rules, &mut FrameEffects::empty());
+    sim.entities_mut_for_test()
+        .health_mut(target)
+        .unwrap()
+        .set(50);
+    detonate_with_damage(&mut sim, &rules, firer, target, 100);
+    assert_eq!(
+        sim.entities().health(target).map(|health| health.current()),
+        Some(1)
+    );
 }
 
 #[test]

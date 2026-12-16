@@ -236,8 +236,10 @@ Kratos 的 AttachEffectTypes 没有独立的类型注册表：规则中任意段
 `NumFromSource`、`Action`、`ResetNum`、`RemoveWhenNums` 与受击反应）；`Copy`（`From`、
 `Watch`、`AttachTo`、`AttachFrom`、`Cut`、`Delay`、`TriggeredTimes`）与 `Trace`
 （观察过滤、附着列表、目标/来源/初始来源移除、`AttachTo`/`AttachFrom`、`Delay`、
-`TriggeredTimes`）；`Vampire`（按实际伤害与概率/过滤/次数为攻击者回血）与 `BodySpin`
-（`Speed`、`SweepPeriod` 旋转车体朝向）。
+`TriggeredTimes`）；`Vampire`（按实际伤害与概率/过滤/次数为攻击者回血）、`BodySpin`
+（`Speed`、`SweepPeriod` 旋转车体朝向）、`DamageReaction`（闪避/减伤/刚毅/免死，含概率、延迟、
+次数与触发附加 AE）和 `DamageControl`（按优先级结算的加算/乘算闪避、减伤/刚毅段、免死与强制剩 1 血，
+含每帧次数与触发附加 AE），在护甲/弹头修正前改写入射伤害。
 
 残差：其余 Kratos 效果/状态模块（`Animation` 的 Idle/Active/Hit/Done 动画、`Deselect` 与
 `Paintball` 的界面/绘制消费者、`OverrideWeapon` 的武器替换执行、`Stand`、`Revenge`、
@@ -245,7 +247,9 @@ Kratos 的 AttachEffectTypes 没有独立的类型注册表：规则中任意段
 `TurretSpin`、`AttackBeacon`、`ExtraFire`、`AutoWeapon`、`Broadcast`、`Host`、
 `Info`、`Immune` 的心灵控制/寄生/超时空/磁电消费者、`DamageSelf.Decloak`/`WarheadAnim`、
 `AttachNeedMoney`/`ReceiverNeedMoney`、`PenetratesIronCurtain`、Bullet 目标附着及
-`EffectData` 的动态激活条件）尚未实现，规则键大多已读入结构但未消费；这些是后续链条。
+`EffectData` 的动态激活条件）尚未实现；`DamageReaction`/`DamageControl` 的致死判定暂以入射伤害对比
+当前血量，未按护甲估算真实伤害，响应动画/伤害文字界面和精英 `ResetTimes` 也尚未接线；规则键大多已读入
+结构但未消费，这些是后续链条。
 
 源码：
 [AttachEffectData.h](https://github.com/ra2diy/KratosPP/blob/v0.2.4/src/Ext/EffectType/AttachEffectData.h)、

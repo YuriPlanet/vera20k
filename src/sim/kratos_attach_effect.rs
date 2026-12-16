@@ -17,8 +17,9 @@
 use std::collections::BTreeMap;
 
 use crate::rules::kratos_attach_effect::{
-    KratosAeCategory, KratosAeImmune, KratosAeModifyAction, KratosAeNumberType,
-    KratosAeReactionMode, KratosAeType, KratosAeWarhead, KratosCumulativeMode,
+    KratosAeCategory, KratosAeDamageControlEntity, KratosAeDamageReactionMode,
+    KratosAeFortitudeAction, KratosAeFortitudeCompare, KratosAeImmune, KratosAeModifyAction,
+    KratosAeNumberType, KratosAeReactionMode, KratosAeType, KratosAeWarhead, KratosCumulativeMode,
 };
 use crate::rules::ruleset::RuleSet;
 use crate::sim::entity_store::EntityStore;
@@ -2338,6 +2339,580 @@ pub(crate) fn feedback(
             rules,
         );
     }
+}
+
+fn reaction_warhead_on_mark(only: &[String], not: &[String], warhead_id: &str) -> bool {
+    let has_white = !only.is_empty();
+    let has_black = !not.is_empty();
+    let mut mark = !has_white;
+    if has_white && only.iter().any(|id| id.eq_ignore_ascii_case(warhead_id)) {
+        mark = true;
+    }
+    if has_black && not.iter().any(|id| id.eq_ignore_ascii_case(warhead_id)) {
+        mark = false;
+    }
+    mark
+}
+
+fn damage_exchange_ctx(
+    from_attacker: bool,
+    attacker_id: u64,
+    source_house: Option<InternedId>,
+) -> KratosAeAttachContext {
+    if from_attacker {
+        KratosAeAttachContext {
+            source_entity: (attacker_id != 0).then_some(attacker_id),
+            source_house,
+            ..Default::default()
+        }
+    } else {
+        KratosAeAttachContext::default()
+    }
+}
+
+struct PendingDamageTrigger {
+    target: u64,
+    effects: Vec<String>,
+    chances: Vec<f64>,
+    ctx: KratosAeAttachContext,
+}
+
+fn damage_control_done(
+    data: &KratosAeDamageControlEntity,
+    instance: &KratosAeInstance,
+    tick: i32,
+) -> bool {
+    if data.triggered_times <= 0 {
+        return false;
+    }
+    let count = instance
+        .counters
+        .get("damage_control_count")
+        .copied()
+        .unwrap_or(0);
+    let frame = instance
+        .counters
+        .get("damage_control_frame")
+        .copied()
+        .unwrap_or(-1);
+    if data.infinite_times_per_frame && frame == tick {
+        return false;
+    }
+    count >= data.triggered_times
+}
+
+fn damage_control_usable(
+    data: &KratosAeDamageControlEntity,
+    instance: &KratosAeInstance,
+    tick: i32,
+    warhead_id: &str,
+    rng: &mut SimRng,
+) -> bool {
+    if !instance.started || instance.ended || !data.enabled {
+        return false;
+    }
+    if data.mode == KratosAeDamageReactionMode::None {
+        return false;
+    }
+    if damage_control_done(data, instance, tick) {
+        return false;
+    }
+    let frame = instance
+        .counters
+        .get("damage_control_frame")
+        .copied()
+        .unwrap_or(-1);
+    let same_frame = data.infinite_times_per_frame && frame == tick;
+    if !same_frame {
+        let ready = instance
+            .counters
+            .get("damage_control_ready")
+            .copied()
+            .unwrap_or(0);
+        if ready > tick {
+            return false;
+        }
+    }
+    if !reaction_warhead_on_mark(
+        &data.only_reaction_warheads,
+        &data.not_reaction_warheads,
+        warhead_id,
+    ) {
+        return false;
+    }
+    kratos_bingo(rng, data.chance)
+}
+
+fn damage_control_trigger(
+    data: &KratosAeDamageControlEntity,
+    instance: &mut KratosAeInstance,
+    tick: i32,
+    pending: &mut Vec<PendingDamageTrigger>,
+    target_id: u64,
+    attacker_id: u64,
+    source_house: Option<InternedId>,
+) {
+    let frame = tick;
+    let last = instance
+        .counters
+        .get("damage_control_frame")
+        .copied()
+        .unwrap_or(-1);
+    let mut count = instance
+        .counters
+        .get("damage_control_count")
+        .copied()
+        .unwrap_or(0);
+    if !data.infinite_times_per_frame || last != frame {
+        count += 1;
+        instance
+            .counters
+            .insert("damage_control_count".to_owned(), count);
+        instance
+            .counters
+            .insert("damage_control_frame".to_owned(), frame);
+        instance.counters.insert(
+            "damage_control_ready".to_owned(),
+            tick.saturating_add(data.delay),
+        );
+        if data.active_once || (data.triggered_times > 0 && count >= data.triggered_times) {
+            instance.ended = true;
+        }
+    }
+    let attach_frame = instance
+        .counters
+        .get("damage_control_attach_frame")
+        .copied()
+        .unwrap_or(-1);
+    if (!data.infinite_attach_per_frame || attach_frame != frame)
+        && !data.triggered_attach_effects.is_empty()
+    {
+        instance
+            .counters
+            .insert("damage_control_attach_frame".to_owned(), frame);
+        pending.push(PendingDamageTrigger {
+            target: target_id,
+            effects: data.triggered_attach_effects.clone(),
+            chances: data.triggered_attach_chances.clone(),
+            ctx: damage_exchange_ctx(
+                data.triggered_attach_from_attacker,
+                attacker_id,
+                source_house,
+            ),
+        });
+    }
+}
+
+fn damage_control_compare(compare: KratosAeFortitudeCompare, damage: i32, value: i32) -> bool {
+    match compare {
+        KratosAeFortitudeCompare::Eq => damage == value,
+        KratosAeFortitudeCompare::Ne => damage != value,
+        KratosAeFortitudeCompare::Gt => damage > value,
+        KratosAeFortitudeCompare::Lt => damage < value,
+        KratosAeFortitudeCompare::Ge => damage >= value,
+        KratosAeFortitudeCompare::Le => damage <= value,
+    }
+}
+
+/// Kratos `DamageReactionState::OnReceiveDamage` and
+/// `DamageControlState::OnReceiveDamage`: rewrite the incoming damage packet
+/// before armor/verses resolution. Returns the surviving incoming damage.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn apply_incoming_damage_reaction(
+    entities: &mut EntityStore,
+    interner: &StringInterner,
+    rng: &mut SimRng,
+    rules: &RuleSet,
+    target_id: u64,
+    mut damage: i32,
+    warhead_id: &str,
+    attacker_id: u64,
+    source_house: Option<InternedId>,
+    ignore_defenses: bool,
+    tick: u64,
+) -> i32 {
+    if !rules.kratos() || damage == 0 || ignore_defenses || entities.get(target_id).is_none() {
+        return damage;
+    }
+    let tick = tick.min(i32::MAX as u64) as i32;
+    let types = rules.kratos_attach_effect_types().types();
+    let mut state = entities
+        .get_mut(target_id)
+        .expect("target checked above")
+        .take_kratos_attach_effects();
+    let mut pending: Vec<PendingDamageTrigger> = Vec::new();
+    let health_now = |entities: &EntityStore| {
+        entities
+            .health(target_id)
+            .map(|health| health.current())
+            .unwrap_or(i32::MAX)
+    };
+
+    // Legacy `DamageReaction` segments in attachment order.
+    for index in 0..state.instances.len() {
+        let Some(effect) = types
+            .get(state.instances[index].type_index)
+            .map(|effect| effect.damage_reaction.clone())
+        else {
+            continue;
+        };
+        if !effect.enabled() {
+            continue;
+        }
+        let instance = &mut state.instances[index];
+        if !instance.started || instance.ended {
+            continue;
+        }
+        let count = instance
+            .counters
+            .get("damage_reaction_count")
+            .copied()
+            .unwrap_or(0);
+        if effect.triggered_times > 0 && count >= effect.triggered_times {
+            continue;
+        }
+        let ready = instance
+            .counters
+            .get("damage_reaction_ready")
+            .copied()
+            .unwrap_or(0);
+        if ready > tick {
+            continue;
+        }
+        if !reaction_warhead_on_mark(
+            &effect.only_reaction_warheads,
+            &effect.not_reaction_warheads,
+            warhead_id,
+        ) {
+            continue;
+        }
+        if !kratos_bingo(rng, effect.chance) {
+            continue;
+        }
+        let mut action = false;
+        match effect.mode {
+            KratosAeDamageReactionMode::Reduce => {
+                damage = (f64::from(damage) * effect.reduce_percent) as i32;
+                action = true;
+            }
+            KratosAeDamageReactionMode::Fortitude => {
+                if damage > effect.max_damage {
+                    damage = effect.max_damage;
+                    action = true;
+                }
+            }
+            KratosAeDamageReactionMode::Prevent => {
+                if damage > 0 && damage >= health_now(entities) {
+                    damage = 0;
+                    action = true;
+                }
+            }
+            KratosAeDamageReactionMode::Evasion => {
+                damage = 0;
+                action = true;
+            }
+            KratosAeDamageReactionMode::None => {}
+        }
+        if !action {
+            continue;
+        }
+        let next_count = count + 1;
+        instance
+            .counters
+            .insert("damage_reaction_count".to_owned(), next_count);
+        instance.counters.insert(
+            "damage_reaction_ready".to_owned(),
+            tick.saturating_add(effect.delay),
+        );
+        if effect.active_once
+            || (effect.triggered_times > 0 && next_count >= effect.triggered_times)
+        {
+            instance.ended = true;
+        }
+        if !effect.triggered_attach_effects.is_empty() {
+            pending.push(PendingDamageTrigger {
+                target: target_id,
+                effects: effect.triggered_attach_effects.clone(),
+                chances: effect.triggered_attach_chances.clone(),
+                ctx: damage_exchange_ctx(
+                    effect.triggered_attach_from_attacker,
+                    attacker_id,
+                    source_house,
+                ),
+            });
+        }
+    }
+
+    // `DamageControl`: evasion phase, then modifiers by priority, then
+    // prevents in attachment order.
+    if state.instances.iter().any(|instance| {
+        types
+            .get(instance.type_index)
+            .is_some_and(|effect| effect.damage_control.enabled())
+    }) {
+        let mut evasion_candidates: Vec<(i32, usize)> = Vec::new();
+        let mut modifier_candidates: Vec<(i32, usize)> = Vec::new();
+        let mut prevent_candidates: Vec<usize> = Vec::new();
+        for index in 0..state.instances.len() {
+            let Some(effect) = types.get(state.instances[index].type_index) else {
+                continue;
+            };
+            let control = &effect.damage_control;
+            let data = if control.data.enabled {
+                &control.data
+            } else if control.elite_data.enabled {
+                &control.elite_data
+            } else {
+                continue;
+            };
+            match data.mode {
+                KratosAeDamageReactionMode::Evasion => {
+                    evasion_candidates.push((data.priority, index));
+                }
+                KratosAeDamageReactionMode::Reduce | KratosAeDamageReactionMode::Fortitude => {
+                    modifier_candidates.push((data.priority, index));
+                }
+                KratosAeDamageReactionMode::Prevent => prevent_candidates.push(index),
+                KratosAeDamageReactionMode::None => {}
+            }
+        }
+        let filter_priority = |mut candidates: Vec<(i32, usize)>, keep_comparer: bool| {
+            candidates.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+            let mut result = Vec::new();
+            let mut i = 0;
+            while i < candidates.len() {
+                let priority = candidates[i].0;
+                let mut j = i;
+                while j < candidates.len() && candidates[j].0 == priority {
+                    j += 1;
+                }
+                let is_comparer = |index: usize| {
+                    types
+                        .get(state.instances[index].type_index)
+                        .and_then(|effect| {
+                            let control = &effect.damage_control;
+                            let data = if control.data.enabled {
+                                Some(&control.data)
+                            } else if control.elite_data.enabled {
+                                Some(&control.elite_data)
+                            } else {
+                                None
+                            }?;
+                            Some(
+                                keep_comparer
+                                    && data.mode == KratosAeDamageReactionMode::Fortitude
+                                    && data.fortitude_action == KratosAeFortitudeAction::None,
+                            )
+                        })
+                        .unwrap_or(false)
+                };
+                let mut winner: Option<usize> = None;
+                for k in i..j {
+                    let index = candidates[k].1;
+                    if !is_comparer(index) {
+                        winner = Some(index);
+                    }
+                }
+                for k in i..j {
+                    let index = candidates[k].1;
+                    if is_comparer(index) || winner == Some(index) {
+                        result.push(index);
+                    }
+                }
+                i = j;
+            }
+            result
+        };
+        let evasion_order = filter_priority(evasion_candidates, false);
+        let modifier_order = filter_priority(modifier_candidates, true);
+
+        // Phase 1: evasion (positive incoming damage only).
+        if damage > 0 {
+            let mut dodge_rate = 0.0f64;
+            let mut hits: Vec<usize> = Vec::new();
+            for index in evasion_order {
+                let Some(effect) = types.get(state.instances[index].type_index) else {
+                    continue;
+                };
+                let control = &effect.damage_control;
+                let data = if control.data.enabled {
+                    &control.data
+                } else {
+                    &control.elite_data
+                };
+                if !damage_control_usable(data, &state.instances[index], tick, warhead_id, rng) {
+                    continue;
+                }
+                hits.push(index);
+                if data.dodge_stack == crate::rules::kratos_attach_effect::KratosAeDodgeStack::Mul {
+                    dodge_rate = 1.0 - (1.0 - dodge_rate) * (1.0 - data.dodge_rate);
+                } else {
+                    dodge_rate += data.dodge_rate;
+                }
+            }
+            if !hits.is_empty() && kratos_bingo(rng, dodge_rate) {
+                for index in hits {
+                    let Some(effect) = types.get(state.instances[index].type_index) else {
+                        continue;
+                    };
+                    let control = &effect.damage_control;
+                    let data = if control.data.enabled {
+                        &control.data
+                    } else {
+                        &control.elite_data
+                    };
+                    damage_control_trigger(
+                        data,
+                        &mut state.instances[index],
+                        tick,
+                        &mut pending,
+                        target_id,
+                        attacker_id,
+                        source_house,
+                    );
+                }
+                put_state(entities, target_id, state);
+                for trigger in pending {
+                    attach_types(
+                        entities,
+                        interner,
+                        rng,
+                        trigger.target,
+                        &trigger.effects,
+                        &trigger.chances,
+                        trigger.ctx,
+                        rules,
+                    );
+                }
+                return 0;
+            }
+        }
+
+        // Phase 2: reduce / fortitude modifiers.
+        let mut exit = false;
+        for index in modifier_order {
+            let Some(effect) = types.get(state.instances[index].type_index) else {
+                continue;
+            };
+            let control = &effect.damage_control;
+            let data = if control.data.enabled {
+                &control.data
+            } else {
+                &control.elite_data
+            };
+            if !damage_control_usable(data, &state.instances[index], tick, warhead_id, rng) {
+                continue;
+            }
+            let triggered = match data.mode {
+                KratosAeDamageReactionMode::Reduce => {
+                    if damage > 0 {
+                        damage = (damage - data.damage_value).max(0);
+                        true
+                    } else {
+                        false
+                    }
+                }
+                KratosAeDamageReactionMode::Fortitude => {
+                    if damage_control_compare(data.fortitude_compare, damage, data.damage_value) {
+                        match data.fortitude_action {
+                            KratosAeFortitudeAction::Set => {
+                                damage = data.fortitude_target;
+                            }
+                            KratosAeFortitudeAction::Discard => {
+                                damage = 0;
+                                exit = true;
+                            }
+                            KratosAeFortitudeAction::None => {}
+                        }
+                        true
+                    } else {
+                        false
+                    }
+                }
+                _ => false,
+            };
+            if triggered {
+                damage_control_trigger(
+                    data,
+                    &mut state.instances[index],
+                    tick,
+                    &mut pending,
+                    target_id,
+                    attacker_id,
+                    source_house,
+                );
+            }
+            if exit {
+                break;
+            }
+        }
+
+        // Phase 3: prevent lethal damage in attachment order.
+        if !exit {
+            for index in prevent_candidates {
+                let Some(effect) = types.get(state.instances[index].type_index) else {
+                    continue;
+                };
+                let control = &effect.damage_control;
+                let data = if control.data.enabled {
+                    &control.data
+                } else {
+                    &control.elite_data
+                };
+                if !damage_control_usable(data, &state.instances[index], tick, warhead_id, rng) {
+                    continue;
+                }
+                if damage <= 0 || damage < health_now(entities) {
+                    continue;
+                }
+                damage_control_trigger(
+                    data,
+                    &mut state.instances[index],
+                    tick,
+                    &mut pending,
+                    target_id,
+                    attacker_id,
+                    source_house,
+                );
+                damage = 0;
+                if data.i_must_regroup_my_forces
+                    && let Some(health) = entities.health_mut(target_id)
+                {
+                    health.set(1);
+                }
+            }
+        }
+    }
+
+    put_state(entities, target_id, state);
+    for trigger in pending {
+        attach_types(
+            entities,
+            interner,
+            rng,
+            trigger.target,
+            &trigger.effects,
+            &trigger.chances,
+            trigger.ctx,
+            rules,
+        );
+    }
+    if damage < 0 {
+        // Upstream turns a negative fortitude result into a direct heal and
+        // leaves the damage packet at zero.
+        let heal = i64::from(-(i64::from(damage).min(0)));
+        let strength = entities
+            .get(target_id)
+            .and_then(|entity| interner.object_type(entity.type_ref(), rules))
+            .map(|object| i64::from(object.strength))
+            .unwrap_or(i64::MAX);
+        if let Some(health) = entities.health_mut(target_id) {
+            let next = (i64::from(health.current()) + heal).min(strength);
+            health.set(next.min(i64::from(i32::MAX)) as i32);
+        }
+        damage = 0;
+    }
+    damage
 }
 
 /// Kratos `CounterEffect` / `AmmoEffect` `OnReceiveDamageReal`: consume the

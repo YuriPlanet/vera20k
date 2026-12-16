@@ -253,7 +253,11 @@ Trefferpunkt-Verbrauch im Schadensempfänger); `Stack` (`Watch`, `WatchMission`,
 `Watch`, `AttachTo`, `AttachFrom`, `Cut`, `Delay`, `TriggeredTimes`) und `Trace`
 (Watch-Filter, Anhanglisten, Ziel-/Quell-/Initialquell-Entfernung, `AttachTo`/`AttachFrom`,
 `Delay`, `TriggeredTimes`); `Vampire` (Heilung des Angreifers nach echtem Schaden mit
-Chance/Filter/`TriggeredTimes`) und `BodySpin` (`Speed`, `SweepPeriod` Rumpf-Drehung).
+Chance/Filter/`TriggeredTimes`), `BodySpin` (`Speed`, `SweepPeriod` Rumpf-Drehung),
+`DamageReaction` (`Evasion`/`Reduce`/`Fortitude`/`Prevent` mit Chance, Verzögerung,
+`TriggeredTimes` und ausgelösten AE-Anhängen) und `DamageControl` (prioritätsgeordnete
+Add/Mul-Ausweichen- und Reduce/Fortitude-Segmente, Prevent mit Regroup, Frame-Zähler und
+ausgelöste AE-Anhänge) vor Rüstung/Verses.
 
 Residuen: Die übrigen Effekt-/Statusmodule (`Animation` Idle/Active/Hit/Done,
 `Deselect`- und `Paintball`-UI-/Render-Konsumenten, `OverrideWeapon`-Ausführung,
@@ -263,8 +267,10 @@ Residuen: Die übrigen Effekt-/Statusmodule (`Animation` Idle/Active/Hit/Done,
 `AttackBeacon`, `ExtraFire`, `AutoWeapon`, `Broadcast`, `Host`, `Info`,
 `DamageSelf.Decloak`/`WarheadAnim`, `AttachNeedMoney`/`ReceiverNeedMoney`,
 `PenetratesIronCurtain`, Bullet-Zielanbringung und dynamische `EffectData`-Aktivierungsgates)
-sind nicht implementiert; die meisten Schlüssel werden bereits gelesen, aber noch nicht
-verwendet.
+sind nicht implementiert; `DamageReaction`/`DamageControl`-Tödlichkeitsprüfungen vergleichen
+eingehenden Schaden mit aktueller Gesundheit statt mit rüstungsgeschätztem Realschaden;
+Reaktionsanimationen/DamageText-UI und Elite-`ResetTimes` sind nicht angeschlossen. Die meisten
+Schlüssel werden bereits gelesen, aber noch nicht verwendet.
 
 Quellen:
 [AttachEffectData.h](https://github.com/ra2diy/KratosPP/blob/v0.2.4/src/Ext/EffectType/AttachEffectData.h),

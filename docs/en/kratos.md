@@ -404,8 +404,12 @@ attach/source-get and remove actions); `Ammo` / `AmmoTrigger` (`Num`/`NumType`/`
 `Action`, `ResetNum`, `RemoveWhenNums`, hit reaction); `Copy` (`From`, `Watch`, `AttachTo`,
 `AttachFrom`, `Cut`, `Delay`, `TriggeredTimes`) and `Trace` (watch filtering, attach lists,
 target/source/initial-source removal, `AttachTo`/`AttachFrom`, `Delay`, `TriggeredTimes`);
-`Vampire` (attacker heal from real damage with chance/filter/`TriggeredTimes`) and
-`BodySpin` (`Speed`, `SweepPeriod` body-heading sweep).
+`Vampire` (attacker heal from real damage with chance/filter/`TriggeredTimes`),
+`BodySpin` (`Speed`, `SweepPeriod` body-heading sweep), `DamageReaction`
+(`Evasion`/`Reduce`/`Fortitude`/`Prevent` with chance, delay, `TriggeredTimes` and triggered
+attach effects) and `DamageControl` (priority-ranked evasion add/mul and reduce/fortitude
+modifiers, prevent with regroup, per-frame counters and triggered attach effects) before
+armor/verses.
 
 Residual: the remaining effect/status modules (`Animation` Idle/Active/Hit/Done playback,
 `Deselect` and `Paintball` UI/render consumers, `OverrideWeapon` execution,
@@ -415,8 +419,10 @@ Residual: the remaining effect/status modules (`Animation` Idle/Active/Hit/Done 
 `AttackBeacon`, `ExtraFire`, `AutoWeapon`, `Broadcast`, `Host`, `Info`,
 `DamageSelf.Decloak`/`WarheadAnim`, `AttachNeedMoney`/`ReceiverNeedMoney`,
 `PenetratesIronCurtain`, bullet-target attachment and `EffectData` dynamic activation gates)
-are not implemented; most of their keys are already parsed into the data model but not
-consumed yet.
+are not implemented; `DamageReaction`/`DamageControl` lethal checks compare incoming damage
+against current health instead of the armor-estimated real damage, and their response
+animations/DamageText UI and elite `ResetTimes` handling are not wired. Most of their keys
+are already parsed into the data model but not consumed yet.
 
 Sources:
 [AttachEffectData.h](https://github.com/ra2diy/KratosPP/blob/v0.2.4/src/Ext/EffectType/AttachEffectData.h),
