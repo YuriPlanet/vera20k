@@ -121,6 +121,8 @@ mod garrison_oracle_tests;
 #[cfg(all(test, tests_sim_combat_d_z))]
 mod homing_shipyard_tests;
 #[cfg(all(test, tests_sim_combat_d_z))]
+mod jumpjet_override_tests;
+#[cfg(all(test, tests_sim_combat_d_z))]
 mod kratos_warhead_money_tests;
 #[cfg(all(test, tests_sim_combat_d_z))]
 mod phobos_turret_recoil_tests;

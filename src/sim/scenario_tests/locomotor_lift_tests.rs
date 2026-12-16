@@ -1104,7 +1104,6 @@ fn lift_links_and_drop_credit_are_saved_and_hashed() {
 
 /// Phobos warhead `Jumpjet*` overrides apply while the Magnetron's new
 /// Jumpjet locomotor links; absent keys inherit the target type's block.
-#[cfg(feature = "phobos")]
 #[test]
 fn warhead_jumpjet_overrides_apply_to_the_installed_locomotor() {
     let rules = RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str(

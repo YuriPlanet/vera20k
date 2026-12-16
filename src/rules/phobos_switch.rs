@@ -68,7 +68,10 @@
 //! grapple, particle and culling overrides (`[AudioVisual]
 //! Parasite.GrappleAnim`, `[CombatDamage] Parasite.DisableParticleSystem`, and
 //! a WarheadType's `Parasite.ParticleSystem`, `Parasite.DisableParticleSystem`,
-//! `Parasite.CullingTarget` and `Parasite.GrappleAnim`), the armed
+//! `Parasite.CullingTarget` and `Parasite.GrappleAnim`), the warhead Jumpjet
+//! overrides (a WarheadType's `JumpjetTurnRate`, `JumpjetSpeed`, `JumpjetClimb`,
+//! `JumpjetCrash`, `JumpjetHeight`, `JumpjetAccel`, `JumpjetWobbles`,
+//! `JumpjetNoWobbles` and `JumpjetDeviation`), the armed
 //! building guard retry (`[General]
 //! BuildingGuardRetryDelay` and a BuildingType's `GuardRetryDelay`), the
 //! building start direction (`[General]

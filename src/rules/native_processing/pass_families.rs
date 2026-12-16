@@ -542,6 +542,22 @@ impl RulesPassProcessor {
                     );
                     self.family_mut(RulesTypeFamily::Warhead)[index].warhead_parasite = state;
                 }
+                {
+                    // Phobos `WarheadTypeExt::Jumpjet*` reads against the
+                    // retained WarheadExt values (`Body.cpp:355..363`). Every
+                    // pass re-reads only its own layer, so an absent or
+                    // rejected token keeps the prior pass's live value.
+                    let mut state = self
+                        .families
+                        .get(&RulesTypeFamily::Warhead)
+                        .and_then(|members| members.get(index))
+                        .map_or_else(
+                            crate::rules::jumpjet_params::JumpjetOverride::default,
+                            |member| member.warhead_jumpjet,
+                        );
+                    state.read_pass(raw);
+                    self.family_mut(RulesTypeFamily::Warhead)[index].warhead_jumpjet = state;
+                }
             }
             if ares_way {
                 let sparkle = pass

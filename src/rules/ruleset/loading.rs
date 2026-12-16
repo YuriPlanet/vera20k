@@ -127,6 +127,11 @@ impl RuleSet {
                 object.subterranean_height = None;
                 object.subterranean_speed = None;
             }
+            // `Jumpjet*=` warhead overrides only apply while Phobos is on;
+            // with the switch off the target's own Jumpjet block stands.
+            for warhead in &mut rules.warhead_types {
+                warhead.jumpjet_override = Default::default();
+            }
         }
         rules.reads_ares_way = processed.native_registry_state().reads_ares_way();
         rules.apply_ra2(crate::util::ra2_launch::enabled());
@@ -2081,7 +2086,7 @@ impl RuleSet {
             .section("CombatDamage")
             .map(crate::rules::kratos_ai_attack_friendlies::KratosAiAttackFriendlies::read)
             .unwrap_or_default();
-let kratos_debris = crate::rules::kratos_debris::KratosDebrisRules::read(ini);
+        let kratos_debris = crate::rules::kratos_debris::KratosDebrisRules::read(ini);
         let kratos_base_normal = ini
             .section("CombatDamage")
             .map(crate::rules::kratos_base_normal::KratosBaseNormal::read)
@@ -2259,6 +2264,16 @@ let kratos_debris = crate::rules::kratos_debris::KratosDebrisRules::read(ini);
                     culling_target,
                     grapple_anim.map(|name| name.map(str::to_owned)),
                 );
+            }
+        }
+        // Phobos `WarheadTypeExt::Jumpjet*` is likewise retained across the
+        // ordered passes; project its final state over the merged-INI read.
+        for (name, overrides) in processed.warhead_jumpjet_states() {
+            if let Some(warhead) = warhead_types
+                .iter_mut()
+                .find(|warhead| warhead.id.eq_ignore_ascii_case(name))
+            {
+                warhead.jumpjet_override = *overrides;
             }
         }
 

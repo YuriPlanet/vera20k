@@ -489,6 +489,11 @@ pub struct ProcessedType {
     /// section, with the prior state as the reader's current value.
     #[serde(default)]
     pub(super) warhead_parasite: WarheadParasiteReadState,
+    /// Phobos `WarheadTypeExt::Jumpjet*` overrides retained across the ordered
+    /// Rules passes. Absent and rejected tokens keep the prior pass's value;
+    /// `<default>`/`none` clears it back to the target type's block.
+    #[serde(default)]
+    pub(super) warhead_jumpjet: crate::rules::jumpjet_params::JumpjetOverride,
     /// WarheadTypeClass+0x140 `Particle=`. Constructor75CF4D starts null;
     /// ReadINI75D4BE uses ReadString's empty default and then
     /// ParticleSystemTypeClass::FindOrAllocate @0x00644890, so empty keeps
@@ -1254,6 +1259,7 @@ impl ProcessedType {
             weapon: WeaponReadState::default(),
             warhead_anim: WarheadAnimReadState::default(),
             warhead_parasite: WarheadParasiteReadState::default(),
+            warhead_jumpjet: crate::rules::jumpjet_params::JumpjetOverride::default(),
             warhead_particle: None,
             warhead_verses: [NativeF64Bits::ONE; 11],
             ares_verses: None,

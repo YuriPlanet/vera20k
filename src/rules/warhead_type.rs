@@ -485,7 +485,6 @@ pub struct WarheadType {
     pub crit: crate::rules::phobos_crit::CritRules,
     /// Phobos `WarheadTypeExt::Jumpjet*`: overrides for an `IsLocomotor=`
     /// warhead whose installed locomotor is Jumpjet.
-    #[cfg(feature = "phobos")]
     pub jumpjet_override: crate::rules::jumpjet_params::JumpjetOverride,
     /// Phobos `WarheadTypeExt::MindControl_Anim` (`MindControl.Anim=`): the
     /// ring animation this warhead gives a captured object; `None` uses
@@ -1052,7 +1051,6 @@ impl WarheadType {
             phobos_anim: crate::rules::phobos_warhead_anim::PhobosWarheadAnimRules::from_section(
                 section,
             ),
-            #[cfg(feature = "phobos")]
             jumpjet_override: crate::rules::jumpjet_params::JumpjetOverride::from_section(section),
             #[cfg(feature = "phobos")]
             // The name resolves at the capture site; an unknown later-layer
@@ -2114,6 +2112,108 @@ mod tests {
             global.parasite_grapple_anim_for(global.warhead("W").unwrap()),
             None
         );
+    }
+
+    use crate::rules::ruleset::RuleSet;
+
+    fn jumpjet_override_rules(general: &str, extra: &str) -> RuleSet {
+        let ini = IniFile::from_str(&format!(
+            "[General]\n{general}\n\
+             [Warheads]\n0=W\n[W]\nIsLocomotor=yes\nLocomotor=Jumpjet\n\
+             JumpjetTurnRate=9\nJumpjetSpeed=33\nJumpjetClimb=7.5\n\
+             JumpjetCrash=11\nJumpjetHeight=900\nJumpjetAccel=3.5\n\
+             JumpjetWobbles=.5\nJumpjetNoWobbles=yes\nJumpjetDeviation=77\n\
+             {extra}\n\
+             Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n"
+        ));
+        RuleSet::from_ini(&ini).unwrap()
+    }
+
+    #[test]
+    fn jumpjet_overrides_read_through_phobos_switch() {
+        let rules = jumpjet_override_rules("Phobos=yes", "");
+        assert!(rules.phobos());
+        let overrides = rules.warhead("W").unwrap().jumpjet_override;
+        assert_eq!(overrides.turn_rate, Some(9));
+        assert_eq!(overrides.speed, Some(33));
+        assert_eq!(overrides.climb, Some(7.5));
+        assert_eq!(overrides.crash, Some(11.0));
+        assert_eq!(overrides.height, Some(900));
+        assert_eq!(overrides.accel, Some(3.5));
+        assert_eq!(overrides.wobbles, Some(0.5));
+        assert_eq!(overrides.no_wobbles, Some(true));
+        assert_eq!(overrides.deviation, Some(77));
+
+        let auto = RuleSet::from_ini(&IniFile::from_str(
+            "[Warheads]\n0=W\n[W]\nJumpjetSpeed=31\n",
+        ))
+        .unwrap();
+        assert!(
+            auto.phobos(),
+            "a Jumpjet override key opens the Phobos switch"
+        );
+        assert_eq!(auto.warhead("W").unwrap().jumpjet_override.speed, Some(31));
+
+        let off = jumpjet_override_rules("Phobos=no", "");
+        assert!(!off.phobos());
+        assert_eq!(
+            off.warhead("W").unwrap().jumpjet_override,
+            crate::rules::jumpjet_params::JumpjetOverride::default(),
+            "with Phobos off the target type's own Jumpjet block stands"
+        );
+    }
+
+    #[test]
+    fn jumpjet_override_layers_retain_rejected_values_and_clear_defaults() {
+        use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
+
+        let base = IniFile::from_str(
+            "[General]\nPhobos=yes\n\
+             [Warheads]\n0=W\n[W]\nIsLocomotor=yes\nLocomotor=Jumpjet\n\
+             JumpjetTurnRate=9\nJumpjetSpeed=33\nJumpjetClimb=7.5\n\
+             JumpjetCrash=11\nJumpjetHeight=900\nJumpjetAccel=3.5\n\
+             JumpjetWobbles=.5\nJumpjetNoWobbles=yes\nJumpjetDeviation=77\n\
+             Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+        );
+        let mut layers = RulesLayerStack::new(base);
+        layers.push(
+            RulesLayerKind::Scenario,
+            IniFile::from_str(
+                "[W]\nJumpjetTurnRate=bad\nJumpjetSpeed=bad\nJumpjetClimb=bad\n\
+                 JumpjetCrash=bad\nJumpjetHeight=bad\nJumpjetAccel=bad\n\
+                 JumpjetWobbles=bad\nJumpjetNoWobbles=bad\nJumpjetDeviation=bad\n",
+            ),
+        );
+        let rules = RuleSet::from_rules_layers(&layers).expect("layered jumpjet rejects");
+        let retained = rules.warhead("W").unwrap().jumpjet_override;
+        assert_eq!(retained.turn_rate, Some(9));
+        assert_eq!(retained.speed, Some(33));
+        assert_eq!(retained.climb, Some(7.5));
+        assert_eq!(retained.crash, Some(11.0));
+        assert_eq!(retained.height, Some(900));
+        assert_eq!(retained.accel, Some(3.5));
+        assert_eq!(retained.wobbles, Some(0.5));
+        assert_eq!(retained.no_wobbles, Some(true));
+        assert_eq!(retained.deviation, Some(77));
+
+        layers.push(
+            RulesLayerKind::Scenario,
+            IniFile::from_str(
+                "[W]\nJumpjetSpeed=<default>\nJumpjetHeight=<default>\n\
+                 JumpjetNoWobbles=<default>\nJumpjetDeviation=<default>\n",
+            ),
+        );
+        let cleared = RuleSet::from_rules_layers(&layers).expect("layered jumpjet clears");
+        let overrides = cleared.warhead("W").unwrap().jumpjet_override;
+        assert_eq!(overrides.turn_rate, Some(9));
+        assert_eq!(overrides.speed, None);
+        assert_eq!(overrides.height, None);
+        assert_eq!(overrides.no_wobbles, None);
+        assert_eq!(overrides.deviation, None);
+        assert_eq!(overrides.climb, Some(7.5));
+        assert_eq!(overrides.crash, Some(11.0));
+        assert_eq!(overrides.accel, Some(3.5));
+        assert_eq!(overrides.wobbles, Some(0.5));
     }
 
     /// The parasite settings add a Phobos-only digest block: changing a value

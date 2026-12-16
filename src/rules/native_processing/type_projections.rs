@@ -1167,6 +1167,19 @@ impl ProcessedRulesLayers {
             })
     }
 
+    /// Phobos `WarheadTypeExt::Jumpjet*` overrides after the ordered passes.
+    pub(crate) fn warhead_jumpjet_states(
+        &self,
+    ) -> impl Iterator<Item = (&str, &crate::rules::jumpjet_params::JumpjetOverride)> {
+        self.native_type_construction_trace
+            .registry_state()
+            .families
+            .get(&RulesTypeFamily::Warhead)
+            .into_iter()
+            .flatten()
+            .map(|member| (member.native_stored_id.as_str(), &member.warhead_jumpjet))
+    }
+
     pub(crate) fn ares_spotlight_states(
         &self,
     ) -> impl Iterator<
