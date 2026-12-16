@@ -11,7 +11,7 @@ use super::helpers::{
 };
 use crate::app::PlatformState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
-use crate::app::presentation::frame::ObjectRecord;
+use crate::app::presentation::frame::{Motion, ObjectRecord};
 use crate::app::presentation::render::draw_plan_lowering::{
     NativeDisplayOrder, ObjectPieceInstance, ObjectTexture, PlannedObjects,
 };
@@ -373,10 +373,7 @@ fn unit_render_slope_state(
     if entity.on_bridge() || entity.category() == EntityCategory::Aircraft {
         return UnitRenderSlopeState::Stable(0);
     }
-    let kind = entity
-        .locomotor
-        .as_ref()
-        .map(|locomotor| locomotor.active_kind());
+    let kind = entity.locomotor;
     // `JumpjetLocomotionClass` Draw_Matrix (`0x0054DCC0`) is the facing matrix
     // of `LocomotionClass::Draw_Matrix @ 0x0055A730`, tilted only by its
     // `TiltCrashJumpjet=` arm: a Jumpjet body never takes a cell slope, landed
@@ -475,10 +472,11 @@ fn aircraft_body_offset_y(
     if entity.category() != EntityCategory::Aircraft {
         return 0.0;
     }
-    let Some((taking_off, landing)) = entity
-        .locomotor
-        .as_ref()
-        .and_then(|l| l.fly_phase_callbacks())
+    let Some(Motion::Fly {
+        taking_off,
+        landing,
+        ..
+    }) = entity.details().motion
     else {
         return 0.0;
     };
@@ -531,7 +529,7 @@ impl VehicleGeometry {
         revealed: impl FnOnce() -> bool,
     ) -> Self {
         let motion = motion.filter(|motion| motion.sampling());
-        let kind = entity.locomotor.as_ref().map(|l| l.active_kind());
+        let kind = entity.locomotor;
         let native = entity.pose;
         let native_tilt = body_pose_with_angles(
             entity,
@@ -962,6 +960,7 @@ pub(crate) fn unit_visitor<'a>(
                 let model_object = drawn_model_object(entity, type_str, sim.interner(), rules);
                 observer.drawn_voxel = Some(true);
                 let remap_owner = entity
+                    .details()
                     .disguise
                     .as_ref()
                     .filter(|_| {
@@ -1209,11 +1208,7 @@ pub(crate) fn unit_visitor<'a>(
                         entity,
                         &overlay,
                         {
-                            let arm = harvest_arm_screen_position(
-                                entity,
-                                sim.session().binary_frame(),
-                                high_terrain,
-                            );
+                            let arm = harvest_arm_screen_position(entity, high_terrain);
                             (
                                 arm.0 + render_pose.screen[0] - entity.pose.screen[0],
                                 arm.1 + render_pose.screen[1] - entity.pose.screen[1],
@@ -1640,7 +1635,11 @@ pub(crate) fn unit_visitor<'a>(
             // `AircraftClass::Draw_It @ 0x004144B0` draws a Carryall's first
             // passenger (vt+0x114) at its body point before its own shadow
             // and body (`0x0041461D..0x00414653`).
-            if let Some(cargo) = entity.drawn_cargo.and_then(|cargo| frame.object(cargo)) {
+            if let Some(cargo) = entity
+                .details()
+                .drawn_cargo
+                .and_then(|cargo| frame.object(cargo))
+            {
                 let carried = CarriedDraw {
                     point: drawn.body_point,
                     band: drawn.band,
@@ -1693,7 +1692,7 @@ pub(crate) fn unit_visitor<'a>(
                     // Opt-in app measurement of an actually admitted draw-plan object.
                     match_state.match_diagnostics.record_actor_draw(
                         entity.stable_id(),
-                        || entity.actor_motion_observation(sim),
+                        frame.traced.as_ref(),
                         sim.session().binary_frame(),
                         drawn.body_point,
                         drawn.committed_body_point,
@@ -1943,6 +1942,7 @@ pub fn drawn_model_id<'a>(
     }
     let no_spawn_alt = object.is_some_and(crate::rules::object_type::ObjectType::no_spawn_alt);
     if let Some(disguise_type) = entity
+        .details()
         .disguise
         .as_ref()
         .filter(|_| DrawState::draws_disguise(entity, binary_frame, observer))
@@ -1953,12 +1953,13 @@ pub fn drawn_model_id<'a>(
         object,
         rules,
         entity
+            .details()
             .spawn_manager
             .map(|manager| manager.count_docked_spawns()),
     ) {
         no_spawn_alt_type
     } else if let Some(display_override) = (!no_spawn_alt)
-        .then_some(entity.display_type_override.image())
+        .then_some(entity.details().display_type_override)
         .flatten()
     {
         Cow::Borrowed(interner.resolve(display_override))
@@ -2022,8 +2023,8 @@ pub(super) fn water_image_type<'a>(
         return None;
     }
     let type_ref = entity
+        .details()
         .display_type_override
-        .image()
         .unwrap_or(entity.type_ref());
     let object = interner.object_type_in_category(
         type_ref,
@@ -2119,15 +2120,12 @@ fn normal_fly_pose(
     bank_direction: Option<crate::sim::movement::facing_class::RotationDirection>,
 ) -> Option<crate::render::unit_atlas::PoseTilt> {
     use crate::render::unit_atlas::PoseTilt;
-    use crate::rules::locomotor_type::LocomotorKind;
-    if band == EntityDrawBand::Ground || entity.crash.is_crashing() {
+    if band == EntityDrawBand::Ground || entity.crashing {
         return None;
     }
-    let locomotor = entity.locomotor.as_ref()?;
-    if locomotor.active_kind() != LocomotorKind::Fly {
+    let Motion::Fly { speed, .. } = entity.details().motion? else {
         return None;
-    }
-    let speed = locomotor.current_fly_speed()?;
+    };
     let speed = f64::from_bits(speed.bits());
     if !(speed > object.fly_pitch_speed()) {
         return None;
@@ -2163,13 +2161,13 @@ fn body_pose_with_angles(
     {
         return Some(tilt);
     }
-    let locomotor = entity.locomotor.as_ref()?;
-    if locomotor.rocket().is_some() {
+    let locomotor = entity.locomotor?;
+    if matches!(entity.details().motion, Some(Motion::Rocket { .. })) {
         return (pitch != 0.0).then_some(PoseTilt::Rocket(pitch));
     }
     entity.rocking.as_ref()?;
-    match locomotor.active_kind() {
-        LocomotorKind::Fly if entity.crash.is_crashing() && band != EntityDrawBand::Ground => {
+    match locomotor {
+        LocomotorKind::Fly if entity.crashing && band != EntityDrawBand::Ground => {
             Some(PoseTilt::Fly(angles))
         }
         LocomotorKind::Jumpjet
@@ -2198,8 +2196,7 @@ fn ground_pose_with_angles(
     angles: [f32; 2],
 ) -> Option<crate::render::vxl_raster::GroundPose> {
     use crate::rules::locomotor_type::LocomotorKind;
-    let locomotor = entity.locomotor.as_ref()?;
-    let kind = locomotor.active_kind();
+    let kind = entity.locomotor?;
     if !matches!(
         kind,
         LocomotorKind::Drive | LocomotorKind::Ship | LocomotorKind::Hover | LocomotorKind::Tunnel
@@ -2216,10 +2213,7 @@ fn ground_pose_with_angles(
     // answers `None`, which draws the settled atlas shape (see the slope
     // residual in `unit_render_slope_state`).
     let (angles, tunnel_tilt) = if kind == LocomotorKind::Tunnel {
-        (
-            [0.0, 0.0],
-            Some(locomotor.tunnel_runtime()?.draw_tilt(binary_frame)?),
-        )
+        ([0.0, 0.0], Some(entity.tunnel()?.draw_tilt(binary_frame)?))
     } else {
         (angles, None)
     };
@@ -2229,9 +2223,7 @@ fn ground_pose_with_angles(
     .then_some(crate::render::vxl_raster::GroundPose {
         angles,
         tunnel_tilt,
-        body_facing: crate::render::vxl_raster::voxel_facing_step_u16(
-            entity.body_facing_current(binary_frame),
-        ) * 8,
+        body_facing: crate::render::vxl_raster::voxel_facing_step_u16(entity.primary_facing) * 8,
         slope_blend: slope_blend_for_render_state(slope),
         turret_offset: [0; 3],
     })
@@ -2240,7 +2232,10 @@ fn ground_pose_with_angles(
 /// The Rocket Draw_Matrix key bits of this rocket's pitch (`0x00663470`),
 /// from its owner type's block.
 fn rocket_draw_key_bits(entity: &crate::app::presentation::frame::ObjectRecord) -> Option<u32> {
-    entity.locomotor.as_ref()?.rocket()?.key_bits
+    match entity.details().motion? {
+        Motion::Rocket { key_bits } => key_bits,
+        _ => None,
+    }
 }
 
 /// One posed body drawn on this frame's pose page. It joins its display
@@ -2667,10 +2662,7 @@ fn native_shadow_caller_eligible(
     band: EntityDrawBand,
 ) -> bool {
     if !unit_shadow_admitted(entity, no_shadow, band)
-        || !entity
-            .locomotor
-            .as_ref()
-            .is_some_and(|l| l.active_kind() == crate::rules::locomotor_type::LocomotorKind::Drive)
+        || entity.locomotor != Some(LocomotorKind::Drive)
         || !matches!(slope, UnitRenderSlopeState::Stable(0))
     {
         return false;
@@ -2689,15 +2681,11 @@ fn unit_shadow_admitted(
     band: EntityDrawBand,
 ) -> bool {
     entity.category() == EntityCategory::Unit
-        && !entity.sinking.is_active()
+        && !entity.sinking
         && (band == EntityDrawBand::Ground || has_lifted_unit_shadow(entity))
         // Foot4DB0D0 asks the locomotor's Is_To_Have_Shadow (0x004DB0FB):
         // Tunnel's (0x0072A060) refuses while it sinks, travels and rises.
-        && entity
-            .locomotor
-            .as_ref()
-            .and_then(crate::app::presentation::frame::LocomotorView::tunnel_has_shadow)
-            .is_none_or(|has_shadow| has_shadow)
+        && entity.tunnel().is_none_or(|tunnel| tunnel.has_shadow())
         && techno_shadow_admitted(entity, no_shadow)
 }
 
@@ -2719,19 +2707,22 @@ fn has_lifted_unit_shadow(entity: &crate::app::presentation::frame::ObjectRecord
     use crate::rules::locomotor_type::LocomotorKind;
     entity.category() == EntityCategory::Unit
         && (entity.is_falling_down()
-            || entity.locomotor.as_ref().is_some_and(|l| {
-                matches!(
-                    l.active_kind(),
-                    LocomotorKind::Jumpjet | LocomotorKind::Hover
-                )
-            }))
+            || matches!(
+                entity.locomotor,
+                Some(LocomotorKind::Jumpjet | LocomotorKind::Hover)
+            ))
 }
 
 fn techno_shadow_admitted(
     entity: &crate::app::presentation::frame::ObjectRecord,
     no_shadow: bool,
 ) -> bool {
-    !no_shadow && entity.cloak.as_ref().is_none_or(|cloak| cloak.state() == 0)
+    !no_shadow
+        && entity
+            .details()
+            .cloak
+            .as_ref()
+            .is_none_or(|cloak| cloak.state() == 0)
 }
 
 /// A native ground stencil is the grounded entry a Track/Wheel type keys
@@ -2763,7 +2754,7 @@ fn locomotor_shadow_uncached(
     angles: [f32; 2],
 ) -> bool {
     use crate::rules::locomotor_type::LocomotorKind;
-    let Some(kind) = entity.locomotor.as_ref().map(|l| l.active_kind()) else {
+    let Some(kind) = entity.locomotor else {
         return false;
     };
     let tilted = crate::map::voxel_pose::voxel_tilt_applies(angles);
@@ -3047,12 +3038,10 @@ fn lifted_unit_shadow_pose(
     entity: &ObjectRecord,
     terrain: &crate::map::resolved_terrain::ResolvedTerrainGrid,
     geometry: &VehicleGeometry,
-    binary_frame: u32,
 ) -> Option<crate::render::unit_shadow::UnitShadowPose> {
-    let primary_facing = geometry.sample.map_or_else(
-        || entity.body_facing_current(binary_frame),
-        |_| geometry.pose.body,
-    );
+    let primary_facing = geometry
+        .sample
+        .map_or(entity.primary_facing, |_| geometry.pose.body);
     let mut shadow = crate::render::unit_shadow::pose(
         crate::render::unit_shadow::UnitShadowContext {
             xyz: geometry.xyz,
@@ -3189,9 +3178,7 @@ fn emit_lifted_unit_shadow(
     let Some(terrain) = view.resolved_terrain() else {
         return;
     };
-    let Some(pose) =
-        lifted_unit_shadow_pose(entity, terrain, geometry, view.session().binary_frame())
-    else {
+    let Some(pose) = lifted_unit_shadow_pose(entity, terrain, geometry) else {
         return;
     };
     let key = pose.key(type_id);
@@ -3278,11 +3265,7 @@ fn emit_lifted_unit_shadow(
         true,
         Some(geometry.depth_xyz),
     );
-    let arm = if entity
-        .locomotor
-        .as_ref()
-        .is_some_and(|l| l.active_kind() == crate::rules::locomotor_type::LocomotorKind::Jumpjet)
-    {
+    let arm = if entity.locomotor == Some(LocomotorKind::Jumpjet) {
         ShadowHeightArm::Jumpjet
     } else {
         ShadowHeightArm::Lifted
@@ -3364,12 +3347,7 @@ fn model_shadow_draw(
     if has_lifted_unit_shadow(entity) {
         let runtime = match_state.sim_runtime.presentation()?;
         let view = runtime.view();
-        let pose = lifted_unit_shadow_pose(
-            entity,
-            view.resolved_terrain()?,
-            geometry,
-            view.session().binary_frame(),
-        )?;
+        let pose = lifted_unit_shadow_pose(entity, view.resolved_terrain()?, geometry)?;
         return Some(ModelShadowDraw {
             anchor: pose.anchor,
             facing: pose.facing,
@@ -3400,7 +3378,7 @@ fn aircraft_draw_shadow(
     terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
     geometry: &VehicleGeometry,
 ) -> Option<crate::render::aircraft_shadow::AircraftShadowPose> {
-    if entity.category() != EntityCategory::Aircraft || entity.sinking.is_active() {
+    if entity.category() != EntityCategory::Aircraft || entity.sinking {
         return None;
     }
     let object = object?;
@@ -3412,7 +3390,7 @@ fn aircraft_draw_shadow(
         crate::render::aircraft_shadow::AircraftShadowContext {
             xyz: geometry.xyz,
             on_bridge: entity.on_bridge(),
-            locomotor: entity.locomotor.as_ref()?.active_kind(),
+            locomotor: entity.locomotor?,
             is_dropship: object.is_dropship(),
             primary_facing: geometry.pose.body,
             secondary_facing: geometry.pose.turret,
@@ -3539,11 +3517,7 @@ fn emit_aircraft_shadow_sprite(
         false,
         Some([xyz[0], xyz[1], pose.world_z]),
     );
-    let arm = if entity
-        .locomotor
-        .as_ref()
-        .is_some_and(|l| l.active_kind() == crate::rules::locomotor_type::LocomotorKind::Fly)
-    {
+    let arm = if entity.locomotor == Some(LocomotorKind::Fly) {
         ShadowHeightArm::Fly
     } else {
         // A Rocket shadow (`Hooks.MatrixOp.cpp` 986) only rotates; any other
@@ -3695,11 +3669,8 @@ pub(super) fn unit_body_draw_state(
     // The final parent rectangle is known only after all selected voxel parts
     // have been admitted. Never capture from an intermediate/offscreen part.
     if entity.category() == EntityCategory::Unit {
-        let mut cache = match_state
-            .match_presentation
-            .sinking_waterlines_mut();
-        let clip =
-            bounds.unit_waterline(&mut cache, entity.stable_id(), entity.sinking.is_active());
+        let mut cache = match_state.match_presentation.sinking_waterlines_mut();
+        let clip = bounds.unit_waterline(&mut cache, entity.stable_id(), entity.sinking);
         crate::render::sinking::apply_waterline_clip(&mut draw_state, clip);
     }
     draw_state
@@ -4125,7 +4096,7 @@ fn harvest_overlay<'a>(
         || !entity
             .miner
             .is_some_and(|miner| miner.is_harvesting_at_rest())
-        || entity.temporal.is_warped()
+        || entity.warped
         || entity.is_warped_out()
         || entity.is_warping_in()
         || (rules.ares() && entity.is_under_emp())
@@ -4133,7 +4104,7 @@ fn harvest_overlay<'a>(
         return None;
     }
     let frame = sim.session().binary_frame();
-    let facing = entity.body_facing_current(frame);
+    let facing = entity.primary_facing;
     let counter = entity.body_frame_counter.get();
     match gather_animation(rules, object, sim, entity) {
         Ok(Some((anim, frames_per_dir))) => {
@@ -4244,10 +4215,9 @@ fn oregath_frame(
 /// instruction for instruction, with 30 for its speed.
 fn harvest_arm_screen_position(
     entity: &crate::app::presentation::frame::ObjectRecord,
-    frame: u32,
     high_terrain: crate::render::locomotor_visual::HighTerrainLift,
 ) -> (f32, f32) {
-    let current = entity.body_facing_current(frame);
+    let current = entity.primary_facing;
     // `MOVSX` takes the low word, so a heading from 0xF000 rounds up to north.
     let eighth = u16::from(crate::util::direction_tables::dir_from_facing16(current)) << 13;
     crate::render::locomotor_visual::facing_step_screen_position(entity, eighth, 30, high_terrain)
@@ -4685,11 +4655,15 @@ mod tests {
                 .snap(input["secondary"].as_u64().unwrap() as u16, 0);
             assert_eq!(
                 crate::render::vxl_raster::voxel_facing_step_u16(
-                    crate::app::presentation::render_pose::body_draw_facing(
+                    crate::app::presentation::render_pose::RenderPose::read(
                         &entity,
-                        body_facing,
+                        body_facing.current(0),
+                        false,
                         0,
+                        0,
+                        crate::render::locomotor_visual::HighTerrainLift::Native,
                     )
+                    .body
                 ) * 8,
                 native_key as u8,
                 "{input}"

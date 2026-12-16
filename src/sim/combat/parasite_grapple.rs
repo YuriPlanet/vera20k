@@ -296,31 +296,7 @@ impl Simulation {
                         draw_flags: 0x600,
                         ..AnimClassSpawnDescriptor::new(type_id, rx, ry, sx, sy, z)
                     };
-                    spawn_anim_at_world(
-                        self.object_placement_scope_depth(),
-                        &mut self.substrate,
-                        &mut self.interner,
-                        &mut self.terrain_objects,
-                        &self.ore_growth_config,
-                        &mut self.ore_growth_state,
-                        &self.session,
-                        &mut self.scenario_rng,
-                        &mut self.native_unique_ids,
-                        &mut self.lifecycle_test_events,
-                        &mut self.sound_events,
-                        &mut self.projectiles,
-                        &mut self.waves,
-                        &mut self.map.resolved_terrain,
-                        &self.map.shared_cell_dummy,
-                        &mut self.map.overlay_grid,
-                        &mut self.map.smudge_grid,
-                        &mut self.dirty_cells,
-                        &mut self.alpha_shapes,
-                        rules,
-                        descriptor,
-                        origin,
-                    )
-                    .ok()
+                    self.spawn_anim_at_world(rules, descriptor, origin).ok()
                 } else {
                     None
                 };

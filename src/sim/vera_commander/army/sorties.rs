@@ -409,7 +409,7 @@ fn airfield(sim: &Simulation, view: &View, unit: &Own) -> (u16, u16) {
     sim.entities()
         .get(unit.id)
         .and_then(|entity| entity.ammo()?.dock())
-        .and_then(|dock| view.own.iter().find(|object| object.id == dock))
+        .and_then(|dock| view.unit(dock))
         .map_or(view.base_center, |dock| dock.cell)
 }
 

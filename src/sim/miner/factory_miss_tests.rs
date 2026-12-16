@@ -191,19 +191,21 @@ impl Scene {
             .ai_unit_choices_mut()
             .clear_all();
         crate::sim::ai_unit_choice::choose(
-            &self.sim.substrate.entities,
+            &crate::sim::ai_unit_choice::TeamDemand::new(
+                &*self.sim.team_script_vm,
+                &self.sim.substrate.entities,
+                self.russians,
+            ),
             &self.sim.interner,
             &self.sim.type_tech_levels,
             &self.sim.production,
             &self.sim.session,
             &self.sim.debug_tools,
             &mut self.sim.scenario_rng,
-            &*self.sim.team_script_vm,
             &mut self.sim.houses,
             &self.sim.trigger_runtime,
             &self.sim.ext_modules,
             &self.rules,
-            self.russians,
             UnitChoiceKind::Unit,
         );
         self.sim.houses[&self.russians]

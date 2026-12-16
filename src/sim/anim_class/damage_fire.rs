@@ -337,7 +337,7 @@ impl Simulation {
 /// eight slots and null it; none of them writes5E8 here.
 /// The destructor follows owner expiry, so its Anims no longer need Rules
 /// for SetOwner's intermediate display resubmission.
-pub(crate) fn clear_building_damage_fire_slots(
+fn clear_building_damage_fire_slots(
     object_placement_scope_depth: u32,
     substrate: &mut ObjectSubstrate,
     interner: &mut StringInterner,

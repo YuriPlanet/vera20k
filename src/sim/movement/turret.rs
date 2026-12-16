@@ -86,32 +86,17 @@ pub fn facing_toward_target(
     ))
 }
 
-/// One frame of `UnitClass::Facing_Update @ 0x00736990`, expressed as data so
-/// the read window can run in the combat Phase-2 pass and the writes land at the
-/// post-batch apply point.
+/// The turns requested after firing, before any actuator has moved.
+/// The hull can be pinned halfway through a turn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub(crate) struct FacingUpdate {
-    /// Turret (`+0x3A0`) destination to hand `FacingClass::set`. `None` when
-    /// native calls no `Set` on the turret this frame — which is the whole
-    /// difference between "hold the aim" and "swing back to the hull".
+pub struct UnitFacingUpdate {
+    pub entity_id: u64,
+    /// Absent when a turret should hold its aim.
     pub turret_destination: Option<u16>,
-    /// `UnitClass::Facing_Update` enters the `TurretSpins` arm after arm A's
-    /// optional aim Set. The write owner must sample the barrel's animated
-    /// `Current` after that Set, then issue the second Set and skip ordinary
-    /// latch/idle handling.
+    /// Apply a spin after aiming, without updating the latch.
     pub turret_spins: bool,
-    /// Hull (`+0x388`) destination from the turretless arm-A commit.
     pub hull_destination: Option<u16>,
-    /// Which side of the `+0x6AF` store `turret_destination` belongs on.
-    ///
-    /// Native writes the latch mid-arm-B: `MOV [ESI+0x6AF],AL` at
-    /// `0x00736B16` sits BETWEEN arm A's aim `Set` (`0x00736A89`) and arm B's
-    /// idle-return `Set` (`0x00736BDD`), so an aim `Set` arms the latch on the
-    /// same frame while an idle-return `Set` does not. `apply_unit_facing`
-    /// commits the two in that order and reads the latch in between; this flag
-    /// is how it tells them apart. There is no `latch` field: the latch is not
-    /// a decision this pure read can make, it is `Is_Rotating(+0x3A0)`
-    /// evaluated on the barrel as it stands after the aim write.
+    /// An idle return starts after the rotation latch is sampled.
     pub turret_destination_is_idle_return: bool,
 }
 
@@ -161,7 +146,7 @@ pub(crate) struct FacingUpdate {
 /// The destination is the MOVE DESTINATION when a NavCom is set, else the hull
 /// heading. The latch VALUE is committed by `apply_unit_facing` rather than
 /// here, because native's store sits between this arm's two `Set` calls — see
-/// [`FacingUpdate::turret_destination_is_idle_return`].
+/// [`UnitFacingUpdate::turret_destination_is_idle_return`].
 ///
 /// **D. CACHE** (`0x00736BE2`) writes `+0x4A0 = Is_Rotating()`; that field has
 /// no verified consumer, so it is not modelled.
@@ -189,7 +174,7 @@ pub(crate) fn facing_update(
     rules: &RuleSet,
     interner: &crate::sim::intern::StringInterner,
     binary_frame: u32,
-) -> FacingUpdate {
+) -> UnitFacingUpdate {
     let initial_latch = entity_store
         .turret_rotation_latch(entity.stable_id())
         .unwrap_or_default();
@@ -202,6 +187,7 @@ pub(crate) fn facing_update(
         initial_latch,
         body_facing,
         attack_target,
+        None,
         None,
         entity_store,
         terrain_objects,
@@ -223,7 +209,8 @@ pub(crate) fn facing_update_at_slot(
     rules: &RuleSet,
     interner: &crate::sim::intern::StringInterner,
     binary_frame: u32,
-) -> FacingUpdate {
+    shot_facing: Option<u16>,
+) -> UnitFacingUpdate {
     let initial_latch = entity_store.turret_rotation_latch_at(slot);
     let body_facing = entity_store.body_facing_at(slot);
     let attack_target = entity_store.attack_target_at(slot).target();
@@ -233,6 +220,7 @@ pub(crate) fn facing_update_at_slot(
         initial_latch,
         body_facing,
         attack_target,
+        shot_facing,
         last_fire,
         entity_store,
         terrain_objects,
@@ -248,6 +236,7 @@ fn facing_update_with_hot(
     initial_latch: crate::sim::world::unit_post::TurretRotationLatch,
     body_facing: super::FacingClass,
     attack_target: Option<crate::sim::combat::TargetKind>,
+    shot_facing: Option<u16>,
     last_fire: Option<i64>,
     entity_store: &EntityStore,
     terrain_objects: &TerrainObjectStore,
@@ -255,9 +244,10 @@ fn facing_update_with_hot(
     rules: &RuleSet,
     interner: &crate::sim::intern::StringInterner,
     binary_frame: u32,
-) -> FacingUpdate {
+) -> UnitFacingUpdate {
     let entities = entity_store;
-    let mut out = FacingUpdate {
+    let mut out = UnitFacingUpdate {
+        entity_id: entity.stable_id(),
         turret_destination: None,
         turret_spins: false,
         hull_destination: None,
@@ -272,13 +262,20 @@ fn facing_update_with_hot(
     let target_facing: Option<u16> = if initial_latch.is_set() {
         None
     } else {
-        attack_target.and_then(|attack| {
-            facing_toward_target(entity, &attack, entity_store, terrain_objects, terrain)
+        shot_facing.or_else(|| {
+            attack_target.and_then(|attack| {
+                facing_toward_target(entity, &attack, entity_store, terrain_objects, terrain)
+            })
         })
     };
     if let Some(tgt) = target_facing {
         if has_turret {
-            if !current_weapon_is_omni_fire(entity, entities, rules, interner) {
+            let selected = obj.and_then(|obj| {
+                crate::sim::combat::combat_weapon::current_weapon(
+                    entity, obj, entities, rules, interner,
+                )
+            });
+            if !selected.is_some_and(|weapon| weapon.omni_fire) {
                 out.turret_destination = Some(tgt);
             }
         } else if obj
@@ -407,25 +404,6 @@ fn nav_destination_facing(
 ) -> Option<u16> {
     let nav_com = entity.navigation.nav_com()?;
     facing_toward_target(entity, &nav_com.into(), entities, terrain_objects, terrain)
-}
-
-/// Whether this object's currently selected weapon sets `OmniFire=`. Native
-/// takes the slot through `TechnoClass` vtable `+0x3F4` (`0x0070E1A0` —
-/// `GetWeapon(TurretCount(+0x808) > 0 ? CurrentWeaponNumber(+0x138) : 0)`) and
-/// reads `WeaponType+0x12B`. An omni weapon is skipped by both the aim arm
-/// (`0x007369F4`) and the fire gate's facing test (`0x0074125C`) — it shoots in
-/// any direction and never turns the turret.
-pub(crate) fn current_weapon_is_omni_fire(
-    entity: &GameEntity,
-    entities: &EntityStore,
-    rules: &RuleSet,
-    interner: &crate::sim::intern::StringInterner,
-) -> bool {
-    let Some(obj) = interner.object_type(entity.type_ref(), rules) else {
-        return false;
-    };
-    crate::sim::combat::combat_weapon::current_weapon(entity, obj, entities, rules, interner)
-        .is_some_and(|weapon| weapon.omni_fire)
 }
 
 #[cfg(all(test, tests_sim_movement))]

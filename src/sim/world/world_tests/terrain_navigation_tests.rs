@@ -162,7 +162,7 @@ fn gsi_04_15_active_tube_leaf_preempts_unit_and_infantry_mission_host() {
             true,
         );
         if category == EntityCategory::Unit {
-            entity.seldom.mega_mission =
+            *entity.seldom.mega_mission =
                 crate::sim::mission::mega_mission::MegaMission::attack_move(Some(
                     crate::sim::combat::TargetKind::Cell(2, 0),
                 ));

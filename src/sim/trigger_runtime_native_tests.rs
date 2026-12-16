@@ -66,7 +66,7 @@ fn loss_threshold_events_match_original_incoming_house_and_signed_counters() {
                 integer(&case["value"])
             ),
         );
-        let typ = sim.trigger_runtime.definitions.tag_type("TAG").unwrap();
+        let typ = sim.trigger_runtime.tag_type_for_test("TAG").unwrap();
         let tag = shared_trigger_tag(
             &sim.session,
             &mut sim.scenario_rng,
@@ -75,8 +75,9 @@ fn loss_threshold_events_match_original_incoming_house_and_signed_counters() {
         );
         let live = sim.trigger_runtime.tag(tag).unwrap().triggers[0];
         let trigger_type = sim.trigger_runtime.trigger(live).unwrap().type_index;
-        sim.trigger_runtime.definitions.trigger_types[trigger_type].events[0].retained_house =
-            Some(houses[2]);
+        sim.trigger_runtime
+            .definitions
+            .retain_house(trigger_type, 0, Some(houses[2]));
         let timer = sim.trigger_runtime.trigger(live).unwrap().timer;
         let rng_before = (
             sim.scenario_rng.logical_state(),
@@ -118,7 +119,7 @@ fn loss_threshold_events_match_original_incoming_house_and_signed_counters() {
         assert_eq!(persistence, integer(&case["persistence"]) != 0, "{case}");
         assert_eq!(sim.trigger_runtime.trigger(live).unwrap().timer, timer);
         assert_eq!(
-            sim.trigger_runtime.definitions.trigger_types[trigger_type].events[0].retained_house,
+            sim.trigger_runtime.tables().trigger_types[trigger_type].events[0].retained_house,
             Some(houses[2]),
             "loss conditions must not replace the retained House: {case}"
         );
@@ -197,7 +198,7 @@ fn naval_land_events_match_original_signed_tracking_and_country_selection() {
                 integer(&case["value"]),
             ),
         );
-        let typ = sim.trigger_runtime.definitions.tag_type("TAG").unwrap();
+        let typ = sim.trigger_runtime.tag_type_for_test("TAG").unwrap();
         let tag = shared_trigger_tag(
             &sim.session,
             &mut sim.scenario_rng,
@@ -206,8 +207,9 @@ fn naval_land_events_match_original_signed_tracking_and_country_selection() {
         );
         let live = sim.trigger_runtime.tag(tag).unwrap().triggers[0];
         let trigger_type = sim.trigger_runtime.trigger(live).unwrap().type_index;
-        sim.trigger_runtime.definitions.trigger_types[trigger_type].events[0].retained_house =
-            Some(houses[2]);
+        sim.trigger_runtime
+            .definitions
+            .retain_house(trigger_type, 0, Some(houses[2]));
         let timer = sim.trigger_runtime.trigger(live).unwrap().timer;
         let rng_before = (
             sim.scenario_rng.logical_state(),
@@ -251,7 +253,7 @@ fn naval_land_events_match_original_signed_tracking_and_country_selection() {
         assert_eq!(sim.trigger_runtime.trigger(live).unwrap().timer, timer);
         assert_eq!(integer(&case["event54"]) as u32, 0xABCD1234);
         assert_eq!(
-            sim.trigger_runtime.definitions.trigger_types[trigger_type].events[0].retained_house,
+            sim.trigger_runtime.tables().trigger_types[trigger_type].events[0].retained_house,
             Some(houses[2]),
             "55/56 leave Event+54 unchanged: {case}"
         );
@@ -425,7 +427,7 @@ fn naval_event_retail_all05_removal_enables_black_eagle_support_once() {
         &mut sim.trigger_runtime,
         &rules,
     );
-    let tag_type = sim.trigger_runtime.definitions.tag_type(tag_id).unwrap();
+    let tag_type = sim.trigger_runtime.tag_type_for_test(tag_id).unwrap();
     let tag = shared_trigger_tag(
         &sim.session,
         &mut sim.scenario_rng,
@@ -435,7 +437,7 @@ fn naval_event_retail_all05_removal_enables_black_eagle_support_once() {
     let enabled = |sim: &Simulation, id: &str| {
         let typ = sim
             .trigger_runtime
-            .definitions
+            .tables()
             .trigger_types
             .iter()
             .position(|typ| typ.id == id)
@@ -667,7 +669,7 @@ fn building_loss_event_matches_original_tracked_count_and_country_order() {
                 integer(&case["value"])
             ),
         );
-        let typ = sim.trigger_runtime.definitions.tag_type("TAG").unwrap();
+        let typ = sim.trigger_runtime.tag_type_for_test("TAG").unwrap();
         let tag = shared_trigger_tag(
             &sim.session,
             &mut sim.scenario_rng,
@@ -676,8 +678,9 @@ fn building_loss_event_matches_original_tracked_count_and_country_order() {
         );
         let live = sim.trigger_runtime.tag(tag).unwrap().triggers[0];
         let trigger_type = sim.trigger_runtime.trigger(live).unwrap().type_index;
-        sim.trigger_runtime.definitions.trigger_types[trigger_type].events[0].retained_house =
-            Some(houses[1]);
+        sim.trigger_runtime
+            .definitions
+            .retain_house(trigger_type, 0, Some(houses[1]));
         let timer = sim.trigger_runtime.trigger(live).unwrap().timer;
         let rng = (
             sim.scenario_rng.logical_state(),
@@ -719,7 +722,7 @@ fn building_loss_event_matches_original_tracked_count_and_country_order() {
         assert_eq!(persistence, integer(&case["persistence"]) != 0, "{case}");
         assert_eq!(sim.trigger_runtime.trigger(live).unwrap().timer, timer);
         assert_eq!(
-            sim.trigger_runtime.definitions.trigger_types[trigger_type].events[0].retained_house,
+            sim.trigger_runtime.tables().trigger_types[trigger_type].events[0].retained_house,
             Some(houses[1]),
             "{case}"
         );
@@ -774,7 +777,7 @@ fn damage_source_event44_matches_original_registered_house_index() {
                 case["raw"].as_str().unwrap()
             ),
         );
-        let typ = sim.trigger_runtime.definitions.tag_type("TAG").unwrap();
+        let typ = sim.trigger_runtime.tag_type_for_test("TAG").unwrap();
         let tag = shared_trigger_tag(
             &sim.session,
             &mut sim.scenario_rng,
@@ -783,8 +786,9 @@ fn damage_source_event44_matches_original_registered_house_index() {
         );
         let live = sim.trigger_runtime.tag(tag).unwrap().triggers[0];
         let trigger_type = sim.trigger_runtime.trigger(live).unwrap().type_index;
-        sim.trigger_runtime.definitions.trigger_types[trigger_type].events[0].retained_house =
-            Some(houses[2]);
+        sim.trigger_runtime
+            .definitions
+            .retain_house(trigger_type, 0, Some(houses[2]));
         let timer = sim.trigger_runtime.trigger(live).unwrap().timer;
         let mut persistence = false;
         let mut predicate = |sim: &mut Simulation| {
@@ -822,7 +826,7 @@ fn damage_source_event44_matches_original_registered_house_index() {
         assert_eq!(persistence, integer(&case["persistence"]) != 0, "{case}");
         assert_eq!(integer(&case["event54"]) as u32, 0xABCD1234, "{case}");
         assert_eq!(
-            sim.trigger_runtime.definitions.trigger_types[trigger_type].events[0].retained_house,
+            sim.trigger_runtime.tables().trigger_types[trigger_type].events[0].retained_house,
             Some(houses[2]),
             "original Event44 does not write its retained-House field: {case}"
         );
@@ -968,7 +972,7 @@ fn entered_cell_predicates_match_original_country_and_retained_house_identity() 
                 case["raw"].as_str().unwrap()
             ),
         );
-        let typ = sim.trigger_runtime.definitions.tag_type("TAG").unwrap();
+        let typ = sim.trigger_runtime.tag_type_for_test("TAG").unwrap();
         let tag = shared_trigger_tag(
             &sim.session,
             &mut sim.scenario_rng,
@@ -977,8 +981,9 @@ fn entered_cell_predicates_match_original_country_and_retained_house_identity() 
         );
         let live = sim.trigger_runtime.tag(tag).unwrap().triggers[0];
         let trigger_type = sim.trigger_runtime.trigger(live).unwrap().type_index;
-        sim.trigger_runtime.definitions.trigger_types[trigger_type].events[0].retained_house =
-            Some(houses[1]);
+        sim.trigger_runtime
+            .definitions
+            .retain_house(trigger_type, 0, Some(houses[1]));
         let timer = sim.trigger_runtime.trigger(live).unwrap().timer;
         let mut persistence = false;
         let mut predicate = |sim: &mut Simulation| {
@@ -1025,7 +1030,7 @@ fn entered_cell_predicates_match_original_country_and_retained_house_identity() 
         }
         let expected_retained = native_retained.map_or(houses[1], |index| houses[index]);
         assert_eq!(
-            sim.trigger_runtime.definitions.trigger_types[trigger_type].events[0].retained_house,
+            sim.trigger_runtime.tables().trigger_types[trigger_type].events[0].retained_house,
             Some(expected_retained),
             "{case}"
         );
@@ -1235,8 +1240,7 @@ fn fresh_line_marker_writer_and_arrival_consumers_match_original_sparse_cells() 
             .map(|ordinal| {
                 let typ = sim
                     .trigger_runtime
-                    .definitions
-                    .tag_type(&format!("TAG{ordinal}"))
+                    .tag_type_for_test(&format!("TAG{ordinal}"))
                     .unwrap();
                 shared_trigger_tag(
                     &sim.session,
@@ -1423,11 +1427,13 @@ fn all01_due_charge_and_damage_share_the_production_house_power_phase() {
     );
     // Preserve every actual list position. Shrinking the list would change
     // repeat0's synchronous removal/cursor advancement at indices72/107.
-    for typ in &mut sim.trigger_runtime.definitions.trigger_types {
-        if !matches!(typ.id.as_str(), "0B7C0AEC" | "087857CC") {
-            typ.enabled = false;
+    sim.trigger_runtime.definitions.change(|tables| {
+        for typ in &mut tables.trigger_types {
+            if !matches!(typ.id.as_str(), "0B7C0AEC" | "087857CC") {
+                typ.enabled = false;
+            }
         }
-    }
+    });
     let terrain = resolved_terrain::test_grid(32, 32, resolved_terrain::test_clear_cell);
     sim.install_resolved_terrain_for_new_map(terrain.clone());
     let waypoint = &map.waypoints[&364];
@@ -1456,7 +1462,7 @@ fn all01_due_charge_and_damage_share_the_production_house_power_phase() {
             .as_ref()
             .unwrap();
         assert_eq!(
-            sim.trigger_runtime.definitions.tag_types[tag.type_index].id,
+            sim.trigger_runtime.tables().tag_types[tag.type_index].id,
             expected
         );
     }
@@ -1729,7 +1735,7 @@ fn native_all01_super_charge_dispatch_uses_retail_type_and_retained_operands() {
         assert_eq!(json!(entry.auxiliary_value()), row["read"]["auxiliary"]);
         let action = definitions.resolve_action(entry, None, None, None);
         assert_eq!(json!(action.value), row["read"]["value"]);
-        sim.trigger_runtime.definitions = definitions;
+        sim.trigger_runtime.definitions = definitions.into();
         let rng_before = (
             sim.main_rng.native_state_hex(),
             sim.scenario_rng.native_state_hex(),
@@ -1847,7 +1853,7 @@ fn native_damage_at_waypoint_dispatch_matches_original_controls() {
             .clone();
         let action = definitions.resolve_action(entry, None, None, None);
         assert_eq!(json!(action.value), row["read"]["value"], "{name}: +90");
-        sim.trigger_runtime.definitions = definitions;
+        sim.trigger_runtime.definitions = definitions.into();
         let before = (
             sim.main_rng.native_state_hex(),
             sim.scenario_rng.native_state_hex(),
@@ -2078,7 +2084,7 @@ fn native_all01_reactor_damage_uses_retail_rules_and_shared_power_owner() {
         .unwrap()
         .clone();
     let action = definitions.resolve_action(entry, None, None, None);
-    sim.trigger_runtime.definitions = definitions;
+    sim.trigger_runtime.definitions = definitions.into();
     // Import the original post-constructor boundary. Damage crossing yellow
     // must retain the shared smoke owner's one Scenario selection draw.
     sim.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(integer(
@@ -2342,7 +2348,7 @@ fn native_trigger_reveal_action_matches_original_controls() {
             },
         );
         sim.session.install_waypoints(&waypoints);
-        sim.trigger_runtime.definitions = definitions;
+        sim.trigger_runtime.definitions = definitions.into();
         sim.scenario_rng = SimRng::new(31);
         sim.main_rng = SimRng::new(31);
         sim.mapgen_rng = SimRng::new(31);
@@ -2706,7 +2712,7 @@ fn action_11_inline_labels_and_ordered_effects_match_original_controls() {
         let mut definitions = RuntimeDefinitions::default();
         let typ = definitions.trigger_type("LABEL").unwrap();
         let action = definitions.resolve_action(entry, None, None, None);
-        sim.trigger_runtime.definitions = definitions;
+        sim.trigger_runtime.definitions = definitions.into();
         let preceding = TriggerEffect::InputLockChanged {
             locked: true,
             was_locked: false,
@@ -2755,7 +2761,7 @@ fn restored_live_owner_rejects_dangling_definitions_instances_and_attachments() 
         .unwrap()["input"];
     let ares = crate::rules::ruleset::RuleSet::empty_for_test().ares_form();
     let mut sim = Simulation::with_seed(31);
-    sim.trigger_runtime.definitions = supplied_definitions(input);
+    sim.trigger_runtime.definitions = supplied_definitions(input).into();
     sim.trigger_runtime.definitions_prepared = true;
     sim.map.resolved_terrain = Some(crate::map::resolved_terrain::test_grid(
         64,
@@ -2818,14 +2824,20 @@ fn restored_live_owner_rejects_dangling_definitions_instances_and_attachments() 
     let owner = sim.trigger_runtime.clone();
     let corruptions: [(&str, fn(&mut Simulation)); 9] = [
         ("definition link", |sim| {
-            sim.trigger_runtime.definitions.trigger_types[0].linked = Some(usize::MAX)
+            sim.trigger_runtime
+                .definitions
+                .change(|tables| tables.trigger_types[0].linked = Some(usize::MAX))
         }),
         ("team reference count", |sim| {
-            sim.trigger_runtime.definitions.team_tags.push(None)
+            sim.trigger_runtime
+                .definitions
+                .change(|tables| tables.team_tags.push(None))
         }),
         ("team retained tag", |sim| {
-            let index = sim.trigger_runtime.definitions.team_type("TT").unwrap();
-            sim.trigger_runtime.definitions.team_tags[index] = Some(usize::MAX);
+            sim.trigger_runtime.definitions.change(|tables| {
+                let index = tables.team_type("TT").unwrap();
+                tables.team_tags[index] = Some(usize::MAX);
+            });
         }),
         ("live type", |sim| {
             sim.trigger_runtime.tags[0].as_mut().unwrap().type_index = usize::MAX
@@ -3006,9 +3018,9 @@ fn physical_team_tag_references_match_original_retention_and_long_id_controls() 
             // constructor must allocate a fresh live Tag from that ordinal,
             // without resolving the raw name again or consuming an RNG draw.
             let mut sim = Simulation::new();
-            sim.trigger_runtime.definitions = definitions;
+            sim.trigger_runtime.definitions = definitions.into();
             let typ = sim.interner.intern("TT");
-            let before = sim.trigger_runtime.definitions.clone();
+            let before = sim.trigger_runtime.tables().clone();
             let (_, draws) = crate::sim::rng::trace_draws(|| {
                 attach_team_trigger_tag(
                     &sim.interner,
@@ -3020,7 +3032,7 @@ fn physical_team_tag_references_match_original_retention_and_long_id_controls() 
                 )
             });
             assert!(draws.is_empty());
-            assert_eq!(sim.trigger_runtime.definitions, before);
+            assert_eq!(sim.trigger_runtime.tables(), &before);
             let attachment = sim.trigger_runtime.attachments.get(&TagAttachment::Team(7));
             assert_eq!(attachment.is_some(), retained.is_some());
             if let Some(&tag) = attachment {
@@ -3040,7 +3052,7 @@ fn physical_team_tag_references_match_original_retention_and_long_id_controls() 
                 8,
                 typ,
             );
-            assert_eq!(sim.trigger_runtime.definitions, before);
+            assert_eq!(sim.trigger_runtime.tables(), &before);
             if let Some(retained) = retained {
                 let first = sim.trigger_runtime.attachments[&TagAttachment::Team(7)];
                 let second = sim.trigger_runtime.attachments[&TagAttachment::Team(8)];
@@ -3151,7 +3163,7 @@ fn definition_factories_match_all_original_action_reference_controls() {
 fn stock_state(sim: &Simulation, draws: usize) -> Value {
     let runtime = &sim.trigger_runtime;
     let tag_name = |id: usize| {
-        runtime.definitions.tag_types[runtime.tag(id).unwrap().type_index]
+        runtime.tables().tag_types[runtime.tag(id).unwrap().type_index]
             .id
             .clone()
     };
@@ -3165,7 +3177,7 @@ fn stock_state(sim: &Simulation, draws: usize) -> Value {
                 .iter()
                 .map(|&id| {
                     let live = runtime.trigger(id).unwrap();
-                    json!({ "type": runtime.definitions.trigger_types[live.type_index].id,
+                    json!({ "type": runtime.tables().trigger_types[live.type_index].id,
                 "enabled": i32::from(live.enabled), "pending": i32::from(live.pending),
                 "start": live.timer.start_frame(), "duration": live.timer.duration(),
                 "completed": live.completed })
@@ -3294,13 +3306,13 @@ fn physical_retail_sov01_registration_and_enable_timers_match_original_at_all_di
         let runtime = &sim.trigger_runtime;
         let final_order = row["type_orders"].as_array().unwrap().last().unwrap();
         assert_eq!(
-            json!(runtime.definitions.team_types),
+            json!(runtime.tables().team_types),
             final_order["registries"]["team_type"]
         );
         assert_eq!(
             json!(
                 runtime
-                    .definitions
+                    .tables()
                     .trigger_types
                     .iter()
                     .map(|typ| &typ.id)
@@ -3311,7 +3323,7 @@ fn physical_retail_sov01_registration_and_enable_timers_match_original_at_all_di
         assert_eq!(
             json!(
                 runtime
-                    .definitions
+                    .tables()
                     .tag_types
                     .iter()
                     .map(|typ| &typ.id)
@@ -3320,25 +3332,25 @@ fn physical_retail_sov01_registration_and_enable_timers_match_original_at_all_di
             final_order["registries"]["tag_type"]
         );
         let tag_definitions: Vec<_> = runtime
-            .definitions
+            .tables()
             .tag_types
             .iter()
             .enumerate()
             .map(|(index, typ)| {
                 json!({ "id": typ.id, "repeat": typ.repeat,
-                "trigger": typ.trigger.map(|id| &runtime.definitions.trigger_types[id].id),
-                "flags": runtime.definitions.classification(index, rules.ares_form()) })
+                "trigger": typ.trigger.map(|id| &runtime.tables().trigger_types[id].id),
+                "flags": runtime.tables().classification(index, rules.ares_form()) })
             })
             .collect();
         assert_eq!(json!(tag_definitions), row["definitions"]);
         for selected in row["selected_triggers"].as_array().unwrap() {
             let index = runtime
-                .definitions
+                .tables()
                 .trigger_types
                 .iter()
                 .position(|typ| typ.id == selected["id"].as_str().unwrap())
                 .unwrap();
-            let typ = &runtime.definitions.trigger_types[index];
+            let typ = &runtime.tables().trigger_types[index];
             assert_eq!(json!(index), selected["index"]);
             assert_eq!(json!(typ.owner), selected["owner"]);
             assert_eq!(
@@ -3353,9 +3365,9 @@ fn physical_retail_sov01_registration_and_enable_timers_match_original_at_all_di
             let actions: Vec<_> = typ.actions.iter().map(|action| {
                 let (mut team, mut trigger, mut tag) = (Value::Null, Value::Null, Value::Null);
                 match action.reference {
-                    Some(DefinitionReference::Team(index)) => team = json!(runtime.definitions.team_types[index]),
-                    Some(DefinitionReference::Trigger(index)) => trigger = json!(runtime.definitions.trigger_types[index].id),
-                    Some(DefinitionReference::Tag(index)) => tag = json!(runtime.definitions.tag_types[index].id),
+                    Some(DefinitionReference::Team(index)) => team = json!(runtime.tables().team_types[index]),
+                    Some(DefinitionReference::Trigger(index)) => trigger = json!(runtime.tables().trigger_types[index].id),
+                    Some(DefinitionReference::Tag(index)) => tag = json!(runtime.tables().tag_types[index].id),
                     None => {},
                 }
                 json!({ "kind": action.entry.kind, "value": action.value,
@@ -3397,7 +3409,7 @@ fn physical_retail_sov01_registration_and_enable_timers_match_original_at_all_di
         compare_stock_state(&sim, draw_count, &row["history"][2]);
         let intro_type = sim
             .trigger_runtime
-            .definitions
+            .tables()
             .trigger_types
             .iter()
             .position(|typ| typ.id == "0DD8E18C")
@@ -3410,12 +3422,12 @@ fn physical_retail_sov01_registration_and_enable_timers_match_original_at_all_di
             .unwrap();
         let setup_type = sim
             .trigger_runtime
-            .definitions
+            .tables()
             .trigger_types
             .iter()
             .position(|typ| typ.id == "0B76DF3C")
             .unwrap();
-        let enable = sim.trigger_runtime.definitions.trigger_types[setup_type]
+        let enable = sim.trigger_runtime.tables().trigger_types[setup_type]
             .actions
             .iter()
             .find(|action| action.entry.kind == 53)
@@ -3826,7 +3838,7 @@ pub(super) fn replay_native_histories(rows: impl Iterator<Item = Value>) -> usiz
         ));
         sim.session
             .set_binary_frame_for_test(input["frame"].as_u64().unwrap_or(123) as u32);
-        sim.trigger_runtime.definitions = supplied_definitions(input);
+        sim.trigger_runtime.definitions = supplied_definitions(input).into();
         sim.trigger_runtime.fixture_difficulty = Some(input.get("difficulty").map_or(1, integer));
         sim.trigger_runtime.logic_cursor = input.get("logic_cursor").map_or(0, integer);
         sim.trigger_runtime.map_cursor = input.get("map_cursor").map_or(0, integer);

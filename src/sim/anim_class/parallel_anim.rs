@@ -2,28 +2,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Additional GPLv3 Section 7 terms apply where applicable; see LEGAL.md.
 
-//! Narrow-component parallel ECS Phase 4b pure animation step.
-//!
-//! Splits per-frame `AnimClass::AI` visits into:
-//! 1. [`compute_anim_batch`]: read-only parallel classification and local frame
-//!    advance over [`AnimStore`] using the single-source-of-truth helpers in
-//!    `anim_class::ai` (`deals_frame_damage`, `reaches_middle`,
-//!    `advance_anim_boundary`, `trailer_cadence_matches`).
-//! 2. [`apply_pure_anim_batch`]: deterministic commit of pure runtime deltas
-//!    (`ClearFirstAiGuard`, `DecrementDelay`, `UpdateRuntime`) directly into
-//!    [`AnimStore`], returning only deferred ids (spawning, damaging, bouncing,
-//!    retiring, switching `Next=`, random loop delay, Ares alpha shapes,
-//!    flaming guys, DropZone, animated Tiberium, `HideIfNoOre`, `MakeInfantry`)
-//!    for serial `visit_anim` in exact `LogicVector` order.
-//! 3. Deferred anims whose visit only steps to their last frame and retires
-//!    them are marked [`AnimPlan::CompletePlain`]. Their ordered turn reads
-//!    [`plain_completion`] again from the anim as it then stands and, when it
-//!    still holds, retires the anim without the general visit's dispatch.
-//!
-//! ## Dependency rules
-//! - Part of `sim/anim_class/`; takes only narrow component borrows and never
-//!   names `Simulation`.
-//! - Pure anim classification never queries map cells or stamps `SharedCellDummy`.
+//! A clock step reads one animation and its type without touching map cells.
+//! The picture and the simulation use the same decision. Only the ordered
+//! turn may run callbacks, draw random numbers or retire an animation.
 
 use crate::rules::ruleset::RuleSet;
 use crate::sim::anim_class::ai::{
@@ -59,10 +40,10 @@ pub(crate) enum AnimPlan {
     /// The visit steps to the anim's last frame, and retiring the anim is all
     /// it does past that step: no `Next=` type, no `MakeInfantry=`, damage,
     /// Middle, trailer, bounce or random loop pause. Deferred like
-    /// [`Self::Deferred`]; its ordered turn reads [`plain_completion`] again
+    /// [`Self::Deferred`]; its ordered turn reads [`ParallelAnimView::plain_completion_of`] again
     /// from the anim as it then stands, since an earlier turn may have changed
     /// the anim, and takes the full visit unless it still holds.
-    CompletePlain,
+    CompletePlain(AnimRuntime),
     /// Needs serial `visit_anim` in exact `LogicVector` order.
     Deferred,
 }
@@ -72,173 +53,62 @@ pub(crate) enum AnimPlan {
 pub(crate) struct DeferredAnim {
     pub(crate) id: AnimId,
     /// Planned [`AnimPlan::CompletePlain`]: the turn may take the plain
-    /// retirement, after reading [`plain_completion`] again.
+    /// retirement, after reading [`ParallelAnimView::plain_completion_of`] again.
     pub(crate) completes_plainly: bool,
 }
 
 impl ParallelAnimView<'_> {
-    /// [`plain_completion`] of the stored anim `id` as the view's world now
-    /// stands, for its ordered turn; `None` for an anim no longer stored.
-    pub(crate) fn plain_completion_of(&self, id: AnimId) -> Option<AnimRuntime> {
-        let anim = self.anims.get(id)?;
-        plain_completion(
+    fn plan(&self, id: AnimId) -> AnimPlan {
+        let Some(anim) = self.anims.get(id) else {
+            return AnimPlan::NoOp;
+        };
+        let Some(key) = self
+            .interner
+            .anim_type_config_handle(anim.type_id, self.rules)
+        else {
+            return AnimPlan::Deferred;
+        };
+        plan_clock(
             anim,
-            self.interner,
+            self.rules.art().anim_config(key),
+            self.interner.is_drop_zone_anim(key, self.rules),
             self.rules,
             self.binary_frame,
             self.has_overlay_registry,
             || self.pending_delete.contains_object(&id),
         )
     }
+
+    /// An earlier callback could have paused, removed or changed the effect.
+    /// Only a still-valid final step may retire it here.
+    pub(crate) fn plain_completion_of(&self, id: AnimId) -> Option<AnimRuntime> {
+        match self.plan(id) {
+            AnimPlan::CompletePlain(runtime) => Some(runtime),
+            _ => None,
+        }
+    }
 }
 
-/// Evaluate all Phase 4b active Anim ids in parallel.
 pub(crate) fn compute_anim_batch(
     view: &ParallelAnimView<'_>,
     anim_ids: &[AnimId],
 ) -> Vec<AnimPlan> {
-    crate::sim::parallel::map(anim_ids, |&id| compute_anim_one(view, id))
+    crate::sim::parallel::map(anim_ids, |&id| view.plan(id))
 }
 
-fn compute_anim_one(view: &ParallelAnimView<'_>, id: AnimId) -> AnimPlan {
-    let Some(anim) = view.anims.get(id) else {
-        return AnimPlan::NoOp;
-    };
-    match classify_clock(
-        anim,
-        view.interner,
-        view.rules,
-        view.binary_frame,
-        view.has_overlay_registry,
-        || view.pending_delete.contains_object(&id),
-    ) {
-        Clock::Plan(plan) => plan,
-        Clock::CompletesPlainly(_) => AnimPlan::CompletePlain,
-    }
-}
-
-/// Independent of the store and of world ownership. Pending deletion is
-/// queried only on a due frame, after the first visit and delay gates. A
-/// plain completion is [`AnimPlan::Deferred`] here: only the shared Phase 4b
-/// turn has a plain retirement.
-#[allow(dead_code)]
+/// Pending deletion is queried only after the first visit and delay gates.
 pub(super) fn plan_clock(
     anim: &AnimObject,
-    interner: &StringInterner,
-    rules: &RuleSet,
-    binary_frame: u32,
-    has_overlay_registry: bool,
-    pending_delete: impl FnOnce() -> bool,
-) -> AnimPlan {
-    match classify_clock(
-        anim,
-        interner,
-        rules,
-        binary_frame,
-        has_overlay_registry,
-        pending_delete,
-    ) {
-        Clock::Plan(plan) => plan,
-        Clock::CompletesPlainly(_) => AnimPlan::Deferred,
-    }
-}
-
-/// Variant of [`plan_clock`] using a caller-cached config lookup for hot local
-/// presentation batches.
-pub(super) fn plan_clock_resolved(
-    anim: &AnimObject,
     config: &crate::rules::art_data::AnimTypeRuntimeConfig,
     is_drop_zone: bool,
-    ares: bool,
-    kratos_takeover: bool,
+    rules: &RuleSet,
     binary_frame: u32,
     has_overlay_registry: bool,
+    pending_delete: impl FnOnce() -> bool,
 ) -> AnimPlan {
-    match classify_clock_resolved(
-        anim,
-        config,
-        is_drop_zone,
-        ares,
-        kratos_takeover,
-        binary_frame,
-        has_overlay_registry,
-        || false,
-    ) {
-        Clock::Plan(plan) => plan,
-        Clock::CompletesPlainly(_) => AnimPlan::Deferred,
-    }
-}
-
-/// The runtime the anim's visit leaves when that visit completes it plainly
-/// ([`AnimPlan::CompletePlain`]), read from `anim` as it stands; `None` when
-/// the visit would do anything else.
-pub(crate) fn plain_completion(
-    anim: &AnimObject,
-    interner: &StringInterner,
-    rules: &RuleSet,
-    binary_frame: u32,
-    has_overlay_registry: bool,
-    pending_delete: impl FnOnce() -> bool,
-) -> Option<AnimRuntime> {
-    match classify_clock(
-        anim,
-        interner,
-        rules,
-        binary_frame,
-        has_overlay_registry,
-        pending_delete,
-    ) {
-        Clock::CompletesPlainly(runtime) => Some(runtime),
-        Clock::Plan(_) => None,
-    }
-}
-
-/// What one visit of an anim does to its clock.
-enum Clock {
-    Plan(AnimPlan),
-    /// The visit's frame step completes the anim and retiring it is the
-    /// visit's only other work ([`AnimPlan::CompletePlain`]); the runtime
-    /// after the step.
-    CompletesPlainly(AnimRuntime),
-}
-
-fn classify_clock(
-    anim: &AnimObject,
-    interner: &StringInterner,
-    rules: &RuleSet,
-    binary_frame: u32,
-    has_overlay_registry: bool,
-    pending_delete: impl FnOnce() -> bool,
-) -> Clock {
-    let Some(config_handle) = interner.anim_type_config_handle(anim.type_id, rules) else {
-        return Clock::Plan(AnimPlan::Deferred);
-    };
-    let config = rules.art().anim_config(config_handle);
-    let is_drop_zone = interner.is_drop_zone_anim(config_handle, rules);
+    let ares = rules.ares();
     let kratos_takeover =
         rules.kratos() && rules.combat_damage.allow_anim_damage_take_over_by_kratos;
-    classify_clock_resolved(
-        anim,
-        config,
-        is_drop_zone,
-        rules.ares(),
-        kratos_takeover,
-        binary_frame,
-        has_overlay_registry,
-        pending_delete,
-    )
-}
-
-fn classify_clock_resolved(
-    anim: &AnimObject,
-    config: &crate::rules::art_data::AnimTypeRuntimeConfig,
-    is_drop_zone: bool,
-    ares: bool,
-    kratos_takeover: bool,
-    binary_frame: u32,
-    has_overlay_registry: bool,
-    pending_delete: impl FnOnce() -> bool,
-) -> Clock {
     if (kratos_takeover && config.kratos_anim_damage_candidate())
         || config.is_flaming_guy
         || (ares && !config.alpha_image.is_empty())
@@ -247,7 +117,7 @@ fn classify_clock_resolved(
         || anim.bounce.is_some()
         || anim.runtime.inactive
     {
-        return Clock::Plan(AnimPlan::Deferred);
+        return AnimPlan::Deferred;
     }
     if config.trailer_anim.is_some()
         && trailer_cadence_matches(
@@ -256,38 +126,32 @@ fn classify_clock_resolved(
             ares,
         )
     {
-        return Clock::Plan(AnimPlan::Deferred);
+        return AnimPlan::Deferred;
     }
     if is_drop_zone {
-        return Clock::Plan(AnimPlan::Deferred);
+        return AnimPlan::Deferred;
     }
 
     if anim.runtime.first_ai_guard {
-        return Clock::Plan(AnimPlan::ClearFirstAiGuard);
+        return AnimPlan::ClearFirstAiGuard;
     }
     if anim.runtime.delay_remaining != 0 {
-        return Clock::Plan(if anim.runtime.delay_remaining == 1 {
+        return if anim.runtime.delay_remaining == 1 {
             AnimPlan::Deferred
         } else {
             AnimPlan::DecrementDelay
-        });
+        };
     }
 
     let current_frame = binary_frame as i32;
     let paused = anim.runtime.paused || anim.runtime.temporal_paused;
     let waits =
         paused || anim.runtime.rate_reload == 0 || !anim.runtime.frame_timer.expired(current_frame);
-    if waits && !config.is_animated_tiberium {
-        return Clock::Plan(AnimPlan::NoOp);
-    }
-    if pending_delete() {
-        return Clock::Plan(AnimPlan::NoOp);
+    if (waits && !config.is_animated_tiberium) || pending_delete() {
+        return AnimPlan::NoOp;
     }
     if config.is_animated_tiberium || config.is_veins {
-        return Clock::Plan(AnimPlan::Deferred);
-    }
-    if waits {
-        return Clock::Plan(AnimPlan::NoOp);
+        return AnimPlan::Deferred;
     }
 
     let mut runtime = anim.runtime.clone();
@@ -297,7 +161,7 @@ fn classify_clock_resolved(
     runtime.current_frame = runtime.current_frame.wrapping_add(runtime.frame_step);
     // Bounce objects have already been deferred above.
     if deals_frame_damage(config, anim) || is_middle_frame(config, runtime.current_frame) {
-        return Clock::Plan(AnimPlan::Deferred);
+        return AnimPlan::Deferred;
     }
     match advance_runtime_boundary(
         &mut runtime,
@@ -305,16 +169,14 @@ fn classify_clock_resolved(
         anim.effective_loop_end,
         config,
     ) {
-        AnimBoundary::Continue | AnimBoundary::Bounce => {
-            Clock::Plan(AnimPlan::UpdateRuntime(runtime))
-        }
+        AnimBoundary::Continue | AnimBoundary::Bounce => AnimPlan::UpdateRuntime(runtime),
         AnimBoundary::Loop if config.random_loop_delay.is_none() => {
-            Clock::Plan(AnimPlan::UpdateRuntime(runtime))
+            AnimPlan::UpdateRuntime(runtime)
         }
         // `MakeInfantry=` types were deferred above, so without `Next=` the
         // visit's only work past this step is the retirement.
-        AnimBoundary::Complete if config.next.is_none() => Clock::CompletesPlainly(runtime),
-        AnimBoundary::Loop | AnimBoundary::Complete => Clock::Plan(AnimPlan::Deferred),
+        AnimBoundary::Complete if config.next.is_none() => AnimPlan::CompletePlain(runtime),
+        AnimBoundary::Loop | AnimBoundary::Complete => AnimPlan::Deferred,
     }
 }
 
@@ -332,7 +194,7 @@ pub(crate) fn apply_pure_anim_batch(
                 id,
                 completes_plainly: false,
             }),
-            AnimPlan::CompletePlain => deferred.push(DeferredAnim {
+            AnimPlan::CompletePlain(_) => deferred.push(DeferredAnim {
                 id,
                 completes_plainly: true,
             }),
@@ -344,7 +206,7 @@ pub(crate) fn apply_pure_anim_batch(
 }
 
 /// The writes the visit of a plainly completing anim makes before retiring
-/// it: the runtime its frame step leaves ([`plain_completion`]) and the
+/// it: the runtime its frame step leaves ([`ParallelAnimView::plain_completion_of`]) and the
 /// completion mark, through the store's mutable lookup as the visit takes
 /// them. The caller retires the anim next, as the visit does.
 pub(crate) fn mark_plain_completion(anims: &mut AnimStore, id: AnimId, runtime: AnimRuntime) {
@@ -355,7 +217,8 @@ pub(crate) fn mark_plain_completion(anims: &mut AnimStore, id: AnimId, runtime: 
 }
 
 impl AnimPlan {
-    pub(super) fn apply_clock(&self, runtime: &mut AnimRuntime) {
+    /// A step that would dispatch callbacks is left untouched for its turn.
+    pub(super) fn apply_clock(&self, runtime: &mut AnimRuntime) -> bool {
         match self {
             Self::NoOp => {}
             Self::ClearFirstAiGuard => runtime.first_ai_guard = false,
@@ -363,10 +226,9 @@ impl AnimPlan {
                 runtime.delay_remaining = runtime.delay_remaining.wrapping_sub(1);
             }
             Self::UpdateRuntime(updated) => runtime.clone_from(updated),
-            Self::CompletePlain | Self::Deferred => {
-                unreachable!("deferred visits run in creation order")
-            }
+            Self::CompletePlain(_) | Self::Deferred => return false,
         }
+        true
     }
 }
 
@@ -471,7 +333,7 @@ mod tests {
         assert_eq!(completing_puff(&mut ordered, &rules), id);
 
         let plans = compute_anim_batch(&view_of(&fast, &rules), &[id]);
-        assert_eq!(plans, [AnimPlan::CompletePlain]);
+        assert!(matches!(plans.as_slice(), [AnimPlan::CompletePlain(_)]));
         assert_eq!(
             apply_pure_anim_batch(&mut fast.substrate.anims, &[id], &plans),
             [DeferredAnim {
@@ -479,13 +341,11 @@ mod tests {
                 completes_plainly: true,
             }]
         );
-        // The store's own clock, which presentation anims take, keeps the
-        // ordered visit for it.
+        // A picture-only clock must also leave retirement to the caller.
         let anim = fast.substrate.anims.get(id).unwrap();
-        assert_eq!(
-            plan_clock(anim, &fast.interner, &rules, 1, false, || false),
-            AnimPlan::Deferred
-        );
+        let mut clock = anim.runtime.clone();
+        assert!(!plans[0].apply_clock(&mut clock));
+        assert_eq!(clock, anim.runtime);
 
         // Its turn reads the completion again, then writes and retires the
         // anim as the ordered visit does.
@@ -523,10 +383,10 @@ mod tests {
         let rules = anim_rules();
         let mut sim = rival_arena(&rules, 0x86);
         let id = completing_puff(&mut sim, &rules);
-        assert_eq!(
-            compute_anim_batch(&view_of(&sim, &rules), &[id]),
-            [AnimPlan::CompletePlain]
-        );
+        assert!(matches!(
+            compute_anim_batch(&view_of(&sim, &rules), &[id]).as_slice(),
+            [AnimPlan::CompletePlain(_)]
+        ));
 
         sim.substrate.anims.get_mut(id).unwrap().runtime.paused = true;
         assert_eq!(view_of(&sim, &rules).plain_completion_of(id), None);

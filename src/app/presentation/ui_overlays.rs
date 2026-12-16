@@ -33,12 +33,9 @@ use std::collections::{BTreeMap, BTreeSet};
 /// for the frame's local player by the functions a draw used to call.
 #[derive(Clone, Debug)]
 pub(crate) struct HudFacts {
-    /// `ground_pose::object_get_coords` on the live map.
-    pub(crate) get_coords: DriveCoord,
     /// `ground_pose::object_location` on the live map.
     pub(crate) location: DriveCoord,
-    /// A Structure's part.
-    structure: Option<StructureHud>,
+    empty_slots: EmptyPassengerSlots,
     /// What few objects have; `None` for an object with none of it.
     more: Option<Box<HudMore>>,
 }
@@ -46,11 +43,12 @@ pub(crate) struct HudFacts {
 /// What the HUD reads of a Structure.
 #[derive(Clone, Copy, Debug)]
 struct StructureHud {
+    center: [i32; 2],
     /// `ObjectType::building_sensor_range` with its current weapon
     /// (`combat_weapon::current_weapon`): its radial ring's range.
     sensor_range: i32,
-    /// Its stamped foundation, `type_facts.foundation().dimensions_leptons()`.
-    foundation_leptons: [i32; 2],
+    /// Its stamped footprint in cells, shared with the radar.
+    foundation: (u16, u16),
     /// `GameEntity::ares_toggled_off`.
     toggled_off: bool,
     /// `GameEntity::shows_production_to` the local player.
@@ -59,13 +57,14 @@ struct StructureHud {
 
 #[derive(Clone, Debug, Default)]
 struct HudMore {
+    structure: Option<StructureHud>,
     /// A building's rally destination. Its line starts at the captured `get_coords`.
     rally_target: Option<DriveCoord>,
     /// Scale pips that depend on individual passengers, occupants or other slot contents.
     scale_pips: Vec<ScalePipDraw>,
-    /// The final scale row shared by a magazine or an empty transport. It is
-    /// boxed with the other extras, so an object without pips pays none of it.
-    uniform_pips: UniformPips,
+    /// Insignia can select by count or by size, even on a disguised unit.
+    passenger_count: i32,
+    passenger_size: i32,
     /// `MindControlLink::controller`.
     controller: Option<u64>,
     /// `ObjectType::ares_techno_radial_radius` of an online non-Building
@@ -90,9 +89,11 @@ struct HudMore {
 
 impl HudMore {
     fn is_empty(&self) -> bool {
-        self.rally_target.is_none()
+        self.structure.is_none()
+            && self.rally_target.is_none()
             && self.scale_pips.is_empty()
-            && self.uniform_pips.count == 0
+            && self.passenger_count == 0
+            && self.passenger_size == 0
             && self.controller.is_none()
             && self.radial_radius == 0
             && self.capture_links.is_empty()
@@ -138,14 +139,15 @@ impl HudFacts {
         status: crate::sim::entity_store::HotStatus,
         health: crate::sim::combat::Health,
         at: &crate::app::presentation::frame::Capture<'_>,
+        object: Option<&crate::rules::object_type::ObjectType>,
+        allied: bool,
         location: DriveCoord,
     ) -> Self {
         let sim = at.sim;
         let rules = at.rules();
-        let terrain = sim.resolved_terrain();
-        let object = at.object_type(entity);
         let id = entity.stable_id();
         let structure = (entity.category() == EntityCategory::Structure).then(|| StructureHud {
+            center: crate::sim::movement::ground_pose::object_center_xy(entity),
             sensor_range: object.map_or(0, |object| {
                 object.building_sensor_range(
                     entity.gap_supercharged(),
@@ -161,15 +163,18 @@ impl HudFacts {
                     rules.npatch_fixes(),
                 )
             }),
-            foundation_leptons: entity.seldom.type_facts.foundation().dimensions_leptons(),
+            foundation: entity.seldom.type_facts.foundation().dimensions(),
             toggled_off: entity.ares_toggled_off(),
             shows_production_to_observer: at
                 .observer_id
                 .is_some_and(|viewer| entity.shows_production_to(viewer)),
         });
         let pips = scale_pip_rows(sim, entity, object, rules);
+        let cargo = entity.passenger_role().cargo();
         let more = HudMore {
-            uniform_pips: pips.uniform,
+            structure,
+            passenger_count: cargo.map_or(0, |cargo| cargo.count() as i32),
+            passenger_size: cargo.map_or(0, |cargo| cargo.total_size()),
             rally_target: at.cells.as_ref().and_then(|cells| {
                 crate::app::presentation::target_lines::rally_target(entity, sim, cells)
             }),
@@ -199,7 +204,7 @@ impl HudFacts {
                 }),
             capture_links: if entity.capture_manager().is_some() {
                 sim.capture_link_coordinates(id, rules)
-            } else if rules.npatch_fixes() && entity.passenger_role().cargo().is_some() {
+            } else if rules.npatch_fixes() && cargo.is_some() {
                 sim.selected_capture_link_coordinates(id, rules)
             } else {
                 Vec::new()
@@ -245,48 +250,39 @@ impl HudFacts {
             } else {
                 Vec::new()
             },
-            // Convenience Help's rows: captured only while it is on, for the
-            // viewer's and its allies' objects, or every object in an observer
-            // view.
-            info: if at.status_rows
-                && (at.observer_view
-                    || at.player_viewer_id.is_some_and(|viewer| {
-                        sim.house_alliances()
-                            .is_allied(sim.interner(), viewer, entity.owner())
-                    }))
-            {
+            // Convenience Help's rows: captured only while it is on, and only
+            // for the observer's and its allies' objects, which alone draw them.
+            info: if at.status_rows && (at.observer_view || allied) {
                 StatusInfo::capture(entity, health, object, rules, at.binary_frame)
             } else {
                 StatusInfo::default()
             },
         };
         Self {
-            get_coords: crate::sim::movement::ground_pose::object_get_coords(
-                entity,
-                status.on_bridge(),
-                terrain,
-            ),
             location,
-            structure,
-            // Boxed so a record without extras, most of them, stays small;
-            // only one with extras allocates.
+            empty_slots: pips.empty_slots,
             more: (!more.is_empty()).then(|| Box::new(more)),
         }
     }
 
-    fn more(&self) -> Option<&HudMore> {
-        self.more.as_deref()
+    /// Only buildings have a foundation offset from their location.
+    pub(crate) fn center(&self) -> DriveCoord {
+        match self.structure() {
+            Some(StructureHud { center: [x, y], .. }) => DriveCoord {
+                x,
+                y,
+                ..self.location
+            },
+            None => self.location,
+        }
     }
 
-    /// Its pip-scale rows ([`scale_pip_rows`]).
-    pub(crate) fn scale_pips(&self) -> impl Iterator<Item = ScalePipDraw> + '_ {
-        let uniform = self
-            .more()
-            .map_or_else(UniformPips::default, |more| more.uniform_pips);
-        self.more()
-            .into_iter()
-            .flat_map(|more| more.scale_pips.iter().copied())
-            .chain(uniform.draws())
+    fn structure(&self) -> Option<StructureHud> {
+        self.more()?.structure
+    }
+
+    fn more(&self) -> Option<&HudMore> {
+        self.more.as_deref()
     }
 
     pub(crate) fn rally_target(&self) -> Option<DriveCoord> {
@@ -311,13 +307,19 @@ impl HudFacts {
 
     /// A Structure's radial-ring range; 0 for other objects.
     pub(crate) fn sensor_range(&self) -> i32 {
-        self.structure.map_or(0, |structure| structure.sensor_range)
+        self.structure()
+            .map_or(0, |structure| structure.sensor_range)
     }
 
-    /// A Structure's stamped foundation in leptons; zero for other objects.
+    /// Width and height in cells for structures only.
+    pub(super) fn foundation(&self) -> Option<(u32, u32)> {
+        let (w, h) = self.structure()?.foundation;
+        Some((u32::from(w), u32::from(h)))
+    }
+
     fn foundation_leptons(&self) -> [i32; 2] {
-        self.structure
-            .map_or([0, 0], |structure| structure.foundation_leptons)
+        let (w, h) = self.foundation().unwrap_or_default();
+        [w as i32 * 256, h as i32 * 256]
     }
 
     fn bomb(&self) -> Option<&HudBomb> {
@@ -336,6 +338,10 @@ impl HudFacts {
     }
 
     /// VERA's detailed status lines, formatted from the captured facts.
+    pub(crate) fn has_info(&self) -> bool {
+        self.more().is_some_and(|more| !more.info.is_empty())
+    }
+
     pub(crate) fn info_lines(&self) -> impl Iterator<Item = String> {
         self.more()
             .map_or_else(StatusInfo::default, |more| more.info)
@@ -343,12 +349,12 @@ impl HudFacts {
     }
 
     fn toggled_off(&self) -> bool {
-        self.structure
+        self.structure()
             .is_some_and(|structure| structure.toggled_off)
     }
 
     fn shows_production_to_observer(&self) -> bool {
-        self.structure
+        self.structure()
             .is_some_and(|structure| structure.shows_production_to_observer)
     }
 }
@@ -700,8 +706,8 @@ pub(crate) fn upgrade_symbols_admitted(
     let local_owner_id = (!observer_view)
         .then(|| local_owner.and_then(|name| sim.interner().get(name)))
         .flatten();
-    if entity.sinking.is_active()
-        || entity.passenger_role.is_inside_transport()
+    if entity.sinking
+        || entity.inside_transport
         || entity.in_tube
         || entity.seen.visual_character == 5
         || (local_owner_id.is_some() && entity.seen.disguised_to_observer)
@@ -763,18 +769,17 @@ pub(crate) fn module_status_anchor(
     player: Option<crate::sim::intern::InternedId>,
     ignore_visibility: bool,
 ) -> Option<(f32, f32)> {
-    if entity.sinking.is_active()
-        || entity.passenger_role.is_inside_transport()
+    if entity.sinking
+        || entity.inside_transport
         || entity.in_tube
         || entity
-            .place
-            .structure
+            .structure_art()
             .is_some_and(|art| art.invisible_in_game)
     {
         return None;
     }
     let visible_type = if entity.seen.disguised_to_observer {
-        let worn = entity.disguise.as_ref()?;
+        let worn = entity.details().disguise.as_ref()?;
         worn.house()?;
         worn.type_id()?
     } else {
@@ -795,7 +800,7 @@ pub(crate) fn module_status_anchor(
             return None;
         }
     }
-    let coord = entity.hud.get_coords;
+    let coord = entity.hud.center();
     let (sx, sy) = crate::util::lepton::absolute_leptons_to_screen(coord.x, coord.y, coord.z);
     let object = rules.and_then(|rules| sim.interner().object_type(visible_type, rules));
     if entity.seen.disguised_to_observer && object.is_none() {
@@ -923,8 +928,8 @@ pub fn control_group_status_labels(
     let labelled = |stable_id: u64| {
         let slot = *slot_by_id.get(&stable_id)?;
         let entity = frame.object(stable_id)?;
-        if entity.sinking.is_active()
-            || entity.passenger_role.is_inside_transport()
+        if entity.sinking
+            || entity.inside_transport
             || !entity_status_pips_drawable(sim, entity, hovered_entity_id, current_house_id, rules)
             // RESIDUAL: VERA-only cell test; DrawPipScale draws the digit
             // from +0x214 at 0x0070A6FD without one. It always passes for
@@ -1121,7 +1126,7 @@ pub fn build_control_group_status_render_instances(
         };
         // Tactical6D9676/6D9691 uses GetCoords and integer XYZ projection,
         // shared with this parent's health/rank producer.
-        let coord = entity.hud.get_coords;
+        let coord = entity.hud.center();
         let (mut screen_x, mut screen_y) =
             crate::util::lepton::absolute_leptons_to_screen(coord.x, coord.y, coord.z);
         let building = entity.category() == EntityCategory::Structure;
@@ -2062,43 +2067,32 @@ fn shield_pip_frame(
 
 /// Phobos `DrawShieldBar_Building`/`DrawShieldBar_Other` sprite commands.
 /// `bracket` is the native bracket anchor after the class fixed offsets;
-/// `bracket_delta` is the shield's own `BracketDelta` (foot only).
 fn shield_bar_instances(
     entity: &ObjectRecord,
     rules: &RuleSet,
     shape: &crate::render::selection_overlay::CenteredShapeStrip,
-    pip_board: Option<&crate::render::selection_overlay::CenteredShapeStrip>,
-    custom_background: Option<&crate::render::selection_overlay::CenteredShapeStrip>,
-    building: bool,
-    frame: i32,
+    overlay: &crate::render::selection_overlay::SelectionOverlay,
     length: i32,
     bracket: (f32, f32),
     bracket_delta: f32,
     strip: &mut TechnoExtras,
 ) {
-    let Some(shield) = entity.shield() else {
+    let Some((shield, ty)) = entity.shield(rules) else {
         return;
     };
-    let Some(ty) = rules.shield_type(shield.type_name()) else {
-        return;
-    };
-    // `0x6F65D1`/`0x6F683C` skip the whole shield bar, background included,
-    // while the shield is broken and nothing will respawn it.
-    if shield.broken_non_respawning(ty, frame) {
+    if !shield.shows_bar || (shield.hp <= 0 && ty.pips_hide_if_no_strength()) {
         return;
     }
     let globals = rules.shield_globals();
-    if shield.hp() <= 0 && ty.pips_hide_if_no_strength() {
-        return;
-    }
+    let building = entity.category() == EntityCategory::Structure;
     let strength = ty.strength();
-    let total = if shield.is_active() && strength != 0 {
-        ((f64::from(shield.hp()) / f64::from(strength) * f64::from(length)).round() as i32)
+    let total = if shield.active && strength != 0 {
+        ((f64::from(shield.hp) / f64::from(strength) * f64::from(length)).round() as i32)
             .clamp(1, length.max(1))
     } else {
         0
     };
-    let frame = shield_pip_frame(building, shield.hp(), ty, globals);
+    let frame = shield_pip_frame(building, shield.hp, ty, globals);
     let depth = if building { 0.0006 } else { 0.0005 };
     let instance = |frame: usize, point: (f32, f32)| {
         shape.instance(frame, point, depth).map(|mut instance| {
@@ -2124,10 +2118,17 @@ fn shield_bar_instances(
         );
         return;
     }
-    let base = (bracket.0, bracket.1 + bracket_delta);
+    let base = (
+        bracket.0,
+        bracket.1 + (bracket_delta + ty.bracket_delta() as f32 - 3.0),
+    );
+    let custom_background = ty
+        .pips_background()
+        .or_else(|| globals.pips_background())
+        .and_then(|name| overlay.shield_background(name));
     let infantry = entity.category() == EntityCategory::Infantry;
     let custom = custom_background.is_some();
-    let board = custom_background.or(pip_board);
+    let board = custom_background.or_else(|| overlay.pipbrd());
     if entity.selection.is_selected()
         && let Some(board) = board
     {
@@ -2221,7 +2222,7 @@ fn phobos_insignia_type<'r>(
         });
     if disguised
         && !blinking_visible
-        && let Some(disguise) = entity.disguise.as_ref()
+        && let Some(disguise) = entity.details().disguise.as_ref()
     {
         let mut worn_object = false;
         if let Some(type_id) = disguise.type_id() {
@@ -2291,12 +2292,13 @@ fn phobos_insignia_draw<'a>(
         .and_then(|index| usize::try_from(index).ok());
     let passengers = (object.passengers > 0)
         .then(|| {
-            let cargo = entity.cargo();
-            let index = if object.phobos_passengers_by_size {
-                cargo.map_or(0, crate::app::presentation::frame::Cargo::total_size)
-            } else {
-                cargo.map_or(0, |cargo| cargo.count() as i32)
-            };
+            let index = entity.hud.more().map_or(0, |hud| {
+                if object.phobos_passengers_by_size {
+                    hud.passenger_size
+                } else {
+                    hud.passenger_count
+                }
+            });
             index.min(object.passengers)
         })
         .and_then(|index| usize::try_from(index).ok());
@@ -2472,7 +2474,7 @@ fn repair_wrench_admitted(
     local_owner: Option<&str>,
 ) -> bool {
     let ares_form = rules.is_some_and(RuleSet::ares_form);
-    let repairing = entity.category() == EntityCategory::Structure && entity.repairing.is_on();
+    let repairing = entity.category() == EntityCategory::Structure && entity.repairing;
     if ares_form {
         let observer = sim.session().is_observer_view()
             || local_owner
@@ -2488,7 +2490,11 @@ fn repair_wrench_admitted(
                         sim.house_alliances()
                             .is_allied(sim.interner(), viewer, entity.owner())
                     })
-                || (entity.cloak.as_ref().is_none_or(|cloak| cloak.state() == 0)
+                || (entity
+                    .details()
+                    .cloak
+                    .as_ref()
+                    .is_none_or(|cloak| cloak.state() == 0)
                     && rules.is_none_or(RuleSet::ares_enemy_wrench)))
     } else {
         repairing
@@ -2545,7 +2551,7 @@ pub(crate) fn techno_extras_for_parent(
     let mut strip = TechnoExtras::default();
     // DrawExtras6F51AA precedes every status family. Display/lifecycle/body
     // admission remains the existing shared owner, independent of selection.
-    if entity.sinking.is_active() || entity.passenger_role.is_inside_transport() {
+    if entity.sinking || entity.inside_transport {
         return strip;
     }
     // The bomb clock, the 10049FE0 markers and the firestorm wall's bar
@@ -2606,7 +2612,7 @@ pub(crate) fn techno_extras_for_parent(
             )
             .0
         } else {
-            entity.hud.get_coords
+            entity.hud.center()
         };
         let point = crate::util::lepton::absolute_leptons_to_screen(render.x, render.y, render.z);
         // Each mark through its built-in template (`health_templates`), which
@@ -2694,7 +2700,7 @@ pub(crate) fn techno_extras_for_parent(
     }
     // Tactical6D9676 dispatches Object5F65A0/Building447AC0 GetCoords;
     //6D9691..9726 projects integer XYZ before subtracting the camera.
-    let coord = entity.hud.get_coords;
+    let coord = entity.hud.center();
     let (sx, sy) = crate::util::lepton::absolute_leptons_to_screen(coord.x, coord.y, coord.z);
     let object = rules.and_then(|rules| sim.interner().object_type(entity.type_ref(), rules));
     let instance = |shape: &crate::render::selection_overlay::CenteredShapeStrip,
@@ -2868,17 +2874,7 @@ pub(crate) fn techno_extras_for_parent(
             let top = geometry.first_pip(sx, sy);
             let bracket = (top.0 - 6.0, top.1 - 3.0);
             shield_bar_instances(
-                entity,
-                rules,
-                shape,
-                overlay.pipbrd(),
-                None,
-                true,
-                sim.session().binary_frame() as i32,
-                num_pips,
-                bracket,
-                0.0,
-                &mut strip,
+                entity, rules, shape, overlay, num_pips, bracket, 0.0, &mut strip,
             );
         }
         let filled = filled_count(object.strength, num_pips);
@@ -2977,29 +2973,14 @@ pub(crate) fn techno_extras_for_parent(
     {
         let [left, top, _, _] = foot_select_bracket(sx, sy, infantry);
         let bracket = (left - 1.0, top);
-        let type_delta = entity
-            .shield()
-            .and_then(|shield| rules.shield_type(shield.type_name()))
-            .map_or(0.0, |ty| ty.bracket_delta() as f32);
-        let custom_background = entity
-            .shield()
-            .and_then(|shield| rules.shield_type(shield.type_name()))
-            .and_then(|ty| {
-                ty.pips_background()
-                    .or_else(|| rules.shield_globals().pips_background())
-            })
-            .and_then(|name| overlay.shield_background(name));
         shield_bar_instances(
             entity,
             rules,
             shape,
-            overlay.pipbrd(),
-            custom_background,
-            false,
-            sim.session().binary_frame() as i32,
+            overlay,
             num_pips as i32,
             bracket,
-            delta + type_delta - 3.0,
+            delta,
             &mut strip,
         );
     }
@@ -3135,30 +3116,26 @@ pub(crate) struct ScalePipDraw {
     pub step: [i32; 2],
 }
 
-/// A magazine or an empty passenger row draws one frame in consecutive slots.
+/// Empty slots use frame zero at the normal pip spacing.
 #[derive(Clone, Copy, Debug, Default)]
-struct UniformPips {
+struct EmptyPassengerSlots {
     count: u16,
-    frame: u8,
-    lift: i8,
-    /// Stock Gunner vehicles leave two places between their first and second pips.
+    /// Gunner vehicles leave two places after the first slot.
     gap_after_first: u8,
-    offset: [i32; 2],
-    step: [i32; 2],
 }
 
-impl UniformPips {
-    fn draws(self) -> impl ExactSizeIterator<Item = ScalePipDraw> {
+impl EmptyPassengerSlots {
+    fn draws(self, step: [i32; 2]) -> impl ExactSizeIterator<Item = ScalePipDraw> {
         (0..usize::from(self.count)).map(move |slot| ScalePipDraw {
             slot: if slot == 0 {
                 0
             } else {
                 slot + usize::from(self.gap_after_first)
             },
-            frame: usize::from(self.frame),
-            lift: i16::from(self.lift),
-            offset: self.offset,
-            step: self.step,
+            frame: 0,
+            lift: 0,
+            offset: [0, 0],
+            step,
         })
     }
 }
@@ -3167,7 +3144,7 @@ impl UniformPips {
 struct ScalePipRows {
     /// Independent spawn/garrison rows precede the final scale row.
     individual: Vec<ScalePipDraw>,
-    uniform: UniformPips,
+    empty_slots: EmptyPassengerSlots,
 }
 
 /// VERA's bound on the pips one scale row draws. A row's count comes from
@@ -3283,12 +3260,27 @@ pub(crate) fn scale_pip_draws<'a>(
     // strip itself still draws; it has a separate admission path. Runs in
     // every game: only Ares code (when `RuleSet::ares`) kills a driver.
     let show = !entity.driver_killed()
-        && !entity.sinking.is_active()
-        && !entity.passenger_role.is_inside_transport()
+        && !entity.sinking
+        && !entity.inside_transport
         && entity_status_pips_drawable(sim, entity, hovered_id, local_owner_id, Some(rules));
+    let step = generic_pip_step(rules, entity.category() == EntityCategory::Structure);
     show.then_some(&entity.hud)
         .into_iter()
-        .flat_map(HudFacts::scale_pips)
+        .flat_map(move |hud| {
+            hud.more()
+                .into_iter()
+                .flat_map(|more| more.scale_pips.iter().copied())
+                .chain(hud.empty_slots.draws(step))
+        })
+}
+
+fn generic_pip_step(rules: &RuleSet, building: bool) -> [i32; 2] {
+    match (rules.phobos(), building) {
+        (false, true) => [4, 2],
+        (false, false) => [4, 0],
+        (true, true) => rules.general.pip_generic_buildings_size,
+        (true, false) => rules.general.pip_generic_size,
+    }
 }
 
 /// The 709A90 spawn, garrison and passenger/PipScale rows of `entity`, which
@@ -3310,15 +3302,7 @@ fn scale_pip_rows(
     // per-slot step; the switch Off path keeps the native (4,0)/(4,2).
     let stock_step = if building { [4, 2] } else { [4, 0] };
     let phobos = rules.phobos();
-    let generic_step = if phobos {
-        if building {
-            rules.general.pip_generic_buildings_size
-        } else {
-            rules.general.pip_generic_size
-        }
-    } else {
-        stock_step
-    };
+    let generic_step = generic_pip_step(rules, building);
     let ammo_step = if phobos {
         let global = if building {
             rules.general.pip_ammo_buildings_size
@@ -3429,13 +3413,10 @@ fn scale_pip_rows(
         let slots = usize::try_from(object.pip_max(rules))
             .unwrap_or(0)
             .min(PIP_ROW_LIMIT);
-        let empty = UniformPips {
+        let empty = EmptyPassengerSlots {
             count: slots as u16,
             //709F50..A06F: later Gunner slots advance two extra steps.
             gap_after_first: if object.gunner { 2 } else { 0 },
-            offset: [0, 0],
-            step: generic_step,
-            ..UniformPips::default()
         };
         let cargo = entity.passenger_role().cargo();
         let absorber = building && object.absorbs_passengers();
@@ -3447,11 +3428,11 @@ fn scale_pip_rows(
             return rows;
         }
         let Some(cargo) = cargo.filter(|cargo| !cargo.passengers().is_empty()) else {
-            rows.uniform = empty;
+            rows.empty_slots = empty;
             return rows;
         };
         let row_start = pips.len();
-        pips.extend(empty.draws());
+        pips.extend(empty.draws(generic_step));
         //4598A0/709DD4..9E43: absorbers walk the head forward, consuming
         //one slot per passenger, not Size. Unit frame4 differs from ordinary
         //transport5; Infantry reads Pip, not the garrison OccupyPip above.
@@ -4059,6 +4040,20 @@ mod mind_control_pip_tests;
 
 #[cfg(all(test, tests_app_presentation))]
 mod tests {
+    #[test]
+    fn empty_passenger_slots_keep_the_gunner_gap_and_the_configured_spacing() {
+        let row = super::EmptyPassengerSlots {
+            count: 3,
+            gap_after_first: 2,
+        };
+        let draws = row
+            .draws([6, 3])
+            .map(|pip| (pip.slot, pip.frame, pip.lift, pip.offset, pip.step))
+            .collect::<Vec<_>>();
+        assert_eq!(draws, [0, 3, 4].map(|slot| (slot, 0, 0, [0, 0], [6, 3])));
+        assert_eq!(super::EmptyPassengerSlots::default().draws([4, 0]).len(), 0);
+    }
+
     /// Phobos `TechnoExt::DrawSelfHealPips`: the frame pair is per class, an
     /// Aircraft's Infantry arm uses the Units pair's X frame, and a building
     /// adds half its foundation cell size and its Art height.
@@ -4232,7 +4227,7 @@ mod tests {
         let worn = sim.intern("MTNK");
         let mut disguise = crate::sim::cloak_disguise::DisguiseRuntime::new(0);
         disguise.acquire(0, Some(worn), Some(neutral));
-        record.disguise = Some(disguise);
+        record.details_mut_for_test().disguise = Some(disguise);
 
         let selected = super::phobos_insignia_type(&sim, &record, &rules, Some(neutral), true);
         assert_eq!(
@@ -4333,7 +4328,7 @@ mod tests {
                 if disguised {
                     let mut disguise = crate::sim::cloak_disguise::DisguiseRuntime::new(0);
                     disguise.acquire(0, None, None);
-                    entity.seldom.disguise = Some(disguise);
+                    *entity.disguise_mut_for_test() = disguise;
                 }
                 entity
                     .seldom

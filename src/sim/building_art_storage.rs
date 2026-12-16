@@ -764,38 +764,8 @@ mod tests {
                 active_slot(tier).map(|slot| {
                     (
                         slot,
-                        crate::sim::building_art::set_building_anim_slot(
-                            sim.object_placement_scope_depth(),
-                            &mut sim.substrate,
-                            &mut sim.interner,
-                            &sim.building_upgrade_art_names,
-                            &mut sim.terrain_objects,
-                            &sim.ore_growth_config,
-                            &mut sim.ore_growth_state,
-                            &sim.session,
-                            &mut sim.scenario_rng,
-                            &mut sim.native_unique_ids,
-                            &mut sim.fog,
-                            &mut sim.lifecycle_test_events,
-                            &mut sim.sound_events,
-                            &mut sim.projectiles,
-                            &mut sim.waves,
-                            &mut sim.expiry_listeners,
-                            &mut sim.map.resolved_terrain,
-                            &sim.map.shared_cell_dummy,
-                            &mut sim.map.overlay_grid,
-                            &mut sim.map.smudge_grid,
-                            &mut sim.dirty_cells,
-                            &sim.power_states,
-                            &mut sim.alpha_shapes,
-                            id,
-                            slot,
-                            current <= 50,
-                            false,
-                            0,
-                            rules,
-                        )
-                        .unwrap(),
+                        sim.set_building_anim_slot(id, slot, current <= 50, false, 0, rules)
+                            .unwrap(),
                     )
                 })
             } else {

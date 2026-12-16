@@ -48,7 +48,7 @@ pub(super) fn disguise_inputs(
     entity: &crate::sim::game_entity::GameEntity,
 ) -> Result<Value> {
     use crate::app::presentation::instances;
-    let Some(disguise) = entity.seldom.disguise.as_ref() else {
+    let Some(disguise) = entity.disguise_state() else {
         return Ok(Value::Null);
     };
     let runtime = match_state

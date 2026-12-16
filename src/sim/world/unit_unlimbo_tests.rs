@@ -29,7 +29,7 @@ use crate::sim::pathfinding::PathGrid;
 use crate::sim::production::{self, ProductionCategory};
 use crate::sim::radio::{self, RadioMessage, RadioPayload};
 use crate::sim::world::lifecycle::object_placement_scope_active;
-use crate::sim::world::object_entry::foot_can_enter;
+
 use crate::sim::world::sim_construction::intern_rule_type_ids;
 use crate::sim::world::sim_construction::resolve_type_handles;
 #[cfg(any(test, feature = "test-support"))]
@@ -1383,29 +1383,9 @@ fn unit_entry_scope_and_actual_game_mode_match_independent_original_controls() {
             &mut |sim| {
                 let cell = NativeCellQuery::canonical(sim.map.resolved_terrain.as_ref().unwrap())
                     .lookup((11, 10));
-                foot_can_enter(
-                    sim.playfield_bounds(),
-                    sim.object_placement_scope_depth(),
-                    &sim.substrate.occupancy,
-                    &sim.substrate.raw_cell_occupation,
-                    &sim.substrate.entities, &sim.substrate.slave_managers,
-                    &sim.interner,
-                    &sim.terrain_objects,
-                    &sim.session,
-                    &sim.debug_tools,
-                    &sim.fog,
-                    &sim.house_alliances,
-                    &*sim.team_script_vm,
-                    &sim.houses,
-                    sim.map.resolved_terrain.as_ref(),
-                    sim.map.overlay_grid.as_ref(),
-                    &sim.ares_firestorm,
-                    90,
-                    cell,
-                    InfantryEntryArgs::REPAIR,
-                    &rules,
-                )
-                .unwrap()
+                sim.entry_reads(&rules)
+                    .foot_can_enter(90, cell, InfantryEntryArgs::REPAIR)
+                    .unwrap()
             },
         );
         assert_eq!(json!(result), row["result"], "{name}");

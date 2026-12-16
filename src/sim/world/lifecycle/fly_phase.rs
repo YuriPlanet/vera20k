@@ -6,9 +6,6 @@ use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::components::NavTargetRef;
 use crate::sim::intern::StringInterner;
-use crate::sim::movement::foot_mark::foot_mark_put;
-use crate::sim::movement::foot_mark::foot_mark_remove;
-use crate::sim::movement::ground_pose::set_object_height;
 use crate::sim::movement::jumpjet_movement::reinstall_jumpjet_runtime;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::world::display_registry::entity_display_layer;
@@ -168,20 +165,7 @@ impl Simulation {
             id,
             rules,
         );
-        foot_mark_remove(
-            self.playfield_bounds(),
-            &mut self.substrate,
-            &self.interner,
-            &mut self.lifecycle_test_events,
-            &mut self.map.zone_grid,
-            &mut self.map.path_grid,
-            &self.map.structure_navigation_cells,
-            &mut self.map.resolved_terrain,
-            &mut self.map.overlay_grid,
-            id,
-            rules,
-            registry,
-        );
+        self.foot_mark_remove(id, rules, registry);
         self.substrate.display.remove(id);
         if self
             .substrate
@@ -259,71 +243,15 @@ impl Simulation {
                         .reject_landing_cell();
                     status.on_bridge_mut().store(false);
                 }
-                foot_mark_remove(
-                    self.playfield_bounds(),
-                    &mut self.substrate,
-                    &self.interner,
-                    &mut self.lifecycle_test_events,
-                    &mut self.map.zone_grid,
-                    &mut self.map.path_grid,
-                    &self.map.structure_navigation_cells,
-                    &mut self.map.resolved_terrain,
-                    &mut self.map.overlay_grid,
-                    id,
-                    rules,
-                    registry,
-                );
+                self.foot_mark_remove(id, rules, registry);
                 let (entity, status) = self.substrate.entities.get_with_status(id).unwrap();
                 let height = crate::sim::movement::air_movement::current_fly_height(
                     entity,
                     status.on_bridge(),
                     self.map.resolved_terrain.as_ref(),
                 );
-                set_object_height(
-                    self.playfield_bounds(),
-                    self.object_placement_scope_depth(),
-                    &mut self.substrate,
-                    &self.interner,
-                    &self.building_upgrade_art_names,
-                    &self.session,
-                    &self.fog,
-                    &mut self.lifecycle_test_events,
-                    &mut self.houses,
-                    &mut self.map.zone_grid,
-                    &mut self.map.path_grid,
-                    &mut self.map.structure_navigation_cells,
-                    &mut self.map.resolved_terrain,
-                    self.map.bridge_state.as_ref(),
-                    &mut self.map.overlay_grid,
-                    &mut self.map.smudge_grid,
-                    &mut self.dirty_cells,
-                    &mut self.power_states,
-                    &self.trigger_runtime,
-                    id,
-                    height.wrapping_add(10),
-                    rules,
-                    effects,
-                );
-                foot_mark_put(
-                    self.playfield_bounds(),
-                    self.object_placement_scope_depth(),
-                    &mut self.substrate,
-                    &self.interner,
-                    &self.session,
-                    &self.fog,
-                    &mut self.lifecycle_test_events,
-                    &mut self.houses,
-                    &mut self.map.zone_grid,
-                    &mut self.map.path_grid,
-                    &self.map.structure_navigation_cells,
-                    &mut self.map.resolved_terrain,
-                    &mut self.map.overlay_grid,
-                    &mut self.power_states,
-                    &self.trigger_runtime,
-                    id,
-                    rules,
-                    registry,
-                );
+                self.set_object_height(id, height.wrapping_add(10), rules, effects);
+                self.foot_mark_put(id, rules, registry);
             } else {
                 finish_fly_layer_transition(
                     self.playfield_bounds(),
@@ -370,26 +298,7 @@ impl Simulation {
             .status(id)
             .is_some_and(|status| !status.in_limbo())
         {
-            foot_mark_put(
-                self.playfield_bounds(),
-                self.object_placement_scope_depth(),
-                &mut self.substrate,
-                &self.interner,
-                &self.session,
-                &self.fog,
-                &mut self.lifecycle_test_events,
-                &mut self.houses,
-                &mut self.map.zone_grid,
-                &mut self.map.path_grid,
-                &self.map.structure_navigation_cells,
-                &mut self.map.resolved_terrain,
-                &mut self.map.overlay_grid,
-                &mut self.power_states,
-                &self.trigger_runtime,
-                id,
-                rules,
-                registry,
-            );
+            self.foot_mark_put(id, rules, registry);
         }
         true
     }

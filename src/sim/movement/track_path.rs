@@ -99,7 +99,7 @@ use crate::sim::world::Simulation;
 use crate::sim::world::WorldMap;
 use crate::sim::world::cell_objects;
 use crate::sim::world::entity_object_type;
-use crate::sim::world::foot_can_enter;
+
 use crate::sim::world::gated::DebugTools;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::util::direction::DIRECTION_DELTAS;
@@ -351,33 +351,7 @@ impl Simulation {
             probe,
             rules,
         )? {
-            assign_null_destination(
-                self.playfield_bounds(),
-                self.playfield_size_height(),
-                self.object_placement_scope_depth(),
-                &mut self.substrate,
-                &mut self.interner,
-                &self.terrain_objects,
-                &self.session,
-                &self.debug_tools,
-                &mut self.scenario_rng,
-                &self.fog,
-                &self.house_alliances,
-                &mut self.lifecycle_test_events,
-                &mut self.sound_events,
-                &*self.team_script_vm,
-                &self.houses,
-                self.map.zone_grid.as_ref(),
-                &self.map.path_grid,
-                &self.map.resolved_terrain,
-                &self.map.shared_cell_dummy,
-                self.map.overlay_grid.as_ref(),
-                &self.ares_firestorm,
-                &self.ares_tunnels,
-                &self.trigger_runtime,
-                id,
-                rules,
-            );
+            self.assign_null_destination(id, rules);
             self.apply_call_follow_ups(rules, frame_effects);
             return Ok(FootPathOutcome::Returned);
         }
@@ -716,24 +690,7 @@ impl Simulation {
         let cells = NativeCellQuery::canonical(terrain);
         let height = ground_pose::query_object_cell_height(&cells, location, status.on_bridge());
         let native_cell = terrain.native_cell_identity((cell.0 as i16, cell.1 as i16));
-        let code = foot_can_enter(
-            self.playfield_bounds(),
-            self.object_placement_scope_depth(),
-            &self.substrate.occupancy,
-            &self.substrate.raw_cell_occupation,
-            &self.substrate.entities,
-            &self.substrate.slave_managers,
-            &self.interner,
-            &self.terrain_objects,
-            &self.session,
-            &self.debug_tools,
-            &self.fog,
-            &self.house_alliances,
-            &*self.team_script_vm,
-            &self.houses,
-            self.map.resolved_terrain.as_ref(),
-            self.map.overlay_grid.as_ref(),
-            &self.ares_firestorm,
+        let code = self.entry_reads(rules).foot_can_enter(
             id,
             native_cell,
             InfantryEntryArgs {
@@ -741,7 +698,6 @@ impl Simulation {
                 height,
                 previous_cell: None,
             },
-            rules,
         )?;
         match code {
             3 => {
@@ -877,33 +833,7 @@ impl Simulation {
         };
         clear_track_head(actor);
         if actor.navigation.nav_queue().is_empty() {
-            assign_null_destination(
-                self.playfield_bounds(),
-                self.playfield_size_height(),
-                self.object_placement_scope_depth(),
-                &mut self.substrate,
-                &mut self.interner,
-                &self.terrain_objects,
-                &self.session,
-                &self.debug_tools,
-                &mut self.scenario_rng,
-                &self.fog,
-                &self.house_alliances,
-                &mut self.lifecycle_test_events,
-                &mut self.sound_events,
-                &*self.team_script_vm,
-                &self.houses,
-                self.map.zone_grid.as_ref(),
-                &self.map.path_grid,
-                &self.map.resolved_terrain,
-                &self.map.shared_cell_dummy,
-                self.map.overlay_grid.as_ref(),
-                &self.ares_firestorm,
-                &self.ares_tunnels,
-                &self.trigger_runtime,
-                id,
-                rules,
-            );
+            self.assign_null_destination(id, rules);
             self.apply_call_follow_ups(rules, frame_effects);
             return false;
         }

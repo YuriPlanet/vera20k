@@ -14,7 +14,7 @@
 //! The first candidate is asked through Mark0 / Unit+1AC / Mark1
 //! (`0x4B34AE..0x4B34D1`); the second candidate of a turning track is asked
 //! without the Mark bracket (`0x4B4120`). Both use the native Unit
-//! `Can_Enter_Cell` port ([`Simulation::foot_can_enter`]); the dispatch on
+//! `Can_Enter_Cell` port ([`EntryReadContext::foot_can_enter`]); the dispatch on
 //! the coerced code is [`super::track_fresh_dispatch`]
 //! (`tools/spatial_oracle/track_fresh_admission`), the code-2 timers are
 //! `tools/spatial_oracle/track_blocked_timers`.
@@ -77,17 +77,14 @@ use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::mission::authority::mission_override_movement_blocker;
 use crate::sim::movement::cell_contact::uncloak_contacts_at_cell;
-use crate::sim::movement::foot_mark::foot_mark_put;
 use crate::sim::movement::foot_mark::foot_mark_query_lift;
 use crate::sim::movement::foot_mark::foot_mark_query_restore;
-use crate::sim::movement::foot_mark::foot_mark_remove;
 use crate::sim::movement::foot_path::foot_path_zone_precheck;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::movement::path_batch::answered_recursion;
 use crate::sim::movement::path_batch::batched_code2_urgency;
 use crate::sim::movement::scatter::scatter_cell_objects;
 use crate::sim::movement::track_host::leave_crate_pickup;
-use crate::sim::movement::track_path::assign_null_destination;
 use crate::sim::movement::track_path::track_owner_alive;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::occupancy::RawCellOccupationGrid;
@@ -105,7 +102,6 @@ use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::Simulation;
 use crate::sim::world::WorldMap;
 use crate::sim::world::cell_overlay;
-use crate::sim::world::foot_can_enter;
 use crate::sim::world::gated::DebugTools;
 use crate::util::direction::TUBE_STEP_DIRECTION;
 use crate::util::lepton::{BRIDGE_DECK_HEIGHT_LEVELS, GROUND_LEVEL_HEIGHT_LEPTONS};
@@ -597,20 +593,7 @@ impl Simulation {
         // owner is alone on a real ground cell with no discovery or raw-plane
         // difference, lifting and restoring is a pure no-op.
         let code = if loc_cell == cell {
-            foot_mark_remove(
-                self.playfield_bounds(),
-                &mut self.substrate,
-                &self.interner,
-                &mut self.lifecycle_test_events,
-                &mut self.map.zone_grid,
-                &mut self.map.path_grid,
-                &self.map.structure_navigation_cells,
-                &mut self.map.resolved_terrain,
-                &mut self.map.overlay_grid,
-                id,
-                rules,
-                Some(call.rules.overlay_registry()),
-            );
+            self.foot_mark_remove(id, rules, Some(call.rules.overlay_registry()));
             let code = track_can_enter(
                 self.playfield_bounds(),
                 self.object_placement_scope_depth(),
@@ -635,26 +618,7 @@ impl Simulation {
                 direction,
                 height,
             )?;
-            foot_mark_put(
-                self.playfield_bounds(),
-                self.object_placement_scope_depth(),
-                &mut self.substrate,
-                &self.interner,
-                &self.session,
-                &self.fog,
-                &mut self.lifecycle_test_events,
-                &mut self.houses,
-                &mut self.map.zone_grid,
-                &mut self.map.path_grid,
-                &self.map.structure_navigation_cells,
-                &mut self.map.resolved_terrain,
-                &mut self.map.overlay_grid,
-                &mut self.power_states,
-                &self.trigger_runtime,
-                id,
-                rules,
-                Some(call.rules.overlay_registry()),
-            );
+            self.foot_mark_put(id, rules, Some(call.rules.overlay_registry()));
             code
         } else if skip_query_mark && !gate_checked {
             track_can_enter(
@@ -946,16 +910,11 @@ impl Simulation {
             .get_mut(id)
             .ok_or("retired Drive/Ship code-2 owner")?;
         let runtime = actor.navigation.path_runtime_mut();
-        //4B3656..4B368D: the latch arms the blockage timer once.
-        runtime.latch_blockage(frame, rules.general.blockage_path_delay_ticks);
-        //4B3690..4B36B6: while the movement timer runs, the rejected tail.
-        if !runtime.movement_timer().expired(frame as i32) {
+        let Some(urgency) = runtime.blocked_search(frame, rules.general.blockage_path_delay_ticks)
+        else {
             self.substrate.track_first_rejected_tail(id);
             return Ok(false);
-        }
-        //4B36BC..4B36EF / 4B39D1..4B3A0E: urgency 2 once the latched
-        //blockage timer expired, else 1; Find_Path(cell(destination), 0, u).
-        let urgency = runtime.code2_urgency(frame);
+        };
         let actor = self
             .substrate
             .entities
@@ -978,10 +937,10 @@ impl Simulation {
         // A batched re-path waits for the next frame's batch as if the timer
         // still ran (`path_batch`, a sim-scale deviation), unless it heads for
         // the Foot's own cell.
-        if Self::defer_path_search(
+        if super::path_batch::defer_path_search_in(
             &mut self.path_batch,
-            &self.map.resolved_terrain,
-            &self.map.overlay_grid,
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
             &self.substrate.entities,
             id,
             super::path_batch::WaitingRequest::Code2Ladder { urgency },
@@ -1035,33 +994,7 @@ impl Simulation {
             return Ok(false);
         }
         //4B3A3E..4B3A56: SetDestination(NULL, 1).
-        assign_null_destination(
-            self.playfield_bounds(),
-            self.playfield_size_height(),
-            self.object_placement_scope_depth(),
-            &mut self.substrate,
-            &mut self.interner,
-            &self.terrain_objects,
-            &self.session,
-            &self.debug_tools,
-            &mut self.scenario_rng,
-            &self.fog,
-            &self.house_alliances,
-            &mut self.lifecycle_test_events,
-            &mut self.sound_events,
-            &*self.team_script_vm,
-            &self.houses,
-            self.map.zone_grid.as_ref(),
-            &self.map.path_grid,
-            &self.map.resolved_terrain,
-            &self.map.shared_cell_dummy,
-            self.map.overlay_grid.as_ref(),
-            &self.ares_firestorm,
-            &self.ares_tunnels,
-            &self.trigger_runtime,
-            id,
-            rules,
-        );
+        self.assign_null_destination(id, rules);
         self.apply_call_follow_ups(rules, &mut call.frame_effects);
         Ok(false)
     }
@@ -1133,7 +1066,13 @@ impl Simulation {
                 location.y.wrapping_sub(destination.y),
                 location.z.wrapping_sub(destination.z),
             );
-            if distance > 0x200 {
+            if distance > 0x200
+                && !self.path_batch.as_ref().is_some_and(|batch| {
+                    self.interner
+                        .object_type(actor.type_ref(), rules)
+                        .is_some_and(|object| batch.finish_segment(actor, object.is_train))
+                })
+            {
                 // Drive 0x4B3EF8..0x4B3F37 / Ship 0x6A3547..0x6A3586: IsTrain
                 // supplies Find_Path's one-word prefix on this call only.
                 let mut request = track_path_request(
@@ -1170,33 +1109,7 @@ impl Simulation {
                         live_track_destination(&self.substrate.entities, id),
                         rules,
                     )? {
-                        assign_null_destination(
-                            self.playfield_bounds(),
-                            self.playfield_size_height(),
-                            self.object_placement_scope_depth(),
-                            &mut self.substrate,
-                            &mut self.interner,
-                            &self.terrain_objects,
-                            &self.session,
-                            &self.debug_tools,
-                            &mut self.scenario_rng,
-                            &self.fog,
-                            &self.house_alliances,
-                            &mut self.lifecycle_test_events,
-                            &mut self.sound_events,
-                            &*self.team_script_vm,
-                            &self.houses,
-                            self.map.zone_grid.as_ref(),
-                            &self.map.path_grid,
-                            &self.map.resolved_terrain,
-                            &self.map.shared_cell_dummy,
-                            self.map.overlay_grid.as_ref(),
-                            &self.ares_firestorm,
-                            &self.ares_tunnels,
-                            &self.trigger_runtime,
-                            id,
-                            rules,
-                        );
+                        self.assign_null_destination(id, rules);
                         self.apply_call_follow_ups(rules, &mut call.frame_effects);
                     }
                 }
@@ -1667,7 +1580,7 @@ pub(super) fn track_can_enter(
 ) -> Result<u8, String> {
     let terrain = resolved_terrain.ok_or("Drive/Ship candidate query requires map cells")?;
     let native_cell = terrain.native_cell_identity(cell);
-    let code = foot_can_enter(
+    let code = crate::sim::world::entry_reads(
         playfield_bounds,
         object_placement_scope_depth,
         occupancy,
@@ -1685,6 +1598,9 @@ pub(super) fn track_can_enter(
         resolved_terrain,
         overlays,
         ares_firestorm,
+        rules,
+    )
+    .foot_can_enter(
         id,
         native_cell,
         InfantryEntryArgs {
@@ -1692,7 +1608,6 @@ pub(super) fn track_can_enter(
             height,
             previous_cell: None,
         },
-        rules,
     )?;
     Ok(crossing_priority(
         occupancy, entities, id, rules, cell, direction, code,
@@ -2656,28 +2571,11 @@ mod tests {
                 .spawn_object(kind, "Americans", 15, y, 0, &rules)
                 .unwrap();
             let answer = crate::sim::movement::foot_path::find_path_target_answer(
-                sim.playfield_bounds(),
+                &sim.entry_reads(&rules),
                 sim.playfield_size_height(),
-                sim.object_placement_scope_depth(),
-                &sim.substrate.occupancy,
-                &sim.substrate.raw_cell_occupation,
-                &sim.substrate.entities,
-                &sim.substrate.slave_managers,
-                &sim.interner,
-                &sim.terrain_objects,
-                &sim.session,
-                &sim.debug_tools,
-                &sim.fog,
-                &sim.house_alliances,
-                &*sim.team_script_vm,
-                &sim.houses,
                 sim.map.zone_grid.as_ref(),
-                sim.map.resolved_terrain.as_ref(),
-                sim.map.overlay_grid.as_ref(),
-                &sim.ares_firestorm,
                 mover,
                 destination,
-                &rules,
             )
             .unwrap();
             assert_eq!(answer, Some(6), "{kind} encounters the stationary ally");
@@ -2749,34 +2647,17 @@ mod tests {
             .unwrap()
             .native_cell_identity((11, 10));
         assert_eq!(
-            crate::sim::world::foot_can_enter(
-                sim.playfield_bounds(),
-                sim.object_placement_scope_depth(),
-                &sim.substrate.occupancy,
-                &sim.substrate.raw_cell_occupation,
-                &sim.substrate.entities,
-                &sim.substrate.slave_managers,
-                &sim.interner,
-                &sim.terrain_objects,
-                &sim.session,
-                &sim.debug_tools,
-                &sim.fog,
-                &sim.house_alliances,
-                &*sim.team_script_vm,
-                &sim.houses,
-                sim.map.resolved_terrain.as_ref(),
-                sim.map.overlay_grid.as_ref(),
-                &sim.ares_firestorm,
-                tank,
-                cell,
-                InfantryEntryArgs {
-                    direction: 2,
-                    height: 0,
-                    previous_cell: None,
-                },
-                &rules,
-            )
-            .expect("real Unit entry receiver"),
+            sim.entry_reads(&rules)
+                .foot_can_enter(
+                    tank,
+                    cell,
+                    InfantryEntryArgs {
+                        direction: 2,
+                        height: 0,
+                        previous_cell: None,
+                    }
+                )
+                .expect("real Unit entry receiver"),
             5,
             "stock AP Wood admits the live Terrain as a destructible blocker"
         );

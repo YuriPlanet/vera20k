@@ -126,6 +126,7 @@ fn live_shot<'r>(
         None => None,
     };
     let shot = coordinates.map(|(target_coords, target_type_ref)| AdmittedFire {
+        prepared: None,
         snap: build_attacker_snapshot(
             entity,
             entities.body_facing_at(slot),

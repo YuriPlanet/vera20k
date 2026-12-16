@@ -299,7 +299,6 @@ fn present_with_beacons(
                     &gpu.device,
                     &gpu.queue,
                     &frame,
-                    view.logic_order(),
                     view.houses(),
                     &colors,
                     view.session().tick(),

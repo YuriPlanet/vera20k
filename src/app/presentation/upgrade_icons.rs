@@ -373,7 +373,7 @@ impl UpgradeGains {
     /// starts a pop-up for each object that gained a kind while its symbols
     /// show (the third value), so a gain made out of sight never pops up. A
     /// new match, a load or a jump of the frame only takes the counts in.
-    /// `objects` are the presentation frame's records.
+    /// `objects` are the frame's upgraded records in stable ID order.
     pub(crate) fn note(
         &mut self,
         frame: u32,
@@ -393,31 +393,20 @@ impl UpgradeGains {
         }
         self.popups
             .retain(|_, (started, _)| wall_ms.saturating_sub(*started) < POPUP_MS);
-        let mut shown = Vec::new();
-        let seen: HashMap<u64, [u16; UPGRADE_KINDS]> = objects
-            .filter(|(_, levels, _)| *levels != [0; UPGRADE_KINDS])
-            .inspect(|(id, _, visible)| {
-                if *visible {
-                    shown.push(*id);
-                }
-            })
-            .map(|(id, levels, _)| (id, levels))
-            .collect();
-        if !fresh {
-            for id in shown {
-                let levels = seen[&id];
-                let before = self.levels.get(&id).copied().unwrap_or_default();
-                let mask = (0..UPGRADE_KINDS)
-                    .filter(|&kind| levels[kind] > before[kind])
-                    .fold(0_u8, |mask, kind| mask | (1 << kind));
-                if mask != 0 {
-                    self.popups.insert(id, (wall_ms, mask));
-                }
+        // Each record appears once. A passenger absent from this frame
+        // keeps its previous levels, so disembarking never counts as a gain.
+        for (id, levels, visible) in objects {
+            let before = self.levels.insert(id, levels).unwrap_or_default();
+            if fresh || !visible {
+                continue;
+            }
+            let mask = (0..UPGRADE_KINDS)
+                .filter(|&kind| levels[kind] > before[kind])
+                .fold(0_u8, |mask, kind| mask | (1 << kind));
+            if mask != 0 {
+                self.popups.insert(id, (wall_ms, mask));
             }
         }
-        // An object out of the frame (a passenger, say) keeps its last
-        // counts, so coming back out is no gain.
-        self.levels.extend(seen);
     }
 
     /// `id`'s running pop-up: when it started and the kinds gained.
@@ -515,7 +504,8 @@ mod tests {
         );
         assert_eq!(gains.popup(7, 1100 + POPUP_MS), None);
         gains.note(12, std::iter::empty(), 1200);
-        gains.note(13, [(7, levels, true)].into_iter(), 1300);
+        gains.note(13, [(7, levels, true), (8, hidden, true)].into_iter(), 1300);
+        assert_eq!(gains.popup(8, 1300), None, "a hidden gain stays silent");
         assert_eq!(
             gains.popup(7, 1300),
             Some((1100, 1 << UpgradeKind::Range as u8))

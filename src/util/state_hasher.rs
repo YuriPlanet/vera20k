@@ -76,19 +76,24 @@ pub fn hash_record_iter<'a, T: 'a, const N: usize>(
     const BATCH_BYTES: usize = 4096;
     const { assert!(N > 0 && N <= BATCH_BYTES) };
     len.hash(hasher);
-    let per_batch = BATCH_BYTES / N;
     let mut buffer = [0u8; BATCH_BYTES];
-    let mut filled = 0;
-    for item in items {
-        buffer[filled * N..(filled + 1) * N].copy_from_slice(&record(item));
-        filled += 1;
-        if filled == per_batch {
-            hasher.write(&buffer[..filled * N]);
-            filled = 0;
+    let mut items = items.into_iter();
+    loop {
+        // A record never crosses a write boundary. Cover only whole
+        // records, even when the last one leaves unused bytes.
+        let (batch, _) = buffer.as_chunks_mut::<N>();
+        let mut count = 0;
+        for (out, item) in batch.iter_mut().zip(&mut items) {
+            *out = record(item);
+            count += 1;
         }
-    }
-    if filled > 0 {
-        hasher.write(&buffer[..filled * N]);
+        if count == 0 {
+            break;
+        }
+        hasher.write(&buffer[..count * N]);
+        if count < BATCH_BYTES / N {
+            break;
+        }
     }
 }
 
@@ -520,6 +525,46 @@ mod tests {
             changed[index] ^= 1;
             assert_ne!(hash(&changed[..]), whole, "byte {index}");
         }
+    }
+
+    #[test]
+    fn record_writes_keep_the_same_bytes_and_boundaries() {
+        fn check<const N: usize>() {
+            let width = 4096 / N;
+            let records: Vec<[u8; N]> = (0..2 * width + 1)
+                .map(|i| std::array::from_fn(|j| (i + 11 * j) as u8))
+                .collect();
+            for len in [0, 1, width - 1, width, width + 1, 2 * width, records.len()] {
+                let mut expected = StateHasher::new();
+                len.hash(&mut expected);
+                for chunk in records[..len].chunks(width) {
+                    expected.write(chunk.as_flattened());
+                }
+                let mut actual = StateHasher::new();
+                hash_records(&records[..len], &mut actual, |record| *record);
+                assert_eq!(
+                    actual.finish(),
+                    expected.finish(),
+                    "{len} records of {N} bytes"
+                );
+                let mut filtered = StateHasher::new();
+                let iter = records
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, v)| (i < len).then_some(v));
+                super::hash_record_iter(len, iter, &mut filtered, |record| *record);
+                assert_eq!(
+                    filtered.finish(),
+                    expected.finish(),
+                    "{len} records of {N} bytes"
+                );
+            }
+        }
+        check::<1>();
+        check::<4>();
+        check::<5>();
+        check::<17>();
+        check::<4096>();
     }
 
     #[test]

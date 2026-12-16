@@ -986,14 +986,32 @@ pub fn entity_navigation_cell_identity(
         &crate::sim::intern::StringInterner,
     )>,
 ) -> Result<NativeCellIdentity, String> {
-    let coordinate = super::navcom::object_navigation_coordinate(
-        entity,
-        None,
-        Some(cells.terrain()),
-        rules,
-        || Err("a null requester has no coordinate".into()),
-    )?;
-    Ok(navigation_cell_lookup(coordinate, cells))
+    entity_navigation_cell_words(entity, Some(cells.terrain()), rules)
+        .map(|cell| cells.lookup(cell))
+}
+
+/// Radar clicks and visibility use the same navigation point. Capture it
+/// from the object already in hand, even in a frame without terrain.
+pub fn entity_navigation_cell_words(
+    entity: &crate::sim::game_entity::GameEntity,
+    terrain: Option<&ResolvedTerrainGrid>,
+    rules: Option<(
+        &crate::rules::ruleset::RuleSet,
+        &crate::sim::intern::StringInterner,
+    )>,
+) -> Result<(i16, i16), String> {
+    let point = super::navcom::object_navigation_coordinate(entity, None, terrain, rules, || {
+        Err("a null requester has no coordinate".into())
+    })?;
+    Ok(navigation_cell_words(point))
+}
+
+fn navigation_cell_words(point: DriveCoord) -> (i16, i16) {
+    use crate::util::lepton::lepton_to_cell_packed;
+    (
+        lepton_to_cell_packed(point.x),
+        lepton_to_cell_packed(point.y),
+    )
 }
 
 /// GetCell's tail (`0x005F6A1F..0x005F6A5A`): the XY truncated toward zero to
@@ -1002,5 +1020,5 @@ fn navigation_cell_lookup(
     coordinate: DriveCoord,
     cells: &NativeCellQuery<'_>,
 ) -> NativeCellIdentity {
-    cells.lookup(((coordinate.x / 256) as i16, (coordinate.y / 256) as i16))
+    cells.lookup(navigation_cell_words(coordinate))
 }

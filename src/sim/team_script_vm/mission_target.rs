@@ -207,7 +207,7 @@ pub(crate) fn team_fire_once_complete(
     firer: u64,
     rules: &RuleSet,
 ) {
-    let Some(team_id) = teams.member_team.get(&firer).copied() else {
+    let Some(team_id) = teams.team_of(firer) else {
         return;
     };
     team_assign_mission_target(
@@ -233,8 +233,8 @@ pub(crate) fn team_fire_once_complete(
     // Foot+0x5D4 after the member setters return, here before their notes
     // apply.
     let vm = &mut *teams;
-    if let Some(team_id) = vm.member_team.get(&firer)
-        && let Some(team) = vm.teams.get_mut(team_id)
+    if let Some(team_id) = vm.team_of(firer)
+        && let Some(team) = vm.teams.get_mut(&team_id)
     {
         team.advance_pending = true;
     }

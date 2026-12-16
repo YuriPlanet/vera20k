@@ -247,7 +247,7 @@ pub(super) fn note_strike_losses(
             ((order.kind == STRIKE_ATTACK && order.target == target)
                 || order.kind == STRIKE_MOVE)
                 && frame.saturating_sub(order.frame) < STRIKE_LOSS_FRAMES
-                && !view.own.iter().any(|own| own.id == *id)
+                && view.unit(*id).is_none()
         })
         .count();
     if lost == 0 {
@@ -712,7 +712,6 @@ pub(super) fn lead_navy(
     orders: &mut Orders<'_>,
     naval: &[&Own],
     buildings: &[(u64, (u16, u16), InternedId)],
-    unexplored: &[(u16, u16)],
     log: &mut Vec<String>,
 ) {
     if naval.is_empty() {
@@ -855,44 +854,6 @@ pub(super) fn lead_navy(
             } else {
                 orders.attack_move(state, naval, water);
             }
-        }
-        None if buildings.is_empty()
-            && let Some(water) = unexplored
-                .iter()
-                .filter_map(|&cell| reachable_near(sim, MovementZone::Water, from, cell, 14))
-                .min_by_key(|&water| (distance_sq(water, from), water)) =>
-        {
-            // No enemy building known: the ships look for the enemy at the
-            // start places not yet seen.
-            if state.naval_target.is_some() || view.frame % 900 < 30 {
-                log.push(format!(
-                    "navy ({} ships) looks for the enemy at {:?}",
-                    naval.len(),
-                    water
-                ));
-            }
-            state.naval_target = None;
-            orders.attack_move(state, naval, water);
-        }
-        None if tuning.search_map
-            && buildings.is_empty()
-            && unexplored.is_empty()
-            && let Some(water) = unexplored_blocks(sim, view, memory, from)
-                .into_iter()
-                .take(40)
-                .find_map(|cell| reachable_near(sim, MovementZone::Water, from, cell, 6)) =>
-        {
-            // Every start place seen and no enemy building known: the ships
-            // search the water for the enemy.
-            if state.naval_target.is_some() || view.frame % 900 < 30 {
-                log.push(format!(
-                    "navy ({} ships) searches the water for the enemy towards {:?}",
-                    naval.len(),
-                    water
-                ));
-            }
-            state.naval_target = None;
-            orders.attack_move(state, naval, water);
         }
         _ => {
             state.naval_target = None;

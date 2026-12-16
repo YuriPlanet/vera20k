@@ -1733,38 +1733,9 @@ mod receiver {
                 .or_default();
             power.set_total_output_for_test(100);
             power.set_total_drain_for_test(75);
-            let slot = crate::sim::building_art::set_building_anim_slot(
-                sim.object_placement_scope_depth(),
-                &mut sim.substrate,
-                &mut sim.interner,
-                &sim.building_upgrade_art_names,
-                &mut sim.terrain_objects,
-                &sim.ore_growth_config,
-                &mut sim.ore_growth_state,
-                &sim.session,
-                &mut sim.scenario_rng,
-                &mut sim.native_unique_ids,
-                &mut sim.fog,
-                &mut sim.lifecycle_test_events,
-                &mut sim.sound_events,
-                &mut sim.projectiles,
-                &mut sim.waves,
-                &mut sim.expiry_listeners,
-                &mut sim.map.resolved_terrain,
-                &sim.map.shared_cell_dummy,
-                &mut sim.map.overlay_grid,
-                &mut sim.map.smudge_grid,
-                &mut sim.dirty_cells,
-                &sim.power_states,
-                &mut sim.alpha_shapes,
-                target,
-                3,
-                false,
-                false,
-                0,
-                &rules,
-            )
-            .unwrap();
+            let slot = sim
+                .set_building_anim_slot(target, 3, false, false, 0, &rules)
+                .unwrap();
             sim.visit_building_operational_for_test(
                 target,
                 &rules,

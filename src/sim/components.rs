@@ -149,15 +149,18 @@ impl FootPathRuntime {
         }
     }
 
-    /// Find_Path's urgency on the code-2 ladders (Walk 0x0075B979, Drive/Ship
-    /// 0x4B36BC..0x4B36EF): 2 once the latched blockage timer has expired,
-    /// else 1.
-    pub fn code2_urgency(&self, frame: u32) -> u8 {
-        if self.path_blocked && self.blocked_timer.expired(frame as i32) {
+    /// Infantry and vehicles share the blockage grace period. Start it
+    /// on the first refusal. Only retry after the movement timer expires.
+    pub fn blocked_search(&mut self, frame: u32, grace: i32) -> Option<u8> {
+        self.latch_blockage(frame, grace);
+        if !self.movement_timer.expired(frame as i32) {
+            return None;
+        }
+        Some(if self.blocked_timer.expired(frame as i32) {
             2
         } else {
             1
-        }
+        })
     }
 
     /// `Foot+0x640`/`+0x648`, the movement timer.
@@ -699,6 +702,29 @@ pub struct BunkerWallAnimEvent {
 mod tests {
     use super::*;
     use crate::sim::movement::drive_state::DriveLocomotionRuntime;
+
+    #[test]
+    fn walk_speed_checks_the_stored_fraction_before_rounding() {
+        use crate::util::native_x87::NativeF64Bits;
+        for (bits, positive) in [
+            (0, false),
+            ((-0.0_f64).to_bits(), false),
+            ((-1.0_f64).to_bits(), false),
+            (1, true),
+            (1.0_f64.to_bits(), true),
+            (f64::INFINITY.to_bits(), true),
+            (0x7ff8_0000_0000_0001, false),
+        ] {
+            let speed = FootSpeedState {
+                applied_fraction: NativeF64Bits::from_bits(bits),
+                ..Default::default()
+            };
+            let bytes = crate::util::save_codec::serialize(&speed).unwrap();
+            let saved: FootSpeedState = crate::util::save_codec::deserialize(&bytes).unwrap();
+            assert_eq!(saved, speed);
+            assert_eq!(saved.speed_fraction_is_positive(), positive);
+        }
+    }
 
     #[test]
     fn test_types_are_send_sync() {

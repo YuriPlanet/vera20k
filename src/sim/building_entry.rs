@@ -76,8 +76,6 @@ use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::ares_tunnel::AresTunnels;
-use crate::sim::building_art::clear_building_anim_slot;
-use crate::sim::building_art::set_building_anim_slot;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::combat::parasite::parasite_force_release;
 use crate::sim::components::NavTargetRef;
@@ -626,50 +624,8 @@ impl Simulation {
             //5198CE gates the animation switch on the existing Active3
             //instance, not on the presence of a SpecialAnim declaration.
             if let Some(damaged) = damaged {
-                clear_building_anim_slot(
-                    &mut self.substrate,
-                    &mut self.terrain_objects,
-                    &mut self.fog,
-                    &mut self.sound_events,
-                    &mut self.projectiles,
-                    &mut self.waves,
-                    &mut self.expiry_listeners,
-                    self.map.smudge_grid.as_ref(),
-                    &mut self.alpha_shapes,
-                    building_id,
-                    3,
-                );
-                set_building_anim_slot(
-                    self.object_placement_scope_depth(),
-                    &mut self.substrate,
-                    &mut self.interner,
-                    &self.building_upgrade_art_names,
-                    &mut self.terrain_objects,
-                    &self.ore_growth_config,
-                    &mut self.ore_growth_state,
-                    &self.session,
-                    &mut self.scenario_rng,
-                    &mut self.native_unique_ids,
-                    &mut self.fog,
-                    &mut self.lifecycle_test_events,
-                    &mut self.sound_events,
-                    &mut self.projectiles,
-                    &mut self.waves,
-                    &mut self.expiry_listeners,
-                    &mut self.map.resolved_terrain,
-                    &self.map.shared_cell_dummy,
-                    &mut self.map.overlay_grid,
-                    &mut self.map.smudge_grid,
-                    &mut self.dirty_cells,
-                    &self.power_states,
-                    &mut self.alpha_shapes,
-                    building_id,
-                    10,
-                    damaged,
-                    false,
-                    0,
-                    rules,
-                );
+                self.clear_building_anim_slot(building_id, 3);
+                self.set_building_anim_slot(building_id, 10, damaged, false, 0, rules);
             }
         }
         self.uninit_with_context(id, context);

@@ -1,7 +1,4 @@
-//! The plain-step shortcut ([`plain_entry`]), its walk of an ordinary ground
-//! list, and the empty-step exit of [`EntryReadContext::admit`] against the
-//! full body ([`full_foot_entry`]): each answers only the steps it can answer
-//! as the body does, and then as the body does.
+//! Compare single steps and the route planner with the full movement checks.
 
 use super::*;
 use crate::map::cell_index::NativeCellIdentity;
@@ -144,29 +141,7 @@ fn receiver<'a>(
     id: u64,
     facts: Option<&'a EntryFacts>,
 ) -> FootEntryReceiver<'a> {
-    foot_entry_receiver(
-        sim.playfield_bounds(),
-        sim.object_placement_scope_depth(),
-        &sim.substrate.occupancy,
-        &sim.substrate.raw_cell_occupation,
-        &sim.substrate.entities,
-        &sim.substrate.slave_managers,
-        &sim.interner,
-        &sim.terrain_objects,
-        &sim.session,
-        &sim.debug_tools,
-        &sim.fog,
-        &sim.house_alliances,
-        &*sim.team_script_vm,
-        &sim.houses,
-        sim.map.resolved_terrain.as_ref(),
-        sim.map.overlay_grid.as_ref(),
-        &sim.ares_firestorm,
-        id,
-        rules,
-        facts,
-    )
-    .unwrap()
+    sim.entry_reads(rules).prepared(facts).receiver(id).unwrap()
 }
 
 /// Mover `id`'s step to `target`: the shortcut's answer through `kept`
@@ -188,9 +163,7 @@ fn step_through(
     )
 }
 
-/// Mover `id`'s step to `target`: the shortcut's answer through a path
-/// batch's facts, whose searches share their ground lists, and the full
-/// body's from the world.
+/// Compare the batch's answer with the full check against the live world.
 fn step_to(
     sim: &Simulation,
     rules: &RuleSet,
@@ -212,38 +185,6 @@ fn step(
     step_to(sim, rules, id, TARGET, args)
 }
 
-/// Mover `id`'s step to `TARGET` through facts that share no ground list,
-/// as the movement pass and a search at a Foot's own turn keep them, so the
-/// shortcut walks the list itself.
-fn walk(
-    sim: &Simulation,
-    rules: &RuleSet,
-    id: u64,
-    args: InfantryEntryArgs,
-) -> (Option<u8>, Result<u8, String>) {
-    let mut kept = EntryFacts::default();
-    let cells = sim
-        .map
-        .resolved_terrain
-        .as_ref()
-        .map_or(0, |terrain| terrain.cells().len());
-    kept.reset(cells, sim.substrate.entities.slot_count());
-    step_through(sim, rules, &kept, id, TARGET, args)
-}
-
-/// The price a batch that shares its ground lists keeps for mover `id`'s
-/// fresh step onto `TARGET`, if any.
-fn priced(sim: &Simulation, rules: &RuleSet, id: u64) -> Option<u8> {
-    let kept = EntryFacts::fitted(&sim.substrate.entities, sim.map.resolved_terrain.as_ref());
-    let batched = receiver(sim, rules, id, Some(&kept));
-    let NativeCellIdentity::Real(target) = cell(sim, TARGET) else {
-        unreachable!("the target is a real cell")
-    };
-    let (live, mover) = (&batched.live, &batched.mover);
-    read_ground_traffic(live, live.cell_facts(&kept, target))?
-        .price(mover, || armed_against_enemy(live, mover))
-}
-
 /// Mover `id`'s step to `TARGET` admitted through kept `facts`
 /// ([`EntryReadContext::admit_step`]), and as the world answers it.
 fn admitted(
@@ -256,15 +197,14 @@ fn admitted(
     let (slot, actor) = sim.substrate.entities.get_in_hot_slot(id).unwrap();
     let target = cell(sim, TARGET);
     (
-        sim.entry_read_context_for_test(rules, Some(facts))
+        sim.entry_reads(rules)
+            .prepared(Some(facts))
             .admit_step(slot, actor, target, args),
-        sim.entry_read_context_for_test(rules, None)
-            .admit_step(slot, actor, target, args),
+        sim.entry_reads(rules).admit_step(slot, actor, target, args),
     )
 }
 
-/// What [`EntryReadContext::admit`] answers mover `id`'s step to `TARGET`
-/// with before it reads the rest of the mover, if anything.
+/// The shared empty-cell decision, if the step qualifies.
 fn empty_exit(
     sim: &Simulation,
     rules: &RuleSet,
@@ -272,30 +212,13 @@ fn empty_exit(
     id: u64,
     args: InfantryEntryArgs,
 ) -> Option<u8> {
-    let live = sim.entry_read_context_for_test(rules, Some(facts));
-    let actor = sim.substrate.entities.get(id).unwrap();
-    let obj = sim
-        .interner
-        .object_type_in_category(actor.type_ref(), actor.category().into(), rules)
-        .unwrap();
-    let infantry = actor.category() == EntityCategory::Infantry;
-    if !infantry && obj.movement_restricted_to.is_some() {
-        return None;
-    }
-    let has_tubes = live.terrain().has_tubes();
-    let step = plain_step(&live, facts, cell(sim, TARGET), args, has_tubes, false)?;
+    let query = receiver(sim, rules, id, Some(facts));
+    let target = cell(sim, TARGET);
+    let step = mover_plain_step(&query.live, &query.mover, target, args, false)?;
     if !step.to.empty() {
         return None;
     }
-    plain_empty_entry(
-        &live,
-        facts,
-        step,
-        args.direction,
-        has_tubes,
-        || infantry && actor.seldom.tether.partner().is_some(),
-        PlainCell::speed_row(obj.speed_type),
-    )
+    plain_step_entry(&query.live, &query.mover, step, args.direction)
 }
 
 /// Object `id`, a `name` of `house`, listed in `TARGET`'s ground list once
@@ -335,7 +258,7 @@ fn cloaked(object: &mut GameEntity) {
 fn disguised(object: &mut GameEntity) {
     let mut disguise = DisguiseRuntime::new(0);
     disguise.acquire(0, None, None);
-    object.seldom.disguise = Some(disguise);
+    *object.disguise_mut_for_test() = disguise;
 }
 
 /// `Crushable=yes`.
@@ -371,7 +294,7 @@ fn fresh_east(sim: &Simulation) -> InfantryEntryArgs {
 }
 
 #[test]
-fn shared_traffic_matches_raw_claims_and_friendly_groups() {
+fn entry_matches_raw_claims_and_friendly_and_mixed_groups() {
     let (mut sim, rules) = fixture();
     let fresh = InfantryEntryArgs {
         previous_cell: None,
@@ -401,8 +324,7 @@ fn shared_traffic_matches_raw_claims_and_friendly_groups() {
         );
         check(&sim);
     }
-    // With both houses represented the original list ordering matters: the
-    // batch keeps no price, and the shortcut walks the list as the body does.
+    // With both houses represented the original list ordering matters.
     let mut enemy = GameEntity::test_default(103, "TRUCK", "Russians", 16, 15);
     enemy.set_owner_for_test(sim.intern("Russians"));
     enemy.set_type_ref_for_test(sim.intern("TRUCK"));
@@ -416,9 +338,6 @@ fn shared_traffic_matches_raw_claims_and_friendly_groups() {
         None,
         CellListInsertion::from_category(EntityCategory::Unit),
     );
-    for id in [ENGINEER, TRUCK] {
-        assert_eq!(priced(&sim, &rules, id), None, "mover {id}");
-    }
     check(&sim);
 }
 
@@ -642,29 +561,11 @@ fn a_boundary_a_restricted_unit_or_an_unknown_speed_takes_the_full_body() {
 fn verified_backstep_matches_unverified_full_body_without_filling_cell_facts() {
     let (sim, rules) = fixture();
     let facts = EntryFacts::fitted(&sim.substrate.entities, sim.map.resolved_terrain.as_ref());
-    let ctx = foot_entry_receiver(
-        sim.playfield_bounds(),
-        sim.object_placement_scope_depth(),
-        &sim.substrate.occupancy,
-        &sim.substrate.raw_cell_occupation,
-        &sim.substrate.entities,
-        &sim.substrate.slave_managers,
-        &sim.interner,
-        &sim.terrain_objects,
-        &sim.session,
-        &sim.debug_tools,
-        &sim.fog,
-        &sim.house_alliances,
-        &*sim.team_script_vm,
-        &sim.houses,
-        sim.map.resolved_terrain.as_ref(),
-        sim.map.overlay_grid.as_ref(),
-        &sim.ares_firestorm,
-        ENGINEER,
-        &rules,
-        Some(&facts),
-    )
-    .unwrap();
+    let ctx = sim
+        .entry_reads(&rules)
+        .prepared(Some(&facts))
+        .receiver(ENGINEER)
+        .unwrap();
     let target = cell(&sim, TARGET);
     let args = east(&sim, 0);
     let verified_plain = plain_entry(&ctx.live, &ctx.mover, target, args, true);
@@ -783,29 +684,11 @@ fn entry_cell_kept_objects_order_matches_live_across_inline_and_multi_cases() {
     sim.terrain_objects.add_to_cell(504, (15, 10));
 
     let kept = EntryFacts::fitted(&sim.substrate.entities, sim.map.resolved_terrain.as_ref());
-    let ctx = foot_entry_receiver(
-        sim.playfield_bounds(),
-        sim.object_placement_scope_depth(),
-        &sim.substrate.occupancy,
-        &sim.substrate.raw_cell_occupation,
-        &sim.substrate.entities,
-        &sim.substrate.slave_managers,
-        &sim.interner,
-        &sim.terrain_objects,
-        &sim.session,
-        &sim.debug_tools,
-        &sim.fog,
-        &sim.house_alliances,
-        &*sim.team_script_vm,
-        &sim.houses,
-        sim.map.resolved_terrain.as_ref(),
-        sim.map.overlay_grid.as_ref(),
-        &sim.ares_firestorm,
-        ENGINEER,
-        &rules,
-        Some(&kept),
-    )
-    .unwrap();
+    let ctx = sim
+        .entry_reads(&rules)
+        .prepared(Some(&kept))
+        .receiver(ENGINEER)
+        .unwrap();
 
     for coord in [(10, 10), (11, 10), (12, 10), (13, 10), (14, 10), (15, 10)] {
         let cell_id = cell(&sim, coord);
@@ -840,11 +723,9 @@ fn entry_cell_kept_objects_order_matches_live_across_inline_and_multi_cases() {
     );
 }
 
-/// Every raw claim and reservation over up to four friendly Infantry is
-/// answered, as the full body answers it: by the batch's shared price, or,
-/// where a hostile reservation leaves the batch none, by the walk.
+/// Keep every raw claim and reservation over up to four friendly infantry.
 #[test]
-fn shared_prices_match_entry_for_subcell_and_vehicle_reservations() {
+fn subcell_and_vehicle_reservations_match_full_entry() {
     let (mut sim, rules) = fixture();
     let friendly = sim.intern("Americans");
     let hostile = sim.intern("Russians");
@@ -888,15 +769,10 @@ fn shared_prices_match_entry_for_subcell_and_vehicle_reservations() {
     }
 }
 
-/// [`EntryReadContext::admit`] answers a step onto an empty cell before it
-/// reads the rest of the mover, as the full body answers: open ground, a
-/// zero land row, a tethered Infantry over a zero Foot row, and a higher
-/// level the path height has reached. A Unit restricted to a land type, a
-/// step at another height, a wall or a crate, and a structural bridge or a
-/// tube on either cell are left to the rest of the check, which answers as
-/// the body does too.
+/// Every shortcut must agree with the general check for each mover,
+/// including a tethered soldier on impassable terrain.
 #[test]
-fn an_empty_step_is_admitted_before_the_mover_is_read() {
+fn an_empty_step_checks_height_restrictions_and_tethers() {
     let movers = [ENGINEER, GI, TRUCK, TANK, BOAT];
     let zero = Some(crate::util::native_x87::NativeF32Bits::POSITIVE_ZERO);
     // `exits` is what the empty-step exit answers each of `movers`, `None`
@@ -981,7 +857,7 @@ fn an_empty_step_is_admitted_before_the_mover_is_read() {
     }
 }
 
-/// With no ground list shared, the shortcut walks a list of two or three
+/// The shortcut walks a list of two or three
 /// objects, of the mover's house, of an enemy house or of both, as the full
 /// body walks it, counting standing Infantry and clearing a Unit's own
 /// claim. A building in the list, or a disguised enemy an armed Infantry
@@ -1000,7 +876,7 @@ fn a_walked_list_of_several_objects_answers_as_the_full_body() {
             .occupancy
             .sync_entity_slots(&sim.substrate.entities);
         MOVERS.map(|id| {
-            let (fast, full) = walk(&sim, &rules, id, fresh_east(&sim));
+            let (fast, full) = step(&sim, &rules, id, fresh_east(&sim));
             if declined.contains(&id) {
                 assert_eq!(fast, None, "mover {id}");
             } else {
@@ -1122,27 +998,32 @@ fn a_walked_list_of_several_objects_answers_as_the_full_body() {
     );
 }
 
-/// A batch prices a list of one enemy house once for every mover, as the
-/// full body walks it: armed and unarmed Infantry and Units, a Crusher and an
+/// The same occupants can mean different things to armed and unarmed
+/// Infantry and Units. Compare a Crusher and an
 /// OmniCrusher against crushable, uncrushable and OmniCrushResistant=
 /// objects, cloaked objects, and a disguised Infantry that only an armed
 /// Infantry must see through, over the claims and reservations of the cell.
 #[test]
-fn a_batch_prices_an_enemy_house_once_for_every_mover() {
+fn every_mover_checks_the_same_occupants_with_its_own_rules() {
     let infantry = EntityCategory::Infantry;
     let unit = EntityCategory::Unit;
-    // `answers` is each of `MOVERS`' answer: the batch's price, the
-    // shortcut's and the full body's; `None` where the batch keeps no price
-    // and the shortcut leaves the step to the full body.
+    // Each expected code is checked against the full walk below.
+    // None means the step needs the full check, including live detection.
     let priced_as = |setup: &dyn Fn(&mut Simulation), answers: [Option<u8>; 7]| {
         let (mut sim, rules) = fixture();
         setup(&mut sim);
         sim.substrate
             .occupancy
             .sync_entity_slots(&sim.substrate.entities);
+        let facts = EntryFacts::fitted(&sim.substrate.entities, sim.map.resolved_terrain.as_ref());
         for (id, answer) in MOVERS.into_iter().zip(answers) {
-            let (fast, full) = step(&sim, &rules, id, fresh_east(&sim));
-            assert_eq!(priced(&sim, &rules, id), answer, "mover {id}: shared price");
+            let args = fresh_east(&sim);
+            let (fast, full) = step_through(&sim, &rules, &facts, id, TARGET, args);
+            assert_eq!(
+                admitted(&sim, &rules, &facts, id, args).0,
+                full,
+                "mover {id}"
+            );
             assert_eq!(fast, answer, "mover {id}: shortcut");
             if let Some(code) = answer {
                 assert_eq!(full, Ok(code), "mover {id}: full body");
@@ -1242,17 +1123,24 @@ fn a_batch_prices_an_enemy_house_once_for_every_mover() {
 }
 
 #[test]
-fn admit_step_fast_occupied_path_matches_full_entry_for_missions_tubes_and_defer_full() {
+fn occupied_steps_match_full_entry_for_missions_tubes_and_obstructions() {
     use crate::sim::combat::TargetKind;
     use crate::sim::mission::MissionId;
     use crate::sim::mission::state::MissionTestFixture;
 
     let (mut sim, rules) = fixture();
-    // Place a friendly moving vehicle at TARGET and sync EntryFacts (enabling GroundTraffic).
-    stand(&mut sim, 100, "TRUCK", "Americans", EntityCategory::Unit, |u| {
-        u.navigation
-            .set_nav_com_for_test(Some(NavTargetRef::Cell { rx: 17, ry: 15 }));
-    });
+    // Place a moving friendly vehicle and share one set of facts across all steps.
+    stand(
+        &mut sim,
+        100,
+        "TRUCK",
+        "Americans",
+        EntityCategory::Unit,
+        |u| {
+            u.navigation
+                .set_nav_com_for_test(Some(NavTargetRef::Cell { rx: 17, ry: 15 }));
+        },
+    );
     sim.substrate
         .entities
         .set_foot_occupation_enabled_for_test(100, true);
@@ -1274,19 +1162,19 @@ fn admit_step_fast_occupied_path_matches_full_entry_for_missions_tubes_and_defer
         );
     };
     sync(&mut facts, &mut sim);
-    assert!(
-        facts.ground_traffic(0, || None).is_some(),
-        "sync_for_pass enables per-pass GroundTraffic"
-    );
 
     let args = fresh_east(&sim);
     for id in MOVERS {
         let (kept, full) = admitted(&sim, &rules, &facts, id, args);
-        assert_eq!(kept, full, "mover {id} with shared GroundTraffic");
+        assert_eq!(kept, full, "mover {id} with a moving vehicle");
     }
 
-    // AreaGuard without entity ArchiveTarget stays on fast path; with entity ArchiveTarget matches full (7).
-    let set_mission = |sim: &mut Simulation, id: u64, mission: MissionType, archive: Option<u64>, nav: Option<NavTargetRef>| {
+    // Area Guard on an object must still respect that object.
+    let set_mission = |sim: &mut Simulation,
+                       id: u64,
+                       mission: MissionType,
+                       archive: Option<u64>,
+                       nav: Option<NavTargetRef>| {
         let frame = sim.session.binary_frame();
         let (entity, m) = sim.substrate.entities.get_mut_with_mission(id).unwrap();
         m.apply_test_fixture(MissionTestFixture {
@@ -1320,7 +1208,7 @@ fn admit_step_fast_occupied_path_matches_full_entry_for_missions_tubes_and_defer
         assert_eq!(kept, full);
     }
 
-    // Enter without object NavCom stays on fast path; with object NavCom admits the target Unit (0).
+    // Enter can admit the actual target unit.
     set_mission(
         &mut sim,
         TANK,
@@ -1345,7 +1233,7 @@ fn admit_step_fast_occupied_path_matches_full_entry_for_missions_tubes_and_defer
     set_mission(&mut sim, TANK, MissionType::Guard, None, None);
     set_mission(&mut sim, GI, MissionType::Guard, None, None);
 
-    // Stopping blocker without changing cells must invalidate GroundTraffic on the next sync_for_pass.
+    // A blocker can stop without changing cells.
     sim.substrate
         .entities
         .get_mut(100)
@@ -1367,17 +1255,20 @@ fn admit_step_fast_occupied_path_matches_full_entry_for_missions_tubes_and_defer
         assert_eq!(fast.map(Ok), Some(full), "distant tube must not disable plain occupied entry");
     }
 
-    // Adding a structure caches GroundTraffic::DEFER_FULL and still matches full_foot_entry.
-    stand(&mut sim, 101, "CABHUT", "Americans", EntityCategory::Structure, |_| {});
+    // The ground shortcut must leave a structure to the full check.
+    stand(
+        &mut sim,
+        101,
+        "CABHUT",
+        "Americans",
+        EntityCategory::Structure,
+        |_| {},
+    );
     sync(&mut facts, &mut sim);
     for id in MOVERS {
         let (kept, full) = admitted(&sim, &rules, &facts, id, args);
         assert_eq!(kept, full, "mover {id} with structure in cell");
+        let (fast, _) = step_through(&sim, &rules, &facts, id, TARGET, args);
+        assert_eq!(fast, None, "mover {id} with structure in cell");
     }
-    let target_idx = sim.map.resolved_terrain.as_ref().unwrap().index(16, 15).unwrap();
-    let cached_traffic = facts.ground_traffic(target_idx, || unreachable!("must already be cached"));
-    assert!(
-        cached_traffic.is_some_and(|gt| gt.is_defer_full()),
-        "structure cell must cache DEFER_FULL sentinel"
-    );
 }

@@ -108,7 +108,7 @@ pub(crate) fn health_text_instances(
         return None;
     }
 
-    let coord = entity.hud.get_coords;
+    let coord = entity.hud.center();
     let (sx, sy) = crate::util::lepton::absolute_leptons_to_screen(coord.x, coord.y, coord.z);
     let (bar_width, base) = if is_building {
         let geometry = BuildingBarGeometry::new(rules, object);

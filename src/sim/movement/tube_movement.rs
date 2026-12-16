@@ -27,10 +27,8 @@ use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::movement::ScatterFlags;
-use crate::sim::movement::foot_mark::foot_mark_put;
 use crate::sim::movement::foot_mark::foot_mark_remove;
 use crate::sim::movement::ground_pose;
-use crate::sim::movement::ground_pose::foot_set_location_marked;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::movement::track_path::complete_pending_order;
 use crate::sim::movement::walk_head::foot_force_immediate_destination;
@@ -50,7 +48,6 @@ use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::SimSoundEvent;
 use crate::sim::world::StructureNavigationCells;
-use crate::sim::world::foot_can_enter;
 use crate::sim::world::gated::DebugTools;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::update_techno_discovery_from_shroud;
@@ -676,12 +673,13 @@ fn infantry_tube_exit_admission(
         height: 0,
         previous_cell: None,
     };
-    if foot_can_enter(
+    if crate::sim::world::entry_reads(
         playfield_bounds,
         object_placement_scope_depth,
         &substrate.occupancy,
         &substrate.raw_cell_occupation,
-        &substrate.entities, &substrate.slave_managers,
+        &substrate.entities,
+        &substrate.slave_managers,
         interner,
         terrain_objects,
         session,
@@ -693,11 +691,10 @@ fn infantry_tube_exit_admission(
         resolved_terrain,
         overlays,
         ares_firestorm,
-        id,
-        cell,
-        args,
         rules,
-    )? != 0
+    )
+    .foot_can_enter(id, cell, args)?
+        != 0
     {
         return Ok(None);
     }
@@ -909,53 +906,14 @@ impl Simulation {
             let cells = NativeCellQuery::canonical(terrain);
             cells.ground_fields(cells.lookup_world(exit.x, exit.y)).0
         };
-        foot_set_location_marked(
-            self.playfield_bounds(),
-            self.object_placement_scope_depth(),
-            &mut self.substrate,
-            &self.interner,
-            &self.session,
-            &self.fog,
-            &mut self.lifecycle_test_events,
-            &mut self.houses,
-            &mut self.map.zone_grid,
-            &mut self.map.path_grid,
-            &self.map.structure_navigation_cells,
-            &mut self.map.resolved_terrain,
-            &mut self.map.overlay_grid,
-            &mut self.power_states,
-            &self.trigger_runtime,
-            id,
-            exit,
-            rules,
-            registry,
-        );
+        self.foot_set_location_marked(id, exit, rules, registry);
         if let Some((actor, status)) = self.substrate.entities.get_mut_with_status(id) {
             // VERA's level cache follows the Location.
             let on_bridge = status.on_bridge();
             actor.position.store_cell_level(level, on_bridge);
             actor.set_low_bridge_tube_state(None);
         }
-        foot_mark_put(
-            self.playfield_bounds(),
-            self.object_placement_scope_depth(),
-            &mut self.substrate,
-            &self.interner,
-            &self.session,
-            &self.fog,
-            &mut self.lifecycle_test_events,
-            &mut self.houses,
-            &mut self.map.zone_grid,
-            &mut self.map.path_grid,
-            &self.map.structure_navigation_cells,
-            &mut self.map.resolved_terrain,
-            &mut self.map.overlay_grid,
-            &mut self.power_states,
-            &self.trigger_runtime,
-            id,
-            rules,
-            registry,
-        );
+        self.foot_mark_put(id, rules, registry);
         let navcom_names_cell = self.substrate.entities.get(id).is_some_and(|actor| {
             matches!(actor.navigation.nav_com(), Some(NavTargetRef::Cell { rx, ry }) if (rx, ry) == at)
         });
@@ -1111,26 +1069,7 @@ impl Simulation {
         {
             locomotor.stop_movement_animation();
         }
-        foot_mark_put(
-            self.playfield_bounds(),
-            self.object_placement_scope_depth(),
-            &mut self.substrate,
-            &self.interner,
-            &self.session,
-            &self.fog,
-            &mut self.lifecycle_test_events,
-            &mut self.houses,
-            &mut self.map.zone_grid,
-            &mut self.map.path_grid,
-            &self.map.structure_navigation_cells,
-            &mut self.map.resolved_terrain,
-            &mut self.map.overlay_grid,
-            &mut self.power_states,
-            &self.trigger_runtime,
-            id,
-            rules,
-            registry,
-        );
+        self.foot_mark_put(id, rules, registry);
         if let Some(actor) = self.substrate.entities.get(id) {
             let location = ground_pose::position_world_coord(&actor.position);
             Self::object_raw_receiver_at(

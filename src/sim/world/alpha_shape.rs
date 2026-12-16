@@ -682,10 +682,7 @@ fn alpha_shape_withheld(
         entity.category(),
         EntityCategory::Unit | EntityCategory::Infantry
     ) && entity
-        .seldom
-        .disguise
-        .as_ref()
-        .filter(|disguise| disguise.is_disguised())
+        .active_disguise()
         .and_then(|disguise| disguise.type_id())
         .is_some_and(|disguise| {
             rules
@@ -807,11 +804,7 @@ pub fn alpha_shape_draws<'a>(
                 techno.seldom.discovery.owned_by_current_house(),
                 crate::sim::cloak_disguise::VisualCharacterQuery::sensor(true, false, false),
             );
-            let disguised = techno
-                .seldom
-                .disguise
-                .as_ref()
-                .is_some_and(|disguise| disguise.is_disguised());
+            let disguised = techno.active_disguise().is_some();
             if character != 0 || disguised {
                 return None;
             }

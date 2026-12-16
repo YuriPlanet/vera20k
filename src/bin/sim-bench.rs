@@ -68,7 +68,10 @@
 //! as it happens and stops once the match is decided.
 //!
 //! `--difficulty hard,vera` seats Westwood Brutal and the adaptive VERA AI.
-//! One difficulty applies to every computer. Use `--original-ai 2,4` to
+//! One difficulty applies to every computer in skirmish or battle. For
+//! the scale battle, `--difficulty vera` also verifies each loaded AI
+//! before timing. The default keeps the mixed roster.
+//! In skirmish, use `--original-ai 2,4` to
 //! force those computers to use Original AI at their selected difficulty.
 //! `--legacy-commander 2` selects the former VERA Hard commander on a
 //! Brutal seat for comparisons. Computer numbers start at 1.
@@ -589,14 +592,14 @@ fn parse_args_from(mut argv: impl Iterator<Item = String>) -> Result<Args, Strin
         || !args.seat_vera.is_empty();
     let seats_ai = overrides
         || !args.teams.is_empty()
-        || !args.difficulties.is_empty()
+        || (!args.difficulties.is_empty() && args.scenario != ScenarioKind::Battle)
         || args.country.is_some()
         || !args.countries.is_empty()
         || !args.bots.is_empty()
         || args.fix_original_bugs;
     if seats_ai && args.scenario != ScenarioKind::Skirmish {
         return Err(
-            "--original-ai, --previous-vera, --legacy-commander, --income-cut, --seat-vera-ai-ini, --difficulty, --country, --teams, --bot and --fix-original-bugs are skirmish options"
+            "--original-ai, --previous-vera, --legacy-commander, --income-cut, --seat-vera-ai-ini, --country, --teams, --bot and --fix-original-bugs are skirmish options. --difficulty needs skirmish or battle"
                 .to_string(),
         );
     }
@@ -880,16 +883,7 @@ struct Battle {
 
 /// The ids of the mobile objects on the map, ascending.
 fn mobile_ids(runtime: &SimRuntime) -> Vec<u64> {
-    use vera20k_core::map::entities::EntityCategory;
-    runtime
-        .simulation
-        .entities()
-        .iter_with_hot()
-        .filter(|(_, entity, hot)| {
-            entity.category() != EntityCategory::Structure
-                && hot.is_alive()
-                && !hot.status().in_limbo()
-        })
+    sim_bench_audit::live_mobile(runtime)
         .map(|(id, _, _)| id)
         .collect()
 }
@@ -1644,7 +1638,7 @@ pub fn run(argv: impl Iterator<Item = String>) -> Result<(), String> {
                  [--shared-stream] [--frame-profile] [--lan] [--watchers N (skirmish)] \
                  [--original-ai 1,2 (skirmish)] [--previous-vera 2 (skirmish)] [--legacy-commander 2 (skirmish)] \
                  [--income-cut 1:10 (skirmish)] [--seat-vera-ai-ini 2:<path> (skirmish)] \
-                 [--difficulty hard|normal|easy|vera or list (skirmish)] [--teams 1,1,2,2 (skirmish)] \
+                 [--difficulty hard|normal|easy|vera or list (skirmish or battle)] [--teams 1,1,2,2 (skirmish)] \
                  [--country Russia (skirmish)] [--countries Russia,America (skirmish)] \
                  [--fix-original-bugs (skirmish)] [--bot N=FILE (skirmish, repeatable)] \
                  [--vera-ai-ini <path>] [--frame-hashes <path>] \
@@ -1789,11 +1783,9 @@ pub fn run(argv: impl Iterator<Item = String>) -> Result<(), String> {
             let houses = scenario.runtime.simulation.houses().order().len();
             let ticks = args.ticks.map_or(BATTLE_TICKS, NonZeroU64::get);
             let mut battle = Battle::start(&scenario.runtime, args.battle_units);
+            let players = sim_bench_audit::roster(&scenario.runtime, computers, &args.difficulties)?;
             if args.battle_audit {
-                battle.audit = Some(Box::new(sim_bench_audit::BattleAudit::new(
-                    &scenario.runtime,
-                    computers,
-                )));
+                battle.audit = Some(Box::new(sim_bench_audit::BattleAudit::new(players)));
             }
             (houses, 0, Plan::Battle(battle), ticks)
         }
@@ -2143,6 +2135,31 @@ mod skirmish_roster_tests {
                 .all(|ai| ai.difficulty == AiDifficulty::Hard)
         );
         assert!(skirmish_session(&args, 3).is_err());
+    }
+
+    #[test]
+    fn scale_battle_seats_adaptive_computers_only_on_request() {
+        let battle = |flags: &[&str]| {
+            let args = parse_args_from(
+                ["--ra2-dir", ".", "--scenario", "battle"]
+                    .into_iter()
+                    .chain(flags.iter().copied())
+                    .map(str::to_owned),
+            )?;
+            skirmish_session(&args, 29)
+        };
+        let mixed = battle(&[]).unwrap();
+        let adaptive = battle(&["--difficulty", "vera"]).unwrap();
+        assert_eq!(adaptive.opponents.len(), 29);
+        for (seat, opponent) in adaptive.opponents.iter().enumerate() {
+            let previous = &mixed.opponents[seat];
+            assert_eq!(previous.difficulty, sim_bench_match::COMPUTER_ROSTER[seat].1);
+            assert_eq!(opponent.country, previous.country);
+            assert_eq!(opponent.raw_slot_index, previous.raw_slot_index);
+            assert_eq!(adaptive.computer_profile(opponent), AiProfile::Adaptive);
+        }
+        assert!(battle(&["--difficulty", "vera,vera"]).is_err());
+        assert!(battle(&["--difficulty", "vera", "--original-ai", "1"]).is_err());
     }
 
     #[test]

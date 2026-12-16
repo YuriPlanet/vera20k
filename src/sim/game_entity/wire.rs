@@ -134,11 +134,7 @@ pub struct GameEntityWireRef<'a> {
 }
 
 impl<'a> GameEntityWireRef<'a> {
-    pub fn from_parts(entity: &'a GameEntity, hot: HotRow, owed_visits: u32) -> Self {
-        let mut mission = hot.mission();
-        if owed_visits != 0 {
-            mission.add_owed_ai_visits(owed_visits);
-        }
+    pub fn from_parts(entity: &'a GameEntity, hot: HotRow) -> Self {
         let status = hot.status();
         let attachments = entity.attachments();
         Self {
@@ -215,7 +211,7 @@ impl<'a> GameEntityWireRef<'a> {
             behind_anim: attachments.rare_links.behind_anim,
             infantry: &entity.infantry,
             rocking: attachments.rocking.as_deref(),
-            mission,
+            mission: hot.mission(),
             passive_scan: hot.passive_scan(),
             mission_leaf: &entity.mission_leaf,
             produce_cash: hot.produce_cash(),
@@ -504,7 +500,6 @@ impl GameEntityWire {
                 rocking: self.rocking,
             })
         });
-        let seldom_fire_flags = GameEntity::compute_seldom_fire_flags(&seldom);
         let entity = GameEntity {
             stable_id: self.stable_id,
             attachments,
@@ -530,7 +525,6 @@ impl GameEntityWire {
             mission_leaf: self.mission_leaf,
             drain: self.drain,
             names_unread: NamesUnread::default(),
-            seldom_fire_flags,
             seldom,
         };
         (entity, hot)
@@ -546,9 +540,8 @@ mod tests {
     fn unloaded_controllers_need_no_storage_and_keep_wire_order() {
         let mut entity = GameEntity::test_default(17, "MTNK", "Americans", 8, 8);
         let hot = HotRow::constructed(0, 100);
-        let encode = |e: &GameEntity| {
-            save_codec::serialize(&GameEntityWireRef::from_parts(e, hot, 0)).unwrap()
-        };
+        let encode =
+            |e: &GameEntity| save_codec::serialize(&GameEntityWireRef::from_parts(e, hot)).unwrap();
         let round_trip = |e: &GameEntity| {
             let bytes = encode(e);
             let restored: GameEntityWire = save_codec::deserialize(&bytes).unwrap();
@@ -592,9 +585,8 @@ mod tests {
     /// encodes to the same bytes.
     fn round_trip_bytes(entity: &GameEntity) -> (Vec<u8>, GameEntity) {
         let hot = HotRow::constructed(0, 100);
-        let encode = |e: &GameEntity| {
-            save_codec::serialize(&GameEntityWireRef::from_parts(e, hot, 0)).unwrap()
-        };
+        let encode =
+            |e: &GameEntity| save_codec::serialize(&GameEntityWireRef::from_parts(e, hot)).unwrap();
         let bytes = encode(entity);
         let restored: GameEntityWire = save_codec::deserialize(&bytes).unwrap();
         let (loaded, _) = restored.into_parts();
@@ -901,37 +893,34 @@ mod tests {
     }
 
     #[test]
-    fn seldom_fire_flags_track_mutations_and_wire_round_trip() {
+    fn firing_links_and_timers_round_trip() {
         let mut entity = GameEntity::test_default(19, "MTNK", "Americans", 8, 8);
-        assert_eq!(entity.seldom_fire_flags, 0);
 
+        assert!(!entity.is_tethered());
         entity.attach_tether(42);
         assert!(entity.is_tethered());
-        assert_ne!(entity.seldom_fire_flags, 0);
         let (_, loaded) = round_trip_bytes(&entity);
-        assert!(loaded.is_tethered());
-        assert_eq!(loaded.seldom_fire_flags, entity.seldom_fire_flags);
+        assert_eq!(loaded.seldom.tether.partner(), Some(42));
+        entity.forget_tether(18);
+        assert!(entity.is_tethered());
         entity.forget_tether(42);
         assert!(!entity.is_tethered());
-        assert_eq!(entity.seldom_fire_flags, 0);
 
         entity.set_slave_owner(Some(77));
         assert!(entity.is_enslaved());
         let (_, loaded) = round_trip_bytes(&entity);
-        assert!(loaded.is_enslaved());
+        assert_eq!(loaded.seldom.slave.owner(), Some(77));
         entity.set_slave_owner(None);
         assert!(!entity.is_enslaved());
-        assert_eq!(entity.seldom_fire_flags, 0);
 
         let note = entity.note_names();
         entity.bind_fire_particle_system(Some(5), note);
         assert!(entity.has_live_fire_particles());
         assert!(entity.live_particles().fire);
         let (_, loaded) = round_trip_bytes(&entity);
-        assert!(loaded.has_live_fire_particles());
+        assert_eq!(loaded.seldom.fire_particle_system.system(), Some(5));
         entity.release_fire_particle_system();
         assert!(!entity.has_live_fire_particles());
-        assert_eq!(entity.seldom_fire_flags, 0);
 
         entity.start_ares_disable_weapons(10, 30);
         assert!(entity.ares_weapons_disabled(20));

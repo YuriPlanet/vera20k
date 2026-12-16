@@ -94,10 +94,7 @@ use crate::sim::mission::authority::LiveReadyInputProvider;
 use crate::sim::mission::authority::mission_queue_exact;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::ScatterFlags;
-use crate::sim::movement::assign_null_destination;
 use crate::sim::movement::foot_current_coordinate;
-use crate::sim::movement::foot_mark::foot_mark_put;
-use crate::sim::movement::foot_stop_driver;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::projectile::ProjectileCoord;
 use crate::sim::rng::SimRng;
@@ -372,33 +369,7 @@ impl Simulation {
                 }));
         if !refused {
             if target.building.pending_c4_detonation.pending().is_some() {
-                assign_null_destination(
-                    self.playfield_bounds(),
-                    self.playfield_size_height(),
-                    self.object_placement_scope_depth(),
-                    &mut self.substrate,
-                    &mut self.interner,
-                    &self.terrain_objects,
-                    &self.session,
-                    &self.debug_tools,
-                    &mut self.scenario_rng,
-                    &self.fog,
-                    &self.house_alliances,
-                    &mut self.lifecycle_test_events,
-                    &mut self.sound_events,
-                    &*self.team_script_vm,
-                    &self.houses,
-                    self.map.zone_grid.as_ref(),
-                    &self.map.path_grid,
-                    &self.map.resolved_terrain,
-                    &self.map.shared_cell_dummy,
-                    self.map.overlay_grid.as_ref(),
-                    &self.ares_firestorm,
-                    &self.ares_tunnels,
-                    &self.trigger_runtime,
-                    id,
-                    rules,
-                );
+                self.assign_null_destination(id, rules);
                 self.apply_call_follow_ups(rules, effects);
                 Self::rearm_c4_planter(
                     &self.interner,
@@ -538,7 +509,7 @@ impl Simulation {
     ///    BridgeStrength=` (`Rules+0x1740`) with `C4Warhead=`
     ///    (`Rules+0xFA8`), itself as the source and no house (`0x00489280`,
     ///    [`Self::c4_cell_blast`]);
-    /// 2. Stop_Driver (vt+0x500, [`crate::sim::movement::foot_path::foot_stop_driver`]);
+    /// 2. Stop_Driver (vt+0x500, [`crate::sim::world::Simulation::foot_stop_driver`]);
     /// 3. Scatter(coord, 1, 1) (vt+0x174, [`Self::scatter`]) away from its
     ///    Location stepped one cell along its body facing's octant
     ///    (`((Current >> 12) + 1) >> 1 & 7` of `+0x388`, the lepton table
@@ -600,32 +571,7 @@ impl Simulation {
             rules,
         );
         self.apply_call_follow_ups(rules, effects);
-        let answer = foot_stop_driver(
-            self.playfield_bounds(),
-            self.playfield_size_height(),
-            self.object_placement_scope_depth(),
-            &mut self.substrate,
-            &mut self.interner,
-            &self.terrain_objects,
-            &self.session,
-            &self.debug_tools,
-            &mut self.scenario_rng,
-            &self.fog,
-            &self.house_alliances,
-            &mut self.lifecycle_test_events,
-            &mut self.sound_events,
-            &*self.team_script_vm,
-            &self.houses,
-            self.map.zone_grid.as_ref(),
-            &self.map.path_grid,
-            &self.map.resolved_terrain,
-            &self.map.shared_cell_dummy,
-            self.map.overlay_grid.as_ref(),
-            &self.ares_firestorm,
-            &self.trigger_runtime,
-            id,
-            rules,
-        );
+        let answer = self.foot_stop_driver(id, rules);
         self.apply_call_follow_ups(rules, effects);
         answer.map_err(|cause| frame_error(self, cause))?;
         // Native re-reads Location (+0x9C) and the facing (+0x388) after the
@@ -687,26 +633,7 @@ impl Simulation {
             ),
         };
         if marks {
-            foot_mark_put(
-                self.playfield_bounds(),
-                self.object_placement_scope_depth(),
-                &mut self.substrate,
-                &self.interner,
-                &self.session,
-                &self.fog,
-                &mut self.lifecycle_test_events,
-                &mut self.houses,
-                &mut self.map.zone_grid,
-                &mut self.map.path_grid,
-                &self.map.structure_navigation_cells,
-                &mut self.map.resolved_terrain,
-                &mut self.map.overlay_grid,
-                &mut self.power_states,
-                &self.trigger_runtime,
-                id,
-                rules,
-                registry,
-            );
+            self.foot_mark_put(id, rules, registry);
         }
         for _ in 0..2 {
             let location = foot_current_coordinate(&self.substrate.entities, id)
@@ -722,26 +649,7 @@ impl Simulation {
         }
         let alive = self.substrate.entities.is_object_alive(id);
         if alive {
-            foot_mark_put(
-                self.playfield_bounds(),
-                self.object_placement_scope_depth(),
-                &mut self.substrate,
-                &self.interner,
-                &self.session,
-                &self.fog,
-                &mut self.lifecycle_test_events,
-                &mut self.houses,
-                &mut self.map.zone_grid,
-                &mut self.map.path_grid,
-                &self.map.structure_navigation_cells,
-                &mut self.map.resolved_terrain,
-                &mut self.map.overlay_grid,
-                &mut self.power_states,
-                &self.trigger_runtime,
-                id,
-                rules,
-                registry,
-            );
+            self.foot_mark_put(id, rules, registry);
         }
         Ok(C4Arrival {
             returns: !alive,

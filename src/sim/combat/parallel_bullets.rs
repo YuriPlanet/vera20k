@@ -2,52 +2,28 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Additional GPLv3 Section 7 terms apply where applicable; see LEGAL.md.
 
-//! Narrow-component Phase 4a projectile flight, collision, and read-only AoE collection.
+//! Advance projectiles in parallel against a read-only world. Each worker
+//! uses detached stamps. A projectile that needs the shared fallback cell
+//! or other world effects gets a full turn on the owner.
 //!
-//! Splits per-frame projectile visits into:
-//! 1. [`compute_bullet_batch`]: read-only computation across workers over narrow
-//!    component and map borrows inside `SharedCellDummy::detached_stamps`, running
-//!    [`Projectile::begin_ai_visit_local`] and [`Projectile::advance_after_head_local`]
-//!    on a local copy of each eligible projectile. When a projectile detonates or
-//!    expires cleanly, the worker keeps the stepped state and also pre-collects
-//!    read-only area damage receivers for ordinary non-map-mutating detonations.
-//! 2. [`apply_pure_bullet_batch`]: deterministic commit of pure in-flight updates
-//!    into [`ProjectileStore`], returning the remaining prepared detonations/expiries
-//!    and exotic deferred ids in exact active-object order.
-//!
-//! ## Dependency rules
-//! - Part of `sim/combat/`; takes only narrow component/map borrows and never
-//!   names `Simulation`.
-//! - Every worker flight and area query runs inside
-//!   `SharedCellDummy::detached_stamps`; any bullet that stamps the fallback
-//!   dummy cell (or directly targets `ProjectileTarget::DummyCell`) falls back to
-//!   [`BulletPlan::Deferred`].
+//! Commit flights together, then process impacts and deferred turns in
+//! active-object order. Only the owner sees which units are in the blast
+//! after earlier impacts have killed, moved or spawned units.
 
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::{ResolvedTerrainGrid, SharedCellDummy};
-use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::ares_firestorm::FirestormHouses;
-use crate::sim::combat::combat_aoe::{
-    AoEAirImpact, AoEDamageOrigin, AoEReadContext, AreaDamageKey, PreparedArea,
-    TerrainCollectionView, collect_area_read_only,
-};
-use crate::sim::combat::detonation_anim::projectile_impact_cell;
-use crate::sim::combat::world_receiver::planned_detonation_house;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::house_diplomacy::HouseAlliances;
-use crate::sim::intern::{InternedId, StringInterner};
+use crate::sim::intern::StringInterner;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::projectile::{
-    NukeImpactContext, Projectile, ProjectileDetonation, ProjectileDetonationReason,
-    ProjectileStore, ProjectileTarget, SpecialDetonationAction, SpecialDetonationFlags,
-    SpecialDetonationTarget, projectile_special_detonation_action,
+    NukeImpactContext, Projectile, ProjectileDetonation, ProjectileStore, ProjectileTarget,
 };
 use crate::sim::terrain_object::TerrainObjectStore;
-use crate::sim::type_handle_table::ResolvedRuleHandles;
 use crate::sim::world::ProjectileCollisionWorld;
-use crate::util::lepton::LEPTONS_PER_LEVEL;
 
 /// Read-only narrow-component view consumed by [`compute_bullet_batch`].
 pub(crate) struct ParallelBulletView<'a> {
@@ -59,28 +35,21 @@ pub(crate) struct ParallelBulletView<'a> {
     pub(crate) alliances: &'a HouseAlliances,
     pub(crate) terrain: Option<&'a ResolvedTerrainGrid>,
     pub(crate) overlays: Option<&'a OverlayGrid>,
-    pub(crate) overlay_registry: Option<&'a OverlayTypeRegistry>,
     pub(crate) ares_firestorm: &'a FirestormHouses,
     pub(crate) map_size: Option<(i32, i32)>,
     pub(crate) binary_frame: u32,
     pub(crate) module_flight_active: bool,
-    pub(crate) rule_handles: Option<ResolvedRuleHandles>,
-    pub(crate) scenario_no_damage: bool,
-    pub(crate) harvester_immune: bool,
-    pub(crate) truce_harvesters: &'a [InternedId],
     pub(crate) rules: &'a RuleSet,
     pub(crate) dummy: &'a SharedCellDummy,
 }
 
-/// One projectile stepped to a detonation or expiry on a worker, paired with
-/// its pre-step snapshot (to confirm no earlier commit mutated it) and any
-/// read-only area receivers gathered ahead for its detonations.
+/// A terminal flight and the state it started from. An earlier impact
+/// may have changed the projectile before its turn to commit.
 #[derive(Debug)]
 pub(crate) struct PreparedBulletTurn {
     before: Projectile,
     updated: Projectile,
     detonations: Vec<ProjectileDetonation>,
-    prepared_areas: Vec<Option<PreparedArea>>,
 }
 
 impl PreparedBulletTurn {
@@ -89,26 +58,8 @@ impl PreparedBulletTurn {
         &self.before == stored
     }
 
-    pub(crate) fn into_commit(
-        self,
-    ) -> (
-        Projectile,
-        Vec<ProjectileDetonation>,
-        Vec<Option<PreparedArea>>,
-    ) {
-        (self.updated, self.detonations, self.prepared_areas)
-    }
-
-    /// Discard pre-collected AoE target lists so commit re-collects live against
-    /// updated world occupancy and entity state.
-    #[inline]
-    pub(crate) fn clear_prepared_areas(&mut self) {
-        self.prepared_areas.clear();
-    }
-
-    #[cfg(all(test, tests_sim_combat_d_z))]
-    pub(crate) fn prepared_areas(&self) -> &[Option<PreparedArea>] {
-        &self.prepared_areas
+    pub(crate) fn into_commit(self) -> (Projectile, Vec<ProjectileDetonation>) {
+        (self.updated, self.detonations)
     }
 }
 
@@ -125,8 +76,7 @@ pub(crate) enum BulletPlan {
     /// Pure flight step with zero trailers, detonations, expirations, nukes, or
     /// fallback dummy stamps.
     PureFlight(Projectile),
-    /// Flight stepped to a detonation or expiry, with read-only area receivers
-    /// gathered ahead when eligible.
+    /// Flight stepped to a detonation or expiry.
     PreparedTurn(Box<PreparedBulletTurn>),
     /// Needs a full serial projectile turn in exact active-object order.
     Deferred,
@@ -277,123 +227,11 @@ fn compute_bullet_one(view: &ParallelBulletView<'_>, id: u64) -> BulletPlan {
         return BulletPlan::PureFlight(local);
     }
 
-    let prepared_areas = if result.detonations.is_empty() {
-        Vec::new()
-    } else {
-        result
-            .detonations
-            .iter()
-            .map(|detonation| prepare_detonation_area(view, detonation))
-            .collect()
-    };
     BulletPlan::PreparedTurn(Box::new(PreparedBulletTurn {
         before: projectile.clone(),
         updated: local,
         detonations: result.detonations,
-        prepared_areas,
     }))
-}
-
-/// Pre-collect read-only area damage receivers for one ordinary detonation.
-/// Returns `None` when the detonation does not take ordinary area damage or
-/// when collecting its spread could mutate terrain or overlays.
-fn prepare_detonation_area(
-    view: &ParallelBulletView<'_>,
-    detonation: &ProjectileDetonation,
-) -> Option<PreparedArea> {
-    if view.rules.ares() {
-        return None;
-    }
-    let terrain = view.terrain?;
-    let warhead = view
-        .interner
-        .warhead_type(detonation.payload.warhead, view.rules)?;
-    let projectile_type = detonation
-        .payload
-        .projectile_type()
-        .and_then(|kind| view.interner.projectile_type(kind, view.rules));
-    let single_detonation = matches!(
-        detonation.reason,
-        ProjectileDetonationReason::DeathWeapon
-            | ProjectileDetonationReason::AttachEffectShot
-            | ProjectileDetonationReason::GrindingWeapon
-    );
-    let clusters = match projectile_type {
-        Some(kind) if !kind.airburst_arm(view.rules.phobos()) && !single_detonation => {
-            kind.cluster.max(0)
-        }
-        _ => 1,
-    };
-    if clusters <= 0 || warhead.webby().is_some() {
-        return None;
-    }
-    let special_target = SpecialDetonationTarget {
-        is_unit: match detonation.target {
-            ProjectileTarget::Entity(id) => view
-                .entities
-                .get(id)
-                .is_some_and(|entity| entity.category() == EntityCategory::Unit),
-            ProjectileTarget::Cell { .. }
-            | ProjectileTarget::Terrain(_)
-            | ProjectileTarget::None
-            | ProjectileTarget::DummyCell => false,
-        },
-    };
-    if projectile_special_detonation_action(SpecialDetonationFlags::of(warhead), special_target)
-        != SpecialDetonationAction::OrdinaryDamage
-    {
-        return None;
-    }
-    let (rx, ry, sub_x, sub_y, z_leptons) = projectile_impact_cell(detonation.impact);
-    let damage = detonation.payload.area_damage();
-    let source_house =
-        planned_detonation_house(view.entities, view.projectiles, detonation, view.rules);
-    let origin = AoEDamageOrigin::from((
-        detonation.source_id,
-        source_house,
-        detonation.payload.warhead,
-    ));
-    let air_impact = AoEAirImpact {
-        sub_x,
-        sub_y,
-        z_leptons,
-    };
-    let context = AoEReadContext {
-        occupancy: Some(view.occupancy),
-        terrain: Some(terrain),
-        air_impact: Some(air_impact),
-        impact_z: z_leptons.div_euclid(LEPTONS_PER_LEVEL as i32),
-    };
-    let result = collect_area_read_only(
-        view.entities,
-        context,
-        view.overlays,
-        view.overlay_registry,
-        TerrainCollectionView {
-            store: view.terrain_objects,
-        },
-        (rx, ry),
-        damage,
-        warhead,
-        true,
-        view.rules,
-        view.interner,
-        view.rule_handles,
-        origin,
-        view.scenario_no_damage,
-        view.truce_harvesters.to_vec(),
-    )?;
-    Some(PreparedArea {
-        key: AreaDamageKey {
-            cell: (rx, ry),
-            air_impact,
-            damage,
-            origin,
-            scenario_no_damage: view.scenario_no_damage,
-            harvester_immune: view.harvester_immune,
-        },
-        result,
-    })
 }
 
 /// Commit all pure Phase 4a flight updates in exact `bullet_ids` order and
@@ -497,6 +335,17 @@ mod tests {
         rules
     }
 
+    fn planned_impact(plan: &BulletPlan, id: u64) -> &ProjectileDetonation {
+        let BulletPlan::PreparedTurn(prepared) = plan else {
+            panic!("expected a terminal flight for {id}, got {plan:?}")
+        };
+        let [detonation] = prepared.detonations.as_slice() else {
+            panic!("expected one impact for {id}")
+        };
+        assert_eq!(detonation.projectile_id, id);
+        detonation
+    }
+
     fn make_view<'a>(
         sim: &'a Simulation,
         rules: &'a RuleSet,
@@ -511,15 +360,10 @@ mod tests {
             alliances: &sim.house_alliances,
             terrain: sim.map.resolved_terrain.as_ref(),
             overlays: sim.map.overlay_grid.as_ref(),
-            overlay_registry: Some(rules.overlay_registry()),
             ares_firestorm: &sim.ares_firestorm,
             map_size: map_size_diamond(sim.playfield_bounds(), sim.playfield_size_height()),
             binary_frame: sim.session.binary_frame(),
             module_flight_active: false,
-            rule_handles: sim.resolved_rule_handles(),
-            scenario_no_damage: sim.session.no_damage(),
-            harvester_immune: sim.session.harvester_immune(),
-            truce_harvesters: &[],
             rules,
             dummy,
         }
@@ -632,7 +476,7 @@ mod tests {
         let cannon = sim.interner.intern("Cannon");
         let smoker = sim.interner.intern("Smoker");
 
-        // 501: fuse = 0 -> detonates immediately into a PreparedTurn with pre-collected AoE.
+        // 501: fuse = 0 -> detonates immediately.
         sim.projectiles.spawn(
             501,
             test_spawn(
@@ -677,13 +521,7 @@ mod tests {
             let view = make_view(&sim, &rules, &dummy);
             compute_bullet_batch(&view, &[501, 502, 503])
         };
-        match &plans[0] {
-            BulletPlan::PreparedTurn(prepared) => {
-                assert_eq!(prepared.prepared_areas().len(), 1);
-                assert!(prepared.prepared_areas()[0].is_some());
-            }
-            other => panic!("expected PreparedTurn for ordinary detonation, got {other:?}"),
-        }
+        planned_impact(&plans[0], 501);
         assert!(matches!(plans[1], BulletPlan::Deferred));
         assert!(matches!(plans[2], BulletPlan::Deferred));
         let post_flight = apply_pure_bullet_batch(&mut sim.projectiles, &[501, 502, 503], plans);
@@ -840,22 +678,10 @@ mod tests {
             let view = make_view(&sim, &rules, &dummy);
             compute_bullet_batch(&view, &[801])
         };
-        match &plans_tick2[0] {
-            BulletPlan::PreparedTurn(prepared) => {
-                assert_eq!(prepared.prepared_areas().len(), 1);
-                let area = prepared.prepared_areas()[0]
-                    .as_ref()
-                    .expect("standard warhead pre-collects AoE");
-                assert!(
-                    area.result
-                        .receivers
-                        .iter()
-                        .any(|r| matches!(r, crate::sim::combat::combat_aoe::AreaDamageReceiver::Entity(ev) if ev.target_id == victim)),
-                    "pre-collected AoE should include the victim"
-                );
-            }
-            other => panic!("expected PreparedTurn for straight detonation, got {other:?}"),
-        }
+        assert_eq!(
+            planned_impact(&plans_tick2[0], 801).target,
+            ProjectileTarget::Entity(victim)
+        );
 
         step_one_frame(&mut sim, &rules);
         assert!(
@@ -967,9 +793,7 @@ mod tests {
     fn simultaneous_detonating_bullets_on_low_hp_target_skip_dead_victim_cleanly() {
         let rules = bullet_rules();
 
-        // Sub-case A: two cell-targeted detonations in the same batch both pre-collect
-        // the 30-HP scout. Bullet 1 kills it; bullet 2 commits via PreparedTurn and its
-        // pre-collected AoE skips the already-dead victim without panic or double-death.
+        // The first impact kills the scout. The second must skip it.
         {
             let mut sim = rival_arena(&rules, 0x78);
             sim.separate_turn_streams(true);
@@ -1002,22 +826,11 @@ mod tests {
                 let view = make_view(&sim, &rules, &dummy);
                 compute_bullet_batch(&view, &[901, 902])
             };
-            for plan in &plans {
-                match plan {
-                    BulletPlan::PreparedTurn(prepared) => {
-                        let area = prepared.prepared_areas()[0]
-                            .as_ref()
-                            .expect("both bullets pre-collect AoE");
-                        assert!(area.result.receivers.iter().any(|r| {
-                            matches!(
-                                r,
-                                crate::sim::combat::combat_aoe::AreaDamageReceiver::Entity(ev)
-                                    if ev.target_id == scout
-                            )
-                        }));
-                    }
-                    other => panic!("expected PreparedTurn, got {other:?}"),
-                }
+            for (plan, id) in plans.iter().zip([901, 902]) {
+                assert_eq!(
+                    planned_impact(plan, id).target,
+                    ProjectileTarget::Cell { rx: 16, ry: 16 }
+                );
             }
             step_one_frame(&mut sim, &rules);
             assert!(
@@ -1138,7 +951,7 @@ mod tests {
     }
 
     #[test]
-    fn wall_destroying_warhead_skips_readonly_aoe_on_wall_cell_and_matches_live_behavior() {
+    fn impacts_on_a_wall_and_open_ground_match_serial_damage() {
         let rules = bullet_rules();
         let wall_id = rules
             .overlay_registry()
@@ -1176,7 +989,6 @@ mod tests {
                     Some(0),
                 ),
             );
-            // Second WALLWH bullet on an open cell far from the wall still pre-collects AoE.
             let open_coord = ProjectileCoord::new(20 * 256 + 128, 20 * 256 + 128, 0);
             register_test_bullet(
                 &mut sim,
@@ -1204,26 +1016,14 @@ mod tests {
             let view = make_view(&sim_par, &rules, &dummy);
             compute_bullet_batch(&view, &[951, 952])
         };
-        match &plans[0] {
-            BulletPlan::PreparedTurn(prepared) => {
-                assert_eq!(prepared.prepared_areas().len(), 1);
-                assert!(
-                    prepared.prepared_areas()[0].is_none(),
-                    "wall-damaging detonation on a wall cell must use live collection"
-                );
-            }
-            other => panic!("expected PreparedTurn for wall detonation, got {other:?}"),
-        }
-        match &plans[1] {
-            BulletPlan::PreparedTurn(prepared) => {
-                assert_eq!(prepared.prepared_areas().len(), 1);
-                assert!(
-                    prepared.prepared_areas()[0].is_some(),
-                    "wall-damaging warhead on open ground should still pre-collect AoE"
-                );
-            }
-            other => panic!("expected PreparedTurn for open-ground detonation, got {other:?}"),
-        }
+        assert_eq!(
+            planned_impact(&plans[0], 951).target,
+            ProjectileTarget::Cell { rx: 16, ry: 16 }
+        );
+        assert_eq!(
+            planned_impact(&plans[1], 952).target,
+            ProjectileTarget::Cell { rx: 20, ry: 20 }
+        );
 
         step_one_frame(&mut sim_par, &rules);
         step_one_frame(&mut sim_ser, &rules);
@@ -1238,7 +1038,7 @@ mod tests {
     }
 
     #[test]
-    fn phase4a_clears_prepared_area_when_earlier_detonation_spawns_vehicle_crew() {
+    fn a_second_impact_hits_the_crew_ejected_by_the_first() {
         let rules_ini = clear_ground_ini(
             "[Clear]\nBuildable=yes\nFoot=100%\nTrack=100%\n\
              [General]\n\
@@ -1282,27 +1082,6 @@ mod tests {
             (sim, veh)
         };
 
-        // Confirm shell 962 actually starts with a pre-collected PreparedArea
-        // before shell 961 spawns the crewman.
-        {
-            let (sim_check, _) = setup(&[961, 962]);
-            let dummy = effective_shared_cell_dummy(
-                sim_check.map.resolved_terrain.as_ref(),
-                &sim_check.map.shared_cell_dummy,
-            );
-            let view = make_view(&sim_check, &rules, &dummy);
-            let plans = compute_bullet_batch(&view, &[961, 962]);
-            match &plans[1] {
-                BulletPlan::PreparedTurn(prepared) => {
-                    assert!(
-                        prepared.prepared_areas()[0].is_some(),
-                        "shell 962 must pre-collect AoE before shell 961 runs"
-                    );
-                }
-                other => panic!("expected PreparedTurn for shell 962, got {other:?}"),
-            }
-        }
-
         let crew_summary = |sim: &Simulation| -> (usize, i32) {
             let hp: Vec<i32> = sim
                 .substrate
@@ -1325,12 +1104,19 @@ mod tests {
         );
 
         let (mut sim_two, veh2) = setup(&[961, 962]);
+        let dummy = effective_shared_cell_dummy(
+            sim_two.map.resolved_terrain.as_ref(),
+            &sim_two.map.shared_cell_dummy,
+        );
+        let plans = compute_bullet_batch(&make_view(&sim_two, &rules, &dummy), &[961, 962]);
+        planned_impact(&plans[0], 961);
+        planned_impact(&plans[1], 962);
         step_one_frame(&mut sim_two, &rules);
         assert!(sim_two.substrate.entities.get(veh2).is_none());
         let (_crew_two, hp_two) = crew_summary(&sim_two);
         assert!(
             hp_two < hp_one,
-            "second Phase 4a shell must invalidate its stale PreparedArea and splash newly ejected crew (hp_one={hp_one}, hp_two={hp_two})"
+            "the second impact must damage the newly ejected crew (hp_one={hp_one}, hp_two={hp_two})"
         );
     }
 
@@ -1434,7 +1220,7 @@ mod tests {
     }
 
     #[test]
-    fn phase4a_tracks_airborne_generation_and_clears_prepared_area_on_airborne_removal() {
+    fn area_queries_see_live_airborne_membership_after_removal() {
         let rules_ini = clear_ground_ini(
             "[Clear]\nBuildable=yes\nFoot=100%\nTrack=100%\n\
              [AircraftTypes]\n0=ORCA\n\
@@ -1455,26 +1241,14 @@ mod tests {
         let air = sim
             .spawn_object("ORCA", "Americans", 16, 16, 0, &rules)
             .expect("spawn aircraft");
-        let gen0 = sim.substrate.entities.airborne_generation();
-        sim.substrate.entities.set_air_membership(air, Some(0), 1);
-        let gen1 = sim.substrate.entities.airborne_generation();
-        assert!(
-            gen1 > gen0,
-            "joining airborne set must advance airborne_generation"
-        );
-
-        sim.substrate.entities.set_air_membership(air, Some(0), 1);
-        assert_eq!(
-            sim.substrate.entities.airborne_generation(),
-            gen1,
-            "unchanged airborne membership must not spuriously bump airborne_generation"
-        );
-
-        sim.substrate.entities.set_air_membership(air, None, 0);
-        let gen2 = sim.substrate.entities.airborne_generation();
-        assert!(
-            gen2 > gen1,
-            "leaving airborne set must advance airborne_generation"
-        );
+        // Impact queries read live membership, including a change made
+        // since flight was planned. Re-entry must still yield one receiver.
+        let entities = &mut sim.substrate.entities;
+        entities.set_air_membership(air, Some(0), 1);
+        assert!(entities.airborne_ids().eq([air]));
+        entities.set_air_membership(air, Some(0), 1);
+        assert!(entities.airborne_ids().eq([air]));
+        entities.set_air_membership(air, None, 0);
+        assert!(!entities.airborne_ids().any(|id| id == air));
     }
 }

@@ -1790,17 +1790,12 @@ fn entity_pairs<'a>(
             // images resident across the viewer-dependent cycle, even when
             // no real infantryman supplies that type/colour to the atlas.
             let disguise = if entity.category() == EntityCategory::Infantry {
-                entity
-                    .seldom
-                    .disguise
-                    .as_ref()
-                    .filter(|disguise| disguise.is_disguised())
-                    .and_then(|disguise| {
-                        Some((
-                            disguise.type_id()?,
-                            disguise.house().unwrap_or(entity.owner()),
-                        ))
-                    })
+                entity.active_disguise().and_then(|disguise| {
+                    Some((
+                        disguise.type_id()?,
+                        disguise.house().unwrap_or(entity.owner()),
+                    ))
+                })
             } else {
                 None
             };

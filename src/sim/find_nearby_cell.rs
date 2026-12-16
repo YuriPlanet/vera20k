@@ -46,7 +46,6 @@ use crate::sim::vision::FogState;
 use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::world::gated::DebugTools;
 use crate::sim::world::map_size_diamond;
-use crate::sim::world::mover_can_enter;
 use crate::util::lepton::BRIDGE_DECK_HEIGHT_LEVELS;
 use crate::util::native_x87::{X87Chop53, sqrt_approx_f32};
 
@@ -936,12 +935,13 @@ pub(crate) fn foot_nearby_location(
     let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain?);
     find_nearby_foot_cell(from, target, radii, |cell, direction| {
         let _ = cells.lookup(cell);
-        mover_can_enter(
+        crate::sim::world::entry_reads(
             playfield_bounds,
             object_placement_scope_depth,
             occupancy,
             raw_occupation,
-            entities, slave_managers,
+            entities,
+            slave_managers,
             interner,
             terrain_objects,
             session,
@@ -953,6 +953,9 @@ pub(crate) fn foot_nearby_location(
             terrain,
             overlays,
             ares_firestorm,
+            rules,
+        )
+        .mover_can_enter(
             id,
             cell,
             InfantryEntryArgs {
@@ -961,7 +964,6 @@ pub(crate) fn foot_nearby_location(
                 previous_cell: None,
             },
             EntryQueryMode::CheckLocomotor,
-            rules,
         )
         .is_ok_and(|code| code == 0)
     })

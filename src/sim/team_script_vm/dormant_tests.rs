@@ -75,7 +75,7 @@ fn reported(sim: &Simulation) -> bool {
 }
 
 fn roster_hash(sim: &Simulation) -> u64 {
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    let mut hasher = crate::util::state_hasher::FrameHasher::new();
     sim.team_script_vm().hash_state(0, &mut hasher);
     hasher.finish()
 }

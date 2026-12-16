@@ -474,7 +474,7 @@ fn npatch_control_ring_hidden(
         && anim.owner_entity().is_some_and(|owner| {
             frame
                 .object(owner)
-                .and_then(|entity| entity.cloak.as_ref())
+                .and_then(|entity| entity.details().cloak.as_ref())
                 .is_some_and(|cloak| cloak.state() != 0)
         })
 }
@@ -592,7 +592,8 @@ pub(crate) fn build_display_effect_instances_with_stats(
         // changes its type, and another attached effect can share its art.
         let is_parachute = anim
             .owner_entity()
-            .is_some_and(|owner| input.frame.parachute_animation(owner) == Some(stable_id));
+            .and_then(|owner| input.frame.object(owner))
+            .is_some_and(|record| record.details().parachute == Some(stable_id));
         let type_name: &str = sim.interner().resolve(anim.type_id());
         // NPatch (NPExt item 64, #2976): a control ring must not reveal a
         // cloaked victim. The ring anim itself stays; only its draw is gated,

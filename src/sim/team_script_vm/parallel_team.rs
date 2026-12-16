@@ -55,10 +55,12 @@ use crate::sim::occupancy::{OccupancyGrid, RawCellOccupationGrid};
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::team_script_vm::membership::{RecruitCandidate, entry_short};
+#[cfg(all(test, tests_sim_teams))]
+use super::team_ai::{team_own_turn, team_update_can_wait};
 use crate::sim::team_script_vm::team_ai::{
     can_wait_definition_writes, compute_team_center_readonly, guard_slower_weight,
     member_awaits_join_up, member_is_live_joined, team_member_distance, team_member_refuses_cell,
-    team_own_turn, team_recruits, team_target_coord, team_target_xy, team_update_can_wait,
+    PatrolSchedule, team_recruits, team_target_coord, team_target_xy,
 };
 use crate::sim::team_script_vm::{
     TeamMemberTypeIdentity, TeamScriptVm, TeamTarget, TeamTaskForceEntry, member_type_identity,
@@ -273,6 +275,7 @@ impl FireReads {
 /// cloned worlds start empty.
 #[derive(Debug, Default)]
 pub(crate) struct TeamPassPrep {
+    #[cfg(test)]
     pub(super) patrol_leaders: Vec<u64>,
     recruit_buckets: LookupMap<(InternedId, EntityCategory), RecruitBucket>,
     group_overrides: LookupMap<u64, i32>,
@@ -287,7 +290,10 @@ pub(crate) struct TeamPassPrep {
     fire_reads: FireReads,
     any_recruited: bool,
     valid: bool,
-    turns: TeamTurns,
+    orders: Orders,
+    /// As with the team write stamp, a change to the definitions
+    /// invalidates the initial patrol schedule.
+    definition_writes: (u64, u64),
     ops: Vec<MemberOp>,
     recruits: Vec<u64>,
     recruit_key_list: Vec<(InternedId, EntityCategory)>,
@@ -297,18 +303,6 @@ impl Clone for TeamPassPrep {
     fn clone(&self) -> Self {
         Self::default()
     }
-}
-
-/// Whether each team of the pass updates this frame: on its own turn
-/// ([`team_own_turn`]), or when its update cannot wait
-/// ([`team_update_can_wait`]), as it stood when the pass began. Neither the
-/// frame nor a house's human control changes within the pass, so an answer
-/// holds while the team's write stamp ([`super::TeamArray::write_stamp`]) and
-/// the definitions it reads ([`can_wait_definition_writes`]) are as they were.
-#[derive(Debug, Default)]
-struct TeamTurns {
-    orders: Orders,
-    definition_writes: (u64, u64),
 }
 
 struct TeamOrder {
@@ -321,32 +315,12 @@ struct TeamOrder {
 }
 
 impl TeamPassPrep {
-    pub(super) fn clear(&mut self) {
-        self.patrol_leaders.clear();
-        self.recruit_buckets.clear();
-        self.group_overrides.clear();
-        self.entity_len = 0;
-        self.owner_changes = 0;
-        self.occupancy_gen = 0;
-        self.raw_occ_writes = 0;
-        self.entity_pass = 0;
-        self.binary_frame = 0;
-        self.fire_reads = FireReads::default();
-        self.any_recruited = false;
-        self.valid = false;
-        self.turns.orders.clear();
-        self.turns.definition_writes = (0, 0);
-        self.ops.clear();
-        self.recruits.clear();
-        self.recruit_key_list.clear();
-    }
-
     /// A team that was waiting when planned needs a visit only after a
     /// write to it or to the definitions used to make that decision.
     pub(super) fn next(&self, from: usize, teams: &TeamScriptVm) -> Option<usize> {
         let check_all = crate::sim::live_read_check_enabled()
-            || self.turns.definition_writes != can_wait_definition_writes(teams);
-        self.turns.orders.next(from, |page| {
+            || self.definition_writes != can_wait_definition_writes(teams);
+        self.orders.next(from, |page| {
             if check_all { u32::MAX } else { teams.teams.woken_turns(page) }
         })
     }
@@ -354,21 +328,20 @@ impl TeamPassPrep {
     #[cfg(all(test, tests_sim_teams))]
     /// This frozen slot range survives removals and array compaction.
     pub(super) fn turn_count(&self) -> usize {
-        self.turns.orders.len()
+        self.orders.len()
     }
 
     pub(super) fn team_at(&self, at: usize) -> Option<u64> {
-        self.turns.orders.ticket(at).map(|ticket| ticket.id)
+        self.orders.ticket(at).map(|ticket| ticket.id)
     }
 
     /// Whether the team at `at` in the pass updates this frame, as it
     /// answered at the pass's start, if it is still as it was then.
     pub(super) fn turn(&self, at: usize, teams: &TeamScriptVm) -> Option<bool> {
-        let turns = &self.turns;
-        let order = turns.orders.ticket(at)?;
+        let order = self.orders.ticket(at)?;
         let unchanged = teams.teams.write_stamp_by_hint(at, order.id) == Some(order.stamp)
-            && can_wait_definition_writes(teams) == turns.definition_writes;
-        unchanged.then(|| turns.orders.runs(at))
+            && can_wait_definition_writes(teams) == self.definition_writes;
+        unchanged.then(|| self.orders.runs(at))
     }
 
     #[inline]
@@ -450,14 +423,14 @@ impl TeamPassPrep {
         binary_frame: u32,
         entities_clean: bool,
     ) -> Option<CenterPlan> {
-        let order = self.turns.orders.ticket(at)?;
-        let plan = self.turns.orders.center(at)?;
+        let order = self.orders.ticket(at)?;
+        let plan = self.orders.center(at)?;
         if (plan.steady == Steady::No && plan.orders == OrderPlan::None)
             || order.id != id
             || !self.world_unchanged(entities, occupancy, raw)
             || entities.current_pass() != self.entity_pass
             || binary_frame != self.binary_frame
-            || self.turns.definition_writes != can_wait_definition_writes(teams)
+            || self.definition_writes != can_wait_definition_writes(teams)
         {
             return None;
         }
@@ -561,11 +534,11 @@ impl TeamPassPrep {
         if is_action_10 && self.any_recruited {
             return None;
         }
-        let order = self.turns.orders.ticket(at)?;
+        let order = self.orders.ticket(at)?;
         if order.id != team_id {
             return None;
         }
-        let plan = self.turns.orders.take_center(at)?;
+        let plan = self.orders.take_center(at)?;
         if teams.teams.write_stamp_by_hint(at, team_id) != Some(order.stamp) {
             return None;
         }
@@ -652,7 +625,7 @@ pub(super) fn prepare_live_teams_into(
     reads: Option<&PatrolReads<'_>>,
     patrol_scans: &mut PatrolScans,
     prep: &mut TeamPassPrep,
-) {
+) -> PatrolSchedule {
     let teams = &view.teams.teams;
     prepare_range_into(
         view,
@@ -661,7 +634,7 @@ pub(super) fn prepare_live_teams_into(
         reads,
         patrol_scans,
         prep,
-    );
+    )
 }
 
 #[cfg(all(test, tests_sim_teams))]
@@ -701,22 +674,34 @@ fn prepare_range_into<'a>(
     reads: Option<&PatrolReads<'_>>,
     patrol_scans: &mut PatrolScans,
     prep: &mut TeamPassPrep,
-) {
-    prep.clear();
+) -> PatrolSchedule {
+    // The workers refill the page data, then the pass overwrites the
+    // dependency stamps. Only the accumulated lookups need resetting.
+    prep.recruit_buckets.clear();
+    prep.group_overrides.clear();
+    prep.recruit_key_list.clear();
     let binary_frame = view.session.binary_frame();
     let current_frame = binary_frame as i32;
-    let patrol_period = view.rules.general.patrol_scan_frames();
-    prep.turns.orders.compute_into(
+    let schedule = PatrolSchedule::new(
+        view.rules.general.patrol_scan_frames(),
+        view.scans_batched,
+        view.teams.teams.len() >= 8192
+            && view
+                .session
+                .can_stagger_orders(view.rules, view.ext_modules, view.entities.len()),
+    );
+    let patrol_period = schedule.period;
+    prep.orders.compute_into(
         count,
         reads,
         patrol_scans,
         &mut prep.ops,
         &mut prep.recruits,
+        #[cfg(test)]
         &mut prep.patrol_leaders,
         |at, page_ops| {
             let (team_id, team, stamp) = lookup(at)?;
-            let runs = team_own_turn(view.scans_batched, binary_frame, team_id)
-                || !team_update_can_wait(view.session, view.teams, view.houses, team);
+            let runs = schedule.runs(view.session, view.teams, view.houses, team, team_id);
             let patrol_due = view.scans_batched
                 && super::team_ai::patrol_leader_due(
                     team,
@@ -857,7 +842,8 @@ fn prepare_range_into<'a>(
     );
     prep.any_recruited = false;
     prep.valid = true;
-    prep.turns.definition_writes = can_wait_definition_writes(view.teams);
+    prep.definition_writes = can_wait_definition_writes(view.teams);
+    schedule
 }
 
 #[derive(Clone, Copy)]
@@ -2421,6 +2407,61 @@ mod tests {
     }
 
     #[test]
+    fn only_a_stable_patrol_can_wait_for_its_scan_or_attack_check() {
+        use super::super::{
+            TeamScriptAction,
+            actions::{patrol_scan_due, team_attack_check_due},
+        };
+        let rules = team_rules();
+        let action = TeamScriptAction {
+            action_id: 16,
+            argument: 2,
+        };
+        let (mut sim, teams, ..) = formed_teams(&rules, 0x96, 1, vec![action]);
+        let id = teams[0];
+        let schedule = PatrolSchedule::new(14, true, true);
+        assert_eq!(schedule.period, 48);
+        for period in [-1, 0, 14, 24, 40, 48, 90] {
+            assert_eq!(PatrolSchedule::new(period, false, true).period, period);
+            assert_eq!(PatrolSchedule::new(period, true, false).period, period);
+            let expected = if period > 0 { period.max(48) } else { period };
+            assert_eq!(PatrolSchedule::new(period, true, true).period, expected);
+        }
+        for frame in 1..=96 {
+            sim.session_mut_for_test().set_binary_frame_for_test(frame);
+            let runs = |s: &Simulation| {
+                let vm = s.team_script_vm().vm();
+                schedule.runs(s.session(), vm, s.houses(), vm.teams.get(&id).unwrap(), id)
+            };
+            let team = sim
+                .team_script_vm_mut()
+                .vm_mut()
+                .teams
+                .get_mut(&id)
+                .unwrap();
+            team.reforming = false;
+            team.altered = false;
+            team.focus = Some(TeamTarget::Cell { x: 24, y: 22 });
+            let scan = patrol_scan_due(schedule.period, true, frame, id) == Some(true);
+            assert_eq!(runs(&sim), scan);
+            sim.team_script_vm_mut()
+                .vm_mut()
+                .teams
+                .get_mut(&id)
+                .unwrap()
+                .focus = Some(TeamTarget::Object(2));
+            assert_eq!(runs(&sim), scan || team_attack_check_due(true, frame, id));
+            sim.team_script_vm_mut()
+                .vm_mut()
+                .teams
+                .get_mut(&id)
+                .unwrap()
+                .altered = true;
+            assert!(runs(&sim));
+        }
+    }
+
+    #[test]
     fn moving_patrol_updates_its_center_but_rechecks_changed_members_and_due_scans() {
         use crate::rules::mission_data::MissionType;
         use crate::sim::components::NavTargetRef;
@@ -3392,7 +3433,7 @@ mod tests {
         let dummy = sim.effective_shared_cell_dummy();
         let mut prep = prepare_team_pass(&sim.team_prep_view(&rules, &dummy), &teams);
         let live_at = teams.iter().position(|&id| id == live_team).unwrap();
-        assert!(prep.turns.orders.center(live_at).is_some());
+        assert!(prep.orders.center(live_at).is_some());
 
         // Running `team_recalc` on the empty team destroys it cleanly and leaves
         // `live_team`'s precomputed center valid and consumable.

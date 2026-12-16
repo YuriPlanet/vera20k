@@ -435,21 +435,13 @@ pub fn tick_foot_body_frame_counter(counter: &mut BodyFrameCounter, due: bool) {
     }
 }
 
-/// Whether [`tick_foot_body_frame_counter`] advances `entity`'s counter at
-/// `binary_frame`; otherwise it changes nothing.
-///
-/// The moving branch deliberately does not guard a zero `WalkRate`: retail
-/// feeds that raw signed value to IDIV, making zero invalid content. `IdleRate`
-/// is different — zero is its documented branch-off switch and performs no
-/// division.
-///
-/// `air_rate` is the type's Ares `AirRate` (0 in a stock game).
-pub fn foot_body_frame_due(
+/// Body and sound use the same motion sample taken after the locomotor ran.
+/// A positive height can override the ordinary rates for Ares or deployment.
+pub(crate) fn foot_body_frame_due(
     entity: &crate::sim::game_entity::GameEntity,
     status: crate::sim::entity_store::HotStatus,
-    body_facing: crate::sim::movement::FacingClass,
     has_attack_target: bool,
-    rules: crate::sim::movement::SpeedRules<'_>,
+    moving: bool,
     cadence: FootBodyCadence,
     hover_attack: bool,
     deploy_to_land: bool,
@@ -457,45 +449,13 @@ pub fn foot_body_frame_due(
     terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
     binary_frame: u32,
 ) -> bool {
-    foot_body_frame_due_cached(
-        entity,
-        status,
-        body_facing,
-        has_attack_target,
-        rules,
-        cadence,
-        hover_attack,
-        deploy_to_land,
-        air_rate,
-        terrain,
-        binary_frame,
-    )
-    .0
-}
-
-/// [`foot_body_frame_due`] also returning `is_moving_now` when evaluated so
-/// the immediately following `plan_move_sound_with_facts` never re-evaluates it.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn foot_body_frame_due_cached(
-    entity: &crate::sim::game_entity::GameEntity,
-    status: crate::sim::entity_store::HotStatus,
-    body_facing: crate::sim::movement::FacingClass,
-    has_attack_target: bool,
-    rules: crate::sim::movement::SpeedRules<'_>,
-    cadence: FootBodyCadence,
-    hover_attack: bool,
-    deploy_to_land: bool,
-    air_rate: i32,
-    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
-    binary_frame: u32,
-) -> (bool, Option<bool>) {
     if !entity.category().is_foot()
         || status.is_dying()
         || !status.is_object_alive()
         || status.in_limbo()
         || entity.is_falling_down()
     {
-        return (false, None);
+        return false;
     }
 
     if entity.locomotor.is_none()
@@ -503,61 +463,25 @@ pub(crate) fn foot_body_frame_due_cached(
         || status.is_warped_out()
         || entity.is_warping_in()
     {
-        return (false, None);
+        return false;
     }
-    // Ares 3.0 FootClass_Update_AnimRate (100493D0, hook 0x4DA8B2), past the
-    // same warp and locomotor-swap refusals: a nonzero `AirRate` alone
-    // decides an airborne (GetHeight > 0) Foot's step.
-    if air_rate != 0
-        && crate::sim::movement::air_movement::current_fly_height(
-            entity,
-            status.on_bridge(),
-            terrain,
-        ) > 0
-    {
-        return ((binary_frame as i32).wrapping_rem(air_rate) == 0, None);
+    // A zero divisor never advances a rate, including malformed WalkRate.
+    let due = |rate: i32| rate != 0 && (binary_frame as i32).wrapping_rem(rate) == 0;
+    let above_ground = || {
+        crate::sim::movement::air_movement::current_fly_height(entity, status.on_bridge(), terrain)
+            > 0
+    };
+    if air_rate != 0 && above_ground() {
+        return due(air_rate);
     }
-    // Foot4DA886..4DAA01: the same+538 feeds SHP and voxel drawing.
-    // HoverAttack is Type+390, not TurretSpins. Native deploy6E0 only
-    // excludes that hover-attack walk arm; it does not suppress IdleRate.
-    if cadence.walk_rate > 0
-        && cadence.idle_rate >= 0
-        && (binary_frame as i32) % cadence.walk_rate != 0
-        && (cadence.idle_rate == 0 || (binary_frame as i32) % cadence.idle_rate != 0)
-    {
-        // Neither cadence arm can advance the counter, so the moving and
-        // HoverAttack reads cannot change the answer.
-        return (
-            deploy_to_land
-                && crate::sim::movement::air_movement::current_fly_height(
-                    entity,
-                    status.on_bridge(),
-                    terrain,
-                ) > 0,
-            None,
-        );
-    }
-    let moving = crate::sim::movement::motion_query::is_moving_now(
-        entity,
-        body_facing,
-        rules,
-        binary_frame,
-    );
     let walking = moving
-        || (entity.category() == crate::map::entities::EntityCategory::Unit
+        || (hover_attack
             && has_attack_target
-            && hover_attack
+            && entity.category() == crate::map::entities::EntityCategory::Unit
             && !entity.is_fully_deployed());
-    let due = (walking && (binary_frame as i32) % cadence.walk_rate == 0)
-        || (cadence.idle_rate != 0 && !moving && (binary_frame as i32) % cadence.idle_rate == 0)
-        // GetHeight (vt+0x1C8) at `0x004DA9CD`.
-        || (deploy_to_land
-            && crate::sim::movement::air_movement::current_fly_height(
-                entity,
-                status.on_bridge(),
-                terrain,
-            ) > 0);
-    (due, Some(moving))
+    (walking && due(cadence.walk_rate))
+        || (!moving && due(cadence.idle_rate))
+        || (deploy_to_land && air_rate == 0 && above_ground())
 }
 
 /// The facing bucket an SHP Unit's body draws (`UnitClass::Draw_Body_And_Turret`

@@ -25,7 +25,6 @@ use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
 use crate::sim::mission::MissionType;
-use crate::sim::movement::assign_null_destination;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::movement::navcom::navigation_target_coordinate;
 use crate::sim::occupancy::OccupancyGrid;
@@ -427,16 +426,7 @@ impl Simulation {
                     None,
                     context.reborrow(),
                 );
-                crate::sim::radio::transmit_object_message_to_contact(
-                    &mut self.substrate,
-                    &self.interner,
-                    &self.house_alliances,
-                    &self.houses,
-                    &self.ares_tunnels,
-                    &self.terrain_objects,
-                    self.map.resolved_terrain.as_ref(),
-                    self.session.binary_frame(),
-                    &mut self.lifecycle_test_events,
+                self.transmit_object_message_to_contact(
                     target_id,
                     crate::sim::radio::RadioMessage::Break,
                     rules,
@@ -3853,33 +3843,7 @@ impl Simulation {
         registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
     ) -> Result<(), super::FrameAdvanceError> {
-        assign_null_destination(
-            self.playfield_bounds(),
-            self.playfield_size_height(),
-            self.object_placement_scope_depth(),
-            &mut self.substrate,
-            &mut self.interner,
-            &self.terrain_objects,
-            &self.session,
-            &self.debug_tools,
-            &mut self.scenario_rng,
-            &self.fog,
-            &self.house_alliances,
-            &mut self.lifecycle_test_events,
-            &mut self.sound_events,
-            &*self.team_script_vm,
-            &self.houses,
-            self.map.zone_grid.as_ref(),
-            &self.map.path_grid,
-            &self.map.resolved_terrain,
-            &self.map.shared_cell_dummy,
-            self.map.overlay_grid.as_ref(),
-            &self.ares_firestorm,
-            &self.ares_tunnels,
-            &self.trigger_runtime,
-            infantry_id,
-            rules,
-        );
+        self.assign_null_destination(infantry_id, rules);
         self.apply_call_follow_ups(rules, frame_effects);
         self.scatter_from_building(infantry_id, building_id, rules, registry, frame_effects)
     }

@@ -190,11 +190,9 @@ fn unit_bridge_condition(
     }
     let view = runtime.view();
     let factory = allow_factory
-        && entity.navigation.nav_com().is_some()
+        && entity.has_destination
         && entity
-            .place
-            .contact0
-            .as_ref()
+            .first_contact()
             .filter(|contact| contact.category == EntityCategory::Structure)
             .and_then(|contact| {
                 runtime
@@ -354,11 +352,7 @@ pub(super) fn unit_z_adjust_in(
     // ObjectClass cell getter 0x41BEA0 truncates signed coordinates toward zero.
     let coord = [(xy[0] / 256) as i16, (xy[1] / 256) as i16];
     let special = if entity.category() == EntityCategory::Unit {
-        let contact = entity
-            .place
-            .contact0
-            .as_ref()
-            .filter(|_| entity.tether.has_partner());
+        let contact = entity.first_contact().filter(|_| entity.tethered);
         if contact.is_some_and(|other| {
             other.category == EntityCategory::Structure && other.mission.effective().raw() == 16
         }) {
@@ -386,7 +380,7 @@ pub(super) fn unit_z_adjust_in(
     } else {
         None
     };
-    let body_facing_now = entity.body_facing_current(view.session().binary_frame());
+    let body_facing_now = entity.primary_facing;
     let context = FootDepthContext {
         cell: coord,
         on_bridge: entity.on_bridge(),
@@ -396,10 +390,7 @@ pub(super) fn unit_z_adjust_in(
         // by Walk/Hover/Fly/Jumpjet/Teleport all return zero at loco slot +0x38.
         // Tunnel overrides it with Z_Adjust 0x00729E50, which also adds how
         // far the owner's Z projects below the floor Map 0x00578080 reads.
-        locomotor_z: entity
-            .locomotor
-            .as_ref()
-            .and_then(|loco| loco.tunnel_runtime())
+        locomotor_z: entity.tunnel()
             .map_or(0, |tunnel| {
                 let floor_rows = floor_probe(terrain, xy[0], xy[1]).map_or(0, |(floor, _)| {
                     adjust_for_z_standard(floor).wrapping_sub(adjust_for_z_standard(world_z))

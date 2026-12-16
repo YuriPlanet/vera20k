@@ -147,7 +147,7 @@ impl<'a> HotMut<'a> {
 }
 
 /// Narrow non-expiry mutable view of movement-owned hot columns for pure
-/// ground movement commits (`EntityStore::with_steady_preserving_mut_hot_at_slot`).
+/// ground movement commits (`EntityStore::edit_movement`).
 ///
 /// Deliberately excludes `attack_target` and any other pointer-expiry name
 /// holder so steady-preserving movement commits cannot mutate expiry names.
@@ -189,7 +189,7 @@ impl EntityStore {
     /// loading the cold `GameEntity` record.
     #[inline]
     pub(crate) fn status_mut(&mut self, stable_id: u64) -> Option<&mut HotStatus> {
-        let slot = self.slot(stable_id)? as usize;
+        let slot = self.slot(stable_id)?;
         self.note_hand_out_without_expiry(stable_id, slot);
         self.wake_slot(slot);
         Some(self.cols.hot.status_mut(slot))
@@ -199,7 +199,7 @@ impl EntityStore {
     /// the cold `GameEntity` record.
     #[inline]
     pub(crate) fn health_mut(&mut self, stable_id: u64) -> Option<&mut Health> {
-        let slot = self.slot(stable_id)? as usize;
+        let slot = self.slot(stable_id)?;
         self.note_hand_out_without_expiry(stable_id, slot);
         self.wake_slot(slot);
         Some(self.cols.hot.health_mut(slot))
@@ -209,7 +209,7 @@ impl EntityStore {
     /// loading the cold `GameEntity` record.
     #[inline]
     pub(crate) fn mission_mut(&mut self, stable_id: u64) -> Option<&mut MissionCom> {
-        let slot = self.slot(stable_id)? as usize;
+        let slot = self.slot(stable_id)?;
         self.note_hand_out_without_expiry(stable_id, slot);
         self.wake_slot(slot);
         Some(self.cols.hot.mission_mut(slot))
@@ -222,7 +222,7 @@ impl EntityStore {
         &mut self,
         stable_id: u64,
     ) -> Option<(&mut GameEntity, &mut MissionCom)> {
-        let slot = self.slot(stable_id)? as usize;
+        let slot = self.slot(stable_id)?;
         self.note_hand_out(stable_id, slot);
         self.wake_slot(slot);
         let entity = self.cols.entities[slot].as_mut()?;
@@ -236,7 +236,7 @@ impl EntityStore {
         &mut self,
         stable_id: u64,
     ) -> Option<(&mut GameEntity, &mut Health)> {
-        let slot = self.slot(stable_id)? as usize;
+        let slot = self.slot(stable_id)?;
         self.note_hand_out(stable_id, slot);
         self.wake_slot(slot);
         let entity = self.cols.entities[slot].as_mut()?;
@@ -250,7 +250,7 @@ impl EntityStore {
         &mut self,
         stable_id: u64,
     ) -> Option<(&mut GameEntity, &mut HotStatus)> {
-        let slot = self.slot(stable_id)? as usize;
+        let slot = self.slot(stable_id)?;
         self.note_hand_out(stable_id, slot);
         self.wake_slot(slot);
         let entity = self.cols.entities[slot].as_mut()?;
@@ -265,7 +265,7 @@ impl EntityStore {
         stable_id: u64,
         admit: impl FnOnce(&GameEntity, HotStatus) -> bool,
     ) -> Option<(&mut GameEntity, &mut HotStatus)> {
-        let slot = self.slot(stable_id)? as usize;
+        let slot = self.slot(stable_id)?;
         let entity = self.cols.entities[slot].as_ref()?;
         let status = self.cols.hot.status(slot);
         if !admit(entity, status) {
@@ -281,7 +281,7 @@ impl EntityStore {
     /// view over its hot SoA columns in a single lookup.
     #[inline]
     pub(crate) fn hot_slot_mut(&mut self, stable_id: u64) -> Option<(&mut GameEntity, HotMut<'_>)> {
-        let slot = self.slot(stable_id)? as usize;
+        let slot = self.slot(stable_id)?;
         self.note_hand_out(stable_id, slot);
         self.wake_slot(slot);
         let entity = self.cols.entities[slot].as_mut()?;

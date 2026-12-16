@@ -938,6 +938,9 @@ fn retail_starting_mtnk_low_concrete_bridge_matches_native_raster() {
                 index.upsert_occupied(output.overlay_updates.clone());
             }
             if probes.is_none() {
+                // The shared fixture loads the map without the team driver.
+                // This run advances a full match through the bridge damage.
+                crate::headless_scenario::attach_sim_drivers(&mut scene.runtime.simulation);
                 index.replace_from_source(scene.map.overlays.clone());
                 probes = Some(
                     [

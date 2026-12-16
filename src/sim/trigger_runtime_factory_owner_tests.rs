@@ -358,7 +358,7 @@ fn transfer(sim: &mut Simulation, rules: &RuleSet, owner: InternedId, target: In
             "[Triggers]\nSHIFT=Americans,<none>,Shift,0,1,1,1,0\n[Tags]\nTAG=2,Shift,SHIFT\n[Events]\nSHIFT=1,27,0,7\n[Actions]\nSHIFT=1,36,0,{selector},0,0,0,0,A\n"
         ),
     );
-    let tag_type = sim.trigger_runtime.definitions.tag_type("TAG").unwrap();
+    let tag_type = sim.trigger_runtime.tag_type_for_test("TAG").unwrap();
     let tag = shared_trigger_tag(
         &sim.session,
         &mut sim.scenario_rng,
@@ -367,7 +367,7 @@ fn transfer(sim: &mut Simulation, rules: &RuleSet, owner: InternedId, target: In
     );
     let live = sim.trigger_runtime.tag(tag).unwrap().triggers[0];
     let typ = sim.trigger_runtime.trigger(live).unwrap().type_index;
-    let action = sim.trigger_runtime.definitions.trigger_types[typ].actions[0].clone();
+    let action = sim.trigger_runtime.tables().trigger_types[typ].actions[0].clone();
     assert_eq!((action.entry.kind, action.value), (36, Some(selector)));
     let context = trigger_action_context(
         &sim.interner,

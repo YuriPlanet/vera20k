@@ -774,7 +774,10 @@ impl LatencyCapture {
             .context("latency actor")?;
         let pose = crate::app::presentation::render_pose::RenderPose::read(
             entity,
-            sim.entities().body_facing(actor).unwrap_or_default(),
+            sim.entities()
+                .body_facing(actor)
+                .unwrap_or_default()
+                .current(frame),
             status.on_bridge(),
             sim.entities().ion_blast_lift_pixels(actor),
             frame,

@@ -9,6 +9,7 @@
 //! - `locomotor_can_fire` answers OK: only the Tunnel locomotor, unused in
 //!   retail, refuses.
 
+use super::combat_weapon::SelectedWeapon;
 use super::fire_error::{
     CellFacts, FireError, FireFacts, FireQuery, FireTargetKind, FirerCell, FirerClass, FirerFacts,
     FirerTypeFacts, Link, ProjectileFacts, RadioLink, SpawnCounts, TargetFacts, TargetTypeFacts,
@@ -25,14 +26,13 @@ use crate::rules::weapon_type::WeaponType;
 use crate::sim::attach_effect::weapon_attach_effects_allow;
 use crate::sim::bomb::{BombList, bomb_detachable};
 use crate::sim::capture_manager::can_capture;
-use crate::sim::entity_store::EntityStore;
+use crate::sim::entity_store::{EntityStore, HotCore};
 use crate::sim::game_entity::GameEntity;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
-use crate::sim::movement::ground_pose::{
-    object_center_xy, position_world_xy, query_object_cell,
-};
+use crate::sim::mission::MissionCom;
+use crate::sim::movement::ground_pose::{object_center_xy, position_world_xy, query_object_cell};
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::power_system::PowerStates;
@@ -69,27 +69,6 @@ pub struct FireSubject<'a> {
     pub obj: &'a ObjectType,
     pub target: Option<TargetKind>,
     pub weapon_index: i32,
-}
-
-/// Per-scanner cache of target-independent weapon slot facts (slots `0` and
-/// `1`), shared across candidates during a threat scan so `WorldQuery` avoids
-/// repeatedly resolving `weapon_at`, `weapon_projectile`, `weapon_warhead`,
-/// and rebuilding `WeaponFacts` for the same scanner.
-#[derive(Debug, Clone, Copy, Default)]
-pub(crate) struct ProbeWeaponCache {
-    slots: [Option<Option<CachedWeaponSlot>>; 2],
-    firer_wave_live: Option<bool>,
-}
-
-#[derive(Debug, Clone, Copy)]
-struct CachedWeaponSlot {
-    /// Target-independent `WeaponFacts` with `armor_rejects_fire = false`.
-    base_facts: WeaponFacts,
-    /// Pre-resolved warhead handle for direct per-candidate armor checks.
-    warhead_handle: Option<crate::rules::ruleset::WarheadHandle>,
-    damage_value: i32,
-    ammo_cost: i32,
-    has_attach_effect_gates: bool,
 }
 
 /// The firer's half of [`FireFacts`] ([`FireSubject::firer_part`]): what
@@ -162,8 +141,8 @@ impl FirerPart {
 }
 
 /// A subject's target object and its type ([`FireSubject::resolve_target`]).
-#[derive(Clone, Copy)]
-struct ResolvedTarget<'a> {
+#[derive(Clone, Copy, Default)]
+pub(super) struct ResolvedTarget<'a> {
     entity: Option<&'a GameEntity>,
     status: crate::sim::entity_store::HotStatus,
     health: super::Health,
@@ -172,208 +151,117 @@ struct ResolvedTarget<'a> {
     terrain: Option<&'a TerrainObjectState>,
 }
 
+impl<'a> ResolvedTarget<'a> {
+    pub(super) fn actor(
+        entity: &'a GameEntity,
+        core: HotCore,
+        mission: MissionCom,
+        obj: Option<&'a ObjectType>,
+    ) -> Self {
+        Self {
+            entity: Some(entity),
+            status: core.status(),
+            health: core.health(),
+            mission,
+            obj,
+            terrain: None,
+        }
+    }
+
+    pub(super) fn read(
+        target: Option<TargetKind>,
+        entities: &'a EntityStore,
+        terrain: &'a TerrainObjectStore,
+        interner: &StringInterner,
+        rules: &'a RuleSet,
+    ) -> Self {
+        let Some(TargetKind::Entity(id)) = target else {
+            return Self::default();
+        };
+        if let Some((slot, entity)) = entities.get_in_hot_slot(id) {
+            return Self::actor(
+                entity,
+                entities.core_at(slot),
+                entities.mission_at(slot),
+                interner.object_type(entity.type_ref(), rules),
+            );
+        }
+        Self {
+            terrain: terrain.objects().get(&id),
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn actor_type(&self) -> Option<(&'a GameEntity, Option<&'a ObjectType>)> {
+        Some((self.entity?, self.obj))
+    }
+
+    pub(super) fn actor_status(&self) -> Option<crate::sim::entity_store::HotStatus> {
+        self.entity.map(|_| self.status)
+    }
+
+    pub(super) fn live_coords(
+        &self,
+        target: TargetKind,
+        terrain: Option<&ResolvedTerrainGrid>,
+    ) -> Option<(
+        u16,
+        u16,
+        crate::util::fixed_math::SimFixed,
+        crate::util::fixed_math::SimFixed,
+    )> {
+        if (self.entity.is_some() && self.health.current() <= 0)
+            || self.terrain.is_some_and(|t| t.health() <= 0)
+        {
+            return None;
+        }
+        super::resolved_target_coords(target, self.entity, self.terrain, terrain)
+    }
+}
+
 impl<'a> FireSubject<'a> {
     /// GetFireError for this subject.
     pub fn fire_error(&self, check_range: bool) -> FireError {
         self.fire_error_with(&self.firer_part(), check_range)
     }
 
-    /// GetFireError when the caller already holds the firer's [`EntitySlot`],
-    /// pre-resolved entity target, and/or preselected weapon `(index, weapon,
-    /// warhead)` from `select_weapon_against`, avoiding repeat id/type lookups.
+    /// A scan can reuse its own facts. A movement turn already knows
+    /// both actors and the slot it selected. Both ask the same question.
     #[inline]
-    pub(crate) fn fire_error_with_resolved_hints(
-        &self,
-        firer_slot: Option<crate::sim::entity_store::EntitySlot>,
-        target_entity: Option<(
-            &'a GameEntity,
-            crate::sim::entity_store::HotCore,
-            crate::sim::mission::MissionCom,
-            Option<&'a ObjectType>,
-        )>,
-        preselected: Option<(i32, &'a WeaponType, Option<&'a WarheadType>)>,
-        check_range: bool,
-    ) -> FireError {
-        let resolved = target_entity.map(|(entity, core, mission, obj)| {
-            debug_assert_eq!(
-                self.target,
-                Some(TargetKind::Entity(entity.stable_id())),
-                "resolved entity target disagrees with FireSubject::target"
-            );
-            ResolvedTarget {
-                entity: Some(entity),
-                status: core.status(),
-                health: core.health(),
-                mission,
-                terrain: None,
-                obj,
-            }
-        });
-        let firer = self.firer_part_with_slot(firer_slot);
-        let mut query = WorldQuery::new_with_hints(
-            self,
-            Some(firer.firer_status),
-            Some(crate::sim::mission::MissionId::from_raw(
-                firer.firer.effective_mission,
-            )),
-            resolved,
-            preselected,
-            None,
-        );
-        let facts = self.facts(&firer, query.target);
-        super::fire_error::get_fire_error(&facts, &mut query, check_range)
-    }
-
-    /// [`Self::fire_error_with`] when the caller already resolved the entity
-    /// target reference (avoiding a hash lookup in `entities.get`) and
-    /// optionally preselected the weapon `(index, weapon, warhead)` and/or
-    /// reusable per-scanner [`ProbeWeaponCache`].
-    #[allow(clippy::too_many_arguments)]
-    #[inline]
-    pub(crate) fn fire_error_with_entity_target(
+    pub(super) fn fire_against(
         &self,
         firer: &FirerPart,
-        target_entity: &'a GameEntity,
-        target_core: crate::sim::entity_store::HotCore,
-        target_mission: crate::sim::mission::MissionCom,
-        target_obj: Option<&'a ObjectType>,
-        preselected: Option<(i32, &'a WeaponType, Option<&'a WarheadType>)>,
-        probe_weapons: Option<&mut ProbeWeaponCache>,
+        target: ResolvedTarget<'a>,
+        selected: Option<&SelectedWeapon<'a>>,
         check_range: bool,
     ) -> FireError {
-        debug_assert!(
-            !live_read_check_enabled() || *firer == self.firer_part(),
-            "the firer part of {} went stale",
-            self.firer.stable_id()
-        );
-        debug_assert_eq!(
-            self.target,
-            Some(TargetKind::Entity(target_entity.stable_id())),
-            "resolved entity target disagrees with FireSubject::target"
-        );
-        debug_assert!(
-            target_obj.map(std::ptr::from_ref)
-                == self
-                    .interner
-                    .object_type(target_entity.type_ref(), self.rules)
-                    .map(std::ptr::from_ref),
-            "resolved target ObjectType disagrees with target entity type_ref"
-        );
-        let resolved = ResolvedTarget {
-            entity: Some(target_entity),
-            status: target_core.status(),
-            health: target_core.health(),
-            mission: target_mission,
-            terrain: None,
-            obj: target_obj,
-        };
-        let mut query = WorldQuery::new_with_hints(
-            self,
-            Some(firer.firer_status),
-            Some(crate::sim::mission::MissionId::from_raw(
-                firer.firer.effective_mission,
-            )),
-            Some(resolved),
-            preselected,
-            probe_weapons,
-        );
-        let facts = self.facts(firer, query.target);
+        let mut query = WorldQuery::with_parts(self, Some(firer), target, selected);
+        let facts = self.facts(firer, target);
         super::fire_error::get_fire_error(&facts, &mut query, check_range)
     }
 
-    /// [`Self::fire_error`] with the firer's half of the facts already read
-    /// ([`Self::firer_part`]): a target scan reads it once for all its
-    /// candidates, since nothing a scan does changes the firer.
     pub(crate) fn fire_error_with(&self, firer: &FirerPart, check_range: bool) -> FireError {
-        debug_assert!(
-            !live_read_check_enabled() || *firer == self.firer_part(),
-            "the firer part of {} went stale",
-            self.firer.stable_id()
-        );
-        let mut query = WorldQuery::new_with_hints(
-            self,
-            Some(firer.firer_status),
-            Some(crate::sim::mission::MissionId::from_raw(
-                firer.firer.effective_mission,
-            )),
-            None,
-            None,
-            None,
-        );
-        let facts = self.facts(firer, query.target);
-        super::fire_error::get_fire_error(&facts, &mut query, check_range)
+        self.fire_against(firer, self.resolve_target(), None, check_range)
     }
 
-    /// `CanFireAt @ 0x006F77B0`: InRange (vt+0x3A8) with the subject's weapon.
     pub(crate) fn in_range(&self) -> bool {
         WorldQuery::new(self).in_range()
     }
 
-    /// `GetWeaponDamageValue(-1) @ 0x006F3970` through this subject's
-    /// GetWeapon, so an occupied building reads its occupant's weapon; the
-    /// firer's half of the facts read already, as for
-    /// [`Self::fire_error_with`].
     pub(crate) fn weapon_damage_value_with(&self, firer: &FirerPart) -> i32 {
-        debug_assert!(
-            !live_read_check_enabled() || *firer == self.firer_part(),
-            "the firer part of {} went stale",
-            self.firer.stable_id()
-        );
-        let mut query = WorldQuery::new_with_hints(
-            self,
-            Some(firer.firer_status),
-            Some(crate::sim::mission::MissionId::from_raw(
-                firer.firer.effective_mission,
-            )),
-            None,
-            None,
-            None,
-        );
-        let facts = self.facts(firer, query.target);
-        super::fire_error::weapon_value(&facts, &mut query)
+        let target = self.resolve_target();
+        let mut query = WorldQuery::with_parts(self, Some(firer), target, None);
+        super::fire_error::weapon_value(&self.facts(firer, target), &mut query)
     }
 
-    /// The target object and its type, resolved once per question.
     fn resolve_target(&self) -> ResolvedTarget<'a> {
-        let (entity, status, health, mission) = match self.target {
-            Some(TargetKind::Entity(id)) => match self.entities.get_in_hot_slot(id) {
-                Some((slot, entity)) => {
-                    let core = self.entities.core_at(slot);
-                    (
-                        Some(entity),
-                        core.status(),
-                        core.health(),
-                        self.entities.mission_at(slot),
-                    )
-                }
-                None => (
-                    None,
-                    crate::sim::entity_store::HotStatus::default(),
-                    super::Health::default(),
-                    crate::sim::mission::MissionCom::default(),
-                ),
-            },
-            _ => (
-                None,
-                crate::sim::entity_store::HotStatus::default(),
-                super::Health::default(),
-                crate::sim::mission::MissionCom::default(),
-            ),
-        };
-        let terrain = match self.target {
-            Some(TargetKind::Entity(id)) if entity.is_none() => {
-                self.terrain_objects.objects().get(&id)
-            }
-            _ => None,
-        };
-        ResolvedTarget {
-            entity,
-            status,
-            health,
-            mission,
-            terrain,
-            obj: entity.and_then(|target| self.interner.object_type(target.type_ref(), self.rules)),
-        }
+        ResolvedTarget::read(
+            self.target,
+            self.entities,
+            self.terrain_objects,
+            self.interner,
+            self.rules,
+        )
     }
 
     fn terrain(&self) -> Option<&ResolvedTerrainGrid> {
@@ -403,13 +291,12 @@ impl<'a> FireSubject<'a> {
         )
     }
 
-    /// Target-independent portion of [`WeaponFacts`] (with `armor_rejects_fire`
-    /// left `false`), used to populate [`ProbeWeaponCache`] once per scanner.
     #[inline]
-    fn weapon_facts_base(
+    fn weapon_facts(
         &self,
         weapon: &WeaponType,
         preselected_warhead: Option<&WarheadType>,
+        target_obj: Option<&ObjectType>,
     ) -> WeaponFacts {
         #[cfg(debug_assertions)]
         if let Some(wh) = preselected_warhead {
@@ -453,7 +340,8 @@ impl<'a> FireSubject<'a> {
                 bomb_disarm: warhead.bomb_disarm,
                 airstrike: warhead.airstrike,
                 airstrike_targets: warhead.airstrike_targets,
-                armor_rejects_fire: false,
+                armor_rejects_fire: target_obj
+                    .is_some_and(|target| !warhead.interaction(target.armor_id()).can_fire()),
             }),
             // A weapon naming no projectile section reads the reader's
             // defaults (AA=no, AG=yes), as weapon selection does; retail
@@ -473,22 +361,6 @@ impl<'a> FireSubject<'a> {
                 },
             ),
         }
-    }
-
-    #[inline]
-    fn weapon_facts(
-        &self,
-        weapon: &WeaponType,
-        preselected_warhead: Option<&WarheadType>,
-        target_obj: Option<&ObjectType>,
-    ) -> WeaponFacts {
-        let mut facts = self.weapon_facts_base(weapon, preselected_warhead);
-        if let (Some(wh_facts), Some(target_obj)) = (&mut facts.warhead, target_obj)
-            && let Some(warhead) = preselected_warhead.or_else(|| self.rules.weapon_warhead(weapon))
-        {
-            wh_facts.armor_rejects_fire = !warhead.interaction(target_obj.armor_id()).can_fire();
-        }
-        facts
     }
 
     /// The firer's half of the facts, which reads nothing of the target: the
@@ -524,60 +396,28 @@ impl<'a> FireSubject<'a> {
         let transport_type = transport
             .filter(|_| self.rules.phobos() || self.rules.ares())
             .and_then(|transport| self.interner.object_type(transport.type_ref(), self.rules));
-        // Fast path: ordinary entities carry default values in every
-        // `Box<Seldom>` fire-error field, avoiding heap-pointer dereferences.
-        let (
-            tethered,
-            radio_link,
-            enslaved,
-            weapons_disabled,
-            module_weapons_disabled,
-            live_particles,
-            ammo,
-            current_weapon,
-        ) = if firer.seldom_fire_fields_all_default() {
-            (
-                false,
-                None,
-                false,
-                false,
-                false,
-                super::rof::LiveParticles {
-                    spark: false,
-                    fire: false,
-                    railgun: false,
-                },
-                -1,
-                0,
-            )
+        let tethered = firer.is_tethered();
+        let radio_link = if tethered {
+            firer
+                .seldom
+                .radio_contacts
+                .slot(0)
+                .and_then(|id| self.entities.get(id))
         } else {
-            let tethered = firer.is_tethered();
-            let radio_link = if tethered {
-                firer
-                    .seldom
-                    .radio_contacts
-                    .slot(0)
-                    .and_then(|id| self.entities.get(id))
-            } else {
-                None
-            };
-            (
-                tethered,
-                radio_link,
-                firer.is_enslaved(),
-                self.rules.ares() && firer.ares_weapons_disabled(frame as i32),
-                firer.module_weapons_disabled() || firer.phobos_disable_weapons(),
-                firer.live_particles(),
-                firer.ammo_current(),
-                firer.current_weapon_number(),
-            )
+            None
         };
+        let enslaved = firer.is_enslaved();
+        let weapons_disabled = self.rules.ares() && firer.ares_weapons_disabled(frame as i32);
+        let module_weapons_disabled =
+            firer.module_weapons_disabled() || firer.phobos_disable_weapons();
+        let live_particles = firer.live_particles();
+        let ammo = firer.ammo_current();
+        let current_weapon = firer.current_weapon_number();
         let firer_slot = self
             .entities
             .resolve_slot(firer_slot_hint, firer.stable_id())
             .expect("firer is stored");
         let firer_core = self.entities.core_at(firer_slot);
-        let firer_aux = self.entities.aux_at(firer_slot);
         let firer_mission = self.entities.mission_at(firer_slot);
         let body_facing_now = firer_core.body_facing().current(frame);
         let firer_status = firer_core.status();
@@ -593,7 +433,6 @@ impl<'a> FireSubject<'a> {
             transporter_cloaked,
             cloak_state,
             paralyzed,
-            spawns,
             magnetron_lifted,
             locomotor_target,
             temporal_target,
@@ -639,16 +478,6 @@ impl<'a> FireSubject<'a> {
                     }),
                 firer.cloak().map_or(0, |cloak| cloak.state()),
                 firer.parasite().is_paralyzed(frame),
-                self.spawn_managers
-                    .get(firer.stable_id())
-                    .map(|manager| SpawnCounts {
-                        not_regenerating: manager.count_alive_spawns() as i32,
-                        launched_missiles: manager.count_launched_missiles(
-                            self.entities,
-                            self.rules,
-                            self.interner,
-                        ) as i32,
-                    }),
                 lift.swap_active(),
                 lift.target(),
                 temporal.has_link().then(|| temporal.warp_target()),
@@ -666,7 +495,6 @@ impl<'a> FireSubject<'a> {
                 false,
                 0,
                 false,
-                None,
                 false,
                 None,
                 None,
@@ -700,7 +528,7 @@ impl<'a> FireSubject<'a> {
             module_weapons_disabled,
             transporter_weapons_disabled,
             emp_remaining,
-            death_frame_counter: firer_aux.unit_death_counter().get(),
+            death_frame_counter: self.entities.unit_death_counter_at(firer_slot).get(),
             webbed: firer.infantry.is_some() && firer.is_webbed(frame as i32),
             on_bridge: firer_status.on_bridge(),
             // Computed lazily by `WorldQuery::bridge_parasite_z_gap` only when
@@ -722,7 +550,7 @@ impl<'a> FireSubject<'a> {
             railgun_particles_live: live_particles.railgun,
             rearming: firer_core.rearm_timer().remaining(frame as i32) != 0,
             ammo,
-            firing_frame: firer_aux.unit_firing_counter().get(),
+            firing_frame: self.entities.unit_firing_counter_at(firer_slot).get(),
             cloak_state,
             current_weapon,
             draining_me,
@@ -735,7 +563,18 @@ impl<'a> FireSubject<'a> {
             // Computed lazily by `WorldQuery::firer_owner_is_human`.
             owner_is_human: false,
             paralyzed,
-            spawns,
+            // The world owns launch slots even when the firer has no attachments.
+            spawns: self
+                .spawn_managers
+                .get(firer.stable_id())
+                .map(|manager| SpawnCounts {
+                    not_regenerating: manager.count_alive_spawns() as i32,
+                    launched_missiles: manager.count_launched_missiles(
+                        self.entities,
+                        self.rules,
+                        self.interner,
+                    ) as i32,
+                }),
             primary_facing: body_facing_now,
             secondary_facing: firer
                 .barrel_facing
@@ -945,8 +784,7 @@ impl<'a> FireSubject<'a> {
     }
 }
 
-/// A slot index, its GetWeapon and that weapon's facts, as [`WorldQuery::slot`]
-/// keeps them.
+/// The slot, its selected type and the facts for this target.
 type WeaponSlot<'a> = (i32, Option<&'a WeaponType>, Option<WeaponFacts>);
 
 /// The owners' answers, asked by [`super::fire_error::get_fire_error`].
@@ -968,17 +806,8 @@ struct WorldQuery<'s, 'a> {
     target: ResolvedTarget<'a>,
     /// The flight heights, and what InRange reads of the firer and target.
     range: in_range::RangeMemo,
-    /// Pre-selected weapon `(slot, WeaponType, Option<WarheadType>)` hint from
-    /// the caller, resolved into `WeaponFacts` lazily only when `GetFireError`
-    /// queries that slot.
-    preselected: Option<(i32, &'a WeaponType, Option<&'a WarheadType>)>,
-    /// Reusable per-scanner weapon-slot cache supplied by `greatest_threat`.
-    probe_weapons: Option<&'s mut ProbeWeaponCache>,
-    /// Per-target cached `WeaponFacts` when probing through `probe_weapons`,
-    /// avoiding a repeat warhead armor lookup on the class suffix's second
-    /// `query.weapon(facts.weapon_index)` call.
-    probe_weapon_facts: Option<(i32, Option<WeaponFacts>)>,
-    /// GetWeapon of each slot asked, with its facts ([`Self::slot`]).
+    selected: Option<&'s SelectedWeapon<'a>>,
+    /// Slots consulted by this question, including missing weapons.
     weapons: [Option<WeaponSlot<'a>>; 2],
     /// [`FireQuery::target_cell`] and [`FireQuery::firer_cell`], when kept.
     target_cell: Option<Option<CellFacts>>,
@@ -987,44 +816,50 @@ struct WorldQuery<'s, 'a> {
 
 impl<'s, 'a> WorldQuery<'s, 'a> {
     fn new(subject: &'s FireSubject<'a>) -> Self {
-        Self::new_with_hints(subject, None, None, None, None, None)
+        Self::with_parts(subject, None, subject.resolve_target(), None)
     }
 
-    fn new_with_hints(
+    fn with_parts(
         subject: &'s FireSubject<'a>,
-        firer_status: Option<crate::sim::entity_store::HotStatus>,
-        firer_effective_mission: Option<crate::sim::mission::MissionId>,
-        resolved_target: Option<ResolvedTarget<'a>>,
-        preselected: Option<(i32, &'a WeaponType, Option<&'a WarheadType>)>,
-        probe_weapons: Option<&'s mut ProbeWeaponCache>,
+        firer: Option<&FirerPart>,
+        target: ResolvedTarget<'a>,
+        selected: Option<&'s SelectedWeapon<'a>>,
     ) -> Self {
-        let target = resolved_target.unwrap_or_else(|| subject.resolve_target());
         #[cfg(debug_assertions)]
-        if let Some((index, weapon, _)) = preselected {
-            debug_assert!(
-                !live_read_check_enabled()
-                    || subject
-                        .weapon_at(index)
-                        .is_some_and(|w| std::ptr::eq(w, weapon)),
-                "preselected weapon disagrees with FireSubject::weapon_at({index})"
-            );
-        }
-        let (firer_status, firer_effective_mission) = match (firer_status, firer_effective_mission)
-        {
-            (Some(status), Some(mission)) => (status, mission),
-            (status, mission) => {
-                let slot = subject.entities.slot_of(subject.firer.stable_id());
-                (
-                    status.unwrap_or_else(|| {
-                        slot.map_or_else(Default::default, |s| subject.entities.status_at(s))
-                    }),
-                    mission.unwrap_or_else(|| {
-                        slot.map_or(crate::sim::mission::MissionId::NONE, |s| {
-                            subject.entities.mission_at(s).effective()
-                        })
-                    }),
-                )
+        if live_read_check_enabled() {
+            if let Some(firer) = firer {
+                debug_assert_eq!(*firer, subject.firer_part());
             }
+            if let Some(entity) = target.entity {
+                debug_assert_eq!(subject.target, Some(TargetKind::Entity(entity.stable_id())));
+                debug_assert_eq!(
+                    target.obj.map(std::ptr::from_ref),
+                    subject
+                        .interner
+                        .object_type(entity.type_ref(), subject.rules)
+                        .map(std::ptr::from_ref)
+                );
+            }
+            if let Some(weapon) = selected {
+                debug_assert!(
+                    subject
+                        .weapon_at(weapon.index)
+                        .is_some_and(|w| std::ptr::eq(w, weapon.weapon))
+                );
+            }
+        }
+        let (firer_status, firer_effective_mission) = if let Some(part) = firer {
+            (
+                part.firer_status,
+                crate::sim::mission::MissionId::from_raw(part.firer.effective_mission),
+            )
+        } else if let Some(slot) = subject.entities.slot_of(subject.firer.stable_id()) {
+            (
+                subject.entities.status_at(slot),
+                subject.entities.mission_at(slot).effective(),
+            )
+        } else {
+            (Default::default(), crate::sim::mission::MissionId::NONE)
         };
         Self {
             subject,
@@ -1034,88 +869,29 @@ impl<'s, 'a> WorldQuery<'s, 'a> {
             target_center_cell: None,
             target,
             range: in_range::RangeMemo::default(),
-            preselected,
-            probe_weapons,
-            probe_weapon_facts: None,
+            selected,
             weapons: [None; 2],
             target_cell: None,
             firer_cell: None,
         }
     }
 
-    /// Resolve and cache target-independent facts for slot `0` or `1` in
-    /// `probe_weapons` when a per-scanner cache is attached. Returns a borrowed
-    /// reference to avoid copying the cached slot struct on each query.
-    #[inline]
-    fn cached_probe_slot(&mut self, index: i32) -> Option<Option<&CachedWeaponSlot>> {
-        let slot_idx = usize::try_from(index).ok().filter(|&i| i < 2)?;
-        let cache = self.probe_weapons.as_deref_mut()?;
-        if cache.slots[slot_idx].is_none() {
-            let subject = self.subject;
-            let (weapon, warhead) = match self.preselected {
-                Some((hint_index, hint_weapon, hint_warhead)) if hint_index == index => {
-                    (Some(hint_weapon), hint_warhead)
-                }
-                _ => (subject.weapon_at(index), None),
-            };
-            let entry = weapon.map(|weapon| CachedWeaponSlot {
-                base_facts: subject.weapon_facts_base(weapon, warhead),
-                warhead_handle: subject.rules.weapon_warhead_handle(weapon),
-                damage_value: weapon.damage.wrapping_add(weapon.ambient_damage),
-                ammo_cost: weapon.ammo_cost(),
-                has_attach_effect_gates: weapon.has_attach_effect_gates(),
-            });
-            cache.slots[slot_idx] = Some(entry);
-        }
-        Some(cache.slots[slot_idx].as_ref().unwrap().as_ref())
-    }
-
-    /// GetWeapon of `index` ([`FireSubject::weapon_at`]) and its facts
-    /// against the target, read once per question.
-    #[inline]
-    fn slot(&mut self, index: i32) -> (Option<&'a WeaponType>, Option<WeaponFacts>) {
-        if let Some((slot, weapon, facts)) = self.weapons[0]
-            && slot == index
-        {
-            return (weapon, facts);
-        }
-        if let Some((slot, weapon, facts)) = self.weapons[1]
-            && slot == index
-        {
-            return (weapon, facts);
-        }
-        let subject = self.subject;
-        let (weapon, warhead) = match self.preselected {
-            Some((hint_index, hint_weapon, hint_warhead)) if hint_index == index => {
-                (Some(hint_weapon), hint_warhead)
-            }
-            _ => (subject.weapon_at(index), None),
-        };
-        let facts = weapon.map(|weapon| subject.weapon_facts(weapon, warhead, self.target.obj));
-        if self.weapons[0].is_none() {
-            self.weapons[0] = Some((index, weapon, facts));
-        } else if self.weapons[1].is_none() {
-            self.weapons[1] = Some((index, weapon, facts));
-        }
-        (weapon, facts)
+    fn selected_at(&self, index: i32) -> Option<&'s SelectedWeapon<'a>> {
+        self.selected.filter(|s| s.index == index)
     }
 
     #[inline]
-    fn slot_weapon_only(&mut self, index: i32) -> Option<&'a WeaponType> {
-        if let Some((hint_index, hint_weapon, _)) = self.preselected
-            && hint_index == index
-        {
-            return Some(hint_weapon);
+    fn slot_weapon_only(&self, index: i32) -> Option<&'a WeaponType> {
+        if let Some(s) = self.selected_at(index) {
+            return Some(s.weapon);
         }
-        if let Some((slot, weapon, _)) = self.weapons[0]
-            && slot == index
+        if let Some((_, weapon, _)) = self
+            .weapons
+            .iter()
+            .flatten()
+            .find(|(slot, _, _)| *slot == index)
         {
-            return weapon;
-        }
-        if let Some((slot, weapon, _)) = self.weapons[1]
-            && slot == index
-        {
-            return weapon;
+            return *weapon;
         }
         self.subject.weapon_at(index)
     }
@@ -1173,53 +949,29 @@ impl FireQuery for WorldQuery<'_, '_> {
 
     #[inline]
     fn weapon_ammo_cost(&mut self, index: i32) -> i32 {
-        if let Some(entry) = self.cached_probe_slot(index) {
-            return entry.map_or(1, |cached| cached.ammo_cost);
-        }
         self.slot_weapon_only(index)
             .map_or(1, WeaponType::ammo_cost)
     }
 
     #[inline]
     fn weapon(&mut self, index: i32) -> Option<WeaponFacts> {
-        if let Some((cached_index, cached_facts)) = self.probe_weapon_facts
-            && cached_index == index
+        if let Some((_, _, facts)) = self
+            .weapons
+            .iter()
+            .flatten()
+            .find(|(slot, _, _)| *slot == index)
         {
-            return cached_facts;
+            return *facts;
         }
-        if let Some(entry) = self.cached_probe_slot(index) {
-            let Some(cached) = entry else {
-                self.probe_weapon_facts = Some((index, None));
-                return None;
-            };
-            let mut facts = cached.base_facts;
-            let warhead_handle = cached.warhead_handle;
-            if let (Some(wh_facts), Some(target_obj)) = (&mut facts.warhead, self.target.obj) {
-                let warhead = match warhead_handle {
-                    Some(handle) => Some(self.subject.rules.warhead_by_handle(handle)),
-                    None => match self.preselected {
-                        Some((hi, _, Some(wh))) if hi == index => Some(wh),
-                        _ => self
-                            .slot_weapon_only(index)
-                            .and_then(|w| self.subject.rules.weapon_warhead(w)),
-                    },
-                };
-                wh_facts.armor_rejects_fire =
-                    warhead.is_some_and(|w| !w.interaction(target_obj.armor_id()).can_fire());
-            }
-            debug_assert!(
-                !live_read_check_enabled()
-                    || Some(facts)
-                        == self
-                            .subject
-                            .weapon_at(index)
-                            .map(|w| self.subject.weapon_facts(w, None, self.target.obj)),
-                "ProbeWeaponCache disagreed with live weapon_facts for slot {index}"
-            );
-            self.probe_weapon_facts = Some((index, Some(facts)));
-            return Some(facts);
+        let (weapon, warhead) = match self.selected_at(index) {
+            Some(s) => (Some(s.weapon), Some(s.warhead)),
+            None => (self.subject.weapon_at(index), None),
+        };
+        let facts = weapon.map(|w| self.subject.weapon_facts(w, warhead, self.target.obj));
+        if let Some(spot) = self.weapons.iter_mut().find(|f| f.is_none()) {
+            *spot = Some((index, weapon, facts));
         }
-        self.slot(index).1
+        facts
     }
 
     /// Phobos `TechnoClass_CanFire` (`0x6FC339`): the cell arm gates the firer
@@ -1227,11 +979,6 @@ impl FireQuery for WorldQuery<'_, '_> {
     /// (or, with the same key, the firer's) effects.
     #[inline]
     fn attach_effect_gate(&mut self, weapon_index: i32) -> bool {
-        if let Some(entry) = self.cached_probe_slot(weapon_index)
-            && entry.is_none_or(|cached| !cached.has_attach_effect_gates)
-        {
-            return true;
-        }
         let Some(weapon) = self.slot_weapon_only(weapon_index) else {
             return true;
         };
@@ -1814,16 +1561,6 @@ impl FireQuery for WorldQuery<'_, '_> {
 
     #[inline]
     fn firer_wave_live(&mut self, _fallback: bool) -> bool {
-        if let Some(cache) = self.probe_weapons.as_deref_mut() {
-            return *cache.firer_wave_live.get_or_insert_with(|| {
-                !self.subject.active_wave_links.is_empty()
-                    && self
-                        .subject
-                        .active_wave_links
-                        .wave_of(self.subject.firer.stable_id())
-                        .is_some()
-            });
-        }
         !self.subject.active_wave_links.is_empty()
             && self
                 .subject
@@ -1870,9 +1607,6 @@ impl FireQuery for WorldQuery<'_, '_> {
 
     #[inline]
     fn weapon_damage(&mut self, index: i32) -> Option<i32> {
-        if let Some(entry) = self.cached_probe_slot(index) {
-            return entry.map(|cached| cached.damage_value);
-        }
         self.slot_weapon_only(index)
             .map(|weapon| weapon.damage.wrapping_add(weapon.ambient_damage))
     }
@@ -2076,7 +1810,7 @@ mod terrain_target_tests {
             Some(&world.house_alliances),
         )
         .expect("a live Terrain Object is a selection target");
-        assert_eq!(weapon.unwrap().weapon_id, "105mm");
+        assert_eq!(weapon.as_ref().unwrap().weapon_id, "105mm");
         let subject = FireSubject {
             occupancy: &world.substrate.occupancy,
             entities: &world.substrate.entities,
@@ -2115,7 +1849,17 @@ mod terrain_target_tests {
             subject.in_range(),
             "the original Object coordinate reaches the shared cannon range gate"
         );
-        assert_ne!(subject.fire_error(false), FireError::Illegal);
+        let tree = subject.resolve_target();
+        assert_eq!(
+            tree.live_coords(target, subject.terrain),
+            WorldQuery::new(&subject).target_point()
+        );
+        let firer = subject.firer_part_with_slot(subject.entities.slot_of(firer_id));
+        for range in [true, false] {
+            let code = subject.fire_against(&firer, tree, weapon.as_ref(), range);
+            assert_eq!(code, subject.fire_error(range));
+            assert_ne!(code, FireError::Illegal);
+        }
         assert_eq!(
             crate::sim::world::rng_state(&world.scenario_rng, &world.main_rng, &world.mapgen_rng),
             before_rng

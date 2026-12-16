@@ -490,35 +490,20 @@ pub(crate) fn spatial_threat_at_per_cell(
     houses: &mut Houses,
     resolved_terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
     id: u64,
+    step: crate::sim::cell_neighbors::CellStep,
     rules: &RuleSet,
 ) {
-    let Some(actor) = substrate.entities.get(id) else {
-        return;
-    };
-    if actor.category() == EntityCategory::Structure {
-        return;
-    }
-    let old = actor.navigation.neighbor_state().cell();
-    if old == (0, 0) {
-        return;
-    }
-    let current = (actor.position.rx() as i16, actor.position.ry() as i16);
     let ares = rules.ares_form();
-    if HouseSpatialThreat::caller_index(
-        cell_grid(playfield_bounds, playfield_size_height, resolved_terrain),
-        old,
-        ares,
-    ) == HouseSpatialThreat::caller_index(
-        cell_grid(playfield_bounds, playfield_size_height, resolved_terrain),
-        current,
-        ares,
-    ) {
+    let grid = cell_grid(playfield_bounds, playfield_size_height, resolved_terrain);
+    if HouseSpatialThreat::caller_index(grid, step.from, ares)
+        == HouseSpatialThreat::caller_index(grid, step.to, ares)
+    {
         return;
     }
     let Some(terrain) = resolved_terrain else {
         return;
     };
-    let old = terrain.native_cell_coord(terrain.native_cell_identity(old));
+    let old = terrain.native_cell_coord(terrain.native_cell_identity(step.from));
     Simulation::remove_spatial_threat_at(
         interner,
         alliances,
@@ -528,19 +513,16 @@ pub(crate) fn spatial_threat_at_per_cell(
         old,
         ares,
     );
-    if let Some(current) =
-        spatial_threat_current_cell(&substrate.entities, resolved_terrain, id, None)
-    {
-        add_spatial_threat_at(
-            &mut substrate.entities,
-            interner,
-            alliances,
-            houses,
-            id,
-            current,
-            rules,
-        );
-    }
+    let current = terrain.native_cell_coord(terrain.native_cell_identity(step.to));
+    add_spatial_threat_at(
+        &mut substrate.entities,
+        interner,
+        alliances,
+        houses,
+        id,
+        current,
+        rules,
+    );
 }
 
 ///70F6E0 refresh: garrison append52298D and ejection4581D6/458732 own

@@ -215,7 +215,7 @@ fn tube_hierarchy_generated_records_connect_full_and_local_precheck() {
         Some(MovementZone::Normal),
         Some(&terrain),
         None,
-        Some(&counts),
+        Some(counts.view(None)),
         true,
         None,
     )

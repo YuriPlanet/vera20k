@@ -215,7 +215,7 @@ pub fn search_steps() -> u64 {
 }
 
 /// The expansions between two asks of [`SearchFootEntry::keeps_searching`].
-const PROGRESS_STRIDE: u32 = 1024;
+const PROGRESS_STRIDE: u32 = 128;
 
 /// The expansions a search may make. `AStar_main_loop` takes its limit as an
 /// argument and resolves a negative one to `0xFFF7` (`0x00429D51..0x00429D59`);
@@ -329,11 +329,7 @@ impl BlockerNeighborCounts {
         }
     }
 
-    pub fn from_retained_wall_plane(
-        width: u16,
-        height: u16,
-        counts: &crate::util::synced::ChunkedVec<u8>,
-    ) -> Self {
+    pub fn from_retained_wall_plane(width: u16, height: u16, counts: &[u8]) -> Self {
         assert_eq!(
             counts.len(),
             usize::from(width) * usize::from(height),
@@ -351,22 +347,14 @@ impl BlockerNeighborCounts {
         self.counts[index] = self.counts[index].wrapping_add(delta);
     }
 
-    /// Bring the retained wall/Foot part of these counts from `kept` to
-    /// `now`, cell by cell, and make `kept` a copy of `now`. The counts wrap,
-    /// so this is every delta between them applied at once.
-    pub fn apply_retained_difference(
-        &mut self,
-        kept: &mut [u8],
-        now: &crate::util::synced::ChunkedVec<u8>,
-    ) {
-        assert_eq!(
-            (kept.len(), now.len()),
-            (self.counts.len(), self.counts.len()),
-            "retained wall-neighbor plane must match pathfinding dimensions"
-        );
-        for ((count, kept), &now) in self.counts.iter_mut().zip(kept.iter_mut()).zip(now.iter()) {
-            *count = count.wrapping_add(now.wrapping_sub(*kept));
-            *kept = now;
+    /// Movement and walls have their own counters in the overlay grid.
+    /// Terrain and foundations remain here. Read the two bytes together only where
+    /// the search tries to leave its zone corridor.
+    pub fn view<'a>(&'a self, retained: Option<&'a [u8]>) -> BlockerView<'a> {
+        assert!(retained.is_none_or(|plane| plane.len() == self.counts.len()));
+        BlockerView {
+            fixed: self,
+            retained: retained.unwrap_or_default(),
         }
     }
 
@@ -470,30 +458,53 @@ impl BlockerNeighborCounts {
     fn dimensions(&self) -> (u16, u16) {
         (self.width, self.height)
     }
+}
+
+/// A frozen search sees the retained counters in place. Counts wrap at
+/// 256, so a nonzero byte in either plane alone is not sufficient.
+#[derive(Clone, Copy, Debug)]
+pub struct BlockerView<'a> {
+    fixed: &'a BlockerNeighborCounts,
+    retained: &'a [u8],
+}
+
+impl BlockerView<'_> {
+    #[inline]
+    fn at_index(self, index: usize) -> u8 {
+        self.fixed.counts[index].wrapping_add(self.retained.get(index).copied().unwrap_or(0))
+    }
 
     #[inline]
-    fn counts_slice(&self) -> &[u8] {
-        &self.counts
+    pub fn count_at(self, x: u16, y: u16) -> u8 {
+        let (w, h) = self.fixed.dimensions();
+        if x >= w || y >= h {
+            return 0;
+        }
+        self.at_index(usize::from(y) * usize::from(w) + usize::from(x))
+    }
+
+    /// Independent copy for checks against a full rebuild.
+    pub fn snapshot(self) -> BlockerNeighborCounts {
+        let mut out = self.fixed.clone();
+        for (total, &extra) in out.counts.iter_mut().zip(self.retained) {
+            *total = total.wrapping_add(extra);
+        }
+        out
     }
 }
 
-/// A* expansion gate produced by `Zone_precheck`, with the precheck's
-/// level-0 route the search's [`RouteProgress`] follows.
+/// The chosen zone corridor and the graph that gives each cell its zone.
 #[derive(Debug, Clone, Copy)]
 pub struct HierarchyGate<'a> {
-    pub level0_zones: &'a ZoneLevelGraph,
-    pub marked_level0: &'a MarkedZones,
-    pub blocker_neighbor_counts: &'a BlockerNeighborCounts,
-    /// The precheck's level-0 route, start zone first (`PathfinderClass+0xBC`).
-    pub level0_route: &'a [ZoneId],
+    pub route_zones: &'a ZoneLevelGraph,
+    pub marked_zones: &'a MarkedZones,
+    pub blocker_neighbor_counts: BlockerView<'a>,
+    /// The start zone comes first.
+    pub zone_route: &'a [ZoneId],
 }
 
-/// How far a corridor search got along its level-0 route:
-/// `PathfinderClass+0x6C`, the index of the furthest route zone reached in
-/// route order, and `+0x70`, the first cell given a node there.
-/// `AStar_main_loop` starts them at 0 and the start cell
-/// (`0x00429BCD..0x00429BDA`); `UpdateHierarchicalEdges` (`0x0042CCD0`)
-/// floods from the cell after a failed search.
+/// Furthest zone reached in route order and the first cell visited in it.
+/// A failed strict search starts its retry flood there.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RouteProgress {
     pub index: usize,
@@ -503,23 +514,23 @@ pub struct RouteProgress {
 impl<'a> HierarchyGate<'a> {
     #[inline]
     fn allows(&self, x: u16, y: u16) -> bool {
-        let zone = self.level0_zones.zone_at(x, y);
-        self.marked_level0.contains(&zone) || self.blocker_neighbor_counts.count_at(x, y) != 0
+        let zone = self.route_zones.zone_at(x, y);
+        self.marked_zones.contains(&zone) || self.blocker_neighbor_counts.count_at(x, y) != 0
     }
 
     #[inline]
     fn flat_zones_for(&self, width: u16, height: u16) -> Option<&'a [ZoneId]> {
-        (self.level0_zones.width() == width
-            && self.level0_zones.height() == height
-            && self.level0_zones.cell_zone_ids().len() == usize::from(width) * usize::from(height))
-        .then(|| self.level0_zones.cell_zone_ids())
+        (self.route_zones.width() == width
+            && self.route_zones.height() == height
+            && self.route_zones.cell_zone_ids().len() == usize::from(width) * usize::from(height))
+        .then(|| self.route_zones.cell_zone_ids())
     }
 
     #[inline]
-    fn flat_planes_for(&self, width: u16, height: u16) -> Option<(&'a [ZoneId], &'a [u8])> {
+    fn flat_planes_for(&self, width: u16, height: u16) -> Option<(&'a [ZoneId], BlockerView<'a>)> {
         let zones = self.flat_zones_for(width, height)?;
-        (self.blocker_neighbor_counts.dimensions() == (width, height))
-            .then_some((zones, self.blocker_neighbor_counts.counts_slice()))
+        (self.blocker_neighbor_counts.fixed.dimensions() == (width, height))
+            .then_some((zones, self.blocker_neighbor_counts))
     }
 
     /// A node created at `cell` in the route's next zone moves the progress
@@ -536,8 +547,8 @@ impl<'a> HierarchyGate<'a> {
     /// unsigned too, and retail maps stay far below that many zones.
     #[inline]
     fn advance(&self, progress: &mut RouteProgress, cell: (u16, u16)) {
-        let next = self.level0_route.get(progress.index + 1);
-        if next == Some(&self.level0_zones.zone_at(cell.0, cell.1)) {
+        let next = self.zone_route.get(progress.index + 1);
+        if next == Some(&self.route_zones.zone_at(cell.0, cell.1)) {
             *progress = RouteProgress {
                 index: progress.index + 1,
                 cell,
@@ -1879,7 +1890,7 @@ fn astar_search_in_workspace<E: SearchFootEntry + ?Sized, const WIDEN: bool, con
                 && !neighbor_use_bridge
                 && !match flat_gate_planes {
                     Some((zones, blockers)) => {
-                        gate.marked_level0.contains(&zones[n_idx]) || blockers[n_idx] != 0
+                        gate.marked_zones.contains(&zones[n_idx]) || blockers.at_index(n_idx) != 0
                     }
                     None => gate.allows(nx, ny),
                 }

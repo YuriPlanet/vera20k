@@ -12,11 +12,12 @@
 //! passes an effect off the view by before asking its store.
 
 use crate::app::presentation::frame::{ObjectRecord, PresentationFrame};
+use crate::app::presentation::instances::PassByWindow;
 use crate::app::presentation::instances::{AnimDrawPoint, anim_screen_point};
 use crate::map::entities::EntityCategory;
 use crate::sim::particles::DisplayParticlePlace;
 use crate::sim::world::Simulation;
-use crate::sim::world::display_layers::DisplayLayer;
+use crate::sim::world::display_layers::{DisplayLayer, DrawSlot};
 use crate::util::lookup_hash::LookupMap;
 
 pub(crate) use crate::app::types::ScreenSpan;
@@ -57,11 +58,35 @@ pub(crate) struct ObjectMember {
 pub(crate) enum ObjectKind {
     /// An object with a record: its slot in the frame
     /// ([`PresentationFrame::record_at`]) and its span.
-    Record { slot: usize, span: ScreenSpan },
+    Record { slot: u32, span: ScreenSpan },
     /// A Bullet.
     Bullet,
     /// A piece of debris (a VoxelAnim).
     Debris,
+}
+
+/// A worker keeps its own part of the sorted display list. Nearby
+/// Ground members usually occupy a narrow band. Include every shadow
+/// and lift in the band, even if the body lies outside the view.
+#[derive(Clone, Debug)]
+struct ObjectRun {
+    members: Vec<ObjectMember>,
+    top: f32,
+    bottom: f32,
+}
+
+impl ObjectRun {
+    fn push(&mut self, member: ObjectMember) {
+        if let ObjectKind::Record { span, .. } = member.kind {
+            self.top = self.top.min(span.top);
+            self.bottom = self.bottom.max(span.bottom);
+        } else {
+            // Bullets and debris use their own projection checks.
+            self.top = f32::NEG_INFINITY;
+            self.bottom = f32::INFINITY;
+        }
+        self.members.push(member);
+    }
 }
 
 /// A Display member the effects loop draws.
@@ -105,8 +130,7 @@ fn screen_point(x: i32, y: i32, z: i32) -> [f32; 2] {
 /// draws them. Terrain objects, which neither loop draws, are left out.
 #[derive(Clone, Debug, Default)]
 pub struct DisplayMembers {
-    objects: Vec<ObjectMember>,
-    pick_spans: Vec<(u64, ScreenSpan)>,
+    objects: Vec<ObjectRun>,
     effects: Vec<EffectMember>,
     /// Where each Display particle is kept, for a reader that asks by id.
     particles: LookupMap<u64, DisplayParticlePlace>,
@@ -116,27 +140,19 @@ impl DisplayMembers {
     /// `sim`'s Display members, filed. `sim` is the world `frame` was
     /// captured from. The worker pool files them a run at a time, and the
     /// runs join in order, so each loop's members keep Tactical's order.
-    /// They are filed while no tick is out (the host files them before one
-    /// leaves), so the pool is idle and the caller only waits: the main
-    /// thread's time is the frame's.
+    /// The caller also files a share before lending the tick.
     pub(crate) fn of(frame: &PresentationFrame, sim: &Simulation) -> Self {
-        let mut members = None;
-        crate::sim::parallel::alongside(|| members = Some(Self::filed(frame, sim)), || {});
-        members.expect("filed on the pool")
-    }
-
-    fn filed(frame: &PresentationFrame, sim: &Simulation) -> Self {
         let systems = sim.particle_systems();
         let particles: LookupMap<_, _> = systems
             .display_particle_places()
             .chain(systems.presented_particle_places())
             .collect();
-        let runs: Vec<_> = frame.display_order().ordered().chunks(FILED_RUN).collect();
+        let runs: Vec<_> = frame.display_order().slots().chunks(FILED_RUN).collect();
         let filed = crate::sim::parallel::map(&runs, |run| file_run(frame, sim, &particles, run));
-        let mut objects = Vec::with_capacity(filed.iter().map(|(objects, _)| objects.len()).sum());
+        let mut objects = Vec::with_capacity(filed.len());
         let mut effects = Vec::with_capacity(filed.iter().map(|(_, effects)| effects.len()).sum());
         for (run_objects, run_effects) in filed {
-            objects.extend(run_objects);
+            objects.push(run_objects);
             effects.extend(run_effects);
         }
         // The presentation anims hold no Display slot; they follow every
@@ -169,30 +185,34 @@ impl DisplayMembers {
                 });
             }
         }
-        let pick_spans = objects
-            .iter()
-            .filter_map(|member| match member.kind {
-                ObjectKind::Record { span, .. } => Some((member.id, span)),
-                ObjectKind::Bullet | ObjectKind::Debris => None,
-            })
-            .collect();
         Self {
             objects,
-            pick_spans,
             effects,
             particles,
         }
     }
 
-    /// The units, buildings, infantry, aircraft, Bullets and debris.
-    pub(crate) fn objects(&self) -> &[ObjectMember] {
-        &self.objects
+    /// Visit runs in the original order, including every layer for picking.
+    pub(crate) fn objects(
+        &self,
+        window: Option<PassByWindow>,
+    ) -> impl Iterator<Item = &ObjectMember> {
+        self.objects.iter().filter(move |run| {
+            let reaches = window.is_none_or(|view| view.reaches_band(run.top, run.bottom));
+            debug_assert!(reaches || run.members.iter().all(|member| {
+                matches!(member.kind, ObjectKind::Record {span,..} if !window.unwrap().reaches(span))
+            }));
+            reaches
+        }).flat_map(|run| &run.members)
     }
 
     /// Record ids and screen spans in Display encounter order, for `entity_pick`
     /// pre-filtering without naming `PresentationFrame` or `DisplayMembers`.
-    pub fn pick_spans(&self) -> &[(u64, ScreenSpan)] {
-        &self.pick_spans
+    pub fn pick_spans(&self) -> impl Iterator<Item = (&u64, ScreenSpan)> {
+        self.objects(None).filter_map(|member| match member.kind {
+            ObjectKind::Record { span, .. } => Some((&member.id, span)),
+            ObjectKind::Bullet | ObjectKind::Debris => None,
+        })
     }
 
     /// The Anims, spotlights, particle systems and particles.
@@ -214,17 +234,22 @@ fn file_run(
     frame: &PresentationFrame,
     sim: &Simulation,
     particles: &LookupMap<u64, DisplayParticlePlace>,
-    run: &[(DisplayLayer, u64)],
-) -> (Vec<ObjectMember>, Vec<EffectMember>) {
-    let mut objects = Vec::new();
+    run: &[DrawSlot],
+) -> (ObjectRun, Vec<EffectMember>) {
+    let mut objects = ObjectRun {
+        members: Vec::with_capacity(run.len()),
+        top: f32::INFINITY,
+        bottom: f32::NEG_INFINITY,
+    };
     let mut effects = Vec::new();
     // Every object store shares one id namespace
     // (`Simulation::allocate_stable_id`), so an id has one store and the
     // order of these tests picks no winner: records, Anims and Terrain
     // objects, the many, are asked first.
-    for &(layer, id) in run {
+    for (layer, id) in run.iter().filter_map(DrawSlot::member) {
         let object = |kind| ObjectMember { layer, id, kind };
         let kind = if let Some((slot, span)) = frame.slot_and_span(id) {
+            let slot = u32::try_from(slot).expect("a record slot fits the frame index");
             objects.push(object(ObjectKind::Record { slot, span }));
             continue;
         } else if let Some(anim) = sim.anim(id) {

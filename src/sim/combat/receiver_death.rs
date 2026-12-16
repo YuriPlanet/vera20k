@@ -8,7 +8,6 @@ use crate::sim::ares_rubble::ares_destroy_into_rubble;
 use crate::sim::ares_tiberium::ares_spill_tiberium;
 use crate::sim::ares_tiberium::ares_tiberium_remains;
 use crate::sim::combat::unit_damage_response::drop_unit_cargo_crate;
-use crate::sim::movement::foot_mark::foot_mark_remove;
 use crate::sim::world::begin_ship_sinking;
 
 pub(crate) fn handle_death(
@@ -684,20 +683,7 @@ fn finish_concrete_death(
             .object_type(type_id, rules)
             .is_some_and(|object| object.crashable);
     if category == EntityCategory::Unit && callbacks_enabled(&world.receiver_fixture) {
-        foot_mark_remove(
-            world.playfield_bounds(),
-            &mut world.substrate,
-            &world.interner,
-            &mut world.lifecycle_test_events,
-            &mut world.map.zone_grid,
-            &mut world.map.path_grid,
-            &world.map.structure_navigation_cells,
-            &mut world.map.resolved_terrain,
-            &mut world.map.overlay_grid,
-            dead_id,
-            rules,
-            overlay_registry,
-        );
+        world.foot_mark_remove(dead_id, rules, overlay_registry);
         let dying = crate::sim::crew_survival::DyingTransport {
             attacker: killing_attacker(&world.substrate.entities, damage_events, dead_id),
             ignore_defenses,
@@ -842,7 +828,6 @@ fn finish_concrete_death(
             ) {
                 anim.switch_to(sequence.animation());
             }
-            world.substrate.entities.note_death_begin();
         }
         // VERA-only death sequence: native's UnInit would Limbo the object
         // here, whose ReReveal (`0x006F6B16`) takes its sight off the maps.

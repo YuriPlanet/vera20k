@@ -23,7 +23,6 @@ const POOL_ENTRIES: &[&str] = &[
     "par_select",
     "par_map",
     "par_filter_map",
-    "par_filter_map_of_owners",
     "rayon",
     "thread",
 ];
@@ -46,14 +45,14 @@ fn pool_entry_count(code: &str) -> usize {
 const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
     (
         "app/presentation/display_members.rs",
-        2,
+        1,
         "never stamps the Dummy: each run's Display members are filed from the \
          frame's records and stored coordinates, an anim's owner through \
          `object_get_coords`, which reads cells by index",
     ),
     (
         "app/presentation/frame.rs",
-        5,
+        4,
         "the object records read through the capture's isolated query \
          (`Capture::cells`); the planning graph and psychic warnings look up \
          inside `detached`; the Display order and anim coordinates read stored \
@@ -121,25 +120,16 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
     ),
     (
         "sim/entity_store.rs",
-        11,
-        "defines `par_select`, `par_map`, `par_filter_map` and \
-         `par_filter_map_of_owners`, whose closures are their callers' (pinned \
-         here), plus `apply_parallel_clocks` (disjoint slot chunks of `sleep` \
-         and `aux` only) and `commit_slot_buckets` (disjoint slot chunks of the \
-         dense columns and records, written only through `SlotCommit`, with no \
-         cell lookup); its own debug check reads held Anims only",
+        7,
+        "Defines `par_select`, `par_map` and `par_filter_map` for their callers. \
+         The paired picture columns read the same components in app/presentation/frame.rs. \
+         Its own debug check reads held Anims only.",
     ),
     (
         "sim/entity_store/ground_motion.rs",
         1,
         "Only disjoint entity rows, their local motion and precomputed updates are \
          accessed. There is no map input.",
-    ),
-    (
-        "sim/entity_store/views.rs",
-        2,
-        "defines `PresentationColumns::par_map`, whose closure is its caller's \
-         (pinned in app/presentation/frame.rs)",
     ),
     (
         "sim/house_threat.rs",
@@ -167,13 +157,18 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
     ),
     (
         "sim/movement/path_batch.rs",
-        2,
-        "Map synchronization uses indexed cell facts. Each batched search is detached. \
-         Concurrent actor work is covered by world/actor_pass.rs.",
+        1,
+        "Each batched search is detached. Concurrent actor work is covered by world/actor_pass.rs.",
+    ),
+    (
+        "sim/movement/path_schedule.rs",
+        1,
+        "The worker selects route requests from ordered registrations and cursors alone. \
+         Map synchronization stays on the caller.",
     ),
     (
         "sim/parallel.rs",
-        17,
+        14,
         "the pool builder configures worker stacks and names; tasks run at their pinned callers",
     ),
     (
@@ -232,17 +227,9 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
     ),
     (
         "sim/team_script_vm/parallel_team/pages.rs",
-        2,
-        "Team center reads run inside independent detached scopes on the page workers, \
-         and the due patrol leaders' target scans inside their own on a work list of \
-         their own. Stamped answers fall back to ordered processing.",
-    ),
-    (
-        "sim/commander_bridge.rs",
-        2,
-        "never looks a cell up: a VERA commander's witness walk and the sight \
-         index a pass's deaths share read each object's owner, life, limbo, \
-         its type's Sight and its position",
+        1,
+        "Team centers and patrol scans run in separate detached scopes on the same \
+         worker. A stamped answer falls back to the ordered turn.",
     ),
     (
         "sim/vera_commander/mod.rs",
@@ -252,10 +239,21 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
          `&Simulation` and commits results serially in house order",
     ),
     (
+        "sim/vera_commander/view.rs",
+        1,
+        "Each worker detaches the terrain dummy while reading its part of the survey. \
+         Reports and force totals are published in stable slot order.",
+    ),
+    (
         "sim/vision/planes.rs",
         1,
         "never looks a cell up: a plane's waiting writes are interior ones, \
          applied with no `NativeCellQuery`",
+    ),
+    (
+        "sim/world/display_registry.rs",
+        1,
+        "Layer sorting reads submission order and stored coordinates. Attached effects resolve owners by ID.",
     ),
     (
         "sim/world/actor_pass.rs",
@@ -288,18 +286,11 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
          ground with `cell()`, which answers `None` off the map",
     ),
     (
-        "sim/world/techno_ai/scan_batch.rs",
-        1,
-        "detached: the team step's patrol scans. Each runs inside `detached_stamps`, \
-         and one that stamped is dropped for its team's update",
-    ),
-    (
         "sim/world/world_hash.rs",
-        4,
-        "never looks a cell up: the part, House, fog and entity digests, the \
-         navigation-history warm-up and the retained-Dummy scans, which resolve \
-         cells with `native_fixed_cell_index`. The shared dummy's own digest is \
-         taken on the calling thread",
+        5,
+        "Navigation reads only stored zone rows and the graph. The part, House, fog and \
+         entity workers and retained-Dummy scans read coordinates and fixed cell indices. \
+         The calling thread hashes the shared dummy itself.",
     ),
     (
         "util/logging.rs",
@@ -372,7 +363,7 @@ fn the_questions_before_a_lend_hold_the_process_dummy_detached() {
     for question in [
         "update_building_placement_preview(",
         "answer_kept_questions(",
-        "capture_planning(",
+        "request_frame_data(",
         "prepare_lend(",
     ] {
         assert!(asked.contains(question), "{question} is asked detached");
@@ -871,9 +862,8 @@ const SHARED_STATE_PINS: &[(&str, usize, &str)] = &[
     ),
     (
         "sim/movement/path_batch.rs",
-        6,
-        "a batch's per-search expansion counts, read across workers by the re-path \
-         budget cut, and one search's stop flag",
+        2,
+        "A search owns its stop flag. Its read-only expansion callback marks only that flag.",
     ),
     (
         "sim/pathfinding/core.rs",
@@ -919,11 +909,10 @@ const SHARED_STATE_PINS: &[(&str, usize, &str)] = &[
     ),
     (
         "sim/world/entry_facts.rs",
-        12,
-        "a generation-stamped lock-free cell/blocker entry facts table with an atomic \
-         frame-sensitive blocker bitset (`frame_sensitive_slots` / `frame_sensitive_any`) \
-         for incremental cross-pass invalidation; each entry is derived from immutable \
-         world state, reconciled through `&mut`, and never saved or hashed",
+        10,
+        "workers publish cell and blocker facts for one immutable world. A bitset \
+         tracks blockers with timers. Each chain answer and its generation fit \
+         in one atomic word. All tables are local scratch, discarded on load",
     ),
     (
         "sim/world/hash_profile.rs",

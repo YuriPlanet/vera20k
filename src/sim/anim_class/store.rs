@@ -362,62 +362,11 @@ impl AnimStore {
         binary_frame: u32,
         has_overlay_registry: bool,
     ) -> Vec<AnimId> {
-        use super::parallel_anim::{AnimPlan, plan_clock_resolved};
+        use super::parallel_anim::plan_clock;
 
-        let ares = rules.ares();
-        let kratos_takeover =
-            rules.kratos() && rules.combat_damage.allow_anim_damage_take_over_by_kratos;
-        // Small populations cost less than a worker wakeup.
-        if self.local.len() < 128 {
-            let mut callbacks = Vec::new();
-            let mut cached: Option<(
-                InternedId,
-                Option<(&crate::rules::art_data::AnimTypeRuntimeConfig, bool)>,
-            )> = None;
-            for (&id, anim) in self.local.iter_mut() {
-                if !anim.is_presentation() || anim.runtime.inactive || anim.owner_dead_on_attach {
-                    callbacks.push(id);
-                    continue;
-                }
-                let resolved = match cached {
-                    Some((cached_type, entry)) if cached_type == anim.type_id => entry,
-                    _ => {
-                        let entry = interner
-                            .anim_type_config_handle(anim.type_id, rules)
-                            .map(|handle| {
-                                (
-                                    rules.art().anim_config(handle),
-                                    interner.is_drop_zone_anim(handle, rules),
-                                )
-                            });
-                        cached = Some((anim.type_id, entry));
-                        entry
-                    }
-                };
-                let Some((config, is_drop_zone)) = resolved else {
-                    callbacks.push(id);
-                    continue;
-                };
-                let plan = plan_clock_resolved(
-                    anim,
-                    config,
-                    is_drop_zone,
-                    ares,
-                    kratos_takeover,
-                    binary_frame,
-                    has_overlay_registry,
-                );
-                if matches!(plan, AnimPlan::Deferred) {
-                    callbacks.push(id);
-                    continue;
-                }
-                plan.apply_clock(&mut anim.runtime);
-            }
-            return callbacks;
-        }
-        let mut runs: Vec<_> = self
+        let mut runs: SmallVec<[_; 1]> = self
             .local
-            .live_chunks_mut(64)
+            .live_chunks_mut(128)
             .map(|rows| (rows, SmallVec::<[AnimId; 16]>::new()))
             .collect();
         crate::sim::parallel::for_each_mut(&mut runs, |(rows, ids)| {
@@ -426,7 +375,7 @@ impl AnimStore {
                 Option<(&crate::rules::art_data::AnimTypeRuntimeConfig, bool)>,
             )> = None;
             for (id, anim) in rows {
-                if !anim.is_presentation() || anim.runtime.inactive || anim.owner_dead_on_attach {
+                if !anim.is_presentation() || anim.owner_dead_on_attach {
                     ids.push(id);
                     continue;
                 }
@@ -449,20 +398,18 @@ impl AnimStore {
                     ids.push(id);
                     continue;
                 };
-                let plan = plan_clock_resolved(
+                let plan = plan_clock(
                     anim,
                     config,
                     is_drop_zone,
-                    ares,
-                    kratos_takeover,
+                    rules,
                     binary_frame,
                     has_overlay_registry,
+                    || false,
                 );
-                if matches!(plan, AnimPlan::Deferred) {
+                if !plan.apply_clock(&mut anim.runtime) {
                     ids.push(id);
-                    continue;
                 }
-                plan.apply_clock(&mut anim.runtime);
             }
         });
         let mut callbacks = Vec::with_capacity(runs.iter().map(|(_, ids)| ids.len()).sum());

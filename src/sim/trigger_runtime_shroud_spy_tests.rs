@@ -38,7 +38,7 @@ fn install(sim: &mut Simulation, rules: &RuleSet, event_record: &str) -> usize {
          [Tags]\nSPYTAG=0,Spy,SPY\n[CellTags]\n15015=SPYTAG\n"
         ),
     );
-    let typ = sim.trigger_runtime.definitions.tag_type("SPYTAG").unwrap();
+    let typ = sim.trigger_runtime.tag_type_for_test("SPYTAG").unwrap();
     let tag = shared_trigger_tag(
         &sim.session,
         &mut sim.scenario_rng,
@@ -53,7 +53,7 @@ fn install(sim: &mut Simulation, rules: &RuleSet, event_record: &str) -> usize {
 /// Cases about the current player's side fallback take that identity off.
 fn without_stored_disguise(sim: &mut Simulation, actor: u64) {
     let entity = sim.substrate.entities.get_mut(actor).unwrap();
-    entity.seldom.disguise.as_mut().unwrap().clear_unit();
+    entity.existing_disguise_for_test().clear_unit();
 }
 
 fn rng(sim: &Simulation) -> [String; 3] {
@@ -93,12 +93,7 @@ fn network_spy_house_event_has_no_current_player_fallback() {
         .unwrap();
     let live = install(&mut sim, &rules, "1,53,0,7");
     let disguise = sim.substrate.entities.get_mut(actor).unwrap();
-    disguise
-        .seldom
-        .disguise
-        .as_mut()
-        .unwrap()
-        .acquire(0, None, None);
+    disguise.existing_disguise_for_test().acquire(0, None, None);
     sim.session.set_current_house_for_test(Some(houses[1]));
     let occurs = |sim: &mut Simulation| {
         let input = TagEventInput {
@@ -416,10 +411,7 @@ fn forced_defaults_and_makeup_kit_copy_use_the_same_retained_type_owner() {
         .entities
         .get_mut(target)
         .unwrap()
-        .seldom
-        .disguise
-        .as_mut()
-        .unwrap()
+        .existing_disguise_for_test()
         .acquire(0, None, None);
     disguise_as(
         &mut sim.substrate.entities,
@@ -436,9 +428,7 @@ fn forced_defaults_and_makeup_kit_copy_use_the_same_retained_type_owner() {
         .entities
         .get(actor)
         .unwrap()
-        .seldom
-        .disguise
-        .as_ref()
+        .disguise_state()
         .unwrap();
     assert_eq!(disguise.type_id(), sim.interner.get("E2"));
     assert_eq!(disguise.house(), Some(houses[1]));

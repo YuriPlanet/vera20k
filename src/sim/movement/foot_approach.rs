@@ -38,7 +38,6 @@ use crate::sim::movement::foot_path::estimate_zone_cost;
 use crate::sim::movement::ground_pose::object_distance_to;
 use crate::sim::movement::infantry_action::infantry_do_action;
 use crate::sim::movement::navcom::locomotor_stop_moving;
-use crate::sim::movement::track_path::assign_null_destination;
 use crate::sim::movement::walk_head::foot_force_immediate_destination;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::occupancy::RawCellOccupationGrid;
@@ -105,6 +104,22 @@ impl Clone for ApproachThreatMemoCache {
 
 impl ApproachThreatMemoCache {
     const MAX_ENTRIES: usize = 512;
+
+    pub(super) fn path_key(
+        houses: &crate::sim::houses::Houses,
+        owner: InternedId,
+        zone: crate::rules::locomotor_type::MovementZone,
+        coefficient: crate::util::native_x87::NativeF64Bits,
+    ) -> Option<ApproachThreatMemoKey> {
+        crate::sim::pathfinding::zone_hierarchy::is_active_threat_coefficient(coefficient).then(
+            || {
+                let generation = houses
+                    .get(&owner)
+                    .map_or(0, |h| h.spatial_threat_generation());
+                (owner, generation, zone, coefficient.bits())
+            },
+        )
+    }
 
     pub(crate) fn clear(&mut self) {
         self.entries.clear();
@@ -693,33 +708,7 @@ impl Simulation {
                         )
                         .expect("batched Approach fallback destination");
                     } else {
-                        assign_null_destination(
-                            self.playfield_bounds(),
-                            self.playfield_size_height(),
-                            self.object_placement_scope_depth(),
-                            &mut self.substrate,
-                            &mut self.interner,
-                            &self.terrain_objects,
-                            &self.session,
-                            &self.debug_tools,
-                            &mut self.scenario_rng,
-                            &self.fog,
-                            &self.house_alliances,
-                            &mut self.lifecycle_test_events,
-                            &mut self.sound_events,
-                            &*self.team_script_vm,
-                            &self.houses,
-                            self.map.zone_grid.as_ref(),
-                            &self.map.path_grid,
-                            &self.map.resolved_terrain,
-                            &self.map.shared_cell_dummy,
-                            self.map.overlay_grid.as_ref(),
-                            &self.ares_firestorm,
-                            &self.ares_tunnels,
-                            &self.trigger_runtime,
-                            id,
-                            rules,
-                        );
+                        self.assign_null_destination(id, rules);
                         self.apply_call_follow_ups(rules, frame_effects);
                     }
                 }
@@ -1519,33 +1508,7 @@ impl Simulation {
         {
             self.assign_target_represented(id, None, rules, frame_effects)
                 .map_err(|e| format!("Approach target clear: {e}"))?;
-            assign_null_destination(
-                self.playfield_bounds(),
-                self.playfield_size_height(),
-                self.object_placement_scope_depth(),
-                &mut self.substrate,
-                &mut self.interner,
-                &self.terrain_objects,
-                &self.session,
-                &self.debug_tools,
-                &mut self.scenario_rng,
-                &self.fog,
-                &self.house_alliances,
-                &mut self.lifecycle_test_events,
-                &mut self.sound_events,
-                &*self.team_script_vm,
-                &self.houses,
-                self.map.zone_grid.as_ref(),
-                &self.map.path_grid,
-                &self.map.resolved_terrain,
-                &self.map.shared_cell_dummy,
-                self.map.overlay_grid.as_ref(),
-                &self.ares_firestorm,
-                &self.ares_tunnels,
-                &self.trigger_runtime,
-                id,
-                rules,
-            );
+            self.assign_null_destination(id, rules);
             self.apply_call_follow_ups(rules, frame_effects);
             return Ok(None);
         }
@@ -1869,15 +1832,7 @@ impl Simulation {
             )
         };
         let memo_key =
-            crate::sim::pathfinding::zone_hierarchy::is_active_threat_coefficient(coeff).then(
-                || {
-                    let threat_gen = self
-                        .houses
-                        .get(&owner)
-                        .map_or(0, |house| house.spatial_threat_generation());
-                    (owner, threat_gen, approach_movement_zone, coeff.bits())
-                },
-            );
+            ApproachThreatMemoCache::path_key(&self.houses, owner, approach_movement_zone, coeff);
         // Lazily hoisted once per ring search on first candidate that reaches
         // passability / zone-cost checks, preserving exact error semantics when
         // no candidate reaches them.
@@ -2217,33 +2172,7 @@ impl Simulation {
             )
             .map_err(|e| format!("Approach fallback destination: {e}"))?;
         } else {
-            assign_null_destination(
-                self.playfield_bounds(),
-                self.playfield_size_height(),
-                self.object_placement_scope_depth(),
-                &mut self.substrate,
-                &mut self.interner,
-                &self.terrain_objects,
-                &self.session,
-                &self.debug_tools,
-                &mut self.scenario_rng,
-                &self.fog,
-                &self.house_alliances,
-                &mut self.lifecycle_test_events,
-                &mut self.sound_events,
-                &*self.team_script_vm,
-                &self.houses,
-                self.map.zone_grid.as_ref(),
-                &self.map.path_grid,
-                &self.map.resolved_terrain,
-                &self.map.shared_cell_dummy,
-                self.map.overlay_grid.as_ref(),
-                &self.ares_firestorm,
-                &self.ares_tunnels,
-                &self.trigger_runtime,
-                id,
-                rules,
-            );
+            self.assign_null_destination(id, rules);
             self.apply_call_follow_ups(rules, frame_effects);
         }
         Ok(None)
@@ -3176,14 +3105,8 @@ fn plan_foot_approach_readonly(
         .navigation
         .path_threat_coefficient_for_team(teams.member_avoids_threats(id));
     let zone_costs =
-        crate::sim::pathfinding::zone_hierarchy::is_active_threat_coefficient(coeff).then(|| {
-            let owner = actor.owner();
-            let threat_gen = houses
-                .get(&owner)
-                .map_or(0, |house| house.spatial_threat_generation());
-            (owner, threat_gen, approach_movement_zone, coeff.bits())
-        })
-        .and_then(|key| memos.get_prepared(hierarchy_gen, &key));
+        ApproachThreatMemoCache::path_key(houses, actor.owner(), approach_movement_zone, coeff)
+            .and_then(|key| memos.get_prepared(hierarchy_gen, &key));
     'rings: while chosen.is_none() && radius > 204 {
         for offset in OFFSETS {
             let direction = (i16::from(facing_byte).wrapping_add(offset) as u16) << 8;
@@ -3490,15 +3413,11 @@ pub(crate) fn answer_batched_approaches(
         let coeff = entity
             .navigation
             .path_threat_coefficient_for_team(teams.member_avoids_threats(id));
-        if crate::sim::pathfinding::zone_hierarchy::is_active_threat_coefficient(coeff) {
-            let owner = entity.owner();
-            let threat_gen = houses
-                .get(&owner)
-                .map_or(0, |house| house.spatial_threat_generation());
-            let memo_key = (owner, threat_gen, object.movement_zone, coeff.bits());
-            if !memo_keys.contains(&memo_key) {
-                memo_keys.push(memo_key);
-            }
+        if let Some(key) =
+            ApproachThreatMemoCache::path_key(houses, entity.owner(), object.movement_zone, coeff)
+            && !memo_keys.contains(&key)
+        {
+            memo_keys.push(key);
         }
         jobs.push((slot, id));
     }

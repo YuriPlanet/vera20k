@@ -57,31 +57,13 @@ fn pending_group_assignment_survives_save_and_commits_as_local_ingress() {
         "native assigns no EventClass slot"
     );
     assert_eq!(sim.entities().get(second).unwrap().object_group(), -1);
-    assert_eq!(
-        projected_control_groups(
-            &sim.substrate.entities,
-            &sim.session,
-            &sim.houses,
-            &sim.pending_commands,
-            &sim.local_commands
-        )[1],
-        [second, enemy]
-    );
+    assert_eq!(sim.projected_control_groups()[1], [second, enemy]);
 
     let bytes = GameSnapshot::save(&sim, 0, 0, "group-ingress", 0);
     let mut loaded = GameSnapshot::load(&bytes).unwrap().sim;
     loaded.restore_after_snapshot_load().unwrap();
     assert_eq!(loaded.entities().get(first).unwrap().object_group(), 0);
-    assert_eq!(
-        projected_control_groups(
-            &loaded.substrate.entities,
-            &loaded.session,
-            &loaded.houses,
-            &loaded.pending_commands,
-            &loaded.local_commands
-        )[1],
-        [second, enemy]
-    );
+    assert_eq!(loaded.projected_control_groups()[1], [second, enemy]);
     let pending = take_due_commands(&loaded.session, &mut loaded.pending_commands);
     assert_eq!(pending, [command]);
     let rng_before = loaded.scenario_rng.clone();
@@ -188,14 +170,5 @@ fn network_group_assignment_leaves_the_shared_group_to_every_peer() {
     );
     assert_eq!(sim.entities().get(unit).unwrap().object_group(), -1);
     assert_eq!(sim.state_hash(), hash_before);
-    assert_eq!(
-        projected_control_groups(
-            &sim.substrate.entities,
-            &sim.session,
-            &sim.houses,
-            &sim.pending_commands,
-            &sim.local_commands
-        )[1],
-        [unit]
-    );
+    assert_eq!(sim.projected_control_groups()[1], [unit]);
 }

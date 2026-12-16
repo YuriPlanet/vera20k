@@ -753,9 +753,7 @@ fn turret_cadence_matches_the_original() {
             );
             crate::sim::world::unit_post::apply_unit_facing(
                 &mut sim.substrate.entities,
-                &[crate::sim::combat::UnitFacingUpdate::from_facing_update(
-                    1, update,
-                )],
+                &[update],
                 &rules,
                 &sim.interner,
                 frame,

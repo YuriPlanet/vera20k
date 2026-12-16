@@ -36,7 +36,7 @@ use crate::sim::world::command_schedule::issue_local_command;
 use crate::sim::world::command_schedule::pending_command_snapshot;
 use crate::sim::world::command_schedule::take_due_commands;
 use crate::sim::world::move_cell_input::cell_click_destination;
-use crate::sim::world::object_entry::foot_can_enter;
+
 use crate::sim::world::sim_construction::intern_rule_type_ids;
 use crate::sim::world::sim_construction::resolve_type_handles;
 use crate::sim::world::sim_navigation_rebuild::rebuild_dynamic_navigation;
@@ -1333,29 +1333,10 @@ fn initialized_gi_findpath_redirects_match_original_class_returns() {
             .as_ref()
             .unwrap()
             .native_cell_identity((xy.0.try_into().unwrap(), xy.1.try_into().unwrap()));
-        let answer = foot_can_enter(
-            sim.playfield_bounds(),
-            sim.object_placement_scope_depth(),
-            &sim.substrate.occupancy,
-            &sim.substrate.raw_cell_occupation,
-            &sim.substrate.entities, &sim.substrate.slave_managers,
-            &sim.interner,
-            &sim.terrain_objects,
-            &sim.session,
-            &sim.debug_tools,
-            &sim.fog,
-            &sim.house_alliances,
-            &*sim.team_script_vm,
-            &sim.houses,
-            sim.map.resolved_terrain.as_ref(),
-            sim.map.overlay_grid.as_ref(),
-            &sim.ares_firestorm,
-            id,
-            cell,
-            InfantryEntryArgs::REPAIR,
-            &rules,
-        )
-        .unwrap();
+        let answer = sim
+            .entry_reads(&rules)
+            .foot_can_enter(id, cell, InfantryEntryArgs::REPAIR)
+            .unwrap();
         let native_entry = calls
             .iter()
             .find(|call| call["kind"] == "GI_CanEnter")

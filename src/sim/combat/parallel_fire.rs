@@ -9,133 +9,69 @@
 //! Infantry whose firing visit does not discharge a shot, mutate world state,
 //! or trigger a class side effect commit their local state deltas (optional
 //! turret animation advance, pure hull/barrel facing write, ion-blast lift
-//! clear, and infantry sleep update) in one deterministic commit, split by
-//! slot range across the workers. A pure Gattling's tail is planned with the
-//! rest ([`TailPlan`]): the commit writes its stage and turret count beside
-//! the other deltas, and the loop's sound events with any report draw on
-//! Main replay right after, in candidate order. Active shooters, Aircraft,
+//! clear, and infantry sleep update) in actor order. A Gattling's stage,
+//! animation and sound use the ordinary firing update. Active shooters, Aircraft,
 //! and any task that stamps the shared cell Dummy defer to the serial
 //! `visit_live_object(PostMovement)` corridor.
 
 mod changes;
-pub(crate) use changes::{Batch, TurnCommit};
+pub(crate) use changes::Batch;
 
+#[cfg(test)]
+use crate::map::resolved_terrain::SharedCellDummy;
+#[cfg(test)]
+use crate::rules::sound_ini::SoundReference;
+#[cfg(test)]
+use crate::sim::world::PlanningState;
+#[cfg(test)]
 use std::collections::BTreeMap;
 
 use crate::map::entities::EntityCategory;
-use crate::map::resolved_terrain::{NativeCellQuery, ResolvedTerrainGrid, SharedCellDummy};
-use crate::rules::infantry_sequence::{action_kind, completion_facing};
+use crate::map::resolved_terrain::NativeCellQuery;
+use crate::rules::infantry_sequence::completion_facing;
 use crate::rules::locomotor_type::LocomotorKind;
 use crate::rules::object_type::ObjectCategory;
 use crate::rules::ruleset::RuleSet;
-use crate::rules::sound_ini::SoundReference;
-use crate::sim::ares_firestorm::FirestormHouses;
-use crate::sim::bomb::BombList;
-use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::cloak_disguise::unit_disguise_update_writes_nothing;
+use crate::sim::combat::TargetKind;
 use crate::sim::combat::combat_weapon;
 use crate::sim::combat::combat_weapon::SelectedWeapon;
 use crate::sim::combat::fire_error::FireError;
-use crate::sim::combat::fire_error_world::FireSubject;
-use crate::sim::combat::gattling::{
-    TailPlan, UnitFireOutcome, plan_unit_fire_tail, unit_turret_anim_advances,
-};
+use crate::sim::combat::fire_error_world::{FireSubject, ResolvedTarget};
+use crate::sim::combat::gattling::{UnitFireOutcome, unit_turret_anim_advances};
 use crate::sim::combat::world_fire::{
     PreparedShot, heal_weapon_drops_target, infantry_fire_frame, shot_target, try_prepare_shot,
-    unit_fire_visit_admitted_entity, unit_reaches_fire_update_entity,
+    unit_fire_visit_admitted_entity,
 };
 use crate::sim::combat::world_receiver::fog_enabled_in;
-use crate::sim::combat::{TargetKind, UnitFacingUpdate, resolve_target_coords, target_coords};
 use crate::sim::components::NavTargetRef;
 use crate::sim::entity_store::{EntitySlot, EntityStore};
-use crate::sim::ext_modules::{ExtModules, module_claims};
+use crate::sim::ext_modules::module_claims;
 use crate::sim::game_entity::GameEntity;
-use crate::sim::house_diplomacy::HouseAlliances;
-use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::miner::miner_system::native_mission_is_harvest;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::SpeedRules;
 use crate::sim::movement::air_movement::current_fly_height;
 use crate::sim::movement::air_movement::is_high_flying;
-use crate::sim::movement::foot_can_reach_navigation_cell;
 use crate::sim::movement::ground_pose::{
     position_world_coord, query_object_cell, terrain_projection_differs,
 };
 use crate::sim::movement::infantry_action::{
-    DO_CRAWL, DO_FLY, DO_HOVER, DO_PARADROP, DO_PRONE, DO_READY, DO_SWIM, DO_TREAD, DO_WALK,
-    DefaultArm, blocked_entry_keeps_nav_com, default_arm_request, doing_owns_sequence,
-    in_death_sequence, is_prone, plan_pure_infantry_do_action, sequencer_takes_default_arm,
-    uses_jumpjet_locomotor,
+    ActionInput, DO_PARADROP, DefaultArm, default_arm_request, movement_request, sequence_complete,
+    sequencer_takes_default_arm,
 };
 use crate::sim::movement::jumpjet_movement::jumpjet_flight::{STATE_GROUND, STATE_TRANSLATE};
 use crate::sim::movement::locomotor_owner::piggyback_end_admitted;
-use crate::sim::movement::motion_query::{is_moving, is_moving_now, is_really_moving_now};
-use crate::sim::movement::navcom::nav_target_coordinate;
-use crate::sim::movement::parallel_pass::{
-    MoveCandidate, PostMovePlan, evaluate_post_move_resolved,
-};
+use crate::sim::movement::motion_query::{is_moving, is_moving_now};
+use crate::sim::movement::parallel_pass::MoveCandidate;
 use crate::sim::movement::turret::{facing_toward_lepton, facing_update_at_slot};
-use crate::sim::occupancy::{HiddenOccupationGrid, OccupancyGrid, RawCellOccupationGrid};
-use crate::sim::overlay_grid::OverlayGrid;
-use crate::sim::pathfinding::zone_map::ZoneGrid;
-use crate::sim::power_system::PowerStates;
 use crate::sim::scenario_session::ScenarioSession;
-use crate::sim::teams::TeamRoster;
-use crate::sim::terrain_object::TerrainObjectStore;
-use crate::sim::trigger_runtime::TriggerRuntime;
-use crate::sim::vision::FogState;
-use crate::sim::voxel_anim::VoxelAnimStore;
-use crate::sim::wave::ActiveWaveLinks;
-use crate::sim::world::gated::{DebugTools, ReceiverFixture};
 use crate::sim::world::unit_post::{PureFacingWrite, compute_pure_unit_facing};
 use crate::sim::world::{
-    MoveSoundPlan, PlanningState, ground_building_in_cell, infantry_sleep_at_slot,
+    ActorView, MoveSoundPlan, PostMovePlan, ground_building_in_cell, infantry_sleep_at_slot,
 };
 use crate::util::fixed_math::SimFixed;
-
-/// Narrow read-only component view for parallel Phase 3 post-movement
-/// Unit/Infantry evaluation. Holds zero `&Simulation` references.
-pub(crate) struct PostTurnView<'a> {
-    pub(crate) playfield_bounds: Option<PlayfieldBounds>,
-    pub(crate) playfield_size_height: Option<i32>,
-    pub(crate) object_placement_scope_depth: u32,
-    pub(crate) occupancy: &'a OccupancyGrid,
-    pub(crate) hidden_occupation: &'a HiddenOccupationGrid,
-    pub(crate) raw_occupation: &'a RawCellOccupationGrid,
-    pub(crate) entities: &'a EntityStore,
-    pub(crate) spawn_managers: &'a crate::sim::spawn_manager::SpawnManagerStore,
-    pub(crate) slave_managers: &'a crate::sim::slave_manager::SlaveManagerStore,
-    pub(crate) miners: &'a crate::sim::miner::MinerStore,
-    pub(crate) bombs: &'a BombList,
-    pub(crate) voxel_anims: &'a VoxelAnimStore,
-    pub(crate) interner: &'a StringInterner,
-    pub(crate) terrain_objects: &'a TerrainObjectStore,
-    pub(crate) session: &'a ScenarioSession,
-    pub(crate) debug_tools: &'a DebugTools,
-    pub(crate) fog: &'a FogState,
-    pub(crate) alliances: &'a HouseAlliances,
-    pub(crate) active_wave_links: &'a ActiveWaveLinks,
-    pub(crate) object_custom_sounds: &'a BTreeMap<u64, SoundReference>,
-    pub(crate) teams: &'a dyn TeamRoster,
-    /// Whether any live team's leaving-map byte is clear
-    /// ([`TeamRoster::has_any_unlatched_leaving_map`], asked once for the
-    /// pass): with none, no infantryman's plan asks for his team.
-    pub(crate) any_unlatched_team: bool,
-    pub(crate) houses: &'a Houses,
-    pub(crate) zone_grid: Option<&'a ZoneGrid>,
-    pub(crate) resolved_terrain: Option<&'a ResolvedTerrainGrid>,
-    pub(crate) overlay_grid: Option<&'a OverlayGrid>,
-    pub(crate) ares_firestorm: &'a FirestormHouses,
-    pub(crate) power_states: &'a PowerStates,
-    pub(crate) planning: &'a PlanningState,
-    pub(crate) triggers: &'a TriggerRuntime,
-    pub(crate) ext_modules: &'a ExtModules,
-    pub(crate) receiver_fixture: &'a ReceiverFixture,
-    pub(crate) idle_sleep_on: bool,
-    pub(crate) rules: &'a RuleSet,
-    pub(crate) dummy: &'a SharedCellDummy,
-}
 
 /// A fire decision Phase 3 made for a shooter it leaves to the serial walk:
 /// the weapon the selection ladder chose against `target`
@@ -152,6 +88,20 @@ pub(crate) struct FireAnswer {
     pub(crate) jumpjet_facing: Option<u16>,
     /// Phobos `OmniFire.TurnToTarget=` on a non-Jumpjet: the body aim to set.
     pub(crate) body_facing: Option<u16>,
+}
+
+/// Owned by a single visit. The projectile data travels with its decision.
+#[derive(Debug)]
+struct FireOffer {
+    shooter: u64,
+    answer: FireAnswer,
+    prepared: Option<Box<PreparedShot>>,
+}
+
+impl FireAnswer {
+    fn target_unchanged(self, entities: &EntityStore) -> bool {
+        matches!(self.target, TargetKind::Entity(id) if entities.unchanged_in_pass(id))
+    }
 }
 
 /// The fire decision offered to the shooter whose deferred Phase 3 visit is
@@ -186,23 +136,7 @@ pub struct FireAnswers {
     /// ([`GattlingTail`]), and those that charge the stage, for sim-bench
     /// and tests.
     gattling_tails: (u64, u64),
-    offered: Option<(u64, FireAnswer)>,
-    offered_prepared: Option<Box<PreparedShot>>,
-    /// Prepared shot handed from `admit_attacker_fire` to `emit_admitted_fire`
-    /// for the active shooter without changing `emit_admitted_fire`'s signature.
-    parked_prepared: Option<(u64, Box<PreparedShot>)>,
-    /// Per-slot bitset of entities whose ONLY writes during the current Phase 3
-    /// deferred pass were harmless self-shots / facing turns (no position,
-    /// health, status, speed, body-facing, cloak/disguise, prone, or cross-entity
-    /// mutation), so subsequent shooters can still reuse their Phase 3
-    /// `FireAnswer` and `PreparedShot` against them.
-    safe_target_slots: Vec<u64>,
-    /// Set if any deferred Phase 3 visit made a cross-entity or world write,
-    /// falling back to strict `!written_this_pass(target)` for the remainder of
-    /// the pass.
-    any_cross_entity_write: bool,
-    /// Scratch flag set by callbacks within a single deferred Phase 3 visit.
-    visit_cross_write: bool,
+    offered: Option<FireOffer>,
     /// Decisions offered and decisions taken so far, for sim-bench.
     counts: (u64, u64),
     /// Infantrymen whose action's loop was over that the pass planned side
@@ -241,7 +175,7 @@ impl FireAnswers {
         let charging = tails
             .iter()
             .filter(|tail| {
-                crate::sim::combat::gattling::unit_fire_tail(tail.plan.outcome)
+                crate::sim::combat::gattling::unit_fire_tail(tail.outcome)
                     == crate::sim::combat::gattling::StageCall::Increase
             })
             .count();
@@ -255,101 +189,7 @@ impl FireAnswers {
         self.gattling_tails
     }
 
-    /// Reset per-pass Phase 3 target-safety tracking after `entities.begin_pass()`.
-    pub(crate) fn begin_phase3(&mut self, slot_len: usize) {
-        let words = slot_len.div_ceil(64);
-        if self.safe_target_slots.len() < words {
-            self.safe_target_slots.resize(words, 0);
-        }
-        self.safe_target_slots[..words].fill(0);
-        self.any_cross_entity_write = false;
-        self.visit_cross_write = false;
-        self.offered = None;
-        self.offered_prepared = None;
-        self.parked_prepared = None;
-    }
-
-    /// Clear the per-visit cross-write scratch flag before one deferred Phase 3 visit.
-    #[inline]
-    pub(crate) fn begin_visit(&mut self) {
-        self.visit_cross_write = false;
-    }
-
-    /// Record that the active deferred Phase 3 visit touched state beyond the
-    /// shooter's own harmless shot/facing fields.
-    #[inline]
-    pub(crate) fn note_visit_cross_write(&mut self) {
-        self.visit_cross_write = true;
-    }
-
-    /// True if any callback inside the active visit noted a cross-entity write.
-    #[inline]
-    pub(crate) const fn visit_had_cross_write(&self) -> bool {
-        self.visit_cross_write
-    }
-
-    /// Disable safe-target reuse for the remainder of this Phase 3 pass.
-    #[inline]
-    pub(crate) fn mark_global_cross_write(&mut self) {
-        self.any_cross_entity_write = true;
-    }
-
-    /// Mark `slot` as having only performed a target-invariant self write during
-    /// this Phase 3 pass.
-    #[inline]
-    pub(crate) fn mark_slot_safe_target(&mut self, slot: EntitySlot) {
-        if self.any_cross_entity_write {
-            return;
-        }
-        let idx = slot.index();
-        let word = idx / 64;
-        if let Some(entry) = self.safe_target_slots.get_mut(word) {
-            *entry |= 1u64 << (idx % 64);
-        }
-    }
-
-    #[inline]
-    fn target_holds(&self, entities: &EntityStore, target: TargetKind, allow_safe: bool) -> bool {
-        let TargetKind::Entity(id) = target else {
-            return false;
-        };
-        let Some(slot) = entities.slot_of(id) else {
-            return false;
-        };
-        if !entities.written_this_pass_at(slot) {
-            return true;
-        }
-        if !allow_safe || self.any_cross_entity_write {
-            return false;
-        }
-        let idx = slot.index();
-        self.safe_target_slots
-            .get(idx / 64)
-            .is_some_and(|&bits| bits & (1u64 << (idx % 64)) != 0)
-    }
-
-    /// Offer `answer` to `shooter`'s visit, replacing any earlier offer, if
-    /// no visit so far this pass has written the shooter or the target.
-    #[cfg(test)]
-    pub(crate) fn offer(
-        &mut self,
-        entities: &EntityStore,
-        shooter: u64,
-        answer: Option<FireAnswer>,
-    ) {
-        self.counts.0 += u64::from(answer.is_some());
-        let answer = answer.filter(|_| !self.off);
-        self.offered_prepared = None;
-        self.offered = answer
-            .filter(|answer| {
-                !entities.written_this_pass(shooter) && target_unwritten(entities, answer.target)
-            })
-            .map(|answer| (shooter, answer));
-    }
-
-    /// Offer a Phase 3 worker's `answer` and optional `PreparedShot` to `shooter`,
-    /// accepting targets whose only writes this pass were harmless self-shots or
-    /// facing turns (while no cross-entity write has occurred).
+    /// Reuse a decision only while both actors still match the worker's view.
     pub(crate) fn offer_phase3(
         &mut self,
         entities: &EntityStore,
@@ -364,17 +204,15 @@ impl FireAnswers {
         } else {
             (answer, prepared)
         };
-        self.parked_prepared = None;
-        if let Some(answer) = answer
-            && !entities.written_this_pass(shooter)
-            && self.target_holds(entities, answer.target, true)
-        {
-            self.offered = Some((shooter, answer));
-            self.offered_prepared = prepared;
-        } else {
-            self.offered = None;
-            self.offered_prepared = None;
-        }
+        self.offered = answer
+            .filter(|answer| {
+                entities.unchanged_in_pass(shooter) && answer.target_unchanged(entities)
+            })
+            .map(|answer| FireOffer {
+                shooter,
+                answer,
+                prepared,
+            });
     }
 
     /// Tests: offer nothing from here on.
@@ -414,57 +252,17 @@ impl FireAnswers {
     /// Drop the offer, once its visit has ended.
     pub(crate) fn withdraw(&mut self) {
         self.offered = None;
-        self.offered_prepared = None;
-        self.parked_prepared = None;
     }
 
-    /// Hand a validated `PreparedShot` from `admit_attacker_fire` to
-    /// `emit_admitted_fire` for `shooter`.
-    #[inline]
-    pub(crate) fn park_prepared(&mut self, shooter: u64, prepared: Box<PreparedShot>) {
-        self.parked_prepared = Some((shooter, prepared));
-    }
-
-    /// Consume the `PreparedShot` parked for `shooter`, if any.
-    #[inline]
-    pub(crate) fn take_parked_prepared(&mut self, shooter: u64) -> Option<Box<PreparedShot>> {
-        let (id, prepared) = self.parked_prepared.take()?;
-        if id == shooter {
-            #[cfg(test)]
-            {
-                self.prepared_hits += 1;
-            }
-            Some(prepared)
-        } else {
-            None
-        }
+    #[cfg(test)]
+    pub(crate) fn note_prepared_hit(&mut self) {
+        self.prepared_hits += 1;
     }
 
     /// Tests: number of shots emitted through a worker-precomputed `PreparedShot`.
     #[cfg(test)]
     pub(crate) fn prepared_hits_for_test(&self) -> u64 {
         self.prepared_hits
-    }
-
-    /// Take the decision offered to `shooter` against `target`, if it still
-    /// holds: made against that target, which is still stored and unwritten
-    /// this pass. An offer to another shooter stays.
-    #[cfg(test)]
-    pub(crate) fn take(
-        &mut self,
-        entities: &EntityStore,
-        shooter: u64,
-        target: TargetKind,
-    ) -> Option<FireAnswer> {
-        let (offered_to, answer) = self.offered?;
-        if offered_to != shooter {
-            return None;
-        }
-        self.offered = None;
-        self.offered_prepared = None;
-        let holds = answer.target == target && target_unwritten(entities, target);
-        self.counts.1 += u64::from(holds);
-        holds.then_some(answer)
     }
 
     /// Take the Phase 3 decision and any worker-precomputed `PreparedShot`
@@ -475,25 +273,12 @@ impl FireAnswers {
         shooter: u64,
         target: TargetKind,
     ) -> Option<(FireAnswer, Option<Box<PreparedShot>>)> {
-        let (offered_to, answer) = self.offered?;
-        if offered_to != shooter {
-            return None;
-        }
-        self.offered = None;
-        let prepared = self.offered_prepared.take();
-        let holds = answer.target == target && self.target_holds(entities, target, true);
+        let FireOffer {
+            answer, prepared, ..
+        } = self.offered.take_if(|offer| offer.shooter == shooter)?;
+        let holds = answer.target == target && answer.target_unchanged(entities);
         self.counts.1 += u64::from(holds);
         holds.then_some((answer, prepared))
-    }
-}
-
-/// A stored object target no write has touched this pass. A cell is never
-/// one: the pass stamps objects only.
-#[cfg(test)]
-fn target_unwritten(entities: &EntityStore, target: TargetKind) -> bool {
-    match target {
-        TargetKind::Entity(id) => entities.contains(id) && !entities.written_this_pass(id),
-        TargetKind::Cell(..) => false,
     }
 }
 
@@ -559,17 +344,11 @@ struct PlanSwitches {
     latched_choice_counting: bool,
 }
 
-/// A pure Gattling's firing-update tail (`gattling::unit_fire_update_tail`),
-/// planned from the unit as it stood ([`TailPlan`]): its stage call, the
-/// turret animation advance by the value that call leaves, and the loop's
-/// sound calls with any report. The commit writes the state beside the other
-/// pure plans and replays the sound calls after them, in candidate order;
-/// when it cannot split the writes by slot it runs the serial tail on
-/// `plan.outcome` instead ([`TurnCommit::InOrder`]).
+/// A firing decision whose stage and sound still run in actor order.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct GattlingTail {
     pub(crate) id: u64,
-    pub(crate) plan: TailPlan,
+    pub(crate) outcome: UnitFireOutcome,
 }
 
 /// Deterministic Phase 3 plan for one surviving `MoveCandidate`.
@@ -585,11 +364,7 @@ pub(crate) enum PostTurnPlan {
         facing_write: Option<PureFacingWrite>,
         /// Phobos: a firing jumpjet's locomotor facing destination.
         jumpjet_facing: Option<u16>,
-        /// A Gattling that reaches its firing update without firing: its
-        /// tail as planned from what the update found ([`GattlingTail`]),
-        /// which charges or winds down the stage and advances the turret
-        /// animation counter by the value it leaves.
-        gattling: Option<TailPlan>,
+        gattling: Option<UnitFireOutcome>,
         /// A `CanDisguise=` Unit, whose disguise update writes nothing.
         disguiser: bool,
     },
@@ -623,6 +398,18 @@ pub(crate) enum PostTurnPlan {
     /// Needs the serial visit, whose fire visit is offered both the fire
     /// decision and precomputed standard-projectile shot parameters.
     DeferredPrepared(FireAnswer, Box<PreparedShot>),
+}
+
+impl PostTurnPlan {
+    /// A dummy write needs an ordered visit. Even a read prevents
+    /// reusing a fire answer after earlier visits can have written it.
+    fn after_query(self, stamped: bool, touched: bool) -> Self {
+        match self {
+            _ if stamped => Self::Deferred,
+            Self::DeferredFire(_) | Self::DeferredPrepared(..) if touched => Self::Deferred,
+            plan => plan,
+        }
+    }
 }
 
 /// Phobos `UnitClass_UpdateFiring_OmniFireTurnToTarget @ 0x00736E6E`:
@@ -694,7 +481,6 @@ pub(crate) fn omni_fire_turn(
     Some((jumpjet, facing))
 }
 
-/// Evaluate all Phase 3 `MoveCandidate` entries in parallel inside
 fn current_plan_switches() -> PlanSwitches {
     #[cfg(test)]
     {
@@ -724,67 +510,63 @@ fn current_plan_switches() -> PlanSwitches {
 /// loading each surviving `GameEntity` once instead of twice and reusing
 /// `batch`'s pre-allocated pages.
 pub(crate) fn compute_post_move_and_turn_batch_into(
-    view: &PostTurnView<'_>,
+    view: &ActorView<'_>,
     candidates: &[MoveCandidate],
-    admitted: &[bool],
-    ended: &[bool],
     batch: &mut changes::Batch,
 ) {
-    batch.build_into(
-        view.entities,
-        candidates,
-        view.dummy,
-        post_planner(view, candidates, admitted, ended),
-    );
+    batch.build_into(candidates, view.dummy, post_planner(view, candidates));
 }
 
 fn post_planner<'a>(
-    view: &'a PostTurnView<'_>,
+    view: &'a ActorView<'_>,
     candidates: &'a [MoveCandidate],
-    admitted: &'a [bool],
-    ended: &'a [bool],
-) -> impl Fn(&mut crate::map::resolved_terrain::DetachedRun, usize) -> (PostMovePlan, PostTurnPlan)
+) -> impl Fn(
+    &mut crate::map::resolved_terrain::DetachedRun,
+    usize,
+) -> (Option<PostMovePlan>, PostTurnPlan)
 + Sync
 + 'a {
+    let world = &view.world;
     let switches = current_plan_switches();
-    let speed_rules = SpeedRules::new(view.rules, view.interner, view.houses);
-    let air_enabled = view.rules.ares();
-    let binary_frame = view.session.binary_frame();
+    let speed_rules = SpeedRules::new(view.rules, world.interner, world.houses);
+    let binary_frame = world.session.binary_frame();
     move |detached, idx| {
         if let Some(ahead) = candidates.get(idx + 4) {
-            view.entities.warm_at_slot(ahead.slot);
+            world.entities.warm_at_slot(ahead.slot);
         }
         let candidate = candidates[idx];
-        let dead_post_move = PostMovePlan {
-            slot: None,
-            body_frame_due: false,
-            move_sound: MoveSoundPlan::NoOp,
-        };
-        if ended[idx] {
-            return (dead_post_move, PostTurnPlan::Deferred);
+        if candidate.ended() {
+            return (None, PostTurnPlan::Deferred);
         }
-        let Some((slot, entity)) = view.entities.get_at_slot(candidate.slot, candidate.id) else {
-            return (dead_post_move, PostTurnPlan::Deferred);
+        let Some((slot, entity)) = world.entities.get_at_slot(candidate.slot, candidate.id) else {
+            return (None, PostTurnPlan::Deferred);
         };
-        let status = view.entities.combat_columns().status(slot);
+        let status = world.entities.status_at(slot);
         if !status.is_active() {
-            return (dead_post_move, PostTurnPlan::Deferred);
+            return (None, PostTurnPlan::Deferred);
         }
-        let (post_move, quiet_after_post_move, move_sound_active_after) =
-            evaluate_post_move_resolved(
-                view.entities,
-                view.interner,
-                view.resolved_terrain,
-                detached,
-                binary_frame,
-                view.rules,
-                speed_rules,
-                air_enabled,
-                candidate,
-                slot,
-                entity,
-                admitted[idx],
-            );
+        let quiet = candidate.entered_quiet && world.entities.is_quiet_at(slot);
+        let (post_move, move_sound_active_after) = if quiet {
+            (
+                PostMovePlan::STILL,
+                world.entities.move_sound_at(slot).is_active(),
+            )
+        } else {
+            detached.scope_detached(|| {
+                PostMovePlan::read(
+                    world.entities,
+                    slot,
+                    entity,
+                    world.interner.object_type(entity.type_ref(), view.rules),
+                    speed_rules,
+                    view.rules,
+                    world.terrain,
+                    binary_frame,
+                    candidate.admitted(),
+                    None,
+                )
+            })
+        };
         let post_turn = if cfg!(feature = "debug-tools") {
             PostTurnPlan::Deferred
         } else {
@@ -794,32 +576,16 @@ fn post_planner<'a>(
                     candidate.id,
                     slot,
                     entity,
-                    quiet_after_post_move,
+                    quiet,
                     move_sound_active_after,
                     speed_rules,
                     switches,
                     true,
                 )
             });
-            match plan {
-                _ if stamped => PostTurnPlan::Deferred,
-                PostTurnPlan::DeferredFire(_) | PostTurnPlan::DeferredPrepared(..) if touched => {
-                    PostTurnPlan::Deferred
-                }
-                PostTurnPlan::DeferredFire(answer)
-                    if !answer_reads_only_stamped(view, entity, status.on_bridge(), &answer) =>
-                {
-                    PostTurnPlan::Deferred
-                }
-                PostTurnPlan::DeferredPrepared(answer, _)
-                    if !answer_reads_only_stamped(view, entity, status.on_bridge(), &answer) =>
-                {
-                    PostTurnPlan::Deferred
-                }
-                plan => plan,
-            }
+            plan.after_query(stamped, touched)
         };
-        (post_move, post_turn)
+        (Some(post_move), post_turn)
     }
 }
 
@@ -828,27 +594,28 @@ fn post_planner<'a>(
 /// stamps the shared cell Dummy.
 #[cfg(test)]
 pub(crate) fn compute_post_turn_batch(
-    view: &PostTurnView<'_>,
+    view: &ActorView<'_>,
     candidates: &[MoveCandidate],
     post_survived: &[bool],
 ) -> Vec<PostTurnPlan> {
+    let world = &view.world;
     let switches = current_plan_switches();
-    let speed_rules = SpeedRules::new(view.rules, view.interner, view.houses);
+    let speed_rules = SpeedRules::new(view.rules, world.interner, world.houses);
     crate::sim::parallel::filter_map_indices(candidates.len(), |idx| {
         let candidate = candidates[idx];
         let survived = post_survived.get(idx).copied().unwrap_or(false);
         if !survived || cfg!(feature = "debug-tools") {
             return Some(PostTurnPlan::Deferred);
         }
-        let Some((slot, entity)) = view.entities.get_at_slot(candidate.slot, candidate.id) else {
+        let Some((slot, entity)) = world.entities.get_at_slot(candidate.slot, candidate.id) else {
             return Some(PostTurnPlan::Deferred);
         };
-        let status = view.entities.combat_columns().status(slot);
+        let status = world.entities.status_at(slot);
         if !status.is_active() {
             return Some(PostTurnPlan::Deferred);
         }
-        let quiet = candidate.entered_quiet && view.entities.is_quiet_at(slot);
-        let move_sound_active = view.entities.move_sound_at(slot).is_active();
+        let quiet = candidate.entered_quiet && world.entities.is_quiet_at(slot);
+        let move_sound_active = world.entities.move_sound_at(slot).is_active();
         let (plan, stamped, touched) = view.dummy.detached_touches(|| {
             compute_post_turn_one_resolved(
                 view,
@@ -862,23 +629,7 @@ pub(crate) fn compute_post_turn_batch(
                 false,
             )
         });
-        Some(match plan {
-            _ if stamped => PostTurnPlan::Deferred,
-            PostTurnPlan::DeferredFire(_) | PostTurnPlan::DeferredPrepared(..) if touched => {
-                PostTurnPlan::Deferred
-            }
-            PostTurnPlan::DeferredFire(answer)
-                if !answer_reads_only_stamped(view, entity, status.on_bridge(), &answer) =>
-            {
-                PostTurnPlan::Deferred
-            }
-            PostTurnPlan::DeferredPrepared(answer, _)
-                if !answer_reads_only_stamped(view, entity, status.on_bridge(), &answer) =>
-            {
-                PostTurnPlan::Deferred
-            }
-            plan => plan,
-        })
+        Some(plan.after_query(stamped, touched))
     })
 }
 
@@ -915,10 +666,10 @@ pub(crate) fn apply_pure_post_turn_batch(
                 gattling,
                 disguiser: _,
             } => {
-                if let Some(plan) = gattling {
+                if let Some(outcome) = gattling {
                     gattling_tails.push(GattlingTail {
                         id: candidate.id,
-                        plan,
+                        outcome,
                     });
                 }
                 if collect_sound_ids {
@@ -986,16 +737,17 @@ pub(crate) fn apply_pure_post_turn_batch(
 }
 
 fn answer_reads_only_stamped(
-    view: &PostTurnView<'_>,
+    view: &ActorView<'_>,
     shooter: &GameEntity,
     shooter_on_bridge: bool,
     answer: &FireAnswer,
 ) -> bool {
+    let world = &view.world;
     PairReads {
-        entities: view.entities,
-        spawn_managers: view.spawn_managers,
-        interner: view.interner,
-        session: view.session,
+        entities: world.entities,
+        spawn_managers: world.spawn_managers,
+        interner: world.interner,
+        session: world.session,
         rules: view.rules,
     }
     .covers(
@@ -1104,7 +856,7 @@ impl PairReads<'_> {
 }
 
 fn compute_post_turn_one_resolved(
-    view: &PostTurnView<'_>,
+    view: &ActorView<'_>,
     stable_id: u64,
     slot: EntitySlot,
     entity: &GameEntity,
@@ -1114,7 +866,7 @@ fn compute_post_turn_one_resolved(
     switches: PlanSwitches,
     prepare_shots: bool,
 ) -> PostTurnPlan {
-    if !quiet && entity.ai_frozen(view.entities.combat_columns().status(slot)) {
+    if !quiet && entity.ai_frozen(view.world.entities.status_at(slot)) {
         return PostTurnPlan::Deferred;
     }
     match entity.category() {
@@ -1146,7 +898,7 @@ fn compute_post_turn_one_resolved(
 /// Shared Foot post-movement checks (`object_turn.rs` lines 2683-2716).
 /// Returns `false` if any shared Foot callback would run and require deferral.
 fn shared_foot_tail_is_pure(
-    view: &PostTurnView<'_>,
+    view: &ActorView<'_>,
     entity: &GameEntity,
     status: crate::sim::entity_store::HotStatus,
     quiet: bool,
@@ -1157,11 +909,11 @@ fn shared_foot_tail_is_pure(
     {
         return false;
     }
-    let binary_frame = view.session.binary_frame();
+    let binary_frame = view.world.session.binary_frame();
     if binary_frame & 0x3F == 0x3F
         && entity.navigation.nav_com().is_none()
         && !status.on_bridge()
-        && let Some(terrain) = view.resolved_terrain
+        && let Some(terrain) = view.world.terrain
     {
         let cells = NativeCellQuery::canonical(terrain);
         let location = position_world_coord(&entity.position);
@@ -1186,7 +938,7 @@ fn shared_foot_tail_is_pure(
 }
 
 fn compute_pure_unit(
-    view: &PostTurnView<'_>,
+    view: &ActorView<'_>,
     stable_id: u64,
     slot: EntitySlot,
     entity: &GameEntity,
@@ -1195,14 +947,14 @@ fn compute_pure_unit(
     switches: PlanSwitches,
     prepare_shots: bool,
 ) -> PostTurnPlan {
-    let combat = view.entities.combat_columns();
-    let status = combat.status(slot);
-    let health = combat.health(slot);
-    let mission = combat.mission(slot);
+    let world = &view.world;
+    let status = world.entities.status_at(slot);
+    let health = world.entities.health_at(slot);
+    let mission = world.entities.mission_at(slot);
     if !shared_foot_tail_is_pure(view, entity, status, quiet) {
         return PostTurnPlan::Deferred;
     }
-    let Some(obj) = view.interner.object_type_in_category(
+    let Some(obj) = world.interner.object_type_in_category(
         entity.type_ref(),
         ObjectCategory::Vehicle,
         view.rules,
@@ -1216,19 +968,19 @@ fn compute_pure_unit(
     if (disguiser
         && !(switches.disguise
             && unit_disguise_update_writes_nothing(
-                view.occupancy,
-                view.entities,
-                view.interner,
-                view.session,
-                view.alliances,
-                view.resolved_terrain,
+                world.occupancy,
+                world.entities,
+                world.interner,
+                world.session,
+                world.alliances,
+                world.terrain,
                 stable_id,
                 view.rules,
             )))
         || entity.sinking().is_active()
         || obj.small_visceroid
         || obj.large_visceroid
-        || (obj.is_limpet_drone && combat.stage(slot).value() >= 10)
+        || (obj.is_limpet_drone && world.entities.stage_at(slot).value() >= 10)
     {
         return PostTurnPlan::Deferred;
     }
@@ -1241,7 +993,7 @@ fn compute_pure_unit(
     {
         return PostTurnPlan::Deferred;
     }
-    let binary_frame = view.session.binary_frame();
+    let binary_frame = world.session.binary_frame();
     let now = binary_frame as i32;
     // The Reload (`0x00736689`) and the second Ready/Commence
     // (`0x007366FD`) follow the fire visit. Of what the planned visit
@@ -1263,12 +1015,12 @@ fn compute_pure_unit(
             && !(entity.archive_target().is_some() && !area_guard)
             && !obj.harvester
             && !obj.weeder
-            && view
+            && world
                 .houses
                 .get(&entity.owner())
-                .is_some_and(|house| !house.is_controlled_by_human(view.session.rule_policy()))
+                .is_some_and(|house| !house.is_controlled_by_human(world.session.rule_policy()))
             && !module_claims(
-                view.houses,
+                world.houses,
                 view.ext_modules,
                 entity.owner(),
                 vera20k_wasm_ext_abi::DOMAIN_FORCES,
@@ -1279,17 +1031,17 @@ fn compute_pure_unit(
     }
     // `unit_ai_nudge_off_refinery_pad` (`miner_system.rs:389-398`).
     if obj.harvester
-        && view
+        && world
             .houses
             .get(&entity.owner())
-            .is_some_and(|house| !house.is_controlled_by_human(view.session.rule_policy()))
+            .is_some_and(|house| !house.is_controlled_by_human(world.session.rule_policy()))
         && now.wrapping_sub(mission.mission_start_frame() as i32) > 300
         && is_moving(entity) == Some(false)
     {
         return PostTurnPlan::Deferred;
     }
 
-    let clear_ion_lift = combat.ion_blast_lift(slot) != 0;
+    let clear_ion_lift = world.entities.ion_blast_lift_pixels_at(slot) != 0;
     if quiet || !unit_fire_visit_admitted_entity(entity, status, health) {
         return PostTurnPlan::PureUnit {
             slot,
@@ -1305,14 +1057,15 @@ fn compute_pure_unit(
         return PostTurnPlan::Deferred;
     }
 
-    let fog_enabled = fog_enabled_in(view.receiver_fixture);
     let mut fire_code: Option<FireError> = None;
+    let initial_latch = world.entities.turret_rotation_latch_at(slot);
+    let mut shot_facing = None;
     let mut pre_barrel_dest: Option<u16> = None;
     let mut fire_hull: Option<u16> = None;
     let mut jumpjet_facing: Option<u16> = None;
 
-    if let Some(target) = shot_target(combat.attack_target(slot), None) {
-        let sonic_blocked = view.active_wave_links.wave_of(stable_id).is_some()
+    if let Some(target) = shot_target(world.entities.attack_target_at(slot), None) {
+        let sonic_blocked = world.active_wave_links.wave_of(stable_id).is_some()
             && combat_weapon::weapon_for_index(obj, entity.veterancy.rank(), 0)
                 .and_then(|record| record.weapon(view.rules))
                 .is_some_and(|weapon| weapon.is_sonic);
@@ -1322,58 +1075,20 @@ fn compute_pure_unit(
             else {
                 return PostTurnPlan::Deferred;
             };
-            let Some((weapon_index, selected)) = combat_weapon::select_weapon_against_resolved(
-                view.rules,
-                entity,
-                obj,
-                &combat_weapon::attacker_facts(entity, mission, obj),
-                Some(&target),
-                resolved_entity.map(|(t, _, _, obj)| (t, obj)),
-                view.entities,
-                view.terrain_objects,
-                view.overlay_grid,
-                binary_frame,
-                view.interner,
-                view.resolved_terrain,
-                fog_enabled.then_some(view.alliances),
-            ) else {
+            let Some(shot) =
+                Shot::select(view, slot, entity, obj, mission, target, resolved_entity)
+            else {
                 return PostTurnPlan::Deferred;
             };
-            let subject = FireSubject {
-                occupancy: view.occupancy,
-                entities: view.entities,
-                spawn_managers: view.spawn_managers,
-                bombs: view.bombs,
-                voxel_anims: view.voxel_anims,
-                interner: view.interner,
-                terrain_objects: view.terrain_objects,
-                session: view.session,
-                alliances: view.alliances,
-                active_wave_links: view.active_wave_links,
-                houses: view.houses,
-                terrain: view.resolved_terrain,
-                overlays: view.overlay_grid,
-                power_states: view.power_states,
-                rules: view.rules,
-                fog: fog_enabled.then(|| view.fog.fire_view(view.alliances)),
-                firer: entity,
-                obj,
-                target: Some(target),
-                weapon_index,
-            };
-            let code = subject.fire_error_with_resolved_hints(
-                Some(slot),
-                resolved_entity,
-                selected
-                    .as_ref()
-                    .map(|s| (s.index, s.weapon, Some(s.warhead))),
-                true,
-            );
+            let selected = &shot.selected;
+            let weapon_index = shot.subject.weapon_index;
+            let code = shot.code();
             if let Some(web) = selected
                 .as_ref()
                 .and_then(|selected| selected.warhead.webby())
                 && resolved_entity
-                    .is_some_and(|(target, _, _, _)| target.web_outlasts_quarter(now, web.duration))
+                    .actor_type()
+                    .is_some_and(|(target, _)| target.web_outlasts_quarter(now, web.duration))
             {
                 return PostTurnPlan::Deferred;
             }
@@ -1383,7 +1098,7 @@ fn compute_pure_unit(
                 .is_some_and(|locomotor| locomotor.active_kind() == LocomotorKind::Jumpjet);
             let omni_turn = omni_fire_turn(
                 entity,
-                combat.body_facing(slot),
+                world.entities.body_facing_at(slot),
                 mission,
                 obj,
                 selected.as_ref(),
@@ -1398,71 +1113,50 @@ fn compute_pure_unit(
                 Some((false, facing)) => (None, Some(facing)),
                 None => (None, None),
             };
+            let order = || {
+                let answer = FireAnswer {
+                    target,
+                    weapon_index,
+                    code,
+                    jumpjet_facing: omni_jumpjet_facing,
+                    body_facing: omni_body_facing,
+                };
+                shot.ordered(
+                    view,
+                    answer,
+                    (target_rx, target_ry, target_sub_x, target_sub_y),
+                    prepare_shots && omni_turn.is_none(),
+                )
+            };
+            // The shot and the turret refer to the same live target here.
+            // A held arc needs no direction unless firing turns the hull.
+            let direction = || {
+                facing_toward_lepton(
+                    entity.position.rx(),
+                    entity.position.ry(),
+                    entity.position.sub_x(),
+                    entity.position.sub_y(),
+                    target_rx,
+                    target_ry,
+                    target_sub_x,
+                    target_sub_y,
+                )
+            };
+            if !initial_latch.is_set() {
+                shot_facing = Some(direction());
+            }
             match code {
-                FireError::Ok => {
-                    let answer = FireAnswer {
-                        target,
-                        weapon_index,
-                        code,
-                        jumpjet_facing: omni_jumpjet_facing,
-                        body_facing: omni_body_facing,
-                    };
-                    if prepare_shots
-                        && omni_turn.is_none()
-                        && let Some(selected) = selected.as_ref()
-                        && let Some((_, target_core, _, _)) = resolved_entity
-                        && answer_reads_only_stamped(view, entity, status.on_bridge(), &answer)
-                        && let Some(prepared) = try_prepare_shot(
-                            view.entities,
-                            view.voxel_anims,
-                            view.interner,
-                            view.terrain_objects,
-                            view.session,
-                            view.houses,
-                            view.resolved_terrain,
-                            view.dummy,
-                            view.rules,
-                            slot,
-                            entity,
-                            obj,
-                            mission,
-                            target,
-                            (target_rx, target_ry, target_sub_x, target_sub_y),
-                            target_core.status(),
-                            selected,
-                        )
-                    {
-                        return PostTurnPlan::DeferredPrepared(answer, Box::new(prepared));
-                    }
-                    return PostTurnPlan::DeferredFire(answer);
-                }
-                FireError::Rearm if omni_turn.is_some() => {
-                    return PostTurnPlan::DeferredFire(FireAnswer {
-                        target,
-                        weapon_index,
-                        code,
-                        jumpjet_facing: omni_jumpjet_facing,
-                        body_facing: omni_body_facing,
-                    });
-                }
-                FireError::Cant => {
-                    return PostTurnPlan::DeferredFire(FireAnswer {
-                        target,
-                        weapon_index,
-                        code,
-                        jumpjet_facing: None,
-                        body_facing: None,
-                    });
-                }
+                FireError::Ok | FireError::Cant => return order(),
+                FireError::Rearm if omni_turn.is_some() => return order(),
                 FireError::Cloaked => {
-                    if subject.in_range() {
+                    if shot.subject.in_range() {
                         return PostTurnPlan::Deferred;
                     }
                 }
                 FireError::Illegal => {
                     if heal_weapon_drops_target(
-                        view.entities,
-                        view.interner,
+                        world.entities,
+                        world.interner,
                         view.rules,
                         selected.as_ref().map(|selected| selected.weapon),
                         target,
@@ -1472,16 +1166,7 @@ fn compute_pure_unit(
                     }
                 }
                 FireError::Facing => {
-                    let dir = facing_toward_lepton(
-                        entity.position.rx(),
-                        entity.position.ry(),
-                        entity.position.sub_x(),
-                        entity.position.sub_y(),
-                        target_rx,
-                        target_ry,
-                        target_sub_x,
-                        target_sub_y,
-                    );
+                    let dir = shot_facing.unwrap_or_else(direction);
                     if jumpjet_loco {
                         // Phobos `UnitClass_UpdateFiring_FireErrorIsFACING
                         // @ 0x00736F78`: the `Turret && !HasTurret` arm is the
@@ -1536,47 +1221,37 @@ fn compute_pure_unit(
         }
     }
 
-    let reaches_update = unit_reaches_fire_update_entity(entity, status, health);
     // Only a unit that reaches its firing update reads the outcome, and
     // without a code it takes the no-target arm whatever slot 0 holds, so
     // slot 0's weapon is looked up only for a code that update reads.
     let outcome = match fire_code {
         Some(code)
-            if reaches_update
-                && combat_weapon::weapon_for_index(obj, entity.veterancy.rank(), 0)
-                    .and_then(|record| record.weapon_id)
-                    .is_some() =>
+            if combat_weapon::weapon_for_index(obj, entity.veterancy.rank(), 0)
+                .and_then(|record| record.weapon_id)
+                .is_some() =>
         {
             UnitFireOutcome::Code(code)
         }
         _ => UnitFireOutcome::NoTarget,
     };
-    // A Gattling's tail advances the turret animation counter by the value
-    // its stage call leaves, so its plan works out the call on a copy of
-    // the unit's state.
-    let gattling = (obj.is_gattling && reaches_update)
-        .then(|| plan_unit_fire_tail(view.interner, view.rules, entity, outcome));
-    let advance_turret_anim =
-        !obj.is_gattling && reaches_update && unit_turret_anim_advances(false, outcome, 0);
+    let gattling = obj.is_gattling.then_some(outcome);
+    let advance_turret_anim = !obj.is_gattling && unit_turret_anim_advances(false, outcome, 0);
 
-    let mut facing = UnitFacingUpdate::from_facing_update(
-        stable_id,
-        facing_update_at_slot(
-            slot,
-            entity,
-            view.entities,
-            view.terrain_objects,
-            view.resolved_terrain,
-            view.rules,
-            view.interner,
-            binary_frame,
-        ),
+    let mut facing = facing_update_at_slot(
+        slot,
+        entity,
+        world.entities,
+        world.terrain_objects,
+        world.terrain,
+        view.rules,
+        world.interner,
+        binary_frame,
+        shot_facing,
     );
     if fire_hull.is_some() {
         facing.hull_destination = fire_hull;
     }
-    let initial_latch = view.entities.turret_rotation_latch_at(slot);
-    let body_facing = combat.body_facing(slot);
+    let body_facing = world.entities.body_facing_at(slot);
     let facing_write = compute_pure_unit_facing(
         entity,
         body_facing,
@@ -1622,26 +1297,27 @@ fn compute_pure_unit(
 ///
 /// [`queued_mission_commences`]: crate::sim::mission::authority::queued_mission_commences
 fn queued_mission_commences_after_move(
-    view: &PostTurnView<'_>,
+    view: &ActorView<'_>,
     mission: crate::sim::mission::MissionCom,
     stable_id: u64,
 ) -> bool {
+    let world = &view.world;
     mission.queued() != MissionId::NONE
         && crate::sim::mission::authority::queued_mission_commences(
-            view.occupancy,
-            view.entities,
+            world.occupancy,
+            world.entities,
             &view.miners,
-            view.interner,
-            view.houses,
-            view.resolved_terrain,
-            view.session.binary_frame(),
+            world.interner,
+            world.houses,
+            world.terrain,
+            world.session.binary_frame(),
             stable_id,
             view.rules,
         )
 }
 
 fn compute_pure_infantry(
-    view: &PostTurnView<'_>,
+    view: &ActorView<'_>,
     stable_id: u64,
     slot: EntitySlot,
     entity: &GameEntity,
@@ -1651,11 +1327,13 @@ fn compute_pure_infantry(
     switches: PlanSwitches,
     prepare_shots: bool,
 ) -> PostTurnPlan {
-    let combat = view.entities.combat_columns();
-    let status = combat.status(slot);
-    let health = combat.health(slot);
-    let mission = combat.mission(slot);
-    if !shared_foot_tail_is_pure(view, entity, status, quiet) || combat.ion_blast_lift(slot) != 0 {
+    let world = &view.world;
+    let status = world.entities.status_at(slot);
+    let health = world.entities.health_at(slot);
+    let mission = world.entities.mission_at(slot);
+    if !shared_foot_tail_is_pure(view, entity, status, quiet)
+        || world.entities.ion_blast_lift_pixels_at(slot) != 0
+    {
         return PostTurnPlan::Deferred;
     }
     let (Some(infantry), Some(leaf)) =
@@ -1663,14 +1341,14 @@ fn compute_pure_infantry(
     else {
         return PostTurnPlan::Deferred;
     };
-    let Some(obj) = view.interner.object_type_in_category(
+    let Some(obj) = world.interner.object_type_in_category(
         entity.type_ref(),
         ObjectCategory::Infantry,
         view.rules,
     ) else {
         return PostTurnPlan::Deferred;
     };
-    let binary_frame = view.session.binary_frame();
+    let binary_frame = world.session.binary_frame();
     // Per-object Ares gates (never deferring the whole phase on `rules.ares()`):
     // Ares infantry ammo reload (`object_turn.rs:3483`) and deactivated fear
     // handling (`infantry.rs:507`).
@@ -1686,16 +1364,15 @@ fn compute_pure_infantry(
             mission.effective().known(),
             Some(MissionType::Guard | MissionType::AreaGuard)
         )
-        && ground_building_in_cell(view.occupancy, view.resolved_terrain, entity).is_some()
+        && ground_building_in_cell(world.occupancy, world.terrain, entity).is_some()
     {
         return PostTurnPlan::Deferred;
     }
     // `infantry_action_turn` early guards (`infantry_action.rs:886-968`).
     // The team's leaving-map byte, which an infantryman in the playfield sets
     // on his turn, is not one: the plan carries the write (`latch_team`).
-    let latch_team = view.any_unlatched_team
-        && status.in_playfield()
-        && view.teams.infantry_team_unlatched(stable_id);
+    let latch_team =
+        status.in_playfield() && world.teams.member_team_leaving_map(stable_id) == Some(false);
     if (matches!(
         entity.navigation.nav_com(),
         Some(NavTargetRef::Object { .. })
@@ -1705,7 +1382,7 @@ fn compute_pure_infantry(
         return PostTurnPlan::Deferred;
     }
 
-    let stage = view.entities.stage_at(slot);
+    let stage = world.entities.stage_at(slot);
     let initial_latched = leaf.firing_sequence_latch() != 0;
     // `0x0051BDE7`: a rate-zero clock unlatches `+0x68D` and requests Deployed/Ready
     // ahead of fear and fire.
@@ -1721,52 +1398,66 @@ fn compute_pure_infantry(
     if ares_form && status.is_offline() && infantry.fear_level() > 0 {
         return PostTurnPlan::Deferred;
     }
-    let fear = infantry.fear_level();
-    let (decrement_fear, next_fear) = if fear > 0 {
-        if obj.fraidycat {
-            return PostTurnPlan::Deferred;
-        }
-        let decays = crate::sim::infantry::can_decay_fear(obj);
-        let next_fear = if decays { fear - 1 } else { fear };
-        if !ares_form && next_fear == 0 && entity.ammo_current() == 0 {
-            // Non-Ares empty-ammo refill when fear crosses 0 (`0x005200E1`).
-            return PostTurnPlan::Deferred;
-        }
-        let doing = leaf.doing();
-        if !matches!(doing, 27..=30) {
-            let prone = infantry.is_prone();
-            if prone && next_fear < crate::sim::infantry::PRONE_THRESHOLD {
-                return PostTurnPlan::Deferred;
-            }
-            if !prone && next_fear >= crate::sim::infantry::PRONE_THRESHOLD {
-                let Some(house) = view.houses.get(&entity.owner()) else {
-                    return PostTurnPlan::Deferred;
-                };
-                let human = house.is_controlled_by_human(view.session.rule_policy());
-                let Some(moving) = is_moving(entity) else {
-                    return PostTurnPlan::Deferred;
-                };
-                let under_way = human && (entity.navigation.nav_com().is_some() || moving);
-                if !under_way {
-                    return PostTurnPlan::Deferred;
-                }
-            }
-        }
-        (decays, next_fear)
-    } else {
-        (false, 0)
+    if obj.fraidycat && infantry.fear_level() != 0 {
+        return PostTurnPlan::Deferred;
+    }
+    let Ok(fear) = infantry.fear_turn(
+        entity,
+        obj,
+        world.session,
+        world.houses,
+        world.terrain,
+        ares_form,
+    ) else {
+        return PostTurnPlan::Deferred;
     };
-
-    let sequences = view.interner.animation_sequence_in_category(
+    if fear.refill {
+        return PostTurnPlan::Deferred;
+    }
+    let decrement_fear = fear.decrement;
+    let next_fear = fear.level;
+    let sequences = world.interner.animation_sequence_in_category(
         entity.type_ref(),
         ObjectCategory::Infantry,
         view.rules,
     );
-    let fog_enabled = fog_enabled_in(view.receiver_fixture);
+    let input = ActionInput {
+        actor: entity,
+        on_bridge: status.on_bridge(),
+        sequences,
+        movement_zone: obj.movement_zone,
+        crawls: obj.crawls,
+        ra2: view.rules.ra2(),
+        fear: next_fear,
+    };
+    let plan = |current, request, force| {
+        input.plan(
+            current,
+            request,
+            force,
+            health,
+            world.session.game_options(),
+            || {
+                is_high_flying(
+                    entity,
+                    status,
+                    world.terrain,
+                    Some((view.rules, world.interner)),
+                )
+            },
+        )
+    };
+    // A real posture change precedes targeting. A missing sequence or
+    // an uninterruptible action leaves both the target and the clock alone.
+    if let Some(posture) = fear.posture
+        && plan(leaf.doing(), posture, false) != Some(None)
+    {
+        return PostTurnPlan::Deferred;
+    }
     let mut clear_firing_latch = false;
 
     if initial_latched {
-        match shot_target(combat.attack_target(slot), None) {
+        match shot_target(world.entities.attack_target_at(slot), None) {
             None => {
                 // `visit_without_target` (`0x00520AD2`): clears `+0x68D` only.
                 clear_firing_latch = true;
@@ -1785,10 +1476,10 @@ fn compute_pure_infantry(
                         return PostTurnPlan::Deferred;
                     }
                     if !crate::sim::combat::world_fire::latched_choice::selection_is_quiet(
-                        view.entities,
-                        view.interner,
-                        view.terrain_objects,
-                        view.resolved_terrain,
+                        world.entities,
+                        world.interner,
+                        world.terrain_objects,
+                        world.terrain,
                         view.rules,
                         target,
                     ) {
@@ -1797,167 +1488,58 @@ fn compute_pure_infantry(
                     // Neither weapon fires on this stage and selection is quiet:
                     // fire visit is a no-op; continue straight to sequencer.
                 } else {
-                    let Some((weapon_index, selected)) =
-                        combat_weapon::select_weapon_against_resolved(
-                            view.rules,
-                            entity,
-                            obj,
-                            &combat_weapon::attacker_facts(entity, mission, obj),
-                            Some(&target),
-                            resolved_entity.map(|(t, _, _, obj)| (t, obj)),
-                            view.entities,
-                            view.terrain_objects,
-                            view.overlay_grid,
-                            binary_frame,
-                            view.interner,
-                            view.resolved_terrain,
-                            fog_enabled.then_some(view.alliances),
-                        )
+                    let Some(shot) =
+                        Shot::select(view, slot, entity, obj, mission, target, resolved_entity)
                     else {
                         return PostTurnPlan::Deferred;
                     };
+                    let weapon_index = shot.subject.weapon_index;
                     if stage_val == infantry_fire_frame(obj, sequences, weapon_index, prone) {
-                        let code = FireSubject {
-                            occupancy: view.occupancy,
-                            entities: view.entities,
-                            spawn_managers: view.spawn_managers,
-                            bombs: view.bombs,
-                            voxel_anims: view.voxel_anims,
-                            interner: view.interner,
-                            terrain_objects: view.terrain_objects,
-                            session: view.session,
-                            alliances: view.alliances,
-                            active_wave_links: view.active_wave_links,
-                            houses: view.houses,
-                            terrain: view.resolved_terrain,
-                            overlays: view.overlay_grid,
-                            power_states: view.power_states,
-                            rules: view.rules,
-                            fog: fog_enabled.then(|| view.fog.fire_view(view.alliances)),
-                            firer: entity,
-                            obj,
-                            target: Some(target),
-                            weapon_index,
-                        }
-                        .fire_error_with_resolved_hints(
-                            Some(slot),
-                            resolved_entity,
-                            selected
-                                .as_ref()
-                                .map(|s| (s.index, s.weapon, Some(s.warhead))),
-                            true,
-                        );
                         let answer = FireAnswer {
                             target,
                             weapon_index,
-                            code,
+                            code: shot.code(),
                             jumpjet_facing: None,
                             body_facing: None,
                         };
-                        if prepare_shots
-                            && code == FireError::Ok
-                            && let Some(selected) = selected.as_ref()
-                            && let Some((_, target_core, _, _)) = resolved_entity
-                            && answer_reads_only_stamped(view, entity, status.on_bridge(), &answer)
-                            && let Some(prepared) = try_prepare_shot(
-                                view.entities,
-                                view.voxel_anims,
-                                view.interner,
-                                view.terrain_objects,
-                                view.session,
-                                view.houses,
-                                view.resolved_terrain,
-                                view.dummy,
-                                view.rules,
-                                slot,
-                                entity,
-                                obj,
-                                mission,
-                                target,
-                                target_coords,
-                                target_core.status(),
-                                selected,
-                            )
-                        {
-                            return PostTurnPlan::DeferredPrepared(answer, Box::new(prepared));
-                        }
-                        return PostTurnPlan::DeferredFire(answer);
+                        return shot.ordered(view, answer, target_coords, prepare_shots);
                     }
                     // Selected weapon does not fire on this stage: no-op fire visit.
                 }
             }
         }
-    } else if let Some(target) = shot_target(view.entities.attack_target_at(slot), None) {
-        let Some((_, resolved_entity)) = resolve_live_target(view, target) else {
+    } else if let Some(target) = shot_target(world.entities.attack_target_at(slot), None) {
+        let Some((target_coords, resolved_entity)) = resolve_live_target(view, target) else {
             return PostTurnPlan::Deferred;
         };
-        let Some((weapon_index, selected)) = combat_weapon::select_weapon_against_resolved(
-            view.rules,
-            entity,
-            obj,
-            &combat_weapon::attacker_facts(entity, mission, obj),
-            Some(&target),
-            resolved_entity.map(|(t, _, _, obj)| (t, obj)),
-            view.entities,
-            view.terrain_objects,
-            view.overlay_grid,
-            binary_frame,
-            view.interner,
-            view.resolved_terrain,
-            fog_enabled.then_some(view.alliances),
-        ) else {
+        let Some(shot) = Shot::select(view, slot, entity, obj, mission, target, resolved_entity)
+        else {
             return PostTurnPlan::Deferred;
         };
-        let subject = FireSubject {
-            occupancy: view.occupancy,
-            entities: view.entities,
-            spawn_managers: view.spawn_managers,
-            bombs: view.bombs,
-            voxel_anims: view.voxel_anims,
-            interner: view.interner,
-            terrain_objects: view.terrain_objects,
-            session: view.session,
-            alliances: view.alliances,
-            active_wave_links: view.active_wave_links,
-            houses: view.houses,
-            terrain: view.resolved_terrain,
-            overlays: view.overlay_grid,
-            power_states: view.power_states,
-            rules: view.rules,
-            fog: fog_enabled.then(|| view.fog.fire_view(view.alliances)),
-            firer: entity,
-            obj,
-            target: Some(target),
-            weapon_index,
-        };
-        match subject.fire_error_with_resolved_hints(
-            Some(slot),
-            resolved_entity,
-            selected
-                .as_ref()
-                .map(|s| (s.index, s.weapon, Some(s.warhead))),
-            true,
-        ) {
+        let weapon_index = shot.subject.weapon_index;
+        let selected = &shot.selected;
+        match shot.code() {
             // The fire visit's first ask (`0x005206F3`); the second, after
             // the firing action, reads the state the action leaves.
             FireError::Ok => {
-                return PostTurnPlan::DeferredFire(FireAnswer {
+                let answer = FireAnswer {
                     target,
                     weapon_index,
                     code: FireError::Ok,
                     jumpjet_facing: None,
                     body_facing: None,
-                });
+                };
+                return shot.ordered(view, answer, target_coords, false);
             }
             FireError::Cloaked => {
-                if !view.rules.ares() || subject.in_range() {
+                if !view.rules.ares() || shot.subject.in_range() {
                     return PostTurnPlan::Deferred;
                 }
             }
             FireError::Illegal => {
                 if heal_weapon_drops_target(
-                    view.entities,
-                    view.interner,
+                    world.entities,
+                    world.interner,
                     view.rules,
                     selected.as_ref().map(|selected| selected.weapon),
                     target,
@@ -1980,17 +1562,15 @@ fn compute_pure_infantry(
 
     // `infantry_sequencer` (`infantry_action.rs:1021-1434`).
     let doing = leaf.doing();
-    if doing == -1 || (doing == DO_PARADROP && !entity.is_falling_down()) {
+    if doing == DO_PARADROP && !entity.is_falling_down() {
         return PostTurnPlan::Deferred;
     }
-    let count = match sequences.and_then(|set| set.infantry_action(doing)) {
-        Some(record) => record.frames_per_facing,
-        None => action_kind(doing)
-            .and_then(|kind| sequences.and_then(|set| set.get(&kind)))
-            .map_or(0, |def| i32::from(def.frame_count)),
-    };
-    let webbed = entity.is_webbed(binary_frame as i32);
-    let complete = stage.value() >= count && !(webbed && !in_death_sequence(doing));
+    let complete = sequence_complete(
+        sequences,
+        doing,
+        stage.value(),
+        entity.is_webbed(binary_frame as i32),
+    );
     let mut current_doing = doing;
     let mut snap_facing: Option<u8> = None;
     let mut planned_action: Option<(i32, i32)> = None;
@@ -2003,33 +1583,12 @@ fn compute_pure_infantry(
             .and_then(|record| completion_facing(record.facing_hint));
         let DefaultArm::Request(requested) = default_arm_request(
             entity,
-            view.entities.attack_target_at(slot).target().is_some(),
+            world.entities.attack_target_at(slot).target().is_some(),
             doing,
         ) else {
             return PostTurnPlan::Deferred;
         };
-        let Some(decision) = plan_pure_infantry_do_action(
-            entity,
-            health,
-            status.on_bridge(),
-            current_doing,
-            sequences,
-            obj.movement_zone,
-            obj.crawls,
-            view.rules.ra2(),
-            next_fear,
-            view.session.game_options(),
-            || {
-                is_high_flying(
-                    entity,
-                    status,
-                    view.resolved_terrain,
-                    Some((view.rules, view.interner)),
-                )
-            },
-            requested,
-            true,
-        ) else {
+        let Some(decision) = plan(current_doing, requested, true) else {
             return PostTurnPlan::Deferred;
         };
         if let Some((new_doing, new_rate)) = decision {
@@ -2042,134 +1601,31 @@ fn compute_pure_infantry(
     }
 
     // `infantry_movement_actions` (`infantry_action.rs:1739-1999`).
-    let moving_opt = is_moving(entity);
-    if mission.effective().known() == Some(MissionType::Move) && moving_opt == Some(false) {
+    if mission.effective().known() == Some(MissionType::Move) && is_moving(entity) == Some(false) {
         return PostTurnPlan::Deferred;
     }
-    if let Some(nav_com) = entity.navigation.nav_com() {
-        let Ok(destination) = nav_target_coordinate(
-            nav_com,
-            Some(stable_id),
-            view.entities,
-            view.voxel_anims,
-            view.terrain_objects,
-            view.resolved_terrain,
-            Some((view.rules, view.interner)),
-        ) else {
-            return PostTurnPlan::Deferred;
-        };
-        if !switches.blocked_entry && infantry.cell_entry_blocked() {
-            return PostTurnPlan::Deferred;
-        }
-        // The recovery asks a blocked man's Can_Enter_Cell first, as here:
-        // its cell lookups off the map stamp the Dummy, which leaves him to
-        // the serial walk. A 7 keeps the NavCom; otherwise the recovery
-        // drops the NavCom of a man stopped short of a zone he cannot reach.
-        let Ok(keeps) = blocked_entry_keeps_nav_com(
-            view.playfield_bounds,
-            view.object_placement_scope_depth,
-            view.occupancy,
-            view.raw_occupation,
-            view.entities,
-            view.slave_managers,
-            view.interner,
-            view.terrain_objects,
-            view.session,
-            view.debug_tools,
-            view.fog,
-            view.alliances,
-            view.teams,
-            view.houses,
-            view.resolved_terrain,
-            view.overlay_grid,
-            view.ares_firestorm,
-            stable_id,
-            view.rules,
-        ) else {
-            return PostTurnPlan::Deferred;
-        };
-        if !keeps
-            && moving_opt == Some(false)
-            && !entity.is_tethered()
-            && status.in_playfield()
-            && !foot_can_reach_navigation_cell(
-                view.playfield_bounds,
-                view.playfield_size_height,
-                view.entities,
-                view.interner,
-                view.session,
-                view.teams,
-                view.zone_grid,
-                view.resolved_terrain,
-                stable_id,
-                destination,
-                view.rules,
-            )
-            .unwrap_or(false)
-            && !obj.infiltrate
-            && mission.effective().known() != Some(MissionType::Enter)
-        {
-            return PostTurnPlan::Deferred;
-        }
+    if entity.navigation.nav_com().is_some()
+        && ((!switches.blocked_entry && infantry.cell_entry_blocked())
+            || view
+                .drops_destination(stable_id, entity, status.in_playfield(), mission)
+                .unwrap_or(true))
+    {
+        return PostTurnPlan::Deferred;
     }
-    if doing_owns_sequence(entity) {
-        let moving_now = is_really_moving_now(
-            entity,
-            view.entities.body_facing_at(slot),
-            speed_rules,
-            binary_frame,
-        );
-        let still_latched = initial_latched && !clear_firing_latch;
-        let requested = if moving_now {
-            if obj.jumpjet && uses_jumpjet_locomotor(entity) {
-                if still_latched {
-                    None
-                } else if entity.foot_speed.above_eight_tenths() {
-                    Some(DO_FLY)
-                } else {
-                    Some(DO_HOVER)
-                }
-            } else if is_prone(entity) {
-                Some(DO_CRAWL)
-            } else {
-                Some(DO_WALK)
-            }
-        } else {
-            match current_doing {
-                DO_WALK | DO_FLY | DO_HOVER => Some(DO_READY),
-                DO_CRAWL => Some(DO_PRONE),
-                DO_SWIM => Some(DO_TREAD),
-                _ => None,
-            }
+    if let Some(req_move) = movement_request(
+        entity,
+        current_doing,
+        obj.jumpjet,
+        initial_latched && !clear_firing_latch,
+        world.entities.body_facing_at(slot),
+        speed_rules,
+        binary_frame,
+    ) {
+        let Some(decision) = plan(current_doing, req_move, false) else {
+            return PostTurnPlan::Deferred;
         };
-        if let Some(req_move) = requested {
-            let Some(decision) = plan_pure_infantry_do_action(
-                entity,
-                health,
-                status.on_bridge(),
-                current_doing,
-                sequences,
-                obj.movement_zone,
-                obj.crawls,
-                view.rules.ra2(),
-                next_fear,
-                view.session.game_options(),
-                || {
-                    is_high_flying(
-                        entity,
-                        status,
-                        view.resolved_terrain,
-                        Some((view.rules, view.interner)),
-                    )
-                },
-                req_move,
-                false,
-            ) else {
-                return PostTurnPlan::Deferred;
-            };
-            if let Some((move_doing, move_rate)) = decision {
-                planned_action = Some((move_doing, move_rate));
-            }
+        if let Some((move_doing, move_rate)) = decision {
+            planned_action = Some((move_doing, move_rate));
         }
     }
 
@@ -2180,34 +1636,7 @@ fn compute_pure_infantry(
         && snap_facing.is_none()
         && planned_action.is_none()
     {
-        infantry_sleep_at_slot(
-            view.occupancy,
-            view.hidden_occupation,
-            view.entities,
-            view.spawn_managers,
-            view.slave_managers,
-            view.bombs,
-            view.voxel_anims,
-            view.interner,
-            view.terrain_objects,
-            view.session,
-            view.fog,
-            view.alliances,
-            view.active_wave_links,
-            view.object_custom_sounds,
-            view.teams,
-            view.houses,
-            view.resolved_terrain,
-            view.overlay_grid,
-            view.power_states,
-            view.planning,
-            view.triggers,
-            view.ext_modules,
-            slot,
-            stable_id,
-            move_sound_active,
-            view.rules,
-        )
+        infantry_sleep_at_slot(view, slot, stable_id, move_sound_active)
     } else {
         None
     };
@@ -2225,102 +1654,148 @@ fn compute_pure_infantry(
     }
 }
 
-#[allow(clippy::type_complexity)]
-fn resolve_live_target<'a>(
-    view: &PostTurnView<'a>,
-    target: TargetKind,
-) -> Option<(
-    (u16, u16, SimFixed, SimFixed),
-    Option<(
-        &'a GameEntity,
-        crate::sim::entity_store::HotCore,
-        crate::sim::mission::MissionCom,
-        Option<&'a crate::rules::object_type::ObjectType>,
-    )>,
-)> {
-    match target {
-        TargetKind::Entity(target_id) => {
-            if let Some((slot, t)) = view.entities.get_in_hot_slot(target_id) {
-                let core = view.entities.core_at(slot);
-                if core.health().current() <= 0 {
-                    return None;
-                }
-                let mission = view.entities.mission_at(slot);
-                let coords = target_coords(t);
-                let obj = view.interner.object_type(t.type_ref(), view.rules);
-                return Some((coords, Some((t, core, mission, obj))));
-            }
-            let t = view.terrain_objects.objects().get(&target_id)?;
-            if t.health() <= 0 {
-                return None;
-            }
-            let coords = resolve_target_coords(
-                &target,
-                view.entities,
-                view.terrain_objects,
-                view.resolved_terrain,
-            )?;
-            Some((coords, None))
+type TargetCoords = (u16, u16, SimFixed, SimFixed);
+/// A target and the weapon chosen against it, from one frozen turn.
+/// Infantry can check the selected firing frame before asking for the
+/// firing error. The same choice supplies any shot the ordered pass needs.
+struct Shot<'a> {
+    subject: FireSubject<'a>,
+    selected: Option<SelectedWeapon<'a>>,
+    victim: ResolvedTarget<'a>,
+    slot: EntitySlot,
+}
+
+impl<'a> Shot<'a> {
+    fn select(
+        view: &ActorView<'a>,
+        slot: EntitySlot,
+        entity: &'a GameEntity,
+        obj: &'a crate::rules::object_type::ObjectType,
+        mission: crate::sim::mission::MissionCom,
+        target: TargetKind,
+        victim: ResolvedTarget<'a>,
+    ) -> Option<Self> {
+        let world = &view.world;
+        let fog = fog_enabled_in(view.receiver_fixture);
+        let (weapon_index, selected) = combat_weapon::select_weapon_against_resolved(
+            view.rules,
+            entity,
+            obj,
+            &combat_weapon::attacker_facts(entity, mission, obj),
+            Some(&target),
+            victim.actor_type(),
+            world.entities,
+            world.terrain_objects,
+            world.overlays,
+            world.session.binary_frame(),
+            world.interner,
+            world.terrain,
+            fog.then_some(world.alliances),
+        )?;
+        let subject = world.fire_subject(
+            view.rules,
+            fog.then_some(view.fog),
+            entity,
+            obj,
+            target,
+            weapon_index,
+        );
+        Some(Self {
+            subject,
+            selected,
+            victim,
+            slot,
+        })
+    }
+
+    fn code(&self) -> FireError {
+        self.subject.fire_against(
+            &self.subject.firer_part_with_slot(Some(self.slot)),
+            self.victim,
+            self.selected.as_ref(),
+            true,
+        )
+    }
+
+    /// Only hand off a choice when the ordered pass can validate all of
+    /// its reads. A unit that first needs to turn and an infantryman
+    /// starting a firing action both wait to prepare their actual shot.
+    fn ordered(
+        &self,
+        view: &ActorView<'_>,
+        answer: FireAnswer,
+        coords: TargetCoords,
+        prepare: bool,
+    ) -> PostTurnPlan {
+        let world = &view.world;
+        let firer = self.subject.firer;
+        if !answer_reads_only_stamped(
+            view,
+            firer,
+            world.entities.status_at(self.slot).on_bridge(),
+            &answer,
+        ) {
+            return PostTurnPlan::Deferred;
         }
-        TargetKind::Cell(..) => {
-            let coords = resolve_target_coords(
-                &target,
-                view.entities,
-                view.terrain_objects,
-                view.resolved_terrain,
-            )?;
-            Some((coords, None))
+        if prepare
+            && answer.code == FireError::Ok
+            && let Some(selected) = self.selected.as_ref()
+            && let Some(target_status) = self.victim.actor_status()
+            && let Some(prepared) = try_prepare_shot(
+                world.entities,
+                world.voxel_anims,
+                world.interner,
+                world.terrain_objects,
+                world.session,
+                world.houses,
+                world.terrain,
+                view.dummy,
+                view.rules,
+                self.slot,
+                firer,
+                self.subject.obj,
+                world.entities.mission_at(self.slot),
+                answer.target,
+                coords,
+                target_status,
+                selected,
+            )
+        {
+            return PostTurnPlan::DeferredPrepared(answer, Box::new(prepared));
         }
+        PostTurnPlan::DeferredFire(answer)
     }
 }
 
-/// Tests: the Phase 3 view of `sim` as it stands.
+fn resolve_live_target<'a>(
+    view: &ActorView<'a>,
+    target: TargetKind,
+) -> Option<(TargetCoords, ResolvedTarget<'a>)> {
+    let world = &view.world;
+    let victim = ResolvedTarget::read(
+        Some(target),
+        world.entities,
+        world.terrain_objects,
+        world.interner,
+        view.rules,
+    );
+    Some((victim.live_coords(target, world.terrain)?, victim))
+}
+
 #[cfg(test)]
-pub(crate) fn view_for_test<'a>(
+fn make_view<'a>(
     sim: &'a crate::sim::world::Simulation,
     rules: &'a RuleSet,
     dummy: &'a SharedCellDummy,
     custom_sounds: &'a BTreeMap<u64, SoundReference>,
     planning: &'a PlanningState,
     idle_sleep_on: bool,
-) -> PostTurnView<'a> {
-    PostTurnView {
-        playfield_bounds: sim.playfield_bounds(),
-        playfield_size_height: sim.playfield_size_height(),
-        object_placement_scope_depth: sim.object_placement_scope_depth(),
-        occupancy: &sim.substrate.occupancy,
-        raw_occupation: &sim.substrate.raw_cell_occupation,
-        hidden_occupation: &sim.substrate.hidden_occupation,
-        entities: &sim.substrate.entities,
-        spawn_managers: &sim.substrate.spawn_managers,
-        slave_managers: &sim.substrate.slave_managers,
-        miners: &sim.substrate.miners,
-        bombs: &sim.bombs,
-        voxel_anims: &sim.substrate.voxel_anims,
-        interner: &sim.interner,
-        terrain_objects: &sim.terrain_objects,
-        session: &sim.session,
-        debug_tools: &sim.debug_tools,
-        fog: &sim.fog,
-        alliances: &sim.house_alliances,
-        active_wave_links: &sim.active_wave_links,
-        object_custom_sounds: custom_sounds,
-        teams: &*sim.team_script_vm,
-        any_unlatched_team: sim.team_script_vm.has_any_unlatched_infantry_team(),
-        houses: &sim.houses,
-        zone_grid: sim.map.zone_grid.as_ref(),
-        resolved_terrain: sim.map.resolved_terrain.as_ref(),
-        overlay_grid: sim.map.overlay_grid.as_ref(),
-        ares_firestorm: &sim.ares_firestorm,
-        power_states: &sim.power_states,
-        planning,
-        triggers: &sim.trigger_runtime,
-        ext_modules: &sim.ext_modules,
-        receiver_fixture: &sim.receiver_fixture,
-        idle_sleep_on,
-        rules,
-        dummy,
-    }
+) -> ActorView<'a> {
+    let mut view = sim.actor_view(rules, dummy, None, false);
+    view.object_custom_sounds = custom_sounds;
+    view.planning = planning;
+    view.idle_sleep_on = idle_sleep_on;
+    view
 }
 
 /// Tests: Phase 3's plans for `ids`, each a surviving candidate that
@@ -2337,19 +1812,19 @@ pub(crate) fn plan_post_turns_for_test(
     );
     let custom_sounds = BTreeMap::new();
     let planning = PlanningState::default();
-    let view = view_for_test(sim, rules, &dummy, &custom_sounds, &planning, false);
+    let view = make_view(sim, rules, &dummy, &custom_sounds, &planning, false);
     let candidates: Vec<MoveCandidate> = ids
         .iter()
-        .map(|&id| MoveCandidate {
-            id,
-            slot: sim
-                .substrate
-                .entities
-                .get_in_hot_slot(id)
-                .expect("a stored candidate")
-                .0,
-            entered_quiet: false,
-            body_frame_before_process: Some(0),
+        .map(|&id| {
+            MoveCandidate::new(
+                id,
+                sim.substrate
+                    .entities
+                    .get_in_hot_slot(id)
+                    .expect("a stored candidate")
+                    .0,
+                false,
+            )
         })
         .collect();
     compute_post_turn_batch(&view, &candidates, &vec![true; ids.len()])
@@ -2357,10 +1832,10 @@ pub(crate) fn plan_post_turns_for_test(
 
 #[cfg(all(test, tests_sim_combat_d_z))]
 mod tests {
-    use super::view_for_test as make_view;
     use super::*;
     use crate::sim::arena_fixture::{clear_ground_ini, rival_arena};
     use crate::sim::movement::FacingClass;
+    use crate::sim::movement::infantry_action::{DO_READY, DO_WALK};
     use crate::sim::world::Simulation;
 
     pub(super) fn combat_rules() -> RuleSet {
@@ -2647,12 +2122,7 @@ mod tests {
             .get_in_hot_slot(shooter)
             .expect("slot")
             .0;
-        let candidate = MoveCandidate {
-            id: shooter,
-            slot,
-            entered_quiet: false,
-            body_frame_before_process: Some(0),
-        };
+        let candidate = MoveCandidate::new(shooter, slot, false);
         let dummy = crate::sim::world::effective_shared_cell_dummy(
             sim.map.resolved_terrain.as_ref(),
             &sim.map.shared_cell_dummy,
@@ -2726,12 +2196,7 @@ mod tests {
             .get_in_hot_slot(shooter)
             .expect("slot")
             .0;
-        let candidate = MoveCandidate {
-            id: shooter,
-            slot,
-            entered_quiet: false,
-            body_frame_before_process: Some(0),
-        };
+        let candidate = MoveCandidate::new(shooter, slot, false);
         let dummy = crate::sim::world::effective_shared_cell_dummy(
             sim.map.resolved_terrain.as_ref(),
             &sim.map.shared_cell_dummy,
@@ -2777,46 +2242,57 @@ mod tests {
             body_facing: None,
         };
         let entities = &mut sim.substrate.entities;
+        let take = |answers: &mut FireAnswers, entities: &EntityStore, id, target| {
+            answers
+                .take_with_prepared(entities, id, target)
+                .map(|(answer, _)| answer)
+        };
         let mut answers = FireAnswers::default();
         entities.begin_pass();
-        answers.offer(entities, shooter, Some(answer));
+        answers.offer_phase3(entities, shooter, Some(answer), None);
         // Another object's visit leaves the offer, and the shooter's own
         // visit may write it before it asks.
-        assert_eq!(answers.take(entities, victim, answer.target), None);
+        assert_eq!(take(&mut answers, entities, victim, answer.target), None);
         let _ = entities.get_mut(shooter);
-        assert_eq!(answers.take(entities, shooter, answer.target), Some(answer));
-        assert_eq!(answers.take(entities, shooter, answer.target), None);
+        assert_eq!(
+            take(&mut answers, entities, shooter, answer.target),
+            Some(answer)
+        );
+        assert_eq!(take(&mut answers, entities, shooter, answer.target), None);
         // A shooter written before its offer gets none.
-        answers.offer(entities, shooter, Some(answer));
-        assert_eq!(answers.take(entities, shooter, answer.target), None);
+        answers.offer_phase3(entities, shooter, Some(answer), None);
+        assert_eq!(take(&mut answers, entities, shooter, answer.target), None);
         // Another target than the decision's, then a cell target.
         entities.begin_pass();
-        answers.offer(entities, shooter, Some(answer));
+        answers.offer_phase3(entities, shooter, Some(answer), None);
         assert_eq!(
-            answers.take(entities, shooter, TargetKind::Cell(3, 3)),
+            take(&mut answers, entities, shooter, TargetKind::Cell(3, 3)),
             None
         );
         let at_cell = FireAnswer {
             target: TargetKind::Cell(3, 3),
             ..answer
         };
-        answers.offer(entities, shooter, Some(at_cell));
-        assert_eq!(answers.take(entities, shooter, at_cell.target), None);
+        answers.offer_phase3(entities, shooter, Some(at_cell), None);
+        assert_eq!(take(&mut answers, entities, shooter, at_cell.target), None);
         // A target written before the offer, then after it.
         let _ = entities.get_mut(victim);
-        answers.offer(entities, shooter, Some(answer));
-        assert_eq!(answers.take(entities, shooter, answer.target), None);
+        answers.offer_phase3(entities, shooter, Some(answer), None);
+        assert_eq!(take(&mut answers, entities, shooter, answer.target), None);
         entities.begin_pass();
-        answers.offer(entities, shooter, Some(answer));
+        answers.offer_phase3(entities, shooter, Some(answer), None);
         let _ = entities.get_mut(victim);
-        assert_eq!(answers.take(entities, shooter, answer.target), None);
+        assert_eq!(take(&mut answers, entities, shooter, answer.target), None);
         // A withdrawn offer, then a new one.
         entities.begin_pass();
-        answers.offer(entities, shooter, Some(answer));
+        answers.offer_phase3(entities, shooter, Some(answer), None);
         answers.withdraw();
-        assert_eq!(answers.take(entities, shooter, answer.target), None);
-        answers.offer(entities, shooter, Some(answer));
-        assert_eq!(answers.take(entities, shooter, answer.target), Some(answer));
+        assert_eq!(take(&mut answers, entities, shooter, answer.target), None);
+        answers.offer_phase3(entities, shooter, Some(answer), None);
+        assert_eq!(
+            take(&mut answers, entities, shooter, answer.target),
+            Some(answer)
+        );
         assert_eq!(answers.counts(), (8, 2));
     }
 
@@ -2956,12 +2432,7 @@ mod tests {
             .get_in_hot_slot(shooter)
             .expect("slot")
             .0;
-        let candidate = MoveCandidate {
-            id: shooter,
-            slot,
-            entered_quiet: false,
-            body_frame_before_process: Some(0),
-        };
+        let candidate = MoveCandidate::new(shooter, slot, false);
         let dummy = crate::sim::world::effective_shared_cell_dummy(
             sim_par.map.resolved_terrain.as_ref(),
             &sim_par.map.shared_cell_dummy,
@@ -3056,7 +2527,7 @@ mod tests {
     }
 
     #[test]
-    fn fearful_infantry_defers_while_standing_infantry_runs_pure() {
+    fn missing_down_frames_leave_the_stance_alone_and_empty_ammo_still_defers() {
         let rules = combat_rules();
         let mut sim = rival_arena(&rules, 0x44);
         let calm = sim
@@ -3078,7 +2549,7 @@ mod tests {
         if let Some((entity, stage)) = sim.substrate.entities.get_mut_with_stage(fearful_prone) {
             entity.mission_leaf.set_infantry_doing_verified(0).unwrap();
             stage.set_value(-1);
-            // 51 -> 50 >= PRONE_THRESHOLD while standing -> DO_LIE_DOWN -> Deferred.
+            // The request to lie down has no frames in these rules.
             entity
                 .infantry
                 .as_mut()
@@ -3112,11 +2583,12 @@ mod tests {
             // 1 -> 0 with no empty ammo -> PureInfantry decrement_fear.
             entity.infantry.as_mut().unwrap().set_fear_level_for_test(1);
         }
-        let make_cand = |sim: &Simulation, id: u64| MoveCandidate {
-            id,
-            slot: sim.substrate.entities.get_in_hot_slot(id).unwrap().0,
-            entered_quiet: false,
-            body_frame_before_process: Some(0),
+        let make_cand = |sim: &Simulation, id: u64| {
+            MoveCandidate::new(
+                id,
+                sim.substrate.entities.get_in_hot_slot(id).unwrap().0,
+                false,
+            )
         };
         let candidates = [
             make_cand(&sim, calm),
@@ -3149,7 +2621,14 @@ mod tests {
                 latch_team: false,
             }
         );
-        assert_eq!(plans[1], PostTurnPlan::Deferred);
+        assert!(matches!(
+            plans[1],
+            PostTurnPlan::PureInfantry {
+                decrement_fear: true,
+                action: None,
+                ..
+            }
+        ));
         assert_eq!(
             plans[2],
             PostTurnPlan::PureInfantry {
@@ -3188,7 +2667,17 @@ mod tests {
             &candidates,
             &plans,
         );
-        assert_eq!(deferred, vec![(1, None), (3, None)]);
+        assert_eq!(deferred, vec![(3, None)]);
+        let standing = sim
+            .substrate
+            .entities
+            .get(fearful_prone)
+            .unwrap()
+            .infantry
+            .as_ref()
+            .unwrap();
+        assert_eq!(standing.fear_level(), 50);
+        assert!(!standing.is_prone());
         assert_eq!(
             sim.substrate
                 .entities
@@ -3250,7 +2739,7 @@ mod tests {
             inf.set_is_prone_for_test(true);
             inf.set_fear_level_for_test(60);
         }
-        // Prone with fear 50 -> 49 < PRONE_THRESHOLD: DO_GET_UP -> Deferred.
+        // The request to stand up has no frames in these rules.
         if let Some((e, stage)) = sim.substrate.entities.get_mut_with_stage(prone_up) {
             e.mission_leaf.set_infantry_doing_verified(2).unwrap();
             stage.set_value(-1);
@@ -3288,11 +2777,12 @@ mod tests {
             }
         }
 
-        let make_cand = |sim: &Simulation, id: u64| MoveCandidate {
-            id,
-            slot: sim.substrate.entities.get_in_hot_slot(id).unwrap().0,
-            entered_quiet: false,
-            body_frame_before_process: Some(0),
+        let make_cand = |sim: &Simulation, id: u64| {
+            MoveCandidate::new(
+                id,
+                sim.substrate.entities.get_in_hot_slot(id).unwrap().0,
+                false,
+            )
         };
         let candidates = [
             make_cand(&sim, prone_stay),
@@ -3326,7 +2816,14 @@ mod tests {
                 latch_team: false,
             }
         );
-        assert_eq!(plans[1], PostTurnPlan::Deferred);
+        assert!(matches!(
+            plans[1],
+            PostTurnPlan::PureInfantry {
+                decrement_fear: true,
+                action: None,
+                ..
+            }
+        ));
         assert_eq!(plans[2], PostTurnPlan::Deferred);
         assert_eq!(
             plans[3],
@@ -3375,6 +2872,54 @@ mod tests {
     }
 
     #[test]
+    fn a_real_stance_change_needs_a_live_turn_and_unset_actions_start_on_workers() {
+        let ini = clear_ground_ini(
+            "[InfantryTypes]\n0=E1\n[E1]\nCrawls=yes\nStrength=125\nSpeed=4\nLocomotor={4A582744-9839-11D1-B709-00A024DDAFD1}\n",
+        );
+        let art = crate::rules::ini_parser::IniFile::from_str(
+            "[E1]\nSequence=March\n[March]\nReady=0,1,1\nDown=8,2,2\nUp=24,2,2\nProne=40,1,1\n",
+        );
+        let mut rules = RuleSet::from_ini_with_fixed_art_for_test(&ini, &art).unwrap();
+        rules.replace_art_registry_for_test(crate::rules::art_data::ArtRegistry::from_ini(&art));
+        let mut sim = rival_arena(&rules, 0x49);
+        let mut candidates = Vec::new();
+        for (doing, prone, fear) in [(0, false, 51), (2, true, 50), (-1, false, 0)] {
+            let id = sim
+                .spawn_object("E1", "Russians", 8 + candidates.len() as u16, 8, 0, &rules)
+                .unwrap();
+            let (entity, stage) = sim.substrate.entities.get_mut_with_stage(id).unwrap();
+            entity
+                .mission_leaf
+                .set_infantry_doing_verified(doing)
+                .unwrap();
+            stage.set_value(-1);
+            let runtime = entity.infantry.as_mut().unwrap();
+            runtime.set_is_prone_for_test(prone);
+            runtime.set_fear_level_for_test(fear);
+            candidates.push(MoveCandidate::new(
+                id,
+                sim.substrate.entities.slot_of(id).unwrap(),
+                false,
+            ));
+        }
+        let dummy = sim.effective_shared_cell_dummy();
+        let custom = BTreeMap::new();
+        let planning = PlanningState::default();
+        let view = make_view(&sim, &rules, &dummy, &custom, &planning, false);
+        let plans = compute_post_turn_batch(&view, &candidates, &[true; 3]);
+        assert_eq!(plans[0], PostTurnPlan::Deferred);
+        assert_eq!(plans[1], PostTurnPlan::Deferred);
+        assert!(matches!(
+            plans[2],
+            PostTurnPlan::PureInfantry {
+                action: Some((DO_READY, _)),
+                loop_over: true,
+                ..
+            }
+        ));
+    }
+
+    #[test]
     fn secondary_only_reloading_unit_does_not_advance_turret_anim() {
         let rules = combat_rules();
         let mut sim = rival_arena(&rules, 0x45);
@@ -3414,12 +2959,7 @@ mod tests {
             .unwrap()
             .start(frame as i32, 30);
         let slot = sim.substrate.entities.get_in_hot_slot(shooter).unwrap().0;
-        let candidate = MoveCandidate {
-            id: shooter,
-            slot,
-            entered_quiet: false,
-            body_frame_before_process: Some(0),
-        };
+        let candidate = MoveCandidate::new(shooter, slot, false);
         let dummy = crate::sim::world::effective_shared_cell_dummy(
             sim.map.resolved_terrain.as_ref(),
             &sim.map.shared_cell_dummy,
@@ -3463,12 +3003,7 @@ mod tests {
             .body_facing_mut_for_test(shooter)
             .unwrap() = FacingClass::new(0, 5);
         let slot = sim.substrate.entities.get_in_hot_slot(shooter).unwrap().0;
-        let candidate = MoveCandidate {
-            id: shooter,
-            slot,
-            entered_quiet: false,
-            body_frame_before_process: Some(0),
-        };
+        let candidate = MoveCandidate::new(shooter, slot, false);
         let dummy = crate::sim::world::effective_shared_cell_dummy(
             sim.map.resolved_terrain.as_ref(),
             &sim.map.shared_cell_dummy,
@@ -3525,12 +3060,7 @@ mod tests {
             .body_facing_mut_for_test(shooter)
             .unwrap() = FacingClass::new(0, 5);
         let slot = sim.substrate.entities.get_in_hot_slot(shooter).unwrap().0;
-        let candidate = MoveCandidate {
-            id: shooter,
-            slot,
-            entered_quiet: false,
-            body_frame_before_process: Some(0),
-        };
+        let candidate = MoveCandidate::new(shooter, slot, false);
         let dummy = crate::sim::world::effective_shared_cell_dummy(
             sim.map.resolved_terrain.as_ref(),
             &sim.map.shared_cell_dummy,
@@ -3604,12 +3134,7 @@ mod tests {
             );
         }
         let slot = sim.substrate.entities.get_in_hot_slot(shooter).unwrap().0;
-        let candidate = MoveCandidate {
-            id: shooter,
-            slot,
-            entered_quiet: false,
-            body_frame_before_process: Some(0),
-        };
+        let candidate = MoveCandidate::new(shooter, slot, false);
         let dummy = crate::sim::world::effective_shared_cell_dummy(
             sim.map.resolved_terrain.as_ref(),
             &sim.map.shared_cell_dummy,
@@ -3694,12 +3219,7 @@ mod tests {
             }
         }
         let slot = sim.substrate.entities.get_in_hot_slot(shooter).unwrap().0;
-        let candidate = MoveCandidate {
-            id: shooter,
-            slot,
-            entered_quiet: false,
-            body_frame_before_process: Some(0),
-        };
+        let candidate = MoveCandidate::new(shooter, slot, false);
         let dummy = crate::sim::world::effective_shared_cell_dummy(
             sim.map.resolved_terrain.as_ref(),
             &sim.map.shared_cell_dummy,
@@ -3768,12 +3288,7 @@ mod tests {
             );
         }
         let slot = sim.substrate.entities.get_in_hot_slot(shooter).unwrap().0;
-        let candidate = MoveCandidate {
-            id: shooter,
-            slot,
-            entered_quiet: false,
-            body_frame_before_process: Some(0),
-        };
+        let candidate = MoveCandidate::new(shooter, slot, false);
         let dummy = crate::sim::world::effective_shared_cell_dummy(
             sim.map.resolved_terrain.as_ref(),
             &sim.map.shared_cell_dummy,
@@ -3829,12 +3344,7 @@ mod tests {
             barrel.snap(0, 0);
         }
         let slot = sim.substrate.entities.get_in_hot_slot(shooter).unwrap().0;
-        let candidate = MoveCandidate {
-            id: shooter,
-            slot,
-            entered_quiet: false,
-            body_frame_before_process: Some(0),
-        };
+        let candidate = MoveCandidate::new(shooter, slot, false);
         let dummy = crate::sim::world::effective_shared_cell_dummy(
             sim.map.resolved_terrain.as_ref(),
             &sim.map.shared_cell_dummy,
@@ -3922,12 +3432,7 @@ mod tests {
             .body_facing_mut_for_test(shooter)
             .unwrap() = hull;
         let slot = sim.substrate.entities.get_in_hot_slot(shooter).unwrap().0;
-        let candidate = MoveCandidate {
-            id: shooter,
-            slot,
-            entered_quiet: false,
-            body_frame_before_process: Some(0),
-        };
+        let candidate = MoveCandidate::new(shooter, slot, false);
         let dummy = crate::sim::world::effective_shared_cell_dummy(
             sim.map.resolved_terrain.as_ref(),
             &sim.map.shared_cell_dummy,
@@ -4024,12 +3529,7 @@ mod tests {
             scan.arm_timer(frame, 20);
         }
         let slot = sim.substrate.entities.get_in_hot_slot(inf).unwrap().0;
-        let candidate = MoveCandidate {
-            id: inf,
-            slot,
-            entered_quiet: false,
-            body_frame_before_process: Some(0),
-        };
+        let candidate = MoveCandidate::new(inf, slot, false);
         let dummy = crate::sim::world::effective_shared_cell_dummy(
             sim.map.resolved_terrain.as_ref(),
             &sim.map.shared_cell_dummy,
@@ -4113,20 +3613,11 @@ mod tests {
             crate::sim::world::MoveSoundState::from_raw_for_test(true, 2);
         let slot_inf = sim.substrate.entities.get_in_hot_slot(inf).unwrap().0;
         let slot_ended = sim.substrate.entities.get_in_hot_slot(ended_inf).unwrap().0;
-        let candidates = [
-            MoveCandidate {
-                id: inf,
-                slot: slot_inf,
-                entered_quiet: false,
-                body_frame_before_process: Some(0),
-            },
-            MoveCandidate {
-                id: ended_inf,
-                slot: slot_ended,
-                entered_quiet: false,
-                body_frame_before_process: Some(0),
-            },
+        let mut candidates = [
+            MoveCandidate::new(inf, slot_inf, false),
+            MoveCandidate::new(ended_inf, slot_ended, false),
         ];
+        candidates[1].finish(true, true);
         let dummy = crate::sim::world::effective_shared_cell_dummy(
             sim.map.resolved_terrain.as_ref(),
             &sim.map.shared_cell_dummy,
@@ -4135,13 +3626,13 @@ mod tests {
         let planning = PlanningState::default();
         let fused_active = {
             let view = make_view(&sim, &rules, &dummy, &custom_sounds, &planning, true);
-            let plan = post_planner(&view, &candidates, &[true, true], &[false, true]);
+            let plan = post_planner(&view, &candidates);
             let mut work = dummy.detach();
             [plan(&mut work, 0), plan(&mut work, 1)]
         };
         assert_eq!(fused_active.len(), 2);
         assert_eq!(
-            fused_active[0].0.move_sound,
+            fused_active[0].0.unwrap().move_sound,
             crate::sim::world::MoveSoundPlan::UpdateCountdown(1)
         );
         assert!(matches!(
@@ -4149,23 +3640,23 @@ mod tests {
             PostTurnPlan::PureInfantry { sleep: None, .. }
         ));
         // Ended candidate is skipped in both post-move and post-turn.
-        assert!(fused_active[1].0.slot.is_none());
+        assert!(fused_active[1].0.is_none());
         assert_eq!(fused_active[1].1, PostTurnPlan::Deferred);
 
-        // Now with countdown=0 while stationary: post-move plans `RunFull`
+        // Now with countdown=0 while stationary: post-move plans a release
         // (release -> active_after = false) and hands `false` to Phase 3 so
         // `sleep` is planned.
         *sim.substrate.entities.move_sound_mut_for_test(inf).unwrap() =
             crate::sim::world::MoveSoundState::from_raw_for_test(true, 0);
         let fused_release = {
             let view = make_view(&sim, &rules, &dummy, &custom_sounds, &planning, true);
-            let plan = post_planner(&view, &candidates, &[true, true], &[false, true]);
+            let plan = post_planner(&view, &candidates);
             let mut work = dummy.detach();
             [plan(&mut work, 0), plan(&mut work, 1)]
         };
         assert_eq!(
-            fused_release[0].0.move_sound,
-            crate::sim::world::MoveSoundPlan::RunFull
+            fused_release[0].0.unwrap().move_sound,
+            crate::sim::world::MoveSoundPlan::Release
         );
         assert!(matches!(
             fused_release[0].1,
@@ -4204,11 +3695,12 @@ mod tests {
             .unwrap()
             .install_ammo_for_test(Some(crate::sim::ammo::TechnoAmmo::new(2)));
 
-        let candidates = [plain, reloading].map(|id| MoveCandidate {
-            id,
-            slot: sim.substrate.entities.get_in_hot_slot(id).unwrap().0,
-            entered_quiet: false,
-            body_frame_before_process: Some(0),
+        let candidates = [plain, reloading].map(|id| {
+            MoveCandidate::new(
+                id,
+                sim.substrate.entities.get_in_hot_slot(id).unwrap().0,
+                false,
+            )
         });
         let dummy = crate::sim::world::effective_shared_cell_dummy(
             sim.map.resolved_terrain.as_ref(),
@@ -4261,17 +3753,16 @@ mod tests {
                 .unwrap()
                 .set_for_test(Some(TargetKind::Entity(target)));
         }
-        let cand = MoveCandidate {
-            id: shooter_par,
-            slot: sim_par
+        let cand = MoveCandidate::new(
+            shooter_par,
+            sim_par
                 .substrate
                 .entities
                 .get_in_hot_slot(shooter_par)
                 .unwrap()
                 .0,
-            entered_quiet: false,
-            body_frame_before_process: Some(0),
-        };
+            false,
+        );
         let dummy = crate::sim::world::effective_shared_cell_dummy(
             sim_par.map.resolved_terrain.as_ref(),
             &sim_par.map.shared_cell_dummy,
@@ -4356,8 +3847,8 @@ mod tests {
     }
 
     /// Each Gattling loop's events in `events`, in order, with the report's
-    /// pick aside: a draw on Main, which the planned tails' replay makes in
-    /// candidate order ahead of the serial walk's draws.
+    /// random choice of report omitted. The loop events still occur in
+    /// actor order ahead of the deferred visits.
     fn gattling_loop_events(
         events: &[crate::sim::world::SimSoundEvent],
     ) -> BTreeMap<u64, Vec<String>> {
@@ -4380,15 +3871,8 @@ mod tests {
         loops
     }
 
-    /// A Gattling that reaches its firing update without firing has its
-    /// tail planned side by side ([`GattlingTail`]): the commit writes its
-    /// stage, value, latch and turret count by slot range and replays its
-    /// loop's sound calls in candidate order. Gattling tanks wind down,
-    /// spin up against a power plant while they turn and rearm, and wind
-    /// down again once their target is cleared; every frame ends as it does
-    /// when each Gattling goes to the serial walk, with the same state hash,
-    /// Gattling states, turret frames and draws on Main, and each loop
-    /// hears the same events.
+    /// Compare planned and serial firing decisions through spin-up,
+    /// rearming and target loss, including sound order and RNG.
     #[test]
     fn planned_gattling_tails_match_the_serial_walk_frame_by_frame() {
         let rules = gattling_rules();
@@ -4478,12 +3962,10 @@ mod tests {
         assert_eq!(first_apart, None, "the first frame that differs");
     }
 
-    /// Worker-precomputed `PreparedShot` payloads and `safe_target_slots`
-    /// mutual-shooter answer reuse must match full serial fire evaluation
-    /// bit-for-bit on every frame and remain strictly identical across worker
-    /// thread counts.
+    /// Mutual fire must give the same result with and without worker
+    /// decisions, including after the first shooter has written itself.
     #[test]
-    fn prepared_shots_and_safe_targets_match_serial_and_thread_counts() {
+    fn prepared_shots_match_serial_fire_and_thread_counts() {
         let rules = combat_rules_with("[105mm]\nDamage=20\nROF=12\n[E1]\nPrimary=105mm\n");
         let run = |serial: bool, threads: usize| {
             let pool = crate::sim::parallel::worker_pool()
@@ -4556,7 +4038,7 @@ mod tests {
         assert_eq!(
             par1_hashes.iter().zip(&serial_hashes).position(|(a, b)| a != b),
             None,
-            "PreparedShot + safe_target_slots must match serial fire bit-for-bit"
+            "Prepared shots must match serial fire bit-for-bit"
         );
         let (par4_hashes, (_, taken4), prepared4) = run(false, 4);
         assert_eq!(
@@ -4569,7 +4051,7 @@ mod tests {
     }
 
     #[test]
-    fn visit_write_guard_flags_cross_writes_and_exempts_estimated_health_debit() {
+    fn a_reserved_hit_preserves_the_targets_fire_decision_but_a_write_or_wake_invalidates_it() {
         let rules = RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str(
             r#"
 [General]
@@ -4610,37 +4092,22 @@ Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
         let b = sim
             .spawn_object("MTNK", "Russians", 12, 10, 0, &rules)
             .expect("spawn b");
-        let slot_a = sim.substrate.entities.slot_of(a);
-        assert!(slot_a.is_some());
-
-        // Own-slot write and target estimated-health debit leave guard clear.
-        sim.substrate.entities.begin_visit_write_guard(slot_a);
-        let _ = sim.substrate.entities.get_mut(a);
-        sim.substrate.entities.debit_estimated_health(b, 45);
-        assert!(
-            !sim.substrate.entities.end_visit_write_guard(),
-            "own-slot writes and debit_estimated_health must not trigger cross-write guard"
-        );
-
-        // Mutating another entity slot must trip the guard.
-        sim.substrate.entities.begin_visit_write_guard(slot_a);
-        let _ = sim.substrate.entities.get_mut(b);
-        assert!(
-            sim.substrate.entities.end_visit_write_guard(),
-            "cross-slot get_mut must trigger structural write guard"
-        );
-
-        // Waking another entity slot must also trip the guard.
-        sim.substrate.entities.begin_visit_write_guard(slot_a);
-        sim.substrate.entities.wake(b);
-        assert!(
-            sim.substrate.entities.end_visit_write_guard(),
-            "cross-slot wake must trigger structural write guard"
-        );
+        let entities = &mut sim.substrate.entities;
+        entities.begin_pass();
+        let _ = entities.get_mut(a);
+        entities.debit_estimated_health(b, 45);
+        assert!(!entities.unchanged_in_pass(a));
+        assert!(entities.unchanged_in_pass(b));
+        let _ = entities.get_mut(b);
+        assert!(!entities.unchanged_in_pass(b));
+        entities.begin_pass();
+        assert!(entities.unchanged_in_pass(b));
+        entities.wake(b);
+        assert!(!entities.unchanged_in_pass(b));
     }
 
     #[test]
-    fn phase3_safe_target_excludes_phobos_attach_effects_without_attachments() {
+    fn a_phobos_effect_invalidates_the_target_even_without_attachments() {
         let rules = RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str(
             r#"
 [General]
@@ -4687,15 +4154,15 @@ ArmorMultiplier=0.5
         let target = sim
             .spawn_object("MTNK", "Russians", 12, 10, 0, &rules)
             .expect("spawn target");
-        {
-            let entity = sim.substrate.entities.get(target).expect("target");
-            assert!(!entity.has_attachments());
-            assert!(
-                crate::sim::world::phase3_entity_eligible_for_safe_target(entity),
-                "clean unit without attach effects should be safe-target eligible"
-            );
-        }
-
+        sim.substrate.entities.begin_pass();
+        let answer = FireAnswer {
+            target: TargetKind::Entity(target),
+            weapon_index: 0,
+            code: FireError::Ok,
+            jumpjet_facing: None,
+            body_facing: None,
+        };
+        assert!(answer.target_unchanged(&sim.substrate.entities));
         let warhead = sim.interner.intern("HIT");
         sim.apply_warhead_attach_effects(
             target,
@@ -4712,10 +4179,7 @@ ArmorMultiplier=0.5
             "Phobos attach effects live on Seldom, not Attachments"
         );
         assert!(!entity.phobos_attach_effects().is_empty());
-        assert!(
-            !crate::sim::world::phase3_entity_eligible_for_safe_target(entity),
-            "active Phobos attach effects must exclude the unit even when has_attachments() is false"
-        );
+        assert!(!answer.target_unchanged(&sim.substrate.entities));
     }
 
     #[test]

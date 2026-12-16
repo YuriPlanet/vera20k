@@ -102,7 +102,7 @@ pub struct CommandExecutionObservation {
 }
 
 /// Existing movement owners projected for app diagnostics; no mutable access.
-#[derive(Clone, serde::Serialize)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub struct ActorMotionObservation {
     pub actor_type: String,
     pub locomotor: Option<String>,
@@ -137,33 +137,16 @@ impl ActorMotionObservation {
             .entities()
             .mission(entity.stable_id())
             .unwrap_or_default();
-        Self::from_parts(
-            sim.interner().resolve(entity.type_ref()),
-            locomotor_kind,
-            drive_track,
-            entity.foot_speed.native_applied_fraction().bits(),
-            crate::sim::movement::motion_query::is_moving(entity),
-            (mission.current().raw(), mission.queued().raw()),
-        )
-    }
-
-    pub fn from_parts(
-        actor_type: &str,
-        locomotor_kind: Option<crate::rules::locomotor_type::LocomotorKind>,
-        drive_track: Option<[Option<crate::sim::components::DriveCoord>; 2]>,
-        bits: u64,
-        moving: Option<bool>,
-        mission: (i32, i32),
-    ) -> Self {
+        let bits = entity.foot_speed.native_applied_fraction().bits();
         Self {
-            actor_type: actor_type.to_owned(),
+            actor_type: sim.interner().resolve(entity.type_ref()).to_owned(),
             locomotor: locomotor_kind.map(|kind| format!("{kind:?}")),
             applied_fraction: f64::from_bits(bits),
             applied_fraction_bits: bits,
-            moving,
+            moving: crate::sim::movement::motion_query::is_moving(entity),
             drive_destination: drive_track.and_then(|[destination, _]| destination),
             drive_head: drive_track.and_then(|[_, head]| head),
-            mission,
+            mission: (mission.current().raw(), mission.queued().raw()),
         }
     }
 }
@@ -281,8 +264,15 @@ pub struct ReplayLogFlush {
 
 impl MatchDiagnosticsState {
     /// An actor trace is armed for this picture, including passive replay logging.
+    pub fn traced_actor(&self) -> Option<u64> {
+        self.actor_presentation
+            .borrow()
+            .as_ref()
+            .map(|probe| probe.actor)
+    }
+
     pub fn traces_actor_draws(&self) -> bool {
-        self.actor_presentation.borrow().is_some()
+        self.traced_actor().is_some()
     }
 
     pub fn actor_presentation_observer_active(&self) -> bool {
@@ -315,19 +305,21 @@ impl MatchDiagnosticsState {
     pub fn record_actor_draw(
         &self,
         actor: u64,
-        motion: impl FnOnce() -> ActorMotionObservation,
+        traced: Option<&(u64, ActorMotionObservation)>,
         frame: u32,
         screen: [f32; 2],
         committed_screen: [f32; 2],
         body: u16,
         shp_frame: Option<u16>,
     ) {
-        if let Some(probe) = self.actor_presentation.borrow_mut().as_mut()
+        if let Some((id, motion)) = traced
+            && *id == actor
+            && let Some(probe) = self.actor_presentation.borrow_mut().as_mut()
             && probe.actor == actor
         {
             probe.committed_screen = committed_screen;
             probe.shp_frame = shp_frame;
-            probe.pending = Some((frame, screen, body, motion()));
+            probe.pending = Some((frame, screen, body, motion.clone()));
         }
     }
     /// A later visibility pass removed this actor from the candidate picture.

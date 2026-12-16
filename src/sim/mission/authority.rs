@@ -9,14 +9,8 @@
 //! wrapper order.  Concrete setters use a two-phase provider so unavailable
 //! effects cannot leave a partially-written transaction.
 //!
-//! Readiness inputs: the Unit world lookups (Radio contact slot 0, the
-//! building-under stored-order lookup, `WeaponsFactory=`) are live through
-//! [`LiveReadyInputProvider`]. The locomotor moving state is live for all six
-//! families that can reach this gate, derived per gate evaluation by
-//! [`crate::sim::movement::ready_producer`] — native makes a fresh locomotor
-//! call at each of its own gate sites rather than caching one per frame. The
-//! signed object height (`Get_Height`) is read from the object's position on
-//! the moving path.
+//! Each mission gate reads the current motion and local conditions.
+//! A gate before movement can give a different answer after a step.
 
 use crate::map::entities::EntityCategory;
 use crate::rules::ruleset::RuleSet;
@@ -280,31 +274,6 @@ impl UnitReadyWorld for LiveUnitWorld<'_> {
 
 impl ready_private::Sealed for LiveReadyInputProvider<'_> {}
 
-/// Fallback moving-gate input for entities whose locomotor has no producer.
-///
-/// All six families that can actually reach this gate — Drive, Ship, Walk, Hover,
-/// Teleport and Jumpjet — are produced live each tick by
-/// `sim::movement::ready_producer`, so none of them land here any more. What
-/// still lands here is Fly and Rocket, which that producer returns `None` for,
-/// and an entity without a locomotor. (The dormant Tiberian Sun kinds resolve
-/// to the constructor's Teleport.)
-///
-/// Those do not need a producer. `is_moving_now` has exactly two consumers here,
-/// the Unit and Infantry branches in `sim::mission::readiness`; aircraft
-/// readiness decides from its mission plus two flags and never reads the
-/// locomotor, and no retail Unit or Infantry type runs Fly or Rocket. So this
-/// is a floor for state the gate cannot reach, not a stand-in for missing work —
-/// and answering "not moving" is also the safe direction if that ever changes.
-/// It is not their native answer: Fly and Rocket have real `Is_Moving_Now`
-/// bodies, which `motion_query::is_moving_now` answers.
-const DEGRADED_NOT_MOVING: crate::sim::movement::locomotor_ready::LocomotorReadyState =
-    crate::sim::movement::locomotor_ready::LocomotorReadyState::Drive {
-        turning_active: false,
-        slot_moving: false,
-        head_to_nonnull: false,
-        owner_speed: 0,
-    };
-
 fn evaluate_ready(
     world: ReadyWorld<'_>,
     receiver: u64,
@@ -316,18 +285,26 @@ fn evaluate_ready(
             .entities
             .get_in_hot_slot(receiver)
             .ok_or(ReadyUnavailable::WorldLookup)?;
-        // Derived here, at the gate, rather than read from a per-tick cache:
-        // native's readiness virtual performs a fresh locomotor call every time
-        // it runs, and it runs twice per object per tick — once either side of
-        // that object's movement step — so a single stored value would answer
-        // the second call with the first call's state.
-        let locomotor = crate::sim::movement::ready_producer::ready_state_for(
-            entity,
-            world.entities.body_facing_at(slot),
-            crate::sim::movement::SpeedRules::new(rules, world.interner, world.houses),
-            world.binary_frame,
-        )
-        .or(Some(DEGRADED_NOT_MOVING));
+        // Only Unit and Infantry use this gate. A missing locomotor or
+        // a flight-only type keeps the stationary default for missions.
+        let moving_now = || {
+            use crate::rules::locomotor_type::LocomotorKind;
+            let ground = entity.locomotor.as_ref().is_some_and(|loco| {
+                !matches!(
+                    loco.active_kind(),
+                    LocomotorKind::Fly | LocomotorKind::Rocket
+                )
+            });
+            Some(
+                ground
+                    && crate::sim::movement::motion_query::is_moving_now(
+                        entity,
+                        world.entities.body_facing_at(slot),
+                        crate::sim::movement::SpeedRules::new(rules, world.interner, world.houses),
+                        world.binary_frame,
+                    ),
+            )
+        };
         let attack_target_present = world.entities.attack_target_at(slot).target().is_some();
         let moving_check = rules.ready_to_next_mission_moving_check();
 
@@ -348,7 +325,7 @@ fn evaluate_ready(
                     leaf,
                     unload_active,
                     moving_check,
-                    locomotor,
+                    moving_now: moving_now(),
                     attack_target_present,
                     position,
                     world: &LiveUnitWorld {
@@ -368,7 +345,7 @@ fn evaluate_ready(
                     leaf,
                     object_is_falling_down: u8::from(entity.is_falling_down()),
                     moving_check,
-                    locomotor,
+                    moving_now: moving_now(),
                     attack_target_present,
                 })
             }

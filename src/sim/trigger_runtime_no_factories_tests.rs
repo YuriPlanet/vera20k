@@ -180,8 +180,9 @@ fn no_factories_event_matches_original_incoming_house_list_and_raw_class() {
         );
         let live = sim.trigger_runtime.trigger_order[0];
         let typ = sim.trigger_runtime.trigger(live).unwrap().type_index;
-        sim.trigger_runtime.definitions.trigger_types[typ].events[0].retained_house =
-            Some(houses[2]);
+        sim.trigger_runtime
+            .definitions
+            .retain_house(typ, 0, Some(houses[2]));
         let timer = CdTimer::from_raw(int(&case["timer_before"][0]), int(&case["timer_before"][2]));
         sim.trigger_runtime.triggers[live].as_mut().unwrap().timer = timer;
         let actor = case["actor_owner"].as_u64().map(|slot| {
@@ -242,7 +243,7 @@ fn no_factories_event_matches_original_incoming_house_list_and_raw_class() {
         assert_eq!(persistence, int(&case["persistence"]) != 0, "{case}");
         assert_eq!(sim.trigger_runtime.trigger(live).unwrap().timer, timer);
         assert_eq!(
-            sim.trigger_runtime.definitions.trigger_types[typ].events[0].retained_house,
+            sim.trigger_runtime.tables().trigger_types[typ].events[0].retained_house,
             Some(houses[2])
         );
         assert_rng_state(&sim, &native["rng_after"]);
@@ -313,7 +314,7 @@ fn fire_sale_action_matches_original_selector_state_and_unchanged_timer() {
             .map(|owner| serde_json::to_value(&sim.houses[owner]).unwrap())
             .collect();
         seed_native(&mut sim, &case["rng_before"]);
-        let action = sim.trigger_runtime.definitions.trigger_types[typ].actions[0].clone();
+        let action = sim.trigger_runtime.tables().trigger_types[typ].actions[0].clone();
         let actual = sim.apply_live_trigger_action(
             &action,
             TriggerActionContext {
@@ -453,8 +454,7 @@ fn no_factories_retail_sov02_delay_reaches_existing_sale_and_hunt_after_restore(
         .unwrap();
     let delayed_type = sim
         .trigger_runtime
-        .definitions
-        .trigger_type("043A9BBC")
+        .trigger_type_for_test("043A9BBC")
         .unwrap();
     let delayed = *sim
         .trigger_runtime

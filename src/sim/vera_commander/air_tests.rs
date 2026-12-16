@@ -5,7 +5,6 @@ use super::*;
 use crate::rules::vera_ai::AiProfile;
 use crate::sim::arena_fixture::{clear_ground_ini, rival_arena};
 use crate::sim::house_state::HouseDifficulty;
-use crate::sim::vera_commander::view::Remembered;
 
 /// A construction yard and an airfield; a flak cannon and a dearer missile
 /// site that hit aircraft, a cheaper pillbox that does not; a jet that
@@ -150,25 +149,6 @@ impl Base {
         self.rules.object(name).unwrap().base_plan_type_index
     }
 
-    /// A commander state that remembers an enemy Kirov over its base.
-    fn raided(&self) -> CommanderState {
-        let mut state = CommanderState::default();
-        state.memory.objects.insert(
-            900,
-            Remembered {
-                owner: self.sim.interner().get("Americans").unwrap(),
-                type_id: self.sim.interner().get("ZEP").unwrap(),
-                cell: (9, 9),
-                hp: 2000,
-                seen: 0,
-                building: false,
-                lost: true,
-                cargo: Vec::new(),
-            },
-        );
-        state
-    }
-
     fn think(&self, tuning: &BrainTuning, state: &mut CommanderState) {
         think(
             &self.sim,
@@ -224,37 +204,40 @@ fn the_wanted_anti_aircraft_defense_is_the_cheapest_that_hits_aircraft() {
     assert_eq!(anti_air_defenses(&base.view(), &base.profiles), 1000);
 }
 
-/// Through a commander think: a Kirov remembered over its base makes it
+/// Through a commander think: a Kirov over its base makes it
 /// want a flak cannon, until its flak outweighs the Kirov; without the key,
 /// it never does.
 #[test]
-fn a_remembered_kirov_over_the_base_wants_a_flak_cannon() {
+fn a_kirov_over_the_base_wants_a_flak_cannon() {
     let mut base = base();
     let flak = base.index("NAFLAK");
-    let mut state = base.raided();
-    base.think(&tuning(true, false), &mut state);
-    assert_eq!(state.wanted_building, Some(flak));
-
-    let mut off = base.raided();
-    base.think(&tuning(false, false), &mut off);
-    assert_ne!(off.wanted_building, Some(flak));
-
     let mut quiet = CommanderState::default();
     base.think(&tuning(true, false), &mut quiet);
     assert_ne!(quiet.wanted_building, Some(flak));
+
+    base.sim
+        .spawn_object("ZEP", "Americans", 9, 9, 0, &base.rules)
+        .unwrap();
+    let mut state = CommanderState::default();
+    base.think(&tuning(true, false), &mut state);
+    assert_eq!(state.wanted_building, Some(flak));
+
+    let mut off = CommanderState::default();
+    base.think(&tuning(false, false), &mut off);
+    assert_ne!(off.wanted_building, Some(flak));
 
     // One flak cannon ($1,000) is still short of a Kirov ($2,000); two are
     // not.
     base.sim
         .spawn_object("NAFLAK", "Russians", 14, 6, 0, &base.rules)
         .unwrap();
-    let mut state = base.raided();
+    let mut state = CommanderState::default();
     base.think(&tuning(true, false), &mut state);
     assert_eq!(state.wanted_building, Some(flak));
     base.sim
         .spawn_object("NAFLAK", "Russians", 14, 10, 0, &base.rules)
         .unwrap();
-    let mut state = base.raided();
+    let mut state = CommanderState::default();
     base.think(&tuning(true, false), &mut state);
     assert_ne!(state.wanted_building, Some(flak));
 }

@@ -29,7 +29,6 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::anim_class::spawn_anim_at_world;
 use crate::sim::anim_class::spawn_named_anim;
 use crate::sim::bridge_state::BridgeRuntimeState;
-use crate::sim::building_art::clear_building_anim_slot;
 use crate::sim::building_art::install_ares_firewall_anim;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::combat::EntityDamageEvent;
@@ -656,19 +655,7 @@ impl Simulation {
                     }
                 }
             } else if has_anim {
-                clear_building_anim_slot(
-                    &mut self.substrate,
-                    &mut self.terrain_objects,
-                    &mut self.fog,
-                    &mut self.sound_events,
-                    &mut self.projectiles,
-                    &mut self.waves,
-                    &mut self.expiry_listeners,
-                    self.map.smudge_grid.as_ref(),
-                    &mut self.alpha_shapes,
-                    id,
-                    ACTIVE_ANIM_SLOT,
-                );
+                self.clear_building_anim_slot(id, ACTIVE_ANIM_SLOT);
             }
         }
         if active {

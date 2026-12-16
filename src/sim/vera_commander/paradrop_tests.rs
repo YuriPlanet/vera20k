@@ -137,9 +137,10 @@ fn a_ready_paradrop_drops_at_once_where_the_army_gathers() {
 #[test]
 fn a_paradrop_goes_for_an_enemy_refinery_without_anti_aircraft() {
     let rules = rules();
-    let (sim, owner, enemy, sw) = arena(&rules);
+    let (mut sim, owner, _, sw) = arena(&rules);
     let mut state = CommanderState::default();
-    remember(&mut state, &sim, 9001, enemy, "NAREFN", (36, 36), true);
+    sim.spawn_object("NAREFN", "Americans", 36, 36, 0, &rules)
+        .unwrap();
     let cell = dropped(&sim, &rules, &tuning(), owner, sw, &mut state);
     assert_eq!(cell, Some((36, 36)));
 }
@@ -147,10 +148,12 @@ fn a_paradrop_goes_for_an_enemy_refinery_without_anti_aircraft() {
 #[test]
 fn anti_aircraft_by_the_refinery_keeps_the_paradrop_home() {
     let rules = rules();
-    let (sim, owner, enemy, sw) = arena(&rules);
+    let (mut sim, owner, _, sw) = arena(&rules);
     let mut state = CommanderState::default();
-    remember(&mut state, &sim, 9001, enemy, "NAREFN", (36, 36), true);
-    remember(&mut state, &sim, 9002, enemy, "NAFLAK", (40, 36), true);
+    sim.spawn_object("NAREFN", "Americans", 36, 36, 0, &rules)
+        .unwrap();
+    sim.spawn_object("NAFLAK", "Americans", 40, 36, 0, &rules)
+        .unwrap();
     let cell = dropped(&sim, &rules, &tuning(), owner, sw, &mut state);
     assert_eq!(cell, Some(state.army.rally));
 }
@@ -216,10 +219,14 @@ fn think_once(
 #[test]
 fn landed_paratroopers_by_an_enemy_building_join_the_raiders() {
     let rules = rules();
-    let (mut sim, owner, enemy, _) = arena(&rules);
+    let (mut sim, owner, _, _) = arena(&rules);
     let mut state = CommanderState::default();
-    remember(&mut state, &sim, 9001, enemy, "NAREFN", (36, 36), true);
-    remember(&mut state, &sim, 9003, enemy, "GACNST", (40, 40), true);
+    let refinery = sim
+        .spawn_object("NAREFN", "Americans", 36, 36, 0, &rules)
+        .unwrap();
+    let yard = sim
+        .spawn_object("GACNST", "Americans", 40, 40, 0, &rules)
+        .unwrap();
     let near = sim
         .spawn_object("E1", "Russians", 34, 36, 0, &rules)
         .unwrap();
@@ -254,10 +261,10 @@ fn landed_paratroopers_by_an_enemy_building_join_the_raiders() {
     think_once(&sim, &rules, &tuning(), owner, &mut state);
     assert_eq!(
         state.army.raiders.get(&near),
-        Some(&9001),
+        Some(&refinery),
         "the paratrooper by the refinery raids it"
     );
-    assert_eq!(state.army.raiders.get(&by_yard), Some(&9003));
+    assert_eq!(state.army.raiders.get(&by_yard), Some(&yard));
     assert!(!state.army.raiders.contains_key(&home));
     assert!(!state.army.raiders.contains_key(&sent));
     assert!(!state.army.raiders.contains_key(&idle));
@@ -276,9 +283,10 @@ fn without_raiders_or_para_drops_landed_paratroopers_stay_with_the_army() {
             ..tuning()
         },
     ] {
-        let (mut sim, owner, enemy, _) = arena(&rules);
+        let (mut sim, owner, _, _) = arena(&rules);
         let mut state = CommanderState::default();
-        remember(&mut state, &sim, 9001, enemy, "NAREFN", (36, 36), true);
+        sim.spawn_object("NAREFN", "Americans", 36, 36, 0, &rules)
+            .unwrap();
         let near = sim
             .spawn_object("E1", "Russians", 34, 36, 0, &rules)
             .unwrap();

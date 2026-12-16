@@ -33,7 +33,6 @@ use crate::sim::combat::veterancy::has_weapon_ability;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::mission::timer::MissionTimer;
-use crate::sim::movement::infantry_action::infantry_do_action;
 use crate::sim::movement::infantry_action::infantry_do_action_random_start;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
@@ -482,6 +481,75 @@ pub(crate) fn infantry_take_web(
     true
 }
 
+/// The same fear clock runs before firing whether this turn runs on a
+/// worker or has to apply an order, refill ammunition or scatter.
+pub(crate) struct FearTurn {
+    pub decrement: bool,
+    pub level: u16,
+    pub refill: bool,
+    pub posture: Option<i32>,
+}
+
+impl InfantryRuntime {
+    pub(crate) fn fear_turn(
+        &self,
+        actor: &GameEntity,
+        object: &ObjectType,
+        session: &ScenarioSession,
+        houses: &crate::sim::houses::Houses,
+        terrain: Option<&ResolvedTerrainGrid>,
+        ares: bool,
+    ) -> Result<FearTurn, &'static str> {
+        use crate::rules::terrain_rules::LandType;
+        use crate::sim::movement::infantry_action::{DO_DOWN, DO_UP};
+
+        let decrement = self.fear_level > 0 && can_decay_fear(object);
+        let level = self.fear_level - u16::from(decrement);
+        let mut turn = FearTurn {
+            decrement,
+            level,
+            refill: !ares && decrement && level == 0 && actor.ammo_current() == 0,
+            posture: None,
+        };
+        if self.fear_level == 0 {
+            return Ok(turn);
+        }
+        let doing = actor
+            .mission_leaf
+            .as_infantry()
+            .ok_or("Infantry fear requires its Doing leaf")?
+            .doing();
+        if matches!(doing, 27..=30) {
+            return Ok(turn);
+        }
+        if self.is_prone && level < PRONE_THRESHOLD {
+            turn.posture = Some(DO_UP);
+        } else if !self.is_prone && level >= PRONE_THRESHOLD {
+            // A human's movement order and actual motion independently
+            // prevent lying down. Ares also checks the land underfoot.
+            let human = houses
+                .get(&actor.owner())
+                .ok_or("Infantry fear requires its native House")?
+                .is_controlled_by_human(session.rule_policy());
+            let under_way = human
+                && (actor.navigation.nav_com().is_some()
+                    || crate::sim::movement::motion_query::is_moving(actor)
+                        .ok_or("Infantry fear requires active IsMoving state")?);
+            let wet = ares
+                && terrain
+                    .and_then(|terrain| terrain.cell(actor.position.rx(), actor.position.ry()))
+                    .is_some_and(|cell| {
+                        cell.land_type == LandType::Beach.as_index()
+                            || cell.land_type == LandType::Water.as_index()
+                    });
+            if !under_way && !object.fraidycat && !wet {
+                turn.posture = Some(DO_DOWN);
+            }
+        }
+        Ok(turn)
+    }
+}
+
 impl crate::sim::world::Simulation {
     /// gamemd.exe `InfantryClass__Fear_Decay_Handler @ 0x005200B0`, called by InfantryAI at
     /// 51BF0B after Foot Process and before FireAtTarget5206B0/sequencer520AE0.
@@ -529,165 +597,46 @@ impl crate::sim::world::Simulation {
             .object_type(actor.type_ref(), rules)
             .ok_or("Infantry fear requires its native type")?;
         let fraidycat = object.fraidycat;
-        if infantry.fear_level > 0 {
-            //5200CF: Fearless skips only the decrement, not stance requests.
-            if can_decay_fear(object) {
-                self.substrate
-                    .entities
-                    .get_mut(id)
-                    .expect("retained fear receiver")
-                    .infantry
-                    .as_mut()
-                    .expect("retained Infantry runtime")
-                    .fear_level -= 1;
-            }
-            // InfantryClass__Fear_Decay_Handler @0x005200B0, retail gamemd.exe:
-            //5200E1..520105: only this positive-fear visit reaching zero can refill an empty
-            // armed actor. Copy the current type's signed Ammo; no reload
-            // timer, RNG draw or detach belongs to this arm. Installed Ares
-            // InfantryClass_UpdatePanic_DontReload (5200D7) resumes at 52010B.
-            if !ares {
-                let refill = self.substrate.entities.get(id).and_then(|actor| {
-                    if actor.infantry.as_ref()?.fear_level != 0 || actor.ammo()?.current() != 0 {
-                        return None;
-                    }
-                    let object = self.object_type(actor.type_ref(), rules)?;
-                    crate::sim::combat::combat_weapon::is_armed(
-                        actor,
-                        object,
-                        &self.substrate.entities,
-                        rules,
-                        &self.interner,
-                    )
-                    .then_some(object.ammo)
-                });
-                if let Some(type_ammo) = refill {
-                    self.substrate
-                        .entities
-                        .get_mut(id)
-                        .expect("retained fear receiver")
-                        .ammo_mut()
-                        .expect("empty Techno ammo was read above")
-                        .refill_empty_from_type(type_ammo);
-                }
-            }
+        let turn = infantry.fear_turn(
+            actor,
+            object,
+            &self.session,
+            &self.houses,
+            self.map.resolved_terrain.as_ref(),
+            ares,
+        )?;
+        let refill = (turn.refill
+            && crate::sim::combat::combat_weapon::is_armed(
+                actor,
+                object,
+                &self.substrate.entities,
+                rules,
+                &self.interner,
+            ))
+        .then_some(object.ammo);
+        if turn.decrement {
             let actor = self
                 .substrate
                 .entities
-                .get(id)
+                .get_mut(id)
                 .expect("retained fear receiver");
-            let infantry = actor.infantry.as_ref().expect("retained Infantry runtime");
-            let fear = infantry.fear_level;
-            let prone = infantry.is_prone;
-            let doing = actor
-                .mission_leaf
-                .as_infantry()
-                .ok_or("Infantry fear requires its Doing leaf")?
-                .doing();
-            //520124..145/520165..17D: actual Doing27..30, independently
-            // of a deploy adapter. Undeploy31 still asks the class receiver,
-            // whose uninterruptible-action admission can refuse it.
-            if !matches!(doing, 27..=30) {
-                if prone && fear < PRONE_THRESHOLD {
-                    //520150..158: neither NavCom nor motion gates Up.
-                    let answer = infantry_do_action(
-                        self.playfield_bounds(),
-                        self.playfield_size_height(),
-                        self.object_placement_scope_depth(),
-                        &mut self.substrate,
-                        &mut self.interner,
-                        &self.terrain_objects,
-                        &self.session,
-                        &self.debug_tools,
-                        &mut self.scenario_rng,
-                        &self.fog,
-                        &self.house_alliances,
-                        &mut self.lifecycle_test_events,
-                        &mut self.sound_events,
-                        &*self.team_script_vm,
-                        &self.houses,
-                        self.map.zone_grid.as_ref(),
-                        &self.map.path_grid,
-                        &self.map.resolved_terrain,
-                        &self.map.shared_cell_dummy,
-                        self.map.overlay_grid.as_ref(),
-                        &self.ares_firestorm,
-                        &self.trigger_runtime,
-                        id,
-                        7,
-                        false,
-                        rules,
-                    );
-                    self.apply_call_follow_ups(rules, effects);
-                    answer?;
-                } else if !prone && fear >= PRONE_THRESHOLD {
-                    let human = self
-                        .houses
-                        .get(&actor.owner())
-                        .ok_or("Infantry fear requires its native House")?
-                        .is_controlled_by_human(self.session.rule_policy());
-                    //52018E..1BA: only a human owner tests these separate
-                    // inputs. A movement order is not IsMoving+10.
-                    let under_way = human
-                        && (actor.navigation.nav_com().is_some()
-                            || crate::sim::movement::motion_query::is_moving(actor)
-                                .ok_or("Infantry fear requires active IsMoving state")?);
-                    // Ares 3.0 InfantryClass_UpdatePanic_ProneWater 100256F0
-                    // (hook 0x005201CC): no prone Down on a Beach or Water
-                    // cell (GetCell's LandType); the tail at 0x005201DC runs.
-                    let wet = if ares {
-                        use crate::rules::terrain_rules::LandType;
-                        self.map
-                            .resolved_terrain
-                            .as_ref()
-                            .and_then(|terrain| {
-                                terrain.cell(actor.position.rx(), actor.position.ry())
-                            })
-                            .is_some_and(|cell| {
-                                cell.land_type == LandType::Beach.as_index()
-                                    || cell.land_type == LandType::Water.as_index()
-                            })
-                    } else {
-                        false
-                    };
-                    if !under_way && !fraidycat && !wet {
-                        //5201CE..1D6: Crawls and accepted/refused prone/clock
-                        // writes belong solely to Infantry51D6F0.
-                        let answer = infantry_do_action(
-                            self.playfield_bounds(),
-                            self.playfield_size_height(),
-                            self.object_placement_scope_depth(),
-                            &mut self.substrate,
-                            &mut self.interner,
-                            &self.terrain_objects,
-                            &self.session,
-                            &self.debug_tools,
-                            &mut self.scenario_rng,
-                            &self.fog,
-                            &self.house_alliances,
-                            &mut self.lifecycle_test_events,
-                            &mut self.sound_events,
-                            &*self.team_script_vm,
-                            &self.houses,
-                            self.map.zone_grid.as_ref(),
-                            &self.map.path_grid,
-                            &self.map.resolved_terrain,
-                            &self.map.shared_cell_dummy,
-                            self.map.overlay_grid.as_ref(),
-                            &self.ares_firestorm,
-                            &self.trigger_runtime,
-                            id,
-                            5,
-                            false,
-                            rules,
-                        );
-                        self.apply_call_follow_ups(rules, effects);
-                        answer?;
-                    }
-                }
+            actor
+                .infantry
+                .as_mut()
+                .expect("retained Infantry runtime")
+                .decrement_fear_level();
+            if let Some(ammo) = refill {
+                actor
+                    .ammo_mut()
+                    .expect("empty ammo was read above")
+                    .refill_empty_from_type(ammo);
             }
         }
-        //5201DC..254: this tail is outside the positive-fear/decay branch.
+        if let Some(action) = turn.posture {
+            let answer = self.infantry_do_action(id, action, false, rules);
+            self.apply_call_follow_ups(rules, effects);
+            answer?;
+        }
         if !fraidycat {
             return Ok(false);
         }
@@ -935,34 +884,7 @@ impl crate::sim::world::Simulation {
             IdleTurn::Fidget(action) => {
                 //51CEEA/51CF4C pass action9/10, force0, random-stage0 for
                 // every Infantry class, including ordinary ground E1.
-                let answer = infantry_do_action(
-                    self.playfield_bounds(),
-                    self.playfield_size_height(),
-                    self.object_placement_scope_depth(),
-                    &mut self.substrate,
-                    &mut self.interner,
-                    &self.terrain_objects,
-                    &self.session,
-                    &self.debug_tools,
-                    &mut self.scenario_rng,
-                    &self.fog,
-                    &self.house_alliances,
-                    &mut self.lifecycle_test_events,
-                    &mut self.sound_events,
-                    &*self.team_script_vm,
-                    &self.houses,
-                    self.map.zone_grid.as_ref(),
-                    &self.map.path_grid,
-                    &self.map.resolved_terrain,
-                    &self.map.shared_cell_dummy,
-                    self.map.overlay_grid.as_ref(),
-                    &self.ares_firestorm,
-                    &self.trigger_runtime,
-                    id,
-                    action,
-                    false,
-                    rules,
-                );
+                let answer = self.infantry_do_action(id, action, false, rules);
                 self.apply_call_follow_ups(rules, effects);
                 answer?;
                 if action == crate::sim::movement::infantry_action::DO_IDLE2 {

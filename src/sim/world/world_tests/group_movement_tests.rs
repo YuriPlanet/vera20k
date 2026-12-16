@@ -653,28 +653,7 @@ fn stacking_cell_entry_verdict(
     };
     let cell = terrain.native_cell_identity((rx as i16, ry as i16));
     let args = crate::sim::movement::infantry_entry::InfantryEntryArgs::REPAIR;
-    match foot_can_enter(
-        sim.playfield_bounds(),
-        sim.object_placement_scope_depth(),
-        &sim.substrate.occupancy,
-        &sim.substrate.raw_cell_occupation,
-        &sim.substrate.entities, &sim.substrate.slave_managers,
-        &sim.interner,
-        &sim.terrain_objects,
-        &sim.session,
-        &sim.debug_tools,
-        &sim.fog,
-        &sim.house_alliances,
-        &*sim.team_script_vm,
-        &sim.houses,
-        sim.map.resolved_terrain.as_ref(),
-        sim.map.overlay_grid.as_ref(),
-        &sim.ares_firestorm,
-        mover,
-        cell,
-        args,
-        rules,
-    ) {
+    match sim.entry_reads(rules).foot_can_enter(mover, cell, args) {
         Ok(code) => format!("code={code}"),
         Err(error) => format!("<{error}>"),
     }
