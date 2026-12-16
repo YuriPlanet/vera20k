@@ -250,3 +250,107 @@ fn a_seat_client_leaves_the_dummy_where_the_player_left_it() {
     assert_ne!(player_target, seat_target);
     assert_eq!(host.dummy.snapshot().coord, player_target);
 }
+
+/// Phobos `AircraftClass_Fire_KickOutPassengers @ 0x00415EEE`: a weapon that
+/// keeps its passengers does not take Fire_At's passenger branch and fires.
+#[test]
+fn passenger_kickout_switch_lets_the_shoot_run() {
+    struct Host {
+        passenger: bool,
+        kick: bool,
+        calls: Vec<&'static str>,
+    }
+
+    impl FireAtHost for Host {
+        fn carries_passenger(&mut self) -> bool {
+            self.calls.push("carries");
+            self.passenger
+        }
+
+        fn kick_out_passengers(&mut self) -> bool {
+            self.calls.push("kick");
+            self.kick
+        }
+
+        fn drop_payload(&mut self) {
+            self.calls.push("drop");
+        }
+
+        fn techno_fire_at(&mut self) -> Option<AircraftShot> {
+            self.calls.push("fire");
+            None
+        }
+
+        fn apparent_speed(&mut self) -> i32 {
+            unreachable!()
+        }
+
+        fn facing(&mut self) -> u16 {
+            unreachable!()
+        }
+
+        fn coords(&mut self) -> ProjectileCoord {
+            unreachable!()
+        }
+
+        fn target_coords(&mut self) -> ProjectileCoord {
+            unreachable!()
+        }
+
+        fn weapon0_speed(&mut self) -> i32 {
+            unreachable!()
+        }
+
+        fn set_velocity(&mut self, _velocity: ProjectileVelocity) {
+            unreachable!()
+        }
+
+        fn player_clients(&mut self) -> HumanPlayerClients {
+            HumanPlayerClients::None
+        }
+
+        fn location(&mut self) -> ProjectileCoord {
+            unreachable!()
+        }
+
+        fn is_shrouded(&mut self, _client: InternedId, _point: ProjectileCoord) -> bool {
+            unreachable!()
+        }
+
+        fn reveal_area(&mut self, _client: InternedId, _final_pass: bool) {
+            unreachable!()
+        }
+
+        fn destroy_after_firing(&mut self) -> bool {
+            false
+        }
+
+        fn uninit(&mut self) {
+            unreachable!()
+        }
+    }
+
+    let mut stock = Host {
+        passenger: true,
+        kick: true,
+        calls: Vec::new(),
+    };
+    fire_at(&mut stock);
+    assert_eq!(stock.calls, ["carries", "kick", "drop"]);
+
+    let mut held = Host {
+        passenger: true,
+        kick: false,
+        calls: Vec::new(),
+    };
+    fire_at(&mut held);
+    assert_eq!(held.calls, ["carries", "kick", "fire"]);
+
+    let mut empty = Host {
+        passenger: false,
+        kick: false,
+        calls: Vec::new(),
+    };
+    fire_at(&mut empty);
+    assert_eq!(empty.calls, ["carries", "fire"]);
+}

@@ -52,6 +52,13 @@ pub struct InfantryMissionLeaf {
     /// Stop callback521B40 consumes it before requesting unforced Deploy27.
     #[serde(default)]
     pending_deploy: u8,
+    /// Phobos `InfantryExt::SkipTargetChangeResetSequence`
+    /// (`Ext/Infantry/Body.h`, `Ext/Techno/Hooks.Firing.cpp:899-911`): set by
+    /// `TechnoClass::FireAt`'s `0x6FF905` hook for a `FireOnce=` shot whose
+    /// weapon has `FireOnce.ResetSequence=no`, then consumed by
+    /// `InfantryClass::Assign_Target`'s `0x51B20E` hook to skip `Do_Action`.
+    #[serde(default)]
+    skip_target_change_reset_sequence: bool,
 }
 
 const fn initial_infantry_water_state() -> i32 {
@@ -260,6 +267,25 @@ impl MissionLeafState {
         self.set_foot_firing_sequence(raw)
     }
 
+    /// Phobos `InfantryExt::SkipTargetChangeResetSequence`, reachable from
+    /// the `FireOnce.ResetSequence=no` FireAt hook before the receiver's next
+    /// null-target assignment. Other categories ignore it.
+    pub fn arm_infantry_skip_target_change_reset_sequence(&mut self) {
+        if let Self::Infantry(leaf) = self {
+            leaf.arm_skip_target_change_reset_sequence();
+        }
+    }
+
+    pub fn consume_infantry_skip_target_change_reset_sequence(&mut self) {
+        if let Self::Infantry(leaf) = self {
+            leaf.consume_skip_target_change_reset_sequence();
+        }
+    }
+
+    pub fn infantry_skip_target_change_reset_sequence(&self) -> bool {
+        matches!(self, Self::Infantry(leaf) if leaf.skip_target_change_reset_sequence())
+    }
+
     /// Raw Foot+68D state. Its active nonzero producer is Infantry5206B0's
     /// store520912; class target-change51B20E and Unit736DF0 clear it.
     /// No ordinary Unit/Aircraft nonzero producer is claimed here. Native
@@ -424,6 +450,7 @@ impl MissionLeafState {
             doing,
             water_state: initial_infantry_water_state(),
             pending_deploy: 0,
+            skip_target_change_reset_sequence: false,
         })
     }
 
@@ -488,7 +515,20 @@ impl InfantryMissionLeaf {
             doing: -1,
             water_state: initial_infantry_water_state(),
             pending_deploy: 0,
+            skip_target_change_reset_sequence: false,
         }
+    }
+
+    pub const fn skip_target_change_reset_sequence(&self) -> bool {
+        self.skip_target_change_reset_sequence
+    }
+
+    pub fn arm_skip_target_change_reset_sequence(&mut self) {
+        self.skip_target_change_reset_sequence = true;
+    }
+
+    pub fn consume_skip_target_change_reset_sequence(&mut self) {
+        self.skip_target_change_reset_sequence = false;
     }
 
     pub const fn firing_sequence_latch(&self) -> u8 {

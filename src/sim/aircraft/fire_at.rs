@@ -4,7 +4,9 @@
 //!
 //! - With a first passenger (`+0x118`) it drops one (`Drop_Payload @
 //!   0x00415C60`) and returns NULL (`0x00415EEE..0x00415F05`), before
-//!   anything else.
+//!   anything else. Phobos `AircraftClass_Fire_KickOutPassengers @ 0x00415EEE`
+//!   skips that branch when the weapon at Fire_At's weapon index sets
+//!   `KickOutPassengers=no`: the shot then fires normally.
 //! - Otherwise `TechnoClass::FireAt @ 0x006FDD50` fires. When it answers a
 //!   bullet, Fire_At sets that bullet's course by its type's `ROT=`
 //!   (`+0xAC`, `+0x2DC`; [`AircraftBulletCourse`]): ROT 0 flies level along
@@ -91,6 +93,12 @@ impl AircraftShot {
 pub(crate) trait FireAtHost {
     /// `+0x118`: the aircraft carries a first passenger.
     fn carries_passenger(&mut self) -> bool;
+    /// Phobos `AircraftClass_Fire_KickOutPassengers @ 0x00415EEE`: whether
+    /// the passenger branch runs. `false` lets the shot fire instead of
+    /// dropping a passenger.
+    fn kick_out_passengers(&mut self) -> bool {
+        true
+    }
     /// `AircraftClass::Drop_Payload @ 0x00415C60`.
     fn drop_payload(&mut self);
     /// `TechnoClass::FireAt @ 0x006FDD50` with Fire_At's target and weapon.
@@ -134,7 +142,7 @@ pub(crate) trait FireAtHost {
 
 /// `AircraftClass::Fire_At @ 0x00415EE0`: see the module doc.
 pub(crate) fn fire_at(host: &mut impl FireAtHost) {
-    if host.carries_passenger() {
+    if host.carries_passenger() && host.kick_out_passengers() {
         host.drop_payload();
         return;
     }

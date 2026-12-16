@@ -179,7 +179,10 @@
 //! `Bolt.Arcs`/`Bolt.Duration`/`Bolt.FollowFLH`/`EBoltZAdjust`/
 //! `EBoltZAdjust.ClampInitialDepthForBuilding`), and the particle keys (a
 //! ParticleSystemType's `AdjustTargetCoordsOnRotation` and a ParticleType's
-//! `Gas.MaxDriftSpeed`). `AllowParallelAIQueues`, which
+//! `Gas.MaxDriftSpeed`), the weapon firing-sequence, charge-turret and
+//! passenger keys (a WeaponType's `FireOnce.ResetSequence`,
+//! `ChargeTurret.Delays` and `KickOutPassengers`, plus `[General]`
+//! `AircraftWeapon.KickOutPassengers`). `AllowParallelAIQueues`, which
 //! Ares reads too, turns neither switch on.
 //! A semantic `Locomotor=` alias is a Phobos input value rather than an INI
 //! key: the shared locomotor resolver notes `[Locomotor] Alias` when it selects
@@ -378,11 +381,7 @@ fn art_phobos_input(art: &crate::rules::ini_parser::IniFile) -> Option<(String, 
     ART_PHOBOS_KEYS.iter().find_map(|wanted| {
         art.section_names().into_iter().find_map(|name| {
             art.section(&name)
-                .and_then(|section| {
-                    section
-                        .keys()
-                        .find(|key| key.eq_ignore_ascii_case(wanted))
-                })
+                .and_then(|section| section.keys().find(|key| key.eq_ignore_ascii_case(wanted)))
                 .map(|key| (name.to_string(), key.to_owned()))
         })
     })
@@ -406,11 +405,8 @@ mod tests {
             art_phobos_input(&art),
             Some(("MTNK".to_owned(), "TurretShadow".to_owned()))
         );
-        let inputs = PhobosInputs::from_passes_with_art(
-            &KeyReads::default(),
-            PhobosSetting::Auto,
-            &art,
-        );
+        let inputs =
+            PhobosInputs::from_passes_with_art(&KeyReads::default(), PhobosSetting::Auto, &art);
         assert!(inputs.decide(None, &KeyReads::default()));
 
         let bare = IniFile::from_str("[MTNK]\nShadowIndex=3\n");

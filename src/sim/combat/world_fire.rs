@@ -286,10 +286,11 @@ fn admit_attacker_fire<'r>(
             snap.category,
             EntityCategory::Unit | EntityCategory::Infantry
         ) {
-        match world
-            .fire_answers
-            .take_with_prepared(&world.substrate.entities, snap.stable_id, snap.target)
-        {
+        match world.fire_answers.take_with_prepared(
+            &world.substrate.entities,
+            snap.stable_id,
+            snap.target,
+        ) {
             Some((answer, prepared)) => (Some(answer), prepared),
             None => (None, None),
         }
@@ -1237,11 +1238,9 @@ pub(crate) fn unit_reaches_fire_update_entity(
 }
 
 pub(crate) fn unit_reaches_fire_update(entities: &EntityStore, id: u64) -> bool {
-    entities
-        .get_with_core(id)
-        .is_some_and(|(entity, core)| {
-            unit_reaches_fire_update_entity(entity, core.status(), core.health())
-        })
+    entities.get_with_core(id).is_some_and(|(entity, core)| {
+        unit_reaches_fire_update_entity(entity, core.status(), core.health())
+    })
 }
 
 #[inline]
@@ -1259,11 +1258,9 @@ pub(crate) fn unit_fire_visit_admitted_entity(
 /// ([`unit_reaches_fire_update`]) and is not shut inside a transport; an
 /// open-topped transport's rider fires.
 pub(crate) fn unit_fire_visit_admitted(entities: &EntityStore, id: u64) -> bool {
-    entities
-        .get_with_core(id)
-        .is_some_and(|(entity, core)| {
-            unit_fire_visit_admitted_entity(entity, core.status(), core.health())
-        })
+    entities.get_with_core(id).is_some_and(|(entity, core)| {
+        unit_fire_visit_admitted_entity(entity, core.status(), core.health())
+    })
 }
 
 /// The rest of an admitted Unit's fire visit after `Fire_At_Target`: the
@@ -1736,8 +1733,10 @@ pub(super) fn try_prepare_shot(
     target_status: crate::sim::entity_store::HotStatus,
     selected: &combat_weapon::SelectedWeapon<'_>,
 ) -> Option<PreparedShot> {
-    if !matches!(firer.category(), EntityCategory::Unit | EntityCategory::Infantry)
-        || selected.air_garrison.is_some()
+    if !matches!(
+        firer.category(),
+        EntityCategory::Unit | EntityCategory::Infantry
+    ) || selected.air_garrison.is_some()
         || !target_status.is_object_alive()
         || target_status.in_limbo()
     {
@@ -1824,14 +1823,12 @@ pub(super) fn try_prepare_shot(
         && weapon_record
             .as_ref()
             .is_some_and(|record| record.flh.lateral != 0);
-    let same_rof_weapon = weapon_record
-        .as_ref()
-        .is_some_and(|record| {
-            record.air_garrison.is_none()
-                && record
-                    .weapon(rules)
-                    .is_some_and(|w| std::ptr::eq(w, weapon))
-        });
+    let same_rof_weapon = weapon_record.as_ref().is_some_and(|record| {
+        record.air_garrison.is_none()
+            && record
+                .weapon(rules)
+                .is_some_and(|w| std::ptr::eq(w, weapon))
+    });
 
     let (target_rx, target_ry, target_sub_x, target_sub_y) = target_coords;
     let impact_world_z_leptons = attack_world_z_leptons(target, entities, terrain_objects, terrain);
@@ -1904,7 +1901,12 @@ pub(super) fn try_prepare_shot(
                     ),
                     CellRef::Dummy { cell } => {
                         let cell = cell.snapshot();
-                        (cell.coord.0, cell.coord.1, cell.level as u8, cell.slope_type)
+                        (
+                            cell.coord.0,
+                            cell.coord.1,
+                            cell.level as u8,
+                            cell.slope_type,
+                        )
                     }
                 };
                 let x = x * 256 + 128;
@@ -1970,7 +1972,8 @@ pub(super) fn try_prepare_shot(
     })
     .map(|res| (res.velocity, res.speed));
 
-    let target_on_bridge = super::projectile_delivery::target_on_bridge(entities, projectile_target);
+    let target_on_bridge =
+        super::projectile_delivery::target_on_bridge(entities, projectile_target);
     let in_open_transport = firer.passenger_role().in_open_transport();
     let report_name = per_shot_report(weapon, obj.is_gattling, firer.techno_ctor_random_word());
     let muzzle_name = super::fire_coord::muzzle_anim_name(
@@ -3065,8 +3068,9 @@ pub(super) fn emit_admitted_fire(
         .map(|entity| entity.seldom.weapon_burst)
         .unwrap_or_default();
     let burst_index = burst.index();
-    let prepared = prepared
-        .filter(|prep| area_fire_cell.is_none() && prep.matches_snap(snap, selected.index, burst_index));
+    let prepared = prepared.filter(|prep| {
+        area_fire_cell.is_none() && prep.matches_snap(snap, selected.index, burst_index)
+    });
     #[cfg(debug_assertions)]
     if let Some(prep) = prepared.as_deref() {
         let dummy = crate::sim::world::sim_state_access::effective_shared_cell_dummy(
@@ -3260,6 +3264,7 @@ pub(super) fn emit_admitted_fire(
         let rof_occupant = rof_record
             .as_ref()
             .and_then(|record| record.air_garrison.map(|crew| crew.fire_index));
+        let next_index = burst.next_index();
         let rof = fireat_get_rof_for_occupant(
             &mut world.scenario_rng,
             &world.substrate,
@@ -3269,7 +3274,7 @@ pub(super) fn emit_admitted_fire(
             snap,
             obj,
             rof_weapon,
-            burst.next_index(),
+            next_index,
             rof_occupant,
         );
         if let Some((entity, rearm_timer)) = world
@@ -3277,7 +3282,19 @@ pub(super) fn emit_admitted_fire(
             .entities
             .get_mut_with_rearm_timer(snap.stable_id)
         {
-            entity.rearm_after_fire(rearm_timer, binary_frame as i32, rof);
+            let charge_turret_delays = weapon.charge_turret_delays(rules.phobos());
+            let burst_slot = if weapon.burst > 1 {
+                next_index.wrapping_sub(1)
+            } else {
+                0
+            };
+            entity.rearm_after_fire(
+                rearm_timer,
+                binary_frame as i32,
+                rof,
+                charge_turret_delays,
+                burst_slot,
+            );
             entity
                 .seldom
                 .weapon_burst
@@ -3532,16 +3549,17 @@ pub(super) fn emit_admitted_fire(
                         .z
                         < raw_source.z
                 });
-                let radial_index = world
-                    .substrate
-                    .entities
-                    .get_mut(snap.stable_id)
-                    .map_or(0, |source| {
-                        source
-                            .seldom
-                            .weapon_burst
-                            .take_radial_index(obj.radial_fire_segments)
-                    });
+                let radial_index =
+                    world
+                        .substrate
+                        .entities
+                        .get_mut(snap.stable_id)
+                        .map_or(0, |source| {
+                            source
+                                .seldom
+                                .weapon_burst
+                                .take_radial_index(obj.radial_fire_segments)
+                        });
                 let launch = fireat_launch(FireAtLaunch {
                     radial_segments: obj.radial_fire_segments,
                     radial_index,
@@ -4016,7 +4034,19 @@ pub(super) fn emit_admitted_fire(
         } else {
             fireat_rearm_frames(rof, entity.berserk().is_active())
         };
-        entity.rearm_after_fire(rearm_timer, binary_frame as i32, rearm);
+        let charge_turret_delays = weapon.charge_turret_delays(rules.phobos());
+        let burst_slot = if weapon.burst > 1 {
+            next_index.wrapping_sub(1)
+        } else {
+            0
+        };
+        entity.rearm_after_fire(
+            rearm_timer,
+            binary_frame as i32,
+            rearm,
+            charge_turret_delays,
+            burst_slot,
+        );
         entity
             .seldom
             .weapon_burst
@@ -4524,6 +4554,20 @@ fn fireat_tail(
     if weapon.fire_once {
         // Native Abstract+0x14 bit 4 admits Foot receivers, not buildings.
         if snap.category != EntityCategory::Structure {
+            // Phobos `TechnoClass_FireAt_FireOnce`
+            // (`Ext/Techno/Hooks.Firing.cpp:899-911`, hook `0x6FF905`):
+            // inside the Foot + non-null team branch, before
+            // `TeamClass::Assign_Mission_Target` (`0x006E9050`), an infantry
+            // firer marks the next null-target assignment to skip Do_Action.
+            let mark_skip_reset = snap.category == EntityCategory::Infantry
+                && !weapon.fire_once_reset_sequence(rules.phobos())
+                && world.team_script_vm.team_of(snap.stable_id).is_some();
+            if mark_skip_reset && let Some(firer) = world.substrate.entities.get_mut(snap.stable_id)
+            {
+                firer
+                    .mission_leaf
+                    .arm_infantry_skip_target_change_reset_sequence();
+            }
             let playfield_bounds = world.playfield_bounds();
             world.team_script_vm.team_fire_once_complete(
                 playfield_bounds,

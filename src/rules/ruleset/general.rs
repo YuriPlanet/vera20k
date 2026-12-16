@@ -128,6 +128,12 @@ pub struct GeneralRules {
     /// `BuildingClass::IsControllable @ 0x0044F614`; the deploy transaction
     /// moves the control link to the new object (`Hooks.DeploysInto.cpp:21`).
     pub allow_deploy_controlled_mcv: bool,
+    /// Phobos `[General] AircraftWeapon.KickOutPassengers=`: default `true`.
+    /// An aircraft firing a weapon whose `KickOutPassengers=` is unset drops a
+    /// passenger first only while this holds (`Ext/Rules/Body.h:191`,
+    /// `Body.cpp:275`; the aircraft hook is
+    /// `AircraftClass_Fire_KickOutPassengers @ 0x00415EEE`).
+    pub aircraft_weapon_kick_out_passengers: bool,
     /// Rules+48, constructor6656BD zero; AudioVisual669272..66929B reads
     /// DeployDir with ReadInteger5276D0 then wrapping SHL5, after PoseDir.
     /// Jumpjet54C765 takes the low byte; retain the raw signed stored dword.
@@ -2467,6 +2473,7 @@ impl Default for GeneralRules {
             aircraft_docking_dir_default_to_pose_dir: true,
             radial_indicator_visibility: AffectedHouse::ALLIES,
             allow_deploy_controlled_mcv: false,
+            aircraft_weapon_kick_out_passengers: true,
             deploy_dir: 0,
             scroll_multiplier: 0.07,
             // RulesClass__Constructor @ 0x00665650 writes the double
@@ -3759,6 +3766,12 @@ impl GeneralRules {
                 general.read_bool(
                     "AllowDeployControlledMCV",
                     defaults.allow_deploy_controlled_mcv,
+                )
+            }),
+            aircraft_weapon_kick_out_passengers: phobos_read(|| {
+                general.read_bool(
+                    "AircraftWeapon.KickOutPassengers",
+                    defaults.aircraft_weapon_kick_out_passengers,
                 )
             }),
             deploy_dir,

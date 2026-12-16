@@ -387,6 +387,102 @@ fn turret_recoil_suppress_only_applies_while_phobos_plays() {
 }
 
 #[test]
+fn phobos_fireonce_charge_turret_and_kick_passengers_keys() {
+    use crate::rules::native_processing::RulesLayerStack;
+    use crate::rules::ruleset::RuleSet;
+
+    let rules = |general: &str, weapon: &str| {
+        let processed = RulesLayerStack::new(IniFile::from_str(&format!(
+            "{general}[WeaponTypes]\n0=W\n[W]\nDamage=10\n{weapon}\
+             [BuildingTypes]\n0=Tower\n[Tower]\nPrimary=W\n"
+        )))
+        .process()
+        .unwrap();
+        RuleSet::from_processed_rules(&processed).unwrap()
+    };
+
+    let defaults = WeaponType::from_ini_section("W", IniSection::empty());
+    assert!(defaults.fire_once_reset_sequence(true));
+    assert!(defaults.charge_turret_delays(true).is_empty());
+    assert!(defaults.kick_out_passengers(true, true));
+    assert!(!defaults.kick_out_passengers(true, false));
+    assert!(defaults.kick_out_passengers(false, false));
+
+    let off = rules(
+        "[General]\nPhobos=no\n",
+        "FireOnce=yes\nFireOnce.ResetSequence=no\nChargeTurret.Delays=10,20\nKickOutPassengers=no\n",
+    );
+    let weapon = off.weapon("W").unwrap();
+    assert!(!off.phobos());
+    assert!(weapon.fire_once_reset_sequence(false));
+    assert!(weapon.charge_turret_delays(false).is_empty());
+    assert!(weapon.kick_out_passengers(false, false));
+
+    let on = rules(
+        "[General]\nAircraftWeapon.KickOutPassengers=no\n",
+        "FireOnce=yes\nFireOnce.ResetSequence=no\n\
+         ChargeTurret.Delays=10, 20, -3\nKickOutPassengers=yes\n",
+    );
+    let weapon = on.weapon("W").unwrap();
+    assert!(on.phobos());
+    assert!(!on.general.aircraft_weapon_kick_out_passengers);
+    assert!(!weapon.fire_once_reset_sequence(true));
+    assert_eq!(weapon.charge_turret_delays(true), [10, 20, -3]);
+    assert!(weapon.kick_out_passengers(true, false));
+
+    let inherited = rules(
+        "[General]\nAircraftWeapon.KickOutPassengers=no\n",
+        "KickOutPassengers=<none>\n",
+    );
+    assert!(
+        !inherited
+            .weapon("W")
+            .unwrap()
+            .kick_out_passengers(true, inherited.general.aircraft_weapon_kick_out_passengers)
+    );
+    let global_default = rules("", "");
+    assert!(global_default.general.aircraft_weapon_kick_out_passengers);
+}
+
+#[test]
+fn weapon_fireonce_and_kick_passenger_keys_change_the_rules_digest() {
+    use crate::rules::native_processing::RulesLayerStack;
+    use crate::rules::ruleset::RuleSet;
+
+    let digest = |general: &str, body: &str| {
+        let processed = RulesLayerStack::new(IniFile::from_str(&format!(
+            "[General]\nPhobos=yes\n{general}[WeaponTypes]\n0=W\n\
+             [W]\nDamage=10\nFireOnce=yes\n{body}\
+             [BuildingTypes]\n0=Tower\n[Tower]\nPrimary=W\n"
+        )))
+        .process()
+        .unwrap();
+        RuleSet::from_processed_rules(&processed)
+            .unwrap()
+            .simulation_config_hash()
+    };
+    let baseline = digest("", "");
+    assert_ne!(
+        baseline,
+        digest("", "FireOnce.ResetSequence=no\n"),
+        "disabling the FireOnce sequence reset changes the rules identity"
+    );
+    // ChargeTurret.Delays is presentation-only and has no config_hash tag;
+    // the source-layer text itself is always part of the hash, so this test
+    // cannot observe that absence through a changed scenario INI body.
+    assert_ne!(
+        baseline,
+        digest("", "KickOutPassengers=no\n"),
+        "a per-weapon passenger policy change enters the rules identity"
+    );
+    assert_ne!(
+        baseline,
+        digest("AircraftWeapon.KickOutPassengers=no\n", ""),
+        "the aircraft passenger global enters the rules identity"
+    );
+}
+
+#[test]
 fn authored_phobos_target_and_laser_flags_change_the_rules_digest() {
     use crate::rules::native_processing::RulesLayerStack;
     use crate::rules::ruleset::RuleSet;

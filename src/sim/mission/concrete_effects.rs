@@ -417,17 +417,15 @@ impl ConcreteMissionEffects for RepresentedConcreteMissionEffects<'_> {
                 self.rules,
             )
         });
-        let changes = sim
-            .substrate
-            .entities
-            .attack_target_of(prepared.receiver)
-            != requested;
+        let changes = sim.substrate.entities.attack_target_of(prepared.receiver) != requested;
         // Infantry51B20E..51B24F clears its firing latch and requests an
         // unforced idle action BEFORE Techno6FCDB0 reads/writes TarCom. The
         // current Doing must survive until Do_Action tests interruptibility.
         // What a Do_Action it ran left is applied when it returns, with
         // effects of its own as before; a receiver it refuses leaves the
-        // queue to the caller's own drain.
+        // queue to the caller's own drain. The Phobos FireOnce hook inside
+        // that path is reached only after Infantry51B1FB sees a changed
+        // target, so an unchanged null target leaves its flag untouched.
         if changes
             && infantry_target_change_action(
                 sim.playfield_bounds(),
@@ -450,6 +448,7 @@ impl ConcreteMissionEffects for RepresentedConcreteMissionEffects<'_> {
                 &sim.trigger_runtime,
                 prepared.receiver,
                 self.rules,
+                requested.is_none(),
             )
         {
             sim.apply_call_follow_ups(self.rules, &mut crate::sim::world::FrameEffects::default());
@@ -1192,10 +1191,7 @@ impl ConcreteMissionEffects for RecordingConcreteMissionEffects {
             } => destination == requested,
             ConcreteSetterRequest::Target { .. } => false,
         });
-        let installed_target = sim
-            .substrate
-            .entities
-            .attack_target_of(prepared.receiver);
+        let installed_target = sim.substrate.entities.attack_target_of(prepared.receiver);
         let (entity, mission) = sim
             .substrate
             .entities
