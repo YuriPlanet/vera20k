@@ -17,9 +17,6 @@ pub struct RendererState {
     pub batch_renderer: BatchRenderer,
     pub performance_overlay:
         crate::app::diagnostics::performance_overlay::PerformanceOverlay,
-    /// Frame-pixel rows reserved at the top of the battlefield by the
-    /// observer's statistics panel on the last presented frame (0 when hidden).
-    observer_stats_message_top: i32,
     pub terrain_draw_renderer: crate::render::terrain_draw::TerrainDrawRenderer,
     /// Logs each frame's render pass and submission counts while they are
     /// new or growing, for a player's log of a GPU that cannot keep up.
@@ -342,7 +339,6 @@ impl RendererState {
             gpu,
             batch_renderer,
             performance_overlay,
-            observer_stats_message_top: 0,
             combat_light_renderer,
             screen_presentation: crate::render::screen_presentation::ScreenPresentationPass::new(),
             terrain_draw_renderer,
@@ -422,21 +418,6 @@ impl RendererState {
     /// The status cards' button glow.
     pub fn status_card_glow(&self) -> &BatchTexture {
         &self.status_card_glow
-    }
-
-    /// Battlefield top rows reserved by the observer statistics panel on its
-    /// last drawn frame (0 when hidden).
-    pub fn observer_stats_message_top(&self) -> i32 {
-        self.observer_stats_message_top
-    }
-
-    /// Record the observer statistics panel's reserved message-lane offset.
-    /// Returns `true` when the value changed so the caller can request a redraw.
-    pub fn set_observer_stats_message_top(&mut self, top: i32) -> bool {
-        let top = top.max(0);
-        let changed = self.observer_stats_message_top != top;
-        self.observer_stats_message_top = top;
-        changed
     }
 
     #[cfg(feature = "telemetry-dashboard")]
