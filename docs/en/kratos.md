@@ -414,8 +414,9 @@ target/source/initial-source removal, `AttachTo`/`AttachFrom`, `Delay`, `Trigger
 attach effects) and `DamageControl` (priority-ranked evasion add/mul and reduce/fortitude
 modifiers, prevent with regroup, per-frame counters and triggered attach effects) before
 armor/verses; `Revenge` (`DamageSelfPercent`, `DamageEnemyPercent`, `DamageSourcePercent`,
-`Realtime`/death end, `FromSource`/`ToSource`, `ActiveOnce`, chance/warhead filters and
-triggered AE on the revenge target) on real damage; `TurretSpin` (`Speed`/`SweepPeriod`
+`Realtime`/death end, `FromSource`/`ToSource`, `ActiveOnce`, chance/warhead filters,
+triggered AE on the revenge target, and `WeaponIndex` firing the revenger's own weapon
+slot at the revenge target through a follow-up at damage end) on real damage; `TurretSpin` (`Speed`/`SweepPeriod`
 turret-heading sweep) and `Broadcast` (`Rate`-paced range scan attaching `Types`/`GetTypes`
 with filters, distance ordering and `MaxAttachTechno`); `Teleport` (`MoveTo`/`Offset`
 facing-relative FLH, `RangeMin`/`RangeMax`, `Distance`, `Delay`, `ClearTarget` and
@@ -479,8 +480,7 @@ attachment and `EffectData` dynamic activation gates such as `AffectWho` and
 fake-target and `IsAttackerMark`/`ReceiverAttack`/`ReceiverOwnBullet` branches; `GiftBox`
 `InheritPassenger`, `RealCoords`, and exact `EmptyCell` placement remain
 to be wired; `AttackBeacon` AE-removal details after `TriggeredTimes` is exhausted; `DamageReaction`/`DamageControl` response
-animations/DamageText UI are not wired. `Revenge` weapon
-counterattacks (`Types`/`WeaponIndex`) are parsed but not fired; reflected damage uses the
+animations/DamageText UI are not wired. `Revenge` custom weapon `Types` are parsed but not fired; reflected damage uses the
 direct-damage follow-up path with the C4 warhead and `ignore_defenses` rather than gamemd's
 no-warhead `TakeDamage(amount, crewed)` call. Most of their keys are already parsed into the
 data model but not consumed yet.

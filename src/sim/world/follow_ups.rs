@@ -938,6 +938,14 @@ pub(crate) enum CallFollowUp {
         target: Option<crate::sim::combat::TargetKind>,
         registry: bool,
     },
+    /// Kratos `RevengeEffect::OnReceiveDamageEnd` (`RevengeEffect.cpp:162`):
+    /// the revenger `shooter` fires its own weapon slot `weapon_index` at the
+    /// revenge target through the direct FireAt visit.
+    KratosRevengeFire {
+        shooter: u64,
+        target: u64,
+        weapon_index: i32,
+    },
 }
 
 /// A call that ends an object's life, which a callee leaves for its world
@@ -1171,6 +1179,9 @@ impl CallFollowUp {
             | Self::KillDriver { target: id, .. } => Some((id, None)),
             Self::Teardown(note) => note.acted_on(),
             Self::BuildingHitTail { id, source } => Some((id, Some(source))),
+            Self::KratosRevengeFire {
+                shooter, target, ..
+            } => Some((shooter, Some(target))),
             Self::AircraftDestination { id, target } | Self::Destination { id, target, .. } => {
                 Some((id, target.and_then(NavTargetRef::object_id)))
             }
@@ -2422,6 +2433,20 @@ impl Simulation {
                             frame_effects,
                         );
                     }
+                }
+                CallFollowUp::KratosRevengeFire {
+                    shooter,
+                    target,
+                    weapon_index,
+                } => {
+                    let _ = self.fire_weapon_now(
+                        shooter,
+                        crate::sim::combat::TargetKind::Entity(target),
+                        weapon_index,
+                        rules,
+                        Some(rules.overlay_registry()),
+                        frame_effects,
+                    );
                 }
             }
             self.substrate

@@ -4079,6 +4079,16 @@ pub(crate) struct RevengeReflection {
     pub source_house: Option<InternedId>,
 }
 
+/// `RevengeEffect::OnReceiveDamageEnd` (`RevengeEffect.cpp:162..172`) fires
+/// the revenger's own weapon slot at the revenge target through
+/// `AttachFire::FireCustomWeapon`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct RevengeShot {
+    pub shooter_id: u64,
+    pub target_id: u64,
+    pub weapon_index: i32,
+}
+
 fn marks_of_entity(entities: &mut EntityStore, id: u64, types: &[KratosAeType]) -> Vec<String> {
     let Some(entity) = entities.get_mut(id) else {
         return Vec::new();
@@ -4106,12 +4116,12 @@ pub(crate) fn apply_revenge_on_damage(
     alliances: &HouseAlliances,
     terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
     gate: KratosAeGate<'_>,
-) -> (i32, Vec<RevengeReflection>) {
+) -> (i32, Vec<RevengeReflection>, Vec<RevengeShot>) {
     if !rules.kratos() || real_damage <= 0 || !kratos_entity_alive(entities, target_id) {
-        return (real_damage, Vec::new());
+        return (real_damage, Vec::new(), Vec::new());
     }
     let Some(target_house) = entities.get(target_id).map(|entity| entity.owner()) else {
-        return (real_damage, Vec::new());
+        return (real_damage, Vec::new(), Vec::new());
     };
     let types = rules.kratos_attach_effect_types().types();
     let target_marks = {
@@ -4132,6 +4142,7 @@ pub(crate) fn apply_revenge_on_damage(
         .expect("target checked")
         .take_kratos_attach_effects();
     let mut reflected: Vec<RevengeReflection> = Vec::new();
+    let mut shots: Vec<RevengeShot> = Vec::new();
     let mut attachments: Vec<(u64, Vec<String>, Vec<f64>, KratosAeAttachContext)> = Vec::new();
     let mut new_damage = real_damage;
     for index in 0..state.instances.len() {
@@ -4237,7 +4248,8 @@ pub(crate) fn apply_revenge_on_damage(
                 instance.ended = true;
             }
             if let Some(revenge_target_id) = revenge_target
-                && !effect.attach_effects.is_empty()
+                && (!effect.attach_effects.is_empty()
+                    || (effect.weapon_index >= 0 && revenger_id.is_some()))
             {
                 let revenger_house = revenger_house.unwrap_or(target_house);
                 let Some(revenge_target_house) =
@@ -4311,16 +4323,27 @@ pub(crate) fn apply_revenge_on_damage(
                 {
                     continue;
                 }
-                attachments.push((
-                    revenge_target_id,
-                    effect.attach_effects.clone(),
-                    effect.attach_chances.clone(),
-                    KratosAeAttachContext {
-                        source_entity: revenger_id,
-                        source_house: Some(revenger_house),
-                        ..Default::default()
-                    },
-                ));
+                if effect.weapon_index >= 0
+                    && let Some(shooter_id) = revenger_id
+                {
+                    shots.push(RevengeShot {
+                        shooter_id,
+                        target_id: revenge_target_id,
+                        weapon_index: effect.weapon_index,
+                    });
+                }
+                if !effect.attach_effects.is_empty() {
+                    attachments.push((
+                        revenge_target_id,
+                        effect.attach_effects.clone(),
+                        effect.attach_chances.clone(),
+                        KratosAeAttachContext {
+                            source_entity: revenger_id,
+                            source_house: Some(revenger_house),
+                            ..Default::default()
+                        },
+                    ));
+                }
             }
         }
     }
@@ -4338,7 +4361,7 @@ pub(crate) fn apply_revenge_on_damage(
             gate,
         );
     }
-    (new_damage, reflected)
+    (new_damage, reflected, shots)
 }
 
 pub(crate) fn apply_vampire_on_damage(

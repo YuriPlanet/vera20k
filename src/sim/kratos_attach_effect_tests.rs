@@ -998,6 +998,52 @@ fn revenge_reflects_damage_to_the_attacker() {
 }
 
 #[test]
+fn revenge_weapon_index_fires_the_revengers_own_slot_at_the_attacker() {
+    let (mut sim, rules, firer, target) = scene(
+        "",
+        "Primary=GUN\nAttachEffectTypes=Thorns\n[Thorns]\nDuration=-1\nRevenge.Chance=1\nRevenge.Realtime=yes\nRevenge.WeaponIndex=0\n",
+    );
+    let types = rules.kratos_attach_effect_types().types();
+    let thorns = types
+        .iter()
+        .find(|ty| ty.name.eq_ignore_ascii_case("Thorns"))
+        .expect("Thorns");
+    assert_eq!(thorns.revenge.weapon_index, 0);
+    sim.update_kratos_attach_effects(target, &rules, &mut FrameEffects::empty());
+    let target_kind = crate::sim::combat::TargetKind::Entity(firer);
+    let desired = crate::sim::movement::turret::facing_toward_target(
+        sim.entities().get(target).unwrap(),
+        &target_kind,
+        sim.entities(),
+        &sim.terrain_objects,
+        sim.map.resolved_terrain.as_ref(),
+    )
+    .expect("aim direction");
+    let frame = sim.session.binary_frame();
+    if let Some((entity, body_facing)) = sim.substrate.entities.get_mut_with_body_facing(target) {
+        body_facing.set(desired, frame);
+        if let Some(barrel) = entity.barrel_facing.as_mut() {
+            barrel.set(desired, frame);
+        }
+    }
+    detonate_with_damage(&mut sim, &rules, firer, target, 100);
+    assert!(
+        sim.entities()
+            .get(target)
+            .unwrap()
+            .kratos_attach_effects()
+            .instances[0]
+            .counters
+            .contains_key("revenge:trigger"),
+        "revenge triggered"
+    );
+    assert!(
+        sim.entities().health(firer).unwrap().current() < 500 || !sim.projectiles.is_empty(),
+        "revenger fired its primary weapon slot back at the attacker"
+    );
+}
+
+#[test]
 fn turret_spin_turns_the_barrel_heading_each_frame() {
     let rules = rules_with("", "[Spinner]\nDuration=-1\nTurretSpin.Speed=512\n");
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x5A_AA_35);

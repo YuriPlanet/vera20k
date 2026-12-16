@@ -1992,6 +1992,7 @@ fn commit_entity(
         // follow-up path without a source attacker.
         let mut revenge_followups: Vec<crate::sim::kratos_attach_effect::RevengeReflection> =
             Vec::new();
+        let mut revenge_shots: Vec<crate::sim::kratos_attach_effect::RevengeShot> = Vec::new();
         if rules.kratos()
             && let Some(warhead) = receiver_warhead
             && let Some(resolved) = receiver_outcome.as_mut()
@@ -2006,7 +2007,8 @@ fn commit_entity(
                 .map(|health| health.current())
                 .unwrap_or(0);
             let lethal = before >= health_now;
-            let (after, reflections) = crate::sim::kratos_attach_effect::apply_revenge_on_damage(
+            let (after, reflections, shots) =
+                crate::sim::kratos_attach_effect::apply_revenge_on_damage(
                 &mut world.substrate.entities,
                 &world.interner,
                 &mut world.main_rng,
@@ -2031,6 +2033,7 @@ fn commit_entity(
                 resolved.outcome.post_object_damage = Some(after);
             }
             revenge_followups = reflections;
+            revenge_shots = shots;
         }
         for reflection in revenge_followups {
             if reflection.damage <= 0 {
@@ -2061,6 +2064,16 @@ fn commit_entity(
                 .push(crate::sim::world::CallFollowUp::Damage(
                     crate::sim::world::DamageNote::Object(event),
                 ));
+        }
+        for shot in revenge_shots {
+            world
+                .substrate
+                .call_follow_ups
+                .push(crate::sim::world::CallFollowUp::KratosRevengeFire {
+                    shooter: shot.shooter_id,
+                    target: shot.target_id,
+                    weapon_index: shot.weapon_index,
+                });
         }
         // Kratos `Vampire` (`OnReceiveDamageEnd`): heals the attacker from the
         // real damage packet after the receiver's damage reaction rewrites it.

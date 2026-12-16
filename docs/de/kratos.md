@@ -264,7 +264,9 @@ Chance/Filter/`TriggeredTimes`), `BodySpin` (`Speed`, `SweepPeriod` Rumpf-Drehun
 Add/Mul-Ausweichen- und Reduce/Fortitude-Segmente, Prevent mit Regroup, Frame-Zähler und
 ausgelöste AE-Anhänge) vor Rüstung/Verses; `Revenge` (`DamageSelfPercent`,
 `DamageEnemyPercent`, `DamageSourcePercent`, `Realtime`/Todesende, `FromSource`/`ToSource`,
-`ActiveOnce`, Chance-/Warhead-Filter und ausgelöste AE am Racheziel) bei echtem Schaden;
+`ActiveOnce`, Chance-/Warhead-Filter, ausgelöste AE am Racheziel und `WeaponIndex`, der
+am Schadensende über einen Follow-up den eigenen Waffenslot des Rächers auf das
+Racheziel feuern lässt) bei echtem Schaden;
 `TurretSpin` (`Speed`/`SweepPeriod` Turm-Drehung) und `Broadcast` (`Rate`-getakteter
 Bereichsscan mit `Types`/`GetTypes`, Filtern, Entfernungssortierung und `MaxAttachTechno`);
 `Teleport` (`MoveTo`/`Offset` als ausrichtungsrelative FLH, `RangeMin`/`RangeMax`,
@@ -324,8 +326,7 @@ Bullet-Zielanbringung und dynamische `EffectData`-Aktivierungsgates wie `AffectW
 Scheinziel- und `IsAttackerMark`/`ReceiverAttack`/`ReceiverOwnBullet`-Zweige; `GiftBox`
 `InheritPassenger`, `RealCoords` und exakte `EmptyCell`-Platzierung folgen noch;
 `AttackBeacon`-AE-Entfernungsdetails nach erschöpftem `TriggeredTimes`; `DamageReaction`/`DamageControl`-Reaktionsanimationen
-und DamageText-UI sind nicht angeschlossen; `Revenge`-Waffenkonter (`Types`/`WeaponIndex`) werden gelesen, aber nicht abgefeuert;
-reflektierter Schaden nutzt den direkten Schadens-Follow-up mit C4-Warhead und
+und DamageText-UI sind nicht angeschlossen; `Revenge`-Benutzerwaffen `Types` werden gelesen, aber nicht abgefeuert; reflektierter Schaden nutzt den direkten Schadens-Follow-up mit C4-Warhead und
 `ignore_defenses` statt gamemds warheadlosem `TakeDamage(amount, crewed)`. Die meisten
 Schlüssel werden bereits gelesen, aber noch nicht verwendet.
 
