@@ -616,6 +616,7 @@ export const ZH_TW_LOCALE: ExtraLocaleBundle = {
     'Check failed': '檢查失敗',
     'Check for Updates': '檢查更新',
     'Check for Updates (Engine & Launcher)': '檢查更新（引擎與啟動器）',
+    'Share launcher opens, update outcomes and online game exit types with VERA20k. Optional. No account or device ID is sent.': '自願與 VERA20k 分享啟動器開啟次數、更新結果及線上遊戲的結束方式。不會傳送帳號或裝置識別碼。',
     'Check for updates automatically on startup': '啟動時自動檢查更新',
     'Check official signed VERA20k & launcher releases': '檢查官方簽署的 VERA20k 與啟動器釋出版本',
     'Checking…': '檢查中…',

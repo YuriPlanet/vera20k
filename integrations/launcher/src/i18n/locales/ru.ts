@@ -616,6 +616,7 @@ export const RU_LOCALE: ExtraLocaleBundle = {
     "Check failed": "Ошибка проверки",
     "Check for Updates": "Проверить обновления",
     "Check for Updates (Engine & Launcher)": "Проверить обновления (движок и лаунчер)",
+    "Share launcher opens, update outcomes and online game exit types with VERA20k. Optional. No account or device ID is sent.": "Сообщать VERA20k о запусках лаунчера, результатах обновлений и способах завершения сетевых игр. По желанию. Идентификаторы учётной записи и устройства не передаются.",
     "Check for updates automatically on startup": "Проверять обновления автоматически при запуске",
     "Check official signed VERA20k & launcher releases": "Проверить официальные подписанные релизы VERA20k и лаунчера",
     "Checking…": "Проверка…",
