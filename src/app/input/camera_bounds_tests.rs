@@ -289,7 +289,7 @@ fn wheel_events_between_draws_only_move_for_their_own_elapsed_time() {
         };
         let batched = run(false);
         assert_eq!(batched, run(true));
-        assert!((1.03..1.05).contains(&batched.0));
+        assert!((1.01..1.02).contains(&batched.0));
     }
 }
 
@@ -301,15 +301,20 @@ fn wheel_bursts_keep_momentum_but_the_first_reverse_click_changes_direction() {
         advance_zoom(&mut input, MIN_ZOOM, 0.040);
         let moving = input.zoom_level();
         let stamp = input.zoom_mut().last_update;
-        wheel_event(&mut input, 3.0 * direction);
+        wheel_event(&mut input, (NOTCHES_PER_DOUBLING - 1.0) * direction);
         assert_eq!(stamp, input.zoom_mut().last_update);
         let target = input.zoom_target();
         assert!((target - 2.0_f32.powf(direction)).abs() < 1e-6);
         advance_zoom(&mut input, MIN_ZOOM, 0.001);
         let next = input.zoom_level();
-        // One millisecond from rest barely moves. Retaining speed across
-        // the additional clicks moves at least a pixel at 1000 px radius.
-        assert!((next - moving) * direction > 0.001);
+        // Compare against starting from rest at the same scale and target:
+        // retaining speed across additional clicks moves much farther in 1 ms.
+        let mut from_rest = MatchInputState::new(Default::default());
+        from_rest.set_zoom_immediate(moving);
+        from_rest.set_zoom_target(target);
+        advance_zoom(&mut from_rest, MIN_ZOOM, 0.001);
+        let rest_delta = (from_rest.zoom_level() - moving) * direction;
+        assert!((next - moving) * direction > rest_delta * 2.0);
         wheel_event(&mut input, -0.5 * direction);
         assert!((input.zoom_target() - next) * direction < 0.0);
         advance_zoom(&mut input, MIN_ZOOM, 0.008);
@@ -368,7 +373,7 @@ fn direct_zoom_and_tighter_limits_stop_the_spring_without_a_bounce() {
         advance_zoom(view, MIN_ZOOM, seconds);
     }
     assert_eq!(input.zoom_level(), fresh.zoom_level());
-    assert!((1.01..1.02).contains(&input.zoom_level()));
+    assert!((1.003..1.007).contains(&input.zoom_level()));
 }
 
 #[test]

@@ -200,9 +200,11 @@ Left:
 - **One zoom model.** `ViewDistanceTier`, `cycle_view_distance` and replay's
   `apply_zoom` are gone; `camera::wheel_zoom` serves the live
   wheel (with `MouseWheelZoom=` on, cursor over the battlefield) and replay
-  alike. Each notch multiplies `zoom_target` by 2^(1/4) (four notches double
-  it); trackpad pixel deltas already arrive as fractional lines (`/ 30`,
-  clamped to ±3), so they zoom by the same factor per line.
+  alike. Each notch multiplies `zoom_target` by 2^(1/11) (~6.5%, eleven notches
+  double it), capped at ±3 notches per OS event; trackpad and browser pixel
+  deltas are normalized by the window scale factor and converted to fractional
+  notches (`/ 100` logical px, clamped to ±3), so they zoom by the same factor
+  per notch.
 - **Motion** A critically damped spring moves in log scale. From rest it
   covers 90% of the distance in about 140 ms. Further clicks carry the
   current velocity. Each event advances the previous target to its own
@@ -217,9 +219,10 @@ Left:
   The resets (middle button, wheel zoom turned off, a capture's `wheel_zoom`,
   HD art's start) ease around the battlefield's centre
   (`ease_zoom_around`), the middle button and turning it off back to 1.
-- **Range** The wheel and touch pinch stop one notch past the point where
-  the playable map fits the tactical viewport. On the limiting axis the map
-  fills about 84% of the view. A small map never forces a zoom above 1.
+- **Range** The wheel and touch pinch stop past the point where
+  the playable map fits the tactical viewport, leaving a framing margin where
+  the map fills about 84% (`2^(-1/4)`) of the limiting axis. A small map never
+  forces a zoom above 1.
   The absolute range is 1/128 to 4. The camera checks the current playable
   rectangle, including after loading a save, resizing the viewport or a
   mission expanding the map. A fully visible axis stays centred. At other

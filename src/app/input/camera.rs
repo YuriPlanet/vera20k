@@ -485,15 +485,19 @@ pub fn set_camera_position(
 pub const MIN_ZOOM: f32 = 1.0 / 128.0;
 /// The closest wheel zoom: a world pixel four frame pixels wide.
 pub const MAX_ZOOM: f32 = 4.0;
-/// Wheel notches that double (or halve) the zoom: 2^(1/4) per notch.
-const NOTCHES_PER_DOUBLING: f32 = 4.0;
+/// Wheel notches that double (or halve) the zoom: 2^(1/11) (~6.5%) per notch.
+const NOTCHES_PER_DOUBLING: f32 = 11.0;
 
-fn zoom_out_notch() -> f32 {
-    (-1.0 / NOTCHES_PER_DOUBLING).exp2()
+/// Playable-map fill fraction on the limiting axis at full zoom-out (`2^(-1/4)`
+/// ≈ 84.1%), leaving comfortable dark framing around the whole battlefield and
+/// bounding the zoomed-out edge panning margin.
+fn whole_map_fill() -> f32 {
+    (-0.25_f32).exp2()
 }
 
-/// One more notch after the whole battlefield fits. A small map that already
-/// fits at the stock distance never forces the player's camera to zoom in.
+/// Zoom floor with framing margin past the point where the whole battlefield
+/// fits. A small map that already fits at the stock distance never forces the
+/// player's camera to zoom in.
 fn whole_map_zoom(view: (f32, f32), map: (f32, f32)) -> f32 {
     if ![view.0, view.1, map.0, map.1]
         .iter()
@@ -502,7 +506,7 @@ fn whole_map_zoom(view: (f32, f32), map: (f32, f32)) -> f32 {
         return 0.5;
     }
     let fit = (view.0 / map.0).min(view.1 / map.1);
-    (fit * zoom_out_notch()).clamp(MIN_ZOOM, 1.0)
+    (fit * whole_map_fill()).clamp(MIN_ZOOM, 1.0)
 }
 
 // ---------------------------------------------------------------------------
@@ -2144,9 +2148,10 @@ impl ZoomMotion {
 }
 
 /// VERA wheel zoom, live match and replay alike: each notch multiplies the
-/// zoom target by 2^(1/4) (four notches double it), a wheel-up notch
-/// (`lines > 0`) zooming in. Trackpad pixel deltas arrive as fractional
-/// lines (`handler.rs`), so they zoom by the same factor per line.
+/// zoom target by 2^(1/11) (~6.5%, eleven notches double it), a wheel-up notch
+/// (`lines > 0`) zooming in. Trackpad and browser pixel deltas arrive as
+/// fractional notches normalized by the window scale factor (`handler.rs`), so
+/// they zoom by the same factor per notch.
 ///
 /// Anchored on the cursor, as a 3D camera dollies toward the point it is
 /// aimed at: the world point under the cursor stays under it while
@@ -3367,9 +3372,9 @@ fn clamp_camera_point_to_rect(
     let visible_w = viewport.0 / zoom;
     let visible_h = viewport.1 / zoom;
     // Below 1x, let each edge come into view. The allowance grows smoothly
-    // to half a notch's extra space on either side, then disappears as that
-    // axis fits. An oversized view stays centered even while edge scrolling.
-    let border = 0.5 * (1.0 - zoom.clamp(zoom_out_notch(), 1.0));
+    // up to half the whole-map framing margin on either side, then disappears
+    // as that axis fits. An oversized view stays centered even while edge scrolling.
+    let border = 0.5 * (1.0 - zoom.clamp(whole_map_fill(), 1.0));
     let clamp_axis = |value: f32, low: f32, extent: f32, visible: f32| {
         if extent <= visible {
             low + (extent - visible) / 2.0
@@ -4069,16 +4074,19 @@ fn wheel_zoom_is_continuous_anchored_on_the_cursor_and_clamped_at_the_ends() {
     let mut input = MatchInputState::new(Default::default());
     input.set_camera_position(300.0, 200.0);
     input.set_cursor_position(640.0, 100.0);
-    // Four notches double the zoom; half a line (a trackpad) moves it by
-    // 2^(1/8), not to a step.
-    wheel_event(&mut input, 4.0);
+    // Eleven notches double the zoom (~6.5% per notch); half a notch (a
+    // trackpad) moves it by 2^(1/22), not to a discrete tier.
+    wheel_event(&mut input, 1.0);
+    assert!((input.zoom_target() - (1.0 / NOTCHES_PER_DOUBLING).exp2()).abs() < 1e-6);
+    assert!((1.06..=1.07).contains(&input.zoom_target()));
+    wheel_event(&mut input, NOTCHES_PER_DOUBLING - 1.0);
     assert!((input.zoom_target() - 2.0).abs() < 1e-6);
     assert_eq!(input.zoom_level(), 1.0, "the ease is animate_zoom's");
     assert_eq!(input.zoom_anchor_screen(), [640.0, 100.0]);
     assert_eq!(input.zoom_anchor_world(), [940.0, 300.0]);
     input.set_zoom_target(1.0);
     wheel_event(&mut input, -0.5);
-    assert!((input.zoom_target() - 0.125_f32.exp2().recip()).abs() < 1e-6);
+    assert!((input.zoom_target() - (0.5 / NOTCHES_PER_DOUBLING).exp2().recip()).abs() < 1e-6);
     // The ends hold; no notch is lost to a tier.
     wheel_event(&mut input, -100.0);
     assert_eq!(input.zoom_target(), MIN_ZOOM);

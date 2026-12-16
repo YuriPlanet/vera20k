@@ -34,6 +34,59 @@ use crate::ui::pause_menu::InGameMenuState;
 use crate::ui::shell::controller::DialogController;
 use winit::event::{ElementState, KeyEvent};
 
+/// Normalized mouse-wheel input from one winit `MouseWheel` event.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct WheelScroll {
+    /// Scroll lines for lists, menus, and the sidebar.
+    ui_lines: f32,
+    /// Scroll notches for battlefield camera zoom.
+    zoom_lines: f32,
+}
+
+impl WheelScroll {
+    /// Logical pixels per UI scroll line (`PixelDelta` arrives in physical
+    /// pixels scaled by the window's scale factor).
+    const UI_LOGICAL_PIXELS_PER_LINE: f32 = 30.0;
+    /// Logical pixels per battlefield zoom notch: matches a standard browser
+    /// `DOM_DELTA_PIXEL` wheel tick (~100 CSS px) and keeps trackpad / Magic
+    /// Mouse gestures gentle.
+    const ZOOM_LOGICAL_PIXELS_PER_NOTCH: f32 = 100.0;
+    /// Cap one OS wheel event so scroll-acceleration bursts cannot jump far at once.
+    const MAX_LINES_PER_EVENT: f32 = 3.0;
+
+    fn from_delta(delta: MouseScrollDelta, scale_factor: f64) -> Self {
+        match delta {
+            MouseScrollDelta::LineDelta(_, y) => {
+                let y = if y.is_finite() { y } else { 0.0 };
+                Self {
+                    ui_lines: y,
+                    zoom_lines: y.clamp(-Self::MAX_LINES_PER_EVENT, Self::MAX_LINES_PER_EVENT),
+                }
+            }
+            MouseScrollDelta::PixelDelta(pos) => {
+                let scale = if scale_factor.is_finite() && scale_factor > 0.0 {
+                    scale_factor
+                } else {
+                    1.0
+                };
+                let logical_y = (pos.y / scale) as f32;
+                if !logical_y.is_finite() {
+                    return Self {
+                        ui_lines: 0.0,
+                        zoom_lines: 0.0,
+                    };
+                }
+                Self {
+                    ui_lines: (logical_y / Self::UI_LOGICAL_PIXELS_PER_LINE)
+                        .clamp(-Self::MAX_LINES_PER_EVENT, Self::MAX_LINES_PER_EVENT),
+                    zoom_lines: (logical_y / Self::ZOOM_LOGICAL_PIXELS_PER_NOTCH)
+                        .clamp(-Self::MAX_LINES_PER_EVENT, Self::MAX_LINES_PER_EVENT),
+                }
+            }
+        }
+    }
+}
+
 /// One window input, routed to the layer that takes it.
 #[derive(Clone, Copy)]
 enum Input<'a> {
@@ -41,8 +94,8 @@ enum Input<'a> {
     /// Pointer motion.
     Move,
     Button(MouseButton, ElementState),
-    /// Wheel lines.
-    Wheel(f32),
+    /// Normalized wheel scroll.
+    Wheel(WheelScroll),
 }
 
 /// A key's release drops it from the held keys.
@@ -963,7 +1016,7 @@ impl App {
                     Input::Button(button, edge) => {
                         menus_driver::keyboard_mouse(state, button, edge.is_pressed())
                     }
-                    Input::Wheel(lines) => menus_driver::keyboard_wheel(state, lines),
+                    Input::Wheel(wheel) => menus_driver::keyboard_wheel(state, wheel.ui_lines),
                 }
                 return;
             }
@@ -1033,7 +1086,8 @@ impl App {
                         Self::handle_shell_message_box_mouse(state, edge.is_pressed());
                     }
                     Input::Button(..) => {}
-                    Input::Wheel(lines) => {
+                    Input::Wheel(wheel) => {
+                        let lines = wheel.ui_lines;
                         if super::shell_menu::shell_menu_wheel(
                             &state.renderer.gpu,
                             &state.renderer.bit_font,
@@ -1083,7 +1137,7 @@ impl App {
             Input::Button(button, edge) => {
                 Self::screen_pointer(state, screen, Some((button, edge)))
             }
-            Input::Wheel(lines) => Self::screen_wheel(state, screen, lines),
+            Input::Wheel(wheel) => Self::screen_wheel(state, screen, wheel),
         }
     }
 
@@ -2408,7 +2462,8 @@ impl App {
     /// selection or scroll; VERA's open drop-down lists take it on every
     /// shell page (a closed combo takes none). The pages left out have no
     /// wheel route.
-    fn screen_wheel(state: &mut AppState, screen: ScreenPage, lines: f32) {
+    fn screen_wheel(state: &mut AppState, screen: ScreenPage, wheel: WheelScroll) {
+        let lines = wheel.ui_lines;
         // Nothing under VERA's enlarged map preview takes it.
         if matches!(screen, ScreenPage::NetworkSetup | ScreenPage::Skirmish)
             && crate::app::frontend::preview_zoom::wheel(
@@ -2662,7 +2717,7 @@ impl App {
                         state.frontend.chrome.screen(),
                         state.match_state.camera_mut(),
                         &state.settings,
-                        lines,
+                        wheel.zoom_lines,
                     );
                 } else if let Some(action) =
                     crate::app::presentation::sidebar_actions::wheel_notch(lines)
@@ -3994,12 +4049,8 @@ impl ApplicationHandler for App {
                     return;
                 }
                 WindowEvent::MouseWheel { delta, .. } => {
-                    let lines = match delta {
-                        MouseScrollDelta::LineDelta(_, y) => *y,
-                        MouseScrollDelta::PixelDelta(position) => {
-                            (position.y as f32 / 30.0).clamp(-3.0, 3.0)
-                        }
-                    };
+                    let wheel =
+                        WheelScroll::from_delta(*delta, state.platform.window.scale_factor());
                     if observer_mouse {
                         let frontend_view = state
                             .frontend
@@ -4015,7 +4066,9 @@ impl ApplicationHandler for App {
                             &state.strings,
                             &mut state.audio,
                             &state.settings,
-                            crate::app::input::chrome_input::SidebarScroll::ObserverWheel(lines),
+                            crate::app::input::chrome_input::SidebarScroll::ObserverWheel(
+                                wheel.zoom_lines,
+                            ),
                         );
                     } else {
                         crate::app::input::camera::wheel_zoom(
@@ -4024,7 +4077,7 @@ impl ApplicationHandler for App {
                             state.frontend.chrome.screen(),
                             state.match_state.camera_mut(),
                             &state.settings,
-                            lines,
+                            wheel.zoom_lines,
                         );
                     }
                     return;
@@ -4620,11 +4673,8 @@ impl ApplicationHandler for App {
                 }
             }
             WindowEvent::MouseWheel { delta, .. } => {
-                let lines = match delta {
-                    MouseScrollDelta::LineDelta(_, y) => y,
-                    MouseScrollDelta::PixelDelta(pos) => (pos.y as f32 / 30.0).clamp(-3.0, 3.0),
-                };
-                Self::route_input(state, Input::Wheel(lines));
+                let wheel = WheelScroll::from_delta(delta, state.platform.window.scale_factor());
+                Self::route_input(state, Input::Wheel(wheel));
             }
             #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
             WindowEvent::DroppedFile(path) => super::shell_mod_import::mod_import_drop(

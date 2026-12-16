@@ -43,3 +43,50 @@ fn capture_render_deadline_survives_early_service_wakes_and_admits_when_due() {
         None
     );
 }
+
+#[test]
+fn wheel_scroll_normalizes_pixel_deltas_by_scale_factor_and_caps_zoom_bursts() {
+    use winit::dpi::PhysicalPosition;
+
+    // Discrete mouse wheel: 1 notch is 1.0 for both UI and zoom; OS acceleration
+    // spikes are capped for battlefield zoom.
+    let click = WheelScroll::from_delta(MouseScrollDelta::LineDelta(0.0, 1.0), 2.0);
+    assert_eq!(click.ui_lines, 1.0);
+    assert_eq!(click.zoom_lines, 1.0);
+
+    let burst = WheelScroll::from_delta(MouseScrollDelta::LineDelta(0.0, -8.0), 2.0);
+    assert_eq!(burst.ui_lines, -8.0);
+    assert_eq!(burst.zoom_lines, -3.0);
+
+    // PixelDelta arrives in physical pixels (logical * scale_factor). A 100-px
+    // logical browser wheel tick equals 1.0 zoom notch at both 1x and 2x DPI.
+    let web_1x = WheelScroll::from_delta(
+        MouseScrollDelta::PixelDelta(PhysicalPosition::new(0.0, 100.0)),
+        1.0,
+    );
+    let web_2x = WheelScroll::from_delta(
+        MouseScrollDelta::PixelDelta(PhysicalPosition::new(0.0, 200.0)),
+        2.0,
+    );
+    assert_eq!(web_1x, web_2x);
+    assert!((web_2x.zoom_lines - 1.0).abs() < 1e-6);
+    assert_eq!(web_2x.ui_lines, 3.0);
+
+    // A gentle 15-logical-pixel trackpad brush on a 2x Retina display produces
+    // 0.15 zoom notches (~1% zoom) and 0.5 UI lines.
+    let gentle = WheelScroll::from_delta(
+        MouseScrollDelta::PixelDelta(PhysicalPosition::new(0.0, 30.0)),
+        2.0,
+    );
+    assert!((gentle.zoom_lines - 0.15).abs() < 1e-6);
+    assert!((gentle.ui_lines - 0.5).abs() < 1e-6);
+
+    // Non-finite inputs and invalid scale factors fail safe.
+    let nan_line = WheelScroll::from_delta(MouseScrollDelta::LineDelta(0.0, f32::NAN), 2.0);
+    assert_eq!(nan_line, WheelScroll { ui_lines: 0.0, zoom_lines: 0.0 });
+    let bad_scale = WheelScroll::from_delta(
+        MouseScrollDelta::PixelDelta(PhysicalPosition::new(0.0, -100.0)),
+        0.0,
+    );
+    assert!((bad_scale.zoom_lines + 1.0).abs() < 1e-6);
+}
