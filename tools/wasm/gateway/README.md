@@ -160,3 +160,13 @@ Run `npm test` for real HTTP and WS/UDP integration tests. They cover byte and
 packet preservation, separate stable source ports and release, proxy limits and
 admission failures. They do not establish authenticated gameplay, browser/native
 simulation convergence or the 30-player / 20,000-unit performance target.
+
+### Admin relay checks
+
+The lobby can check a registered relay through its normal primary game route.
+For this server-to-server WebSocket only, an upgrade without an Origin needs
+a fresh, path-specific HMAC in the Vera-Relay-Probe header under the shared
+gateway key. The gateway checks the timestamp within 30 seconds. The usual
+relay allowlist and traffic limits apply. Browser origins are unchanged.
+The lobby sends a short-lived game probe and checks the signed reply. It
+creates no match and contributes no player network to the go-live decision.
