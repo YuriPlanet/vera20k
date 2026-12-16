@@ -448,6 +448,97 @@ describe('Skirmish, RMG, Maps, Mods, Replays & Drag-and-Drop', () => {
     expect(document.getElementById('main-stage')!.textContent).not.toContain('Legacy Arena');
   });
 
+  it('passes sparse preview waypoint IDs through a side split to the Skirmish launch', async () => {
+    const sk = app.state.skirmish;
+    const map: LocalMapEntry = {
+      name: 'Two Banks', filename: 'banks.yrm', path: '/maps/banks.yrm',
+      theater: 'Snow', maxPlayers: 2, sizeBytes: 120000, modifiedEpochMs: 1, source: 'vera-maps',
+    };
+    app.state.localMaps = [map];
+    sk.mapPath = map.path;
+    sk.seats[0].start = 4;
+    sk.seats[1].start = 0;
+    app.state.hdPreviews[map.path] = {
+      sha256: 'a'.repeat(64), dataUrl: 'data:image/png;base64,iVBORw0KGgo=', cached: true,
+      markers: [{ n: 1, x: 10, y: 50 }, { n: 4, x: 90, y: 50 }],
+    };
+    app.setTopSection('skirmish', 'skirmish');
+    const menu = document.querySelector<HTMLSelectElement>('#sk-team-menu')!;
+    menu.value = 'west-east';
+    menu.dispatchEvent(new Event('change'));
+    expect(sk.seats.map(s => s.start)).toEqual([4, 1]);
+
+    mocks.isTauriRuntime.mockReturnValue(true);
+    mocks.launchSkirmish.mockResolvedValueOnce({ pid: 42 });
+    app.state.engine.veraBin = '/bin/vera20k';
+    app.state.engine.ra2Dir = '/ra2';
+    app.state.engine.liveProbeJson = sampleProbe();
+    await app.triggerRealSkirmishLaunch();
+    expect(mocks.launchSkirmish).toHaveBeenCalledWith(expect.objectContaining({
+      seats: [expect.objectContaining({ start: 4, team: 1 }), expect.objectContaining({ start: 1, team: 0 })],
+    }));
+  });
+
+  it('sorts Solo teams by map side and passes explicit teams and starts to the game', async () => {
+    const sk = app.state.skirmish;
+    const map: LocalMapEntry = {
+      name: 'Four Corners', filename: 'corners.yrm', path: '/maps/corners.yrm',
+      theater: 'Snow', maxPlayers: 4, sizeBytes: 120000, modifiedEpochMs: 1, source: 'vera-maps',
+    };
+    app.state.localMaps = [map];
+    sk.mapPath = map.path;
+    sk.teamsCount = 4;
+    sk.seats[0].start = 1;
+    sk.seats.push({ ...sk.seats[1], id: 'ai2', colorIndex: 3 }, { ...sk.seats[1], id: 'ai3', colorIndex: 4 });
+    app.setTopSection('skirmish', 'skirmish');
+    const option = (tool: string) => document.querySelector<HTMLOptionElement>(`#sk-team-menu option[value="${tool}"]`)!;
+    const apply = (tool: string) => {
+      const menu = document.querySelector<HTMLSelectElement>('#sk-team-menu')!;
+      menu.value = tool;
+      menu.dispatchEvent(new Event('change'));
+    };
+    expect(option('west-east').disabled).toBe(true);
+    expect(option('west-east').textContent).toContain(I18N.en.teamTools.refusals.mapStartsNeeded);
+    // A forced event on a disabled menu item must also leave every seat alone.
+    const before = structuredClone(sk.seats);
+    apply('west-east');
+    expect(sk.seats).toEqual(before);
+    app.state.hdPreviews[map.path] = {
+      sha256: 'b'.repeat(64), dataUrl: 'data:image/png;base64,iVBORw0KGgo=', cached: true,
+      markers: [
+        { n: 1, x: 80, y: 10 }, { n: 2, x: 10, y: 90 },
+        { n: 3, x: 10, y: 10 }, { n: 4, x: 80, y: 90 },
+      ],
+    };
+    sk.gameMode = 2;
+    app.renderAll();
+    expect(option('north-south').disabled).toBe(true);
+    sk.gameMode = 1;
+    app.renderAll();
+    expect(option('west-east').disabled).toBe(false);
+    expect(option('west-east').textContent).toBe('West vs East');
+    expect(option('north-south').textContent).toBe('North vs South');
+    apply('west-east');
+    expect(sk.teamsCount).toBe(2);
+    expect(sk.seats.map(s => s.start)).toEqual([1, 3, 2, 4]);
+    expect(sk.seats.map(s => s.team)).toEqual([1, 0, 0, 1]);
+    apply('north-south');
+    expect(sk.seats.map(s => s.start)).toEqual([1, 3, 2, 4]);
+    expect(sk.seats.map(s => s.team)).toEqual([0, 0, 1, 1]);
+    const identity = ({ id, colorIndex, aiDifficulty }: typeof sk.seats[number]) => ({ id, colorIndex, aiDifficulty });
+    expect(sk.seats.map(identity)).toEqual(before.map(identity));
+
+    mocks.isTauriRuntime.mockReturnValue(true);
+    mocks.launchSkirmish.mockResolvedValueOnce({ pid: 42 });
+    app.state.engine.veraBin = '/bin/vera20k';
+    app.state.engine.ra2Dir = '/ra2';
+    app.state.engine.liveProbeJson = sampleProbe();
+    await app.triggerRealSkirmishLaunch();
+    expect(mocks.launchSkirmish).toHaveBeenCalledWith(expect.objectContaining({
+      seats: sk.seats.map(({ start, team }) => expect.objectContaining({ start, team })),
+    }));
+  });
+
   it('supports Skirmish Bulk Seat Actions, Quick Team Setup, >8P map capacity, clickable HD spawn pins, favorites, and full options', async () => {
     const map12: LocalMapEntry = {
       name: 'Arctic Twelve',

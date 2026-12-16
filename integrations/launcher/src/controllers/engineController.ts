@@ -63,6 +63,8 @@ import {
   buildFallbackSpawns,
   computeColorsByTeam,
   computePresetTeams,
+  planTeamSides,
+  type SkirmishTeamToolId,
   computeStartsByTeam,
   fillDifficulty,
   pickFreeColorIndex,
@@ -233,13 +235,25 @@ export function createEngineController(deps: EngineControllerDeps) {
   }
 
   function applySkirmishTeamTool(
-    tool: TeamToolId,
+    tool: SkirmishTeamToolId,
     maxSeats: number,
     maxTeams: number,
     spawns: readonly SpawnPoint[]
   ): void {
     const sk = state.skirmish;
     const seatViews: TeamSeatView[] = sk.seats.map((s) => ({ isAi: s.isAi, team: s.team }));
+
+    if (tool === 'west-east' || tool === 'north-south') {
+      const plan = planTeamSides(tool, spawns, sk.seats.map((s) => s.start), maxTeams);
+      if (!plan.ok) return;
+      sk.teamsCount = 2;
+      sk.seats.forEach((seat, i) => {
+        seat.start = plan.starts[i];
+        seat.team = plan.teams[i];
+      });
+      renderAll();
+      return;
+    }
 
     if (tool === 'starts') {
       const effectiveSpawns = spawns.length > 0 ? spawns : buildFallbackSpawns(maxSeats);

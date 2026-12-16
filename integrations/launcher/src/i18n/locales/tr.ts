@@ -457,6 +457,8 @@ export const TR_LOCALE: ExtraLocaleBundle = {
       playersVsAi: "Oyuncular YZ'ye karşı",
       aiTeamsN: (n) => `YZ'ler ${n} takımda`,
       freeForAll: 'Herkes tek',
+      westEast: 'Batı ile Doğu',
+      northSouth: 'Kuzey ile Güney',
       fillEasyAi: 'Kolay YZ ile doldur',
       fillNormalAi: 'Normal YZ ile doldur',
       fillHardAi: 'Acımasız YZ ile doldur',
@@ -475,6 +477,8 @@ export const TR_LOCALE: ExtraLocaleBundle = {
         fewAi: (n) => `en az ${n} YZ gerekir`,
         noFreeTeam: 'yeterli takım yok',
         modeNeedsTeams: 'bu mod takım ister',
+        mapStartsNeeded: 'her oyuncu için ayrı bir başlangıç noktası gerekir',
+        startsAligned: 'başlangıç noktaları aynı hizada',
       },
     },
     maps: {
